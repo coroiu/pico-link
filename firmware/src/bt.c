@@ -772,6 +772,13 @@ static uint32_t s_scan_mode_changes;
 static uint32_t s_rejected_inbound_count;
 
 static bool pl_bt_any_acl_up(void) {
+#ifdef PL_DIAG_SKIP_BT
+    // No BTstack in this build (PL_DIAG_SKIP_BT, forced for a board without
+    // CYW43): hci_init never ran, so hci_stack is NULL and
+    // hci_connections_get_iterator() below would read through it --
+    // a bus fault on the first pl_a2dp_report. No stack, no ACL.
+    return false;
+#endif
     btstack_linked_list_iterator_t it;
     hci_connections_get_iterator(&it);
     while (btstack_linked_list_iterator_has_next(&it)) {
@@ -798,6 +805,9 @@ static bool pl_bt_any_acl_up(void) {
 // servicing (pl_bt_pending_service) -- see that case's comment for why
 // user Disconnect needed this fold-in too.
 static void pl_bt_disconnect_all_open_acl(void) {
+#ifdef PL_DIAG_SKIP_BT
+    return; // no BTstack in this build -- see pl_bt_any_acl_up
+#endif
     btstack_linked_list_iterator_t it;
     hci_connections_get_iterator(&it);
     while (btstack_linked_list_iterator_has_next(&it)) {
@@ -846,6 +856,9 @@ static void pl_bt_update_scan_mode(void) {
 // switch.state gate exactly, so this report can never claim connectable
 // during a switch's disconnect/paging window.
 bool pl_bt_scan_connectable(void) {
+#ifdef PL_DIAG_SKIP_BT
+    return false; // radio never started, so never connectable
+#endif
     return !pl_bt_any_acl_up() && s_switch_state == PL_BT_SWITCH_NONE;
 }
 

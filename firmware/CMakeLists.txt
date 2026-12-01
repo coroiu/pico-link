@@ -135,11 +135,11 @@ if(PICO_BOARD STREQUAL "pico_link_hw")
         message(FATAL_ERROR "pico-link: PICO_BOARD=pico_link_hw must not have PICO_CYW43_SUPPORTED set")
     endif()
     set(PL_BOARD_HAS_CYW43 OFF)
-elseif(PICO_CYW43_SUPPORTED)
+elseif(PICO_CYW43_SUPPORTED AND PICO_PLATFORM MATCHES "^rp2350")
     set(PL_BOARD_HAS_CYW43 ON)
 else()
     message(FATAL_ERROR
-        "pico-link: PICO_BOARD=${PICO_BOARD} is neither pico_link_hw nor a CYW43 board. "
+        "pico-link: PICO_BOARD=${PICO_BOARD} is neither pico_link_hw nor an RP2350 CYW43 board. "
         "src/board.h only has pin maps for pico_link_hw and the Pico form factor "
         "(Pimoroni Pico Plus 2 W / Pico 2 W + Waveshare Pico-LCD-1.3).")
 endif()

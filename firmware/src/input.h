@@ -37,8 +37,8 @@
 #define PL_INPUT_PIN_X PL_BOARD_INPUT_PIN_X
 #define PL_INPUT_PIN_Y PL_BOARD_INPUT_PIN_Y
 
-// Configures all input GPIOs (9 on the default board, 5 on the custom one) as inputs with internal pull-ups and starts a
-// pico-sdk repeating timer that samples and debounces them every ~1ms in
+// Configures all input GPIOs (9 on the default board, 5 on the custom one)
+// as inputs with internal pull-ups and starts a pico-sdk repeating timer that samples and debounces them every ~1ms in
 // hardware IRQ context, independent of the caller's own loop rate (see
 // pico-link-5am -- sampling used to be driven from the superloop, which
 // meant the debounce needed ~8x the *render* frame time to register a
