@@ -30,7 +30,9 @@ Full plan, milestones and live risks: `.planning/roadmap.md`.
   build with `-DPICO_BOARD=pico_link_hw` (the default stays the Pimoroni
   board). RP2350B, ESP32 Bluetooth coprocessor (no CYW43, so Bluetooth is
   compiled out there for now), 240x320 ST7789V, rotary encoder + A/B/X/Y.
-  Per-board pin map: `firmware/src/board.h`.
+  Per-board pin map: `firmware/src/board.h`. Its BOOTSEL/RESET buttons face
+  into the PCB: hold the encoder knob at power-up to enter the bootloader
+  (`firmware/src/board_early_init.c`), besides X+Y and `picotool reboot -f -u`.
 
 **Why RP2350 and not ESP32:** A2DP (and therefore LDAC) needs Bluetooth Classic
 BR/EDR. The ESP32-S3 is BLE-only and Espressif closed the BR/EDR request as

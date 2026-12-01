@@ -106,46 +106,12 @@ void pl_ui_panic_hook(const uint8_t *msg, uintptr_t len) {
 #define COLOR_GREEN 0x07E0
 #define COLOR_BLUE 0x001F
 
-#if defined(PICO_LINK_HW)
-// Custom board only: put the pins this firmware does not otherwise own, but
-// whose reset state is not safe to leave, into the states pico-link-hw's
-// hardware test firmware uses (and that the first assembled board was run
-// with):
-//  - PSRAM chip select (GPIO47) driven high. It shares the QSPI bus with the
-//    flash and has only a 100k pull-up (R105) against the pad's reset
-//    pull-down, which leaves it at an undefined level; a PSRAM that sees
-//    itself selected can disturb flash (XIP) reads. Nothing in this firmware
-//    uses the PSRAM. See pico-link-hw bead pilink-6b0.
-//  - ESP32 EN (GPIO20) and IO0/BOOT0 (GPIO21) released: input, pulls off,
-//    output latch low so that only ever switching the direction to output
-//    pulls them low (open-drain). Their 10k pull-ups then let the ESP32 boot
-//    normally from its own flash. Nothing here drives them yet.
-static void pl_board_safe_pins_init(void) {
-    gpio_init(PL_BOARD_PIN_PSRAM_CS);
-    gpio_put(PL_BOARD_PIN_PSRAM_CS, 1);
-    gpio_set_dir(PL_BOARD_PIN_PSRAM_CS, GPIO_OUT);
-
-    const uint esp_straps[] = {PL_BOARD_PIN_ESP_EN, PL_BOARD_PIN_ESP_BOOT0};
-    for (size_t i = 0; i < sizeof(esp_straps) / sizeof(esp_straps[0]); i++) {
-        gpio_init(esp_straps[i]); // input, output latch 0
-        gpio_disable_pulls(esp_straps[i]);
-    }
-}
-#endif
-
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
     // firmware (including pl_log_ring_init() right below) can run and
     // possibly disturb them. See watchdog_sup.h's doc comment on this call.
     pl_wdt_capture_boot_reason();
-
-#if defined(PICO_LINK_HW)
-    // Right after the watchdog snapshot above (which must stay first): GPIO
-    // writes do not touch the watchdog registers, and the PSRAM chip select
-    // should stop floating as early as possible.
-    pl_board_safe_pins_init();
-#endif
 
     // Bead pico-link-okx (F1): zero the console byte ring before ANYTHING
     // else -- pl_log()/pl_log_locked() push into it unconditionally, and

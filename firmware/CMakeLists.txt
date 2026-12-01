@@ -373,6 +373,13 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+if(PICO_BOARD STREQUAL "pico_link_hw")
+    # Custom board only: pre-main() runtime init hook -- safe states for the
+    # PSRAM chip select and the ESP32 straps, and "encoder knob held at
+    # power-up -> USB bootloader" (bead pico-link-rcvf). See the file.
+    target_sources(pico_link PRIVATE src/board_early_init.c)
+endif()
+
 if(PL_WATCHDOG)
     # Rollout step 6 (design doc): observe-only first flash. pl_wdt_service()
     # feeds unconditionally and only REPORTS staleness -- never trips a

@@ -129,6 +129,16 @@ coprocessor is not supported yet), does not decode encoder rotation, and
 still drives its 240x320 panel as the 240x240 Waveshare one. Pin map and
 details: `firmware/src/board.h`.
 
+The custom board's BOOTSEL and RESET buttons face into the PCB, so it has
+these ways back into the USB bootloader:
+
+- `picotool reboot -f -u` (USB working, firmware running)
+- hold **X+Y** for about 2-3 s (firmware running)
+- hold the **encoder knob** while plugging in USB (or across any reset). It
+  is checked before the clocks, USB or display start, so it also works for an
+  image that hangs during boot. The knob must stay pressed for the whole
+  check (a few ms to ~50 ms), so a bounce or a glitch does not trigger it.
+
 ### Desktop emulator
 
 The UI runs on the desktop too, so it can be developed with no hardware:
