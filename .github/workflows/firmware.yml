@@ -53,9 +53,18 @@ jobs:
           - name: release
             debug_remote: "OFF"
             uf2_name: pico_link.uf2
+            board_args: ""
           - name: debug
             debug_remote: "ON"
             uf2_name: pico_link-debug.uf2
+            board_args: ""
+          # The custom board (github.com/coroiu/pico-link-hw). Build check
+          # only: not attached to releases, and Bluetooth is not implemented
+          # on it yet (see src/board.h).
+          - name: pico-link-hw
+            debug_remote: "OFF"
+            uf2_name: pico_link-hw.uf2
+            board_args: "-DPICO_BOARD=pico_link_hw"
     steps:
       - uses: actions/checkout@v4
 
@@ -155,7 +164,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-g++ \
             -DCMAKE_ASM_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc \
             -DPL_DEBUG_REMOTE=${{ matrix.debug_remote }} \
-            -DPL_FW_VERSION_STRING=${{ steps.version.outputs.version }}
+            -DPL_FW_VERSION_STRING=${{ steps.version.outputs.version }} ${{ matrix.board_args }}
 
       - name: Build (${{ matrix.name }})
         env:

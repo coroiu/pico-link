@@ -26,6 +26,11 @@ Full plan, milestones and live risks: `.planning/roadmap.md`.
   Joystick: GP2 up, GP18 down, GP16 left, GP20 right, GP3 press.
   Buttons A/B/X/Y: GP15, GP17, GP19, GP21.
 - A stock **Raspberry Pi Pico 2 W** is the known-good reference board.
+- **Custom board** ([pico-link-hw](https://github.com/coroiu/pico-link-hw)):
+  build with `-DPICO_BOARD=pico_link_hw` (the default stays the Pimoroni
+  board). RP2350B, ESP32 Bluetooth coprocessor (no CYW43, so Bluetooth is
+  compiled out there for now), 240x320 ST7789V, rotary encoder + A/B/X/Y.
+  Per-board pin map: `firmware/src/board.h`.
 
 **Why RP2350 and not ESP32:** A2DP (and therefore LDAC) needs Bluetooth Classic
 BR/EDR. The ESP32-S3 is BLE-only and Espressif closed the BR/EDR request as

@@ -21,8 +21,19 @@
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/bootrom.h"
-#include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
+
+#include "board.h"
+#if PL_BOARD_HAS_CYW43
+#include "pico/cyw43_arch.h"
+#elif !defined(PL_DIAG_SKIP_BT)
+// The Bluetooth path below starts with cyw43_arch_init(). A board without a
+// CYW43 (PICO_BOARD=pico_link_hw) must never reach it: on that board the Pico
+// 2 W radio pins (GPIO23/24/25/29) are an encoder line, two buttons and the
+// LCD chip select. firmware/CMakeLists.txt forces PL_DIAG_SKIP_BT for such
+// boards; this catches any build that gets around that.
+#error "This board has no CYW43 radio: build with PL_DIAG_SKIP_BT (CMake forces it for PICO_BOARD=pico_link_hw)"
+#endif
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -95,12 +106,46 @@ void pl_ui_panic_hook(const uint8_t *msg, uintptr_t len) {
 #define COLOR_GREEN 0x07E0
 #define COLOR_BLUE 0x001F
 
+#if defined(PICO_LINK_HW)
+// Custom board only: put the pins this firmware does not otherwise own, but
+// whose reset state is not safe to leave, into the states pico-link-hw's
+// hardware test firmware uses (and that the first assembled board was run
+// with):
+//  - PSRAM chip select (GPIO47) driven high. It shares the QSPI bus with the
+//    flash and has only a 100k pull-up (R105) against the pad's reset
+//    pull-down, which leaves it at an undefined level; a PSRAM that sees
+//    itself selected can disturb flash (XIP) reads. Nothing in this firmware
+//    uses the PSRAM. See pico-link-hw bead pilink-6b0.
+//  - ESP32 EN (GPIO20) and IO0/BOOT0 (GPIO21) released: input, pulls off,
+//    output latch low so that only ever switching the direction to output
+//    pulls them low (open-drain). Their 10k pull-ups then let the ESP32 boot
+//    normally from its own flash. Nothing here drives them yet.
+static void pl_board_safe_pins_init(void) {
+    gpio_init(PL_BOARD_PIN_PSRAM_CS);
+    gpio_put(PL_BOARD_PIN_PSRAM_CS, 1);
+    gpio_set_dir(PL_BOARD_PIN_PSRAM_CS, GPIO_OUT);
+
+    const uint esp_straps[] = {PL_BOARD_PIN_ESP_EN, PL_BOARD_PIN_ESP_BOOT0};
+    for (size_t i = 0; i < sizeof(esp_straps) / sizeof(esp_straps[0]); i++) {
+        gpio_init(esp_straps[i]); // input, output latch 0
+        gpio_disable_pulls(esp_straps[i]);
+    }
+}
+#endif
+
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
     // firmware (including pl_log_ring_init() right below) can run and
     // possibly disturb them. See watchdog_sup.h's doc comment on this call.
     pl_wdt_capture_boot_reason();
+
+#if defined(PICO_LINK_HW)
+    // Right after the watchdog snapshot above (which must stay first): GPIO
+    // writes do not touch the watchdog registers, and the PSRAM chip select
+    // should stop floating as early as possible.
+    pl_board_safe_pins_init();
+#endif
 
     // Bead pico-link-okx (F1): zero the console byte ring before ANYTHING
     // else -- pl_log()/pl_log_locked() push into it unconditionally, and
@@ -172,7 +217,7 @@ int main(void) {
     sleep_ms(1500);
 
     pl_log("\r\n=== pico_link firmware boot ===\r\n");
-    pl_log("board: pimoroni_pico_plus2_w_rp2350\r\n");
+    pl_log("board: " PL_BOARD_NAME "\r\n");
     pl_log("pico-sdk owns main(); ui-ffi (Rust core) linked in over FFI.\r\n");
 
     // Bead pico-link-ufh: classify *why* the board booted (power-on vs. an
@@ -518,7 +563,11 @@ int main(void) {
     pl_log("pl_a2dp_launch_core1 OK -- LDAC encoder running on core1\r\n");
 #endif
 #else
+#if PL_BOARD_HAS_CYW43
     pl_log("PL_DIAG_SKIP_BT set -- skipping cyw43_arch_init/pl_bt_init\r\n");
+#else
+    pl_log("no CYW43 on this board -- Bluetooth (ESP32 HCI) not implemented, BT skipped\r\n");
+#endif
 #endif
 
     // Bead pico-link-ufh: arm the hardware watchdog + software supervisor.

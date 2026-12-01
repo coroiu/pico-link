@@ -4,7 +4,6 @@
 #include "pico/stdlib.h"
 #include "pico/time.h"
 
-#define PL_INPUT_PIN_COUNT 9
 #define PL_INPUT_SAMPLE_INTERVAL_US 1000 // ~1ms, per the M1b design
 
 typedef struct {
@@ -27,7 +26,8 @@ typedef struct {
 // was re-derived independently from the MEASURED 0x60=identity result.
 // UNVERIFIED ON HARDWARE -- this needs a physical press to confirm; see
 // bead pico-link-d7k.
-static const pl_input_pin_t PINS[PL_INPUT_PIN_COUNT] = {
+static const pl_input_pin_t PINS[] = {
+#if PL_BOARD_HAS_DPAD
     {PL_INPUT_PIN_UP, PL_INTENT_TAG_UP},
     {PL_INPUT_PIN_DOWN, PL_INTENT_TAG_DOWN},
     {PL_INPUT_PIN_LEFT, PL_INTENT_TAG_LEFT},
@@ -35,11 +35,20 @@ static const pl_input_pin_t PINS[PL_INPUT_PIN_COUNT] = {
     // Center joystick press and button A both mean Select -- see
     // pico_link_core::NavIntent::Select's doc comment.
     {PL_INPUT_PIN_PRESS, PL_INTENT_TAG_SELECT},
+#else
+    // Custom board: the encoder push takes the joystick press's role
+    // (Select). Encoder rotation (GPIO22/23) is not read here -- it needs
+    // quadrature decoding, not a debounced press edge, and is not
+    // implemented yet, so this board has no Up/Down/Left/Right input.
+    {PL_INPUT_PIN_ENC_SW, PL_INTENT_TAG_SELECT},
+#endif
     {PL_INPUT_PIN_A, PL_INTENT_TAG_SELECT},
     {PL_INPUT_PIN_B, PL_INTENT_TAG_BACK},
     {PL_INPUT_PIN_X, PL_INTENT_TAG_SHORTCUT_X},
     {PL_INPUT_PIN_Y, PL_INTENT_TAG_SHORTCUT_Y},
 };
+
+#define PL_INPUT_PIN_COUNT (sizeof(PINS) / sizeof(PINS[0]))
 
 // Per-pin 8-sample shift register: bit 0 (LSB) is the most recent raw
 // sample, 1 = released (line high, since these are active-low with a pull-

@@ -6,25 +6,31 @@
 // CASET/RASET ends inclusive). See st7789.c for the fix-by-fix commentary
 // carried over from that spike.
 //
-// Pins per CLAUDE.md (Waveshare Pico-LCD-1.3):
+// Pins come from board.h. Default board (Waveshare Pico-LCD-1.3):
 //   GP8 DC, GP9 CS, GP10 SCK, GP11 MOSI, GP12 RST, GP13 BL.
+// Custom board (PICO_BOARD=pico_link_hw): GP29 CS, GP30 SCK, GP31 MOSI,
+// GP32 DC, GP33 RST, GP34 BL -- same spi1 instance. The command sequence,
+// MADCTL, INVON and the 240x240 size below are still the Waveshare panel's;
+// the custom board's 240x320 CFAF240320A0-024SN has not been brought up with
+// this driver (no panel fitted yet).
 #ifndef PICO_LINK_ST7789_H
 #define PICO_LINK_ST7789_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "board.h"
 #include "hardware/spi.h"
 
 #define ST7789_WIDTH 240
 #define ST7789_HEIGHT 240
 
-#define ST7789_PIN_DC 8
-#define ST7789_PIN_CS 9
-#define ST7789_PIN_SCK 10
-#define ST7789_PIN_MOSI 11
-#define ST7789_PIN_RST 12
-#define ST7789_PIN_BL 13
+#define ST7789_PIN_DC PL_BOARD_LCD_PIN_DC
+#define ST7789_PIN_CS PL_BOARD_LCD_PIN_CS
+#define ST7789_PIN_SCK PL_BOARD_LCD_PIN_SCK
+#define ST7789_PIN_MOSI PL_BOARD_LCD_PIN_MOSI
+#define ST7789_PIN_RST PL_BOARD_LCD_PIN_RST
+#define ST7789_PIN_BL PL_BOARD_LCD_PIN_BL
 
 // CS framing is confirmed on this board (pico-link-cz0.2/pico-link-14l) --
 // the earlier white screen at 20MHz predated the CS-held-low-across-

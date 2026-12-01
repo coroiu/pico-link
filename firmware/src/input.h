@@ -14,21 +14,30 @@
 
 #include <stddef.h>
 
+#include "board.h"
 #include "pico_link_ui.h"
 
+// Pin numbers come from board.h. The custom board (PICO_BOARD=pico_link_hw)
+// has no joystick: its encoder push takes the joystick press's place
+// (Select) and the UP/DOWN/LEFT/RIGHT/PRESS names do not exist there.
+#if PL_BOARD_HAS_DPAD
 // Joystick.
-#define PL_INPUT_PIN_UP 2
-#define PL_INPUT_PIN_DOWN 18
-#define PL_INPUT_PIN_LEFT 16
-#define PL_INPUT_PIN_RIGHT 20
-#define PL_INPUT_PIN_PRESS 3
+#define PL_INPUT_PIN_UP PL_BOARD_INPUT_PIN_UP
+#define PL_INPUT_PIN_DOWN PL_BOARD_INPUT_PIN_DOWN
+#define PL_INPUT_PIN_LEFT PL_BOARD_INPUT_PIN_LEFT
+#define PL_INPUT_PIN_RIGHT PL_BOARD_INPUT_PIN_RIGHT
+#define PL_INPUT_PIN_PRESS PL_BOARD_INPUT_PIN_PRESS
+#else
+// Rotary encoder push switch. Rotation is not decoded yet.
+#define PL_INPUT_PIN_ENC_SW PL_BOARD_INPUT_PIN_ENC_SW
+#endif
 // Buttons A/B/X/Y.
-#define PL_INPUT_PIN_A 15
-#define PL_INPUT_PIN_B 17
-#define PL_INPUT_PIN_X 19
-#define PL_INPUT_PIN_Y 21
+#define PL_INPUT_PIN_A PL_BOARD_INPUT_PIN_A
+#define PL_INPUT_PIN_B PL_BOARD_INPUT_PIN_B
+#define PL_INPUT_PIN_X PL_BOARD_INPUT_PIN_X
+#define PL_INPUT_PIN_Y PL_BOARD_INPUT_PIN_Y
 
-// Configures all 9 GPIOs as inputs with internal pull-ups and starts a
+// Configures all input GPIOs (9 on the default board, 5 on the custom one) as inputs with internal pull-ups and starts a
 // pico-sdk repeating timer that samples and debounces them every ~1ms in
 // hardware IRQ context, independent of the caller's own loop rate (see
 // pico-link-5am -- sampling used to be driven from the superloop, which
