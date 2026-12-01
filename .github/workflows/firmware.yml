@@ -45,7 +45,11 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: pico-sdk 2.1.1 builds pioasm with the host
+    # compiler, and it lacks an #include <cstdint> that ubuntu-26.04's GCC 15
+    # requires. The firmware itself uses the Arm toolchain pinned above. When
+    # changing this image, change it in the two host-binary cache keys below too.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -87,14 +91,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: ui-ffi-thumbv8m
+          key: ui-ffi-thumbv8m-ubuntu-24.04
 
       - name: Cache cbindgen
         id: cache-cbindgen
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cbindgen
-          key: cbindgen-${{ env.CBINDGEN_VERSION }}-${{ runner.os }}
+          key: cbindgen-${{ env.CBINDGEN_VERSION }}-ubuntu-24.04
 
       - name: Install cbindgen
         if: steps.cache-cbindgen.outputs.cache-hit != 'true'
