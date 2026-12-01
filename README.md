@@ -114,6 +114,31 @@ cmake --build firmware/build -j
 Hold **BOOTSEL** while plugging the board in and copy
 `firmware/build/pico_link.uf2` onto the `RP2350` drive.
 
+That builds for the Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3. To build
+for the custom board ([pico-link-hw](https://github.com/coroiu/pico-link-hw)),
+pass `PICO_BOARD` in a separate build directory:
+
+```sh
+cmake -S firmware -B firmware/build-hw -DCMAKE_BUILD_TYPE=Release -DPICO_BOARD=pico_link_hw
+cmake --build firmware/build-hw -j
+```
+
+The custom-board build boots, drives the display pins and reads the encoder
+push and A/B/X/Y, but has no Bluetooth yet (it has no CYW43; the ESP32
+coprocessor is not supported yet), does not decode encoder rotation, and
+still drives its 240x320 panel as the 240x240 Waveshare one. Pin map and
+details: `firmware/src/board.h`.
+
+The custom board's BOOTSEL and RESET buttons face into the PCB, so it has
+these ways back into the USB bootloader:
+
+- `picotool reboot -f -u` (USB working, firmware running)
+- hold **X+Y** for about 2-3 s (firmware running)
+- hold the **encoder knob** while plugging in USB (or across any reset). It
+  is checked before the clocks, USB or display start, so it also works for an
+  image that hangs during boot. The knob must stay pressed for the whole
+  check (a few ms to ~50 ms), so a bounce or a glitch does not trigger it.
+
 ### Desktop emulator
 
 The UI runs on the desktop too, so it can be developed with no hardware:

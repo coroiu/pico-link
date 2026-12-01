@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.13)
 
-# Board must be set before the SDK import.
+# Board must be set before the SDK import. PICO_BOARD is THE board flag:
+#   (default)                  pimoroni_pico_plus2_w_rp2350 -- Pimoroni Pico
+#                              Plus 2 W + Waveshare Pico-LCD-1.3
+#   -DPICO_BOARD=pico_link_hw  the custom board (github.com/coroiu/pico-link-hw),
+#                              header in boards/pico_link_hw.h
+# Use a separate build directory per board. The C side keys its pin map on
+# the board header's detection macro (src/board.h).
 set(PICO_BOARD pimoroni_pico_plus2_w_rp2350 CACHE STRING "Board type")
+list(APPEND PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards)
 
 include(pico_sdk_import.cmake)
 
@@ -112,6 +119,38 @@ if(_pl_patch6_pos EQUAL -1)
         "See firmware/sdk-patches/README.md (patch 06).")
 endif()
 message(STATUS "pico-link: vendored SDK patch 06 (audio_device.c FIFO shortfall counter) is applied")
+# ---------------------------------------------------------------------------
+
+# --- Board capabilities ------------------------------------------------------
+# The Bluetooth stack is reached through the CYW43 radio (pico_cyw43_arch +
+# pico_btstack_cyw43). The custom board has no CYW43 -- its Bluetooth will be
+# an ESP32 over UART, not implemented yet -- and on it the Pico 2 W radio
+# pins (GPIO23/24/25/29) are an encoder line, two buttons and the LCD chip
+# select. So for a board without CYW43: the cyw43 libraries are not linked at
+# all (pico-sdk does not even define them when the board header lacks
+# PICO_CYW43_SUPPORTED), and PL_DIAG_SKIP_BT is forced on so main.c never
+# runs the Bluetooth bring-up. main.c #errors if that ever gets bypassed.
+if(PICO_BOARD STREQUAL "pico_link_hw")
+    if(PICO_CYW43_SUPPORTED)
+        message(FATAL_ERROR "pico-link: PICO_BOARD=pico_link_hw must not have PICO_CYW43_SUPPORTED set")
+    endif()
+    set(PL_BOARD_HAS_CYW43 OFF)
+elseif(PICO_CYW43_SUPPORTED AND PICO_PLATFORM MATCHES "^rp2350")
+    set(PL_BOARD_HAS_CYW43 ON)
+else()
+    message(FATAL_ERROR
+        "pico-link: PICO_BOARD=${PICO_BOARD} is neither pico_link_hw nor an RP2350 CYW43 board. "
+        "src/board.h only has pin maps for pico_link_hw and the Pico form factor "
+        "(Pimoroni Pico Plus 2 W / Pico 2 W + Waveshare Pico-LCD-1.3).")
+endif()
+if(PL_BOARD_HAS_CYW43)
+    set(PL_LIB_BTSTACK_CYW43 pico_btstack_cyw43)
+    set(PL_LIB_CYW43_ARCH pico_cyw43_arch_threadsafe_background)
+else()
+    set(PL_LIB_BTSTACK_CYW43 "")
+    set(PL_LIB_CYW43_ARCH "")
+endif()
+message(STATUS "pico-link: PICO_BOARD=${PICO_BOARD}, CYW43 radio: ${PL_BOARD_HAS_CYW43}")
 # ---------------------------------------------------------------------------
 
 # Bead pico-link-cd3: debug-only NavIntent injection over the CDC console,
@@ -334,6 +373,13 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+if(PICO_BOARD STREQUAL "pico_link_hw")
+    # Custom board only: pre-main() runtime init hook -- safe states for the
+    # PSRAM chip select and the ESP32 straps, and "encoder knob held at
+    # power-up -> USB bootloader" (bead pico-link-rcvf). See the file.
+    target_sources(pico_link PRIVATE src/board_early_init.c)
+endif()
+
 if(PL_WATCHDOG)
     # Rollout step 6 (design doc): observe-only first flash. pl_wdt_service()
     # feeds unconditionally and only REPORTS staleness -- never trips a
@@ -516,8 +562,12 @@ endif()
 if(PL_DIAG_LDAC_BENCH)
     target_compile_definitions(pico_link PRIVATE PL_DIAG_LDAC_BENCH=1)
 endif()
-if(PL_DIAG_SKIP_BT)
+if(PL_DIAG_SKIP_BT OR NOT PL_BOARD_HAS_CYW43)
+    # Forced for a board without CYW43 -- see "Board capabilities" above.
+    set(PL_BT_SKIPPED ON)
     target_compile_definitions(pico_link PRIVATE PL_DIAG_SKIP_BT=1)
+else()
+    set(PL_BT_SKIPPED OFF)
 endif()
 if(PL_DIAG_WINDOW_TEST)
     target_compile_definitions(pico_link PRIVATE PL_DIAG_WINDOW_TEST=1)
@@ -581,7 +631,8 @@ target_link_libraries(pico_link
     # (see bt.c's module doc). pico_btstack_cyw43 pulls in
     # pico_btstack_hci_transport_cyw43 and pico_btstack_base transitively.
     pico_btstack_classic
-    pico_btstack_cyw43
+    # Empty on a board without CYW43 -- see "Board capabilities" above.
+    ${PL_LIB_BTSTACK_CYW43}
     # Bead pico-link-cz0.6 (M5 persistence): pico_flash_bank_instance() --
     # links pico_flash transitively. btstack_tlv_flash_bank.c and
     # btstack_link_key_db_tlv.c are already compiled into
@@ -599,7 +650,8 @@ target_link_libraries(pico_link
     # pico-link-cz0.5.6 (LDAC L3) adds the real A2DP codec row
     # (src/codec_ldac.c) on top of the same library.
     pl_ldac_enc
-    pico_cyw43_arch_threadsafe_background
+    # Empty on a board without CYW43 -- see "Board capabilities" above.
+    ${PL_LIB_CYW43_ARCH}
     # M3: link the MARKED tinyusb_device target (not just the
     # tinyusb_device_unmarked that pico_enable_stdio_usb pulls in on its
     # own) -- this is what sets the LIB_TINYUSB_DEVICE=1 compile definition
@@ -642,6 +694,12 @@ add_custom_command(TARGET pico_link POST_BUILD
 # kernel -- see cmake/check_dsp_not_in_flash.cmake's own header comment
 # for why this needs no archive cross-reference the way the libldac check
 # does.
+#
+# Skipped when Bluetooth is skipped (PL_DIAG_SKIP_BT, forced for a board
+# without CYW43): core1 is never launched then, so the linker drops every
+# pl_dsp_rt_* function and the check would fail on "zero symbols found"
+# with nothing left to check.
+if(NOT PL_BT_SKIPPED)
 add_custom_command(TARGET pico_link POST_BUILD
     COMMAND ${CMAKE_COMMAND}
         -DELF_FILE=$<TARGET_FILE:pico_link>
@@ -650,3 +708,4 @@ add_custom_command(TARGET pico_link POST_BUILD
     COMMENT "pico-link-ryw.1: verifying the DSP realtime kernel is not resident in flash"
     VERBATIM
 )
+endif()

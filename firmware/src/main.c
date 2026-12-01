@@ -21,8 +21,19 @@
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/bootrom.h"
-#include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
+
+#include "board.h"
+#if PL_BOARD_HAS_CYW43
+#include "pico/cyw43_arch.h"
+#elif !defined(PL_DIAG_SKIP_BT)
+// The Bluetooth path below starts with cyw43_arch_init(). A board without a
+// CYW43 (PICO_BOARD=pico_link_hw) must never reach it: on that board the Pico
+// 2 W radio pins (GPIO23/24/25/29) are an encoder line, two buttons and the
+// LCD chip select. firmware/CMakeLists.txt forces PL_DIAG_SKIP_BT for such
+// boards; this catches any build that gets around that.
+#error "This board has no CYW43 radio: build with PL_DIAG_SKIP_BT (CMake forces it for PICO_BOARD=pico_link_hw)"
+#endif
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -172,7 +183,7 @@ int main(void) {
     sleep_ms(1500);
 
     pl_log("\r\n=== pico_link firmware boot ===\r\n");
-    pl_log("board: pimoroni_pico_plus2_w_rp2350\r\n");
+    pl_log("board: " PL_BOARD_NAME "\r\n");
     pl_log("pico-sdk owns main(); ui-ffi (Rust core) linked in over FFI.\r\n");
 
     // Bead pico-link-ufh: classify *why* the board booted (power-on vs. an
@@ -518,7 +529,11 @@ int main(void) {
     pl_log("pl_a2dp_launch_core1 OK -- LDAC encoder running on core1\r\n");
 #endif
 #else
+#if PL_BOARD_HAS_CYW43
     pl_log("PL_DIAG_SKIP_BT set -- skipping cyw43_arch_init/pl_bt_init\r\n");
+#else
+    pl_log("no CYW43 on this board -- Bluetooth (ESP32 HCI) not implemented, BT skipped\r\n");
+#endif
 #endif
 
     // Bead pico-link-ufh: arm the hardware watchdog + software supervisor.

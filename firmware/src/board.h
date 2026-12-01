@@ -1,0 +1,96 @@
+// Per-board pin map and capabilities. The board is chosen at compile time by
+// PICO_BOARD (firmware/CMakeLists.txt); each pico-sdk board header defines a
+// detection macro, which this file keys on:
+//
+//   default, PICO_BOARD=pimoroni_pico_plus2_w_rp2350 (or any other CYW43
+//   board with the same Pico form factor, e.g. pico2_w):
+//     Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3 (240x240 ST7789,
+//     5-way joystick, A/B/X/Y).
+//
+//   PICO_BOARD=pico_link_hw (PICO_LINK_HW, firmware/boards/pico_link_hw.h):
+//     the custom board, github.com/coroiu/pico-link-hw. Pins are copied from
+//     that repository's firmware/src/board_pins.h, which was read from the
+//     KiCad netlist and exercised on the first assembled board (all but the
+//     display). No CYW43: Bluetooth will come from the ESP32 over UART1 (not
+//     implemented), so this build runs with PL_DIAG_SKIP_BT forced on.
+//
+// Only the pins the firmware actually drives or reads are given PL_BOARD_*
+// names; the rest of the custom board's map is listed for reference so that
+// nobody repurposes a pin that is an output of another part.
+#ifndef PICO_LINK_BOARD_H
+#define PICO_LINK_BOARD_H
+
+// Pulls in pico-sdk's generated config, which includes the board header that
+// defines (or not) PICO_LINK_HW. Without it the #if below would silently fall
+// through to the default board.
+#include "pico.h"
+
+#if defined(PICO_LINK_HW)
+
+#define PL_BOARD_NAME "pico_link_hw"
+#define PL_BOARD_HAS_CYW43 0
+// Rotary encoder push + A/B/X/Y; no joystick. Encoder rotation (GPIO22/23)
+// is not decoded yet, so there is no Up/Down input on this board.
+#define PL_BOARD_HAS_DPAD 0
+
+// Display J501, ST7789V in 4-wire SPI mode. GPIO30/31 are SPI1 SCK/TX in the
+// RP2350 function table (same instance, spi1, as the default board);
+// CS/DC/RST are plain SIO outputs, BL is PWM slice 9 channel A.
+#define PL_BOARD_LCD_PIN_CS 29   // panel CS
+#define PL_BOARD_LCD_PIN_SCK 30  // panel "RS" pin = SCL in SPI mode
+#define PL_BOARD_LCD_PIN_MOSI 31 // panel SDA
+#define PL_BOARD_LCD_PIN_DC 32   // panel "WR" pin = D/C in 4-wire SPI
+#define PL_BOARD_LCD_PIN_RST 33  // panel RESET, active low
+#define PL_BOARD_LCD_PIN_BL 34   // U501 AP3031 CTRL, high = on
+
+// Inputs: all active low (switch to GND), external pull-ups R303-R309.
+#define PL_BOARD_INPUT_PIN_ENC_SW 28 // encoder push switch (SW303 S2)
+#define PL_BOARD_INPUT_PIN_A 24      // SW305
+#define PL_BOARD_INPUT_PIN_B 25      // SW306
+#define PL_BOARD_INPUT_PIN_X 26      // SW307
+#define PL_BOARD_INPUT_PIN_Y 27      // SW308
+
+// Driven once at boot to a safe state (main.c, pl_board_safe_pins_init),
+// otherwise untouched:
+#define PL_BOARD_PIN_PSRAM_CS 47 // U103 CS (QMI CS1); only a 100k pull-up (R105)
+#define PL_BOARD_PIN_ESP_EN 20    // ESP32 EN, R201 10k pull-up; open-drain use only
+#define PL_BOARD_PIN_ESP_BOOT0 21 // ESP32 IO0, R202 10k pull-up; open-drain use only
+
+// Reference only -- NOT touched by this firmware yet:
+//   GPIO0  -> ESP32 RXD0 (uart0 TX)        GPIO1  <- ESP32 TXD0 (ESP32 drives)
+//   GPIO4  -> ESP32 IO18 HCI RX (uart1 TX) GPIO5  <- ESP32 IO5 HCI TX (ESP32 drives)
+//   GPIO6  <- ESP32 IO19 HCI RTS (ESP32 drives, uart1 CTS)
+//   GPIO7  -> ESP32 IO23 HCI CTS (uart1 RTS)
+//   GPIO22/23  encoder A/B (switch to GND, external pull-ups)
+//   GPIO40/41  USB-C CC1/CC2 sense through 10k (ADC0/ADC1)
+//   GPIO2/3, 8-19, 35-39, 42-46: not connected
+
+#else // default: Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3
+
+#define PL_BOARD_NAME "pimoroni_pico_plus2_w_rp2350"
+#define PL_BOARD_HAS_CYW43 1
+#define PL_BOARD_HAS_DPAD 1
+
+// Waveshare Pico-LCD-1.3, ST7789 on spi1.
+#define PL_BOARD_LCD_PIN_DC 8
+#define PL_BOARD_LCD_PIN_CS 9
+#define PL_BOARD_LCD_PIN_SCK 10
+#define PL_BOARD_LCD_PIN_MOSI 11
+#define PL_BOARD_LCD_PIN_RST 12
+#define PL_BOARD_LCD_PIN_BL 13
+
+// Joystick.
+#define PL_BOARD_INPUT_PIN_UP 2
+#define PL_BOARD_INPUT_PIN_DOWN 18
+#define PL_BOARD_INPUT_PIN_LEFT 16
+#define PL_BOARD_INPUT_PIN_RIGHT 20
+#define PL_BOARD_INPUT_PIN_PRESS 3
+// Buttons A/B/X/Y.
+#define PL_BOARD_INPUT_PIN_A 15
+#define PL_BOARD_INPUT_PIN_B 17
+#define PL_BOARD_INPUT_PIN_X 19
+#define PL_BOARD_INPUT_PIN_Y 21
+
+#endif
+
+#endif // PICO_LINK_BOARD_H
