@@ -34,7 +34,7 @@ export function computeBanner(snapshot: HomeSnapshot): HomeBanner | null {
   if (!snapshot.linkConnected || !snapshot.volumePresent) return null;
 
   if (snapshot.volumeMuted) {
-    return snapshot.volumeSource === "host" ? { text: "MUTED  Unmute on Mac", tone: "warn" } : { text: "MUTED", tone: "warn" };
+    return snapshot.volumeSource === "host" ? { text: "MUTED  Unmute on host", tone: "warn" } : { text: "MUTED", tone: "warn" };
   }
 
   if (volumeToPercent(snapshot.volumeLevel) === 0) {

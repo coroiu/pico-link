@@ -34,7 +34,7 @@ describe("computeBanner", () => {
 
   it("MUTED (host) outranks a simultaneous VOLUME 0 reading", () => {
     const banner = computeBanner(connected({ volumeMuted: true, volumeSource: "host", volumeLevel: 0 }));
-    expect(banner).toEqual({ text: "MUTED  Unmute on Mac", tone: "warn" });
+    expect(banner).toEqual({ text: "MUTED  Unmute on host", tone: "warn" });
   });
 
   it("MUTED from a non-host source has no remedy text", () => {

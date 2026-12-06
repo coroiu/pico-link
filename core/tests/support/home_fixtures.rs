@@ -220,7 +220,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[5]);
 
     // --- VT6: MUTED from the host -- title bar reads amber "MUTE", banner
-    // reads "MUTED  Unmute on Mac" (the source-selected remedy that
+    // reads "MUTED  Unmute on host" (the source-selected remedy that
     // replaces the old, defective "Press Up to raise" string -- bead
     // pico-link-31ey; the exact wording is trimmed slightly from the
     // design doc's literal string -- see `HeroStatusView::render`'s banner
