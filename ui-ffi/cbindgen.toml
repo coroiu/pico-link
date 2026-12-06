@@ -32,6 +32,9 @@ prefix = ""
 include = [
     "PlUi",
     "PlIntent",
+    "PlHeapStats",
+    "PL_HEAP_STATS_VERSION",
+    "PL_UI_HEAP_NONFB_MIN",
     "PlIntentTag",
     "PlLinkState",
     "PlDiscoveryState",
