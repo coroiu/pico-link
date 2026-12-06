@@ -7,6 +7,8 @@ name = "pico-link-helper"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
 description = "Optional host helper: feeds now-playing metadata and art to the Pico Link device over iface 7"
 
 [dependencies]

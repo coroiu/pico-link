@@ -203,3 +203,32 @@ fn playing_app_beats_paused_app_and_stopped_is_none() {
     let p = s3.poll().unwrap();
     assert_eq!((p.playback, p.rate_permille, p.position_ms), (Playback::Paused, 0, Some(1000)));
 }
+
+#[test]
+fn adapter_lookup_order_is_env_then_libexec_then_app_support() {
+    let c = adapter_candidates(Some("/env/dir"), Some(Path::new("/opt/pl/bin/pico-link-helper")), Some("/Users/a"));
+    assert_eq!(c, vec![PathBuf::from("/env/dir"), PathBuf::from("/opt/pl/bin/../libexec/mediaremote-adapter"), PathBuf::from("/Users/a/Library/Application Support/pico-link-helper/mediaremote-adapter")]);
+    assert_eq!(adapter_candidates(None, None, None), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn select_in_takes_first_complete_candidate() {
+    let root = std::env::temp_dir().join(format!("plh-cands-{}", std::process::id()));
+    let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
+    for d in [&b, &c] {
+        let p = AdapterPaths::in_dir(d);
+        std::fs::create_dir_all(&p.framework).unwrap();
+        std::fs::write(&p.script, "").unwrap();
+        std::fs::write(&p.test_client, "").unwrap();
+    }
+    let mut f = Fake { calls: Rc::default(), replies: vec![(PERL, Ok((true, vec![], "")))], seq: vec![] };
+    let (_, p) = select_in(&mut f, None, &[a, b.clone(), c]);
+    assert_eq!(p.unwrap(), AdapterPaths::in_dir(&b));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn adapter_pin_matches_the_fetch_script() {
+    let script = include_str!("../../macos/fetch-mediaremote-adapter.sh");
+    assert!(script.contains(&format!("PIN={ADAPTER_PIN}")));
+}
