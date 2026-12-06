@@ -4951,11 +4951,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past PresetStoreLoaded = 23, the highest legal PlEventTag
-            // as of bead pico-link-ryw.5 -- moved from 21 (one past the
-            // previous highest, AbrFloorLoaded = 20) when this bead added
-            // tags 21-23.
-            tag: 25,
+            // One past the highest legal PlEventTag (RemoteLinkUp = 25 as of
+            // bead pico-link-sqht). Derived so adding a tag cannot silently
+            // make this "invalid" value valid.
+            tag: PlEventTag::RemoteLinkUp as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
