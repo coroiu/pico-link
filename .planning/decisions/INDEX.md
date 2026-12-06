@@ -17,3 +17,4 @@ Superseded entries are marked Deprecated, never deleted.
 | 2026-09-26 | [The web companion is an optional power tool](2026-09-26-web-companion-is-an-optional-power-tool.md) | Accepted |
 | 2026-12-06 | [Now-playing comes from an optional cross-platform host helper](2026-12-06-optional-host-helper-for-now-playing.md) | Accepted |
 | 2026-12-06 | [Panel faces: the widget's area is the only layout input; pin-and-stretch, no virtual pixels](2026-12-06-panel-faces-pin-and-stretch.md) | Accepted (designed, not yet implemented). Extends 2026-08-11 |
+| 2026-12-06 | [Now-playing gets its own zero-endpoint USB interface (iface 7), not new iface-6 requests](2026-12-06-now-playing-own-usb-interface.md) | Proposed (amends the iface-6 wording of the host-helper ADR) |
