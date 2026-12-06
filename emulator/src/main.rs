@@ -9,7 +9,8 @@
 //! Windowed (default): `cargo run --bin desktop --target <host-triple>`
 //!
 //! Headless: `cargo run --bin desktop --target <host-triple> -- --headless
-//! [--dump-png PATH] [--frames N]`. `--dump-png` writes the framebuffer as
+//! [--dump-png PATH] [--frames N]`. All modes take `--panel WxH` (`240x240`
+//! default, or `320x240`).. `--dump-png` writes the framebuffer as
 //! a PNG after `N` frames (default 1) and exits — the fast path for
 //! automated/agent verification. Without `--dump-png`, headless mode runs
 //! the loop until an HTTP shutdown, driven entirely over HTTP: `POST
@@ -36,12 +37,9 @@ use std::time::Duration;
 use pico_link_core::{run, App, DisplaySettings};
 use emulator::desktop::HttpServer;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
+use emulator::panel_arg::panel_from_args;
 use minifb::{Window, WindowOptions};
 
-/// Pico Plus 2 W + Waveshare Pico-LCD-1.3 panel geometry (Epic B2's
-/// 240x240 retarget). Previously 320x170 (the T-Embed reference panel).
-const WIDTH: u32 = 240;
-const HEIGHT: u32 = 240;
 const WINDOW_SCALE: u32 = 3;
 /// ~30fps: light on CPU for a background/agent-driven headless run.
 const FRAME_BUDGET: Duration = Duration::from_millis(33);
@@ -50,6 +48,9 @@ struct Args {
     headless: bool,
     dump_png: Option<String>,
     frames: u32,
+    /// `--panel WxH`; default 240x240 (Waveshare Pico-LCD-1.3).
+    width: u32,
+    height: u32,
 }
 
 fn parse_args() -> Args {
@@ -66,7 +67,11 @@ fn parse_args() -> Args {
         .and_then(|i| raw.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
-    Args { headless, dump_png, frames }
+    let (width, height) = panel_from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    Args { headless, dump_png, frames, width, height }
 }
 
 fn main() {
@@ -125,7 +130,7 @@ fn main() {
         }
     });
 
-    let mut app = App::new(WIDTH, HEIGHT);
+    let mut app = App::new(args.width, args.height);
     app.set_display_settings(display_settings);
 
     // The `PowerControl` capability, shared by both run modes the same way
@@ -143,7 +148,7 @@ fn main() {
         let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, power);
         run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout);
     } else {
-        run_windowed(&mut app, kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout);
+        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout);
     }
 
     println!("Emulator closed.");
@@ -167,7 +172,7 @@ fn run_headless(
             frame <= args.frames
         });
         surface_handle.lock().unwrap().save_png(path).expect("failed to save headless PNG");
-        println!("Wrote headless screenshot to {path} ({WIDTH}x{HEIGHT}, {} frame(s))", args.frames);
+        println!("Wrote headless screenshot to {path} ({}x{}, {} frame(s))", args.width, args.height, args.frames);
     } else {
         println!("Headless mode running. Drive it over HTTP: POST /api/input (NavIntent JSON), GET /api/screenshot (PNG).");
         run(platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || !shutdown_signal.load(Ordering::Relaxed));
@@ -176,6 +181,7 @@ fn run_headless(
 
 fn run_windowed(
     app: &mut App,
+    (width, height): (u32, u32),
     storage: FileStorage,
     shutdown_signal: &Arc<std::sync::atomic::AtomicBool>,
     power: RecordingPowerControl,
@@ -183,19 +189,19 @@ fn run_windowed(
     deep_sleep_timeout: Option<Duration>,
 ) {
     println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back)");
-    println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", WIDTH * WINDOW_SCALE, HEIGHT * WINDOW_SCALE);
+    println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
 
     let mut window = Window::new(
         "Pico Link - Desktop Emulator",
-        (WIDTH * WINDOW_SCALE) as usize,
-        (HEIGHT * WINDOW_SCALE) as usize,
+        (width * WINDOW_SCALE) as usize,
+        (height * WINDOW_SCALE) as usize,
         WindowOptions::default(),
     )
     .unwrap_or_else(|e| panic!("Unable to create window: {e}"));
     window.set_target_fps(60);
     let window = Rc::new(RefCell::new(window));
 
-    let display = MinifbSurface::new(Rc::clone(&window), WIDTH, HEIGHT, WINDOW_SCALE);
+    let display = MinifbSurface::new(Rc::clone(&window), width, height, WINDOW_SCALE);
     let input = WindowedInput::new(Rc::clone(&window));
     let mut platform = HostPlatform::new(display, input, storage, power);
 
