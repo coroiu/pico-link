@@ -78,3 +78,9 @@ Builds: A2 = `-DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TEST=ON` (second build also `PL_NP
 - iface 6: no EACCES now. pl_telemetry GET_INFO ok (info_ver 2, import 1, telemetry 1, page_mask 0x1); pl_eq_ops list read the library (e.g. WH-1000XM3 preset 2 connected, EDIFIER M60 preset 8). First read right after boot said "not ready (no snapshot published)", a later read succeeded.
 - Fake track 'Everything In Its Right Place' / Radiohead (251 s, pos 20, playing) plus 200 s heartbeat (1 s period): put ok/rej reached 204/0, status put_rejects 0 before and after. Art off in build D (art 0x0), so text only; art not tried.
 - The firmware logs nothing for idle-view tier, backlight changes or lease expiry (no such log lines), so engagement/lease clear is only visible on the panel (webcam not used).
+
+## Round 4 (cold boots, build D)
+
+Only ONE cold boot was observed; cycles 1 and 2 never happened inside the 150 s windows (replug started later than the poller), and my poller's CDC read for the one it caught failed with errno 5 (read too early after re-enumeration; a tooling error, fixed with a longer settle). The board was read afterwards:
+- Cold boot A: `psram: OK id 0D 5D 53 8MB 75MHz timing=0x60247202 smoke=pass init=2824us`; `wdt: boot reason = power-on / brown-out reset`; boot_seq=1; usb-np ready boot_id=a15997bf; CDC enumerated. Headphones had NOT reconnected during the 15 s read (a2dp codec=none). Interfaces 0-7 not re-read after this boot (device dropped before the check).
+- Cold boots B, C: not observed (poller saw no further unplug in 150 s).
