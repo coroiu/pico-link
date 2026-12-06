@@ -245,7 +245,7 @@ fn full_round_trip_export_download_upload_plan_apply() {
     // Idempotent: the same file again produces no writes and completes at once.
     upload(&mut b, &image);
     let p2 = plan(&mut b);
-    assert_eq!(&p2.payload[..9], &[0, 0, 2, 0, 2, 2, 0, 0, 2], "no creates, nothing changed");
+    assert_eq!(&p2.payload[..9], &[0, 0, 0, 0, 0, 2, 0, 0, 2], "nothing to create or change (keyless still needs pairing)");
     ok(&mut b, HostOpCode::RestoreApply, &token(&p2));
     assert_eq!(b.poll_command(), None, "second apply queued nothing");
     assert_eq!(status(&mut b), [4, 0, 0, 0, 0, 0]);

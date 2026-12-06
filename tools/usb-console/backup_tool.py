@@ -25,6 +25,7 @@ Exit status: 0 ok, 1 device/protocol failure (including a partial restore),
 from __future__ import annotations
 
 import argparse
+import random
 import struct
 import sys
 import time
@@ -74,7 +75,9 @@ class ToolError(Exception):
     pass
 
 
-_seq = 0
+# Random start per process: a fixed start collides with the previous process's
+# last GET_OP_STATUS seq and reads a stale result as ours.
+_seq = random.SystemRandom().randrange(0, 255)
 
 
 def next_seq() -> int:
@@ -273,7 +276,7 @@ def cmd_selftest(_args) -> int:
     fx = Path(__file__).resolve().parents[2] / "fixtures" / "host_op"
     prep = (fx / "status-backup-prepare.bin").read_bytes()
     p = decode_prepare(prep[ops.OP_STATUS_HEADER_LEN:])
-    assert p == {"len": 0x138, "crc32": 0xDF1A4EF3, "backup_seq": 1}, p
+    assert p == {"len": 0x138, "crc32": 0x7FEACDAE, "backup_seq": 1}, p
     # RESTORE_BEGIN request fixture: header(4) + u16 len + u32 crc
     begin = (fx / "request-restore-begin.bin").read_bytes()
     assert begin[4:] == struct.pack("<HI", p["len"], p["crc32"]), begin.hex()

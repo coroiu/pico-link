@@ -307,7 +307,7 @@ fn encode_is_deterministic_and_round_trips() {
     assert_eq!(img.devices[1].addr, addr(0xF2));
     assert_eq!(img.devices[1].preset_source_id, 1);
     assert_eq!(img.devices[1].name, "Pixel Buds");
-    assert!(!img.devices[0].bonded_on_source);
+    assert!(img.devices[0].bonded_on_source && img.devices[1].bonded_on_source, "bonded flag exported from PairedDevice.bonded");
 }
 
 #[test]

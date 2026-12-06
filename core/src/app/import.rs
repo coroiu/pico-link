@@ -227,15 +227,40 @@ pub(crate) fn plan_import(bytes: &[u8], dest: &ImportDest<'_>) -> Result<ImportP
             Some(_) => DeviceDecision::UpdateKeyless,
         })
         .collect();
+    // Count only REAL differences, mirroring apply_import's skip rules, so an
+    // idempotent re-plan reports nothing to do.
+    let effects_overwrite = effects
+        .iter()
+        .filter(|(_, p)| find_effect_by_name(dest.presets, &p.name).and_then(|id| dest.presets.get(id)).is_some_and(|cur| cur.to_wire() != p.to_wire()))
+        .count();
+    let devices_update = image
+        .devices
+        .iter()
+        .filter(|d| {
+            let Some(cur) = dest.paired.iter().find(|p| p.addr == d.addr) else { return false };
+            let name_same = d.name.is_empty() || d.name == cur.name;
+            let q_same = d.ldac_quality == 0 || d.ldac_quality == cur.ldac_quality;
+            let preset_same = if d.preset_source_id == NO_PRESET_ID {
+                cur.preset_id == NO_PRESET_ID
+            } else {
+                effects
+                    .iter()
+                    .find(|(id, _)| *id == d.preset_source_id)
+                    .and_then(|(_, p)| find_effect_by_name(dest.presets, &p.name))
+                    .is_some_and(|id| id == cur.preset_id)
+            };
+            !(name_same && q_same && preset_same)
+        })
+        .count();
     let keyless = device_decision.iter().filter(|d| **d != DeviceDecision::UpdateBonded).count();
 
     Ok(ImportPlan {
         image_crc: crc32(bytes),
         settings_changed: settings_changed(&image, &dest.settings),
         effects_create: small(effect_creates),
-        effects_overwrite: small(effects.len() - effect_creates),
+        effects_overwrite: small(effects_overwrite),
         devices_new: small(device_new),
-        devices_update: small(image.devices.len() - device_new),
+        devices_update: small(devices_update),
         devices_need_pairing: small(keyless),
         skipped_unknown: u8::try_from(image.skipped_unknown).unwrap_or(u8::MAX),
         device_decision,
@@ -487,6 +512,24 @@ mod tests {
     }
 
     #[test]
+    fn plan_counts_only_real_differences() {
+        let (sp, sd) = source();
+        let bytes = image(&sp, &sd);
+        let (mut dp, mut dd) = source();
+        // Identical destination: nothing to do.
+        let p = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
+        assert_eq!((p.effects_overwrite, p.devices_update, p.settings_changed), (0, 0, 0));
+        // One effect and one device really differ.
+        let bright = find_effect_by_name(&dp, "Bright").unwrap();
+        let mut changed = dp.get(bright).unwrap().clone();
+        changed.eq_locked = !changed.eq_locked;
+        dp.update(bright, changed);
+        dd[1].ldac_quality = 2;
+        let p = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
+        assert_eq!((p.effects_overwrite, p.devices_update), (1, 1));
+    }
+
+    #[test]
     fn applying_twice_is_idempotent() {
         let (sp, sd) = source();
         let bytes = image(&sp, &sd);
@@ -505,6 +548,7 @@ mod tests {
 
         let plan2 = plan_import(&bytes, &dest(settings, &dp, &dd)).unwrap();
         assert_eq!((plan2.effects_create, plan2.devices_new, plan2.settings_changed), (0, 0, 0));
+        assert_eq!((plan2.effects_overwrite, plan2.devices_update), (0, 0), "identical re-plan has nothing to do");
         assert_eq!(plan2.device_decision, vec![DeviceDecision::UpdateKeyless; 2], "echoed imports are keyless until paired");
         let second = apply_import(&plan2, &settings, &mut dp, &dd).unwrap();
         echo(&second.commands, &mut dd, &mut seq);

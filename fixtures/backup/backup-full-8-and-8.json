@@ -1,6 +1,6 @@
 {
   "wire_len": 1086,
-  "crc32": 3194369031,
+  "crc32": 2581353619,
   "source_board": 1,
   "source_local_addr": "2C:CF:67:11:22:34",
   "fw_build": 4242,
@@ -21,13 +21,13 @@
     {"source_id": 8, "blob_hex": "0245666665637420370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}
   ],
   "devices": [
-    {"addr": "94:DB:56:54:7C:07", "name": "Buds 7", "mru_seq": 93, "ldac_quality": 4, "preset_source_id": 8, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:06", "name": "Buds 6", "mru_seq": 94, "ldac_quality": 3, "preset_source_id": 7, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:05", "name": "Buds 5", "mru_seq": 95, "ldac_quality": 2, "preset_source_id": 6, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:04", "name": "Buds 4", "mru_seq": 96, "ldac_quality": 1, "preset_source_id": 5, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:03", "name": "Buds 3", "mru_seq": 97, "ldac_quality": 4, "preset_source_id": 4, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:02", "name": "Buds 2", "mru_seq": 98, "ldac_quality": 3, "preset_source_id": 3, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:01", "name": "Buds 1", "mru_seq": 99, "ldac_quality": 2, "preset_source_id": 2, "bonded_on_source": false},
-    {"addr": "94:DB:56:54:7C:00", "name": "Buds 0", "mru_seq": 100, "ldac_quality": 1, "preset_source_id": 1, "bonded_on_source": false}
+    {"addr": "94:DB:56:54:7C:07", "name": "Buds 7", "mru_seq": 93, "ldac_quality": 4, "preset_source_id": 8, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:06", "name": "Buds 6", "mru_seq": 94, "ldac_quality": 3, "preset_source_id": 7, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:05", "name": "Buds 5", "mru_seq": 95, "ldac_quality": 2, "preset_source_id": 6, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:04", "name": "Buds 4", "mru_seq": 96, "ldac_quality": 1, "preset_source_id": 5, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:03", "name": "Buds 3", "mru_seq": 97, "ldac_quality": 4, "preset_source_id": 4, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:02", "name": "Buds 2", "mru_seq": 98, "ldac_quality": 3, "preset_source_id": 3, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:01", "name": "Buds 1", "mru_seq": 99, "ldac_quality": 2, "preset_source_id": 2, "bonded_on_source": true},
+    {"addr": "94:DB:56:54:7C:00", "name": "Buds 0", "mru_seq": 100, "ldac_quality": 1, "preset_source_id": 1, "bonded_on_source": true}
   ]
 }
