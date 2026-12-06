@@ -30,6 +30,7 @@ impl App {
             Event::ConnectStepChanged(step, seq) => self.on_connect_step_changed(step, seq),
             Event::ConnectRetrying { attempt, seq } => self.on_connect_retrying(attempt, seq),
             Event::ConnectSucceeded { addr, degraded, seq } => self.on_connect_succeeded(addr, degraded, seq),
+            Event::RemoteLinkUp { addr } => self.on_remote_link_up(addr),
             Event::WizardAutoDismiss => self.on_wizard_auto_dismiss(),
             Event::CodecChanged(codec) => self.set_connected_codec(codec),
             Event::StoreLoaded { status } => self.on_store_loaded(status),
@@ -207,6 +208,7 @@ impl App {
         // success would, but touch nothing attempt/wizard-shaped: there is
         // no attempt to conclude, and forcing the wizard to `Succeeded`
         // here would pop open a success screen the user never asked for.
+        self.auto_reconnect.clear();
         if seq == 0 {
             self.commands.borrow_mut().push_back(Command::PersistDevice { addr });
             self.model.borrow_mut().connected_addr = Some(addr);
@@ -267,6 +269,8 @@ impl App {
         };
         if let Some((addr, name)) = auto_reconnect {
             radio_actions::connect(&self.model, &self.commands, addr, name, ConnectInitiator::AutoReconnect);
+            let now = self.now_us;
+            self.auto_reconnect.begin(addr, now);
         }
         self.mark_model_changed();
     }
@@ -362,6 +366,9 @@ impl App {
         {
             let mut model = self.model.borrow_mut();
             model.link_state = state;
+            if state == LinkState::Connected {
+                self.auto_reconnect.clear();
+            }
             if state != LinkState::Connected {
                 model.connected_codec = None;
                 // `connected_addr` follows the exact same lifecycle as
@@ -651,6 +658,7 @@ impl App {
             self.mark_model_changed();
             return;
         }
+        let auto_attempt = self.model.borrow().attempt.is_some_and(|a| a.initiator == ConnectInitiator::AutoReconnect);
         {
             let mut model = self.model.borrow_mut();
             // Design sec 13.5: conclude the radio-session record --
@@ -661,6 +669,10 @@ impl App {
             model.last_outcome = Some(ConnectOutcome { seq: concluded_seq, addr, result: ConnectOutcomeResult::Failed, reason: Some(reason) });
         }
         self.set_connecting(false);
+        if auto_attempt {
+            let outcome_seq = self.model.borrow().last_outcome.map_or(0, |o| o.seq);
+            self.auto_reconnect_attempt_failed(addr, reason, outcome_seq);
+        }
         // Phase 4/5 -> phase 6 (failure outcome). Unconditional (not
         // gated on the wizard currently being open/mid-connect): a stray
         // `ConnectFailed` with the wizard closed or already past this

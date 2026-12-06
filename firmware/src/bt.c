@@ -454,6 +454,17 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
     }
 }
 
+// Bead pico-link-sqht: an ACL came up (either direction). Core decides
+// whether it matters (a paired device paging us with no A2DP following).
+static void pl_bt_push_remote_link_up(const uint8_t *addr) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_REMOTE_LINK_UP,
+    };
+    memcpy(event.payload.remote_link_up.addr, addr, 6);
+    pl_bt_ring_push(event, NULL, 0);
+}
+
 // Bead pico-link-1v5: pushes Event::CodecChanged. `name`'s bytes are
 // copied by value into the PlEvent's own fixed-size buffer right here
 // (never stored as a pointer), so -- unlike
@@ -1103,6 +1114,7 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             // not turn scan off -- no ACL actually came up.
             if (status == 0) {
                 pl_bt_update_scan_mode();
+                pl_bt_push_remote_link_up(addr);
             }
             break;
         }

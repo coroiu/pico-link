@@ -57,6 +57,7 @@ mod model;
 pub mod now_playing;
 mod radio;
 mod radio_actions;
+mod reconnect;
 mod screen_id;
 mod screens;
 mod telemetry;
@@ -147,6 +148,8 @@ pub struct App {
     /// itself (the platform seam owns that); this is purely the latest
     /// value C has told it.
     now_us: u64,
+    /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
+    auto_reconnect: reconnect::AutoReconnect,
     /// The next instant, if any, at which some widget on the current
     /// screen says its own appearance would differ purely from elapsed
     /// time -- recomputed by every [`App::render`] call from
@@ -443,6 +446,7 @@ impl App {
             dirty: true,
             model,
             now_us: 0,
+            auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
             commands,
             wizard_phase,
@@ -1086,6 +1090,7 @@ impl App {
     /// same frame.
     pub fn tick(&mut self, now_us: u64) {
         self.now_us = now_us;
+        self.poll_auto_reconnect();
         if let Some(due) = self.next_redraw_at {
             if Instant::from_micros(now_us) >= due {
                 self.dirty = true;

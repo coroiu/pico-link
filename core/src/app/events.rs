@@ -502,6 +502,12 @@ pub enum Event {
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].
     NowPlayingSettingsLoaded { packed: u8 },
+    /// An ACL link to `addr` came up (bead `pico-link-sqht`) -- direction
+    /// unknown (C pushes it for every successful `CONNECTION_COMPLETE`).
+    /// `core` acts only when it is a paired device paging us with no connect
+    /// of ours in flight: if no A2DP link follows within a few seconds it
+    /// pages back (see `reconnect.rs`).
+    RemoteLinkUp { addr: [u8; 6] },
     /// One DSP effects preset the flash store holds -- bead
     /// `pico-link-ryw.5`, design sec 2.2/3.2. Pushed either at boot (C's
     /// `count` x this event ahead of [`Event::PresetStoreLoaded`], same

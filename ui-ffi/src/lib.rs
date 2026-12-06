@@ -1949,6 +1949,14 @@ pub struct PlPairedDeviceForgottenPayload {
     pub addr: [u8; 6],
 }
 
+/// [`PlEvent`]'s payload when `tag == PlEventTag::RemoteLinkUp` (bead
+/// `pico-link-sqht`): the peer's address, big-endian as BTstack reports it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlRemoteLinkUpPayload {
+    pub addr: [u8; 6],
+}
+
 /// Mirrors [`pico_link_core::app::FaultKey`]'s six ordinals exactly (design
 /// `.planning/design/2026-09-07-audio-fault-model.md` §3.1's catalogue
 /// table). Ordinals are **append-only forever** -- reordering this
@@ -2252,6 +2260,10 @@ pub enum PlEventTag {
     /// (`PL:S:4`) finished loading at boot. Purely additive, no
     /// [`PL_EVENT_ABI_VERSION`] bump. See [`PlNowPlayingSettingsPayload`].
     NowPlayingSettingsLoaded = 24,
+    /// Bead `pico-link-sqht`: an ACL link to a device came up (either
+    /// direction). Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
+    /// [`PlRemoteLinkUpPayload`].
+    RemoteLinkUp = 25,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2287,6 +2299,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             22 => Ok(PlEventTag::PresetDeleted),
             23 => Ok(PlEventTag::PresetStoreLoaded),
             24 => Ok(PlEventTag::NowPlayingSettingsLoaded),
+            25 => Ok(PlEventTag::RemoteLinkUp),
             _ => Err(()),
         }
     }
@@ -2316,6 +2329,8 @@ pub union PlEventPayload {
     /// Bead pico-link-4vb.6 (T2). See [`PlPairedDeviceForgottenPayload`]'s
     /// doc comment.
     pub paired_device_forgotten: PlPairedDeviceForgottenPayload,
+    /// Bead `pico-link-sqht`. See [`PlRemoteLinkUpPayload`].
+    pub remote_link_up: PlRemoteLinkUpPayload,
     // PlEventTag::PairedStoreFull has no payload of its own -- like
     // DevicesCleared/WizardAutoDismiss above, the union simply isn't read
     // for that tag, so no placeholder member is needed.
@@ -2604,6 +2619,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             Event::PairedDeviceForgotten { addr: payload.addr }
         }
         PlEventTag::PairedStoreFull => Event::PairedStoreFull,
+        PlEventTag::RemoteLinkUp => {
+            // SAFETY: `tag` says this union holds `remote_link_up`, a plain
+            // `[u8; 6]` with no validity invariant.
+            let payload = unsafe { event.payload.remote_link_up };
+            Event::RemoteLinkUp { addr: payload.addr }
+        }
         PlEventTag::LevelsChanged => {
             // SAFETY: `tag` says this union currently holds
             // `levels_changed`. Reading it is sound regardless of field
@@ -5623,6 +5644,7 @@ mod tests {
             PlEventTag::PresetDeleted,
             PlEventTag::PresetStoreLoaded,
             PlEventTag::NowPlayingSettingsLoaded,
+            PlEventTag::RemoteLinkUp,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5631,8 +5653,36 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(25u32).is_err());
+        assert!(PlEventTag::try_from(26u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_remote_link_up_and_arms_the_page_back() {
+        // Bead pico-link-sqht: tag 25 reaches core as Event::RemoteLinkUp.
+        let ui = new_ui();
+        let addr = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let mut name = [0u8; 32];
+        name[..2].copy_from_slice(b"XM");
+        let upsert = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0 } },
+        };
+        let up = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::RemoteLinkUp as u32,
+            payload: PlEventPayload { remote_link_up: PlRemoteLinkUpPayload { addr } },
+        };
+        unsafe {
+            pl_ui_push_event(ui, upsert);
+            pl_ui_push_event(ui, up);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            pl_ui_tick(ui, 6_000_000);
+            let cmd = pl_ui_poll_command(ui);
+            assert!(cmd.tag as u32 == PlCommandTag::Connect as u32, "page-back Connect expected after the grace");
+            pl_ui_destroy(ui);
+        }
     }
 
     #[test]
