@@ -64,3 +64,10 @@ jobs:
             --title "pico-link-helper $VERSION" \
             --notes "Draft: macOS universal helper tarball. Review, then publish." \
             "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/*.sha256
+      - name: Render Homebrew formula and attach it (the tap is updated by hand)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA="$(cut -d' ' -f1 "$RUNNER_TEMP/out/pico-link-helper-$VERSION-macos-universal.tar.gz.sha256")"
+          helper/dist/homebrew/render-formula.sh "$VERSION" "$SHA" "" "$RUNNER_TEMP/formula"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/formula/pico-link-helper.rb"
