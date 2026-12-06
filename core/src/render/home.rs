@@ -101,7 +101,7 @@ use crate::platform::Instant;
 
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
-use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource, OutLevelDisplay};
+use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
 use super::message::MessageView;
@@ -260,7 +260,7 @@ impl HomeView {
     /// has no interaction state of its own worth updating in place, so
     /// rebuilding it fresh each sync is simpler than a setter and no more
     /// expensive than the rebuild-on-every-event path it replaces).
-    fn project_hero(model: &BtModel, presets: &PresetStore) -> HeroStatusView {
+    fn project_hero(model: &BtModel, presets: &PresetStore, now: Instant) -> HeroStatusView {
         // `NO LINK` whenever there is no live codec (design section 15's
         // "absent, never frozen or faked" rule -- this covers Idle/
         // Scanning/Connecting alike, not just a bare disconnect),
@@ -359,7 +359,21 @@ impl HomeView {
             (name != "Off").then(|| alloc::format!("FX {name}"))
         });
         let hero = if let Some(line) = fx_line { hero.with_stat_line(line) } else { hero };
+        // Track block (bead `pico-link-24wp.4`): projected from the helper's
+        // now-playing model; `None` (no helper, no track, grace expired) is
+        // the pixel-identical-to-before state.
+        let np = &model.now_playing;
+        let track = np.block_visible(now).then(|| {
+            let (title, artist) = np.lines();
+            TrackBlock {
+                title: String::from(title.unwrap_or_default()),
+                artist: artist.map(String::from),
+                playing: np.play_state() == crate::app::now_playing::PlayState::Playing,
+                progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
+            }
+        });
         hero
+        .with_track(track)
         .with_volume(hero_volume)
         // The Home fault strip (design `.planning/design/2026-09-07-home-
         // fault-strip.md`, bead `pico-link-9eq2.3.3`) -- a straight field
@@ -390,7 +404,7 @@ impl HomeView {
         let (hero, link_state, discovering, connecting, connected_addr, fault_log) = {
             let snapshot = model.borrow();
             (
-                Self::project_hero(&snapshot, &presets.borrow()),
+                Self::project_hero(&snapshot, &presets.borrow(), now),
                 snapshot.link_state,
                 snapshot.discovering,
                 snapshot.connecting,
@@ -526,7 +540,7 @@ impl Widget for HomeView {
         self.connecting = model.connecting;
         self.connected_addr = model.connected_addr;
         self.fault_log = model.fault_log;
-        self.hero = Self::project_hero(&model, &self.presets.borrow());
+        self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now());
         drop(model);
         self.menu.sync(ctx);
     }

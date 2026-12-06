@@ -84,6 +84,13 @@ const HERO_SLOT_HEIGHT: i32 = 32;
 /// Gap (px) between the hero slot's bottom and the bitrate line —
 /// deliberately tight: hero + bitrate read as one unit (design doc
 /// section 4).
+///
+/// Bead `pico-link-24wp.4` (c) NOT applied: the premise (visible gap
+/// LDAC->bitrate 17px vs name->LDAC 11px) was measured on the np3 mock, whose
+/// hero sits 5px higher than the real face. Measured on the real render
+/// (02_connected_ldac, 240x240): name cap-bottom 40 -> LDAC top 57 = 16px
+/// blank; LDAC bottom 81 -> bitrate digit top 93 = 11px blank. The real gap
+/// is already the tighter one, so shifting the bitrate up would make it ~5px.
 const GAP_HERO_TO_BITRATE: i32 = 4;
 /// Width (px) of the bitrate's fixed, `BACKGROUND`-cleared slot. The
 /// original design rule right-aligned every number into a slot like this
@@ -106,6 +113,23 @@ const BANNER_TEXT_INSET: i32 = 12;
 /// doc section 4/7: absolute panel y 116. Fixed, not cursor-derived, so
 /// the banner's presence never moves the stat strip below it.
 const BANNER_TOP: i32 = 100;
+/// Track block geometry (design `2026-12-06-now-playing-ui.md` section 1.2). Same grid rule as the
+/// design: 6px ink inside a group, 12 between groups. The title shares the
+/// banner's rows (`BANNER_TOP`) -- the banner wins outright and hides the
+/// block.
+const TRACK_TITLE_TOP: i32 = BANNER_TOP;
+const TRACK_ARTIST_TOP: i32 = 116;
+const TRACK_BAR_TOP: i32 = 130;
+const TRACK_BAR_HEIGHT: u32 = 2;
+/// Text column for the track block: the fault strip's own name column.
+const TRACK_TEXT_X: i32 = FAULT_NAME_X;
+/// The progress bar has this many discrete steps, independent of the face
+/// width. Both the paint key and the draw quantise to it, so the key folds
+/// only what is drawn: at most one repaint per step (~1 per px at 240).
+const TRACK_BAR_STEPS: u32 = 120;
+/// Host says Playing but no PCM has reached the OUT meter for this long:
+/// the state glyph goes hollow ("the host thinks it plays; nothing arrives").
+pub(crate) const TRACK_NO_PCM_AFTER: Duration = Duration::from_secs(2);
 /// Stat strip's fixed top y (px, relative to `area.top_left.y`) — design
 /// doc section 4/7: absolute panel y 144. Fixed for the same reason as
 /// `BANNER_TOP`. As of the vertical OUT meter
@@ -113,6 +137,9 @@ const BANNER_TOP: i32 = 100;
 /// longer shared with the OUT meter — see [`HeroStatusView::render`]'s
 /// stat-strip comment for how that collision is resolved.
 const STAT_TOP: i32 = 128;
+/// FX line position while a track is present (even while a banner hides the
+/// track text, so dismissing the banner never moves it -- design 1.3/1.4).
+const STAT_TOP_WITH_TRACK: i32 = 144;
 /// Height (px) of the name row's own band, carved off `Edge::Top` before
 /// anything else (design section 3/4): `TOP_PADDING 12 + line_height(name)
 /// 16 + GAP_NAME_TO_HERO 12`. Derived, not a magic number — carving the
@@ -356,6 +383,48 @@ pub struct HeroVolume {
     pub source: HeroVolumeSource,
 }
 
+/// One Home track block's content -- already text-sanitised by
+/// [`crate::app::now_playing::NowPlaying`]; `None` on the view means no
+/// helper / no track / HOME BLOCK off, and Home is then pixel-identical to a
+/// build without the feature (bar the shared spacing change).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackBlock {
+    pub title: String,
+    pub artist: Option<String>,
+    /// `true` Playing, `false` Paused (or Stopped inside its grace window).
+    pub playing: bool,
+    /// `(position_ms, duration_ms)` as of the projection instant; `None`
+    /// omits the bar (streams, unknown position).
+    pub progress: Option<(u32, u32)>,
+}
+
+impl TrackBlock {
+    /// The bar's discrete step, `0..=TRACK_BAR_STEPS`.
+    fn bar_step(&self) -> Option<u32> {
+        let (pos, dur) = self.progress?;
+        if dur == 0 {
+            return None;
+        }
+        let step = u64::from(pos.min(dur)) * u64::from(TRACK_BAR_STEPS) / u64::from(dur);
+        Some(u32::try_from(step).unwrap_or(TRACK_BAR_STEPS))
+    }
+
+    /// Time until `bar_step` next increments, while Playing at rate 1.
+    fn until_next_step(&self) -> Option<Duration> {
+        if !self.playing {
+            return None;
+        }
+        let (pos, dur) = self.progress?;
+        let step = u64::from(self.bar_step()?);
+        if step >= u64::from(TRACK_BAR_STEPS) {
+            return None;
+        }
+        let next_at_ms = ((step + 1) * u64::from(dur)).div_ceil(u64::from(TRACK_BAR_STEPS));
+        let remaining = next_at_ms.saturating_sub(u64::from(pos)).max(20);
+        Some(Duration::from_millis(remaining))
+    }
+}
+
 /// Which persistent banner (if any) is currently showing — resolved by
 /// [`HeroStatusView::active_banner`] from `volume`/`CodecStatus::fallback`
 /// per the design's priority rule: **at most one banner, MUTED outranks
@@ -401,12 +470,14 @@ pub struct HeroStatusView {
     /// [`RenderCtx::now`] (design §6.3), never stored pre-computed --
     /// this field is the raw log, nothing more.
     fault_log: FaultLog,
+    /// The Home track block (bead `pico-link-24wp.4`), `None` = absent.
+    track: Option<TrackBlock>,
 }
 
 impl HeroStatusView {
     #[must_use]
     pub fn new(device_name: impl Into<String>, status: CodecStatus) -> Self {
-        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default() }
+        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None }
     }
 
     /// The live volume reading (design
@@ -466,6 +537,40 @@ impl HeroStatusView {
     pub fn with_fault_log(mut self, log: FaultLog) -> Self {
         self.fault_log = log;
         self
+    }
+
+    /// The Home track block (bead `pico-link-24wp.4`). `None` draws nothing
+    /// and leaves the FX line at its no-track row.
+    #[must_use]
+    pub fn with_track(mut self, track: Option<TrackBlock>) -> Self {
+        self.track = track;
+        self
+    }
+
+    /// The track block is drawn only while no banner is showing (the
+    /// banner wins outright, design 1.3).
+    fn track_shown(&self) -> Option<&TrackBlock> {
+        if self.active_banner().is_some() {
+            None
+        } else {
+            self.track.as_ref()
+        }
+    }
+
+    /// Whether the OUT meter has a live (fresh) reading at `now`.
+    fn meter_live(&self, now: Instant) -> bool {
+        self.out_level.as_ref().is_some_and(|level| now.saturating_duration_since(level.received_at) < OUT_LEVEL_STALE_AFTER)
+    }
+
+    /// Playing, but no PCM for [`TRACK_NO_PCM_AFTER`]: hollow state glyph.
+    fn track_hollow(&self, track: &TrackBlock, now: Instant) -> bool {
+        track.playing
+            && self.out_level.as_ref().map_or(true, |level| now.saturating_duration_since(level.received_at) >= TRACK_NO_PCM_AFTER)
+    }
+
+    /// Drawn bar step (`None` when no bar is drawn this frame).
+    fn bar_step_drawn(&self) -> Option<u32> {
+        self.track_shown().and_then(TrackBlock::bar_step)
     }
 
     /// Resolves the design's banner-priority rule (design
@@ -567,6 +672,27 @@ impl HeroStatusView {
         };
         let key = key.fold_opt_str(self.stat_line.as_deref());
 
+        // --- Track block (bead `pico-link-24wp.4`): folds only what is
+        // drawn. Presence moves the FX line; while a banner hides the text,
+        // only presence is folded. The bar STEP is deliberately NOT here
+        // (it is the bar's own sub-rect: see `paint_key` /
+        // `damage_region_key`), and time enters only as the quantised
+        // glyph state (hollow or not), never a timestamp. ---
+        let key = match (&self.track, self.track_shown()) {
+            (None, _) => key.fold(0),
+            (Some(_), None) => key.fold(1),
+            (Some(_), Some(track)) => {
+                let glyph = if !track.playing {
+                    1
+                } else if self.track_hollow(track, now) {
+                    2
+                } else {
+                    0
+                };
+                key.fold(2).fold_str(&track.title).fold_opt_str(track.artist.as_deref()).fold(glyph).fold(u64::from(track.bar_step().is_some()))
+            }
+        };
+
         // --- The Home fault strip's fold (design §6.5's rule, bead
         // `pico-link-9eq2.3.3`): folds ONLY the DERIVED, drawn state --
         // which key sits in each of up to 4 slots, its tier (Live/Recent
@@ -600,6 +726,21 @@ impl HeroStatusView {
         } else {
             key.fold(0)
         }
+    }
+
+    /// The track block's repaint schedule: the next bar step while Playing,
+    /// and the instant the glyph goes hollow (no PCM for
+    /// [`TRACK_NO_PCM_AFTER`]). Nothing scheduled when absent, paused or
+    /// hidden by a banner.
+    fn track_redraw_after(&self, now: Instant) -> Option<Duration> {
+        let track = self.track_shown()?;
+        let step = track.until_next_step();
+        let hollow = if track.playing && !self.track_hollow(track, now) {
+            self.out_level.as_ref().map(|level| (level.received_at + TRACK_NO_PCM_AFTER).saturating_duration_since(now))
+        } else {
+            None
+        };
+        [step, hollow].into_iter().flatten().min()
     }
 
     /// The Home fault strip's own repaint schedule (design §6.5):
@@ -657,6 +798,51 @@ fn meter_footprint(area: Rectangle) -> Rectangle {
     let (_name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
     let (strip, _hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
     Rectangle::new(Point::new(strip.top_left.x, area.top_left.y), Size::new(strip.size.width, area.size.height))
+}
+
+/// `hero_body` (everything left of the meter strip, below the name band)
+/// for a hero rendered into `area` -- the same carves `render` makes.
+fn hero_body_of(area: Rectangle) -> Rectangle {
+    let (_name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
+    let (_strip, hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
+    hero_body
+}
+
+/// The track progress bar's own rectangle (track + fill), the sub-rect
+/// `damage_hint` reports when only the bar moved.
+fn track_bar_rect(area: Rectangle) -> Rectangle {
+    let body = hero_body_of(area);
+    let width = (text_right_rule(body) - TRACK_TEXT_X).max(0) as u32;
+    Rectangle::new(Point::new(body.top_left.x + TRACK_TEXT_X, area.top_left.y + TRACK_BAR_TOP), Size::new(width, TRACK_BAR_HEIGHT))
+}
+
+/// Whether `inner` lies wholly inside `outer`.
+fn rect_within(inner: Rectangle, outer: Rectangle) -> bool {
+    inner.intersection(&outer) == inner
+}
+
+/// Draws the 8px state glyph at `top_left`: filled triangle (playing),
+/// outline triangle (hollow: the host plays but no PCM arrives), two bars
+/// (paused).
+fn draw_track_glyph(
+    target: &mut impl embedded_graphics::draw_target::DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565, Error = Infallible>,
+    top_left: Point,
+    playing: bool,
+    hollow: bool,
+    color: embedded_graphics::pixelcolor::Rgb565,
+) -> Result<(), Infallible> {
+    use embedded_graphics::primitives::Triangle;
+    if playing {
+        let tri = Triangle::new(top_left, top_left + Point::new(0, 8), top_left + Point::new(7, 4));
+        if hollow {
+            tri.into_styled(PrimitiveStyle::with_stroke(color, 1)).draw(target)
+        } else {
+            tri.into_styled(PrimitiveStyle::with_fill(color)).draw(target)
+        }
+    } else {
+        Rectangle::new(top_left, Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
+        Rectangle::new(top_left + Point::new(5, 0), Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)
+    }
 }
 
 /// The Home fault strip's freshness tier (design §6.3's table), derived at
@@ -870,7 +1056,11 @@ impl Widget for HeroStatusView {
         // also changed this frame; when the body itself changed,
         // `Self::damage_hint` returns `None` and `Screen` damages the
         // whole widget area, so this `needs` call is trivially true. ---
-        if ctx.needs(hero_body) {
+        // A frame whose whole damage is the progress bar's own sub-rect must
+        // not re-rasterise the body (bead `pico-link-24wp.4`, bug-4ny class).
+        let bar_rect = track_bar_rect(area);
+        let only_bar = ctx.damage().is_some_and(|d| rect_within(d, bar_rect));
+        if ctx.needs(hero_body) && !only_bar {
             // --- Device name: truncates with an ellipsis, never a
             // marquee. Uses `name_band`'s full width -- protected
             // alongside the hero word by the same "if it crowds, it
@@ -1058,7 +1248,7 @@ impl Widget for HeroStatusView {
             // disjoint rectangle from every text element on Home -- there
             // is no longer anything to collide with here. ---
             if let Some(stat_line) = &self.stat_line {
-                let stat_y = area.top_left.y + STAT_TOP;
+                let stat_y = area.top_left.y + if self.track.is_some() { STAT_TOP_WITH_TRACK } else { STAT_TOP };
                 let label_font = font::label();
                 let stat_max_width = (hero_body.size.width as i32 - LEFT_MARGIN - RIGHT_MARGIN).max(0) as u32;
                 // Bead pico-link-ryw.7: no longer forced uppercase --
@@ -1075,6 +1265,47 @@ impl Widget for HeroStatusView {
                     FontColor::Transparent(palette::TEXT_SECONDARY),
                     &mut clipped,
                 );
+            }
+
+            // --- Track block text + state glyph (bead `pico-link-24wp.4`):
+            // title (helvB10) and artist (helvB08) truncated with an
+            // ellipsis, never scrolled, on the fault strip's own columns.
+            // Hidden entirely while a banner shows. The bar is its own
+            // block below. ---
+            if let Some(track) = self.track_shown() {
+                let hollow = self.track_hollow(track, ctx.now());
+                let title_color = if track.playing && !hollow { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
+                let budget = (text_right_rule(hero_body) - TRACK_TEXT_X).max(0) as u32;
+                let title_y = area.top_left.y + TRACK_TITLE_TOP;
+                draw_track_glyph(
+                    &mut clipped,
+                    Point::new(hero_body.top_left.x + FAULT_GLYPH_X, title_y + 3),
+                    track.playing,
+                    hollow,
+                    title_color,
+                )?;
+                let title_font = font::title();
+                let title_text = truncate_to_width(&title_font, &track.title, budget);
+                let _ = title_font.render_aligned(
+                    title_text.as_str(),
+                    Point::new(hero_body.top_left.x + TRACK_TEXT_X, title_y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Left,
+                    FontColor::Transparent(title_color),
+                    &mut clipped,
+                );
+                if let Some(artist) = &track.artist {
+                    let artist_font = font::label();
+                    let artist_text = truncate_to_width(&artist_font, artist, budget);
+                    let _ = artist_font.render_aligned(
+                        artist_text.as_str(),
+                        Point::new(hero_body.top_left.x + TRACK_TEXT_X, area.top_left.y + TRACK_ARTIST_TOP),
+                        VerticalPosition::Top,
+                        HorizontalAlignment::Left,
+                        FontColor::Transparent(palette::TEXT_SECONDARY),
+                        &mut clipped,
+                    );
+                }
             }
 
             // --- The Home fault strip (design `.planning/design/2026-09-
@@ -1168,6 +1399,22 @@ impl Widget for HeroStatusView {
                 }
             }
         } // end `if ctx.needs(hero_body)` (bead pico-link-7h5.9)
+
+        // --- Track progress bar: its own damage sub-rect (bead
+        // `pico-link-24wp.4`). Opaque on all its rows (DIVIDER track, then
+        // the TEXT_SECONDARY fill), so it can repaint alone after the
+        // damage clear. ---
+        if let Some(step) = self.bar_step_drawn() {
+            if ctx.needs(bar_rect) {
+                bar_rect.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(&mut clipped)?;
+                let fill = (u64::from(step) * u64::from(bar_rect.size.width) / u64::from(TRACK_BAR_STEPS)) as u32;
+                if fill > 0 {
+                    Rectangle::new(bar_rect.top_left, Size::new(fill, bar_rect.size.height))
+                        .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
+                        .draw(&mut clipped)?;
+                }
+            }
+        }
 
         // --- Stereo OUT level meter (design section 21 E17/C8, bead
         // pico-link-du0; moved to the vertical strip beside the rail per
@@ -1303,6 +1550,8 @@ impl Widget for HeroStatusView {
         // not a behaviour change), shared with `Self::damage_hint`'s "did
         // only the meter change?" test.
         let key = self.body_paint_key(ctx.now());
+        // The bar's own fold: its drawn step only (never seconds).
+        let key = key.fold(self.bar_step_drawn().map_or(0, |step| u64::from(step) + 1));
         match &self.out_level {
             None => key.fold(0),
             Some(level) => {
@@ -1369,7 +1618,16 @@ impl Widget for HeroStatusView {
     /// [`Widget::damage_hint`]'s, for why that check cannot live here and
     /// why `Screen` falls back to this widget's whole `area` whenever it
     /// hasn't been established.
-    fn damage_hint(&self, area: Rectangle, _ctx: &RenderCtx) -> Option<Rectangle> {
+    fn damage_hint(&self, area: Rectangle, ctx: &RenderCtx) -> Option<Rectangle> {
+        // Bead `pico-link-24wp.4`: with a bar drawn and NO live meter, the
+        // only thing that can differ while `damage_region_key` is equal is
+        // the bar step, so the bar's own rect is the damage. While the
+        // meter is live the step is folded into `damage_region_key`
+        // instead (a single frame damage rect cannot be both the meter
+        // strip and the bar without covering the whole body).
+        if self.bar_step_drawn().is_some() && !self.meter_live(ctx.now()) {
+            return Some(track_bar_rect(area));
+        }
         Some(meter_footprint(area))
     }
 
@@ -1389,7 +1647,22 @@ impl Widget for HeroStatusView {
     /// last frame while `paint_key` is not", which is exactly the
     /// condition `Screen`'s diff evaluates.
     fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-        self.body_paint_key(ctx.now())
+        let key = self.body_paint_key(ctx.now());
+        // With a bar drawn, "everything outside the hint" depends on whether
+        // the meter is live (see `damage_hint`): fold that, and the bar step
+        // while the meter is live. Absent bar -> byte-identical to before.
+        match self.bar_step_drawn() {
+            None => key,
+            Some(step) => {
+                let live = self.meter_live(ctx.now());
+                let key = key.fold(u64::from(live));
+                if live {
+                    key.fold(u64::from(step))
+                } else {
+                    key
+                }
+            }
+        }
     }
 
     /// Exposes the fallback state (design section 6.2, link 3: the X-rail
@@ -1431,11 +1704,9 @@ impl Widget for HeroStatusView {
                 Some(OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age)))
             }
         });
-        match (out_level_schedule, self.fault_strip_redraw_after(ctx.now())) {
-            (None, None) => None,
-            (Some(d), None) | (None, Some(d)) => Some(d),
-            (Some(a), Some(b)) => Some(a.min(b)),
-        }
+        let fault = self.fault_strip_redraw_after(ctx.now());
+        let track = self.track_redraw_after(ctx.now());
+        [out_level_schedule, fault, track].into_iter().flatten().min()
     }
 
 }
@@ -2439,5 +2710,168 @@ mod tests {
         let ctx = RenderCtx::at(Instant::from_micros(now_us));
         let scheduled = view.redraw_after(&ctx).expect("a live fault must schedule a redraw");
         assert!(scheduled <= Duration::from_millis(500), "must schedule at (or before) the imminent tier boundary, got {scheduled:?}");
+    }
+
+    // --- Home track block (bead pico-link-24wp.4) -----------------------
+
+    fn track(playing: bool, pos_ms: u32) -> TrackBlock {
+        TrackBlock {
+            title: String::from("Everything In Its Right Place"),
+            artist: Some(String::from("Radiohead")),
+            playing,
+            progress: Some((pos_ms, 255_000)),
+        }
+    }
+    fn at(us: u64) -> RenderCtx {
+        RenderCtx::at(Instant::from_micros(us))
+    }
+    fn is_ink(c: embedded_graphics::pixelcolor::Rgb565) -> bool {
+        use embedded_graphics::prelude::RgbColor;
+        c != embedded_graphics::pixelcolor::Rgb565::BLACK && c != palette::BACKGROUND
+    }
+    fn ink_rows(fb: &FrameBuffer565, x0: i32, x1: i32) -> alloc::vec::Vec<i32> {
+        let mut rows: alloc::vec::Vec<i32> =
+            fb.pixels().filter(|p| is_ink(p.1) && p.0.x >= x0 && p.0.x < x1).map(|p| p.0.y).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    }
+
+    #[test]
+    fn an_absent_track_renders_pixel_identical_to_a_view_without_the_field() {
+        let a = render(&nominal());
+        let b = render(&nominal().with_track(None));
+        assert!(a.pixels().zip(b.pixels()).all(|(x, y)| x == y));
+    }
+
+    #[test]
+    fn a_track_draws_title_artist_and_bar_inside_the_reserved_rows() {
+        let fb = render(&nominal().with_track(Some(track(true, 83_000))));
+        let rows = ink_rows(&fb, 12, 150);
+        assert!(rows.iter().any(|&y| (TRACK_TITLE_TOP..TRACK_TITLE_TOP + 14).contains(&y)), "title ink");
+        assert!(rows.iter().any(|&y| (TRACK_ARTIST_TOP..TRACK_ARTIST_TOP + 10).contains(&y)), "artist ink");
+        assert!(rows.contains(&TRACK_BAR_TOP) && rows.contains(&(TRACK_BAR_TOP + 1)), "bar rows");
+        assert!(rows.iter().all(|&y| !(TRACK_BAR_TOP + 2..STAT_TOP_WITH_TRACK).contains(&y)), "nothing between bar and FX row");
+    }
+
+    #[test]
+    fn the_stat_line_moves_to_the_with_track_row_only_while_a_track_is_present() {
+        let none = render(&nominal());
+        let some = render(&nominal().with_track(Some(track(true, 0))));
+        let first_stat = |fb: &FrameBuffer565, from: i32| ink_rows(fb, 12, 150).into_iter().find(|&y| y >= from).unwrap();
+        assert!((STAT_TOP..STAT_TOP + 10).contains(&first_stat(&none, STAT_TOP - 2)));
+        assert!((STAT_TOP_WITH_TRACK..STAT_TOP_WITH_TRACK + 10).contains(&first_stat(&some, TRACK_BAR_TOP + 2)));
+    }
+
+    #[test]
+    fn a_banner_hides_the_track_text_but_the_stat_line_keeps_its_with_track_row() {
+        let muted = HeroVolume { percent: 0, muted: true, source: HeroVolumeSource::Other };
+        let fb = render(&nominal().with_volume(Some(muted)).with_track(Some(track(true, 83_000))));
+        let rows = ink_rows(&fb, 12, 150);
+        assert!(rows.iter().all(|&y| !(TRACK_ARTIST_TOP + BANNER_HEIGHT - 4..STAT_TOP_WITH_TRACK).contains(&y)), "no artist/bar ink under the banner");
+        assert!(rows.iter().any(|&y| (STAT_TOP_WITH_TRACK..STAT_TOP_WITH_TRACK + 10).contains(&y)));
+    }
+
+    #[test]
+    fn a_long_title_truncates_with_an_ellipsis_inside_its_budget() {
+        let mut t = track(true, 0);
+        t.title = String::from("An Extremely Long Track Title That Cannot Possibly Fit In The Column");
+        let fb = render(&nominal().with_track(Some(t)));
+        let body = hero_body_of(AREA);
+        let right = body.top_left.x + text_right_rule(body);
+        assert!(fb.pixels().filter(|p| is_ink(p.1) && (TRACK_TITLE_TOP..TRACK_ARTIST_TOP).contains(&p.0.y) && p.0.x < 190).all(|p| p.0.x < right));
+    }
+
+    #[test]
+    fn the_glyph_is_filled_hollow_or_paused() {
+        let glyph_ink = |view: &HeroStatusView, ctx: RenderCtx| {
+            let mut fb = FrameBuffer565::new(240, 224);
+            view.render(AREA, &ctx, &mut fb).unwrap();
+            let body = hero_body_of(AREA);
+            let (x0, y0) = (body.top_left.x + FAULT_GLYPH_X, TRACK_TITLE_TOP + 3);
+            let count = |c: embedded_graphics::pixelcolor::Rgb565| {
+                fb.pixels().filter(|p| p.1 == c && p.0.x >= x0 && p.0.x < x0 + 8 && p.0.y >= y0 && p.0.y < y0 + 9).count()
+            };
+            (count(palette::TEXT_PRIMARY), count(palette::TEXT_SECONDARY))
+        };
+        let live = nominal().with_track(Some(track(true, 0))).with_out_level(Some(out_level_at(Instant::from_micros(0))));
+        let (solid, _) = glyph_ink(&live, at(0));
+        let (hollow, hollow_dim) = glyph_ink(&live, at(3_000_000));
+        let (paused_p, paused_s) = glyph_ink(&nominal().with_track(Some(track(false, 0))), at(0));
+        assert!(solid >= 20, "filled triangle, got {solid}");
+        assert_eq!(hollow, 0, "hollow state dims to TEXT_SECONDARY");
+        assert!((8..solid).contains(&hollow_dim), "outline has fewer pixels than the fill, got {hollow_dim}");
+        assert_eq!((paused_p, paused_s), (0, 54), "two 3x9 bars, dimmed");
+    }
+
+    #[test]
+    fn bar_step_changes_paint_key_but_not_region_key_without_a_live_meter() {
+        let ctx = at(1_000_000);
+        let a = nominal().with_track(Some(track(true, 10_000)));
+        let b = nominal().with_track(Some(track(true, 60_000)));
+        assert_ne!(a.paint_key(&ctx), b.paint_key(&ctx));
+        assert_eq!(a.damage_region_key(&ctx), b.damage_region_key(&ctx));
+        assert_eq!(b.damage_hint(AREA, &ctx), Some(track_bar_rect(AREA)));
+    }
+
+    #[test]
+    fn bar_step_folds_into_the_region_key_while_the_meter_is_live_so_meter_frames_stay_narrow() {
+        let ctx = at(100_000);
+        let lvl = Some(out_level_at(Instant::from_micros(100_000)));
+        let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(lvl);
+        let b = nominal().with_track(Some(track(true, 60_000))).with_out_level(lvl);
+        assert_ne!(a.damage_region_key(&ctx), b.damage_region_key(&ctx), "bar px change repaints the widget while live");
+        assert_eq!(a.damage_hint(AREA, &ctx), Some(meter_footprint(AREA)), "meter-only frames keep the narrow hint");
+        // A change within one bar step moves neither key.
+        let same_step = nominal().with_track(Some(track(true, 10_500))).with_out_level(lvl);
+        assert_eq!(a.paint_key(&ctx), same_step.paint_key(&ctx));
+    }
+
+    #[test]
+    fn no_track_leaves_region_key_and_hint_exactly_as_before() {
+        let ctx = at(100_000);
+        let v = nominal().with_out_level(Some(out_level_at(Instant::from_micros(100_000))));
+        assert_eq!(v.damage_hint(AREA, &ctx), Some(meter_footprint(AREA)));
+        assert_eq!(v.damage_region_key(&ctx), v.body_paint_key(ctx.now()));
+    }
+
+    #[test]
+    fn paint_key_ignores_the_clock_while_a_track_plays_within_one_step_and_one_glyph_state() {
+        let v = nominal().with_track(Some(track(true, 10_000)));
+        assert_eq!(v.paint_key(&at(1_000_000)), v.paint_key(&at(1_900_000)));
+    }
+
+    #[test]
+    fn hollow_transition_is_folded_and_scheduled() {
+        let t0 = Instant::from_micros(0);
+        let v = nominal().with_track(Some(track(true, 10_000))).with_out_level(Some(out_level_at(t0)));
+        assert_ne!(v.paint_key(&at(1_000_000)), v.paint_key(&at(2_500_000)));
+        let due = v.track_redraw_after(Instant::from_micros(500_000)).unwrap();
+        assert!(due <= Duration::from_millis(1500), "must wake at the 2s hollow boundary, got {due:?}");
+    }
+
+    #[test]
+    fn a_paused_or_absent_track_schedules_nothing() {
+        assert_eq!(nominal().track_redraw_after(Instant::from_micros(0)), None);
+        assert_eq!(nominal().with_track(Some(track(false, 10_000))).track_redraw_after(Instant::from_micros(0)), None);
+    }
+
+    #[test]
+    fn a_bar_only_damage_frame_repaints_the_bar_and_skips_the_body() {
+        let a = nominal().with_track(Some(track(true, 10_000)));
+        let b = nominal().with_track(Some(track(true, 120_000)));
+        let mut fb = FrameBuffer565::new(240, 224);
+        a.render(AREA, &at(0), &mut fb).unwrap();
+        // Poison one inked name pixel: a body re-raster would overwrite it.
+        let probe = fb.pixels().find(|p| p.1 == palette::TEXT_PRIMARY && p.0.y < 40).expect("name ink").0;
+        let sentinel = embedded_graphics::pixelcolor::Rgb565::new(31, 0, 31);
+        Rectangle::new(probe, Size::new(1, 1)).into_styled(PrimitiveStyle::with_fill(sentinel)).draw(&mut fb).unwrap();
+        let bar = track_bar_rect(AREA);
+        bar.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(&mut fb).unwrap();
+        b.render(AREA, &at(0).with_damage(bar), &mut fb).unwrap();
+        assert_eq!(fb.pixel(probe), sentinel, "body must not be re-rasterised");
+        let filled = (0..bar.size.width as i32).filter(|dx| fb.pixel(bar.top_left + Point::new(*dx, 0)) == palette::TEXT_SECONDARY).count();
+        assert_eq!(filled as u64, u64::from(b.bar_step_drawn().unwrap()) * u64::from(bar.size.width) / u64::from(TRACK_BAR_STEPS));
+        assert!(filled > 0, "the fill must have grown");
     }
 }
