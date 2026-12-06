@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-06 — custom board up, backup/restore merged
+
+`main` @ `68ef652`, pushed. Current state summary lives in CLAUDE.md "Current State".
+
+- Custom board `pico_link_hw` hardware-verified: boot, USB audio + iface 7, PSRAM,
+  encoder, A/B/X/Y, Bluetooth pair/persist/auto-reconnect, LDAC 990 at 3 Mbaud.
+  Display unverified (no panel fitted; MADCTL/orientation/75 MHz SPI unknown).
+- ESP32 HCI at 3 Mbaud: patch + recipe in `.planning/design/2026-12-06-esp32-hci-*`.
+- Spotify helper `helper-v0.1.0` released; Homebrew tap `coroiu/homebrew-pico-link`.
+- `sqht` reconnect retry/backoff merged; backup/restore S1-S7 merged.
+- Next: vu67 S8 (needs both boards), keyless Connect proof, `3col`, `0tek`,
+  `zj1c` (Ada design, blob licence), `2rte`. Forget `TessFakeBuds` on the custom board.
+
 ## 2026-08-31 (night) — LDAC is listenable
 
 `main` @ `1e4734c`, pushed to origin. Board flashed with that exact commit.

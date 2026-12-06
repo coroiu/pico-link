@@ -603,52 +603,39 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-08-28 (afternoon) — the whole on-device UI is designed and committed, and
-the FFI it will be built on has been rebuilt to carry it.** The audio hang is
-diagnosed to two upstream TinyUSB lines but still unproven on hardware, and the
-display is un-mirrored but not yet rotated. `main` is at `6088202`.
+**2026-12-06.** `main` is at `68ef652`, pushed. Design docs of record are indexed
+in `.planning/design/INDEX.md`; history is in `.planning/progress.md`.
 
-Read `.planning/design/2026-08-28-on-device-ui.md` before touching UI work — it
-is the design of record and supersedes the bead comments it was assembled from.
-Its section 21 is a three-tier enabling work list whose **Tier 1 (E1-E13) is
-exactly the MVP**.
+**Two boards, one firmware tree** (`-DPICO_BOARD=...`, pin map in `firmware/src/board.h`):
+- **Pimoroni Pico Plus 2 W** — reference board, CYW43 radio.
+- **`pico_link_hw` (custom)** — RP2350B + ESP32 Bluetooth coprocessor, HCI over
+  UART1 at 3 Mbaud, 320x240 ST7789V, rotary encoder + A/B/X/Y.
+  - Hardware-verified: boot, USB audio + iface 7, 8 MB PSRAM, encoder (CW=Down),
+    A/B/X/Y, Bluetooth pair + persist + auto-reconnect, LDAC 990 at 3 Mbaud
+    (clean by ear).
+  - **Display is build-only/unverified: no panel fitted yet.** Orientation
+    `0xA0`, MADCTL and 75 MHz SPI are unknown until one is.
+  - Defaults: `PL_ESP32_HCI_BAUD=3000000`, `PL_BT_LDAC_MAX_KBPS=990`. Build with
+    921600 / 330 for a stock-baud ESP32 image.
+  - ESP32 runs a 3 Mbaud BR/EDR-only controller: patch
+    `.planning/design/2026-12-06-esp32-hci-3mbaud.patch`, recipe
+    `.planning/design/2026-12-06-esp32-hci-controller-recipe.md`.
+  - A fake keyless device `TessFakeBuds` is still on it; forget it on the device screen.
 
-- **Design settled.** Ada produced a capability inventory (`pico-link-aii.1`),
-  Uma the design (`pico-link-aii.2`), reconciled against Andreas's one-page
-  sketch. His four rulings: hero codec word (not a label-value list); X rather
-  than B for manage-connected-device (B stays universally Back, because
-  press-edge-only input means no long-press, so `B, B` is the only escape);
-  the stereo level meter commissioned; the button rail built.
-- **Button geometry answered:** buttons are a **column on the right, A/B/X/Y top
-  to bottom, d-pad on the left**. Still parameterised, because fixing the
-  rotation flips both edges.
-- **`pico-link-a67` DONE, unmerged, unreviewed** (branch `bd-pico-link-a67`,
-  `1c612b6`). One `PlEvent` union in, one `PlCommand` out, versioned; `App`
-  holds a `BtModel`; `Navigator::replace_root` fixes the stack-reset bug;
-  `ConnectFailureReason` is representable with the two structurally-impossible
-  causes marked non-retryable; the clock is wired through `pl_ui_tick`.
-  Verified independently by the orchestrator: **142 tests green, firmware
-  cross-compiles to an 828KB .uf2, no new screens.**
-- **Audio: diagnosed, not fixed.** Ada traced the M3 hang to two upstream lines
-  — `audio_device.c:759-762` returns before the ISO-OUT re-arm on a full FIFO,
-  so **one overflow kills the endpoint permanently**; and `usbd.c:356-360`
-  silently drops queued events under `CFG_TUSB_DEBUG 0`, so a dropped SETUP
-  leaves EP0 half-open and the board goes deaf at raw USB level. That is the
-  wedge that has needed physical unplugs all session. `pico-link-tfj`
-  (branch `bd-pico-link-tfj`, `ec9a4a8`) implements the fix — 1ms timer to a
-  0xC0 user IRQ, `pl_log` serialising every console write, instrumentation —
-  and **its timing claim is verified on hardware (worst worker interval ~1.03ms,
-  well under the 2ms bar), but the fix itself is UNPROVEN** because macOS never
-  entered the streaming alt-setting. See `pico-link-icb`.
-- **Display: half-fixed.** `bd-pico-link-zzq` at `8dea0f5` reverts MADCTL to
-  `0x60`, which un-mirrors the panel. It is upright with the cable exiting
-  **left**; the requirement is cable exiting **right**. Not merged.
-- **Open beads that matter:** `pico-link-icb` (P1, macOS never starts streaming
-  — blocks proving the audio fix), `pico-link-a67` (done, needs review+merge),
-  `pico-link-zzq` (P1, rotation half-done), `pico-link-6o2` (P1, `bt.c:102`
-  calls Rust from IRQ context — a latent memory-safety bug found incidentally),
-  `pico-link-gap` (P1, panic recorder — promoted from speculative after a bare
-  `*** PANIC ***` cost a physical power-cycle and yielded one word),
-  `pico-link-e7n`, `pico-link-yz6`, `pico-link-d7k`, `pico-link-hfc`.
-- **Next:** dispatch a **code-reviewer on `pico-link-a67`** (it is the FFI
-  surface every future screen sits on), then **`pico-link-icb`** on hardware.
+**Shipped recently**
+- Spotify now-playing helper: `helper-v0.1.0` (GitHub release), Homebrew tap
+  `coroiu/homebrew-pico-link`; recent Homebrew needs
+  `brew trust --formula coroiu/pico-link/pico-link-helper`. CI release path proven
+  (macos-15). Developer ID signing deferred (`pico-link-ew0g`).
+- `pico-link-sqht`: reconnect retry/backoff + inbound page-back (retry path unit-tested only).
+- Backup/restore epic `pico-link-vu67`: S1-S7 merged (export image, import
+  plan/apply, keyless devices, host ops 14-20 + GET_BACKUP, C side, web protocol,
+  Settings UI). Hardware-proven on the custom board only.
+
+**Open**
+- `vu67` S8: Pimoroni -> custom migration acceptance (needs both boards + Andreas).
+- Keyless Connect pairing proof (needs headphones in pairing mode).
+- `3col` remote forget op; `0tek` GET_LIBRARY slow after boot.
+- `zj1c` whole-package firmware update: needs an Ada design; check the ESP-IDF
+  controller blob licence for redistribution first.
+- `2rte` resync_drops 0.7% at LDAC 990.
