@@ -1,0 +1,66 @@
+name: helper release
+
+# Tags helper-v* only. firmware.yml triggers on v* (a glob that cannot match
+# "helper-v..."), so the two do not overlap.
+on:
+  push:
+    tags: ["helper-v*"]
+  pull_request:
+    paths:
+      - "helper/**"
+      - ".github/workflows/helper-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helper-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    if: github.ref_type != 'tag'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "helper -> target"
+      - name: cargo test
+        working-directory: helper
+        run: cargo test --locked
+      - name: cargo clippy
+        working-directory: helper
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: macos-14
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must equal helper/Cargo.toml version
+        run: |
+          VERSION="${GITHUB_REF_NAME#helper-v}"
+          CARGO_VER="$(sed -n 's/^version = "\(.*\)"/\1/p' helper/Cargo.toml | head -1)"
+          if [ "$VERSION" != "$CARGO_VER" ]; then
+            echo "tag $GITHUB_REF_NAME != helper/Cargo.toml version $CARGO_VER" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install cargo-about
+        run: cargo install --locked cargo-about --features cli --version 0.9.3
+      - name: Build tarball
+        run: helper/dist/build-release.sh "$VERSION" "$RUNNER_TEMP/out"
+      - name: Create draft release (publishing is a manual decision)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "pico-link-helper $VERSION" \
+            --notes "Draft: macOS universal helper tarball. Review, then publish." \
+            "$RUNNER_TEMP"/out/*.tar.gz "$RUNNER_TEMP"/out/*.sha256
