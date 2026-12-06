@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     if: github.ref_type != 'tag'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -36,7 +36,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: write # create the draft release
     steps:
