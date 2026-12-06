@@ -89,3 +89,15 @@ Only ONE cold boot was observed; cycles 1 and 2 never happened inside the 150 s 
 
 Epoch timeline (T0 = 1796553894 start of run; track push 1796553897): heartbeat playing 1796553897..1796554200 (~303 s, +3..+306 s), paused heartbeat 70 s 1796554200..1796554270 (+306..+376 s), heartbeats stopped 1796554270 (3 s lease expiry ~1796554273), clear at 1796554274 (+380 s). Status at start: face 240x240, put_rejects 0; at end put_rejects 0, last_put_error ok.
 Heap (first measurement on hardware): arena=196608 used=119728 peak=119936 nonfb_peak=4736 fails=0 (peak vs the 81,408 non-framebuffer budget: ~5.8%). Console had no idle/screensaver/lease lines; only usb-np counters and heap. Panel photos by Andreas are mapped to this timeline by the orchestrator.
+
+## Round 6: idle-view Cover on hardware (bead pico-link-fu1j, main 45edb3e, build D' = PL_DEBUG_REMOTE=ON only)
+
+Flashed via CDC BOOTSEL (boot_id 28f26961 after; no prior id read). Pimoroni Pico Plus 2 W, LDAC 990 kbps to 94:DB:56:54:7C:F2, host playing a looped synthetic tone to Pico Link Speaker.
+
+- 8uzg logging confirmed: `ui: tier=.. np=.. lease=..`, `ui: np lease acquired/expired`, `ui: backlight=`, `ui: blit1 y=0 h=240 bytes=115200`, `UI DUMP` (tier, lease, frames, 8-frame ring) all present.
+- No button needed: NP settings default is VIEW STYLE Cover, ALBUM ART On, IDLE VIEW 30 sec ("no PL:S:4 record -- using default"). Split needs one `A` on VIEW STYLE (Home -> Settings -> NOW PLAYING); `NAV UP/DOWN/SELECT` debug commands can drive that, not exercised here.
+- Art: np_send --art with synthetic 240x240 PNG (status art 240x240 on the default build): `--track ... --art` committed, whole track+art call 2.0 s wall (incl. USB open and status read).
+- Takeover: 5/5 wake (NAV BACK) -> View takeover at 30.5 +/- 0.5 s (UI DUMP polled at 0.5 s), backlight 1000 -> 250, exactly one `blit1 y=0 h=240 bytes=115200` per takeover (5/5). Lease expiry ~3 s after the last heartbeat: tier -> Screensaver, backlight 100, another full blit1.
+- View-tier frame lines (every 60th frame, ~1/s): render 0.3-1.7 ms, blit 56-179 us (median ~65-80 us), versus 8 ms / 12.7 ms for the Active meter repaint. The UI DUMP ring shows rc=0 for every View frame (1252 unique sampled), so the idle-view per-region repaints are NOT recorded in the ring: per-second progress rect and bytes are unobservable (gap in 8uzg instrumentation; blit 60-85 us is consistent with a few hundred bytes).
+- Text layout on first frame: the log cannot show it (blit1 is the full frame, content invisible). The webcam in this session pointed at a ceiling. Unverified; Andreas must look at the panel.
+- Audio health, 200 s run with ~120 s of Cover (run1): und 0 -> 0, pkt_fail 0 -> 0, fifo_shortfall 0 -> 0, stall_episodes 2 -> 3 (max_grant_gap 24,479 us unchanged, so the new episode is <=24.5 ms, none >50 ms), worst_tick_interval ~15.4 ms. Active (meter) baseline has the same stall profile. `usb_lost_bytes` toggles 0/192 between reports (also in the boot capture), so it is not a usable cumulative counter. Run 2 (5 takeovers) ended when the 400 s wav ended (und=1, counters reset), not a fault.
