@@ -16,3 +16,4 @@ Superseded entries are marked Deprecated, never deleted.
 | 2026-09-03 | [Move the LDAC encoder to core1](2026-09-03-ldac-encoder-on-core1.md) | **Accepted, re-scoped 2026-09-03** — G0 measured the encoder at 56.2% of core 0 (59.8% moves, ~34% stays); architecture unchanged, success numbers replaced. **See §11.** Amends 2026-09-02. **`PL_ENCODER_ON_CORE1` default flipped ON 2026-09-23** (pico-link-nli.10); OFF kept as A/B fallback |
 | 2026-09-26 | [The web companion is an optional power tool](2026-09-26-web-companion-is-an-optional-power-tool.md) | Accepted |
 | 2026-12-06 | [Now-playing comes from an optional cross-platform host helper](2026-12-06-optional-host-helper-for-now-playing.md) | Accepted |
+| 2026-12-06 | [Panel faces: the widget's area is the only layout input; pin-and-stretch, no virtual pixels](2026-12-06-panel-faces-pin-and-stretch.md) | Accepted (designed, not yet implemented). Extends 2026-08-11 |
