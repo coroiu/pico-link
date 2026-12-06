@@ -1,7 +1,12 @@
-//! The idle now-playing view, text layout (bead `pico-link-24wp.23`; design
+//! The idle now-playing view. Text layout (bead `pico-link-24wp.23`; design
 //! `.planning/design/2026-12-06-now-playing-ui.md` 2.4 "Without art", also the
-//! ALBUM ART Off layout of 2.5). Art lands in `pico-link-24wp.24`; until then
-//! both VIEW STYLEs draw this.
+//! ALBUM ART Off layout of 2.5) lives here; the art layouts Cover and Split
+//! (bead `pico-link-24wp.24`, design 2.4/2.5/3.2) live in `idle_art.rs`.
+//! [`IdleViewContent::render`] picks the layout and the cheapest repaint.
+//!
+//! Art reaches the renderer as a borrowed [`IdleArt`] slice (C owns the PSRAM
+//! buffer; the FFI hands a view valid only while core's own ready-art state
+//! still names it). The renderer never keeps the slice across frames.
 //!
 //! No title bar and no button rail: every input only wakes (D3). Two paint
 //! keys, folding only what is drawn: the **static** key (title, artist, MUTED,
@@ -24,7 +29,7 @@ use super::hero::truncate_to_width;
 use super::paint_key::PaintKey;
 use super::theme::{font, palette};
 
-const MARGIN: i32 = 12;
+pub(super) const MARGIN: i32 = 12;
 const LABEL_TOP: i32 = 12;
 const TITLE_TOP: i32 = 32;
 const TITLE_MAX_LINES: usize = 3;
@@ -34,16 +39,52 @@ const TITLE_TO_ARTIST: i32 = 8;
 /// Bottom band (glyph, bar, times) top row, measured from the panel bottom.
 const BAND_FROM_BOTTOM: i32 = 34;
 const BAND_HEIGHT: u32 = 28;
-const BAR_X: i32 = 26;
-const BAR_HEIGHT: u32 = 2;
+pub(super) const BAR_X: i32 = 26;
+pub(super) const BAR_HEIGHT: u32 = 2;
 const BAR_TOP_IN_BAND: i32 = 4;
 const TIMES_TOP_IN_BAND: i32 = 14;
 const SEED_STATIC: u64 = 71;
+pub(super) const SEED_ART: u64 = 73;
+pub(super) const SEED_BAND: u64 = 74;
 const SEED_PROGRESS: u64 = 72;
+
+/// Which composition the view uses (VIEW STYLE, or Text when ALBUM ART is Off
+/// or the board cannot hold art).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IdleLayout {
+    #[default]
+    Text,
+    Cover,
+    Split,
+}
+
+/// One displayed album image, borrowed for a single render call. RGB565 in
+/// the framebuffer's native `u16` form, row-major, `w*h` pixels. `generation`
+/// identifies the image (core's xfer id) so a new image repaints.
+#[derive(Debug, Clone, Copy)]
+pub struct IdleArt<'a> {
+    pub pixels: &'a [u16],
+    pub w: u16,
+    pub h: u16,
+    pub generation: u32,
+}
+
+/// The three paint keys (design 3.2): art (full repaint), band (text rows),
+/// progress (bar and times only). Each folds only what its region draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleKeys {
+    pub art: PaintKey,
+    pub band: PaintKey,
+    pub progress: PaintKey,
+}
 
 /// Everything the view draws, already sanitised by the now-playing model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdleViewContent {
+    pub layout: IdleLayout,
+    /// Folded into the art key: a new track must repaint even if the art
+    /// generation happened to repeat.
+    pub track_id: u32,
     pub title: String,
     pub artist: Option<String>,
     pub playing: bool,
@@ -62,11 +103,11 @@ pub fn progress_rect(w: u32, h: u32) -> Rectangle {
     Rectangle::new(Point::new(0, band_top(h)), Size::new(w, BAND_HEIGHT))
 }
 
-fn bar_width(w: u32) -> u32 {
+pub(super) fn bar_width(w: u32) -> u32 {
     (w as i32 - MARGIN - BAR_X).max(0) as u32
 }
 
-fn fmt_time(ms: u32, negative: bool) -> String {
+pub(super) fn fmt_time(ms: u32, negative: bool) -> String {
     let secs = ms / 1000;
     let t = alloc::format!("{}:{:02}", secs / 60, secs % 60);
     if negative {
@@ -78,7 +119,7 @@ fn fmt_time(ms: u32, negative: bool) -> String {
 
 impl IdleViewContent {
     /// Bar fill in pixels, the displayed elapsed and remaining strings.
-    fn progress_drawn(&self, w: u32) -> Option<(u32, String, String)> {
+    pub(super) fn progress_drawn(&self, w: u32) -> Option<(u32, String, String)> {
         let (pos, dur) = self.progress?;
         if dur == 0 {
             return None;
@@ -119,6 +160,62 @@ impl IdleViewContent {
         match self.progress_drawn(w) {
             None => key.fold(0),
             Some((fill, elapsed, remaining)) => key.fold(1).fold(u64::from(fill)).fold_str(&elapsed).fold_str(&remaining),
+        }
+    }
+
+    /// The three paint keys for this frame. `art` must be the slice that
+    /// will be rendered; an image of the wrong size counts as no art.
+    #[must_use]
+    pub fn keys(&self, w: u32, h: u32, art: Option<&IdleArt<'_>>) -> IdleKeys {
+        match self.layout {
+            IdleLayout::Text => IdleKeys {
+                art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)),
+                band: self.static_key(w, h),
+                progress: self.progress_key(w, h),
+            },
+            IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art),
+        }
+    }
+
+    /// Repaints whatever changed since `prev` (everything when `None`) and
+    /// returns the new keys plus the damaged rectangle
+    /// (`Rectangle::zero()` when nothing changed).
+    ///
+    /// # Errors
+    /// Never (`Infallible`).
+    pub fn render(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Rectangle), Infallible> {
+        let (w, h) = (fb.width(), fb.height());
+        let keys = self.keys(w, h, art);
+        let full = Rectangle::new(Point::zero(), Size::new(w, h));
+        let damage = match prev {
+            Some(p) if p == keys => Rectangle::zero(),
+            Some(p) if p.art == keys.art && p.band == keys.band => {
+                match self.layout {
+                    IdleLayout::Text => self.render_progress(fb)?,
+                    IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art)?,
+                }
+                self.progress_damage(w, h)
+            }
+            Some(p) if p.art == keys.art && self.layout == IdleLayout::Cover => {
+                self.render_cover_band(fb, art)?
+            }
+            _ => {
+                match self.layout {
+                    IdleLayout::Text => self.render_full(fb)?,
+                    IdleLayout::Cover | IdleLayout::Split => self.render_art_full(fb, art)?,
+                }
+                full
+            }
+        };
+        Ok((keys, damage))
+    }
+
+    /// The progress key's damage sub-rect for this layout.
+    #[must_use]
+    pub fn progress_damage(&self, w: u32, h: u32) -> Rectangle {
+        match self.layout {
+            IdleLayout::Text => progress_rect(w, h),
+            IdleLayout::Cover | IdleLayout::Split => self.art_progress_rect(w, h),
         }
     }
 
@@ -219,20 +316,20 @@ impl IdleViewContent {
     }
 }
 
-fn line_pitch(f: &FontRenderer) -> i32 {
+pub(super) fn line_pitch(f: &FontRenderer) -> i32 {
     f.get_rendered_dimensions_aligned("Agjpqy", Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
         .unwrap_or(None)
         .map_or(16, |b| b.size.height as i32)
 }
 
-fn width_of(f: &FontRenderer, s: &str) -> u32 {
+pub(super) fn width_of(f: &FontRenderer, s: &str) -> u32 {
     f.get_rendered_dimensions_aligned(s, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left).unwrap_or(None).map_or(0, |b| b.size.width)
 }
 
 /// Greedy word wrap into at most `max_lines` lines of at most `budget` px; the
 /// last line ends in an ellipsis if text remains. A single over-long word is
 /// cut by [`truncate_to_width`].
-fn wrap(f: &FontRenderer, text: &str, budget: u32, max_lines: usize) -> Vec<String> {
+pub(super) fn wrap(f: &FontRenderer, text: &str, budget: u32, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut words = text.split_whitespace().peekable();
@@ -272,7 +369,7 @@ mod tests {
     use super::*;
 
     fn content(playing: bool, pos: Option<(u32, u32)>) -> IdleViewContent {
-        IdleViewContent { title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos }
+        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos }
     }
 
     #[test]

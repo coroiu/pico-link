@@ -79,6 +79,7 @@ pub mod fields;
 pub mod framebuffer;
 pub mod hero;
 pub mod home;
+mod idle_art;
 pub mod idle_view;
 pub mod list;
 pub mod menu;

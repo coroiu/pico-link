@@ -19,12 +19,6 @@
 #include "usb_descriptors.h"
 #include "usb_pump.h"
 
-#ifndef PL_NP_TEST_ART_W
-#define PL_NP_TEST_ART_W 0
-#endif
-#ifndef PL_NP_TEST_ART_H
-#define PL_NP_TEST_ART_H 0
-#endif
 
 #define PL_NP_LEASE_US          3000000u
 #define PL_NP_STATUS_FAST_US    2000u
@@ -71,9 +65,6 @@ static int8_t s_disp_idx = -1; // displayed PSRAM buffer, -1 none
 static uint8_t s_rx_idx = 0;   // receive PSRAM buffer
 static uint16_t s_rx_xfer;
 static uint64_t s_rx_start_us;
-static uint32_t s_commit_seq;
-static uint16_t s_disp_xfer;
-static uint32_t s_disp_len;
 static uint32_t s_c_put_ok, s_c_put_rej, s_c_chunk_ok, s_c_chunk_rej, s_c_chunk_drop, s_c_commits, s_c_aborts;
 static uint32_t s_logged_sum;
 static uint64_t s_last_summary_us, s_last_reject_log_us;
@@ -255,9 +246,6 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_disp_idx = (int8_t)s_rx_idx;
         s_rx_idx = (uint8_t)(1 - s_disp_idx);
         bool ok = pl_ui_np_art_committed(ui, a->xfer_id, committed, a->total_len);
-        s_commit_seq++;
-        s_disp_xfer = a->xfer_id;
-        s_disp_len = a->total_len;
         s_c_commits++;
         uint32_t ms = (uint32_t)((now - s_rx_start_us) / 1000u);
         uint32_t kbps = ms ? (uint32_t)(((uint64_t)a->total_len * 1000u / ms) / 1024u) : 0;
@@ -269,29 +257,6 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
     default:
         break;
     }
-}
-
-bool pl_np_itf_set_art_wanted(struct PlUi *ui, uint16_t w, uint16_t h) {
-    if (w != 0 && h != 0) {
-        if (!pl_np_itf_art_capable() || (uint32_t)w * h * 2u > pl_psram_region_size(PL_PSRAM_ART0)) {
-            return false;
-        }
-    }
-    PlNpAction a;
-    uint8_t err = pl_ui_np_set_art_wanted(ui, w, h, &a);
-    apply_action(ui, &a, time_us_64());
-    return err == 0;
-}
-
-const uint8_t *pl_np_itf_displayed_art(size_t *len_bytes, uint16_t *xfer_id, uint32_t *commit_seq) {
-    if (commit_seq) *commit_seq = s_commit_seq;
-    if (s_disp_idx < 0) {
-        if (len_bytes) *len_bytes = 0;
-        return NULL;
-    }
-    if (len_bytes) *len_bytes = s_disp_len;
-    if (xfer_id) *xfer_id = s_disp_xfer;
-    return pl_psram_region((pl_psram_region_t)(PL_PSRAM_ART0 + s_disp_idx));
 }
 
 static void note_reject(const char *what, uint8_t err, uint64_t now) {
@@ -324,12 +289,12 @@ void pl_np_itf_poll(struct PlUi *ui) {
         s_boot_id = get_rand_32() | 1u;
         s_setup_seen = s_setup_seq;
         configure_from_settings(ui);
-        if (!pl_np_itf_art_capable()) {
+        // Core picks the wanted art size from VIEW STYLE / ALBUM ART and the face
+        // size (every pl_ui_tick); C only says whether art can be held at all.
+        bool capable = pl_np_itf_art_capable();
+        pl_ui_np_set_art_capable(ui, capable);
+        if (!capable) {
             pl_log("usb-np: no PSRAM, art capability off\r\n");
-        } else if (PL_NP_TEST_ART_W > 0 && PL_NP_TEST_ART_H > 0) {
-            bool ok = pl_np_itf_set_art_wanted(ui, PL_NP_TEST_ART_W, PL_NP_TEST_ART_H);
-            pl_log("usb-np: TEST art wanted %ux%u ok=%d\r\n", (unsigned)PL_NP_TEST_ART_W, (unsigned)PL_NP_TEST_ART_H,
-                   (int)ok);
         }
         pl_log("usb-np: ready boot_id=%08lx\r\n", (unsigned long)s_boot_id);
     }

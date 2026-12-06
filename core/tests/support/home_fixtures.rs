@@ -107,7 +107,11 @@ pub const FIXTURE_NAMES: [&str; 17] = [
 pub const PANELS: [(u32, u32, &str); 2] = [(240, 240, ""), (320, 240, "320x240")];
 
 pub fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
-    let framebuffer = app.render();
+    save_zoomed_png_with_art(app, None, out_dir, name);
+}
+
+pub fn save_zoomed_png_with_art(app: &mut App, art: Option<pico_link_core::render::idle_view::IdleArt<'_>>, out_dir: &Path, name: &str) {
+    let framebuffer = app.render_with_art(art);
     let mut image = image::RgbImage::new(framebuffer.width(), framebuffer.height());
     for pixel in framebuffer.pixels() {
         let color = pixel.1;

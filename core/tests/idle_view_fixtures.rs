@@ -15,9 +15,82 @@ mod home_fixtures;
 use std::path::Path;
 
 use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
-use pico_link_core::{App, NavIntent};
+use pico_link_core::render::idle_view::IdleArt;
+use pico_link_core::{App, NavIntent, NowPlayingSettings, ViewStyle};
+
+/// A synthetic album: a diagonal colour wash, concentric rings, and (when
+/// `light`) a pale lower third with dark bars standing in for cover lettering,
+/// the worst case for the Cover band's legibility. `w x h` with the square
+/// image centred and the two sides a darkened stretch, as the helper composes
+/// the 320x240 face.
+fn fixture_art(w: u32, h: u32, light: bool) -> Vec<u16> {
+    let side = w.min(h);
+    let x0 = (w - side) / 2;
+    let px = |x: u32, y: u32| -> u16 {
+        let (fx, fy) = (x * 255 / side, y * 255 / side);
+        let (dx, dy) = (x as i32 - side as i32 / 2, y as i32 - side as i32 / 2);
+        let ring = (((dx * dx + dy * dy) as f32).sqrt() / 9.0) as u32 % 2;
+        let (mut r, mut g, mut b) = (fx, 255 - fy, (fx + fy) / 2);
+        if ring == 1 {
+            (r, g, b) = (r * 3 / 4, g * 3 / 4, b * 3 / 4);
+        }
+        if light && y > side * 55 / 100 {
+            (r, g, b) = (235, 230, 215);
+            if (y / 6) % 3 == 0 && x > side / 8 && x < side * 7 / 8 {
+                (r, g, b) = (25, 20, 30);
+            }
+        }
+        (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) as u16
+    };
+    let mut v = vec![0u16; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            v[(y * w + x) as usize] = if x >= x0 && x < x0 + side {
+                px(x - x0, y)
+            } else {
+                // Ambient side: the nearest image column, darkened to 1/2.
+                (px(if x < x0 { 0 } else { side - 1 }, y) >> 1) & 0x7BEF
+            };
+        }
+    }
+    v
+}
+
+fn art_app(w: u32, h: u32, style: ViewStyle, play: u8, muted: bool) -> App {
+    let mut app = idle_app(w, h, "Everything In Its Right Place", "Radiohead", play, 83_000, 255_000);
+    app.set_now_playing_settings(NowPlayingSettings { style, ..NowPlayingSettings::default() });
+    app.set_np_art_capable(true);
+    if muted {
+        app.on_volume_changed(40, true, pico_link_core::VolumeSource::Host);
+    }
+    app
+}
+
+fn art(px: &[u16], aw: u16, ah: u16) -> IdleArt<'_> {
+    IdleArt { pixels: px, w: aw, h: ah, generation: 1 }
+}
+
+fn generate_art(out_dir: &Path, w: u32, h: u32) {
+    let cover = fixture_art(w, h, false);
+    let light = fixture_art(w, h, true);
+    let split = fixture_art(160, 160, false);
+    let (cw, ch) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
+    let save = |app: &mut App, a: Option<IdleArt<'_>>, name: &str| home_fixtures::save_zoomed_png_with_art(app, a, out_dir, name);
+    save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&cover, cw, ch)), ART_NAMES[0]);
+    save(&mut art_app(w, h, ViewStyle::Cover, 3, false), Some(art(&cover, cw, ch)), ART_NAMES[1]);
+    save(&mut art_app(w, h, ViewStyle::Cover, 2, false), None, ART_NAMES[2]);
+    save(&mut art_app(w, h, ViewStyle::Cover, 2, true), Some(art(&cover, cw, ch)), ART_NAMES[3]);
+    save(&mut art_app(w, h, ViewStyle::Split, 2, false), Some(art(&split, 160, 160)), ART_NAMES[4]);
+    save(&mut art_app(w, h, ViewStyle::Split, 3, false), Some(art(&split, 160, 160)), ART_NAMES[5]);
+    save(&mut art_app(w, h, ViewStyle::Split, 2, false), None, ART_NAMES[6]);
+    save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&light, cw, ch)), ART_NAMES[7]);
+}
 
 const NAMES: [&str; 5] = ["idle_playing", "idle_paused", "idle_no_title", "idle_muted", "settings_now_playing"];
+/// Art goldens (bead pico-link-24wp.24). Fixture art is synthetic and
+/// deterministic: never a real cover.
+const ART_NAMES: [&str; 8] =
+    ["cover_art", "cover_art_paused", "cover_none", "cover_muted", "split_art", "split_art_paused", "split_none", "cover_light_art"];
 
 fn np_put(msg: u8, body: &[u8]) -> Vec<u8> {
     let mut v = vec![NP_PROTO, msg];
@@ -78,6 +151,7 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
     assert_eq!(app.current_screen_title(), "Now playing");
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
+    generate_art(out_dir, w, h);
 }
 
 #[test]
@@ -89,7 +163,7 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     for (w, h, sub) in home_fixtures::PANELS {
         let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
         generate(&fresh_dir, w, h);
-        for name in NAMES {
+        for name in NAMES.iter().chain(ART_NAMES.iter()).copied() {
             let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
             let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
             if committed.ok().as_deref() != Some(fresh.as_slice()) {

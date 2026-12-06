@@ -167,6 +167,14 @@ impl FrameBuffer565 {
     pub fn as_raw_u16(&self) -> &[u16] {
         &self.inner.data.0
     }
+
+    /// Mutable view of [`Self::as_raw_u16`], for painters that move whole
+    /// rows of packed pixels (the idle view's art copy and band darkening)
+    /// instead of drawing per pixel.
+    #[must_use]
+    pub fn as_raw_u16_mut(&mut self) -> &mut [u16] {
+        &mut self.inner.data.0
+    }
 }
 
 impl OriginDimensions for FrameBuffer565 {

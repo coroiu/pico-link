@@ -52,6 +52,7 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
+use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
 use pico_link_core::run::IdlePolicy;
@@ -775,6 +776,17 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     let a = ui.np.tick(now);
     ui.np_note(a);
     ui.np_sync_view();
+    // The art size the active VIEW STYLE wants (none when ALBUM ART is Off or
+    // the board has no PSRAM). Applied BEFORE the mirror so a size change that
+    // drops the displayed art reaches the renderer in the same tick; a dropped
+    // receive is queued for C like any other abort.
+    let wanted = ui.app.idle_art_wanted();
+    if ui.np.art_wanted() != wanted {
+        if let Ok(a) = ui.np.set_art_wanted(wanted) {
+            ui.np_note(a);
+        }
+        ui.np_sync_view();
+    }
     ui.app.sync_now_playing_from(&ui.np);
     // The idle now-playing view tier (bead pico-link-24wp.23): re-read every
     // frame (idempotent) so a Settings change or the boot load applies at once.
@@ -1068,7 +1080,10 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     }
     // SAFETY: caller contract above.
     let ui = &mut *ui;
-    let output = ui.app.render();
+    // The displayed album image, only while core's own ready-art state still
+    // names it (see `np_idle_art`); the idle view ignores it otherwise.
+    let art = np_idle_art(&ui.np, ui.np_view);
+    let output = ui.app.render_with_art(art);
     // The framebuffer/panel are 240x240 today and any plausible future
     // panel this project targets stays well under `u16::MAX` -- saturating
     // rather than panicking or wrapping keeps this boundary infallible like
@@ -3946,17 +3961,28 @@ impl PlUi {
     /// the Home renderer bead. `None` after any drop of the ready art.
     #[must_use]
     pub fn np_art_view(&self) -> Option<&[u16]> {
-        let (id, ptr, len) = self.np_view?;
-        let ready = self.np.ready_art()?;
-        if ready.xfer_id != id {
-            return None;
-        }
-        // SAFETY: `pl_ui_np_art_committed` validated non-null, 2-aligned and
-        // `len` pixels; C's contract keeps the displayed buffer alive and
-        // unwritten until the next committed swap or the art being dropped
-        // (core's `ready_art()` turning `None`/changing, checked above).
-        Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+        np_idle_art(&self.np, self.np_view).map(|a| a.pixels)
     }
+}
+
+/// The displayed art as an [`IdleArt`], gated on core's OWN ready-art state
+/// (`NowPlaying::ready_art`), never on C's idea of what is displayed: C's
+/// buffer bookkeeping outlives a track change or clear (bead 24wp.19 review),
+/// core's does not. Free function over the two fields so the caller can keep
+/// borrowing `app` mutably at the same time.
+fn np_idle_art(np: &NowPlaying, view: Option<(u16, *const u16, usize)>) -> Option<IdleArt<'_>> {
+    let (id, ptr, len) = view?;
+    let ready = np.ready_art()?;
+    if ready.xfer_id != id || len != usize::from(ready.w) * usize::from(ready.h) {
+        return None;
+    }
+    // SAFETY: `pl_ui_np_art_committed` validated non-null, 2-aligned and `len`
+    // pixels; C's contract keeps the displayed buffer alive and unwritten until
+    // the next committed swap or the art being dropped (core's `ready_art()`
+    // turning `None`/changing, checked above). The slice is borrowed from `np`
+    // so it cannot outlive the next mutation of the model.
+    let pixels = unsafe { core::slice::from_raw_parts(ptr, len) };
+    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
 }
 
 /// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0
@@ -4068,6 +4094,22 @@ pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr
         ui.np_view = Some((xfer_id, ptr.cast::<u16>(), len_bytes / 2));
     }
     ok
+}
+
+/// C reports whether album art can be held (PSRAM up and both art buffers
+/// present). Until it says yes the idle view stays on the text layout and no
+/// art size is requested. Safe to call every poll.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_set_art_capable(ui: *mut PlUi, capable: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.set_np_art_capable(capable);
 }
 
 /// Tell core which art size the active view wants (`w == 0 || h == 0` = art
@@ -4593,6 +4635,13 @@ mod tests {
     fn new_ui() -> *mut PlUi {
         let ui = pl_ui_create(16, 16, test_arena(), TEST_ARENA_LEN);
         assert!(!ui.is_null(), "pl_ui_create(16, 16) unexpectedly returned null");
+        ui
+    }
+
+    /// A 240x240 ui: the art layouts only exist on a real-sized panel.
+    fn new_ui_240() -> *mut PlUi {
+        let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
+        assert!(!ui.is_null());
         ui
     }
 
@@ -6971,6 +7020,9 @@ mod tests {
             assert_eq!(np_put(ui, "put-hello.bin").0, 0);
             assert_eq!(np_put(ui, "put-track.bin").0, 0);
             let mut a = PlNpAction::default();
+            // The tick owns the wanted size now: make the active view want 160x160.
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..pico_link_core::NowPlayingSettings::default() });
             assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
             let (c, a) = np_put(ui, "put-art-begin.bin");
             assert_eq!(c, 0);
@@ -7083,7 +7135,7 @@ mod tests {
 
     #[test]
     fn np_lease_expiry_through_tick_aborts_open_receive_and_clears() {
-        let ui = new_ui();
+        let ui = new_ui_240();
         unsafe {
             pl_ui_tick(ui, 1_000_000);
             np_open_rx(ui);
@@ -7102,7 +7154,7 @@ mod tests {
 
     #[test]
     fn np_touch_keeps_lease_alive_and_link_lost_aborts() {
-        let ui = new_ui();
+        let ui = new_ui_240();
         unsafe {
             pl_ui_tick(ui, 0);
             np_open_rx(ui);
@@ -7530,6 +7582,114 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // --- Bead pico-link-24wp.24: art in the idle view, through the real
+    // device path. The renderer must gate on core's own ready-art state. ---
+
+    const ART_PX: u16 = 0xABCD;
+
+    /// Split on a 240 panel: the 160x160 tile's top-left pixel (x40, y12).
+    unsafe fn tile_pixel(ui: *mut PlUi) -> u16 {
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null() };
+        unsafe {
+            pl_ui_render_ex(ui, &mut out);
+            *out.px.add(12 * 240 + 40)
+        }
+    }
+
+    /// Streams a 160x160 image (every pixel `ART_PX`) into `buf` and commits it.
+    unsafe fn np_commit_art(ui: *mut PlUi, buf: &mut Vec<u8>) {
+        unsafe {
+            np_open_rx(ui);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..25u16 {
+                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+        }
+    }
+
+    fn art_buf() -> Vec<u8> {
+        vec![0u8; 51_200]
+    }
+
+    /// Tick (keeps the lease alive) then force the idle view on, as the tier would.
+    unsafe fn tick_in_view(ui: *mut PlUi, t_s: u64) {
+        unsafe {
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, t_s * SEC);
+            (*ui).app.set_idle_view(true);
+        }
+    }
+
+    #[test]
+    fn idle_view_draws_art_only_while_core_still_holds_it() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            // Art arriving mid-view: placeholder first, then the image.
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            tick_in_view(ui, 1);
+            let field = tile_pixel(ui);
+            assert_ne!(field, ART_PX, "placeholder field before art arrives");
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX, "art arrived mid-view");
+            // Track change drops the art at once: never old art beside a new title.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert!((*ui).np_art_view().is_none(), "core dropped the ready art; the view must not survive");
+            tick_in_view(ui, 3);
+            assert_eq!(tile_pixel(ui), field, "stale pointer must not be drawn after a track change");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_falls_back_to_the_placeholder_on_art_none_and_on_a_style_change() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX);
+            // ART_NONE for the current track.
+            assert_eq!(np_put(ui, "put-art-none.bin").0, 0);
+            tick_in_view(ui, 3);
+            assert_ne!(tile_pixel(ui), ART_PX, "art none -> placeholder");
+            // Style change asks for a different size: the 160x160 image is dropped.
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 4);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 160, h: 160 }));
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            tick_in_view(ui, 5);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
+            assert!((*ui).np_art_view().is_none());
+            // Art Off: nothing wanted, text layout.
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { album_art: false, ..Default::default() });
+            tick_in_view(ui, 6);
+            assert_eq!((*ui).np.art_wanted(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_board_without_art_capability_never_wants_art() {
+        let ui = new_ui_240();
+        unsafe {
+            np_start_playing(ui);
+            tick_in_view(ui, 1);
+            assert_eq!((*ui).np.art_wanted(), None);
+            pl_ui_destroy(ui);
         }
     }
 }

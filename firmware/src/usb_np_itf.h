@@ -40,8 +40,8 @@
 // low byte first, which is np_send.py's and the helper's default.
 //
 // NO PSRAM: pl_psram_ok() false means no art capability. core's wanted size
-// stays None (status art 0x0, flags bit1 clear) because the only route to a
-// wanted size is pl_np_itf_set_art_wanted(), which refuses without PSRAM.
+// stays None (status art 0x0, flags bit1 clear): poll tells core the board is not
+// art-capable (pl_ui_np_set_art_capable), and core only requests a size when it is.
 #ifndef PICO_LINK_USB_NP_ITF_H
 #define PICO_LINK_USB_NP_ITF_H
 
@@ -75,18 +75,13 @@ void pl_np_itf_poll(struct PlUi *ui);
 // Safe from any context; the poll applies it via pl_ui_np_configure.
 void pl_np_itf_note_settings(uint8_t packed);
 
-// Renderer API (bead pico-link-24wp.24). Thread context (superloop) only.
-// Returns false (and leaves core's wanted size alone) if PSRAM is unusable or
-// w*h*2 exceeds a buffer; w == 0 || h == 0 turns art off and is always allowed.
-bool pl_np_itf_set_art_wanted(struct PlUi *ui, uint16_t w, uint16_t h);
-
-// True if PSRAM art buffers exist.
+// True if PSRAM art buffers exist (poll reports it to core once at boot).
 bool pl_np_itf_art_capable(void);
 
-// The displayed art buffer, or NULL if none is displayed. Valid until the next
-// commit changes commit_seq or core drops the art (track change/abort); the
-// renderer should re-check commit_seq/NULL per frame. Rust renderers should
-// prefer PlUi::np_art_view() (already tied to core's ready state).
-const uint8_t *pl_np_itf_displayed_art(size_t *len_bytes, uint16_t *xfer_id, uint32_t *commit_seq);
+// There is deliberately NO "displayed art" accessor here. The renderer reads the
+// image only through core's own view (pl_ui_np_art_committed -> PlUi::np_art_view),
+// which is dropped the moment core drops its ready art (track change, clear,
+// ART_NONE, size change). A C-side accessor could outlive that (the 24wp.19
+// review's stale-pointer hole), so it was removed rather than patched.
 
 #endif // PICO_LINK_USB_NP_ITF_H

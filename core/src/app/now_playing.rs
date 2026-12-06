@@ -571,6 +571,12 @@ impl NowPlaying {
         self.duration_ms
     }
 
+    /// The art size currently requested (`None` = art off).
+    #[must_use]
+    pub fn art_wanted(&self) -> Option<ArtWanted> {
+        self.wanted
+    }
+
     #[must_use]
     pub fn ready_art(&self) -> Option<ReadyArt> {
         self.ready
