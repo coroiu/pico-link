@@ -4,6 +4,10 @@
 #include "pico/stdlib.h"
 #include "pico/time.h"
 
+#if !PL_BOARD_HAS_DPAD
+#include "quadrature.h"
+#endif
+
 #define PL_INPUT_SAMPLE_INTERVAL_US 1000 // ~1ms, per the M1b design
 
 typedef struct {
@@ -37,9 +41,8 @@ static const pl_input_pin_t PINS[] = {
     {PL_INPUT_PIN_PRESS, PL_INTENT_TAG_SELECT},
 #else
     // Custom board: the encoder push takes the joystick press's role
-    // (Select). Encoder rotation (GPIO22/23) is not read here -- it needs
-    // quadrature decoding, not a debounced press edge, and is not
-    // implemented yet, so this board has no Up/Down/Left/Right input.
+    // (Select). Encoder rotation (GPIO22/23) is decoded separately by
+    // quadrature.c into Up/Down intents (see sample_encoder below).
     {PL_INPUT_PIN_ENC_SW, PL_INTENT_TAG_SELECT},
 #endif
     {PL_INPUT_PIN_A, PL_INTENT_TAG_SELECT},
@@ -97,6 +100,41 @@ static volatile uint8_t s_ring_tail; // consumer-owned (superloop)
 // not something silently swallowed.
 static volatile uint32_t s_ring_drop_count;
 
+// IRQ-context only (producer side of the ring).
+static void ring_push(PlIntentTag tag) {
+    uint8_t head = s_ring_head;
+    uint8_t next_head = (uint8_t)((head + 1) % PL_INPUT_RING_CAPACITY);
+    if (next_head == s_ring_tail) {
+        // Ring full: drop the newest and count it (see s_ring_drop_count).
+        s_ring_drop_count++;
+        return;
+    }
+    s_ring[head].tag = tag;
+    s_ring[head].jump_by = 0; // unused for every tag this module emits
+    s_ring_head = next_head;
+}
+
+#if !PL_BOARD_HAS_DPAD
+// Rotation direction: positive quadrature steps (A leading B in the table in
+// quadrature.c) map to Down, i.e. clockwise = scroll forward. UNVERIFIED on
+// hardware against the knob's physical sense; flip PL_ENC_CW_IS_DOWN to swap.
+#ifndef PL_ENC_CW_IS_DOWN
+#define PL_ENC_CW_IS_DOWN 1
+#endif
+static pl_quad_t s_quad;
+
+// Sampled at the shared ~1ms rate; the accumulator in pl_quad_feed absorbs
+// contact bounce, so no separate debounce is applied to A/B.
+static void sample_encoder(void) {
+    uint8_t ab = (uint8_t)((gpio_get(PL_INPUT_PIN_ENC_A) ? 2 : 0) | (gpio_get(PL_INPUT_PIN_ENC_B) ? 1 : 0));
+    int d = pl_quad_feed(&s_quad, ab);
+    if (d != 0) {
+        bool down = (d > 0) == (PL_ENC_CW_IS_DOWN != 0);
+        ring_push(down ? PL_INTENT_TAG_DOWN : PL_INTENT_TAG_UP);
+    }
+}
+#endif
+
 // Called from a hardware alarm IRQ every PL_INPUT_SAMPLE_INTERVAL_US
 // (pico-sdk's default alarm pool), decoupling debounce timing from the
 // superloop's frame rate -- see pico-link-5am. MUST NOT call into Rust:
@@ -121,23 +159,13 @@ static bool sample_and_debounce_callback(struct repeating_timer *t) {
         }
 
         if (now_pressed && !s_debounced_pressed[i]) {
-            uint8_t head = s_ring_head;
-            uint8_t next_head = (uint8_t)((head + 1) % PL_INPUT_RING_CAPACITY);
-            if (next_head == s_ring_tail) {
-                // Ring full -- the superloop hasn't drained in a while.
-                // Drop this intent rather than overwrite an undrained one
-                // (overwriting would corrupt the consumer's view instead of
-                // just losing one event) and count it so the drop is
-                // visible instead of silent.
-                s_ring_drop_count++;
-            } else {
-                s_ring[head].tag = PINS[i].tag;
-                s_ring[head].jump_by = 0; // unused for every tag this module emits
-                s_ring_head = next_head;
-            }
+            ring_push(PINS[i].tag);
         }
         s_debounced_pressed[i] = now_pressed;
     }
+#if !PL_BOARD_HAS_DPAD
+    sample_encoder();
+#endif
     return true; // keep repeating
 }
 
@@ -151,6 +179,16 @@ void pl_link_input_init(void) {
         s_history[i] = 0xFF; // start "confidently released"
         s_debounced_pressed[i] = false;
     }
+#if !PL_BOARD_HAS_DPAD
+    // External pull-ups on the custom board; the internal pull-up is harmless.
+    gpio_init(PL_INPUT_PIN_ENC_A);
+    gpio_set_dir(PL_INPUT_PIN_ENC_A, GPIO_IN);
+    gpio_pull_up(PL_INPUT_PIN_ENC_A);
+    gpio_init(PL_INPUT_PIN_ENC_B);
+    gpio_set_dir(PL_INPUT_PIN_ENC_B, GPIO_IN);
+    gpio_pull_up(PL_INPUT_PIN_ENC_B);
+    pl_quad_init(&s_quad, (uint8_t)((gpio_get(PL_INPUT_PIN_ENC_A) ? 2 : 0) | (gpio_get(PL_INPUT_PIN_ENC_B) ? 1 : 0)));
+#endif
     s_ring_head = 0;
     s_ring_tail = 0;
     s_ring_drop_count = 0;

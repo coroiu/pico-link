@@ -305,6 +305,7 @@ add_executable(pico_link
     src/main.c
     src/st7789.c
     src/input.c
+    src/quadrature.c
     src/bt.c
     src/a2dp.c
     src/codec_table.c

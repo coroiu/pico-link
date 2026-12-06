@@ -30,7 +30,7 @@
 #define PL_BOARD_NAME "pico_link_hw"
 #define PL_BOARD_HAS_CYW43 0
 // Rotary encoder push + A/B/X/Y; no joystick. Encoder rotation (GPIO22/23)
-// is not decoded yet, so there is no Up/Down input on this board.
+// is decoded to Up/Down intents in input.c (2 steps per detent).
 #define PL_BOARD_HAS_DPAD 0
 
 // Display J501, ST7789V in 4-wire SPI mode. GPIO30/31 are SPI1 SCK/TX in the
@@ -52,6 +52,8 @@
 
 // Inputs: all active low (switch to GND), external pull-ups R303-R309.
 #define PL_BOARD_INPUT_PIN_ENC_SW 28 // encoder push switch (SW303 S2)
+#define PL_BOARD_INPUT_PIN_ENC_A 22  // encoder channel A (SW303)
+#define PL_BOARD_INPUT_PIN_ENC_B 23  // encoder channel B (SW303)
 #define PL_BOARD_INPUT_PIN_A 24      // SW305
 #define PL_BOARD_INPUT_PIN_B 25      // SW306
 #define PL_BOARD_INPUT_PIN_X 26      // SW307
@@ -68,7 +70,6 @@
 //   GPIO4  -> ESP32 IO18 HCI RX (uart1 TX) GPIO5  <- ESP32 IO5 HCI TX (ESP32 drives)
 //   GPIO6  <- ESP32 IO19 HCI RTS (ESP32 drives, uart1 CTS)
 //   GPIO7  -> ESP32 IO23 HCI CTS (uart1 RTS)
-//   GPIO22/23  encoder A/B (switch to GND, external pull-ups)
 //   GPIO40/41  USB-C CC1/CC2 sense through 10k (ADC0/ADC1)
 //   GPIO2/3, 8-19, 35-39, 42-46: not connected
 

@@ -28,8 +28,11 @@
 #define PL_INPUT_PIN_RIGHT PL_BOARD_INPUT_PIN_RIGHT
 #define PL_INPUT_PIN_PRESS PL_BOARD_INPUT_PIN_PRESS
 #else
-// Rotary encoder push switch. Rotation is not decoded yet.
+// Rotary encoder push switch and quadrature channels (rotation emits
+// Up/Down intents, one per detent).
 #define PL_INPUT_PIN_ENC_SW PL_BOARD_INPUT_PIN_ENC_SW
+#define PL_INPUT_PIN_ENC_A PL_BOARD_INPUT_PIN_ENC_A
+#define PL_INPUT_PIN_ENC_B PL_BOARD_INPUT_PIN_ENC_B
 #endif
 // Buttons A/B/X/Y.
 #define PL_INPUT_PIN_A PL_BOARD_INPUT_PIN_A
