@@ -46,6 +46,10 @@ use crate::render::{FrameBuffer565, Instant, Navigator, RenderCtx};
 #[cfg(test)]
 use crate::render::Screen;
 
+#[allow(dead_code)] // decode half is consumed by the import plan (pico-link-vu67.3)
+mod backup;
+#[cfg(test)]
+mod backup_fixtures;
 mod events;
 mod fault;
 mod fold;
@@ -78,8 +82,8 @@ pub use host_op::MAX_OP_STATUS_LEN;
 pub use telemetry::HOME_SNAPSHOT_LEN;
 pub use fault::{FaultEntry, FaultGlyphClass, FaultKey, FaultLog, FaultSeverity, FaultValue};
 pub use model::{
-    BtModel, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ConnectedCodec, DeviceAddr, DeviceEntry, LinkState,
-    OutLevelSample, PairedDevice, ScanOwner,
+    BoardId, BtModel, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ConnectedCodec, DeviceAddr, DeviceEntry, LinkState,
+    OutLevelSample, PairedDevice, PlatformInfo, ScanOwner,
 };
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
@@ -813,6 +817,30 @@ impl App {
         }
         buf[..bytes.len()].copy_from_slice(&bytes);
         bytes.len()
+    }
+
+    /// Encodes the device-state export image (`pico-link-vu67.2`, design
+    /// `2026-12-06-device-state-export-import.md` sec 4/5.1) from the live
+    /// model. Read-only. `None` (NOT_READY) until both the device store
+    /// ([`Event::StoreLoaded`]) and the preset store
+    /// ([`Event::PresetStoreLoaded`]) have folded, because an export from a
+    /// half-loaded model would silently omit devices or effects.
+    #[must_use]
+    pub fn export_backup(&self) -> Option<alloc::vec::Vec<u8>> {
+        let model = self.model.borrow();
+        let presets = self.presets.borrow();
+        if model.store_status.is_none() || !*self.presets_ready.borrow() {
+            return None;
+        }
+        Some(backup::encode_backup(&backup::BackupSource {
+            platform: model.platform,
+            display: self.display_settings.borrow().current,
+            cushion: self.cushion_policy.borrow().current,
+            abr_floor: self.abr_floor.borrow().current,
+            np: self.display_settings.borrow().np,
+            presets: &presets,
+            paired: &model.paired,
+        }))
     }
 
     /// Encodes the library at the placeholder `library_rev` of `0` (so a

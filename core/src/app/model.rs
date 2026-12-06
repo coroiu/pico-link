@@ -185,6 +185,50 @@ pub(crate) fn scan_list_view(devices: &[DeviceEntry]) -> (Vec<DeviceEntry>, usiz
 /// read a transient peak at a glance, short enough not to look stuck.
 pub(in crate::app) const OUT_LEVEL_HOLD_DURATION: Duration = Duration::from_millis(1500);
 
+/// Which hardware this firmware is running on, as C reports it in
+/// [`Event::PlatformInfo`]. Wire values are append-only (they are written
+/// into backup images).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoardId {
+    #[default]
+    Unknown,
+    PimoroniPicoPlus2W,
+    PicoLinkHw,
+}
+
+impl BoardId {
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::PimoroniPicoPlus2W => 1,
+            Self::PicoLinkHw => 2,
+        }
+    }
+
+    /// Any value this build does not know maps to [`Self::Unknown`] (an image
+    /// from a newer board id is still importable; the id is informational).
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::PimoroniPicoPlus2W,
+            2 => Self::PicoLinkHw,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Facts only C knows about this board (bead `pico-link-vu67.2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlatformInfo {
+    pub board: BoardId,
+    /// The local Bluetooth BD_ADDR (the address bonds are made with), in the
+    /// byte order C reports it.
+    pub local_addr: [u8; 6],
+    /// Firmware build number, `0` if unknown.
+    pub fw_build: u16,
+}
+
 /// The Bluetooth-domain state screens read to render themselves --
 /// everything [`App`] knows about the link and the discovered/attempted
 /// devices, folded in one place from [`Event`]s. Kept as one struct (rather
@@ -264,6 +308,11 @@ pub struct BtModel {
     /// `paired.len() < MAX_PAIRED_DEVICES` before any radio work, so this
     /// exists for the race that gate can't fully close.
     pub store_full: bool,
+    /// Which board this is and its local BD_ADDR, pushed once by C at boot
+    /// ([`Event::PlatformInfo`], bead `pico-link-vu67.2`). `None` until then.
+    /// Informational only: it is stamped into the backup export header and
+    /// never drives behaviour.
+    pub platform: Option<PlatformInfo>,
     /// The most recent live [`Event::LevelsChanged`] reading, if any --
     /// `None` whenever there is no PCM to measure (absent, never frozen or
     /// faked -- see [`OutLevelSample`]'s doc comment for how staleness on
