@@ -311,6 +311,10 @@ bool pl_bt_enqueue_persist_write(void);
 // contract (pico-link-j5su).
 bool pl_bt_enqueue_device_settings_write(void);
 
+// Bead pico-link-vu67.7: same idiom, for persist.c's ImportDevice drain
+// (pl_persist_execute_pending_import_write).
+bool pl_bt_enqueue_import_device_write(void);
+
 // Bead pico-link-ryw.6: same idiom as pl_bt_enqueue_persist_write above,
 // for persist.c's PL:P preset-save write -- see persist.h's doc comment on
 // pl_persist_request_save_preset/pl_persist_execute_pending_save_preset_

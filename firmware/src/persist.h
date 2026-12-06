@@ -469,6 +469,13 @@ bool pl_persist_forget_device(const uint8_t addr[6]);
 // stored" path, and inventing one would let a pin consume one of
 // PL_PERSIST_DEVICE_SLOTS slots without pairing.
 //
+// NAMED EXCEPTION (bead pico-link-vu67.7, design 2026-12-06-device-state-
+// export-import.md sec 5.2): Command::ImportDevice (a backup restore) is the
+// ONE deliberate path that creates a PL:D slot without pairing -- see
+// pl_persist_request_import_device below. That slot has no link key (a
+// "keyless" remembered device); the echo reports keyless=1 and a later
+// Connect re-pairs it. Nothing else may create a slot without pairing.
+//
 // On an actual write, pushes PlEventTag::PairedDeviceUpserted, same as
 // every other successful write in this file (design point 3's single-writer
 // rule: no echo means no row) -- see pl_persist_do_write's doc comment.
@@ -698,3 +705,30 @@ void pl_persist_request_delete_preset(uint16_t preset_id);
 void pl_persist_execute_pending_delete_preset_write(void);
 
 #endif // PL_PERSIST_H
+
+// Bead pico-link-vu67.7: stages one Command::ImportDevice (a restored
+// backup's device record). THREAD CONTEXT ONLY (the superloop). Queues into a
+// small FIFO (not a single freshest-wins slot: a restore sends several back
+// to back); pl_persist_service() drains it one entry per pending-queue pass.
+// The drained write is the shared RMW core with allow_create_slot = true: an
+// existing slot overwrites ONLY name/ldac_quality/preset_id (mru_seq, key and
+// every other field untouched); a new address creates a slot with the next
+// mru_seq and NO link key. Echoes PairedDeviceUpserted (keyless derived from
+// BTstack's key DB, never forced) or PairedStoreFull. Not streaming-gated:
+// user-initiated, audio may skip. See the NAMED EXCEPTION note above.
+void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t ldac_quality, uint16_t preset_id);
+
+// True while an import is queued and not yet written (for tests/diagnostics).
+bool pl_persist_import_pending(void);
+
+// bt.c's pending-queue drain only (cyw43/BTstack async_context): pops and
+// writes ONE queued import entry. Same reentrancy contract as every other
+// write in this file.
+void pl_persist_execute_pending_import_write(void);
+
+// Re-pushes PairedDeviceUpserted for the slot holding `addr` from the live
+// mirror, so core re-reads the keyless flag (derived from the key DB at push
+// time) after a link key may have been dropped (ConnectFailed Rejected).
+// Writes nothing. Returns false if no slot holds `addr`. Safe from the
+// BTstack context.
+bool pl_persist_repush_device(const uint8_t addr[6]);

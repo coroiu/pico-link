@@ -29,6 +29,7 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#include "board.h"
 #include "persist.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
@@ -443,6 +444,13 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
     };
     memcpy(event.payload.connect_failed.addr, addr, 6);
     pl_bt_ring_push(event, NULL, 0);
+    // Bead pico-link-vu67.7 (Uma, design sec 11): a Rejected connect is the
+    // path on which BTstack drops a stale/unknown link key, so re-push this
+    // device's upsert and let core re-read the keyless flag immediately
+    // (no-op for an address with no PL:D slot).
+    if (reason == PL_FAILURE_REASON_REJECTED) {
+        (void)pl_persist_repush_device(addr);
+    }
     // Bead pico-link-sfw6: see pl_bt_push_connect_succeeded's doc comment
     // above -- same hook, same reasoning. Covers every B-failure path
     // (a2dp.c:3168/3287/3503/3579/3644) with no a2dp.c edits. The
@@ -557,8 +565,36 @@ void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name
         .tag = PL_EVENT_TAG_PAIRED_DEVICE_UPSERTED,
         .payload = {.paired_device_upserted = {.name_len = name_len, .mru_seq = mru_seq, .ldac_quality = ldac_quality, .preset_id = preset_id}},
     };
+    // Bead pico-link-vu67.7: keyless is DERIVED from BTstack's link-key DB on
+    // every push (boot replay, every write echo, re-push), never stored and
+    // never forced by a caller. 0 = has a key. A restored device the headphones
+    // have never bonded with reads 1 until a real pairing stores a key.
+    {
+        link_key_t link_key;
+        link_key_type_t link_key_type;
+        bd_addr_t key_addr;
+        memcpy(key_addr, addr, 6);
+        event.payload.paired_device_upserted.keyless = gap_get_link_key_for_bd_addr(key_addr, link_key, &link_key_type) ? 0 : 1;
+    }
     memcpy(event.payload.paired_device_upserted.addr, addr, 6);
     memcpy(event.payload.paired_device_upserted.name, name, sizeof(event.payload.paired_device_upserted.name));
+    pl_bt_ring_push(event, NULL, 0);
+}
+
+// Bead pico-link-vu67.7: pushes Event::PlatformInfo once at HCI_STATE_WORKING
+// (board id, local BD_ADDR, firmware build). Informational: stamped into
+// backup exports. Board ids are core's BoardId wire values (1 = CYW43 boards,
+// the Pimoroni Pico Plus 2 W / stock Pico 2 W; 2 = pico-link-hw).
+#ifndef PL_FW_BUILD
+#define PL_FW_BUILD 0
+#endif
+static void pl_bt_push_platform_info(const uint8_t local_addr[6]) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_PLATFORM_INFO,
+        .payload = {.platform_info = {.board = PL_BOARD_HAS_CYW43 ? 1 : 2, .fw_build = (uint16_t)PL_FW_BUILD}},
+    };
+    memcpy(event.payload.platform_info.local_addr, local_addr, 6);
     pl_bt_ring_push(event, NULL, 0);
 }
 
@@ -987,6 +1023,7 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                     bd_addr_t local_addr;
                     gap_local_bd_addr(local_addr);
                     pl_log("BT: local BD_ADDR %s\r\n", bd_addr_to_str(local_addr));
+                    pl_bt_push_platform_info(local_addr);
                 }
                 hci_send_cmd(&hci_read_local_version_information);
 
@@ -1255,6 +1292,8 @@ typedef enum {
     // target is identified by seq -- but carried for symmetry and in case a
     // future address-scoped cancel needs it).
     PL_BT_PENDING_CANCEL_CONNECT,
+    // Bead pico-link-vu67.7: one ImportDevice ring entry (persist.c).
+    PL_BT_PENDING_IMPORT_DEVICE,
 } pl_bt_pending_tag_t;
 
 typedef struct {
@@ -1311,6 +1350,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_NP_SETTINGS";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
+        case PL_BT_PENDING_IMPORT_DEVICE:
+            return "IMPORT_DEVICE";
         default:
             return "?";
     }
@@ -1582,6 +1623,11 @@ static void pl_bt_pending_service(void) {
                 // on success (persist.c).
                 pl_persist_forget_device(entry.addr);
                 break;
+            case PL_BT_PENDING_IMPORT_DEVICE:
+                // Bead pico-link-vu67.7: same reentrancy contract as
+                // PL_BT_PENDING_PERSIST_WRITE above.
+                pl_persist_execute_pending_import_write();
+                break;
             case PL_BT_PENDING_SET_DEVICE_SETTINGS:
                 // Bead pico-link-7jol.5, generalized by pico-link-ryw.6:
                 // same reentrancy contract as PL_BT_PENDING_PERSIST_WRITE
@@ -1645,6 +1691,10 @@ bool pl_bt_enqueue_persist_write(void) {
 // Bead pico-link-7jol.5. See bt.h's doc comment.
 bool pl_bt_enqueue_device_settings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_DEVICE_SETTINGS, NULL);
+}
+
+bool pl_bt_enqueue_import_device_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_IMPORT_DEVICE, NULL);
 }
 
 bool pl_bt_enqueue_save_preset_write(void) {
@@ -2086,6 +2136,21 @@ void pl_bt_poll_commands(struct PlUi *ui) {
                 addr[3], addr[4], addr[5], (unsigned)preset_id
             );
             pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_PRESET_ID, 0, 0, preset_id);
+            break;
+        }
+
+        case PL_COMMAND_TAG_IMPORT_DEVICE: {
+            // Bead pico-link-vu67.7: a restored backup's device. Stage only
+            // (thread context, superloop); persist.c's service enqueues the
+            // write onto the pending queue. Deliberately creates a slot with
+            // no link key -- see persist.h's NAMED EXCEPTION note.
+            const struct PlImportDevicePayload *p = &command.payload.import_device;
+            pl_log(
+                "BT: PL_CMD_IMPORT_DEVICE %02x:%02x:%02x:%02x:%02x:%02x name_len=%u quality=%u preset_id=%u\r\n", p->addr[0],
+                p->addr[1], p->addr[2], p->addr[3], p->addr[4], p->addr[5], (unsigned)p->name_len, (unsigned)p->ldac_quality,
+                (unsigned)p->preset_id
+            );
+            pl_persist_request_import_device(p->addr, p->name, p->name_len, p->ldac_quality, p->preset_id);
             break;
         }
 

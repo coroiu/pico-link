@@ -436,6 +436,29 @@ static uint8_t s_device_settings_pending_ldac_quality;
 static uint16_t s_device_settings_pending_preset_id;
 static volatile bool s_device_settings_write_enqueued;
 
+// Bead pico-link-vu67.7 (backup restore): ImportDevice ring. Unlike every
+// staging slot above, a restore queues up to PL_PERSIST_DEVICE_SLOTS device
+// writes back to back (one per superloop iteration), and the single-slot
+// "freshest wins" staging would silently drop all but the last. So this is a
+// real FIFO. Producer: thread context only (pl_persist_request_import_device,
+// under save_and_disable_interrupts); consumer: the cyw43/BTstack
+// async_context only (pl_persist_execute_pending_import_write), one entry per
+// pending-queue drain. A full ring drops the request (logged): core never
+// queues more than MAX_PAIRED_DEVICES and refuses a second apply while the
+// first is in flight, and a dropped write surfaces as a missing echo, which
+// core reports as a failed device after 5 s.
+typedef struct {
+    uint8_t addr[6];
+    uint8_t name[32];
+    uint8_t name_len;
+    uint8_t ldac_quality;
+    uint16_t preset_id;
+} pl_persist_import_entry_t;
+static pl_persist_import_entry_t s_import_ring[PL_PERSIST_DEVICE_SLOTS];
+static volatile uint8_t s_import_head; // producer (thread context)
+static volatile uint8_t s_import_tail; // consumer (async_context)
+static volatile bool s_import_write_enqueued;
+
 // Bead pico-link-ryw.14, Ada's preset-id-allocation contract: an ORDERED,
 // per-id staging table for PL:P preset saves/deletes -- replaces the old
 // single-slot s_preset_save_pending_id/s_preset_delete_pending_id (which
@@ -1483,6 +1506,16 @@ void pl_persist_service(void) {
             s_device_settings_write_enqueued = false;
         }
     }
+    if (s_import_tail != s_import_head && !s_import_write_enqueued) {
+        // Bead pico-link-vu67.7: a user-initiated restore -- no streaming
+        // gate (audio may skip, accepted). One ring entry per drain; the
+        // next superloop iteration re-enqueues for the next. Latch before
+        // the push, same reasoning as the blocks above.
+        s_import_write_enqueued = true;
+        if (!pl_bt_enqueue_import_device_write()) {
+            s_import_write_enqueued = false;
+        }
+    }
     if (s_preset_stage_len > 0 && !s_preset_op_write_enqueued) {
         // Bead pico-link-ryw.6, design sec 2.5 / Andreas's ryw.6 ruling:
         // "save immediately on every value change" -- same "no streaming
@@ -1616,6 +1649,75 @@ void pl_persist_execute_pending_device_settings_write(void) {
     // ldac_quality-only pair this replaces.
     pl_persist_write_device_settings(addr, field_mask, codec_id, ldac_quality, preset_id);
     s_device_settings_write_enqueued = false;
+}
+
+// Bead pico-link-vu67.7. See persist.h's doc comment.
+void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t ldac_quality, uint16_t preset_id) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    uint8_t head = s_import_head;
+    uint8_t next = (uint8_t)((head + 1u) % PL_PERSIST_DEVICE_SLOTS);
+    if (next == s_import_tail) {
+        restore_interrupts(irq_state);
+        pl_log("persist: import ring full, dropped ImportDevice (core will report the missing echo)\r\n");
+        return;
+    }
+    pl_persist_import_entry_t *e = &s_import_ring[head];
+    memset(e, 0, sizeof(*e));
+    memcpy(e->addr, addr, 6);
+    if (name != NULL && name_len > 0) {
+        e->name_len = name_len > (uint8_t)sizeof(e->name) ? (uint8_t)sizeof(e->name) : name_len;
+        memcpy(e->name, name, e->name_len);
+    }
+    e->ldac_quality = ldac_quality;
+    e->preset_id = preset_id;
+    s_import_head = next;
+    restore_interrupts(irq_state);
+}
+
+bool pl_persist_import_pending(void) {
+    return s_import_tail != s_import_head;
+}
+
+// Bead pico-link-vu67.7. See persist.h's doc comment.
+void pl_persist_execute_pending_import_write(void) {
+    if (s_import_tail == s_import_head) {
+        s_import_write_enqueued = false;
+        return;
+    }
+    pl_persist_import_entry_t e = s_import_ring[s_import_tail];
+    s_import_tail = (uint8_t)((s_import_tail + 1u) % PL_PERSIST_DEVICE_SLOTS);
+
+    // Existing slot: overwrite only name/quality/preset (rmw keeps key-DB
+    // state, mru_seq, codec_id, volume, flags). New slot: bump_mru gives it
+    // C's next mru_seq, so image devices (sent oldest-mru first) keep their
+    // relative order. No link key is created either way: the key lives in
+    // BTstack's DB, not in PL:D, and the echo's keyless flag is derived from
+    // that DB in pl_bt_push_paired_device_upserted, never forced here.
+    bool is_new = pl_persist_find_slot_for_addr(e.addr) < 0;
+    pl_persist_rmw_fields_t fields = {
+        .name = e.name,
+        .name_len = e.name_len,
+        .field_mask = PL_PERSIST_DEVICE_FIELD_LDAC_QUALITY | PL_PERSIST_DEVICE_FIELD_PRESET_ID,
+        .codec_id = 0,
+        .ldac_quality = e.ldac_quality,
+        .preset_id = e.preset_id,
+        .bump_mru = is_new,
+        .allow_create_slot = true,
+    };
+    pl_persist_write_result_t result;
+    (void)pl_persist_rmw(e.addr, &fields, &result);
+    s_import_write_enqueued = false;
+}
+
+// Bead pico-link-vu67.7. See persist.h's doc comment.
+bool pl_persist_repush_device(const uint8_t addr[6]) {
+    int slot = pl_persist_find_slot_for_addr(addr);
+    if (slot < 0) {
+        return false;
+    }
+    const pl_persist_slot_t *sl = &s_slots[(uint8_t)slot];
+    pl_bt_push_paired_device_upserted(sl->addr, sl->name, sl->name_len, sl->mru_seq, sl->ldac_quality, sl->preset_id);
+    return true;
 }
 
 // Bead pico-link-ryw.6, design sec 2.2. Finds which PL:P slot currently

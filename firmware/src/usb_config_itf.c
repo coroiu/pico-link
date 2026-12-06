@@ -180,6 +180,8 @@ static void publish_op_status(const uint8_t *buf, size_t len) {
     restore_interrupts(irq_state);
 }
 
+static void poll_backup_image(struct PlUi *ui);
+
 void pl_config_itf_poll_host_op(struct PlUi *ui) {
     if (!s_mailbox_pending || s_mailbox_kind != PL_CFG_REQ_HOST_OP) {
         return;
@@ -193,6 +195,10 @@ void pl_config_itf_poll_host_op(struct PlUi *ui) {
     // is passed through unvalidated here, same discipline
     // pl_ui_import_preset's caller uses.
     size_t written = pl_ui_host_op(ui, s_mailbox_buf, (size_t)len, tmp, sizeof(tmp));
+    // Bead pico-link-vu67.7: BACKUP_PREPARE leaves an image in core. Publish it
+    // for GET_BACKUP BEFORE the op status below, so a host that reads the status
+    // and immediately issues GET_BACKUP can never be served the previous image.
+    poll_backup_image(ui);
     if (written == 0) {
         // Structurally impossible here (sizeof(tmp) == PL_CFG_OP_STATUS_MAX_LEN,
         // the worst case pl_ui_host_op can ever encode) -- see its own doc
@@ -206,6 +212,31 @@ void pl_config_itf_poll_host_op(struct PlUi *ui) {
 
     publish_op_status(tmp, written);
     s_mailbox_pending = false;
+}
+
+// --- bead pico-link-vu67.7: GET_BACKUP (0x09) ---
+// s_backup_buf/s_backup_len hold the image BACKUP_PREPARE last published
+// (pl_ui_backup_image, thread context, right after pl_ui_host_op). Published
+// under save_and_disable_interrupts, read by the GET_BACKUP SETUP handler
+// (IRQ context) -- same pattern as s_library_buf. The Rust call writes into a
+// scratch buffer first so the IRQ-side reader never sees a half-written image.
+static uint8_t s_backup_buf[PL_CONFIG_BACKUP_BUF_LEN];
+static volatile uint16_t s_backup_len;
+static uint8_t s_backup_scratch[PL_CONFIG_BACKUP_BUF_LEN];
+
+static void poll_backup_image(struct PlUi *ui) {
+    // pl_ui_backup_image returns the length once per prepare (0 = unchanged,
+    // not prepared, or cap too small), so this is a cheap no-op on every other
+    // host op.
+    size_t len = pl_ui_backup_image(ui, s_backup_scratch, PL_CFG_BACKUP_MAX_LEN);
+    if (len == 0 || len > PL_CONFIG_BACKUP_BUF_LEN) {
+        return;
+    }
+    uint32_t irq_state = save_and_disable_interrupts();
+    memcpy(s_backup_buf, s_backup_scratch, len);
+    s_backup_len = (uint16_t)len;
+    restore_interrupts(irq_state);
+    pl_log("usb-config: backup image published (%u bytes)\r\n", (unsigned)len);
 }
 
 // --- bead pico-link-jyhk.4: GET_TELEMETRY (0x03) / GET_INFO (0x04) ---
@@ -360,6 +391,11 @@ static volatile uint64_t s_last_host_setup_us;
 // CURRENT idle period -- reset to false by every fresh SETUP stamp, so a
 // long idle stretch calls it exactly once, not every superloop iteration.
 static volatile bool s_preview_lease_notified;
+// Bead pico-link-vu67.7: set by configd_reset (IRQ context, which must never
+// call Rust) when the configuration resets (bus reset / unplug / re-enumerate);
+// pl_config_itf_poll_preview_lease (thread context) then drops any
+// preview/scan/restore-staging lease immediately instead of waiting 2 s.
+static volatile bool s_reset_lease_pending;
 
 static void stamp_host_setup(void) {
     s_last_host_setup_us = time_us_64();
@@ -367,13 +403,19 @@ static void stamp_host_setup(void) {
 }
 
 void pl_config_itf_poll_preview_lease(struct PlUi *ui) {
+    if (s_reset_lease_pending) {
+        s_reset_lease_pending = false;
+        pl_ui_host_lease_expired(ui);
+        s_preview_lease_notified = true;
+        return;
+    }
     uint64_t last = s_last_host_setup_us;
     // last == 0: no iface-6 SETUP has EVER landed -- nothing to expire.
     if (last == 0 || s_preview_lease_notified) {
         return;
     }
     if ((time_us_64() - last) > PL_HOST_PREVIEW_LEASE_US) {
-        pl_ui_host_preview_end(ui);
+        pl_ui_host_lease_expired(ui);
         s_preview_lease_notified = true;
     }
 }
@@ -410,6 +452,8 @@ static void configd_init(void) {
     s_library_last_poll_us = 0;
     s_library_last_gen_us = 0;
     s_op_status_len = 0;
+    s_backup_len = 0;
+    s_reset_lease_pending = false;
     s_last_host_setup_us = 0;
     s_preview_lease_notified = false;
 }
@@ -417,6 +461,7 @@ static void configd_init(void) {
 static void configd_reset(uint8_t __unused rhport) {
     itf_num = 0;
     s_mailbox_pending = false;
+    s_reset_lease_pending = true;
 }
 
 static uint16_t configd_open(uint8_t __unused rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
@@ -573,6 +618,8 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             reply.mailbox_len = PL_CONFIG_MAILBOX_LEN;
             reply.op_mask = PL_CFG_OP_MASK;
             reply.library_max_len = PL_CFG_LIBRARY_MAX_LEN;
+            // info_ver 3 append (bead pico-link-vu67.7).
+            reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
 
             memcpy(s_reply_buf, &reply, sizeof(reply));
             uint16_t xfer_len = (uint16_t)sizeof(reply);
@@ -599,6 +646,26 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             // A short (possibly zero-length) reply before the first
             // successful generation is a legal control transfer, not a
             // stall -- same "self-heals" reasoning as GET_TELEMETRY.
+            return tud_control_xfer(rhport, request, s_reply_buf, xfer_len);
+        }
+
+        if (request->bRequest == PL_CFG_REQ_GET_BACKUP &&
+            request->bmRequestType_bit.direction == TUSB_DIR_IN) {
+            // wValue = byte offset into the published image; reply is
+            // min(wLength, len - offset) bytes, 0 bytes at/after the end (a
+            // legal zero-length transfer, not a stall). Same
+            // SETUP-copies-from-a-C-buffer shape as GET_LIBRARY; the writer
+            // (poll_backup_image) excludes this IRQ while it publishes.
+            uint16_t image_len = s_backup_len;
+            uint16_t offset = request->wValue;
+            uint16_t xfer_len = 0;
+            if (offset < image_len) {
+                xfer_len = (uint16_t)(image_len - offset);
+                if (xfer_len > request->wLength) {
+                    xfer_len = request->wLength;
+                }
+                memcpy(s_reply_buf, s_backup_buf + offset, xfer_len);
+            }
             return tud_control_xfer(rhport, request, s_reply_buf, xfer_len);
         }
 
