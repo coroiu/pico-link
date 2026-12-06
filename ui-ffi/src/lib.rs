@@ -52,7 +52,7 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
-use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, ART_CHUNK_LEN};
+use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
 use pico_link_core::run::IdlePolicy;
 use pico_link_core::{
@@ -452,6 +452,9 @@ pub struct PlUi {
     /// `(xfer_id, ptr, len_px)`. Valid only while core's `ready_art`
     /// still names the same `xfer_id` (see [`PlUi::np_art_view`]).
     np_view: Option<(u16, *const u16, usize)>,
+    /// Status-read state (protocol sec 4): face size, C-supplied boot id and
+    /// UI flags, the last published snapshot and its `status_rev`.
+    np_status: NpStatusState,
 }
 
 /// Creates a new UI instance rendering into a `width`x`height` framebuffer,
@@ -521,6 +524,14 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len:
         np: NowPlaying::new(),
         np_pending: NpAction::None,
         np_view: None,
+        np_status: NpStatusState {
+            face: (u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX)),
+            boot_id: 0,
+            wants_metadata: false,
+            paused_dim: false,
+            rev: 0,
+            last: [0; STATUS_LEN],
+        },
     };
     Box::into_raw(Box::new(ui))
 }
@@ -4080,19 +4091,79 @@ pub unsafe extern "C" fn pl_ui_np_take_action(ui: *mut PlUi, out: *mut PlNpActio
     a != NpAction::None
 }
 
-/// Status read for `NP_GET_STATUS`. **STUB**: the encoder is bead
-/// `pico-link-24wp.21` (P1b). Always returns 0 (nothing to publish) and
-/// writes nothing, until that lands; the signature is final so the C side can
-/// be wired now. (Stamping the lease for a status read is C calling
-/// [`pl_ui_np_touch`].)
+/// Device-side inputs to the `NP_GET_STATUS` snapshot that core does not own.
+struct NpStatusState {
+    face: (u16, u16),
+    boot_id: u32,
+    wants_metadata: bool,
+    paused_dim: bool,
+    rev: u16,
+    last: [u8; STATUS_LEN],
+}
+
+/// Sets the status fields only C/the UI knows: `boot_id` (random per boot;
+/// a change tells the helper the device rebooted), `wants_metadata` (HOME
+/// BLOCK or IDLE VIEW on) and `paused_dim` (informational). Call once at
+/// boot and whenever the settings change.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_configure(ui: *mut PlUi, boot_id: u32, wants_metadata: bool, paused_dim: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    ui.np_status.boot_id = boot_id;
+    ui.np_status.wants_metadata = wants_metadata;
+    ui.np_status.paused_dim = paused_dim;
+}
+
+/// Status read for `NP_GET_STATUS` (protocol sec 4). Encodes the 58-byte
+/// snapshot; if any byte other than `status_rev` differs from the last one
+/// published, bumps `status_rev`, copies the snapshot into `buf` and returns
+/// its length. Returns 0 when nothing changed (C keeps serving its previous
+/// copy), when `buf` is null, or when `cap` is under the snapshot length
+/// (nothing is consumed, so a retry with a big enough buffer still
+/// publishes). Stamping the lease for a status read is C calling
+/// [`pl_ui_np_touch`].
 ///
 /// # Safety
 ///
 /// `ui` null or live. `buf` null or `cap` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_np_status(ui: *mut PlUi, buf: *mut u8, cap: usize) -> usize {
-    let _ = (ui, buf, cap);
-    0
+    if ui.is_null() || buf.is_null() || cap < STATUS_LEN {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    let st = &ui.np_status;
+    let mut inp = StatusInputs {
+        boot_id: st.boot_id,
+        status_rev: st.rev,
+        face_w: st.face.0,
+        face_h: st.face.1,
+        wants_metadata: st.wants_metadata,
+        paused_dim: st.paused_dim,
+        helper_present: ui.np.helper_present(now),
+    };
+    let mut snap = [0u8; STATUS_LEN];
+    ui.np.encode_status(&inp, &mut snap);
+    let differs = |a: &[u8; STATUS_LEN], b: &[u8; STATUS_LEN]| (0..STATUS_LEN).any(|i| !STATUS_REV_RANGE.contains(&i) && a[i] != b[i]);
+    if !differs(&snap, &ui.np_status.last) {
+        return 0;
+    }
+    inp.status_rev = ui.np_status.rev.wrapping_add(1);
+    ui.np.encode_status(&inp, &mut snap);
+    ui.np_status.rev = inp.status_rev;
+    ui.np_status.last = snap;
+    // SAFETY: caller contract: `buf` has `cap >= STATUS_LEN` writable bytes.
+    unsafe { core::ptr::copy_nonoverlapping(snap.as_ptr(), buf, STATUS_LEN) };
+    STATUS_LEN
 }
 
 /// Count any iface-7 SETUP (e.g. a status read) toward the helper lease.
@@ -6981,15 +7052,36 @@ mod tests {
     }
 
     #[test]
-    fn np_set_art_wanted_rejects_oversize_and_status_stub_is_empty() {
+    fn np_set_art_wanted_rejects_oversize() {
         let ui = new_ui();
         unsafe {
             let mut a = PlNpAction::default();
             assert_eq!(pl_ui_np_set_art_wanted(ui, 400, 400, &mut a), 7);
             assert_eq!(pl_ui_np_set_art_wanted(ui, 0, 0, &mut a), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_status_publishes_on_change_only_and_bumps_rev() {
+        let ui = new_ui();
+        unsafe {
             let mut buf = [0xEEu8; 64];
-            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0);
-            assert!(buf.iter().all(|&b| b == 0xEE));
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 10), 0, "short cap consumes nothing");
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!(&buf[..4], &[1, 0, 58, 0]);
+            assert_eq!(u16::from_le_bytes([buf[8], buf[9]]), 1);
+            assert_eq!(buf[STATUS_LEN], 0xEE, "no write past the snapshot");
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0, "unchanged");
+            pl_ui_np_configure(ui, 0x1234_5678, true, false);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!(u16::from_le_bytes([buf[8], buf[9]]), 2);
+            assert_eq!(u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]), 0x1234_5678);
+            assert_eq!(buf[19] & 1, 1);
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!((u16::from_le_bytes([buf[20], buf[21]]), buf[19] & 2), (160, 2));
             pl_ui_destroy(ui);
         }
     }

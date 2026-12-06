@@ -5,4 +5,4 @@ Research lives here; the decisions it informs live in `.planning/decisions/`.
 
 | Date | Topic | Status |
 |------|-------|--------|
-| _(none yet)_ | | |
+| 2026-12-06 | [macOS now-playing from a host helper](2026-12-06-macos-now-playing.md) | Done (15.2 tested, 15.4+ from reports) |

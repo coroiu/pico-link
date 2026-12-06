@@ -40,6 +40,34 @@ pub const MSG_ART_END: u8 = 5;
 pub const MSG_ART_NONE: u8 = 6;
 pub const MSG_CLEAR: u8 = 7;
 
+pub const RX_IDLE: u8 = 0;
+pub const RX_RECEIVING: u8 = 1;
+pub const RX_COMMITTED: u8 = 2;
+pub const RX_REJECTED: u8 = 3;
+pub const RX_ABORTED: u8 = 4;
+
+/// Length of the `NP_GET_STATUS` snapshot (protocol sec 4).
+pub const STATUS_LEN: usize = 58;
+/// Byte range of `status_rev` inside the snapshot (excluded from change compare).
+pub const STATUS_REV_RANGE: core::ops::Range<usize> = 8..10;
+/// `msg_mask`: bit N = `NP_PUT` msg N supported (msgs 1..=7).
+pub const MSG_MASK: u32 = 0xFE;
+
+/// Device-side inputs to the status snapshot that the model does not own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusInputs {
+    /// Random per boot (C supplies it).
+    pub boot_id: u32,
+    /// Bumped by the caller on any byte change (encode-compare).
+    pub status_rev: u16,
+    pub face_w: u16,
+    pub face_h: u16,
+    /// HOME BLOCK or IDLE VIEW on.
+    pub wants_metadata: bool,
+    pub paused_dim: bool,
+    pub helper_present: bool,
+}
+
 /// Wire error codes (protocol sec 8); `code()` is the on-wire value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpError {
@@ -380,6 +408,12 @@ pub struct NowPlaying {
     ready: Option<ReadyArt>,
     last_rx_error: u8,
     put_rejects: u16,
+    last_put_error: u8,
+    track_id_seen: u32,
+    art_req_seq: u16,
+    last_xfer_id: u16,
+    rx_state: u8,
+    last_chunks: (u16, u16),
 }
 
 impl Default for NowPlaying {
@@ -405,6 +439,12 @@ impl NowPlaying {
             ready: None,
             last_rx_error: 0,
             put_rejects: 0,
+            last_put_error: 0,
+            track_id_seen: 0,
+            art_req_seq: 0,
+            last_xfer_id: 0,
+            rx_state: RX_IDLE,
+            last_chunks: (0, 0),
         }
     }
 
@@ -418,16 +458,61 @@ impl NowPlaying {
         if let Some(w) = wanted {
             w.total_len().ok_or(NpError::ArtSizeMismatch)?;
         }
+        if self.wanted != wanted {
+            self.art_req_seq = self.art_req_seq.wrapping_add(1);
+        }
         self.wanted = wanted;
         let mut action = NpAction::None;
         if self.rx.is_some_and(|rx| wanted != Some(ArtWanted { w: rx.w, h: rx.h })) {
-            self.rx = None;
+            self.abort_rx();
             action = NpAction::AbortRx;
         }
         if self.ready.is_some_and(|a| wanted != Some(ArtWanted { w: a.w, h: a.h })) {
             self.ready = None;
         }
         Ok(action)
+    }
+
+    /// Encodes the `NP_GET_STATUS` snapshot (protocol sec 4, np_proto 1) into
+    /// `out`; allocation-free, little-endian, `len` = [`STATUS_LEN`].
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn encode_status(&self, inp: &StatusInputs, out: &mut [u8; STATUS_LEN]) {
+        fn u16le(o: &mut [u8], at: usize, v: u16) {
+            o[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        fn u32le(o: &mut [u8], at: usize, v: u32) {
+            o[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        *out = [0; STATUS_LEN];
+        out[0] = NP_PROTO;
+        u16le(out, 2, STATUS_LEN as u16);
+        u32le(out, 4, inp.boot_id);
+        u16le(out, 8, inp.status_rev);
+        u32le(out, 10, MSG_MASK);
+        u16le(out, 14, inp.face_w);
+        u16le(out, 16, inp.face_h);
+        out[18] = 1; // ISO-8859-1
+        out[19] = u8::from(inp.wants_metadata) | (u8::from(self.wanted.is_some()) << 1) | (u8::from(inp.helper_present) << 2) | (u8::from(inp.paused_dim) << 3);
+        let (aw, ah) = self.wanted.map_or((0, 0), |w| (w.w, w.h));
+        u16le(out, 20, aw);
+        u16le(out, 22, ah);
+        out[24] = if self.wanted.is_some() { ART_FORMAT_RGB565 } else { 0 };
+        out[25] = MAX_TEXT_BYTES as u8;
+        u16le(out, 26, ART_CHUNK_LEN as u16);
+        let cap = (u32::from(inp.face_w) * u32::from(inp.face_h) * 2).min(MAX_ART_BYTES as u32);
+        u32le(out, 28, cap);
+        u16le(out, 32, self.art_req_seq);
+        u32le(out, 34, if self.ready.is_some() { self.track.map_or(0, |t| t.id) } else { 0 });
+        u16le(out, 38, self.last_xfer_id);
+        out[40] = self.rx_state;
+        out[41] = self.last_rx_error;
+        u16le(out, 42, self.last_chunks.0);
+        u16le(out, 44, self.last_chunks.1);
+        u32le(out, 46, self.track_id_seen);
+        u16le(out, 50, self.put_rejects);
+        out[52] = self.last_put_error;
+        u16le(out, 54, HELPER_LEASE.as_millis() as u16);
+        u16le(out, 56, 1000);
     }
 
     /// Stamps the helper lease for any iface-7 SETUP (including status reads).
@@ -543,6 +628,15 @@ impl NowPlaying {
         self.drop_helper()
     }
 
+    /// Drops an open receive, recording `aborted`; true if one was open.
+    fn abort_rx(&mut self) -> bool {
+        let was = self.rx.take().is_some();
+        if was {
+            self.rx_state = RX_ABORTED;
+        }
+        was
+    }
+
     fn drop_helper(&mut self) -> NpAction {
         let a = self.clear_track();
         self.helper_nonce = None;
@@ -552,7 +646,7 @@ impl NowPlaying {
     }
 
     fn clear_track(&mut self) -> NpAction {
-        let aborted = self.rx.take().is_some();
+        let aborted = self.abort_rx();
         self.track = None;
         self.play = PlayState::NoSession;
         self.play_since = None;
@@ -590,8 +684,9 @@ impl NowPlaying {
     pub fn put(&mut self, buf: &[u8], now: Instant) -> Result<NpAction, NpError> {
         self.touch(now);
         let r = decode_put(buf).and_then(|m| self.apply(m, now));
-        if r.is_err() {
+        if let Err(e) = r {
             self.put_rejects = self.put_rejects.saturating_add(1);
+            self.last_put_error = e.code();
         }
         r
     }
@@ -618,10 +713,11 @@ impl NowPlaying {
                     }
                     return Ok(NpAction::None);
                 }
-                let aborted = self.rx.take().is_some();
+                let aborted = self.abort_rx();
                 self.ready = None;
                 self.anchor = None;
                 self.duration_ms = None;
+                self.track_id_seen = track_id;
                 self.track = Some(Track { id: track_id, title, artist, art_will_follow, art_declined: false });
                 Ok(if aborted { NpAction::AbortRx } else { NpAction::None })
             }
@@ -671,7 +767,7 @@ impl NowPlaying {
                     _ => return Err(NpError::NotCurrentTrack),
                 }
                 self.ready = None;
-                Ok(if self.rx.take().is_some() { NpAction::AbortRx } else { NpAction::None })
+                Ok(if self.abort_rx() { NpAction::AbortRx } else { NpAction::None })
             }
             NpMessage::Clear(reason) => {
                 let a = self.clear_track();
@@ -685,6 +781,15 @@ impl NowPlaying {
     }
 
     fn begin_art(&mut self, track_id: u32, xfer_id: u16, w: u16, h: u16, format: u8) -> Result<NpAction, NpError> {
+        self.last_xfer_id = xfer_id;
+        let r = self.begin_art_inner(track_id, xfer_id, w, h, format);
+        if r.is_err() {
+            self.rx_state = RX_REJECTED;
+        }
+        r
+    }
+
+    fn begin_art_inner(&mut self, track_id: u32, xfer_id: u16, w: u16, h: u16, format: u8) -> Result<NpAction, NpError> {
         if !self.track.is_some_and(|t| t.id == track_id) {
             return Err(NpError::NotCurrentTrack);
         }
@@ -699,6 +804,8 @@ impl NowPlaying {
             return Err(NpError::ArtSizeMismatch);
         }
         self.rx = Some(Rx { xfer_id, w, h, total_len, chunks_total, bitmap: [0; 3] });
+        self.rx_state = RX_RECEIVING;
+        self.last_chunks = (0, chunks_total);
         if let Some(t) = &mut self.track {
             t.art_declined = false;
         }
@@ -712,9 +819,11 @@ impl NowPlaying {
         };
         if rx.done() != rx.chunks_total {
             self.rx = None;
+            self.rx_state = RX_REJECTED;
             return Err(NpError::Incomplete);
         }
         self.rx = None;
+        self.rx_state = RX_COMMITTED;
         self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, len: rx.total_len });
         Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, len: rx.total_len })
     }
@@ -739,6 +848,7 @@ impl NowPlaying {
             return Err(NpError::BadLen);
         }
         rx.bitmap[usize::from(index) / 32] |= 1 << (index % 32);
+        self.last_chunks = (rx.done(), rx.chunks_total);
         Ok(())
     }
 }
