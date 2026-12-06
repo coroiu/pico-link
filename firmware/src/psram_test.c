@@ -21,6 +21,7 @@
 #include "psram.h"
 #include "usb_pump.h"
 #include "watchdog_sup.h"
+#include "hardware/watchdog.h"
 
 #define RUNS 10
 #define COPY_BYTES 153600u            // one 320x240 RGB565 image
@@ -48,6 +49,12 @@ bool pl_psram_test_request(const char *args) {
     return true;
 }
 
+// The hook blocks the superloop for seconds (TEST ~6 s) and
+// pl_wdt_blackout_begin() is a stub, so the long loops feed the hardware
+// watchdog themselves. Every 64K words is ~20 ms of PSRAM traffic.
+#define FEED_MASK 0xFFFFu
+static inline void feed(void) { watchdog_update(); }
+
 static uint32_t pat(uint32_t i, uint32_t inv) { return ((i * 0x9e3779b1u) ^ (i >> 7)) ^ inv; }
 
 static int cmp_u32(const void *a, const void *b) {
@@ -69,9 +76,13 @@ static void report(const char *name, uint32_t bytes, uint32_t *us, int n) {
 static uint32_t full_pass(uint32_t inv) {
     volatile uint32_t *p = (volatile uint32_t *)PL_PSRAM_UNCACHED_BASE;
     const uint32_t words = PL_PSRAM_SIZE_BYTES / 4u;
-    for (uint32_t i = 0; i < words; i++) p[i] = pat(i, inv);
+    for (uint32_t i = 0; i < words; i++) {
+        if (!(i & FEED_MASK)) feed();
+        p[i] = pat(i, inv);
+    }
     uint32_t bad = 0;
     for (uint32_t i = 0; i < words; i++) {
+        if (!(i & FEED_MASK)) feed();
         if (p[i] != pat(i, inv)) {
             if (bad < 5) pl_log("psram TEST mismatch @%lu got %08lX want %08lX\r\n", (unsigned long)i * 4ul,
                                (unsigned long)p[i], (unsigned long)pat(i, inv));
@@ -84,6 +95,7 @@ static uint32_t full_pass(uint32_t inv) {
 static void run_test(void) {
     uint32_t bad = 0;
     for (int pass = 0; pass < 3; pass++) {
+        feed();
         bad += full_pass(0);
         bad += full_pass(0xFFFFFFFFu);
     }
@@ -114,14 +126,20 @@ static void flash_scratch_op(void *unused) {
 static uint32_t fill_region_pattern(pl_psram_region_t r, uint32_t inv) {
     volatile uint32_t *p = (volatile uint32_t *)pl_psram_region(r);
     uint32_t words = (uint32_t)pl_psram_region_size(r) / 4u;
-    for (uint32_t i = 0; i < words; i++) p[i] = pat(i, inv);
+    for (uint32_t i = 0; i < words; i++) {
+        if (!(i & FEED_MASK)) feed();
+        p[i] = pat(i, inv);
+    }
     return words;
 }
 
 static uint32_t verify_region_pattern(pl_psram_region_t r, uint32_t inv) {
     volatile uint32_t *p = (volatile uint32_t *)pl_psram_region(r);
     uint32_t words = (uint32_t)pl_psram_region_size(r) / 4u, bad = 0;
-    for (uint32_t i = 0; i < words; i++) bad += (p[i] != pat(i, inv));
+    for (uint32_t i = 0; i < words; i++) {
+        if (!(i & FEED_MASK)) feed();
+        bad += (p[i] != pat(i, inv));
+    }
     return bad;
 }
 
@@ -140,13 +158,19 @@ static void run_flash(void) {
 // ---- T3 --------------------------------------------------------------------
 static uint32_t copy_in(const uint8_t *src) { // PSRAM -> SRAM scratch, memcpy
     uint64_t t = time_us_64();
-    for (uint32_t off = 0; off < COPY_BYTES; off += CHUNK) memcpy(s_scratch, src + off, CHUNK);
+    for (uint32_t off = 0; off < COPY_BYTES; off += CHUNK) {
+        if (!(off & 0xFFFFu)) feed();
+        memcpy(s_scratch, src + off, CHUNK);
+    }
     return (uint32_t)(time_us_64() - t);
 }
 
 static uint32_t copy_out(uint8_t *dst) { // SRAM scratch -> PSRAM, memcpy
     uint64_t t = time_us_64();
-    for (uint32_t off = 0; off < COPY_BYTES; off += CHUNK) memcpy(dst + off, s_scratch, CHUNK);
+    for (uint32_t off = 0; off < COPY_BYTES; off += CHUNK) {
+        if (!(off & 0xFFFFu)) feed();
+        memcpy(dst + off, s_scratch, CHUNK);
+    }
     return (uint32_t)(time_us_64() - t);
 }
 
@@ -214,6 +238,7 @@ static void stress_start(const char *args) {
 }
 
 static void stress_step(void) {
+    feed(); // worst iteration 19.4 ms; keep the dog fed even if a step runs long
     uint64_t now = time_us_64();
     if (now >= s_stress_end_us) {
         s_stress_on = false;

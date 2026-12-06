@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -157,6 +158,47 @@ def load_art(path: str, w: int, h: int, byteorder: str) -> bytes:
 # --- selftest ----------------------------------------------------------------
 
 
+LAST_ID_FILE = Path(tempfile.gettempdir()) / "np_send_last_track_id"
+
+
+def resolve_track_id(explicit, has_track, state_file=LAST_ID_FILE, now=None):
+    """Pick the track id for this run.
+
+    The device rejects STATE/ART for any id that is not the current TRACK
+    (NOT_CURRENT_TRACK), and HELLO with an unchanged nonce keeps the old
+    track. So a run that sends STATE/ART WITHOUT a TRACK (--heartbeat or
+    --art alone) must reuse the id the previous --track run announced; a
+    fresh time-derived id there is guaranteed to be rejected every second.
+    Returns (id, remember). A run that sends TRACK records its id.
+    """
+    if explicit:
+        return explicit, True
+    if not has_track:
+        try:
+            v = int(Path(state_file).read_text().strip())
+            if v:
+                return v, False
+        except (OSError, ValueError):
+            pass
+    t = int(time.time() if now is None else now)
+    return (t & 0x7FFFFFFF) or 1, True
+
+
+def _selftest_ids() -> int:
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as d:
+        f = Path(d) / "id"
+        a, rem = resolve_track_id(None, True, f, now=1000)
+        f.write_text(str(a))
+        b, _ = resolve_track_id(None, False, f, now=2000)  # heartbeat-only run later
+        c, _ = resolve_track_id(None, True, f, now=3000)   # new --track run: new id
+        d_, _ = resolve_track_id(77, False, f, now=4000)   # explicit wins
+        e, _ = resolve_track_id(None, False, Path(d) / "none", now=5000)  # no history: fresh
+        ok = (a, b, c, d_, e) == (1000, 1000, 3000, 77, 5000) and rem
+    print(f"{'ok  ' if ok else 'FAIL'} heartbeat/art-only runs reuse the last TRACK id")
+    return 0 if ok else 1
+
+
 def selftest() -> int:
     cases = {
         "put-hello": enc_hello(0xDEADBEEF, "Mac"),
@@ -185,6 +227,7 @@ def selftest() -> int:
     # errors fixtures are device-side rejects; just confirm they exist and the encoder can't make them by accident
     errs = sorted(p.name for p in FIXTURE_DIR.glob("err-*.bin"))
     print(f"(info) {len(errs)} err-*.bin fixtures present; device-reject cases, not produced by this encoder")
+    bad += _selftest_ids()
     print("SELFTEST " + ("PASS" if not bad else f"FAIL ({bad})"))
     return 1 if bad else 0
 
@@ -290,7 +333,14 @@ def main() -> int:
         ap.error("nothing to do")
 
     t = Dry() if a.dry_run else Usb(a.vid, a.pid)
-    tid = a.track_id or (int(time.time()) & 0x7FFFFFFF) or 1
+    tid, remember = resolve_track_id(a.track_id, bool(a.track))
+    if not a.track and (a.heartbeat or a.art) and not a.track_id:
+        print(f"(info) no --track this run: using track id {tid} ({'last TRACK sent' if not remember else 'no history, fresh; expect NOT_CURRENT_TRACK'})")
+    if remember and a.track and not a.dry_run:
+        try:
+            LAST_ID_FILE.write_text(str(tid))
+        except OSError:
+            pass
     ms = lambda s: int(s * 1000)
     ps = PLAY_STATES[a.state]
     rate = 1000 if a.state == "playing" else 0
