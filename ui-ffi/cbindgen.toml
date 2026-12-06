@@ -54,6 +54,11 @@ include = [
     "PlCommand",
     "PL_COMMAND_ABI_VERSION",
     "PlDisplayPower",
+    "PlNpAction",
+    "PL_NP_ACTION_NONE",
+    "PL_NP_ACTION_OPEN_RX",
+    "PL_NP_ACTION_ABORT_RX",
+    "PL_NP_ACTION_ART_COMMITTED",
 ]
 # Bead pico-link-ryw.5: `PlBiquad`/`PlDspProgram` are reachable from
 # `pl_ui_take_dsp_program`'s signature (so cbindgen would otherwise emit
