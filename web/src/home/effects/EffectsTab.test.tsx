@@ -245,7 +245,11 @@ describe("EffectsTab live preview", () => {
     // Save does not end the preview: the editor is still open (still shows
     // "Previewing on Cans"), so no PREVIEW_END is sent...
     expect(previewEndSpy).not.toHaveBeenCalled();
-    expect(screen.getByTestId("effect-status")).toHaveTextContent(/previewing on cans/i);
+    // "Saved" is transient: it is replaced by the preview line once the
+    // post-save library snapshot reloads the draft (async), so wait for it
+    // rather than asserting the instant "Saved" first appears.
+    await waitFor(() => expect(screen.getByTestId("effect-status")).toHaveTextContent(/previewing on cans/i), { timeout: 3000 });
+    expect(previewEndSpy).not.toHaveBeenCalled();
     // ...and the preview effect resends with the now-persisted effect id and
     // the saved (renamed) values, once the debounce settles.
     await waitFor(() => expect(previewStartSpy).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Cozy" }), false), { timeout: 1000 });
