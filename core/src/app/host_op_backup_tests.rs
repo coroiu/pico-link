@@ -438,29 +438,27 @@ fn raw_status(app: &App) -> Vec<u8> {
 fn emit_backup_op_fixtures() {
     let mut a = source_app();
     let image = download(&mut a);
-    check_or_write("status-backup-prepare.bin", &raw_status(&a));
+    super::host_op_fixtures::emit_status_fixture("backup-prepare", "BACKUP_PREPARE", &raw_status(&a));
 
     let mut b = booted();
     let mut body = (image.len() as u16).to_le_bytes().to_vec();
     body.extend_from_slice(&crc32(&image).to_le_bytes());
     check_or_write("request-restore-begin.bin", &req(HostOpCode::RestoreBegin, 1, &body));
-    check_or_write("status-restore-begin.bin", &{
-        b.host_op(&req(HostOpCode::RestoreBegin, 1, &body));
-        raw_status(&b)
-    });
+    b.host_op(&req(HostOpCode::RestoreBegin, 1, &body));
+    super::host_op_fixtures::emit_status_fixture("restore-begin", "RESTORE_BEGIN", &raw_status(&b));
     let mut cbody = 0u16.to_le_bytes().to_vec();
     cbody.extend_from_slice(&image[..CHUNK]);
     check_or_write("request-restore-chunk.bin", &req(HostOpCode::RestoreChunk, 2, &cbody));
     upload(&mut b, &image);
     b.host_op(&req(HostOpCode::RestorePlan, 3, &[]));
-    check_or_write("status-restore-plan.bin", &raw_status(&b));
+    super::host_op_fixtures::emit_status_fixture("restore-plan", "RESTORE_PLAN", &raw_status(&b));
     let p = plan(&mut b);
     check_or_write("request-restore-apply.bin", &req(HostOpCode::RestoreApply, 4, &token(&p)));
     ok(&mut b, HostOpCode::RestoreApply, &token(&p));
     let mut mru = 100;
     fake_c(&mut b, &mut mru);
     b.host_op(&req(HostOpCode::RestoreStatus, 5, &[]));
-    check_or_write("status-restore-status-complete.bin", &raw_status(&b));
+    super::host_op_fixtures::emit_status_fixture("restore-status-complete", "RESTORE_STATUS", &raw_status(&b));
 
     let mut full = booted();
     for i in 0..8u16 {
@@ -468,5 +466,5 @@ fn emit_backup_op_fixtures() {
     }
     upload(&mut full, &image);
     full.host_op(&req(HostOpCode::RestorePlan, 3, &[]));
-    check_or_write("status-restore-store-full.bin", &raw_status(&full));
+    super::host_op_fixtures::emit_status_fixture("restore-store-full", "RESTORE_PLAN", &raw_status(&full));
 }

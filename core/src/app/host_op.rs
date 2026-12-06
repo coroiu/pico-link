@@ -109,7 +109,7 @@ const OP_STATUS_HEADER_LEN: usize = 21;
 /// [`App::host_op`]'s `op 6` arm).
 const MAX_OP_STATUS_PAYLOAD_LEN: usize = BLOB_LEN + 2 + 1 + MAX_NAME_BYTES;
 // RESTORE_PLAN's payload (9 + 8 decisions + 2 token = 19 B) fits under PARSE_APO's, so the bound is unchanged.
-const _: () = assert!(9 + 8 + 2 <= MAX_OP_STATUS_PAYLOAD_LEN);
+const _: () = assert!(9 + super::model::MAX_PAIRED_DEVICES + 2 <= MAX_OP_STATUS_PAYLOAD_LEN);
 
 /// The largest a [`super::App::host_op_status`] reply can ever be --
 /// [`OP_STATUS_HEADER_LEN`] plus the largest possible payload

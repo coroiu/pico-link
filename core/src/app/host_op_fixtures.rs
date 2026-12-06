@@ -436,7 +436,7 @@ fn status_json(op_name: &str, decoded: &(u8, u8, u8, u8, u8, u16, u16, u16, u16,
     )
 }
 
-fn emit_status_fixture(name: &str, op_name: &str, buf: &[u8]) {
+pub(super) fn emit_status_fixture(name: &str, op_name: &str, buf: &[u8]) {
     check_or_write_bytes(&std::format!("status-{name}.bin"), buf);
     let decoded = decode_status(buf);
     check_or_write_text(&std::format!("status-{name}.json"), &status_json(op_name, &decoded));

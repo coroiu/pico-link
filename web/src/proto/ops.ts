@@ -134,6 +134,7 @@ export const OpError = {
   RadioBusy: 21,
   NotConnected: 22,
   PairedFull: 23,
+  NoSession: 24,
 } as const;
 
 export type OpError = (typeof OpError)[keyof typeof OpError];

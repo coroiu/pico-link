@@ -1,0 +1,15 @@
+{
+  "op_proto": 1,
+  "op": "RESTORE_STATUS",
+  "op_code": 20,
+  "seq": 5,
+  "state": 1,
+  "error": 0,
+  "effect_id": 0,
+  "library_rev": 3,
+  "persisted_seq": 0,
+  "line": 0,
+  "band": 0,
+  "value": 0,
+  "payload_len": 6
+}
