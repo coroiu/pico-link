@@ -22,7 +22,7 @@ use pico_link_helper::lock;
 use pico_link_helper::macos::{self, MacSource, SystemRunner};
 use pico_link_helper::proto::NP_PROTO;
 use pico_link_helper::source::{FakeSource, Playback, Snapshot, Source};
-use pico_link_helper::status::{self, Reporter, State, StatusFile};
+use pico_link_helper::status::{self, Reporter, StatusFile};
 use pico_link_helper::sync::Engine;
 use pico_link_helper::transport::{self, UsbTransport};
 
@@ -75,7 +75,8 @@ fn print_status() {
 
 fn autostart_cmd(on: bool) {
     let home = std::env::var("HOME").ok();
-    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    // Not canonicalized: a package-manager symlink (brew's bin/) must stay in the plist so it survives upgrades.
+    let exe = std::env::current_exe().ok();
     let env = home.as_deref().zip(exe).map(|(h, e)| autostart::Env::for_home(std::path::Path::new(h), e, std::env::var(autostart::ENV_LABEL).ok().as_deref()));
     match autostart::run(on, env.as_ref(), &mut SystemRunner, std::env::consts::OS) {
         Ok(m) => println!("{m}"),
@@ -192,10 +193,7 @@ fn drive(src: &mut dyn Source, nonce: u32, start: Instant, stop: &AtomicBool, re
     while !stop.load(Ordering::SeqCst) {
         let Some(e) = engine.as_mut() else {
             match transport::try_open() {
-                Ok(t) => {
-                    rep.borrow_mut().connected();
-                    engine = Some(Engine::new(t, "Mac", nonce));
-                }
+                Ok(t) => engine = Some(Engine::new(t, "Mac", nonce)),
                 Err(err) => {
                     rep.borrow_mut().failed(&err);
                     let d = status::retry_delay(rep.borrow().state());
@@ -207,12 +205,13 @@ fn drive(src: &mut dyn Source, nonce: u32, start: Instant, stop: &AtomicBool, re
         if let Err(err) = e.step(src, start.elapsed()) {
             rep.borrow_mut().failed(&err);
             engine = None;
-            // Only a permanent mismatch backs off here; transient errors reconnect at once.
-            if rep.borrow().state() == State::Incompatible {
-                nap(status::INCOMPATIBLE_RETRY, stop);
+            let d = status::post_error_delay(rep.borrow().state());
+            if let Some(d) = d {
+                nap(d, stop);
             }
             continue;
         }
+        rep.borrow_mut().step_ok();
         std::thread::sleep(TICK);
     }
     if let Some(mut e) = engine {
@@ -245,10 +244,7 @@ fn drive_demo(src: &mut dyn Source, cell: &std::cell::RefCell<FakeSource>, nonce
     while !stop.load(Ordering::SeqCst) {
         let Some(e) = engine.as_mut() else {
             match transport::try_open() {
-                Ok(t) => {
-                    rep.borrow_mut().connected();
-                    engine = Some(Engine::new(t, "Demo", nonce));
-                }
+                Ok(t) => engine = Some(Engine::new(t, "Demo", nonce)),
                 Err(err) => {
                     rep.borrow_mut().failed(&err);
                     let d = status::retry_delay(rep.borrow().state());
@@ -263,8 +259,13 @@ fn drive_demo(src: &mut dyn Source, cell: &std::cell::RefCell<FakeSource>, nonce
         if let Err(err) = e.step(src, now - start) {
             rep.borrow_mut().failed(&err);
             engine = None;
+            let d = status::post_error_delay(rep.borrow().state());
+            if let Some(d) = d {
+                nap(d, stop);
+            }
             continue;
         }
+        rep.borrow_mut().step_ok();
         if src.poll().is_none() {
             break;
         }

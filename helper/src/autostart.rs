@@ -90,8 +90,17 @@ fn gui_domain(runner: &mut dyn Runner) -> Result<String, String> {
     }
 }
 
+/// The label becomes a file name and a launchctl target: no path tricks.
+pub fn check_label(label: &str) -> Result<(), String> {
+    if label.is_empty() || label.contains('/') || label.contains("..") || label.contains('\\') {
+        return Err(format!("invalid autostart label {label:?}: must not be empty or contain '/', '\\' or '..'"));
+    }
+    Ok(())
+}
+
 /// Write the plist and (re)load it. Idempotent.
 pub fn enable(env: &Env, runner: &mut dyn Runner) -> Result<String, String> {
+    check_label(&env.label)?;
     let domain = gui_domain(runner)?;
     std::fs::create_dir_all(&env.agents_dir).map_err(|e| format!("create {}: {e}", env.agents_dir.display()))?;
     std::fs::create_dir_all(&env.log_dir).map_err(|e| format!("create {}: {e}", env.log_dir.display()))?;
@@ -108,6 +117,7 @@ pub fn enable(env: &Env, runner: &mut dyn Runner) -> Result<String, String> {
 
 /// Unload and delete the plist. Idempotent.
 pub fn disable(env: &Env, runner: &mut dyn Runner) -> Result<String, String> {
+    check_label(&env.label)?;
     let domain = gui_domain(runner)?;
     let _ = runner.run(LAUNCHCTL, &["bootout".into(), format!("{domain}/{}", env.label)], TIMEOUT);
     let path = env.plist_path();
@@ -229,6 +239,18 @@ mod tests {
         assert_eq!(r.0.last().unwrap().1, vec!["bootout".to_owned(), "gui/501/com.test.y".to_owned()]);
         assert!(disable(&env, &mut Fake(vec![], false)).unwrap().contains("not installed"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hostile_labels_are_rejected_before_touching_anything() {
+        let root = tmp("label");
+        let mut r = Fake(vec![], false);
+        for bad in ["../evil", "a/b", "", "x..y", "a\\b"] {
+            let env = Env::for_home(&root, PathBuf::from("/bin/h"), Some(bad));
+            assert!(enable(&env, &mut r).unwrap_err().contains("invalid autostart label"), "{bad}");
+            assert!(disable(&env, &mut r).is_err());
+        }
+        assert!(r.0.is_empty() && !root.exists());
     }
 
     #[test]

@@ -63,6 +63,13 @@ pub fn classify(err: &TransportError) -> (State, String) {
     }
 }
 
+/// Extra wait after a step fails on an already-open device. Only a permanent
+/// mismatch waits (a transient error reconnects at once).
+#[must_use]
+pub fn post_error_delay(state: State) -> Option<Duration> {
+    (state == State::Incompatible).then_some(INCOMPATIBLE_RETRY)
+}
+
 #[must_use]
 pub fn retry_delay(state: State) -> Duration {
     if state == State::Incompatible {
@@ -214,8 +221,13 @@ impl Reporter {
         self.flush();
     }
 
-    pub fn connected(&mut self) {
-        self.set_state(State::Connected, "device found", None);
+    /// The first successful engine step: only now is the device really
+    /// usable (opening it succeeds even when the firmware is incompatible, so
+    /// marking Connected on open would flap against Incompatible).
+    pub fn step_ok(&mut self) {
+        if self.state != State::Connected {
+            self.set_state(State::Connected, "device found", None);
+        }
     }
 
     pub fn failed(&mut self, err: &TransportError) {
@@ -304,8 +316,8 @@ mod tests {
         assert_eq!(logs.borrow().len(), 1);
         assert!(logs.borrow()[0].contains("not plugged in") && logs.borrow()[0].contains("every 10s"));
         assert_eq!(writes.borrow().len(), 1);
-        r.connected();
-        r.connected();
+        r.step_ok();
+        r.step_ok();
         r.failed(&TransportError::NotPresent);
         assert_eq!(logs.borrow().len(), 3);
         assert_eq!(writes.borrow().len(), 3);
@@ -314,7 +326,7 @@ mod tests {
     #[test]
     fn track_change_writes_but_does_not_log() {
         let (mut r, logs, writes) = reporter();
-        r.connected();
+        r.step_ok();
         r.set_track(Some("A".into()));
         r.set_track(Some("A".into()));
         r.set_track(None);
@@ -337,6 +349,30 @@ mod tests {
         assert!(logs.borrow()[0].contains("np_proto 2") && logs.borrow()[0].contains("every 60s"));
         assert_eq!(writes.borrow().len(), 1);
         assert_eq!(writes.borrow()[0].device_np_proto, Some(2));
+    }
+
+    #[test]
+    fn incompatible_open_step_fail_cycle_never_reports_connected_or_relogs() {
+        let (mut r, logs, writes) = reporter();
+        let e = TransportError::Incompatible { device_proto: 2 };
+        // Each 60 s cycle: open succeeds (no report), first step fails.
+        for _ in 0..3 {
+            r.failed(&e);
+            assert_eq!(r.state(), State::Incompatible);
+        }
+        assert_eq!(logs.borrow().len(), 1);
+        assert_eq!(writes.borrow().len(), 1);
+        assert!(writes.borrow().iter().all(|w| w.state != State::Connected));
+        // Once the firmware is fixed, the first good step connects.
+        r.step_ok();
+        assert_eq!(writes.borrow().last().unwrap().state, State::Connected);
+    }
+
+    #[test]
+    fn only_incompatible_waits_after_a_step_error() {
+        assert_eq!(post_error_delay(State::Incompatible), Some(Duration::from_secs(60)));
+        assert_eq!(post_error_delay(State::Error), None);
+        assert_eq!(post_error_delay(State::Waiting), None);
     }
 
     #[test]
