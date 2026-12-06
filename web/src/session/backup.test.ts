@@ -201,11 +201,10 @@ describe("restore round trip with real fixture bytes", () => {
 describe("restorePlan sends ABORT on failure after staging started (S6 review)", () => {
   /** Swallows (never answers) or throws on chosen ops, otherwise behaves like the fake device. */
   class FlakyDevice extends FakeBackupDevice {
-    constructor(
-      opts: FakeBackupOptions,
-      private readonly mode: { swallowOp?: number; throwOp?: number },
-    ) {
+    private readonly mode: { swallowOp?: number; throwOp?: number };
+    constructor(opts: FakeBackupOptions, mode: { swallowOp?: number; throwOp?: number }) {
       super(opts);
+      this.mode = mode;
     }
     override async controlOut(bRequest: number, wValue: number, bytes: Uint8Array): Promise<void> {
       if (bytes[1] === this.mode.throwOp) {
