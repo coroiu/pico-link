@@ -52,6 +52,7 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
+use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, ART_CHUNK_LEN};
 use pico_link_core::platform::DisplayPower;
 use pico_link_core::run::IdlePolicy;
 use pico_link_core::{
@@ -357,6 +358,18 @@ pub struct PlUi {
     /// `0` is a safe "never published" sentinel: `App::refresh_radio_rev`'s
     /// `.max(1)` guarantees a real rev is never `0`.
     last_radio_rev: core::cell::Cell<u16>,
+    /// Now-playing model (bead `pico-link-24wp.18`). Lives here, not in
+    /// `App`, so the iface-7 FFI is independent of the Home render's `App`
+    /// plumbing; a later bead moves/shares it once the renderer reads it.
+    np: NowPlaying,
+    /// An abort/other action produced by [`pl_ui_tick`] lease expiry or
+    /// [`pl_ui_np_link`] that C has not yet drained via
+    /// [`pl_ui_np_take_action`]. AbortRx wins over None; never lost.
+    np_pending: NpAction,
+    /// C's displayed-art view (see [`pl_ui_np_art_committed`]):
+    /// `(xfer_id, ptr, len_px)`. Valid only while core's `ready_art`
+    /// still names the same `xfer_id` (see [`PlUi::np_art_view`]).
+    np_view: Option<(u16, *const u16, usize)>,
 }
 
 /// Creates a new UI instance rendering into a `width`x`height` framebuffer,
@@ -414,6 +427,9 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32) -> *mut PlUi {
         last_dsp_program: None,
         last_library_rev: core::cell::Cell::new(0),
         last_radio_rev: core::cell::Cell::new(0),
+        np: NowPlaying::new(),
+        np_pending: NpAction::None,
+        np_view: None,
     };
     Box::into_raw(Box::new(ui))
 }
@@ -656,6 +672,10 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     // above for why it can never be `true` here.
     let _decision = ui.idle.tick(now, had_input, ui.app.is_at_home_root(), true, mute_or_zero);
     ui.app.tick(now_us);
+    // Helper lease expiry (3 s without an iface-7 SETUP) clears the model.
+    let a = ui.np.tick(now);
+    ui.np_note(a);
+    ui.np_sync_view();
 }
 
 /// Requested panel power level, mirroring
@@ -3637,6 +3657,316 @@ pub unsafe extern "C" fn pl_ui_host_preview_end(ui: *mut PlUi) {
     unsafe { pl_ui_host_lease_expired(ui) }
 }
 
+// --- Bead pico-link-24wp.18: now-playing (iface 7) FFI ---
+//
+// Design `.planning/design/2026-12-06-now-playing-protocol.md` sec 6/10. C's
+// iface-7 poll feeds raw bytes in; core's strict decoder owns every check.
+// Art memory is C-owned: core never allocates from a wire size and never
+// holds a pointer except the borrowed displayed-art view below.
+//
+// C contract (design sec 6; review F3): every `pl_ui_np_*` call and
+// `pl_ui_tick` run from ONE context, the core-0 superloop; `tud_task` is
+// pumped from that loop only, never from a true IRQ. Call
+// `pl_ui_np_take_action` once per superloop iteration BEFORE handling any
+// iface-7 SETUP (a queued lease abort is dropped if the next `pl_ui_np_put`
+// returns its own action). Receive art only into the NON-displayed buffer;
+// swap buffers only after `pl_ui_np_put` returns ART_COMMITTED, then call
+// `pl_ui_np_art_committed` with the new displayed pointer. After any abort
+// or clear, treat the displayed buffer as not displayed (Rust drops its view).
+
+/// What C must do after a now-playing call. `kind`: 0 none, 1 open rx
+/// (`xfer_id`, `total_len`; C re-checks `total_len` <= its receive buffer),
+/// 2 abort rx, 3 art committed (`xfer_id`, `w`, `h`, `total_len` = bytes:
+/// swap the receive buffer to displayed, then call
+/// [`pl_ui_np_art_committed`]).
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct PlNpAction {
+    pub kind: u8,
+    pub xfer_id: u16,
+    pub w: u16,
+    pub h: u16,
+    pub total_len: u32,
+}
+
+pub const PL_NP_ACTION_NONE: u8 = 0;
+pub const PL_NP_ACTION_OPEN_RX: u8 = 1;
+pub const PL_NP_ACTION_ABORT_RX: u8 = 2;
+pub const PL_NP_ACTION_ART_COMMITTED: u8 = 3;
+
+fn np_action_to_c(a: NpAction) -> PlNpAction {
+    let mut o = PlNpAction::default();
+    match a {
+        NpAction::None => {}
+        NpAction::OpenRx { xfer_id, total_len } => {
+            o.kind = PL_NP_ACTION_OPEN_RX;
+            o.xfer_id = xfer_id;
+            o.total_len = total_len;
+        }
+        NpAction::AbortRx => o.kind = PL_NP_ACTION_ABORT_RX,
+        NpAction::ArtCommitted { xfer_id, w, h, len } => {
+            o.kind = PL_NP_ACTION_ART_COMMITTED;
+            o.xfer_id = xfer_id;
+            o.w = w;
+            o.h = h;
+            o.total_len = len;
+        }
+    }
+    o
+}
+
+impl PlUi {
+    /// Remember an action produced outside a `put` call (tick/link) until C
+    /// drains it. An abort is never overwritten by a lesser action.
+    /// Drop the borrowed art view unless core still holds that same art
+    /// as ready. Called after every call that can drop or replace it, so a
+    /// reused `xfer_id` can never re-validate a stale pointer.
+    fn np_sync_view(&mut self) {
+        if let Some((id, _, _)) = self.np_view {
+            if self.np.ready_art().map(|r| r.xfer_id) != Some(id) {
+                self.np_view = None;
+            }
+        }
+    }
+
+    fn np_note(&mut self, a: NpAction) {
+        if a != NpAction::None && self.np_pending != NpAction::AbortRx {
+            self.np_pending = a;
+        }
+    }
+
+    /// The displayed art as pixels, if C has supplied a view for the art core
+    /// currently considers ready. Safe wrapper over the borrowed pointer; for
+    /// the Home renderer bead. `None` after any drop of the ready art.
+    #[must_use]
+    pub fn np_art_view(&self) -> Option<&[u16]> {
+        let (id, ptr, len) = self.np_view?;
+        let ready = self.np.ready_art()?;
+        if ready.xfer_id != id {
+            return None;
+        }
+        // SAFETY: `pl_ui_np_art_committed` validated non-null, 2-aligned and
+        // `len` pixels; C's contract keeps the displayed buffer alive and
+        // unwritten until the next committed swap or the art being dropped
+        // (core's `ready_art()` turning `None`/changing, checked above).
+        Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+    }
+}
+
+/// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0
+/// on success, else the core error code 1..=10 (publish as `last_put_error`
+/// / `rx_error`); `*out` (if non-null) is always written. Stamps the lease
+/// with the clock of the latest [`pl_ui_tick`]. Never panics.
+///
+/// # Safety
+///
+/// `ui` null or live from [`pl_ui_create`]. `buf` must be non-null with `len`
+/// readable bytes (borrowed for this call); null or `len == 0` returns BAD_LEN. `out` null or writable
+/// for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_put(ui: *mut PlUi, buf: *const u8, len: usize, out: *mut PlNpAction) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = PlNpAction::default() };
+    }
+    if ui.is_null() || (buf.is_null() && len > 0) {
+        return pico_link_core::app::now_playing::NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    // SAFETY: null only with len 0 (empty slice); else `len` readable bytes.
+    let bytes: &[u8] = if buf.is_null() { &[] } else { unsafe { core::slice::from_raw_parts(buf, len) } };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    let (code, action) = match ui.np.put(bytes, now) {
+        Ok(a) => (0, a),
+        Err(e) => (e.code(), NpAction::None),
+    };
+    // A fresh commit replaces the view: C must re-supply the pointer.
+    if matches!(action, NpAction::ArtCommitted { .. }) {
+        ui.np_view = None;
+    }
+    ui.np_sync_view();
+    // A non-None action from this put supersedes a queued lease/link abort
+    // (an OpenRx already aborts any prior receive); otherwise a pending
+    // abort is surfaced here so it is never lost.
+    let action = if action == NpAction::None {
+        core::mem::replace(&mut ui.np_pending, NpAction::None)
+    } else {
+        ui.np_pending = NpAction::None;
+        action
+    };
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = np_action_to_c(action) };
+    }
+    code
+}
+
+/// Validate one `NP_ART_CHUNK` (`index`, `len` bytes at `data`) and copy it
+/// into the C-owned receive buffer `dest` (`dest_cap` bytes) at
+/// `index * 2048`. Returns 0, or a core error code (8 no receive open, 2 bad
+/// index/length or `dest` too small). Re-sending a chunk is harmless. The
+/// copy happens only after core accepted the index and exact length, and
+/// never beyond `dest_cap`.
+///
+/// # Safety
+///
+/// `ui` null or live. `data` null only with `len == 0`, else `len` readable
+/// bytes. `dest` null or `dest_cap` writable bytes, not aliased by `data`,
+/// and not read by anyone else during the call.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *const u8, len: usize, dest: *mut u8, dest_cap: usize) -> u8 {
+    use pico_link_core::app::now_playing::NpError;
+    if ui.is_null() || dest.is_null() || data.is_null() {
+        return NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let start = usize::from(index) * ART_CHUNK_LEN;
+    match start.checked_add(len) {
+        Some(end) if end <= dest_cap => {}
+        _ => return NpError::BadLen.code(),
+    }
+    if let Err(e) = ui.np.art_chunk(index, len) {
+        return e.code();
+    }
+    // SAFETY: bounds checked above against `dest_cap`; `data` has `len`
+    // readable bytes; regions do not overlap per the caller contract.
+    unsafe { core::ptr::copy_nonoverlapping(data, dest.add(start), len) };
+    0
+}
+
+/// C finished swapping: `ptr` (`len_bytes` bytes, RGB565, 2-byte aligned) is
+/// now the displayed buffer for `xfer_id`; the previous view is dropped.
+/// Returns false (view not stored) on null/misaligned/odd-length input or if
+/// core's ready art is not `xfer_id` with exactly that length.
+///
+/// # Safety
+///
+/// `ui` null or live. `ptr` must stay valid and unwritten until the next
+/// `pl_ui_np_art_committed` or until core drops the art (any `AbortRx`/clear
+/// action, track change, [`pl_ui_np_set_art_wanted`] change).
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    ui.np_view = None;
+    let ok = !ptr.is_null()
+        && (ptr as usize) % core::mem::align_of::<u16>() == 0
+        && len_bytes % 2 == 0
+        && ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.len as usize == len_bytes);
+    if ok {
+        ui.np_view = Some((xfer_id, ptr.cast::<u16>(), len_bytes / 2));
+    }
+    ok
+}
+
+/// Tell core which art size the active view wants (`w == 0 || h == 0` = art
+/// off). Writes any resulting action (abort of a mismatched receive) to
+/// `*out`. Returns 0 or error 7 for an oversize/zero-area request.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or writable for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_set_art_wanted(ui: *mut PlUi, w: u16, h: u16, out: *mut PlNpAction) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = PlNpAction::default() };
+    }
+    if ui.is_null() {
+        return pico_link_core::app::now_playing::NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let wanted = if w == 0 || h == 0 { None } else { Some(ArtWanted { w, h }) };
+    let r = ui.np.set_art_wanted(wanted);
+    ui.np_sync_view();
+    match r {
+        Ok(a) => {
+            if !out.is_null() {
+                // SAFETY: caller contract.
+                unsafe { *out = np_action_to_c(a) };
+            }
+            0
+        }
+        Err(e) => e.code(),
+    }
+}
+
+/// Bus reset / suspend / unmount: clear helper state now (same as lease
+/// expiry). Any abort is queued for [`pl_ui_np_take_action`].
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_link_lost(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let a = ui.np.link_lost();
+    ui.np_note(a);
+    ui.np_sync_view();
+}
+
+/// Drain an action produced by [`pl_ui_tick`] lease expiry or
+/// [`pl_ui_np_link_lost`] (poll once per superloop). Returns true and fills
+/// `*out` if there was one. Core clears the view itself; C must drop any open
+/// receive on `abort` (kind 2).
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or writable for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_take_action(ui: *mut PlUi, out: *mut PlNpAction) -> bool {
+    if ui.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let a = core::mem::replace(&mut ui.np_pending, NpAction::None);
+    // SAFETY: caller contract.
+    unsafe { *out = np_action_to_c(a) };
+    a != NpAction::None
+}
+
+/// Status read for `NP_GET_STATUS`. **STUB**: the encoder is bead
+/// `pico-link-24wp.21` (P1b). Always returns 0 (nothing to publish) and
+/// writes nothing, until that lands; the signature is final so the C side can
+/// be wired now. (Stamping the lease for a status read is C calling
+/// [`pl_ui_np_touch`].)
+///
+/// # Safety
+///
+/// `ui` null or live. `buf` null or `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_status(ui: *mut PlUi, buf: *mut u8, cap: usize) -> usize {
+    let _ = (ui, buf, cap);
+    0
+}
+
+/// Count any iface-7 SETUP (e.g. a status read) toward the helper lease.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_touch(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    ui.np.touch(now);
+}
+
 // --- Bead pico-link-ryw.11: debug-only EQ import over the PL_DEBUG_REMOTE
 // CDC console ---
 //
@@ -6308,6 +6638,231 @@ mod tests {
     fn pl_ui_host_lease_expired_null_is_a_no_op() {
         unsafe {
             pl_ui_host_lease_expired(core::ptr::null_mut());
+        }
+    }
+
+    // --- Bead pico-link-24wp.18: now-playing FFI -----------------------
+
+    fn np_fx(name: &str) -> Vec<u8> {
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/nowplaying").join(name)).expect("fixture")
+    }
+
+    unsafe fn np_put(ui: *mut PlUi, name: &str) -> (u8, PlNpAction) {
+        let b = np_fx(name);
+        let mut a = PlNpAction::default();
+        let code = unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) };
+        (code, a)
+    }
+
+    /// hello + track(1, art follows) + art wanted 160x160 + art-begin(xfer 9).
+    unsafe fn np_open_rx(ui: *mut PlUi) {
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
+            let (c, a) = np_put(ui, "put-art-begin.bin");
+            assert_eq!(c, 0);
+            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, xfer_id: 9, w: 0, h: 0, total_len: 51_200 });
+        }
+    }
+
+    #[test]
+    fn np_put_fixtures_ok_and_errors_map_to_codes() {
+        let ui = new_ui();
+        unsafe {
+            for f in ["put-hello.bin", "put-track.bin", "put-state-playing.bin", "put-state-paused.bin", "put-art-none.bin", "put-clear.bin"] {
+                assert_eq!(np_put(ui, f).0, 0, "{f}");
+            }
+            for (f, code) in [
+                ("err-bad-proto.bin", 1),
+                ("err-bad-len-truncated.bin", 2),
+                ("err-unknown-msg.bin", 3),
+                ("err-text-too-long.bin", 4),
+                ("err-track-id-zero.bin", 2),
+            ] {
+                assert_eq!(np_put(ui, f).0, code, "{f}");
+            }
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_put_null_and_garbage_never_panic() {
+        unsafe {
+            assert_ne!(pl_ui_np_put(core::ptr::null_mut(), core::ptr::null(), 0, core::ptr::null_mut()), 0);
+            let ui = new_ui();
+            assert_ne!(pl_ui_np_put(ui, core::ptr::null(), 5, core::ptr::null_mut()), 0);
+            assert_ne!(pl_ui_np_put(ui, core::ptr::null(), 0, core::ptr::null_mut()), 0, "empty buffer is BAD_LEN");
+            let junk = [0xFFu8; 600];
+            assert_ne!(pl_ui_np_put(ui, junk.as_ptr(), junk.len(), core::ptr::null_mut()), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_transfer_copies_into_c_buffer_and_commits() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            // Rejects: out-of-range index, wrong length, undersized dest.
+            let mut dest = vec![0u8; 51_200];
+            let chunk = vec![0xABu8; 2048];
+            assert_eq!(pl_ui_np_art_chunk(ui, 25, chunk.as_ptr(), 2048, dest.as_mut_ptr(), dest.len()), 2);
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 100, dest.as_mut_ptr(), dest.len()), 2);
+            assert_eq!(pl_ui_np_art_chunk(ui, 1, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 3000), 2, "dest too small");
+            assert!(dest.iter().all(|&b| b == 0), "rejected chunks must not write");
+            // Incomplete END is rejected before all chunks arrive.
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 9);
+            // Open again (END reject may have closed it): reopen via begin.
+            let (c, _) = np_put(ui, "put-art-begin.bin");
+            assert_eq!(c, 0);
+            for i in (0..25u16).rev() {
+                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+            }
+            assert!(dest.iter().all(|&b| b == 0xAB));
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!(c, 0);
+            assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, 160, 160, 51_200));
+            // Swap signal: C hands back the (now displayed) buffer.
+            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), 51_200), "wrong xfer");
+            assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100), "wrong length");
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200));
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(25_600));
+            assert_eq!((*ui).np_art_view().unwrap()[0], 0xABAB);
+            // Clear drops the art: the borrowed view must vanish with it.
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            assert!((*ui).np_art_view().is_none());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_chunk_with_no_receive_open_is_xfer_unknown() {
+        let ui = new_ui();
+        unsafe {
+            let mut dest = [0u8; 4096];
+            let chunk = [1u8; 2048];
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 4096), 8);
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, core::ptr::null_mut(), 4096), 2);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_committed_rejects_misaligned_view() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let dest = vec![0u16; 25_601];
+            let chunk = vec![0u8; 2048];
+            let mut buf = vec![0u8; 51_200];
+            for i in 0..25u16 {
+                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
+            let odd = (dest.as_ptr() as *const u8).add(1);
+            assert!(!pl_ui_np_art_committed(ui, 9, odd, 51_200));
+            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), 51_200));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_lease_expiry_through_tick_aborts_open_receive_and_clears() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 1_000_000);
+            np_open_rx(ui);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a));
+            pl_ui_tick(ui, 3_500_000); // 2.5 s since last SETUP: alive
+            assert!(!pl_ui_np_take_action(ui, &mut a));
+            pl_ui_tick(ui, 4_500_001); // > 3 s: expired
+            assert!(pl_ui_np_take_action(ui, &mut a));
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX);
+            assert!(!pl_ui_np_take_action(ui, &mut a), "drained");
+            assert_eq!((*ui).np.track_id(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_touch_keeps_lease_alive_and_link_lost_aborts() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_open_rx(ui);
+            pl_ui_tick(ui, 2_900_000);
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 5_000_000);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a), "touched at 2.9 s, alive at 5 s");
+            pl_ui_np_link_lost(ui);
+            assert!(pl_ui_np_take_action(ui, &mut a));
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_set_art_wanted_rejects_oversize_and_status_stub_is_empty() {
+        let ui = new_ui();
+        unsafe {
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 400, 400, &mut a), 7);
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 0, 0, &mut a), 0);
+            let mut buf = [0xEEu8; 64];
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0);
+            assert!(buf.iter().all(|&b| b == 0xEE));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_view_is_not_revalidated_by_a_reused_xfer_id() {
+        let ui = new_ui();
+        unsafe {
+            let chunk = vec![0u8; 2048];
+            let mut buf = vec![0u8; 51_200];
+            let commit = |ui: *mut PlUi, buf: &mut Vec<u8>| {
+                np_open_rx(ui);
+                for i in 0..25u16 {
+                    let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                    assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+                }
+                assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            };
+            commit(ui, &mut buf);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!((*ui).np_art_view().is_some());
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            commit(ui, &mut buf); // same xfer_id 9 again
+            assert!((*ui).np_art_view().is_none(), "old pointer must not come back");
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!((*ui).np_art_view().is_some());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_lease_abort_does_not_kill_a_new_receive() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_open_rx(ui);
+            pl_ui_tick(ui, 4_000_000); // lease expires, AbortRx queued, not yet taken
+            // helper returns before C drained the action
+            pl_ui_np_touch(ui);
+            let (c, a) = np_put(ui, "put-hello.bin");
+            assert_eq!(c, 0);
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX, "abort surfaces first via put");
+            np_open_rx(ui);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a), "no stale abort left to kill the live receive");
+            pl_ui_destroy(ui);
         }
     }
 }
