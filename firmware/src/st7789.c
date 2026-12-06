@@ -74,6 +74,11 @@ static void st7789_command(uint8_t cmd, const uint8_t *params, size_t len) {
 // swap, no mirror, no offset, despite MV being set -- so (x0,y0,x1,y1) are
 // passed straight through to CASET/RASET with no correction term.
 static void st7789_set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+    // Per-board GRAM offsets (board.h); 0 on the default board.
+    x0 += ST7789_X_OFFSET;
+    x1 += ST7789_X_OFFSET;
+    y0 += ST7789_Y_OFFSET;
+    y1 += ST7789_Y_OFFSET;
     uint8_t caset_params[4] = {(uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xff), (uint8_t)(x1 >> 8), (uint8_t)(x1 & 0xff)};
     st7789_command(ST7789_CMD_CASET, caset_params, sizeof(caset_params));
     uint8_t raset_params[4] = {(uint8_t)(y0 >> 8), (uint8_t)(y0 & 0xff), (uint8_t)(y1 >> 8), (uint8_t)(y1 & 0xff)};
@@ -336,12 +341,7 @@ void st7789_set_caset_offset(uint16_t x0) {
 }
 
 void st7789_reset_window(void) {
-    const uint16_t x_end = ST7789_WIDTH - 1;
-    const uint16_t y_end = ST7789_HEIGHT - 1;
-    uint8_t caset_params[4] = {0x00, 0x00, (uint8_t)(x_end >> 8), (uint8_t)(x_end & 0xff)};
-    st7789_command(ST7789_CMD_CASET, caset_params, sizeof(caset_params));
-    uint8_t raset_params[4] = {0x00, 0x00, (uint8_t)(y_end >> 8), (uint8_t)(y_end & 0xff)};
-    st7789_command(ST7789_CMD_RASET, raset_params, sizeof(raset_params));
+    st7789_set_window(0, 0, ST7789_WIDTH - 1, ST7789_HEIGHT - 1);
 }
 
 void st7789_diag_fill_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t color) {

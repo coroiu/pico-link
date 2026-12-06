@@ -22,8 +22,11 @@
 #include "board.h"
 #include "hardware/spi.h"
 
-#define ST7789_WIDTH 240
-#define ST7789_HEIGHT 240
+// Geometry and GRAM offsets live per board in board.h.
+#define ST7789_WIDTH PL_BOARD_LCD_WIDTH
+#define ST7789_HEIGHT PL_BOARD_LCD_HEIGHT
+#define ST7789_X_OFFSET PL_BOARD_LCD_X_OFFSET
+#define ST7789_Y_OFFSET PL_BOARD_LCD_Y_OFFSET
 
 #define ST7789_PIN_DC PL_BOARD_LCD_PIN_DC
 #define ST7789_PIN_CS PL_BOARD_LCD_PIN_CS

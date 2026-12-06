@@ -42,6 +42,13 @@
 #define PL_BOARD_LCD_PIN_DC 32   // panel "WR" pin = D/C in 4-wire SPI
 #define PL_BOARD_LCD_PIN_RST 33  // panel RESET, active low
 #define PL_BOARD_LCD_PIN_BL 34   // U501 AP3031 CTRL, high = on
+// Panel geometry as the UI sees it (landscape). The CFAF240320A0-024SN is
+// 240x320 native; 320x240 is the landscape face (pico-link-24wp.14). GRAM
+// offsets are 0 until pico-link-jcy7's bring-up measures them.
+#define PL_BOARD_LCD_WIDTH 320
+#define PL_BOARD_LCD_HEIGHT 240
+#define PL_BOARD_LCD_X_OFFSET 0
+#define PL_BOARD_LCD_Y_OFFSET 0
 
 // Inputs: all active low (switch to GND), external pull-ups R303-R309.
 #define PL_BOARD_INPUT_PIN_ENC_SW 28 // encoder push switch (SW303 S2)
@@ -78,6 +85,11 @@
 #define PL_BOARD_LCD_PIN_MOSI 11
 #define PL_BOARD_LCD_PIN_RST 12
 #define PL_BOARD_LCD_PIN_BL 13
+// Panel geometry and GRAM window offsets (added to CASET/RASET).
+#define PL_BOARD_LCD_WIDTH 240
+#define PL_BOARD_LCD_HEIGHT 240
+#define PL_BOARD_LCD_X_OFFSET 0
+#define PL_BOARD_LCD_Y_OFFSET 0
 
 // Joystick.
 #define PL_BOARD_INPUT_PIN_UP 2
