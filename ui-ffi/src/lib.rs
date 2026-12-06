@@ -675,6 +675,7 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     // Helper lease expiry (3 s without an iface-7 SETUP) clears the model.
     let a = ui.np.tick(now);
     ui.np_note(a);
+    ui.np_sync_view();
 }
 
 /// Requested panel power level, mirroring
@@ -3662,6 +3663,16 @@ pub unsafe extern "C" fn pl_ui_host_preview_end(ui: *mut PlUi) {
 // iface-7 poll feeds raw bytes in; core's strict decoder owns every check.
 // Art memory is C-owned: core never allocates from a wire size and never
 // holds a pointer except the borrowed displayed-art view below.
+//
+// C contract (design sec 6; review F3): every `pl_ui_np_*` call and
+// `pl_ui_tick` run from ONE context, the core-0 superloop; `tud_task` is
+// pumped from that loop only, never from a true IRQ. Call
+// `pl_ui_np_take_action` once per superloop iteration BEFORE handling any
+// iface-7 SETUP (a queued lease abort is dropped if the next `pl_ui_np_put`
+// returns its own action). Receive art only into the NON-displayed buffer;
+// swap buffers only after `pl_ui_np_put` returns ART_COMMITTED, then call
+// `pl_ui_np_art_committed` with the new displayed pointer. After any abort
+// or clear, treat the displayed buffer as not displayed (Rust drops its view).
 
 /// What C must do after a now-playing call. `kind`: 0 none, 1 open rx
 /// (`xfer_id`, `total_len`; C re-checks `total_len` <= its receive buffer),
@@ -3707,6 +3718,17 @@ fn np_action_to_c(a: NpAction) -> PlNpAction {
 impl PlUi {
     /// Remember an action produced outside a `put` call (tick/link) until C
     /// drains it. An abort is never overwritten by a lesser action.
+    /// Drop the borrowed art view unless core still holds that same art
+    /// as ready. Called after every call that can drop or replace it, so a
+    /// reused `xfer_id` can never re-validate a stale pointer.
+    fn np_sync_view(&mut self) {
+        if let Some((id, _, _)) = self.np_view {
+            if self.np.ready_art().map(|r| r.xfer_id) != Some(id) {
+                self.np_view = None;
+            }
+        }
+    }
+
     fn np_note(&mut self, a: NpAction) {
         if a != NpAction::None && self.np_pending != NpAction::AbortRx {
             self.np_pending = a;
@@ -3738,8 +3760,8 @@ impl PlUi {
 ///
 /// # Safety
 ///
-/// `ui` null or live from [`pl_ui_create`]. `buf` null only with `len == 0`,
-/// else `len` readable bytes (borrowed for this call). `out` null or writable
+/// `ui` null or live from [`pl_ui_create`]. `buf` must be non-null with `len`
+/// readable bytes (borrowed for this call); null or `len == 0` returns BAD_LEN. `out` null or writable
 /// for one [`PlNpAction`].
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_np_put(ui: *mut PlUi, buf: *const u8, len: usize, out: *mut PlNpAction) -> u8 {
@@ -3759,8 +3781,20 @@ pub unsafe extern "C" fn pl_ui_np_put(ui: *mut PlUi, buf: *const u8, len: usize,
         Ok(a) => (0, a),
         Err(e) => (e.code(), NpAction::None),
     };
-    // A pending lease/link abort is surfaced here too if put produced nothing.
-    let action = if action == NpAction::None { core::mem::replace(&mut ui.np_pending, NpAction::None) } else { action };
+    // A fresh commit replaces the view: C must re-supply the pointer.
+    if matches!(action, NpAction::ArtCommitted { .. }) {
+        ui.np_view = None;
+    }
+    ui.np_sync_view();
+    // A non-None action from this put supersedes a queued lease/link abort
+    // (an OpenRx already aborts any prior receive); otherwise a pending
+    // abort is surfaced here so it is never lost.
+    let action = if action == NpAction::None {
+        core::mem::replace(&mut ui.np_pending, NpAction::None)
+    } else {
+        ui.np_pending = NpAction::None;
+        action
+    };
     if !out.is_null() {
         // SAFETY: caller contract.
         unsafe { *out = np_action_to_c(action) };
@@ -3849,7 +3883,9 @@ pub unsafe extern "C" fn pl_ui_np_set_art_wanted(ui: *mut PlUi, w: u16, h: u16, 
     // SAFETY: caller contract.
     let ui = unsafe { &mut *ui };
     let wanted = if w == 0 || h == 0 { None } else { Some(ArtWanted { w, h }) };
-    match ui.np.set_art_wanted(wanted) {
+    let r = ui.np.set_art_wanted(wanted);
+    ui.np_sync_view();
+    match r {
         Ok(a) => {
             if !out.is_null() {
                 // SAFETY: caller contract.
@@ -3876,6 +3912,7 @@ pub unsafe extern "C" fn pl_ui_np_link_lost(ui: *mut PlUi) {
     let ui = unsafe { &mut *ui };
     let a = ui.np.link_lost();
     ui.np_note(a);
+    ui.np_sync_view();
 }
 
 /// Drain an action produced by [`pl_ui_tick`] lease expiry or
@@ -6780,6 +6817,51 @@ mod tests {
             let mut buf = [0xEEu8; 64];
             assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0);
             assert!(buf.iter().all(|&b| b == 0xEE));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_view_is_not_revalidated_by_a_reused_xfer_id() {
+        let ui = new_ui();
+        unsafe {
+            let chunk = vec![0u8; 2048];
+            let mut buf = vec![0u8; 51_200];
+            let commit = |ui: *mut PlUi, buf: &mut Vec<u8>| {
+                np_open_rx(ui);
+                for i in 0..25u16 {
+                    let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                    assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+                }
+                assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            };
+            commit(ui, &mut buf);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!((*ui).np_art_view().is_some());
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            commit(ui, &mut buf); // same xfer_id 9 again
+            assert!((*ui).np_art_view().is_none(), "old pointer must not come back");
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!((*ui).np_art_view().is_some());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_lease_abort_does_not_kill_a_new_receive() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_open_rx(ui);
+            pl_ui_tick(ui, 4_000_000); // lease expires, AbortRx queued, not yet taken
+            // helper returns before C drained the action
+            pl_ui_np_touch(ui);
+            let (c, a) = np_put(ui, "put-hello.bin");
+            assert_eq!(c, 0);
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX, "abort surfaces first via put");
+            np_open_rx(ui);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a), "no stale abort left to kill the live receive");
             pl_ui_destroy(ui);
         }
     }
