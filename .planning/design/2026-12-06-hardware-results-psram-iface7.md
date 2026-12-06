@@ -72,3 +72,9 @@ Builds: A2 = `-DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TEST=ON` (second build also `PL_NP
   (CDC comm/data, audio x2, HID, 4 vendor, 6, 7), usb-np ready. Headphones auto-connected: LDAC 990 kbps streaming,
   pkt_fail 0, und 0. The psram line is in the CDC backlog as soon as the host can read: enumeration +3.6 s after
   uf2 copy, psram line seen in the first read (+3.65 s).
+
+## Round 3 (build D, Chrome closed)
+
+- iface 6: no EACCES now. pl_telemetry GET_INFO ok (info_ver 2, import 1, telemetry 1, page_mask 0x1); pl_eq_ops list read the library (e.g. WH-1000XM3 preset 2 connected, EDIFIER M60 preset 8). First read right after boot said "not ready (no snapshot published)", a later read succeeded.
+- Fake track 'Everything In Its Right Place' / Radiohead (251 s, pos 20, playing) plus 200 s heartbeat (1 s period): put ok/rej reached 204/0, status put_rejects 0 before and after. Art off in build D (art 0x0), so text only; art not tried.
+- The firmware logs nothing for idle-view tier, backlight changes or lease expiry (no such log lines), so engagement/lease clear is only visible on the panel (webcam not used).
