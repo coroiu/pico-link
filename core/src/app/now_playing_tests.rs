@@ -593,3 +593,58 @@ fn clear_and_new_track_abort_open_receive() {
         assert_eq!(m.art_state(), ArtState::None);
     }
 }
+
+fn status_inputs() -> StatusInputs {
+    StatusInputs { boot_id: 0xA1B2_C3D4, status_rev: 7, face_w: 320, face_h: 240, wants_metadata: true, paused_dim: false, helper_present: true }
+}
+
+#[test]
+fn status_fixture_matches_disk_and_layout() {
+    let mut np = NowPlaying::new();
+    np.set_art_wanted(Some(ArtWanted { w: 160, h: 160 })).unwrap();
+    np.put(&hello(1, "Mac"), t(0)).unwrap();
+    np.put(&track(5, 1, b"Song", b"Band"), t(0)).unwrap();
+    let mut b = [0u8; STATUS_LEN];
+    np.encode_status(&status_inputs(), &mut b);
+    check("status-v1.bin", &b);
+    assert_eq!(&b[..4], &[1, 0, 58, 0]);
+    assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 0xA1B2_C3D4);
+    assert_eq!(u16::from_le_bytes(b[8..10].try_into().unwrap()), 7);
+    assert_eq!(u32::from_le_bytes(b[10..14].try_into().unwrap()), 0xFE);
+    assert_eq!((u16::from_le_bytes([b[14], b[15]]), u16::from_le_bytes([b[16], b[17]])), (320, 240));
+    assert_eq!((b[18], b[19]), (1, 0b0111));
+    assert_eq!((u16::from_le_bytes([b[20], b[21]]), u16::from_le_bytes([b[22], b[23]]), b[24], b[25]), (160, 160, 1, 128));
+    assert_eq!(u16::from_le_bytes([b[26], b[27]]), 2048);
+    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 153_600);
+    assert_eq!(u32::from_le_bytes(b[46..50].try_into().unwrap()), 5);
+    assert_eq!((u16::from_le_bytes([b[54], b[55]]), u16::from_le_bytes([b[56], b[57]])), (3000, 1000));
+    let mut sq = status_inputs();
+    sq.face_w = 240;
+    np.encode_status(&sq, &mut b);
+    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 115_200);
+}
+
+#[test]
+fn status_tracks_art_transfer_and_errors() {
+    let mut np = NowPlaying::new();
+    let mut b = [0u8; STATUS_LEN];
+    np.set_art_wanted(Some(ArtWanted { w: 160, h: 160 })).unwrap();
+    assert!(np.put(&art_begin(1, 9, 160, 160, 1), t(0)).is_err());
+    np.encode_status(&status_inputs(), &mut b);
+    assert_eq!((u16::from_le_bytes([b[38], b[39]]), b[40], b[41], b[52]), (9, RX_REJECTED, 5, 5));
+    assert_eq!(u16::from_le_bytes([b[50], b[51]]), 1);
+    np.put(&hello(1, "Mac"), t(0)).unwrap();
+    np.put(&track(1, 1, b"S", b"B"), t(0)).unwrap();
+    np.put(&art_begin(1, 10, 160, 160, 1), t(0)).unwrap();
+    np.art_chunk(0, 2048).unwrap();
+    np.encode_status(&status_inputs(), &mut b);
+    assert_eq!((b[40], u16::from_le_bytes([b[42], b[43]]), u16::from_le_bytes([b[44], b[45]])), (RX_RECEIVING, 1, 25));
+    np.put(&track(2, 1, b"S2", b"B"), t(0)).unwrap();
+    np.encode_status(&status_inputs(), &mut b);
+    assert_eq!(b[40], RX_ABORTED);
+    assert_eq!(u32::from_le_bytes(b[34..38].try_into().unwrap()), 0);
+    let before = u16::from_le_bytes([b[32], b[33]]);
+    np.set_art_wanted(Some(ArtWanted { w: 240, h: 240 })).unwrap();
+    np.encode_status(&status_inputs(), &mut b);
+    assert_eq!(u16::from_le_bytes([b[32], b[33]]), before + 1);
+}
