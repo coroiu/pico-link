@@ -12,8 +12,8 @@ Bitwarden hardware-key prototype)
 Plug it into any computer, console or handheld. The host sees a driverless USB
 sound card. The dongle streams that audio to Bluetooth headphones over A2DP with
 a hi-res codec — LDAC first. No app, no driver, no pairing dance on the host.
-An optional web companion adds power tools the screen can't do well; the dongle
-never needs it.
+An optional web companion and optional host helpers add what the screen can't do
+or can't know; the dongle never needs either.
 
 The thing that makes it ours is the **screen**. Comparable dongles are blind: a
 button, an LED, and a serial console if you're lucky. Pico Link has a display and
@@ -181,6 +181,21 @@ offers stays reachable from the buttons; the web only adds.** See
 - **F3** Live diagnostics — link graphs + log; retires the CDC tty for
   development; bandwidth budgeted against audio.
 - **F4** Firmware update over PICOBOOT — gated on a feasibility spike.
+
+### G — Now-playing via an optional host helper (post-MVP)
+The USB sound card only carries audio and the headphones don't know what the
+host is playing, so track info has to come from the host. A cross-platform Rust
+helper reads the OS media session and pushes it to the device. See
+[ADR 2026-12-06](decisions/2026-12-06-optional-host-helper-for-now-playing.md).
+**Invariant: the device is complete without the helper; every function stays
+reachable from the buttons.**
+
+- **G1** Device-side now-playing message (title, artist, play state, position)
+  over the iface-6 channel, OS-neutral, plus the screen that shows it.
+- **G2** Rust helper core + one adapter. Starts with a macOS feasibility spike
+  (MediaRemote is private and may be restricted; AppleScript/Spotify API are the
+  fallbacks). Whichever OS Andreas uses comes first.
+- **G3** Windows (media session) and Linux (MPRIS) adapters, one at a time.
 
 ## Sequencing
 
