@@ -56,3 +56,19 @@ proxy. The ear check was not done. Packet counters are non-zero, so both arms ra
    `watchdog_update()` every 65,536 words in `full_pass`. Not applied to the branch.
 2. np_send repeated runs left `put_rejects 12 last_put_error NOT_CURRENT_TRACK` (not reproduced in a second
    batch of 8; cause not localised).
+
+## Round 2 (commit a3b8d97, Pimoroni Pico Plus 2 W)
+
+Builds: A2 = `-DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TEST=ON` (second build also `PL_NP_TEST_ART_W/H=240`); D = `-DPL_DEBUG_REMOTE=ON` only. All flashes via iface-4 control transfer (errno 5) + uf2 copy.
+
+- Bug 1 fixed: with no patch, `PSRAM TEST` (T2a 3 passes 0 mismatches PASS, T2b 21 offsets 0 aliases PASS), `BENCH`
+  (a 15.0 / b 9.4 / c 16.3 / d 26.8 MB/s min), `FLASH` (T2c rc=0, 0 mismatches PASS) and `STRESS 100 20`
+  (183 iterations, worst 17,729 us) all completed. No reboot: boot_id 0xa04f8917 before and after, no boot banner in
+  the 70 s capture.
+- Bug 2 fixed: with art 240x240, `--track` then `--heartbeat`, `--art` twice: 57/57 chunks committed both times,
+  put_rejects 0, last_put_error ok. Note: idle gaps over the 3 s lease do expire the track, so ART puts sent
+  >3 s after the last heartbeat are rejected NOT_CURRENT_TRACK by design (4 rejects seen that way on the art-off build).
+- Build D: `psram: OK id 0D 5D 53 8MB 75MHz timing=0x60247202 smoke=pass init=2824us`, interfaces 0-7 enumerate
+  (CDC comm/data, audio x2, HID, 4 vendor, 6, 7), usb-np ready. Headphones auto-connected: LDAC 990 kbps streaming,
+  pkt_fail 0, und 0. The psram line is in the CDC backlog as soon as the host can read: enumeration +3.6 s after
+  uf2 copy, psram line seen in the first read (+3.65 s).
