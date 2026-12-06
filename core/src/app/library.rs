@@ -389,8 +389,8 @@ mod tests {
         let presets = PresetStore::new();
         let seqs = BTreeMap::new();
         let paired = alloc::vec![
-            PairedDevice { addr: addr(0x01), name: "Buds A".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0 },
-            PairedDevice { addr: addr(0x02), name: "Buds B".to_string(), mru_seq: 2, ldac_quality: 4, preset_id: 9 },
+            PairedDevice { addr: addr(0x01), name: "Buds A".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true },
+            PairedDevice { addr: addr(0x02), name: "Buds B".to_string(), mru_seq: 2, ldac_quality: 4, preset_id: 9, bonded: true },
         ];
 
         let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0x02)), false, &seqs, 1);
@@ -408,7 +408,7 @@ mod tests {
         let presets = PresetStore::new();
         let seqs = BTreeMap::new();
         let long_name: alloc::string::String = "\u{20AC}".repeat(11); // 33 bytes, cap is 32.
-        let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id: 0 }];
+        let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }];
 
         let bytes = encode_library_snapshot(&presets, &paired, None, false, &seqs, 1);
         let snap = decode_library_snapshot(&bytes).unwrap();
@@ -422,7 +422,7 @@ mod tests {
             presets.create(Preset::new(&alloc::format!("Effect {i}")));
         }
         let seqs = BTreeMap::new();
-        let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0 }).collect();
+        let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
         assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN);
@@ -469,7 +469,7 @@ mod tests {
         let id = presets.create(Preset::new("Warm"));
         let mut seqs = BTreeMap::new();
         seqs.insert(id, 2u16);
-        let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: id }];
+        let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: id, bonded: true }];
 
         let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0xF2)), true, &seqs, 5);
 

@@ -255,7 +255,9 @@ impl App {
     /// `Event::PairedDeviceUpserted` C pushed ahead of it (its own boot
     /// sequence's `count` records) has already folded into
     /// [`BtModel::paired`] (see [`App::on_paired_device_upserted`]), so the
-    /// target is simply the highest `mru_seq` in that list. Queues the
+    /// target is simply the highest `mru_seq` among the **bonded** devices
+    /// (a keyless one -- a restored backup -- is never paged: the headphones
+    /// do not know us, and the user finds it as `Needs pairing` on Devices). Queues the
     /// exact same [`Command::Connect`] a manual paired-row activation uses.
     /// Does not touch the wizard or rebuild the root screen -- this fires
     /// once at boot, before the user has done anything, and the queued
@@ -266,7 +268,7 @@ impl App {
         let auto_reconnect = {
             let mut model = self.model.borrow_mut();
             model.store_status = Some(status);
-            model.paired.iter().max_by_key(|d| d.mru_seq).map(|device| (device.addr, truncate_device_name(&device.name)))
+            model.paired.iter().filter(|d| d.bonded).max_by_key(|d| d.mru_seq).map(|device| (device.addr, truncate_device_name(&device.name)))
         };
         if let Some((addr, name)) = auto_reconnect {
             radio_actions::connect(&self.model, &self.commands, addr, name, ConnectInitiator::AutoReconnect);

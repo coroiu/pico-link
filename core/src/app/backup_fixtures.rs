@@ -166,8 +166,8 @@ fn two_effects_two_devices() -> (PresetStore, Vec<PairedDevice>) {
     let warm = presets.create(Preset::new("Warm"));
     let _ = presets.create(Preset::new("Bright"));
     let paired = alloc::vec![
-        PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 9, ldac_quality: 4, preset_id: warm },
-        PairedDevice { addr: addr(0x01), name: "XM5".to_string(), mru_seq: 3, ldac_quality: 1, preset_id: 0 },
+        PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 9, ldac_quality: 4, preset_id: warm, bonded: true },
+        PairedDevice { addr: addr(0x01), name: "XM5".to_string(), mru_seq: 3, ldac_quality: 1, preset_id: 0, bonded: true },
     ];
     (presets, paired)
 }
@@ -199,7 +199,7 @@ fn emit_backup_full_8_and_8() {
         presets.create(Preset::new(&std::format!("Effect {i}")));
     }
     let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES)
-        .map(|i| PairedDevice { addr: addr(i as u8), name: std::format!("Buds {i}"), mru_seq: 100 - i as u32, ldac_quality: 1 + (i as u8 % 4), preset_id: 1 + i as u16 })
+        .map(|i| PairedDevice { addr: addr(i as u8), name: std::format!("Buds {i}"), mru_seq: 100 - i as u32, ldac_quality: 1 + (i as u8 % 4), preset_id: 1 + i as u16, bonded: true })
         .collect();
     let bytes = encode_backup(&source(&presets, &paired));
     assert_eq!(bytes.len(), BACKUP_MAX_LEN);
@@ -212,8 +212,8 @@ fn emit_backup_keyless_devices() {
     // input in non-mru order (encoded oldest-first).
     let (presets, _) = two_effects_two_devices();
     let paired = alloc::vec![
-        PairedDevice { addr: addr(0x20), name: String::new(), mru_seq: 7, ldac_quality: 0, preset_id: 99 },
-        PairedDevice { addr: addr(0x10), name: "\u{20AC}".repeat(11), mru_seq: 2, ldac_quality: 2, preset_id: 1 },
+        PairedDevice { addr: addr(0x20), name: String::new(), mru_seq: 7, ldac_quality: 0, preset_id: 99, bonded: true },
+        PairedDevice { addr: addr(0x10), name: "\u{20AC}".repeat(11), mru_seq: 2, ldac_quality: 2, preset_id: 1, bonded: true },
     ];
     emit("backup-keyless-devices", &encode_backup(&source(&presets, &paired)));
 }
@@ -313,7 +313,7 @@ fn encode_is_deterministic_and_round_trips() {
 #[test]
 fn dangling_preset_reference_encodes_as_off() {
     let presets = PresetStore::new();
-    let paired = alloc::vec![PairedDevice { addr: addr(1), name: "X".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 42 }];
+    let paired = alloc::vec![PairedDevice { addr: addr(1), name: "X".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 42, bonded: true }];
     let img = decode_backup(&encode_backup(&source(&presets, &paired))).unwrap();
     assert_eq!(img.devices[0].preset_source_id, 0);
 }
@@ -321,7 +321,7 @@ fn dangling_preset_reference_encodes_as_off() {
 #[test]
 fn multibyte_name_truncates_on_a_char_boundary() {
     let presets = PresetStore::new();
-    let paired = alloc::vec![PairedDevice { addr: addr(1), name: "\u{20AC}".repeat(11), mru_seq: 1, ldac_quality: 0, preset_id: 0 }];
+    let paired = alloc::vec![PairedDevice { addr: addr(1), name: "\u{20AC}".repeat(11), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }];
     let img = decode_backup(&encode_backup(&source(&presets, &paired))).unwrap();
     assert_eq!(img.devices[0].name, "\u{20AC}".repeat(10));
 }
@@ -406,7 +406,7 @@ fn export_stamps_the_platform_info_event_and_live_model() {
     let mut app = App::new(240, 240);
     app.handle_event(Event::PlatformInfo(PlatformInfo { board: BoardId::PicoLinkHw, local_addr: [0x48, 0xAF, 0xF3, 0x6B, 0xDA, 0x0A], fw_build: 7 }));
     app.handle_event(Event::StoreLoaded { status: StoreStatus::Loaded });
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: addr(5), name: "Cans".to_string(), mru_seq: 4, ldac_quality: 3, preset_id: 0 }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: addr(5), name: "Cans".to_string(), mru_seq: 4, ldac_quality: 3, preset_id: 0, bonded: true }));
     app.handle_event(Event::PresetStoreLoaded { count: 0, status: StoreStatus::FirstBoot, next_id: 1 });
     app.handle_event(Event::AbrFloorLoaded { floor: 3 });
     let img = decode_backup(&app.export_backup().unwrap()).unwrap();

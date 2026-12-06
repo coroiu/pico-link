@@ -581,7 +581,7 @@ mod tests {
     fn encode_round_trips_flags() {
         let mut model = BtModel { discovering: true, connecting: true, store_status: Some(super::super::events::StoreStatus::Loaded), ..Default::default() };
         for i in 0..super::super::model::MAX_PAIRED_DEVICES {
-            model.paired.push(PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0 });
+            model.paired.push(PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
         }
 
         let bytes = encode_radio_snapshot(&model, true, 1);
@@ -668,7 +668,7 @@ mod tests {
         // first should survive `scan_list_view`'s filter.
         model.discovered.push(DeviceEntry { addr: addr(0x10), name: "Cans".to_string(), rssi: -40, class_of_device: 0x04 << 8 });
         model.discovered.push(DeviceEntry { addr: addr(0x11), name: "Phone".to_string(), rssi: -40, class_of_device: 0x01 << 8 });
-        model.paired.push(PairedDevice { addr: addr(0x10), name: "Cans".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0 });
+        model.paired.push(PairedDevice { addr: addr(0x10), name: "Cans".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
 
         let bytes = encode_radio_snapshot(&model, false, 1);
         let snap = decode_radio_snapshot(&bytes).unwrap();
@@ -734,7 +734,7 @@ mod tests {
             last_outcome: Some(ConnectOutcome { seq: 41, addr: addr(0xF1), result: ConnectOutcomeResult::Failed, reason: Some(ConnectFailureReason::Timeout) }),
             ..Default::default()
         };
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0 });
+        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0, bonded: true });
         model.discovered.push(DeviceEntry { addr: addr(0xF2), name: "Pixel Buds".to_string(), rssi: -55, class_of_device: 0x04 << 8 });
 
         let bytes = encode_radio_snapshot(&model, true, 9);

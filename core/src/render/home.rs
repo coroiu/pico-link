@@ -886,7 +886,7 @@ mod tests {
     /// `addr` -- for `pico-link-hr30`'s `ShortcutY` -> device-page tests.
     fn connected_home_view(addr: crate::app::DeviceAddr) -> HomeView {
         let mut model = BtModel { connected_addr: Some(addr), ..BtModel::default() };
-        model.paired.push(crate::app::PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0 });
+        model.paired.push(crate::app::PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
         let model = Rc::new(RefCell::new(model));
         let home_face = Rc::new(RefCell::new(HomeFace::default()));
         let commands = Rc::new(RefCell::new(VecDeque::new()));
@@ -1160,6 +1160,7 @@ mod tests {
             mru_seq: 1,
             ldac_quality: 0,
             preset_id: 0,
+            bonded: true,
         }));
         let _ = app.render();
         assert_eq!(app.navigator_depth(), 1);
@@ -1210,6 +1211,7 @@ mod tests {
             mru_seq: 1,
             ldac_quality: 0,
             preset_id: 1,
+            bonded: true,
         }));
         app.handle_event(crate::app::Event::CodecChanged(crate::app::ConnectedCodec {
             addr,

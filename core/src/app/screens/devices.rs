@@ -13,7 +13,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::render::theme::palette;
-use crate::render::wizard::build_wizard_screen;
+use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled};
 use crate::render::{
     Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, FrameBuffer565, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
     Verb, VerticalList, Widget,
@@ -165,6 +165,16 @@ pub(crate) fn build_devices_screen(
                     build_device_page_screen(&model, addr, &presets, &commands).unwrap_or_else(|| Screen::new(fallback_title, vec![]))
                 }));
             }
+            if !device.bonded {
+                // Keyless: no connect yet -- ask for pairing mode first
+                // (see `WizardPhase::RepairPrompt`). Nothing is queued.
+                *wizard_phase_for_activate.borrow_mut() = WizardPhase::RepairPrompt { addr: device.addr };
+                let phase = Rc::clone(&wizard_phase_for_activate);
+                let model = Rc::clone(&model_for_activate);
+                let commands = Rc::clone(&commands_for_activate);
+                let title = paired_device_label(&device);
+                return Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)));
+            }
             // A on any other paired row: switch to it, reusing the
             // wizard -- `Command::Connect` + pushing straight into
             // `Connecting`, no new phase.
@@ -245,14 +255,24 @@ impl DevicesListView {
         let mut items: Vec<ListItem> = ordered
             .iter()
             .map(|device| {
-                let sublabel = if Some(device.addr) == model.connected_addr { "Connected" } else { "Paired" };
+                let connected_row = Some(device.addr) == model.connected_addr;
+                let keyless = !device.bonded && !connected_row;
+                let sublabel = if connected_row {
+                    "Connected"
+                } else if keyless {
+                    NEEDS_PAIRING_SUBLABEL
+                } else {
+                    "Paired"
+                };
                 // `Verb::Open`: every paired row pushes a deeper screen --
                 // device detail for the connected row, the wizard's
                 // `Connecting` phase for any other.
+                // A keyless row's A opens the re-pair prompt, so it is
+                // labelled `pair` (bead `pico-link-vu67.3`).
                 ListItem::new(paired_device_label(device))
                     .with_sublabel(sublabel)
                     .with_key(ListItemKey::from(device.addr))
-                    .with_verb(Verb::Open)
+                    .with_verb(if keyless { Verb::Pair } else { Verb::Open })
             })
             .collect();
         // `Verb::Pair`: begins pairing -- including at the 8-device cap,
@@ -289,6 +309,7 @@ impl DevicesListView {
             }
             key = key.fold_str(&device.name);
             key = key.fold(u64::from(device.mru_seq));
+            key = key.fold(u64::from(device.bonded));
         }
         key
     }
@@ -408,9 +429,23 @@ impl Widget for DevicesListView {
 /// action does.
 const FORGET_PICKER_TITLE: &str = "Pick one to forget";
 
+/// Sublabel for a remembered device with no link key (bead
+/// `pico-link-vu67.3`).
+const NEEDS_PAIRING_SUBLABEL: &str = "Needs pairing";
+
 fn build_forget_picker_screen(paired: Vec<PairedDevice>, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
     let items: Vec<ListItem> =
-        paired.iter().map(|device| ListItem::new(paired_device_label(device)).with_key(ListItemKey::from(device.addr))).collect();
+        paired
+            .iter()
+            .map(|device| {
+                let item = ListItem::new(paired_device_label(device)).with_key(ListItemKey::from(device.addr));
+                if device.bonded {
+                    item
+                } else {
+                    item.with_sublabel(NEEDS_PAIRING_SUBLABEL)
+                }
+            })
+            .collect();
     let paired_for_activate = paired;
     let list = VerticalList::new(items).on_activate_index(Verb::Select, move |index| {
         if let Some(device) = paired_for_activate.get(index) {
@@ -640,7 +675,7 @@ mod tests {
 
     #[test]
     fn a_nameless_paired_device_renders_the_unknown_device_fallback_label() {
-        let device = PairedDevice { addr: [0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33], name: String::new(), mru_seq: 1, ldac_quality: 0, preset_id: 0 };
+        let device = PairedDevice { addr: [0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33], name: String::new(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true };
         assert_eq!(paired_device_label(&device), "(unknown device) 11:22:33");
     }
 
@@ -748,5 +783,70 @@ mod tests {
             Some(8),
             "an unrelated model change must not disturb the selected row"
         );
+    }
+
+    fn keyless(addr: DeviceAddr, name: &str, mru_seq: u32) -> Event {
+        Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality: 3, preset_id: 5, bonded: false })
+    }
+
+    #[test]
+    fn keyless_row_reads_needs_pairing_with_the_pair_verb_and_bonded_row_is_unchanged() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([1; 6], "Bonded", 2));
+        app.handle_event(keyless([2; 6], "Restored", 1));
+        let items = DevicesListView::build_items(&app.model());
+        assert_eq!(items[0].sublabel.as_deref(), Some("Paired"));
+        assert_eq!(items[0].verb_override(), Some(Verb::Open));
+        assert_eq!(items[1].sublabel.as_deref(), Some("Needs pairing"));
+        assert_eq!(items[1].verb_override(), Some(Verb::Pair));
+    }
+
+    #[test]
+    fn bonded_flag_is_folded_into_the_projection_key_so_the_row_updates() {
+        let mut app = App::new(240, 240);
+        app.handle_event(keyless([2; 6], "Restored", 1));
+        let before = DevicesListView::projection_key(&app.model());
+        app.handle_event(upsert([2; 6], "Restored", 1));
+        let after = DevicesListView::projection_key(&app.model());
+        assert_ne!(before, after, "bonded flipping alone must change the projection key");
+    }
+
+    #[test]
+    fn a_on_a_keyless_row_opens_the_repair_prompt_and_queues_nothing_until_a_again() {
+        let mut app = App::new(240, 240);
+        let addr = [7; 6];
+        app.handle_event(keyless(addr, "Restored", 1));
+        open_devices(&mut app);
+
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.navigator_depth(), 3);
+        assert_eq!(app.current_screen_title(), "Restored");
+        assert_eq!(app.wizard_phase_for_test(), WizardPhase::RepairPrompt { addr });
+        assert_eq!(app.poll_command(), None, "the prompt must not page the headphones");
+
+        app.handle_input(vec![NavIntent::Select]);
+        app.expect_connect_command_for_test(addr, "Restored");
+        assert!(matches!(app.wizard_phase_for_test(), WizardPhase::Connecting { addr: a, .. } if a == addr));
+        assert!(app.model().repair_attempt);
+    }
+
+    #[test]
+    fn b_on_the_repair_prompt_returns_to_devices_without_sending_anything() {
+        let mut app = App::new(240, 240);
+        app.handle_event(keyless([7; 6], "Restored", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.navigator_depth(), 2);
+        assert_eq!(app.poll_command(), None);
+    }
+
+    #[test]
+    fn a_connect_to_a_bonded_device_is_not_a_repair_attempt() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([8; 6], "Cans", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::Select]);
+        assert!(!app.model().repair_attempt);
     }
 }

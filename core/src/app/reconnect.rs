@@ -140,7 +140,10 @@ impl App {
                 && !model.discovering
                 && model.last_outcome.map(|o| o.seq) == baseline;
             if live {
-                model.paired.iter().find(|d| d.addr == addr).map(|d| d.name.clone())
+                // A target that turned keyless since the chase began
+                // (`Rejected` is retryable, but a device with no key can
+                // only authenticate in pairing mode) ends the chase.
+                model.paired.iter().find(|d| d.addr == addr && d.bonded).map(|d| d.name.clone())
             } else {
                 None
             }
@@ -174,7 +177,7 @@ mod tests {
         let mut app = App::new(240, 240);
         app.tick(0);
         for (addr, name, mru) in [(A, "Headphones", 2), (B, "Other", 1)] {
-            app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: name.into(), mru_seq: mru, ldac_quality: 0, preset_id: 0 }));
+            app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: name.into(), mru_seq: mru, ldac_quality: 0, preset_id: 0, bonded: true }));
         }
         app
     }
@@ -373,5 +376,43 @@ mod tests {
         app.handle_input(vec![NavIntent::Down]);
         app.tick(S);
         assert!(app.poll_command().is_none());
+    }
+
+    fn make_keyless(app: &mut App, addr: DeviceAddr, mru: u32) {
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: "Keyless".into(), mru_seq: mru, ldac_quality: 0, preset_id: 0, bonded: false }));
+    }
+
+    #[test]
+    fn boot_reconnects_to_the_most_recent_bonded_device_not_a_newer_keyless_one() {
+        let mut app = app_with_paired(); // A mru 2, B mru 1, both bonded
+        make_keyless(&mut app, [7; 6], 99);
+        app.handle_event(Event::StoreLoaded { status: StoreStatus::Loaded });
+        assert!(matches!(app.poll_command(), Some(Command::Connect { addr: A, .. })), "must skip the keyless mru 99 entry");
+        assert!(app.poll_command().is_none());
+    }
+
+    #[test]
+    fn boot_pages_nothing_when_every_device_is_keyless() {
+        let mut app = App::new(240, 240);
+        app.tick(0);
+        make_keyless(&mut app, A, 5);
+        app.handle_event(Event::StoreLoaded { status: StoreStatus::Loaded });
+        assert!(app.poll_command().is_none());
+        assert!(app.model().attempt.is_none());
+        assert!(app.auto_reconnect.target().is_none());
+        assert!(app.model().last_outcome.is_none(), "no attempt, so no fault entry");
+    }
+
+    #[test]
+    fn chase_stops_when_its_target_turns_keyless() {
+        let mut app = app_with_paired();
+        let seq = boot(&mut app);
+        fail(&mut app, seq, ConnectFailureReason::Rejected);
+        assert!(app.auto_reconnect.due_us().is_some(), "Rejected is retryable, a retry is scheduled");
+        // C re-pushes the upsert with the key gone.
+        make_keyless(&mut app, A, 2);
+        app.tick(30 * S);
+        assert!(app.poll_command().is_none(), "no retry may page a keyless device");
+        assert!(app.auto_reconnect.target().is_none());
     }
 }

@@ -368,6 +368,7 @@ mod tests {
             mru_seq,
             ldac_quality: 0,
             preset_id: 0,
+            bonded: true,
         }));
     }
 

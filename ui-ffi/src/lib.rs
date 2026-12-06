@@ -1937,6 +1937,18 @@ pub struct PlPairedDeviceUpsertedPayload {
     /// `ldac_quality`'s own addition was), hence the
     /// [`PL_EVENT_ABI_VERSION`] bump 5 -> 6.
     pub preset_id: u16,
+    /// `0` = a link key exists for this address; non-zero = the record is
+    /// **keyless** (remembered name/settings, no pairing -- a restored
+    /// backup, or a key BTstack dropped). Bead `pico-link-vu67.3`;
+    /// maps to `!PairedDevice::bonded`.
+    ///
+    /// ABI: appended, purely additive, **no [`PL_EVENT_ABI_VERSION`] bump**.
+    /// The polarity is deliberately inverted ("keyless", not "bonded") so a
+    /// C producer that predates this field and designated-initializes the
+    /// payload leaves it zero, which means "has a key" -- today's behaviour.
+    /// A `bonded` field would read zero as "keyless" and silently turn every
+    /// existing device into `Needs pairing` until the C side learns to set it.
+    pub keyless: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PairedDeviceForgotten`
@@ -2633,6 +2645,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 mru_seq: payload.mru_seq,
                 ldac_quality: payload.ldac_quality,
                 preset_id: payload.preset_id,
+                bonded: payload.keyless == 0,
             })
         }
         PlEventTag::PairedDeviceForgotten => {
@@ -5487,14 +5500,14 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0 },
             },
         };
         let upsert_new = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0 },
             },
         };
         let store_loaded = PlEvent {
@@ -5565,7 +5578,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0 } },
         };
         let forget = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -5594,6 +5607,31 @@ mod tests {
             pl_ui_push_event(ui, store_full);
             assert_eq!(pl_ui_malformed_tag_count(ui), 0, "PairedStoreFull is legal and carries no payload to misread");
             assert_eq!((*ui).app.model().link_state, LinkState::Idle, "none of these tags should touch link_state");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_push_event_maps_keyless_nonzero_to_not_bonded_and_zero_to_bonded() {
+        // Bead pico-link-vu67.3: the appended `keyless` byte is zero from any
+        // C producer that predates it, which must keep meaning "has a key".
+        let ui = new_ui();
+        let mk = |addr: [u8; 6], keyless: u8| PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload {
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, mk([1; 6], 0));
+            pl_ui_push_event(ui, mk([2; 6], 1));
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            {
+                let model = (*ui).app.model();
+                assert!(model.paired.iter().find(|d| d.addr == [1; 6]).unwrap().bonded);
+                assert!(!model.paired.iter().find(|d| d.addr == [2; 6]).unwrap().bonded);
+            }
             pl_ui_destroy(ui);
         }
     }
@@ -5753,7 +5791,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0 } },
         };
         let up = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -6582,6 +6620,7 @@ mod tests {
                             mru_seq: 1,
                             ldac_quality: 0,
                             preset_id: 7,
+                            keyless: 0,
                         },
                     },
                 },

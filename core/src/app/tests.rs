@@ -1278,7 +1278,7 @@ fn leaving_the_editor_reverts_dsp_program_to_the_connected_devices_assignment() 
     app.handle_event(Event::PresetLoaded { id: assigned_id, blob: assigned_preset.to_wire().to_vec() });
     let addr: DeviceAddr = [1, 2, 3, 4, 5, 6];
     app.model.borrow_mut().connected_addr = Some(addr);
-    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: assigned_id });
+    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: assigned_id, bonded: true });
 
     let assigned_program = Program::from_preset(&assigned_preset, TEST_DSP_FS_HZ);
     assert_eq!(app.dsp_program(TEST_DSP_FS_HZ), assigned_program, "before any editor opens, rule 3 must resolve the connected device's assignment");
@@ -1340,6 +1340,7 @@ fn debug_eq_override_wins_over_an_assigned_preset_and_an_open_editor() {
         mru_seq: 1,
         ldac_quality: 0,
         preset_id: assigned_id,
+        bonded: true,
     });
     let assigned_program = Program::from_preset(&assigned_preset, TEST_DSP_FS_HZ);
     assert_eq!(app.dsp_program(TEST_DSP_FS_HZ), assigned_program, "sanity: the assignment resolves before any override");
@@ -1528,6 +1529,7 @@ fn a_refused_saves_truth_echo_drops_the_preset_and_its_id_is_never_reused() {
         mru_seq: 1,
         ldac_quality: 0,
         preset_id: n_id,
+        bonded: true,
     }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     let seq_for_test_1026 = app.seed_connect_attempt_for_test(addr);

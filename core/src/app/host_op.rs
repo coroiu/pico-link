@@ -1060,7 +1060,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
         let id = app.presets_create_for_test(Preset::new("Warm"));
 
         app.host_op(&assign_request(1, addr, id));
@@ -1082,7 +1082,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
         app.host_op(&assign_request(1, addr, 999));
         let mut buf = [0u8; 200];
         let n = app.host_op_status(&mut buf);

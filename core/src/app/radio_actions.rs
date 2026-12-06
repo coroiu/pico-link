@@ -98,6 +98,7 @@ pub(crate) fn connect(model: &ModelHandle, commands: &Rc<RefCell<VecDeque<Comman
         let mut model = model.borrow_mut();
         let seq = model.bump_attempt_seq();
         model.attempt = Some(ConnectAttempt { seq, addr, initiator, step: None, retries: 0 });
+        model.repair_attempt = model.paired.iter().any(|d| d.addr == addr && !d.bonded);
         seq
     };
     commands.borrow_mut().push_back(Command::Connect { addr, name, seq });

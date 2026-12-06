@@ -189,7 +189,7 @@ fn emit_library_golden() {
     let id = presets.create(Preset::new("Warm"));
     let mut seqs = BTreeMap::new();
     seqs.insert(id, 2u16);
-    let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: id }];
+    let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: id, bonded: true }];
 
     emit_library_fixture("golden", &presets, &paired, Some(addr(0xF2)), true, &seqs, 5);
 }
@@ -212,7 +212,7 @@ fn emit_library_unassigned_device() {
     // `preset_id: 0` means Off -- a paired device with no effect assigned.
     let presets = PresetStore::new();
     let seqs = BTreeMap::new();
-    let paired = alloc::vec![PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0 }];
+    let paired = alloc::vec![PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }];
     emit_library_fixture("unassigned-device", &presets, &paired, None, false, &seqs, 1);
 }
 
@@ -225,7 +225,7 @@ fn emit_library_dangling_assignment() {
     // enforces.
     let presets = PresetStore::new();
     let seqs = BTreeMap::new();
-    let paired = alloc::vec![PairedDevice { addr: addr(0x02), name: "Dangling".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 42 }];
+    let paired = alloc::vec![PairedDevice { addr: addr(0x02), name: "Dangling".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 42, bonded: true }];
     emit_library_fixture("dangling-assignment", &presets, &paired, None, false, &seqs, 1);
 }
 
@@ -238,7 +238,7 @@ fn emit_library_max_effects_and_devices() {
         presets.create(Preset::new(&alloc::format!("Effect {i}")));
     }
     let seqs = BTreeMap::new();
-    let paired: alloc::vec::Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: alloc::format!("Buds {i}"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }).collect();
+    let paired: alloc::vec::Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: alloc::format!("Buds {i}"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
     emit_library_fixture("max-effects-and-devices", &presets, &paired, None, true, &seqs, 1);
 }
 
@@ -250,7 +250,7 @@ fn emit_library_multibyte_device_name_truncates() {
     let presets = PresetStore::new();
     let seqs = BTreeMap::new();
     let long_name: String = "\u{20AC}".repeat(11); // 33 bytes, cap is 32.
-    let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id: 0 }];
+    let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }];
     emit_library_fixture("multibyte-device-name", &presets, &paired, None, false, &seqs, 1);
 }
 

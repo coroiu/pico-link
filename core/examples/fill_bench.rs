@@ -68,6 +68,7 @@ fn bench_full_render() {
         mru_seq: 1,
         ldac_quality: 0,
         preset_id: 0,
+        bonded: true,
     }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     app.handle_event(Event::CodecChanged(ConnectedCodec {
