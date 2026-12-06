@@ -32,7 +32,7 @@
 //!   2 cushion `u8`, 3 abr floor `u8`, 4 now-playing `u8`.
 //! - [`SECTION_EFFECTS`] (2): `u8 count, u8 rec_len (82)`, records
 //!   `{u16 source_id, blob[80]}`.
-//! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (46)`, records
+//! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (47)`, records
 //!   `{addr[6], u8 name_len, name[32], u32 mru_seq, u8 ldac_quality,
 //!   u16 preset_source_id (0 = Off), u8 flags (bit0 bonded_on_source)}`.
 //!
@@ -74,7 +74,7 @@ pub(crate) const DEVICE_REC_LEN: usize = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1
 pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 
 /// Largest image: header + settings (4 + 5 entries sized 2+3, 2+1, 2+1, 2+1)
-/// + effects + devices. Design sec 4.1 quotes 1080 B.
+/// + effects + devices. 1086 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
     HEADER_LEN + (4 + 5 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 

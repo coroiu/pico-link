@@ -185,17 +185,6 @@ pub(crate) fn scan_list_view(devices: &[DeviceEntry]) -> (Vec<DeviceEntry>, usiz
 /// read a transient peak at a glance, short enough not to look stuck.
 pub(in crate::app) const OUT_LEVEL_HOLD_DURATION: Duration = Duration::from_millis(1500);
 
-/// The Bluetooth-domain state screens read to render themselves --
-/// everything [`App`] knows about the link and the discovered/attempted
-/// devices, folded in one place from [`Event`]s. Kept as one struct (rather
-/// than loose fields on [`App`]) so it's unambiguous what "the model" means
-/// when a screen-building function takes `&BtModel`: this, and only this, is
-/// live application data; everything else a screen needs is either passed
-/// in explicitly (e.g. a carried-forward selection index) or is the
-/// screen's own widget state.
-///
-/// Deliberately grows by adding fields here, not by adding new `App`
-/// methods per field or new FFI setters per field.
 /// Which hardware this firmware is running on, as C reports it in
 /// [`Event::PlatformInfo`]. Wire values are append-only (they are written
 /// into backup images).
@@ -240,6 +229,17 @@ pub struct PlatformInfo {
     pub fw_build: u16,
 }
 
+/// The Bluetooth-domain state screens read to render themselves --
+/// everything [`App`] knows about the link and the discovered/attempted
+/// devices, folded in one place from [`Event`]s. Kept as one struct (rather
+/// than loose fields on [`App`]) so it's unambiguous what "the model" means
+/// when a screen-building function takes `&BtModel`: this, and only this, is
+/// live application data; everything else a screen needs is either passed
+/// in explicitly (e.g. a carried-forward selection index) or is the
+/// screen's own widget state.
+///
+/// Deliberately grows by adding fields here, not by adding new `App`
+/// methods per field or new FFI setters per field.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BtModel {
     pub link_state: LinkState,

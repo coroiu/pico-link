@@ -279,9 +279,10 @@ fn crc32_matches_the_ieee_check_value() {
 fn layout_constants_match_the_design() {
     assert_eq!(HEADER_LEN, 24);
     assert_eq!(EFFECT_REC_LEN, 82);
-    // Design sec 4.1 says 46, but the fields it lists sum to 47
+    // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
+    assert_eq!(BACKUP_MAX_LEN, 1086);
     assert_eq!(BACKUP_MAX_LEN, 24 + 18 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
@@ -423,4 +424,78 @@ fn board_id_wire_round_trips_and_unknown_maps_to_unknown() {
         assert_eq!(BoardId::from_wire(b.to_wire()), b);
     }
     assert_eq!(BoardId::from_wire(200), BoardId::Unknown);
+}
+
+// --- Deterministic fuzz: decode must never panic ------------------------
+
+struct XorShift(u64);
+impl XorShift {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Rewrites `total_len` and the crc so a mutated body reaches the section parsers.
+fn fix_up(bytes: &mut [u8]) {
+    let total = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
+    bytes[6..8].copy_from_slice(&total.to_le_bytes());
+    bytes[8..12].fill(0);
+    let crc = crc32(bytes);
+    bytes[8..12].copy_from_slice(&crc.to_le_bytes());
+}
+
+#[test]
+fn decode_never_panics_on_mutated_or_random_images() {
+    let (presets, paired) = two_effects_two_devices();
+    let seeds = [encode_backup(&source(&presets, &paired)), std::fs::read(fixtures_dir().join("backup-full-8-and-8.bin")).unwrap(), std::fs::read(fixtures_dir().join("backup-newer-record-tail.bin")).unwrap()];
+    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let (mut ok, mut err) = (0u32, 0u32);
+    for i in 0..20_000 {
+        let mut b = if i % 4 == 3 {
+            // Random buffer with valid magic/proto, then a valid crc.
+            let len = HEADER_LEN + rng.below(200);
+            let mut v: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            v[..4].copy_from_slice(b"PLBK");
+            v[4] = BACKUP_PROTO;
+            v
+        } else {
+            let mut v = seeds[rng.below(seeds.len())].clone();
+            for _ in 0..=rng.below(4) {
+                match rng.below(4) {
+                    0 => {
+                        let n = v.len();
+                        v[rng.below(n)] = rng.next() as u8;
+                    }
+                    1 => {
+                        let n = v.len();
+                        v[rng.below(n)] ^= 1 << rng.below(8);
+                    }
+                    2 if v.len() > HEADER_LEN + 1 => {
+                        let keep = HEADER_LEN + rng.below(v.len() - HEADER_LEN);
+                        v.truncate(keep);
+                    }
+                    _ => v.push(rng.next() as u8),
+                }
+            }
+            v
+        };
+        if b.len() >= HEADER_LEN {
+            fix_up(&mut b);
+        }
+        match decode_backup(&b) {
+            Ok(_) => ok += 1,
+            Err(_) => err += 1,
+        }
+    }
+    // The harness must reach both outcomes, or it is not exercising the parsers.
+    assert!(ok > 100, "only {ok} decodes succeeded");
+    assert!(err > 100, "only {err} decodes failed");
 }
