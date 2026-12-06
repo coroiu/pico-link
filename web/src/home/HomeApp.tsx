@@ -18,11 +18,14 @@ import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
 import { selectEnvScreen } from "./envState";
+import { SettingsTab } from "./settings/SettingsTab";
+import { BackupController, createFlowStore } from "../session/backupController";
+import type { ScenarioSetup } from "../dev/backupScenarios";
 
 const TEXT_REFRESH_MS = 250;
 
 /** DEMO: the golden fake snapshot used when running without hardware (`?fake=1`, and the default when WebUSB is unsupported has nothing to fall back to -- this only backs manual/dev exploration, not the real app path). */
-function goldenSnapshot(uptimeMs: number): HomeSnapshot {
+function goldenSnapshot(uptimeMs: number, editorOpen = false): HomeSnapshot {
   const t = uptimeMs / 1000;
   const wobble = (Math.sin(t * 2) + 1) / 2;
   return {
@@ -49,7 +52,7 @@ function goldenSnapshot(uptimeMs: number): HomeSnapshot {
     // `extras` must be present (with a `libraryRev` matching `goldenLibrary()`)
     // for `LibraryController.checkForLibraryChange` to ever fetch -- without
     // it the fake Effects tab never loads (found while screenshotting).
-    extras: { libraryRev: GOLDEN_LIBRARY_REV, hostPreviewActive: false, deviceEditorOpen: false, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0 },
+    extras: { libraryRev: GOLDEN_LIBRARY_REV, hostPreviewActive: false, deviceEditorOpen: editorOpen, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0 },
   };
 }
 
@@ -92,10 +95,16 @@ function goldenLibrary(): LibrarySnapshot {
  * without hardware -- distinct from `?dev`'s separate debug page.
  */
 export function HomeApp() {
-  const useFake = React.useMemo(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fake") === "1", []);
+  // DEV: `?fakeBackup=<scenario>` (see `dev/backupScenarios.ts`) implies `?fake=1`.
+  const fakeBackup = React.useMemo(() => (import.meta.env.DEV && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("fakeBackup") : null), []);
+  const useFake = React.useMemo(() => typeof window !== "undefined" && (new URLSearchParams(window.location.search).get("fake") === "1" || fakeBackup !== null), [fakeBackup]);
   // DEMO: `?tab=fx` opens straight to Effects -- headless screenshot tooling
   // has no way to click a tab after a one-shot page load.
-  const initialTab = React.useMemo<HomeTab>(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "fx" ? "fx" : "home"), []);
+  const initialTab = React.useMemo<HomeTab>(() => {
+    if (typeof window === "undefined") return "home";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "fx" ? "fx" : t === "settings" || (t === null && fakeBackup !== null) ? "settings" : "home";
+  }, [fakeBackup]);
 
   const [session, setSession] = React.useState<Session | null>(null);
   const [tab, setTab] = React.useState<HomeTab>(initialTab);
@@ -104,6 +113,11 @@ export function HomeApp() {
   const [text, setText] = React.useState<HomeSnapshot>(emptyHomeSnapshot());
   const [library, setLibrary] = React.useState<LibraryController | null>(null);
   const managerRef = React.useRef<WebUsbSessionManager | null>(null);
+  // The restore flow state outlives sessions (a replug can resume it); the
+  // controller is per session, like `LibraryController`.
+  const flowStore = React.useMemo(() => createFlowStore(), []);
+  const [backup, setBackup] = React.useState<BackupController | null>(null);
+  const scenarioRef = React.useRef<ScenarioSetup | null>(null);
 
   const idleStore = React.useMemo(() => createStore<SessionState>({ phase: "idle", info: null }), []);
   const status = useStore(session?.statusStore ?? idleStore);
@@ -122,6 +136,17 @@ export function HomeApp() {
     return () => controller.stop();
   }, [session]);
 
+  React.useEffect(() => {
+    if (!session) {
+      setBackup(null);
+      return;
+    }
+    const controller = new BackupController(session, flowStore);
+    controller.start();
+    setBackup(controller);
+    return () => controller.stop();
+  }, [session, flowStore]);
+
   // DEMO (dev builds only): `?nolib=1` forces the pre-v2-firmware gate
   // (`effects-firmware-gate`) so it's screenshot/QA-able without a real
   // old-firmware dongle. Gated on `import.meta.env.DEV` -- unlike `?fake=1`,
@@ -130,6 +155,22 @@ export function HomeApp() {
   const noLib = React.useMemo(() => import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("nolib") === "1", []);
 
   React.useEffect(() => {
+    if (useFake && fakeBackup !== null && import.meta.env.DEV) {
+      let cancelled = false;
+      let fakeSession: Session | null = null;
+      void import("../dev/backupScenarios").then(({ buildScenario, parseScenario }) => {
+        if (cancelled) return;
+        const setup = buildScenario(parseScenario(fakeBackup) ?? "review", (editorOpen) => goldenSnapshot(performance.now(), editorOpen));
+        scenarioRef.current = setup;
+        fakeSession = new Session(setup.device);
+        setSession(fakeSession);
+        void fakeSession.start();
+      });
+      return () => {
+        cancelled = true;
+        void fakeSession?.stop();
+      };
+    }
     if (useFake) {
       const fakeSession = new Session(new FakeTransport({ snapshot: () => goldenSnapshot(performance.now()), enableLibrary: !noLib, library: goldenLibrary() }));
       setSession(fakeSession);
@@ -141,7 +182,22 @@ export function HomeApp() {
     managerRef.current = manager;
     void manager.start();
     return () => manager.stop();
-  }, [useFake, noLib]);
+  }, [useFake, noLib, fakeBackup]);
+
+  // DEV scenarios: drive the flow once the Settings view's data is ready.
+  const autoRan = React.useRef(false);
+  React.useEffect(() => {
+    const setup = scenarioRef.current;
+    if (!setup || !backup || autoRan.current || setup.auto === "none" || status.phase !== "ready") return;
+    const ready = library?.store.getSnapshot().snapshot?.presetsReady;
+    if (!ready || !backup.available()) return;
+    autoRan.current = true;
+    void (async () => {
+      const text = await setup.fileText();
+      await backup.loadFile(new File([text], "pico-link-backup-pimoroni_pico_plus2_w-20261206.json", { type: "application/json" }));
+      if (setup.auto === "confirm") await backup.confirm(false);
+    })();
+  }, [backup, library, status.phase, text]);
 
   React.useEffect(() => {
     if (status.phase === "ready") {
@@ -196,6 +252,8 @@ export function HomeApp() {
           <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} />
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
+        ) : tab === "settings" ? (
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}

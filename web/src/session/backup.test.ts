@@ -197,3 +197,50 @@ describe("restore round trip with real fixture bytes", () => {
     await session.stop();
   });
 });
+
+describe("restorePlan sends ABORT on failure after staging started (S6 review)", () => {
+  /** Swallows (never answers) or throws on chosen ops, otherwise behaves like the fake device. */
+  class FlakyDevice extends FakeBackupDevice {
+    private readonly mode: { swallowOp?: number; throwOp?: number };
+    constructor(opts: FakeBackupOptions, mode: { swallowOp?: number; throwOp?: number }) {
+      super(opts);
+      this.mode = mode;
+    }
+    override async controlOut(bRequest: number, wValue: number, bytes: Uint8Array): Promise<void> {
+      if (bytes[1] === this.mode.throwOp) {
+        this.requests.push(bytes.slice());
+        throw new Error("fake: control transfer failed");
+      }
+      if (bytes[1] === this.mode.swallowOp) {
+        this.requests.push(bytes.slice());
+        return;
+      }
+      return super.controlOut(bRequest, wValue, bytes);
+    }
+  }
+
+  async function startWith(dev: FakeBackupDevice): Promise<Session> {
+    const session = new Session(dev, { now: () => 0, visibilityDocument: undefined });
+    await session.start();
+    return session;
+  }
+
+  it("BEGIN timing out sends RESTORE_ABORT", async () => {
+    const dev = new FlakyDevice({ planStatus: { payload: fixtureStatus("status-restore-plan").payload } }, { swallowOp: 15 });
+    const session = await startWith(dev);
+    let t = 0;
+    const res = await restorePlan(session, await loadGolden(), { ...FAST, opStatusTimeoutMs: 10, now: () => (t += 5) });
+    expect(res).toEqual({ ok: false, failure: { kind: "timeout" } });
+    expect(dev.requests.map((r) => r[1])).toEqual([15, 19]);
+    await session.stop();
+  });
+
+  it("a failure mid-chunk sends RESTORE_ABORT", async () => {
+    const dev = new FlakyDevice({ planStatus: { payload: fixtureStatus("status-restore-plan").payload } }, { throwOp: 16 });
+    const session = await startWith(dev);
+    const res = await restorePlan(session, await loadGolden(), FAST);
+    expect(!res.ok && res.failure.kind).toBe("transport");
+    expect(dev.requests.map((r) => r[1])).toEqual([15, 16, 19]);
+    await session.stop();
+  });
+});

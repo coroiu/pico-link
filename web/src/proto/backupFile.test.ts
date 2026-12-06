@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { backupFileName, base64ToBytes, buildBackupFile, bytesToBase64, parseBackupFile, serializeBackupFile, sha256Hex } from "./backupFile";
+import { MAX_IMAGE_B64_LEN, backupFileName, base64ToBytes, buildBackupFile, bytesToBase64, parseBackupFile, serializeBackupFile, sha256Hex } from "./backupFile";
 import { FIXTURES_ROOT } from "../test/fixtures";
 
 const golden = new Uint8Array(readFileSync(path.join(FIXTURES_ROOT, "backup", "backup-golden.bin")));
@@ -53,6 +53,18 @@ describe("backup file envelope", () => {
     expect(await err({ ...good, version: 2 })).toBe("unsupportedVersion");
     expect(await err({ ...good, image: undefined })).toBe("corrupt");
     expect(await err({ ...good, image: "!!!not base64" })).toBe("corrupt");
+  });
+
+  it("requires an integer version >= 1, and caps the image length before decoding", async () => {
+    const good = JSON.parse(serializeBackupFile(await buildBackupFile(golden, { firmware: "x", now: NOW })));
+    const err = async (o: unknown) => {
+      const r = await parseBackupFile(JSON.stringify(o));
+      return r.ok ? null : r.error.kind;
+    };
+    for (const v of [0, -1, 1.5, "1", null]) expect(await err({ ...good, version: v })).toBe("notBackup");
+    expect(await err({ ...good, image: "A".repeat(MAX_IMAGE_B64_LEN + 1) })).toBe("corrupt");
+    // At the cap it is still examined (and fails the sha, not the length cap).
+    expect(await err({ ...good, image: "A".repeat(MAX_IMAGE_B64_LEN) })).toBe("shaMismatch");
   });
 
   it("rejects an edited image (sha) and a sha-consistent but undecodable image (crc)", async () => {
