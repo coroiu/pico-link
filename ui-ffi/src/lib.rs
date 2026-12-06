@@ -3048,6 +3048,15 @@ pub enum PlCommandTag {
     /// silently delay. Additive, no [`PL_COMMAND_ABI_VERSION`] bump. See
     /// [`PlNowPlayingSettingsPayload`].
     SetNowPlayingSettings = 15,
+    /// Bead pico-link-vu67.6: backup restore upserts a remembered device by
+    /// address (create keyless, or overwrite name/quality/preset keeping
+    /// `mru_seq` and the key). Drained from the ordinary queue. See
+    /// [`PlImportDevicePayload`]. Additive tag; the payload (42 B) is smaller
+    /// than the largest existing member (`save_preset`, 83 B), so
+    /// `sizeof(PlCommandPayload)` is unchanged and [`PL_COMMAND_ABI_VERSION`]
+    /// does not bump. Old C builds hit `default:` in the command switch and
+    /// ignore it; the C handler is S5 (pico-link-vu67.5).
+    ImportDevice = 16,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3179,6 +3188,19 @@ pub struct PlAssignPresetPayload {
     pub preset_id: u16,
 }
 
+/// [`PlCommand`]'s payload when `tag == PlCommandTag::ImportDevice` (bead
+/// pico-link-vu67.6). `name` is `name_len` bytes of UTF-8 (<= 32, may be 0
+/// only when the destination's own name was empty too).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlImportDevicePayload {
+    pub addr: [u8; 6],
+    pub name: [u8; 32],
+    pub name_len: u8,
+    pub ldac_quality: u8,
+    pub preset_id: u16,
+}
+
 /// The union of every [`PlCommand`] payload shape -- mirrors
 /// [`PlEventPayload`]'s shape (one member per tag that carries data;
 /// `StartScan`/`None` carry none). Kept as a real union rather than a flat
@@ -3213,6 +3235,8 @@ pub union PlCommandPayload {
     pub delete_preset: PlDeletePresetPayload,
     /// See [`PlAssignPresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub assign_preset: PlAssignPresetPayload,
+    /// See [`PlImportDevicePayload`]. Bead pico-link-vu67.6.
+    pub import_device: PlImportDevicePayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -3378,6 +3402,17 @@ fn pl_command_from(command: Command) -> PlCommand {
             tag: PlCommandTag::AssignPreset,
             payload: PlCommandPayload { assign_preset: PlAssignPresetPayload { addr, preset_id } },
         },
+        Command::ImportDevice { addr, name, ldac_quality, preset_id } => {
+            let mut name_buf = [0u8; 32];
+            let len = name.len().min(name_buf.len());
+            name_buf[..len].copy_from_slice(&name.as_bytes()[..len]);
+            let name_len = u8::try_from(len).unwrap_or(u8::MAX);
+            PlCommand {
+                version: PL_COMMAND_ABI_VERSION,
+                tag: PlCommandTag::ImportDevice,
+                payload: PlCommandPayload { import_device: PlImportDevicePayload { addr, name: name_buf, name_len, ldac_quality, preset_id } },
+            }
+        }
     }
 }
 

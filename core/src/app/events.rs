@@ -117,6 +117,18 @@ pub enum Command {
     /// check follows the [`Event::PairedDeviceUpserted`] echo this write
     /// produces, never the local press.
     AssignPreset { addr: DeviceAddr, preset_id: u16 },
+    /// Backup restore (bead `pico-link-vu67.6`, design
+    /// `2026-12-06-device-state-export-import.md` sec 5.3): upsert a remembered
+    /// device BY ADDRESS with exactly these final values. If `addr` has a slot,
+    /// C overwrites name/quality/preset_id and keeps `mru_seq` and the link key;
+    /// otherwise C creates a slot **without a link key** and assigns `mru_seq`
+    /// from its own counter. Core resolves every field (an empty backup name or
+    /// a never-chosen quality is replaced by the destination's value before
+    /// this is queued), so C writes verbatim. This is the one named exception
+    /// to `persist.h`'s "no slot without pairing" rule (C side: `pico-link-vu67.5`).
+    /// `name` is at most 32 bytes (decoder-enforced). Echo: one
+    /// [`Event::PairedDeviceUpserted`] per command.
+    ImportDevice { addr: DeviceAddr, name: String, ldac_quality: u8, preset_id: u16 },
 }
 
 /// Why a connect attempt failed, as reported by C over

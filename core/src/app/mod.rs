@@ -54,6 +54,8 @@ mod events;
 mod fault;
 mod fold;
 mod host_op;
+#[allow(dead_code)] // wired by the host ops (pico-link-vu67.4)
+mod import;
 mod host_op_radio;
 mod inspect;
 mod library;

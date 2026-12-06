@@ -213,6 +213,9 @@ pub(crate) enum BackupError {
     Malformed,
     /// A known settings key holds a value its type's decoder does not accept.
     InvalidSetting(u8),
+    /// A known section type appears twice (effects/devices would append twice,
+    /// settings would silently last-win). Pico-link-vu67.6.
+    DuplicateSection(u8),
 }
 
 /// One decoded effect: the source id (a reference target only) and the raw
@@ -294,6 +297,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
     };
 
     let section_count = bytes[13];
+    let mut seen = [false; 4]; // indexed by known section type 1..=3
     let mut pos = HEADER_LEN;
     for _ in 0..section_count {
         if pos + 4 > bytes.len() {
@@ -303,6 +307,12 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         let len = usize::from(u16_at(bytes, pos + 2));
         let payload = bytes.get(pos + 4..pos + 4 + len).ok_or(BackupError::Malformed)?;
         pos += 4 + len;
+        if let Some(flag) = seen.get_mut(usize::from(ty)).filter(|_| (SECTION_SETTINGS..=SECTION_DEVICES).contains(&ty)) {
+            if *flag {
+                return Err(BackupError::DuplicateSection(ty));
+            }
+            *flag = true;
+        }
         match ty {
             SECTION_SETTINGS => decode_settings(payload, &mut img)?,
             SECTION_EFFECTS => decode_effects(payload, &mut img)?,
