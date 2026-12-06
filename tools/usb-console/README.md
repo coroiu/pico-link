@@ -170,6 +170,22 @@ confirmation the board is stuck, not as a new mystery to chase; go press
 the physical button. Only expect this to work against a board you already
 know is alive (e.g. it's been logging heartbeats).
 
+## Send and read in one process: `cdc_rw.py`
+
+The firmware drops console output while no reader is attached, so running
+`cdc_sender.py` and then `cdc_reader.py` separately loses the response
+(bead pico-link-tq04). `cdc_rw.py` claims the interface once, reads for the
+whole run, and writes the given raw lines after `--send-after` seconds.
+
+```bash
+python3 tools/usb-console/cdc_rw.py --duration 8 "PSRAM TEST" "UI DUMP"
+python3 tools/usb-console/cdc_rw.py --duration 5      # read only
+```
+
+Same one-tool-on-the-bus rule as the others. The firmware also logs
+`INPUT n=.. up=.. down=.. ...` lines (one per superloop drain, not per detent)
+for physical encoder/button edges on every board.
+
 ## Coordinating with a flashing agent
 
 Never run either script while another agent is actively flashing the board

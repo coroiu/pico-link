@@ -3,6 +3,7 @@
 #include "hardware/gpio.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
+#include "usb_pump.h" // pl_log
 
 #if !PL_BOARD_HAS_DPAD
 #include "quadrature.h"
@@ -200,6 +201,33 @@ void pl_link_input_init(void) {
     add_repeating_timer_us(-PL_INPUT_SAMPLE_INTERVAL_US, sample_and_debounce_callback, NULL, &s_sample_timer);
 }
 
+// Edge-triggered physical-input log (bead pico-link-tq04). Runs from the
+// superloop drain, never the 1ms timer ISR (pl_log takes a lock). One line
+// per non-empty drain with per-intent counts, so a fast encoder spin yields
+// one line per loop iteration rather than one per detent. Injected
+// debug-remote intents do not pass through here, only physical edges do.
+static void log_drained(const PlIntent *ev, size_t n) {
+    if (n == 0) {
+        return;
+    }
+    unsigned up = 0, down = 0, left = 0, right = 0, sel = 0, back = 0, x = 0, y = 0, other = 0;
+    for (size_t i = 0; i < n; i++) {
+        switch (ev[i].tag) {
+        case PL_INTENT_TAG_UP: up++; break;
+        case PL_INTENT_TAG_DOWN: down++; break;
+        case PL_INTENT_TAG_LEFT: left++; break;
+        case PL_INTENT_TAG_RIGHT: right++; break;
+        case PL_INTENT_TAG_SELECT: sel++; break;
+        case PL_INTENT_TAG_BACK: back++; break;
+        case PL_INTENT_TAG_SHORTCUT_X: x++; break;
+        case PL_INTENT_TAG_SHORTCUT_Y: y++; break;
+        default: other++; break;
+        }
+    }
+    pl_log("INPUT n=%u up=%u down=%u left=%u right=%u select=%u back=%u x=%u y=%u other=%u\n", (unsigned)n, up, down,
+           left, right, sel, back, x, y, other);
+}
+
 // Drains debounced press-edge events already queued by the timer IRQ --
 // does no sampling itself, so it's cheap and safe to call every superloop
 // iteration regardless of the loop's own rate. Writes at most `max` events
@@ -215,5 +243,6 @@ size_t pl_link_input_poll(PlIntent *out, size_t max) {
         s_ring_tail = (uint8_t)((tail + 1) % PL_INPUT_RING_CAPACITY);
         emitted++;
     }
+    log_drained(out, emitted);
     return emitted;
 }
