@@ -198,8 +198,23 @@ const FAULT_ROW_TOP: [i32; 4] = [200, 188, 176, 164];
 const FAULT_GLYPH_X: i32 = LEFT_MARGIN;
 /// Name column left rule -- design §4: abs x24.
 const FAULT_NAME_X: i32 = 24;
-/// Count column's right rule -- design §4: abs x145, right-aligned.
-const FAULT_COUNT_RIGHT_X: i32 = 145;
+/// Right text rule of `hero_body`, `hero_body`-relative and exclusive: the
+/// body's width less `RIGHT_MARGIN` (146 at width 158, 226 at width 238).
+/// Everything right-aligned in the hero body (the fault count column today,
+/// the now-playing track block later) hangs off this one helper.
+pub(crate) fn text_right_rule(body: Rectangle) -> i32 {
+    body.size.width as i32 - RIGHT_MARGIN
+}
+/// Count column's right edge, `hero_body`-relative: one px inside the text
+/// rule (145 at 240 wide, 225 at 320 wide).
+fn fault_count_right_x(body: Rectangle) -> i32 {
+    text_right_rule(body) - 1
+}
+/// Minimum content height the hero's absolute-y grid needs: name band plus
+/// the meter block plus its bottom inset (224, i.e. the 240px panel less the
+/// 16px title bar). A shorter panel clips silently in release; in debug and
+/// tests `render` asserts instead (two-face layout design, rule 5).
+const HERO_MIN_HEIGHT: u32 = NAME_BAND_HEIGHT + super::theme::VERTICAL_METER_GLYPH_HEIGHT + METER_BLOCK_BOTTOM_INSET;
 /// The row cap (design §6.4): at most 4 rows ever, the 4th becoming an
 /// overflow indicator once more than 4 keys are simultaneously visible.
 const FAULT_ROW_CAP: usize = 4;
@@ -805,6 +820,11 @@ impl Widget for HeroStatusView {
         // right literals here -- both carves follow the orientation knob,
         // exactly the shape `carve_edge`'s own doc comment and the rail
         // already establish. ---
+        debug_assert!(
+            area.size.height >= HERO_MIN_HEIGHT,
+            "hero needs {HERO_MIN_HEIGHT}px of height, got {}",
+            area.size.height
+        );
         let (name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
         let (strip, hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
         let (_trail_gap, s) = carve_edge(strip, PANEL.button_edge(), TRAIL_GAP);
@@ -1123,7 +1143,7 @@ impl Widget for HeroStatusView {
                         let count_text = if entry.count > 99 { String::from("x99+") } else { format!("x{}", entry.count) };
                         let _ = label_font.render_aligned(
                             count_text.as_str(),
-                            Point::new(hero_body.top_left.x + FAULT_COUNT_RIGHT_X, row_mid_y),
+                            Point::new(hero_body.top_left.x + fault_count_right_x(hero_body), row_mid_y),
                             VerticalPosition::Center,
                             HorizontalAlignment::Right,
                             FontColor::Transparent(color),
@@ -1426,7 +1446,7 @@ mod tests {
     use crate::platform::Instant;
     use crate::render::widget::FocusEvent;
 
-    const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
+    const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 224));
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -1441,7 +1461,7 @@ mod tests {
     }
 
     fn render(view: &HeroStatusView) -> FrameBuffer565 {
-        let mut fb = FrameBuffer565::new(240, 206);
+        let mut fb = FrameBuffer565::new(240, 224);
         view.render(AREA, &test_ctx(), &mut fb).unwrap();
         fb
     }
@@ -1960,7 +1980,7 @@ mod tests {
 
         // Frame 0: a full render, exactly like `Screen` gives every widget
         // on its first frame (`force_full_damage`).
-        let mut fb = FrameBuffer565::new(240, 206);
+        let mut fb = FrameBuffer565::new(240, 224);
         background_fill(&mut fb, AREA);
         view.render(AREA, &t0, &mut fb).unwrap();
 
@@ -1974,7 +1994,7 @@ mod tests {
         view.render(AREA, &ctx1, &mut fb).unwrap();
 
         // Ground truth: an independent, fully undamaged render at t1.
-        let mut fb_full = FrameBuffer565::new(240, 206);
+        let mut fb_full = FrameBuffer565::new(240, 224);
         background_fill(&mut fb_full, AREA);
         view.render(AREA, &t1, &mut fb_full).unwrap();
 
@@ -2288,6 +2308,49 @@ mod tests {
         let count_one = fb_one.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
         let count_two = fb_two.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
         assert!(count_two > count_one, "x2 must draw strictly more ink than the omitted x1 (count_one={count_one}, count_two={count_two})");
+    }
+
+    #[test]
+    fn text_right_rule_and_fault_count_edge_follow_the_body_width() {
+        let body = |w| Rectangle::new(Point::new(0, 0), Size::new(w, 224));
+        assert_eq!(text_right_rule(body(158)), 146);
+        assert_eq!(fault_count_right_x(body(158)), 145, "240 face must keep x145");
+        assert_eq!(text_right_rule(body(238)), 226);
+        assert_eq!(fault_count_right_x(body(238)), 225, "320 face lands at x225");
+    }
+
+    /// Rightmost STATUS_ERROR ink column in the count column's row band
+    /// (row 1, `FAULT_ROW_TOP[0]`), for a hero rendered `width` px wide.
+    fn count_ink_right_edge(width: u32) -> i32 {
+        let mut log = FaultLog::default();
+        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 42);
+        let view = nominal().with_fault_log(log);
+        let area = Rectangle::new(Point::new(0, 0), Size::new(width, 224));
+        let mut fb = FrameBuffer565::new(width, 224);
+        view.render(area, &RenderCtx::at(Instant::from_micros(0)), &mut fb).unwrap();
+        fb.pixels()
+            .filter(|p| p.1 == palette::STATUS_ERROR && p.0.y >= FAULT_ROW_TOP[0] && p.0.y < FAULT_ROW_TOP[0] + FAULT_ROW_HEIGHT && p.0.x > 60)
+            .map(|p| p.0.x)
+            .max()
+            .expect("the count text must draw ink")
+    }
+
+    #[test]
+    fn fault_count_right_edge_lands_at_145_on_the_240_face_and_225_on_the_320_face() {
+        let narrow = count_ink_right_edge(206);
+        let wide = count_ink_right_edge(286);
+        assert!(narrow <= 145 && narrow >= 143, "240 face count ink right edge {narrow}");
+        assert_eq!(wide - narrow, 80, "the count column must move right by exactly the 80px of extra width");
+        assert!(wide <= 225, "320 face count ink right edge {wide} must not pass x225");
+    }
+
+    #[test]
+    #[should_panic(expected = "hero needs")]
+    #[cfg(debug_assertions)]
+    fn a_panel_shorter_than_the_hero_needs_fails_loudly() {
+        let area = Rectangle::new(Point::new(0, 0), Size::new(206, HERO_MIN_HEIGHT - 1));
+        let mut fb = FrameBuffer565::new(206, HERO_MIN_HEIGHT - 1);
+        let _ = nominal().render(area, &test_ctx(), &mut fb);
     }
 
     #[test]
