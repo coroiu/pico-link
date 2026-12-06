@@ -254,13 +254,14 @@ export async function restorePlan(session: Session, backup: Pick<LoadedBackup & 
   if (bytes.length < 1 || bytes.length > RESTORE_MAX_TOTAL_LEN) return fail({ kind: "invalidContent", error: OpError.InvalidRequest, section: null, index: 0, band: 0, value: 0 });
   const r = new Runner(session, options);
 
-  const begin = await r.op(HOST_OP_RESTORE_BEGIN, (seq) => encodeRestoreBeginRequest(seq, bytes.length, crc32(bytes)));
-  if (!begin.ok) return begin;
-
   const abort = async <T>(f: Result<T>): Promise<Result<T>> => {
     await r.op(HOST_OP_RESTORE_ABORT, encodeRestoreAbortRequest);
     return f;
   };
+
+  const begin = await r.op(HOST_OP_RESTORE_BEGIN, (seq) => encodeRestoreBeginRequest(seq, bytes.length, crc32(bytes)));
+  // A timed-out BEGIN may still have been accepted late: free the staging buffer.
+  if (!begin.ok) return begin.failure.kind === "timeout" ? abort(begin as Result<RestorePlanSummary>) : begin;
 
   for (let offset = 0; offset < bytes.length; offset += RESTORE_CHUNK_MAX) {
     const chunk = bytes.subarray(offset, Math.min(offset + RESTORE_CHUNK_MAX, bytes.length));

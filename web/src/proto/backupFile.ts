@@ -8,6 +8,8 @@ import type { BackupImage, BackupSummary } from "./backup";
 
 export const BACKUP_FILE_FORMAT = "pico-link-backup";
 export const BACKUP_FILE_VERSION = 1;
+/** Longest base64 `image` accepted: 4 * ceil(4096 / 3) + 4 (the 4096 B restore cap, plus slack). */
+export const MAX_IMAGE_B64_LEN = 4 * Math.ceil(4096 / 3) + 4;
 
 export interface BackupFileContents {
   board: string;
@@ -105,9 +107,12 @@ export async function parseBackupFile(text: string): Promise<LoadedBackup> {
   }
   if (typeof raw !== "object" || raw === null) return { ok: false, error: { kind: "notBackup" } };
   const o = raw as Record<string, unknown>;
-  if (o.format !== BACKUP_FILE_FORMAT || typeof o.version !== "number") return { ok: false, error: { kind: "notBackup" } };
+  if (o.format !== BACKUP_FILE_FORMAT || typeof o.version !== "number" || !Number.isInteger(o.version) || o.version < 1) return { ok: false, error: { kind: "notBackup" } };
   if (o.version > BACKUP_FILE_VERSION) return { ok: false, error: { kind: "unsupportedVersion", version: o.version } };
   if (typeof o.image !== "string" || typeof o.sha256 !== "string") return { ok: false, error: { kind: "corrupt" } };
+  // Cap before atob/sha256: a real image is at most BACKUP_MAX_LEN bytes (the
+  // restore mailbox cap is the hard limit), so anything longer is not ours.
+  if (o.image.length > MAX_IMAGE_B64_LEN) return { ok: false, error: { kind: "corrupt" } };
 
   let imageBytes: Uint8Array;
   try {
