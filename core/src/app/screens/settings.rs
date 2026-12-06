@@ -645,7 +645,7 @@ fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
 /// layout); HELPER and LAST SEEN are read-only.
 pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>, model: &ModelHandle) -> Screen {
     let np = state.borrow().np;
-    let (helper, last_seen) = (String::from("None"), "never");
+    let (helper, last_seen) = np_helper_rows(model, Instant::from_micros(0));
     let rows = np_rows(np, &helper, last_seen);
     let projection_key = np_key(np, &helper, last_seen);
     let state_for_activate = Rc::clone(state);
@@ -808,5 +808,43 @@ mod now_playing_page_tests {
         let a: Vec<_> = with.render().pixels().map(|p| p.1).collect();
         let b: Vec<_> = without.render().pixels().map(|p| p.1).collect();
         assert!(a == b, "HOME BLOCK Off must leave Home exactly as with no helper");
+    }
+
+    fn app_with_helper() -> App {
+        use crate::app::now_playing::{MSG_HELLO, NP_PROTO};
+        let mut hello = 7u32.to_le_bytes().to_vec();
+        hello.extend([3, b'M', b'a', b'c']);
+        let mut msg = vec![NP_PROTO, MSG_HELLO];
+        msg.extend_from_slice(&(hello.len() as u16).to_le_bytes());
+        msg.extend(hello);
+        let mut app = App::new(240, 240);
+        app.with_now_playing(|np, now| {
+            np.put(&msg, now).unwrap();
+        });
+        app
+    }
+
+    #[test]
+    fn the_np_page_first_frame_already_shows_the_live_helper() {
+        let mut app = app_with_helper();
+        open_np_page(&mut app);
+        let first: Vec<_> = app.render().pixels().map(|p| p.1).collect();
+        app.mark_dirty();
+        let settled: Vec<_> = app.render().pixels().map(|p| p.1).collect();
+        assert!(first == settled, "first frame must equal the settled frame");
+    }
+
+    #[test]
+    fn a_helper_poll_that_only_refreshes_the_lease_does_not_dirty_the_app() {
+        let mut app = app_with_helper();
+        let _ = app.render();
+        assert!(!app.dirty());
+        let mut src = crate::app::now_playing::NowPlaying::new();
+        src.clone_from(&app.model_now_playing_for_test());
+        src.touch(crate::render::Instant::from_micros(2_000_000));
+        app.sync_now_playing_from(&src);
+        assert!(!app.dirty(), "a touch-only change draws nothing");
+        // ...but the lease itself was stored.
+        assert!(app.model_now_playing_for_test().helper_present(crate::render::Instant::from_micros(4_000_000)));
     }
 }

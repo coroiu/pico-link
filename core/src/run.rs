@@ -577,19 +577,25 @@ impl IdlePolicy {
             return decision;
         }
 
-        // Leaving the idle view without input (design 2.2 rule 1: brightness
-        // never rises, so the hand-over lands in the normal screensaver; with
-        // the screensaver set to Never there is nothing to hand over to).
+        // Leaving the idle view without input. Brightness never rises without
+        // a press or fault (design 2.2 rule 1), so a playback-driven exit
+        // always lands on Asleep (the dim floor / Off), whatever the
+        // screensaver timeout says. A navigator screen pushed over the view
+        // (e.g. a connection message) is shown, not blanked unseen: wake to it.
         if self.power_state == PowerState::View {
-            let leave = !at_home_root
-                || match self.playback {
+            if !at_home_root {
+                self.power_state = PowerState::Active;
+                decision.power_transition = Some(self.display_power());
+            } else {
+                let leave = match self.playback {
                     ViewPlayback::Playing => false,
                     ViewPlayback::Paused => self.paused_since.is_some_and(|t| now.saturating_duration_since(t) >= VIEW_PAUSE_GRACE),
                     ViewPlayback::Absent => true,
                 };
-            if leave {
-                self.power_state = if self.idle_timeout.is_some() { PowerState::Asleep } else { PowerState::Active };
-                decision.power_transition = Some(self.display_power());
+                if leave {
+                    self.power_state = PowerState::Asleep;
+                    decision.power_transition = Some(self.display_power());
+                }
             }
         }
 
@@ -2323,5 +2329,71 @@ mod idle_policy_tests {
         p.set_playback(t0 + VIEW_AFTER, ViewPlayback::Playing);
         p.tick(t0 + VIEW_AFTER, false, false, true, false);
         assert!(!p.in_view());
+    }
+
+    /// Never-screensaver policy with the view up, helper Playing.
+    fn never_policy() -> (IdlePolicy, Instant) {
+        let mut policy = IdlePolicy::new(None, None);
+        policy.configure(None, None, crate::power::ScreensaverMode::Off);
+        policy.configure_view(Some(VIEW_AFTER), 250);
+        let t0 = Instant::from_micros(0);
+        step(&mut policy, t0, ViewPlayback::Playing);
+        step(&mut policy, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(policy.in_view());
+        (policy, t0)
+    }
+
+    #[test]
+    fn idle_never_helper_gone_mid_view_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250, "got {}", p.backlight_permille());
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn idle_never_track_stop_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        step(&mut p, t0 + Duration::from_secs(50), ViewPlayback::Absent);
+        assert!(p.backlight_permille() <= 250);
+    }
+
+    #[test]
+    fn idle_never_pause_grace_expiry_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        let paused_at = t0 + Duration::from_secs(40);
+        step(&mut p, paused_at, ViewPlayback::Paused);
+        step(&mut p, paused_at + Duration::from_secs(59), ViewPlayback::Paused);
+        assert!(p.in_view());
+        step(&mut p, paused_at + Duration::from_secs(60), ViewPlayback::Paused);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250);
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn helper_restart_returns_the_view_at_its_own_level_with_no_excursion_above_it() {
+        let (mut p, t0) = never_policy();
+        let mut max = p.backlight_permille();
+        for (i, pb) in [ViewPlayback::Absent, ViewPlayback::Absent, ViewPlayback::Playing, ViewPlayback::Playing].into_iter().enumerate() {
+            step(&mut p, t0 + Duration::from_secs(40 + i as u64), pb);
+            max = max.max(p.backlight_permille());
+        }
+        assert!(p.in_view(), "D2 brings the view back when the new helper plays");
+        assert_eq!(p.backlight_permille(), 250);
+        assert!(max <= 250, "excursion to {max}");
+    }
+
+    #[test]
+    fn a_screen_pushed_over_the_view_is_shown_not_blanked_unseen() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view());
+        p.set_playback(t0 + Duration::from_secs(35), ViewPlayback::Playing);
+        p.tick(t0 + Duration::from_secs(35), false, false, true, false);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
     }
 }

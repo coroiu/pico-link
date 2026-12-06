@@ -205,7 +205,7 @@ the ffi path; building it in `run.rs` alone would do nothing on the device.
   HOME  <------------  NOW-PLAYING  <-------------------------------- HOME
  (1000)                (VIEW_BRIGHT)        && helper says Playing      (1000)
    |                       |
-   | idle >= IDLE_AFTER    | Paused/Stopped/helper gone for PAUSE_GRACE (60s)
+   | idle >= IDLE_AFTER    | Paused for PAUSE_GRACE (60s); Stopped for 10s; helper gone when its 3s lease lapses
    v                       v
  ASLEEP (Off/Dim) <--------+   (goes straight to ASLEEP even if IDLE_AFTER
    |                            has not elapsed: see rule 1)
@@ -223,7 +223,15 @@ Rules:
    in place.
 3. **Pause grace**: on Paused the view stays (pause glyph, title dimmed) for 60s,
    then rule 1. Resuming within the grace keeps the view. Hardcoded, not a
-   setting (section 4).
+   setting (section 4). **Only Paused gets 60s.** Decided 2026-12-06 (review of
+   24wp.23, orchestrator): the view ends when the helper lease lapses (3s) or a
+   Stopped state has lasted 10s, not after 60s. A stale track on a full-screen
+   view would contradict "no frozen last-known state". A helper restart is
+   covered by D2: the view returns at its own dim level when the new helper
+   reports Playing, with no brightness excursion above that level.
+   Leaving the view always lands Asleep (never Active), even with IDLE AFTER =
+   Never. A navigator screen pushed over the view (e.g. a connection message) is
+   the exception: the panel wakes to that screen rather than showing it unseen.
 4. **Faults outrank the view.** A granted fault wake shows Home (fault strip
    visible) at full brightness for the hold, then returns to the idle view if
    still playing. Same storm limiter as today.
