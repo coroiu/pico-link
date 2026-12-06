@@ -125,11 +125,9 @@ pub(crate) struct ImportApplied {
     pub device_writes: u8,
 }
 
-/// Whether the destination holds a link key for `d`. Today every remembered
-/// device is bonded by construction; the keyless-devices bead
-/// (`pico-link-vu67.3`) replaces this body with `d.bonded`.
-fn is_bonded(_d: &PairedDevice) -> bool {
-    true
+/// Whether the destination holds a link key for `d` (`PairedDevice::bonded`, S3).
+fn is_bonded(d: &PairedDevice) -> bool {
+    d.bonded
 }
 
 #[allow(clippy::cast_possible_truncation)] // callers bound the value by the 8-slot limits or saturate first
@@ -360,8 +358,8 @@ mod tests {
         let warm = presets.create(Preset::new("Warm"));
         presets.create(Preset::new("Bright"));
         let paired = vec![
-            PairedDevice { addr: addr(1), name: "XM5".to_string(), mru_seq: 3, ldac_quality: 1, preset_id: warm },
-            PairedDevice { addr: addr(2), name: "Buds".to_string(), mru_seq: 9, ldac_quality: 4, preset_id: 0 },
+            PairedDevice { addr: addr(1), name: "XM5".to_string(), mru_seq: 3, ldac_quality: 1, preset_id: warm, bonded: true },
+            PairedDevice { addr: addr(2), name: "Buds".to_string(), mru_seq: 9, ldac_quality: 4, preset_id: 0, bonded: true },
         ];
         (presets, paired)
     }
@@ -413,7 +411,7 @@ mod tests {
                     p.preset_id = *preset_id;
                 } else {
                     *seq += 1;
-                    paired.push(PairedDevice { addr: *addr, name: name.clone(), mru_seq: *seq, ldac_quality: *ldac_quality, preset_id: *preset_id });
+                    paired.push(PairedDevice { addr: *addr, name: name.clone(), mru_seq: *seq, ldac_quality: *ldac_quality, preset_id: *preset_id, bonded: false });
                 }
             }
         }
@@ -450,8 +448,8 @@ mod tests {
         dp.update(7, changed);
         dp.load(8, Preset::new("Mine"));
         let dd = vec![
-            PairedDevice { addr: addr(1), name: "old".to_string(), mru_seq: 50, ldac_quality: 2, preset_id: 8 },
-            PairedDevice { addr: addr(9), name: "Only here".to_string(), mru_seq: 60, ldac_quality: 3, preset_id: 8 },
+            PairedDevice { addr: addr(1), name: "old".to_string(), mru_seq: 50, ldac_quality: 2, preset_id: 8, bonded: true },
+            PairedDevice { addr: addr(9), name: "Only here".to_string(), mru_seq: 60, ldac_quality: 3, preset_id: 8, bonded: true },
         ];
         let plan = plan_import(&bytes, &dest(settings_default(), &dp, &dd)).unwrap();
         assert_eq!((plan.effects_create, plan.effects_overwrite), (1, 1));
@@ -495,7 +493,7 @@ mod tests {
 
         let plan2 = plan_import(&bytes, &dest(settings, &dp, &dd)).unwrap();
         assert_eq!((plan2.effects_create, plan2.devices_new, plan2.settings_changed), (0, 0, 0));
-        assert_eq!(plan2.device_decision, vec![DeviceDecision::UpdateBonded; 2]);
+        assert_eq!(plan2.device_decision, vec![DeviceDecision::UpdateKeyless; 2], "echoed imports are keyless until paired");
         let second = apply_import(&plan2, &settings, &mut dp, &dd).unwrap();
         echo(&second.commands, &mut dd, &mut seq);
         assert!(second.commands.is_empty(), "second apply must write nothing: {:?}", second.commands);
@@ -514,7 +512,7 @@ mod tests {
         sd[1].ldac_quality = 0;
         let bytes = image(&sp, &sd);
         let mut dp = PresetStore::new();
-        let dd = vec![PairedDevice { addr: addr(2), name: "Named here".to_string(), mru_seq: 1, ldac_quality: 3, preset_id: 0 }];
+        let dd = vec![PairedDevice { addr: addr(2), name: "Named here".to_string(), mru_seq: 1, ldac_quality: 3, preset_id: 0, bonded: true }];
         let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
         let out = apply_import(&plan, &settings_a(), &mut dp, &dd).unwrap();
         assert!(!out.commands.contains(&Command::ImportDevice { addr: addr(2), name: String::new(), ldac_quality: 0, preset_id: 0 }));
@@ -543,9 +541,9 @@ mod tests {
     #[test]
     fn plan_refuses_when_devices_will_not_fit_and_apply_rechecks_live_state() {
         let sp = PresetStore::new();
-        let sd: Vec<_> = (0..8).map(|n| PairedDevice { addr: addr(n), name: alloc::format!("S{n}"), mru_seq: u32::from(n), ldac_quality: 1, preset_id: 0 }).collect();
+        let sd: Vec<_> = (0..8).map(|n| PairedDevice { addr: addr(n), name: alloc::format!("S{n}"), mru_seq: u32::from(n), ldac_quality: 1, preset_id: 0, bonded: true }).collect();
         let bytes = image(&sp, &sd);
-        let dd = vec![PairedDevice { addr: addr(0xEE), name: "D".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0 }];
+        let dd = vec![PairedDevice { addr: addr(0xEE), name: "D".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: true }];
         let dp = PresetStore::new();
         assert_eq!(plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap_err(), ImportError::StoreFull { effects_over: 0, devices_over: 1 });
 
@@ -655,15 +653,31 @@ mod tests {
     }
 
     #[test]
-    fn keyless_decision_codes_follow_the_bonded_hook() {
-        // Every remembered device is bonded today (S3 flips the hook), so an
-        // existing address reports UpdateBonded and a missing one New.
-        let (sp, sd) = source();
+    fn decisions_distinguish_new_update_bonded_and_update_keyless() {
+        let (sp, mut sd) = source();
+        sd.push(PairedDevice { addr: addr(3), name: "Third".to_string(), mru_seq: 5, ldac_quality: 2, preset_id: 0, bonded: true });
         let bytes = image(&sp, &sd);
         let dp = PresetStore::new();
-        let dd = vec![PairedDevice { addr: addr(2), name: "x".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0 }];
+        let dd = vec![
+            PairedDevice { addr: addr(1), name: "x".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: true },
+            PairedDevice { addr: addr(2), name: "y".to_string(), mru_seq: 2, ldac_quality: 1, preset_id: 0, bonded: false },
+        ];
         let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
-        assert_eq!(plan.device_decision, vec![DeviceDecision::New, DeviceDecision::UpdateBonded]);
-        assert_eq!(DeviceDecision::UpdateKeyless as u8, 3);
+        // Image order is the encoder's: mru-ascending (addr1=3, addr3=5, addr2=9).
+        assert_eq!(plan.device_decision, vec![DeviceDecision::UpdateBonded, DeviceDecision::New, DeviceDecision::UpdateKeyless]);
+        assert_eq!((plan.devices_new, plan.devices_update, plan.devices_need_pairing), (1, 2, 2));
+    }
+
+    #[test]
+    fn updating_a_keyless_device_does_not_become_a_bond() {
+        // ImportDevice carries no bonded field: C derives it from the key DB, so
+        // an update of a keyless record stays keyless and a bonded one stays bonded.
+        let (sp, sd) = source();
+        let bytes = image(&sp, &sd);
+        let mut dp = PresetStore::new();
+        let dd = vec![PairedDevice { addr: addr(2), name: "old".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: false }];
+        let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
+        let out = apply_import(&plan, &settings_a(), &mut dp, &dd).unwrap();
+        assert!(out.commands.contains(&Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), ldac_quality: 4, preset_id: 0 }));
     }
 }
