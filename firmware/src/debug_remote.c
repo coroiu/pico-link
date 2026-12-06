@@ -28,6 +28,9 @@
 #include "dsp.h"
 #include "media_keys.h"
 #include "pl_prio.h"
+#ifdef PL_PSRAM_TEST
+#include "psram_test.h"
+#endif
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h"
@@ -354,6 +357,13 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+#ifdef PL_PSRAM_TEST
+                } else if (strncmp(s_line, "PSRAM ", 6) == 0) {
+                    // Bead pico-link-24wp.9: staged only; runs from the
+                    // superloop (pl_psram_test_poll), not under the USB lock.
+                    pl_log("debug-remote: %s -> %s\r\n", s_line,
+                           pl_psram_test_request(s_line + 6) ? "staged" : "busy");
+#endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
                     // Bead pico-link-fhf, test A: one-shot injection, not
                     // a NavIntent -- dispatched directly to a2dp.c's

@@ -55,6 +55,10 @@
 #include "codec_ldac.h"
 #include "bt.h"
 #include "dsp.h"
+#include "psram.h"
+#ifdef PL_PSRAM_TEST
+#include "psram_test.h"
+#endif
 #ifdef PL_DEBUG_REMOTE
 #include "debug_remote.h"
 #endif
@@ -133,6 +137,13 @@ int main(void) {
         pl_log("log-ring: recovered %lu unread byte(s) from the previous session (warm reset)\r\n",
                (unsigned long)pl_log_ring_recovered_backlog_bytes());
     }
+
+    // Bead pico-link-24wp.9: PSRAM bring-up. MUST be here: nothing else is
+    // running yet (no USB/radio IRQs, core1 not launched, no flash writes)
+    // and QMI direct mode briefly disables XIP. Failure just disables art.
+    // See psram.h / .planning/design/2026-12-06-psram-bringup.md D3.
+    pl_psram_init();
+    pl_psram_log_boot_result();
 
     // M3: this project now owns TinyUSB's init/task loop (see
     // CMakeLists.txt linking `tinyusb_device`, and tusb_config.h/
@@ -675,6 +686,9 @@ int main(void) {
         // NOT gated on PL_DEBUG_REMOTE, unlike the block above: this
         // transport exists in release builds. See usb_config_itf.h.
         pl_config_itf_poll(ui);
+#ifdef PL_PSRAM_TEST
+        pl_psram_test_poll(); // bead pico-link-24wp.9, bring-up test hook only
+#endif
         // Bead pico-link-jyhk.21: drains at most one pending HOST_OP per
         // iteration (shares the mailbox pl_config_itf_poll above drains
         // IMPORT_PRESET from -- each call only acts on its own request
