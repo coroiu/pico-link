@@ -454,7 +454,13 @@ typedef struct {
     uint8_t ldac_quality;
     uint16_t preset_id;
 } pl_persist_import_entry_t;
-static pl_persist_import_entry_t s_import_ring[PL_PERSIST_DEVICE_SLOTS];
+// Core never queues more than MAX_PAIRED_DEVICES (== PL_PERSIST_DEVICE_SLOTS,
+// 8) ImportDevice per apply, one per superloop pass, while the drain is one per
+// 100 ms heartbeat. A full/empty-distinguishing FIFO holds len-1 entries, so
+// the length is 16 (15 usable) for generous headroom.
+#define PL_PERSIST_IMPORT_FIFO_LEN 16u
+_Static_assert(PL_PERSIST_IMPORT_FIFO_LEN >= PL_PERSIST_DEVICE_SLOTS + 1u, "import FIFO must hold a full device-count burst");
+static pl_persist_import_entry_t s_import_ring[PL_PERSIST_IMPORT_FIFO_LEN];
 static volatile uint8_t s_import_head; // producer (thread context)
 static volatile uint8_t s_import_tail; // consumer (async_context)
 static volatile bool s_import_write_enqueued;
@@ -1655,7 +1661,7 @@ void pl_persist_execute_pending_device_settings_write(void) {
 void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t ldac_quality, uint16_t preset_id) {
     uint32_t irq_state = save_and_disable_interrupts();
     uint8_t head = s_import_head;
-    uint8_t next = (uint8_t)((head + 1u) % PL_PERSIST_DEVICE_SLOTS);
+    uint8_t next = (uint8_t)((head + 1u) % PL_PERSIST_IMPORT_FIFO_LEN);
     if (next == s_import_tail) {
         restore_interrupts(irq_state);
         pl_log("persist: import ring full, dropped ImportDevice (core will report the missing echo)\r\n");
@@ -1685,7 +1691,7 @@ void pl_persist_execute_pending_import_write(void) {
         return;
     }
     pl_persist_import_entry_t e = s_import_ring[s_import_tail];
-    s_import_tail = (uint8_t)((s_import_tail + 1u) % PL_PERSIST_DEVICE_SLOTS);
+    s_import_tail = (uint8_t)((s_import_tail + 1u) % PL_PERSIST_IMPORT_FIFO_LEN);
 
     // Existing slot: overwrite only name/quality/preset (rmw keeps key-DB
     // state, mru_seq, codec_id, volume, flags). New slot: bump_mru gives it

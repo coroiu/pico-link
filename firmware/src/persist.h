@@ -704,7 +704,6 @@ void pl_persist_request_delete_preset(uint16_t preset_id);
 // why refusals stopped being invisible).
 void pl_persist_execute_pending_delete_preset_write(void);
 
-#endif // PL_PERSIST_H
 
 // Bead pico-link-vu67.7: stages one Command::ImportDevice (a restored
 // backup's device record). THREAD CONTEXT ONLY (the superloop). Queues into a
@@ -732,3 +731,5 @@ void pl_persist_execute_pending_import_write(void);
 // Writes nothing. Returns false if no slot holds `addr`. Safe from the
 // BTstack context.
 bool pl_persist_repush_device(const uint8_t addr[6]);
+
+#endif // PL_PERSIST_H
