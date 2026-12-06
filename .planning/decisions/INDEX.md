@@ -16,3 +16,4 @@ Superseded entries are marked Deprecated, never deleted.
 | 2026-09-03 | [Move the LDAC encoder to core1](2026-09-03-ldac-encoder-on-core1.md) | **Accepted, re-scoped 2026-09-03** — G0 measured the encoder at 56.2% of core 0 (59.8% moves, ~34% stays); architecture unchanged, success numbers replaced. **See §11.** Amends 2026-09-02. **`PL_ENCODER_ON_CORE1` default flipped ON 2026-09-23** (pico-link-nli.10); OFF kept as A/B fallback |
 | 2026-09-26 | [The web companion is an optional power tool](2026-09-26-web-companion-is-an-optional-power-tool.md) | Accepted |
 | 2026-12-06 | [Now-playing comes from an optional cross-platform host helper](2026-12-06-optional-host-helper-for-now-playing.md) | Accepted |
+| 2026-12-06 | [Now-playing gets its own zero-endpoint USB interface (iface 7), not new iface-6 requests](2026-12-06-now-playing-own-usb-interface.md) | Proposed (amends the iface-6 wording of the host-helper ADR) |
