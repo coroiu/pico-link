@@ -1,0 +1,21 @@
+{
+  "wire_len": 316,
+  "crc32": 309898256,
+  "source_board": 1,
+  "source_local_addr": "2C:CF:67:11:22:34",
+  "fw_build": 4242,
+  "display_mode": 2,
+  "display_timeout_s": 300,
+  "cushion": 2,
+  "abr_floor": 2,
+  "np_settings": 84,
+  "skipped_unknown": 1,
+  "effects": [
+    {"source_id": 1, "blob_hex": "025761726d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+    {"source_id": 2, "blob_hex": "0242726967687400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}
+  ],
+  "devices": [
+    {"addr": "94:DB:56:54:7C:01", "name": "XM5", "mru_seq": 3, "ldac_quality": 1, "preset_source_id": 0, "bonded_on_source": false},
+    {"addr": "94:DB:56:54:7C:F2", "name": "Pixel Buds", "mru_seq": 9, "ldac_quality": 4, "preset_source_id": 1, "bonded_on_source": false}
+  ]
+}

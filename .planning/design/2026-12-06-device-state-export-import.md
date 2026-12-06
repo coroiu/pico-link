@@ -110,11 +110,11 @@ changes meaning within backup_proto 1; records grow by appending (rec_len).
   lesson as iface-6 sec 4).
 - **2 EFFECTS**: u8 count, u8 rec_len (82), records {u16 source_id, blob[80]}.
   source_id is only a reference target for DEVICES in this image.
-- **3 DEVICES**: u8 count, u8 rec_len (46), records {addr[6], u8 name_len,
+- **3 DEVICES**: u8 count, u8 rec_len (47), records {addr[6], u8 name_len,
   name[32], u32 mru_seq, u8 ldac_quality, u16 preset_source_id (0 = Off),
   u8 flags (bit0 bonded_on_source)}.
 
-Max size: 24 + 4+16 + 4+2+8x82 + 4+2+8x46 = 1080 B.
+Max size: 24 + 4+14 + 4+2+8x82 + 4+2+8x47 = 1086 B (the device record's listed fields sum to 47: 6+1+32+4+1+2+1).
 
 ### 4.2 Versioning rules
 
@@ -365,7 +365,7 @@ have, the same reason AutoEQ search is web-only. Everything restore produces
   who wants a clean slate forgets devices first.
 - A raw TLV-bank dump: carries BTstack's keys and board-local ids and
   allocator state, and couples the file to persist.c's record layout.
-- Bigger mailbox instead of chunking: 1080 B today fits a 2 KB mailbox, but
+- Bigger mailbox instead of chunking: 1086 B today fits a 2 KB mailbox, but
   the image grows with slot counts; offset chunking is a few lines and
   removes the ceiling.
 

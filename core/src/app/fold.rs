@@ -57,6 +57,7 @@ impl App {
             Event::PresetLoaded { id, blob } => self.on_preset_loaded(id, &blob),
             Event::PresetDeleted { id } => self.on_preset_deleted(id),
             Event::PresetStoreLoaded { count, status, next_id } => self.on_preset_store_loaded(count, status, next_id),
+            Event::PlatformInfo(info) => self.model.borrow_mut().platform = Some(info),
         }
         self.stamp_pending_wizard_timestamp();
     }

@@ -1,7 +1,7 @@
 use alloc::string::String;
 
 use super::fault::{FaultKey, FaultValue};
-use super::{ConnectedCodec, DeviceAddr, DeviceEntry, LinkState, PairedDevice};
+use super::{ConnectedCodec, DeviceAddr, DeviceEntry, LinkState, PairedDevice, PlatformInfo};
 
 /// A user-initiated action queued by the devices screen for C to poll via
 /// [`App::poll_command`] (`pl_ui_poll_command` in the FFI surface). `core`
@@ -543,6 +543,10 @@ pub enum Event {
     /// a fresh id could alias one C already holds for a deleted-then-
     /// reused slot.
     PresetStoreLoaded { count: u16, status: StoreStatus, next_id: u16 },
+    /// Which board this is and its local BD_ADDR (bead `pico-link-vu67.2`),
+    /// pushed once by C at boot. Folds into [`BtModel::platform`];
+    /// informational only (stamped into backup exports).
+    PlatformInfo(PlatformInfo),
 }
 
 /// Phase 4's four named connect sub-steps: naming the current one tells

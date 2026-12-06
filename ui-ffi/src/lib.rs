@@ -1969,6 +1969,21 @@ pub struct PlRemoteLinkUpPayload {
     pub addr: [u8; 6],
 }
 
+/// [`PlEvent`]'s payload when `tag == PlEventTag::PlatformInfo` (bead
+/// `pico-link-vu67.2`): which board this is and its local BD_ADDR, pushed once
+/// at boot. `board` is `pico_link_core::app::BoardId`'s wire value (0 unknown,
+/// 1 Pimoroni Pico Plus 2 W, 2 pico-link-hw; unknown values read as 0).
+/// `local_addr` is the controller's BD_ADDR, in the same byte order as every
+/// other address in this ABI. `fw_build` is `0` if unknown. Informational:
+/// it is stamped into backup exports and drives nothing.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPlatformInfoPayload {
+    pub board: u8,
+    pub local_addr: [u8; 6],
+    pub fw_build: u16,
+}
+
 /// Mirrors [`pico_link_core::app::FaultKey`]'s six ordinals exactly (design
 /// `.planning/design/2026-09-07-audio-fault-model.md` §3.1's catalogue
 /// table). Ordinals are **append-only forever** -- reordering this
@@ -2276,6 +2291,10 @@ pub enum PlEventTag {
     /// direction). Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
     /// [`PlRemoteLinkUpPayload`].
     RemoteLinkUp = 25,
+    /// Bead `pico-link-vu67.2`: board id + local BD_ADDR, pushed once at
+    /// boot. Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
+    /// [`PlPlatformInfoPayload`].
+    PlatformInfo = 26,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2312,6 +2331,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             23 => Ok(PlEventTag::PresetStoreLoaded),
             24 => Ok(PlEventTag::NowPlayingSettingsLoaded),
             25 => Ok(PlEventTag::RemoteLinkUp),
+            26 => Ok(PlEventTag::PlatformInfo),
             _ => Err(()),
         }
     }
@@ -2343,6 +2363,8 @@ pub union PlEventPayload {
     pub paired_device_forgotten: PlPairedDeviceForgottenPayload,
     /// Bead `pico-link-sqht`. See [`PlRemoteLinkUpPayload`].
     pub remote_link_up: PlRemoteLinkUpPayload,
+    /// Bead `pico-link-vu67.2`. See [`PlPlatformInfoPayload`].
+    pub platform_info: PlPlatformInfoPayload,
     // PlEventTag::PairedStoreFull has no payload of its own -- like
     // DevicesCleared/WizardAutoDismiss above, the union simply isn't read
     // for that tag, so no placeholder member is needed.
@@ -2637,6 +2659,16 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // `[u8; 6]` with no validity invariant.
             let payload = unsafe { event.payload.remote_link_up };
             Event::RemoteLinkUp { addr: payload.addr }
+        }
+        PlEventTag::PlatformInfo => {
+            // SAFETY: `tag` says this union holds `platform_info`, plain
+            // integers with no validity invariant.
+            let payload = unsafe { event.payload.platform_info };
+            Event::PlatformInfo(pico_link_core::app::PlatformInfo {
+                board: pico_link_core::app::BoardId::from_wire(payload.board),
+                local_addr: payload.local_addr,
+                fw_build: payload.fw_build,
+            })
         }
         PlEventTag::LevelsChanged => {
             // SAFETY: `tag` says this union currently holds
@@ -4964,10 +4996,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (RemoteLinkUp = 25 as of
-            // bead pico-link-sqht). Derived so adding a tag cannot silently
+            // One past the highest legal PlEventTag (PlatformInfo = 26 as of
+            // bead pico-link-vu67.2). Derived so adding a tag cannot silently
             // make this "invalid" value valid.
-            tag: PlEventTag::RemoteLinkUp as u32 + 1,
+            tag: PlEventTag::PlatformInfo as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -5682,6 +5714,7 @@ mod tests {
             PlEventTag::PresetStoreLoaded,
             PlEventTag::NowPlayingSettingsLoaded,
             PlEventTag::RemoteLinkUp,
+            PlEventTag::PlatformInfo,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5690,8 +5723,27 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(26u32).is_err());
+        assert!(PlEventTag::try_from(27u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_platform_info() {
+        // Bead pico-link-vu67.2: tag 26 is a well-formed event (not counted
+        // malformed) and an unknown board byte is tolerated, not rejected.
+        let ui = new_ui();
+        for board in [2u8, 200u8] {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::PlatformInfo as u32,
+                payload: PlEventPayload { platform_info: PlPlatformInfoPayload { board, local_addr: [0x48, 0xAF, 0xF3, 0x6B, 0xDA, 0x0A], fw_build: 7 } },
+            };
+            unsafe {
+                pl_ui_push_event(ui, ev);
+                assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            }
+        }
+        unsafe { pl_ui_destroy(ui) };
     }
 
     #[test]
