@@ -16,6 +16,7 @@
 #include "device/usbd_pvt.h"
 
 #include "usb_config_itf.h"
+#include "usb_np_itf.h"
 #include "usb_pump.h"
 
 static uint8_t itf_num;
@@ -121,9 +122,10 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
     // `_app_driver[drvid]`), not an array of pointers -- so this copies
     // both driver tables into one static array rather than returning
     // pointers to them.
-    static usbd_class_driver_t drivers[2];
+    static usbd_class_driver_t drivers[3];
     drivers[0] = _resetd_driver;
     drivers[1] = *pl_configd_driver();
-    *driver_count = 2;
+    drivers[2] = *pl_npd_driver(); // bead pico-link-24wp.19, iface 7
+    *driver_count = 3;
     return drivers;
 }

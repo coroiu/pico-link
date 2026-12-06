@@ -75,6 +75,7 @@ enum {
     ITF_NUM_RESET,   // FROZEN at 4 -- see comment above.
     ITF_NUM_HID,     // Consumer-control (media keys). Appended after RESET.
     ITF_NUM_CONFIG,  // Pico Link Config (preset import). Appended after HID.
+    ITF_NUM_NOWPLAYING, // Pico Link Now Playing (iface 7, bead pico-link-24wp.19). Appended after CONFIG.
     ITF_NUM_TOTAL
 };
 
@@ -88,6 +89,7 @@ enum {
     STRID_RESET,
     STRID_HID,
     STRID_CONFIG,
+    STRID_NOWPLAYING,
     STRID_COUNT
 };
 
@@ -181,5 +183,16 @@ enum {
 #define TUD_PL_CONFIG_DESC_LEN 9
 #define TUD_PL_CONFIG_DESCRIPTOR(_itfnum, _stridx) \
     9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC, PL_CONFIG_INTERFACE_SUBCLASS, PL_CONFIG_INTERFACE_PROTOCOL, _stridx,
+
+// --- (4) Pico Link Now Playing -- bead pico-link-24wp.19 ---
+// Same shape as (3): one plain interface descriptor, zero endpoints, control
+// transfers only (usb_np_itf.h). Subclass 0x02 so usb_config_itf.c's open()
+// (which matches subclass 0x01) can never claim it and vice versa.
+#define PL_NP_INTERFACE_SUBCLASS 0x02
+#define PL_NP_INTERFACE_PROTOCOL 0x01
+
+#define TUD_PL_NP_DESC_LEN 9
+#define TUD_PL_NP_DESCRIPTOR(_itfnum, _stridx) \
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC, PL_NP_INTERFACE_SUBCLASS, PL_NP_INTERFACE_PROTOCOL, _stridx,
 
 #endif // PICO_LINK_USB_DESCRIPTORS_H

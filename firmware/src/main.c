@@ -56,6 +56,7 @@
 #include "bt.h"
 #include "dsp.h"
 #include "psram.h"
+#include "usb_np_itf.h"
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
 #endif
@@ -552,6 +553,7 @@ int main(void) {
                 .payload = {.now_playing_settings = {.packed = boot_np_settings}},
             };
             pl_ui_push_event(ui, event);
+            pl_np_itf_note_settings(boot_np_settings);
         }
     }
 
@@ -701,6 +703,9 @@ int main(void) {
         // NOT gated on PL_DEBUG_REMOTE, unlike the block above: this
         // transport exists in release builds. See usb_config_itf.h.
         pl_config_itf_poll(ui);
+        // Bead pico-link-24wp.19: iface-7 now-playing ring drain + status publish.
+        // Thread context, before anything else handles iface-7 data.
+        pl_np_itf_poll(ui);
 #ifdef PL_PSRAM_TEST
         pl_psram_test_poll(); // bead pico-link-24wp.9, bring-up test hook only
 #endif

@@ -367,6 +367,8 @@ add_executable(pico_link
     # Compiled unconditionally, NOT gated on PL_DEBUG_REMOTE: the whole
     # point of this transport is that it exists in release builds.
     src/usb_config_itf.c
+    # Bead pico-link-24wp.19: iface 7 now-playing class driver, see usb_np_itf.h.
+    src/usb_np_itf.c
     # Bead pico-link-24wp.9: PSRAM (QMI CS1) bring-up + fixed art region
     # table, see psram.h. Compiled unconditionally on both boards (same part
     # on GPIO47). Init is called from main() before tusb_init.
@@ -381,6 +383,13 @@ endif()
 # .planning/design/2026-12-06-psram-bringup.md T2-T4). OFF in normal builds;
 # adds the "PSRAM TEST|BENCH|FLASH|STRESS" console commands, so it needs the
 # debug console.
+# Bead pico-link-24wp.19: hardware-test hook ONLY. Non-zero makes the poll tell
+# core it wants art of this size at boot (the renderer, bead 24wp.24, owns this
+# call in real builds). Ignored when PSRAM is unusable.
+set(PL_NP_TEST_ART_W 0 CACHE STRING "now-playing test: wanted art width at boot (0 = off)")
+set(PL_NP_TEST_ART_H 0 CACHE STRING "now-playing test: wanted art height at boot (0 = off)")
+target_compile_definitions(pico_link PRIVATE PL_NP_TEST_ART_W=${PL_NP_TEST_ART_W} PL_NP_TEST_ART_H=${PL_NP_TEST_ART_H})
+
 option(PL_PSRAM_TEST "Build the PSRAM bring-up test commands (needs PL_DEBUG_REMOTE=ON)" OFF)
 # T5: pretend the PSRAM ID check failed, to exercise the art-disabled path.
 option(PL_PSRAM_FORCE_FAIL "Force PSRAM init to fail (T5 failure-path test)" OFF)
@@ -626,6 +635,7 @@ target_compile_definitions(pico_link PRIVATE PL_FW_VERSION_STRING="${PL_FW_VERSI
 
 target_link_libraries(pico_link
     pico_stdlib
+    pico_rand
     # Bead pico-link-ryw.1: dsp.c's pl_dsp_rt_core1_init() calls the CMSIS
     # core intrinsics __get_FPSCR/__set_FPSCR (via RP2350.h) directly --
     # nothing else in this codebase has needed CMSIS's own headers before

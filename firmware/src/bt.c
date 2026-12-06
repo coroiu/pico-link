@@ -29,6 +29,7 @@
 #include "codec_ldac.h"
 #include "bt.h"
 #include "persist.h"
+#include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
 #include "watchdog_sup.h"
@@ -1980,6 +1981,7 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             uint8_t packed = command.payload.now_playing_settings.packed;
             pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x\r\n", (unsigned)packed);
             pl_persist_request_np_settings(packed);
+            pl_np_itf_note_settings(packed); // iface-7 wants_metadata flag; applied in the superloop
             break;
         }
 

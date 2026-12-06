@@ -347,3 +347,85 @@ Open: how far to transliterate non-Latin scripts (decision D3).
 - Per-message acks: STATE heals at 1 Hz; only art needs confirmation and gets
   it via status.
 - Persisting anything: privacy and flash wear.
+
+## 13. As built, C side (bead pico-link-24wp.19) and hardware test plan
+
+**Built:** `firmware/src/usb_np_itf.[ch]`. iface 7 = subclass 0x02 / protocol 0x01
+(iface 6 is 0x01/0x01, so neither driver's `open` can claim the other),
+string "Pico Link Now Playing", bcdDevice 0x0103 -> 0x0104, third MS OS 2.0
+function subset (own GUID, descriptor 338 -> 498 B), config descriptor +9 B.
+`ITF_NUM_RESET` stays 4 and `ITF_NUM_CONFIG` stays 6; iface 7 is appended last, so
+the BOOTSEL transfer (iface 4) and the web EQ page (iface 6) are untouched. Audio
+(0-1), CDC (2-3), reset (4), HID (5) are unchanged; Windows composite grouping for
+vendor interfaces without IAD is the same shape iface 6 already uses.
+
+**Context.** `tud_task` runs in the 0xC0 worker IRQ, so the control callback is IRQ
+context (bead 6o2): it only does integer checks and lets TinyUSB copy bytes into
+one ordered ring of 4 x 2 KB SRAM slots (puts and chunks share the ring so
+ART_END cannot overtake its chunks). `pl_np_itf_poll` (superloop, after
+`pl_config_itf_poll`) is the only caller of `pl_ui_np_*`: link-lost, touch,
+`take_action` (once, before draining), drain in order (`pl_ui_np_put`,
+`pl_ui_np_art_chunk` into the PSRAM receive buffer), status publish (every 2 ms
+while a SETUP was seen in the last 4 s, else every 250 ms so a first read is never
+stale). Chunks are staged in SRAM, not written to PSRAM from the IRQ (PSRAM doc:
+no PSRAM access from IRQ). SETUP stalls: put wLength outside 4..512, chunk with no
+receive open / index or length past the receive total, ring full (the helper
+retries; ring depth is the only back-pressure). Old firmware vs new: status read
+before first publish returns a zero-length reply, not a stall.
+Bus reset, suspend and unmount call `pl_ui_np_link_lost` and discard the ring.
+
+**Art buffers.** `PL_PSRAM_ART0/ART1` (153,600 B each), roles swap on
+`ART_COMMITTED`, then `pl_ui_np_art_committed`. Renderer API (bead .24):
+`pl_np_itf_set_art_wanted(ui,w,h)` (refuses without PSRAM or if over a buffer),
+`pl_np_itf_art_capable()`, `pl_np_itf_displayed_art()`. No PSRAM -> wanted stays
+none -> status art 0x0 and flags bit1 clear, so the helper sends ART_NONE. Note
+core still reports `art_max_bytes` from the face size even with no PSRAM; the
+helper must key on art_w/art_h/wants_art, not art_max_bytes.
+`wants_metadata` = HOME BLOCK or IDLE VIEW on, fed from the PL:S:4 byte at boot and
+from `PL_CMD_SET_NOW_PLAYING_SETTINGS`; `paused_dim` is always 0 (no such setting yet).
+
+**RGB565 byte order (resolved).** Core reads the displayed buffer as native `&[u16]`
+(`np_art_view`), identical to the framebuffer storage form (`as_raw_u16`, which the
+ST7789 path byte-swaps on output). Cortex-M33 is little-endian, so the wire/memory
+order is low byte first: `np_send.py` and the helper default (little) are correct.
+`--art-byteorder big` would produce byte-swapped colours; keep it only as a debug flag.
+
+**Test build.** Until bead .24 asks for art, build with
+`-DPL_NP_TEST_ART_W=240 -DPL_NP_TEST_ART_H=240` (320/240 on pico_link_hw); the poll
+then sets that wanted size at boot if PSRAM is OK. Add `-DPL_DEBUG_REMOTE=ON` for
+CDC BOOTSEL reflash. Log prefix `usb-np:`.
+
+**Hardware test plan (Tess; one agent on the board; nothing was flashed by the
+implementer).**
+1. Enumeration: board shows the UAC2 card, CDC, and a 8th interface "Pico Link
+   Now Playing" (`ioreg`/`system_profiler`, bcdDevice 1.04); `pl_eq_import.py
+   --info` or the web page still works (iface 6); the iface-4 BOOTSEL transfer still
+   reboots. Windows if available: WinUSB binds iface 7 and 6 separately.
+2. `np_send.py --status`: expect np_proto 1, len 58, boot_id non-zero and different
+   after a reboot, face 240x240 (or 320x240), chunk_len 2048, art 240x240 fmt 1 and
+   wants_art only with the test build (else art 0x0), put_rejects 0. Log shows
+   `usb-np: ready boot_id=...`.
+3. Text: `--track "Song" "Artist" --state playing --duration 200 --position 5`, then
+   `--heartbeat 10`: status shows helper_present, track_id_seen set; panel shows the
+   block. Stop heartbeats: helper_present clears ~3 s later. `--clear` removes
+   immediately. Replug/bus reset clears it.
+4. Art: `--track ... --art some.png` (test build). Expect `usb-np: art open`, then
+   `art committed ... KB/s` in the log and `art result: committed`. Record the logged
+   KB/s for 160x160 (51,200 B, 25 chunks), 240x240 (115,200 B, 57) and 320x240 on the
+   hw board (153,600 B, 75), 5 runs each. Design expectation ~58 KB/s; the log figure
+   spans ART_BEGIN to commit and includes status polls. Zero committed with a non-zero
+   chunk count in the summary line is a failure, and a missing summary line means the
+   test did not run.
+5. Negative cases: wrong-size ART_BEGIN -> rejected (rx_error 7); skip one chunk then
+   ART_END -> rejected INCOMPLETE; new TRACK mid-transfer -> aborted; floods of puts ->
+   `stall full` counter rises, board stays responsive; art on a PSRAM-fail build
+   (`-DPL_PSRAM_FORCE_FAIL=ON`) -> status art 0x0 and `usb-np: no PSRAM`.
+6. Audio impact (must be A/B in the same RF environment): LDAC streaming to the test
+   headphones, arm A idle iface 7, arm B `np_send.py --art` looping continuously
+   (new xfer each pass) for 5 min. Pass: USB pump worst interval < 2 ms (baseline
+   ~1.03 ms), no new PCM ring underruns/overflows, A2DP drops or fault-strip entries,
+   no crackle by ear. Counters must be non-zero where they count work (`commits`,
+   `chunk ok`); zero is "did not run", not a pass.
+7. Coexistence: web page open on iface 6 (EQ preview running) while `np_send.py
+   --heartbeat` runs; the preview lease must still expire 2 s after the page closes
+   (iface 7 must not hold it), and neither side sees EBUSY on macOS.
