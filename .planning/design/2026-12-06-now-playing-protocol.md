@@ -123,7 +123,17 @@ arrived within the lease, so no helper costs nothing.
 | 53 | u8 reserved | |
 | 54 | u16 lease_ms = 3000, u16 heartbeat_ms = 1000 | device-dictated timing |
 
-Length 58. Fixture `fixtures/nowplaying/status-v1.bin` emitted by core tests.
+Length 58. Fixture `fixtures/nowplaying/status-v1.bin` emitted by core tests
+(`encode_status`, allocation-free into a 58-byte array). Notes on semantics as
+built: `rx_xfer_id` is set by every ART_BEGIN, accepted or rejected, so the
+helper's poll sees `rejected`; `rx_state` 4 (aborted) is set when an open
+receive is dropped (new track, CLEAR, ART_NONE, lease loss, art size change);
+`rx_chunks_done/total` keep the last transfer's progress; `art_have_track_id`
+is the current track's id while its art is displayed, else 0; `track_id_seen`
+is the last TRACK accepted. `status_rev` is not part of the change compare:
+ui-ffi re-encodes, compares every other byte with the last published snapshot,
+and only then bumps it. `boot_id`, `wants_metadata` and `paused_dim` come from
+C/UI via `pl_ui_np_configure`; face size from `pl_ui_create`.
 
 ## 5. NP_PUT messages (helper -> device)
 
@@ -142,6 +152,21 @@ self-contained: no per-message ack; the 1 Hz STATE resend heals any loss.
 | 5 | ART_END | u16 xfer_id | commit iff xfer_id is open and every chunk bit is set; swap buffers; else rejected |
 | 6 | ART_NONE | u32 track_id | this track has no art: placeholder, stop expecting |
 | 7 | CLEAR | u8 reason (0 nothing playing, 1 helper exiting, 2 user privacy) | track block and view removed immediately, no grace; reason 1 also drops helper_present |
+
+**Strictness rules (as implemented in core; the tables above are the shape, these
+are the edge cases).**
+- `NP_PUT` total length must equal `4 + body_len` exactly, else BAD_LEN.
+- Invalid enum values have no dedicated code and are BAD_LEN: STATE play_state
+  > 3, CLEAR reason > 2, TRACK track_id 0.
+- STATE for a track id that is not the current one is NOT_CURRENT_TRACK, except
+  play_state 0 (no session), which is accepted with any id because no track
+  need exist.
+- Art chunks: every chunk, including the last, must be exactly
+  `min(chunk_len, total_len - index*chunk_len)` bytes; a short last chunk would
+  leave pixels unwritten, so it is BAD_LEN (the stall rule in sec 3 is only the
+  upper bound).
+- TRACK bytes after `artist` are skipped (forward compat for a future album
+  tail); other messages must have no trailing bytes.
 
 Album is deliberately not sent in v1: no screen draws it. Append as a TRACK
 tail if one ever does (body_len lets old firmware skip it).
@@ -281,7 +306,7 @@ Open: how far to transliterate non-Latin scripts (decision D3).
   in by ui-ffi; core never sees a pointer.
 - ui-ffi: `pl_ui_np_put(ui, buf, len, *PlNpAction) -> u8 err` (action tells C
   "open rx {xfer_id, total_len}" or "abort rx"; C re-checks total_len <= its
-  capacity), `pl_ui_np_status(ui, buf, cap) -> len` (0 when unchanged),
+  capacity), `pl_ui_np_status(ui, buf, cap) -> len` (0 when unchanged or cap < 58), `pl_ui_np_configure(ui, boot_id, wants_metadata, paused_dim)`,
   `pl_ui_np_art_committed(ui, xfer_id, ptr, len)`, `pl_ui_np_art_rejected(ui,
   xfer_id, err)`, `pl_ui_np_link(ui, present, reason)` for lease/reset/suspend.
   No PlEvent/PlCommand change: iface 6 precedent of direct calls from the poll.
