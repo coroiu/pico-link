@@ -188,7 +188,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
         devices.push(dev.ldac_quality);
         let preset_ref = if src.presets.get(dev.preset_id).is_some() { dev.preset_id } else { 0 };
         devices.extend_from_slice(&preset_ref.to_le_bytes());
-        devices.push(0); // flags: bonded_on_source is wired by the keyless-devices bead (PairedDevice.bonded)
+        devices.push(if dev.bonded { DEVICE_FLAG_BONDED } else { 0 });
     }
     push_section(&mut out, SECTION_DEVICES, &devices);
 

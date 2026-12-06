@@ -268,18 +268,18 @@ describe("backup/restore ops (14-20) vs fixtures", () => {
 
   it("request encoders reproduce the real-handler request fixtures", () => {
     const begin = hostOpFixtureBytes("request-restore-begin.bin");
-    expect(encodeRestoreBeginRequest(begin[2]!, 312, 0xdf1a4ef3)).toEqual(begin);
+    expect(encodeRestoreBeginRequest(begin[2]!, 312, 0x7feacdae)).toEqual(begin);
     const chunk = hostOpFixtureBytes("request-restore-chunk.bin");
     expect(encodeRestoreChunkRequest(chunk[2]!, 0, chunk.slice(6))).toEqual(chunk);
     const apply = hostOpFixtureBytes("request-restore-apply.bin");
-    expect(encodeRestoreApplyRequest(apply[2]!, 0xbde6)).toEqual(apply);
+    expect(encodeRestoreApplyRequest(apply[2]!, 0x3e02)).toEqual(apply);
     expect(() => encodeRestoreChunkRequest(1, 0, new Uint8Array(1001))).toThrow(RangeError);
     expect(() => encodeRestoreChunkRequest(1, 0, new Uint8Array(0))).toThrow(RangeError);
   });
 
   it("status payload decoders on the real status fixtures", () => {
     const prep = decodeOpStatus(hostOpFixtureBytes("status-backup-prepare.bin"))!;
-    expect(decodeBackupPrepareResult(prep.payload)).toEqual({ len: 312, crc32: 0xdf1a4ef3, backupSeq: 1 });
+    expect(decodeBackupPrepareResult(prep.payload)).toEqual({ len: 312, crc32: 0x7feacdae, backupSeq: 1 });
     const plan = decodeOpStatus(hostOpFixtureBytes("status-restore-plan.bin"))!;
     expect(decodeRestorePlan(plan.payload)).toEqual({
       settingsChanged: 2,
@@ -291,7 +291,7 @@ describe("backup/restore ops (14-20) vs fixtures", () => {
       skippedUnknown: 0,
       storeFull: 0,
       deviceDecisions: ["newKeyless", "newKeyless"],
-      planToken: 0xbde6,
+      planToken: 0x3e02,
     });
     const st = decodeOpStatus(hostOpFixtureBytes("status-restore-status-complete.bin"))!;
     expect(decodeRestoreStatus(st.payload)).toEqual({ state: "complete", done: 6, total: 6, failed: 0, failedKind: "none", failedIndex: 0 });
