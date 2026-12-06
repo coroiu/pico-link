@@ -540,6 +540,21 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
+    // core -- persist-only, nothing to apply on the C side. No-op (core keeps
+    // its defaults) if pl_persist_boot_np_settings() returns false.
+    {
+        uint8_t boot_np_settings;
+        if (pl_persist_boot_np_settings(&boot_np_settings)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_NOW_PLAYING_SETTINGS_LOADED,
+                .payload = {.now_playing_settings = {.packed = boot_np_settings}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
 #ifdef PL_ENCODER_ON_CORE1
     // Bead pico-link-nli.4 (G3, epic pico-link-nli): launch core1 into the
     // LDAC encoder loop, after cyw43/BTstack init per design sec 8 -- core1

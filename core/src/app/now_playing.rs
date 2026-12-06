@@ -520,6 +520,18 @@ impl NowPlaying {
         self.last_seen = Some(now);
     }
 
+    /// `true` if `other` differs from `self` in anything drawn. The lease
+    /// timestamp is compared only as seen/never-seen: a poll that just
+    /// refreshes it changes no pixel.
+    #[must_use]
+    pub fn drawn_eq(&self, other: &Self) -> bool {
+        let mut a = self.clone();
+        let mut b = other.clone();
+        a.last_seen = self.last_seen.map(|_| Instant::from_micros(0));
+        b.last_seen = other.last_seen.map(|_| Instant::from_micros(0));
+        a == b
+    }
+
     #[must_use]
     pub fn helper_present(&self, now: Instant) -> bool {
         self.helper_nonce.is_some() && self.lease_alive(now)

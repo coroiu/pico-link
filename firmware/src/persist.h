@@ -373,6 +373,17 @@ void pl_persist_request_abr_floor(uint8_t floor);
 // pl_persist_execute_pending_cushion_policy_write above.
 void pl_persist_execute_pending_abr_floor_write(void);
 
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group as ONE
+// packed byte (pico_link_core::NowPlayingSettings::to_wire) -- same
+// contract as pl_persist_boot_abr_floor / _request_ / _execute_pending_
+// above. Returns false (leaving *packed untouched) if never written or
+// invalid; main.c then leaves core on its defaults. The write is
+// user-initiated and deliberately NOT gated on streaming: it may stall audio
+// briefly and that is accepted, never deferred.
+bool pl_persist_boot_np_settings(uint8_t *packed);
+void pl_persist_request_np_settings(uint8_t packed);
+void pl_persist_execute_pending_np_settings_write(void);
+
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
 // (ORDERING) for the full rationale and the one carve-out
@@ -529,6 +540,10 @@ typedef enum {
 // independent-versioning discipline as PL_PERSIST_INDEX_CUSHION_POLICY
 // above.
 #define PL_PERSIST_INDEX_ABR_FLOOR 2u
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings byte (PL:S:3 is
+// the preset-id high-water mark below). Own version byte
+// (PL_PERSIST_NP_SETTINGS_VERSION in persist.c).
+#define PL_PERSIST_INDEX_NP_SETTINGS 4u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

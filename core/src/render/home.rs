@@ -188,6 +188,8 @@ pub(crate) fn build_home_screen(
 /// stacking model has no notion of "hide this widget, show that one".
 struct HomeView {
     home_face: Rc<RefCell<HomeFace>>,
+    /// Read for the HOME BLOCK setting (bead `pico-link-24wp.23`).
+    display_settings: Rc<RefCell<DisplaySettingsState>>,
     /// Re-projected from `model` every [`Widget::sync`] call (the "leaf
     /// display widget" rule, design section 3: cheap enough to rebuild
     /// fresh each frame rather than updated in place) -- see
@@ -260,7 +262,7 @@ impl HomeView {
     /// has no interaction state of its own worth updating in place, so
     /// rebuilding it fresh each sync is simpler than a setter and no more
     /// expensive than the rebuild-on-every-event path it replaces).
-    fn project_hero(model: &BtModel, presets: &PresetStore, now: Instant) -> HeroStatusView {
+    fn project_hero(model: &BtModel, presets: &PresetStore, now: Instant, home_block: bool) -> HeroStatusView {
         // `NO LINK` whenever there is no live codec (design section 15's
         // "absent, never frozen or faked" rule -- this covers Idle/
         // Scanning/Connecting alike, not just a bare disconnect),
@@ -363,7 +365,7 @@ impl HomeView {
         // now-playing model; `None` (no helper, no track, grace expired) is
         // the pixel-identical-to-before state.
         let np = &model.now_playing;
-        let track = np.block_visible(now).then(|| {
+        let track = (home_block && np.block_visible(now)).then(|| {
             let (title, artist) = np.lines();
             TrackBlock {
                 title: String::from(title.unwrap_or_default()),
@@ -404,7 +406,7 @@ impl HomeView {
         let (hero, link_state, discovering, connecting, connected_addr, fault_log) = {
             let snapshot = model.borrow();
             (
-                Self::project_hero(&snapshot, &presets.borrow(), now),
+                Self::project_hero(&snapshot, &presets.borrow(), now, display_settings.borrow().np.home_block),
                 snapshot.link_state,
                 snapshot.discovering,
                 snapshot.connecting,
@@ -422,6 +424,7 @@ impl HomeView {
         let display_settings_for_settings_row = Rc::clone(display_settings);
         let cushion_policy_for_settings_row = Rc::clone(cushion_policy);
         let abr_floor_for_settings_row = Rc::clone(abr_floor);
+        let model_for_settings_row = Rc::clone(model);
         let model_for_effects = Rc::clone(model);
         let presets_for_effects = Rc::clone(presets);
         let commands_for_effects = Rc::clone(commands);
@@ -465,7 +468,8 @@ impl HomeView {
                     let display_settings = Rc::clone(&display_settings_for_settings_row);
                     let cushion_policy = Rc::clone(&cushion_policy_for_settings_row);
                     let abr_floor = Rc::clone(&abr_floor_for_settings_row);
-                    Action::PushView(Box::new(move || build_settings_screen(&display_settings, &cushion_policy, &abr_floor)))
+                    let model = Rc::clone(&model_for_settings_row);
+                    Action::PushView(Box::new(move || build_settings_screen(&display_settings, &cushion_policy, &abr_floor, &model)))
                 }
                 _ => Action::None,
             },
@@ -490,6 +494,7 @@ impl HomeView {
             fault_log,
             now,
             presets: Rc::clone(presets),
+            display_settings: Rc::clone(display_settings),
         }
     }
 
@@ -540,7 +545,7 @@ impl Widget for HomeView {
         self.connecting = model.connecting;
         self.connected_addr = model.connected_addr;
         self.fault_log = model.fault_log;
-        self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now());
+        self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now(), self.display_settings.borrow().np.home_block);
         drop(model);
         self.menu.sync(ctx);
     }

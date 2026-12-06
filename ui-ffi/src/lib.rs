@@ -769,15 +769,24 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     }
     let had_input = core::mem::take(&mut ui.input_since_last_tick) || core::mem::take(&mut ui.volume_wake_since_last_tick);
     let now = pico_link_core::platform::Instant::from_micros(now_us);
+    // Helper lease expiry (3 s without an iface-7 SETUP) clears the model,
+    // and the helper's model is mirrored into the app's own now-playing model
+    // (the one Home and the idle view read) BEFORE the idle tier looks at it.
+    let a = ui.np.tick(now);
+    ui.np_note(a);
+    ui.np_sync_view();
+    ui.app.sync_now_playing_from(&ui.np);
+    // The idle now-playing view tier (bead pico-link-24wp.23): re-read every
+    // frame (idempotent) so a Settings change or the boot load applies at once.
+    let np_settings = ui.app.now_playing_settings();
+    ui.idle.configure_view(np_settings.idle_view.delay(), np_settings.bright.permille());
+    ui.idle.set_playback(now, ui.app.idle_view_playback(now));
     let mute_or_zero = ui.app.volume_requires_dim_floor();
     // `enter_deep_sleep` is deliberately ignored -- see the doc comment
     // above for why it can never be `true` here.
     let _decision = ui.idle.tick(now, had_input, ui.app.is_at_home_root(), true, mute_or_zero);
+    ui.app.set_idle_view(ui.idle.in_view());
     ui.app.tick(now_us);
-    // Helper lease expiry (3 s without an iface-7 SETUP) clears the model.
-    let a = ui.np.tick(now);
-    ui.np_note(a);
-    ui.np_sync_view();
 }
 
 /// Requested panel power level, mirroring
@@ -850,7 +859,7 @@ pub unsafe extern "C" fn pl_ui_backlight_permille(ui: *const PlUi) -> u16 {
     }
     // SAFETY: caller contract above.
     let ui = &*ui;
-    ui.idle.display_power().backlight_permille()
+    ui.idle.backlight_permille()
 }
 
 /// Whether [`pl_ui_render_ex`] would currently draw something different from
@@ -1361,6 +1370,18 @@ pub struct PlCushionPolicyPayload {
 #[derive(Clone, Copy)]
 pub struct PlAbrFloorPayload {
     pub floor: u8,
+}
+
+/// [`PlEvent`]'s payload when `tag == PlEventTag::NowPlayingSettingsLoaded`,
+/// and [`PlCommand`]'s payload when `tag == PlCommandTag::SetNowPlayingSettings`
+/// (bead pico-link-24wp.23): the NOW PLAYING settings group packed in ONE
+/// byte, exactly `pico_link_core::NowPlayingSettings::to_wire`/`from_wire`.
+/// C stores and returns it opaque (`PL:S:4`); `core` decodes it with
+/// per-field fallbacks, never a raw match here.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlNowPlayingSettingsPayload {
+    pub packed: u8,
 }
 
 /// `PL_DSP_PRESET_BLOB_LEN` -- the fixed on-wire preset blob buffer width
@@ -2161,6 +2182,10 @@ pub enum PlEventTag {
     /// as [`Self::PresetLoaded`] above. See [`PlPresetStoreLoadedPayload`]'s
     /// doc comment.
     PresetStoreLoaded = 23,
+    /// Bead pico-link-24wp.23: C's persisted NOW PLAYING settings
+    /// (`PL:S:4`) finished loading at boot. Purely additive, no
+    /// [`PL_EVENT_ABI_VERSION`] bump. See [`PlNowPlayingSettingsPayload`].
+    NowPlayingSettingsLoaded = 24,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2195,6 +2220,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             21 => Ok(PlEventTag::PresetLoaded),
             22 => Ok(PlEventTag::PresetDeleted),
             23 => Ok(PlEventTag::PresetStoreLoaded),
+            24 => Ok(PlEventTag::NowPlayingSettingsLoaded),
             _ => Err(()),
         }
     }
@@ -2248,6 +2274,8 @@ pub union PlEventPayload {
     pub cushion_policy: PlCushionPolicyPayload,
     /// Bead pico-link-d42g.3. See [`PlAbrFloorPayload`]'s doc comment.
     pub abr_floor: PlAbrFloorPayload,
+    /// Bead pico-link-24wp.23. See [`PlNowPlayingSettingsPayload`].
+    pub now_playing_settings: PlNowPlayingSettingsPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -2693,6 +2721,13 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.abr_floor };
             Event::AbrFloorLoaded { floor: payload.floor }
         }
+        PlEventTag::NowPlayingSettingsLoaded => {
+            // SAFETY: `tag` says this union currently holds
+            // `now_playing_settings`, a plain `u8`; `core` falls back
+            // per-field on any value.
+            let payload = unsafe { event.payload.now_playing_settings };
+            Event::NowPlayingSettingsLoaded { packed: payload.packed }
+        }
         PlEventTag::PresetLoaded => {
             // SAFETY: `tag` says this union currently holds
             // `preset_loaded`. Reading it is sound regardless of field
@@ -2886,6 +2921,14 @@ pub enum PlCommandTag {
     /// queue, same shape as [`Self::SavePreset`]. See
     /// [`PlAssignPresetPayload`]'s doc comment.
     AssignPreset = 14,
+    /// Bead pico-link-24wp.23: persist (`PL:S:4`) the NOW PLAYING settings.
+    /// Like [`SetAbrFloor`](Self::SetAbrFloor), NOT drained from the ordinary
+    /// queue: it comes from `App::take_now_playing_settings_to_save`, checked
+    /// in [`pl_ui_poll_command`]. A user-initiated write -- C stages it
+    /// without a streaming re-check, so it may skip audio rather than
+    /// silently delay. Additive, no [`PL_COMMAND_ABI_VERSION`] bump. See
+    /// [`PlNowPlayingSettingsPayload`].
+    SetNowPlayingSettings = 15,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3043,6 +3086,8 @@ pub union PlCommandPayload {
     pub cushion_policy: PlCushionPolicyPayload,
     /// See [`PlAbrFloorPayload`]'s doc comment. Bead pico-link-d42g.3.
     pub abr_floor: PlAbrFloorPayload,
+    /// See [`PlNowPlayingSettingsPayload`]. Bead pico-link-24wp.23.
+    pub now_playing_settings: PlNowPlayingSettingsPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
     /// See [`PlDeletePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
@@ -3265,6 +3310,14 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetAbrFloor,
             payload: PlCommandPayload { abr_floor: PlAbrFloorPayload { floor: floor.to_wire() } },
+        };
+    }
+    // Bead pico-link-24wp.23: the NOW PLAYING save latch, same shape.
+    if let Some(settings) = ui.app.take_now_playing_settings_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetNowPlayingSettings,
+            payload: PlCommandPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: settings.to_wire() } },
         };
     }
     match ui.app.poll_command() {
@@ -4765,7 +4818,7 @@ mod tests {
             // as of bead pico-link-ryw.5 -- moved from 21 (one past the
             // previous highest, AbrFloorLoaded = 20) when this bead added
             // tags 21-23.
-            tag: 24,
+            tag: 25,
             payload: bogus_payload,
         };
         unsafe {
@@ -5453,6 +5506,7 @@ mod tests {
             PlEventTag::PresetLoaded,
             PlEventTag::PresetDeleted,
             PlEventTag::PresetStoreLoaded,
+            PlEventTag::NowPlayingSettingsLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5461,7 +5515,7 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(24u32).is_err());
+        assert!(PlEventTag::try_from(25u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 
@@ -7073,6 +7127,150 @@ mod tests {
             np_open_rx(ui);
             let mut a = PlNpAction::default();
             assert!(!pl_ui_np_take_action(ui, &mut a), "no stale abort left to kill the live receive");
+            pl_ui_destroy(ui);
+        }
+    }
+    // --- Bead pico-link-24wp.23: the idle now-playing view through the real
+    // device path (pl_ui_tick / pl_ui_input / pl_ui_display_power /
+    // pl_ui_backlight_permille), not run.rs ---
+
+    const SEC: u64 = 1_000_000;
+
+    unsafe fn np_start_playing(ui: *mut PlUi) {
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+        }
+    }
+
+    /// Keeps the helper lease alive (it expires after 3 s without a SETUP)
+    /// while time advances in `step_s` strides up to `to_s`.
+    unsafe fn run_until(ui: *mut PlUi, from_s: u64, to_s: u64) {
+        let mut t = from_s;
+        while t < to_s {
+            t = (t + 2).min(to_s);
+            unsafe {
+                pl_ui_tick(ui, t * SEC);
+                pl_ui_np_touch(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn idle_view_takes_over_through_pl_ui_tick_at_its_own_delay_and_brightness() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 29);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            run_until(ui, 29, 31);
+            assert!((*ui).app.idle_view_active(), "view must own the panel after IDLE VIEW (30s default)");
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "content stays rendered");
+            assert_eq!(pl_ui_backlight_permille(ui), 250, "VIEW BRIGHT default");
+            let out = (*ui).app.render();
+            assert!(out.damage.size.width > 0, "the first view frame paints");
+
+            // A track change changes content only: no wake, no brightness change.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            run_until(ui, 31, 33);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), 250);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_any_input_wakes_to_home_and_is_swallowed() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            let depth = (*ui).app.navigator_depth();
+            // Select would normally open the Home menu face / push a screen.
+            let intents = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+            pl_ui_input(ui, intents.as_ptr(), intents.len());
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert!(!(*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            assert_eq!((*ui).app.navigator_depth(), depth, "the waking input must not navigate");
+            assert!((*ui).app.dirty());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_pause_hands_to_the_screensaver_after_60s_and_play_brings_it_back_dim() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(np_put(ui, "put-state-paused.bin").0, 0);
+            // First paused tick at 33s starts the 60s grace.
+            let mut t = 31;
+            while t < 91 {
+                t += 2;
+                pl_ui_tick(ui, t * SEC);
+                pl_ui_np_touch(ui); // lease keep-alive only
+            }
+            assert!((*ui).app.idle_view_active(), "still inside the 60s grace at 91s");
+            t += 2;
+            pl_ui_tick(ui, t * SEC);
+            pl_ui_np_touch(ui);
+            assert_eq!(t, 93);
+            assert!(!(*ui).app.idle_view_active(), "grace over at 93s");
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "normal screensaver, never Home at full brightness");
+            // D2: playback starting while asleep brings the view up dim.
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+            pl_ui_tick(ui, 94 * SEC);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), 250);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_stays_out_when_nothing_plays() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, 45 * SEC);
+            assert!(!(*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On, "view tier must not touch the normal 60s screensaver");
+            pl_ui_tick(ui, 60 * SEC);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off);
+            pl_ui_destroy(ui);
+        }
+    }
+    #[test]
+    fn now_playing_settings_load_and_save_cross_the_seam() {
+        let ui = new_ui();
+        unsafe {
+            let loaded = pico_link_core::NowPlayingSettings { idle_view: pico_link_core::IdleViewDelay::Min2, ..Default::default() };
+            let event = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::NowPlayingSettingsLoaded as u32,
+                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire() } },
+            };
+            pl_ui_push_event(ui, event);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            assert_eq!((*ui).app.now_playing_settings(), loaded);
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32, "a load never stages a save");
+            // The Settings page's pick stages exactly one save command.
+            (*ui).app.set_now_playing_settings(loaded);
+            let picked = pico_link_core::NowPlayingSettings { home_block: false, ..loaded };
+            (*ui).app.request_now_playing_settings_for_test(picked);
+            let cmd = pl_ui_poll_command(ui);
+            assert_eq!(cmd.tag as u32, PlCommandTag::SetNowPlayingSettings as u32);
+            assert_eq!(cmd.payload.now_playing_settings.packed, picked.to_wire());
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32);
             pl_ui_destroy(ui);
         }
     }

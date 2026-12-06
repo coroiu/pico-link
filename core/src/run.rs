@@ -207,7 +207,26 @@ impl FlushErrorTracker {
 enum PowerState {
     Active,
     Asleep,
+    /// The idle now-playing view (bead `pico-link-24wp.23`): content is
+    /// drawn, at the view's own backlight level. Leaves only by input
+    /// (-> `Active`), a fault wake (-> `Active`), or by the pause grace /
+    /// the track going away (-> `Asleep`, brightness never rises).
+    View,
 }
+
+/// What the now-playing model says, as far as the idle view cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewPlayback {
+    /// No visible track (no helper, stopped, cleared).
+    #[default]
+    Absent,
+    Paused,
+    Playing,
+}
+
+/// How long a paused track keeps the idle view before it hands over to the
+/// normal screensaver (design 2.2 rule 3). Hardcoded, not a setting.
+pub const VIEW_PAUSE_GRACE: Duration = Duration::from_secs(60);
 
 /// Wake-on-fault constants (design `.planning/design/2026-09-07-audio-
 /// fault-model.md` §7.5, `.planning/design/2026-09-07-home-fault-strip.md`
@@ -335,6 +354,15 @@ pub struct IdlePolicy {
     /// (a real press, or [`IdlePolicy::reset_fault_wake_session`]) — the
     /// session cap ([`FAULT_WAKE_SESSION_CAP`]).
     fault_wake_session_count: u8,
+    /// Idle-view delay (`None` = IDLE VIEW Off) and its backlight level.
+    view_delay: Option<Duration>,
+    view_permille: u16,
+    playback: ViewPlayback,
+    /// When the current Paused spell began (for [`VIEW_PAUSE_GRACE`]).
+    paused_since: Option<crate::platform::Instant>,
+    /// Set by [`IdlePolicy::set_playback`] on a not-Playing -> Playing edge,
+    /// consumed by the next [`IdlePolicy::tick`] (decision D2).
+    playing_edge: bool,
 }
 
 impl IdlePolicy {
@@ -355,6 +383,51 @@ impl IdlePolicy {
             fault_hold_until: None,
             fault_wake_last: None,
             fault_wake_session_count: 0,
+            view_delay: None,
+            view_permille: 250,
+            playback: ViewPlayback::Absent,
+            paused_since: None,
+            playing_edge: false,
+        }
+    }
+
+    /// Configures the idle now-playing view tier: `delay` `None` disables it.
+    /// Idempotent; touches no other state.
+    pub fn configure_view(&mut self, delay: Option<Duration>, permille: u16) {
+        self.view_delay = delay;
+        self.view_permille = permille;
+    }
+
+    /// Reports what the now-playing model currently says. Call once per
+    /// frame, before [`IdlePolicy::tick`].
+    pub fn set_playback(&mut self, now: crate::platform::Instant, playback: ViewPlayback) {
+        if playback == ViewPlayback::Playing && self.playback != ViewPlayback::Playing {
+            self.playing_edge = true;
+        }
+        if playback == ViewPlayback::Paused {
+            if self.playback != ViewPlayback::Paused {
+                self.paused_since = Some(now);
+            }
+        } else {
+            self.paused_since = None;
+        }
+        self.playback = playback;
+    }
+
+    /// `true` while the idle now-playing view owns the panel.
+    #[must_use]
+    pub fn in_view(&self) -> bool {
+        self.power_state == PowerState::View
+    }
+
+    /// The backlight level to apply, out of 1000: the view's own level while
+    /// in the view, otherwise [`DisplayPower::backlight_permille`].
+    #[must_use]
+    pub fn backlight_permille(&self) -> u16 {
+        if self.power_state == PowerState::View {
+            self.view_permille
+        } else {
+            self.display_power().backlight_permille()
         }
     }
 
@@ -383,7 +456,7 @@ impl IdlePolicy {
     /// [`IdlePolicy::tick`] call, which every caller is expected to make
     /// once per frame regardless of whether input arrived.
     pub fn on_input(&mut self) -> bool {
-        if self.power_state == PowerState::Asleep {
+        if self.power_state != PowerState::Active {
             self.power_state = PowerState::Active;
             true
         } else {
@@ -487,11 +560,12 @@ impl IdlePolicy {
         // level applied by `display_power()` below, not a `PowerState`
         // promotion (Andreas's Q1 ruling on pico-link-qivj.2 -- muted/zero
         // + idle stays `Asleep`, just rendered as `Dim`).
-        if self.power_state == PowerState::Asleep && fault_hold {
+        if self.power_state != PowerState::Active && fault_hold {
             self.power_state = PowerState::Active;
             decision.power_transition = Some(self.display_power());
         }
 
+        let playing_edge = core::mem::take(&mut self.playing_edge);
         if had_input {
             self.last_input = Some(now);
             // Any real press cancels the fault hold and hands control back
@@ -503,12 +577,44 @@ impl IdlePolicy {
             return decision;
         }
 
-        if let Some(idle_timeout) = self.idle_timeout {
-            if self.power_state == PowerState::Active
-                && at_home_root
-                && !fault_hold
-                && now.saturating_duration_since(last_input) >= idle_timeout
-            {
+        // Leaving the idle view without input. Brightness never rises without
+        // a press or fault (design 2.2 rule 1), so a playback-driven exit
+        // always lands on Asleep (the dim floor / Off), whatever the
+        // screensaver timeout says. A navigator screen pushed over the view
+        // (e.g. a connection message) is shown, not blanked unseen: wake to it.
+        if self.power_state == PowerState::View {
+            if !at_home_root {
+                self.power_state = PowerState::Active;
+                decision.power_transition = Some(self.display_power());
+            } else {
+                let leave = match self.playback {
+                    ViewPlayback::Playing => false,
+                    ViewPlayback::Paused => self.paused_since.is_some_and(|t| now.saturating_duration_since(t) >= VIEW_PAUSE_GRACE),
+                    ViewPlayback::Absent => true,
+                };
+                if leave {
+                    self.power_state = PowerState::Asleep;
+                    decision.power_transition = Some(self.display_power());
+                }
+            }
+        }
+
+        // D2: playback starting while the screen sleeps brings the view up.
+        if self.power_state == PowerState::Asleep && playing_edge && self.view_delay.is_some() && at_home_root && !fault_hold {
+            self.power_state = PowerState::View;
+            decision.power_transition = Some(self.display_power());
+        }
+
+        if self.power_state == PowerState::Active && at_home_root && !fault_hold {
+            let idle = now.saturating_duration_since(last_input);
+            let playing = self.playback == ViewPlayback::Playing;
+            let view_due = playing && self.view_delay.is_some_and(|d| idle >= d);
+            let screensaver_due = self.idle_timeout.is_some_and(|t| idle >= t);
+            if view_due || (screensaver_due && playing && self.view_delay.is_some()) {
+                // The view overrides the screensaver only while Playing.
+                self.power_state = PowerState::View;
+                decision.power_transition = Some(self.display_power());
+            } else if screensaver_due {
                 self.power_state = PowerState::Asleep;
                 decision.power_transition = Some(self.display_power());
             }
@@ -598,6 +704,8 @@ impl IdlePolicy {
     pub fn display_power(&self) -> DisplayPower {
         match self.power_state {
             PowerState::Active => DisplayPower::On,
+            // Content visible at the view's own level (`backlight_permille`).
+            PowerState::View => DisplayPower::Dim,
             PowerState::Asleep => {
                 if self.mode == crate::power::ScreensaverMode::Dim || self.dim_floor {
                     DisplayPower::Dim
@@ -2081,5 +2189,211 @@ mod idle_policy_tests {
         // trigger) -- no press involved.
         policy.reset_fault_wake_session();
         assert!(policy.on_fault_wake(now + FAULT_WAKE_COOLDOWN), "reset_fault_wake_session must clear the cap");
+    }
+    // --- The idle now-playing view tier (bead pico-link-24wp.23) ---
+
+    use super::ViewPlayback;
+
+    const VIEW_AFTER: Duration = Duration::from_secs(30);
+    const IDLE_AFTER: Duration = Duration::from_secs(60);
+
+    /// 30s view delay at 25%, 60s Dim screensaver, one tick at t=0.
+    fn view_policy() -> (IdlePolicy, Instant) {
+        let mut policy = IdlePolicy::new(Some(IDLE_AFTER), None);
+        policy.configure(Some(IDLE_AFTER), None, crate::power::ScreensaverMode::Off);
+        policy.configure_view(Some(VIEW_AFTER), 250);
+        let t0 = Instant::from_micros(0);
+        policy.set_playback(t0, ViewPlayback::Playing);
+        policy.tick(t0, false, true, true, false);
+        (policy, t0)
+    }
+
+    fn step(policy: &mut IdlePolicy, now: Instant, pb: ViewPlayback) {
+        policy.set_playback(now, pb);
+        policy.tick(now, false, true, true, false);
+    }
+
+    #[test]
+    fn the_view_arrives_at_its_own_delay_and_brightness_while_playing() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + Duration::from_millis(29_999), ViewPlayback::Playing);
+        assert!(!p.in_view());
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view());
+        assert_eq!(p.backlight_permille(), 250);
+        assert_eq!(p.display_power(), DisplayPower::Dim, "content stays visible, never Off");
+    }
+
+    #[test]
+    fn without_playback_the_normal_screensaver_runs_and_the_view_never_shows() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Paused);
+        assert!(!p.in_view() && p.display_power() == DisplayPower::On);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off);
+    }
+
+    #[test]
+    fn view_off_leaves_the_screensaver_untouched_even_while_playing() {
+        let (mut p, t0) = view_policy();
+        p.configure_view(None, 250);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Playing);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off);
+    }
+
+    #[test]
+    fn a_view_delay_longer_than_the_screensaver_still_takes_the_screensavers_place_while_playing() {
+        let (mut p, t0) = view_policy();
+        p.configure_view(Some(Duration::from_secs(300)), 250);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view(), "the screensaver instant hands over to the view, not to Off");
+    }
+
+    #[test]
+    fn paused_keeps_the_view_for_60s_then_hands_to_the_screensaver_without_raising_brightness() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        let paused_at = t0 + Duration::from_secs(40);
+        step(&mut p, paused_at, ViewPlayback::Paused);
+        assert!(p.in_view());
+        step(&mut p, paused_at + Duration::from_secs(59), ViewPlayback::Paused);
+        assert!(p.in_view(), "still inside the grace");
+        step(&mut p, paused_at + Duration::from_secs(60), ViewPlayback::Paused);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off, "normal screensaver (Off mode), never Home at full brightness");
+    }
+
+    #[test]
+    fn resuming_within_the_grace_keeps_the_view_and_restarts_the_grace() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Paused);
+        step(&mut p, t0 + Duration::from_secs(80), ViewPlayback::Playing);
+        step(&mut p, t0 + Duration::from_secs(90), ViewPlayback::Paused);
+        step(&mut p, t0 + Duration::from_secs(149), ViewPlayback::Paused);
+        assert!(p.in_view(), "the second pause has its own 60s");
+    }
+
+    #[test]
+    fn a_track_change_is_not_an_event_for_the_policy() {
+        // A track change leaves playback Playing: no state change at all.
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        for i in 1..10u64 {
+            step(&mut p, t0 + VIEW_AFTER + Duration::from_secs(i), ViewPlayback::Playing);
+            assert!(p.in_view());
+            assert_eq!(p.backlight_permille(), 250);
+        }
+    }
+
+    #[test]
+    fn playback_starting_while_asleep_brings_the_view_up_dim_d2() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert_eq!(p.display_power(), DisplayPower::Off);
+        step(&mut p, t0 + Duration::from_secs(70), ViewPlayback::Playing);
+        assert!(p.in_view());
+        assert_eq!(p.backlight_permille(), 250, "at the view's brightness, not 1000");
+    }
+
+    #[test]
+    fn any_input_wakes_the_view_and_is_swallowed_d3() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.on_input(), "swallowed: the caller must not forward the batch");
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
+        assert_eq!(p.backlight_permille(), 1000);
+        assert!(!p.on_input(), "the next input is ordinary");
+    }
+
+    #[test]
+    fn a_fault_wake_shows_home_then_the_view_returns_if_still_playing() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        let wake = t0 + Duration::from_secs(45);
+        assert!(p.on_fault_wake(wake));
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
+        step(&mut p, wake + Duration::from_secs(10), ViewPlayback::Playing);
+        assert!(!p.in_view(), "held on Home for the fault hold");
+        step(&mut p, wake + FAULT_WAKE_HOLD, ViewPlayback::Playing);
+        assert!(p.in_view(), "back to the view once the hold expires");
+    }
+
+    #[test]
+    fn the_view_is_never_entered_away_from_home_root() {
+        let (mut p, t0) = view_policy();
+        p.set_playback(t0 + VIEW_AFTER, ViewPlayback::Playing);
+        p.tick(t0 + VIEW_AFTER, false, false, true, false);
+        assert!(!p.in_view());
+    }
+
+    /// Never-screensaver policy with the view up, helper Playing.
+    fn never_policy() -> (IdlePolicy, Instant) {
+        let mut policy = IdlePolicy::new(None, None);
+        policy.configure(None, None, crate::power::ScreensaverMode::Off);
+        policy.configure_view(Some(VIEW_AFTER), 250);
+        let t0 = Instant::from_micros(0);
+        step(&mut policy, t0, ViewPlayback::Playing);
+        step(&mut policy, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(policy.in_view());
+        (policy, t0)
+    }
+
+    #[test]
+    fn idle_never_helper_gone_mid_view_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250, "got {}", p.backlight_permille());
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn idle_never_track_stop_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        step(&mut p, t0 + Duration::from_secs(50), ViewPlayback::Absent);
+        assert!(p.backlight_permille() <= 250);
+    }
+
+    #[test]
+    fn idle_never_pause_grace_expiry_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        let paused_at = t0 + Duration::from_secs(40);
+        step(&mut p, paused_at, ViewPlayback::Paused);
+        step(&mut p, paused_at + Duration::from_secs(59), ViewPlayback::Paused);
+        assert!(p.in_view());
+        step(&mut p, paused_at + Duration::from_secs(60), ViewPlayback::Paused);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250);
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn helper_restart_returns_the_view_at_its_own_level_with_no_excursion_above_it() {
+        let (mut p, t0) = never_policy();
+        let mut max = p.backlight_permille();
+        for (i, pb) in [ViewPlayback::Absent, ViewPlayback::Absent, ViewPlayback::Playing, ViewPlayback::Playing].into_iter().enumerate() {
+            step(&mut p, t0 + Duration::from_secs(40 + i as u64), pb);
+            max = max.max(p.backlight_permille());
+        }
+        assert!(p.in_view(), "D2 brings the view back when the new helper plays");
+        assert_eq!(p.backlight_permille(), 250);
+        assert!(max <= 250, "excursion to {max}");
+    }
+
+    #[test]
+    fn a_screen_pushed_over_the_view_is_shown_not_blanked_unseen() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view());
+        p.set_playback(t0 + Duration::from_secs(35), ViewPlayback::Playing);
+        p.tick(t0 + Duration::from_secs(35), false, false, true, false);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
     }
 }

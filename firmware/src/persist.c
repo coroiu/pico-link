@@ -150,6 +150,13 @@ typedef struct __attribute__((packed)) {
 // rather than its own bespoke read/write pair.
 #define PL_PERSIST_ABR_FLOOR_VERSION 1u
 
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group (HOME
+// BLOCK, IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT, ALBUM ART) packed into
+// ONE byte by pico_link_core::NowPlayingSettings::to_wire -- this module
+// stores and moves the byte, never interprets it. Own version byte, same
+// independent-versioning discipline as PL:S:1/PL:S:2.
+#define PL_PERSIST_NP_SETTINGS_VERSION 1u
+
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
 // independent-versioning discipline. Unlike the 1-byte PL:S:<i> records
@@ -502,6 +509,14 @@ static volatile bool s_abr_floor_write_enqueued;
 static bool s_abr_floor_loaded;
 static uint8_t s_abr_floor;
 
+// Bead pico-link-24wp.23: a SIXTH, independent staging slot -- the NOW
+// PLAYING settings (PL:S:4), same shape as s_abr_floor_pending above.
+static bool s_np_settings_pending;
+static uint8_t s_np_settings_pending_packed;
+static volatile bool s_np_settings_write_enqueued;
+static bool s_np_settings_loaded;
+static uint8_t s_np_settings;
+
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
 // forced-Release build (CMAKE_BUILD_TYPE unset -> NDEBUG defined) silently
@@ -639,6 +654,17 @@ void pl_persist_init(void) {
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_ABR_FLOOR, PL_PERSIST_ABR_FLOOR_VERSION, "abr floor", &floor)) {
             s_abr_floor_loaded = true;
             s_abr_floor = floor;
+        }
+    }
+
+    // --- Bead pico-link-24wp.23: load PL:S:4 (NOW PLAYING settings) the same
+    // way as PL:S:2 above -- a bad record just leaves s_np_settings_loaded
+    // false and core keeps its defaults. ---
+    {
+        uint8_t packed;
+        if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_NP_SETTINGS, PL_PERSIST_NP_SETTINGS_VERSION, "np settings", &packed)) {
+            s_np_settings_loaded = true;
+            s_np_settings = packed;
         }
     }
 
@@ -1517,6 +1543,16 @@ void pl_persist_service(void) {
             s_abr_floor_write_enqueued = false;
         }
     }
+    if (s_np_settings_pending && !s_np_settings_write_enqueued) {
+        // Bead pico-link-24wp.23: a user-initiated Settings write, same as
+        // the abr-floor block above -- no streaming re-check, it may skip
+        // audio rather than be deferred (Andreas: save at the moment of the
+        // pick, a little delay is fine).
+        s_np_settings_write_enqueued = true;
+        if (!pl_bt_enqueue_np_settings_write()) {
+            s_np_settings_write_enqueued = false;
+        }
+    }
 }
 
 // Bead pico-link-ryw.6. See persist.h's doc comment on
@@ -1940,6 +1976,43 @@ void pl_persist_execute_pending_abr_floor_write(void) {
     s_abr_floor = floor;
     pl_log("persist: wrote abr floor=%u\r\n", (unsigned)floor);
     s_abr_floor_write_enqueued = false;
+}
+
+// Bead pico-link-24wp.23. See persist.h's doc comment.
+bool pl_persist_boot_np_settings(uint8_t *packed) {
+    if (!s_np_settings_loaded) {
+        return false;
+    }
+    *packed = s_np_settings;
+    return true;
+}
+
+// Bead pico-link-24wp.23. See persist.h's doc comment.
+void pl_persist_request_np_settings(uint8_t packed) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_np_settings_pending_packed = packed;
+    s_np_settings_pending = true;
+    restore_interrupts(irq_state);
+}
+
+// Bead pico-link-24wp.23. See persist.h's doc comment.
+void pl_persist_execute_pending_np_settings_write(void) {
+    if (!s_np_settings_pending) {
+        s_np_settings_write_enqueued = false;
+        return;
+    }
+
+    uint8_t packed;
+    uint32_t irq_state = save_and_disable_interrupts();
+    packed = s_np_settings_pending_packed;
+    s_np_settings_pending = false;
+    restore_interrupts(irq_state);
+
+    pl_persist_store_u8_setting(PL_PERSIST_INDEX_NP_SETTINGS, PL_PERSIST_NP_SETTINGS_VERSION, packed);
+    s_np_settings_loaded = true;
+    s_np_settings = packed;
+    pl_log("persist: wrote np settings=0x%02x\r\n", (unsigned)packed);
+    s_np_settings_write_enqueued = false;
 }
 
 void pl_persist_request_urgent_flush(void) {

@@ -1,0 +1,102 @@
+//! Goldens for the idle now-playing view and the NOW PLAYING settings
+//! sub-page (bead pico-link-24wp.23), both panel sizes, committed under
+//! `idle-view-screenshots/`. A fresh render must match byte for byte; to
+//! bless an intended change run
+//! `UPDATE_FIXTURES=1 cargo test -p pico-link-core --test idle_view_fixtures`
+//! and inspect the PNGs ZOOMED before committing.
+//!
+//! The Home goldens (`home-screenshots/`) are frozen by this bead and stay
+//! covered by `home_screenshot_fixtures.rs`.
+
+#[path = "support/home_fixtures.rs"]
+#[allow(dead_code)]
+mod home_fixtures;
+
+use std::path::Path;
+
+use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+use pico_link_core::{App, NavIntent};
+
+const NAMES: [&str; 5] = ["idle_playing", "idle_paused", "idle_no_title", "idle_muted", "settings_now_playing"];
+
+fn np_put(msg: u8, body: &[u8]) -> Vec<u8> {
+    let mut v = vec![NP_PROTO, msg];
+    v.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(body);
+    v
+}
+fn np_s(text: &str) -> Vec<u8> {
+    let mut v = vec![u8::try_from(text.len()).unwrap()];
+    v.extend_from_slice(text.as_bytes());
+    v
+}
+
+/// `play`: 2 Playing, 3 Paused. `dur_ms == 0` = position unknown.
+fn feed(app: &mut App, title: &str, artist: &str, play: u8, pos_ms: u32, dur_ms: u32) {
+    let mut hello = 7u32.to_le_bytes().to_vec();
+    hello.extend(np_s("Mac"));
+    let mut track = 1u32.to_le_bytes().to_vec();
+    track.push(0);
+    track.extend(np_s(title));
+    track.extend(np_s(artist));
+    let mut state = 1u32.to_le_bytes().to_vec();
+    state.push(play);
+    state.extend(1000u16.to_le_bytes());
+    state.extend(pos_ms.to_le_bytes());
+    state.extend(dur_ms.to_le_bytes());
+    app.with_now_playing(|np, now| {
+        np.put(&np_put(MSG_HELLO, &hello), now).unwrap();
+        np.put(&np_put(MSG_TRACK, &track), now).unwrap();
+        np.put(&np_put(MSG_STATE, &state), now).unwrap();
+    });
+}
+
+fn idle_app(w: u32, h: u32, title: &str, artist: &str, play: u8, pos: u32, dur: u32) -> App {
+    let mut app = App::new(w, h);
+    feed(&mut app, title, artist, play, pos, dur);
+    app.set_idle_view(true);
+    app
+}
+
+fn generate(out_dir: &Path, w: u32, h: u32) {
+    std::fs::create_dir_all(out_dir).unwrap();
+    let t = "Everything In Its Right Place";
+    let mut app = idle_app(w, h, t, "Radiohead", 2, 83_000, 255_000);
+    home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[0]);
+    let mut app = idle_app(w, h, t, "Radiohead", 3, 83_000, 255_000);
+    home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[1]);
+    // No title: the artist is promoted to the title line; a stream has no bar.
+    let mut app = idle_app(w, h, "", "Radiohead", 2, 0, 0);
+    home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[2]);
+    let mut app = idle_app(w, h, t, "Radiohead", 2, 83_000, 255_000);
+    app.on_volume_changed(40, true, pico_link_core::VolumeSource::Host);
+    home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[3]);
+    // NOW PLAYING sub-page: Home menu -> Settings -> 5th row -> A.
+    let mut app = App::new(w, h);
+    feed(&mut app, t, "Radiohead", 2, 83_000, 255_000);
+    app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    assert_eq!(app.current_screen_title(), "Now playing");
+    home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
+}
+
+#[test]
+fn committed_idle_view_screenshots_match_a_fresh_render() {
+    let repo_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("idle-view-screenshots");
+    let update = std::env::var_os("UPDATE_FIXTURES").is_some();
+    let tmp_root = std::env::temp_dir().join(format!("pico-link-idle-view-fixtures-{}", std::process::id()));
+    let mut mismatches = Vec::new();
+    for (w, h, sub) in home_fixtures::PANELS {
+        let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
+        generate(&fresh_dir, w, h);
+        for name in NAMES {
+            let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
+            let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
+            if committed.ok().as_deref() != Some(fresh.as_slice()) {
+                mismatches.push(format!("{w}x{h}/{name}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp_root);
+    assert!(update || mismatches.is_empty(), "idle-view goldens differ: {mismatches:?}; see the module doc to regenerate");
+}
