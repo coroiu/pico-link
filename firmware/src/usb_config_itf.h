@@ -138,6 +138,9 @@ struct PlUi;
 #define PL_CFG_REQ_GET_LIBRARY    0x05
 #define PL_CFG_REQ_HOST_OP        0x06
 #define PL_CFG_REQ_GET_OP_STATUS  0x07
+// Bead pico-link-vu67.7: GET_BACKUP, IN, wValue = byte offset into the published
+// backup image (.planning/design/2026-12-06-backup-wire-protocol.md).
+#define PL_CFG_REQ_GET_BACKUP     0x09
 
 // Matches the DESIGN comment's name_len bound ("name bytes up to 16").
 #define PL_CONFIG_NAME_MAX 16
@@ -266,6 +269,14 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // read buffer without hardcoding core's per-record layout.
 #define PL_CFG_LIBRARY_MAX_LEN 1022
 
+// --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1086; 1536
+// leaves headroom, same as the library buffer) and the max length reported
+// via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
+// given a cap >= PL_CFG_BACKUP_MAX_LEN.
+#define PL_CONFIG_BACKUP_BUF_LEN 1536
+#define PL_CFG_BACKUP_MAX_LEN 1086
+
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
 
 // Shared OUT mailbox capacity for IMPORT_PRESET (0x01) and HOST_OP (0x06)
@@ -289,7 +300,7 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-#define PL_CFG_INFO_VERSION            2
+#define PL_CFG_INFO_VERSION            3
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -307,7 +318,10 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // documented in host_op.rs's module doc (SAVE_EFFECT=1 .. PARSE_APO=6) are
 // supported as of this bead; bit 0 is unused (there is no op 0).
 #define PL_CFG_OP_MASK \
-    ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6))
+    ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | \
+     /* ops 7-13 (scan/connect/forget/...) are deliberately NOT set here: a later bead owns them. */ \
+     /* bead pico-link-vu67.7: backup ops 14-20 (BACKUP_PREPARE .. RESTORE_STATUS). */ \
+     (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so
@@ -342,6 +356,9 @@ typedef struct __attribute__((packed)) {
     uint16_t mailbox_len;
     uint32_t op_mask;
     uint16_t library_max_len;
+    // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1086). ---
+    uint16_t backup_max_len;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -356,7 +373,7 @@ typedef struct __attribute__((packed)) {
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 51, "pl_cfg_info_wire_t size changed -- update fixtures/telemetry/info-v2.bin");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 53, "pl_cfg_info_wire_t size changed -- info_ver 3 is 51 (v2) + u16 backup_max_len");
 
 // Returns the TinyUSB class driver for ITF_NUM_CONFIG, for
 // usb_reset.c's usbd_app_driver_get_cb to return alongside resetd.
