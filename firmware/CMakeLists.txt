@@ -367,10 +367,41 @@ add_executable(pico_link
     # Compiled unconditionally, NOT gated on PL_DEBUG_REMOTE: the whole
     # point of this transport is that it exists in release builds.
     src/usb_config_itf.c
+    # Bead pico-link-24wp.19: iface 7 now-playing class driver, see usb_np_itf.h.
+    src/usb_np_itf.c
+    # Bead pico-link-24wp.9: PSRAM (QMI CS1) bring-up + fixed art region
+    # table, see psram.h. Compiled unconditionally on both boards (same part
+    # on GPIO47). Init is called from main() before tusb_init.
+    src/psram.c
 )
 
 if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
+endif()
+
+# Bead pico-link-24wp.9: PSRAM hardware bring-up test hook (design
+# .planning/design/2026-12-06-psram-bringup.md T2-T4). OFF in normal builds;
+# adds the "PSRAM TEST|BENCH|FLASH|STRESS" console commands, so it needs the
+# debug console.
+# Bead pico-link-24wp.19: hardware-test hook ONLY. Non-zero makes the poll tell
+# core it wants art of this size at boot (the renderer, bead 24wp.24, owns this
+# call in real builds). Ignored when PSRAM is unusable.
+set(PL_NP_TEST_ART_W 0 CACHE STRING "now-playing test: wanted art width at boot (0 = off)")
+set(PL_NP_TEST_ART_H 0 CACHE STRING "now-playing test: wanted art height at boot (0 = off)")
+target_compile_definitions(pico_link PRIVATE PL_NP_TEST_ART_W=${PL_NP_TEST_ART_W} PL_NP_TEST_ART_H=${PL_NP_TEST_ART_H})
+
+option(PL_PSRAM_TEST "Build the PSRAM bring-up test commands (needs PL_DEBUG_REMOTE=ON)" OFF)
+# T5: pretend the PSRAM ID check failed, to exercise the art-disabled path.
+option(PL_PSRAM_FORCE_FAIL "Force PSRAM init to fail (T5 failure-path test)" OFF)
+if(PL_PSRAM_TEST)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_PSRAM_TEST=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_sources(pico_link PRIVATE src/psram_test.c)
+    target_compile_definitions(pico_link PRIVATE PL_PSRAM_TEST=1)
+endif()
+if(PL_PSRAM_FORCE_FAIL)
+    target_compile_definitions(pico_link PRIVATE PL_PSRAM_FORCE_FAIL=1)
 endif()
 
 if(PICO_BOARD STREQUAL "pico_link_hw")
@@ -604,6 +635,7 @@ target_compile_definitions(pico_link PRIVATE PL_FW_VERSION_STRING="${PL_FW_VERSI
 
 target_link_libraries(pico_link
     pico_stdlib
+    pico_rand
     # Bead pico-link-ryw.1: dsp.c's pl_dsp_rt_core1_init() calls the CMSIS
     # core intrinsics __get_FPSCR/__set_FPSCR (via RP2350.h) directly --
     # nothing else in this codebase has needed CMSIS's own headers before
@@ -687,6 +719,18 @@ add_custom_command(TARGET pico_link POST_BUILD
         -DLDAC_ARCHIVE=$<TARGET_FILE:pl_ldac_enc>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_ldac_not_in_flash.cmake
     COMMENT "pico-link-nli.9: verifying libldac is not resident in flash"
+    VERBATIM
+)
+
+# Bead pico-link-24wp.9, design sec 4 task 3: the PSRAM QMI direct-mode code
+# must run from SRAM (direct mode turns XIP off). Name-prefix check, same
+# approach as the DSP check below.
+add_custom_command(TARGET pico_link POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        -DELF_FILE=$<TARGET_FILE:pico_link>
+        -DNM=${CMAKE_NM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_psram_not_in_flash.cmake
+    COMMENT "pico-link-24wp.9: verifying PSRAM direct-mode code is not resident in flash"
     VERBATIM
 )
 

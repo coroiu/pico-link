@@ -78,9 +78,13 @@ static const tusb_desc_device_t usbd_desc_device = {
     // pico-link-ryw.12: "bump bcdDevice ... so hosts drop cached
     // descriptors"), then 0x0102 -> 0x0103 for the BOS/MS OS 2.0 addition
     // (bead pico-link-ycm2.3, same reasoning: a cached pre-BOS devnode must
-    // not be reused). PID deliberately NOT bumped -- see
+    // not be reused), then 0x0103 -> 0x0104 for the Pico Link Now Playing
+    // interface 7 and its third MS OS 2.0 function subset (bead
+    // pico-link-24wp.19: Windows only re-reads MS OS 2.0 on a new bcdDevice,
+    // else WinUSB never binds iface 7 on a PC that saw the old descriptor).
+    // PID deliberately NOT bumped -- see
     // .planning/design/2026-09-02-media-keys.md section 2.5.
-    .bcdDevice = 0x0103,
+    .bcdDevice = 0x0104,
     .iManufacturer = STRID_MANUFACTURER,
     .iProduct = STRID_PRODUCT,
     .iSerialNumber = STRID_SERIAL,
@@ -101,7 +105,8 @@ const uint8_t *tud_descriptor_device_cb(void) {
     + TUD_CDC_DESC_LEN \
     + TUD_RPI_RESET_DESC_LEN \
     + TUD_HID_DESC_LEN \
-    + TUD_PL_CONFIG_DESC_LEN)
+    + TUD_PL_CONFIG_DESC_LEN \
+    + TUD_PL_NP_DESC_LEN)
 
 // HID consumer-control report descriptor -- single 16-bit usage field, no
 // report ID (TinyUSB's stock consumer-control template). Covers play/pause
@@ -166,6 +171,8 @@ static const uint8_t usbd_desc_cfg[] = {
     // see usb_config_itf.h). MUST stay last -- appended after every other
     // interface, same append-only rule ITF_NUM_HID followed for RESET.
     TUD_PL_CONFIG_DESCRIPTOR(ITF_NUM_CONFIG, STRID_CONFIG)
+
+    TUD_PL_NP_DESCRIPTOR(ITF_NUM_NOWPLAYING, STRID_NOWPLAYING)
 };
 
 _Static_assert(sizeof(usbd_desc_cfg) == USBD_DESC_LEN,
@@ -206,8 +213,8 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
 #define PL_MS_OS_20_COMPATID_LEN      0x0014 // header(4) + "WINUSB"(8) + sub-compatible(8)
 #define PL_MS_OS_20_REGPROP_LEN       0x0084 // header(8) + name "DeviceInterfaceGUIDs\0"(42) + datalen(2) + data(80)
 #define PL_MS_OS_20_FUNC_SUBSET_LEN   (0x0008 + PL_MS_OS_20_COMPATID_LEN + PL_MS_OS_20_REGPROP_LEN) // 160
-#define PL_MS_OS_20_CONFIG_SUBSET_LEN (0x0008 + 2 * PL_MS_OS_20_FUNC_SUBSET_LEN) // 328
-#define PL_MS_OS_20_DESC_LEN          (0x000A + PL_MS_OS_20_CONFIG_SUBSET_LEN)   // 338
+#define PL_MS_OS_20_CONFIG_SUBSET_LEN (0x0008 + 3 * PL_MS_OS_20_FUNC_SUBSET_LEN) // 488
+#define PL_MS_OS_20_DESC_LEN          (0x000A + PL_MS_OS_20_CONFIG_SUBSET_LEN)   // 498
 
 // Sized by the initializer list (same discipline as usbd_desc_cfg above):
 // a mismatch between this macro arithmetic and the literal byte sequence
@@ -267,6 +274,21 @@ static const uint8_t desc_ms_os_20[] = {
     '1', 0x00, 'D', 0x00, 'A', 0x00, '5', 0x00, '-', 0x00, '4', 0x00, 'E', 0x00, 'A', 0x00, 'B', 0x00, '-', 0x00,
     '8', 0x00, '8', 0x00, 'D', 0x00, '4', 0x00, '-', 0x00, '9', 0x00, '5', 0x00, '1', 0x00, '7', 0x00, '1', 0x00,
     '9', 0x00, '1', 0x00, 'C', 0x00, 'E', 0x00, '6', 0x00, 'D', 0x00, '4', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+
+    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION),
+    ITF_NUM_NOWPLAYING, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_FUNC_SUBSET_LEN),
+    U16_TO_U8S_LE(PL_MS_OS_20_COMPATID_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID),
+    'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    U16_TO_U8S_LE(PL_MS_OS_20_REGPROP_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_REG_PROPERTY),
+    U16_TO_U8S_LE(0x0007), U16_TO_U8S_LE(0x002A),
+    'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00, 'n', 0x00, 't', 0x00, 'e', 0x00,
+    'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00, 'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00, 0x00,
+    U16_TO_U8S_LE(0x0050),
+    '{', 0x00, '5', 0x00, 'C', 0x00, '2', 0x00, 'F', 0x00, '7', 0x00, 'A', 0x00, '4', 0x00, 'E', 0x00, '-', 0x00,
+    '9', 0x00, 'B', 0x00, '3', 0x00, '1', 0x00, '-', 0x00, '4', 0x00, 'D', 0x00, '8', 0x00, 'A', 0x00, '-', 0x00,
+    'B', 0x00, '6', 0x00, '0', 0x00, 'E', 0x00, '-', 0x00, '2', 0x00, 'A', 0x00, '7', 0x00, 'F', 0x00, '1', 0x00,
+    'C', 0x00, '8', 0x00, '3', 0x00, 'D', 0x00, '4', 0x00, 'E', 0x00, '9', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
 _Static_assert(sizeof(desc_ms_os_20) == PL_MS_OS_20_DESC_LEN,
@@ -339,6 +361,7 @@ static const char *const usbd_desc_str[STRID_COUNT] = {
     [STRID_RESET] = "Reset",
     [STRID_HID] = "Pico Link Media Keys",
     [STRID_CONFIG] = "Pico Link Config",
+    [STRID_NOWPLAYING] = "Pico Link Now Playing",
 };
 
 const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
