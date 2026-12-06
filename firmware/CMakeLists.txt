@@ -301,12 +301,19 @@ add_custom_command(
 )
 add_custom_target(pl_ldac_enc_sram ALL DEPENDS ${PL_LDAC_SRAM_STAMP})
 
+if(PL_BOARD_HAS_CYW43)
+    set(PL_BT_TRANSPORT_SRC src/bt_transport_cyw43.c)
+else()
+    set(PL_BT_TRANSPORT_SRC src/bt_transport_esp32.c)
+endif()
+
 add_executable(pico_link
     src/main.c
     src/st7789.c
     src/input.c
     src/quadrature.c
     src/bt.c
+    ${PL_BT_TRANSPORT_SRC}
     src/a2dp.c
     src/codec_table.c
     src/codec_sbc.c

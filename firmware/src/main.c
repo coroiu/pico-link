@@ -24,16 +24,7 @@
 #include "pico/stdlib.h"
 
 #include "board.h"
-#if PL_BOARD_HAS_CYW43
-#include "pico/cyw43_arch.h"
-#elif !defined(PL_DIAG_SKIP_BT)
-// The Bluetooth path below starts with cyw43_arch_init(). A board without a
-// CYW43 (PICO_BOARD=pico_link_hw) must never reach it: on that board the Pico
-// 2 W radio pins (GPIO23/24/25/29) are an encoder line, two buttons and the
-// LCD chip select. firmware/CMakeLists.txt forces PL_DIAG_SKIP_BT for such
-// boards; this catches any build that gets around that.
-#error "This board has no CYW43 radio: build with PL_DIAG_SKIP_BT (CMake forces it for PICO_BOARD=pico_link_hw)"
-#endif
+#include "bt_transport.h"
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -138,6 +129,10 @@ int main(void) {
         pl_log("log-ring: recovered %lu unread byte(s) from the previous session (warm reset)\r\n",
                (unsigned long)pl_log_ring_recovered_backlog_bytes());
     }
+
+#ifndef PL_DIAG_SKIP_BT
+    pl_bt_transport_early();
+#endif
 
     // Bead pico-link-24wp.9: PSRAM bring-up. MUST be here: nothing else is
     // running yet (no USB/radio IRQs, core1 not launched, no flash writes)
@@ -472,13 +467,11 @@ int main(void) {
     // either) rather than inventing a different core split, per this
     // bead's 15-minute precondition.
 #ifndef PL_DIAG_SKIP_BT
-    if (cyw43_arch_init()) {
-        pl_log("cyw43_arch_init FAILED -- halting\r\n");
+    if (!pl_bt_transport_init()) {
         while (true) {
             tight_loop_contents();
         }
     }
-    pl_log("cyw43_arch_init OK\r\n");
 
     pl_bt_init(ui);
 
@@ -571,11 +564,7 @@ int main(void) {
     pl_log("pl_a2dp_launch_core1 OK -- LDAC encoder running on core1\r\n");
 #endif
 #else
-#if PL_BOARD_HAS_CYW43
-    pl_log("PL_DIAG_SKIP_BT set -- skipping cyw43_arch_init/pl_bt_init\r\n");
-#else
-    pl_log("no CYW43 on this board -- Bluetooth (ESP32 HCI) not implemented, BT skipped\r\n");
-#endif
+    pl_log("PL_DIAG_SKIP_BT set -- skipping BT transport init/pl_bt_init\r\n");
 #endif
 
     // Bead pico-link-ufh: arm the hardware watchdog + software supervisor.
