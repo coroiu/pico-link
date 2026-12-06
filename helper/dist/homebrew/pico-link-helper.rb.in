@@ -1,0 +1,43 @@
+# Rendered by render-formula.sh from pico-link-helper.rb.in. Do not edit the rendered copy by hand.
+class PicoLinkHelper < Formula
+  desc "Now-playing helper for the Pico Link USB-to-Bluetooth audio dongle"
+  homepage "https://github.com/coroiu/pico-link"
+  url "@URL@"
+  sha256 "@SHA256@"
+  license "PolyForm-Noncommercial-1.0.0"
+
+  depends_on :macos
+
+  def install
+    bin.install "bin/pico-link-helper"
+    # The helper looks for libexec/mediaremote-adapter next to its (symlink-resolved) binary.
+    libexec.install "libexec/mediaremote-adapter"
+    prefix.install "LICENSE.md", "NOTICE", "THIRD_PARTY_LICENSES"
+  end
+
+  service do
+    run [opt_bin/"pico-link-helper", "run"]
+    keep_alive successful_exit: false
+    log_path var/"log/pico-link-helper.log"
+    error_log_path var/"log/pico-link-helper.log"
+  end
+
+  def caveats
+    <<~EOS
+      Start the helper now and at every login:
+        brew services start pico-link-helper
+
+      Check on it:
+        pico-link-helper status
+      Log: #{var}/log/pico-link-helper.log
+
+      The first time it falls back to AppleScript, macOS asks once for Automation
+      permission (System Settings > Privacy & Security > Automation). Most users
+      never see this prompt.
+    EOS
+  end
+
+  test do
+    assert_match "pico-link-helper #{version}", shell_output("#{bin}/pico-link-helper --version")
+  end
+end

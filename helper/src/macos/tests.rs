@@ -206,9 +206,19 @@ fn playing_app_beats_paused_app_and_stopped_is_none() {
 
 #[test]
 fn adapter_lookup_order_is_env_then_libexec_then_app_support() {
-    let c = adapter_candidates(Some("/env/dir"), Some(Path::new("/opt/pl/bin/pico-link-helper")), Some("/Users/a"));
+    let c = adapter_candidates(Some("/env/dir"), Some(Path::new("/opt/pl/bin/pico-link-helper")), None, Some("/Users/a"));
     assert_eq!(c, vec![PathBuf::from("/env/dir"), PathBuf::from("/opt/pl/bin/../libexec/mediaremote-adapter"), PathBuf::from("/Users/a/Library/Application Support/pico-link-helper/mediaremote-adapter")]);
-    assert_eq!(adapter_candidates(None, None, None), Vec::<PathBuf>::new());
+    assert_eq!(adapter_candidates(None, None, None, None), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn adapter_lookup_includes_symlink_resolved_cellar_libexec() {
+    let link = Path::new("/opt/homebrew/bin/pico-link-helper");
+    let real = Path::new("/opt/homebrew/Cellar/pico-link-helper/0.1.0/bin/pico-link-helper");
+    let c = adapter_candidates(None, Some(link), Some(real), None);
+    assert_eq!(c, vec![PathBuf::from("/opt/homebrew/bin/../libexec/mediaremote-adapter"), PathBuf::from("/opt/homebrew/Cellar/pico-link-helper/0.1.0/bin/../libexec/mediaremote-adapter")]);
+    // Same path: no duplicate candidate.
+    assert_eq!(adapter_candidates(None, Some(link), Some(link), None).len(), 1);
 }
 
 #[test]

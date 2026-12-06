@@ -125,8 +125,11 @@ pub fn libexec_adapter_dir(exe: &Path) -> Option<PathBuf> {
 /// Adapter directories in lookup order: env override, then next to the
 /// binary, then App Support (developer install).
 #[must_use]
-pub fn adapter_candidates(dir_override: Option<&str>, exe: Option<&Path>, home: Option<&str>) -> Vec<PathBuf> {
-    dir_override.map(PathBuf::from).into_iter().chain(exe.and_then(libexec_adapter_dir)).chain(default_adapter_dir(home)).collect()
+pub fn adapter_candidates(dir_override: Option<&str>, exe: Option<&Path>, real_exe: Option<&Path>, home: Option<&str>) -> Vec<PathBuf> {
+    let beside = exe.and_then(libexec_adapter_dir);
+    // A package manager's bin/ symlink (brew) points into a Cellar that holds libexec/; only the resolved path sees it.
+    let resolved = real_exe.filter(|r| Some(*r) != exe).and_then(libexec_adapter_dir);
+    dir_override.map(PathBuf::from).into_iter().chain(beside).chain(resolved).chain(default_adapter_dir(home)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +146,7 @@ pub struct Selection {
 /// Pick the layer. `force` is `PICO_LINK_MAC_LAYER` (`mediaremote` |
 /// `osascript`), `dir_override` is `PICO_LINK_MRA_DIR`.
 pub fn select(runner: &mut dyn Runner, force: Option<&str>, dir_override: Option<&str>, home: Option<&str>) -> (Selection, Option<AdapterPaths>) {
-    select_in(runner, force, &adapter_candidates(dir_override, None, home))
+    select_in(runner, force, &adapter_candidates(dir_override, None, None, home))
 }
 
 /// [`select`] over an explicit ordered candidate list: the first directory
@@ -221,7 +224,9 @@ impl MacSource {
     pub fn from_env() -> Self {
         let mut runner = SystemRunner;
         let exe = std::env::current_exe().ok();
-        let cands = adapter_candidates(std::env::var(ENV_DIR).ok().as_deref(), exe.as_deref(), std::env::var("HOME").ok().as_deref());
+        // Canonicalized ONLY for the libexec lookup; autostart keeps the unresolved path.
+        let real = exe.as_deref().and_then(|e| e.canonicalize().ok());
+        let cands = adapter_candidates(std::env::var(ENV_DIR).ok().as_deref(), exe.as_deref(), real.as_deref(), std::env::var("HOME").ok().as_deref());
         let (sel, paths) = select_in(&mut runner, std::env::var(ENV_FORCE).ok().as_deref(), &cands);
         eprintln!("macos source: {}", sel.reason);
         let start = Instant::now();
