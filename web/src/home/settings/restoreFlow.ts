@@ -60,6 +60,11 @@ export function isUpToDate(plan: RestorePlanSummary): boolean {
 }
 
 /** Same counts and per-device decisions (the silent re-plan equality test). Tokens are expected to differ. */
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Same counts, decisions, device names and needs-pairing names (effect names come from the one held file, so counts decide their tags). Tokens differ. */
 export function plansEqual(a: RestorePlanSummary, b: RestorePlanSummary): boolean {
   const x = a.plan;
   const y = b.plan;
@@ -72,7 +77,13 @@ export function plansEqual(a: RestorePlanSummary, b: RestorePlanSummary): boolea
     x.devicesNeedPairing === y.devicesNeedPairing &&
     x.skippedUnknown === y.skippedUnknown &&
     x.deviceDecisions.length === y.deviceDecisions.length &&
-    x.deviceDecisions.every((d, i) => d === y.deviceDecisions[i])
+    x.deviceDecisions.every((d, i) => d === y.deviceDecisions[i]) &&
+    // The user-visible review: same needs-pairing names, same device names.
+    sameList(a.needPairing, b.needPairing) &&
+    sameList(
+      a.devices.map((d) => d.name),
+      b.devices.map((d) => d.name),
+    )
   );
 }
 

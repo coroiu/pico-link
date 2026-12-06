@@ -82,7 +82,8 @@ export class BackupController {
   }
 
   private syncUnloadGuard(): void {
-    if (this.flow.getSnapshot().kind === "applying") {
+    const k = this.flow.getSnapshot().kind;
+    if (k === "applying" || k === "backingUp") {
       if (!this.unloadAttached) {
         this.target?.addEventListener("beforeunload", this.onBeforeUnload as EventListener);
         this.unloadAttached = true;

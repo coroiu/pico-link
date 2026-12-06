@@ -24,6 +24,8 @@ interface TopBarProps {
  */
 export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
   const compact = useIsCompact();
+  // The mini strip + USB chip + volume cluster need ~820px next to the tabs; below that the volume cluster must win.
+  const roomForMini = !useIsCompact(820);
   const link = connected && (snapshot?.linkConnected ?? false);
   const vol = snapshot ? chromeVolumeText(snapshot) : { text: "", warn: false };
 
@@ -36,7 +38,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
       <div className="whitespace-nowrap font-bold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
         Pico Link
       </div>
-      <nav className="flex h-full gap-1" role="tablist">
+      <nav className="flex h-full min-w-0 gap-1" role="tablist">
         <button
           role="tab"
           aria-selected={tab === "home"}
@@ -76,7 +78,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
         </button>
       </nav>
       <div className="flex-1" />
-      {tab !== "home" && connected ? mini : null}
+      {tab !== "home" && connected && roomForMini ? mini : null}
       {!compact ? (
         <span
           className={`whitespace-nowrap rounded-full border border-border px-2.5 py-0.5 text-xs font-semibold ${connected ? "text-foreground" : "text-muted-foreground"}`}
@@ -85,7 +87,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           {usbLabel}
         </span>
       ) : null}
-      <div className="flex items-center font-bold" style={{ gap: compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
+      <div className="flex shrink-0 items-center font-bold" style={{ gap: compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
         <span className={`tabular-nums ${vol.warn ? "text-warning" : ""}`} data-testid="chrome-volume">
           {vol.text}
         </span>

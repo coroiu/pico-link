@@ -142,6 +142,17 @@ describe("confirm", () => {
     expect(s.target.addEventListener).toHaveBeenCalledWith("beforeunload", expect.any(Function));
     expect(s.target.removeEventListener).toHaveBeenCalledWith("beforeunload", expect.any(Function));
   });
+  it("beforeunload guard is attached during the backing-up step too", async () => {
+    const dev = fakeDevice({ restoreStatuses: [DONE] });
+    const s = await setup(dev);
+    await s.c.loadFile(await file());
+    const seen: string[] = [];
+    s.flow.subscribe(() => seen.push(kind(s)));
+    await s.c.confirm(true);
+    expect(seen).toContain("backingUp");
+    expect(s.target.addEventListener).toHaveBeenCalledTimes(1); // attached at backingUp, kept through applying
+    expect(s.target.removeEventListener).toHaveBeenCalledTimes(1);
+  });
   it("transport failure mid-apply -> failed(during)", async () => {
     const dev = fakeDevice({ restoreStatuses: [Uint8Array.of(3, 1, 7, 0, 0, 0)] });
     const s = await setup(dev);

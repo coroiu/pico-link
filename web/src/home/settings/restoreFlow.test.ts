@@ -34,6 +34,9 @@ describe("selectors", () => {
     expect(plansEqual(plan, summaryOf(planPayload({ ...base, token: 7 })))).toBe(true);
     expect(plansEqual(plan, summaryOf(planPayload({ ...base, decisions: [1, 3] })))).toBe(false);
     expect(plansEqual(plan, summaryOf(planPayload({ ...base, settings: 2 })))).toBe(false);
+    // user-visible names / needs-pairing names must match too
+    expect(plansEqual(plan, summaryOf(planPayload(base), ["XM5", "Other"]))).toBe(false);
+    expect(plansEqual(plan, { ...plan, needPairing: ["XM5"] })).toBe(false);
   });
   it("effectTags tags by name against the library and falls back when tallies disagree", () => {
     expect(effectTags(["Warm", "Bright"], ["Warm"], plan)).toEqual([
