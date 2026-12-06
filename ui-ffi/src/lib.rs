@@ -7274,4 +7274,195 @@ mod tests {
             pl_ui_destroy(ui);
         }
     }
+
+    // --- Bead pico-link-murp: a faithful model of firmware/src/main.c's
+    // blit gating (display_on && (dirty || forced), band blit of rects[0],
+    // nothing reaches the panel while Off). `panel` is what the glass shows. ---
+
+    const PW: usize = 240;
+
+    struct FwSim {
+        ui: *mut PlUi,
+        panel: Vec<u16>,
+        t_s: u64,
+        blits: Vec<(u16, u16, bool)>, // (y, h, full)
+    }
+
+    impl FwSim {
+        fn new() -> Self {
+            let len = PW * PW * 2 + PL_UI_HEAP_NONFB_MIN;
+            let ui = pl_ui_create(PW as u32, PW as u32, test_arena(), len);
+            assert!(!ui.is_null());
+            Self { ui, panel: vec![0xBEEF; PW * PW], t_s: 0, blits: Vec::new() }
+        }
+
+        /// One superloop iteration: tick, display power, dirty gate, render, blit.
+        fn frame(&mut self, now_us: u64, keep_lease: bool) {
+            unsafe {
+                pl_ui_tick(self.ui, now_us);
+                if keep_lease {
+                    pl_ui_np_touch(self.ui);
+                }
+                let display_on = pl_ui_display_power(self.ui) != PlDisplayPower::Off;
+                if display_on && pl_ui_dirty(self.ui) {
+                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null() };
+                    pl_ui_render_ex(self.ui, &mut out);
+                    if out.rect_count > 0 {
+                        let r = &*out.rects;
+                        let px = core::slice::from_raw_parts(out.px, out.px_len);
+                        let (y, h) = (r.y as usize, r.h as usize);
+                        self.panel[y * PW..(y + h) * PW].copy_from_slice(&px[y * PW..(y + h) * PW]);
+                        self.blits.push((r.y, r.h, h == PW));
+                    }
+                }
+            }
+        }
+
+        fn run_to(&mut self, to_s: u64, keep_lease: bool) {
+            while self.t_s < to_s {
+                self.t_s += 1;
+                self.frame(self.t_s * SEC, keep_lease);
+            }
+        }
+
+        /// Pixels the panel shows wrongly versus the core framebuffer.
+        fn mismatched_rows(&self) -> usize {
+            unsafe {
+                let fb = (*self.ui).app.framebuffer_raw().to_vec();
+                (0..PW).filter(|&y| fb[y * PW..(y + 1) * PW] != self.panel[y * PW..(y + 1) * PW]).count()
+            }
+        }
+    }
+
+    #[test]
+    fn murp_view_takeover_from_home_reaches_the_panel_whole() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            np_start_playing(sim.ui);
+            sim.run_to(40, true);
+            assert!((*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "panel must show the whole view, not just the progress band");
+            assert!(sim.blits.iter().any(|b| b.2), "a full-panel blit must have happened at takeover");
+        }
+    }
+
+    #[test]
+    fn murp_view_takeover_from_screensaver_off_reaches_the_panel_whole() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            sim.run_to(65, true); // nothing plays: normal screensaver, Off
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::Off);
+            np_start_playing(sim.ui);
+            sim.run_to(70, true);
+            assert!((*sim.ui).app.idle_view_active());
+            sim.run_to(75, true);
+            assert_eq!(sim.mismatched_rows(), 0);
+        }
+    }
+
+    #[test]
+    fn murp_view_exit_to_home_and_wake_from_asleep_repaint_the_whole_panel() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            np_start_playing(sim.ui);
+            sim.run_to(40, true);
+            assert!((*sim.ui).app.idle_view_active());
+            // Input wakes to Home.
+            let intents = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+            pl_ui_input(sim.ui, intents.as_ptr(), intents.len());
+            sim.run_to(42, true);
+            assert!(!(*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "view exit must repaint Home fully");
+            // Home -> screensaver (Off) -> wake.
+            np_put(sim.ui, "put-clear.bin");
+            sim.run_to(120, false);
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::Off);
+            pl_ui_input(sim.ui, intents.as_ptr(), intents.len());
+            sim.run_to(122, false);
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::On);
+            assert_eq!(sim.mismatched_rows(), 0, "wake from Asleep must repaint the whole panel");
+        }
+    }
+
+    /// What `np_send.py --track T A --heartbeat N` puts on the wire: unknown
+    /// duration (0), position advancing, one state message per second.
+    #[test]
+    fn murp_np_send_heartbeat_with_unknown_duration_paints_text_on_the_panel() {
+        fn put(ui: *mut PlUi, b: &[u8]) {
+            let mut a = PlNpAction::default();
+            assert_eq!(unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) }, 0);
+        }
+        let hello = np_fx("put-hello.bin");
+        let track: Vec<u8> = hex("010212007f39156b000548656c6c6f06417274697374");
+        let state = |pos_s: u32| -> Vec<u8> {
+            let mut v = hex("01030f007f39156b02e803");
+            v.extend_from_slice(&(pos_s * 1000).to_le_bytes());
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v
+        };
+        fn hex(s: &str) -> Vec<u8> {
+            (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+        }
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, false);
+            put(sim.ui, &hello);
+            put(sim.ui, &track);
+            put(sim.ui, &state(0));
+            for s in 1..=60u32 {
+                sim.t_s = u64::from(s);
+                sim.frame(u64::from(s) * SEC, false);
+                put(sim.ui, &state(s));
+            }
+            assert!((*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "panel must equal framebuffer");
+            let bg = sim.panel[0];
+            let text_px = sim.panel[..140 * PW].iter().filter(|&&p| p != bg).count();
+            assert!(text_px > 200, "heading/title/artist must be on the panel, got {text_px} non-bg px");
+        }
+    }
+
+    /// Invariant fuzz: whenever the panel is lit and nothing is dirty, the
+    /// glass must equal the framebuffer, through random helper/input/time
+    /// sequences (deterministic LCG).
+    #[test]
+    fn murp_lit_and_clean_panel_always_equals_the_framebuffer() {
+        let files = ["put-hello.bin", "put-track.bin", "put-track-utf8.bin", "put-state-playing.bin", "put-state-paused.bin", "put-clear.bin"];
+        for seed in 1..40u64 {
+            let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = move || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+            let mut sim = FwSim::new();
+            let mut now = 0u64;
+            for step in 0..400 {
+                match next() % 6 {
+                    0 | 1 => {
+                        let f = files[(next() % files.len() as u64) as usize];
+                        unsafe { np_put(sim.ui, f) };
+                    }
+                    2 => unsafe {
+                        let i = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+                        pl_ui_input(sim.ui, i.as_ptr(), i.len());
+                    },
+                    _ => {}
+                }
+                now += [100_000, 1_000_000, 5_000_000, 35_000_000][(next() % 4) as usize];
+                unsafe { pl_ui_np_touch(sim.ui) };
+                sim.frame(now, false);
+                unsafe {
+                    let lit = pl_ui_display_power(sim.ui) != PlDisplayPower::Off;
+                    if lit && !pl_ui_dirty(sim.ui) {
+                        assert_eq!(sim.mismatched_rows(), 0, "seed {seed} step {step} t={now} view={}", (*sim.ui).app.idle_view_active());
+                    }
+                }
+            }
+        }
+    }
 }

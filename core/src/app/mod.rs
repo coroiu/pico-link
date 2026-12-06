@@ -1190,6 +1190,13 @@ impl App {
         }
     }
 
+    /// The framebuffer as raw RGB565, without rendering (test/inspection aid).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn framebuffer_raw(&self) -> &[u16] {
+        self.framebuffer.as_raw_u16()
+    }
+
     /// What the idle view should draw right now, or `None` if the model has
     /// nothing to show.
     fn idle_view_content(&self, now: Instant) -> Option<crate::render::idle_view::IdleViewContent> {
