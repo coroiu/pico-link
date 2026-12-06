@@ -193,6 +193,13 @@ pub struct App {
     /// reason (the Settings screen and its pickers are pushed
     /// `Action::PushView` closures with no path back to `App`).
     display_settings: Rc<RefCell<DisplaySettingsState>>,
+    /// `true` while the idle now-playing view owns the panel (bead
+    /// `pico-link-24wp.23`); set by [`App::set_idle_view`] from
+    /// `IdlePolicy::in_view`. [`App::render`] then bypasses the navigator.
+    idle_view_active: bool,
+    /// The last painted `(static, progress)` keys of the idle view; `None`
+    /// forces a full repaint.
+    idle_view_keys: Option<(crate::render::PaintKey, crate::render::PaintKey)>,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -438,6 +445,8 @@ impl App {
             wizard_phase,
             home_face,
             display_settings,
+            idle_view_active: false,
+            idle_view_keys: None,
             cushion_policy,
             abr_floor,
             presets,
@@ -511,6 +520,40 @@ impl App {
         if state.save_pending {
             state.save_pending = false;
             Some(state.current)
+        } else {
+            None
+        }
+    }
+
+    /// The live NOW PLAYING settings group (bead `pico-link-24wp.23`).
+    #[must_use]
+    pub fn now_playing_settings(&self) -> crate::np_settings::NowPlayingSettings {
+        self.display_settings.borrow().np
+    }
+
+    /// Seeds the NOW PLAYING settings from the boot load (never marks a
+    /// save, same discipline as [`App::set_display_settings`]).
+    pub fn set_now_playing_settings(&mut self, settings: crate::np_settings::NowPlayingSettings) {
+        self.display_settings.borrow_mut().np = settings;
+        self.mark_model_changed();
+    }
+
+    /// Test seam: what a Settings pick does (set + stage a save).
+    #[doc(hidden)]
+    pub fn request_now_playing_settings_for_test(&mut self, settings: crate::np_settings::NowPlayingSettings) {
+        let mut state = self.display_settings.borrow_mut();
+        state.np = settings;
+        state.np_save_pending = true;
+    }
+
+    /// Drains the NOW PLAYING "persist" latch -- `Some` at most once per
+    /// user pick, consumed by `ui-ffi`'s `pl_ui_poll_command` and the
+    /// emulator's storage adapter. A user-initiated write: never deferred.
+    pub fn take_now_playing_settings_to_save(&mut self) -> Option<crate::np_settings::NowPlayingSettings> {
+        let mut state = self.display_settings.borrow_mut();
+        if state.np_save_pending {
+            state.np_save_pending = false;
+            Some(state.np)
         } else {
             None
         }
@@ -1092,6 +1135,7 @@ impl App {
     /// nothing dirty and skip repainting entirely.
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.idle_view_keys = None;
         self.navigator.force_full_damage();
     }
 
@@ -1114,6 +1158,9 @@ impl App {
     /// never fail to draw). The `expect` exists only because
     /// `Result::expect` is how that's asserted at the call site.
     pub fn render(&mut self) -> RenderOutput<'_> {
+        if self.idle_view_active {
+            return self.render_idle_view();
+        }
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
         self.navigator.sync_top(&ctx);
         let damage = self
@@ -1121,6 +1168,71 @@ impl App {
             .render(&ctx, &mut self.framebuffer)
             .expect("core DrawTarget is Infallible");
         self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
+        self.dirty = false;
+        RenderOutput { framebuffer: &self.framebuffer, damage }
+    }
+}
+
+impl App {
+    /// Tells the app whether the idle now-playing view owns the panel
+    /// (`IdlePolicy::in_view`, applied by `pl_ui_tick`). Entering forces a
+    /// full paint; leaving forces the navigator's full repaint, since the
+    /// framebuffer no longer holds its pixels.
+    pub fn set_idle_view(&mut self, active: bool) {
+        if active == self.idle_view_active {
+            return;
+        }
+        self.idle_view_active = active;
+        self.idle_view_keys = None;
+        self.dirty = true;
+        if !active {
+            self.navigator.force_full_damage();
+        }
+    }
+
+    /// What the idle view should draw right now, or `None` if the model has
+    /// nothing to show.
+    fn idle_view_content(&self, now: Instant) -> Option<crate::render::idle_view::IdleViewContent> {
+        let model = self.model.borrow();
+        let np = &model.now_playing;
+        let (title, artist) = np.lines();
+        let title = title?;
+        Some(crate::render::idle_view::IdleViewContent {
+            title: alloc::string::String::from(title),
+            artist: artist.map(alloc::string::String::from),
+            playing: np.play_state() == crate::app::now_playing::PlayState::Playing,
+            muted: model.volume.is_some_and(|v| v.muted),
+            progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
+        })
+    }
+
+    fn render_idle_view(&mut self) -> RenderOutput<'_> {
+        use crate::render::idle_view::progress_rect;
+        let now = Instant::from_micros(self.now_us);
+        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
+        let full = Rectangle::new(embedded_graphics::prelude::Point::zero(), embedded_graphics::prelude::Size::new(w, h));
+        let content = self.idle_view_content(now);
+        let damage = if let Some(content) = &content {
+            let keys = (content.static_key(w, h), content.progress_key(w, h));
+            let damage = match self.idle_view_keys {
+                Some(prev) if prev == keys => Rectangle::zero(),
+                Some((s, _)) if s == keys.0 => {
+                    content.render_progress(&mut self.framebuffer).expect("core DrawTarget is Infallible");
+                    progress_rect(w, h)
+                }
+                _ => {
+                    content.render_full(&mut self.framebuffer).expect("core DrawTarget is Infallible");
+                    full
+                }
+            };
+            self.idle_view_keys = Some(keys);
+            damage
+        } else {
+            Rectangle::zero()
+        };
+        self.next_redraw_at = content
+            .and_then(|c| c.next_change_in_ms())
+            .map(|ms| now + Duration::from_millis(u64::from(ms)).max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }

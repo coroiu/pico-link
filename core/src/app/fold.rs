@@ -50,6 +50,9 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
+            Event::NowPlayingSettingsLoaded { packed } => {
+                self.set_now_playing_settings(crate::np_settings::NowPlayingSettings::from_wire(packed));
+            }
             Event::PresetLoaded { id, blob } => self.on_preset_loaded(id, &blob),
             Event::PresetDeleted { id } => self.on_preset_deleted(id),
             Event::PresetStoreLoaded { count, status, next_id } => self.on_preset_store_loaded(count, status, next_id),
@@ -490,6 +493,26 @@ impl App {
         let r = f(&mut self.model.borrow_mut().now_playing, now);
         self.mark_model_changed();
         r
+    }
+
+    #[cfg(test)]
+    pub(crate) fn model_now_playing_for_test(&self) -> crate::app::now_playing::NowPlaying {
+        self.model.borrow().now_playing.clone()
+    }
+
+    /// Mirrors the host helper's model (owned by the FFI layer, fed by the
+    /// iface-7 `NP_PUT` path) into the app's own now-playing model -- the one
+    /// Home and the idle view read. A no-op (no dirty) when nothing differs.
+    pub fn sync_now_playing_from(&mut self, src: &crate::app::now_playing::NowPlaying) {
+        // Lease refreshes (`last_seen`) change no pixel: store them (the
+        // lease must stay alive) but only mark dirty when a drawn field moved.
+        let changed = !self.model.borrow().now_playing.drawn_eq(src);
+        if *src != self.model.borrow().now_playing {
+            self.model.borrow_mut().now_playing = src.clone();
+        }
+        if changed {
+            self.mark_model_changed();
+        }
     }
 
     /// Folds one [`Event::LevelsChanged`] reading into

@@ -957,7 +957,7 @@ fn text_width(font: &FontRenderer, text: &str) -> u32 {
 /// u8g2 font subsets this crate uses are not guaranteed to carry the
 /// Unicode ellipsis codepoint, and `with_ignore_unknown_chars(true)` would
 /// silently drop it if absent.
-fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32) -> String {
+pub(crate) fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32) -> String {
     const ELLIPSIS: &str = "...";
     if text_width(font, text) <= max_width {
         return String::from(text);

@@ -12,11 +12,13 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::input::NavIntent;
+use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 use crate::power::{DisplaySettings, ScreensaverMode, ScreensaverTimeout};
+use crate::render::Instant;
 use crate::render::theme::palette;
 use crate::render::{Action, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
 
-use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ScreenId, SettingsPickerKind};
+use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
 use super::picker::{build_picker_view_screen, PickerOption};
 
 /// The Settings screen's fixed title.
@@ -37,6 +39,8 @@ const ROW_CUSHION_KEY: ListItemKey = ListItemKey::from_u64(2);
 /// [`ROW_CUSHION_KEY`]: row order is `settings_rows`'s vec order, not this
 /// value).
 const ROW_ABR_FLOOR_KEY: ListItemKey = ListItemKey::from_u64(3);
+/// Bead `pico-link-24wp.23`: the NOW PLAYING row (opens the sub-page).
+const ROW_NOW_PLAYING_KEY: ListItemKey = ListItemKey::from_u64(4);
 
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
@@ -55,17 +59,33 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor) -> Vec<FieldRow> {
+fn settings_rows(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
     vec![
         FieldRow::action("BUFFER").with_value(cushion.label(), palette::TEXT_PRIMARY).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC MIN").with_value(abr_floor.label(), palette::TEXT_PRIMARY).with_key(ROW_ABR_FLOOR_KEY),
         FieldRow::action("IDLE SCREEN").with_value(current.mode.label(), palette::TEXT_PRIMARY).with_key(ROW_MODE_KEY),
         FieldRow::action("IDLE AFTER").with_value(current.timeout.label(), palette::TEXT_PRIMARY).with_key(ROW_TIMEOUT_KEY),
+        FieldRow::action("NOW PLAYING").with_value(np_summary, palette::TEXT_PRIMARY).with_key(ROW_NOW_PLAYING_KEY),
     ]
 }
 
-fn settings_projection_key(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor) -> PaintKey {
+/// The NOW PLAYING row's value: the helper's host name, `No helper`, or
+/// `Off` when both Home block and idle view are off.
+fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> String {
+    if !np.home_block && np.idle_view == IdleViewDelay::Off {
+        return String::from("Off");
+    }
+    let model = model.borrow();
+    let helper = &model.now_playing;
+    match helper.host_name() {
+        Some(host) if helper.helper_present(now) => String::from(host),
+        _ => String::from("No helper"),
+    }
+}
+
+fn settings_projection_key(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
+        .fold_str(np_summary)
         .fold(u64::from(current.mode.to_wire()))
         .fold(u64::from(current.timeout.as_secs()))
         .fold(u64::from(cushion.to_wire()))
@@ -83,13 +103,16 @@ pub(crate) fn build_settings_screen(
     state: &Rc<RefCell<DisplaySettingsState>>,
     cushion_state: &Rc<RefCell<CushionPolicyState>>,
     abr_floor_state: &Rc<RefCell<AbrFloorState>>,
+    model: &ModelHandle,
 ) -> Screen {
     let (rows, projection_key) = {
         let current = state.borrow().current;
         let cushion = cushion_state.borrow().current;
         let abr_floor = abr_floor_state.borrow().current;
-        (settings_rows(current, cushion, abr_floor), settings_projection_key(current, cushion, abr_floor))
+        let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
+        (settings_rows(current, cushion, abr_floor, &summary), settings_projection_key(current, cushion, abr_floor, &summary))
     };
+    let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
     let cushion_state_for_activate = Rc::clone(cushion_state);
     let abr_floor_state_for_activate = Rc::clone(abr_floor_state);
@@ -102,6 +125,11 @@ pub(crate) fn build_settings_screen(
             let abr_floor_state = Rc::clone(&abr_floor_state_for_activate);
             return Action::PushView(Box::new(move || build_abr_floor_picker_screen(&abr_floor_state)));
         }
+        if key == ROW_NOW_PLAYING_KEY {
+            let state = Rc::clone(&state_for_activate);
+            let model = Rc::clone(&model_for_activate);
+            return Action::PushView(Box::new(move || build_now_playing_screen(&state, &model)));
+        }
         if key == ROW_MODE_KEY {
             let state = Rc::clone(&state_for_activate);
             return Action::PushView(Box::new(move || build_settings_picker_screen(SettingsPickerKind::ScreensaverMode, &state)));
@@ -113,7 +141,7 @@ pub(crate) fn build_settings_screen(
         Action::None
     });
     let view =
-        SettingsView { list, state: Rc::clone(state), cushion_state: Rc::clone(cushion_state), abr_floor_state: Rc::clone(abr_floor_state), projection_key };
+        SettingsView { list, state: Rc::clone(state), cushion_state: Rc::clone(cushion_state), abr_floor_state: Rc::clone(abr_floor_state), model: Rc::clone(model), projection_key };
     Screen::new(SETTINGS_TITLE, vec![Box::new(view)]).with_id(ScreenId::Settings)
 }
 
@@ -131,6 +159,8 @@ struct SettingsView {
     /// alongside `state`/`cushion_state` on every [`Self::sync`] the same
     /// way.
     abr_floor_state: Rc<RefCell<AbrFloorState>>,
+    /// The NOW PLAYING row's live helper summary (bead `pico-link-24wp.23`).
+    model: ModelHandle,
     /// The last [`settings_projection_key`] value -- see
     /// `DevicesListView::projection_key`'s doc comment for the full
     /// "allocation-saving skip, not a correctness dependency" rule this
@@ -154,13 +184,14 @@ impl Widget for SettingsView {
     /// Re-reads `state` and updates `list`'s rows **in place** via
     /// [`FieldList::set_rows`] whenever [`settings_projection_key`] changed
     /// since the last call -- see this struct's own doc comment.
-    fn sync(&mut self, _ctx: &RenderCtx) {
+    fn sync(&mut self, ctx: &RenderCtx) {
         let current = self.state.borrow().current;
         let cushion = self.cushion_state.borrow().current;
         let abr_floor = self.abr_floor_state.borrow().current;
-        let key = settings_projection_key(current, cushion, abr_floor);
+        let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
+        let key = settings_projection_key(current, cushion, abr_floor, &summary);
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, cushion, abr_floor));
+            self.list.set_rows(settings_rows(current, cushion, abr_floor, &summary));
             self.projection_key = key;
         }
     }
@@ -397,7 +428,7 @@ mod tests {
     /// position and default.
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps330);
+        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps330, "No helper");
         assert_eq!(rows[0].label, "BUFFER");
         assert_eq!(rows[0].value(), Some("Low latency"));
         assert_eq!(rows[1].label, "LDAC MIN");
@@ -411,7 +442,7 @@ mod tests {
     /// live pick (or a `CushionPolicyLoaded` boot seed) with no rebuild.
     #[test]
     fn settings_rows_reflects_a_stable_cushion_policy() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Stable, AbrFloor::Kbps330);
+        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Stable, AbrFloor::Kbps330, "No helper");
         assert_eq!(rows[0].value(), Some("Stable"));
     }
 
@@ -420,7 +451,7 @@ mod tests {
     /// as the BUFFER row above, bead `pico-link-d42g.4` (F4).
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps198);
+        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps198, "No helper");
         assert_eq!(rows[1].label, "LDAC MIN");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }
@@ -553,5 +584,267 @@ mod tests {
         app.handle_input(vec![NavIntent::Down]); // focus LDAC MIN (row 1)
         app.handle_input(vec![NavIntent::Select]); // open the LDAC MIN picker
         dump(&mut app, "abr_floor_picker.png", &out_dir);
+    }
+}
+
+// --- NOW PLAYING sub-page (bead `pico-link-24wp.23`, design section 4) ---
+
+const NP_HOME_BLOCK_KEY: ListItemKey = ListItemKey::from_u64(10);
+const NP_IDLE_VIEW_KEY: ListItemKey = ListItemKey::from_u64(11);
+const NP_STYLE_KEY: ListItemKey = ListItemKey::from_u64(12);
+const NP_BRIGHT_KEY: ListItemKey = ListItemKey::from_u64(13);
+const NP_ART_KEY: ListItemKey = ListItemKey::from_u64(14);
+const NP_HELPER_KEY: ListItemKey = ListItemKey::from_u64(15);
+const NP_LAST_SEEN_KEY: ListItemKey = ListItemKey::from_u64(16);
+const NP_PROJECTION_SEED: u64 = 73;
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "On"
+    } else {
+        "Off"
+    }
+}
+
+/// `(helper host or "None", "now"/"never")`. The model keeps no history, so
+/// LAST SEEN can only say `now` (lease alive) or `never` (no helper).
+fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, &'static str) {
+    let model = model.borrow();
+    let helper = &model.now_playing;
+    match helper.host_name() {
+        Some(host) if helper.helper_present(now) => (String::from(host), "now"),
+        _ => (String::from("None"), "never"),
+    }
+}
+
+fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRow> {
+    let style_row = FieldRow::action("VIEW STYLE").with_value(np.style.label(), if np.album_art { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY }).with_verb(Verb::Select);
+    vec![
+        FieldRow::action("HOME BLOCK").with_value(on_off(np.home_block), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
+        FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
+        style_row.with_key(NP_STYLE_KEY),
+        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_BRIGHT_KEY),
+        FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_ART_KEY),
+        FieldRow::readonly("HELPER").with_value(helper, palette::TEXT_SECONDARY).with_key(NP_HELPER_KEY),
+        FieldRow::readonly("LAST SEEN").with_value(last_seen, palette::TEXT_SECONDARY).with_key(NP_LAST_SEEN_KEY),
+    ]
+}
+
+fn np_key(np: NowPlayingSettings, helper: &str, last_seen: &str) -> PaintKey {
+    PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold_str(helper).fold_str(last_seen)
+}
+
+fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
+    let i = all.iter().position(|&x| x == current).unwrap_or(0);
+    all[(i + 1) % all.len()]
+}
+
+/// The NOW PLAYING sub-page: an `A` press on a setting row cycles it to its
+/// next value and stages a save (a user-initiated write, never deferred);
+/// VIEW STYLE is inert while ALBUM ART is Off (both styles then draw the text
+/// layout); HELPER and LAST SEEN are read-only.
+pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>, model: &ModelHandle) -> Screen {
+    let np = state.borrow().np;
+    let (helper, last_seen) = np_helper_rows(model, Instant::from_micros(0));
+    let rows = np_rows(np, &helper, last_seen);
+    let projection_key = np_key(np, &helper, last_seen);
+    let state_for_activate = Rc::clone(state);
+    let list = FieldList::new(rows).on_activate_key(move |key| {
+        let mut s = state_for_activate.borrow_mut();
+        let mut np = s.np;
+        match key {
+            NP_HOME_BLOCK_KEY => np.home_block = !np.home_block,
+            NP_IDLE_VIEW_KEY => np.idle_view = next_of(&IdleViewDelay::ALL, np.idle_view),
+            NP_STYLE_KEY if np.album_art => np.style = next_of(&ViewStyle::ALL, np.style),
+            NP_BRIGHT_KEY => np.bright = next_of(&ViewBright::ALL, np.bright),
+            NP_ART_KEY => np.album_art = !np.album_art,
+            _ => return Action::None,
+        }
+        s.np = np;
+        s.np_save_pending = true;
+        Action::None
+    });
+    let view = NowPlayingView { list, state: Rc::clone(state), model: Rc::clone(model), projection_key };
+    Screen::new("Now playing", vec![Box::new(view)]).with_id(ScreenId::SettingsNowPlaying)
+}
+
+/// [`FieldList`] kept synced to the live NOW PLAYING settings and helper
+/// state, the same wrap-and-forward shape as [`SettingsView`].
+struct NowPlayingView {
+    list: FieldList,
+    state: Rc<RefCell<DisplaySettingsState>>,
+    model: ModelHandle,
+    projection_key: PaintKey,
+}
+
+impl Widget for NowPlayingView {
+    fn measure(&self, constraints: Size, ctx: &RenderCtx) -> Size {
+        self.list.measure(constraints, ctx)
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.list.is_focusable()
+    }
+
+    fn activation(&self) -> Option<Verb> {
+        self.list.activation()
+    }
+
+    fn sync(&mut self, ctx: &RenderCtx) {
+        let np = self.state.borrow().np;
+        let (helper, last_seen) = np_helper_rows(&self.model, ctx.now());
+        let key = np_key(np, &helper, last_seen);
+        if key != self.projection_key {
+            self.list.set_rows(np_rows(np, &helper, last_seen));
+            self.projection_key = key;
+        }
+    }
+
+    fn on_focus(&mut self, event: FocusEvent) -> Action {
+        self.list.on_focus(event)
+    }
+
+    fn on_intent(&mut self, intent: NavIntent) -> Action {
+        self.list.on_intent(intent)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        Some(self.list.selected_index())
+    }
+
+    fn selected_key(&self) -> Option<ListItemKey> {
+        self.list.selected_key()
+    }
+
+    fn scroll_top(&self) -> Option<usize> {
+        self.list.scroll_top()
+    }
+
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        self.list.render(area, ctx, target)
+    }
+
+    fn redraw_after(&self, ctx: &RenderCtx) -> Option<Duration> {
+        self.list.redraw_after(ctx)
+    }
+
+    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
+        PaintKey::of(NP_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    }
+}
+
+#[cfg(test)]
+mod now_playing_page_tests {
+    use super::*;
+    use crate::np_settings::{IdleViewDelay, NowPlayingSettings};
+    use crate::{App, Event};
+
+    fn open_np_page(app: &mut App) {
+        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert_eq!(app.current_screen_title(), "Now playing");
+    }
+
+    #[test]
+    fn a_pick_cycles_the_value_and_stages_an_immediate_save() {
+        let mut app = App::new(240, 240);
+        open_np_page(&mut app);
+        assert!(app.take_now_playing_settings_to_save().is_none(), "opening the page saves nothing");
+        app.handle_input(vec![NavIntent::Select]); // HOME BLOCK On -> Off
+        let saved = app.take_now_playing_settings_to_save().expect("a pick stages a save");
+        assert!(!saved.home_block);
+        assert_eq!(app.take_now_playing_settings_to_save(), None, "one save per pick");
+        app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // IDLE VIEW 30s -> 1 min
+        let saved = app.take_now_playing_settings_to_save().unwrap();
+        assert_eq!(saved.idle_view, IdleViewDelay::Min1);
+        assert_eq!(app.now_playing_settings(), saved);
+    }
+
+    #[test]
+    fn view_style_is_inert_while_album_art_is_off() {
+        let mut app = App::new(240, 240);
+        app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..NowPlayingSettings::default() });
+        open_np_page(&mut app);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // VIEW STYLE
+        assert!(app.take_now_playing_settings_to_save().is_none());
+        assert_eq!(app.now_playing_settings().style, crate::ViewStyle::Cover);
+    }
+
+    #[test]
+    fn the_boot_load_applies_without_staging_a_save() {
+        let mut app = App::new(240, 240);
+        let loaded = NowPlayingSettings { idle_view: IdleViewDelay::Min5, ..NowPlayingSettings::default() };
+        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire() });
+        assert_eq!(app.now_playing_settings(), loaded);
+        assert!(app.take_now_playing_settings_to_save().is_none(), "never re-save what was just loaded");
+    }
+
+    #[test]
+    fn home_block_off_makes_home_pixel_identical_to_having_no_helper() {
+        use crate::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+        let put = |msg: u8, body: &[u8]| {
+            let mut v = vec![NP_PROTO, msg];
+            v.extend_from_slice(&(body.len() as u16).to_le_bytes());
+            v.extend_from_slice(body);
+            v
+        };
+        let mut hello = 7u32.to_le_bytes().to_vec();
+        hello.extend([3, b'M', b'a', b'c']);
+        let mut track = 1u32.to_le_bytes().to_vec();
+        track.extend([0, 1, b'T', 1, b'A']);
+        let mut state = 1u32.to_le_bytes().to_vec();
+        state.push(2);
+        state.extend(1000u16.to_le_bytes());
+        state.extend(1000u32.to_le_bytes());
+        state.extend(200_000u32.to_le_bytes());
+        let mut with = App::new(240, 240);
+        with.set_now_playing_settings(NowPlayingSettings { home_block: false, ..NowPlayingSettings::default() });
+        with.with_now_playing(|np, now| {
+            np.put(&put(MSG_HELLO, &hello), now).unwrap();
+            np.put(&put(MSG_TRACK, &track), now).unwrap();
+            np.put(&put(MSG_STATE, &state), now).unwrap();
+        });
+        let mut without = App::new(240, 240);
+        let a: Vec<_> = with.render().pixels().map(|p| p.1).collect();
+        let b: Vec<_> = without.render().pixels().map(|p| p.1).collect();
+        assert!(a == b, "HOME BLOCK Off must leave Home exactly as with no helper");
+    }
+
+    fn app_with_helper() -> App {
+        use crate::app::now_playing::{MSG_HELLO, NP_PROTO};
+        let mut hello = 7u32.to_le_bytes().to_vec();
+        hello.extend([3, b'M', b'a', b'c']);
+        let mut msg = vec![NP_PROTO, MSG_HELLO];
+        msg.extend_from_slice(&(hello.len() as u16).to_le_bytes());
+        msg.extend(hello);
+        let mut app = App::new(240, 240);
+        app.with_now_playing(|np, now| {
+            np.put(&msg, now).unwrap();
+        });
+        app
+    }
+
+    #[test]
+    fn the_np_page_first_frame_already_shows_the_live_helper() {
+        let mut app = app_with_helper();
+        open_np_page(&mut app);
+        let first: Vec<_> = app.render().pixels().map(|p| p.1).collect();
+        app.mark_dirty();
+        let settled: Vec<_> = app.render().pixels().map(|p| p.1).collect();
+        assert!(first == settled, "first frame must equal the settled frame");
+    }
+
+    #[test]
+    fn a_helper_poll_that_only_refreshes_the_lease_does_not_dirty_the_app() {
+        let mut app = app_with_helper();
+        let _ = app.render();
+        assert!(!app.dirty());
+        let mut src = crate::app::now_playing::NowPlaying::new();
+        src.clone_from(&app.model_now_playing_for_test());
+        src.touch(crate::render::Instant::from_micros(2_000_000));
+        app.sync_now_playing_from(&src);
+        assert!(!app.dirty(), "a touch-only change draws nothing");
+        // ...but the lease itself was stored.
+        assert!(app.model_now_playing_for_test().helper_present(crate::render::Instant::from_micros(4_000_000)));
     }
 }

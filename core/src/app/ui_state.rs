@@ -139,6 +139,12 @@ pub struct DisplaySettingsState {
     pub(in crate::app) current: DisplaySettings,
     pub(in crate::app) apply_pending: bool,
     pub(in crate::app) save_pending: bool,
+    /// The NOW PLAYING group (bead `pico-link-24wp.23`) rides this same
+    /// mailbox because it already reaches Home and the Settings screen;
+    /// it has its own save latch (its own flash record) and no apply latch
+    /// (`pl_ui_tick` re-reads it every frame).
+    pub(crate) np: crate::np_settings::NowPlayingSettings,
+    pub(in crate::app) np_save_pending: bool,
 }
 
 /// Bead pico-link-8pp1.4 (S3). The same `Rc<RefCell<_>>` mailbox shape as
