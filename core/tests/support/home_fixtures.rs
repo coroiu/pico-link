@@ -25,7 +25,8 @@
 use std::path::Path;
 
 use embedded_graphics::prelude::RgbColor;
-use pico_link_core::{App, ConnectFailureReason, ConnectedCodec, DeviceEntry, Event, LinkState, PairedDevice, VolumeSource};
+use pico_link_core::app::{FaultKey, FaultValue};
+use pico_link_core::{App, NavIntent, ConnectFailureReason, ConnectedCodec, DeviceEntry, Event, LinkState, PairedDevice, VolumeSource};
 
 pub const ZOOM: u32 = 3;
 
@@ -34,7 +35,7 @@ pub const ZOOM: u32 = 3;
 /// the repo root. `05`-`08` are VT6 (bead pico-link-4v2.6, design
 /// `.planning/design/2026-09-07-volume-on-display.md`): the title-bar
 /// volume element and its exceptional-state banners.
-pub const FIXTURE_NAMES: [&str; 9] = [
+pub const FIXTURE_NAMES: [&str; 12] = [
     "01_no_link",
     "02_connected_ldac",
     "03_disconnected_after_ldac",
@@ -44,7 +45,15 @@ pub const FIXTURE_NAMES: [&str; 9] = [
     "07_muted_banner_host",
     "08_muted_with_out_level_still_swinging",
     "09_failed_switch_keeps_established_link",
+    "12_connected_with_fault_strip",
+    "13_menu_face_disconnected",
+    "14_menu_face_connected",
 ];
+
+/// Panel sizes the fixtures are rendered at, `(width, height, subdirectory)`
+/// under `home-screenshots/`. The 240x240 set stays at the top level so it
+/// is provably unchanged by the two-face work (bead pico-link-24wp.11).
+pub const PANELS: [(u32, u32, &str); 2] = [(240, 240, ""), (320, 240, "320x240")];
 
 pub fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
     let framebuffer = app.render();
@@ -75,19 +84,19 @@ pub fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
 /// Renders all three of [`FIXTURE_NAMES`] into `out_dir`, in the exact
 /// scenario order/state bead pico-link-1v5 established (see the two
 /// `App` mutations below for what each one proves).
-pub fn generate(out_dir: &Path) {
+pub fn generate(out_dir: &Path, w: u32, h: u32) {
     std::fs::create_dir_all(out_dir).expect("failed to create output directory");
 
     // --- No link: the default, un-driven state (design section 15's
     // "absent, never frozen or faked" -- this is the honest state before
     // any Event::CodecChanged has ever arrived). ---
-    let mut app = App::new(240, 240);
+    let mut app = App::new(w, h);
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[0]);
 
     // --- Connected: a live LDAC link at its nominal 990 kbps, on a named
     // device -- proves the hero renders the codec word/bitrate from
     // `BtModel::connected_codec` instead of the old hardcoded `NoLink`. ---
-    let mut app = App::new(240, 240);
+    let mut app = App::new(w, h);
     let addr = [0xCC; 6];
     app.handle_event(Event::DeviceDiscovered(DeviceEntry { addr, name: String::from("Sony WH-1000XM5"), rssi: -40, class_of_device: 0 }));
     // `HomeView` reads the connected device's name from `BtModel::paired`,
@@ -122,7 +131,7 @@ pub fn generate(out_dir: &Path) {
     // two aren't the same number rendered twice. `peak_r`/`rms_r` are
     // close together, so the R channel shows an ordinary reading with
     // its hold cap right at the bar's edge. ---
-    let mut app = App::new(240, 240);
+    let mut app = App::new(w, h);
     let addr = [0xDD; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
@@ -136,7 +145,7 @@ pub fn generate(out_dir: &Path) {
     // exactly 62% via `VolumeState::percent`'s formula, matching the
     // design's own worked example ("62%") so the fixture is directly
     // comparable to the design doc's ASCII sketch (section 8). ---
-    let mut app = App::new(240, 240);
+    let mut app = App::new(w, h);
     let addr = [0xEE; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
@@ -180,7 +189,7 @@ pub fn generate(out_dir: &Path) {
     // the exact regression: `record_connect_failure` used to force
     // `link_state` to `Idle` unconditionally, wiping A's connected model
     // out from under a link the radio never touched. ---
-    let mut app = App::new(240, 240);
+    let mut app = App::new(w, h);
     let addr_a = [0xAA; 6];
     let addr_b = [0xBB; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: addr_a, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
@@ -193,4 +202,35 @@ pub fn generate(out_dir: &Path) {
     let seq_b = app.seed_connect_attempt_for_test(addr_b);
     app.handle_event(Event::ConnectFailed { addr: addr_b, reason: ConnectFailureReason::RadioError, seq: seq_b });
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[8]);
+
+    // --- Bead pico-link-24wp.11: connected LDAC with a live fault strip
+    // (three distinct keys raised at the app clock's `now`, so all are in
+    // the Live window). ---
+    let mut app = App::new(w, h);
+    let addr = [0xCC; 6];
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+    app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.tick(1_000_000);
+    app.handle_event(Event::FaultRaised { key: FaultKey::BufStarved, value: None::<FaultValue>, count: 9 });
+    app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 3 });
+    app.handle_event(Event::FaultRaised { key: FaultKey::BufOverflow, value: None, count: 14 });
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[9]);
+
+    // --- Bead pico-link-xlb3: Home's MENU face (first Select toggles the
+    // status face to it), disconnected and connected. Event order matters
+    // (core/src/app/mod.rs ~3057): the connect events must follow the
+    // paired upsert, then the menu is entered last so it is built from
+    // the final model. ---
+    let mut app = App::new(w, h);
+    app.handle_input(vec![NavIntent::Select]);
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[10]);
+
+    let mut app = App::new(w, h);
+    let addr = [0xCC; 6];
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+    app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_input(vec![NavIntent::Select]);
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[11]);
 }
