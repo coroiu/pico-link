@@ -1,0 +1,97 @@
+// Every `fixtures/backup/*.bin` must decode to exactly its `.json` golden
+// (emitted by core's `image_json`, `core/src/app/backup_fixtures.rs`).
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { BackupDecodeError, boardFromWire, crc32, decodeBackupImage, summariseBackup } from "./backup";
+import type { BackupImage } from "./backup";
+import { FIXTURES_ROOT } from "../test/fixtures";
+
+const DIR = path.join(FIXTURES_ROOT, "backup");
+const names = readdirSync(DIR)
+  .filter((f) => f.endsWith(".bin"))
+  .map((f) => f.slice(0, -4));
+
+interface Golden {
+  wire_len: number;
+  crc32: number;
+  source_board: number;
+  source_local_addr: string;
+  fw_build: number;
+  display_mode: number | null;
+  display_timeout_s: number | null;
+  cushion: number | null;
+  abr_floor: number | null;
+  np_settings: number | null;
+  skipped_unknown: number;
+  effects: { source_id: number; blob_hex: string }[];
+  devices: { addr: string; name: string; mru_seq: number; ldac_quality: number; preset_source_id: number; bonded_on_source: boolean }[];
+}
+
+const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** The same projection core's `image_json` emits. */
+function toGolden(img: BackupImage): Golden {
+  return {
+    wire_len: img.wireLen,
+    crc32: img.headerCrc32,
+    source_board: img.sourceBoardWire,
+    source_local_addr: img.sourceLocalAddr,
+    fw_build: img.fwBuild,
+    display_mode: img.display?.mode ?? null,
+    display_timeout_s: img.display?.timeoutS ?? null,
+    cushion: img.cushion,
+    abr_floor: img.abrFloor,
+    np_settings: img.npSettings,
+    skipped_unknown: img.skippedUnknown,
+    effects: img.effects.map((e) => ({ source_id: e.sourceId, blob_hex: hex(e.blob) })),
+    devices: img.devices.map((d) => ({ addr: d.addr, name: d.name, mru_seq: d.mruSeq, ldac_quality: d.ldacQuality, preset_source_id: d.presetSourceId, bonded_on_source: d.bondedOnSource })),
+  };
+}
+
+describe("fixtures/backup vs proto/backup.ts", () => {
+  it("found all seven fixtures", () => {
+    expect(names).toHaveLength(7);
+  });
+
+  for (const name of names) {
+    it(`${name}: decodes to the golden`, () => {
+      const bytes = new Uint8Array(readFileSync(path.join(DIR, `${name}.bin`)));
+      const golden = JSON.parse(readFileSync(path.join(DIR, `${name}.json`), "utf-8")) as Golden;
+      expect(toGolden(decodeBackupImage(bytes))).toEqual(golden);
+      // summary never throws and covers every device/effect
+      const sum = summariseBackup(decodeBackupImage(bytes));
+      expect(sum.devices).toHaveLength(golden.devices.length);
+      expect(sum.effects).toHaveLength(golden.effects.length);
+    });
+  }
+
+  it("golden summary resolves names", () => {
+    const bytes = new Uint8Array(readFileSync(path.join(DIR, "backup-golden.bin")));
+    const sum = summariseBackup(decodeBackupImage(bytes));
+    expect(sum.board).toBe("pimoroni_pico_plus2_w");
+    expect(sum.effects.map((e) => e.name)).toEqual(["Warm", "Bright"]);
+    expect(sum.devices.map((d) => [d.name, d.effect])).toEqual([
+      ["XM5", null],
+      ["Pixel Buds", "Warm"],
+    ]);
+  });
+
+  it("rejects corruption", () => {
+    const good = new Uint8Array(readFileSync(path.join(DIR, "backup-golden.bin")));
+    const flip = good.slice();
+    flip[40] ^= 1;
+    expect(() => decodeBackupImage(flip)).toThrow(BackupDecodeError);
+    expect(() => decodeBackupImage(good.slice(0, 100))).toThrow(/total_len|shorter/);
+    const magic = good.slice();
+    magic[0] = 0;
+    expect(() => decodeBackupImage(magic)).toThrow(/not a backup/);
+    expect(() => decodeBackupImage(new Uint8Array(5))).toThrow(BackupDecodeError);
+  });
+
+  it("crc32 is IEEE", () => {
+    expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+    expect(boardFromWire(2)).toBe("pico_link_hw");
+    expect(boardFromWire(9)).toBe("unknown");
+  });
+});

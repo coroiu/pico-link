@@ -1,0 +1,272 @@
+// Backup image codec (backup_proto 1), mirroring `core/src/app/backup.rs`'s
+// `decode_backup` byte-for-byte; validated against every
+// `fixtures/backup/*.bin` + `.json` golden by `backup.fixture.test.ts`.
+// Layout: `.planning/design/2026-12-06-device-state-export-import.md` 4.1.
+// The device's PLAN is the authority on validity (strict setting ranges,
+// blob validation); this decoder is structural (magic, proto, length, crc,
+// section framing) plus the display summary. Unknown sections / settings
+// keys / record tails are skipped and counted (forward compatibility).
+import { BLOB_LEN, decodePresetBlob } from "./library";
+
+export const BACKUP_PROTO = 1;
+export const BACKUP_MAGIC = "PLBK";
+export const BACKUP_HEADER_LEN = 24;
+export const BACKUP_MAX_LEN = 1086;
+/** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
+export const RESTORE_MAX_TOTAL_LEN = 4096;
+
+const SECTION_SETTINGS = 1;
+const SECTION_EFFECTS = 2;
+const SECTION_DEVICES = 3;
+const KEY_DISPLAY = 1;
+const KEY_CUSHION = 2;
+const KEY_ABR_FLOOR = 3;
+const KEY_NP_SETTINGS = 4;
+const DEVICE_NAME_CAP = 32;
+const EFFECT_REC_LEN = 2 + BLOB_LEN;
+const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
+
+let crcTable: Uint32Array | undefined;
+
+/** IEEE CRC-32 (reflected, poly 0xEDB88320), same as core's `crc32`. */
+export function crc32(data: Uint8Array): number {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) crc = crcTable[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+export type BackupDecodeErrorCode = "length" | "badMagic" | "unsupportedProto" | "badCrc" | "malformed" | "duplicateSection";
+
+export class BackupDecodeError extends Error {
+  readonly code: BackupDecodeErrorCode;
+  constructor(code: BackupDecodeErrorCode, message: string) {
+    super(message);
+    this.code = code;
+    this.name = "BackupDecodeError";
+  }
+}
+
+export type BackupBoard = "unknown" | "pimoroni_pico_plus2_w" | "pico_link_hw";
+
+export function boardFromWire(b: number): BackupBoard {
+  return b === 1 ? "pimoroni_pico_plus2_w" : b === 2 ? "pico_link_hw" : "unknown";
+}
+
+export interface BackupEffect {
+  sourceId: number;
+  /** The raw 80 B `Preset::to_wire` blob, uploaded verbatim. */
+  blob: Uint8Array;
+}
+
+export interface BackupDevice {
+  /** `AA:BB:CC:DD:EE:FF`, upper-case. */
+  addr: string;
+  name: string;
+  mruSeq: number;
+  ldacQuality: number;
+  /** `0` = Off. */
+  presetSourceId: number;
+  bondedOnSource: boolean;
+}
+
+export interface BackupImage {
+  /** Total image length in bytes. */
+  wireLen: number;
+  /** The header's own crc32 field (computed with that field zeroed). */
+  headerCrc32: number;
+  sourceBoard: BackupBoard;
+  sourceBoardWire: number;
+  sourceLocalAddr: string;
+  fwBuild: number;
+  /** `null` = the key is absent from the image (leave the destination's value). */
+  display: { mode: number; timeoutS: number } | null;
+  cushion: number | null;
+  abrFloor: number | null;
+  npSettings: number | null;
+  effects: BackupEffect[];
+  devices: BackupDevice[];
+  /** Unknown sections + unknown settings keys + lists with a newer record tail. */
+  skippedUnknown: number;
+}
+
+function hexAddr(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).toUpperCase().padStart(2, "0")).join(":");
+}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** Decodes and structurally validates an image; throws `BackupDecodeError`. */
+export function decodeBackupImage(bytes: Uint8Array): BackupImage {
+  if (bytes.length < BACKUP_HEADER_LEN) throw new BackupDecodeError("length", "image shorter than the header");
+  for (let i = 0; i < 4; i++) if (bytes[i] !== BACKUP_MAGIC.charCodeAt(i)) throw new BackupDecodeError("badMagic", "not a backup image");
+  if (bytes[4] !== BACKUP_PROTO) throw new BackupDecodeError("unsupportedProto", `backup_proto ${bytes[4]} is not supported`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(6, true) !== bytes.length) throw new BackupDecodeError("length", "total_len does not match the image length");
+  const storedCrc = view.getUint32(8, true);
+  const scratch = bytes.slice();
+  scratch.fill(0, 8, 12);
+  if (crc32(scratch) !== storedCrc) throw new BackupDecodeError("badCrc", "image crc32 mismatch");
+
+  const img: BackupImage = {
+    wireLen: bytes.length,
+    headerCrc32: storedCrc,
+    sourceBoard: boardFromWire(bytes[12]!),
+    sourceBoardWire: bytes[12]!,
+    sourceLocalAddr: hexAddr(bytes.subarray(14, 20)),
+    fwBuild: view.getUint16(22, true),
+    display: null,
+    cushion: null,
+    abrFloor: null,
+    npSettings: null,
+    effects: [],
+    devices: [],
+    skippedUnknown: 0,
+  };
+
+  const sectionCount = bytes[13]!;
+  const seen = new Set<number>();
+  let pos = BACKUP_HEADER_LEN;
+  for (let s = 0; s < sectionCount; s++) {
+    if (pos + 4 > bytes.length) throw new BackupDecodeError("malformed", "truncated section header");
+    const type = bytes[pos]!;
+    const len = view.getUint16(pos + 2, true);
+    if (pos + 4 + len > bytes.length) throw new BackupDecodeError("malformed", "section overruns the image");
+    const payload = bytes.subarray(pos + 4, pos + 4 + len);
+    pos += 4 + len;
+    if (type >= SECTION_SETTINGS && type <= SECTION_DEVICES) {
+      if (seen.has(type)) throw new BackupDecodeError("duplicateSection", `duplicate section ${type}`);
+      seen.add(type);
+    }
+    switch (type) {
+      case SECTION_SETTINGS:
+        decodeSettings(payload, img);
+        break;
+      case SECTION_EFFECTS:
+        decodeEffects(payload, img);
+        break;
+      case SECTION_DEVICES:
+        decodeDevices(payload, img);
+        break;
+      default:
+        img.skippedUnknown++;
+    }
+  }
+  if (pos !== bytes.length) throw new BackupDecodeError("malformed", "trailing bytes after the last section");
+  return img;
+}
+
+function decodeSettings(p: Uint8Array, img: BackupImage): void {
+  let i = 0;
+  while (i < p.length) {
+    if (p.length - i < 2) throw new BackupDecodeError("malformed", "truncated settings entry");
+    const key = p[i]!;
+    const len = p[i + 1]!;
+    if (i + 2 + len > p.length) throw new BackupDecodeError("malformed", "settings value overruns the section");
+    const value = p.subarray(i + 2, i + 2 + len);
+    i += 2 + len;
+    switch (key) {
+      case KEY_DISPLAY:
+        if (value.length < 3) throw new BackupDecodeError("malformed", "display setting too short");
+        img.display = { mode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
+        break;
+      case KEY_CUSHION:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty cushion setting");
+        img.cushion = value[0]!;
+        break;
+      case KEY_ABR_FLOOR:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty abr_floor setting");
+        img.abrFloor = value[0]!;
+        break;
+      case KEY_NP_SETTINGS:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty np_settings setting");
+        img.npSettings = value[0]!;
+        break;
+      default:
+        img.skippedUnknown++;
+    }
+  }
+}
+
+function records(p: Uint8Array, known: number, img: BackupImage): Uint8Array[] {
+  if (p.length < 2) throw new BackupDecodeError("malformed", "truncated record list");
+  const count = p[0]!;
+  const recLen = p[1]!;
+  if (recLen < known || p.length !== 2 + count * recLen) throw new BackupDecodeError("malformed", "bad record list framing");
+  if (recLen > known) img.skippedUnknown++;
+  const out: Uint8Array[] = [];
+  for (let i = 0; i < count; i++) out.push(p.subarray(2 + i * recLen, 2 + i * recLen + known));
+  return out;
+}
+
+function decodeEffects(p: Uint8Array, img: BackupImage): void {
+  for (const rec of records(p, EFFECT_REC_LEN, img)) {
+    img.effects.push({ sourceId: rec[0]! | (rec[1]! << 8), blob: rec.slice(2, 2 + BLOB_LEN) });
+  }
+}
+
+function decodeDevices(p: Uint8Array, img: BackupImage): void {
+  for (const rec of records(p, DEVICE_REC_LEN, img)) {
+    const nameLen = rec[6]!;
+    if (nameLen > DEVICE_NAME_CAP) throw new BackupDecodeError("malformed", "device name too long");
+    let name: string;
+    try {
+      name = strictUtf8.decode(rec.subarray(7, 7 + nameLen));
+    } catch {
+      throw new BackupDecodeError("malformed", "device name is not UTF-8");
+    }
+    const o = 7 + DEVICE_NAME_CAP;
+    img.devices.push({
+      addr: hexAddr(rec.subarray(0, 6)),
+      name,
+      mruSeq: (rec[o]! | (rec[o + 1]! << 8) | (rec[o + 2]! << 16) | (rec[o + 3]! << 24)) >>> 0,
+      ldacQuality: rec[o + 4]!,
+      presetSourceId: rec[o + 5]! | (rec[o + 6]! << 8),
+      bondedOnSource: (rec[o + 7]! & 1) !== 0,
+    });
+  }
+}
+
+// --- Display summary -----------------------------------------------------
+
+export interface BackupSummary {
+  board: BackupBoard;
+  sourceLocalAddr: string;
+  fwBuild: number;
+  effects: { sourceId: number; name: string }[];
+  devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
+  /** Which settings keys the image carries (absent ones are left untouched on restore). */
+  settings: { display?: { mode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number };
+  skippedUnknown: number;
+}
+
+/** What a UI shows before/after a restore: names, not ids. Effect names come from the blob (`decodePresetBlob`). */
+export function summariseBackup(img: BackupImage): BackupSummary {
+  const effects = img.effects.map((e) => ({ sourceId: e.sourceId, name: decodePresetBlob(e.blob).name }));
+  const settings: BackupSummary["settings"] = {};
+  if (img.display) settings.display = { ...img.display };
+  if (img.cushion !== null) settings.cushion = img.cushion;
+  if (img.abrFloor !== null) settings.abrFloor = img.abrFloor;
+  if (img.npSettings !== null) settings.npSettings = img.npSettings;
+  return {
+    board: img.sourceBoard,
+    sourceLocalAddr: img.sourceLocalAddr,
+    fwBuild: img.fwBuild,
+    effects,
+    devices: img.devices.map((d) => ({
+      name: d.name,
+      addr: d.addr,
+      effect: d.presetSourceId === 0 ? null : (effects.find((e) => e.sourceId === d.presetSourceId)?.name ?? null),
+      bondedOnSource: d.bondedOnSource,
+    })),
+    settings,
+    skippedUnknown: img.skippedUnknown,
+  };
+}

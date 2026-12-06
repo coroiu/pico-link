@@ -23,6 +23,8 @@ export const PL_CFG_REQ_GET_INFO = 0x04;
 export const PL_CFG_REQ_GET_LIBRARY = 0x05;
 export const PL_CFG_REQ_HOST_OP = 0x06;
 export const PL_CFG_REQ_GET_OP_STATUS = 0x07;
+/** IN, `wValue` = byte offset into the prepared backup image (bead pico-link-vu67.4). */
+export const PL_CFG_REQ_GET_BACKUP = 0x09;
 
 /** Unregisters a callback previously passed to `Transport.onDisconnect`. */
 export type Unsubscribe = () => void;
