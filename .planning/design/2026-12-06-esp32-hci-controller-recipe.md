@@ -168,3 +168,13 @@ web found nothing authoritative.
 - Forum thread (anecdotal): https://esp32.com/viewtopic.php?p=66022
 - pico-link-hw bridge/flash notes: https://github.com/coroiu/pico-link-hw/blob/main/firmware/README.md
 - BTstack flow-control option: https://github.com/bluekitchen/btstack/blob/8cbbcccdda01807650583e5dc712acc4367be5d3/doc/manual/docs/how_to.md
+
+## 8. Spike result (bead pico-link-6r79.6, hardware verified)
+
+**3 Mbaud works.** `bt_cfg.hci_uart_baudrate = 3000000` after the init macro is accepted by
+the closed controller lib (patch: `2026-12-06-esp32-hci-3mbaud.patch`, applies to the stock
+v5.4.5 example dir; also BR/EDR-only + ACL 2 / SCO 0). RP2350 built with
+`-DPL_ESP32_HCI_BAUD=3000000`: HCI_STATE_WORKING, connect, LDAC 990 kbps stream with
+stop_queue_full=0 over 3+ min. Flash via the hwtest bridge at 115200 worked (the hwtest menu
+is drivable with cdc_rw.py --vid 0x2e8a --pid 0x9 --iface 1). `PL_BT_LDAC_MAX_KBPS` is now a
+build-time override (`-DPL_BT_LDAC_MAX_KBPS=990`). The ESP32 must match the RP2350 build baud.
