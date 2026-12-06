@@ -1,0 +1,44 @@
+name: host tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "emulator/**"
+      - "ui-ffi/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/host-tests.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "emulator/**"
+      - "ui-ffi/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/host-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: host-tests-ubuntu-24.04
+      # --workspace is named explicitly: plain `cargo test` at the root runs a
+      # smaller set than --workspace (228 vs 250 when last measured).
+      - name: cargo test --workspace
+        run: cargo test --workspace --locked
