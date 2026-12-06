@@ -29,11 +29,14 @@
 
 #define PL_BOARD_NAME "pico_link_hw"
 #define PL_BOARD_HAS_CYW43 0
-// Bead pico-link-6r79.4: ESP32 HCI over UART1 @921600 baud carries ~737 kbps,
-// so LDAC is capped at the 330 kbps rung (design 2026-12-06, BT4). 990 kbps
-// collapsed the link (stop_queue_full 7.5M, resync_drops 161k). 0 = unlimited.
+// Beads pico-link-6r79.4/.6: at 921600 baud the ESP32 HCI link carries ~737 kbps
+// and LDAC 990 collapsed it (stop_queue_full 7.5M, resync_drops 161k), so 330
+// was the cap. With the ESP32 controller at 3 Mbaud (PL_ESP32_HCI_BAUD, see
+// bt_transport_esp32.h) 990 runs clean (3 min soak, queue_full 0, by ear OK).
+// If the ESP32 runs a 921600 image, build with -DPL_BT_LDAC_MAX_KBPS=330.
+// 0 = unlimited.
 #ifndef PL_BT_LDAC_MAX_KBPS
-#define PL_BT_LDAC_MAX_KBPS 330
+#define PL_BT_LDAC_MAX_KBPS 990
 #endif
 // Rotary encoder push + A/B/X/Y; no joystick. Encoder rotation (GPIO22/23)
 // is decoded to Up/Down intents in input.c (2 steps per detent).

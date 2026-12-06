@@ -4,10 +4,12 @@
 
 // Fixed at compile time on both ends: BTstack has no chipset driver for the
 // ESP32 so it never changes baud, and the Espressif controller example has no
-// runtime baud command. Must equal the controller build's
-// CONFIG_EXAMPLE_HCI_UART_BAUDRATE. Overridable via -DPL_ESP32_HCI_BAUD=...
+// runtime baud command. Must equal the
+// controller build's runtime bt_cfg.hci_uart_baudrate (3 Mbaud patch:
+// .planning/design/2026-12-06-esp32-hci-3mbaud.patch; a stock example image is
+// 921600 -- then build with -DPL_ESP32_HCI_BAUD=921600 -DPL_BT_LDAC_MAX_KBPS=330).
 #ifndef PL_ESP32_HCI_BAUD
-#define PL_ESP32_HCI_BAUD 921600
+#define PL_ESP32_HCI_BAUD 3000000
 #endif
 
 // Time from EN release until HCI is expected to answer (to be tightened once
