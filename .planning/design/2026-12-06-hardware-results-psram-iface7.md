@@ -84,3 +84,8 @@ Builds: A2 = `-DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TEST=ON` (second build also `PL_NP
 Only ONE cold boot was observed; cycles 1 and 2 never happened inside the 150 s windows (replug started later than the poller), and my poller's CDC read for the one it caught failed with errno 5 (read too early after re-enumeration; a tooling error, fixed with a longer settle). The board was read afterwards:
 - Cold boot A: `psram: OK id 0D 5D 53 8MB 75MHz timing=0x60247202 smoke=pass init=2824us`; `wdt: boot reason = power-on / brown-out reset`; boot_seq=1; usb-np ready boot_id=a15997bf; CDC enumerated. Headphones had NOT reconnected during the 15 s read (a2dp codec=none). Interfaces 0-7 not re-read after this boot (device dropped before the check).
 - Cold boots B, C: not observed (poller saw no further unplug in 150 s).
+
+## Round 5: timed track/heartbeat run for pico-link-murp (Pimoroni, build D)
+
+Epoch timeline (T0 = 1796553894 start of run; track push 1796553897): heartbeat playing 1796553897..1796554200 (~303 s, +3..+306 s), paused heartbeat 70 s 1796554200..1796554270 (+306..+376 s), heartbeats stopped 1796554270 (3 s lease expiry ~1796554273), clear at 1796554274 (+380 s). Status at start: face 240x240, put_rejects 0; at end put_rejects 0, last_put_error ok.
+Heap (first measurement on hardware): arena=196608 used=119728 peak=119936 nonfb_peak=4736 fails=0 (peak vs the 81,408 non-framebuffer budget: ~5.8%). Console had no idle/screensaver/lease lines; only usb-np counters and heap. Panel photos by Andreas are mapped to this timeline by the orchestrator.
