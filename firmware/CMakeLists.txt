@@ -383,13 +383,6 @@ endif()
 # .planning/design/2026-12-06-psram-bringup.md T2-T4). OFF in normal builds;
 # adds the "PSRAM TEST|BENCH|FLASH|STRESS" console commands, so it needs the
 # debug console.
-# Bead pico-link-24wp.19: hardware-test hook ONLY. Non-zero makes the poll tell
-# core it wants art of this size at boot (the renderer, bead 24wp.24, owns this
-# call in real builds). Ignored when PSRAM is unusable.
-set(PL_NP_TEST_ART_W 0 CACHE STRING "now-playing test: wanted art width at boot (0 = off)")
-set(PL_NP_TEST_ART_H 0 CACHE STRING "now-playing test: wanted art height at boot (0 = off)")
-target_compile_definitions(pico_link PRIVATE PL_NP_TEST_ART_W=${PL_NP_TEST_ART_W} PL_NP_TEST_ART_H=${PL_NP_TEST_ART_H})
-
 option(PL_PSRAM_TEST "Build the PSRAM bring-up test commands (needs PL_DEBUG_REMOTE=ON)" OFF)
 # T5: pretend the PSRAM ID check failed, to exercise the art-disabled path.
 option(PL_PSRAM_FORCE_FAIL "Force PSRAM init to fail (T5 failure-path test)" OFF)

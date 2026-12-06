@@ -429,3 +429,18 @@ implementer).**
 7. Coexistence: web page open on iface 6 (EQ preview running) while `np_send.py
    --heartbeat` runs; the preview lease must still expire 2 s after the page closes
    (iface 7 must not hold it), and neither side sees EBUSY on macOS.
+
+## 14. As built, renderer side (bead pico-link-24wp.24)
+
+Seam: C hands core a view once per commit (`pl_ui_np_art_committed`); `pl_ui_render_ex`
+passes `ui-ffi::np_idle_art(np, view)` to `App::render_with_art` as a borrowed
+`IdleArt` slice, produced only while core's own `ready_art()` still names the view's
+xfer id and `w*h` matches. `pl_np_itf_displayed_art` (stale after core drops art on
+track change/clear, 24wp.19 review) was removed, not patched. `pl_ui_tick` now owns the
+wanted art size (`App::idle_art_wanted`: Cover = face size, Split = 160x160, none when ALBUM
+ART is Off or the panel is under 240x240); C only reports `pl_ui_np_set_art_capable`
+(PSRAM up). The `PL_NP_TEST_ART_W/H` build hook is gone. Layouts: `core/src/render/idle_art.rs`.
+Deviation from design 3.2: no PSRAM band cache; the 23 progress rows (and band rows on a
+text change) are re-derived by reading only those rows of the art (~11 KB / ~40 KB), then
+shift-mask darkened in SRAM. Cover MUTED is a warning label on the artist row (the glyph
+is 8 px wide, too small for the word). Not yet verified on hardware.

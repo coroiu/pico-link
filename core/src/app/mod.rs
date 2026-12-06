@@ -199,7 +199,10 @@ pub struct App {
     idle_view_active: bool,
     /// The last painted `(static, progress)` keys of the idle view; `None`
     /// forces a full repaint.
-    idle_view_keys: Option<(crate::render::PaintKey, crate::render::PaintKey)>,
+    idle_view_keys: Option<crate::render::idle_view::IdleKeys>,
+    /// Whether the board can hold album art (C: PSRAM up). Off keeps the
+    /// idle view on the text layout and the wanted art size at none.
+    np_art_capable: bool,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -447,6 +450,7 @@ impl App {
             display_settings,
             idle_view_active: false,
             idle_view_keys: None,
+            np_art_capable: false,
             cushion_policy,
             abr_floor,
             presets,
@@ -1159,7 +1163,7 @@ impl App {
     /// `Result::expect` is how that's asserted at the call site.
     pub fn render(&mut self) -> RenderOutput<'_> {
         if self.idle_view_active {
-            return self.render_idle_view();
+            return self.render_idle_view(None);
         }
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
         self.navigator.sync_top(&ctx);
@@ -1197,6 +1201,44 @@ impl App {
         self.framebuffer.as_raw_u16()
     }
 
+    /// Tells the app whether album art can be held (C: PSRAM is up).
+    pub fn set_np_art_capable(&mut self, capable: bool) {
+        if capable != self.np_art_capable {
+            self.np_art_capable = capable;
+            self.idle_view_keys = None;
+            self.dirty = true;
+        }
+    }
+
+    fn idle_layout(&self) -> crate::render::idle_view::IdleLayout {
+        use crate::render::idle_view::IdleLayout;
+        let s = self.now_playing_settings();
+        // The art layouts are designed for a 240-row panel (Cover's band rows,
+        // Split's 160px tile); anything smaller stays text.
+        if !s.album_art || !self.np_art_capable || self.framebuffer.width() < 240 || self.framebuffer.height() < 240 {
+            IdleLayout::Text
+        } else if s.style == crate::np_settings::ViewStyle::Split {
+            IdleLayout::Split
+        } else {
+            IdleLayout::Cover
+        }
+    }
+
+    /// The one art size the active view wants (Cover: the whole panel; Split:
+    /// 160x160), or `None` for no art (ALBUM ART Off, or not art-capable).
+    /// The FFI feeds this to `NowPlaying::set_art_wanted` every tick.
+    #[must_use]
+    pub fn idle_art_wanted(&self) -> Option<crate::app::now_playing::ArtWanted> {
+        use crate::app::now_playing::ArtWanted;
+        use crate::render::idle_view::IdleLayout;
+        let (w, h) = (u16::try_from(self.framebuffer.width()).ok()?, u16::try_from(self.framebuffer.height()).ok()?);
+        match self.idle_layout() {
+            IdleLayout::Text => None,
+            IdleLayout::Cover => Some(ArtWanted { w, h }),
+            IdleLayout::Split => Some(ArtWanted { w: 160, h: 160 }),
+        }
+    }
+
     /// What the idle view should draw right now, or `None` if the model has
     /// nothing to show.
     fn idle_view_content(&self, now: Instant) -> Option<crate::render::idle_view::IdleViewContent> {
@@ -1205,6 +1247,8 @@ impl App {
         let (title, artist) = np.lines();
         let title = title?;
         Some(crate::render::idle_view::IdleViewContent {
+            layout: self.idle_layout(),
+            track_id: np.track_id().unwrap_or(0),
             title: alloc::string::String::from(title),
             artist: artist.map(alloc::string::String::from),
             playing: np.play_state() == crate::app::now_playing::PlayState::Playing,
@@ -1213,25 +1257,22 @@ impl App {
         })
     }
 
-    fn render_idle_view(&mut self) -> RenderOutput<'_> {
-        use crate::render::idle_view::progress_rect;
+    /// [`App::render`] with the displayed album image, for the idle view. The
+    /// caller (the FFI) must pass `Some` only while core's own ready-art state
+    /// still names that image: a stale slice is the caller's bug, and the
+    /// renderer cannot detect it. Ignored outside the idle view.
+    pub fn render_with_art(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        if self.idle_view_active {
+            return self.render_idle_view(art);
+        }
+        self.render()
+    }
+
+    fn render_idle_view(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         let now = Instant::from_micros(self.now_us);
-        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
-        let full = Rectangle::new(embedded_graphics::prelude::Point::zero(), embedded_graphics::prelude::Size::new(w, h));
         let content = self.idle_view_content(now);
         let damage = if let Some(content) = &content {
-            let keys = (content.static_key(w, h), content.progress_key(w, h));
-            let damage = match self.idle_view_keys {
-                Some(prev) if prev == keys => Rectangle::zero(),
-                Some((s, _)) if s == keys.0 => {
-                    content.render_progress(&mut self.framebuffer).expect("core DrawTarget is Infallible");
-                    progress_rect(w, h)
-                }
-                _ => {
-                    content.render_full(&mut self.framebuffer).expect("core DrawTarget is Infallible");
-                    full
-                }
-            };
+            let (keys, damage) = content.render(&mut self.framebuffer, art.as_ref(), self.idle_view_keys).expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
             damage
         } else {
