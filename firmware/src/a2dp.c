@@ -95,6 +95,10 @@
 #include "ldacBT.h" // LDACBT_SAMPLING_FREQ_048000/LDACBT_CHANNEL_MODE_STEREO -- the AVDTP_CODEC_NON_A2DP arm below
 
 #include "bt.h"
+#include "board.h"
+#if !PL_BOARD_HAS_CYW43
+#include "bt_transport_esp32.h"
+#endif
 #include "codec_ldac.h"
 #include "codec_sbc.h"
 #include "codec_table.h"
@@ -5196,6 +5200,18 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         (unsigned long)s_ctx.stop_dwell, (unsigned long)s_ctx.fill_short_read, (unsigned long)pl_drain_servo_rail_ticks(),
         (unsigned long)s_ctx.starved_us
     );
+#if !PL_BOARD_HAS_CYW43
+    // Bead pico-link-6r79.4: HCI UART utilisation (cumulative; diff two
+    // lines for rate). Link capacity ~92160 B/s per direction at 921600 baud.
+    {
+        uint32_t txb, rxb, txby, rxby;
+        pl_hci_uart_stats(&txb, &rxb, &txby, &rxby);
+        pl_log(
+            "a2dp: uart_tx_blocks=%lu uart_rx_blocks=%lu uart_tx_bytes=%lu uart_rx_bytes=%lu ldac_cap_kbps=%d\r\n",
+            (unsigned long)txb, (unsigned long)rxb, (unsigned long)txby, (unsigned long)rxby, (int)PL_BT_LDAC_MAX_KBPS
+        );
+    }
+#endif
     // Bead pico-link-quzf, design doc "Before CMakeLists.txt:322 flips
     // OFF -> ON" step 1: quiesce_timeouts and the flash lockout timeout
     // counters existed with NO call site in this reporter -- nli.9's "both

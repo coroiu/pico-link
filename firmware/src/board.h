@@ -29,6 +29,10 @@
 
 #define PL_BOARD_NAME "pico_link_hw"
 #define PL_BOARD_HAS_CYW43 0
+// Bead pico-link-6r79.4: ESP32 HCI over UART1 @921600 baud carries ~737 kbps,
+// so LDAC is capped at the 330 kbps rung (design 2026-12-06, BT4). 990 kbps
+// collapsed the link (stop_queue_full 7.5M, resync_drops 161k). 0 = unlimited.
+#define PL_BT_LDAC_MAX_KBPS 330
 // Rotary encoder push + A/B/X/Y; no joystick. Encoder rotation (GPIO22/23)
 // is decoded to Up/Down intents in input.c (2 steps per detent).
 #define PL_BOARD_HAS_DPAD 0
@@ -87,6 +91,7 @@
 
 #define PL_BOARD_NAME "pimoroni_pico_plus2_w_rp2350"
 #define PL_BOARD_HAS_CYW43 1
+#define PL_BT_LDAC_MAX_KBPS 0 // unlimited (CYW43 SDIO/SPI transport has the headroom)
 #define PL_BOARD_HAS_DPAD 1
 
 // Waveshare Pico-LCD-1.3, ST7789 on spi1.

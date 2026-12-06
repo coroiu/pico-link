@@ -16,6 +16,8 @@
 #include "classic/avdtp.h"
 
 #include "ldacBT.h"
+#include "board.h"
+#include "ldac_cap.h"
 #include "usb_pump.h" // pl_log
 
 // AVDTP media codec capability bytes we advertise for LDAC -- the classic
@@ -112,6 +114,11 @@ typedef struct {
 
 static pl_ldac_encoder_t s_ldac_encoder;
 
+// Bead pico-link-6r79.4: board bitrate ceiling (PL_BT_LDAC_MAX_KBPS in
+// board.h) as the lowest rung any path may select. 0 on Pimoroni, so every
+// clamp below is a no-op there.
+#define PL_LDAC_MIN_RUNG pl_ldac_min_rung_for_cap(PL_BT_LDAC_MAX_KBPS)
+
 // Bead pico-link-7jol.3: the ABR ladder. PL_LDAC_ADAPTIVE_LADDER_RUNGS is
 // declared in codec_ldac.h (a2dp.c's controller needs it too). See
 // codec_ldac.h's doc comments on the public accessors this state backs,
@@ -200,6 +207,10 @@ static void pl_ldac_quality_to_initial_state(uint8_t ldac_quality_1based, int *o
             *out_adaptive = false;
             break;
     }
+    // Board cap (6r79.4): HQ/SQ cannot be selected; start at MQ (rung 4).
+    if (PL_LDAC_MIN_RUNG >= 4 && (*out_eqmid == LDACBT_EQMID_HQ || *out_eqmid == LDACBT_EQMID_SQ)) {
+        *out_eqmid = LDACBT_EQMID_MQ;
+    }
 }
 
 void pl_codec_ldac_set_quality(uint8_t ldac_quality_1based) { s_pending_ldac_quality = ldac_quality_1based; }
@@ -211,6 +222,9 @@ void pl_codec_ldac_request_rung(int32_t rung) {
         rung = 0;
     } else if (rung > PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1) {
         rung = PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1;
+    }
+    if (rung < PL_LDAC_MIN_RUNG) {
+        rung = PL_LDAC_MIN_RUNG; // board cap
     }
     s_ldac_target_rung = rung;
 }
@@ -272,6 +286,12 @@ static void pl_codec_ldac_apply_pending_tuning(void *state) {
         if (target > floor_rung) {
             target = floor_rung;
         }
+    }
+    // Bead pico-link-6r79.4: THE enforcement point for the board bitrate
+    // cap (PL_BT_LDAC_MAX_KBPS). Applies to pinned AND adaptive, after every
+    // other writer (request_rung, pin_now, debug_pin_rung, floor).
+    if (target < PL_LDAC_MIN_RUNG) {
+        target = PL_LDAC_MIN_RUNG;
     }
     if (target == s_ldac_applied_rung) {
         return;
@@ -339,7 +359,7 @@ static void pl_codec_ldac_apply_pending_tuning(void *state) {
 // maps to EQMIDs for the init()-time path. Kept next to that function so
 // the two mappings can never drift -- see design sec 5.4's "one function"
 // rule (extended to this rung-flavoured sibling).
-static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
+static int32_t pl_ldac_quality_to_rung_uncapped(uint8_t ldac_quality_1based) {
     // Bead pico-link-dge6, secondary fix: the real libldac EQMID table
     // (ldacBT_internal.c's tbl_ldacbt_eqmid_property, ASK THE LIBRARY per
     // bead pico-link-qx8's doctrine) is HQ(0)=990, SQ(1)=660, Q0(2)=492,
@@ -358,6 +378,11 @@ static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
         default:
             return 0;
     }
+}
+
+static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
+    int32_t rung = pl_ldac_quality_to_rung_uncapped(ldac_quality_1based);
+    return rung < PL_LDAC_MIN_RUNG ? PL_LDAC_MIN_RUNG : rung; // board cap (6r79.4)
 }
 
 // Bead pico-link-d42g (design sec 2/4): maps the PERSISTED wire byte
@@ -408,6 +433,9 @@ void pl_codec_ldac_debug_pin_rung(int32_t rung) {
         rung = 0;
     } else if (rung > PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1) {
         rung = PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1;
+    }
+    if (rung < PL_LDAC_MIN_RUNG) {
+        rung = PL_LDAC_MIN_RUNG; // board cap
     }
     s_ldac_adaptive = false;
     s_ldac_target_rung = rung;
