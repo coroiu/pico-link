@@ -1,0 +1,19 @@
+[workspace]
+# Standalone workspace: NOT part of the root workspace, so root cargo
+# test/CI counts are unaffected. Run cargo from inside helper/.
+
+[package]
+name = "pico-link-helper"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Optional host helper: feeds now-playing metadata and art to the Pico Link device over iface 7"
+
+[dependencies]
+deunicode = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rusb = "0.9"
+ctrlc = "3"
+
+[dev-dependencies]
+pico-link-core = { path = "../core" }
