@@ -131,63 +131,145 @@ unsafe impl critical_section::Impl for SingleCoreCriticalSection {
 
 // --- Global allocator ---
 //
-// A single static arena in Rust `.bss`. The M1b bead's design specified 64KB
-// ("sized from the M1 linker map"), but that is smaller than a single
-// 240x240 RGB565 `FrameBuffer565` on its own (240*240*2 = 115,200 bytes) --
-// `App::new`'s very first allocation would fail outright. Measured on real
-// hardware (bd pico-link-cz0.2): flashing with the 64KB arena produced total
-// silence over CDC, including no boot banner, consistent with a HardFault/
-// alloc-error trap during `pl_ui_create` before the firmware got anywhere
-// near its first `printf`. Raised to 192KB here -- comfortably over the
-// 115KB floor with headroom for `Navigator`/`Screen`/`ListItem` allocations
-// -- as an implementation-level correction to a design number that turned
-// out not to match reality, not an architecture change (RP2350 has 520KB
-// SRAM total; 192KB leaves well over half for BTstack/TinyUSB/cyw43 once
-// those land in M2/M3). Flagged to the architect via a LEARNED bead comment
-// rather than silently overridden. `#[cfg(not(test))]`: under `cargo test`
-// this crate links `std`, which already provides a working host allocator --
-// declaring a second `#[global_allocator]` here would hijack the *entire*
-// test binary (including the test harness itself, before any of our test
-// code runs) into using an uninitialized arena. See the crate root's
-// `cfg_attr(not(test), no_std)` comment.
+// The arena is NOT a Rust static any more (pico-link-24wp.22, design
+// `.planning/design/2026-12-06-rust-heap-per-board.md`): C owns a
+// board-sized buffer (`PL_BOARD_UI_HEAP_BYTES` in `board.h`) and hands it to
+// [`pl_ui_create`], so the board geometry lives in exactly one place and the
+// staticlib stays board-agnostic. `CountingHeap` wraps `LlffHeap` and records
+// the peak of `LlffHeap::used()` (not a sum of `layout.size()`: LLFF rounds
+// blocks up, so that would under-count) plus the number of failed
+// allocations, read back through [`pl_ui_heap_stats`].
+// `#[cfg(not(test))]`: under `cargo test` this crate links `std`, whose
+// allocator already works; a second `#[global_allocator]` would hijack the
+// whole test harness into an uninitialised arena.
+
+/// Minimum arena bytes needed on top of the framebuffer (`w*h*2`). A sanity
+/// floor and compile-time tripwire for `board.h`, not the sizing target.
+pub const PL_UI_HEAP_NONFB_MIN: usize = 16 * 1024;
+
+/// Version of [`PlHeapStats`].
+pub const PL_HEAP_STATS_VERSION: u32 = 1;
+
+/// Allocator statistics, filled by [`pl_ui_heap_stats`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlHeapStats {
+    /// [`PL_HEAP_STATS_VERSION`].
+    pub version: u32,
+    /// Bytes of the arena C handed over (0 before the first `pl_ui_create`).
+    pub arena_bytes: u32,
+    /// Bytes in use right now (allocator-rounded).
+    pub used_bytes: u32,
+    /// High-water mark of `used_bytes` since boot.
+    pub peak_bytes: u32,
+    /// Allocations that returned null.
+    pub fail_count: u32,
+}
+
+static HEAP_ARENA_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HEAP_PEAK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HEAP_FAILS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(not(test))]
+struct CountingHeap {
+    inner: Heap,
+}
+
+#[cfg(not(test))]
+// SAFETY: forwards every call to `LlffHeap`, which upholds the `GlobalAlloc`
+// contract; the extra bookkeeping touches only atomics.
+unsafe impl core::alloc::GlobalAlloc for CountingHeap {
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        use core::sync::atomic::Ordering;
+        let p = self.inner.alloc(layout);
+        if p.is_null() {
+            HEAP_FAILS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            HEAP_PEAK.fetch_max(self.inner.used(), Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
+        self.inner.dealloc(ptr, layout);
+    }
+}
+
 #[cfg(not(test))]
 #[global_allocator]
-static HEAP: Heap = Heap::empty();
+static HEAP: CountingHeap = CountingHeap { inner: Heap::empty() };
 
 #[cfg(not(test))]
-const HEAP_SIZE: usize = 192 * 1024;
-#[cfg(not(test))]
-static mut HEAP_MEM: [core::mem::MaybeUninit<u8>; HEAP_SIZE] = [core::mem::MaybeUninit::uninit(); HEAP_SIZE];
+static HEAP_ARENA_PTR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-/// Initializes the global allocator's arena. Called exactly once, from the
-/// first [`pl_ui_create`] -- `LlffHeap::init` itself is `unsafe` because
-/// calling it twice (or handing it overlapping memory) would corrupt heap
-/// bookkeeping; the `HEAP_INITIALIZED` latch below is what makes a second
-/// `pl_ui_create` call safe instead of relying on the C caller never doing
-/// that. A no-op under `cargo test` (see the `HEAP` static's doc comment) --
-/// std's own allocator is used instead.
-#[cfg(not(test))]
-static HEAP_INITIALIZED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Checks the arena C passed to [`pl_ui_create`]: non-null, 8-aligned, and at
+/// least `w*h*2 + PL_UI_HEAP_NONFB_MIN` bytes. `false` makes `pl_ui_create`
+/// return null instead of dying later in an alloc-error panic.
+fn arena_ok(heap: *mut u8, heap_len: usize, width: u32, height: u32) -> bool {
+    if heap.is_null() || (heap as usize) % 8 != 0 {
+        return false;
+    }
+    let fb = (width as usize).checked_mul(height as usize).and_then(|px| px.checked_mul(2));
+    match fb.and_then(|fb| fb.checked_add(PL_UI_HEAP_NONFB_MIN)) {
+        Some(min) => heap_len >= min,
+        None => false,
+    }
+}
 
+/// Hands the (already validated) arena to the global allocator. The first call
+/// latches `(heap, heap_len)` and initialises; a later call (after
+/// `pl_ui_destroy`) must pass the identical pair, else returns `false`.
+/// A no-op returning `true` under `cargo test`.
 #[cfg(not(test))]
-fn ensure_heap_initialized() {
+fn ensure_heap_initialized(heap: *mut u8, heap_len: usize) -> bool {
     use core::sync::atomic::Ordering;
-    if HEAP_INITIALIZED.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-        // SAFETY: the `compare_exchange` above guarantees this branch runs
-        // at most once across the process lifetime (single-core superloop,
-        // see the module doc's "Superloop on core0 only"), so `HEAP_MEM` is
-        // handed to the allocator exactly once and never aliased.
+    if HEAP_ARENA_LEN.compare_exchange(0, heap_len, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        HEAP_ARENA_PTR.store(heap as usize, Ordering::Release);
+        // SAFETY: the `compare_exchange` above (0 -> nonzero; `heap_len` is
+        // nonzero because `arena_ok` passed) guarantees this runs at most once
+        // per process (single-core superloop, see the module doc's "Superloop
+        // on core0 only"). The caller guarantees the region is valid, writable,
+        // exclusively ours for the life of the program (pl_ui_create's
+        // contract), and `arena_ok` checked its alignment.
         unsafe {
-            let start = core::ptr::addr_of_mut!(HEAP_MEM).cast::<u8>();
-            HEAP.init(start as usize, HEAP_SIZE);
+            HEAP.inner.init(heap as usize, heap_len);
         }
+        true
+    } else {
+        HEAP_ARENA_LEN.load(Ordering::Acquire) == heap_len && HEAP_ARENA_PTR.load(Ordering::Acquire) == heap as usize
     }
 }
 
 #[cfg(test)]
-fn ensure_heap_initialized() {
-    // No-op under test -- std's allocator is already live, see the `HEAP`
-    // static's doc comment above.
+fn ensure_heap_initialized(_heap: *mut u8, _heap_len: usize) -> bool {
+    // No-op under test -- std's allocator is already live.
+    true
+}
+
+/// Fills `out` with the allocator statistics. Global (no `ui` argument) so it
+/// also works after a failed [`pl_ui_create`]. Null `out` is ignored.
+///
+/// # Safety
+///
+/// `out` must be null or point to writable memory for one [`PlHeapStats`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_heap_stats(out: *mut PlHeapStats) {
+    use core::sync::atomic::Ordering;
+    if out.is_null() {
+        return;
+    }
+    #[cfg(not(test))]
+    let used = HEAP.inner.used();
+    #[cfg(test)]
+    let used = 0usize;
+    let clamp = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+    // SAFETY: caller contract above.
+    out.write(PlHeapStats {
+        version: PL_HEAP_STATS_VERSION,
+        arena_bytes: clamp(HEAP_ARENA_LEN.load(Ordering::Acquire)),
+        used_bytes: clamp(used),
+        peak_bytes: clamp(HEAP_PEAK.load(Ordering::Relaxed)),
+        fail_count: HEAP_FAILS.load(Ordering::Relaxed),
+    });
 }
 
 // --- Panic handling ---
@@ -377,7 +459,15 @@ pub struct PlUi {
 /// `pl_ui_*` call. Initializes the global allocator's arena on the first
 /// call (see [`ensure_heap_initialized`]).
 ///
-/// Returns a null pointer if `width`/`height` would overflow the internal
+/// `heap`/`heap_len` is the C-owned arena the Rust allocator will use for the
+/// life of the program (sized per board in `board.h`): it must be valid,
+/// writable, 8-byte aligned, untouched by C afterwards, and at least
+/// `width*height*2 + PL_UI_HEAP_NONFB_MIN` bytes. After a `pl_ui_destroy` a
+/// later create must pass the identical pair.
+///
+/// Returns a null pointer if the arena is null, misaligned, too small, or
+/// differs from the one latched by an earlier call, or if `width`/`height`
+/// would overflow the internal
 /// pixel-count arithmetic (mirrors [`pico_link_core::render::FrameBuffer565::new`]'s
 /// panic contract, but this boundary never panics across FFI -- see the
 /// module doc).
@@ -404,10 +494,11 @@ pub struct PlUi {
 /// The returned pointer must eventually be passed to exactly one
 /// [`pl_ui_destroy`] call and no other `pl_ui_*` call after that.
 #[no_mangle]
-pub extern "C" fn pl_ui_create(width: u32, height: u32) -> *mut PlUi {
-    ensure_heap_initialized();
-
+pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len: usize) -> *mut PlUi {
     if width == 0 || height == 0 {
+        return core::ptr::null_mut();
+    }
+    if !arena_ok(heap, heap_len, width, height) || !ensure_heap_initialized(heap, heap_len) {
         return core::ptr::null_mut();
     }
     // `width as usize * height as usize` overflow check, mirroring
@@ -4309,9 +4400,37 @@ mod tests {
     /// they follow the real ownership contract rather than reaching into
     /// `PlUi` by constructing it directly.
     fn new_ui() -> *mut PlUi {
-        let ui = pl_ui_create(16, 16);
+        let ui = pl_ui_create(16, 16, test_arena(), TEST_ARENA_LEN);
         assert!(!ui.is_null(), "pl_ui_create(16, 16) unexpectedly returned null");
         ui
+    }
+
+    // Under test the arena is validated but otherwise unused (std allocator).
+    const TEST_ARENA_LEN: usize = 16 * 16 * 2 + PL_UI_HEAP_NONFB_MIN;
+    fn test_arena() -> *mut u8 {
+        // 8-aligned, never dereferenced.
+        0x2000_0000usize as *mut u8
+    }
+
+    #[test]
+    fn create_rejects_bad_arena_and_accepts_exact_minimum() {
+        let min = TEST_ARENA_LEN;
+        let ui = pl_ui_create(16, 16, test_arena(), min);
+        assert!(!ui.is_null(), "exact minimum arena must work");
+        unsafe { pl_ui_destroy(ui) };
+        assert!(pl_ui_create(16, 16, test_arena(), min - 1).is_null(), "one byte short");
+        assert!(pl_ui_create(16, 16, test_arena(), 0).is_null());
+        assert!(pl_ui_create(16, 16, core::ptr::null_mut(), min).is_null());
+        assert!(pl_ui_create(16, 16, (0x2000_0004usize + 1) as *mut u8, min).is_null(), "misaligned");
+        assert!(pl_ui_create(240, 240, test_arena(), min).is_null(), "arena too small for 240x240");
+    }
+
+    #[test]
+    fn heap_stats_fills_versioned_struct() {
+        let mut st = PlHeapStats::default();
+        unsafe { pl_ui_heap_stats(&mut st) };
+        assert_eq!(st.version, PL_HEAP_STATS_VERSION);
+        unsafe { pl_ui_heap_stats(core::ptr::null_mut()) };
     }
 
     /// Bead `pico-link-ryw.14`, Ada's preset-id-allocation contract:

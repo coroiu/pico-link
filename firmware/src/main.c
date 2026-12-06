@@ -405,14 +405,28 @@ int main(void) {
 #endif
 
     // --- The Rust UI ---
-    struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT);
+    // C-owned arena for the Rust allocator, sized per board in board.h.
+    static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
+    _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
+                   "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
+    struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT, s_ui_heap, sizeof s_ui_heap);
     if (ui == NULL) {
-        pl_log("pl_ui_create FAILED -- halting\r\n");
+        // The panic record was already cleared above (pl_panic_report_and_clear),
+        // so rebooting would loop forever. Serviced halt instead: red panel,
+        // keep draining the log so this message is readable, keep USB up
+        // (tud_task runs on the worker IRQ) so BOOTSEL reflash still works.
+        st7789_diag_fill_window(0, 0, PANEL_WIDTH - 1, PANEL_HEIGHT - 1, 0xF800);
+        PlHeapStats hs = {0};
+        pl_ui_heap_stats(&hs);
+        pl_log("pl_ui_create FAILED (arena=%lu bytes passed, need >= %lu) -- halting, log still serviced\r\n",
+               (unsigned long)sizeof s_ui_heap,
+               (unsigned long)((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN));
         while (true) {
-            tight_loop_contents();
+            pl_log_ring_drain();
+            sleep_ms(10);
         }
     }
-    pl_log("pl_ui_create OK\r\n");
+    pl_log("pl_ui_create OK (heap arena %lu bytes)\r\n", (unsigned long)sizeof s_ui_heap);
 
     pl_link_input_init();
     pl_log("pl_link_input_init OK\r\n");
@@ -964,6 +978,18 @@ int main(void) {
             }
             audio_report_start_us = now_us;
             audio_report_start_bytes = bytes_now;
+
+            // Rust UI heap, 1 Hz check, printed only when the peak moved.
+            static uint32_t s_heap_peak_logged = UINT32_MAX;
+            PlHeapStats hs;
+            pl_ui_heap_stats(&hs);
+            if (hs.peak_bytes != s_heap_peak_logged) {
+                s_heap_peak_logged = hs.peak_bytes;
+                pl_log("heap: arena=%lu used=%lu peak=%lu nonfb_peak=%ld fails=%lu\r\n",
+                       (unsigned long)hs.arena_bytes, (unsigned long)hs.used_bytes, (unsigned long)hs.peak_bytes,
+                       (long)hs.peak_bytes - (long)((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 2u),
+                       (unsigned long)hs.fail_count);
+            }
         }
         pl_loop_prof_record(PL_LOOP_PHASE_AUDIO_REPORT, time_us_64() - audio_report_phase_start_us);
 
