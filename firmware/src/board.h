@@ -49,6 +49,15 @@
 #define PL_BOARD_LCD_HEIGHT 240
 #define PL_BOARD_LCD_X_OFFSET 0
 #define PL_BOARD_LCD_Y_OFFSET 0
+// Crystalfontz register init (PORCTRL/VCOMS/gamma...) from pico-link-hw
+// test_display.c, run between MADCTL and INVON; see st7789.c.
+#define PL_BOARD_LCD_CRYSTALFONTZ_INIT 1
+// MADCTL, RGB order (BGR bit clear). 0xA0 = upright for the 2026-12-05 bench
+// mounting (panel turned 180 deg, pico-link-xez4/xilk-xaq hookup); the
+// production mounting is probably the 180-degree opposite, 0x60. UNVERIFIED
+// on hardware (pico-link-jcy7). Single knob: change only this.
+#define PL_BOARD_LCD_MADCTL 0xA0
+#define PL_BOARD_LCD_INVERT 1 // INVON (Crystalfontz setting; bench-confirmed)
 
 // Inputs: all active low (switch to GND), external pull-ups R303-R309.
 #define PL_BOARD_INPUT_PIN_ENC_SW 28 // encoder push switch (SW303 S2)
@@ -91,6 +100,9 @@
 #define PL_BOARD_LCD_HEIGHT 240
 #define PL_BOARD_LCD_X_OFFSET 0
 #define PL_BOARD_LCD_Y_OFFSET 0
+#define PL_BOARD_LCD_CRYSTALFONTZ_INIT 0
+#define PL_BOARD_LCD_MADCTL 0x60
+#define PL_BOARD_LCD_INVERT 1
 
 // Joystick.
 #define PL_BOARD_INPUT_PIN_UP 2

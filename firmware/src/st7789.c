@@ -27,6 +27,30 @@
 #define ST7789_CMD_DISPON 0x29
 #define ST7789_CMD_SWRESET 0x01
 #define ST7789_CMD_INVON 0x21
+#define ST7789_CMD_NORON 0x13
+
+#if PL_BOARD_LCD_CRYSTALFONTZ_INIT
+// Crystalfontz CFAF240320A0-024SN init (github.com/crystalfontz/
+// CFAF240320A0-024SN, via pico-link-hw test_display.c), RGB565.
+typedef struct {
+    uint8_t cmd;
+    uint8_t len;
+    uint8_t data[14];
+} lcd_init_step_t;
+static const lcd_init_step_t LCD_INIT[] = {
+    {0xb2, 5, {0x0c, 0x0c, 0x00, 0x33, 0x33}}, // PORCTRL
+    {0xb7, 1, {0x35}},                         // GCTRL
+    {0xbb, 1, {0x2b}},                         // VCOMS
+    {0xc0, 1, {0x2c}},                         // LCMCTRL
+    {0xc2, 2, {0x01, 0xff}},                   // VDVVRHEN
+    {0xc3, 1, {0x20}},                         // VRHS
+    {0xc4, 1, {0x20}},                         // VDVS
+    {0xc6, 1, {0x0f}},                         // FRCTRL2
+    {0xd0, 2, {0xa4, 0xa1}},                   // PWCTRL1
+    {0xe0, 14, {0xd0, 0xca, 0x0e, 0x08, 0x09, 0x07, 0x2d, 0x3b, 0x3d, 0x34, 0x0a, 0x0a, 0x1b, 0x28}},
+    {0xe1, 14, {0xd0, 0xca, 0x0f, 0x08, 0x08, 0x07, 0x2e, 0x5c, 0x40, 0x34, 0x09, 0x0b, 0x1b, 0x28}},
+};
+#endif
 
 static spi_inst_t *s_spi;
 static int s_dma_chan = -1;
@@ -136,8 +160,11 @@ void st7789_init_and_fill(spi_inst_t *spi, uint16_t color) {
     gpio_put(ST7789_PIN_RST, 1);
     sleep_ms(120);
 
+#if !PL_BOARD_LCD_CRYSTALFONTZ_INIT
+    // Crystalfontz reference init does no SWRESET (hardware reset only).
     st7789_command(ST7789_CMD_SWRESET, NULL, 0);
     sleep_ms(150);
+#endif
 
     st7789_command(ST7789_CMD_SLPOUT, NULL, 0);
     sleep_ms(120);
@@ -188,13 +215,29 @@ void st7789_init_and_fill(spi_inst_t *spi, uint16_t color) {
     // (0x00, 0x60) -- no per-rotation offset is needed for those. If a
     // future fix for the MY defect needs one, it is added to
     // caset_params/raset_params below, NOT here.
-    uint8_t madctl_param = 0x60;
+    // (The comment above is the Waveshare measurement; the value now comes
+    // from board.h, 0x60 there, so that board is unchanged.)
+    uint8_t madctl_param = PL_BOARD_LCD_MADCTL;
     st7789_command(ST7789_CMD_MADCTL, &madctl_param, 1);
+#if PL_BOARD_LCD_CRYSTALFONTZ_INIT
+    // Crystalfontz register set, in the reference order (after MADCTL,
+    // before INVON). COLMOD (0x55) was already sent above. With MV set the
+    // CASET range spans the 320-px axis, so the full 0..319 x 0..239 window
+    // set below covers the whole panel and no stale GRAM remains.
+    for (size_t i = 0; i < sizeof(LCD_INIT) / sizeof(LCD_INIT[0]); i++) {
+        st7789_command(LCD_INIT[i].cmd, LCD_INIT[i].data, LCD_INIT[i].len);
+    }
+#endif
     // The Waveshare Pico-LCD-1.3 panel needs display inversion on, or
     // colours render photo-negative. Wrong colour alone wouldn't explain an
     // all-white screen, but it will bite the moment the fill itself is
     // fixed, so it goes in now.
+#if PL_BOARD_LCD_INVERT
     st7789_command(ST7789_CMD_INVON, NULL, 0);
+#endif
+#if PL_BOARD_LCD_CRYSTALFONTZ_INIT
+    st7789_command(ST7789_CMD_NORON, NULL, 0);
+#endif
 
     // RETIRED M1b CONTRACT: this used to set CASET/RASET ONCE HERE, full
     // 0..239 on both axes, and every subsequent blit (st7789_blit_
