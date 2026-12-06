@@ -481,6 +481,17 @@ impl App {
         self.mark_model_changed();
     }
 
+    /// Runs `f` against the live [`NowPlaying`](crate::app::now_playing::NowPlaying)
+    /// model with the app clock's `now`, then marks the model changed so
+    /// Home's track block re-projects (bead `pico-link-24wp.4`). The single
+    /// mutation seam the iface-6 feed and the golden fixtures share.
+    pub fn with_now_playing<R>(&mut self, f: impl FnOnce(&mut crate::app::now_playing::NowPlaying, Instant) -> R) -> R {
+        let now = Instant::from_micros(self.now_us);
+        let r = f(&mut self.model.borrow_mut().now_playing, now);
+        self.mark_model_changed();
+        r
+    }
+
     /// Folds one [`Event::LevelsChanged`] reading into
     /// [`BtModel::out_level`] and refreshes the Home hero widget's meter.
     /// Also updates the per-channel peak-hold cap:

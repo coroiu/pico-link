@@ -24,18 +24,64 @@
 
 use std::path::Path;
 
+use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+
 use embedded_graphics::prelude::RgbColor;
 use pico_link_core::app::{FaultKey, FaultValue};
 use pico_link_core::{App, NavIntent, ConnectFailureReason, ConnectedCodec, DeviceEntry, Event, LinkState, PairedDevice, VolumeSource};
 
 pub const ZOOM: u32 = 3;
 
+// --- now-playing wire builders (bead pico-link-24wp.4): the helper side of
+// `NP_PUT`, so the fixtures drive the real decoder, not a private setter. ---
+fn np_put(msg: u8, body: &[u8]) -> Vec<u8> {
+    let mut v = vec![NP_PROTO, msg];
+    v.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(body);
+    v
+}
+fn np_s(text: &str) -> Vec<u8> {
+    let mut v = vec![u8::try_from(text.len()).unwrap()];
+    v.extend_from_slice(text.as_bytes());
+    v
+}
+/// Hello + Track + State (`play`: 2 Playing, 3 Paused) at position 1:23 of
+/// 4:15, rate 1.0, applied at the app clock's `now`.
+fn feed_track(app: &mut App, title: &str, artist: &str, play: u8) {
+    let mut hello = 7u32.to_le_bytes().to_vec();
+    hello.extend(np_s("Mac"));
+    let mut track = 1u32.to_le_bytes().to_vec();
+    track.push(0);
+    track.extend(np_s(title));
+    track.extend(np_s(artist));
+    let mut state = 1u32.to_le_bytes().to_vec();
+    state.push(play);
+    state.extend(1000u16.to_le_bytes());
+    state.extend(83_000u32.to_le_bytes());
+    state.extend(255_000u32.to_le_bytes());
+    app.with_now_playing(|np, now| {
+        np.put(&np_put(MSG_HELLO, &hello), now).unwrap();
+        np.put(&np_put(MSG_TRACK, &track), now).unwrap();
+        np.put(&np_put(MSG_STATE, &state), now).unwrap();
+    });
+}
+fn connected_ldac_app(w: u32, h: u32) -> App {
+    let mut app = App::new(w, h);
+    let addr = [0xCC; 6];
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+    app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app
+}
+const NP_TITLE: &str = "Everything In Its Right Place";
+const NP_ARTIST: &str = "Radiohead";
+
 /// Names of the fixtures `generate` writes, in the order it writes them --
 /// also the base filenames (without `.png`) under `home-screenshots/` at
 /// the repo root. `05`-`08` are VT6 (bead pico-link-4v2.6, design
 /// `.planning/design/2026-09-07-volume-on-display.md`): the title-bar
 /// volume element and its exceptional-state banners.
-pub const FIXTURE_NAMES: [&str; 12] = [
+pub const FIXTURE_NAMES: [&str; 17] = [
     "01_no_link",
     "02_connected_ldac",
     "03_disconnected_after_ldac",
@@ -48,6 +94,11 @@ pub const FIXTURE_NAMES: [&str; 12] = [
     "12_connected_with_fault_strip",
     "13_menu_face_disconnected",
     "14_menu_face_connected",
+    "15_track_playing",
+    "16_track_paused",
+    "17_track_hollow_no_pcm",
+    "18_track_hidden_by_muted_banner",
+    "19_track_with_fault_strip",
 ];
 
 /// Panel sizes the fixtures are rendered at, `(width, height, subdirectory)`
@@ -233,4 +284,47 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
     app.handle_input(vec![NavIntent::Select]);
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[11]);
+
+    // --- Bead pico-link-24wp.4: Home track block. 15: playing with live PCM
+    // (solid triangle, bright title, bar at 1:23 of 4:15). ---
+    let mut app = connected_ldac_app(w, h);
+    app.tick(1_000_000);
+    feed_track(&mut app, NP_TITLE, NP_ARTIST, 2);
+    app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[12]);
+
+    // 16: paused (pause glyph, title one colour step dimmer).
+    let mut app = connected_ldac_app(w, h);
+    app.tick(1_000_000);
+    feed_track(&mut app, NP_TITLE, NP_ARTIST, 3);
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[13]);
+
+    // 17: hollow triangle -- the host says Playing but no PCM has reached
+    // the OUT meter for more than 2s (meter sample is 3s old at render).
+    let mut app = connected_ldac_app(w, h);
+    app.tick(1_000_000);
+    app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
+    feed_track(&mut app, NP_TITLE, NP_ARTIST, 2);
+    app.tick(4_000_000);
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[14]);
+
+    // 18: a MUTED banner wins the rows; the track text is hidden, the FX
+    // line keeps its with-track row (so dismissing the banner moves nothing).
+    let mut app = connected_ldac_app(w, h);
+    app.tick(1_000_000);
+    feed_track(&mut app, NP_TITLE, NP_ARTIST, 2);
+    app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
+    app.handle_event(Event::VolumeChanged { level: 0, muted: true, source: VolumeSource::Host });
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[15]);
+
+    // 19: track block plus a three-row fault strip (the 4-row strip's rows
+    // 1-3), proving the block and the strip coexist.
+    let mut app = connected_ldac_app(w, h);
+    app.tick(1_000_000);
+    feed_track(&mut app, NP_TITLE, NP_ARTIST, 2);
+    app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
+    app.handle_event(Event::FaultRaised { key: FaultKey::BufStarved, value: None::<FaultValue>, count: 9 });
+    app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 3 });
+    app.handle_event(Event::FaultRaised { key: FaultKey::BufOverflow, value: None, count: 14 });
+    save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[16]);
 }

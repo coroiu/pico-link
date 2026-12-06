@@ -304,6 +304,12 @@ pub struct BtModel {
     /// transition -- `core`'s log just reflects whatever C tells it
     /// ("faults are a view, never a second source of truth").
     pub fault_log: FaultLog,
+    /// The optional host helper's now-playing state (bead
+    /// `pico-link-24wp.4`; ADR 2026-12-06). Fed by the iface-6 `NP_PUT`
+    /// path (`pico-link-24wp.18`); read by Home's track block. Default
+    /// (no helper) renders nothing -- Home is pixel-identical to a build
+    /// without this field.
+    pub now_playing: crate::app::now_playing::NowPlaying,
     /// Who (if anyone) currently owns the running GAP inquiry -- design
     /// `.planning/design/2026-09-27-iface6-eq-management-protocol.md` sec
     /// 13.5/13.7: "the person holding the dongle wins", so a web
