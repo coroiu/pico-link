@@ -7,3 +7,4 @@
 
 pub mod desktop;
 pub mod platform;
+pub mod panel_arg;
