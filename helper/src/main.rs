@@ -91,15 +91,20 @@ fn run_macos(dry: bool) {
         return;
     }
     let mut engine: Option<Engine<UsbTransport>> = None;
+    let mut last_open_err: Option<transport::TransportError> = None;
     while !stop.load(Ordering::SeqCst) {
         let Some(e) = engine.as_mut() else {
             match transport::try_open() {
-                Some(t) => {
+                Ok(t) => {
                     eprintln!("device found");
+                    last_open_err = None;
                     engine = Some(Engine::new(t, "Mac", nonce));
                 }
-                None => {
-                    eprintln!("no device / iface 7; retrying in {}s", RETRY.as_secs());
+                Err(err) => {
+                    if last_open_err.as_ref() != Some(&err) {
+                        eprintln!("{err}; retrying every {}s", RETRY.as_secs());
+                        last_open_err = Some(err);
+                    }
                     std::thread::sleep(RETRY);
                 }
             }
@@ -127,15 +132,20 @@ fn run_demo(each: Duration) {
     let start = Instant::now();
     let mut last = start;
     let mut engine: Option<Engine<UsbTransport>> = None;
+    let mut last_open_err: Option<transport::TransportError> = None;
     while !stop.load(Ordering::SeqCst) {
         let Some(e) = engine.as_mut() else {
             match transport::try_open() {
-                Some(t) => {
+                Ok(t) => {
                     eprintln!("device found");
+                    last_open_err = None;
                     engine = Some(Engine::new(t, "Demo", nonce));
                 }
-                None => {
-                    eprintln!("no device / iface 7; retrying in {}s", RETRY.as_secs());
+                Err(err) => {
+                    if last_open_err.as_ref() != Some(&err) {
+                        eprintln!("{err}; retrying every {}s", RETRY.as_secs());
+                        last_open_err = Some(err);
+                    }
                     std::thread::sleep(RETRY);
                 }
             }
