@@ -54,11 +54,14 @@ mod host_op_radio;
 mod inspect;
 mod library;
 mod model;
+pub mod now_playing;
 mod radio;
 mod radio_actions;
 mod screen_id;
 mod screens;
 mod telemetry;
+#[cfg(test)]
+mod now_playing_tests;
 #[cfg(test)]
 mod host_op_fixtures;
 #[cfg(test)]

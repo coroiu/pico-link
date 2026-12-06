@@ -1,0 +1,1 @@
+Now-playing wire fixtures (`NP_PUT` payloads, protocol np_proto 1): `put-*.bin` decode OK, `err-*.bin` must be rejected with the code named in `core/src/app/now_playing_tests.rs`; emitted by core tests (regenerate with `UPDATE_FIXTURES=1 cargo test -p pico-link-core now_playing`) and meant to be reused byte-for-byte by the Rust helper and `tools/usb-console/np_send.py`.
