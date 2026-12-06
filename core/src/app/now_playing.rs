@@ -1,0 +1,744 @@
+//! Now-playing model and strict `NP_PUT` decoder (bead `pico-link-24wp.17`,
+//! task P1 of `.planning/design/2026-12-06-now-playing-protocol.md`).
+//!
+//! Pure data: no FFI, no rendering, no platform types. Every wire value is
+//! checked against a compile-time cap before use; nothing is ever sized from
+//! the wire (strings live in fixed arrays, art size is derived from the
+//! device's own wanted size). Hostile input yields a typed [`NpError`].
+//!
+//! Text rule (UI doc + protocol sec 8): wire text is UTF-8, decoded lossily;
+//! controls become a space; any codepoint the Latin-1 fonts cannot draw
+//! becomes `?`. A string with **zero visible glyphs** (every char either
+//! blank or substituted) is *absent*, and the artist moves up into the title
+//! line (see [`NowPlaying::lines`]).
+
+use crate::render::Instant;
+use core::time::Duration;
+
+pub const NP_PROTO: u8 = 1;
+pub const MAX_TEXT_BYTES: usize = 128;
+pub const MAX_HOST_NAME_BYTES: usize = 32;
+pub const MAX_PUT_LEN: usize = 512;
+pub const HEADER_LEN: usize = 4;
+pub const ART_CHUNK_LEN: usize = 2048;
+pub const MAX_ART_BYTES: usize = 153_600;
+pub const MAX_ART_CHUNKS: usize = MAX_ART_BYTES / ART_CHUNK_LEN; // 75
+pub const ART_FORMAT_RGB565: u8 = 1;
+pub const POSITION_UNKNOWN: u32 = 0xFFFF_FFFF;
+/// Device-dictated helper lease (protocol sec 7).
+pub const HELPER_LEASE: Duration = Duration::from_millis(3000);
+/// Block removal grace for Stopped / no-session (UI doc 1.5).
+pub const STOPPED_GRACE: Duration = Duration::from_secs(10);
+/// Snap threshold between predicted and received position (protocol sec 5).
+pub const POSITION_SNAP_MS: u32 = 1000;
+
+pub const MSG_HELLO: u8 = 1;
+pub const MSG_TRACK: u8 = 2;
+pub const MSG_STATE: u8 = 3;
+pub const MSG_ART_BEGIN: u8 = 4;
+pub const MSG_ART_END: u8 = 5;
+pub const MSG_ART_NONE: u8 = 6;
+pub const MSG_CLEAR: u8 = 7;
+
+/// Wire error codes (protocol sec 8); `code()` is the on-wire value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpError {
+    BadProto,
+    BadLen,
+    UnknownMsg,
+    TextTooLong,
+    NotCurrentTrack,
+    ArtNotWanted,
+    ArtSizeMismatch,
+    XferUnknown,
+    Incomplete,
+    Aborted,
+}
+
+impl NpError {
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::BadProto => 1,
+            Self::BadLen => 2,
+            Self::UnknownMsg => 3,
+            Self::TextTooLong => 4,
+            Self::NotCurrentTrack => 5,
+            Self::ArtNotWanted => 6,
+            Self::ArtSizeMismatch => 7,
+            Self::XferUnknown => 8,
+            Self::Incomplete => 9,
+            Self::Aborted => 10,
+        }
+    }
+}
+
+/// Fixed-capacity sanitised text (always valid UTF-8, Latin-1 repertoire).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct NpText<const N: usize> {
+    buf: [u8; N],
+    len: u8,
+}
+
+impl<const N: usize> core::fmt::Debug for NpText<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl<const N: usize> NpText<N> {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..usize::from(self.len)]).unwrap_or("")
+    }
+}
+
+pub type Title = NpText<MAX_TEXT_BYTES>;
+pub type HostName = NpText<MAX_HOST_NAME_BYTES>;
+
+/// Is `c` a glyph the Latin-1 fonts draw as ink (not blank)?
+fn is_visible_latin1(c: char) -> bool {
+    matches!(u32::from(c), 0x21..=0x7E | 0xA1..=0xFF) && c != '\u{AD}'
+}
+
+/// Sanitise wire text per the module rule. `Ok(None)` = zero visible glyphs.
+/// Output never exceeds the input length (a 2-byte Latin-1 char maps to 2
+/// bytes; anything longer maps to one `?`), so `N >= max input` always fits.
+fn sanitize<const N: usize>(raw: &[u8]) -> Option<NpText<N>> {
+    let mut out = NpText::<N> { buf: [0; N], len: 0 };
+    let mut visible = false;
+    let mut push = |c: char, vis: bool, out: &mut NpText<N>| {
+        let mut tmp = [0u8; 4];
+        let s = c.encode_utf8(&mut tmp).as_bytes();
+        let at = usize::from(out.len);
+        if at + s.len() <= N {
+            out.buf[at..at + s.len()].copy_from_slice(s);
+            out.len += u8::try_from(s.len()).unwrap_or(0);
+            visible |= vis;
+        }
+    };
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let (valid, bad) = match core::str::from_utf8(rest) {
+            Ok(s) => (s, 0),
+            Err(e) => {
+                let n = e.valid_up_to();
+                (core::str::from_utf8(&rest[..n]).unwrap_or(""), e.error_len().unwrap_or(rest.len() - n))
+            }
+        };
+        for c in valid.chars() {
+            let cp = u32::from(c);
+            if cp < 0x20 || (0x7F..=0x9F).contains(&cp) {
+                push(' ', false, &mut out);
+            } else if cp <= 0xFF {
+                push(c, is_visible_latin1(c), &mut out);
+            } else {
+                push('?', false, &mut out);
+            }
+        }
+        if bad > 0 {
+            push('?', false, &mut out);
+        }
+        rest = &rest[valid.len() + bad..];
+    }
+    // Trim ASCII spaces at both ends.
+    let b = &out.buf[..usize::from(out.len)];
+    let start = b.iter().position(|&x| x != b' ').unwrap_or(b.len());
+    let end = b.iter().rposition(|&x| x != b' ').map_or(start, |p| p + 1);
+    if !visible || start >= end {
+        return None;
+    }
+    let mut t = NpText::<N> { buf: [0; N], len: 0 };
+    t.buf[..end - start].copy_from_slice(&b[start..end]);
+    t.len = u8::try_from(end - start).unwrap_or(0);
+    Some(t)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayState {
+    NoSession,
+    Stopped,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearReason {
+    NothingPlaying,
+    HelperExiting,
+    Privacy,
+}
+
+/// One decoded `NP_PUT` message (text already sanitised).
+#[allow(clippy::large_enum_variant)] // transient, stack-only, never stored
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpMessage {
+    Hello { nonce: u32, host: Option<HostName> },
+    Track { track_id: u32, art_will_follow: bool, title: Option<Title>, artist: Option<Title> },
+    State { track_id: u32, play: PlayState, rate_permille: u16, position_ms: Option<u32>, duration_ms: Option<u32> },
+    ArtBegin { track_id: u32, xfer_id: u16, w: u16, h: u16, format: u8 },
+    ArtEnd { xfer_id: u16 },
+    ArtNone { track_id: u32 },
+    Clear(ClearReason),
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], NpError> {
+        if self.0.len() < n {
+            return Err(NpError::BadLen);
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+    fn u8(&mut self) -> Result<u8, NpError> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, NpError> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+    fn u32(&mut self) -> Result<u32, NpError> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    /// `u8 len` + bytes, `len <= cap` else `TextTooLong` (reject, never clamp).
+    fn text<const N: usize>(&mut self, cap: usize) -> Result<Option<NpText<N>>, NpError> {
+        let len = usize::from(self.u8()?);
+        if len > cap {
+            return Err(NpError::TextTooLong);
+        }
+        Ok(sanitize::<N>(self.take(len)?))
+    }
+}
+
+/// Strictly decode one `NP_PUT` payload (4..=512 bytes, exact length).
+///
+/// # Errors
+/// A typed [`NpError`]; never panics, never allocates.
+pub fn decode_put(buf: &[u8]) -> Result<NpMessage, NpError> {
+    if buf.len() < HEADER_LEN || buf.len() > MAX_PUT_LEN {
+        return Err(NpError::BadLen);
+    }
+    if buf[0] != NP_PROTO {
+        return Err(NpError::BadProto);
+    }
+    let body_len = usize::from(u16::from_le_bytes([buf[2], buf[3]]));
+    if buf.len() != HEADER_LEN + body_len {
+        return Err(NpError::BadLen);
+    }
+    let mut r = Reader(&buf[HEADER_LEN..]);
+    let msg = match buf[1] {
+        MSG_HELLO => {
+            let nonce = r.u32()?;
+            let host = r.text::<MAX_HOST_NAME_BYTES>(MAX_HOST_NAME_BYTES)?;
+            NpMessage::Hello { nonce, host }
+        }
+        MSG_TRACK => {
+            let track_id = r.u32()?;
+            if track_id == 0 {
+                return Err(NpError::BadLen);
+            }
+            let flags = r.u8()?;
+            let title = r.text::<MAX_TEXT_BYTES>(MAX_TEXT_BYTES)?;
+            let artist = r.text::<MAX_TEXT_BYTES>(MAX_TEXT_BYTES)?;
+            // Any bytes left are a future tail (album): body_len lets us skip.
+            return Ok(NpMessage::Track { track_id, art_will_follow: flags & 1 != 0, title, artist });
+        }
+        MSG_STATE => {
+            let track_id = r.u32()?;
+            let play = match r.u8()? {
+                0 => PlayState::NoSession,
+                1 => PlayState::Stopped,
+                2 => PlayState::Playing,
+                3 => PlayState::Paused,
+                _ => return Err(NpError::BadLen),
+            };
+            let rate_permille = r.u16()?;
+            let pos = r.u32()?;
+            let dur = r.u32()?;
+            NpMessage::State {
+                track_id,
+                play,
+                rate_permille,
+                position_ms: (pos != POSITION_UNKNOWN).then_some(pos),
+                duration_ms: (dur != 0 && dur != POSITION_UNKNOWN).then_some(dur),
+            }
+        }
+        MSG_ART_BEGIN => {
+            let track_id = r.u32()?;
+            let xfer_id = r.u16()?;
+            let w = r.u16()?;
+            let h = r.u16()?;
+            let format = r.u8()?;
+            NpMessage::ArtBegin { track_id, xfer_id, w, h, format }
+        }
+        MSG_ART_END => NpMessage::ArtEnd { xfer_id: r.u16()? },
+        MSG_ART_NONE => NpMessage::ArtNone { track_id: r.u32()? },
+        MSG_CLEAR => NpMessage::Clear(match r.u8()? {
+            0 => ClearReason::NothingPlaying,
+            1 => ClearReason::HelperExiting,
+            2 => ClearReason::Privacy,
+            _ => return Err(NpError::BadLen),
+        }),
+        _ => return Err(NpError::UnknownMsg),
+    };
+    if !r.0.is_empty() {
+        return Err(NpError::BadLen);
+    }
+    Ok(msg)
+}
+
+/// What the C side must do after a successful [`NowPlaying::put`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpAction {
+    None,
+    OpenRx { xfer_id: u16, total_len: u32 },
+    AbortRx,
+    ArtCommitted { xfer_id: u16, w: u16, h: u16, len: u32 },
+}
+
+/// The one art size the active style wants (protocol sec 4, `art_w`/`art_h`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArtWanted {
+    pub w: u16,
+    pub h: u16,
+}
+
+impl ArtWanted {
+    /// Total bytes (RGB565), or `None` if zero-sized or over [`MAX_ART_BYTES`].
+    #[must_use]
+    pub fn total_len(self) -> Option<u32> {
+        let n = u32::from(self.w) * u32::from(self.h) * 2;
+        (n != 0 && n as usize <= MAX_ART_BYTES).then_some(n)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtState {
+    None,
+    Receiving,
+    Ready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rx {
+    xfer_id: u16,
+    w: u16,
+    h: u16,
+    total_len: u32,
+    chunks_total: u16,
+    bitmap: [u32; 3],
+}
+
+impl Rx {
+    fn done(&self) -> u16 {
+        self.bitmap.iter().map(|w| u16::try_from(w.count_ones()).unwrap_or(0)).sum()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadyArt {
+    pub xfer_id: u16,
+    pub w: u16,
+    pub h: u16,
+    pub len: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Track {
+    id: u32,
+    title: Option<Title>,
+    artist: Option<Title>,
+    art_will_follow: bool,
+    art_declined: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Anchor {
+    position_ms: u32,
+    rate_permille: u16,
+    at: Instant,
+}
+
+/// The now-playing model. Drive it with [`Self::put`] / [`Self::art_chunk`]
+/// / [`Self::tick`]; read it with [`Self::lines`] / [`Self::position_ms`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NowPlaying {
+    helper_nonce: Option<u32>,
+    host: Option<HostName>,
+    last_seen: Option<Instant>,
+    track: Option<Track>,
+    play: PlayState,
+    play_since: Option<Instant>,
+    anchor: Option<Anchor>,
+    duration_ms: Option<u32>,
+    wanted: Option<ArtWanted>,
+    rx: Option<Rx>,
+    ready: Option<ReadyArt>,
+    last_rx_error: u8,
+    put_rejects: u16,
+}
+
+impl Default for NowPlaying {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NowPlaying {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            helper_nonce: None,
+            host: None,
+            last_seen: None,
+            track: None,
+            play: PlayState::NoSession,
+            play_since: None,
+            anchor: None,
+            duration_ms: None,
+            wanted: None,
+            rx: None,
+            ready: None,
+            last_rx_error: 0,
+            put_rejects: 0,
+        }
+    }
+
+    /// Sets the art size the UI wants (`None` = art off). An open receive
+    /// that no longer matches is dropped; a displayed image of another size
+    /// is dropped too. Returns `Err` if the size is zero or over the cap.
+    ///
+    /// # Errors
+    /// [`NpError::ArtSizeMismatch`] for a zero/oversized request.
+    pub fn set_art_wanted(&mut self, wanted: Option<ArtWanted>) -> Result<NpAction, NpError> {
+        if let Some(w) = wanted {
+            w.total_len().ok_or(NpError::ArtSizeMismatch)?;
+        }
+        self.wanted = wanted;
+        let mut action = NpAction::None;
+        if self.rx.is_some_and(|rx| wanted != Some(ArtWanted { w: rx.w, h: rx.h })) {
+            self.rx = None;
+            action = NpAction::AbortRx;
+        }
+        if self.ready.is_some_and(|a| wanted != Some(ArtWanted { w: a.w, h: a.h })) {
+            self.ready = None;
+        }
+        Ok(action)
+    }
+
+    /// Stamps the helper lease for any iface-7 SETUP (including status reads).
+    pub fn touch(&mut self, now: Instant) {
+        self.last_seen = Some(now);
+    }
+
+    #[must_use]
+    pub fn helper_present(&self, now: Instant) -> bool {
+        self.helper_nonce.is_some() && self.lease_alive(now)
+    }
+
+    fn lease_alive(&self, now: Instant) -> bool {
+        self.last_seen.is_some_and(|t| now.saturating_duration_since(t) <= HELPER_LEASE)
+    }
+
+    #[must_use]
+    pub fn host_name(&self) -> Option<&str> {
+        self.host.as_ref().map(HostName::as_str)
+    }
+
+    #[must_use]
+    pub fn put_rejects(&self) -> u16 {
+        self.put_rejects
+    }
+
+    #[must_use]
+    pub fn last_rx_error(&self) -> u8 {
+        self.last_rx_error
+    }
+
+    #[must_use]
+    pub fn track_id(&self) -> Option<u32> {
+        self.track.map(|t| t.id)
+    }
+
+    #[must_use]
+    pub fn play_state(&self) -> PlayState {
+        self.play
+    }
+
+    #[must_use]
+    pub fn duration_ms(&self) -> Option<u32> {
+        self.duration_ms
+    }
+
+    #[must_use]
+    pub fn ready_art(&self) -> Option<ReadyArt> {
+        self.ready
+    }
+
+    /// `(received chunks, total chunks)` of the open receive, for status.
+    #[must_use]
+    pub fn rx_progress(&self) -> Option<(u16, u16)> {
+        self.rx.map(|r| (r.done(), r.chunks_total))
+    }
+
+    /// True when the track declared `ART_NONE` (show the placeholder).
+    #[must_use]
+    pub fn art_declined(&self) -> bool {
+        self.track.is_some_and(|t| t.art_declined)
+    }
+
+    #[must_use]
+    pub fn art_state(&self) -> ArtState {
+        if self.ready.is_some() {
+            ArtState::Ready
+        } else if self.rx.is_some() {
+            ArtState::Receiving
+        } else {
+            ArtState::None
+        }
+    }
+
+    /// `(title line, artist line)` after the absent-title rule: a title with
+    /// zero visible glyphs is absent and the artist moves up.
+    #[must_use]
+    pub fn lines(&self) -> (Option<&str>, Option<&str>) {
+        let Some(t) = &self.track else { return (None, None) };
+        match (&t.title, &t.artist) {
+            (Some(ti), a) => (Some(ti.as_str()), a.as_ref().map(NpText::as_str)),
+            (None, a) => (a.as_ref().map(NpText::as_str), None),
+        }
+    }
+
+    /// Should the Home track block / idle view be drawn at `now`?
+    /// Needs a live lease, a track with text, and not Stopped/NoSession for
+    /// longer than [`STOPPED_GRACE`].
+    #[must_use]
+    pub fn block_visible(&self, now: Instant) -> bool {
+        if !self.helper_present(now) || self.lines().0.is_none() {
+            return false;
+        }
+        match self.play {
+            PlayState::Playing | PlayState::Paused => true,
+            PlayState::Stopped | PlayState::NoSession => {
+                self.play_since.map_or(true, |t| now.saturating_duration_since(t) <= STOPPED_GRACE)
+            }
+        }
+    }
+
+    /// Expire the lease: call every superloop pass. Clears track + art
+    /// immediately on expiry and returns `AbortRx` if a receive was open.
+    pub fn tick(&mut self, now: Instant) -> NpAction {
+        if self.helper_nonce.is_some() && !self.lease_alive(now) {
+            return self.drop_helper();
+        }
+        NpAction::None
+    }
+
+    /// Bus reset / suspend / unmount: same effect as lease expiry, now.
+    pub fn link_lost(&mut self) -> NpAction {
+        self.drop_helper()
+    }
+
+    fn drop_helper(&mut self) -> NpAction {
+        let a = self.clear_track();
+        self.helper_nonce = None;
+        self.host = None;
+        self.last_seen = None;
+        a
+    }
+
+    fn clear_track(&mut self) -> NpAction {
+        let aborted = self.rx.take().is_some();
+        self.track = None;
+        self.play = PlayState::NoSession;
+        self.play_since = None;
+        self.anchor = None;
+        self.duration_ms = None;
+        self.ready = None;
+        if aborted {
+            NpAction::AbortRx
+        } else {
+            NpAction::None
+        }
+    }
+
+    /// Extrapolated position at `now`: anchor + elapsed * rate, clamped to
+    /// `[0, duration]`. `None` when unknown.
+    #[must_use]
+    pub fn position_ms(&self, now: Instant) -> Option<u32> {
+        let a = self.anchor?;
+        let mut pos = u64::from(a.position_ms);
+        if self.play == PlayState::Playing {
+            let el = now.saturating_duration_since(a.at).as_millis();
+            pos = pos.saturating_add(u64::try_from(el).unwrap_or(u64::MAX).saturating_mul(u64::from(a.rate_permille)) / 1000);
+        }
+        if let Some(d) = self.duration_ms {
+            pos = pos.min(u64::from(d));
+        }
+        Some(u32::try_from(pos).unwrap_or(u32::MAX))
+    }
+
+    /// Decode and apply one `NP_PUT`. Stamps the lease first (any SETUP
+    /// counts, even a rejected one); rejects bump `put_rejects`.
+    ///
+    /// # Errors
+    /// The [`NpError`] to publish as `last_put_error` / `rx_error`.
+    pub fn put(&mut self, buf: &[u8], now: Instant) -> Result<NpAction, NpError> {
+        self.touch(now);
+        let r = decode_put(buf).and_then(|m| self.apply(m, now));
+        if r.is_err() {
+            self.put_rejects = self.put_rejects.saturating_add(1);
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn apply(&mut self, msg: NpMessage, now: Instant) -> Result<NpAction, NpError> {
+        match msg {
+            NpMessage::Hello { nonce, host } => {
+                let mut a = NpAction::None;
+                if self.helper_nonce != Some(nonce) {
+                    a = self.clear_track();
+                }
+                self.helper_nonce = Some(nonce);
+                self.host = host;
+                Ok(a)
+            }
+            NpMessage::Track { track_id, art_will_follow, title, artist } => {
+                let same = self.track.is_some_and(|t| t.id == track_id);
+                if same {
+                    if let Some(t) = &mut self.track {
+                        t.title = title;
+                        t.artist = artist;
+                        t.art_will_follow = art_will_follow;
+                    }
+                    return Ok(NpAction::None);
+                }
+                let aborted = self.rx.take().is_some();
+                self.ready = None;
+                self.anchor = None;
+                self.duration_ms = None;
+                self.track = Some(Track { id: track_id, title, artist, art_will_follow, art_declined: false });
+                Ok(if aborted { NpAction::AbortRx } else { NpAction::None })
+            }
+            NpMessage::State { track_id, play, rate_permille, position_ms, duration_ms } => {
+                let current = self.track.is_some_and(|t| t.id == track_id);
+                if !current && play != PlayState::NoSession {
+                    return Err(NpError::NotCurrentTrack);
+                }
+                if play != self.play || self.play_since.is_none() {
+                    self.play_since = Some(now);
+                }
+                let predicted = self.position_ms(now);
+                let changed = play != self.play || self.anchor.is_some_and(|a| a.rate_permille != rate_permille);
+                self.play = play;
+                self.duration_ms = duration_ms;
+                match position_ms {
+                    None => self.anchor = None,
+                    Some(p) => {
+                        let snap = changed || predicted.map_or(true, |q| q.abs_diff(p) > POSITION_SNAP_MS);
+                        if snap {
+                            self.anchor = Some(Anchor { position_ms: p, rate_permille, at: now });
+                        }
+                    }
+                }
+                Ok(NpAction::None)
+            }
+            NpMessage::ArtBegin { track_id, xfer_id, w, h, format } => {
+                let r = self.begin_art(track_id, xfer_id, w, h, format);
+                if let Err(e) = r {
+                    self.last_rx_error = e.code();
+                }
+                r
+            }
+            NpMessage::ArtEnd { xfer_id } => {
+                let r = self.end_art(xfer_id);
+                if let Err(e) = r {
+                    self.last_rx_error = e.code();
+                }
+                r
+            }
+            NpMessage::ArtNone { track_id } => {
+                match &mut self.track {
+                    Some(t) if t.id == track_id => {
+                        t.art_declined = true;
+                        t.art_will_follow = false;
+                    }
+                    _ => return Err(NpError::NotCurrentTrack),
+                }
+                self.ready = None;
+                Ok(if self.rx.take().is_some() { NpAction::AbortRx } else { NpAction::None })
+            }
+            NpMessage::Clear(reason) => {
+                let a = self.clear_track();
+                if reason == ClearReason::HelperExiting {
+                    self.helper_nonce = None;
+                    self.host = None;
+                }
+                Ok(a)
+            }
+        }
+    }
+
+    fn begin_art(&mut self, track_id: u32, xfer_id: u16, w: u16, h: u16, format: u8) -> Result<NpAction, NpError> {
+        if !self.track.is_some_and(|t| t.id == track_id) {
+            return Err(NpError::NotCurrentTrack);
+        }
+        let wanted = self.wanted.ok_or(NpError::ArtNotWanted)?;
+        let total_len = wanted.total_len().ok_or(NpError::ArtNotWanted)?;
+        if (w, h) != (wanted.w, wanted.h) || format != ART_FORMAT_RGB565 {
+            return Err(NpError::ArtSizeMismatch);
+        }
+        // A new BEGIN aborts any open receive; displayed art stays.
+        let chunks_total = u16::try_from((total_len as usize).div_ceil(ART_CHUNK_LEN)).unwrap_or(u16::MAX);
+        if usize::from(chunks_total) > MAX_ART_CHUNKS {
+            return Err(NpError::ArtSizeMismatch);
+        }
+        self.rx = Some(Rx { xfer_id, w, h, total_len, chunks_total, bitmap: [0; 3] });
+        if let Some(t) = &mut self.track {
+            t.art_declined = false;
+        }
+        Ok(NpAction::OpenRx { xfer_id, total_len })
+    }
+
+    fn end_art(&mut self, xfer_id: u16) -> Result<NpAction, NpError> {
+        let rx = match self.rx {
+            Some(rx) if rx.xfer_id == xfer_id => rx,
+            _ => return Err(NpError::XferUnknown),
+        };
+        if rx.done() != rx.chunks_total {
+            self.rx = None;
+            return Err(NpError::Incomplete);
+        }
+        self.rx = None;
+        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, len: rx.total_len });
+        Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, len: rx.total_len })
+    }
+
+    /// Account one `NP_ART_CHUNK` (the pixels live in C's buffer). Same
+    /// integer rules as the SETUP stall checks (protocol sec 3), plus: the
+    /// final chunk must be exactly the remainder (a short final chunk would
+    /// leave bytes unwritten). Re-sending a chunk is harmless.
+    ///
+    /// # Errors
+    /// [`NpError::XferUnknown`] with no receive open, [`NpError::BadLen`]
+    /// for an index/length that breaks the rules.
+    pub fn art_chunk(&mut self, index: u16, len: usize) -> Result<(), NpError> {
+        let rx = self.rx.as_mut().ok_or(NpError::XferUnknown)?;
+        if index >= rx.chunks_total || len == 0 || len > ART_CHUNK_LEN {
+            return Err(NpError::BadLen);
+        }
+        let start = usize::from(index) * ART_CHUNK_LEN;
+        let remaining = rx.total_len as usize - start;
+        let expect = remaining.min(ART_CHUNK_LEN);
+        if len != expect {
+            return Err(NpError::BadLen);
+        }
+        rx.bitmap[usize::from(index) / 32] |= 1 << (index % 32);
+        Ok(())
+    }
+}
