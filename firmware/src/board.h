@@ -11,8 +11,8 @@
 //     the custom board, github.com/coroiu/pico-link-hw. Pins are copied from
 //     that repository's firmware/src/board_pins.h, which was read from the
 //     KiCad netlist and exercised on the first assembled board (all but the
-//     display). No CYW43: Bluetooth will come from the ESP32 over UART1 (not
-//     implemented), so this build runs with PL_DIAG_SKIP_BT forced on.
+//     display). No CYW43: Bluetooth comes from the ESP32 over HCI UART1
+//     (bt_transport_esp32.c + hal_uart_dma_rp2350.c, bead pico-link-6r79.2).
 //
 // Only the pins the firmware actually drives or reads are given PL_BOARD_*
 // names; the rest of the custom board's map is listed for reference so that
@@ -74,7 +74,8 @@
 #define PL_BOARD_PIN_ESP_EN 20    // ESP32 EN, R201 10k pull-up; open-drain use only
 #define PL_BOARD_PIN_ESP_BOOT0 21 // ESP32 IO0, R202 10k pull-up; open-drain use only
 
-// Reference only -- NOT touched by this firmware yet:
+// Reference only unless noted:
+//   GPIO4-7 are driven by hal_uart_dma_rp2350.c (uart1, GPIO_FUNC_UART on all four).
 //   GPIO0  -> ESP32 RXD0 (uart0 TX)        GPIO1  <- ESP32 TXD0 (ESP32 drives)
 //   GPIO4  -> ESP32 IO18 HCI RX (uart1 TX) GPIO5  <- ESP32 IO5 HCI TX (ESP32 drives)
 //   GPIO6  <- ESP32 IO19 HCI RTS (ESP32 drives, uart1 CTS)
