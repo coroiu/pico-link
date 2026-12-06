@@ -359,6 +359,10 @@ bool pl_bt_enqueue_cushion_policy_write(void);
 // contract (pico-link-j5su).
 bool pl_bt_enqueue_abr_floor_write(void);
 
+// Bead pico-link-24wp.23: same idiom, for persist.c's PL:S:4 NOW PLAYING
+// settings write (see persist.h's pl_persist_request_np_settings).
+bool pl_bt_enqueue_np_settings_write(void);
+
 // Bead pico-link-oevr: current page-scan state and transition count, for
 // a2dp.c's periodic debug report (pl_a2dp_report) to print -- so a
 // hardware round reads scan state instead of inferring it. See bt.c's

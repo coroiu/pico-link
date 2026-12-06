@@ -57,6 +57,7 @@ pub mod app;
 pub mod audio;
 pub mod dsp;
 pub mod input;
+pub mod np_settings;
 pub mod panel;
 pub mod platform;
 pub mod power;
@@ -70,6 +71,7 @@ pub use app::{
 pub use audio::{AbrFloor, CushionPolicy};
 pub use input::NavIntent;
 pub use panel::{Button, Edge, PanelOrientation, PANEL};
+pub use np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 pub use power::{
     DisplaySettings, ScreensaverMode, ScreensaverTimeout, DEFAULT_DEEP_SLEEP_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
     DIM_BACKLIGHT_PERMILLE,

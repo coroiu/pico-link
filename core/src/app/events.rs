@@ -498,6 +498,10 @@ pub enum Event {
     /// [`crate::audio::AbrFloor::from_wire`], same discipline as
     /// [`Self::CushionPolicyLoaded`] above.
     AbrFloorLoaded { floor: u8 },
+    /// C's flash-backed store finished loading the NOW PLAYING settings
+    /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
+    /// [`crate::np_settings::NowPlayingSettings::from_wire`].
+    NowPlayingSettingsLoaded { packed: u8 },
     /// One DSP effects preset the flash store holds -- bead
     /// `pico-link-ryw.5`, design sec 2.2/3.2. Pushed either at boot (C's
     /// `count` x this event ahead of [`Event::PresetStoreLoaded`], same
