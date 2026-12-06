@@ -17,6 +17,7 @@
 // pico-sdk's vendored btstack submodule -- BTstack's own example code,
 // not USBPods, so no GPL-3 concern), reworked to push into the ui-ffi
 // devices screen instead of a local device table.
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -939,6 +940,25 @@ uint32_t pl_bt_rejected_inbound_count(void) {
     return s_rejected_inbound_count;
 }
 
+// Bead pico-link-5ii6: no hci_dump was ever initialised, so BTstack
+// log_error/log_info (H4 errors etc.) went nowhere. Route messages only (no
+// packet dumping) to the console via pl_log, the serialised path.
+static void pl_bt_dump_reset(void) {}
+static void pl_bt_dump_packet(uint8_t packet_type, uint8_t in, uint8_t *packet, uint16_t len) {
+    (void)packet_type; (void)in; (void)packet; (void)len;
+}
+static void pl_bt_dump_message(int log_level, const char *format, va_list argptr) {
+    char buf[160];
+    (void)log_level;
+    vsnprintf(buf, sizeof(buf), format, argptr);
+    pl_log("BTSTACK: %s\r\n", buf);
+}
+static const hci_dump_t s_pl_bt_dump = {
+    .reset = pl_bt_dump_reset,
+    .log_packet = pl_bt_dump_packet,
+    .log_message = pl_bt_dump_message,
+};
+
 static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
@@ -952,6 +972,11 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
         case BTSTACK_EVENT_STATE:
             if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
                 pl_log("BT: HCI_STATE_WORKING -- radio up\r\n");
+                {
+                    bd_addr_t local_addr;
+                    gap_local_bd_addr(local_addr);
+                    pl_log("BT: local BD_ADDR %s\r\n", bd_addr_to_str(local_addr));
+                }
                 hci_send_cmd(&hci_read_local_version_information);
 
                 // Bead pico-link-4vb.7 (T3), design section 5.2: NOW it's
@@ -994,6 +1019,19 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             break;
 
         case HCI_EVENT_COMMAND_COMPLETE:
+            // Bead pico-link-5ii6: BTstack issues Read Buffer Size itself
+            // during init; just report what the controller answered.
+            if (hci_event_command_complete_get_command_opcode(packet) == hci_read_buffer_size.opcode) {
+                const uint8_t *bp = hci_event_command_complete_get_return_parameters(packet);
+                // Status(1) ACL_len(2) SCO_len(1) ACL_num(2) SCO_num(2)
+                if (bp[0] == 0 && size >= 3 + 1 + 8) {
+                    pl_log("BT: ACL buffer size %u bytes x %u packets (SCO %u x %u)\r\n",
+                           (unsigned)(bp[1] | (bp[2] << 8)), (unsigned)(bp[4] | (bp[5] << 8)),
+                           (unsigned)bp[3], (unsigned)(bp[6] | (bp[7] << 8)));
+                } else {
+                    pl_log("BT: Read Buffer Size failed status=0x%02x\r\n", bp[0]);
+                }
+            }
             if (hci_event_command_complete_get_command_opcode(packet) == hci_read_local_version_information.opcode) {
                 const uint8_t *params = hci_event_command_complete_get_return_parameters(packet);
                 // Command Complete's return-parameters length is the whole
@@ -1700,6 +1738,7 @@ void pl_bt_init(struct PlUi *ui) {
     // "(unknown device)" until a separate remote-name request completed.
     hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
 
+    hci_dump_init(&s_pl_bt_dump);
     hci_event_callback_registration.callback = &pl_bt_packet_handler;
     hci_add_event_handler(&hci_event_callback_registration);
 

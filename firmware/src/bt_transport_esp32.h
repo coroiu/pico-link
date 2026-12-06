@@ -11,9 +11,9 @@
 #endif
 
 // Time from EN release until HCI is expected to answer (to be tightened once
-// measured on hardware).
+// measured: 5/5 reliable down to 100 ms warm, 250 leaves margin).
 #ifndef PL_ESP32_BOOT_MS
-#define PL_ESP32_BOOT_MS 1500
+#define PL_ESP32_BOOT_MS 250
 #endif
 
 // HAL counters for the BT4 utilisation measurement.
