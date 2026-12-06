@@ -56,6 +56,9 @@ mod fold;
 mod host_op;
 #[allow(dead_code)] // wired by the host ops (pico-link-vu67.4)
 mod import;
+mod host_op_backup;
+#[cfg(test)]
+mod host_op_backup_tests;
 mod host_op_radio;
 mod inspect;
 mod library;
@@ -408,6 +411,10 @@ pub struct App {
     /// [`host_op::HostOpStatus::default`]'s all-zero `state == 0` ("none"),
     /// exactly matching a real boot that has never received a `HOST_OP` yet.
     host_op_status: host_op::HostOpStatus,
+    /// Backup/restore session (ops 14..20), `pico-link-vu67.4`.
+    restore: host_op_backup::RestoreState,
+    /// The image the last `BACKUP_PREPARE` published, for C to copy.
+    backup_published: host_op_backup::BackupPublished,
 }
 
 impl App {
@@ -477,6 +484,8 @@ impl App {
             radio_last_bytes: RefCell::new(Vec::new()),
             host_preview: None,
             host_op_status: host_op::HostOpStatus::default(),
+            restore: host_op_backup::RestoreState::default(),
+            backup_published: host_op_backup::BackupPublished::default(),
         }
         // `editor_preset_id` is not stored on `Self` -- see its local
         // binding above. `App` never reads it back after construction
@@ -1121,6 +1130,7 @@ impl App {
     pub fn tick(&mut self, now_us: u64) {
         self.now_us = now_us;
         self.poll_auto_reconnect();
+        self.restore_tick(now_us);
         if let Some(due) = self.next_redraw_at {
             if Instant::from_micros(now_us) >= due {
                 self.dirty = true;

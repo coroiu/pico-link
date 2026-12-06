@@ -1,0 +1,472 @@
+//! Host-side harness for ops 14..20 (bead `pico-link-vu67.4`): a full
+//! export -> chunked download -> chunked upload -> plan -> apply round trip
+//! through the real op handlers, with a fake C that echoes every command.
+
+#![cfg(test)]
+
+use alloc::string::ToString;
+use alloc::vec::Vec;
+
+use super::backup::crc32;
+use super::events::Command;
+use super::host_op::{HostOpCode, OpError, OP_PROTO};
+use super::model::PairedDevice;
+use super::test_support::ready_presets;
+use super::{App, Event, StoreStatus};
+use crate::audio::{AbrFloor, CushionPolicy};
+use crate::dsp::preset::Preset;
+
+const PAGE: usize = 512;
+const CHUNK: usize = 300;
+
+fn addr(b: u8) -> [u8; 6] {
+    [b, 2, 3, 4, 5, 6]
+}
+
+fn booted() -> App {
+    let mut app = App::new(240, 240);
+    app.handle_event(Event::StoreLoaded { status: StoreStatus::FirstBoot });
+    ready_presets(&mut app);
+    app
+}
+
+fn dev(b: u8, name: &str, mru: u32, q: u8, preset: u16, bonded: bool) -> Event {
+    Event::PairedDeviceUpserted(PairedDevice { addr: addr(b), name: name.to_string(), mru_seq: mru, ldac_quality: q, preset_id: preset, bonded })
+}
+
+fn effect(app: &mut App, id: u16, name: &str, gain_preamp: bool) {
+    let mut p = Preset::new(name);
+    if gain_preamp {
+        p.preamp = crate::dsp::preset::Preamp::Explicit(-300);
+        p.eq_locked = true;
+    }
+    app.handle_event(Event::PresetLoaded { id, blob: p.to_wire().to_vec() });
+}
+
+/// The source board: effects Warm(1, edited), Bright(2); devices Cans
+/// (bonded, Warm, q4) and Buds (bonded, Off, q2); non-default settings.
+fn source_app() -> App {
+    let mut app = booted();
+    effect(&mut app, 1, "Warm", true);
+    effect(&mut app, 2, "Bright", false);
+    app.handle_event(dev(1, "Cans", 5, 4, 1, true));
+    app.handle_event(dev(2, "Buds", 9, 2, 0, true));
+    app.request_cushion_policy(CushionPolicy::Stable);
+    app.request_abr_floor(AbrFloor::Kbps246);
+    app
+}
+
+fn req(op: HostOpCode, seq: u8, body: &[u8]) -> Vec<u8> {
+    let mut r = alloc::vec![OP_PROTO, op.wire(), seq, 0];
+    r.extend_from_slice(body);
+    r
+}
+
+struct Status {
+    state: u8,
+    error: u8,
+    effect_id: u16,
+    line: u16,
+    payload: Vec<u8>,
+}
+
+fn run(app: &mut App, op: HostOpCode, body: &[u8]) -> Status {
+    app.host_op(&req(op, 7, body));
+    let mut buf = [0u8; 256];
+    let n = app.host_op_status(&mut buf);
+    assert!(n >= 21);
+    assert_eq!(buf[1], 7, "seq echoed");
+    assert_eq!(buf[2], op.wire(), "op echoed");
+    let plen = usize::from(buf[20]);
+    assert_eq!(n, 21 + plen);
+    Status { state: buf[3], error: buf[4], effect_id: u16::from_le_bytes([buf[6], buf[7]]), line: u16::from_le_bytes([buf[12], buf[13]]), payload: buf[21..n].to_vec() }
+}
+
+fn ok(app: &mut App, op: HostOpCode, body: &[u8]) -> Status {
+    let s = run(app, op, body);
+    assert_eq!(s.state, 1, "op {op:?} rejected with error {}", s.error);
+    s
+}
+
+fn rejected(app: &mut App, op: HostOpCode, body: &[u8], error: OpError) -> Status {
+    let s = run(app, op, body);
+    assert_eq!((s.state, s.error), (2, error as u8), "op {op:?}");
+    s
+}
+
+/// Export through the real op, then page the published image out the way
+/// C's GET_BACKUP will (512 B pages by offset), verifying len and crc.
+fn download(app: &mut App) -> Vec<u8> {
+    let s = ok(app, HostOpCode::BackupPrepare, &[]);
+    assert_eq!(s.payload.len(), 8);
+    let len = usize::from(u16::from_le_bytes([s.payload[0], s.payload[1]]));
+    let crc = u32::from_le_bytes([s.payload[2], s.payload[3], s.payload[4], s.payload[5]]);
+    assert_eq!(u16::from_le_bytes([s.payload[6], s.payload[7]]), app.backup_seq());
+    let image = app.backup_image();
+    assert_eq!(image.len(), len);
+    let mut out = Vec::new();
+    while out.len() < len {
+        let end = (out.len() + PAGE).min(len);
+        out.extend_from_slice(&image[out.len()..end]);
+    }
+    assert_eq!(crc32(&out), crc);
+    out
+}
+
+fn begin(app: &mut App, image: &[u8]) {
+    let mut body = (image.len() as u16).to_le_bytes().to_vec();
+    body.extend_from_slice(&crc32(image).to_le_bytes());
+    ok(app, HostOpCode::RestoreBegin, &body);
+}
+
+fn chunk(app: &mut App, offset: usize, data: &[u8]) -> Status {
+    let mut body = (offset as u16).to_le_bytes().to_vec();
+    body.extend_from_slice(data);
+    run(app, HostOpCode::RestoreChunk, &body)
+}
+
+fn upload(app: &mut App, image: &[u8]) {
+    begin(app, image);
+    for (i, c) in image.chunks(CHUNK).enumerate() {
+        let s = chunk(app, i * CHUNK, c);
+        assert_eq!(s.state, 1, "chunk {i} error {}", s.error);
+    }
+}
+
+/// Fake C: echoes every queued command and drains the settings latches.
+fn fake_c(app: &mut App, mru: &mut u32) -> usize {
+    let mut n = 0;
+    while let Some(cmd) = app.poll_command() {
+        n += 1;
+        match cmd {
+            Command::SavePreset { preset_id, blob } => app.handle_event(Event::PresetLoaded { id: preset_id, blob }),
+            Command::ImportDevice { addr, name, ldac_quality, preset_id } => {
+                let existing = app.model.borrow().paired.iter().find(|d| d.addr == addr).map(|d| (d.mru_seq, d.bonded));
+                let (m, bonded) = existing.unwrap_or_else(|| {
+                    *mru += 1;
+                    (*mru, false)
+                });
+                app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: m, ldac_quality, preset_id, bonded }));
+            }
+            _ => {}
+        }
+    }
+    let _ = app.take_display_settings_to_apply();
+    let _ = app.take_display_settings_to_save();
+    let _ = app.take_cushion_policy_to_save();
+    let _ = app.take_abr_floor_to_save();
+    let _ = app.take_now_playing_settings_to_save();
+    n
+}
+
+fn plan(app: &mut App) -> Status {
+    ok(app, HostOpCode::RestorePlan, &[])
+}
+
+fn token(s: &Status) -> [u8; 2] {
+    let n = s.payload.len();
+    [s.payload[n - 2], s.payload[n - 1]]
+}
+
+fn status(app: &mut App) -> [u8; 6] {
+    let s = ok(app, HostOpCode::RestoreStatus, &[]);
+    s.payload.try_into().unwrap()
+}
+
+fn snapshot(app: &App) -> (Vec<(u16, Vec<u8>)>, Vec<(PairedDevice, Option<Vec<u8>>)>, CushionPolicy, AbrFloor) {
+    let presets = app.presets.borrow();
+    let effects: Vec<(u16, Vec<u8>)> = presets.iter().map(|(id, p)| (id, p.to_wire().to_vec())).collect();
+    let devs = app
+        .model
+        .borrow()
+        .paired
+        .iter()
+        .map(|d| (d.clone(), presets.get(d.preset_id).map(|p| p.to_wire().to_vec())))
+        .collect();
+    (effects, devs, app.cushion_policy(), app.abr_floor())
+}
+
+#[test]
+fn full_round_trip_export_download_upload_plan_apply() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    assert!(image.len() > CHUNK, "image must span several chunks");
+
+    // Destination: Warm exists with a different blob (overwrite, id kept),
+    // plus a destination-only effect and device; Cans is already known but
+    // keyless here with a different name.
+    let mut b = booted();
+    effect(&mut b, 10, "Warm", false);
+    effect(&mut b, 11, "Mine", false);
+    b.handle_event(dev(1, "old", 3, 1, 11, false));
+    b.handle_event(dev(7, "Only here", 1, 3, 11, true));
+    let mut mru = 100;
+
+    upload(&mut b, &image);
+    assert_eq!(status(&mut b)[0], 1, "receiving");
+    let p = plan(&mut b);
+    // settings 2 (cushion, abr; display default==default, np default), effects
+    // create 1 (Bright) overwrite 1 (Warm), devices new 1 (Buds) update 1.
+    assert_eq!(&p.payload[..9], &[2, 1, 1, 1, 1, 2, 0, 0, 2]);
+    assert_eq!(&p.payload[9..11], &[3, 1], "Cans update-keyless, Buds new");
+    assert_eq!(p.payload.len(), 9 + 2 + 2);
+    assert_eq!(status(&mut b)[0], 2, "planned");
+    // Plan wrote nothing.
+    assert_eq!(b.poll_command(), None);
+    assert_eq!(b.cushion_policy(), CushionPolicy::default());
+
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    // Applying: store-mutating ops are refused until echoes land.
+    rejected(&mut b, HostOpCode::DeleteEffect, &[1, 0, 0, 0], OpError::DeviceBusy);
+    let st = status(&mut b);
+    assert_eq!(st[0], 3, "applying");
+    assert_eq!(st[2], 2 + 2 + 2, "settings 2 + effects 2 + devices 2");
+    assert_eq!(fake_c(&mut b, &mut mru), 4);
+    assert_eq!(status(&mut b), [4, 6, 6, 0, 0, 0], "complete, none failed");
+
+    // Model equality on every exported field (ids differ: compare by name).
+    let (ea, da, ca, fa) = snapshot(&a);
+    let (eb, db, cb, fb) = snapshot(&b);
+    assert_eq!((ca, fa), (cb, fb));
+    for (_, blob) in &ea {
+        assert!(eb.iter().any(|(_, o)| o == blob), "effect blob restored verbatim (incl. eq_locked)");
+    }
+    assert_eq!(eb.len(), 3, "Warm, Bright, Mine");
+    for (d, fx) in &da {
+        let (o, ofx) = db.iter().find(|(o, _)| o.addr == d.addr).expect("device present");
+        assert_eq!((&o.name, o.ldac_quality), (&d.name, d.ldac_quality));
+        assert_eq!(ofx, fx, "effect reference remapped to the equal effect");
+    }
+    // Buds arrived keyless; Cans stays keyless (no bond made); destination-only intact.
+    assert!(!db.iter().find(|(o, _)| o.addr == addr(2)).unwrap().0.bonded);
+    let only = db.iter().find(|(o, _)| o.addr == addr(7)).unwrap();
+    assert_eq!((only.0.name.as_str(), only.0.ldac_quality, only.0.bonded), ("Only here", 3, true));
+
+    // Idempotent: the same file again produces no writes and completes at once.
+    upload(&mut b, &image);
+    let p2 = plan(&mut b);
+    assert_eq!(&p2.payload[..9], &[0, 0, 2, 0, 2, 2, 0, 0, 2], "no creates, nothing changed");
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p2));
+    assert_eq!(b.poll_command(), None, "second apply queued nothing");
+    assert_eq!(status(&mut b), [4, 0, 0, 0, 0, 0]);
+    assert_eq!(snapshot(&b).0, eb);
+}
+
+#[test]
+fn ops_without_a_session_or_with_a_stale_token_are_refused() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    rejected(&mut b, HostOpCode::RestoreChunk, &[0, 0, 1], OpError::NoSession);
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::NoSession);
+    rejected(&mut b, HostOpCode::RestoreApply, &[1, 0], OpError::NoSession);
+
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    rejected(&mut b, HostOpCode::RestoreApply, &[token(&p)[0] ^ 0xFF, token(&p)[1]], OpError::Conflict);
+    // The library changed since PLAN (someone saved an effect): stale.
+    effect(&mut b, 5, "Late", false);
+    rejected(&mut b, HostOpCode::RestoreApply, &token(&p), OpError::Conflict);
+    assert_eq!(b.poll_command(), None);
+    // Re-plan gets a fresh token that applies.
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+}
+
+#[test]
+fn chunk_bounds_gaps_and_crc_are_checked_and_abort_and_lease_drop_the_buffer() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    begin(&mut b, &image);
+    assert_eq!(chunk(&mut b, image.len() - 1, &[1, 2]).error, OpError::InvalidRequest as u8, "past end");
+    assert_eq!(chunk(&mut b, 0, &[]).error, OpError::InvalidRequest as u8, "empty");
+    assert_eq!(chunk(&mut b, 0, &alloc::vec![0u8; 1001]).error, OpError::InvalidRequest as u8, "over 1000");
+    // Gap: only the first chunk uploaded.
+    assert_eq!(chunk(&mut b, 0, &image[..CHUNK]).state, 1);
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::InvalidRequest);
+    // Corrupt byte, all present: crc mismatch.
+    let mut bad = image.clone();
+    bad[40] ^= 1;
+    upload(&mut b, &bad[..]);
+    // upload() declared crc of the bad bytes, so crc matches but the image
+    // crc inside the header does not.
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::InvalidRequest);
+    // Begin with a crc that does not match the bytes.
+    let mut body = (image.len() as u16).to_le_bytes().to_vec();
+    body.extend_from_slice(&0u32.to_le_bytes());
+    ok(&mut b, HostOpCode::RestoreBegin, &body);
+    for (i, c) in image.chunks(CHUNK).enumerate() {
+        chunk(&mut b, i * CHUNK, c);
+    }
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::InvalidRequest);
+    // Size limits.
+    let mut big = 4097u16.to_le_bytes().to_vec();
+    big.extend_from_slice(&[0; 4]);
+    rejected(&mut b, HostOpCode::RestoreBegin, &big, OpError::InvalidRequest);
+    // Abort / lease drop the buffer.
+    upload(&mut b, &image);
+    ok(&mut b, HostOpCode::RestoreAbort, &[]);
+    assert_eq!(status(&mut b)[0], 0);
+    rejected(&mut b, HostOpCode::RestoreChunk, &[0, 0, 1], OpError::NoSession);
+    upload(&mut b, &image);
+    b.host_lease_expired();
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::NoSession);
+}
+
+#[test]
+fn prepare_and_begin_wait_for_both_stores() {
+    let mut app = App::new(240, 240);
+    rejected(&mut app, HostOpCode::BackupPrepare, &[], OpError::NotReady);
+    rejected(&mut app, HostOpCode::RestoreBegin, &[16, 0, 0, 0, 0, 0], OpError::NotReady);
+    assert_eq!(app.backup_seq(), 0);
+    assert!(app.backup_image().is_empty());
+}
+
+#[test]
+fn store_full_is_reported_in_plan_with_counts_and_nothing_applies() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    for i in 0..8u16 {
+        effect(&mut b, 20 + i, &alloc::format!("Mine{i}"), false);
+    }
+    upload(&mut b, &image);
+    let s = rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::StoreFull);
+    assert_eq!(s.payload, [2, 0], "2 effects over, 0 devices over");
+    rejected(&mut b, HostOpCode::RestoreApply, &[1, 0], OpError::NoSession);
+    assert_eq!(b.poll_command(), None);
+}
+
+#[test]
+fn strict_validation_rejects_with_section_and_index_and_writes_nothing() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    // First effect blob starts after header + settings section + effects header.
+    let settings_len = usize::from(u16::from_le_bytes([image[24 + 2], image[24 + 3]]));
+    let blob0 = 24 + 4 + settings_len + 4 + 2 + 2;
+    let mut bad = image.clone();
+    bad[blob0] = 0xEE; // blob version
+    bad[8..12].copy_from_slice(&[0; 4]);
+    let crc = crc32(&bad);
+    bad[8..12].copy_from_slice(&crc.to_le_bytes());
+    let mut b = booted();
+    upload(&mut b, &bad);
+    let s = rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::BlobVersion);
+    assert_eq!((s.effect_id, s.line), (2, 0), "section 2 (effects), index 0");
+    assert_eq!(status(&mut b)[0], 1, "still receiving, no plan");
+    rejected(&mut b, HostOpCode::RestoreApply, &[1, 0], OpError::NoSession);
+    assert_eq!(b.poll_command(), None);
+    assert!(b.presets.borrow().iter().next().is_none());
+}
+
+#[test]
+fn editor_open_and_busy_device_block_plan_and_apply() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    upload(&mut b, &image);
+    *b.editor_preview.borrow_mut() = Some((1, Preset::new("x"), false));
+    rejected(&mut b, HostOpCode::RestorePlan, &[], OpError::EditorOpen);
+    *b.editor_preview.borrow_mut() = None;
+    let p = plan(&mut b);
+    *b.editor_preview.borrow_mut() = Some((1, Preset::new("x"), false));
+    rejected(&mut b, HostOpCode::RestoreApply, &token(&p), OpError::EditorOpen);
+    *b.editor_preview.borrow_mut() = None;
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+}
+
+#[test]
+fn a_refused_effect_echo_and_missing_device_echoes_are_reported_by_kind_and_index() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    // Refuse effect index 1 (Bright): its create echoes as a delete.
+    let mut refused = None;
+    let mut cmds = Vec::new();
+    while let Some(c) = b.poll_command() {
+        cmds.push(c);
+    }
+    for c in &cmds {
+        if let Command::SavePreset { preset_id, blob } = c {
+            if Preset::from_wire(blob).name == "Bright" {
+                refused = Some(*preset_id);
+                b.handle_event(Event::PresetDeleted { id: *preset_id });
+            } else {
+                b.handle_event(Event::PresetLoaded { id: *preset_id, blob: blob.clone() });
+            }
+        }
+    }
+    assert!(refused.is_some());
+    let st = status(&mut b);
+    assert_eq!((st[0], st[3], st[4], st[5]), (3, 1, 1, 1), "still applying, one failed: effect index 1");
+    // Devices never echo: after 5 s they are failed and the restore completes.
+    b.tick(1_000_000);
+    assert_eq!(status(&mut b)[0], 3);
+    b.tick(6_000_000);
+    let st = status(&mut b);
+    assert_eq!((st[0], st[3]), (4, 3), "complete; effect + 2 devices failed");
+    assert_eq!((st[4], st[5]), (1, 1), "first failure kept: effect index 1");
+}
+
+// --- Fixtures for the web (S6): real handler output, check/regenerate ---
+
+fn fixture_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("fixtures").join("host_op").join(name)
+}
+
+fn check_or_write(name: &str, actual: &[u8]) {
+    let path = fixture_path(name);
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, actual).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+        return;
+    }
+    let expected = std::fs::read(&path).unwrap_or_else(|e| panic!("missing fixture {} ({e}); run UPDATE_FIXTURES=1 cargo test -p pico-link-core host_op_backup_tests", path.display()));
+    assert_eq!(actual, expected.as_slice(), "fixture {} is stale; rerun with UPDATE_FIXTURES=1 and review the diff", path.display());
+}
+
+fn raw_status(app: &App) -> Vec<u8> {
+    let mut buf = [0u8; 256];
+    let n = app.host_op_status(&mut buf);
+    buf[..n].to_vec()
+}
+
+#[test]
+fn emit_backup_op_fixtures() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    check_or_write("status-backup-prepare.bin", &raw_status(&a));
+
+    let mut b = booted();
+    let mut body = (image.len() as u16).to_le_bytes().to_vec();
+    body.extend_from_slice(&crc32(&image).to_le_bytes());
+    check_or_write("request-restore-begin.bin", &req(HostOpCode::RestoreBegin, 1, &body));
+    check_or_write("status-restore-begin.bin", &{
+        b.host_op(&req(HostOpCode::RestoreBegin, 1, &body));
+        raw_status(&b)
+    });
+    let mut cbody = 0u16.to_le_bytes().to_vec();
+    cbody.extend_from_slice(&image[..CHUNK]);
+    check_or_write("request-restore-chunk.bin", &req(HostOpCode::RestoreChunk, 2, &cbody));
+    upload(&mut b, &image);
+    b.host_op(&req(HostOpCode::RestorePlan, 3, &[]));
+    check_or_write("status-restore-plan.bin", &raw_status(&b));
+    let p = plan(&mut b);
+    check_or_write("request-restore-apply.bin", &req(HostOpCode::RestoreApply, 4, &token(&p)));
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    let mut mru = 100;
+    fake_c(&mut b, &mut mru);
+    b.host_op(&req(HostOpCode::RestoreStatus, 5, &[]));
+    check_or_write("status-restore-status-complete.bin", &raw_status(&b));
+
+    let mut full = booted();
+    for i in 0..8u16 {
+        effect(&mut full, 20 + i, &alloc::format!("Mine{i}"), false);
+    }
+    upload(&mut full, &image);
+    full.host_op(&req(HostOpCode::RestorePlan, 3, &[]));
+    check_or_write("status-restore-store-full.bin", &raw_status(&full));
+}

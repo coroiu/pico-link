@@ -84,7 +84,7 @@ impl App {
     /// [`super::ui_state::WizardPhase`], because the latter is written
     /// unconditionally regardless of which screen is open (design sec
     /// 13.5).
-    fn wizard_open(&self) -> bool {
+    pub(super) fn wizard_open(&self) -> bool {
         self.navigator.depth() > 0 && self.navigator.id_at(self.navigator.depth() - 1) == Some(ScreenId::PairingWizard)
     }
 
@@ -125,6 +125,7 @@ impl App {
     /// conclusion or an explicit `CONNECT_CANCEL`.
     pub fn host_lease_expired(&mut self) {
         self.host_preview = None;
+        self.restore_lease_expired();
         let host_scan_running = {
             let model = self.model.borrow();
             model.discovering && model.scan_owner == ScanOwner::Host

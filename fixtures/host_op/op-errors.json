@@ -24,7 +24,8 @@
     "DEVICE_BUSY": 20,
     "RADIO_BUSY": 21,
     "NOT_CONNECTED": 22,
-    "PAIRED_FULL": 23
+    "PAIRED_FULL": 23,
+    "NO_SESSION": 24
   },
   "ops": {
     "SAVE_EFFECT": 1,
@@ -39,7 +40,14 @@
     "DISCONNECT": 10,
     "FORGET": 11,
     "SET_DEVICE_QUALITY": 12,
-    "CONNECT_CANCEL": 13
+    "CONNECT_CANCEL": 13,
+    "BACKUP_PREPARE": 14,
+    "RESTORE_BEGIN": 15,
+    "RESTORE_CHUNK": 16,
+    "RESTORE_PLAN": 17,
+    "RESTORE_APPLY": 18,
+    "RESTORE_ABORT": 19,
+    "RESTORE_STATUS": 20
   },
   "flags": {
     "BYPASS": 1

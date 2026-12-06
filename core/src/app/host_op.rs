@@ -108,6 +108,8 @@ const OP_STATUS_HEADER_LEN: usize = 21;
 /// (module doc comment's `PARSE_APO` row; see the payload built in
 /// [`App::host_op`]'s `op 6` arm).
 const MAX_OP_STATUS_PAYLOAD_LEN: usize = BLOB_LEN + 2 + 1 + MAX_NAME_BYTES;
+// RESTORE_PLAN's payload (9 + 8 decisions + 2 token = 19 B) fits under PARSE_APO's, so the bound is unchanged.
+const _: () = assert!(9 + 8 + 2 <= MAX_OP_STATUS_PAYLOAD_LEN);
 
 /// The largest a [`super::App::host_op_status`] reply can ever be --
 /// [`OP_STATUS_HEADER_LEN`] plus the largest possible payload
@@ -153,6 +155,20 @@ pub(crate) enum HostOpCode {
     /// the mask bit itself is a later bead). Implemented in core now so the
     /// dispatcher and its tests exist ahead of that bit being set.
     ConnectCancel = 13,
+    /// Backup design sec 5, op 14 -- `core/src/app/host_op_backup.rs`.
+    BackupPrepare = 14,
+    /// Op 15.
+    RestoreBegin = 15,
+    /// Op 16.
+    RestoreChunk = 16,
+    /// Op 17.
+    RestorePlan = 17,
+    /// Op 18.
+    RestoreApply = 18,
+    /// Op 19.
+    RestoreAbort = 19,
+    /// Op 20.
+    RestoreStatus = 20,
 }
 
 impl HostOpCode {
@@ -171,6 +187,13 @@ impl HostOpCode {
             11 => Some(Self::Forget),
             12 => Some(Self::SetDeviceQuality),
             13 => Some(Self::ConnectCancel),
+            14 => Some(Self::BackupPrepare),
+            15 => Some(Self::RestoreBegin),
+            16 => Some(Self::RestoreChunk),
+            17 => Some(Self::RestorePlan),
+            18 => Some(Self::RestoreApply),
+            19 => Some(Self::RestoreAbort),
+            20 => Some(Self::RestoreStatus),
             _ => None,
         }
     }
@@ -250,6 +273,9 @@ pub(crate) enum OpError {
     /// [`super::model::MAX_PAIRED_DEVICES`] (design sec 13.3, same gate as
     /// `devices.rs`'s capacity check).
     PairedFull = 23,
+    /// Restore ops 16/17/18 with no live staged image / plan for them (never
+    /// begun, aborted, lease-expired, or not yet planned).
+    NoSession = 24,
 }
 
 /// Translates a strict-decode failure ([`crate::dsp::Preset::from_wire_checked`])
@@ -332,6 +358,24 @@ impl HostOpStatus {
 
     fn done_payload(seq: u8, op: u8, payload: Vec<u8>) -> Self {
         Self { seq, op, state: STATE_DONE, payload, ..Self::default() }
+    }
+
+    /// [`Self::done_payload`] for the sibling backup module.
+    pub(super) fn done_payload_pub(seq: u8, op: u8, payload: Vec<u8>) -> Self {
+        Self::done_payload(seq, op, payload)
+    }
+
+    /// Attaches a payload to a (rejected) status, e.g. `STORE_FULL`'s counts.
+    pub(super) fn set_payload(&mut self, payload: Vec<u8>) {
+        self.payload = payload;
+    }
+
+    /// Restore rejections: `effect_id` = section type, `line` = record index.
+    pub(super) fn set_location(&mut self, section: u16, index: u16, band: u16, value: f32) {
+        self.effect_id = section;
+        self.line = index;
+        self.band = band;
+        self.value = value;
     }
 
     /// Design sec 13.3's `SCAN_START`/`CONNECT` result payloads (`u16
@@ -434,6 +478,12 @@ impl App {
             return HostOpStatus::rejected(seq, op_byte, OpError::UnknownOp);
         };
 
+        // Design sec 5.3: while a restore apply waits for its echoes, other
+        // store-mutating ops are refused.
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality) {
+            return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
+        }
+
         match op {
             HostOpCode::SaveEffect => self.host_op_save(seq, op_byte, body),
             HostOpCode::DeleteEffect => self.host_op_delete(seq, op_byte, body),
@@ -448,6 +498,13 @@ impl App {
             HostOpCode::Forget => self.host_op_forget(seq, op_byte, body),
             HostOpCode::SetDeviceQuality => self.host_op_set_device_quality(seq, op_byte, body),
             HostOpCode::ConnectCancel => self.host_op_connect_cancel(seq, op_byte, body),
+            HostOpCode::BackupPrepare => self.host_op_backup_prepare(seq, op_byte),
+            HostOpCode::RestoreBegin => self.host_op_restore_begin(seq, op_byte, body),
+            HostOpCode::RestoreChunk => self.host_op_restore_chunk(seq, op_byte, body),
+            HostOpCode::RestorePlan => self.host_op_restore_plan(seq, op_byte),
+            HostOpCode::RestoreApply => self.host_op_restore_apply(seq, op_byte, body),
+            HostOpCode::RestoreAbort => self.host_op_restore_abort(seq, op_byte),
+            HostOpCode::RestoreStatus => self.host_op_restore_status(seq, op_byte),
         }
     }
 

@@ -441,6 +441,9 @@ pub struct PlUi {
     /// `0` is a safe "never published" sentinel: `App::refresh_radio_rev`'s
     /// `.max(1)` guarantees a real rev is never `0`.
     last_radio_rev: core::cell::Cell<u16>,
+    /// The `backup_seq` [`pl_ui_backup_image`] last copied out, `0` = never
+    /// (a real seq is never `0`). Bead `pico-link-vu67.4`.
+    last_backup_seq: core::cell::Cell<u16>,
     /// Now-playing model (bead `pico-link-24wp.18`). Lives here, not in
     /// `App`, so the iface-7 FFI is independent of the Home render's `App`
     /// plumbing; a later bead moves/shares it once the renderer reads it.
@@ -522,6 +525,7 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len:
         last_dsp_program: None,
         last_library_rev: core::cell::Cell::new(0),
         last_radio_rev: core::cell::Cell::new(0),
+        last_backup_seq: core::cell::Cell::new(0),
         np: NowPlaying::new(),
         np_pending: NpAction::None,
         np_view: None,
@@ -3797,6 +3801,45 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
     written
 }
 
+/// Copies the device-state backup image published by the last successful
+/// `BACKUP_PREPARE` host op (op 14) into `buf` -- the source for C's
+/// `GET_BACKUP` (0x09) publish buffer (bead `pico-link-vu67.4`; wire shape in
+/// `.planning/design/2026-12-06-backup-wire-protocol.md`). C calls this from
+/// the superloop after any `pl_ui_host_op` call.
+///
+/// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
+/// prepared, `cap` is smaller than the image (never a partial write; the
+/// worst case is `BACKUP_MAX_LEN` = 1086 B, GET_INFO's `backup_max_len`), or
+/// the image is the one this `PlUi` already handed back (same "returns 0
+/// when unchanged" contract as [`pl_ui_library`], keyed on
+/// `App::backup_seq`). Additive: a new symbol, no existing signature or
+/// struct layout changes.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed. `buf`, if non-null, must point to at least `cap` bytes of
+/// valid, writable storage.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_backup_image(ui: *const PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract above.
+    let ui = unsafe { &*ui };
+    let seq = ui.app.backup_seq();
+    let image = ui.app.backup_image();
+    if seq == 0 || seq == ui.last_backup_seq.get() || image.is_empty() || image.len() > cap {
+        return 0;
+    }
+    // SAFETY: `buf` is non-null and, per the caller contract, points to at
+    // least `cap` >= `image.len()` bytes of valid, writable storage.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, image.len()) };
+    out.copy_from_slice(image);
+    ui.last_backup_seq.set(seq);
+    image.len()
+}
+
 /// Encodes the `GET_RADIO` (0x08) snapshot into `buf` (design section 13.8;
 /// wire layout owned by `pico_link_core::app::radio`, not duplicated
 /// here) -- `ui-ffi`'s wrapper over
@@ -6910,6 +6953,41 @@ mod tests {
     const REQUEST_SAVE_CREATE: &[u8] = include_bytes!("../../fixtures/host_op/request-save-create.bin");
     const STATUS_SAVE_SUCCESS: &[u8] = include_bytes!("../../fixtures/host_op/status-save-success.bin");
     const STATUS_NOT_READY: &[u8] = include_bytes!("../../fixtures/host_op/status-not-ready.bin");
+
+    /// Bead pico-link-vu67.4: BACKUP_PREPARE through the real `pl_ui_host_op`
+    /// publishes an image `pl_ui_backup_image` copies out exactly once per
+    /// prepare (0 when unchanged, 0 when `cap` is too small).
+    #[test]
+    fn pl_ui_backup_image_publishes_once_per_prepare() {
+        let ui = new_ui();
+        unsafe {
+            ready_ui(ui);
+            let store = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::StoreLoaded as u32,
+                payload: PlEventPayload { store_loaded: PlStoreLoadedPayload { status: PlStoreStatus::FirstBoot as u8, count: 0 } },
+            };
+            pl_ui_push_event(ui, store);
+
+            let mut img = [0u8; 1536];
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), 0, "nothing prepared yet");
+
+            let req = [1u8, 14, 9, 0]; // op_proto, BACKUP_PREPARE, seq, flags
+            let mut out = [0u8; 200];
+            let n = pl_ui_host_op(ui, req.as_ptr(), req.len(), out.as_mut_ptr(), out.len());
+            assert!(n >= 21);
+            assert_eq!((out[3], out[20]), (1, 8), "done with an 8-byte payload");
+            let len = usize::from(u16::from_le_bytes([out[21], out[22]]));
+
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), len - 1), 0, "too small never partial");
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), len);
+            assert_eq!(&img[..4], b"PLBK");
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), 0, "unchanged");
+            pl_ui_host_op(ui, req.as_ptr(), req.len(), out.as_mut_ptr(), out.len());
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), len, "re-prepare republishes");
+            pl_ui_destroy(ui);
+        }
+    }
 
     #[test]
     fn pl_ui_host_op_null_or_empty_returns_zero_without_touching_state() {

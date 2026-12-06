@@ -149,6 +149,7 @@ fn emit_op_errors() {
         ("RADIO_BUSY", OpError::RadioBusy as u8),
         ("NOT_CONNECTED", OpError::NotConnected as u8),
         ("PAIRED_FULL", OpError::PairedFull as u8),
+        ("NO_SESSION", OpError::NoSession as u8),
     ];
     let ops = [
         ("SAVE_EFFECT", HostOpCode::SaveEffect.wire()),
@@ -166,6 +167,13 @@ fn emit_op_errors() {
         ("FORGET", HostOpCode::Forget.wire()),
         ("SET_DEVICE_QUALITY", HostOpCode::SetDeviceQuality.wire()),
         ("CONNECT_CANCEL", HostOpCode::ConnectCancel.wire()),
+        ("BACKUP_PREPARE", HostOpCode::BackupPrepare.wire()),
+        ("RESTORE_BEGIN", HostOpCode::RestoreBegin.wire()),
+        ("RESTORE_CHUNK", HostOpCode::RestoreChunk.wire()),
+        ("RESTORE_PLAN", HostOpCode::RestorePlan.wire()),
+        ("RESTORE_APPLY", HostOpCode::RestoreApply.wire()),
+        ("RESTORE_ABORT", HostOpCode::RestoreAbort.wire()),
+        ("RESTORE_STATUS", HostOpCode::RestoreStatus.wire()),
     ];
     let flags = [("BYPASS", FLAG_BYPASS)];
 

@@ -123,6 +123,11 @@ pub(crate) struct ImportApplied {
     pub np: Option<NowPlayingSettings>,
     pub effect_writes: u8,
     pub device_writes: u8,
+    /// `(destination preset id, image effect index)` per queued `SavePreset`,
+    /// for echo tracking (S4).
+    pub effect_targets: Vec<(u16, u8)>,
+    /// `(addr, image device index)` per queued `ImportDevice`, for echo tracking (S4).
+    pub device_targets: Vec<([u8; 6], u8)>,
 }
 
 /// Whether the destination holds a link key for `d` (`PairedDevice::bonded`, S3).
@@ -252,28 +257,32 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
     let mut effect_writes = 0u8;
     // source_id -> destination id.
     let mut remap: Vec<(u16, u16)> = Vec::with_capacity(plan.effects.len());
-    for (source_id, preset) in &plan.effects {
+    let mut effect_targets: Vec<(u16, u8)> = Vec::new();
+    for (eidx, (source_id, preset)) in plan.effects.iter().enumerate() {
         let id = if let Some(id) = find_effect_by_name(presets, &preset.name) {
             // Overwrite verbatim (including eq_locked) only when it differs.
             if presets.get(id).is_some_and(|cur| cur.to_wire() != preset.to_wire()) {
                 presets.update(id, preset.clone());
                 commands.push(Command::SavePreset { preset_id: id, blob: preset.to_wire().to_vec() });
                 effect_writes += 1;
+                effect_targets.push((id, small(eidx)));
             }
             id
         } else {
             let id = presets.create(preset.clone());
             commands.push(Command::SavePreset { preset_id: id, blob: preset.to_wire().to_vec() });
             effect_writes += 1;
+            effect_targets.push((id, small(eidx)));
             id
         };
         remap.push((*source_id, id));
     }
 
-    let mut devices: Vec<&super::backup::BackupDevice> = plan.image.devices.iter().collect();
-    devices.sort_by(|a, b| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)));
+    let mut devices: Vec<(usize, &super::backup::BackupDevice)> = plan.image.devices.iter().enumerate().collect();
+    devices.sort_by(|(_, a), (_, b)| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)));
     let mut device_writes = 0u8;
-    for d in devices {
+    let mut device_targets: Vec<([u8; 6], u8)> = Vec::new();
+    for (didx, d) in devices {
         let preset_id = if d.preset_source_id == NO_PRESET_ID {
             NO_PRESET_ID
         } else {
@@ -293,6 +302,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
             None => (d.name.clone(), d.ldac_quality),
         };
         commands.push(Command::ImportDevice { addr: d.addr, name, ldac_quality, preset_id });
+        device_targets.push((d.addr, small(didx)));
         device_writes += 1;
     }
 
@@ -304,6 +314,8 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         np: plan.image.np.filter(|v| *v != settings.np),
         effect_writes,
         device_writes,
+        effect_targets,
+        device_targets,
     })
 }
 

@@ -283,6 +283,7 @@ impl App {
     /// bump), append otherwise. One of exactly two writers of `paired`
     /// (the single-writer rule -- see that event's doc comment).
     fn on_paired_device_upserted(&mut self, device: PairedDevice) {
+        let echo_addr = device.addr;
         {
             let mut model = self.model.borrow_mut();
             if let Some(existing) = model.paired.iter_mut().find(|d| d.addr == device.addr) {
@@ -291,6 +292,7 @@ impl App {
                 model.paired.push(device);
             }
         }
+        self.restore_on_device_upserted(echo_addr);
         self.mark_model_changed();
     }
 
@@ -716,6 +718,7 @@ impl App {
         // reads -- see `App::preset_persisted_seq`'s doc comment.
         let seq = self.preset_persisted_seq.entry(id).or_insert(0);
         *seq = seq.wrapping_add(1);
+        self.restore_on_preset_loaded(id);
         self.mark_model_changed();
     }
 
@@ -733,6 +736,7 @@ impl App {
         // here on -- drop it rather than let it accumulate forever for an
         // id nothing will ever look up again.
         self.preset_persisted_seq.remove(&id);
+        self.restore_on_preset_deleted(id);
         self.mark_model_changed();
     }
 
