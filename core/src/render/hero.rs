@@ -358,8 +358,8 @@ pub struct OutLevelDisplay {
 /// this" from everything else -- `Sink`/`Device` read identically here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeroVolumeSource {
-    /// The USB host's feature-unit volume (macOS's output slider) --
-    /// drives the `"MUTED  Unmute on Mac"` remedy (see
+    /// The USB host's feature-unit volume (the OS output slider) --
+    /// drives the `"MUTED  Unmute on host"` remedy (see
     /// `HeroStatusView::render`'s banner match for why it differs
     /// slightly from the design doc's literal string).
     Host,
@@ -1206,7 +1206,7 @@ impl Widget for HeroStatusView {
                     // "AT" from VOLUME 0 (120px) is the same move -- there is
                     // no separate remedy clause to drop from a one-clause
                     // banner, so the state word itself is trimmed instead.
-                    ActiveBanner::Muted(HeroVolumeSource::Host) => (String::from("MUTED  Unmute on Mac"), palette::STATUS_WARNING),
+                    ActiveBanner::Muted(HeroVolumeSource::Host) => (String::from("MUTED  Unmute on host"), palette::STATUS_WARNING),
                     ActiveBanner::Muted(HeroVolumeSource::Other) => (String::from("MUTED"), palette::STATUS_WARNING),
                     ActiveBanner::VolumeZero => (String::from("HEADPHONE VOLUME 0"), palette::STATUS_WARNING),
                     ActiveBanner::Fallback(reason) => (String::from(reason), palette::STATUS_WARNING),
