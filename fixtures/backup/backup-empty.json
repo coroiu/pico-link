@@ -1,0 +1,19 @@
+{
+  "wire_len": 54,
+  "crc32": 819093355,
+  "source_board": 0,
+  "source_local_addr": "00:00:00:00:00:00",
+  "fw_build": 0,
+  "display_mode": 1,
+  "display_timeout_s": 60,
+  "cushion": 1,
+  "abr_floor": 1,
+  "np_settings": 43,
+  "skipped_unknown": 0,
+  "effects": [
+    
+  ],
+  "devices": [
+    
+  ]
+}

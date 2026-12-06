@@ -1,0 +1,414 @@
+//! Device state export image (`backup_proto` 1), bead `pico-link-vu67.2`,
+//! design `.planning/design/2026-12-06-device-state-export-import.md` sec 4.
+//!
+//! [`encode_backup`] projects core's own model (settings, effects, remembered
+//! devices) into one versioned, crc32-protected binary image. Bonds (link
+//! keys) are never part of it. [`decode_backup`] is the structural + strict
+//! settings decode shared by this module's tests, the fixtures, and (later,
+//! `pico-link-vu67.3`) the import plan. It never writes anything.
+//!
+//! # Layout, little-endian
+//!
+//! Header, [`HEADER_LEN`] (24) bytes:
+//!
+//! | Bytes | Field |
+//! |---|---|
+//! | 0..4 | magic `"PLBK"` |
+//! | 4 | `backup_proto` ([`BACKUP_PROTO`]) |
+//! | 5 | flags (0) |
+//! | 6..8 | `total_len` (`u16`) |
+//! | 8..12 | `crc32` (`u32`, IEEE, over the whole image with these 4 bytes zeroed) |
+//! | 12 | `source_board` ([`BoardId`] wire value) |
+//! | 13 | `section_count` |
+//! | 14..20 | `source_local_addr` (informational: the address bonds were made with) |
+//! | 20..22 | reserved (0) |
+//! | 22..24 | `fw_build` (`u16`, 0 = unknown) |
+//!
+//! Then `section_count` sections, each `u8 type, u8 reserved, u16 len,
+//! payload`. Unknown types are skipped by length and counted. Sections:
+//!
+//! - [`SECTION_SETTINGS`] (1): `u8 key, u8 len, value` entries; unknown keys
+//!   skipped and counted. Keys: 1 display `{u8 mode, u16 timeout_s}`,
+//!   2 cushion `u8`, 3 abr floor `u8`, 4 now-playing `u8`.
+//! - [`SECTION_EFFECTS`] (2): `u8 count, u8 rec_len (82)`, records
+//!   `{u16 source_id, blob[80]}`.
+//! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (46)`, records
+//!   `{addr[6], u8 name_len, name[32], u32 mru_seq, u8 ldac_quality,
+//!   u16 preset_source_id (0 = Off), u8 flags (bit0 bonded_on_source)}`.
+//!
+//! A record longer than the known length has its tail skipped (and counted);
+//! a shorter one is malformed.
+//!
+//! Encoding order is deterministic: effects id-ascending, devices
+//! mru_seq-ascending (ties by address), so the image is byte-stable and the
+//! importer can apply oldest-first.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
+use crate::audio::{AbrFloor, CushionPolicy};
+use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
+use crate::np_settings::NowPlayingSettings;
+use crate::power::DisplaySettings;
+
+pub(crate) const BACKUP_PROTO: u8 = 1;
+pub(crate) const MAGIC: [u8; 4] = *b"PLBK";
+pub(crate) const HEADER_LEN: usize = 24;
+const OFF_TOTAL_LEN: usize = 6;
+const OFF_CRC: usize = 8;
+
+pub(crate) const SECTION_SETTINGS: u8 = 1;
+pub(crate) const SECTION_EFFECTS: u8 = 2;
+pub(crate) const SECTION_DEVICES: u8 = 3;
+
+pub(crate) const KEY_DISPLAY: u8 = 1;
+pub(crate) const KEY_CUSHION: u8 = 2;
+pub(crate) const KEY_ABR_FLOOR: u8 = 3;
+pub(crate) const KEY_NP_SETTINGS: u8 = 4;
+
+const DEVICE_NAME_CAP: usize = 32;
+pub(crate) const EFFECT_REC_LEN: usize = 2 + BLOB_LEN;
+pub(crate) const DEVICE_REC_LEN: usize = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
+/// Device record flag bit0: a link key for this device existed on the source board.
+pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
+
+/// Largest image: header + settings (4 + 5 entries sized 2+3, 2+1, 2+1, 2+1)
+/// + effects + devices. Design sec 4.1 quotes 1080 B.
+pub(crate) const BACKUP_MAX_LEN: usize =
+    HEADER_LEN + (4 + 5 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+
+/// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
+/// Bitwise: images are about 1 KB and this runs on a user action.
+#[must_use]
+pub(crate) fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// Everything [`encode_backup`] reads, borrowed from the live model.
+pub(crate) struct BackupSource<'a> {
+    pub platform: Option<PlatformInfo>,
+    pub display: DisplaySettings,
+    pub cushion: CushionPolicy,
+    pub abr_floor: AbrFloor,
+    pub np: NowPlayingSettings,
+    pub presets: &'a PresetStore,
+    pub paired: &'a [PairedDevice],
+}
+
+fn truncate_utf8(s: &str, cap: usize) -> &str {
+    if s.len() <= cap {
+        return s;
+    }
+    let mut end = cap;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+#[allow(clippy::cast_possible_truncation)] // sizes are bounded by the fixed section layout (< 1100 B).
+fn push_section(out: &mut Vec<u8>, ty: u8, payload: &[u8]) {
+    out.push(ty);
+    out.push(0);
+    out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    out.extend_from_slice(payload);
+}
+
+fn push_setting(buf: &mut Vec<u8>, key: u8, value: &[u8]) {
+    buf.push(key);
+    #[allow(clippy::cast_possible_truncation)] // values are 1-3 bytes.
+    buf.push(value.len() as u8);
+    buf.extend_from_slice(value);
+}
+
+/// Encodes the export image. Pure and deterministic: same inputs, same bytes.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)] // counts <= 8, total_len <= BACKUP_MAX_LEN.
+pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
+    let platform = src.platform.unwrap_or(PlatformInfo { board: BoardId::Unknown, local_addr: [0; 6], fw_build: 0 });
+
+    let mut out = Vec::with_capacity(BACKUP_MAX_LEN);
+    out.extend_from_slice(&MAGIC);
+    out.push(BACKUP_PROTO);
+    out.push(0); // flags
+    out.extend_from_slice(&[0, 0]); // total_len, patched below
+    out.extend_from_slice(&[0; 4]); // crc32, patched below
+    out.push(platform.board.to_wire());
+    out.push(3); // section_count
+    out.extend_from_slice(&platform.local_addr);
+    out.extend_from_slice(&[0, 0]); // reserved
+    out.extend_from_slice(&platform.fw_build.to_le_bytes());
+    debug_assert_eq!(out.len(), HEADER_LEN);
+
+    // SETTINGS
+    let mut settings = Vec::new();
+    let (mode, timeout_s) = src.display.to_wire();
+    let mut d = [0u8; 3];
+    d[0] = mode;
+    d[1..3].copy_from_slice(&timeout_s.to_le_bytes());
+    push_setting(&mut settings, KEY_DISPLAY, &d);
+    push_setting(&mut settings, KEY_CUSHION, &[src.cushion.to_wire()]);
+    push_setting(&mut settings, KEY_ABR_FLOOR, &[src.abr_floor.to_wire()]);
+    push_setting(&mut settings, KEY_NP_SETTINGS, &[src.np.to_wire()]);
+    push_section(&mut out, SECTION_SETTINGS, &settings);
+
+    // EFFECTS (id-ascending, PresetStore::iter's order)
+    let mut effects = Vec::new();
+    let count = src.presets.len().min(MAX_PRESETS);
+    effects.push(count as u8);
+    effects.push(EFFECT_REC_LEN as u8);
+    for (id, preset) in src.presets.iter().take(MAX_PRESETS) {
+        effects.extend_from_slice(&id.to_le_bytes());
+        effects.extend_from_slice(&preset.to_wire());
+    }
+    push_section(&mut out, SECTION_EFFECTS, &effects);
+
+    // DEVICES (oldest mru first; a dangling preset reference becomes Off)
+    let mut devices_sorted: Vec<&PairedDevice> = src.paired.iter().take(MAX_PAIRED_DEVICES).collect();
+    devices_sorted.sort_by(|a, b| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)));
+    let mut devices = Vec::new();
+    devices.push(devices_sorted.len() as u8);
+    devices.push(DEVICE_REC_LEN as u8);
+    for dev in devices_sorted {
+        devices.extend_from_slice(&dev.addr);
+        let name = truncate_utf8(&dev.name, DEVICE_NAME_CAP).as_bytes();
+        devices.push(name.len() as u8);
+        let start = devices.len();
+        devices.resize(start + DEVICE_NAME_CAP, 0);
+        devices[start..start + name.len()].copy_from_slice(name);
+        devices.extend_from_slice(&dev.mru_seq.to_le_bytes());
+        devices.push(dev.ldac_quality);
+        let preset_ref = if src.presets.get(dev.preset_id).is_some() { dev.preset_id } else { 0 };
+        devices.extend_from_slice(&preset_ref.to_le_bytes());
+        devices.push(0); // flags: bonded_on_source is wired by the keyless-devices bead (PairedDevice.bonded)
+    }
+    push_section(&mut out, SECTION_DEVICES, &devices);
+
+    let total = out.len() as u16;
+    out[OFF_TOTAL_LEN..OFF_TOTAL_LEN + 2].copy_from_slice(&total.to_le_bytes());
+    let crc = crc32(&out);
+    out[OFF_CRC..OFF_CRC + 4].copy_from_slice(&crc.to_le_bytes());
+    out
+}
+
+/// Why [`decode_backup`] rejected an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BackupError {
+    /// Shorter than a header, or `total_len` disagrees with the buffer.
+    Length,
+    BadMagic,
+    /// `backup_proto` this build does not understand (an incompatible header change).
+    UnsupportedProto(u8),
+    BadCrc,
+    /// A section, record list, or settings entry overruns its container or
+    /// declares a record shorter than the known layout.
+    Malformed,
+    /// A known settings key holds a value its type's decoder does not accept.
+    InvalidSetting(u8),
+}
+
+/// One decoded effect: the source id (a reference target only) and the raw
+/// preset blob. Blob validation is the importer's job (`validate` in PLAN).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BackupEffect {
+    pub source_id: u16,
+    pub blob: [u8; BLOB_LEN],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BackupDevice {
+    pub addr: [u8; 6],
+    pub name: String,
+    pub mru_seq: u32,
+    pub ldac_quality: u8,
+    /// `0` = Off, else a `source_id` in [`BackupImage::effects`].
+    pub preset_source_id: u16,
+    pub bonded_on_source: bool,
+}
+
+/// A decoded image. Settings are `Some` only when the image carried the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BackupImage {
+    pub source_board: BoardId,
+    pub source_local_addr: [u8; 6],
+    pub fw_build: u16,
+    pub display: Option<DisplaySettings>,
+    pub cushion: Option<CushionPolicy>,
+    pub abr_floor: Option<AbrFloor>,
+    pub np: Option<NowPlayingSettings>,
+    pub effects: Vec<BackupEffect>,
+    pub devices: Vec<BackupDevice>,
+    /// Unknown sections + unknown settings keys + record tails skipped.
+    pub skipped_unknown: u32,
+}
+
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+/// Structural decode: magic, proto, length, crc32, then every known section
+/// strictly. Writes nothing and has no side effects.
+///
+/// # Errors
+///
+/// See [`BackupError`].
+pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
+    if bytes.len() < HEADER_LEN {
+        return Err(BackupError::Length);
+    }
+    if bytes[..4] != MAGIC {
+        return Err(BackupError::BadMagic);
+    }
+    if bytes[4] != BACKUP_PROTO {
+        return Err(BackupError::UnsupportedProto(bytes[4]));
+    }
+    if usize::from(u16_at(bytes, OFF_TOTAL_LEN)) != bytes.len() {
+        return Err(BackupError::Length);
+    }
+    let stored_crc = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let mut scratch = bytes.to_vec();
+    scratch[OFF_CRC..OFF_CRC + 4].fill(0);
+    if crc32(&scratch) != stored_crc {
+        return Err(BackupError::BadCrc);
+    }
+
+    let mut img = BackupImage {
+        source_board: BoardId::from_wire(bytes[12]),
+        source_local_addr: [bytes[14], bytes[15], bytes[16], bytes[17], bytes[18], bytes[19]],
+        fw_build: u16_at(bytes, 22),
+        display: None,
+        cushion: None,
+        abr_floor: None,
+        np: None,
+        effects: Vec::new(),
+        devices: Vec::new(),
+        skipped_unknown: 0,
+    };
+
+    let section_count = bytes[13];
+    let mut pos = HEADER_LEN;
+    for _ in 0..section_count {
+        if pos + 4 > bytes.len() {
+            return Err(BackupError::Malformed);
+        }
+        let ty = bytes[pos];
+        let len = usize::from(u16_at(bytes, pos + 2));
+        let payload = bytes.get(pos + 4..pos + 4 + len).ok_or(BackupError::Malformed)?;
+        pos += 4 + len;
+        match ty {
+            SECTION_SETTINGS => decode_settings(payload, &mut img)?,
+            SECTION_EFFECTS => decode_effects(payload, &mut img)?,
+            SECTION_DEVICES => decode_devices(payload, &mut img)?,
+            _ => img.skipped_unknown += 1,
+        }
+    }
+    if pos != bytes.len() {
+        return Err(BackupError::Malformed);
+    }
+    Ok(img)
+}
+
+fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
+    while !p.is_empty() {
+        if p.len() < 2 {
+            return Err(BackupError::Malformed);
+        }
+        let key = p[0];
+        let len = usize::from(p[1]);
+        let value = p.get(2..2 + len).ok_or(BackupError::Malformed)?;
+        p = &p[2 + len..];
+        // Strict: the type's lenient `from_wire` must round-trip the byte, or the
+        // value was something it would silently have defaulted.
+        match key {
+            KEY_DISPLAY => {
+                if value.len() < 3 {
+                    return Err(BackupError::Malformed);
+                }
+                let (mode, secs) = (value[0], u16_at(value, 1));
+                let ds = DisplaySettings::from_wire(mode, secs);
+                if ds.to_wire() != (mode, secs) {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                img.display = Some(ds);
+            }
+            KEY_CUSHION => {
+                let v = *value.first().ok_or(BackupError::Malformed)?;
+                let c = CushionPolicy::from_wire(v);
+                if c.to_wire() != v {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                img.cushion = Some(c);
+            }
+            KEY_ABR_FLOOR => {
+                let v = *value.first().ok_or(BackupError::Malformed)?;
+                let f = AbrFloor::from_wire(v);
+                if f.to_wire() != v {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                img.abr_floor = Some(f);
+            }
+            KEY_NP_SETTINGS => {
+                let v = *value.first().ok_or(BackupError::Malformed)?;
+                let n = NowPlayingSettings::from_wire(v);
+                if n.to_wire() != v {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                img.np = Some(n);
+            }
+            _ => img.skipped_unknown += 1,
+        }
+    }
+    Ok(())
+}
+
+/// Splits `count`/`rec_len`-prefixed records, returning each record's known-length prefix.
+fn records<'a>(p: &'a [u8], known: usize, img: &mut BackupImage) -> Result<Vec<&'a [u8]>, BackupError> {
+    if p.len() < 2 {
+        return Err(BackupError::Malformed);
+    }
+    let (count, rec_len) = (usize::from(p[0]), usize::from(p[1]));
+    if rec_len < known || p.len() != 2 + count * rec_len {
+        return Err(BackupError::Malformed);
+    }
+    if rec_len > known {
+        img.skipped_unknown += 1; // a newer record tail, counted once per list
+    }
+    Ok((0..count).map(|i| &p[2 + i * rec_len..2 + i * rec_len + known]).collect())
+}
+
+fn decode_effects(p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
+    for rec in records(p, EFFECT_REC_LEN, img)? {
+        let mut blob = [0u8; BLOB_LEN];
+        blob.copy_from_slice(&rec[2..]);
+        img.effects.push(BackupEffect { source_id: u16_at(rec, 0), blob });
+    }
+    Ok(())
+}
+
+fn decode_devices(p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
+    for rec in records(p, DEVICE_REC_LEN, img)? {
+        let name_len = usize::from(rec[6]);
+        if name_len > DEVICE_NAME_CAP {
+            return Err(BackupError::Malformed);
+        }
+        let name = core::str::from_utf8(&rec[7..7 + name_len]).map_err(|_| BackupError::Malformed)?;
+        let o = 7 + DEVICE_NAME_CAP;
+        img.devices.push(BackupDevice {
+            addr: [rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]],
+            name: String::from(name),
+            mru_seq: u32::from_le_bytes([rec[o], rec[o + 1], rec[o + 2], rec[o + 3]]),
+            ldac_quality: rec[o + 4],
+            preset_source_id: u16_at(rec, o + 5),
+            bonded_on_source: rec[o + 7] & DEVICE_FLAG_BONDED != 0,
+        });
+    }
+    Ok(())
+}
