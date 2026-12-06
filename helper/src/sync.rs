@@ -94,7 +94,10 @@ impl<T: Transport> Engine<T> {
 
     fn status(&mut self) -> Result<Status, TransportError> {
         let raw = self.transport.get_status()?;
-        let st = Status::decode(&raw).map_err(|e| TransportError::Io(format!("bad status: {e:?}")))?;
+        let st = Status::decode(&raw).map_err(|e| match e {
+            proto::StatusError::BadProto(device_proto) => TransportError::Incompatible { device_proto },
+            e => TransportError::Io(format!("bad status: {e:?}")),
+        })?;
         self.last_status = Some(st);
         Ok(st)
     }
@@ -336,6 +339,16 @@ mod tests {
     }
     fn msgs(e: &Engine<MockTransport>) -> Vec<u8> {
         e.transport.puts().iter().map(|p| p[1]).collect()
+    }
+
+    #[test]
+    fn np_proto_mismatch_is_a_distinct_incompatible_error() {
+        let mut m = device_mock(false);
+        m.last_status[0] = 9;
+        let mut e = engine(m);
+        let err = e.step(&mut one_track(false), secs(0)).unwrap_err();
+        assert_eq!(err, TransportError::Incompatible { device_proto: 9 });
+        assert!(e.transport.puts().is_empty());
     }
 
     #[test]

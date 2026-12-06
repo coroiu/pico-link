@@ -7,13 +7,15 @@ name = "pico-link-helper"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
 description = "Optional host helper: feeds now-playing metadata and art to the Pico Link device over iface 7"
 
 [dependencies]
 deunicode = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 nusb = "=0.2.9"
-ctrlc = "3"
+ctrlc = { version = "3", features = ["termination"] }
 serde_json = "1"
 base64 = "0.22"
 

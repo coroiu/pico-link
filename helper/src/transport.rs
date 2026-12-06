@@ -35,6 +35,8 @@ pub enum TransportError {
     Stall,
     /// Device went away; reconnect.
     Disconnected,
+    /// The firmware speaks a different `np_proto` than this helper.
+    Incompatible { device_proto: u8 },
     Io(String),
 }
 
@@ -47,6 +49,7 @@ impl std::fmt::Display for TransportError {
             Self::Busy => write!(f, "device interface is busy (another process?)"),
             Self::Stall => write!(f, "device rejected the request"),
             Self::Disconnected => write!(f, "device disconnected"),
+            Self::Incompatible { device_proto } => write!(f, "firmware speaks np_proto {device_proto}, helper speaks {}: update the helper / the firmware", crate::proto::NP_PROTO),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
     }

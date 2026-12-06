@@ -32,6 +32,9 @@ const MAX_ART_BYTES: usize = 8 * 1024 * 1024;
 pub const PERL: &str = "/usr/bin/perl";
 pub const ENV_DIR: &str = "PICO_LINK_MRA_DIR";
 pub const ENV_FORCE: &str = "PICO_LINK_MAC_LAYER";
+/// The mediaremote-adapter commit the release builds (kept equal to `PIN` in
+/// `macos/fetch-mediaremote-adapter.sh`; a test checks it).
+pub const ADAPTER_PIN: &str = "9e9dcbe4f05e322a35e818c256b3e960c3a74f28";
 
 pub struct Out {
     pub ok: bool,
@@ -112,6 +115,20 @@ pub fn default_adapter_dir(home: Option<&str>) -> Option<PathBuf> {
     home.map(|h| Path::new(h).join("Library/Application Support/pico-link-helper/mediaremote-adapter"))
 }
 
+/// `<exe dir>/../libexec/mediaremote-adapter`: where a tarball or package
+/// manager install ships the prebuilt adapter next to the binary.
+#[must_use]
+pub fn libexec_adapter_dir(exe: &Path) -> Option<PathBuf> {
+    Some(exe.parent()?.join("../libexec/mediaremote-adapter"))
+}
+
+/// Adapter directories in lookup order: env override, then next to the
+/// binary, then App Support (developer install).
+#[must_use]
+pub fn adapter_candidates(dir_override: Option<&str>, exe: Option<&Path>, home: Option<&str>) -> Vec<PathBuf> {
+    dir_override.map(PathBuf::from).into_iter().chain(exe.and_then(libexec_adapter_dir)).chain(default_adapter_dir(home)).collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerKind {
     MediaRemote,
@@ -126,8 +143,15 @@ pub struct Selection {
 /// Pick the layer. `force` is `PICO_LINK_MAC_LAYER` (`mediaremote` |
 /// `osascript`), `dir_override` is `PICO_LINK_MRA_DIR`.
 pub fn select(runner: &mut dyn Runner, force: Option<&str>, dir_override: Option<&str>, home: Option<&str>) -> (Selection, Option<AdapterPaths>) {
-    let dir = dir_override.map(PathBuf::from).or_else(|| default_adapter_dir(home));
-    let paths = dir.as_deref().map(AdapterPaths::in_dir);
+    select_in(runner, force, &adapter_candidates(dir_override, None, home))
+}
+
+/// [`select`] over an explicit ordered candidate list: the first directory
+/// holding a complete adapter wins; otherwise the first is named in the reason.
+pub fn select_in(runner: &mut dyn Runner, force: Option<&str>, candidates: &[PathBuf]) -> (Selection, Option<AdapterPaths>) {
+    let all: Vec<AdapterPaths> = candidates.iter().map(|d| AdapterPaths::in_dir(d)).collect();
+    let paths = all.iter().find(|p| p.exists()).or_else(|| all.first()).cloned();
+    let dir = candidates.first();
     let sel = |kind, reason: String| Selection { kind, reason };
     if force == Some("osascript") {
         return (sel(LayerKind::AppleScript, format!("AppleScript forced by {ENV_FORCE}")), paths);
@@ -188,6 +212,7 @@ pub struct MacSource {
     perl_fails: u8,
     warned_denied: bool,
     last_err: Option<String>,
+    reason: String,
 }
 
 impl MacSource {
@@ -195,15 +220,25 @@ impl MacSource {
     #[must_use]
     pub fn from_env() -> Self {
         let mut runner = SystemRunner;
-        let (sel, paths) = select(&mut runner, std::env::var(ENV_FORCE).ok().as_deref(), std::env::var(ENV_DIR).ok().as_deref(), std::env::var("HOME").ok().as_deref());
+        let exe = std::env::current_exe().ok();
+        let cands = adapter_candidates(std::env::var(ENV_DIR).ok().as_deref(), exe.as_deref(), std::env::var("HOME").ok().as_deref());
+        let (sel, paths) = select_in(&mut runner, std::env::var(ENV_FORCE).ok().as_deref(), &cands);
         eprintln!("macos source: {}", sel.reason);
         let start = Instant::now();
-        Self::new(Box::new(runner), sel.kind, paths, Box::new(move || start.elapsed()), Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(0))))
+        let mut me = Self::new(Box::new(runner), sel.kind, paths, Box::new(move || start.elapsed()), Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(0))));
+        me.reason = sel.reason;
+        me
+    }
+
+    /// Why this layer was chosen (for `status.json`).
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
     }
 
     #[must_use]
     pub fn new(runner: Box<dyn Runner>, kind: LayerKind, paths: Option<AdapterPaths>, mono: Box<dyn FnMut() -> Duration>, epoch_micros: Box<dyn FnMut() -> u64>) -> Self {
-        Self { runner, kind, paths, mono, epoch_micros, last_poll: None, cached: None, art: ArtState::default(), perl_fails: 0, warned_denied: false, last_err: None }
+        Self { runner, kind, paths, mono, epoch_micros, last_poll: None, cached: None, art: ArtState::default(), perl_fails: 0, warned_denied: false, last_err: None, reason: String::new() }
     }
 
     #[must_use]
