@@ -283,6 +283,43 @@ static void log_eq_status(struct PlUi *ui) {
     }
 }
 
+// Bead pico-link-8uzg: last UI_DUMP_N rendered frames (rect_count, rects[0],
+// idle tier), written by the main loop only, read by "UI DUMP" in the same
+// thread context -- no locking needed.
+#define UI_DUMP_N 8
+static struct {
+    uint32_t seq;
+    uint8_t rect_count;
+    uint8_t tier;
+    uint16_t x, y, w, h;
+} s_ui_ring[UI_DUMP_N];
+static uint32_t s_ui_ring_seq;
+
+void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier) {
+    uint32_t i = s_ui_ring_seq % UI_DUMP_N;
+    s_ui_ring[i].seq = ++s_ui_ring_seq;
+    s_ui_ring[i].rect_count = (uint8_t)out->rect_count;
+    s_ui_ring[i].tier = (uint8_t)tier;
+    bool have = out->rect_count > 0 && out->rects != NULL;
+    s_ui_ring[i].x = have ? out->rects[0].x : 0;
+    s_ui_ring[i].y = have ? out->rects[0].y : 0;
+    s_ui_ring[i].w = have ? out->rects[0].w : 0;
+    s_ui_ring[i].h = have ? out->rects[0].h : 0;
+}
+
+static void log_ui_dump(struct PlUi *ui) {
+    static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
+    uint32_t st = pl_ui_idle_status(ui);
+    pl_log("ui: dump tier=%s lease=%u frames=%lu\r\n", k_tier[st & 3u], (unsigned)((st >> 2) & 1u), (unsigned long)s_ui_ring_seq);
+    uint32_t n = s_ui_ring_seq < UI_DUMP_N ? s_ui_ring_seq : UI_DUMP_N;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t idx = (s_ui_ring_seq - n + k) % UI_DUMP_N;
+        pl_log("ui: f%lu rc=%u r0=%u,%u,%u,%u t=%s\r\n", (unsigned long)s_ui_ring[idx].seq, (unsigned)s_ui_ring[idx].rect_count,
+               (unsigned)s_ui_ring[idx].x, (unsigned)s_ui_ring[idx].y, (unsigned)s_ui_ring[idx].w, (unsigned)s_ui_ring[idx].h,
+               k_tier[s_ui_ring[idx].tier & 3u]);
+    }
+}
+
 size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
     size_t emitted = 0;
 
@@ -653,6 +690,8 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "EQ OFF") == 0) {
                     log_eq_result("EQ OFF", pl_ui_debug_eq_command(ui, "OFF", 3));
+                } else if (strcmp(s_line, "UI DUMP") == 0) {
+                    log_ui_dump(ui);
                 } else if (strcmp(s_line, "EQ STATUS") == 0) {
                     log_eq_status(ui);
                 } else if (strncmp(s_line, "EQ ", 3) == 0) {

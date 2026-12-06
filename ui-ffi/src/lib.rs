@@ -862,6 +862,57 @@ pub unsafe extern "C" fn pl_ui_backlight_permille(ui: *const PlUi) -> u16 {
     ui.idle.backlight_permille()
 }
 
+/// Idle tier codes packed into bits 0-1 of [`pl_ui_idle_status`].
+pub const PL_IDLE_TIER_ACTIVE: u32 = 0;
+/// Screensaver: asleep but the panel is still lit (Dim).
+pub const PL_IDLE_TIER_SCREENSAVER: u32 = 1;
+/// The idle now-playing view owns the panel.
+pub const PL_IDLE_TIER_VIEW: u32 = 2;
+/// Asleep with the backlight off.
+pub const PL_IDLE_TIER_ASLEEP: u32 = 3;
+
+/// Packs the diagnostic idle status: bits 0-1 tier, bit 2 helper lease live,
+/// bits 3-4 playback (0 absent, 1 playing, 2 paused).
+#[must_use]
+fn pack_idle_status(in_view: bool, power: DisplayPower, lease: bool, playback: pico_link_core::run::ViewPlayback) -> u32 {
+    use pico_link_core::run::ViewPlayback;
+    let tier = if in_view {
+        PL_IDLE_TIER_VIEW
+    } else {
+        match power {
+            DisplayPower::On => PL_IDLE_TIER_ACTIVE,
+            DisplayPower::Dim => PL_IDLE_TIER_SCREENSAVER,
+            DisplayPower::Off => PL_IDLE_TIER_ASLEEP,
+        }
+    };
+    let pb = match playback {
+        ViewPlayback::Playing => 1,
+        ViewPlayback::Paused => 2,
+        _ => 0,
+    };
+    tier | (u32::from(lease) << 2) | (pb << 3)
+}
+
+/// Diagnostic snapshot for the console (bead pico-link-8uzg): idle tier,
+/// now-playing helper lease and playback state packed per
+/// [`pack_idle_status`]. Pure read; C polls it once per iteration and logs
+/// only on change. Returns 0 (Active, no lease) for a null `ui`.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_idle_status(ui: *const PlUi) -> u32 {
+    if ui.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract above.
+    let ui = &*ui;
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    pack_idle_status(ui.idle.in_view(), ui.idle.display_power(), ui.np.helper_present(now), ui.app.idle_view_playback(now))
+}
+
 /// Whether [`pl_ui_render_ex`] would currently draw something different from
 /// the last time it was called -- `pico_link_core::app::App::dirty()`
 /// exposed across the seam (pico-link-vxc). **A level, not an edge**, read
@@ -4517,6 +4568,22 @@ pub unsafe extern "C" fn pl_ui_import_preset(
 // counted) rather than merely "not observed to crash."
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn idle_status_packs_tier_lease_and_playback() {
+        use pico_link_core::run::ViewPlayback as V;
+        assert_eq!(pack_idle_status(false, DisplayPower::On, false, V::Absent), 0);
+        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent), PL_IDLE_TIER_SCREENSAVER);
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, false, V::Absent), PL_IDLE_TIER_ASLEEP);
+        assert_eq!(pack_idle_status(true, DisplayPower::Dim, true, V::Playing), PL_IDLE_TIER_VIEW | 4 | (1 << 3));
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, true, V::Paused), PL_IDLE_TIER_ASLEEP | 4 | (2 << 3));
+    }
+
+    #[test]
+    fn idle_status_null_and_fresh_ui() {
+        // SAFETY: null is explicitly allowed.
+        assert_eq!(unsafe { pl_ui_idle_status(core::ptr::null()) }, 0);
+    }
+
     use super::*;
 
     /// Creates a fresh `PlUi` for one test. Freed by the caller via
