@@ -130,6 +130,9 @@ message(STATUS "pico-link: vendored SDK patch 06 (audio_device.c FIFO shortfall 
 # all (pico-sdk does not even define them when the board header lacks
 # PICO_CYW43_SUPPORTED), and PL_DIAG_SKIP_BT is forced on so main.c never
 # runs the Bluetooth bring-up. main.c #errors if that ever gets bypassed.
+# (Superseded for pico_link_hw by bead pico-link-6r79.2: its Bluetooth is the
+# ESP32 over HCI UART and is no longer forced off -- PL_DIAG_SKIP_BT is a
+# plain diagnostic option on both boards. See target_sources below.)
 if(PICO_BOARD STREQUAL "pico_link_hw")
     if(PICO_CYW43_SUPPORTED)
         message(FATAL_ERROR "pico-link: PICO_BOARD=pico_link_hw must not have PICO_CYW43_SUPPORTED set")
@@ -405,6 +408,30 @@ if(PL_PSRAM_FORCE_FAIL)
     target_compile_definitions(pico_link PRIVATE PL_PSRAM_FORCE_FAIL=1)
 endif()
 
+if(NOT PL_BOARD_HAS_CYW43)
+    # Custom board Bluetooth (bead pico-link-6r79.2): BTstack's H4 transport +
+    # block UART adapter are in the vendored btstack but not compiled by any
+    # pico_btstack_* target; our own async_context replaces cyw43_arch's.
+    target_sources(pico_link PRIVATE
+        src/hal_uart_dma_rp2350.c
+        ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
+        ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
+    )
+    target_compile_definitions(pico_link PRIVATE PL_BT_TRANSPORT_H4=1 HAVE_UART_DMA_SET_FLOWCONTROL=1)
+    if(DEFINED PL_ESP32_HCI_BAUD)
+        target_compile_definitions(pico_link PRIVATE PL_ESP32_HCI_BAUD=${PL_ESP32_HCI_BAUD})
+    endif()
+    if(DEFINED PL_ESP32_BOOT_MS)
+        target_compile_definitions(pico_link PRIVATE PL_ESP32_BOOT_MS=${PL_ESP32_BOOT_MS})
+    endif()
+    target_link_libraries(pico_link
+        pico_btstack_run_loop_async_context
+        pico_async_context_threadsafe_background
+        hardware_uart
+        hardware_dma
+    )
+endif()
+
 if(PICO_BOARD STREQUAL "pico_link_hw")
     # Custom board only: pre-main() runtime init hook -- safe states for the
     # PSRAM chip select and the ESP32 straps, and "encoder knob held at
@@ -594,8 +621,7 @@ endif()
 if(PL_DIAG_LDAC_BENCH)
     target_compile_definitions(pico_link PRIVATE PL_DIAG_LDAC_BENCH=1)
 endif()
-if(PL_DIAG_SKIP_BT OR NOT PL_BOARD_HAS_CYW43)
-    # Forced for a board without CYW43 -- see "Board capabilities" above.
+if(PL_DIAG_SKIP_BT)
     set(PL_BT_SKIPPED ON)
     target_compile_definitions(pico_link PRIVATE PL_DIAG_SKIP_BT=1)
 else()
@@ -740,8 +766,7 @@ add_custom_command(TARGET pico_link POST_BUILD
 # for why this needs no archive cross-reference the way the libldac check
 # does.
 #
-# Skipped when Bluetooth is skipped (PL_DIAG_SKIP_BT, forced for a board
-# without CYW43): core1 is never launched then, so the linker drops every
+# Skipped when Bluetooth is skipped (PL_DIAG_SKIP_BT): core1 is never launched then, so the linker drops every
 # pl_dsp_rt_* function and the check would fail on "zero symbols found"
 # with nothing left to check.
 if(NOT PL_BT_SKIPPED)
