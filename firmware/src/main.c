@@ -654,6 +654,14 @@ int main(void) {
     // paint, harmlessly redundant with App::new's dirty:true (core/src/
     // app.rs) but correct even if that ever changed.
     uint64_t last_blit_us = 0;
+    // Bead pico-link-8uzg: edge-triggered console diagnostics for the idle
+    // view / backlight / now-playing lease. All state lives here in the
+    // main loop (never IRQ context); lines are short and self-contained
+    // because the console lags and is not line-atomic. UINT32_MAX / 0xFFFF
+    // force one log of the initial value.
+    uint32_t ui_prev_idle_status = UINT32_MAX;
+    uint16_t ui_prev_backlight = 0xFFFF;
+    bool ui_log_next_blit = false;
 
     while (true) {
         pl_wdt_mark(PL_WDT_CP_LOOP_TOP);
@@ -853,7 +861,31 @@ int main(void) {
         // only Off skips rendering. The backlight itself always tracks
         // core's requested permille exactly, independent of display_on.
         bool display_on = pl_ui_display_power(ui) != PL_DISPLAY_POWER_OFF;
-        st7789_set_backlight_permille(pl_ui_backlight_permille(ui));
+        uint16_t backlight_permille = pl_ui_backlight_permille(ui);
+        st7789_set_backlight_permille(backlight_permille);
+        {
+            // pl_ui_idle_status: bits 0-1 tier, bit 2 lease, bits 3-4 playback.
+            static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
+            static const char *const k_pb[] = {"none", "playing", "paused", "?"};
+            uint32_t st = pl_ui_idle_status(ui);
+            if (st != ui_prev_idle_status) {
+                if (ui_prev_idle_status == UINT32_MAX || (st & 3u) != (ui_prev_idle_status & 3u)) {
+                    ui_log_next_blit = true;
+                }
+                if (ui_prev_idle_status == UINT32_MAX || (st & 3u) != (ui_prev_idle_status & 3u) ||
+                    ((st >> 3) & 3u) != ((ui_prev_idle_status >> 3) & 3u)) {
+                    pl_log("ui: tier=%s np=%s lease=%u\r\n", k_tier[st & 3u], k_pb[(st >> 3) & 3u], (unsigned)((st >> 2) & 1u));
+                }
+                if (ui_prev_idle_status != UINT32_MAX && ((st >> 2) & 1u) != ((ui_prev_idle_status >> 2) & 1u)) {
+                    pl_log("ui: np lease %s\r\n", ((st >> 2) & 1u) ? "acquired" : "expired");
+                }
+                ui_prev_idle_status = st;
+            }
+            if (backlight_permille != ui_prev_backlight) {
+                pl_log("ui: backlight=%u\r\n", (unsigned)backlight_permille);
+                ui_prev_backlight = backlight_permille;
+            }
+        }
 
         // Bead pico-link-vxc: the dirty gate. `pl_ui_dirty` is read AFTER
         // pl_ui_tick (above), since tick is what turns a due
@@ -905,6 +937,9 @@ int main(void) {
             // Bead pico-link-p1r.
             pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
 
+#ifdef PL_DEBUG_REMOTE
+            pl_debug_ui_record(&render_out, pl_ui_idle_status(ui) & 3u);
+#endif
             const uint16_t *px = render_out.px;
             bool px_len_ok =
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
@@ -915,6 +950,10 @@ int main(void) {
                     // fast-and-wrong (design doc §6) -- blit the whole
                     // frame rather than trust a `rects` shape this build
                     // was not compiled to read.
+                    if (ui_log_next_blit) {
+                        ui_log_next_blit = false;
+                        pl_log("ui: blit1 full bytes=%lu\r\n", (unsigned long)render_out.px_len * 2ul);
+                    }
                     st7789_blit_framebuffer(spi1, px, (uint32_t)render_out.px_len);
                     blit_happened = true;
                 } else if (render_out.rect_count == 0) {
@@ -938,6 +977,11 @@ int main(void) {
                     // until it does) -- Rust can never write while DMA
                     // reads, per the M1b design's no-tearing, no-double-
                     // buffering contract.
+                    if (ui_log_next_blit) {
+                        ui_log_next_blit = false;
+                        pl_log("ui: blit1 y=%u h=%u bytes=%lu\r\n", (unsigned)rect->y, (unsigned)rect->h,
+                               (unsigned long)rect->h * (unsigned long)PANEL_WIDTH * 2ul);
+                    }
                     st7789_blit_rect(px, (uint16_t)PANEL_WIDTH, 0, rect->y, (uint16_t)PANEL_WIDTH, rect->h);
                     blit_happened = true;
                 }

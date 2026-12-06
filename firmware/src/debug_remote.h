@@ -138,6 +138,7 @@
 #define PICO_LINK_DEBUG_REMOTE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "pico_link_ui.h"
 
@@ -158,5 +159,10 @@
 //
 // Call from main.c's superloop only.
 size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max);
+
+// Bead pico-link-8uzg: per-frame render damage ring for the "UI DUMP"
+// command. Main-loop context only. `tier` is pl_ui_idle_status() & 3.
+struct PlRenderOut;
+void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier);
 
 #endif // PICO_LINK_DEBUG_REMOTE_H
