@@ -349,6 +349,13 @@ pub struct BtModel {
     /// attempt's own conclusion, so it always answers "what happened to the
     /// last attempt", not "what happened to the currently connected link".
     pub last_outcome: Option<ConnectOutcome>,
+    /// Whether the latest connect attempt **started** against a keyless
+    /// record (bead `pico-link-vu67.3`). Captured in
+    /// [`crate::app::radio_actions::connect`], never looked up at render
+    /// time: the C echo flips [`PairedDevice::bonded`] mid-flow, and the
+    /// wizard's failure copy / `Settings kept` success line must describe
+    /// the attempt as it began. Overwritten by the next attempt.
+    pub repair_attempt: bool,
     /// Monotonic counter bumped once per [`crate::app::radio_actions::connect`]
     /// call -- the wire's `attempt_seq` (design sec 13.4). Never reset, for
     /// the same "tell a stale attempt from a fresh one" reason
@@ -606,6 +613,15 @@ pub struct PairedDevice {
     /// [`Event::PairedDeviceUpserted`] echo the write it queues eventually
     /// produces.
     pub preset_id: u16,
+    /// Whether a link key for this address exists on the board (bead
+    /// `pico-link-vu67.3`). `false` ("keyless") is a remembered device whose
+    /// name and per-device settings survive but whose pairing does not --
+    /// after a restore onto another board, or a key BTstack dropped. The
+    /// headphones do not know this dongle, so only a pairing they accept
+    /// (pairing mode) brings it back: the Devices row says `Needs pairing`
+    /// and boot auto-reconnect never pages it. Derived by C from the key DB
+    /// on every upsert, never stored.
+    pub bonded: bool,
 }
 
 /// The live A2DP link's negotiated codec, as reported by C over

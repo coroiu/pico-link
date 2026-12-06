@@ -62,6 +62,11 @@ pub enum WizardPhase {
     /// messages/remedies to show, and whether a retry is offered at all
     /// (`reason.retryable()`).
     Failed { addr: [u8; 6], reason: ConnectFailureReason },
+    /// Phase 0 (bead `pico-link-vu67.3`): a keyless remembered device was
+    /// activated on Devices. Nothing is sent yet -- the headphones only
+    /// accept a pairing while in pairing mode, so the screen asks for that
+    /// first and A (`Verb::Pair`) then issues the ordinary connect.
+    RepairPrompt { addr: [u8; 6] },
 }
 
 /// Sentinel `started` value a widget-driven `WizardPhase` transition uses

@@ -257,7 +257,7 @@ fn emit_home_golden() {
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Warm"));
 
-    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0xF2));
     model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000 });
     model.ldac_live_kbps = Some(909);
@@ -284,7 +284,7 @@ fn emit_home_not_ready() {
     let mut model = BtModel::default();
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Bright"));
-    model.paired.push(PairedDevice { addr: addr(0x10), name: "Not Ready Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x10), name: "Not Ready Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x10));
     model.connected_codec = Some(ConnectedCodec { addr: addr(0x10), word: "AAC".to_string(), nominal_bitrate_bps: 256_000 });
     emit_snapshot_fixture("not-ready", &model, &presets, Instant::from_micros(500_000), 0);
@@ -303,7 +303,7 @@ fn emit_home_non_ldac() {
     let mut model = BtModel::default();
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Flat"));
-    model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x01));
     model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000 });
     // A leftover live LDAC figure must never leak onto a non-LDAC codec --
@@ -349,7 +349,7 @@ fn emit_home_max_length_multibyte_names() {
     // wire -- pick a name already at/under the 16-byte cap so the wire
     // path here is a plain round trip, not a second truncation.
     let preset_id = presets.create(Preset::new("\u{20AC}\u{20AC}\u{20AC}\u{20AC}\u{20AC}"));
-    model.paired.push(PairedDevice { addr: addr(0x77), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x77), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x77));
     model.connected_codec = Some(ConnectedCodec { addr: addr(0x77), word: long_codec_word, nominal_bitrate_bps: 328_000 });
     emit_snapshot_fixture("max-length-multibyte-names", &model, &presets, Instant::from_micros(6_000_000), 17);

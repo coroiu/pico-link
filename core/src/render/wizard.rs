@@ -76,8 +76,21 @@ pub const WIZARD_TITLE: &str = "Pair headphones";
 /// phase advances.
 #[must_use]
 pub fn build_wizard_screen(phase: Rc<RefCell<WizardPhase>>, model: ModelHandle, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+    build_wizard_screen_titled(WIZARD_TITLE, phase, model, commands)
+}
+
+/// [`build_wizard_screen`] with a caller-chosen title -- the re-pair flow
+/// (bead `pico-link-vu67.3`) titles the wizard with the device's label
+/// instead of the generic [`WIZARD_TITLE`].
+#[must_use]
+pub fn build_wizard_screen_titled(
+    title: impl Into<String>,
+    phase: Rc<RefCell<WizardPhase>>,
+    model: ModelHandle,
+    commands: Rc<RefCell<VecDeque<Command>>>,
+) -> Screen {
     let view = PairingWizardView::new(phase, model, commands);
-    Screen::new(WIZARD_TITLE, vec![Box::new(view)]).with_id(ScreenId::PairingWizard)
+    Screen::new(title, vec![Box::new(view)]).with_id(ScreenId::PairingWizard)
 }
 
 // Phase 2's 4-bar signal glyph (design section 9 rule 4: "signal as a
@@ -98,8 +111,14 @@ pub fn build_wizard_screen(phase: Rc<RefCell<WizardPhase>>, model: ModelHandle, 
 /// truncation of its own (unlike `VerticalList`'s row labels), so this is
 /// a real, screenshot-caught constraint on the copy itself, not a
 /// stylistic choice -- see this bead's completion report.
-fn failure_text(reason: ConnectFailureReason) -> (&'static str, &'static str) {
+///
+/// `repair`: the attempt started against a keyless record
+/// ([`crate::app::BtModel::repair_attempt`]), where the likely remedy for a
+/// timeout or refusal is pairing mode, not a stale key on the headphones.
+fn failure_text(reason: ConnectFailureReason, repair: bool) -> (&'static str, &'static str) {
     match reason {
+        ConnectFailureReason::Timeout if repair => ("No response", "On and in pairing mode?"),
+        ConnectFailureReason::Rejected if repair => ("Pairing refused", "Put in pairing mode first"),
         ConnectFailureReason::Timeout => ("No response", "On and in range?"),
         ConnectFailureReason::Rejected => ("Pairing refused", "Remove dongle from paired list"),
         ConnectFailureReason::NoA2dpSink => ("Can't play audio", "Doesn't support audio"),
@@ -373,6 +392,22 @@ impl Widget for PairingWizardView {
                 self.sync_list();
                 self.list.borrow_mut().on_focus(FocusEvent::Activated)
             }
+            // Re-pair prompt: A issues the ordinary connect (the name
+            // comes from the remembered record; the retry arms pass an
+            // empty one and C keeps the stored name either way).
+            WizardPhase::RepairPrompt { addr } => {
+                let name = self
+                    .model
+                    .borrow()
+                    .paired
+                    .iter()
+                    .find(|d| d.addr == addr)
+                    .map(|d| truncate_device_name(&d.name))
+                    .unwrap_or_default();
+                connect(&self.model, &self.commands, addr, name, ConnectInitiator::Device);
+                *self.phase.borrow_mut() = WizardPhase::connecting_pending(addr, ConnectStep::Connecting);
+                Action::None
+            }
             // Phases 4/5/6 have no A-driven action of their own (phase 6
             // success auto-dismisses via a C timer event; phase 6
             // degraded success and phase 5's retry are X-driven -- see
@@ -468,7 +503,10 @@ impl Widget for PairingWizardView {
         let phase = self.phase.borrow().clone();
         let mut contribution = ChromeContribution { y: Some(ButtonLabel::Inert), ..ChromeContribution::default() };
         match phase {
-            WizardPhase::NothingFound | WizardPhase::Scanning { .. } | WizardPhase::Connecting { .. } => {
+            WizardPhase::NothingFound
+            | WizardPhase::Scanning { .. }
+            | WizardPhase::Connecting { .. }
+            | WizardPhase::RepairPrompt { .. } => {
                 contribution.x = Some(ButtonLabel::Inert);
             }
             WizardPhase::NotResponding { .. } => {
@@ -500,6 +538,7 @@ impl Widget for PairingWizardView {
     fn activation(&self) -> Option<Verb> {
         match &*self.phase.borrow() {
             WizardPhase::NothingFound => Some(Verb::Scan),
+            WizardPhase::RepairPrompt { .. } => Some(Verb::Pair),
             WizardPhase::Scanning { .. } => {
                 self.sync_list();
                 self.list.borrow().activation()
@@ -551,7 +590,14 @@ impl Widget for PairingWizardView {
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
         let phase = self.phase.borrow().clone();
+        let repair = self.model.borrow().repair_attempt;
         match phase {
+            WizardPhase::RepairPrompt { .. } => {
+                MessageView::new("Put in pairing mode")
+                    .with_headline_color(palette::TEXT_PRIMARY)
+                    .with_subline("Then press A to pair")
+                    .render(area, ctx, target)?;
+            }
             WizardPhase::NothingFound => {
                 MessageView::new("No headphones found")
                     .with_headline_color(palette::STATUS_WARNING)
@@ -578,11 +624,12 @@ impl Widget for PairingWizardView {
                         .with_subline("Using a fallback codec")
                         .render(area, ctx, target)?;
                 } else {
-                    MessageView::new("Connected").with_headline_color(palette::STATUS_SUCCESS).render(area, ctx, target)?;
+                    let message = MessageView::new("Connected").with_headline_color(palette::STATUS_SUCCESS);
+                    if repair { message.with_subline("Settings kept") } else { message }.render(area, ctx, target)?;
                 }
             }
             WizardPhase::Failed { reason, .. } => {
-                let (headline, subline) = failure_text(reason);
+                let (headline, subline) = failure_text(reason, repair);
                 MessageView::new(headline).with_headline_color(palette::STATUS_ERROR).with_subline(subline).render(area, ctx, target)?;
             }
         }
@@ -1340,5 +1387,50 @@ mod tests {
         }));
         app.render();
         assert_eq!(app.wizard_selected_index_for_test(), Some(11), "an in-place device update must not move the selection");
+    }
+
+    fn keyless_device(app: &mut App, addr: [u8; 6]) {
+        app.handle_event(Event::PairedDeviceUpserted(crate::app::PairedDevice {
+            addr,
+            name: String::from("Restored"),
+            mru_seq: 1,
+            ldac_quality: 0,
+            preset_id: 0,
+            bonded: false,
+        }));
+    }
+
+    #[test]
+    fn repair_failure_copy_blames_pairing_mode_and_bonded_copy_is_unchanged() {
+        assert_eq!(failure_text(ConnectFailureReason::Timeout, true), ("No response", "On and in pairing mode?"));
+        assert_eq!(failure_text(ConnectFailureReason::Rejected, true), ("Pairing refused", "Put in pairing mode first"));
+        assert_eq!(failure_text(ConnectFailureReason::Timeout, false), ("No response", "On and in range?"));
+        assert_eq!(failure_text(ConnectFailureReason::Rejected, false), ("Pairing refused", "Remove dongle from paired list"));
+        // The other reasons do not depend on the flag.
+        for r in [ConnectFailureReason::NoA2dpSink, ConnectFailureReason::NeedsPin, ConnectFailureReason::RadioError] {
+            assert_eq!(failure_text(r, true), failure_text(r, false));
+        }
+    }
+
+    #[test]
+    fn repair_flag_is_captured_at_attempt_start_and_survives_the_bonded_echo() {
+        let mut app = App::new(240, 240);
+        let addr = [0x31; 6];
+        keyless_device(&mut app, addr);
+        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices
+        app.handle_input(vec![NavIntent::Select]); // keyless row -> prompt
+        app.handle_input(vec![NavIntent::Select]); // prompt -> Connecting
+        assert!(app.model().repair_attempt);
+        // The write echo flips bonded mid-flow; the attempt's flag must not.
+        app.handle_event(Event::PairedDeviceUpserted(crate::app::PairedDevice {
+            addr,
+            name: String::from("Restored"),
+            mru_seq: 2,
+            ldac_quality: 0,
+            preset_id: 0,
+            bonded: true,
+        }));
+        assert!(app.model().repair_attempt);
     }
 }

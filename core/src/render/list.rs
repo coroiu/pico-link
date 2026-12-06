@@ -189,6 +189,12 @@ impl ListItem {
         self
     }
 
+    /// This row's own A-rail verb override, if any (test accessor).
+    #[cfg(test)]
+    pub(crate) fn verb_override(&self) -> Option<super::widget::Verb> {
+        self.verb
+    }
+
     /// Marks this row as never activatable, regardless of the list's
     /// default verb or any per-row [`Self::with_verb`] override — see
     /// [`Self::activatable`]'s doc comment. A `VerticalList`'s rows are
