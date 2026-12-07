@@ -30,6 +30,7 @@ const OFF_DEVICE_COUNT = 9;
 const OFF_DEVICE_REC_LEN = 10;
 const OFF_MAX_EFFECTS = 11;
 const OFF_MAX_DEVICES = 12;
+const OFF_BRIGHTNESS = 13;
 
 const FLAG_PRESETS_READY = 1 << 0;
 const DEVICE_FLAG_CONNECTED = 1 << 0;
@@ -293,6 +294,8 @@ export interface LibrarySnapshot {
   maxDevices: number;
   effects: LibraryEffect[];
   devices: LibraryDevice[];
+  /** Global screen brightness percent; absent when the firmware does not report it. */
+  brightness?: number;
 }
 
 function formatAddr(bytes: Uint8Array): string {
@@ -357,7 +360,8 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
     off += deviceRecLen;
   }
 
-  return { libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices };
+  const brightness = view.getUint8(OFF_BRIGHTNESS);
+  return { libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}) };
 }
 
 function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): string {
@@ -381,6 +385,7 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
   view.setUint8(OFF_DEVICE_REC_LEN, DEVICE_RECORD_LEN);
   view.setUint8(OFF_MAX_EFFECTS, input.maxEffects);
   view.setUint8(OFF_MAX_DEVICES, input.maxDevices);
+  view.setUint8(OFF_BRIGHTNESS, input.brightness ?? 0);
 
   let off = HEADER_LEN;
   for (const effect of input.effects) {

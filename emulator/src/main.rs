@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pico_link_core::app::Event;
-use pico_link_core::{run, App, DisplaySettings};
+use pico_link_core::{run, App, DisplaySettings, ScreenBrightness};
 use emulator::desktop::HttpServer;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
 use emulator::panel_arg::panel_from_args;
@@ -130,6 +130,7 @@ fn main() {
     // own Settings screen still takes effect immediately, exactly like the
     // real device.
     let display_settings = DisplaySettings::load(&kv_storage);
+    let screen_brightness = ScreenBrightness::load(&kv_storage);
     let idle_timeout = display_settings.idle_timeout();
     let deep_sleep_timeout = display_settings.deep_sleep_timeout();
 
@@ -148,6 +149,7 @@ fn main() {
 
     let mut app = App::new(args.width, args.height);
     app.set_display_settings(display_settings);
+    app.set_screen_brightness(screen_brightness);
     if let Some(percent) = args.battery {
         app.handle_event(Event::BatteryChanged { percent: Some(percent) });
     }

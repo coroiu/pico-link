@@ -52,6 +52,9 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
+            Event::ScreenBrightnessLoaded { percent } => {
+                self.set_screen_brightness(crate::power::ScreenBrightness::from_wire(percent));
+            }
             Event::NowPlayingSettingsLoaded { packed } => {
                 self.set_now_playing_settings(crate::np_settings::NowPlayingSettings::from_wire(packed));
             }

@@ -160,6 +160,7 @@ impl App {
             cushion: self.cushion_policy.borrow().current,
             abr_floor: self.abr_floor.borrow().current,
             np: self.display_settings.borrow().np,
+            brightness: self.screen_brightness(),
         }
     }
 
@@ -431,6 +432,10 @@ impl App {
             let mut s = self.display_settings.borrow_mut();
             s.np = v;
             s.np_save_pending = true;
+            settings_done += 1;
+        }
+        if let Some(v) = applied.brightness {
+            self.request_screen_brightness(v);
             settings_done += 1;
         }
         if let Some(v) = applied.cushion {

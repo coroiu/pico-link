@@ -233,6 +233,26 @@ pub(crate) fn build_picker_view_screen(
     Screen::new(title, vec![Box::new(view)]).with_id(id)
 }
 
+/// [`build_picker_view_screen`] with focus starting on `focus` instead of
+/// row 0 -- for a picker whose highlight has an effect of its own (the
+/// Brightness live preview).
+pub(crate) fn build_picker_view_screen_focused(
+    id: ScreenId,
+    title: impl Into<String>,
+    focus: ListItemKey,
+    projection: impl Fn() -> (Vec<PickerOption>, Option<ListItemKey>) + 'static,
+    on_pick: impl Fn(ListItemKey) -> Action + 'static,
+) -> Screen {
+    let (options, checked) = projection();
+    let projection_key = projection_key_of(&options, checked);
+    let rows = options_to_rows(&options, checked);
+    let on_pick: OnPick = Box::new(on_pick);
+    let mut list = FieldList::new(rows).with_leading_gutter().on_activate_key(on_pick);
+    list.focus_key(focus);
+    let view = PickerView { list, projection: Box::new(projection), projection_key };
+    Screen::new(title, vec![Box::new(view)]).with_id(id)
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::rc::Rc;

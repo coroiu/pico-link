@@ -43,7 +43,7 @@
 //! | 10..11 | `device_rec_len` (`u8`) | [`DEVICE_RECORD_LEN`] |
 //! | 11..12 | `max_effects` (`u8`) | [`crate::dsp::MAX_PRESETS`] |
 //! | 12..13 | `max_devices` (`u8`) | [`super::model::MAX_PAIRED_DEVICES`] |
-//! | 13..14 | reserved (`u8`) | Always `0` |
+//! | 13..14 | `brightness` (`u8`) | Global screen brightness percent (100/75/50/25); `0` = not reported |
 //!
 //! Effect record ([`EFFECT_RECORD_LEN`], 84 B): `id` (`u16`),
 //! `persisted_seq` (`u16`), `blob` (`[u8; 80]` -- [`Preset::to_wire`],
@@ -104,7 +104,9 @@ const OFF_DEVICE_COUNT: usize = 9;
 const OFF_DEVICE_REC_LEN: usize = 10;
 const OFF_MAX_EFFECTS: usize = 11;
 const OFF_MAX_DEVICES: usize = 12;
-const OFF_RESERVED2: usize = 13;
+/// Global screen brightness percent; `0` = firmware without the setting.
+/// Filled in by [`super::App`], not by [`encode_library_snapshot`].
+pub(crate) const OFF_BRIGHTNESS: usize = 13;
 
 /// `flags` bit positions (design section 3).
 const FLAG_PRESETS_READY: u8 = 1 << 0;
@@ -241,7 +243,7 @@ pub(crate) fn encode_library_snapshot(presets: &PresetStore, paired: &[PairedDev
     #[allow(clippy::cast_possible_truncation)] // MAX_PAIRED_DEVICES (8) always fits u8.
     let max_devices = MAX_PAIRED_DEVICES as u8;
     buf[OFF_MAX_DEVICES] = max_devices;
-    buf[OFF_RESERVED2] = 0;
+    buf[OFF_BRIGHTNESS] = 0;
 
     let mut off = HEADER_LEN;
     for (id, preset) in presets.iter().take(usize::from(effect_count)) {

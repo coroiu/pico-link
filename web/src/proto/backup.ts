@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1086;
+export const BACKUP_MAX_LEN = 1089;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -22,6 +22,7 @@ const KEY_DISPLAY = 1;
 const KEY_CUSHION = 2;
 const KEY_ABR_FLOOR = 3;
 const KEY_NP_SETTINGS = 4;
+const KEY_BRIGHTNESS = 5;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
 const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
@@ -91,6 +92,8 @@ export interface BackupImage {
   cushion: number | null;
   abrFloor: number | null;
   npSettings: number | null;
+  /** Screen brightness percent; absent from images older than the setting. */
+  brightness: number | null;
   effects: BackupEffect[];
   devices: BackupDevice[];
   /** Unknown sections + unknown settings keys + lists with a newer record tail. */
@@ -126,6 +129,7 @@ export function decodeBackupImage(bytes: Uint8Array): BackupImage {
     cushion: null,
     abrFloor: null,
     npSettings: null,
+    brightness: null,
     effects: [],
     devices: [],
     skippedUnknown: 0,
@@ -189,6 +193,10 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty np_settings setting");
         img.npSettings = value[0]!;
         break;
+      case KEY_BRIGHTNESS:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty brightness setting");
+        img.brightness = value[0]!;
+        break;
       default:
         img.skippedUnknown++;
     }
@@ -243,7 +251,7 @@ export interface BackupSummary {
   effects: { sourceId: number; name: string }[];
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
   /** Which settings keys the image carries (absent ones are left untouched on restore). */
-  settings: { display?: { mode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number };
+  settings: { display?: { mode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number };
   skippedUnknown: number;
 }
 
@@ -255,6 +263,7 @@ export function summariseBackup(img: BackupImage): BackupSummary {
   if (img.cushion !== null) settings.cushion = img.cushion;
   if (img.abrFloor !== null) settings.abrFloor = img.abrFloor;
   if (img.npSettings !== null) settings.npSettings = img.npSettings;
+  if (img.brightness !== null) settings.brightness = img.brightness;
   return {
     board: img.sourceBoard,
     sourceLocalAddr: img.sourceLocalAddr,

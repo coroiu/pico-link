@@ -534,6 +534,20 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-3eic: push the PL:S:5 brightness into core. No record
+    // (including every pre-existing install) leaves core's 100%.
+    {
+        uint8_t boot_brightness;
+        if (pl_persist_boot_brightness(&boot_brightness)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_SCREEN_BRIGHTNESS_LOADED,
+                .payload = {.screen_brightness = {.percent = boot_brightness}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
     // core -- persist-only, nothing to apply on the C side. No-op (core keeps
     // its defaults) if pl_persist_boot_np_settings() returns false.

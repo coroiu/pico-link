@@ -78,5 +78,8 @@ pub enum SettingsPickerKind {
     /// The LDAC MIN row's picker (bead `pico-link-d42g.4`, F4) -- picks the
     /// global LDAC Adaptive floor ([`crate::audio::AbrFloor`]).
     AbrFloor,
+    /// The BRIGHTNESS row's picker (bead `pico-link-3eic`). While it is on
+    /// top, the highlighted option is previewed on the backlight.
+    Brightness,
 }
 

@@ -156,6 +156,7 @@ typedef struct __attribute__((packed)) {
 // stores and moves the byte, never interprets it. Own version byte, same
 // independent-versioning discipline as PL:S:1/PL:S:2.
 #define PL_PERSIST_NP_SETTINGS_VERSION 1u
+#define PL_PERSIST_BRIGHTNESS_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -545,6 +546,11 @@ static uint8_t s_np_settings_pending_packed;
 static volatile bool s_np_settings_write_enqueued;
 static bool s_np_settings_loaded;
 static uint8_t s_np_settings;
+static bool s_brightness_pending;
+static uint8_t s_brightness_pending_percent;
+static volatile bool s_brightness_write_enqueued;
+static bool s_brightness_loaded;
+static uint8_t s_brightness;
 
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
@@ -694,6 +700,15 @@ void pl_persist_init(void) {
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_NP_SETTINGS, PL_PERSIST_NP_SETTINGS_VERSION, "np settings", &packed)) {
             s_np_settings_loaded = true;
             s_np_settings = packed;
+        }
+    }
+
+    // --- Bead pico-link-3eic: load PL:S:5 (screen brightness), same way. ---
+    {
+        uint8_t percent;
+        if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_BRIGHTNESS, PL_PERSIST_BRIGHTNESS_VERSION, "brightness", &percent)) {
+            s_brightness_loaded = true;
+            s_brightness = percent;
         }
     }
 
@@ -1592,6 +1607,13 @@ void pl_persist_service(void) {
             s_np_settings_write_enqueued = false;
         }
     }
+    if (s_brightness_pending && !s_brightness_write_enqueued) {
+        // Bead pico-link-3eic: user-initiated, same as the block above.
+        s_brightness_write_enqueued = true;
+        if (!pl_bt_enqueue_brightness_write()) {
+            s_brightness_write_enqueued = false;
+        }
+    }
 }
 
 // Bead pico-link-ryw.6. See persist.h's doc comment on
@@ -2084,6 +2106,44 @@ void pl_persist_execute_pending_abr_floor_write(void) {
     s_abr_floor = floor;
     pl_log("persist: wrote abr floor=%u\r\n", (unsigned)floor);
     s_abr_floor_write_enqueued = false;
+}
+
+// Bead pico-link-3eic. See persist.h's doc comment.
+bool pl_persist_boot_brightness(uint8_t *percent) {
+    if (!s_brightness_loaded) {
+        return false;
+    }
+    *percent = s_brightness;
+    return true;
+}
+
+void pl_persist_request_brightness(uint8_t percent) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_brightness_pending_percent = percent;
+    s_brightness_pending = true;
+    restore_interrupts(irq_state);
+}
+
+void pl_persist_execute_pending_brightness_write(void) {
+    if (!s_brightness_pending) {
+        s_brightness_write_enqueued = false;
+        return;
+    }
+
+    uint8_t percent;
+    uint32_t irq_state = save_and_disable_interrupts();
+    percent = s_brightness_pending_percent;
+    s_brightness_pending = false;
+    restore_interrupts(irq_state);
+
+    // Re-picking the stored value costs no flash write.
+    if (!s_brightness_loaded || percent != s_brightness) {
+        pl_persist_store_u8_setting(PL_PERSIST_INDEX_BRIGHTNESS, PL_PERSIST_BRIGHTNESS_VERSION, percent);
+        s_brightness_loaded = true;
+        s_brightness = percent;
+        pl_log("persist: wrote brightness=%u\r\n", (unsigned)percent);
+    }
+    s_brightness_write_enqueued = false;
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.

@@ -150,6 +150,10 @@ pub struct DisplaySettingsState {
     /// (`pl_ui_tick` re-reads it every frame).
     pub(crate) np: crate::np_settings::NowPlayingSettings,
     pub(in crate::app) np_save_pending: bool,
+    /// Global screen brightness (bead `pico-link-3eic`): its own flash record
+    /// and save latch, no apply latch (`pl_ui_tick` re-reads it every frame).
+    pub(crate) brightness: crate::power::ScreenBrightness,
+    pub(in crate::app) brightness_save_pending: bool,
 }
 
 /// Bead pico-link-8pp1.4 (S3). The same `Rc<RefCell<_>>` mailbox shape as

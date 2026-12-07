@@ -19,6 +19,7 @@
 //! | 4 | `PREVIEW` | `effect_id` (`u16`, `0` = unsaved draft), `blob[80]`; `flags` bit0 = bypass |
 //! | 5 | `PREVIEW_END` | (none) |
 //! | 6 | `PARSE_APO` | `name_len` (`u8`), `name`, APO text (rest of the transfer) |
+//! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 100/75/50/25) |
 //!
 //! # Semantics kept from the design (section 4)
 //!
@@ -169,6 +170,9 @@ pub(crate) enum HostOpCode {
     RestoreAbort = 19,
     /// Op 20.
     RestoreStatus = 20,
+    /// Global screen brightness (bead `pico-link-3eic`): body `percent`
+    /// (`u8`: 100/75/50/25).
+    SetBrightness = 21,
 }
 
 impl HostOpCode {
@@ -194,6 +198,7 @@ impl HostOpCode {
             18 => Some(Self::RestoreApply),
             19 => Some(Self::RestoreAbort),
             20 => Some(Self::RestoreStatus),
+            21 => Some(Self::SetBrightness),
             _ => None,
         }
     }
@@ -480,7 +485,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetBrightness) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -505,6 +510,7 @@ impl App {
             HostOpCode::RestoreApply => self.host_op_restore_apply(seq, op_byte, body),
             HostOpCode::RestoreAbort => self.host_op_restore_abort(seq, op_byte),
             HostOpCode::RestoreStatus => self.host_op_restore_status(seq, op_byte),
+            HostOpCode::SetBrightness => self.host_op_set_brightness(seq, op_byte, body),
         }
     }
 
@@ -640,6 +646,21 @@ impl App {
         let bypass = flags & FLAG_BYPASS != 0;
         self.host_preview = Some((effect_id, preset, bypass));
         HostOpStatus::done_effect(seq, op, effect_id, 0)
+    }
+
+    /// Reject, never default: only the four offered percents are accepted.
+    fn host_op_set_brightness(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let Some(&percent) = body.first() else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        let brightness = crate::power::ScreenBrightness::from_wire(percent);
+        if brightness.to_wire() != percent {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        }
+        if brightness != self.screen_brightness() {
+            self.request_screen_brightness(brightness);
+        }
+        HostOpStatus::done(seq, op)
     }
 
     fn host_op_preview_end_request(&mut self, seq: u8, op: u8) -> HostOpStatus {

@@ -270,12 +270,12 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CFG_LIBRARY_MAX_LEN 1022
 
 // --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
-// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1086; 1536
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1089; 1536
 // leaves headroom, same as the library buffer) and the max length reported
 // via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
 // given a cap >= PL_CFG_BACKUP_MAX_LEN.
 #define PL_CONFIG_BACKUP_BUF_LEN 1536
-#define PL_CFG_BACKUP_MAX_LEN 1086
+#define PL_CFG_BACKUP_MAX_LEN 1089
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
 
@@ -321,7 +321,9 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
     ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | \
      /* ops 7-13 (scan/connect/forget/...) are deliberately NOT set here: a later bead owns them. */ \
      /* bead pico-link-vu67.7: backup ops 14-20 (BACKUP_PREPARE .. RESTORE_STATUS). */ \
-     (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20))
+     (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | \
+     /* bead pico-link-3eic: SET_BRIGHTNESS. */ \
+     (1u << 21))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so
@@ -357,7 +359,7 @@ typedef struct __attribute__((packed)) {
     uint32_t op_mask;
     uint16_t library_max_len;
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
-    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1086). ---
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1089). ---
     uint16_t backup_max_len;
 } pl_cfg_info_wire_t;
 

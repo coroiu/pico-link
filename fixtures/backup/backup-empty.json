@@ -1,6 +1,6 @@
 {
-  "wire_len": 54,
-  "crc32": 819093355,
+  "wire_len": 57,
+  "crc32": 1003492246,
   "source_board": 0,
   "source_local_addr": "00:00:00:00:00:00",
   "fw_build": 0,
@@ -9,6 +9,7 @@
   "cushion": 1,
   "abr_floor": 1,
   "np_settings": 43,
+  "brightness": 100,
   "skipped_unknown": 0,
   "effects": [
     

@@ -24,7 +24,7 @@ use super::{App, Event, StoreStatus};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{Preset, PresetStore, MAX_PRESETS};
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{DisplaySettings, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{ScreenBrightness, DisplaySettings, ScreensaverMode, ScreensaverTimeout};
 
 // --- Fixture I/O --------------------------------------------------------
 
@@ -84,7 +84,7 @@ fn image_json(bytes: &[u8], img: &BackupImage) -> String {
         .collect();
     let display = img.display.map(|d| d.to_wire());
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"crc32\": {},\n  \"source_board\": {},\n  \"source_local_addr\": \"{}\",\n  \"fw_build\": {},\n  \"display_mode\": {},\n  \"display_timeout_s\": {},\n  \"cushion\": {},\n  \"abr_floor\": {},\n  \"np_settings\": {},\n  \"skipped_unknown\": {},\n  \"effects\": [\n    {}\n  ],\n  \"devices\": [\n    {}\n  ]\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"crc32\": {},\n  \"source_board\": {},\n  \"source_local_addr\": \"{}\",\n  \"fw_build\": {},\n  \"display_mode\": {},\n  \"display_timeout_s\": {},\n  \"cushion\": {},\n  \"abr_floor\": {},\n  \"np_settings\": {},\n  \"brightness\": {},\n  \"skipped_unknown\": {},\n  \"effects\": [\n    {}\n  ],\n  \"devices\": [\n    {}\n  ]\n}}\n",
         bytes.len(),
         crc32_of_image(bytes),
         img.source_board.to_wire(),
@@ -95,6 +95,7 @@ fn image_json(bytes: &[u8], img: &BackupImage) -> String {
         opt(img.cushion.map(CushionPolicy::to_wire)),
         opt(img.abr_floor.map(AbrFloor::to_wire)),
         opt(img.np.map(NowPlayingSettings::to_wire)),
+        opt(img.brightness.map(ScreenBrightness::to_wire)),
         img.skipped_unknown,
         effects.join(",\n    "),
         devices.join(",\n    "),
@@ -126,6 +127,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
         np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P50, album_art: false },
+        brightness: ScreenBrightness::P50,
         presets,
         paired,
     }
@@ -183,6 +185,7 @@ fn emit_backup_empty() {
     src.cushion = CushionPolicy::default();
     src.abr_floor = AbrFloor::default();
     src.np = NowPlayingSettings::default();
+    src.brightness = ScreenBrightness::default();
     emit("backup-empty", &encode_backup(&src));
 }
 
@@ -279,11 +282,11 @@ fn crc32_matches_the_ieee_check_value() {
 fn layout_constants_match_the_design() {
     assert_eq!(HEADER_LEN, 24);
     assert_eq!(EFFECT_REC_LEN, 82);
-    // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B) because the fields it lists sum to 47
+    // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1086);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 18 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1089);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 21 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -498,4 +501,19 @@ fn decode_never_panics_on_mutated_or_random_images() {
     // The harness must reach both outcomes, or it is not exercising the parsers.
     assert!(ok > 100, "only {ok} decodes succeeded");
     assert!(err > 100, "only {err} decodes failed");
+}
+
+/// An image from before the brightness setting has no key 5: it decodes, and
+/// reads as "not carried" rather than any value.
+#[test]
+fn an_image_without_the_brightness_key_decodes_as_absent() {
+    let (presets, paired) = two_effects_two_devices();
+    let new = encode_backup(&source(&presets, &paired));
+    let mut sections = split(&new);
+    let settings = &mut sections[0].1;
+    assert_eq!(settings[settings.len() - 3..], [5, 1, 50]);
+    settings.truncate(settings.len() - 3);
+    let img = decode_backup(&assemble(&new, &sections)).unwrap();
+    assert_eq!(img.brightness, None);
+    assert_eq!(img.skipped_unknown, 0);
 }

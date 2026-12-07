@@ -13,13 +13,13 @@ use embedded_graphics::primitives::Rectangle;
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::input::NavIntent;
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{DisplaySettings, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
 use crate::render::theme::palette;
 use crate::render::{Action, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
-use super::picker::{build_picker_view_screen, PickerOption};
+use super::picker::{build_picker_view_screen, build_picker_view_screen_focused, PickerOption};
 
 /// The Settings screen's fixed title.
 pub(crate) const SETTINGS_TITLE: &str = "Settings";
@@ -42,6 +42,9 @@ const ROW_ABR_FLOOR_KEY: ListItemKey = ListItemKey::from_u64(3);
 /// Bead `pico-link-24wp.23`: the NOW PLAYING row (opens the sub-page).
 const ROW_NOW_PLAYING_KEY: ListItemKey = ListItemKey::from_u64(4);
 
+/// Bead `pico-link-3eic`: the global BRIGHTNESS row.
+const ROW_BRIGHTNESS_KEY: ListItemKey = ListItemKey::from_u64(5);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -59,10 +62,11 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
+fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
     vec![
         FieldRow::action("BUFFER").with_value(cushion.label(), palette::TEXT_PRIMARY).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC MIN").with_value(abr_floor.label(), palette::TEXT_PRIMARY).with_key(ROW_ABR_FLOOR_KEY),
+        FieldRow::action("BRIGHTNESS").with_value(brightness.label(), palette::TEXT_PRIMARY).with_key(ROW_BRIGHTNESS_KEY),
         FieldRow::action("IDLE SCREEN").with_value(current.mode.label(), palette::TEXT_PRIMARY).with_key(ROW_MODE_KEY),
         FieldRow::action("IDLE AFTER").with_value(current.timeout.label(), palette::TEXT_PRIMARY).with_key(ROW_TIMEOUT_KEY),
         FieldRow::action("NOW PLAYING").with_value(np_summary, palette::TEXT_PRIMARY).with_key(ROW_NOW_PLAYING_KEY),
@@ -83,9 +87,10 @@ fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> Stri
     }
 }
 
-fn settings_projection_key(current: DisplaySettings, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> PaintKey {
+fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
         .fold_str(np_summary)
+        .fold(u64::from(brightness.to_wire()))
         .fold(u64::from(current.mode.to_wire()))
         .fold(u64::from(current.timeout.as_secs()))
         .fold(u64::from(cushion.to_wire()))
@@ -110,7 +115,8 @@ pub(crate) fn build_settings_screen(
         let cushion = cushion_state.borrow().current;
         let abr_floor = abr_floor_state.borrow().current;
         let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
-        (settings_rows(current, cushion, abr_floor, &summary), settings_projection_key(current, cushion, abr_floor, &summary))
+        let brightness = state.borrow().brightness;
+        (settings_rows(current, brightness, cushion, abr_floor, &summary), settings_projection_key(current, brightness, cushion, abr_floor, &summary))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
@@ -129,6 +135,10 @@ pub(crate) fn build_settings_screen(
             let state = Rc::clone(&state_for_activate);
             let model = Rc::clone(&model_for_activate);
             return Action::PushView(Box::new(move || build_now_playing_screen(&state, &model)));
+        }
+        if key == ROW_BRIGHTNESS_KEY {
+            let state = Rc::clone(&state_for_activate);
+            return Action::PushView(Box::new(move || build_brightness_picker_screen(&state)));
         }
         if key == ROW_MODE_KEY {
             let state = Rc::clone(&state_for_activate);
@@ -189,9 +199,10 @@ impl Widget for SettingsView {
         let cushion = self.cushion_state.borrow().current;
         let abr_floor = self.abr_floor_state.borrow().current;
         let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
-        let key = settings_projection_key(current, cushion, abr_floor, &summary);
+        let brightness = self.state.borrow().brightness;
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary);
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, cushion, abr_floor, &summary));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary));
             self.projection_key = key;
         }
     }
@@ -263,6 +274,33 @@ fn screensaver_timeout_options(current: DisplaySettings) -> (Vec<PickerOption>, 
         .collect();
     let checked = Some(ListItemKey::from_u64(u64::from(current.timeout.as_secs())));
     (options, checked)
+}
+
+/// The Brightness picker's options, brightest first.
+fn brightness_options(current: ScreenBrightness) -> (Vec<PickerOption>, Option<ListItemKey>) {
+    let options = ScreenBrightness::ALL
+        .iter()
+        .map(|b| PickerOption { key: ListItemKey::from_u64(u64::from(b.to_wire())), label: String::from(b.label()), note: None, selectable: true, locked: false })
+        .collect();
+    (options, Some(ListItemKey::from_u64(u64::from(current.to_wire()))))
+}
+
+/// The BRIGHTNESS row's picker. Moving the highlight previews the level
+/// ([`super::super::App::effective_screen_brightness`]); `A` saves it and
+/// leaving without `A` returns to the saved level. Focus starts on the saved
+/// level so opening the picker changes nothing.
+fn build_brightness_picker_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
+    let focus = ListItemKey::from_u64(u64::from(state.borrow().brightness.to_wire()));
+    let state_for_projection = Rc::clone(state);
+    let projection = move || brightness_options(state_for_projection.borrow().brightness);
+    let state_for_pick = Rc::clone(state);
+    let on_pick = move |key: ListItemKey| {
+        let mut s = state_for_pick.borrow_mut();
+        s.brightness = ScreenBrightness::from_wire(u8::try_from(key.as_u64()).unwrap_or(100));
+        s.brightness_save_pending = true;
+        Action::None
+    };
+    build_picker_view_screen_focused(ScreenId::SettingsPicker(SettingsPickerKind::Brightness), "Brightness", focus, projection, on_pick)
 }
 
 /// The Buffer (congestion-cushion) picker's two options (bead
@@ -367,7 +405,7 @@ fn build_cushion_picker_screen(cushion_state: &Rc<RefCell<CushionPolicyState>>) 
 ///
 /// # Panics
 ///
-/// Panics if `kind` is [`SettingsPickerKind::Cushion`] or
+/// Panics if `kind` is [`SettingsPickerKind::Brightness`], [`SettingsPickerKind::Cushion`] or
 /// [`SettingsPickerKind::AbrFloor`] -- both are never routed here;
 /// [`build_settings_screen`] pushes [`build_cushion_picker_screen`]/
 /// [`build_abr_floor_picker_screen`] directly instead, since each needs a
@@ -376,6 +414,9 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
     match kind {
         SettingsPickerKind::Cushion => {
             unreachable!("SettingsPickerKind::Cushion is built by build_cushion_picker_screen, never routed through build_settings_picker_screen")
+        }
+        SettingsPickerKind::Brightness => {
+            unreachable!("SettingsPickerKind::Brightness is built by build_brightness_picker_screen")
         }
         SettingsPickerKind::AbrFloor => {
             unreachable!("SettingsPickerKind::AbrFloor is built by build_abr_floor_picker_screen, never routed through build_settings_picker_screen")
@@ -428,13 +469,90 @@ mod tests {
     /// position and default.
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps330, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper");
         assert_eq!(rows[0].label, "BUFFER");
         assert_eq!(rows[0].value(), Some("Low latency"));
         assert_eq!(rows[1].label, "LDAC MIN");
         assert_eq!(rows[1].value(), Some("330 kbps"));
-        assert_eq!(rows[2].label, "IDLE SCREEN");
-        assert_eq!(rows[3].label, "IDLE AFTER");
+        assert_eq!(rows[2].label, "BRIGHTNESS");
+        assert_eq!(rows[2].value(), Some("100%"));
+        assert_eq!(rows[3].label, "IDLE SCREEN");
+        assert_eq!(rows[4].label, "IDLE AFTER");
+    }
+
+    fn open_brightness_picker(app: &mut App) {
+        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert_eq!(app.current_screen_title(), "Brightness");
+    }
+
+    /// Bead `pico-link-3eic`: opening changes nothing, moving previews,
+    /// leaving without `A` reverts, `A` saves exactly once.
+    #[test]
+    fn the_brightness_picker_previews_on_highlight_and_saves_only_on_select() {
+        let mut app = App::new(240, 240);
+        app.set_screen_brightness(ScreenBrightness::P50);
+        open_brightness_picker(&mut app);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P50, "focus starts on the saved level");
+
+        app.handle_input(vec![NavIntent::Down]);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P25);
+        assert_eq!(app.screen_brightness(), ScreenBrightness::P50);
+        assert_eq!(app.take_screen_brightness_to_save(), None);
+
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P50, "leaving ends the preview");
+
+        app.handle_input(vec![NavIntent::Select]); // reopen
+        app.handle_input(vec![NavIntent::Up, NavIntent::Select]);
+        assert_eq!(app.take_screen_brightness_to_save(), Some(ScreenBrightness::P75));
+        assert_eq!(app.take_screen_brightness_to_save(), None);
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P75);
+    }
+
+    #[test]
+    fn a_brightness_boot_load_applies_without_staging_a_save() {
+        let mut app = App::new(240, 240);
+        app.handle_event(crate::app::Event::ScreenBrightnessLoaded { percent: 25 });
+        assert_eq!(app.screen_brightness(), ScreenBrightness::P25);
+        assert_eq!(app.take_screen_brightness_to_save(), None);
+        app.handle_event(crate::app::Event::ScreenBrightnessLoaded { percent: 0 });
+        assert_eq!(app.screen_brightness(), ScreenBrightness::P100);
+    }
+
+    /// Zoomed PNGs of the Settings screen and the picker at both panel sizes.
+    #[test]
+    fn brightness_screenshots_at_zoom() {
+        let out_dir = std::env::temp_dir().join("pico-link-brightness-screenshot");
+        std::fs::create_dir_all(&out_dir).expect("failed to create output dir");
+        for (w, h) in [(240, 240), (320, 240)] {
+            let mut app = App::new(w, h);
+            app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+            app.handle_input(vec![NavIntent::Down, NavIntent::Down]);
+            let mut shots = vec![("settings", dump(&mut app))];
+            app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down]);
+            shots.push(("settings-bottom", dump(&mut app)));
+            app.handle_input(vec![NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Select, NavIntent::Down]);
+            shots.push(("picker", dump(&mut app)));
+            for (name, image) in shots {
+                let zoomed = image::imageops::resize(&image, image.width() * 3, image.height() * 3, image::imageops::FilterType::Nearest);
+                let path = out_dir.join(alloc::format!("{name}-{w}x{h}.png"));
+                zoomed.save(&path).unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+                println!("wrote {}", path.display());
+            }
+        }
+    }
+
+    fn dump(app: &mut App) -> image::RgbImage {
+        let framebuffer = app.render();
+        let mut image = image::RgbImage::new(framebuffer.width(), framebuffer.height());
+        for pixel in framebuffer.pixels() {
+            let c = pixel.1;
+            #[allow(clippy::cast_sign_loss)]
+            image.put_pixel(pixel.0.x as u32, pixel.0.y as u32, image::Rgb([(c.r() << 3) | (c.r() >> 2), (c.g() << 2) | (c.g() >> 4), (c.b() << 3) | (c.b() >> 2)]));
+        }
+        image
     }
 
     /// The BUFFER row's value tracks whatever `CushionPolicy` it's built
@@ -442,7 +560,7 @@ mod tests {
     /// live pick (or a `CushionPolicyLoaded` boot seed) with no rebuild.
     #[test]
     fn settings_rows_reflects_a_stable_cushion_policy() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Stable, AbrFloor::Kbps330, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper");
         assert_eq!(rows[0].value(), Some("Stable"));
     }
 
@@ -451,7 +569,7 @@ mod tests {
     /// as the BUFFER row above, bead `pico-link-d42g.4` (F4).
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
-        let rows = settings_rows(DisplaySettings::default(), CushionPolicy::Low, AbrFloor::Kbps198, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper");
         assert_eq!(rows[1].label, "LDAC MIN");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }
@@ -741,7 +859,7 @@ mod now_playing_page_tests {
 
     fn open_np_page(app: &mut App) {
         app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         assert_eq!(app.current_screen_title(), "Now playing");
     }
 

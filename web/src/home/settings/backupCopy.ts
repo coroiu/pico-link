@@ -19,6 +19,10 @@ export const items = (n: number): string => (n === 1 ? "1 item" : `${n} items`);
 // --- static strings -------------------------------------------------------------
 export const COPY = {
   settingsTitle: "Settings",
+  screenTitle: "Screen",
+  brightnessLabel: "Brightness",
+  brightnessHelp: "How bright the dongle's screen is. Dimmed states stay relative to this.",
+  brightnessFailed: "The dongle did not accept the change. Try again.",
   sectionTitle: "Backup and restore",
   gateTitle: "Backup needs newer firmware",
   gateBody: "This dongle's firmware can't back up or restore yet. Update its firmware, then reload this page.",

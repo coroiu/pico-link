@@ -384,6 +384,12 @@ bool pl_persist_boot_np_settings(uint8_t *packed);
 void pl_persist_request_np_settings(uint8_t packed);
 void pl_persist_execute_pending_np_settings_write(void);
 
+// Bead pico-link-3eic: same three-call shape for PL:S:5, the global screen
+// brightness percent. C never interprets the byte.
+bool pl_persist_boot_brightness(uint8_t *percent);
+void pl_persist_request_brightness(uint8_t percent);
+void pl_persist_execute_pending_brightness_write(void);
+
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
 // (ORDERING) for the full rationale and the one carve-out
@@ -551,6 +557,10 @@ typedef enum {
 // the preset-id high-water mark below). Own version byte
 // (PL_PERSIST_NP_SETTINGS_VERSION in persist.c).
 #define PL_PERSIST_INDEX_NP_SETTINGS 4u
+// Bead pico-link-3eic: PL:S:5, the global screen brightness percent. Own
+// version byte (PL_PERSIST_BRIGHTNESS_VERSION in persist.c). A new record:
+// no schema bump, absent means core's default (100).
+#define PL_PERSIST_INDEX_BRIGHTNESS 5u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

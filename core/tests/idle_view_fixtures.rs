@@ -144,11 +144,11 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     let mut app = idle_app(w, h, t, "Radiohead", 2, 83_000, 255_000);
     app.on_volume_changed(40, true, pico_link_core::VolumeSource::Host);
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[3]);
-    // NOW PLAYING sub-page: Home menu -> Settings -> 5th row -> A.
+    // NOW PLAYING sub-page: Home menu -> Settings -> 6th row -> A.
     let mut app = App::new(w, h);
     feed(&mut app, t, "Radiohead", 2, 83_000, 255_000);
     app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
     assert_eq!(app.current_screen_title(), "Now playing");
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
     generate_art(out_dir, w, h);

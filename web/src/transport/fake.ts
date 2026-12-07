@@ -4,7 +4,7 @@ import { encodeDeviceInfoForTest } from "../proto/info";
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
 import type { Transport, Unsubscribe } from "./types";
@@ -30,7 +30,7 @@ const DEFAULT_INFO: DeviceInfoInput = {
  * the wrong bits either.
  */
 const LIBRARY_OP_MASK =
-  (1 << HOST_OP_SAVE_EFFECT) | (1 << HOST_OP_DELETE_EFFECT) | (1 << HOST_OP_ASSIGN) | (1 << HOST_OP_PREVIEW) | (1 << HOST_OP_PREVIEW_END) | (1 << HOST_OP_PARSE_APO);
+  (1 << HOST_OP_SAVE_EFFECT) | (1 << HOST_OP_DELETE_EFFECT) | (1 << HOST_OP_ASSIGN) | (1 << HOST_OP_PREVIEW) | (1 << HOST_OP_PREVIEW_END) | (1 << HOST_OP_PARSE_APO) | (1 << HOST_OP_SET_BRIGHTNESS);
 
 export interface FakeTransportOptions {
   /** Called each time GET_TELEMETRY page 0 is polled; return the live snapshot. */
@@ -259,6 +259,12 @@ export class FakeTransport implements Transport {
       }
       case HOST_OP_PREVIEW_END: {
         this.hostPreview = null;
+        done();
+        return;
+      }
+      case HOST_OP_SET_BRIGHTNESS: {
+        this.library = { ...this.library, brightness: req[4] };
+        bumpRev();
         done();
         return;
       }

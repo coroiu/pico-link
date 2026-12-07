@@ -357,6 +357,8 @@ pub struct IdlePolicy {
     /// Idle-view delay (`None` = IDLE VIEW Off) and its backlight level.
     view_delay: Option<Duration>,
     view_permille: u16,
+    /// The user's global brightness; scales every level below.
+    brightness: crate::power::ScreenBrightness,
     playback: ViewPlayback,
     /// When the current Paused spell began (for [`VIEW_PAUSE_GRACE`]).
     paused_since: Option<crate::platform::Instant>,
@@ -385,6 +387,7 @@ impl IdlePolicy {
             fault_wake_session_count: 0,
             view_delay: None,
             view_permille: 250,
+            brightness: crate::power::ScreenBrightness::P100,
             playback: ViewPlayback::Absent,
             paused_since: None,
             playing_edge: false,
@@ -421,14 +424,21 @@ impl IdlePolicy {
     }
 
     /// The backlight level to apply, out of 1000: the view's own level while
-    /// in the view, otherwise [`DisplayPower::backlight_permille`].
+    /// in the view, otherwise [`DisplayPower::backlight_permille`], scaled by
+    /// the user's brightness.
     #[must_use]
     pub fn backlight_permille(&self) -> u16 {
-        if self.power_state == PowerState::View {
+        let base = if self.power_state == PowerState::View {
             self.view_permille
         } else {
             self.display_power().backlight_permille()
-        }
+        };
+        self.brightness.scale(base)
+    }
+
+    /// Sets the global brightness. Idempotent; call once per frame.
+    pub fn set_brightness(&mut self, brightness: crate::power::ScreenBrightness) {
+        self.brightness = brightness;
     }
 
     /// Overwrites `idle_timeout`, `deep_sleep_timeout` and `mode` in place
@@ -869,6 +879,10 @@ impl Runner {
         }
         if let Some(settings) = app.take_display_settings_to_save() {
             let _ = settings.save(platform.storage());
+        }
+        self.idle.set_brightness(app.effective_screen_brightness());
+        if let Some(brightness) = app.take_screen_brightness_to_save() {
+            let _ = brightness.save(platform.storage());
         }
 
         // `IdlePolicy::tick` updates `last_input` (if `had_input`) and
@@ -1779,8 +1793,8 @@ mod tests {
         // Drives the real Settings picker through ordinary input, end to
         // end: Home status -> menu face, Down to Settings, Select opens
         // it (landing on row 0, "BUFFER" -- bead `pico-link-8pp1.2` S4),
-        // Down twice to row 2 ("IDLE SCREEN" -- row 1 is now "LDAC MIN",
-        // bead `pico-link-d42g.4` F4), Select opens the ScreensaverMode
+        // Down three times to row 3 ("IDLE SCREEN", below "LDAC MIN" and
+        // "BRIGHTNESS"), Select opens the ScreensaverMode
         // picker, Select picks its first option -- proving `Runner::step`
         // actually persists a real user pick, not just a hand-built
         // `DisplaySettings` value.
@@ -1789,6 +1803,7 @@ mod tests {
             vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Select],
+            vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Select],
@@ -1800,7 +1815,7 @@ mod tests {
         let mut iterations = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), None, None, || {
             iterations += 1;
-            iterations <= 8
+            iterations <= 9
         });
 
         let sets = storage_sets.borrow();

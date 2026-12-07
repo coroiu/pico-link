@@ -468,3 +468,27 @@ fn emit_backup_op_fixtures() {
     full.host_op(&req(HostOpCode::RestorePlan, 3, &[]));
     super::host_op_fixtures::emit_status_fixture("restore-store-full", "RESTORE_PLAN", &raw_status(&full));
 }
+
+/// Bead `pico-link-3eic`: SET_BRIGHTNESS saves a valid percent once and
+/// rejects anything else; the library snapshot carries it and bumps its rev.
+#[test]
+fn set_brightness_saves_once_rejects_junk_and_shows_in_the_library() {
+    let mut app = App::new(240, 240);
+    let mut buf = [0u8; 2048];
+    assert!(app.library_snapshot(&mut buf) > 0);
+    let (rev, percent) = (u16::from_le_bytes([buf[4], buf[5]]), buf[13]);
+    assert_eq!(percent, 100);
+
+    assert_eq!(run(&mut app, HostOpCode::SetBrightness, &[50]).error, 0);
+    assert_eq!(app.take_screen_brightness_to_save(), Some(crate::power::ScreenBrightness::P50));
+    assert!(app.library_snapshot(&mut buf) > 0);
+    assert_eq!(buf[13], 50);
+    assert_ne!(u16::from_le_bytes([buf[4], buf[5]]), rev, "a change must bump library_rev");
+
+    assert_eq!(run(&mut app, HostOpCode::SetBrightness, &[50]).error, 0);
+    assert_eq!(app.take_screen_brightness_to_save(), None, "unchanged value is not rewritten");
+    for bad in [&[][..], &[0], &[60]] {
+        assert_ne!(run(&mut app, HostOpCode::SetBrightness, bad).error, 0);
+    }
+    assert_eq!(app.screen_brightness(), crate::power::ScreenBrightness::P50);
+}

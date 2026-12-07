@@ -50,7 +50,7 @@ use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
 use crate::np_settings::NowPlayingSettings;
-use crate::power::DisplaySettings;
+use crate::power::{DisplaySettings, ScreenBrightness};
 
 pub(crate) const BACKUP_PROTO: u8 = 1;
 pub(crate) const MAGIC: [u8; 4] = *b"PLBK";
@@ -66,6 +66,9 @@ pub(crate) const KEY_DISPLAY: u8 = 1;
 pub(crate) const KEY_CUSHION: u8 = 2;
 pub(crate) const KEY_ABR_FLOOR: u8 = 3;
 pub(crate) const KEY_NP_SETTINGS: u8 = 4;
+/// Global screen brightness percent. Absent from older images (the
+/// destination keeps its own, 100 on a board that never set it).
+pub(crate) const KEY_BRIGHTNESS: u8 = 5;
 
 const DEVICE_NAME_CAP: usize = 32;
 pub(crate) const EFFECT_REC_LEN: usize = 2 + BLOB_LEN;
@@ -73,10 +76,10 @@ pub(crate) const DEVICE_REC_LEN: usize = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1
 /// Device record flag bit0: a link key for this device existed on the source board.
 pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 
-/// Largest image: header + settings (4 + 5 entries sized 2+3, 2+1, 2+1, 2+1)
-/// + effects + devices. 1086 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+1, 2+1)
+/// + effects + devices. 1089 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -99,6 +102,7 @@ pub(crate) struct BackupSource<'a> {
     pub cushion: CushionPolicy,
     pub abr_floor: AbrFloor,
     pub np: NowPlayingSettings,
+    pub brightness: ScreenBrightness,
     pub presets: &'a PresetStore,
     pub paired: &'a [PairedDevice],
 }
@@ -158,6 +162,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     push_setting(&mut settings, KEY_CUSHION, &[src.cushion.to_wire()]);
     push_setting(&mut settings, KEY_ABR_FLOOR, &[src.abr_floor.to_wire()]);
     push_setting(&mut settings, KEY_NP_SETTINGS, &[src.np.to_wire()]);
+    push_setting(&mut settings, KEY_BRIGHTNESS, &[src.brightness.to_wire()]);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
     // EFFECTS (id-ascending, PresetStore::iter's order)
@@ -247,6 +252,7 @@ pub(crate) struct BackupImage {
     pub cushion: Option<CushionPolicy>,
     pub abr_floor: Option<AbrFloor>,
     pub np: Option<NowPlayingSettings>,
+    pub brightness: Option<ScreenBrightness>,
     pub effects: Vec<BackupEffect>,
     pub devices: Vec<BackupDevice>,
     /// Unknown sections + unknown settings keys + record tails skipped.
@@ -291,6 +297,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         cushion: None,
         abr_floor: None,
         np: None,
+        brightness: None,
         effects: Vec::new(),
         devices: Vec::new(),
         skipped_unknown: 0,
@@ -372,6 +379,14 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                     return Err(BackupError::InvalidSetting(key));
                 }
                 img.np = Some(n);
+            }
+            KEY_BRIGHTNESS => {
+                let v = *value.first().ok_or(BackupError::Malformed)?;
+                let b = ScreenBrightness::from_wire(v);
+                if b.to_wire() != v {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                img.brightness = Some(b);
             }
             _ => img.skipped_unknown += 1,
         }

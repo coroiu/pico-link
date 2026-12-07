@@ -797,6 +797,8 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     let np_settings = ui.app.now_playing_settings();
     ui.idle.configure_view(np_settings.idle_view.delay(), np_settings.bright.permille());
     ui.idle.set_playback(now, ui.app.idle_view_playback(now));
+    // Re-read every frame: the saved level, or the picker's live preview.
+    ui.idle.set_brightness(ui.app.effective_screen_brightness());
     let mute_or_zero = ui.app.volume_requires_dim_floor();
     // `enter_deep_sleep` is deliberately ignored -- see the doc comment
     // above for why it can never be `true` here.
@@ -858,7 +860,8 @@ pub unsafe extern "C" fn pl_ui_display_power(ui: *mut PlUi) -> PlDisplayPower {
 
 /// Backlight level, out of 1000 (permille), for [`pl_ui_display_power`]'s
 /// current level -- `On` = 1000, `Dim` = the single
-/// `pico_link_core::power::DIM_BACKLIGHT_PERMILLE` constant, `Off` = 0.
+/// `pico_link_core::power::DIM_BACKLIGHT_PERMILLE` constant, `Off` = 0, all
+/// scaled by the user's `ScreenBrightness` (lit levels never reach 0).
 /// `core` owns this policy entirely; C never hardcodes a level, it only
 /// ever asks this function and applies the result to the backlight PWM
 /// (`st7789_set_backlight_permille`). Same self-healing "fail bright"
@@ -1452,6 +1455,15 @@ pub struct PlAbrFloorPayload {
 #[derive(Clone, Copy)]
 pub struct PlNowPlayingSettingsPayload {
     pub packed: u8,
+}
+
+/// Payload of `PlEventTag::ScreenBrightnessLoaded` and
+/// `PlCommandTag::SetScreenBrightness` (bead `pico-link-3eic`): the global
+/// screen brightness percent. C stores it opaque (`PL:S:5`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlScreenBrightnessPayload {
+    pub percent: u8,
 }
 
 /// `PL_DSP_PRESET_BLOB_LEN` -- the fixed on-wire preset blob buffer width
@@ -2313,6 +2325,9 @@ pub enum PlEventTag {
     /// Purely additive -- see [`PlBatteryChangedPayload`];
     /// [`PL_EVENT_ABI_VERSION`] is unchanged by this tag's addition.
     BatteryChanged = 27,
+    /// Bead `pico-link-3eic`: C's persisted brightness (`PL:S:5`). Purely
+    /// additive. See [`PlScreenBrightnessPayload`].
+    ScreenBrightnessLoaded = 28,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2351,6 +2366,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             25 => Ok(PlEventTag::RemoteLinkUp),
             26 => Ok(PlEventTag::PlatformInfo),
             27 => Ok(PlEventTag::BatteryChanged),
+            28 => Ok(PlEventTag::ScreenBrightnessLoaded),
             _ => Err(()),
         }
     }
@@ -2412,6 +2428,8 @@ pub union PlEventPayload {
     pub abr_floor: PlAbrFloorPayload,
     /// Bead pico-link-24wp.23. See [`PlNowPlayingSettingsPayload`].
     pub now_playing_settings: PlNowPlayingSettingsPayload,
+    /// See [`PlScreenBrightnessPayload`].
+    pub screen_brightness: PlScreenBrightnessPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -2894,6 +2912,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.now_playing_settings };
             Event::NowPlayingSettingsLoaded { packed: payload.packed }
         }
+        PlEventTag::ScreenBrightnessLoaded => {
+            // SAFETY: `tag` says this union holds `screen_brightness`, a
+            // plain `u8`; `core` reads any unknown value as 100%.
+            let payload = unsafe { event.payload.screen_brightness };
+            Event::ScreenBrightnessLoaded { percent: payload.percent }
+        }
         PlEventTag::PresetLoaded => {
             // SAFETY: `tag` says this union currently holds
             // `preset_loaded`. Reading it is sound regardless of field
@@ -3104,6 +3128,9 @@ pub enum PlCommandTag {
     /// does not bump. Old C builds hit `default:` in the command switch and
     /// ignore it; the C handler is S5 (pico-link-vu67.5).
     ImportDevice = 16,
+    /// Bead `pico-link-3eic`: persist the global screen brightness. See
+    /// [`PlScreenBrightnessPayload`].
+    SetScreenBrightness = 17,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3276,6 +3303,8 @@ pub union PlCommandPayload {
     pub abr_floor: PlAbrFloorPayload,
     /// See [`PlNowPlayingSettingsPayload`]. Bead pico-link-24wp.23.
     pub now_playing_settings: PlNowPlayingSettingsPayload,
+    /// See [`PlScreenBrightnessPayload`].
+    pub screen_brightness: PlScreenBrightnessPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
     /// See [`PlDeletePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
@@ -3519,6 +3548,14 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetNowPlayingSettings,
             payload: PlCommandPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: settings.to_wire() } },
+        };
+    }
+    // Bead pico-link-3eic: the brightness save latch, same shape.
+    if let Some(brightness) = ui.app.take_screen_brightness_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetScreenBrightness,
+            payload: PlCommandPayload { screen_brightness: PlScreenBrightnessPayload { percent: brightness.to_wire() } },
         };
     }
     match ui.app.poll_command() {
@@ -3839,7 +3876,7 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
 ///
 /// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
 /// prepared, `cap` is smaller than the image (never a partial write; the
-/// worst case is `BACKUP_MAX_LEN` = 1086 B, GET_INFO's `backup_max_len`), or
+/// worst case is `BACKUP_MAX_LEN` = 1089 B, GET_INFO's `backup_max_len`), or
 /// the image is the one this `PlUi` already handed back (same "returns 0
 /// when unchanged" contract as [`pl_ui_library`], keyed on
 /// `App::backup_seq`). Additive: a new symbol, no existing signature or
@@ -5104,10 +5141,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (BatteryChanged = 27 as of
-            // bead pico-link-vu67.2). Derived so adding a tag cannot silently
+            // One past the highest legal PlEventTag (ScreenBrightnessLoaded = 28 as of
+            // bead pico-link-3eic). Derived so adding a tag cannot silently
             // make this "invalid" value valid.
-            tag: PlEventTag::BatteryChanged as u32 + 1,
+            tag: PlEventTag::ScreenBrightnessLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -5824,6 +5861,7 @@ mod tests {
             PlEventTag::RemoteLinkUp,
             PlEventTag::PlatformInfo,
             PlEventTag::BatteryChanged,
+            PlEventTag::ScreenBrightnessLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5832,7 +5870,7 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(28u32).is_err());
+        assert!(PlEventTag::try_from(29u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 
@@ -7581,6 +7619,26 @@ mod tests {
                 pl_ui_tick(ui, t * SEC);
                 pl_ui_np_touch(ui);
             }
+        }
+    }
+
+    #[test]
+    fn the_global_brightness_scales_the_backlight_through_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::ScreenBrightnessLoaded as u32,
+                payload: PlEventPayload { screen_brightness: PlScreenBrightnessPayload { percent: 50 } },
+            });
+            pl_ui_tick(ui, SEC);
+            assert_eq!(pl_ui_backlight_permille(ui), 200);
+            np_start_playing(ui);
+            run_until(ui, 1, 60);
+            assert_eq!(pl_ui_backlight_permille(ui), 50, "the idle view's 25% stays relative to the user level");
+            pl_ui_destroy(ui);
         }
     }
 

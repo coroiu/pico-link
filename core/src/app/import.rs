@@ -33,7 +33,7 @@ use super::model::{PairedDevice, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{validate_preset, Preset, PresetBlobError, PresetStore, ValidateError, MAX_PRESETS, NO_PRESET_ID};
 use crate::np_settings::NowPlayingSettings;
-use crate::power::DisplaySettings;
+use crate::power::{DisplaySettings, ScreenBrightness};
 
 /// Highest valid `ldac_quality` (4 = Adaptive); 0 = never chosen.
 const LDAC_QUALITY_MAX: u8 = 4;
@@ -80,6 +80,7 @@ pub(crate) struct ImportSettingsState {
     pub cushion: CushionPolicy,
     pub abr_floor: AbrFloor,
     pub np: NowPlayingSettings,
+    pub brightness: ScreenBrightness,
 }
 
 /// Everything the plan reads from the live model.
@@ -121,6 +122,7 @@ pub(crate) struct ImportApplied {
     pub cushion: Option<CushionPolicy>,
     pub abr_floor: Option<AbrFloor>,
     pub np: Option<NowPlayingSettings>,
+    pub brightness: Option<ScreenBrightness>,
     pub effect_writes: u8,
     pub device_writes: u8,
     /// `(destination preset id, image effect index)` per queued `SavePreset`,
@@ -204,6 +206,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.cushion.is_some_and(|v| v != s.cushion),
         image.abr_floor.is_some_and(|v| v != s.abr_floor),
         image.np.is_some_and(|v| v != s.np),
+        image.brightness.is_some_and(|v| v != s.brightness),
     ];
     small(changed.iter().filter(|c| **c).count())
 }
@@ -337,6 +340,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         cushion: plan.image.cushion.filter(|v| *v != settings.cushion),
         abr_floor: plan.image.abr_floor.filter(|v| *v != settings.abr_floor),
         np: plan.image.np.filter(|v| *v != settings.np),
+        brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         effect_writes,
         device_writes,
         effect_targets,
@@ -369,11 +373,12 @@ mod tests {
             cushion: CushionPolicy::Stable,
             abr_floor: AbrFloor::Kbps246,
             np: np(false),
+            brightness: ScreenBrightness::P50,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true) }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default() }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -384,6 +389,7 @@ mod tests {
             cushion: s.cushion,
             abr_floor: s.abr_floor,
             np: s.np,
+            brightness: s.brightness,
             presets,
             paired,
         })
@@ -463,7 +469,7 @@ mod tests {
         assert_eq!((plan.effects_create, plan.effects_overwrite), (2, 0));
         assert_eq!((plan.devices_new, plan.devices_update, plan.devices_need_pairing), (2, 0, 2));
         assert_eq!(plan.device_decision, vec![DeviceDecision::New; 2]);
-        assert_eq!(plan.settings_changed, 4);
+        assert_eq!(plan.settings_changed, 5);
         assert_eq!(plan.skipped_unknown, 0);
         assert_eq!(plan.image_crc, crc32(&bytes));
         // Planning wrote nothing.

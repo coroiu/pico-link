@@ -74,6 +74,6 @@ pub use panel::{Button, Edge, PanelOrientation, PANEL};
 pub use np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 pub use power::{
     DisplaySettings, ScreensaverMode, ScreensaverTimeout, DEFAULT_DEEP_SLEEP_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
-    DIM_BACKLIGHT_PERMILLE,
+    DIM_BACKLIGHT_PERMILLE, MIN_LIT_PERMILLE, ScreenBrightness,
 };
 pub use run::run;

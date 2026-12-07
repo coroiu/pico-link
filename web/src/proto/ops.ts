@@ -25,6 +25,9 @@ export const HOST_OP_RESTORE_PLAN = 17;
 export const HOST_OP_RESTORE_APPLY = 18;
 export const HOST_OP_RESTORE_ABORT = 19;
 export const HOST_OP_RESTORE_STATUS = 20;
+/** Global screen brightness (bead pico-link-3eic). */
+export const HOST_OP_SET_BRIGHTNESS = 21;
+export const BRIGHTNESS_PERCENTS = [100, 75, 50, 25] as const;
 
 /** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
 export const RESTORE_CHUNK_MAX = 1000;
@@ -92,6 +95,13 @@ export function encodePreviewRequest(seq: number, effectId: number, blob: Uint8A
 export function encodePreviewEndRequest(seq: number): Uint8Array {
   const out = new Uint8Array(REQ_HEADER_LEN);
   writeReqHeader(out, HOST_OP_PREVIEW_END, seq, 0);
+  return out;
+}
+
+export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_BRIGHTNESS, seq, 0);
+  out[REQ_HEADER_LEN] = percent;
   return out;
 }
 

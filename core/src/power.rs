@@ -75,6 +75,108 @@ const _: () = assert!(
     "the longest screensaver timeout option must stay comfortably under deep sleep's"
 );
 
+/// The lowest backlight level a lit panel is ever driven at: scaling a dim
+/// level by a low [`ScreenBrightness`] must never make it invisible.
+pub const MIN_LIT_PERMILLE: u16 = 10;
+
+/// The user's global screen brightness (bead `pico-link-3eic`). Every
+/// backlight level `core` produces is scaled by it.
+///
+/// The labels are perceived brightness, not PWM duty: duty is linear in
+/// luminance and the eye is not, so the duty values follow roughly the CIE
+/// lightness curve (50% looks about half as bright at ~20% duty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreenBrightness {
+    #[default]
+    P100,
+    P75,
+    P50,
+    P25,
+}
+
+impl ScreenBrightness {
+    /// All options, in display order.
+    pub const ALL: [Self; 4] = [Self::P100, Self::P75, Self::P50, Self::P25];
+
+    /// `Storage` key (emulator persistence).
+    pub const STORAGE_KEY: &'static str = "scr_bright";
+
+    /// The wire byte: the labelled percent. Used by flash, backup, FFI and
+    /// the host protocol alike.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::P100 => 100,
+            Self::P75 => 75,
+            Self::P50 => 50,
+            Self::P25 => 25,
+        }
+    }
+
+    /// Any unknown value (including `0`, "never set") is [`Self::P100`].
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Self {
+        match value {
+            75 => Self::P75,
+            50 => Self::P50,
+            25 => Self::P25,
+            _ => Self::P100,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::P100 => "100%",
+            Self::P75 => "75%",
+            Self::P50 => "50%",
+            Self::P25 => "25%",
+        }
+    }
+
+    /// PWM duty (out of 1000) of a fully lit screen at this setting.
+    #[must_use]
+    pub const fn permille(self) -> u16 {
+        match self {
+            Self::P100 => 1000,
+            Self::P75 => 480,
+            Self::P50 => 200,
+            Self::P25 => 60,
+        }
+    }
+
+    /// Scales a backlight level `core` produced for 100% brightness. `0`
+    /// stays off; anything lit stays between [`MIN_LIT_PERMILLE`] and
+    /// [`Self::permille`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)] // result is clamped to <= 1000
+    pub fn scale(self, base: u16) -> u16 {
+        if base == 0 {
+            return 0;
+        }
+        let scaled = (u32::from(base.min(1000)) * u32::from(self.permille()) + 500) / 1000;
+        (scaled as u16).max(MIN_LIT_PERMILLE)
+    }
+
+    /// Loads from `storage`; absent or unreadable is 100%.
+    #[must_use]
+    pub fn load<S: Storage>(storage: &S) -> Self {
+        match storage.get(Self::STORAGE_KEY).as_deref() {
+            Some(&[v]) => Self::from_wire(v),
+            _ => Self::default(),
+        }
+    }
+
+    /// Persists the wire byte under [`Self::STORAGE_KEY`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `S::Error` if the underlying `Storage::set` write fails.
+    pub fn save<S: Storage>(self, storage: &mut S) -> Result<(), S::Error> {
+        storage.set(Self::STORAGE_KEY, vec![self.to_wire()])
+    }
+}
+
 /// What the screensaver does once idle: dim the backlight, or blank it
 /// entirely. Replaces the old `IdlePowerSetting.enabled` bool -- there is no
 /// separate on/off toggle; "off" is simply `ScreensaverTimeout::Never`.
@@ -299,6 +401,30 @@ mod tests {
             self.values.insert(key.into(), value);
             Ok(())
         }
+    }
+
+    #[test]
+    fn brightness_wire_round_trips_and_unknown_reads_as_100() {
+        for b in ScreenBrightness::ALL {
+            assert_eq!(ScreenBrightness::from_wire(b.to_wire()), b);
+        }
+        for v in [0, 1, 99, 255] {
+            assert_eq!(ScreenBrightness::from_wire(v), ScreenBrightness::P100);
+        }
+    }
+
+    #[test]
+    fn brightness_scaling_never_exceeds_the_user_level_nor_goes_invisible() {
+        for b in ScreenBrightness::ALL {
+            assert_eq!(b.scale(1000), b.permille());
+            assert_eq!(b.scale(0), 0);
+            for base in 1..=1000 {
+                let out = b.scale(base);
+                assert!(out >= MIN_LIT_PERMILLE && out <= b.permille(), "{b:?} {base} -> {out}");
+            }
+        }
+        assert_eq!(ScreenBrightness::P100.scale(DIM_BACKLIGHT_PERMILLE), DIM_BACKLIGHT_PERMILLE);
+        assert_eq!(ScreenBrightness::P50.scale(250), 50);
     }
 
     #[test]

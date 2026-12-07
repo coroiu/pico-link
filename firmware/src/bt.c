@@ -1293,6 +1293,8 @@ typedef enum {
     // Bead pico-link-24wp.23: same idiom for persist.c's PL:S:4 NOW PLAYING
     // settings write. No payload -- persist.c holds the staged byte.
     PL_BT_PENDING_SET_NP_SETTINGS,
+    // Bead pico-link-3eic: same idiom for the PL:S:5 brightness write.
+    PL_BT_PENDING_SET_BRIGHTNESS,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1361,6 +1363,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_ABR_FLOOR";
         case PL_BT_PENDING_SET_NP_SETTINGS:
             return "SET_NP_SETTINGS";
+        case PL_BT_PENDING_SET_BRIGHTNESS:
+            return "SET_BRIGHTNESS";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
@@ -1679,6 +1683,9 @@ static void pl_bt_pending_service(void) {
                 // Bead pico-link-24wp.23: same reentrancy contract as above.
                 pl_persist_execute_pending_np_settings_write();
                 break;
+            case PL_BT_PENDING_SET_BRIGHTNESS:
+                pl_persist_execute_pending_brightness_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
                 // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
                 // here so a2dp.c's attempt state is only ever mutated from
@@ -1734,6 +1741,10 @@ bool pl_bt_enqueue_abr_floor_write(void) {
 }
 
 // Bead pico-link-24wp.23. See bt.h's doc comment.
+bool pl_bt_enqueue_brightness_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_BRIGHTNESS, NULL);
+}
+
 bool pl_bt_enqueue_np_settings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_NP_SETTINGS, NULL);
 }
@@ -2096,6 +2107,14 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x\r\n", (unsigned)packed);
             pl_persist_request_np_settings(packed);
             pl_np_itf_note_settings(packed); // iface-7 wants_metadata flag; applied in the superloop
+            break;
+        }
+
+        case PL_COMMAND_TAG_SET_SCREEN_BRIGHTNESS: {
+            // Bead pico-link-3eic: persist-only (core drives the backlight).
+            uint8_t percent = command.payload.screen_brightness.percent;
+            pl_log("BT: PL_CMD_SET_SCREEN_BRIGHTNESS percent=%u\r\n", (unsigned)percent);
+            pl_persist_request_brightness(percent);
             break;
         }
 

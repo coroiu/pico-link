@@ -40,7 +40,7 @@ pub enum DebugEqCommandError {
     /// ([`EqApoError::NoBands`]) -- session-wide, not one line's fault.
     Finish(EqApoError),
 }
-use crate::power::DisplaySettings;
+use crate::power::{DisplaySettings, ScreenBrightness};
 use crate::render::home::build_home_screen;
 use crate::render::{FrameBuffer565, Instant, Navigator, RenderCtx};
 #[cfg(test)]
@@ -582,6 +582,55 @@ impl App {
         }
     }
 
+    /// The saved global screen brightness (bead `pico-link-3eic`).
+    #[must_use]
+    pub fn screen_brightness(&self) -> ScreenBrightness {
+        self.display_settings.borrow().brightness
+    }
+
+    /// The brightness to drive the backlight with: the highlighted option
+    /// while the Brightness picker is on top (live preview), otherwise the
+    /// saved one. Derived from the navigator, so leaving the picker by any
+    /// route ends the preview.
+    #[must_use]
+    pub fn effective_screen_brightness(&self) -> ScreenBrightness {
+        let screen = self.navigator.current();
+        if screen.id() == Some(ScreenId::SettingsPicker(SettingsPickerKind::Brightness)) {
+            if let Some(percent) = screen.selected_key().and_then(|k| u8::try_from(k.as_u64()).ok()) {
+                return ScreenBrightness::from_wire(percent);
+            }
+        }
+        self.screen_brightness()
+    }
+
+    /// Seeds the brightness from the boot load; never marks a save.
+    pub fn set_screen_brightness(&mut self, brightness: ScreenBrightness) {
+        self.display_settings.borrow_mut().brightness = brightness;
+        self.mark_model_changed();
+    }
+
+    /// A user change from outside the picker (web companion, restore): set
+    /// and stage a save.
+    pub(crate) fn request_screen_brightness(&mut self, brightness: ScreenBrightness) {
+        {
+            let mut state = self.display_settings.borrow_mut();
+            state.brightness = brightness;
+            state.brightness_save_pending = true;
+        }
+        self.mark_model_changed();
+    }
+
+    /// Drains the brightness "persist" latch -- `Some` at most once per change.
+    pub fn take_screen_brightness_to_save(&mut self) -> Option<ScreenBrightness> {
+        let mut state = self.display_settings.borrow_mut();
+        if state.brightness_save_pending {
+            state.brightness_save_pending = false;
+            Some(state.brightness)
+        } else {
+            None
+        }
+    }
+
     /// The live global congestion-cushion policy -- bead pico-link-8pp1.4
     /// (S3). For a future Settings row/picker (S4) to read.
     #[must_use]
@@ -813,12 +862,7 @@ impl App {
     /// shape [`Self::telemetry_snap_seq`] already uses.
     #[must_use]
     pub fn library_snapshot(&self, buf: &mut [u8]) -> usize {
-        let presets = self.presets.borrow();
-        let model = self.model.borrow();
-        let presets_ready = *self.presets_ready.borrow();
-        let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
-        drop(model);
-        drop(presets);
+        let mut bytes = self.library_body_at_rev_0();
 
         let rev = self.refresh_library_rev(&bytes);
         bytes[library::OFF_LIBRARY_REV..library::OFF_LIBRARY_REV + 2].copy_from_slice(&rev.to_le_bytes());
@@ -849,6 +893,7 @@ impl App {
             cushion: self.cushion_policy.borrow().current,
             abr_floor: self.abr_floor.borrow().current,
             np: self.display_settings.borrow().np,
+            brightness: self.screen_brightness(),
             presets: &presets,
             paired: &model.paired,
         }))
@@ -861,13 +906,18 @@ impl App {
     /// page-0 append (design section 8), which needs the fresh rev but not
     /// the library body itself.
     fn current_library_rev(&self) -> u16 {
+        self.refresh_library_rev(&self.library_body_at_rev_0())
+    }
+
+    /// The `GET_LIBRARY` bytes at placeholder rev 0, including the global
+    /// brightness byte, so a brightness change bumps `library_rev`.
+    fn library_body_at_rev_0(&self) -> Vec<u8> {
         let presets = self.presets.borrow();
         let model = self.model.borrow();
         let presets_ready = *self.presets_ready.borrow();
-        let bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
-        drop(model);
-        drop(presets);
-        self.refresh_library_rev(&bytes)
+        let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
+        bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
+        bytes
     }
 
     /// The encode-compare half of [`Self::library_snapshot`]'s rev logic

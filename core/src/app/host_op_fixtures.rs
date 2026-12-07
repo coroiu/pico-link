@@ -174,6 +174,7 @@ fn emit_op_errors() {
         ("RESTORE_APPLY", HostOpCode::RestoreApply.wire()),
         ("RESTORE_ABORT", HostOpCode::RestoreAbort.wire()),
         ("RESTORE_STATUS", HostOpCode::RestoreStatus.wire()),
+        ("SET_BRIGHTNESS", HostOpCode::SetBrightness.wire()),
     ];
     let flags = [("BYPASS", FLAG_BYPASS)];
 

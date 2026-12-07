@@ -2,12 +2,14 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsTab } from "./SettingsTab";
+import { ScreenCard } from "./ScreenCard";
+import { FakeTransport } from "../../transport/fake";
 import { BackupController, createFlowStore } from "../../session/backupController";
 import { LibraryController } from "../../session/library";
-import type { Session } from "../../session/session";
+import { Session } from "../../session/session";
 import type { FakeBackupDevice } from "../../transport/fakeBackup";
 import { OpError } from "../../proto/ops";
-import { FAST, fakeDevice, goldenFileText, libraryWith, planPayload, startSession } from "../../test/backupHarness";
+import { FAST, fakeDevice, goldenFileText, homeSnapshot, libraryWith, planPayload, startSession } from "../../test/backupHarness";
 
 const sessions: Session[] = [];
 const controllers: { stop(): void }[] = [];
@@ -258,3 +260,25 @@ describe("Restore: device failures", () => {
   });
 });
 
+
+describe("Screen brightness", () => {
+  async function mountScreen() {
+    const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [], brightness: 100 };
+    const session = new Session(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true, library }), { now: () => 0, visibilityDocument: undefined });
+    await session.start();
+    sessions.push(session);
+    const controller = new LibraryController(session, { opStatusPollMs: 0 });
+    controllers.push(controller);
+    controller.start();
+    await controller.refreshLibrary();
+    return controller;
+  }
+
+  it("shows the dongle's level and sends a pick", async () => {
+    const library = await mountScreen();
+    render(<ScreenCard library={library} brightness={library.store.getSnapshot().snapshot!.brightness!} />);
+    expect(screen.getByRole("button", { name: "100%" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "50%" }));
+    await waitFor(() => expect(library.store.getSnapshot().snapshot?.brightness).toBe(50));
+  });
+});

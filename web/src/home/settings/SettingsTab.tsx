@@ -2,6 +2,7 @@ import * as React from "react";
 import type { BackupController } from "../../session/backupController";
 import type { LibraryController } from "../../session/library";
 import { BackupCard } from "./BackupCard";
+import { ScreenCard } from "./ScreenCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
@@ -21,7 +22,7 @@ interface SettingsTabProps {
   firmwareVersion?: string;
 }
 
-/** The Settings view (UX spec sec 1-3). Its only section today is Backup and restore. */
+/** The Settings view (UX spec sec 1-3): the dongle's screen, then Backup and restore. */
 export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion }: SettingsTabProps) {
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
@@ -55,6 +56,11 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
   return (
     <div data-testid="settings-tab">
       <h1 className="mb-4 text-[22px] font-semibold">{COPY.settingsTitle}</h1>
+      {library.brightnessAvailable() && snap?.brightness !== undefined ? (
+        <div className="mb-4">
+          <ScreenCard library={library} brightness={snap.brightness} />
+        </div>
+      ) : null}
       <h2 className="mb-3 text-lg font-semibold">{COPY.sectionTitle}</h2>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className={wide ? "order-2" : "order-1"}>

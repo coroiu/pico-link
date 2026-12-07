@@ -26,6 +26,8 @@ import {
   encodePreviewEndRequest,
   encodePreviewRequest,
   encodeSaveEffectRequest,
+  encodeSetBrightnessRequest,
+  HOST_OP_SET_BRIGHTNESS,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -183,6 +185,18 @@ export class LibraryController {
     if (!this.opsAvailable()) return false;
     const v2 = this.session.statusStore.getSnapshot().info?.v2;
     return !!v2 && opMaskSupports(v2.opMask, op);
+  }
+
+  /** `true` when the firmware implements the screen-brightness setting. */
+  brightnessAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_BRIGHTNESS);
+  }
+
+  /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
+  async setBrightness(percent: number): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
   }
 
   /**

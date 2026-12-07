@@ -369,6 +369,8 @@ bool pl_bt_enqueue_abr_floor_write(void);
 // Bead pico-link-24wp.23: same idiom, for persist.c's PL:S:4 NOW PLAYING
 // settings write (see persist.h's pl_persist_request_np_settings).
 bool pl_bt_enqueue_np_settings_write(void);
+// Bead pico-link-3eic: the same for the screen-brightness write.
+bool pl_bt_enqueue_brightness_write(void);
 
 // Bead pico-link-oevr: current page-scan state and transition count, for
 // a2dp.c's periodic debug report (pl_a2dp_report) to print -- so a

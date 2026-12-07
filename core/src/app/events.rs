@@ -520,6 +520,9 @@ pub enum Event {
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].
     NowPlayingSettingsLoaded { packed: u8 },
+    /// The persisted global screen brightness (percent byte), decoded by
+    /// [`crate::power::ScreenBrightness::from_wire`].
+    ScreenBrightnessLoaded { percent: u8 },
     /// An ACL link to `addr` came up (bead `pico-link-sqht`) -- direction
     /// unknown (C pushes it for every successful `CONNECTION_COMPLETE`).
     /// `core` acts only when it is a paired device paging us with no connect
