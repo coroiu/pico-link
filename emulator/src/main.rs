@@ -12,6 +12,10 @@
 //! [--dump-png PATH] [--frames N]`. All modes take `--panel WxH` (`240x240`
 //! default, or `320x240`). `--battery N` (0..=100) injects a headphone
 //! battery reading at startup (bead `pico-link-6cd0.4`), for screenshots.
+//! `--art-preview cover|split [--art666]` shows one idle now-playing frame with
+//! synthetic album art instead of running the app (window until closed, or
+//! `--headless --dump-png PATH`); `--art666` composes it as an 18-bit panel
+//! would (see `emulator::art_preview`).
 //! `--dump-png` writes the framebuffer as
 //! a PNG after `N` frames (default 1) and exits — the fast path for
 //! automated/agent verification. Without `--dump-png`, headless mode runs
@@ -37,7 +41,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pico_link_core::app::Event;
+use pico_link_core::platform::DisplaySurface;
 use pico_link_core::{run, App, DisplaySettings, ScreenBrightness};
+use emulator::art_preview::{ArtPreview, PreviewFrame};
 use emulator::desktop::HttpServer;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
 use emulator::panel_arg::panel_from_args;
@@ -56,6 +62,7 @@ struct Args {
     height: u32,
     /// `--battery N`: headphone battery percent injected at startup.
     battery: Option<u8>,
+    art_preview: Option<ArtPreview>,
 }
 
 fn parse_args() -> Args {
@@ -87,11 +94,20 @@ fn parse_args() -> Args {
                 std::process::exit(2);
             }
         });
-    Args { headless, dump_png, frames, width, height, battery }
+    let art_preview = ArtPreview::from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    Args { headless, dump_png, frames, width, height, battery, art_preview }
 }
 
 fn main() {
     let args = parse_args();
+
+    if let Some(preview) = args.art_preview {
+        show_art_preview(preview, &args);
+        return;
+    }
 
     println!("Starting desktop emulator ({} mode)...", if args.headless { "headless" } else { "windowed" });
 
@@ -175,6 +191,45 @@ fn main() {
     println!("Emulator closed.");
 }
 
+fn show_art_preview(preview: ArtPreview, args: &Args) {
+    let frame = preview.render(args.width, args.height);
+    if args.headless {
+        let Some(path) = &args.dump_png else {
+            eprintln!("--art-preview --headless needs --dump-png PATH");
+            std::process::exit(2);
+        };
+        let mut surface = HeadlessSurface::new();
+        match &frame {
+            PreviewFrame::Rgb565(fb) => surface.flush(fb).unwrap_or_else(|e| match e {}),
+            PreviewFrame::Rgb888 { width, height, pixels } => surface.present_rgb888(*width, *height, pixels),
+        }
+        surface.save_png(path).expect("failed to save headless PNG");
+        println!("Wrote art preview to {path}");
+        return;
+    }
+    let window = open_window(args.width, args.height);
+    let mut display = MinifbSurface::new(Rc::clone(&window), args.width, args.height, WINDOW_SCALE);
+    while window.borrow().is_open() {
+        let shown = match &frame {
+            PreviewFrame::Rgb565(fb) => display.flush(fb),
+            PreviewFrame::Rgb888 { pixels, .. } => display.present_rgb888(pixels),
+        };
+        shown.expect("failed to update the window");
+    }
+}
+
+fn open_window(width: u32, height: u32) -> Rc<RefCell<Window>> {
+    let mut window = Window::new(
+        "Pico Link - Desktop Emulator",
+        (width * WINDOW_SCALE) as usize,
+        (height * WINDOW_SCALE) as usize,
+        WindowOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("Unable to create window: {e}"));
+    window.set_target_fps(60);
+    Rc::new(RefCell::new(window))
+}
+
 fn run_headless(
     platform: &mut HostPlatform<SharedHeadlessSurface, HttpInput>,
     app: &mut App,
@@ -212,15 +267,7 @@ fn run_windowed(
     println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back)");
     println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
 
-    let mut window = Window::new(
-        "Pico Link - Desktop Emulator",
-        (width * WINDOW_SCALE) as usize,
-        (height * WINDOW_SCALE) as usize,
-        WindowOptions::default(),
-    )
-    .unwrap_or_else(|e| panic!("Unable to create window: {e}"));
-    window.set_target_fps(60);
-    let window = Rc::new(RefCell::new(window));
+    let window = open_window(width, height);
 
     let display = MinifbSurface::new(Rc::clone(&window), width, height, WINDOW_SCALE);
     let input = WindowedInput::new(Rc::clone(&window));

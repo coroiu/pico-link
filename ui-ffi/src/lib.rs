@@ -52,7 +52,7 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
-use pico_link_core::render::art_layer::ArtPixels;
+use pico_link_core::render::art_layer::{ArtFormat, ArtPixels};
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
@@ -453,10 +453,10 @@ pub struct PlUi {
     /// [`pl_ui_np_link`] that C has not yet drained via
     /// [`pl_ui_np_take_action`]. AbortRx wins over None; never lost.
     np_pending: NpAction,
-    /// C's displayed-art view (see [`pl_ui_np_art_committed`]):
-    /// `(xfer_id, ptr, len_px)`. Valid only while core's `ready_art`
-    /// still names the same `xfer_id` (see [`PlUi::np_art_view`]).
-    np_view: Option<(u16, *const u16, usize)>,
+    /// C's displayed-art view (see [`pl_ui_np_art_committed`]). Valid only
+    /// while core's `ready_art` still names the same `xfer_id` (see
+    /// [`PlUi::np_art_view`]).
+    np_view: Option<NpView>,
     /// Status-read state (protocol sec 4): face size, C-supplied boot id and
     /// UI flags, the last published snapshot and its `status_rev`.
     np_status: NpStatusState,
@@ -1011,7 +1011,18 @@ pub struct PlDamageRect {
 /// than trusting a `rects` shape it wasn't built to read -- a version
 /// mismatch degrades to slow-and-correct, never fast-and-wrong (design doc
 /// section 6).
-pub const PL_RENDER_ABI_VERSION: u32 = 1;
+///
+/// Version 2 appended `art_y`/`art_h`.
+pub const PL_RENDER_ABI_VERSION: u32 = 2;
+
+/// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
+/// windows mixed with 16-bit ones on one frame.
+pub const PL_PANEL_CAP_ART666: u32 = 1;
+
+/// [`pl_ui_np_art_committed`] format: native-endian RGB565, 2 bytes per pixel.
+pub const PL_ART_FORMAT_RGB565: u8 = 1;
+/// [`pl_ui_np_art_committed`] format: bytes R, G, B, 3 bytes per pixel.
+pub const PL_ART_FORMAT_RGB888: u8 = 2;
 
 /// The versioned render-out payload [`pl_ui_render_ex`] fills in. `px`
 /// always points at the **whole** framebuffer -- `rects` narrows which part
@@ -1024,6 +1035,11 @@ pub const PL_RENDER_ABI_VERSION: u32 = 1;
 /// are expected to keep gating on that as today; this is a belt, not the
 /// primary mechanism.
 ///
+/// `art_h > 0` means panel rows `art_y..art_y + art_h` are not final in `px`:
+/// any of them that is blitted must be fetched through
+/// [`pl_ui_compose_rows666`] and sent as 18-bit; rows outside go out from `px`
+/// as usual. Always 0 unless [`PL_PANEL_CAP_ART666`] was set.
+///
 /// `px`/`rects` are both valid only until the next call that mutates `ui`
 /// (`pl_ui_input`/`pl_ui_tick`/`pl_ui_render_ex` again). C must copy out
 /// (e.g. into a DMA source) before making that next call.
@@ -1035,6 +1051,8 @@ pub struct PlRenderOut {
     pub stride: u16,
     pub rect_count: u16,
     pub rects: *const PlDamageRect,
+    pub art_y: u16,
+    pub art_h: u16,
 }
 
 /// Renders the current screen -- unconditionally, every call, regardless of
@@ -1083,6 +1101,8 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
             (*out).stride = 0;
             (*out).rect_count = 0;
             (*out).rects = core::ptr::null();
+            (*out).art_y = 0;
+            (*out).art_h = 0;
         }
         return;
     }
@@ -1113,16 +1133,61 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
         };
         1u16
     };
+    let px = raw.as_ptr();
+    let px_len = raw.len();
+    let (art_y, art_h) = ui.app.idle_art_rows().unwrap_or((0, 0));
 
     // SAFETY: caller contract -- `out` is valid, writable storage.
     unsafe {
         (*out).version = PL_RENDER_ABI_VERSION;
-        (*out).px = raw.as_ptr();
-        (*out).px_len = raw.len();
+        (*out).px = px;
+        (*out).px_len = px_len;
         (*out).stride = stride;
         (*out).rect_count = rect_count;
         (*out).rects = if rect_count == 0 { core::ptr::null() } else { ui.last_damage_rects.as_ptr() };
+        (*out).art_y = u16::try_from(art_y).unwrap_or(0);
+        (*out).art_h = u16::try_from(art_h).unwrap_or(0);
     }
+}
+
+/// Tells core what the panel can do (`PL_PANEL_CAP_*` bits; unknown bits are
+/// ignored). Call once after [`pl_ui_create`]. The default is no capability:
+/// art is then composed into the RGB565 framebuffer and `art_h` stays 0.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_panel_caps(ui: *mut PlUi, caps: u32) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.set_panel_art666(caps & PL_PANEL_CAP_ART666 != 0);
+}
+
+/// Fills `rows` full-width panel rows starting at `y0` with the frame just
+/// rendered, 3 bytes per pixel (R, G, B, six significant bits in D7..D2).
+/// Returns the bytes written (`rows * width * 3`), or 0 -- writing nothing --
+/// if `ui`/`out` is null, `cap` is too small, the rows leave the panel, or the
+/// frame has no art layer (`art_h == 0`, or the art has since been dropped).
+///
+/// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or `cap` writable bytes that do not overlap
+/// the framebuffer or the displayed art buffer.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_art_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
 }
 
 // --- The Bluetooth link surface: one PlEvent union in, one PlCommand union out ---
@@ -4155,8 +4220,8 @@ impl PlUi {
     /// as ready. Called after every call that can drop or replace it, so a
     /// reused `xfer_id` can never re-validate a stale pointer.
     fn np_sync_view(&mut self) {
-        if let Some((id, _, _)) = self.np_view {
-            if self.np.ready_art().map(|r| r.xfer_id) != Some(id) {
+        if let Some(view) = self.np_view {
+            if self.np.ready_art().map(|r| r.xfer_id) != Some(view.xfer_id) {
                 self.np_view = None;
             }
         }
@@ -4180,24 +4245,63 @@ impl PlUi {
     }
 }
 
+/// C's borrowed displayed-art buffer. `len` is in bytes.
+#[derive(Clone, Copy)]
+struct NpView {
+    xfer_id: u16,
+    ptr: *const u8,
+    len: usize,
+    format: ArtFormat,
+}
+
+impl NpView {
+    /// `None` for an unknown format, a null, misaligned or odd-length buffer.
+    fn new(xfer_id: u16, ptr: *const u8, len: usize, format: u8) -> Option<Self> {
+        let format = match format {
+            PL_ART_FORMAT_RGB565 => ArtFormat::Rgb565,
+            PL_ART_FORMAT_RGB888 => ArtFormat::Rgb888,
+            _ => return None,
+        };
+        let aligned = format != ArtFormat::Rgb565 || (ptr as usize) % core::mem::align_of::<u16>() == 0;
+        (!ptr.is_null() && aligned && len % format.bytes_per_pixel() == 0).then_some(Self { xfer_id, ptr, len, format })
+    }
+
+    /// Whether the buffer holds exactly a `w`x`h` image in its format.
+    fn holds(&self, w: u16, h: u16) -> bool {
+        self.len == usize::from(w) * usize::from(h) * self.format.bytes_per_pixel()
+    }
+
+    /// # Safety
+    ///
+    /// The buffer must be alive and unwritten for `'a`.
+    #[allow(clippy::cast_ptr_alignment)] // `new` rejects an odd RGB565 pointer.
+    unsafe fn pixels<'a>(self) -> ArtPixels<'a> {
+        match self.format {
+            // SAFETY: `new` checked non-null, 2-aligned, even length.
+            ArtFormat::Rgb565 => ArtPixels::Rgb565(unsafe { core::slice::from_raw_parts(self.ptr.cast::<u16>(), self.len / 2) }),
+            // SAFETY: `new` checked non-null.
+            ArtFormat::Rgb888 => ArtPixels::Rgb888(unsafe { core::slice::from_raw_parts(self.ptr, self.len) }),
+        }
+    }
+}
+
 /// The displayed art as an [`IdleArt`], gated on core's OWN ready-art state
 /// (`NowPlaying::ready_art`), never on C's idea of what is displayed: C's
 /// buffer bookkeeping outlives a track change or clear (bead 24wp.19 review),
 /// core's does not. Free function over the two fields so the caller can keep
 /// borrowing `app` mutably at the same time.
-fn np_idle_art(np: &NowPlaying, view: Option<(u16, *const u16, usize)>) -> Option<IdleArt<'_>> {
-    let (id, ptr, len) = view?;
+fn np_idle_art(np: &NowPlaying, view: Option<NpView>) -> Option<IdleArt<'_>> {
+    let view = view?;
     let ready = np.ready_art()?;
-    if ready.xfer_id != id || len != usize::from(ready.w) * usize::from(ready.h) {
+    if ready.xfer_id != view.xfer_id || !view.holds(ready.w, ready.h) {
         return None;
     }
-    // SAFETY: `pl_ui_np_art_committed` validated non-null, 2-aligned and `len`
-    // pixels; C's contract keeps the displayed buffer alive and unwritten until
+    // SAFETY: C's contract keeps the displayed buffer alive and unwritten until
     // the next committed swap or the art being dropped (core's `ready_art()`
     // turning `None`/changing, checked above). The slice is borrowed from `np`
     // so it cannot outlive the next mutation of the model.
-    let pixels = unsafe { core::slice::from_raw_parts(ptr, len) };
-    Some(IdleArt { pixels: ArtPixels::Rgb565(pixels), w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
+    let pixels = unsafe { view.pixels() };
+    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
 }
 
 /// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0
@@ -4283,10 +4387,11 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
     0
 }
 
-/// C finished swapping: `ptr` (`len_bytes` bytes, RGB565, 2-byte aligned) is
-/// now the displayed buffer for `xfer_id`; the previous view is dropped.
-/// Returns false (view not stored) on null/misaligned/odd-length input or if
-/// core's ready art is not `xfer_id` with exactly that length.
+/// C finished swapping: `ptr` (`len_bytes` bytes in `format`, a
+/// `PL_ART_FORMAT_*` value; RGB565 must be 2-byte aligned) is now the displayed
+/// buffer for `xfer_id`; the previous view is dropped. Returns false (view not
+/// stored) on null/misaligned input, an unknown format, or if core's ready art
+/// is not `xfer_id` with exactly that length and size.
 ///
 /// # Safety
 ///
@@ -4294,21 +4399,16 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
 /// `pl_ui_np_art_committed` or until core drops the art (any `AbortRx`/clear
 /// action, track change, [`pl_ui_np_set_art_wanted`] change).
 #[no_mangle]
-pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize) -> bool {
+pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize, format: u8) -> bool {
     if ui.is_null() {
         return false;
     }
     // SAFETY: caller contract.
     let ui = unsafe { &mut *ui };
-    ui.np_view = None;
-    let ok = !ptr.is_null()
-        && (ptr as usize) % core::mem::align_of::<u16>() == 0
-        && len_bytes % 2 == 0
-        && ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.len as usize == len_bytes);
-    if ok {
-        ui.np_view = Some((xfer_id, ptr.cast::<u16>(), len_bytes / 2));
-    }
-    ok
+    ui.np_view = NpView::new(xfer_id, ptr, len_bytes, format).filter(|view| {
+        ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.len as usize == len_bytes && view.holds(r.w, r.h))
+    });
+    ui.np_view.is_some()
 }
 
 /// C reports whether album art can be held (PSRAM up and both art buffers
@@ -4924,6 +5024,8 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
         };
         unsafe { pl_ui_render_ex(ui, &mut out) };
     }
@@ -4937,6 +5039,8 @@ mod tests {
             stride: 0xDEAD,
             rect_count: 0xDEAD,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
         };
         unsafe {
             pl_ui_render_ex(core::ptr::null_mut(), &mut out);
@@ -4968,6 +5072,8 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -4993,6 +5099,8 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -7439,9 +7547,9 @@ mod tests {
             assert_eq!(c, 0);
             assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, 160, 160, 51_200));
             // Swap signal: C hands back the (now displayed) buffer.
-            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), 51_200), "wrong xfer");
-            assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100), "wrong length");
-            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200));
+            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565), "wrong xfer");
+            assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100, PL_ART_FORMAT_RGB565), "wrong length");
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
             assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(25_600));
             assert_eq!((*ui).np_art_view().unwrap()[0], 0xABAB);
             // Clear drops the art: the borrowed view must vanish with it.
@@ -7477,8 +7585,8 @@ mod tests {
             }
             assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
             let odd = (dest.as_ptr() as *const u8).add(1);
-            assert!(!pl_ui_np_art_committed(ui, 9, odd, 51_200));
-            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), 51_200));
+            assert!(!pl_ui_np_art_committed(ui, 9, odd, 51_200, PL_ART_FORMAT_RGB565));
+            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), 51_200, PL_ART_FORMAT_RGB565));
             pl_ui_destroy(ui);
         }
     }
@@ -7570,12 +7678,12 @@ mod tests {
                 assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
             };
             commit(ui, &mut buf);
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
             assert!((*ui).np_art_view().is_some());
             assert_eq!(np_put(ui, "put-clear.bin").0, 0);
             commit(ui, &mut buf); // same xfer_id 9 again
             assert!((*ui).np_art_view().is_none(), "old pointer must not come back");
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
             assert!((*ui).np_art_view().is_some());
             pl_ui_destroy(ui);
         }
@@ -7794,7 +7902,7 @@ mod tests {
                 }
                 let display_on = pl_ui_display_power(self.ui) != PlDisplayPower::Off;
                 if display_on && pl_ui_dirty(self.ui) {
-                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null() };
+                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
                     pl_ui_render_ex(self.ui, &mut out);
                     if out.rect_count > 0 {
                         let r = &*out.rects;
@@ -7962,7 +8070,7 @@ mod tests {
 
     /// Split on a 240 panel: the 160x160 tile's top-left pixel (x40, y12).
     unsafe fn tile_pixel(ui: *mut PlUi) -> u16 {
-        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null() };
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
             *out.px.add(12 * 240 + 40)
@@ -7979,7 +8087,7 @@ mod tests {
                 assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
             }
             assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
         }
     }
 
@@ -8059,6 +8167,105 @@ mod tests {
             np_start_playing(ui);
             tick_in_view(ui, 1);
             assert_eq!((*ui).np.art_wanted(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    // --- Bead pico-link-x6pg.3: 18-bit art across the FFI. ---
+
+    unsafe fn render_out(ui: *mut PlUi) -> PlRenderOut {
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 9, art_h: 9 };
+        unsafe { pl_ui_render_ex(ui, &mut out) };
+        out
+    }
+
+    /// A 240x240 ui showing a committed Split tile (x40..200, y12..172).
+    unsafe fn ui_with_split_art(buf: &mut Vec<u8>, caps: Option<u32>) -> *mut PlUi {
+        let ui = new_ui_240();
+        unsafe {
+            if let Some(caps) = caps {
+                pl_ui_set_panel_caps(ui, caps);
+            }
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, buf);
+            tick_in_view(ui, 2);
+        }
+        ui
+    }
+
+    #[test]
+    fn without_the_capability_art_stays_in_the_framebuffer() {
+        let mut buf = art_buf();
+        let mut rows = vec![0x55u8; 240 * 3];
+        for caps in [None, Some(0), Some(!PL_PANEL_CAP_ART666)] {
+            unsafe {
+                let ui = ui_with_split_art(&mut buf, caps);
+                let out = render_out(ui);
+                assert_eq!((out.version, out.art_y, out.art_h), (2, 0, 0));
+                assert_eq!(*out.px.add(12 * 240 + 40), ART_PX);
+                assert_eq!(pl_ui_compose_rows666(ui, 12, 1, rows.as_mut_ptr(), rows.len()), 0);
+                assert!(rows.iter().all(|&b| b == 0x55));
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_capability_the_art_rows_are_composed() {
+        use pico_link_core::render::art_layer::ART_KEY;
+        let mut buf = art_buf();
+        let mut rows = vec![0u8; 2 * 240 * 3];
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            let out = render_out(ui);
+            assert_eq!((out.art_y, out.art_h), (12, 160));
+            assert_eq!(*out.px.add(12 * 240 + 40), ART_KEY);
+            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), rows.len());
+            // ART_PX 0xABCD = (21, 30, 13), widened to six bits in D7..D2.
+            assert_eq!(rows[40 * 3..41 * 3], [43 << 2, 30 << 2, 26 << 2]);
+            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len() - 1), 0, "short cap");
+            assert_eq!(pl_ui_compose_rows666(ui, 239, 2, rows.as_mut_ptr(), rows.len()), 0, "off the panel");
+            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, core::ptr::null_mut(), rows.len()), 0);
+            assert_eq!(pl_ui_compose_rows666(core::ptr::null(), 12, 2, rows.as_mut_ptr(), rows.len()), 0);
+            // Core drops the art: the borrowed buffer must not be read again.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), 0);
+            tick_in_view(ui, 3);
+            assert_eq!(render_out(ui).art_h, 0, "placeholder is plain RGB565");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn art_view_checks_the_format_against_the_buffer() {
+        let buf = [0u16; 8];
+        let p = buf.as_ptr().cast::<u8>();
+        let odd = unsafe { p.add(1) };
+        assert!(NpView::new(1, p, 8, 0).is_none());
+        assert!(NpView::new(1, p, 8, 3).is_none());
+        assert!(NpView::new(1, odd, 8, PL_ART_FORMAT_RGB565).is_none());
+        assert!(NpView::new(1, p, 7, PL_ART_FORMAT_RGB565).is_none());
+        let v = NpView::new(1, odd, 12, PL_ART_FORMAT_RGB888).expect("888 needs no alignment");
+        assert!(v.holds(2, 2) && !v.holds(2, 3));
+        assert!(matches!(unsafe { v.pixels() }, ArtPixels::Rgb888(px) if px.len() == 12));
+        let v = NpView::new(1, p, 8, PL_ART_FORMAT_RGB565).unwrap();
+        assert!(v.holds(2, 2));
+        assert!(matches!(unsafe { v.pixels() }, ArtPixels::Rgb565(px) if px.len() == 4));
+    }
+
+    #[test]
+    fn an_rgb888_view_of_an_rgb565_transfer_is_refused() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, None);
+            for format in [0, PL_ART_FORMAT_RGB888, 9] {
+                assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, format));
+                assert!((*ui).np_art_view().is_none());
+            }
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
             pl_ui_destroy(ui);
         }
     }

@@ -245,7 +245,7 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_rx_open = false;
         s_disp_idx = (int8_t)s_rx_idx;
         s_rx_idx = (uint8_t)(1 - s_disp_idx);
-        bool ok = pl_ui_np_art_committed(ui, a->xfer_id, committed, a->total_len);
+        bool ok = pl_ui_np_art_committed(ui, a->xfer_id, committed, a->total_len, PL_ART_FORMAT_RGB565);
         s_c_commits++;
         uint32_t ms = (uint32_t)((now - s_rx_start_us) / 1000u);
         uint32_t kbps = ms ? (uint32_t)(((uint64_t)a->total_len * 1000u / ms) / 1024u) : 0;

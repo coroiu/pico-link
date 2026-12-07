@@ -87,6 +87,7 @@ fn generate_art(out_dir: &Path, w: u32, h: u32) {
     save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&light, cw, ch)), ART_NAMES[7]);
 }
 
+const ART666_NAMES: [&str; 2] = ["cover_art_666", "split_art_666"];
 const NAMES: [&str; 5] = ["idle_playing", "idle_paused", "idle_no_title", "idle_muted", "settings_now_playing"];
 /// Art goldens (bead pico-link-24wp.24). Fixture art is synthetic and
 /// deterministic: never a real cover.
@@ -153,6 +154,28 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     assert_eq!(app.current_screen_title(), "Now playing");
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
     generate_art(out_dir, w, h);
+    generate_art666(out_dir, w, h);
+}
+
+/// The composed 18-bit panel output from 888 art.
+fn generate_art666(out_dir: &Path, w: u32, h: u32) {
+    for (name, style, (aw, ah)) in [(ART666_NAMES[0], ViewStyle::Cover, (w, h)), (ART666_NAMES[1], ViewStyle::Split, (160, 160))] {
+        let px: Vec<u8> = fixture_art(aw, ah, false)
+            .into_iter()
+            .flat_map(|p| [((p >> 11) << 3) as u8, (((p >> 5) & 0x3F) << 2) as u8, ((p & 0x1F) << 3) as u8])
+            .collect();
+        let a = IdleArt { pixels: ArtPixels::Rgb888(&px), w: aw as u16, h: ah as u16, generation: 1 };
+        let mut app = art_app(w, h, style, 2, false);
+        app.set_panel_art666(true);
+        app.render_with_art(Some(a));
+        let mut out = vec![0u8; (w * h * 3) as usize];
+        assert_eq!(app.compose_art_rows666(Some(a), 0, h, &mut out), out.len());
+        // Six bits in D7..D2: replicate the top two so white reads as white.
+        out.iter_mut().for_each(|c| *c |= *c >> 6);
+        let image = image::RgbImage::from_raw(w, h, out).unwrap();
+        let zoomed = image::imageops::resize(&image, w * home_fixtures::ZOOM, h * home_fixtures::ZOOM, image::imageops::FilterType::Nearest);
+        zoomed.save(out_dir.join(format!("{name}.png"))).unwrap();
+    }
 }
 
 #[test]
@@ -164,7 +187,7 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     for (w, h, sub) in home_fixtures::PANELS {
         let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
         generate(&fresh_dir, w, h);
-        for name in NAMES.iter().chain(ART_NAMES.iter()).copied() {
+        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).copied() {
             let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
             let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
             if committed.ok().as_deref() != Some(fresh.as_slice()) {

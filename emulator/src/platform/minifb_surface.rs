@@ -67,6 +67,25 @@ pub fn rasterize_scaled(framebuffer: &FrameBuffer565, scale: u32, out: &mut [u32
     }
 }
 
+/// [`rasterize_scaled`] for a composed RGB888 frame `width` pixels wide.
+///
+/// # Panics
+///
+/// Panics (via out-of-bounds indexing) if `out` is too small.
+pub fn rasterize_rgb888_scaled(pixels: &[u8], width: u32, scale: u32, out: &mut [u32]) {
+    let scaled_width = width * scale;
+    for (index, p) in pixels.chunks_exact(3).enumerate() {
+        let index = index as u32;
+        let argb = (u32::from(p[0]) << 16) | (u32::from(p[1]) << 8) | u32::from(p[2]);
+        let (base_x, base_y) = (index % width * scale, index / width * scale);
+        for sy in 0..scale {
+            for sx in 0..scale {
+                out[((base_y + sy) * scaled_width + (base_x + sx)) as usize] = argb;
+            }
+        }
+    }
+}
+
 /// Same channel-expansion convention as `HeadlessSurface`'s PNG path: each
 /// Rgb565 channel is left-shifted to fill the full 8 bits (not
 /// bit-replicated), so the two surfaces show identical colors.
@@ -128,6 +147,18 @@ impl MinifbSurface {
     #[must_use]
     pub fn power(&self) -> DisplayPower {
         self.power
+    }
+
+    /// Shows an already composed RGB888 frame, the 18-bit counterpart of
+    /// `flush` (without the dim factor: only the art preview uses it).
+    ///
+    /// # Errors
+    ///
+    /// Returns `minifb`'s error if the window cannot be updated.
+    pub fn present_rgb888(&mut self, pixels: &[u8]) -> Result<(), minifb::Error> {
+        rasterize_rgb888_scaled(pixels, self.width, self.scale, &mut self.argb_buffer);
+        let size = ((self.width * self.scale) as usize, (self.height * self.scale) as usize);
+        self.window.borrow_mut().update_with_buffer(&self.argb_buffer, size.0, size.1)
     }
 }
 

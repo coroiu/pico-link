@@ -1347,6 +1347,24 @@ impl App {
         crate::render::art_layer::ArtLayer::new(self.idle_art_placement?, &art?)
     }
 
+    /// First panel row and row count the last frame left for the blit-time
+    /// compositor; `None` when the framebuffer is complete by itself.
+    #[must_use]
+    pub fn idle_art_rows(&self) -> Option<(u32, u32)> {
+        self.idle_art_placement.map(|p| (p.top(), p.rows()))
+    }
+
+    /// Composes `rows` panel rows from `y0` of the frame just rendered into
+    /// `out`, 3 bytes per pixel ([`ArtLayer::compose_rows666`]). `art` must be
+    /// the image that frame was rendered with. Returns the bytes written, 0
+    /// when the frame has no art layer or the request does not fit.
+    ///
+    /// [`ArtLayer::compose_rows666`]: crate::render::art_layer::ArtLayer::compose_rows666
+    pub fn compose_art_rows666(&self, art: Option<crate::render::idle_view::IdleArt<'_>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        self.idle_art_layer(art)
+            .map_or(0, |l| l.compose_rows666(self.framebuffer.as_raw_u16(), self.framebuffer.width(), y0, rows, out))
+    }
+
     /// The one art size the active view wants (Cover: the whole panel; Split:
     /// 160x160), or `None` for no art (ALBUM ART Off, or not art-capable).
     /// The FFI feeds this to `NowPlaying::set_art_wanted` every tick.

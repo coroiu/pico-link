@@ -5,6 +5,7 @@
 // `HostPlatform`/surfaces/inputs, is the unified app loop shared by both
 // run modes — see `main.rs`.
 
+pub mod art_preview;
 pub mod desktop;
 pub mod platform;
 pub mod panel_arg;
