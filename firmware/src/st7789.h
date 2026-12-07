@@ -17,6 +17,7 @@
 #define PICO_LINK_ST7789_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
@@ -105,6 +106,26 @@ void st7789_blit_framebuffer(spi_inst_t *spi, const uint16_t *px, uint32_t pixel
 // (pl_ui_render etc, which would overwrite the framebuffer memory this DMA
 // is reading from) until this returns.
 void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+
+// Rows per 18-bit strip. Two strips are static SRAM (15,360 B at 320 px wide);
+// 4 halves that if the room is needed.
+#define ST7789_STRIP666_ROWS 8u
+#define ST7789_STRIP666_BYTES (ST7789_STRIP666_ROWS * ST7789_WIDTH * 3u)
+
+// Writes `rows` full-width panel rows from `y` into `out` as bytes R, G, B
+// (6 bits in D7..D2) and returns the bytes written, `rows * ST7789_WIDTH * 3`.
+typedef size_t (*st7789_fill_rows666_fn)(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap);
+
+typedef struct {
+    uint32_t compose_us; // time inside `fill`
+    uint32_t total_us;   // whole blit, composing and sending overlapped
+} st7789_blit666_stats_t;
+
+// Sends full-width rows `y..y+h` as 18-bit (COLMOD 0x66) in one window, `fill`
+// producing them strip by strip while DMA sends the previous strip. Blocks
+// until the wire is idle. The 16-bit paths switch COLMOD back themselves.
+// Returns false if `fill` came up short on any strip; those rows are black.
+bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats);
 
 // Re-issues the MADCTL command with a new parameter byte after init. Used
 // by the PL_DIAG_MADCTL_TEST diagnostic (main.c) to cycle candidates
