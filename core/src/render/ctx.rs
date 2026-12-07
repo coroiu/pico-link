@@ -49,6 +49,7 @@ pub struct RenderCtx {
     /// [`Self::needs`] to decide whether to call into its own drawing code
     /// at all, not merely to narrow what a drawing call clips to.
     damage: Option<Rectangle>,
+    mic_live: bool,
 }
 
 impl RenderCtx {
@@ -59,12 +60,24 @@ impl RenderCtx {
     /// and passing unchanged.
     #[must_use]
     pub const fn at(now: Instant) -> Self {
-        Self { now, damage: None }
+        Self { now, damage: None, mic_live: false }
     }
 
     /// Returns a copy of this `RenderCtx` with its damage rect set to `r`.
     /// No producer exists yet (bead `pico-link-7h5.3` is additive-only);
     /// the frame damage pass that calls this lands in `pico-link-7h5.4`.
+    /// An app-wide chrome fact: the title bar of every screen draws the MIC
+    /// chip while the headset microphone is live.
+    #[must_use]
+    pub const fn with_mic_live(self, mic_live: bool) -> Self {
+        Self { mic_live, ..self }
+    }
+
+    #[must_use]
+    pub const fn mic_live(&self) -> bool {
+        self.mic_live
+    }
+
     #[must_use]
     pub const fn with_damage(self, r: Rectangle) -> Self {
         Self {

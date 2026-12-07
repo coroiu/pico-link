@@ -363,6 +363,9 @@ pub struct IdlePolicy {
     playback: ViewPlayback,
     /// When the current Paused spell began (for [`VIEW_PAUSE_GRACE`]).
     paused_since: Option<crate::platform::Instant>,
+    /// The headset microphone is live: never dim, blank or leave for the idle
+    /// view -- a dark screen must not hide a hot mic.
+    mic_live: bool,
     /// Set by [`IdlePolicy::set_playback`] on a not-Playing -> Playing edge,
     /// consumed by the next [`IdlePolicy::tick`] (decision D2).
     playing_edge: bool,
@@ -393,6 +396,7 @@ impl IdlePolicy {
             playback: ViewPlayback::Absent,
             paused_since: None,
             playing_edge: false,
+            mic_live: false,
         }
     }
 
@@ -423,6 +427,11 @@ impl IdlePolicy {
             self.paused_since = None;
         }
         self.playback = playback;
+    }
+
+    /// While `true` every idle tier is inhibited. Call once per frame.
+    pub fn set_mic_live(&mut self, mic_live: bool) {
+        self.mic_live = mic_live;
     }
 
     /// `true` while the idle now-playing view owns the panel.
@@ -556,6 +565,19 @@ impl IdlePolicy {
     ) -> IdleDecision {
         let last_input = *self.last_input.get_or_insert(now);
         let mut decision = IdleDecision::default();
+
+        // A live mic holds the display on, and the idle clock restarts when it
+        // closes.
+        if self.mic_live {
+            self.dim_floor = mute_or_zero;
+            self.last_input = Some(now);
+            self.playing_edge = false;
+            if self.power_state != PowerState::Active {
+                self.power_state = PowerState::Active;
+                decision.power_transition = Some(self.display_power());
+            }
+            return decision;
+        }
 
         // The literal mute/zero floor (Andreas's Q1): recorded every tick,
         // independent of `had_input` -- a volume event never itself routes
@@ -896,6 +918,8 @@ impl Runner {
         if let Some(brightness) = app.take_screen_brightness_to_save() {
             let _ = brightness.save(platform.storage());
         }
+
+        self.idle.set_mic_live(app.mic_live());
 
         // `IdlePolicy::tick` updates `last_input` (if `had_input`) and
         // evaluates both timeout tiers (if not) -- see its doc comment.

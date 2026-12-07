@@ -1,6 +1,7 @@
 use crate::render::Instant;
 
-/// The audio fault catalogue's six keys. Ordinals are append-only forever
+/// The fault catalogue: six audio keys, then the two HD voice keys `core`
+/// raises itself (they have no C ordinal and are not in the telemetry wire). Ordinals are append-only forever
 /// -- this is the wire discriminant `ui-ffi`'s `PlFaultKey` mirrors 1:1
 /// (see that type's `TryFrom` impl). Only the ordinal and the display
 /// name live in `core` -- glyph and severity are authoritative on the C
@@ -14,18 +15,31 @@ pub enum FaultKey {
     AirCongested,
     AirLinkLost,
     EncResync,
+    MicStartFailed,
+    MicLinkDropped,
 }
 
 impl FaultKey {
-    /// All six keys, in ordinal order -- for callers that need to iterate
-    /// [`FaultLog`] positionally.
-    pub const ALL: [FaultKey; 6] = [
+    /// The keys the iface-6 telemetry snapshot carries, in wire order.
+    pub const TELEMETRY: [FaultKey; 6] = [
         FaultKey::BufStarved,
         FaultKey::BufOverflow,
         FaultKey::UsbSupplyLow,
         FaultKey::AirCongested,
         FaultKey::AirLinkLost,
         FaultKey::EncResync,
+    ];
+
+    /// Every key, in ordinal order.
+    pub const ALL: [FaultKey; 8] = [
+        FaultKey::BufStarved,
+        FaultKey::BufOverflow,
+        FaultKey::UsbSupplyLow,
+        FaultKey::AirCongested,
+        FaultKey::AirLinkLost,
+        FaultKey::EncResync,
+        FaultKey::MicStartFailed,
+        FaultKey::MicLinkDropped,
     ];
 
     /// <= 16 char, uppercase ASCII display name. A rename is a Rust-only
@@ -39,10 +53,12 @@ impl FaultKey {
             FaultKey::AirCongested => "AIR CONGESTED",
             FaultKey::AirLinkLost => "AIR LINK LOST",
             FaultKey::EncResync => "ENC RESYNC",
+            FaultKey::MicStartFailed => "Mic didn't start",
+            FaultKey::MicLinkDropped => "Mic link dropped",
         }
     }
 
-    /// This key's position in [`FaultLog`]'s fixed six-entry array --
+    /// This key's position in [`FaultLog`]'s fixed array --
     /// spelled out as its own method so callers never depend on the enum's
     /// discriminant/`as u8` representation directly.
     #[must_use]
@@ -54,6 +70,8 @@ impl FaultKey {
             FaultKey::AirCongested => 3,
             FaultKey::AirLinkLost => 4,
             FaultKey::EncResync => 5,
+            FaultKey::MicStartFailed => 6,
+            FaultKey::MicLinkDropped => 7,
         }
     }
 
@@ -71,7 +89,9 @@ impl FaultKey {
         match self {
             FaultKey::BufStarved | FaultKey::UsbSupplyLow => FaultGlyphClass::Starved,
             FaultKey::BufOverflow => FaultGlyphClass::Filled,
-            FaultKey::AirCongested | FaultKey::AirLinkLost | FaultKey::EncResync => FaultGlyphClass::Neutral,
+            FaultKey::AirCongested | FaultKey::AirLinkLost | FaultKey::EncResync | FaultKey::MicStartFailed | FaultKey::MicLinkDropped => {
+                FaultGlyphClass::Neutral
+            }
         }
     }
 
@@ -94,7 +114,9 @@ impl FaultKey {
     pub const fn severity(self) -> FaultSeverity {
         match self {
             FaultKey::BufStarved | FaultKey::BufOverflow | FaultKey::AirLinkLost => FaultSeverity::Audible,
-            FaultKey::UsbSupplyLow | FaultKey::AirCongested | FaultKey::EncResync => FaultSeverity::Concealed,
+            FaultKey::UsbSupplyLow | FaultKey::AirCongested | FaultKey::EncResync | FaultKey::MicStartFailed | FaultKey::MicLinkDropped => {
+                FaultSeverity::Concealed
+            }
         }
     }
 }
@@ -151,14 +173,14 @@ pub struct FaultEntry {
     pub value: Option<FaultValue>,
 }
 
-/// The audio fault strip's model: a **fixed array of six entries**, one
+/// The audio fault strip's model: a **fixed array of entries**, one
 /// per [`FaultKey`] -- no `Vec`, no allocation on a fault event. `None`
 /// until a key has been raised at least once since boot; never removed
 /// once raised (retirement is a render-time-only concept, computed from
 /// `now - last_seen` -- there is no clear event over the wire).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FaultLog {
-    entries: [Option<FaultEntry>; 6],
+    entries: [Option<FaultEntry>; FaultKey::ALL.len()],
 }
 
 impl FaultLog {

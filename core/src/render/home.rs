@@ -91,9 +91,9 @@ use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
 use crate::app::{
-    build_device_page_screen, build_devices_screen, build_effects_list_screen, build_settings_screen, build_why_page_screen, AbrFloorState,
-    BtModel, Command, CushionPolicyState, DeviceAddr, DisplaySettingsState, FaultKey, FaultLog, HomeFace, LinkState, ModelHandle, ScreenId,
-    VolumeSource, WizardPhase, LDAC_QUALITY_ADAPTIVE,
+    build_device_page_screen, build_devices_screen, build_effects_list_screen, build_settings_screen, build_why_page_screen, press_voice_button, AbrFloorState,
+    BtModel, Command, CushionPolicyState, DeviceAddr, DisplaySettingsState, FaultKey, FaultLog, HomeFace, LinkState, ModelHandle, OutLevelSample, ScreenId,
+    VoiceState, VolumeSource, WizardPhase, LDAC_QUALITY_ADAPTIVE,
 };
 use crate::dsp::{Preset, PresetStore};
 use crate::input::NavIntent;
@@ -101,7 +101,7 @@ use crate::platform::Instant;
 
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
-use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
+use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
 use super::message::MessageView;
@@ -178,6 +178,22 @@ pub(crate) fn build_home_screen(
     // this replaced, which rendered B live on the status face too even
     // though there was nothing there to back out of.
     Screen::new(HOME_TITLE, vec![Box::new(view)]).with_id(ScreenId::Home)
+}
+
+fn out_level_display(level: OutLevelSample) -> OutLevelDisplay {
+    OutLevelDisplay {
+        peak_l: level.peak_l,
+        peak_r: level.peak_r,
+        rms_l: level.rms_l,
+        rms_r: level.rms_r,
+        hold_l: level.hold_l,
+        hold_r: level.hold_r,
+        received_at: level.received_at,
+        attack_peak_l: level.attack_peak_l,
+        attack_peak_r: level.attack_peak_r,
+        attack_peak_l_at: level.attack_peak_l_at,
+        attack_peak_r_at: level.attack_peak_r_at,
+    }
 }
 
 /// Home's sole top-level content widget -- one composite `Widget` owning
@@ -292,6 +308,12 @@ impl HomeView {
                 VolumeSource::Sink | VolumeSource::Device => HeroVolumeSource::Other,
             },
         });
+        let voice = match model.voice {
+            VoiceState::Starting => Some(HeroVoice::Starting),
+            VoiceState::On(codec) => Some(HeroVoice::On { quality: codec.quality_line() }),
+            VoiceState::Stopping => Some(HeroVoice::Stopping),
+            VoiceState::Unavailable(_) | VoiceState::Off | VoiceState::Failed(_) => None,
+        };
         let hero = match &model.connected_codec {
             Some(codec) => {
                 // Bead pico-link-4vb.4 (T4): reads `paired` (the remembered
@@ -328,19 +350,7 @@ impl HomeView {
                 // when there's no live reading yet, which the hero widget
                 // already renders as "no meter" -- no extra Idle/absent
                 // branching needed on this side of the seam.
-                let out_level = model.out_level.map(|level| OutLevelDisplay {
-                    peak_l: level.peak_l,
-                    peak_r: level.peak_r,
-                    rms_l: level.rms_l,
-                    rms_r: level.rms_r,
-                    hold_l: level.hold_l,
-                    hold_r: level.hold_r,
-                    received_at: level.received_at,
-                    attack_peak_l: level.attack_peak_l,
-                    attack_peak_r: level.attack_peak_r,
-                    attack_peak_l_at: level.attack_peak_l_at,
-                    attack_peak_r_at: level.attack_peak_r_at,
-                });
+                let out_level = model.out_level.map(out_level_display);
                 HeroStatusView::new(
                     device_name,
                     CodecStatus::Connected { word: codec.word.clone(), fallback: None, bitrate },
@@ -349,6 +359,19 @@ impl HomeView {
             }
             None => HeroStatusView::new("", CodecStatus::NoLink),
         };
+        // In voice mode the link is mSBC/CVSD whatever A2DP last negotiated.
+        let hero = match model.voice {
+            VoiceState::On(codec) => {
+                let name = model.connected_addr.and_then(|addr| model.paired.iter().find(|d| d.addr == addr)).map(|d| d.name.clone());
+                let status = CodecStatus::Connected { word: String::from(codec.word()), fallback: None, bitrate: BitrateStatus::Idle { adaptive: false } };
+                HeroStatusView::new(name.unwrap_or_default(), status).with_out_level(model.out_level.map(out_level_display))
+            }
+            _ => hero,
+        };
+        let mic_level = model
+            .mic_level
+            .map(|m| MicLevelDisplay { received_at: m.received_at, attack_peak: m.attack_peak, attack_peak_at: m.attack_peak_at });
+        let hero = hero.with_voice(voice).with_mic_level(mic_level);
         // FX line (design sec 8): "FX <name>" in the stat-strip slot
         // (`HeroStatusView::with_stat_line`, previously unused by any live
         // caller), absent when nothing is connected or the device's
@@ -365,7 +388,8 @@ impl HomeView {
         // now-playing model; `None` (no helper, no track, grace expired) is
         // the pixel-identical-to-before state.
         let np = &model.now_playing;
-        let track = (home_block && np.block_visible(now)).then(|| {
+        let voice_on = matches!(model.voice, VoiceState::On(_));
+        let track = (home_block && !voice_on && np.block_visible(now)).then(|| {
             let (title, artist) = np.lines();
             TrackBlock {
                 title: String::from(title.unwrap_or_default()),
@@ -586,8 +610,12 @@ impl Widget for HomeView {
                 // discards whatever `Action` this returns and pops
                 // unconditionally, which itself no-ops at the root, so
                 // returning `Action::None` here is correct either way.
+                // On the status face B toggles HD voice instead (bead
+                // `pico-link-1q4u.9`); inert unless voice is offered.
                 if self.face() == HomeFace::Menu {
                     *self.home_face.borrow_mut() = HomeFace::Status;
+                } else {
+                    press_voice_button(&self.model, &self.commands, self.now);
                 }
                 // pico-link-l4d POLICY: this is the only place a manual B
                 // ever changes `home_face`, and it's a local toggle, not a
@@ -704,6 +732,14 @@ impl Widget for HomeView {
                 contribution.y = Some(ButtonLabel::Live(String::from("link")));
                 contribution.link = Some(self.resolved_link_glyph());
                 contribution.x = why_label;
+                // B names the mode it goes to; blank while switching.
+                contribution.b = self
+                    .model
+                    .borrow()
+                    .voice
+                    .toggle_target()
+                    .filter(|_| self.connected_addr.is_some())
+                    .map(|on| ButtonLabel::Live(String::from(if on { "voice" } else { "music" })));
                 Some(contribution)
             }
             // A's word is entirely `activation()`'s job now (design rule

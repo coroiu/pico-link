@@ -425,6 +425,27 @@ impl TrackBlock {
     }
 }
 
+/// HD voice as the hero draws it (bead `pico-link-1q4u.9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroVoice {
+    Starting,
+    /// `quality` is the stat line ("Voice 16 kHz").
+    On { quality: &'static str },
+    Stopping,
+}
+
+/// The headset microphone's meter reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MicLevelDisplay {
+    pub received_at: Instant,
+    pub attack_peak: u8,
+    pub attack_peak_at: Instant,
+}
+
+const VOICE_STARTING_TEXT: &str = "Starting mic...";
+const VOICE_STOPPING_TEXT: &str = "Back to music...";
+const VOICE_HINT_TEXT: &str = "music is mono, lower quality";
+
 /// Which persistent banner (if any) is currently showing — resolved by
 /// [`HeroStatusView::active_banner`] from `volume`/`CodecStatus::fallback`
 /// per the design's priority rule: **at most one banner, MUTED outranks
@@ -476,12 +497,16 @@ pub struct HeroStatusView {
     /// hero body never draws it, so it is deliberately NOT folded into
     /// `paint_key`/`damage_region_key` (the title bar's own key folds it).
     battery: Option<BatteryChrome>,
+    /// `None` outside voice mode and its transitions.
+    voice: Option<HeroVoice>,
+    /// Drawn only in [`HeroVoice::On`].
+    mic_level: Option<MicLevelDisplay>,
 }
 
 impl HeroStatusView {
     #[must_use]
     pub fn new(device_name: impl Into<String>, status: CodecStatus) -> Self {
-        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None, battery: None }
+        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None, battery: None, voice: None, mic_level: None }
     }
 
     /// The live volume reading (design
@@ -559,6 +584,27 @@ impl HeroStatusView {
         self
     }
 
+    #[must_use]
+    pub fn with_voice(mut self, voice: Option<HeroVoice>) -> Self {
+        self.voice = voice;
+        self
+    }
+
+    #[must_use]
+    pub fn with_mic_level(mut self, level: Option<MicLevelDisplay>) -> Self {
+        self.mic_level = level;
+        self
+    }
+
+    fn voice_on(&self) -> bool {
+        matches!(self.voice, Some(HeroVoice::On { .. }))
+    }
+
+    /// The mic reading the meter draws at `now`, if any.
+    fn live_mic_level(&self, now: Instant) -> Option<MicLevelDisplay> {
+        self.mic_level.filter(|level| self.voice_on() && now.saturating_duration_since(level.received_at) < OUT_LEVEL_STALE_AFTER)
+    }
+
     /// The track block is drawn only while no banner is showing (the
     /// banner wins outright, design 1.3).
     fn track_shown(&self) -> Option<&TrackBlock> {
@@ -600,7 +646,8 @@ impl HeroStatusView {
                 return Some(ActiveBanner::VolumeZero);
             }
         }
-        if let CodecStatus::Connected { fallback: Some(reason), .. } = &self.status {
+        // An A2DP codec fallback says nothing about the voice link.
+        if let (false, CodecStatus::Connected { fallback: Some(reason), .. }) = (self.voice_on(), &self.status) {
             return Some(ActiveBanner::Fallback(reason));
         }
         None
@@ -683,6 +730,12 @@ impl HeroStatusView {
                 }),
         };
         let key = key.fold_opt_str(self.stat_line.as_deref());
+        let key = match self.voice {
+            None => key.fold(0),
+            Some(HeroVoice::Starting) => key.fold(1),
+            Some(HeroVoice::On { quality }) => key.fold(2).fold_str(quality),
+            Some(HeroVoice::Stopping) => key.fold(3),
+        };
 
         // --- Track block (bead `pico-link-24wp.4`): folds only what is
         // drawn. Presence moves the FX line; while a banner hides the text,
@@ -718,7 +771,7 @@ impl HeroStatusView {
         // same functions `render` calls, so this can never disagree with
         // what actually got drawn. ---
         let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, now);
-        let key = key.fold(u64::try_from(visible_count).expect("visible_count is 0..=6"));
+        let key = key.fold(u64::try_from(visible_count).expect("visible_count fits in u64"));
         let shown = visible_count.min(FAULT_ROW_CAP);
         let overflow = visible_count > FAULT_ROW_CAP;
         let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
@@ -734,7 +787,7 @@ impl HeroStatusView {
             }
         });
         if overflow {
-            key.fold(u64::try_from(visible_count - (FAULT_ROW_CAP - 1)).expect("bounded by visible_count <= 6"))
+            key.fold(u64::try_from(visible_count - (FAULT_ROW_CAP - 1)).expect("bounded by visible_count"))
         } else {
             key.fold(0)
         }
@@ -810,6 +863,14 @@ fn meter_footprint(area: Rectangle) -> Rectangle {
     let (_name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
     let (strip, _hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
     Rectangle::new(Point::new(strip.top_left.x, area.top_left.y), Size::new(strip.size.width, area.size.height))
+}
+
+/// Voice mode's single OUT column: the louder channel, decayed to `now`, and
+/// the louder hold cap.
+fn mono_out(level: &OutLevelDisplay, now: Instant) -> (u8, u8) {
+    let l = crate::app::decay_peak(level.attack_peak_l, now.saturating_duration_since(level.attack_peak_l_at));
+    let r = crate::app::decay_peak(level.attack_peak_r, now.saturating_duration_since(level.attack_peak_r_at));
+    (l.max(r), level.hold_l.max(level.hold_r))
 }
 
 /// `hero_body` (everything left of the meter strip, below the name band)
@@ -922,8 +983,8 @@ fn fault_row_color(severity: FaultSeverity, tier: FaultTier) -> embedded_graphic
 /// TO OTHER STILL-VISIBLE KEYS because of a new arrival -- that never
 /// happens here, since new keys are only ever appended past the current
 /// end.
-fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; 6], usize) {
-    let mut keys: [Option<FaultKey>; 6] = [None; 6];
+fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; FaultKey::ALL.len()], usize) {
+    let mut keys = [None; FaultKey::ALL.len()];
     let mut count = 0;
     for key in FaultKey::ALL {
         if let Some(entry) = log.entry(key) {
@@ -1106,7 +1167,11 @@ impl Widget for HeroStatusView {
             let (hero_text, hero_color) = match &self.status {
                 CodecStatus::NoLink => (String::from("NO LINK"), palette::STATUS_ERROR),
                 CodecStatus::Connected { word, fallback, .. } => {
-                    let color = if fallback.is_some() { palette::STATUS_WARNING } else { palette::TEXT_PRIMARY };
+                    let color = match self.voice {
+                        Some(HeroVoice::Starting | HeroVoice::Stopping) => palette::TEXT_SECONDARY,
+                        _ if fallback.is_some() => palette::STATUS_WARNING,
+                        _ => palette::TEXT_PRIMARY,
+                    };
                     (word.clone(), color)
                 }
             };
@@ -1128,7 +1193,33 @@ impl Widget for HeroStatusView {
             let value_font = font::value();
             let value_line_h = line_height(&value_font);
             let bitrate_y = hero_y + HERO_SLOT_HEIGHT + GAP_HERO_TO_BITRATE;
-            if let CodecStatus::Connected { bitrate, .. } = &self.status {
+            if let Some(voice) = self.voice {
+                // Replaces the bitrate line (and its ADAPTIVE tag).
+                let (text, color) = match voice {
+                    HeroVoice::Starting => (VOICE_STARTING_TEXT, palette::TEXT_SECONDARY),
+                    HeroVoice::On { quality } => (quality, palette::TEXT_PRIMARY),
+                    HeroVoice::Stopping => (VOICE_STOPPING_TEXT, palette::TEXT_SECONDARY),
+                };
+                let _ = value_font.render_aligned(
+                    text,
+                    Point::new(hero_body.top_left.x + LEFT_MARGIN, bitrate_y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Left,
+                    FontColor::Transparent(color),
+                    &mut clipped,
+                );
+                // The quality caveat, in the banner's rows; a banner wins.
+                if self.voice_on() && self.active_banner().is_none() {
+                    let _ = font::label().render_aligned(
+                        VOICE_HINT_TEXT,
+                        Point::new(hero_body.top_left.x + LEFT_MARGIN, area.top_left.y + BANNER_TOP),
+                        VerticalPosition::Top,
+                        HorizontalAlignment::Left,
+                        FontColor::Transparent(palette::TEXT_SECONDARY),
+                        &mut clipped,
+                    );
+                }
+            } else if let CodecStatus::Connected { bitrate, .. } = &self.status {
                 let (bitrate_text, adaptive) = match bitrate {
                     BitrateStatus::Idle { adaptive } => (String::from("idle"), *adaptive),
                     BitrateStatus::Kbps { kbps, adaptive } => (format!("{kbps} kbps"), *adaptive),
@@ -1452,7 +1543,35 @@ impl Widget for HeroStatusView {
         // rect `Self::damage_hint` reports for this same change, via the
         // shared `meter_footprint` helper, so the two can never disagree
         // about what this block paints. ---
-        if ctx.needs(meter_area) {
+        if ctx.needs(meter_area) && self.voice_on() {
+            // Voice mode: OUT (the mono host mix) beside MIC. The two legends
+            // are staggered because the columns are too close for one row.
+            let label_font = font::label();
+            if let Some(level) = self.out_level.filter(|_| self.meter_live(ctx.now())) {
+                let _ = label_font.render_aligned(
+                    "OUT",
+                    Point::new(pair.top_left.x, name_y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Left,
+                    FontColor::Transparent(palette::TEXT_SECONDARY),
+                    &mut clipped,
+                );
+                let (peak, hold) = mono_out(&level, ctx.now());
+                theme::draw_vertical_level_meter(&mut clipped, l_block, peak, hold)?;
+            }
+            if let Some(mic) = self.live_mic_level(ctx.now()) {
+                let _ = label_font.render_aligned(
+                    "MIC",
+                    Point::new(pair.top_left.x + pair.size.width as i32 + 4, name_y + 11),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Right,
+                    FontColor::Transparent(palette::STATUS_ERROR),
+                    &mut clipped,
+                );
+                let peak = crate::app::decay_peak(mic.attack_peak, ctx.now().saturating_duration_since(mic.attack_peak_at));
+                theme::draw_vertical_level_meter(&mut clipped, r_block, peak, 0)?;
+            }
+        } else if ctx.needs(meter_area) {
             if let Some(level) = &self.out_level {
                 if ctx.now().saturating_duration_since(level.received_at) <= OUT_LEVEL_STALE_AFTER {
                     let label_font = font::label();
@@ -1564,6 +1683,11 @@ impl Widget for HeroStatusView {
         let key = self.body_paint_key(ctx.now());
         // The bar's own fold: its drawn step only (never seconds).
         let key = key.fold(self.bar_step_drawn().map_or(0, |step| u64::from(step) + 1));
+        // The MIC bar's drawn segments.
+        let key = key.fold(self.live_mic_level(ctx.now()).map_or(0, |mic| {
+            let peak = crate::app::decay_peak(mic.attack_peak, ctx.elapsed_since(mic.attack_peak_at));
+            1 + u64::try_from(theme::vertical_level_dbfs_segment_count(peak)).unwrap_or(0)
+        }));
         match &self.out_level {
             None => key.fold(0),
             Some(level) => {
@@ -1717,9 +1841,13 @@ impl Widget for HeroStatusView {
                 Some(OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age)))
             }
         });
+        let mic_schedule = self.live_mic_level(ctx.now()).map(|mic| {
+            let age = ctx.now().saturating_duration_since(mic.received_at);
+            OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age))
+        });
         let fault = self.fault_strip_redraw_after(ctx.now());
         let track = self.track_redraw_after(ctx.now());
-        [out_level_schedule, fault, track].into_iter().flatten().min()
+        [out_level_schedule, mic_schedule, fault, track].into_iter().flatten().min()
     }
 
 }

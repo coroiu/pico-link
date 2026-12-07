@@ -40,6 +40,8 @@ impl App {
             Event::LevelsChanged { peak_l, peak_r, rms_l, rms_r } => self.on_levels_changed(peak_l, peak_r, rms_l, rms_r),
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
             Event::BatteryChanged { percent } => self.on_battery_changed(percent),
+            Event::VoiceStateChanged(state) => self.on_voice_state_changed(state),
+            Event::MicLevelChanged { peak } => self.on_mic_level_changed(peak),
             Event::LdacBitrateChanged { kbps } => self.on_ldac_bitrate_changed(kbps),
             Event::FaultRaised { key, value, count } => self.on_fault_raised(key, value, count),
             Event::DisplaySettingsLoaded { mode, timeout_s } => {
@@ -396,6 +398,7 @@ impl App {
                 // surviving a disconnect or device switch would show the
                 // old headphones' charge on the new ones.
                 model.battery = None;
+                super::voice::clear_voice_on_link_down(&mut model);
                 // Deliberately NOT `model.connecting = false` here --
                 // `connecting` is a third, independent axis (see
                 // `BtModel::connecting`'s doc comment). In the future

@@ -128,6 +128,10 @@ pub enum Command {
     /// to `persist.h`'s "no slot without pairing" rule (C side: `pico-link-vu67.5`).
     /// `name` is at most 32 bytes (decoder-enforced). Echo: one
     /// [`Event::PairedDeviceUpserted`] per command.
+    /// B on Home, or its web equivalent: enter or leave HD voice mode.
+    SetVoiceMode {
+        on: bool,
+    },
     ImportDevice { addr: DeviceAddr, name: String, ldac_quality: u8, preset_id: u16 },
 }
 
@@ -476,6 +480,13 @@ pub enum Event {
     /// for why this is never snapped to the nominal ladder. Not pushed
     /// (and `ldac_live_kbps` stays `None`) while the connected codec isn't
     /// LDAC, or before the first reading since the current stream started.
+    /// The firmware's HD voice state (bead `pico-link-1q4u.9`). Never sent by
+    /// a board with no voice path, which therefore shows nothing.
+    VoiceStateChanged(super::VoiceState),
+    /// Headset microphone peak, 0..=255 linear. Ignored unless the mic is live.
+    MicLevelChanged {
+        peak: u8,
+    },
     LdacBitrateChanged {
         kbps: u32,
     },

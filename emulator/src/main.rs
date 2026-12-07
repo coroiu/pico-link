@@ -41,10 +41,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pico_link_core::app::Event;
-use pico_link_core::platform::DisplaySurface;
-use pico_link_core::{run, App, DisplaySettings, ScreenBrightness};
+use pico_link_core::platform::{Clock, DisplaySurface, Platform};
+use pico_link_core::{run::Runner, App, DisplaySettings, ScreenBrightness};
 use emulator::art_preview::{ArtPreview, PreviewFrame};
 use emulator::desktop::HttpServer;
+use emulator::fake_voice::{FakeVoice, FAKE_VOICE_STATES};
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
 use emulator::panel_arg::panel_from_args;
 use minifb::{Window, WindowOptions};
@@ -63,6 +64,8 @@ struct Args {
     /// `--battery N`: headphone battery percent injected at startup.
     battery: Option<u8>,
     art_preview: Option<ArtPreview>,
+    /// `--voice STATE`: fake a connected headset with HD voice.
+    voice: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -98,7 +101,12 @@ fn parse_args() -> Args {
         eprintln!("{e}");
         std::process::exit(2);
     });
-    Args { headless, dump_png, frames, width, height, battery, art_preview }
+    let voice = raw.iter().position(|a| a == "--voice").and_then(|i| raw.get(i + 1)).cloned();
+    if voice.as_deref().is_some_and(|v| FakeVoice::from_name(v).is_none()) {
+        eprintln!("--voice takes {FAKE_VOICE_STATES}");
+        std::process::exit(2);
+    }
+    Args { headless, dump_png, frames, width, height, battery, art_preview, voice }
 }
 
 fn main() {
@@ -170,6 +178,11 @@ fn main() {
         app.handle_event(Event::BatteryChanged { percent: Some(percent) });
     }
 
+    let fake_voice = args.voice.as_deref().and_then(FakeVoice::from_name);
+    if let Some(fake) = &fake_voice {
+        fake.seed(&mut app);
+    }
+
     // The `PowerControl` capability, shared by both run modes the same way
     // any other capability field would be (only one branch below actually
     // moves it into a `HostPlatform`).
@@ -183,9 +196,9 @@ fn main() {
         // the loop stops.
         let surface_handle = surface.handle();
         let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, power);
-        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout);
+        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout, fake_voice);
     } else {
-        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout);
+        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout, fake_voice);
     }
 
     println!("Emulator closed.");
@@ -230,6 +243,32 @@ fn open_window(width: u32, height: u32) -> Rc<RefCell<Window>> {
     Rc::new(RefCell::new(window))
 }
 
+/// `pico_link_core::run`, plus the fake voice firmware between frames.
+fn run_with_fake<P: Platform>(
+    platform: &mut P,
+    app: &mut App,
+    idle_timeout: Option<Duration>,
+    deep_sleep_timeout: Option<Duration>,
+    mut fake: Option<FakeVoice>,
+    mut should_continue: impl FnMut() -> bool,
+) where
+    <P::Display as DisplaySurface>::Error: std::fmt::Debug,
+{
+    let mut runner = Runner::new(platform.clock().now(), idle_timeout, deep_sleep_timeout);
+    while should_continue() {
+        let frame_start = platform.clock().now();
+        if let Some(fake) = &mut fake {
+            fake.step(app, frame_start);
+        }
+        runner.step(platform, app, frame_start);
+        let elapsed = platform.clock().now().saturating_duration_since(frame_start);
+        if let Some(remaining) = FRAME_BUDGET.checked_sub(elapsed) {
+            platform.clock().sleep(remaining);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_headless(
     platform: &mut HostPlatform<SharedHeadlessSurface, HttpInput>,
     app: &mut App,
@@ -238,12 +277,13 @@ fn run_headless(
     args: &Args,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
+    fake: Option<FakeVoice>,
 ) {
     if let Some(path) = &args.dump_png {
         // Bounded run for automated/agent verification: N frames, then dump
         // and exit.
         let mut frame = 0u32;
-        run(platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || {
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fake, || {
             frame += 1;
             frame <= args.frames
         });
@@ -251,7 +291,7 @@ fn run_headless(
         println!("Wrote headless screenshot to {path} ({}x{}, {} frame(s))", args.width, args.height, args.frames);
     } else {
         println!("Headless mode running. Drive it over HTTP: POST /api/input (NavIntent JSON), GET /api/screenshot (PNG).");
-        run(platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || !shutdown_signal.load(Ordering::Relaxed));
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fake, || !shutdown_signal.load(Ordering::Relaxed));
     }
 }
 
@@ -263,6 +303,7 @@ fn run_windowed(
     power: RecordingPowerControl,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
+    fake: Option<FakeVoice>,
 ) {
     println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back)");
     println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
@@ -276,7 +317,7 @@ fn run_windowed(
     println!("Emulator started!");
 
     let window_for_should_continue = Rc::clone(&window);
-    run(&mut platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || {
+    run_with_fake(&mut platform, app, idle_timeout, deep_sleep_timeout, fake, || {
         window_for_should_continue.borrow().is_open() && !shutdown_signal.load(Ordering::Relaxed)
     });
 }

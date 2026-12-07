@@ -565,7 +565,7 @@ fn volume_percent_samples() -> Vec<(u8, u8)> {
 fn emit_constants() {
     let vol_samples = volume_percent_samples();
     let vol_json: Vec<String> = vol_samples.iter().map(|(level, pct)| std::format!("{{\"level\": {level}, \"percent\": {pct}}}")).collect();
-    let fault_key_labels: Vec<&str> = FaultKey::ALL.iter().map(|k| k.name()).collect();
+    let fault_key_labels: Vec<&str> = FaultKey::TELEMETRY.iter().map(|k| k.name()).collect();
 
     let json = std::format!(
         concat!(

@@ -7,5 +7,6 @@
 
 pub mod art_preview;
 pub mod desktop;
+pub mod fake_voice;
 pub mod platform;
 pub mod panel_arg;

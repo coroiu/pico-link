@@ -81,6 +81,9 @@ mod radio_fixtures;
 #[cfg(test)]
 mod telemetry_fixtures;
 mod ui_state;
+mod voice;
+#[cfg(test)]
+mod voice_tests;
 
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;
@@ -101,6 +104,8 @@ pub(crate) use screens::effects::{build_effects_list_screen, resolve_effect_name
 pub(crate) use screens::ldac_quality::LDAC_QUALITY_ADAPTIVE;
 pub(crate) use screens::settings::build_settings_screen;
 pub(crate) use screens::why_page::build_why_page_screen;
+pub use voice::{MicLevelSample, VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable, VOICE_BACK_GUARD};
+pub(crate) use voice::press_voice_button;
 pub use ui_state::{AbrFloorState, CushionPolicyState, DisplaySettingsState, HomeFace, WizardPhase};
 
 /// Floor applied to [`Widget::redraw_after`]'s returned [`Duration`]
@@ -1219,7 +1224,12 @@ impl App {
             // was not synced yet this frame -- see `Navigator::sync_top`'s
             // doc comment.
             self.navigator.sync_top(&ctx);
+            let was_on_status = self.on_home_status_face();
             self.navigator.dispatch(intent);
+            // Arms the voice button's back-mash guard (`VOICE_BACK_GUARD`).
+            if intent == NavIntent::Back && !was_on_status && self.on_home_status_face() {
+                self.model.borrow_mut().back_to_status_at = Some(ctx.now());
+            }
         }
         // The Settings screen/its pickers pick up a same-frame change to
         // `display_settings` themselves via `Widget::sync` (bead
@@ -1228,6 +1238,10 @@ impl App {
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
         self.dirty = true;
+    }
+
+    fn on_home_status_face(&self) -> bool {
+        self.navigator.depth() == 1 && *self.home_face.borrow() == HomeFace::Status
     }
 
     /// Whether [`App::render`] would draw something different from the
@@ -1278,7 +1292,7 @@ impl App {
         if self.idle_view_active {
             return self.render_idle_view(None);
         }
-        let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
+        let ctx = RenderCtx::at(Instant::from_micros(self.now_us)).with_mic_live(self.mic_live());
         self.navigator.sync_top(&ctx);
         let damage = self
             .navigator
