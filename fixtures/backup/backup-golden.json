@@ -1,6 +1,6 @@
 {
-  "wire_len": 315,
-  "crc32": 1930263739,
+  "wire_len": 316,
+  "crc32": 1087789083,
   "source_board": 1,
   "source_local_addr": "2C:CF:67:11:22:34",
   "fw_build": 4242,

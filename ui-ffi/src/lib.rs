@@ -797,6 +797,7 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     // frame (idempotent) so a Settings change or the boot load applies at once.
     let np_settings = ui.app.now_playing_settings();
     ui.idle.configure_view(np_settings.idle_view.delay(), np_settings.bright.permille());
+    ui.idle.set_view_preview(ui.app.view_bright_preview().map(pico_link_core::ViewBright::permille));
     ui.idle.set_playback(now, ui.app.idle_view_playback(now));
     // Re-read every frame: the saved level, or the picker's live preview.
     ui.idle.set_brightness(ui.app.effective_screen_brightness());
@@ -1448,14 +1449,16 @@ pub struct PlAbrFloorPayload {
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::NowPlayingSettingsLoaded`,
 /// and [`PlCommand`]'s payload when `tag == PlCommandTag::SetNowPlayingSettings`
-/// (bead pico-link-24wp.23): the NOW PLAYING settings group packed in ONE
-/// byte, exactly `pico_link_core::NowPlayingSettings::to_wire`/`from_wire`.
-/// C stores and returns it opaque (`PL:S:4`); `core` decodes it with
-/// per-field fallbacks, never a raw match here.
+/// (bead pico-link-24wp.23): the NOW PLAYING settings group packed in one
+/// byte (`pico_link_core::NowPlayingSettings::to_wire`/`from_wire`) plus the
+/// exact view brightness percent the byte has no room for (`0` = none stored,
+/// bead pico-link-9tr9). C stores and returns both opaque (`PL:S:4`,
+/// `PL:S:6`); `core` decodes them with fallbacks, never a raw match here.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PlNowPlayingSettingsPayload {
     pub packed: u8,
+    pub view_percent: u8,
 }
 
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
@@ -2908,10 +2911,10 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
         }
         PlEventTag::NowPlayingSettingsLoaded => {
             // SAFETY: `tag` says this union currently holds
-            // `now_playing_settings`, a plain `u8`; `core` falls back
-            // per-field on any value.
+            // `now_playing_settings`, two plain `u8`s; `core` falls back
+            // on any value.
             let payload = unsafe { event.payload.now_playing_settings };
-            Event::NowPlayingSettingsLoaded { packed: payload.packed }
+            Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent }
         }
         PlEventTag::ScreenBrightnessLoaded => {
             // SAFETY: `tag` says this union holds `screen_brightness`, a
@@ -3548,7 +3551,9 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
         return PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetNowPlayingSettings,
-            payload: PlCommandPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: settings.to_wire() } },
+            payload: PlCommandPayload {
+                now_playing_settings: PlNowPlayingSettingsPayload { packed: settings.to_wire(), view_percent: settings.bright.percent() },
+            },
         };
     }
     // Bead pico-link-3eic: the brightness save latch, same shape.
@@ -3877,7 +3882,7 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
 ///
 /// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
 /// prepared, `cap` is smaller than the image (never a partial write; the
-/// worst case is `BACKUP_MAX_LEN` = 1089 B, GET_INFO's `backup_max_len`), or
+/// worst case is `BACKUP_MAX_LEN` = 1090 B, GET_INFO's `backup_max_len`), or
 /// the image is the one this `PlUi` already handed back (same "returns 0
 /// when unchanged" contract as [`pl_ui_library`], keyed on
 /// `App::backup_seq`). Additive: a new symbol, no existing signature or
@@ -7641,7 +7646,7 @@ mod tests {
             assert_eq!(pl_ui_backlight_permille(ui), 209);
             np_start_playing(ui);
             run_until(ui, 1, 60);
-            assert_eq!(pl_ui_backlight_permille(ui), 52, "the idle view's 25% stays relative to the user level");
+            assert_eq!(pl_ui_backlight_permille(ui), 63, "the idle view's 30% stays relative to the user level");
             pl_ui_destroy(ui);
         }
     }
@@ -7658,7 +7663,7 @@ mod tests {
             run_until(ui, 29, 31);
             assert!((*ui).app.idle_view_active(), "view must own the panel after IDLE VIEW (30s default)");
             assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "content stays rendered");
-            assert_eq!(pl_ui_backlight_permille(ui), 250, "VIEW BRIGHT default");
+            assert_eq!(pl_ui_backlight_permille(ui), 300, "VIEW BRIGHT default");
             let out = (*ui).app.render();
             assert!(out.damage.size.width > 0, "the first view frame paints");
 
@@ -7666,7 +7671,7 @@ mod tests {
             assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
             run_until(ui, 31, 33);
             assert!((*ui).app.idle_view_active());
-            assert_eq!(pl_ui_backlight_permille(ui), 250);
+            assert_eq!(pl_ui_backlight_permille(ui), 300);
             pl_ui_destroy(ui);
         }
     }
@@ -7720,7 +7725,7 @@ mod tests {
             assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
             pl_ui_tick(ui, 94 * SEC);
             assert!((*ui).app.idle_view_active());
-            assert_eq!(pl_ui_backlight_permille(ui), 250);
+            assert_eq!(pl_ui_backlight_permille(ui), 300);
             pl_ui_destroy(ui);
         }
     }
@@ -7742,11 +7747,15 @@ mod tests {
     fn now_playing_settings_load_and_save_cross_the_seam() {
         let ui = new_ui();
         unsafe {
-            let loaded = pico_link_core::NowPlayingSettings { idle_view: pico_link_core::IdleViewDelay::Min2, ..Default::default() };
+            let loaded = pico_link_core::NowPlayingSettings {
+                idle_view: pico_link_core::IdleViewDelay::Min2,
+                bright: pico_link_core::ViewBright::P20,
+                ..Default::default()
+            };
             let event = PlEvent {
                 version: PL_EVENT_ABI_VERSION,
                 tag: PlEventTag::NowPlayingSettingsLoaded as u32,
-                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire() } },
+                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire(), view_percent: 20 } },
             };
             pl_ui_push_event(ui, event);
             assert_eq!(pl_ui_malformed_tag_count(ui), 0);
@@ -7759,6 +7768,7 @@ mod tests {
             let cmd = pl_ui_poll_command(ui);
             assert_eq!(cmd.tag as u32, PlCommandTag::SetNowPlayingSettings as u32);
             assert_eq!(cmd.payload.now_playing_settings.packed, picked.to_wire());
+            assert_eq!(cmd.payload.now_playing_settings.view_percent, 20);
             assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32);
             pl_ui_destroy(ui);
         }

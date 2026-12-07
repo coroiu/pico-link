@@ -156,6 +156,7 @@ typedef struct __attribute__((packed)) {
 // stores and moves the byte, never interprets it. Own version byte, same
 // independent-versioning discipline as PL:S:1/PL:S:2.
 #define PL_PERSIST_NP_SETTINGS_VERSION 1u
+#define PL_PERSIST_NP_VIEW_PERCENT_VERSION 1u
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
@@ -546,6 +547,8 @@ static uint8_t s_np_settings_pending_packed;
 static volatile bool s_np_settings_write_enqueued;
 static bool s_np_settings_loaded;
 static uint8_t s_np_settings;
+static uint8_t s_np_view_percent_pending;
+static uint8_t s_np_view_percent; // 0 = no PL:S:6 record
 static bool s_brightness_pending;
 static uint8_t s_brightness_pending_percent;
 static volatile bool s_brightness_write_enqueued;
@@ -700,6 +703,10 @@ void pl_persist_init(void) {
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_NP_SETTINGS, PL_PERSIST_NP_SETTINGS_VERSION, "np settings", &packed)) {
             s_np_settings_loaded = true;
             s_np_settings = packed;
+        }
+        uint8_t percent;
+        if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_NP_VIEW_PERCENT, PL_PERSIST_NP_VIEW_PERCENT_VERSION, "np view percent", &percent)) {
+            s_np_view_percent = percent;
         }
     }
 
@@ -2147,18 +2154,20 @@ void pl_persist_execute_pending_brightness_write(void) {
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.
-bool pl_persist_boot_np_settings(uint8_t *packed) {
+bool pl_persist_boot_np_settings(uint8_t *packed, uint8_t *view_percent) {
     if (!s_np_settings_loaded) {
         return false;
     }
     *packed = s_np_settings;
+    *view_percent = s_np_view_percent;
     return true;
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.
-void pl_persist_request_np_settings(uint8_t packed) {
+void pl_persist_request_np_settings(uint8_t packed, uint8_t view_percent) {
     uint32_t irq_state = save_and_disable_interrupts();
     s_np_settings_pending_packed = packed;
+    s_np_view_percent_pending = view_percent;
     s_np_settings_pending = true;
     restore_interrupts(irq_state);
 }
@@ -2173,13 +2182,16 @@ void pl_persist_execute_pending_np_settings_write(void) {
     uint8_t packed;
     uint32_t irq_state = save_and_disable_interrupts();
     packed = s_np_settings_pending_packed;
+    uint8_t view_percent = s_np_view_percent_pending;
     s_np_settings_pending = false;
     restore_interrupts(irq_state);
 
     pl_persist_store_u8_setting(PL_PERSIST_INDEX_NP_SETTINGS, PL_PERSIST_NP_SETTINGS_VERSION, packed);
+    pl_persist_store_u8_setting(PL_PERSIST_INDEX_NP_VIEW_PERCENT, PL_PERSIST_NP_VIEW_PERCENT_VERSION, view_percent);
     s_np_settings_loaded = true;
     s_np_settings = packed;
-    pl_log("persist: wrote np settings=0x%02x\r\n", (unsigned)packed);
+    s_np_view_percent = view_percent;
+    pl_log("persist: wrote np settings=0x%02x view=%u\r\n", (unsigned)packed, (unsigned)view_percent);
     s_np_settings_write_enqueued = false;
 }
 

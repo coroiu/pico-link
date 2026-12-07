@@ -2104,8 +2104,9 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             // itself; C has nothing to apply). Staged at once, written by
             // the pending-queue drain -- never deferred behind streaming.
             uint8_t packed = command.payload.now_playing_settings.packed;
-            pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x\r\n", (unsigned)packed);
-            pl_persist_request_np_settings(packed);
+            uint8_t view_percent = command.payload.now_playing_settings.view_percent;
+            pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x view=%u\r\n", (unsigned)packed, (unsigned)view_percent);
+            pl_persist_request_np_settings(packed, view_percent);
             pl_np_itf_note_settings(packed); // iface-7 wants_metadata flag; applied in the superloop
             break;
         }

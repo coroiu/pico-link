@@ -357,6 +357,7 @@ pub struct IdlePolicy {
     /// Idle-view delay (`None` = IDLE VIEW Off) and its backlight level.
     view_delay: Option<Duration>,
     view_permille: u16,
+    view_preview: Option<u16>,
     /// The user's global brightness; scales every level below.
     brightness: crate::power::ScreenBrightness,
     playback: ViewPlayback,
@@ -386,7 +387,8 @@ impl IdlePolicy {
             fault_wake_last: None,
             fault_wake_session_count: 0,
             view_delay: None,
-            view_permille: 250,
+            view_permille: crate::np_settings::ViewBright::P30.permille(),
+            view_preview: None,
             brightness: crate::power::ScreenBrightness::P100,
             playback: ViewPlayback::Absent,
             paused_since: None,
@@ -399,6 +401,12 @@ impl IdlePolicy {
     pub fn configure_view(&mut self, delay: Option<Duration>, permille: u16) {
         self.view_delay = delay;
         self.view_permille = permille;
+    }
+
+    /// While `Some`, a fully lit screen is driven at this view level instead
+    /// (the VIEW BRIGHT picker's preview). Idempotent; call once per frame.
+    pub fn set_view_preview(&mut self, permille: Option<u16>) {
+        self.view_preview = permille;
     }
 
     /// Reports what the now-playing model currently says. Call once per
@@ -431,7 +439,10 @@ impl IdlePolicy {
         let base = if self.power_state == PowerState::View {
             self.view_permille
         } else {
-            self.display_power().backlight_permille()
+            match (self.display_power(), self.view_preview) {
+                (DisplayPower::On, Some(preview)) => preview,
+                (power, _) => power.backlight_permille(),
+            }
         };
         self.brightness.scale(base)
     }
@@ -881,6 +892,7 @@ impl Runner {
             let _ = settings.save(platform.storage());
         }
         self.idle.set_brightness(app.effective_screen_brightness());
+        self.idle.set_view_preview(app.view_bright_preview().map(crate::np_settings::ViewBright::permille));
         if let Some(brightness) = app.take_screen_brightness_to_save() {
             let _ = brightness.save(platform.storage());
         }
@@ -2237,6 +2249,15 @@ mod idle_policy_tests {
         assert!(p.in_view());
         assert_eq!(p.backlight_permille(), 250);
         assert_eq!(p.display_power(), DisplayPower::Dim, "content stays visible, never Off");
+    }
+
+    #[test]
+    fn the_view_brightness_preview_replaces_the_lit_level_only() {
+        let (mut p, t0) = view_policy();
+        p.set_view_preview(Some(400));
+        assert_eq!(p.backlight_permille(), 400);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert_eq!(p.backlight_permille(), 0, "the screensaver still turns the panel off");
     }
 
     #[test]

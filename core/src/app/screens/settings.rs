@@ -303,6 +303,34 @@ fn build_brightness_picker_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> 
     build_picker_view_screen_focused(ScreenId::SettingsPicker(SettingsPickerKind::Brightness), "Brightness", focus, projection, on_pick)
 }
 
+/// The VIEW BRIGHT picker's options, brightest first.
+fn view_bright_options(current: ViewBright) -> (Vec<PickerOption>, Option<ListItemKey>) {
+    let options = ViewBright::ALL
+        .iter()
+        .map(|b| PickerOption { key: ListItemKey::from_u64(u64::from(b.percent())), label: String::from(b.label()), note: None, selectable: true, locked: false })
+        .collect();
+    (options, Some(ListItemKey::from_u64(u64::from(current.percent()))))
+}
+
+/// The NOW PLAYING page's VIEW BRIGHT picker: same preview/save behaviour as
+/// [`build_brightness_picker_screen`]
+/// ([`super::super::App::view_bright_preview`]).
+fn build_view_bright_picker_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
+    let focus = ListItemKey::from_u64(u64::from(state.borrow().np.bright.percent()));
+    let state_for_projection = Rc::clone(state);
+    let projection = move || view_bright_options(state_for_projection.borrow().np.bright);
+    let state_for_pick = Rc::clone(state);
+    let on_pick = move |key: ListItemKey| {
+        if let Some(bright) = u8::try_from(key.as_u64()).ok().and_then(ViewBright::from_percent) {
+            let mut s = state_for_pick.borrow_mut();
+            s.np.bright = bright;
+            s.np_save_pending = true;
+        }
+        Action::None
+    };
+    build_picker_view_screen_focused(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright), "View brightness", focus, projection, on_pick)
+}
+
 /// The Buffer (congestion-cushion) picker's two options (bead
 /// `pico-link-8pp1.2`, S4) -- see [`screensaver_mode_options`]'s doc
 /// comment for the shared-by-construction-and-projection reasoning. Only
@@ -417,6 +445,9 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
         }
         SettingsPickerKind::Brightness => {
             unreachable!("SettingsPickerKind::Brightness is built by build_brightness_picker_screen")
+        }
+        SettingsPickerKind::ViewBright => {
+            unreachable!("SettingsPickerKind::ViewBright is built by build_view_bright_picker_screen")
         }
         SettingsPickerKind::AbrFloor => {
             unreachable!("SettingsPickerKind::AbrFloor is built by build_abr_floor_picker_screen, never routed through build_settings_picker_screen")
@@ -746,7 +777,7 @@ fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRo
         FieldRow::action("HOME BLOCK").with_value(on_off(np.home_block), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
         FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
         style_row.with_key(NP_STYLE_KEY),
-        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_BRIGHT_KEY),
+        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_key(NP_BRIGHT_KEY),
         FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_ART_KEY),
         FieldRow::readonly("HELPER").with_value(helper, palette::TEXT_SECONDARY).with_key(NP_HELPER_KEY),
         FieldRow::readonly("LAST SEEN").with_value(last_seen, palette::TEXT_SECONDARY).with_key(NP_LAST_SEEN_KEY),
@@ -754,7 +785,7 @@ fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRo
 }
 
 fn np_key(np: NowPlayingSettings, helper: &str, last_seen: &str) -> PaintKey {
-    PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold_str(helper).fold_str(last_seen)
+    PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold(u64::from(np.bright.percent())).fold_str(helper).fold_str(last_seen)
 }
 
 fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
@@ -764,6 +795,7 @@ fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
 
 /// The NOW PLAYING sub-page: an `A` press on a setting row cycles it to its
 /// next value and stages a save (a user-initiated write, never deferred);
+/// VIEW BRIGHT opens a picker instead (ten levels);
 /// VIEW STYLE is inert while ALBUM ART is Off (both styles then draw the text
 /// layout); HELPER and LAST SEEN are read-only.
 pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>, model: &ModelHandle) -> Screen {
@@ -773,13 +805,16 @@ pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>
     let projection_key = np_key(np, &helper, last_seen);
     let state_for_activate = Rc::clone(state);
     let list = FieldList::new(rows).on_activate_key(move |key| {
+        if key == NP_BRIGHT_KEY {
+            let state = Rc::clone(&state_for_activate);
+            return Action::PushView(Box::new(move || build_view_bright_picker_screen(&state)));
+        }
         let mut s = state_for_activate.borrow_mut();
         let mut np = s.np;
         match key {
             NP_HOME_BLOCK_KEY => np.home_block = !np.home_block,
             NP_IDLE_VIEW_KEY => np.idle_view = next_of(&IdleViewDelay::ALL, np.idle_view),
             NP_STYLE_KEY if np.album_art => np.style = next_of(&ViewStyle::ALL, np.style),
-            NP_BRIGHT_KEY => np.bright = next_of(&ViewBright::ALL, np.bright),
             NP_ART_KEY => np.album_art = !np.album_art,
             _ => return Action::None,
         }
@@ -884,6 +919,24 @@ mod now_playing_page_tests {
     }
 
     #[test]
+    fn the_view_brightness_picker_previews_on_highlight_and_saves_only_on_select() {
+        use crate::ViewBright;
+        let mut app = App::new(240, 240);
+        open_np_page(&mut app);
+        assert_eq!(app.view_bright_preview(), None);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert_eq!(app.current_screen_title(), "View brightness");
+        assert_eq!(app.view_bright_preview(), Some(ViewBright::P30), "focus starts on the saved level");
+        app.handle_input(vec![NavIntent::Down]);
+        assert_eq!(app.view_bright_preview(), Some(ViewBright::P20));
+        assert!(app.take_now_playing_settings_to_save().is_none());
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.take_now_playing_settings_to_save().expect("saved").bright, ViewBright::P20);
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.view_bright_preview(), None, "leaving ends the preview");
+    }
+
+    #[test]
     fn view_style_is_inert_while_album_art_is_off() {
         let mut app = App::new(240, 240);
         app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..NowPlayingSettings::default() });
@@ -897,7 +950,7 @@ mod now_playing_page_tests {
     fn the_boot_load_applies_without_staging_a_save() {
         let mut app = App::new(240, 240);
         let loaded = NowPlayingSettings { idle_view: IdleViewDelay::Min5, ..NowPlayingSettings::default() };
-        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire() });
+        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire(), view_percent: loaded.bright.percent() });
         assert_eq!(app.now_playing_settings(), loaded);
         assert!(app.take_now_playing_settings_to_save().is_none(), "never re-save what was just loaded");
     }

@@ -65,6 +65,8 @@ pub(crate) const SECTION_DEVICES: u8 = 3;
 pub(crate) const KEY_DISPLAY: u8 = 1;
 pub(crate) const KEY_CUSHION: u8 = 2;
 pub(crate) const KEY_ABR_FLOOR: u8 = 3;
+/// Value: the packed byte, then the view brightness percent (older readers
+/// take the first byte only).
 pub(crate) const KEY_NP_SETTINGS: u8 = 4;
 /// Global screen brightness percent. Absent from older images (the
 /// destination keeps its own, 100 on a board that never set it).
@@ -76,10 +78,10 @@ pub(crate) const DEVICE_REC_LEN: usize = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1
 /// Device record flag bit0: a link key for this device existed on the source board.
 pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 
-/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+1, 2+1)
-/// + effects + devices. 1089 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
+/// + effects + devices. 1090 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 3 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -161,7 +163,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     push_setting(&mut settings, KEY_DISPLAY, &d);
     push_setting(&mut settings, KEY_CUSHION, &[src.cushion.to_wire()]);
     push_setting(&mut settings, KEY_ABR_FLOOR, &[src.abr_floor.to_wire()]);
-    push_setting(&mut settings, KEY_NP_SETTINGS, &[src.np.to_wire()]);
+    push_setting(&mut settings, KEY_NP_SETTINGS, &[src.np.to_wire(), src.np.bright.percent()]);
     push_setting(&mut settings, KEY_BRIGHTNESS, &[src.brightness.to_wire()]);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
@@ -378,7 +380,8 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 if n.to_wire() != v {
                     return Err(BackupError::InvalidSetting(key));
                 }
-                img.np = Some(n);
+                // The second byte (exact view brightness) is absent from older images.
+                img.np = Some(n.with_view_percent(value.get(1).copied().unwrap_or(0)));
             }
             KEY_BRIGHTNESS => {
                 let v = *value.first().ok_or(BackupError::Malformed)?;
