@@ -27,6 +27,9 @@
 // crashed board's panic record ("ep 01 was a[lready available]",
 // rp2040_usb.c:108) and in usb_descriptors.c's descriptor table.
 #define PL_EP_AUDIO_OUT 0x01u
+// The mic's isochronous IN endpoint -- bead pico-link-1q4u.11. Matches
+// EPNUM_MIC_IN in usb_descriptors.c.
+#define PL_EP_MIC_IN 0x86u
 
 // The re-arm deadline is ~1ms (audiod_xfer_cb only re-arms the ISO OUT
 // endpoint from inside tud_task()), not the ~4ms the 784-byte software
@@ -202,6 +205,10 @@ void pl_usb_sof_isr_sample(uint32_t frame_count) {
         }
         s_sof_last_pkt_count = pc;
     }
+
+    // Bead pico-link-1q4u.11: same instrument for the mic's ISO IN endpoint,
+    // read in this same true-ISR context. See usb_mic.h.
+    pl_usb_mic_sof_isr((usb_dpram->ep_buf_ctrl[PL_EP_MIC_IN & 0x0fu].in & USB_BUF_CTRL_AVAIL) != 0u);
 }
 
 // Bead pico-link-ycm2.7.1.1: s_sof_isr_count/s_last_sof_time_us increment
@@ -310,6 +317,15 @@ static void pl_usb_pump_worker_irq(void) {
         if (mutex_try_enter(&pl_usb_mutex, NULL)) {
             tud_task();
             mutex_exit(&pl_usb_mutex);
+        } else {
+            // Bead pico-link-1q4u.11: THE prime suspect for late mic frames.
+            // This run was pended by tud_event_hook_cb for a transfer
+            // completion; dropping it defers the ISO IN re-arm to the next
+            // 1 ms tick, i.e. past the host's next IN token. No retry is
+            // possible here -- this IRQ (0xC0) preempts every thread-context
+            // pl_usb_mutex holder, so re-pending would spin forever. Counted
+            // instead, and surfaced in MIC STATUS as fast_skips.
+            pl_usb_mic_note_fast_skip();
         }
         return;
     }

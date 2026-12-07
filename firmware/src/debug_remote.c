@@ -468,6 +468,22 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                         (int)mic.muted, (unsigned long)mic.opens, (unsigned long)mic.frames,
                         (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped
                     );
+                    // Bead pico-link-1q4u.11: the delivery half, on its own
+                    // slot so neither line can push the other out. Read it as
+                    // sof_open - got = frames the host polled for and did not
+                    // get; miss_unavail is the half that is OUR fault.
+                    pl_prio_publish(
+                        5,
+                        "micd sof=%lu ma=%lu mu=%lu l1=%lu l2=%lu gx=%lu p15=%lu p17=%lu f=%lu-%lu "
+                        "da=%lu ix=%lu fs=%lu",
+                        (unsigned long)mic.sof_open,
+                        (unsigned long)mic.sof_miss_avail, (unsigned long)mic.sof_miss_unavail,
+                        (unsigned long)mic.gap_late, (unsigned long)mic.gap_late2,
+                        (unsigned long)mic.gap_max_us, (unsigned long)mic.pkt15, (unsigned long)mic.pkt17,
+                        (unsigned long)mic.fill_min, (unsigned long)mic.fill_max,
+                        (unsigned long)mic.double_arm, (unsigned long)mic.inactive,
+                        (unsigned long)mic.fast_skips
+                    );
                 } else if (strcmp(s_line, "MEDIA PLAYPAUSE") == 0) {
                     // Bead pico-link-47z.2 (T2): exercises the USB HID half
                     // of media keys with NO Bluetooth/AVRCP involved -- see

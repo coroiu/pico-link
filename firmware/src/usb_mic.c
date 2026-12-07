@@ -39,6 +39,78 @@ static volatile int32_t s_gain_q15 = PL_MIC_GAIN_UNITY;
 static volatile uint32_t s_opens;
 static volatile uint32_t s_frames;
 
+// --- Bead pico-link-1q4u.11: delivery instrumentation ---------------------
+// WHY: Tess measured intermittent capture on 29bff44 with underruns/trimmed/
+// dropped all 0 (n=5 recordings, 20 s each). Re-deriving from her WAVs: in
+// every broken recording EVERY zero-run ends exactly on a 512-sample boundary
+// (n=207/212/202/207, 100%), the 1 kHz tone resumes EXACTLY in phase across
+// the zero fill, and run lengths are 1..47 samples and CONSTANT for seconds at
+// a time. So macOS is zero-filling the tail of its own 32 ms HAL buffer and no
+// device sample is lost -- the device's packets are arriving LATE relative to
+// the host's read deadline, in multi-second episodes. Nothing in this firmware
+// could see that. These counters can. Reset on every open.
+#define PL_MIC_EP_IDX 13u // ((0x86 & 0x0f) << 1) | 1 -- rp2040_usb.c patch arrays
+extern volatile unsigned int pl_ep_double_arm_count[32];
+extern volatile unsigned int pl_ep_inactive_xfer_count[32];
+
+static volatile uint32_t s_sof_open;
+static volatile uint32_t s_sof_got;
+static volatile uint32_t s_sof_miss_avail;
+static volatile uint32_t s_sof_miss_unavail;
+static volatile uint32_t s_sof_last_frames;
+static volatile uint32_t s_gap_late;
+static volatile uint32_t s_gap_late2;
+static volatile uint32_t s_gap_max_us;
+static volatile uint32_t s_pkt15;
+static volatile uint32_t s_pkt17;
+static volatile uint32_t s_fill_min;
+static volatile uint32_t s_fill_max;
+static volatile uint32_t s_fast_skips;
+static volatile uint32_t s_da_base; // pl_ep_double_arm_count[13] at open
+static volatile uint32_t s_ix_base; // pl_ep_inactive_xfer_count[13] at open
+static uint64_t s_last_load_us;
+
+static void mic_counters_reset(void) {
+    s_sof_open = 0;
+    s_sof_got = 0;
+    s_sof_miss_avail = 0;
+    s_sof_miss_unavail = 0;
+    s_sof_last_frames = s_frames;
+    s_gap_late = 0;
+    s_gap_late2 = 0;
+    s_gap_max_us = 0;
+    s_pkt15 = 0;
+    s_pkt17 = 0;
+    s_fill_min = 0xffffffffu;
+    s_fill_max = 0;
+    s_fast_skips = 0;
+    s_da_base = pl_ep_double_arm_count[PL_MIC_EP_IDX];
+    s_ix_base = pl_ep_inactive_xfer_count[PL_MIC_EP_IDX];
+    s_last_load_us = 0;
+}
+
+void pl_usb_mic_sof_isr(bool ep_in_armed) {
+    if (!s_open) {
+        return;
+    }
+    s_sof_open++;
+    uint32_t f = s_frames;
+    if (f != s_sof_last_frames) {
+        s_sof_got++;
+    } else if (ep_in_armed) {
+        s_sof_miss_avail++;
+    } else {
+        s_sof_miss_unavail++;
+    }
+    s_sof_last_frames = f;
+}
+
+void pl_usb_mic_note_fast_skip(void) {
+    if (s_open) {
+        s_fast_skips++;
+    }
+}
+
 #ifdef PL_DEBUG_REMOTE
 static volatile uint32_t s_tone_hz;
 static uint64_t s_tone_t0_us; // 0 = restart the time base
@@ -80,6 +152,20 @@ void pl_usb_mic_stats(PlUsbMicStats *out) {
         .dropped = s_ring.dropped,
         .open = pl_usb_mic_open(),
         .muted = (s_mute[0] || s_mute[1]),
+        .sof_open = s_sof_open,
+        .sof_got = s_sof_got,
+        .sof_miss_avail = s_sof_miss_avail,
+        .sof_miss_unavail = s_sof_miss_unavail,
+        .gap_late = s_gap_late,
+        .gap_late2 = s_gap_late2,
+        .gap_max_us = s_gap_max_us,
+        .pkt15 = s_pkt15,
+        .pkt17 = s_pkt17,
+        .fill_min = (s_fill_min == 0xffffffffu) ? 0u : s_fill_min,
+        .fill_max = s_fill_max,
+        .double_arm = pl_ep_double_arm_count[PL_MIC_EP_IDX] - s_da_base,
+        .inactive = pl_ep_inactive_xfer_count[PL_MIC_EP_IDX] - s_ix_base,
+        .fast_skips = s_fast_skips,
     };
 }
 
@@ -93,6 +179,10 @@ void pl_usb_mic_set_alt(uint8_t alt) {
     s_open = (alt != 0);
     if (alt != 0) {
         s_opens++;
+        s_ring.underruns = 0;
+        s_ring.trimmed = 0;
+        s_ring.dropped = 0;
+        mic_counters_reset();
     }
 }
 
@@ -146,8 +236,39 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
     if (func_id != PL_MIC_FUNC) {
         return true;
     }
+    // Bead pico-link-1q4u.11: the gap between consecutive loads IS the
+    // delivery instrument. One load per 1 ms USB frame is the healthy case, so
+    // a gap over ~1.5 ms means a frame went by with nothing armed.
+    uint64_t now = time_us_64();
+    if (s_last_load_us != 0) {
+        uint32_t gap = (uint32_t)(now - s_last_load_us);
+        if (gap > s_gap_max_us) {
+            s_gap_max_us = gap;
+        }
+        if (gap > 2500u) {
+            s_gap_late2++;
+        } else if (gap > 1500u) {
+            s_gap_late++;
+        }
+    }
+    s_last_load_us = now;
+
+    uint32_t fill = atomic_load_explicit(&s_ring.head, memory_order_relaxed) -
+                    atomic_load_explicit(&s_ring.tail, memory_order_relaxed);
+    if (fill < s_fill_min) {
+        s_fill_min = fill;
+    }
+    if (fill > s_fill_max) {
+        s_fill_max = fill;
+    }
+
     int16_t frame[PL_MIC_FRAME_MAX];
     size_t n = pl_mic_ring_pull_frame(&s_ring, frame);
+    if (n == PL_MIC_FRAME_NOMINAL - 1u) {
+        s_pkt15++;
+    } else if (n == PL_MIC_FRAME_NOMINAL + 1u) {
+        s_pkt17++;
+    }
     pl_mic_apply_gain(frame, n, s_gain_q15);
     (void)tud_audio_n_write(PL_MIC_FUNC, frame, (uint16_t)(n * sizeof(frame[0])));
     s_frames++;
@@ -244,6 +365,13 @@ void pl_usb_mic_bus_reset(void) {
 }
 
 void pl_usb_mic_tick(void) {
+}
+
+void pl_usb_mic_sof_isr(bool ep_in_armed) {
+    (void)ep_in_armed;
+}
+
+void pl_usb_mic_note_fast_skip(void) {
 }
 
 #ifdef PL_DEBUG_REMOTE
