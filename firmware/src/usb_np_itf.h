@@ -25,7 +25,7 @@
 // ART_END put must not overtake the chunks that preceded it, which is why puts
 // and chunks share one ring instead of two.
 //
-// ART BUFFERS: two PSRAM regions (PL_PSRAM_ART0/ART1, 153,600 B each) owned by
+// ART BUFFERS: two PSRAM regions (PL_PSRAM_ART0/ART1, 230,400 B each) owned by
 // C. One is DISPLAYED (core reads it through the view from
 // pl_ui_np_art_committed), the other is the receive buffer, written only by
 // pl_ui_np_art_chunk from the poll. After core returns ART_COMMITTED the poll
@@ -33,11 +33,12 @@
 // pointer; core drops its previous view inside that put call, so the old
 // displayed buffer is free to become the next receive buffer.
 //
-// PIXEL FORMAT: RGB565, one u16 per pixel, row-major, stored LITTLE-ENDIAN in
-// memory, i.e. exactly the CPU-native in-memory form of core's framebuffer
-// (FrameBuffer565::as_raw_u16, which st7789.c byte-swaps on the way out) and
-// what core reads (`&[u16]` over the displayed buffer). On the wire that is
-// low byte first, which is np_send.py's and the helper's default.
+// PIXEL FORMATS (art_format, row-major, no padding; core says which one a
+// committed image is via PlNpAction.format):
+//   1 RGB565  one u16 per pixel, stored LITTLE-ENDIAN in memory, i.e. exactly
+//             the CPU-native form of core's framebuffer
+//             (FrameBuffer565::as_raw_u16). On the wire low byte first.
+//   2 RGB888  bytes R, G, B per pixel.
 //
 // NO PSRAM: pl_psram_ok() false means no art capability. core's wanted size
 // stays None (status art 0x0, flags bit1 clear): poll tells core the board is not
@@ -60,7 +61,7 @@ struct PlUi;
 #define PL_NP_PUT_MIN_LEN    4
 #define PL_NP_PUT_MAX_LEN    512
 #define PL_NP_ART_CHUNK_LEN  2048
-#define PL_NP_STATUS_LEN     58
+#define PL_NP_STATUS_LEN     60
 #define PL_NP_RING_SLOTS     4
 
 // Class driver for ITF_NUM_NOWPLAYING, for usbd_app_driver_get_cb (usb_reset.c).

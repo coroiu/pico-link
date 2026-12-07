@@ -308,11 +308,11 @@ mod tests {
     fn device_status_matches_decoder() {
         let mut m = np::NowPlaying::new();
         m.set_art_wanted(Some(np::ArtWanted { w: 240, h: 240 })).unwrap();
-        let inp = np::StatusInputs { boot_id: 77, status_rev: 3, face_w: 240, face_h: 240, wants_metadata: true, paused_dim: false, helper_present: false };
+        let inp = np::StatusInputs { boot_id: 77, status_rev: 3, face_w: 240, face_h: 240, wants_metadata: true, paused_dim: false, helper_present: false, art666: false };
         let mut out = [0u8; np::STATUS_LEN];
         m.encode_status(&inp, &mut out);
         let s = Status::decode(&out).unwrap();
-        assert_eq!((s.boot_id, s.art_w, s.art_h, s.art_max_bytes), (77, 240, 240, 115_200));
+        assert_eq!((s.boot_id, s.art_w, s.art_h, s.art_max_bytes), (77, 240, 240, 172_800));
         assert!(s.wants_art && s.wants_metadata);
     }
 }

@@ -16,6 +16,7 @@ Usage:
   np_send.py --status [--dry-run]
   np_send.py --track "Title" "Artist" [--duration S --position S --state playing]
   np_send.py --art cover.png [--track ...]   # reads status for art_w/h, converts
+  np_send.py --art cover.png --art-format 888|565   # default auto: device's preference
   np_send.py --clear [--reason 0|1|2]
   np_send.py --heartbeat 10                  # 1 Hz STATE for 10 s
   np_send.py --demo
@@ -41,7 +42,9 @@ BM_IN = 0xA1  # device-to-host | class | interface
 
 NP_PROTO = 1
 MSG_HELLO, MSG_TRACK, MSG_STATE, MSG_ART_BEGIN, MSG_ART_END, MSG_ART_NONE, MSG_CLEAR = range(1, 8)
-STATUS_LEN = 58
+STATUS_LEN = 58  # the minimum (old firmware); 60 adds the art format fields
+STATUS_READ_LEN = 128  # the device answers min(wLength, len)
+FMT_RGB565, FMT_RGB888 = 1, 2
 MAX_TEXT = 128
 POS_UNKNOWN = 0xFFFFFFFF
 PLAY_STATES = {"none": 0, "stopped": 1, "playing": 2, "paused": 3}
@@ -103,7 +106,8 @@ def decode_status(b: bytes) -> dict:
     (proto, _r, ln, boot_id, rev, mask, fw, fh, charset, flags, aw, ah, afmt, maxtext, chunk_len,
      art_max, art_req_seq, have_id, xfer, rx_state, rx_err, done, total, seen, rejects, last_err,
      _r2, lease, hb) = struct.unpack_from("<BBHIHIHHBBHHBBHIHIHBBHHIHBBHH", b)
-    return dict(np_proto=proto, len=ln, boot_id=boot_id, status_rev=rev, msg_mask=mask, face=(fw, fh),
+    pref, mask_f = (b[58], b[59]) if ln >= 60 and len(b) >= 60 else (None, None)
+    return dict(art_format_pref=pref, art_formats_mask=mask_f, np_proto=proto, len=ln, boot_id=boot_id, status_rev=rev, msg_mask=mask, face=(fw, fh),
                 charset=charset, flags=flags, art=(aw, ah), art_format=afmt, max_text_bytes=maxtext,
                 chunk_len=chunk_len, art_max_bytes=art_max, art_req_seq=art_req_seq,
                 art_have_track_id=have_id, rx_xfer_id=xfer, rx_state=rx_state, rx_error=rx_err,
@@ -120,6 +124,8 @@ def format_status(s: dict) -> str:
         f"np_proto {s['np_proto']}  len {s['len']}  boot_id {s['boot_id']:#010x}  status_rev {s['status_rev']}",
         f"msg_mask {s['msg_mask']:#x}  face {s['face'][0]}x{s['face'][1]}  charset {s['charset']}  flags {s['flags']:#x} [{' '.join(flags)}]",
         f"art {s['art'][0]}x{s['art'][1]} fmt {s['art_format']}  max_text {s['max_text_bytes']}  chunk_len {s['chunk_len']}  art_max_bytes {s['art_max_bytes']}  art_req_seq {s['art_req_seq']}",
+        "art_format_pref -  art_formats_mask - (old firmware)" if s["art_format_pref"] is None
+        else f"art_format_pref {s['art_format_pref']}  art_formats_mask {s['art_formats_mask']:#x}",
         f"art_have_track_id {s['art_have_track_id']}  track_id_seen {s['track_id_seen']}",
         f"rx xfer {s['rx_xfer_id']} state {rx} err {err(s['rx_error'])} chunks {s['rx_chunks'][0]}/{s['rx_chunks'][1]}",
         f"put_rejects {s['put_rejects']}  last_put_error {err(s['last_put_error'])}  lease {s['lease_ms']} ms  heartbeat {s['heartbeat_ms']} ms",
@@ -137,7 +143,14 @@ def rgb565_bytes(img, byteorder: str = "little") -> bytes:
     return bytes(out)
 
 
-def load_art(path: str, w: int, h: int, byteorder: str) -> bytes:
+def choose_art_format(status: dict, requested: str = "auto") -> int:
+    """auto = the device's preference, else the legacy offset-24 format."""
+    if requested != "auto":
+        return {"565": FMT_RGB565, "888": FMT_RGB888}[requested]
+    return status["art_format_pref"] or status["art_format"] or FMT_RGB565
+
+
+def load_art(path: str, w: int, h: int, byteorder: str, fmt: int = FMT_RGB565) -> bytes:
     try:
         from PIL import Image
     except ImportError:
@@ -152,7 +165,10 @@ def load_art(path: str, w: int, h: int, byteorder: str) -> bytes:
         nw = int(sh * want); img = img.crop(((sw - nw) // 2, 0, (sw - nw) // 2 + nw, sh))
     else:
         nh = int(sw / want); img = img.crop((0, (sh - nh) // 2, sw, (sh - nh) // 2 + nh))
-    return rgb565_bytes(img.resize((w, h), Image.LANCZOS), byteorder)
+    img = img.resize((w, h), Image.LANCZOS)
+    if fmt == FMT_RGB888:
+        return img.tobytes()  # R, G, B per pixel
+    return rgb565_bytes(img, byteorder)
 
 
 # --- selftest ----------------------------------------------------------------
@@ -207,6 +223,10 @@ def selftest() -> int:
         "put-state-playing": enc_state(1, 2, 1000, 5000, 200000),
         "put-state-paused": enc_state(1, 3, 0, 5000, 200000),
         "put-art-begin": enc_art_begin(1, 9, 160, 160, 1),
+        "put-art-begin-888": enc_art_begin(1, 9, 160, 160, 2),
+        "reject-art-format-0": enc_art_begin(1, 9, 160, 160, 0),
+        "reject-art-format-3": enc_art_begin(1, 9, 160, 160, 3),
+        "reject-art-size-888": enc_art_begin(1, 9, 240, 240, 2),
         "put-art-end": enc_art_end(9),
         "put-art-none": enc_art_none(1),
         "put-clear": enc_clear(0),
@@ -222,8 +242,15 @@ def selftest() -> int:
     exp = dict(np_proto=1, len=58, art=(160, 160), chunk_len=2048, lease_ms=3000, heartbeat_ms=1000, max_text_bytes=128, face=(320, 240))
     sok = all(st[k] == v for k, v in exp.items())
     bad += not sok
-    print(f"{'ok  ' if sok else 'FAIL'} status-v1 decode")
-    print(format_status(st))
+    sok = sok and st["art_format_pref"] is None and choose_art_format(st) == FMT_RGB565
+    print(f"{'ok  ' if sok else 'FAIL'} status-v1 decode (old firmware: 565)")
+    v2 = decode_status((FIXTURE_DIR / "status-v2.bin").read_bytes())
+    exp2 = dict(len=60, art=(160, 160), art_format=1, art_format_pref=2, art_formats_mask=0b110, art_max_bytes=230400)
+    ok2 = all(v2[k] == v for k, v in exp2.items()) and choose_art_format(v2) == FMT_RGB888 \
+        and choose_art_format(v2, "565") == FMT_RGB565
+    bad += not ok2
+    print(f"{'ok  ' if ok2 else 'FAIL'} status-v2 decode")
+    print(format_status(v2))
     # errors fixtures are device-side rejects; just confirm they exist and the encoder can't make them by accident
     errs = sorted(p.name for p in FIXTURE_DIR.glob("err-*.bin"))
     print(f"(info) {len(errs)} err-*.bin fixtures present; device-reject cases, not produced by this encoder")
@@ -236,11 +263,11 @@ def selftest() -> int:
 
 
 class Dry:
-    """Prints the control transfers; GET_STATUS answers with the status-v1 fixture."""
+    """Prints the control transfers; GET_STATUS answers with the status-v2 fixture."""
 
     def get_status(self) -> bytes:
-        print(f"CTRL IN  bm={BM_IN:#04x} bReq={REQ_GET_STATUS:#04x} wValue=0 wIndex={ITF_NUM_NOWPLAYING} wLength={STATUS_LEN}")
-        return (FIXTURE_DIR / "status-v1.bin").read_bytes()
+        print(f"CTRL IN  bm={BM_IN:#04x} bReq={REQ_GET_STATUS:#04x} wValue=0 wIndex={ITF_NUM_NOWPLAYING} wLength={STATUS_READ_LEN}")
+        return (FIXTURE_DIR / "status-v2.bin").read_bytes()
 
     def put(self, data: bytes) -> None:
         print(f"CTRL OUT bm={BM_OUT:#04x} bReq={REQ_PUT:#04x} wValue=0 wIndex={ITF_NUM_NOWPLAYING} len={len(data)} data={data.hex()}")
@@ -267,7 +294,7 @@ class Usb:
             sys.exit(f"device {vid:#06x}:{pid:#06x} not found")
 
     def get_status(self) -> bytes:
-        return bytes(self.dev.ctrl_transfer(BM_IN, REQ_GET_STATUS, 0, ITF_NUM_NOWPLAYING, STATUS_LEN, timeout=1000))
+        return bytes(self.dev.ctrl_transfer(BM_IN, REQ_GET_STATUS, 0, ITF_NUM_NOWPLAYING, STATUS_READ_LEN, timeout=1000))
 
     def put(self, data: bytes) -> None:
         self.dev.ctrl_transfer(BM_OUT, REQ_PUT, 0, ITF_NUM_NOWPLAYING, data, timeout=1000)
@@ -276,16 +303,18 @@ class Usb:
         self.dev.ctrl_transfer(BM_OUT, REQ_ART_CHUNK, idx, ITF_NUM_NOWPLAYING, data, timeout=1000)
 
 
-def send_art(t, path: str, track_id: int, xfer_id: int, byteorder: str, dry: bool) -> None:
+def send_art(t, path: str, track_id: int, xfer_id: int, byteorder: str, dry: bool, requested: str = "auto") -> None:
     st = decode_status(t.get_status())
     w, h = st["art"]
     if (w, h) == (0, 0):
         print("device wants no art (art 0x0); sending ART_NONE")
         t.put(enc_art_none(track_id))
         return
-    data = load_art(path, w, h, byteorder)
+    fmt = choose_art_format(st, requested)
+    data = load_art(path, w, h, byteorder, fmt)
     n = st["chunk_len"]
-    t.put(enc_art_begin(track_id, xfer_id, w, h, st["art_format"] or 1))
+    print(f"art {w}x{h} format {fmt} ({len(data)} B, {(len(data) + n - 1) // n} chunks)")
+    t.put(enc_art_begin(track_id, xfer_id, w, h, fmt))
     if not dry:
         for _ in range(50):  # poll until receiving/rejected
             s = decode_status(t.get_status())
@@ -319,6 +348,8 @@ def main() -> int:
     ap.add_argument("--state", choices=["playing", "paused", "stopped"], default="playing")
     ap.add_argument("--track-id", type=int, default=None, help="default: derived from time")
     ap.add_argument("--art", metavar="FILE")
+    ap.add_argument("--art-format", choices=["auto", "565", "888"], default="auto",
+                    help="auto = the device's preference (565 on old firmware)")
     ap.add_argument("--art-byteorder", choices=["little", "big"], default="little",
                     help="RGB565 u16 byte order (device reads &[u16]; little matches Cortex-M)")
     ap.add_argument("--clear", action="store_true")
@@ -356,7 +387,7 @@ def main() -> int:
         t.put(enc_track(tid, 1 if a.art else 0, *a.track))
         t.put(state_msg(tid, a.position, a.duration))
     if a.art:
-        send_art(t, a.art, tid, 1, a.art_byteorder, a.dry_run)
+        send_art(t, a.art, tid, 1, a.art_byteorder, a.dry_run, a.art_format)
     if a.heartbeat:
         pos = a.position
         for i in range(a.heartbeat):

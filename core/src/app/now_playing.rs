@@ -12,6 +12,7 @@
 //! blank or substituted) is *absent*, and the artist moves up into the title
 //! line (see [`NowPlaying::lines`]).
 
+use crate::render::art_layer::ArtFormat;
 use crate::render::Instant;
 use core::time::Duration;
 
@@ -21,9 +22,14 @@ pub const MAX_HOST_NAME_BYTES: usize = 32;
 pub const MAX_PUT_LEN: usize = 512;
 pub const HEADER_LEN: usize = 4;
 pub const ART_CHUNK_LEN: usize = 2048;
-pub const MAX_ART_BYTES: usize = 153_600;
-pub const MAX_ART_CHUNKS: usize = MAX_ART_BYTES / ART_CHUNK_LEN; // 75
-pub const ART_FORMAT_RGB565: u8 = 1;
+/// The largest image of any accepted format: 320x240 RGB888.
+pub const MAX_ART_BYTES: usize = 230_400;
+pub const MAX_ART_CHUNKS: usize = MAX_ART_BYTES.div_ceil(ART_CHUNK_LEN); // 113
+const ART_BITMAP_WORDS: usize = MAX_ART_CHUNKS.div_ceil(32);
+pub const ART_FORMAT_RGB565: u8 = ArtFormat::Rgb565 as u8;
+pub const ART_FORMAT_RGB888: u8 = ArtFormat::Rgb888 as u8;
+/// Status `art_formats_mask`: bit N = `art_format` N accepted.
+pub const ART_FORMATS_MASK: u8 = (1 << ART_FORMAT_RGB565) | (1 << ART_FORMAT_RGB888);
 pub const POSITION_UNKNOWN: u32 = 0xFFFF_FFFF;
 /// Device-dictated helper lease (protocol sec 7).
 pub const HELPER_LEASE: Duration = Duration::from_millis(3000);
@@ -46,8 +52,9 @@ pub const RX_COMMITTED: u8 = 2;
 pub const RX_REJECTED: u8 = 3;
 pub const RX_ABORTED: u8 = 4;
 
-/// Length of the `NP_GET_STATUS` snapshot (protocol sec 4).
-pub const STATUS_LEN: usize = 58;
+/// Length of the `NP_GET_STATUS` snapshot (protocol sec 4). Append-only
+/// within np_proto 1: bytes 58 and 59 are the art format fields.
+pub const STATUS_LEN: usize = 60;
 /// Byte range of `status_rev` inside the snapshot (excluded from change compare).
 pub const STATUS_REV_RANGE: core::ops::Range<usize> = 8..10;
 /// `msg_mask`: bit N = `NP_PUT` msg N supported (msgs 1..=7).
@@ -66,6 +73,8 @@ pub struct StatusInputs {
     pub wants_metadata: bool,
     pub paused_dim: bool,
     pub helper_present: bool,
+    /// The panel shows 18-bit art, so RGB888 is worth sending.
+    pub art666: bool,
 }
 
 /// Wire error codes (protocol sec 8); `code()` is the on-wire value.
@@ -325,7 +334,7 @@ pub enum NpAction {
     None,
     OpenRx { xfer_id: u16, total_len: u32 },
     AbortRx,
-    ArtCommitted { xfer_id: u16, w: u16, h: u16, len: u32 },
+    ArtCommitted { xfer_id: u16, w: u16, h: u16, format: ArtFormat, len: u32 },
 }
 
 /// The one art size the active style wants (protocol sec 4, `art_w`/`art_h`).
@@ -336,11 +345,12 @@ pub struct ArtWanted {
 }
 
 impl ArtWanted {
-    /// Total bytes (RGB565), or `None` if zero-sized or over [`MAX_ART_BYTES`].
+    /// Total bytes in `format`, or `None` if zero-sized or over
+    /// [`MAX_ART_BYTES`].
     #[must_use]
-    pub fn total_len(self) -> Option<u32> {
-        let n = u32::from(self.w) * u32::from(self.h) * 2;
-        (n != 0 && n as usize <= MAX_ART_BYTES).then_some(n)
+    pub fn total_len(self, format: ArtFormat) -> Option<u32> {
+        let n = u64::from(self.w) * u64::from(self.h) * format.bytes_per_pixel() as u64;
+        u32::try_from(n).ok().filter(|&n| n != 0 && n as usize <= MAX_ART_BYTES)
     }
 }
 
@@ -356,9 +366,10 @@ struct Rx {
     xfer_id: u16,
     w: u16,
     h: u16,
+    format: ArtFormat,
     total_len: u32,
     chunks_total: u16,
-    bitmap: [u32; 3],
+    bitmap: [u32; ART_BITMAP_WORDS],
 }
 
 impl Rx {
@@ -372,6 +383,7 @@ pub struct ReadyArt {
     pub xfer_id: u16,
     pub w: u16,
     pub h: u16,
+    pub format: ArtFormat,
     pub len: u32,
 }
 
@@ -456,7 +468,8 @@ impl NowPlaying {
     /// [`NpError::ArtSizeMismatch`] for a zero/oversized request.
     pub fn set_art_wanted(&mut self, wanted: Option<ArtWanted>) -> Result<NpAction, NpError> {
         if let Some(w) = wanted {
-            w.total_len().ok_or(NpError::ArtSizeMismatch)?;
+            // Every accepted format must fit; RGB888 is the largest.
+            w.total_len(ArtFormat::Rgb888).ok_or(NpError::ArtSizeMismatch)?;
         }
         if self.wanted != wanted {
             self.art_req_seq = self.art_req_seq.wrapping_add(1);
@@ -499,7 +512,7 @@ impl NowPlaying {
         out[24] = if self.wanted.is_some() { ART_FORMAT_RGB565 } else { 0 };
         out[25] = MAX_TEXT_BYTES as u8;
         u16le(out, 26, ART_CHUNK_LEN as u16);
-        let cap = (u32::from(inp.face_w) * u32::from(inp.face_h) * 2).min(MAX_ART_BYTES as u32);
+        let cap = (u32::from(inp.face_w) * u32::from(inp.face_h) * 3).min(MAX_ART_BYTES as u32);
         u32le(out, 28, cap);
         u16le(out, 32, self.art_req_seq);
         u32le(out, 34, if self.ready.is_some() { self.track.map_or(0, |t| t.id) } else { 0 });
@@ -513,6 +526,13 @@ impl NowPlaying {
         out[52] = self.last_put_error;
         u16le(out, 54, HELPER_LEASE.as_millis() as u16);
         u16le(out, 56, 1000);
+        // Offset 24 stays RGB565 for helpers that know nothing past byte 57.
+        out[58] = match (self.wanted, inp.art666) {
+            (None, _) => 0,
+            (Some(_), true) => ART_FORMAT_RGB888,
+            (Some(_), false) => ART_FORMAT_RGB565,
+        };
+        out[59] = ART_FORMATS_MASK;
     }
 
     /// Stamps the helper lease for any iface-7 SETUP (including status reads).
@@ -812,16 +832,21 @@ impl NowPlaying {
             return Err(NpError::NotCurrentTrack);
         }
         let wanted = self.wanted.ok_or(NpError::ArtNotWanted)?;
-        let total_len = wanted.total_len().ok_or(NpError::ArtNotWanted)?;
-        if (w, h) != (wanted.w, wanted.h) || format != ART_FORMAT_RGB565 {
+        let format = match format {
+            ART_FORMAT_RGB565 => ArtFormat::Rgb565,
+            ART_FORMAT_RGB888 => ArtFormat::Rgb888,
+            _ => return Err(NpError::ArtSizeMismatch),
+        };
+        if (w, h) != (wanted.w, wanted.h) {
             return Err(NpError::ArtSizeMismatch);
         }
+        let total_len = wanted.total_len(format).ok_or(NpError::ArtSizeMismatch)?;
         // A new BEGIN aborts any open receive; displayed art stays.
         let chunks_total = u16::try_from((total_len as usize).div_ceil(ART_CHUNK_LEN)).unwrap_or(u16::MAX);
         if usize::from(chunks_total) > MAX_ART_CHUNKS {
             return Err(NpError::ArtSizeMismatch);
         }
-        self.rx = Some(Rx { xfer_id, w, h, total_len, chunks_total, bitmap: [0; 3] });
+        self.rx = Some(Rx { xfer_id, w, h, format, total_len, chunks_total, bitmap: [0; ART_BITMAP_WORDS] });
         self.rx_state = RX_RECEIVING;
         self.last_chunks = (0, chunks_total);
         if let Some(t) = &mut self.track {
@@ -842,8 +867,8 @@ impl NowPlaying {
         }
         self.rx = None;
         self.rx_state = RX_COMMITTED;
-        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, len: rx.total_len });
-        Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, len: rx.total_len })
+        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len });
+        Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len })
     }
 
     /// Account one `NP_ART_CHUNK` (the pixels live in C's buffer). Same

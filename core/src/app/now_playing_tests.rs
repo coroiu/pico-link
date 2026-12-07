@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use std::{env, fs, path::Path};
 
 use super::now_playing::*;
+use crate::render::art_layer::ArtFormat;
 use crate::render::Instant;
 
 fn t(ms: u64) -> Instant {
@@ -89,12 +90,13 @@ fn check(name: &str, bytes: &[u8]) {
 
 #[test]
 fn fixtures_valid_messages_decode_and_match_disk() {
-    let ok: [(&str, Vec<u8>); 9] = [
+    let ok: [(&str, Vec<u8>); 10] = [
         ("put-hello.bin", hello(0xDEAD_BEEF, "Mac")),
         ("put-track.bin", track(1, 1, b"Song", b"Band")),
         ("put-state-playing.bin", state(1, 2, 1000, 5000, 200_000)),
         ("put-state-paused.bin", state(1, 3, 0, 5000, 200_000)),
         ("put-art-begin.bin", art_begin(1, 9, 160, 160, 1)),
+        ("put-art-begin-888.bin", art_begin(1, 9, 160, 160, 2)),
         ("put-art-end.bin", art_end(9)),
         ("put-art-none.bin", art_none(1)),
         ("put-clear.bin", clear(0)),
@@ -470,7 +472,7 @@ fn art_happy_path_any_order_with_resends() {
         m.art_chunk(i, len).unwrap(); // resend harmless
     }
     assert_eq!(m.rx_progress(), Some((25, 25)));
-    assert_eq!(m.put(&art_end(5), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 5, w: 160, h: 160, len: 51_200 }));
+    assert_eq!(m.put(&art_end(5), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 5, w: 160, h: 160, format: ArtFormat::Rgb565, len: 51_200 }));
     assert_eq!(m.art_state(), ArtState::Ready);
     assert_eq!(m.ready_art().unwrap().len, 51_200);
 }
@@ -483,6 +485,45 @@ fn art_max_size_uses_75_chunks() {
     assert_eq!(m.rx_progress(), Some((0, 75)));
     full_art(&mut m, 1, 153_600);
     assert!(m.put(&art_end(1), t(0)).is_ok());
+}
+
+#[test]
+fn art_rgb888_max_size_uses_113_chunks_and_needs_every_one() {
+    let wanted = ArtWanted { w: 320, h: 240 };
+    let mut m = with_track();
+    m.set_art_wanted(Some(wanted)).unwrap();
+    assert_eq!(m.put(&art_begin(1, 1, 320, 240, 2), t(0)), Ok(NpAction::OpenRx { xfer_id: 1, total_len: 230_400 }));
+    assert_eq!(m.rx_progress(), Some((0, 113)));
+    // 112 full chunks plus a 1024 B tail; every bitmap word is exercised.
+    assert_eq!(m.art_chunk(112, 2048), Err(NpError::BadLen));
+    assert_eq!(m.art_chunk(113, 1024), Err(NpError::BadLen));
+    for i in 0..112u16 {
+        m.art_chunk(i, 2048).unwrap();
+    }
+    assert_eq!(m.put(&art_end(1), t(0)), Err(NpError::Incomplete));
+    m.put(&art_begin(1, 2, 320, 240, 2), t(0)).unwrap();
+    full_art(&mut m, 2, 230_400);
+    assert_eq!(m.rx_progress(), Some((113, 113)));
+    assert_eq!(m.put(&art_end(2), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 2, w: 320, h: 240, format: ArtFormat::Rgb888, len: 230_400 }));
+    assert_eq!(m.ready_art().map(|a| (a.format, a.len)), Some((ArtFormat::Rgb888, 230_400)));
+}
+
+#[test]
+fn art_format_rejections_match_disk() {
+    // Each decodes, then the model refuses it (track 1 current, 160x160 wanted).
+    let cases = [
+        ("reject-art-format-0.bin", art_begin(1, 9, 160, 160, 0)),
+        ("reject-art-format-3.bin", art_begin(1, 9, 160, 160, 3)),
+        ("reject-art-size-888.bin", art_begin(1, 9, 240, 240, 2)),
+    ];
+    for (name, bytes) in &cases {
+        check(name, bytes);
+        let mut m = with_track();
+        m.set_art_wanted(Some(W160)).unwrap();
+        assert!(decode_put(bytes).is_ok(), "{name}");
+        assert_eq!(m.put(bytes, t(0)), Err(NpError::ArtSizeMismatch), "{name}");
+        assert_eq!(m.art_state(), ArtState::None);
+    }
 }
 
 #[test]
@@ -525,7 +566,7 @@ fn art_begin_rejections() {
     m.set_art_wanted(Some(W160)).unwrap();
     assert_eq!(m.put(&art_begin(2, 1, 160, 160, 1), t(0)), Err(NpError::NotCurrentTrack));
     assert_eq!(m.put(&art_begin(1, 1, 161, 160, 1), t(0)), Err(NpError::ArtSizeMismatch));
-    assert_eq!(m.put(&art_begin(1, 1, 160, 160, 2), t(0)), Err(NpError::ArtSizeMismatch));
+    assert_eq!(m.put(&art_begin(1, 1, 160, 160, 3), t(0)), Err(NpError::ArtSizeMismatch));
     assert_eq!(m.put(&art_begin(1, 1, 65535, 65535, 1), t(0)), Err(NpError::ArtSizeMismatch)); // never sized from wire
     assert_eq!(m.put(&art_begin(1, 1, 0, 0, 1), t(0)), Err(NpError::ArtSizeMismatch));
     assert_eq!(m.art_state(), ArtState::None);
@@ -595,7 +636,7 @@ fn clear_and_new_track_abort_open_receive() {
 }
 
 fn status_inputs() -> StatusInputs {
-    StatusInputs { boot_id: 0xA1B2_C3D4, status_rev: 7, face_w: 320, face_h: 240, wants_metadata: true, paused_dim: false, helper_present: true }
+    StatusInputs { boot_id: 0xA1B2_C3D4, status_rev: 7, face_w: 320, face_h: 240, wants_metadata: true, paused_dim: false, helper_present: true, art666: true }
 }
 
 #[test]
@@ -606,8 +647,18 @@ fn status_fixture_matches_disk_and_layout() {
     np.put(&track(5, 1, b"Song", b"Band"), t(0)).unwrap();
     let mut b = [0u8; STATUS_LEN];
     np.encode_status(&status_inputs(), &mut b);
-    check("status-v1.bin", &b);
-    assert_eq!(&b[..4], &[1, 0, 58, 0]);
+    check("status-v2.bin", &b);
+    // status-v1.bin is frozen (what old firmware sends): v2 only appends,
+    // apart from `len` and the larger `art_max_bytes`.
+    let v1 = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/nowplaying/status-v1.bin")).unwrap();
+    assert_eq!(v1.len(), 58);
+    for (i, (&old, &new)) in v1.iter().zip(&b).enumerate() {
+        if !(2..4).contains(&i) && !(28..32).contains(&i) {
+            assert_eq!(old, new, "offset {i}");
+        }
+    }
+    assert_eq!((b[58], b[59]), (2, 0b110));
+    assert_eq!(&b[..4], &[1, 0, 60, 0]);
     assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 0xA1B2_C3D4);
     assert_eq!(u16::from_le_bytes(b[8..10].try_into().unwrap()), 7);
     assert_eq!(u32::from_le_bytes(b[10..14].try_into().unwrap()), 0xFE);
@@ -615,13 +666,18 @@ fn status_fixture_matches_disk_and_layout() {
     assert_eq!((b[18], b[19]), (1, 0b0111));
     assert_eq!((u16::from_le_bytes([b[20], b[21]]), u16::from_le_bytes([b[22], b[23]]), b[24], b[25]), (160, 160, 1, 128));
     assert_eq!(u16::from_le_bytes([b[26], b[27]]), 2048);
-    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 153_600);
+    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 230_400);
     assert_eq!(u32::from_le_bytes(b[46..50].try_into().unwrap()), 5);
     assert_eq!((u16::from_le_bytes([b[54], b[55]]), u16::from_le_bytes([b[56], b[57]])), (3000, 1000));
     let mut sq = status_inputs();
     sq.face_w = 240;
+    sq.art666 = false;
     np.encode_status(&sq, &mut b);
-    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 115_200);
+    assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()), 172_800);
+    assert_eq!((b[24], b[58], b[59]), (1, 1, 0b110), "565 panel prefers 565, still accepts both");
+    np.set_art_wanted(None).unwrap();
+    np.encode_status(&status_inputs(), &mut b);
+    assert_eq!((b[24], b[58], b[59]), (0, 0, 0b110));
 }
 
 #[test]

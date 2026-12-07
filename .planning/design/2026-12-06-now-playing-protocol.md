@@ -123,6 +123,10 @@ arrived within the lease, so no helper costs nothing.
 | 53 | u8 reserved | |
 | 54 | u16 lease_ms = 3000, u16 heartbeat_ms = 1000 | device-dictated timing |
 
+Since bead pico-link-x6pg.5 the snapshot is 60 B (58 `u8 art_format_pref`, 59
+`u8 art_formats_mask`) and `art_max_bytes` is the RGB888 size of the face; see
+`2026-12-07-art-18bit.md` sec 3. The original text below describes the 58 B form.
+
 Length 58. Fixture `fixtures/nowplaying/status-v1.bin` emitted by core tests
 (`encode_status`, allocation-free into a 58-byte array). Notes on semantics as
 built: `rx_xfer_id` is set by every ART_BEGIN, accepted or rejected, so the
