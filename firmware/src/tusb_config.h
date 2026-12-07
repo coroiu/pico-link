@@ -85,7 +85,8 @@ extern "C" {
 // .planning/design/2026-09-02-media-keys.md.
 #define CFG_TUD_HID    1
 #define CFG_TUD_MIDI   0
-#define CFG_TUD_AUDIO  1
+// Speaker, plus the microphone function where PL_USB_MIC (usb_descriptors.h).
+#define CFG_TUD_AUDIO  (PL_USB_MIC ? 2 : 1)
 // Vendor class is NOT used for the reset interface -- that is a hand-rolled
 // usbd_class_driver_t (pico-sdk's reset_interface.c), registered via
 // usbd_app_driver_get_cb, independent of CFG_TUD_VENDOR.
@@ -146,6 +147,23 @@ extern "C" {
 #define CFG_TUD_AUDIO_FUNC_1_N_AS_INT 1
 
 #define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ 64
+
+//--------------------------------------------------------------------+
+// Audio function 2: microphone, 16 kHz mono 16-bit -- bead pico-link-1q4u.5
+//--------------------------------------------------------------------+
+#if PL_USB_MIC
+#define CFG_TUD_AUDIO_ENABLE_EP_IN 1
+// usb_mic_ring.c picks the 15/16/17-sample frame size itself and must send
+// zeros (not empty packets) when unfed, so TinyUSB's flow control is off.
+#define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL 0
+#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX 0
+#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+#define CFG_TUD_AUDIO_FUNC_2_N_AS_INT 1
+#define CFG_TUD_AUDIO_FUNC_2_CTRL_BUF_SZ 64
+#define CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX TUD_AUDIO_EP_SIZE(16000, 2, 1)
+#define CFG_TUD_AUDIO_FUNC_2_EP_IN_SW_BUF_SZ (4 * CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX)
+#define CFG_TUD_AUDIO_FUNC_2_EP_OUT_SZ_MAX 0
+#endif
 
 // Bead pico-link-2ap.6: EXPERIMENTAL, default OFF. When 1, sdk-patches/
 // 04-tinyusb-audio-iso-out-isr.patch wires audiod's ISO-OUT re-arm
