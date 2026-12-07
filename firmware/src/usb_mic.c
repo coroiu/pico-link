@@ -67,6 +67,20 @@ static volatile uint32_t s_fill_min;
 static volatile uint32_t s_fill_max;
 static volatile uint32_t s_fast_skips;
 static volatile uint32_t s_da_base; // pl_ep_double_arm_count[13] at open
+static volatile uint32_t s_cum_sof;
+static volatile uint32_t s_cum_ma;
+static volatile uint32_t s_cum_mu;
+static volatile uint32_t s_unarmed_runs;
+static volatile uint32_t s_unarmed_max;
+static volatile uint32_t s_unarmed_cur;
+static volatile uint32_t s_u_le5;
+static volatile uint32_t s_u_le50;
+static volatile uint32_t s_u_gt50;
+static volatile uint32_t s_u_first;
+static volatile uint32_t s_u_with_fs;
+static volatile uint32_t s_u_no_fs;
+static volatile uint32_t s_u_gap_us;
+static volatile uint32_t s_fs_at_last_load;
 static volatile uint32_t s_ix_base; // pl_ep_inactive_xfer_count[13] at open
 static uint64_t s_last_load_us;
 
@@ -86,6 +100,8 @@ static void mic_counters_reset(void) {
     s_fast_skips = 0;
     s_da_base = pl_ep_double_arm_count[PL_MIC_EP_IDX];
     s_ix_base = pl_ep_inactive_xfer_count[PL_MIC_EP_IDX];
+    s_unarmed_cur = 0;
+    s_u_first = 0;
     s_last_load_us = 0;
 }
 
@@ -94,13 +110,47 @@ void pl_usb_mic_sof_isr(bool ep_in_armed) {
         return;
     }
     s_sof_open++;
+    s_cum_sof++;
     uint32_t f = s_frames;
     if (f != s_sof_last_frames) {
         s_sof_got++;
     } else if (ep_in_armed) {
         s_sof_miss_avail++;
+        s_cum_ma++;
     } else {
         s_sof_miss_unavail++;
+        s_cum_mu++;
+    }
+    // Runs of consecutive SOFs with EP 0x86 unarmed: one run is one chance for
+    // the host's IN token to go unanswered, which is what the host reports as
+    // a transaction error (0xe00002ed) and then resets the engine over.
+    if (!ep_in_armed) {
+        s_unarmed_cur++;
+        if (s_unarmed_cur == 1u) {
+            s_unarmed_runs++;
+            if (s_sof_open <= 5u) {
+                s_u_le5++;
+            } else if (s_sof_open <= 50u) {
+                s_u_le50++;
+            } else {
+                s_u_gt50++;
+            }
+            if (s_u_first == 0u) {
+                s_u_first = s_sof_open;
+            }
+            if (s_fast_skips != s_fs_at_last_load) {
+                s_u_with_fs++;
+            } else {
+                s_u_no_fs++;
+            }
+            uint64_t ll = s_last_load_us;
+            s_u_gap_us = (ll != 0u) ? (uint32_t)(time_us_64() - ll) : 0u;
+        }
+        if (s_unarmed_cur > s_unarmed_max) {
+            s_unarmed_max = s_unarmed_cur;
+        }
+    } else {
+        s_unarmed_cur = 0;
     }
     s_sof_last_frames = f;
 }
@@ -166,6 +216,18 @@ void pl_usb_mic_stats(PlUsbMicStats *out) {
         .double_arm = pl_ep_double_arm_count[PL_MIC_EP_IDX] - s_da_base,
         .inactive = pl_ep_inactive_xfer_count[PL_MIC_EP_IDX] - s_ix_base,
         .fast_skips = s_fast_skips,
+        .cum_sof = s_cum_sof,
+        .cum_miss_avail = s_cum_ma,
+        .cum_miss_unavail = s_cum_mu,
+        .unarmed_runs = s_unarmed_runs,
+        .unarmed_max = s_unarmed_max,
+        .unarmed_at_le5 = s_u_le5,
+        .unarmed_at_le50 = s_u_le50,
+        .unarmed_at_gt50 = s_u_gt50,
+        .unarmed_first = s_u_first,
+        .unarmed_with_fs = s_u_with_fs,
+        .unarmed_no_fs = s_u_no_fs,
+        .unarmed_gap_us = s_u_gap_us,
     };
 }
 
@@ -252,6 +314,7 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
         }
     }
     s_last_load_us = now;
+    s_fs_at_last_load = s_fast_skips;
 
     uint32_t fill = atomic_load_explicit(&s_ring.head, memory_order_relaxed) -
                     atomic_load_explicit(&s_ring.tail, memory_order_relaxed);
