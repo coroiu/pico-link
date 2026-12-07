@@ -13,7 +13,7 @@
 //! The no-art field is plain UI and is darkened in place.
 //!
 //! Repaint classes: art key -> whole panel (PSRAM copy, one pass per row);
-//! band key -> Cover rows 156.. only; progress key -> rows 207..230 (Cover) or
+//! band key -> Cover rows 156.. only; progress key -> rows 211..234 (Cover) or
 //! the strip under the art (Split). There is no separate band *cache*: the
 //! darkened background of the 23 progress rows is re-derived from the art by
 //! reading only those rows (~11 KB), which measured PSRAM throughput
@@ -44,11 +44,12 @@ const COVER_EDGE_HALF_ROWS: u32 = 3;
 const COVER_EDGE_QUARTER_ROWS: u32 = 3;
 const COVER_TITLE_Y: i32 = 168;
 const COVER_ARTIST_Y: i32 = 188;
-/// Cover progress rows 207..230 (23 rows): glyph, bar, times.
-const COVER_PROGRESS_TOP: u32 = 207;
+/// Cover progress rows 211..234 (23 rows): glyph, bar, times. The bar sits as
+/// far below the artist's ink as the title's cap height sits below the band top.
+const COVER_PROGRESS_TOP: u32 = 211;
 const COVER_PROGRESS_ROWS: u32 = 23;
-const COVER_BAR_Y: i32 = 211;
-const COVER_TIMES_Y: i32 = 217;
+const COVER_BAR_Y: i32 = 215;
+const COVER_TIMES_Y: i32 = 221;
 const SPLIT_ART: u32 = 160;
 const SPLIT_ART_Y: u32 = 12;
 const SPLIT_TITLE_Y: i32 = 180;
@@ -505,17 +506,17 @@ mod tests {
         let (_, dmg) = c.render(&mut fb, Some(&a), Some(keys)).unwrap();
         assert_eq!(dmg.size, Size::zero());
 
-        // Progress tick: exactly rows 207..230, nothing else moves.
+        // Progress tick: exactly rows 211..234, nothing else moves.
         let before = fb.as_raw_u16().to_vec();
         let mut p = c.clone();
         p.progress = Some((130_000, 255_000));
         let (keys2, dmg) = p.render(&mut fb, Some(&a), Some(keys)).unwrap();
-        assert_eq!((dmg.top_left.y, dmg.size.height, dmg.size.width), (207, 23, 240));
+        assert_eq!((dmg.top_left.y, dmg.size.height, dmg.size.width), (211, 23, 240));
         let mut changed = 0;
         for (i, (b, n)) in before.iter().zip(fb.as_raw_u16()).enumerate() {
             if b != n {
                 changed += 1;
-                assert!((207..230).contains(&(i / 240)), "pixel row {} changed outside the progress rect", i / 240);
+                assert!((211..234).contains(&(i / 240)), "pixel row {} changed outside the progress rect", i / 240);
             }
         }
         assert!(changed > 0);
