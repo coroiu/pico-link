@@ -164,6 +164,12 @@
 #define MAX_NR_RFCOMM_CHANNELS 1
 #define MAX_NR_HFP_CONNECTIONS 1
 #define ENABLE_HFP_AT_MESSAGES // hfp_batt.c needs the raw line to validate Apple battery events
+// HD voice (hfp_audio.c): SCO over HCI with mSBC. The SCO link is a second
+// hci_connection_t; bt.c's inbound filter keeps it to one ACL.
+#define ENABLE_SCO_OVER_HCI
+#define ENABLE_HFP_WIDE_BAND_SPEECH
+#undef MAX_NR_HCI_CONNECTIONS
+#define MAX_NR_HCI_CONNECTIONS 2
 #endif
 
 #endif // BTSTACK_CONFIG_H
