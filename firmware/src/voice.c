@@ -10,6 +10,7 @@
 #include "classic/btstack_sbc_bluedroid.h"
 #include "classic/hfp_codec.h"
 
+#include "hardware/sync.h"
 #include "hardware/uart.h"
 #include "pico/time.h"
 
@@ -29,8 +30,10 @@
 #define TICK_MS 20
 #define HOLD_TIMEOUT_US 3000000ull
 #define RESUME_TIMEOUT_US 5000000ull
+#define START_TIMEOUT_US 4000000ull   // press to ON, A2DP suspend included
 #define WARMUP_US 2000000ull          // priming and servo settling: not judged
 #define GAIN_IGNORE_US 1000000ull     // a headset replaying its stored gain
+#define BUTTON_IGNORE_US 1000000ull   // a headset pausing by itself on the switch
 #define HOST_ACTIVE_US 10000ull
 #define MSBC_SAMPLES 120u
 #define MAX_NEED 400u // input frames for MSBC_SAMPLES outputs at ratio 3, plus slack
@@ -44,6 +47,10 @@ static volatile bool s_want_wideband;
 static volatile phase_t s_phase;
 static volatile pl_hfp_audio_codec_t s_codec;
 static volatile pl_voice_error_t s_error;
+static volatile bool s_live; // this session reached ON
+static volatile bool s_link_up;
+static volatile uint32_t s_ui_peak;
+static volatile bool s_ui_peak_fresh;
 
 static uint64_t s_phase_since_us, s_on_us, s_resume_since_us;
 static const pl_hfp_audio_client_t *s_previous_client;
@@ -191,7 +198,9 @@ static void mic_out(const int16_t *pcm, size_t n) {
     for (size_t i = 0; i < n; i++) {
         uint32_t mag = (uint32_t)abs(pcm[i]);
         if (mag > s_pcm_peak) s_pcm_peak = mag;
+        if (mag > s_ui_peak) s_ui_peak = mag;
     }
+    s_ui_peak_fresh = true;
     (void)pl_usb_mic_write(pcm, n); // 0 when no app is recording
 }
 
@@ -322,6 +331,9 @@ static void audio_start(pl_hfp_audio_codec_t codec) {
     uart_get_hw(uart1)->icr = UART_ERR_MASK;
     take_snap(&s_window);
     s_on_us = s_window.us;
+    s_live = true;
+    s_ui_peak = 0;
+    s_ui_peak_fresh = false;
 }
 
 static void set_hfp_gain(void) {
@@ -357,7 +369,9 @@ static void on_state(pl_hfp_audio_state_t state, pl_hfp_audio_codec_t codec, pl_
                (unsigned long)((s_on_us - s_resume_since_us) / 1000u));
     } else if (state == PL_HFP_AUDIO_OFF) {
         pl_voice_error_t error = PL_VOICE_ERR_NONE;
-        if (reason == PL_HFP_AUDIO_REASON_FAILED || reason == PL_HFP_AUDIO_REASON_TIMEOUT) {
+        if (!s_want) {
+            // We are stopping: however the link went, it is not a fault.
+        } else if (reason == PL_HFP_AUDIO_REASON_FAILED || reason == PL_HFP_AUDIO_REASON_TIMEOUT) {
             error = PL_VOICE_ERR_AUDIO_LINK;
         } else if (reason == PL_HFP_AUDIO_REASON_REMOTE) {
             error = PL_VOICE_ERR_REMOTE;
@@ -373,7 +387,8 @@ static const pl_hfp_audio_client_t s_client = {.state = on_state, .rx = on_rx, .
 
 static void begin(void) {
     pl_voice_error_t error = PL_VOICE_ERR_NONE;
-    if (!pl_hfp_audio_available()) error = PL_VOICE_ERR_NO_HEADSET;
+    s_live = false;
+    if (!s_link_up || !pl_hfp_audio_available()) error = PL_VOICE_ERR_NO_HEADSET;
     if (pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) error = PL_VOICE_ERR_BUSY;
 #ifdef PL_DEBUG_REMOTE
     if (pl_hfp_loopback_active()) error = PL_VOICE_ERR_BUSY;
@@ -434,6 +449,13 @@ static void tick(btstack_timer_source_t *ts) {
         stop_now();
         return;
     }
+    if ((s_phase == PH_HOLD || s_phase == PH_OPEN) && now - s_resume_since_us > START_TIMEOUT_US) {
+        pl_log("voice: start timed out\r\n");
+        s_error = PL_VOICE_ERR_AUDIO_LINK;
+        s_want = false;
+        stop_now();
+        return;
+    }
     if (s_phase == PH_HOLD) {
         if (quiet) {
             set_phase(PH_OPEN);
@@ -471,9 +493,11 @@ pl_voice_status_t pl_voice_status(void) {
         .codec = PL_HFP_AUDIO_CODEC_NONE,
         .error = s_error,
         .available = pl_hfp_audio_available(),
+        .live = s_live,
     };
     if (phase == PH_CLOSING || (!want && phase != PH_IDLE)) {
-        st.state = PL_VOICE_STOPPING;
+        // A start being abandoned never had a live mic to stop.
+        st.state = st.live ? PL_VOICE_STOPPING : PL_VOICE_STARTING;
     } else if (phase == PH_ON) {
         st.state = PL_VOICE_ON;
         st.codec = s_codec;
@@ -505,6 +529,40 @@ void pl_voice_hfp_speaker_gain(uint8_t gain) {
     // Only a real change: the coarse echo of our own level must not move it.
     if (gain == pl_voice_level_to_gain(pl_volume_level())) return;
     pl_volume_notify_sink(pl_voice_gain_to_level(gain));
+}
+
+void pl_voice_set_link(bool connected) {
+    if (!connected) {
+        s_want = false;
+    } else if (!s_link_up) {
+        s_error = PL_VOICE_ERR_NONE; // a new link starts clean
+    }
+    s_link_up = connected;
+}
+
+bool pl_voice_call_button(void) {
+    if (s_phase != PH_ON || !s_want || time_us_64() - s_on_us < BUTTON_IGNORE_US) return false;
+    pl_log("voice: headset button, leaving voice mode\r\n");
+    pl_voice_stop();
+    return true;
+}
+
+void pl_voice_hfp_at_line(const char *line) {
+    if (strstr(line, "AT+CHUP") != NULL || strstr(line, "AT+CKPD=") != NULL) {
+        (void)pl_voice_call_button();
+    }
+}
+
+bool pl_voice_take_mic_peak(uint8_t *peak) {
+    uint32_t irq = save_and_disable_interrupts();
+    bool fresh = s_ui_peak_fresh;
+    uint32_t mag = s_ui_peak;
+    s_ui_peak = 0;
+    s_ui_peak_fresh = false;
+    restore_interrupts(irq);
+    mag >>= 7; // 0..32768 -> 0..256
+    *peak = (uint8_t)(mag > 255u ? 255u : mag);
+    return fresh;
 }
 
 void pl_voice_init(void) {

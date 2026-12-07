@@ -29,6 +29,7 @@ static hci_con_handle_t s_slc_handle = HCI_CON_HANDLE_INVALID;
 static bd_addr_t s_addr;
 static bool s_have_addr;
 static bool s_connecting;
+static bool s_no_hfp;
 static uint8_t s_percent = PL_BATT_UNKNOWN;
 static btstack_packet_callback_registration_t s_hci_cb;
 static bool s_a2dp_up;           // A2DP signaling currently up to s_addr
@@ -226,11 +227,13 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             s_connecting = false;
             if (status != ERROR_CODE_SUCCESS) {
                 pl_log("hfp_batt: SLC failed status=0x%02x\r\n", status);
+                s_no_hfp = status == SDP_SERVICE_NOT_FOUND;
                 break;
             }
             s_slc_handle = hfp_subevent_service_level_connection_established_get_acl_handle(packet);
             memcpy(s_addr, addr, 6);
             s_have_addr = true;
+            s_no_hfp = false;
             pl_log("hfp_batt: SLC up handle=0x%04x\r\n", s_slc_handle);
             break;
         }
@@ -283,6 +286,7 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
                 s_line_has_battery = pl_hfp_batt_line_has_apple_battery(line) != 0;
             }
             pl_hfp_audio_hfp_event(packet, size);
+            pl_voice_hfp_at_line(hfp_subevent_at_message_received_get_command(packet));
             break;
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
         case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED:
@@ -347,6 +351,10 @@ uint16_t pl_hfp_batt_slc_handle(void) {
     return s_slc_handle;
 }
 
+bool pl_hfp_batt_headset_lacks_hfp(void) {
+    return s_no_hfp;
+}
+
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
     if (s_a2dp_up && memcmp(s_addr, addr, 6) != 0) {
         // Switched device without a release for the old one.
@@ -358,6 +366,7 @@ void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
     memcpy(s_addr, addr, 6);
     s_have_addr = true;
     s_a2dp_up = true;
+    s_no_hfp = false;
     s_open_tries = 0;
     reap_step();
     try_open();
@@ -366,6 +375,7 @@ void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
 
 void pl_hfp_batt_on_a2dp_released(void) {
     s_a2dp_up = false;
+    s_no_hfp = false;
     s_open_tries = 0;
     if (s_retry_armed) {
         btstack_run_loop_remove_timer(&s_retry_timer);
