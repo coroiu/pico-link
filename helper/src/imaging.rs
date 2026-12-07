@@ -1,12 +1,17 @@
 //! Art pipeline: decode, centre-crop to square, scale to the exact size the
 //! device asked for, compose the pillarbox with blurred ambient sides when the
-//! face is wider than tall (320x240), and dither to RGB565.
+//! face is wider than tall (320x240), and encode in the format the device asked
+//! for.
 //!
-//! Output byte order: little-endian u16 per pixel, `r5 g6 b5` -- the device
+//! RGB888: bytes R, G, B per pixel, undithered (the device dithers).
+//!
+//! RGB565: dithered here; little-endian u16 per pixel, `r5 g6 b5` -- the device
 //! memcpys chunks into a buffer it reads as `&[u16]` (`pl_ui_np_art_chunk`),
 //! on a little-endian Cortex-M33, so wire LE == in-memory storage order.
 
 use image::{imageops, imageops::FilterType, DynamicImage, RgbImage};
+
+use crate::proto::ArtFormat;
 
 #[derive(Debug)]
 pub enum ImageError {
@@ -105,17 +110,22 @@ pub fn compose(src: &DynamicImage, w: u32, h: u32) -> Result<RgbImage, ImageErro
 }
 
 /// Full pipeline from encoded image bytes (PNG/JPEG) to the device payload.
-pub fn render_art(encoded: &[u8], w: u16, h: u16) -> Result<Vec<u8>, ImageError> {
+pub fn render_art(encoded: &[u8], w: u16, h: u16, format: ArtFormat) -> Result<Vec<u8>, ImageError> {
     let src = image::load_from_memory(encoded).map_err(|e| ImageError::Decode(e.to_string()))?;
     let frame = compose(&src, u32::from(w), u32::from(h))?;
-    let out = to_rgb565_dithered(&frame);
-    debug_assert_eq!(out.len(), usize::from(w) * usize::from(h) * 2);
-    Ok(out)
+    Ok(match format {
+        ArtFormat::Rgb565 => to_rgb565_dithered(&frame),
+        ArtFormat::Rgb888 => frame.into_raw(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn render_565(encoded: &[u8], w: u16, h: u16) -> Result<Vec<u8>, ImageError> {
+        render_art(encoded, w, h, ArtFormat::Rgb565)
+    }
     use image::{ImageFormat, Rgb};
     use std::io::Cursor;
 
@@ -142,26 +152,26 @@ mod tests {
     fn exact_sizes_for_every_style() {
         let src = png(&gradient(300, 200));
         for (w, h, bytes) in [(160u16, 160u16, 51_200usize), (240, 240, 115_200), (320, 240, 153_600)] {
-            assert_eq!(render_art(&src, w, h).unwrap().len(), bytes, "{w}x{h}");
+            assert_eq!(render_565(&src, w, h).unwrap().len(), bytes, "{w}x{h}");
         }
     }
 
     #[test]
     fn white_and_black_are_exact() {
-        let w = render_art(&solid(64, 64, [255; 3]), 160, 160).unwrap();
+        let w = render_565(&solid(64, 64, [255; 3]), 160, 160).unwrap();
         assert!(w.chunks(2).all(|c| c == [0xFF, 0xFF]));
-        let b = render_art(&solid(64, 64, [0; 3]), 160, 160).unwrap();
+        let b = render_565(&solid(64, 64, [0; 3]), 160, 160).unwrap();
         assert!(b.iter().all(|&x| x == 0));
     }
 
     #[test]
     fn primaries_land_in_the_right_fields_little_endian() {
-        let r = render_art(&solid(8, 8, [255, 0, 0]), 160, 160).unwrap();
+        let r = render_565(&solid(8, 8, [255, 0, 0]), 160, 160).unwrap();
         assert_eq!(px(&r, 160, 80, 80), 0xF800);
         assert_eq!(&r[..2], &[0x00, 0xF8], "LE byte order");
-        let g = render_art(&solid(8, 8, [0, 255, 0]), 160, 160).unwrap();
+        let g = render_565(&solid(8, 8, [0, 255, 0]), 160, 160).unwrap();
         assert_eq!(px(&g, 160, 3, 3), 0x07E0);
-        let b = render_art(&solid(8, 8, [0, 0, 255]), 160, 160).unwrap();
+        let b = render_565(&solid(8, 8, [0, 0, 255]), 160, 160).unwrap();
         assert_eq!(px(&b, 160, 3, 3), 0x001F);
     }
 
@@ -186,7 +196,7 @@ mod tests {
     fn pillarbox_centre_is_art_sides_are_darkened_ambient() {
         // Left half red, right half blue square cover.
         let src = RgbImage::from_fn(240, 240, |x, _| if x < 120 { Rgb([255, 0, 0]) } else { Rgb([0, 0, 255]) });
-        let out = render_art(&png(&src), 320, 240).unwrap();
+        let out = render_565(&png(&src), 320, 240).unwrap();
         assert_eq!(out.len(), 153_600);
         assert_eq!(px(&out, 320, 41, 120) >> 11, 31, "art starts at x=40, full red");
         assert_eq!(px(&out, 320, 278, 120) & 31, 31, "art ends at x=279, full blue");
@@ -201,20 +211,35 @@ mod tests {
     fn non_square_source_is_centre_cropped() {
         // 300x100, red centre third.
         let src = RgbImage::from_fn(300, 100, |x, _| if (100..200).contains(&x) { Rgb([255, 0, 0]) } else { Rgb([0, 0, 255]) });
-        let out = render_art(&png(&src), 160, 160).unwrap();
+        let out = render_565(&png(&src), 160, 160).unwrap();
         assert_eq!(px(&out, 160, 5, 5), 0xF800);
         assert_eq!(px(&out, 160, 154, 154), 0xF800);
     }
 
     #[test]
     fn golden_hash_of_gradient() {
-        let out = render_art(&png(&gradient(64, 64)), 160, 160).unwrap();
+        let out = render_565(&png(&gradient(64, 64)), 160, 160).unwrap();
         assert_eq!(fnv(&out), GOLDEN_GRADIENT_160, "pipeline output changed; update only if intentional");
     }
 
     #[test]
+    fn rgb888_is_the_composed_frame_undithered() {
+        // Off both quantisation grids: dithering of any kind would change it.
+        let src = solid(64, 64, [101, 7, 203]);
+        for (w, h) in [(160u16, 160u16), (240, 240), (320, 240)] {
+            let out = render_art(&src, w, h, ArtFormat::Rgb888).unwrap();
+            assert_eq!(out.len(), usize::from(w) * usize::from(h) * 3, "{w}x{h}");
+        }
+        let out = render_art(&src, 160, 160, ArtFormat::Rgb888).unwrap();
+        assert!(out.chunks(3).all(|p| p == [101, 7, 203]), "R,G,B order, exact values");
+        let grad = png(&gradient(300, 200));
+        let frame = compose(&image::load_from_memory(&grad).unwrap(), 320, 240).unwrap();
+        assert_eq!(render_art(&grad, 320, 240, ArtFormat::Rgb888).unwrap(), frame.into_raw());
+    }
+
+    #[test]
     fn bad_input() {
-        assert!(matches!(render_art(b"not an image", 160, 160), Err(ImageError::Decode(_))));
+        assert!(matches!(render_565(b"not an image", 160, 160), Err(ImageError::Decode(_))));
         assert!(matches!(compose(&DynamicImage::ImageRgb8(RgbImage::new(4, 4)), 0, 10), Err(ImageError::BadSize)));
     }
 

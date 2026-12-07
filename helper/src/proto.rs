@@ -7,8 +7,12 @@ pub const MAX_TEXT_BYTES: usize = 128;
 pub const MAX_HOST_NAME_BYTES: usize = 32;
 pub const ART_CHUNK_LEN: usize = 2048;
 pub const ART_FORMAT_RGB565: u8 = 1;
+pub const ART_FORMAT_RGB888: u8 = 2;
 pub const POSITION_UNKNOWN: u32 = 0xFFFF_FFFF;
+/// Shortest snapshot accepted (old firmware).
 pub const STATUS_LEN: usize = 58;
+/// Snapshots at least this long carry the art format fields (bytes 58, 59).
+const STATUS_LEN_ART_FORMATS: usize = 60;
 
 pub const MSG_HELLO: u8 = 1;
 pub const MSG_TRACK: u8 = 2;
@@ -149,6 +153,18 @@ pub struct Status {
     pub last_put_error: u8,
     pub lease_ms: u16,
     pub heartbeat_ms: u16,
+    /// The format the device wants now; `None` on old firmware.
+    pub art_format_pref: Option<u8>,
+    /// Bit N = `art_format` N accepted; `None` on old firmware.
+    pub art_formats_mask: Option<u8>,
+}
+
+/// Pixel format of an art transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ArtFormat {
+    Rgb565 = ART_FORMAT_RGB565,
+    Rgb888 = ART_FORMAT_RGB888,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,7 +218,22 @@ impl Status {
             last_put_error: b[52],
             lease_ms: u16at(54),
             heartbeat_ms: u16at(56),
+            art_format_pref: (len >= STATUS_LEN_ART_FORMATS).then(|| b[58]),
+            art_formats_mask: (len >= STATUS_LEN_ART_FORMATS).then(|| b[59]),
         })
+    }
+
+    /// What to send: the device's preference if this helper knows it and the
+    /// mask accepts it, otherwise RGB565 if the legacy field (offset 24) says
+    /// so. `None` = send no art.
+    #[must_use]
+    pub fn send_format(&self) -> Option<ArtFormat> {
+        let accepted = |f: u8| self.art_formats_mask.is_some_and(|m| m & (1 << f) != 0);
+        match self.art_format_pref {
+            Some(ART_FORMAT_RGB888) if accepted(ART_FORMAT_RGB888) => Some(ArtFormat::Rgb888),
+            Some(ART_FORMAT_RGB565) if accepted(ART_FORMAT_RGB565) => Some(ArtFormat::Rgb565),
+            _ => (self.art_format == ART_FORMAT_RGB565).then_some(ArtFormat::Rgb565),
+        }
     }
 }
 
@@ -237,6 +268,7 @@ mod tests {
     #[test]
     fn golden_art_and_clear() {
         assert_eq!(art_begin(1, 9, 160, 160, 1), fixture("put-art-begin.bin"));
+        assert_eq!(art_begin(1, 9, 160, 160, ART_FORMAT_RGB888), fixture("put-art-begin-888.bin"));
         assert_eq!(art_end(9), fixture("put-art-end.bin"));
         assert_eq!(art_none(1), fixture("put-art-none.bin"));
         assert_eq!(clear(ClearReason::NothingPlaying), fixture("put-clear.bin"));
@@ -263,6 +295,23 @@ mod tests {
         assert_eq!(s.art_max_bytes, 153_600);
         assert_eq!((s.lease_ms, s.heartbeat_ms), (3000, 1000));
         assert_eq!(s.charset, 1);
+    }
+
+    #[test]
+    fn send_format_follows_the_device() {
+        let v1 = Status::decode(&fixture("status-v1.bin")).unwrap();
+        assert_eq!((v1.art_format_pref, v1.art_formats_mask), (None, None));
+        assert_eq!(v1.send_format(), Some(ArtFormat::Rgb565));
+
+        let v2 = Status::decode(&fixture("status-v2.bin")).unwrap();
+        assert_eq!((v2.art_format, v2.art_format_pref, v2.art_formats_mask), (1, Some(2), Some(0b110)));
+        assert_eq!(v2.send_format(), Some(ArtFormat::Rgb888));
+
+        let with = |pref, mask| Status { art_format_pref: Some(pref), art_formats_mask: Some(mask), ..v2 }.send_format();
+        assert_eq!(with(1, 0b110), Some(ArtFormat::Rgb565), "board prefers 565");
+        assert_eq!(with(2, 0b010), Some(ArtFormat::Rgb565), "preference not in the mask");
+        assert_eq!(with(7, 0xFF), Some(ArtFormat::Rgb565), "unknown preference");
+        assert_eq!(Status { art_format: 0, art_format_pref: Some(0), ..v2 }.send_format(), None);
     }
 
     #[test]
@@ -314,5 +363,8 @@ mod tests {
         let s = Status::decode(&out).unwrap();
         assert_eq!((s.boot_id, s.art_w, s.art_h, s.art_max_bytes), (77, 240, 240, 172_800));
         assert!(s.wants_art && s.wants_metadata);
+        assert_eq!(s.send_format(), Some(ArtFormat::Rgb565));
+        m.encode_status(&np::StatusInputs { art666: true, ..inp }, &mut out);
+        assert_eq!(Status::decode(&out).unwrap().send_format(), Some(ArtFormat::Rgb888));
     }
 }

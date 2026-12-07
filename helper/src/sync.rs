@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::imaging;
-use crate::proto::{self, ClearReason, PlayState, Status};
+use crate::proto::{self, ArtFormat, ClearReason, PlayState, Status};
 use crate::source::{Playback, Source, TrackInfo};
 use crate::text::prepare_title;
 use crate::transport::{Transport, TransportError};
@@ -29,7 +29,7 @@ struct Current {
     art: Option<Vec<u8>>,
     art_none_sent: bool,
     last_sent_seq: Option<u16>,
-    rendered: HashMap<(u16, u16), Vec<u8>>,
+    rendered: HashMap<(u16, u16, ArtFormat), Vec<u8>>,
     last_art_poll: Option<Duration>,
 }
 
@@ -194,9 +194,10 @@ impl<T: Transport> Engine<T> {
             }
             return Ok(());
         }
-        if !st.wants_art || st.art_w == 0 || st.art_h == 0 || st.art_format != proto::ART_FORMAT_RGB565 {
+        if !st.wants_art || st.art_w == 0 || st.art_h == 0 {
             return Ok(());
         }
+        let Some(format) = st.send_format() else { return Ok(()) };
         let seq = st.art_req_seq;
         if st.art_have_track_id == id && c.last_sent_seq == Some(seq) {
             return Ok(());
@@ -209,10 +210,10 @@ impl<T: Transport> Engine<T> {
         c.last_sent_seq = Some(seq);
 
         let (w, h) = (st.art_w, st.art_h);
-        if !c.rendered.contains_key(&(w, h)) {
-            match imaging::render_art(c.art.as_deref().unwrap_or(&[]), w, h) {
+        if !c.rendered.contains_key(&(w, h, format)) {
+            match imaging::render_art(c.art.as_deref().unwrap_or(&[]), w, h, format) {
                 Ok(px) if px.len() <= st.art_max_bytes as usize => {
-                    c.rendered.insert((w, h), px);
+                    c.rendered.insert((w, h, format), px);
                 }
                 _ => {
                     // Undecodable or oversize: the placeholder, and stop expecting art.
@@ -223,17 +224,17 @@ impl<T: Transport> Engine<T> {
                 }
             }
         }
-        let px = c.rendered[&(w, h)].clone();
+        let px = c.rendered[&(w, h, format)].clone();
         let chunk_len = usize::from(st.chunk_len).clamp(1, proto::ART_CHUNK_LEN);
-        self.transfer(id, w, h, &px, chunk_len)
+        self.transfer(id, w, h, format, &px, chunk_len)
     }
 
     /// One art transfer. Torn transfers (stall, rejection, timeout) just end;
     /// the next reconcile retries until `MAX_ART_ATTEMPTS`.
-    fn transfer(&mut self, id: u32, w: u16, h: u16, px: &[u8], chunk_len: usize) -> Result<(), TransportError> {
+    fn transfer(&mut self, id: u32, w: u16, h: u16, format: ArtFormat, px: &[u8], chunk_len: usize) -> Result<(), TransportError> {
         let xfer = self.next_xfer;
         self.next_xfer = self.next_xfer.wrapping_add(1);
-        self.put(&proto::art_begin(id, xfer, w, h, proto::ART_FORMAT_RGB565))?;
+        self.put(&proto::art_begin(id, xfer, w, h, format as u8))?;
         // Flow control: BEGIN is validated in the device's superloop.
         let mut open = false;
         for _ in 0..STATUS_POLLS_BEGIN {
@@ -286,8 +287,8 @@ mod tests {
     use std::path::Path;
     use std::rc::Rc;
 
-    fn base_status() -> Vec<u8> {
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/nowplaying/status-v1.bin")).unwrap()
+    fn status_fixture(name: &str) -> Vec<u8> {
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/nowplaying").join(name)).unwrap()
     }
     fn patch(b: &mut [u8], at: usize, v: &[u8]) {
         b[at..at + v.len()].copy_from_slice(v);
@@ -310,8 +311,11 @@ mod tests {
     /// A mock whose status reacts like the device: BEGIN opens a receive,
     /// END commits (sets art_have_track_id), helper_present after any put.
     fn device_mock(reject_begin: bool) -> MockTransport {
+        mock_with("status-v1.bin", reject_begin)
+    }
+    fn mock_with(status: &str, reject_begin: bool) -> MockTransport {
         let mut m = MockTransport::default();
-        let mut s = base_status();
+        let mut s = status_fixture(status);
         patch(&mut s, 19, &[0b0000_0011]); // wants_metadata + wants_art, helper absent
         m.last_status = s;
         let track_id = Rc::new(RefCell::new(0u32));
@@ -417,7 +421,7 @@ mod tests {
         assert!(chunks.iter().enumerate().all(|(k, (i, n))| usize::from(*i) == k && *n == 2048));
         // Reassembled bytes == pipeline output.
         let got: Vec<u8> = e.transport.chunks.iter().flat_map(|(_, d)| d.clone()).collect();
-        assert_eq!(got, imaging::render_art(&art_png(), 160, 160).unwrap());
+        assert_eq!(got, imaging::render_art(&art_png(), 160, 160, ArtFormat::Rgb565).unwrap());
         // Committed: no further transfer.
         e.step(&mut s, secs(2000)).unwrap();
         e.step(&mut s, secs(3000)).unwrap();
@@ -451,6 +455,82 @@ mod tests {
         }
         assert_eq!(chunk_idx, 25);
         assert_eq!(m.ready_art().map(|a| (a.w, a.h)), Some((160, 160)));
+    }
+
+    /// Art BEGIN formats and the reassembled payload bytes.
+    fn sent_art(e: &Engine<MockTransport>) -> (Vec<u8>, Vec<u8>) {
+        let formats = e.transport.puts().iter().filter(|p| p[1] == proto::MSG_ART_BEGIN).map(|p| p[14]).collect();
+        let bytes = e.transport.chunks.iter().flat_map(|(_, d)| d.clone()).collect();
+        (formats, bytes)
+    }
+    fn run_to_art(m: MockTransport) -> Engine<MockTransport> {
+        let mut e = engine(m);
+        let mut s = one_track(true);
+        e.step(&mut s, secs(0)).unwrap();
+        e.step(&mut s, secs(1000)).unwrap();
+        e
+    }
+
+    #[test]
+    fn old_firmware_gets_dithered_565() {
+        let (formats, bytes) = sent_art(&run_to_art(device_mock(false)));
+        assert_eq!(formats, vec![proto::ART_FORMAT_RGB565]);
+        assert_eq!(bytes, imaging::render_art(&art_png(), 160, 160, ArtFormat::Rgb565).unwrap());
+    }
+
+    #[test]
+    fn firmware_preferring_565_gets_dithered_565() {
+        let mut m = mock_with("status-v2.bin", false);
+        m.last_status[58] = proto::ART_FORMAT_RGB565;
+        let (formats, bytes) = sent_art(&run_to_art(m));
+        assert_eq!(formats, vec![proto::ART_FORMAT_RGB565]);
+        assert_eq!(bytes, imaging::render_art(&art_png(), 160, 160, ArtFormat::Rgb565).unwrap());
+    }
+
+    #[test]
+    fn firmware_preferring_888_gets_888_and_the_device_model_commits_it() {
+        use pico_link_core::app::now_playing as np;
+        for (side, chunks) in [(160u16, 38usize), (240, 85)] {
+            let mut m = mock_with("status-v2.bin", false);
+            patch(&mut m.last_status, 20, &side.to_le_bytes());
+            patch(&mut m.last_status, 22, &side.to_le_bytes());
+            let e = run_to_art(m);
+            let (formats, bytes) = sent_art(&e);
+            assert_eq!(formats, vec![proto::ART_FORMAT_RGB888]);
+            assert_eq!(bytes, imaging::render_art(&art_png(), side, side, ArtFormat::Rgb888).unwrap());
+            assert_eq!(e.transport.chunks.len(), chunks);
+            assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 1);
+
+            let mut dev = np::NowPlaying::new();
+            dev.set_art_wanted(Some(np::ArtWanted { w: side, h: side })).unwrap();
+            for c in &e.transport.calls {
+                match c {
+                    Call::Put(p) => {
+                        dev.put(p, pico_link_core::render::Instant::from_micros(0)).unwrap();
+                    }
+                    Call::Chunk(i, n) => dev.art_chunk(*i, *n).unwrap(),
+                    Call::Status => {}
+                }
+            }
+            let ready = dev.ready_art().unwrap();
+            assert_eq!((ready.format as u8, ready.len as usize), (proto::ART_FORMAT_RGB888, bytes.len()));
+        }
+    }
+
+    #[test]
+    fn preference_change_resends_in_the_new_format() {
+        let mut e = engine(mock_with("status-v2.bin", false));
+        let mut s = one_track(true);
+        e.step(&mut s, secs(0)).unwrap();
+        e.step(&mut s, secs(1000)).unwrap();
+        let st = &mut e.transport.last_status;
+        st[58] = proto::ART_FORMAT_RGB565;
+        patch(st, 32, &9u16.to_le_bytes());
+        patch(st, 34, &0u32.to_le_bytes());
+        e.step(&mut s, secs(2000)).unwrap();
+        let (formats, bytes) = sent_art(&e);
+        assert_eq!(formats, vec![proto::ART_FORMAT_RGB888, proto::ART_FORMAT_RGB565]);
+        assert_eq!(bytes.len(), 76_800 + 51_200);
     }
 
     #[test]
