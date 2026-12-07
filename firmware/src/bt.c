@@ -30,6 +30,10 @@
 #include "codec_ldac.h"
 #include "bt.h"
 #include "board.h"
+#if !PL_BOARD_HAS_CYW43
+#include "hfp_audio.h"
+#include "hfp_audio_logic.h"
+#endif
 #include "persist.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
@@ -800,7 +804,8 @@ static void pl_bt_handle_inquiry_result(const uint8_t *packet) {
 //
 // Recomputes "any ACL up" from BTstack's own connection list on every
 // call rather than tracking a local bool, so this can never drift from
-// ground truth (Q4) -- cheap, since MAX_NR_HCI_CONNECTIONS is 1.
+// ground truth (Q4) -- cheap, since MAX_NR_HCI_CONNECTIONS is tiny (1, or 2
+// with SCO on the custom board, where the inbound filter keeps it to one ACL).
 //
 // Requires ENABLE_EXPLICIT_CONNECTABLE_MODE_CONTROL (btstack_config.h):
 // without it, l2cap_register_service silently re-enables page scan behind
@@ -974,6 +979,21 @@ uint32_t pl_bt_scan_mode_changes(void) {
 // close. So either side saying "not known" rejects -- there is no
 // legitimate case where a device should connect that our persisted store
 // doesn't also recognise.
+#if !PL_BOARD_HAS_CYW43
+// An ACL to anyone but `addr`, in any state (an outbound page counts).
+static bool pl_bt_other_acl_exists(const bd_addr_t addr) {
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type == BD_ADDR_TYPE_ACL && memcmp(connection->address, addr, 6) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
     uint8_t codec_id, ldac_quality;
     bool known_to_persist = pl_persist_get_device_settings(addr, &codec_id, &ldac_quality);
@@ -982,9 +1002,26 @@ static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
     link_key_type_t link_key_type;
     bool has_link_key = gap_get_link_key_for_bd_addr(addr, link_key, &link_key_type);
 
+#if PL_BOARD_HAS_CYW43
     if (known_to_persist && has_link_key) {
         return 1;
     }
+#else
+    // Two HCI connection slots here (ACL + SCO), so the pool no longer refuses
+    // a second device by itself -- see pl_hfp_audio_inbound_allowed.
+    bool is_acl = link_type == HCI_LINK_TYPE_ACL;
+    bool other_acl = pl_bt_other_acl_exists(addr);
+    bool paired = known_to_persist && has_link_key;
+    if (pl_hfp_audio_inbound_allowed(paired, is_acl, other_acl, !is_acl && pl_hfp_audio_has_hfp_link(addr))) {
+        return 1;
+    }
+    if (paired) {
+        s_rejected_inbound_count++;
+        pl_log("BT: refused inbound connection link_type=%u other_acl=%d (busy or no HFP link)\r\n",
+               (unsigned)link_type, (int)other_acl);
+        return 0;
+    }
+#endif
 
     s_rejected_inbound_count++;
     pl_log(
