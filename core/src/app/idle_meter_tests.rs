@@ -1,0 +1,189 @@
+//! The Cover view's level meter (bead `pico-link-3ij0`): when it is drawn,
+//! what repaints it, and that LEVEL METER Off changes nothing.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use embedded_graphics::pixelcolor::{raw::RawU16, Rgb565};
+use embedded_graphics::prelude::RawData;
+use embedded_graphics::primitives::Rectangle;
+
+use super::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+use super::{App, Event, VolumeSource};
+use crate::np_settings::NowPlayingSettings;
+use crate::render::art_layer::{ArtPixels, ART_KEY};
+use crate::render::idle_view::IdleArt;
+use crate::render::theme::palette;
+
+const W: usize = 320;
+const MS: u64 = 1000;
+
+fn put(msg: u8, body: &[u8]) -> Vec<u8> {
+    let mut v = vec![NP_PROTO, msg];
+    v.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+    v.extend_from_slice(body);
+    v
+}
+
+/// `play`: 2 Playing, 3 Paused.
+fn view(level_meter: bool, play: u8) -> App {
+    let mut hello = 7u32.to_le_bytes().to_vec();
+    hello.extend([3, b'M', b'a', b'c']);
+    let mut track = 1u32.to_le_bytes().to_vec();
+    track.extend([0, 1, b'T', 1, b'A']);
+    let mut state = 1u32.to_le_bytes().to_vec();
+    state.push(play);
+    state.extend(1000u16.to_le_bytes());
+    state.extend(1000u32.to_le_bytes());
+    state.extend(200_000u32.to_le_bytes());
+    let mut app = App::new(320, 240);
+    app.set_now_playing_settings(NowPlayingSettings { level_meter, ..NowPlayingSettings::default() });
+    app.set_np_art_capable(true);
+    app.with_now_playing(|np, now| {
+        np.put(&put(MSG_HELLO, &hello), now).unwrap();
+        np.put(&put(MSG_TRACK, &track), now).unwrap();
+        np.put(&put(MSG_STATE, &state), now).unwrap();
+    });
+    app.set_idle_view(true);
+    app
+}
+
+fn levels(app: &mut App, peak: u8) {
+    app.handle_event(Event::LevelsChanged { peak_l: peak, peak_r: peak, rms_l: peak, rms_r: peak });
+}
+
+fn art_px() -> Vec<u16> {
+    (0..W * 240).map(|i| u16::try_from(i % 0xFFF).unwrap() | 0x8410).collect()
+}
+
+fn render(app: &mut App, px: &[u16]) -> Rectangle {
+    let art = IdleArt { pixels: ArtPixels::Rgb565(px), w: 320, h: 240, generation: 1 };
+    app.render_with_art(Some(art)).damage
+}
+
+fn rows(r: Rectangle) -> (i32, u32) {
+    (r.top_left.y, r.size.height)
+}
+
+fn raw(c: Rgb565) -> u16 {
+    RawU16::from(c).into_inner()
+}
+
+/// The L rule's first segment is drawn (any meter colour).
+fn meter_drawn(app: &App) -> bool {
+    app.framebuffer_raw()[155 * W + 12] == raw(palette::METER_SAFE)
+}
+
+#[test]
+fn off_ignores_levels_and_keeps_the_progress_cadence() {
+    let px = art_px();
+    let mut plain = view(false, 2);
+    let mut fed = view(false, 2);
+    levels(&mut fed, 200);
+    render(&mut plain, &px);
+    render(&mut fed, &px);
+    assert!(plain.framebuffer_raw() == fed.framebuffer_raw());
+    assert_eq!(plain.next_redraw_at, fed.next_redraw_at);
+    assert_eq!(fed.next_redraw_at.unwrap().as_micros(), 1000 * MS, "the next m:ss change, nothing sooner");
+    fed.tick(50 * MS);
+    levels(&mut fed, 90);
+    assert_eq!(render(&mut fed, &px).size.height, 0, "levels never repaint the view");
+}
+
+#[test]
+fn a_live_meter_repaints_only_its_seven_rows_and_only_when_a_segment_moves() {
+    let px = art_px();
+    let mut app = view(true, 2);
+    levels(&mut app, 200);
+    assert_eq!(rows(render(&mut app, &px)), (0, 240));
+    assert!(meter_drawn(&app));
+    assert_eq!(app.next_redraw_at.unwrap().as_micros(), 200 * MS, "wakes to take the meter down");
+
+    // A different raw peak inside the same segment: nothing to blit.
+    app.tick(MS);
+    levels(&mut app, 205);
+    assert_eq!(render(&mut app, &px).size.height, 0);
+
+    app.tick(2 * MS);
+    levels(&mut app, 255);
+    assert_eq!(rows(render(&mut app, &px)), (155, 7));
+    assert_eq!(app.framebuffer_raw()[155 * W + W - 14], raw(palette::STATUS_ERROR), "clip cap");
+    assert_eq!(app.framebuffer_raw()[159 * W + 12], raw(palette::METER_SAFE), "R rule");
+
+    // Coinciding with the m:ss change: one rect over both.
+    app.tick(1001 * MS);
+    levels(&mut app, 40);
+    assert_eq!(rows(render(&mut app, &px)), (155, 79));
+}
+
+#[test]
+fn the_meter_is_absent_when_stale_paused_muted_or_at_volume_zero() {
+    let px = art_px();
+    let mut stale = view(true, 2);
+    levels(&mut stale, 200);
+    render(&mut stale, &px);
+    stale.tick(200 * MS);
+    assert!(stale.dirty());
+    assert_eq!(rows(render(&mut stale, &px)), (155, 7), "hiding costs one meter repaint");
+    assert!(!meter_drawn(&stale));
+    // The vanished rows are plain band, identical to a view that never had a reading.
+    let mut never = view(true, 2);
+    never.tick(200 * MS);
+    render(&mut never, &px);
+    assert!(never.framebuffer_raw()[155 * W..162 * W] == stale.framebuffer_raw()[155 * W..162 * W]);
+
+    let mut paused = view(true, 3);
+    levels(&mut paused, 200);
+    render(&mut paused, &px);
+    assert!(!meter_drawn(&paused));
+
+    for (level, muted) in [(80, true), (0, false)] {
+        let mut app = view(true, 2);
+        app.on_volume_changed(level, muted, VolumeSource::Sink);
+        levels(&mut app, 200);
+        render(&mut app, &px);
+        assert!(!meter_drawn(&app), "level {level} muted {muted}");
+    }
+}
+
+#[test]
+fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
+    let px = art_px();
+    let mut app = view(true, 2);
+    app.set_panel_art666(true);
+    levels(&mut app, 200);
+    render(&mut app, &px);
+    app.tick(MS);
+    levels(&mut app, 255);
+    let damage = render(&mut app, &px);
+    assert_eq!(rows(damage), (155, 7));
+    let (top, art_rows) = app.idle_art_rows().expect("an art layer");
+    assert!(top <= 155 && top + art_rows >= 162, "meter rows go through the compositor");
+    let fb = app.framebuffer_raw();
+    assert_eq!(fb[155 * W], ART_KEY, "margin is art");
+    assert_eq!(fb[158 * W + 100], ART_KEY, "the gap row between L and R is art");
+    assert_eq!(fb[155 * W + 12], raw(palette::METER_SAFE));
+    let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: 320, h: 240, generation: 1 };
+    let mut out = vec![0u8; 7 * W * 3];
+    assert_eq!(app.compose_art_rows666(Some(art), 155, 7, &mut out), out.len());
+    assert!(out[..36].iter().all(|&b| b <= 36), "art under the meter is darkened to 1/8");
+}
+
+/// Blitting only each frame's damage rows keeps the glass equal to the
+/// framebuffer through level changes, dropouts and progress ticks.
+#[test]
+fn damage_only_blits_never_leave_stale_meter_rows_on_the_glass() {
+    let px = art_px();
+    let mut app = view(true, 2);
+    let mut glass = vec![0u16; W * 240];
+    for step in 0..600u64 {
+        app.tick(step * 50 * MS);
+        if (step / 37) % 3 != 2 {
+            levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+        }
+        let (top, height) = rows(render(&mut app, &px));
+        let at = usize::try_from(top).unwrap() * W..(usize::try_from(top).unwrap() + height as usize) * W;
+        glass[at.clone()].copy_from_slice(&app.framebuffer_raw()[at]);
+        assert!(glass == app.framebuffer_raw(), "step {step}");
+    }
+}

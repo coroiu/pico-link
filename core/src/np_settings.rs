@@ -1,10 +1,10 @@
 //! The NOW PLAYING settings (bead `pico-link-24wp.23`, design
 //! `.planning/design/2026-12-06-now-playing-ui.md` section 4): HOME BLOCK,
-//! IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT and ALBUM ART.
+//! IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT, ALBUM ART and LEVEL METER.
 //!
 //! Persisted as one packed byte (`to_wire`/`from_wire`) plus the view
-//! brightness percent beside it (the byte has no spare bits); C never parses
-//! either. Every field falls back to its own default for a value
+//! brightness percent and the level meter flag beside it (the byte has no
+//! spare bits); C never parses any of them. Every field falls back to its own default for a value
 //! it does not recognise, independently of the others.
 
 use core::time::Duration;
@@ -202,11 +202,14 @@ pub struct NowPlayingSettings {
     pub style: ViewStyle,
     pub bright: ViewBright,
     pub album_art: bool,
+    /// The Cover view's stereo level meter (bead `pico-link-3ij0`). Not in
+    /// the packed byte: see [`Self::with_level_meter`].
+    pub level_meter: bool,
 }
 
 impl Default for NowPlayingSettings {
     fn default() -> Self {
-        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true }
+        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true, level_meter: false }
     }
 }
 
@@ -233,7 +236,16 @@ impl NowPlayingSettings {
             style: if byte & 4 != 0 { ViewStyle::Split } else { ViewStyle::Cover },
             bright: ViewBright::from_bits(byte >> 3),
             idle_view: IdleViewDelay::from_bits(byte >> 5),
+            level_meter: false,
         }
+    }
+
+    /// Applies the level meter flag stored beside the packed byte: only `1`
+    /// is On, so an absent or unknown value keeps the default (Off).
+    #[must_use]
+    pub const fn with_level_meter(mut self, flag: u8) -> Self {
+        self.level_meter = flag == 1;
+        self
     }
 
     /// Applies the exact view brightness stored beside the packed byte (`0`
@@ -258,7 +270,7 @@ mod tests {
     #[test]
     fn defaults_match_the_design() {
         let d = NowPlayingSettings::default();
-        assert!(d.home_block && d.album_art);
+        assert!(d.home_block && d.album_art && !d.level_meter);
         assert_eq!(d.idle_view, IdleViewDelay::Sec30);
         assert_eq!(d.style, ViewStyle::Cover);
         assert_eq!(d.bright.permille(), 300);
@@ -271,8 +283,11 @@ mod tests {
                 for &style in &ViewStyle::ALL {
                     for home_block in [false, true] {
                         for album_art in [false, true] {
-                            let s = NowPlayingSettings { home_block, idle_view, style, bright, album_art };
-                            assert_eq!(NowPlayingSettings::from_wire(s.to_wire()).with_view_percent(s.bright.percent()), s);
+                            for level_meter in [false, true] {
+                                let s = NowPlayingSettings { home_block, idle_view, style, bright, album_art, level_meter };
+                                let loaded = NowPlayingSettings::from_wire(s.to_wire()).with_view_percent(s.bright.percent());
+                                assert_eq!(loaded.with_level_meter(u8::from(level_meter)), s);
+                            }
                         }
                     }
                 }

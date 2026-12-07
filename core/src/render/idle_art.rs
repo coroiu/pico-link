@@ -3,7 +3,9 @@
 //!
 //! **Cover**: the art fills the panel; rows [`COVER_BAND_TOP`]..bottom are a
 //! darkened band (soft edge, then keep 1/8) carrying the text. Paused dims the
-//! art above the band to keep 1/2. **Split**: 160x160 art plus text.
+//! art above the band to keep 1/2. With LEVEL METER On the band starts at
+//! [`COVER_METER_BAND_TOP`] and carries a stereo meter in rows 155..162.
+//! **Split**: 160x160 art plus text.
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
@@ -33,13 +35,21 @@ use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
 use super::idle_view::{
-    bar_width, line_pitch, width_of, wrap, IdleArt, IdleKeys, IdleLayout, IdleViewContent, BAR_HEIGHT, BAR_X, MARGIN, SEED_ART, SEED_BAND,
+    bar_width, line_pitch, width_of, wrap, IdleArt, IdleKeys, IdleLayout, IdleViewContent, LevelMeter, BAR_HEIGHT, BAR_X, MARGIN, SEED_ART,
+    SEED_BAND,
 };
 use super::paint_key::PaintKey;
-use super::theme::{font, palette};
+use super::theme::{draw_horizontal_dbfs_meter, font, palette};
 
 /// First row of the Cover band (design 2.5: y156..239).
 pub const COVER_BAND_TOP: u32 = 156;
+/// The same with the level meter On (bead `pico-link-3ij0`): ten rows higher.
+pub const COVER_METER_BAND_TOP: u32 = 146;
+/// Meter rows: L then R, 3px each with a 1px gap.
+const COVER_METER_TOP: u32 = 155;
+const COVER_METER_ROWS: u32 = 7;
+const COVER_METER_ROW_HEIGHT: u32 = 3;
+const COVER_METER_ROW_PITCH: i32 = 4;
 const COVER_EDGE_HALF_ROWS: u32 = 3;
 const COVER_EDGE_QUARTER_ROWS: u32 = 3;
 const COVER_TITLE_Y: i32 = 168;
@@ -56,6 +66,7 @@ const SPLIT_TITLE_Y: i32 = 180;
 const SPLIT_ARTIST_Y: i32 = 199;
 const SPLIT_WIDE_TEXT_X: i32 = 188;
 const SEED_PROGRESS_ART: u64 = 75;
+const SEED_METER: u64 = 76;
 
 /// Darkens the no-art field's packed RGB565 pixels (never art: that goes
 /// through the dithering compositor).
@@ -73,16 +84,16 @@ fn darken(row: &mut [u16], keep: Keep) {
     }
 }
 
-pub(super) fn cover_keep(y: u32, dim_art: bool) -> Keep {
-    if y < COVER_BAND_TOP {
+pub(super) fn cover_keep(y: u32, band_top: u32, dim_art: bool) -> Keep {
+    if y < band_top {
         if dim_art {
             Keep::Half
         } else {
             Keep::All
         }
-    } else if y < COVER_BAND_TOP + COVER_EDGE_HALF_ROWS {
+    } else if y < band_top + COVER_EDGE_HALF_ROWS {
         Keep::Half
-    } else if y < COVER_BAND_TOP + COVER_EDGE_HALF_ROWS + COVER_EDGE_QUARTER_ROWS {
+    } else if y < band_top + COVER_EDGE_HALF_ROWS + COVER_EDGE_QUARTER_ROWS {
         Keep::Quarter
     } else {
         Keep::Eighth
@@ -94,10 +105,53 @@ fn raw(c: Rgb565) -> u16 {
 }
 
 impl IdleViewContent {
+    /// First row of the Cover band for this LEVEL METER setting.
+    fn cover_band_top(&self) -> u32 {
+        if self.meter == LevelMeter::Off {
+            COVER_BAND_TOP
+        } else {
+            COVER_METER_BAND_TOP
+        }
+    }
+
+    /// Folds what the meter rows draw; constant wherever there is no meter.
+    pub(super) fn meter_key(&self) -> PaintKey {
+        let key = PaintKey::of(SEED_METER);
+        match self.meter {
+            LevelMeter::Live(channels) if self.layout == IdleLayout::Cover => channels
+                .iter()
+                .fold(key.fold(1), |k, c| k.fold(u64::from(c.lit)).fold(c.hold.map_or(0, |h| u64::from(h) + 1))),
+            _ => key.fold(0),
+        }
+    }
+
+    /// The two meter rules over whatever background is already in place.
+    fn cover_meter_body(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
+        let LevelMeter::Live(channels) = self.meter else { return Ok(()) };
+        let width = fb.width().saturating_sub(2 * MARGIN as u32);
+        let mut y = COVER_METER_TOP as i32;
+        for c in channels {
+            let rect = Rectangle::new(Point::new(MARGIN, y), Size::new(width, COVER_METER_ROW_HEIGHT));
+            draw_horizontal_dbfs_meter(fb, rect, i32::from(c.lit), c.hold.map(i32::from))?;
+            y += COVER_METER_ROW_PITCH;
+        }
+        Ok(())
+    }
+
+    /// Meter key changed: its rows only, background first so a vanished meter
+    /// leaves plain band. Returns the damaged rectangle.
+    pub(super) fn render_meter_rows(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<Rectangle, Infallible> {
+        let (w, h) = (fb.width(), fb.height());
+        let art = self.usable(art, w, h);
+        self.cover_rows(fb, art.as_ref(), COVER_METER_TOP, COVER_METER_TOP + COVER_METER_ROWS);
+        self.cover_meter_body(fb)?;
+        Ok(Rectangle::new(Point::new(0, COVER_METER_TOP as i32), Size::new(w, COVER_METER_ROWS)))
+    }
+
     /// Where this layout puts art on a `w`x`h` panel.
     fn art_placement(&self, w: u32, h: u32) -> Option<ArtPlacement> {
         match self.layout {
-            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing } }),
+            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top() } }),
             IdleLayout::Split => Some(ArtPlacement { x: Self::split_art_x(w), y: SPLIT_ART_Y, w: SPLIT_ART, h: SPLIT_ART, keep: KeepProfile::Full }),
             IdleLayout::Text => None,
         }
@@ -123,7 +177,7 @@ impl IdleViewContent {
         art_key = art_key.fold(u64::from(usable && self.art666));
         if self.layout == IdleLayout::Cover {
             // Paused dims the whole cover; Split's art never changes with state.
-            art_key = art_key.fold(u64::from(self.playing));
+            art_key = art_key.fold(u64::from(self.playing)).fold(u64::from(self.cover_band_top()));
         } else {
             // Split paints text and art in one pass; fold the text into the art key.
             art_key = art_key.fold_key(self.band_key(w, h));
@@ -132,6 +186,7 @@ impl IdleViewContent {
             art: art_key,
             band: self.band_key(w, h),
             progress: PaintKey::of(SEED_PROGRESS_ART).fold_key(self.progress_key(w, h)),
+            meter: self.meter_key(),
         }
     }
 
@@ -176,8 +231,9 @@ impl IdleViewContent {
                 self.cover_rows(fb, art.as_ref(), 0, h);
                 if art.is_none() {
                     let s = 80i32;
-                    draw_note(fb, Point::new((w as i32 - s) / 2, (COVER_BAND_TOP as i32 - s) / 2), s)?;
+                    draw_note(fb, Point::new((w as i32 - s) / 2, (self.cover_band_top() as i32 - s) / 2), s)?;
                 }
+                self.cover_meter_body(fb)?;
                 self.cover_text(fb)?;
                 self.cover_progress_body(fb)?;
             }
@@ -201,7 +257,7 @@ impl IdleViewContent {
                 for y in y0..y1 {
                     let row = &mut px[y as usize * w..(y as usize + 1) * w];
                     row.fill(field);
-                    darken(row, cover_keep(y, dim));
+                    darken(row, cover_keep(y, self.cover_band_top(), dim));
                 }
             }
         }
@@ -290,14 +346,16 @@ impl IdleViewContent {
         self.progress_foreground(fb, COVER_BAR_Y - 3, COVER_BAR_Y, COVER_TIMES_Y)
     }
 
-    /// Band key changed, art did not: rows 156.. only, re-read from the art.
+    /// Band key changed, art did not: the band rows only, re-read from the art.
     pub(super) fn render_cover_band(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<Rectangle, Infallible> {
         let (w, h) = (fb.width(), fb.height());
         let art = self.usable(art, w, h);
-        self.cover_rows(fb, art.as_ref(), COVER_BAND_TOP, h);
+        let top = self.cover_band_top();
+        self.cover_rows(fb, art.as_ref(), top, h);
+        self.cover_meter_body(fb)?;
         self.cover_text(fb)?;
         self.cover_progress_body(fb)?;
-        Ok(Rectangle::new(Point::new(0, COVER_BAND_TOP as i32), Size::new(w, h - COVER_BAND_TOP)))
+        Ok(Rectangle::new(Point::new(0, top as i32), Size::new(w, h - top)))
     }
 
     // -------------------------------------------------------- progress
@@ -449,6 +507,7 @@ mod tests {
             muted: false,
             progress: Some((83_000, 255_000)),
             art666: false,
+            meter: LevelMeter::Off,
         }
     }
 

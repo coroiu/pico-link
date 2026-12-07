@@ -1410,6 +1410,35 @@ impl App {
         }
     }
 
+    /// The Cover view's level meter right now and, while it is drawn, when it
+    /// next needs a look without a new sample (the release ballistic, and
+    /// going stale). Absent, never frozen: stale, paused, muted and volume 0
+    /// draw nothing.
+    fn idle_level_meter(&self, now: Instant, playing: bool) -> (crate::render::idle_view::LevelMeter, Option<Duration>) {
+        use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
+        use crate::render::idle_view::{IdleLayout, LevelMeter, MeterChannel};
+        use crate::render::theme::{vertical_level_dbfs_segment_count, vertical_level_hold_index};
+        if !self.now_playing_settings().level_meter || self.idle_layout() != IdleLayout::Cover {
+            return (LevelMeter::Off, None);
+        }
+        let model = self.model.borrow();
+        let silenced = model.volume.is_some_and(|v| v.muted || v.level == 0);
+        let Some(level) = model.out_level.filter(|_| playing && !silenced) else { return (LevelMeter::Hidden, None) };
+        let age = now.saturating_duration_since(level.received_at);
+        if age >= OUT_LEVEL_STALE_AFTER {
+            return (LevelMeter::Hidden, None);
+        }
+        let channel = |anchor: u8, anchor_at: Instant, hold: u8| MeterChannel {
+            lit: u8::try_from(vertical_level_dbfs_segment_count(decay_peak(anchor, now.saturating_duration_since(anchor_at)))).unwrap_or(0),
+            hold: vertical_level_hold_index(hold).and_then(|i| u8::try_from(i).ok()),
+        };
+        let meter = LevelMeter::Live([
+            channel(level.attack_peak_l, level.attack_peak_l_at, level.hold_l),
+            channel(level.attack_peak_r, level.attack_peak_r_at, level.hold_r),
+        ]);
+        (meter, Some(OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age))))
+    }
+
     /// What the idle view should draw right now, or `None` if the model has
     /// nothing to show.
     fn idle_view_content(&self, now: Instant) -> Option<crate::render::idle_view::IdleViewContent> {
@@ -1417,15 +1446,17 @@ impl App {
         let np = &model.now_playing;
         let (title, artist) = np.lines();
         let title = title?;
+        let playing = np.play_state() == crate::app::now_playing::PlayState::Playing;
         Some(crate::render::idle_view::IdleViewContent {
             layout: self.idle_layout(),
             track_id: np.track_id().unwrap_or(0),
             title: alloc::string::String::from(title),
             artist: artist.map(alloc::string::String::from),
-            playing: np.play_state() == crate::app::now_playing::PlayState::Playing,
+            playing,
             muted: model.volume.is_some_and(|v| v.muted),
             progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
             art666: self.panel_art666,
+            meter: self.idle_level_meter(now, playing).0,
         })
     }
 
@@ -1454,9 +1485,9 @@ impl App {
         } else {
             Rectangle::zero()
         };
-        self.next_redraw_at = content
-            .and_then(|c| c.next_change_in_ms())
-            .map(|ms| now + Duration::from_millis(u64::from(ms)).max(MIN_REDRAW_DELAY));
+        let meter_due = content.as_ref().and_then(|c| self.idle_level_meter(now, c.playing).1);
+        let progress_due = content.and_then(|c| c.next_change_in_ms()).map(|ms| Duration::from_millis(u64::from(ms)));
+        self.next_redraw_at = [progress_due, meter_due].into_iter().flatten().min().map(|due| now + due.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }
@@ -1489,6 +1520,9 @@ mod test_support;
 
 #[cfg(test)]
 mod invariants;
+
+#[cfg(test)]
+mod idle_meter_tests;
 
 #[cfg(test)]
 mod tests;

@@ -750,6 +750,7 @@ const NP_BRIGHT_KEY: ListItemKey = ListItemKey::from_u64(13);
 const NP_ART_KEY: ListItemKey = ListItemKey::from_u64(14);
 const NP_HELPER_KEY: ListItemKey = ListItemKey::from_u64(15);
 const NP_LAST_SEEN_KEY: ListItemKey = ListItemKey::from_u64(16);
+const NP_METER_KEY: ListItemKey = ListItemKey::from_u64(17);
 const NP_PROJECTION_SEED: u64 = 73;
 
 fn on_off(on: bool) -> &'static str {
@@ -779,13 +780,14 @@ fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRo
         style_row.with_key(NP_STYLE_KEY),
         FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_key(NP_BRIGHT_KEY),
         FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_ART_KEY),
+        FieldRow::action("LEVEL METER").with_value(on_off(np.level_meter), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_METER_KEY),
         FieldRow::readonly("HELPER").with_value(helper, palette::TEXT_SECONDARY).with_key(NP_HELPER_KEY),
         FieldRow::readonly("LAST SEEN").with_value(last_seen, palette::TEXT_SECONDARY).with_key(NP_LAST_SEEN_KEY),
     ]
 }
 
 fn np_key(np: NowPlayingSettings, helper: &str, last_seen: &str) -> PaintKey {
-    PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold(u64::from(np.bright.percent())).fold_str(helper).fold_str(last_seen)
+    PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold(u64::from(np.bright.percent())).fold(u64::from(np.level_meter)).fold_str(helper).fold_str(last_seen)
 }
 
 fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
@@ -816,6 +818,7 @@ pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>
             NP_IDLE_VIEW_KEY => np.idle_view = next_of(&IdleViewDelay::ALL, np.idle_view),
             NP_STYLE_KEY if np.album_art => np.style = next_of(&ViewStyle::ALL, np.style),
             NP_ART_KEY => np.album_art = !np.album_art,
+            NP_METER_KEY => np.level_meter = !np.level_meter,
             _ => return Action::None,
         }
         s.np = np;
@@ -950,7 +953,7 @@ mod now_playing_page_tests {
     fn the_boot_load_applies_without_staging_a_save() {
         let mut app = App::new(240, 240);
         let loaded = NowPlayingSettings { idle_view: IdleViewDelay::Min5, ..NowPlayingSettings::default() };
-        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire(), view_percent: loaded.bright.percent() });
+        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire(), view_percent: loaded.bright.percent(), level_meter: 0 });
         assert_eq!(app.now_playing_settings(), loaded);
         assert!(app.take_now_playing_settings_to_save().is_none(), "never re-save what was just loaded");
     }

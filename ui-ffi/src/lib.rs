@@ -1527,6 +1527,9 @@ pub struct PlAbrFloorPayload {
 pub struct PlNowPlayingSettingsPayload {
     pub packed: u8,
     pub view_percent: u8,
+    /// `1` when the Cover view's level meter is On (bead pico-link-3ij0);
+    /// any other value, including `0` for never stored, is Off.
+    pub level_meter: u8,
 }
 
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
@@ -3079,7 +3082,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // `now_playing_settings`, two plain `u8`s; `core` falls back
             // on any value.
             let payload = unsafe { event.payload.now_playing_settings };
-            Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent }
+            Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent, level_meter: payload.level_meter }
         }
         PlEventTag::ScreenBrightnessLoaded => {
             // SAFETY: `tag` says this union holds `screen_brightness`, a
@@ -3734,7 +3737,11 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetNowPlayingSettings,
             payload: PlCommandPayload {
-                now_playing_settings: PlNowPlayingSettingsPayload { packed: settings.to_wire(), view_percent: settings.bright.percent() },
+                now_playing_settings: PlNowPlayingSettingsPayload {
+                    packed: settings.to_wire(),
+                    view_percent: settings.bright.percent(),
+                    level_meter: u8::from(settings.level_meter),
+                },
             },
         };
     }
@@ -8012,12 +8019,13 @@ mod tests {
             let loaded = pico_link_core::NowPlayingSettings {
                 idle_view: pico_link_core::IdleViewDelay::Min2,
                 bright: pico_link_core::ViewBright::P20,
+                level_meter: true,
                 ..Default::default()
             };
             let event = PlEvent {
                 version: PL_EVENT_ABI_VERSION,
                 tag: PlEventTag::NowPlayingSettingsLoaded as u32,
-                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire(), view_percent: 20 } },
+                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire(), view_percent: 20, level_meter: 1 } },
             };
             pl_ui_push_event(ui, event);
             assert_eq!(pl_ui_malformed_tag_count(ui), 0);
@@ -8031,6 +8039,7 @@ mod tests {
             assert_eq!(cmd.tag as u32, PlCommandTag::SetNowPlayingSettings as u32);
             assert_eq!(cmd.payload.now_playing_settings.packed, picked.to_wire());
             assert_eq!(cmd.payload.now_playing_settings.view_percent, 20);
+            assert_eq!(cmd.payload.now_playing_settings.level_meter, 1);
             assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32);
             pl_ui_destroy(ui);
         }

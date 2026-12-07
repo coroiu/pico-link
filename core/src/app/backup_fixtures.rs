@@ -126,7 +126,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 },
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
-        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false },
+        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false },
         brightness: ScreenBrightness::P50,
         presets,
         paired,
@@ -328,6 +328,18 @@ fn a_one_byte_np_setting_from_an_older_image_still_restores() {
     let np = img.np.unwrap();
     assert_eq!(np.bright, ViewBright::P50);
     assert_eq!(np.to_wire(), src.np.to_wire());
+}
+
+#[test]
+fn the_level_meter_travels_as_a_third_np_byte_only_when_on() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    let off = encode_backup(&src);
+    assert!(!decode_backup(&off).unwrap().np.unwrap().level_meter);
+    src.np.level_meter = true;
+    let on = encode_backup(&src);
+    assert_eq!(on.len(), off.len() + 1);
+    assert_eq!(decode_backup(&on).unwrap().np, Some(src.np));
 }
 
 #[test]

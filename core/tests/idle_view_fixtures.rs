@@ -17,7 +17,7 @@ use std::path::Path;
 use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
 use pico_link_core::render::art_layer::{ArtPixels, ART_KEY};
 use pico_link_core::render::idle_view::IdleArt;
-use pico_link_core::{App, NavIntent, NowPlayingSettings, ViewStyle};
+use pico_link_core::{App, Event, NavIntent, NowPlayingSettings, ViewStyle};
 
 /// A synthetic album: a diagonal colour wash, concentric rings, and (when
 /// `light`) a pale lower third with dark bars standing in for cover lettering,
@@ -85,6 +85,34 @@ fn generate_art(out_dir: &Path, w: u32, h: u32) {
     save(&mut art_app(w, h, ViewStyle::Split, 3, false), Some(art(&split, 160, 160)), ART_NAMES[5]);
     save(&mut art_app(w, h, ViewStyle::Split, 2, false), None, ART_NAMES[6]);
     save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&light, cw, ch)), ART_NAMES[7]);
+}
+
+/// LEVEL METER On (bead pico-link-3ij0): dark art, light art, a clip, the
+/// no-art field, paused and muted (both without the meter).
+const METER_NAMES: [&str; 6] = ["meter_art", "meter_light_art", "meter_clip", "meter_none", "meter_paused", "meter_muted"];
+
+/// A Cover view with the meter on and one stereo reading in.
+fn meter_app(w: u32, h: u32, play: u8, muted: bool, l: u8, r: u8) -> App {
+    let mut app = art_app(w, h, ViewStyle::Cover, play, muted);
+    app.set_now_playing_settings(NowPlayingSettings { level_meter: true, ..NowPlayingSettings::default() });
+    // A louder reading first, then a quieter one: the hold cap sits above the bar.
+    app.handle_event(Event::LevelsChanged { peak_l: l, peak_r: r, rms_l: l, rms_r: r });
+    app.tick(150_000);
+    app.handle_event(Event::LevelsChanged { peak_l: l / 3, peak_r: r / 3, rms_l: l / 3, rms_r: r / 3 });
+    app
+}
+
+fn generate_meter(out_dir: &Path, w: u32, h: u32) {
+    let cover = fixture_art(w, h, false);
+    let light = fixture_art(w, h, true);
+    let (cw, ch) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
+    let save = |app: &mut App, a: Option<IdleArt<'_>>, name: &str| home_fixtures::save_zoomed_png_with_art(app, a, out_dir, name);
+    save(&mut meter_app(w, h, 2, false, 170, 140), Some(art(&cover, cw, ch)), METER_NAMES[0]);
+    save(&mut meter_app(w, h, 2, false, 90, 70), Some(art(&light, cw, ch)), METER_NAMES[1]);
+    save(&mut meter_app(w, h, 2, false, 255, 230), Some(art(&cover, cw, ch)), METER_NAMES[2]);
+    save(&mut meter_app(w, h, 2, false, 170, 140), None, METER_NAMES[3]);
+    save(&mut meter_app(w, h, 3, false, 170, 140), Some(art(&cover, cw, ch)), METER_NAMES[4]);
+    save(&mut meter_app(w, h, 2, true, 170, 140), Some(art(&cover, cw, ch)), METER_NAMES[5]);
 }
 
 const ART666_NAMES: [&str; 2] = ["cover_art_666", "split_art_666"];
@@ -155,6 +183,7 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
     generate_art(out_dir, w, h);
     generate_art666(out_dir, w, h);
+    generate_meter(out_dir, w, h);
 }
 
 /// The composed 18-bit panel output from 888 art.
@@ -187,7 +216,7 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     for (w, h, sub) in home_fixtures::PANELS {
         let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
         generate(&fresh_dir, w, h);
-        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).copied() {
+        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).chain(&METER_NAMES).copied() {
             let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
             let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
             if committed.ok().as_deref() != Some(fresh.as_slice()) {

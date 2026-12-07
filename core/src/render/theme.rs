@@ -768,6 +768,54 @@ pub(crate) fn vertical_level_dbfs_segment_count(level: u8) -> i32 {
     VERTICAL_METER_DBFS_THRESHOLDS.iter().filter(|&&threshold| level >= threshold).count() as i32
 }
 
+/// The segment the peak-hold cap sits on for a linear 0-255 `hold`, `None`
+/// for 0. Same dBFS scale as [`vertical_level_dbfs_segment_count`], converted
+/// from a 0..=32 count to a 0-based index: a nonzero hold always shows at
+/// least segment 0, and the cap lands on the same segment the bar would if it
+/// were at this level.
+pub(crate) fn vertical_level_hold_index(hold: u8) -> Option<i32> {
+    (hold != 0).then(|| (vertical_level_dbfs_segment_count(hold) - 1).clamp(0, VERTICAL_METER_SEGMENT_COUNT - 1))
+}
+
+/// One segment of a 32-segment dBFS meter, either orientation: the hold cap,
+/// else its zone colour when lit, else the unlit scale.
+fn dbfs_meter_segment_color(index: i32, filled: i32, is_hold: bool) -> Rgb565 {
+    if is_hold {
+        if index >= VERTICAL_METER_SEGMENT_COUNT - 1 { palette::STATUS_ERROR } else { palette::BRAND_BRIGHT }
+    } else if index < filled {
+        vertical_level_segment_color(index)
+    } else {
+        palette::DIVIDER
+    }
+}
+
+/// [`draw_vertical_level_meter`] turned on its side, for the Cover view
+/// (design `.planning/design/2026-12-07-cover-visualizer-ux.md` option A):
+/// the same 32 segments, zones and hold cap, left to right across the whole
+/// of `rect`, each segment one pixel short of its slot. Takes the already
+/// quantised `filled` count and `hold` segment so the caller's paint key can
+/// fold exactly what is drawn.
+///
+/// # Errors
+/// Never (`Infallible`).
+pub(crate) fn draw_horizontal_dbfs_meter<D>(target: &mut D, rect: Rectangle, filled: i32, hold: Option<i32>) -> Result<(), Infallible>
+where
+    D: DrawTarget<Color = Rgb565, Error = Infallible>,
+{
+    let n = VERTICAL_METER_SEGMENT_COUNT;
+    let span = rect.size.width as i32;
+    // Slot starts spread the remainder evenly (round to nearest).
+    let start = |i: i32| (i * span + n / 2) / n;
+    for i in 0..n {
+        let width = (start(i + 1) - start(i) - 1).max(0) as u32;
+        let color = dbfs_meter_segment_color(i, filled, hold == Some(i));
+        Rectangle::new(Point::new(rect.top_left.x + start(i), rect.top_left.y), Size::new(width, rect.size.height))
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(target)?;
+    }
+    Ok(())
+}
+
 /// Which colour segment `index` (0-based, quietest/bottom-most first) draws
 /// in when filled — design section 5: the colour zones keep the *same
 /// proportions* as the horizontal meter (green bottom 5/8, amber next 2/8,
@@ -834,15 +882,7 @@ where
     // comment for why: linear made typical music RMS light only a handful
     // of segments.
     let filled = vertical_level_dbfs_segment_count(level);
-    let hold_index = if hold == 0 {
-        None
-    } else {
-        // Same dBFS scale as `filled`, converted from a 0..=32 count to a
-        // 0-based index -- a nonzero hold always shows at least segment 0,
-        // and the cap lands on the same segment the bar would if it were
-        // at this level (one shared scale, not one log and one linear).
-        Some((vertical_level_dbfs_segment_count(hold) - 1).clamp(0, VERTICAL_METER_SEGMENT_COUNT - 1))
-    };
+    let hold_index = vertical_level_hold_index(hold);
 
     // The drawn column (`VERTICAL_METER_DRAWN_HEIGHT`, 159px) is shorter
     // than the fixed footprint (`VERTICAL_METER_GLYPH_HEIGHT`, 174px) as of
@@ -856,13 +896,7 @@ where
         // higher i means smaller y.
         let y = bottom - (i + 1) * VERTICAL_METER_SEGMENT_HEIGHT - i * VERTICAL_METER_SEGMENT_GAP;
         let is_hold = hold_index == Some(i);
-        let color = if is_hold {
-            if i >= VERTICAL_METER_SEGMENT_COUNT - 1 { palette::STATUS_ERROR } else { palette::BRAND_BRIGHT }
-        } else if i < filled {
-            vertical_level_segment_color(i)
-        } else {
-            palette::DIVIDER
-        };
+        let color = dbfs_meter_segment_color(i, filled, is_hold);
         Rectangle::new(Point::new(rect.top_left.x, y), Size::new(rect.size.width, VERTICAL_METER_SEGMENT_HEIGHT as u32))
             .into_styled(PrimitiveStyle::with_fill(color))
             .draw(target)?;

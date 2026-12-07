@@ -124,14 +124,14 @@ pub(super) enum KeepProfile {
     /// Split: the tile is never darkened.
     Full,
     /// Cover: text band with soft edge; `dim` halves the art above it (paused).
-    Cover { dim: bool },
+    Cover { dim: bool, band_top: u32 },
 }
 
 impl KeepProfile {
     fn keep(self, panel_y: u32) -> Keep {
         match self {
             Self::Full => Keep::All,
-            Self::Cover { dim } => cover_keep(panel_y, dim),
+            Self::Cover { dim, band_top } => cover_keep(panel_y, band_top, dim),
         }
     }
 }
@@ -322,7 +322,7 @@ mod tests {
     const N: usize = (W * H) as usize;
 
     fn cover(dim: bool) -> ArtPlacement {
-        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim } }
+        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP } }
     }
 
     fn layer(placement: ArtPlacement, pixels: ArtPixels<'_>) -> ArtLayer<'_> {

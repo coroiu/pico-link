@@ -8,7 +8,8 @@
 //! buffer; the FFI hands a view valid only while core's own ready-art state
 //! still names it). The renderer never keeps the slice across frames.
 //!
-//! No title bar and no button rail: every input only wakes (D3). Two paint
+//! No title bar and no button rail: every input only wakes (D3). The Cover
+//! layout can carry a stereo level meter with a paint key of its own. Two paint
 //! keys, folding only what is drawn: the **static** key (title, artist, MUTED,
 //! playing colour, panel size) repaints the whole panel; the **progress** key
 //! (state glyph, bar pixel, displayed `m:ss` strings) repaints only the bottom
@@ -70,13 +71,37 @@ pub struct IdleArt<'a> {
     pub generation: u32,
 }
 
-/// The three paint keys (design 3.2): art (full repaint), band (text rows),
-/// progress (bar and times only). Each folds only what its region draws.
+/// What one meter channel draws: lit segments (0..=32) and the segment the
+/// peak-hold cap sits on. Quantised, so a paint key folds only what shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MeterChannel {
+    pub lit: u8,
+    pub hold: Option<u8>,
+}
+
+/// The Cover view's level meter (bead `pico-link-3ij0`, design
+/// `.planning/design/2026-12-07-cover-visualizer-ux.md` option A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LevelMeter {
+    /// LEVEL METER Off: the band keeps its usual top and no meter rows.
+    #[default]
+    Off,
+    /// On, but nothing to show (stale, paused, muted, volume 0): the band is
+    /// raised and the meter rows are plain band.
+    Hidden,
+    /// Left and right.
+    Live([MeterChannel; 2]),
+}
+
+/// The paint keys (design 3.2): art (full repaint), band (text rows),
+/// progress (bar and times only), meter (its rows only). Each folds only what
+/// its region draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleKeys {
     pub art: PaintKey,
     pub band: PaintKey,
     pub progress: PaintKey,
+    pub meter: PaintKey,
 }
 
 /// Everything the view draws, already sanitised by the now-playing model.
@@ -96,6 +121,8 @@ pub struct IdleViewContent {
     /// [`ART_KEY`](super::art_layer::ART_KEY) and composed at blit time. Off:
     /// the art is composed into the RGB565 framebuffer.
     pub art666: bool,
+    /// Drawn by the Cover layout only.
+    pub meter: LevelMeter,
 }
 
 fn band_top(h: u32) -> i32 {
@@ -106,6 +133,15 @@ fn band_top(h: u32) -> i32 {
 #[must_use]
 pub fn progress_rect(w: u32, h: u32) -> Rectangle {
     Rectangle::new(Point::new(0, band_top(h)), Size::new(w, BAND_HEIGHT))
+}
+
+/// The smallest rectangle holding both (neither may be empty).
+fn bounding(a: Rectangle, b: Rectangle) -> Rectangle {
+    let end = |r: Rectangle| r.top_left + Point::new(r.size.width as i32, r.size.height as i32);
+    let top_left = Point::new(a.top_left.x.min(b.top_left.x), a.top_left.y.min(b.top_left.y));
+    let (ea, eb) = (end(a), end(b));
+    let size = Size::new((ea.x.max(eb.x) - top_left.x) as u32, (ea.y.max(eb.y) - top_left.y) as u32);
+    Rectangle::new(top_left, size)
 }
 
 pub(super) fn bar_width(w: u32) -> u32 {
@@ -177,6 +213,7 @@ impl IdleViewContent {
                 art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)),
                 band: self.static_key(w, h),
                 progress: self.progress_key(w, h),
+                meter: self.meter_key(),
             },
             IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art),
         }
@@ -195,11 +232,21 @@ impl IdleViewContent {
         let damage = match prev {
             Some(p) if p == keys => Rectangle::zero(),
             Some(p) if p.art == keys.art && p.band == keys.band => {
-                match self.layout {
-                    IdleLayout::Text => self.render_progress(fb)?,
-                    IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art)?,
+                // One bounding rect: a meter frame that coincides with a
+                // progress update spans both.
+                let mut damage = Rectangle::zero();
+                if p.progress != keys.progress {
+                    match self.layout {
+                        IdleLayout::Text => self.render_progress(fb)?,
+                        IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art)?,
+                    }
+                    damage = self.progress_damage(w, h);
                 }
-                self.progress_damage(w, h)
+                if p.meter != keys.meter {
+                    let meter = self.render_meter_rows(fb, art)?;
+                    damage = if damage.size == Size::zero() { meter } else { bounding(damage, meter) };
+                }
+                damage
             }
             Some(p) if p.art == keys.art && self.layout == IdleLayout::Cover => {
                 self.render_cover_band(fb, art)?
@@ -374,7 +421,7 @@ mod tests {
     use super::*;
 
     fn content(playing: bool, pos: Option<(u32, u32)>) -> IdleViewContent {
-        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false }
+        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false, meter: LevelMeter::Off }
     }
 
     #[test]
