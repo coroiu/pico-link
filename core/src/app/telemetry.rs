@@ -62,7 +62,7 @@
 //! | 79..80 | `rms_l` (`u8`) | |
 //! | 80..81 | `rms_r` (`u8`) | |
 //! | 81..85 | `received_ms` (`u32`) | Same clock domain as `uptime_ms` |
-//! | 85..163 | 6x fault slot, [`FaultKey::ALL`] order | 13 bytes each, see below |
+//! | 85..163 | 6x fault slot, [`FaultKey::TELEMETRY`] order | 13 bytes each, see below |
 //! | 163..165 | `library_rev` (`u16`) | Bead `pico-link-jyhk.18`, design section 8's append |
 //! | 165..166 | `flags2` (`u8`) | bit0 `host_preview_active`, bit1 `device_editor_open`, bit2 `presets_ready` |
 //! | 166..168 | `device_editor_effect_id` (`u16`) | `0` when no device editor is open |
@@ -158,9 +158,9 @@ const DEVICE_NAME_CAP: usize = 32;
 /// (`MAX_NAME_BYTES`)").
 const FX_NAME_CAP: usize = crate::dsp::MAX_NAME_BYTES;
 
-/// Number of fault slots -- one per [`FaultKey`], in [`FaultKey::ALL`]
+/// Number of fault slots -- one per [`FaultKey`], in [`FaultKey::TELEMETRY`]
 /// order.
-const FAULT_SLOT_COUNT: usize = FaultKey::ALL.len();
+const FAULT_SLOT_COUNT: usize = FaultKey::TELEMETRY.len();
 
 /// One fault slot's wire width: `count` (2) + `first_seen_ms` (4) +
 /// `last_seen_ms` (4) + `value_kind` (1) + `value` (2).
@@ -394,7 +394,7 @@ pub(crate) struct HomeSnapshot {
     pub(crate) rms_r: u8,
     pub(crate) received_ms: u32,
     pub(crate) level_present: bool,
-    /// [`FaultKey::ALL`] order, `None` for a key never raised.
+    /// [`FaultKey::TELEMETRY`] order, `None` for a key never raised.
     pub(crate) faults: [Option<DecodedFault>; FAULT_SLOT_COUNT],
     /// The `163..169` append (bead `pico-link-jyhk.18`) -- see
     /// [`HomeSnapshotExtras`]'s doc comment for what each field means; this
@@ -537,7 +537,7 @@ pub(crate) fn encode_home_snapshot(model: &BtModel, presets: &PresetStore, now: 
 
     buf[OFF_FLAGS] = flags;
 
-    for (i, key) in FaultKey::ALL.into_iter().enumerate() {
+    for (i, key) in FaultKey::TELEMETRY.into_iter().enumerate() {
         let slot_off = OFF_FAULTS + i * FAULT_SLOT_LEN;
         if let Some(entry) = model.fault_log.entry(key) {
             let (kind, value) = value_kind_and_value(entry.value);
@@ -868,7 +868,7 @@ mod tests {
         let bytes = encode_home_snapshot(&model, &presets, t2, 1, &no_extras());
         let snap = decode_home_snapshot(&bytes).unwrap();
 
-        let starved = snap.faults[0].expect("BufStarved is index 0 in FaultKey::ALL");
+        let starved = snap.faults[0].expect("BufStarved is index 0 in FaultKey::TELEMETRY");
         assert_eq!(starved.count, 3);
         assert_eq!(starved.first_seen_ms, 1_000);
         assert_eq!(starved.last_seen_ms, 1_000);

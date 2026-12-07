@@ -13,7 +13,7 @@ use embedded_graphics::{
     draw_target::DrawTargetExt,
     geometry::OriginDimensions,
     prelude::{Point, Primitive, Size},
-    primitives::{Circle, PrimitiveStyle, Rectangle},
+    primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle},
     Drawable,
 };
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
@@ -45,6 +45,9 @@ const TITLE_ELEMENT_GAP: i32 = 6;
 /// wider than [`TITLE_ELEMENT_GAP`] so the gauge doesn't read as a label of
 /// the volume number.
 const BATTERY_VOLUME_GAP: i32 = 10;
+/// MIC chip footprint.
+const MIC_CHIP_WIDTH: i32 = 33;
+const MIC_CHIP_HEIGHT: i32 = 12;
 /// Battery gauge footprint: 14x8 body plus a 1 px nub.
 const BATTERY_WIDTH: i32 = 15;
 /// Diameter (px) of the title bar's sync-status dot.
@@ -107,6 +110,30 @@ fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, title_mid_y: i32, t
     );
 
     right_cursor - link_width - TITLE_ELEMENT_GAP
+}
+
+/// Draws the red `MIC` chip (33x12, mic glyph in primitives) with its right
+/// edge at `right_cursor`; returns the cursor left of it.
+fn draw_mic_chip(right_cursor: i32, title_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
+    let left = right_cursor - MIC_CHIP_WIDTH;
+    let top = title_mid_y - MIC_CHIP_HEIGHT / 2;
+    let chip = Rectangle::new(Point::new(left, top), Size::new(MIC_CHIP_WIDTH as u32, MIC_CHIP_HEIGHT as u32));
+    RoundedRectangle::with_equal_corners(chip, Size::new(3, 3)).into_styled(PrimitiveStyle::with_fill(palette::STATUS_ERROR)).draw(target)?;
+    let ink = PrimitiveStyle::with_fill(palette::BACKGROUND);
+    // Capsule, cradle, stem.
+    let x = left + 3;
+    for (dx, dy, w, h) in [(1, 2, 3, 5), (0, 5, 1, 2), (4, 5, 1, 2), (1, 7, 3, 1), (2, 8, 1, 2), (1, 10, 3, 1)] {
+        Rectangle::new(Point::new(x + dx, top + dy), Size::new(w, h)).into_styled(ink).draw(target)?;
+    }
+    let _ = font::label().render_aligned(
+        "MIC",
+        Point::new(left + MIC_CHIP_WIDTH - 2, title_mid_y),
+        VerticalPosition::Center,
+        HorizontalAlignment::Right,
+        FontColor::Transparent(palette::BACKGROUND),
+        target,
+    );
+    Ok(left - TITLE_ELEMENT_GAP)
 }
 
 /// Draws the battery gauge (15x8, primitives) with its right edge at
@@ -624,7 +651,12 @@ impl Screen {
     /// widget or the screen authored for it.
     fn resolve_button(&self, button: Button, contribution: Option<&ChromeContribution>, can_go_back: bool) -> ButtonLabel {
         if button == Button::B {
-            return if can_go_back || self.widget_handles_back() { ButtonLabel::Live(String::from(BACK_LABEL)) } else { ButtonLabel::Inert };
+            // "back" wherever there is somewhere to go back to; otherwise B
+            // is free and a widget may name it (Home's voice toggle).
+            if can_go_back || self.widget_handles_back() {
+                return ButtonLabel::Live(String::from(BACK_LABEL));
+            }
+            return contribution.and_then(|c| c.b.clone()).unwrap_or(ButtonLabel::Inert);
         }
         match contribution.and_then(|c| c.button(button)) {
             Some(label) => label.clone(),
@@ -730,7 +762,7 @@ impl Screen {
         // either way (its area is zero-sized), so there is nothing to
         // gain from actually invoking it, matching the "never measured"
         // treatment above. ---
-        let title_key = title_paint_key(title_text, readout_text, volume_text.as_deref(), volume_muted_or_zero, battery, status, link);
+        let title_key = title_paint_key(title_text, readout_text, volume_text.as_deref(), volume_muted_or_zero, battery, status, link).fold(u64::from(ctx.mic_live()));
         let rail_key = rail_paint_key(&labels);
 
         let mut new_slots: Vec<PaintSlot> = Vec::with_capacity(2 + self.widgets.len());
@@ -914,6 +946,11 @@ impl Screen {
                     target,
                 );
                 right_cursor -= text_width(&readout_font, readout) as i32 + TITLE_ELEMENT_GAP;
+            }
+
+            // The MIC chip, inboard-most so its arrival moves nothing else.
+            if ctx.mic_live() {
+                right_cursor = draw_mic_chip(right_cursor, title_mid_y, target)?;
             }
 
             // Title text: clipped to `[title_text_x, right_cursor)` so a long

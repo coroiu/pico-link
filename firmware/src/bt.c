@@ -2062,6 +2062,14 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             break;
         }
 
+        case PL_COMMAND_TAG_SET_VOICE_MODE:
+            // Stub (bead pico-link-1q4u.9): no voice path yet. This firmware
+            // never pushes PL_EVENT_TAG_VOICE_STATE_CHANGED, so the UI never
+            // offers voice and this is unreachable.
+            pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u ignored (no voice path)\r\n",
+                   (unsigned)command.payload.set_voice_mode.on);
+            break;
+
         case PL_COMMAND_TAG_SET_DISPLAY_SETTINGS: {
             // Bead pico-link-qivj.5 (S11): C only persists -- core owns the
             // live value and applies it itself via pl_ui_tick's own

@@ -78,6 +78,22 @@ fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<St
     })
 }
 
+/// The HD voice keys carry no number, only an explanation, broken by hand
+/// because `FieldList` clips an overlong row.
+fn voice_fault_explanation(key: FaultKey) -> &'static [&'static str] {
+    match key {
+        FaultKey::MicStartFailed => &[
+            "The headphones refused",
+            "the microphone link.",
+            "Some only allow it during",
+            "a call from a phone.",
+            "Music is unaffected.",
+        ],
+        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is back.", "B tries again."],
+        _ => &[],
+    }
+}
+
 /// Builds the `why?` page's rows from a live `&BtModel` read plus the
 /// caller's `order` -- shared between [`WhyPageView::new`]'s initial
 /// construction and [`WhyPageView::sync`]'s in-place update, so the two can
@@ -128,6 +144,10 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         // never had a value wired (e.g. the USB supply ratio, "absent
         // (`None`) until `pl_usb_supply_q8()` exists") -- absent, never
         // faked.
+        for &line in voice_fault_explanation(key) {
+            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
+            next_key += 1;
+        }
         if let Some(text) = fault_consequence_text(key, entry.value) {
             rows.push(FieldRow::readonly(text).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;

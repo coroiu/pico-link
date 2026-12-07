@@ -337,6 +337,13 @@ pub struct BtModel {
     /// covers a device switch) and by a [`Event::BatteryChanged`] with
     /// `None`. Populated by [`App::on_battery_changed`].
     pub battery: Option<u8>,
+    /// HD voice (headset microphone) state, as the firmware last reported it.
+    pub voice: super::VoiceState,
+    /// The headset microphone level; only populated while the mic is live.
+    pub mic_level: Option<super::MicLevelSample>,
+    /// When a Back last landed on Home's status face (the voice button's
+    /// back-mash guard).
+    pub(crate) back_to_status_at: Option<Instant>,
     /// The LDAC encoder's live effective rate, in kbps, if a live figure
     /// has been reported since the current connection came up --
     /// [`Event::LdacBitrateChanged`]'s payload, folded by

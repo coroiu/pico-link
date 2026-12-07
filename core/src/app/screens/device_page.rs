@@ -24,6 +24,8 @@ use crate::render::{
 use crate::dsp::PresetStore;
 use crate::dsp::store::NO_PRESET_ID;
 
+use crate::app::{VoiceCodec, VoiceState, VoiceUnavailable};
+
 use super::devices::{build_forget_confirm_screen, paired_device_label};
 use super::effects::resolve_effect_name;
 use super::ldac_quality::{build_ldac_quality_picker_screen, ldac_quality_fixed_kbps, LDAC_QUALITY_ADAPTIVE};
@@ -58,6 +60,7 @@ const SAMPLE_RATE_ROW_KEY: ListItemKey = ListItemKey::from_u64(1);
 const USB_IN_ROW_KEY: ListItemKey = ListItemKey::from_u64(2);
 const A2DP_ROW_KEY: ListItemKey = ListItemKey::from_u64(3);
 const ADDRESS_ROW_KEY: ListItemKey = ListItemKey::from_u64(4);
+const MICROPHONE_ROW_KEY: ListItemKey = ListItemKey::from_u64(8);
 const FORGET_ROW_KEY: ListItemKey = ListItemKey::from_u64(5);
 const QUALITY_ROW_KEY: ListItemKey = ListItemKey::from_u64(6);
 /// The `EFFECT` row's identity key -- bead `pico-link-ryw.7`.
@@ -178,6 +181,12 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
             .with_key(EFFECT_ROW_KEY),
     );
 
+    // Why Home offers no voice button for this headset (UX section 3). Only
+    // for the connected one, and only when there is a reason worth stating.
+    if let Some(note) = connected.then(|| microphone_note(model.voice)).flatten() {
+        rows.push(FieldRow::readonly("MIC").with_value(note, palette::TEXT_SECONDARY).with_key(MICROPHONE_ROW_KEY));
+    }
+
     rows.push(FieldRow::readonly("SAMPLE RATE").with_value(DASH, palette::TEXT_SECONDARY).with_key(SAMPLE_RATE_ROW_KEY));
     rows.push(FieldRow::readonly("USB IN").with_value(DASH, palette::TEXT_SECONDARY).with_key(USB_IN_ROW_KEY));
     rows.push(FieldRow::readonly("A2DP").with_value(DASH, palette::TEXT_SECONDARY).with_key(A2DP_ROW_KEY));
@@ -189,6 +198,15 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     );
     rows.push(FieldRow::action("Forget this device").with_label_color(palette::STATUS_ERROR).with_key(FORGET_ROW_KEY));
     rows
+}
+
+fn microphone_note(voice: VoiceState) -> Option<&'static str> {
+    match voice {
+        VoiceState::Unavailable(VoiceUnavailable::Headset) => Some("Not supported"),
+        VoiceState::Unavailable(VoiceUnavailable::ControllerNoSco) => Some("Update BT firmware"),
+        VoiceState::On(VoiceCodec::Cvsd) => Some("Narrowband only"),
+        _ => None,
+    }
 }
 
 /// Formats a device address exactly like the address a phone or laptop
@@ -382,6 +400,7 @@ impl DevicePageView {
             device.preset_id
         });
         key = key.fold(u64::from(model.ldac_live_kbps.unwrap_or(0)));
+        key = key.fold_opt_str(microphone_note(model.voice));
         // The `EFFECT` row's resolved name -- folds the whole store's
         // shape (via `resolve_effect_name`), not just `device_preset_id`,
         // so a rename of the assigned effect (done from the effects list

@@ -53,6 +53,7 @@ use alloc::vec::Vec;
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
 use pico_link_core::render::art_layer::{ArtFormat, ArtPixels};
+use pico_link_core::app::{VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable};
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
@@ -802,6 +803,8 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     // Re-read every frame: the saved level, or the picker's live preview.
     ui.idle.set_brightness(ui.app.effective_screen_brightness());
     let mute_or_zero = ui.app.volume_requires_dim_floor();
+    // A live headset mic keeps the screen (and its MIC chip) lit.
+    ui.idle.set_mic_live(ui.app.mic_live());
     // `enter_deep_sleep` is deliberately ignored -- see the doc comment
     // above for why it can never be `true` here.
     let _decision = ui.idle.tick(now, had_input, ui.app.is_at_home_root(), true, mute_or_zero);
@@ -2397,6 +2400,13 @@ pub enum PlEventTag {
     /// Bead `pico-link-3eic`: C's persisted brightness (`PL:S:5`). Purely
     /// additive. See [`PlScreenBrightnessPayload`].
     ScreenBrightnessLoaded = 28,
+    /// Bead `pico-link-1q4u.9`: HD voice state. Purely additive. A board with
+    /// no voice path never pushes it. Push after the link is `Connected`: any
+    /// other link state resets voice. See [`PlVoiceStatePayload`].
+    VoiceStateChanged = 29,
+    /// Headset microphone peak while voice is on. Purely additive. See
+    /// [`PlMicLevelPayload`].
+    MicLevelChanged = 30,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2436,9 +2446,82 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             26 => Ok(PlEventTag::PlatformInfo),
             27 => Ok(PlEventTag::BatteryChanged),
             28 => Ok(PlEventTag::ScreenBrightnessLoaded),
+            29 => Ok(PlEventTag::VoiceStateChanged),
+            30 => Ok(PlEventTag::MicLevelChanged),
             _ => Err(()),
         }
     }
+}
+
+/// [`PlVoiceStatePayload::state`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceState {
+    /// `detail` is a [`PlVoiceUnavailable`].
+    Unavailable = 0,
+    Off = 1,
+    Starting = 2,
+    /// `detail` is a [`PlVoiceCodec`].
+    On = 3,
+    Stopping = 4,
+    /// `detail` is a [`PlVoiceFailure`].
+    Failed = 5,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceUnavailable {
+    Board = 0,
+    ControllerNoSco = 1,
+    Headset = 2,
+    NoHeadset = 3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceCodec {
+    Msbc = 0,
+    Cvsd = 1,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceFailure {
+    DidNotStart = 0,
+    LinkDropped = 1,
+}
+
+/// `PlEventTag::VoiceStateChanged`. Plain bytes, range-checked on receipt;
+/// `detail` is ignored for states that take none.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlVoiceStatePayload {
+    pub state: u8,
+    pub detail: u8,
+}
+
+/// `PlEventTag::MicLevelChanged`: linear peak, 255 == full scale.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlMicLevelPayload {
+    pub peak: u8,
+}
+
+fn voice_state_from_wire(payload: PlVoiceStatePayload) -> Option<VoiceState> {
+    Some(match (payload.state, payload.detail) {
+        (0, 0) => VoiceState::Unavailable(VoiceUnavailable::Board),
+        (0, 1) => VoiceState::Unavailable(VoiceUnavailable::ControllerNoSco),
+        (0, 2) => VoiceState::Unavailable(VoiceUnavailable::Headset),
+        (0, 3) => VoiceState::Unavailable(VoiceUnavailable::NoHeadset),
+        (1, _) => VoiceState::Off,
+        (2, _) => VoiceState::Starting,
+        (3, 0) => VoiceState::On(VoiceCodec::Msbc),
+        (3, 1) => VoiceState::On(VoiceCodec::Cvsd),
+        (4, _) => VoiceState::Stopping,
+        (5, 0) => VoiceState::Failed(VoiceFailure::DidNotStart),
+        (5, 1) => VoiceState::Failed(VoiceFailure::LinkDropped),
+        _ => return None,
+    })
 }
 
 /// The union of every [`PlEvent`] payload shape. Which field is valid to
@@ -2479,6 +2562,8 @@ pub union PlEventPayload {
     pub volume_changed: PlVolumeChangedPayload,
     /// Bead `pico-link-6cd0.4`. See [`PlBatteryChangedPayload`]'s doc comment.
     pub battery_changed: PlBatteryChangedPayload,
+    pub voice_state: PlVoiceStatePayload,
+    pub mic_level: PlMicLevelPayload,
     /// Bead pico-link-7jol.5. See [`PlLdacBitrateChangedPayload`]'s doc
     /// comment.
     pub ldac_bitrate_changed: PlLdacBitrateChangedPayload,
@@ -2853,6 +2938,21 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 }
             }
         }
+        PlEventTag::VoiceStateChanged => {
+            // SAFETY: `tag` says this union holds `voice_state`, two plain
+            // `u8`s.
+            let payload = unsafe { event.payload.voice_state };
+            let Some(state) = voice_state_from_wire(payload) else {
+                ui.malformed_tag_count += 1;
+                return;
+            };
+            Event::VoiceStateChanged(state)
+        }
+        PlEventTag::MicLevelChanged => {
+            // SAFETY: `tag` says this union holds `mic_level`, a plain `u8`.
+            let payload = unsafe { event.payload.mic_level };
+            Event::MicLevelChanged { peak: payload.peak }
+        }
         PlEventTag::LdacBitrateChanged => {
             // SAFETY: `tag` says this union currently holds
             // `ldac_bitrate_changed`. Reading it is sound regardless of
@@ -3200,6 +3300,9 @@ pub enum PlCommandTag {
     /// Bead `pico-link-3eic`: persist the global screen brightness. See
     /// [`PlScreenBrightnessPayload`].
     SetScreenBrightness = 17,
+    /// Bead `pico-link-1q4u.9`: enter or leave HD voice. Purely additive. See
+    /// [`PlSetVoiceModePayload`].
+    SetVoiceMode = 18,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3353,6 +3456,14 @@ pub struct PlImportDevicePayload {
 /// 14's "Ada" handoff) have payload shapes `addr` alone can't carry, and
 /// adding them means adding a payload struct + tag variant here, not
 /// reshaping this one.
+/// `PlCommandTag::SetVoiceMode`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlSetVoiceModePayload {
+    /// 1 = enter voice mode, 0 = back to music.
+    pub on: u8,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union PlCommandPayload {
@@ -3382,6 +3493,7 @@ pub union PlCommandPayload {
     pub assign_preset: PlAssignPresetPayload,
     /// See [`PlImportDevicePayload`]. Bead pico-link-vu67.6.
     pub import_device: PlImportDevicePayload,
+    pub set_voice_mode: PlSetVoiceModePayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -3546,6 +3658,11 @@ fn pl_command_from(command: Command) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::AssignPreset,
             payload: PlCommandPayload { assign_preset: PlAssignPresetPayload { addr, preset_id } },
+        },
+        Command::SetVoiceMode { on } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetVoiceMode,
+            payload: PlCommandPayload { set_voice_mode: PlSetVoiceModePayload { on: u8::from(on) } },
         },
         Command::ImportDevice { addr, name, ldac_quality, preset_id } => {
             let mut name_buf = [0u8; 32];
@@ -5262,10 +5379,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (ScreenBrightnessLoaded = 28 as of
-            // bead pico-link-3eic). Derived so adding a tag cannot silently
-            // make this "invalid" value valid.
-            tag: PlEventTag::ScreenBrightnessLoaded as u32 + 1,
+            // One past the highest legal PlEventTag (MicLevelChanged = 30).
+            // Derived so adding a tag cannot silently make this "invalid"
+            // value valid.
+            tag: PlEventTag::MicLevelChanged as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -5983,6 +6100,8 @@ mod tests {
             PlEventTag::PlatformInfo,
             PlEventTag::BatteryChanged,
             PlEventTag::ScreenBrightnessLoaded,
+            PlEventTag::VoiceStateChanged,
+            PlEventTag::MicLevelChanged,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5991,8 +6110,34 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(29u32).is_err());
+        assert!(PlEventTag::try_from(31u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn voice_state_wire_covers_every_state_and_rejects_the_rest() {
+        let decode = |state, detail| voice_state_from_wire(PlVoiceStatePayload { state, detail });
+        assert_eq!(decode(PlVoiceState::Off as u8, 0), Some(VoiceState::Off));
+        assert_eq!(decode(PlVoiceState::On as u8, PlVoiceCodec::Cvsd as u8), Some(VoiceState::On(VoiceCodec::Cvsd)));
+        assert_eq!(
+            decode(PlVoiceState::Failed as u8, PlVoiceFailure::LinkDropped as u8),
+            Some(VoiceState::Failed(VoiceFailure::LinkDropped))
+        );
+        assert_eq!(
+            decode(PlVoiceState::Unavailable as u8, PlVoiceUnavailable::Headset as u8),
+            Some(VoiceState::Unavailable(VoiceUnavailable::Headset))
+        );
+        assert_eq!(decode(6, 0), None);
+        assert_eq!(decode(3, 2), None);
+        assert_eq!(decode(0, 4), None);
+    }
+
+    #[test]
+    fn set_voice_mode_crosses_the_command_wire() {
+        let command = pl_command_from(Command::SetVoiceMode { on: true });
+        assert!(matches!(command.tag, PlCommandTag::SetVoiceMode));
+        // SAFETY: the tag says `set_voice_mode` is the live union member.
+        assert_eq!(unsafe { command.payload.set_voice_mode.on }, 1);
     }
 
     #[test]
