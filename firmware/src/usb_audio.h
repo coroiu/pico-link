@@ -236,6 +236,27 @@ typedef struct {
     uint32_t dropped;   // samples refused, ring full
     bool open;
     bool muted;         // host mute
+
+    // --- Bead pico-link-1q4u.11: DELIVERY instrumentation -----------------
+    // Everything above this line is ring-level and reads 0 during the
+    // intermittent-capture failure (measured by Tess, n=5 recordings). The
+    // failure is in packet DELIVERY TIMING, which nothing above can see, so
+    // these exist. All of them are zeroed on every alt-1 open EXCEPT opens,
+    // so one recording == one clean window.
+    uint32_t sof_open;    // SOF interrupts seen while alt 1 was selected (denominator)
+    uint32_t sof_got;     // SOFs where a new IN packet had been loaded since the previous SOF
+    uint32_t sof_miss_avail;   // no load AND the EP 0x86 buffer was still armed -> host did not poll
+    uint32_t sof_miss_unavail; // no load AND the buffer was NOT armed -> WE lost the frame
+    uint32_t gap_late;    // inter-load gaps > 1500 us: one USB frame skipped
+    uint32_t gap_late2;   // inter-load gaps > 2500 us: two or more frames skipped
+    uint32_t gap_max_us;  // worst inter-load gap
+    uint32_t pkt15;       // servo emitted a 15-sample frame
+    uint32_t pkt17;       // servo emitted a 17-sample frame (pkt16 = frames - pkt15 - pkt17)
+    uint32_t fill_min;    // ring fill at load time, minimum
+    uint32_t fill_max;    // ring fill at load time, maximum
+    uint32_t double_arm;  // rp2040_usb.c arm-over-armed races on EP 0x86 IN (patch 01)
+    uint32_t inactive;    // stale completions on EP 0x86 IN (patch 02)
+    uint32_t fast_skips;  // usb_pump.c: XFER_COMPLETE-pended tud_task() skipped, pl_usb_mutex held
 } PlUsbMicStats;
 void pl_usb_mic_stats(PlUsbMicStats *out);
 

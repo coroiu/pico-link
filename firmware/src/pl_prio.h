@@ -66,8 +66,14 @@
 //       (debug_remote.c is only compiled under that flag -- see
 //       CMakeLists.txt), so slot 4 is gated on it below: a release build
 //       does not statically allocate a slot it will never publish to.
+//   5 = "micd" -- bead pico-link-1q4u.11: the USB mic's DELIVERY counters
+//       (debug_remote.c's "MIC STATUS"). Separate from slot 4's "mic" line
+//       because the two together exceed PL_PRIO_SLOT_LEN, and because the
+//       ring-level line reads all-zero during the failure these exist to
+//       catch -- losing one to the other would be the worst outcome. Same
+//       PL_DEBUG_REMOTE gating as slot 4.
 #ifdef PL_DEBUG_REMOTE
-#define PL_PRIO_SLOT_COUNT 5u
+#define PL_PRIO_SLOT_COUNT 6u
 #else
 #define PL_PRIO_SLOT_COUNT 4u
 #endif
