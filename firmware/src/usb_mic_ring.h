@@ -15,9 +15,20 @@
 #include <stdint.h>
 
 #define PL_MIC_RING_SAMPLES 1024u  // 64 ms, power of two
-#define PL_MIC_TARGET_SAMPLES 240u // 15 ms: two mSBC frames
-#define PL_MIC_TRIM_SAMPLES 640u   // above this, drop OLDEST back to target
-#define PL_MIC_BAND_SAMPLES 32u    // servo deadband around target
+#define PL_MIC_TARGET_SAMPLES 240u // 15 ms: the MEAN fill the servo holds
+#define PL_MIC_BURST_SAMPLES 120u  // producer granularity: one 7.5 ms mSBC frame
+// Bead pico-link-1q4u.11. The producer writes a whole PL_MIC_BURST_SAMPLES
+// burst at once while the consumer takes ~16 per 1 ms frame, so the fill is a
+// sawtooth whose MEAN sits half a burst below wherever priming left it.
+// Priming at the target parked that mean at target - 60, below the servo's
+// lower band edge, so the servo spent the first second clawing it back with
+// 15-sample packets (measured: 44 short packets, 0 long, in the first second,
+// host model in firmware/tests/test_usb_mic_ring.c). Prime half a burst high
+// instead: the mean lands on the target and the servo has nothing to correct.
+// A short packet is not free -- see this constant's commit message.
+#define PL_MIC_PRIME_SAMPLES (PL_MIC_TARGET_SAMPLES + PL_MIC_BURST_SAMPLES / 2u)
+#define PL_MIC_TRIM_SAMPLES 640u   // above this, drop OLDEST back to the prime fill
+#define PL_MIC_BAND_SAMPLES 32u    // servo deadband around the target
 #define PL_MIC_FRAME_NOMINAL 16u   // samples per 1 ms USB frame
 #define PL_MIC_FRAME_MAX 17u
 #define PL_MIC_GAIN_UNITY 32768
