@@ -1,5 +1,5 @@
-// HFP Audio Gateway, service-level connection ONLY, to read the headphones'
-// battery level (bead pico-link-6cd0.7). Custom board (no CYW43) only; on the
+// HFP Audio Gateway service-level connection (audio is hfp_audio.c's), mainly
+// to read the headphones' battery level (bead pico-link-6cd0.7). Custom board (no CYW43) only; on the
 // Pimoroni board every entry point is a no-op and hfp_batt.c is not compiled.
 #ifndef PL_HFP_BATT_H
 #define PL_HFP_BATT_H
@@ -20,6 +20,9 @@ void pl_hfp_batt_init(void);
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr);
 // A2DP signaling released: drop the SLC and push "unknown".
 void pl_hfp_batt_on_a2dp_released(void);
+// ACL handle of the established SLC, or HCI_CON_HANDLE_INVALID (0xffff).
+// For hfp_audio.c.
+uint16_t pl_hfp_batt_slc_handle(void);
 #endif
 
 #endif
