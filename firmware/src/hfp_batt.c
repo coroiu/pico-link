@@ -269,11 +269,10 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             break;
         }
         case HFP_SUBEVENT_AT_MESSAGE_RECEIVED:
-            // Raw AT line from the headset, for hardware debugging only.
+            // Required: the battery event alone cannot say whether this line had a battery key.
             {
                 const char *line = hfp_subevent_at_message_received_get_command(packet);
                 s_line_has_battery = pl_hfp_batt_line_has_apple_battery(line) != 0;
-                pl_log("hfp_batt: AT rx: %s\r\n", line);
             }
             break;
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:

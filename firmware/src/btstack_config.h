@@ -163,8 +163,7 @@
 #define MAX_NR_RFCOMM_SERVICES 1
 #define MAX_NR_RFCOMM_CHANNELS 1
 #define MAX_NR_HFP_CONNECTIONS 1
-// TODO(pre-release): reconsider ENABLE_HFP_AT_MESSAGES (extra log traffic/RAM); kept for the battery hardware round.
-#define ENABLE_HFP_AT_MESSAGES // raw AT lines -> hfp_batt log (hardware debugging)
+#define ENABLE_HFP_AT_MESSAGES // hfp_batt.c needs the raw line to validate Apple battery events
 #endif
 
 #endif // BTSTACK_CONFIG_H
