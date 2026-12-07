@@ -257,6 +257,35 @@ typedef struct {
     uint32_t double_arm;  // rp2040_usb.c arm-over-armed races on EP 0x86 IN (patch 01)
     uint32_t inactive;    // stale completions on EP 0x86 IN (patch 02)
     uint32_t fast_skips;  // usb_pump.c: XFER_COMPLETE-pended tud_task() skipped, pl_usb_mutex held
+
+    // --- Bead pico-link-1q4u.11 round 2: CUMULATIVE, never reset by an open -
+    // WHY: measured 2026-12-07, the host's own words -- IOUSBHostFamily logs
+    // "AppleUSBIORequest::complete: ... endpoint 0x86: status 0xe00002ed
+    // (transaction error)" and AppleUSBAudioStream::processRead resets the
+    // engine for any status outside {Success, Underrun, Overrun, Aborted}.
+    // The reset ABORTS the pipe and re-selects alt 1, so every counter above
+    // is zeroed by the very event we are trying to see. These are not.
+    uint32_t cum_sof;          // SOFs while alt 1, all opens
+    uint32_t cum_miss_avail;   // sof_miss_avail, all opens
+    uint32_t cum_miss_unavail; // sof_miss_unavail, all opens: frames where EP 0x86 could not answer
+    uint32_t unarmed_runs;     // maximal runs of consecutive unarmed SOFs
+    uint32_t unarmed_max;      // longest such run, in SOFs
+    // WHERE in the open the unarmed frames fall. If they sit in the first few
+    // SOFs after alt 1 they are a STREAM-START race (and every engine reset
+    // re-opens alt 1, so the failure is self-sustaining); if they are spread
+    // they are steady-state re-arm latency. Cumulative, all opens.
+    uint32_t unarmed_at_le5;   // unarmed SOF with sof_open <= 5
+    uint32_t unarmed_at_le50;  // 5 < sof_open <= 50
+    uint32_t unarmed_at_gt50;  // sof_open > 50
+    uint32_t unarmed_first;    // sof_open of the first unarmed SOF of THIS open (0 = none)
+    // WHY the re-arm was late. At each unarmed-run start: had
+    // pl_usb_pump_worker_irq dropped a completion-pended run (fast_skips)
+    // since the last load? Cumulative. ug = us since the last load at the
+    // most recent unarmed SOF, i.e. the re-arm latency at the moment of
+    // failure.
+    uint32_t unarmed_with_fs;
+    uint32_t unarmed_no_fs;
+    uint32_t unarmed_gap_us;
 } PlUsbMicStats;
 void pl_usb_mic_stats(PlUsbMicStats *out);
 
