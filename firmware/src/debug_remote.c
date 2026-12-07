@@ -464,9 +464,17 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     PlUsbMicStats mic;
                     pl_usb_mic_stats(&mic);
                     pl_prio_publish(
-                        4, "mic open=%d mute=%d opens=%lu frames=%lu under=%lu trim=%lu drop=%lu", (int)mic.open,
+                        4,
+                        "mic open=%d mute=%d opens=%lu frames=%lu under=%lu trim=%lu drop=%lu "
+                        "S=%lu A=%lu U=%lu ur=%lu ux=%lu e5=%lu e50=%lu g50=%lu u1=%lu",
+                        (int)mic.open,
                         (int)mic.muted, (unsigned long)mic.opens, (unsigned long)mic.frames,
-                        (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped
+                        (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped,
+                        (unsigned long)mic.cum_sof, (unsigned long)mic.cum_miss_avail,
+                        (unsigned long)mic.cum_miss_unavail, (unsigned long)mic.unarmed_runs,
+                        (unsigned long)mic.unarmed_max, (unsigned long)mic.unarmed_at_le5,
+                        (unsigned long)mic.unarmed_at_le50, (unsigned long)mic.unarmed_at_gt50,
+                        (unsigned long)mic.unarmed_first
                     );
                     // Bead pico-link-1q4u.11: the delivery half, on its own
                     // slot so neither line can push the other out. Read it as
@@ -474,15 +482,14 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // get; miss_unavail is the half that is OUR fault.
                     pl_prio_publish(
                         5,
-                        "micd sof=%lu ma=%lu mu=%lu l1=%lu l2=%lu gx=%lu p15=%lu p17=%lu f=%lu-%lu "
-                        "da=%lu ix=%lu fs=%lu",
+                        "micd sof=%lu ma=%lu mu=%lu l1=%lu l2=%lu gx=%lu p17=%lu fs=%lu "
+                        "uf=%lu un=%lu ug=%lu",
                         (unsigned long)mic.sof_open,
                         (unsigned long)mic.sof_miss_avail, (unsigned long)mic.sof_miss_unavail,
                         (unsigned long)mic.gap_late, (unsigned long)mic.gap_late2,
-                        (unsigned long)mic.gap_max_us, (unsigned long)mic.pkt15, (unsigned long)mic.pkt17,
-                        (unsigned long)mic.fill_min, (unsigned long)mic.fill_max,
-                        (unsigned long)mic.double_arm, (unsigned long)mic.inactive,
-                        (unsigned long)mic.fast_skips
+                        (unsigned long)mic.gap_max_us, (unsigned long)mic.pkt17,
+                        (unsigned long)mic.fast_skips, (unsigned long)mic.unarmed_with_fs,
+                        (unsigned long)mic.unarmed_no_fs, (unsigned long)mic.unarmed_gap_us
                     );
                 } else if (strcmp(s_line, "MEDIA PLAYPAUSE") == 0) {
                     // Bead pico-link-47z.2 (T2): exercises the USB HID half
