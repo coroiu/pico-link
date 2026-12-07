@@ -122,6 +122,7 @@ describe("InstallScreen entry states", () => {
     await screen.findByTestId("update-confirm");
     expect(screen.getByTestId("update-board")).toHaveValue("");
     expect(screen.getByTestId("update-confirm-install")).toBeDisabled();
+    expect(screen.getByTestId("update-wrong-board-warning")).toHaveTextContent("unrecoverable");
     expect(screen.queryByTestId("update-esp32-note")).toBeNull();
     fireEvent.change(screen.getByTestId("update-board"), { target: { value: "pico_link_hw" } });
     expect(screen.getByTestId("update-esp32-note")).toHaveTextContent("ESP32");

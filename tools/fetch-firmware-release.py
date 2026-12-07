@@ -5,8 +5,8 @@ GitHub release assets send no CORS headers, so the web installer can only read
 them from its own origin. Uses `gh` (GH_TOKEN, GH_REPO from the environment).
 Usage: fetch-firmware-release.py DEST
 
-No firmware release, or one without a manifest, is not an error: the site then
-offers the file picker only. A failing `gh` or a bad download IS an error, so
+Takes the newest vX.Y.Z release that has a manifest. If none has one, that is not
+an error: the site then offers the file picker only. A failing `gh` or a bad download IS an error, so
 the previous deployment (with its firmware) stays up.
 """
 from __future__ import annotations
@@ -27,26 +27,27 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", "release", *args], check=True, capture_output=True, text=True).stdout
 
 
-def newest_tag() -> str | None:
+def release_tags() -> list[str]:
+    """Published firmware releases, newest version first."""
     releases = json.loads(gh("list", "--limit", "200", "--json", "tagName,isPrerelease,isDraft"))
     found = []
     for r in releases:
         m = TAG.fullmatch(r["tagName"])
         if m and not r["isPrerelease"] and not r["isDraft"]:
             found.append((tuple(map(int, m.groups())), r["tagName"]))
-    return max(found)[1] if found else None
+    return [tag for _, tag in sorted(found, reverse=True)]
+
+
+def has_manifest(tag: str) -> bool:
+    return any(a["name"] == MANIFEST for a in json.loads(gh("view", tag, "--json", "assets"))["assets"])
 
 
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    tag = newest_tag()
+    tag = next((t for t in release_tags() if has_manifest(t)), None)
     if tag is None:
-        print("No firmware release; the site ships without firmware.")
-        return
-    assets = {a["name"] for a in json.loads(gh("view", tag, "--json", "assets"))["assets"]}
-    if MANIFEST not in assets:
-        print(f"{tag} has no {MANIFEST}; the site ships without firmware.")
+        print(f"No firmware release with a {MANIFEST}; the site ships without firmware.")
         return
 
     dest = pathlib.Path(sys.argv[1])

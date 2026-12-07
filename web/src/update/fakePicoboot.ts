@@ -16,6 +16,8 @@ export class FakePicoboot implements PicobootLink {
   rebooted = false;
   /** Flip a bit in written data at this absolute address (verify-failure injection). */
   corruptWriteAt: number | null = null;
+  /** Fail the write command covering this address (cable pulled mid-write). */
+  failWriteAt: number | null = null;
   private queue: Uint8Array[] = [];
   private pendingWrite: { addr: number; len: number } | null = null;
 
@@ -56,6 +58,7 @@ export class FakePicoboot implements PicobootLink {
         this.queue.push(new Uint8Array(0));
         break;
       case PC_WRITE:
+        if (this.failWriteAt !== null && a0 <= this.failWriteAt && this.failWriteAt < a0 + a1) throw new Error("fake: cable pulled");
         this.ops.push({ op: "write", addr: a0, len: a1 });
         this.pendingWrite = { addr: a0, len: a1 };
         break;

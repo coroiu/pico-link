@@ -36,6 +36,8 @@ export const UPDATE_COPY = {
   restartOnly: "Restart board without updating",
   confirmUnknown: "Could not identify what is currently on the board (it may be blank or run older firmware), so the board type cannot be double-checked. Choose your board, and install only if you are sure it is right.",
   confirmFile: "This file does not say which board it is for. Choose your board, and install only if you are sure the file is built for it.",
+  wrongBoardWarning:
+    "Warning: the wrong choice on a Pico Link (custom) board may be unrecoverable from this page. Pimoroni firmware on it removes the knob shortcut into update mode, and its BOOTSEL button faces into the circuit board.",
   installAnyway: "Install anyway",
   audioNote: "Audio stops while the board updates.",
   done: "Update installed. The board is restarting; this page reconnects by itself.",

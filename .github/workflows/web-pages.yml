@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# PR runs get their own group so they never cancel a deploy (the post-release one included).
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:

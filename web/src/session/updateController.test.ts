@@ -193,6 +193,30 @@ describe("UpdateController, latest release", () => {
     expect(written(fake)).toBe(8192);
   });
 
+  it.each([
+    [PIMORONI, "pimoroni_plus2w", 4096, false],
+    ["pico_link_hw", "pico_link_hw", 8192, false],
+    [null, "pimoroni_plus2w", 4096, true],
+    [null, "pico_link_hw", 8192, true],
+  ] as const)("interrupted write then Resume reuses the board without asking (installed %s -> %s)", async (installed, board, bytes, asks) => {
+    const big = {
+      pimoroni_plus2w: patternUf2(3 * 4096, false, PIMORONI),
+      pico_link_hw: patternUf2(4 * 4096, false, "pico_link_hw"),
+    };
+    const { c, fake } = await makeLatest(installed, {}, big);
+    fake.failWriteAt = 0x10001000;
+    await c.start(true);
+    if (asks) await c.confirmAndInstall(board);
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "other" });
+    await c.resume(); // fails again: the answer must survive a second attempt too
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed" });
+    fake.failWriteAt = null;
+    fake.ops.length = 0;
+    await c.resume();
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board });
+    expect(written(fake)).toBe(bytes + 2 * 4096);
+  });
+
   it("an identified board the release has no image for is refused before erase", async () => {
     const { c, fake } = await makeLatest("pico_link_hw", {}, { pimoroni_plus2w: images().pimoroni_plus2w });
     await c.start(true);

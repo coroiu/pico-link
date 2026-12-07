@@ -76,7 +76,11 @@ export interface UpdateOptions {
 export class UpdateController {
   readonly state: Store<UpdateState> = createStore<UpdateState>({ kind: "idle" });
   private held: Held | null = null;
-  /** The user's answer for an unidentified board. Never overrides an identified one. */
+  /**
+   * The user's answer for an unidentified board, or, once an erase has started,
+   * the board being written: sector 0 is gone, so this is all that still knows
+   * it. Never overrides an identified one.
+   */
   private chosen: BoardId | null = null;
   /** The board of the last write attempt. */
   private target: BoardId | null = null;
@@ -275,7 +279,11 @@ export class UpdateController {
           board = this.target = picked.board;
           return picked;
         },
-        (progress) => this.state.set({ kind: "updating", progress, board }),
+        (progress) => {
+          // Reported before the first erase: from here any retry reuses this board.
+          if (progress.phase === "erasing") this.chosen = this.target;
+          this.state.set({ kind: "updating", progress, board });
+        },
         { confirmUnknownInstalled: this.chosen !== null },
       );
       this.state.set({ kind: "done", board: this.target as BoardId });
@@ -312,10 +320,6 @@ export class UpdateController {
   /** Resume after a failure while the board is still in update mode. */
   async resume(): Promise<void> {
     if (!this.held) return;
-    // A verify failure happened after the board was identified; its sector 0 is now
-    // erased or new, so re-identification would wrongly ask again.
-    const s = this.state.getSnapshot();
-    if (s.kind === "failed" && s.reason === "verify") this.chosen = this.target;
     await this.continueInBootsel();
   }
 }

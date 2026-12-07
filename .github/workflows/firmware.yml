@@ -79,11 +79,14 @@ jobs:
       - name: Determine firmware version string
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version }}" ]]; then
-            V="${{ inputs.version }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
+            V="$INPUT_VERSION"
           elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            V="${{ github.ref_name }}"
+            V="$REF_NAME"
           else
             V="dev"
           fi
@@ -165,6 +168,7 @@ jobs:
       - name: Configure (${{ matrix.name }})
         env:
           PICO_SDK_PATH: /home/runner/.pico-sdk/sdk/${{ env.PICO_SDK_VERSION }}
+          FW_VERSION: ${{ steps.version.outputs.version }}
         run: |
           cmake -S firmware -B firmware/build-${{ matrix.name }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -172,7 +176,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-g++ \
             -DCMAKE_ASM_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc \
             -DPL_DEBUG_REMOTE=${{ matrix.debug_remote }} \
-            -DPL_FW_VERSION_STRING=${{ steps.version.outputs.version }} ${{ matrix.board_args }}
+            -DPL_FW_VERSION_STRING="$FW_VERSION" ${{ matrix.board_args }}
 
       - name: Build (${{ matrix.name }})
         env:
@@ -205,12 +209,20 @@ jobs:
       - name: Determine release tag
         id: tag
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            TAG="$REF_NAME"
           else
-            echo "tag=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            TAG="$INPUT_VERSION"
           fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must be vX.Y.Z (a -suffix marks a prerelease), got: '$TAG'"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:

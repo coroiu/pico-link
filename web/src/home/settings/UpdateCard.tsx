@@ -201,6 +201,11 @@ function ConfirmBoard({ controller, why, boards }: { controller: UpdateControlle
   return (
     <div className="flex flex-col gap-2" role="alert" data-testid="update-confirm">
       <p>{why === "file" ? C.confirmFile : C.confirmUnknown}</p>
+      {why === "board" ? (
+        <p className="font-semibold text-destructive" data-testid="update-wrong-board-warning">
+          {C.wrongBoardWarning}
+        </p>
+      ) : null}
       <label className="flex items-center gap-2">
         {C.boardLabel}
         <select className="rounded-md border border-border bg-background px-2 py-1" value={board} onChange={(e) => setBoard(e.target.value as BoardId | "")} data-testid="update-board">
