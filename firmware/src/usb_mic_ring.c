@@ -40,20 +40,24 @@ size_t pl_mic_ring_pull_frame(pl_mic_ring_t *r, int16_t out[PL_MIC_FRAME_MAX]) {
     uint32_t fill = head - tail;
 
     if (!r->primed) {
-        if (fill < PL_MIC_TARGET_SAMPLES) {
+        if (fill < PL_MIC_PRIME_SAMPLES) {
             memset(out, 0, PL_MIC_FRAME_NOMINAL * sizeof(out[0]));
             return PL_MIC_FRAME_NOMINAL;
         }
         r->primed = true;
-        r->fill_ema_q8 = (int32_t)(fill << 8);
+        // Seed the EMA at the target, not at the instantaneous fill: priming
+        // happens on the crest of the producer's burst sawtooth, and seeding
+        // with the crest makes the servo chase a value the mean never has.
+        r->fill_ema_q8 = (int32_t)(PL_MIC_TARGET_SAMPLES << 8);
     }
 
     if (fill > PL_MIC_TRIM_SAMPLES) {
-        // Freshness beats continuity: this is a call.
-        r->trimmed += fill - PL_MIC_TARGET_SAMPLES;
-        tail = head - PL_MIC_TARGET_SAMPLES;
-        fill = PL_MIC_TARGET_SAMPLES;
-        r->fill_ema_q8 = (int32_t)(fill << 8);
+        // Freshness beats continuity: this is a call. Trim back to the prime
+        // fill, not the target, for the same reason priming uses it.
+        r->trimmed += fill - PL_MIC_PRIME_SAMPLES;
+        tail = head - PL_MIC_PRIME_SAMPLES;
+        fill = PL_MIC_PRIME_SAMPLES;
+        r->fill_ema_q8 = (int32_t)(PL_MIC_TARGET_SAMPLES << 8);
     }
 
     // Smoothed over ~64 ms so the 7.5 ms burst sawtooth does not steer.
