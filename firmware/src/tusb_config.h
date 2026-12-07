@@ -187,6 +187,25 @@ extern "C" {
 #define PL_USB_ISO_XFER_ISR 1
 #endif
 
+// Bead pico-link-1q4u.11: the same move for the MIC's ISO IN endpoint
+// (sdk-patches/07). MEASURED cause of the intermittent capture breakage: the
+// IN re-arm ran only from tud_task(), i.e. from pl_usb_pump_worker_irq at a
+// phase set by our own 1 ms timer, so the endpoint was periodically still
+// unarmed when the host's next IN token arrived -- the host then logs a
+// transaction error (0xe00002ed, kIOReturnNotResponding) and AppleUSBAudio's
+// processRead tears the engine down. Per-trial transaction errors matched
+// per-trial runs of SOFs with EP 0x86 unarmed exactly in 17/20 trials and off
+// by one in 3/20; zero unarmed SOFs in all 23 clean trials. With this on the
+// re-arm happens microseconds after the completion, inside USBCTRL_IRQ.
+//
+// Gated SEPARATELY from PL_USB_ISO_XFER_ISR so the IN half can be turned off
+// on its own for an A/B control build without also reverting the (proven,
+// unrelated) ISO-OUT fix. See firmware/sdk-patches/README.md (patch 07) and
+// .planning/design/2026-12-07-mic-iso-in-isr-arm.md.
+#ifndef PL_USB_MIC_XFER_ISR
+#define PL_USB_MIC_XFER_ISR 1
+#endif
+
 #ifdef __cplusplus
 }
 #endif

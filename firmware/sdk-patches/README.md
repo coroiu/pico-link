@@ -205,6 +205,74 @@ is unchanged, this is measurement only.**
 
 Beads: pico-link-9ziq (F2), rides with pico-link-0gtk.
 
+## 07. ISO-IN (mic) re-arm in TRUE ISR context
+
+`audio_device.c`, `audiod_xfer_isr()`. Patch 04 moved only the **ISO-OUT**
+re-arm into ISR context. The mic's **ISO IN** endpoint (`EP 0x86`, bead
+pico-link-1q4u.5) was still re-armed from `audiod_tx_done_cb()` via
+`audiod_xfer_cb()`, i.e. from `tud_task()` -- on this firmware from inside
+`pl_usb_pump_worker_irq`'s 1 ms timer-pended 0xC0 IRQ, at a phase against the
+USB bus set by our own timer. Patch 04's doc above describes the identical
+mechanism for OUT.
+
+**This one is a behaviour fix with a measured cause, not an experiment.** The
+measurement (bead pico-link-1q4u.11, custom board, n=20+20+10 fresh 6 s
+captures):
+
+  * Device side, sampled in true SOF ISR context: runs of consecutive SOFs
+    with `EP 0x86`'s `USB_BUF_CTRL_AVAIL` **clear** -- the endpoint unarmed at
+    the instant the host is entitled to send an IN token.
+  * Host side, from `IOUSBHostFamily` at default log level (no sudo):
+    `AppleUSBIORequest::complete: ... endpoint 0x86: status 0xe00002ed`
+    (`kIOReturnNotResponding`, a bus transaction error), then
+    `AppleUSBXHCIPipe::abortGated` and an engine reset.
+  * Per-trial those two counts matched **exactly in 17/20 trials and off by
+    one in 3/20**. Zero unarmed SOFs in every one of 23 clean trials. Every
+    trial with a transaction error was audibly damaged; every trial without
+    one was a perfect 96000 samples with zero discontinuities.
+  * Read from the shipping `AppleUSBAudio` binary (720.24): `processRead`
+    resets the engine for any completion status outside {success, underrun
+    `0xe00002e7`, overrun `0xe00002e8`, aborted `0xe00002eb`} -- so
+    `NotResponding` resets and there is no device-side way to make the host
+    tolerate it. The endpoint must simply be armed.
+
+The patch adds an `ep_in` branch to `audiod_xfer_isr()` that replicates
+**only** the branch of `audiod_tx_done_cb()` this project's config actually
+compiles: `!CFG_TUD_AUDIO_ENABLE_ENCODING`,
+`!CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL`, `USE_LINEAR_BUFFER_TX == 1` (always 1 on
+RP2040/RP2350 -- `audio_device.c:100`). Any other configuration is `#if`'d out
+and defers to the unchanged task-context path. Gated by `PL_USB_MIC_XFER_ISR`
+(`firmware/src/tusb_config.h`, default 1; `-DPL_USB_MIC_XFER_ISR=OFF` for the
+A/B control), **separately** from `PL_USB_ISO_XFER_ISR` so the IN half can be
+reverted without also reverting the proven, unrelated OUT fix.
+
+Two deliberate differences from the OUT branch:
+
+  * **On `usbd_edpt_xfer()` failure it returns `false`, not `true`.** Returning
+    `true` would leave the endpoint permanently unarmed -- a dead stream.
+    Returning `false` hands the completion to the unchanged `audiod_xfer_cb()`
+    path, which calls the pre-load callback a second time and so costs exactly
+    one frame of app data. One 16-sample glitch beats a dead stream. Counted
+    in `pl_usb_mic_arm_fail` (`usb_pump`-style extern, defined in
+    `firmware/src/usb_mic.c`, printed as `af=` in `MIC STATUS`).
+  * **It counts its own loads** into `pl_usb_mic_isr_loads` (`il=` in
+    `MIC STATUS`), so "the re-arm actually moved into the ISR" is a reading
+    and not an assumption. `il` reading 0 while `frames` climbs means this
+    patch is absent or the flag is off -- exactly the silent-revert case the
+    CMake `FATAL_ERROR` guard also covers.
+
+Firmware-side consequence, handled in `firmware/src/usb_mic.c`: the mic ring's
+**consumer** now runs in `USBCTRL_IRQ`, which preempts `tud_task()`. So
+`pl_usb_mic_set_alt()` (task context) must not write the ring's tail -- it
+sets `s_flush_req` and the ISR consumer performs the flush before its next
+pull. The ring stays strictly single-producer/single-consumer. Producer side
+is unchanged and safe: `pl_usb_mic_write`/`pl_usb_mic_tick` run at 0xC0 or in
+thread context and cannot preempt the 0x80 USB ISR, while the ISR consumer
+only ever reads up to the producer's last released `head`.
+
+Beads: pico-link-1q4u.11. Design note:
+`.planning/design/2026-12-07-mic-iso-in-isr-arm.md`.
+
 ## Deliberately NOT patched: dcd_rp2040.c:333 `panic("Unhandled IRQ")`
 
 Assessed 2026-08-30 and left FATAL on purpose. `if (status ^ handled) panic(...)`
