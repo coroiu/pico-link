@@ -513,6 +513,19 @@ void pl_bt_push_volume_changed(uint8_t level, bool muted, uint8_t source) {
     pl_bt_ring_push(event, NULL, 0);
 }
 
+// Bead pico-link-6cd0.7: headphone battery, pushed from hfp_batt.c (custom
+// board only). `percent` is 0..100 or 0xFF for "unknown" (SLC release /
+// disconnect / device switch). Same ring and shape as the volume push above;
+// core accepts it unconditionally (the SLC can precede A2DP Connected).
+void pl_bt_push_battery_changed(uint8_t percent) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_BATTERY_CHANGED,
+        .payload = {.battery_changed = {.percent = percent}},
+    };
+    pl_bt_ring_push(event, NULL, 0);
+}
+
 // Bead pico-link-du0 (design section 21 E17/C8) originally put
 // Event::LevelsChanged through this ring. Deleted by pico-link-nli.5 (G4):
 // a level is not an event, and this ring's drop-newest-on-full policy is

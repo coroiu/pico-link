@@ -84,6 +84,7 @@
 // monotone maximum across the WHOLE stream, only reset at
 // STREAM_STARTED -- bead pico-link-r44) the current tick's own
 // elapsed_us -- never from PL_A2DP_AUDIO_TIMEOUT_MS.
+#include "hfp_batt.h"
 #include "a2dp.h"
 
 #include <string.h>
@@ -3685,6 +3686,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
             s_ctx.connect_succeeded_pushed = false;
             s_ctx.a2dp_cid = cid;
+            pl_hfp_batt_on_a2dp_connected(s_ctx.connect_addr);
             // ADA DESIGN v2 rule 3: this session belongs to the local
             // attempt iff one is IN_FLIGHT and either its cid or its addr
             // matches what just established -- otherwise it's a remote/
@@ -4545,6 +4547,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_enc_state = PL_ENC_STATE_IDLE;
 #endif
             pl_log("a2dp: signaling connection released\r\n");
+            pl_hfp_batt_on_a2dp_released();
             // Bead pico-link-drqr: released mid-setup, no other event will
             // conclude this attempt. Read before session_seq is cleared.
             bool ended_attempt = s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT &&
@@ -4694,6 +4697,9 @@ void pl_a2dp_init(struct PlUi *ui) {
     avrcp_controller_register_packet_handler(&pl_a2dp_avrcp_controller_packet_handler);
 
     sdp_init();
+
+    // Bead pico-link-6cd0.7: HFP AG SLC for battery level (no-op on CYW43).
+    pl_hfp_batt_init();
 
     memset(s_sdp_a2dp_source_buf, 0, sizeof(s_sdp_a2dp_source_buf));
     a2dp_source_create_sdp_record(

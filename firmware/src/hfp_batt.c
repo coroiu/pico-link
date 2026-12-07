@@ -1,0 +1,167 @@
+// HFP AG service-level connection for headphone battery (bead pico-link-6cd0.7).
+// Design: .planning/design/2026-12-07-headphone-battery.md.
+//
+// SLC only. We advertise HFP_AGSF_HF_INDICATORS and nothing else (no codec
+// negotiation, voice recognition, in-band ring, 3-way), never call
+// hfp_ag_establish_audio_connection and never drive the GSM model, so there is
+// no reason for the headset to ask for SCO. The ESP32 controller has 0 sync
+// connections, so a stray SCO request is refused cleanly.
+#include <string.h>
+
+#include "btstack.h"
+#include "bt.h"
+#include "hfp_batt.h"
+#include "hfp_batt_decode.h"
+#include "usb_pump.h" // pl_log
+
+#define PL_HFP_RFCOMM_CHANNEL 1
+
+static uint8_t s_sdp_buf[200];
+static hci_con_handle_t s_slc_handle = HCI_CON_HANDLE_INVALID;
+static bd_addr_t s_addr;
+static bool s_have_addr;
+static bool s_connecting;
+static uint8_t s_percent = PL_BATT_UNKNOWN;
+static btstack_packet_callback_registration_t s_hci_cb;
+
+static const hfp_ag_indicator_t s_ag_indicators[] = {
+    // index, name, min, max, status, mandatory, enabled, status_changed
+    {1, "service", 0, 1, 1, 0, 0, 0},
+    {2, "call", 0, 1, 0, 1, 1, 0},
+    {3, "callsetup", 0, 3, 0, 1, 1, 0},
+    {4, "callheld", 0, 2, 0, 1, 1, 0},
+};
+static const hfp_generic_status_indicator_t s_hf_indicators[] = {
+    {PL_HFP_HF_INDICATOR_BATTERY, 1},
+};
+
+static void push(uint8_t percent) {
+    s_percent = percent;
+    pl_bt_push_battery_changed(percent);
+}
+
+static void slc_gone(const char *why) {
+    if (s_slc_handle != HCI_CON_HANDLE_INVALID || s_percent != PL_BATT_UNKNOWN) {
+        pl_log("hfp_batt: SLC down (%s)\r\n", why);
+    }
+    s_slc_handle = HCI_CON_HANDLE_INVALID;
+    s_connecting = false;
+    push(PL_BATT_UNKNOWN);
+}
+
+static void report(const char *src, unsigned raw, uint8_t percent) {
+    if (percent == PL_BATT_UNKNOWN) {
+        pl_log("hfp_batt: %s raw=%u -> ignored\r\n", src, raw);
+        return;
+    }
+    pl_log("hfp_batt: %s raw=%u -> %u%%\r\n", src, raw, (unsigned)percent);
+    push(percent);
+}
+
+static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    (void)size;
+    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_HFP_META) {
+        return;
+    }
+    switch (hci_event_hfp_meta_get_subevent_code(packet)) {
+        case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_ESTABLISHED: {
+            uint8_t status = hfp_subevent_service_level_connection_established_get_status(packet);
+            s_connecting = false;
+            if (status != ERROR_CODE_SUCCESS) {
+                pl_log("hfp_batt: SLC failed status=0x%02x\r\n", status);
+                break;
+            }
+            s_slc_handle = hfp_subevent_service_level_connection_established_get_acl_handle(packet);
+            hfp_subevent_service_level_connection_established_get_bd_addr(packet, s_addr);
+            s_have_addr = true;
+            pl_log("hfp_batt: SLC up handle=0x%04x\r\n", s_slc_handle);
+            break;
+        }
+        case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_RELEASED:
+            slc_gone("released");
+            break;
+        case HFP_SUBEVENT_HF_INDICATOR: {
+            uint16_t uuid = hfp_subevent_hf_indicator_get_uuid(packet);
+            uint8_t value = hfp_subevent_hf_indicator_get_value(packet);
+            if (uuid == PL_HFP_HF_INDICATOR_BATTERY) {
+                report("BIEV", value, pl_hfp_batt_decode_biev(uuid, value));
+            } else {
+                pl_log("hfp_batt: BIEV uuid=0x%04x value=%u (not battery)\r\n", uuid, value);
+            }
+            break;
+        }
+        case HFP_SUBEVENT_APPLE_BATTERY_LEVEL: {
+            uint8_t level = hfp_subevent_apple_battery_level_get_battery_level(packet);
+            report("IPHONEACCEV", level, pl_hfp_batt_decode_apple(level));
+            break;
+        }
+        case HFP_SUBEVENT_AT_MESSAGE_RECEIVED:
+            // Raw AT line from the headset, for hardware debugging only.
+            pl_log("hfp_batt: AT rx: %s\r\n", hfp_subevent_at_message_received_get_command(packet));
+            break;
+        case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
+            // Expected to fail (no SCO); never act on it.
+            pl_log(
+                "hfp_batt: SCO event status=0x%02x (expected failure; ignored)\r\n",
+                hfp_subevent_audio_connection_established_get_status(packet)
+            );
+            break;
+        default:
+            break;
+    }
+}
+
+static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    (void)size;
+    if (packet_type == HCI_EVENT_PACKET && hci_event_packet_get_type(packet) == HCI_EVENT_DISCONNECTION_COMPLETE &&
+        s_slc_handle != HCI_CON_HANDLE_INVALID &&
+        hci_event_disconnection_complete_get_connection_handle(packet) == s_slc_handle) {
+        slc_gone("ACL disconnect");
+    }
+}
+
+void pl_hfp_batt_init(void) {
+    rfcomm_init();
+    hfp_ag_init(PL_HFP_RFCOMM_CHANNEL);
+    hfp_ag_init_supported_features(1u << HFP_AGSF_HF_INDICATORS);
+    hfp_ag_init_ag_indicators((int)(sizeof(s_ag_indicators) / sizeof(s_ag_indicators[0])), s_ag_indicators);
+    hfp_ag_init_hf_indicators((int)(sizeof(s_hf_indicators) / sizeof(s_hf_indicators[0])), s_hf_indicators);
+    // Without this BTstack answers ERROR to AT+XAPL/AT+IPHONEACCEV. Feature
+    // bit 1 = battery reporting.
+    hfp_ag_init_apple_identification("iPhone", 0x02);
+    hfp_ag_register_packet_handler(&hfp_handler);
+
+    memset(s_sdp_buf, 0, sizeof(s_sdp_buf));
+    hfp_ag_create_sdp_record_with_codecs(
+        s_sdp_buf, sdp_create_service_record_handle(), PL_HFP_RFCOMM_CHANNEL, "Pico Link", 0,
+        (uint16_t)(1u << HFP_AGSF_HF_INDICATORS), 0, NULL
+    );
+    uint8_t st = sdp_register_service(s_sdp_buf);
+    pl_log("hfp_batt: init sdp_register=0x%02x\r\n", st);
+
+    s_hci_cb.callback = &hci_handler;
+    hci_add_event_handler(&s_hci_cb);
+}
+
+void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
+    memcpy(s_addr, addr, 6);
+    s_have_addr = true;
+    if (s_slc_handle == HCI_CON_HANDLE_INVALID && !s_connecting) {
+        s_connecting = true;
+        uint8_t st = hfp_ag_establish_service_level_connection(s_addr);
+        pl_log("hfp_batt: opening SLC status=0x%02x\r\n", st);
+        if (st != ERROR_CODE_SUCCESS) {
+            s_connecting = false;
+        }
+    }
+    pl_bt_push_battery_changed(s_percent);
+}
+
+void pl_hfp_batt_on_a2dp_released(void) {
+    if (s_slc_handle != HCI_CON_HANDLE_INVALID) {
+        hfp_ag_release_service_level_connection(s_slc_handle);
+    }
+    slc_gone("a2dp released");
+}

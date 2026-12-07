@@ -139,4 +139,19 @@
 // connectable=1 at pl_bt_init (before any service registration runs).
 #define ENABLE_EXPLICIT_CONNECTABLE_MODE_CONTROL
 
+// Bead pico-link-6cd0.7: HFP AG service-level connection for headphone
+// battery, custom board only (hfp_batt.c). Pimoroni/CYW43 is untouched.
+#include "pico.h"
+#if defined(PICO_LINK_HW)
+#undef MAX_NR_L2CAP_CHANNELS
+#define MAX_NR_L2CAP_CHANNELS 8
+#undef MAX_NR_L2CAP_SERVICES
+#define MAX_NR_L2CAP_SERVICES 5 // + RFCOMM
+#define MAX_NR_RFCOMM_MULTIPLEXERS 1
+#define MAX_NR_RFCOMM_SERVICES 1
+#define MAX_NR_RFCOMM_CHANNELS 1
+#define MAX_NR_HFP_CONNECTIONS 1
+#define ENABLE_HFP_AT_MESSAGES // raw AT lines -> hfp_batt log (hardware debugging)
+#endif
+
 #endif // BTSTACK_CONFIG_H
