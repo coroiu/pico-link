@@ -15,6 +15,7 @@
 #include "hfp_audio.h"
 #include "hfp_loopback.h"
 #include "usb_pump.h" // pl_log
+#include "voice.h"
 
 #define TICK_MS 100
 #define HOLD_TIMEOUT_US (3 * 1000000ull)
@@ -180,7 +181,7 @@ static void on_state(pl_hfp_audio_state_t state, pl_hfp_audio_codec_t codec, pl_
 static const pl_hfp_audio_client_t s_client = {.state = on_state, .rx = on_rx, .tx = on_tx};
 
 static void start(bool wideband) {
-    if (s_state != LB_IDLE || pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) {
+    if (s_state != LB_IDLE || pl_hfp_audio_state() != PL_HFP_AUDIO_OFF || pl_voice_active()) {
         pl_log("sco: start ignored, audio busy\r\n");
         return;
     }
@@ -232,6 +233,10 @@ static void tick(btstack_timer_source_t *ts) {
             s_last_report_us = now;
         }
     }
+}
+
+bool pl_hfp_loopback_active(void) {
+    return s_state != LB_IDLE;
 }
 
 bool pl_hfp_loopback_command(const char *arg) {
