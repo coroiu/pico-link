@@ -85,6 +85,7 @@ export interface ApplyOptions {
   confirmUnknownInstalled?: boolean;
 }
 
+/** Writes a known image for a known board. */
 export async function applyImage(
   client: PicobootClient,
   image: Uf2Image,
@@ -92,15 +93,31 @@ export async function applyImage(
   onProgress: (p: UpdateProgress) => void = () => {},
   options: ApplyOptions = {},
 ): Promise<void> {
-  const data = prepareImage(image);
+  prepareImage(image);
   await assertImageMatchesSelection(image, expectedBoard);
-  const total = data.length;
-  onProgress({ phase: "preparing", done: 0, total });
+  await applyPicked(client, () => ({ image, board: expectedBoard }), onProgress, options);
+}
+
+/** Chooses what to write once the installed board is known (null = unidentified). May throw `UpdateError`. */
+export type ImagePicker = (installed: BoardId | null) => { image: Uf2Image; board: BoardId };
+
+/** Reads the installed board, asks `pick`, checks the answer, and only then erases. */
+export async function applyPicked(
+  client: PicobootClient,
+  pick: ImagePicker,
+  onProgress: (p: UpdateProgress) => void = () => {},
+  options: ApplyOptions = {},
+): Promise<void> {
+  onProgress({ phase: "preparing", done: 0, total: 1 });
   await client.begin();
   await client.exclusiveAccess();
 
   const installed = await identifyInstalledBoard(client);
-  if (installed.board !== null && installed.board !== expectedBoard) {
+  const { image, board } = pick(installed.board);
+  const data = prepareImage(image);
+  await assertImageMatchesSelection(image, board);
+  const total = data.length;
+  if (installed.board !== null && installed.board !== board) {
     throw new UpdateError(`This image is for a different board than the one connected (${installed.name ?? "unknown"}).`, "board", false);
   }
   if (installed.board === null && !options.confirmUnknownInstalled) {

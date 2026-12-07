@@ -6,6 +6,7 @@ import { patternUf2 } from "../update/testUf2";
 import { fakeRelease } from "../update/testRelease";
 
 const dev = {} as USBDevice;
+const PIM = "pimoroni_pico_plus2_w_rp2350";
 
 function make(over: Partial<UpdateEnv> = {}, fake = new FakePicoboot(), named = true) {
   if (named) fake.installBoardName("pimoroni_pico_plus2_w_rp2350");
@@ -28,7 +29,7 @@ const kind = (c: UpdateController): UpdateState["kind"] => c.state.getSnapshot()
 describe("UpdateController", () => {
   it("file -> ready -> restart -> flash -> done", async () => {
     const { c, fake, bootsel } = make();
-    c.loadFile("x.uf2", patternUf2(8192), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(8192, false, PIM));
     expect(kind(c)).toBe("ready");
     await c.start();
     expect(bootsel()).toBe(1);
@@ -38,14 +39,14 @@ describe("UpdateController", () => {
 
   it("a bad file stays idle with an error", () => {
     const { c } = make();
-    c.loadFile("x.uf2", new Uint8Array(100), "pimoroni_plus2w");
+    c.loadFile("x.uf2", new Uint8Array(100));
     expect(c.state.getSnapshot()).toMatchObject({ kind: "idle", error: expect.stringContaining("UF2") });
   });
 
   it("asks for Continue when the bootrom is not yet permitted, then flashes", async () => {
     let found = false;
     const { c, fake } = make({ findBootrom: async () => (found ? dev : null) });
-    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(4096, false, PIM));
     await c.start();
     expect(kind(c)).toBe("needContinue");
     found = true;
@@ -58,7 +59,7 @@ describe("UpdateController", () => {
     const fake = new FakePicoboot();
     fake.corruptWriteAt = 0x10001000;
     const { c } = make({}, fake);
-    c.loadFile("x.uf2", patternUf2(3 * 4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(3 * 4096, false, PIM));
     await c.start();
     const s = c.state.getSnapshot();
     expect(s.kind).toBe("failed");
@@ -72,7 +73,7 @@ describe("UpdateController", () => {
     const fake = new FakePicoboot();
     fake.installBoardName("pico_link_hw");
     const { c } = make({}, fake, false);
-    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(4096, false, PIM));
     await c.start();
     expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", message: expect.stringContaining("different board") });
     expect(fake.ops.some((o) => o.op === "erase")).toBe(false);
@@ -84,7 +85,7 @@ describe("UpdateController", () => {
         throw new Error("claim failed");
       },
     });
-    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(4096, false, PIM));
     await c.start();
     expect(kind(c)).toBe("failed");
   });
@@ -93,7 +94,7 @@ describe("UpdateController", () => {
     const fake = new FakePicoboot();
     fake.installBoardName("pico_link_hw");
     const { c } = make({}, fake, false);
-    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(4096, false, PIM));
     await c.start();
     expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board", inBootsel: true, held: null });
     fake.ops.length = 0;
@@ -103,21 +104,32 @@ describe("UpdateController", () => {
     expect(c.state.getSnapshot()).toMatchObject({ kind: "idle", notice: expect.stringContaining("restarted") });
   });
 
-  it("a wrong file never reboots the running board into BOOTSEL", async () => {
-    const { c, bootsel } = make();
-    c.loadFile("x.uf2", patternUf2(4096, false, "pico_link_hw"), "pimoroni_plus2w");
+  it.each([true, false])("a file for another board is refused before erase (installed identified: %s)", async (named) => {
+    const { c, fake } = make({}, new FakePicoboot(), named);
+    c.loadFile("x.uf2", patternUf2(4096, false, "pico_link_hw"));
     await c.start();
-    expect(bootsel()).toBe(0);
-    expect(c.state.getSnapshot()).toMatchObject({ kind: "ready", error: expect.stringContaining("different board") });
+    if (!named) await c.confirmAndInstall("pimoroni_plus2w");
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board", message: expect.stringContaining("different board") });
+    expect(fake.ops.some((o) => o.op === "erase" || o.op === "write")).toBe(false);
+  });
+
+  it("a file naming no board needs a choice even on an identified board, and cannot contradict it", async () => {
+    const { c, fake } = make();
+    c.loadFile("x.uf2", patternUf2(4096));
+    await c.start();
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "needConfirm", why: "file" });
+    await c.confirmAndInstall("pico_link_hw");
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board" });
+    expect(fake.ops.some((o) => o.op === "erase")).toBe(false);
   });
 
   it("an unidentifiable installed board asks for confirmation, then installs", async () => {
     const { c, fake } = make({}, new FakePicoboot(), false);
-    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    c.loadFile("x.uf2", patternUf2(4096, false, PIM));
     await c.start();
     expect(kind(c)).toBe("needConfirm");
     expect(fake.ops.some((o) => o.op === "erase")).toBe(false);
-    await c.confirmAndInstall();
+    await c.confirmAndInstall("pimoroni_plus2w");
     expect(kind(c)).toBe("done");
   });
 
@@ -133,12 +145,15 @@ describe("UpdateController", () => {
 });
 
 describe("UpdateController, latest release", () => {
-  /** Records the order of downloads and hardware touches. */
-  async function makeLatest(over: Partial<UpdateEnv> = {}, uf2 = patternUf2(4096), corrupt = false) {
+  const PIMORONI = "pimoroni_pico_plus2_w_rp2350";
+  const images = () => ({ pimoroni_plus2w: patternUf2(4096, false, PIMORONI), pico_link_hw: patternUf2(8192, false, "pico_link_hw") });
+
+  /** Records the order of downloads and hardware touches. `installed` null = unidentified board. */
+  async function makeLatest(installed: string | null = PIMORONI, over: Partial<UpdateEnv> = {}, release: Parameters<typeof fakeRelease>[0] = images(), corrupt?: string) {
     const events: string[] = [];
-    const fetchFn = await fakeRelease(uf2, { events, corrupt });
+    const fetchFn = await fakeRelease(release, { events, corrupt });
     const fake = new FakePicoboot();
-    fake.installBoardName("pimoroni_pico_plus2_w_rp2350");
+    if (installed) fake.installBoardName(installed);
     const env: UpdateEnv = {
       runningDevice: () => dev,
       requestBootsel: async () => void events.push("reboot"),
@@ -153,47 +168,63 @@ describe("UpdateController, latest release", () => {
     events.length = 0;
     return { c, fake, events };
   }
+  const written = (fake: FakePicoboot) => fake.ops.filter((o) => o.op === "write").reduce((n, o) => n + o.len, 0);
+  const downloads = ["download pico_link.uf2", "download pico_link-hw.uf2"];
 
-  it("one call downloads, then reboots, flashes and finishes", async () => {
-    const { c, fake, events } = await makeLatest();
-    await c.start("pimoroni_plus2w");
-    expect(events).toEqual(["download", "reboot"]);
-    expect(kind(c)).toBe("done");
+  it.each([
+    [PIMORONI, "pimoroni_plus2w", 4096],
+    ["pico_link_hw", "pico_link_hw", 8192],
+  ])("installed %s: downloads both, reboots, writes its own image", async (installed, board, bytes) => {
+    const { c, fake, events } = await makeLatest(installed);
+    await c.start(true);
+    expect(events).toEqual([...downloads, "reboot"]);
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board });
+    expect(written(fake)).toBe(bytes);
     expect(fake.rebooted).toBe(true);
+  });
+
+  it.each([null, "pico2_w"])("unidentified board (%s): writes nothing until one is chosen", async (installed) => {
+    const { c, fake } = await makeLatest(installed);
+    await c.start(true);
+    expect(c.state.getSnapshot()).toEqual({ kind: "needConfirm", why: "board", boards: ["pimoroni_plus2w", "pico_link_hw"] });
+    expect(fake.ops.some((o) => o.op === "erase" || o.op === "write")).toBe(false);
+    await c.confirmAndInstall("pico_link_hw");
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico_link_hw" });
+    expect(written(fake)).toBe(8192);
+  });
+
+  it("an identified board the release has no image for is refused before erase", async () => {
+    const { c, fake } = await makeLatest("pico_link_hw", {}, { pimoroni_plus2w: images().pimoroni_plus2w });
+    await c.start(true);
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board", message: expect.stringContaining("no image for this board") });
+    expect(fake.ops.some((o) => o.op === "erase")).toBe(false);
   });
 
   it("opens the running-board chooser before downloading", async () => {
     const { c, events } = await makeLatest();
-    await c.startFromRunning("pimoroni_plus2w");
-    expect(events).toEqual(["choose-running", "download", "reboot"]);
+    await c.startFromRunning(true);
+    expect(events).toEqual(["choose-running", ...downloads, "reboot"]);
   });
 
   it.each([
-    ["a corrupt download", patternUf2(4096), true, /checksum.*not changed/],
-    ["an image for another board", patternUf2(4096, false, "pico_link_hw"), false, /different board.*not changed/],
-  ])("%s leaves the board untouched", async (_n, uf2, corrupt, message) => {
-    const { c, fake, events } = await makeLatest({}, uf2, corrupt);
-    await c.start("pimoroni_plus2w");
+    ["a corrupt download of the other board's image", images(), "pico_link-hw.uf2", /checksum.*not changed/],
+    ["a mislabelled image", { pimoroni_plus2w: images().pico_link_hw }, undefined, /different board.*not changed/],
+  ])("%s leaves the board untouched", async (_n, release, corrupt, message) => {
+    const { c, fake, events } = await makeLatest(PIMORONI, {}, release, corrupt);
+    await c.start(true);
     expect(c.state.getSnapshot()).toMatchObject({ kind: "idle", error: expect.stringMatching(message) });
-    expect(events).toEqual(["download"]);
+    expect(events).not.toContain("reboot");
     expect(fake.ops).toEqual([]);
   });
 
-  it("does nothing for a board the release has no image for", async () => {
-    const { c, events } = await makeLatest();
-    await c.start("pico_link_hw");
-    expect(events).toEqual([]);
-    expect(kind(c)).toBe("idle");
-  });
-
   it("a cancelled chooser downloads nothing", async () => {
-    const { c, events } = await makeLatest({
+    const { c, events } = await makeLatest(PIMORONI, {
       findBootrom: async () => null,
       chooseBootrom: async () => {
         throw new DOMException("none", "NotFoundError");
       },
     });
-    await c.startFromBootsel("pimoroni_plus2w");
+    await c.startFromBootsel(true);
     expect(c.state.getSnapshot()).toMatchObject({ kind: "idle", error: expect.stringContaining("No board was chosen") });
     expect(events).toEqual([]);
   });

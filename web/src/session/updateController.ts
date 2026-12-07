@@ -1,14 +1,14 @@
 // Firmware-update flow owner (bead pico-link-zj1c.1, design sec 8). Pure of
 // WebUSB: every hardware touch goes through `UpdateEnv`, so tests drive it
 // with `FakePicoboot`.
-import { applyImage, assertImageMatchesSelection, UpdateError } from "../update/flash";
+import { applyPicked, assertImageMatchesSelection, identifyImageBoard, prepareImage, UpdateError } from "../update/flash";
 import type { UpdateProgress } from "../update/flash";
 import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";
 import type { BoardId } from "../update/binaryInfo";
 import { BOARD_LABELS, fetchHostedImage, fetchManifest, ImageFetchError } from "../update/sources";
-import type { FirmwareManifest } from "../update/sources";
+import type { FirmwareManifest, HostedImage } from "../update/sources";
 import { parseUf2, Uf2Error } from "../update/uf2";
 import type { Uf2Image } from "../update/uf2";
 import { createStore } from "./store";
@@ -27,18 +27,32 @@ export interface UpdateEnv {
   openPicoboot(device: USBDevice): Promise<PicobootLink>;
 }
 
+/**
+ * What is about to be written. Which board it is for is decided by the
+ * installed image once the board is in update mode, never by a default.
+ */
+export type Held =
+  /** `imageBoard` is the board the file itself names; null = none we know. */
+  | { source: "file"; name: string; image: Uf2Image; imageBoard: BoardId | null }
+  /** Every board's image from the release, already downloaded and checked. */
+  | { source: "latest"; name: string; images: Partial<Record<BoardId, Uf2Image>> };
+
 export type UpdateState =
   | { kind: "idle"; error?: string; notice?: string }
-  | { kind: "ready"; name: string; image: Uf2Image; board: BoardId; error?: string }
+  | { kind: "ready"; name: string; image: Uf2Image; error?: string }
   /** Fetching and checking the latest release; the board has not been touched. */
   | { kind: "downloading"; version: string }
   | { kind: "restarting" }
   /** Board is in update mode but the browser needs a click to grant access. */
   | { kind: "needContinue" }
-  /** The board's current firmware could not be identified; the user must confirm. */
-  | { kind: "needConfirm" }
-  | { kind: "updating"; progress: UpdateProgress }
-  | { kind: "done" }
+  /**
+   * The user must say which board it is: the installed firmware could not be
+   * identified (`board`), or the chosen file names no known board (`file`).
+   */
+  | { kind: "needConfirm"; why: "board" | "file"; boards: BoardId[] }
+  /** `board` is set once the board has been identified or chosen. */
+  | { kind: "updating"; progress: UpdateProgress; board?: BoardId }
+  | { kind: "done"; board: BoardId }
   /** `held`: the image is kept so Resume can finish while the board sits in BOOTSEL. */
   | {
       kind: "failed";
@@ -48,7 +62,7 @@ export type UpdateState =
       reason: "board" | "verify" | "image" | "other";
       /** The board is (probably) sitting in update mode: offer "Restart board without updating". */
       inBootsel: boolean;
-      held: { name: string; image: Uf2Image; board: BoardId } | null;
+      held: Held | null;
     };
 
 export interface UpdateOptions {
@@ -61,8 +75,11 @@ export interface UpdateOptions {
 
 export class UpdateController {
   readonly state: Store<UpdateState> = createStore<UpdateState>({ kind: "idle" });
-  private held: { name: string; image: Uf2Image; board: BoardId } | null = null;
-  private confirmUnknown = false;
+  private held: Held | null = null;
+  /** The user's answer for an unidentified board. Never overrides an identified one. */
+  private chosen: BoardId | null = null;
+  /** The board of the last write attempt. */
+  private target: BoardId | null = null;
   /** The hosted release, once `refreshLatest` has found one. */
   readonly latest: Store<FirmwareManifest | null> = createStore<FirmwareManifest | null>(null);
 
@@ -74,50 +91,48 @@ export class UpdateController {
     this.opts = opts;
   }
 
-  loadFile(name: string, bytes: Uint8Array, board: BoardId): void {
+  loadFile(name: string, bytes: Uint8Array): void {
     try {
       const image = parseUf2(bytes);
-      this.held = { name, image, board };
-      this.state.set({ kind: "ready", name, image, board });
+      this.hold({ source: "file", name, image, imageBoard: null });
+      this.state.set({ kind: "ready", name, image });
     } catch (e) {
       this.state.set({ kind: "idle", error: e instanceof Uf2Error ? e.message : String(e) });
     }
+  }
+
+  private hold(held: Held | null): void {
+    this.held = held;
+    this.chosen = null;
+    this.target = null;
   }
 
   async refreshLatest(): Promise<void> {
     this.latest.set(await fetchManifest(this.opts.fetchFn));
   }
 
-  setBoard(board: BoardId): void {
-    const s = this.state.getSnapshot();
-    if (s.kind === "ready" && this.held) {
-      this.held = { ...this.held, board };
-      this.state.set({ ...s, board });
-    }
-  }
-
   reset(): void {
-    this.held = null;
+    this.hold(null);
     this.state.set({ kind: "idle" });
   }
 
-  // The three entry points. With `latest` (a board id) the hosted release is
-  // downloaded and checked as part of the same click, always before the board
-  // is rebooted or written; without it the chosen file ("ready") is used. Any
-  // chooser opens BEFORE the download: it needs the click's user activation,
-  // which a slow download would outlive.
+  // The three entry points. With `latest` the hosted release (every board's
+  // image) is downloaded and checked as part of the same click, always before
+  // the board is rebooted or written; without it the chosen file ("ready") is
+  // used. Any chooser opens BEFORE the download: it needs the click's user
+  // activation, which a slow download would outlive.
 
   /** Connected board: reboot it into update mode, then continue. */
-  async start(latest?: BoardId): Promise<void> {
-    if (!latest && !(await this.checkHeld())) return;
+  async start(latest = false): Promise<void> {
+    if (!latest && !(await this.useFile())) return;
     const dev = this.env.runningDevice();
-    if (latest && !(await this.download(latest))) return;
+    if (latest && !(await this.download())) return;
     await this.rebootThenFlash(dev);
   }
 
   /** Installer without a session: the board is already in BOOTSEL (blank, factory-new or button held). */
-  async startFromBootsel(latest?: BoardId): Promise<void> {
-    if (!latest && !(await this.checkHeld())) return;
+  async startFromBootsel(latest = false): Promise<void> {
+    if (!latest && !(await this.useFile())) return;
     let dev: USBDevice | null = await this.env.findBootrom();
     if (!dev) {
       try {
@@ -126,62 +141,58 @@ export class UpdateController {
         return this.noBoard("No board was chosen. Is it in update mode?", latest);
       }
     }
-    if (latest && !(await this.download(latest))) return;
+    if (latest && !(await this.download())) return;
     await this.flash(dev);
   }
 
   /** Installer without a session: choose a running Pico Link and restart it into update mode. */
-  async startFromRunning(latest?: BoardId): Promise<void> {
-    if (!latest && !(await this.checkHeld())) return;
+  async startFromRunning(latest = false): Promise<void> {
+    if (!latest && !(await this.useFile())) return;
     let dev: USBDevice;
     try {
       dev = await this.env.chooseRunning();
     } catch {
       return this.noBoard("No board was chosen. Is it plugged in? It shows up as Pico Link.", latest);
     }
-    if (latest && !(await this.download(latest))) return;
+    if (latest && !(await this.download())) return;
     await this.rebootThenFlash(dev);
   }
 
-  private noBoard(error: string, latest: BoardId | undefined): void {
-    if (latest) this.state.set({ kind: "idle", error });
-    else this.readyWithError(error);
+  /** A fresh attempt with the chosen file: forget any earlier board answer. */
+  private async useFile(): Promise<boolean> {
+    const held = this.held;
+    if (held?.source !== "file") return false;
+    this.hold({ ...held, imageBoard: (await identifyImageBoard(held.image)).board });
+    return true;
   }
 
-  /** Fetches, verifies and holds the latest image for `board`. False = stopped, state says why. */
-  private async download(board: BoardId): Promise<boolean> {
-    const img = this.latest.getSnapshot()?.boards[board];
-    if (!img) return false;
-    this.held = null;
-    this.confirmUnknown = false;
-    this.state.set({ kind: "downloading", version: img.version });
+  private noBoard(error: string, latest: boolean): void {
+    if (latest) this.state.set({ kind: "idle", error });
+    else if (this.held?.source === "file") this.state.set({ kind: "ready", name: this.held.name, image: this.held.image, error });
+  }
+
+  /** Fetches, verifies and holds every image in the release. False = stopped, state says why. */
+  private async download(): Promise<boolean> {
+    const manifest = this.latest.getSnapshot();
+    const entries = Object.entries(manifest?.boards ?? {}) as Array<[BoardId, HostedImage]>;
+    if (!manifest || entries.length === 0) return false;
+    this.hold(null);
+    this.state.set({ kind: "downloading", version: manifest.release });
     try {
-      const image = parseUf2(await fetchHostedImage(img, this.opts.fetchFn));
-      await assertImageMatchesSelection(image, board);
-      this.held = { name: `${BOARD_LABELS[board]} ${img.version}`, image, board };
+      const images: Partial<Record<BoardId, Uf2Image>> = {};
+      for (const [board, hosted] of entries) {
+        const image = parseUf2(await fetchHostedImage(hosted, this.opts.fetchFn));
+        prepareImage(image);
+        await assertImageMatchesSelection(image, board);
+        images[board] = image;
+      }
+      this.hold({ source: "latest", name: manifest.release, images });
       return true;
     } catch (e) {
       const why = e instanceof ImageFetchError || e instanceof Uf2Error || e instanceof UpdateError ? e.message : String(e);
       this.state.set({ kind: "idle", error: `${why} The board was not changed.` });
       return false;
     }
-  }
-
-  /** A wrong file must never even put the board into update mode. */
-  private async checkHeld(): Promise<boolean> {
-    if (!this.held) return false;
-    this.confirmUnknown = false;
-    try {
-      await assertImageMatchesSelection(this.held.image, this.held.board);
-    } catch (e) {
-      this.readyWithError(e instanceof UpdateError ? e.message : String(e));
-      return false;
-    }
-    return true;
-  }
-
-  private readyWithError(error: string): void {
-    if (this.held) this.state.set({ kind: "ready", ...this.held, error });
   }
 
   private async rebootThenFlash(dev: USBDevice | null): Promise<void> {
@@ -217,8 +228,8 @@ export class UpdateController {
   }
 
   /** Click handler for "Install anyway" after `needConfirm`. */
-  async confirmAndInstall(): Promise<void> {
-    this.confirmUnknown = true;
+  async confirmAndInstall(board: BoardId): Promise<void> {
+    this.chosen = board;
     await this.continueInBootsel();
   }
 
@@ -237,7 +248,7 @@ export class UpdateController {
       client = new PicobootClient(await this.env.openPicoboot(dev), new FlashGuard());
       await client.begin();
       await client.rebootToFlash();
-      this.held = null;
+      this.hold(null);
       this.state.set({ kind: "idle", notice: "The board was restarted without changes." });
     } catch (e) {
       this.fail(`Could not restart the board: ${String(e)}`, false, "other", true);
@@ -250,16 +261,29 @@ export class UpdateController {
     const held = this.held;
     if (!held) return;
     let client: PicobootClient | null = null;
+    let board: BoardId | undefined;
+    let unidentified = false;
     try {
       const link = await this.env.openPicoboot(device);
       client = new PicobootClient(link, new FlashGuard());
       this.state.set({ kind: "updating", progress: { phase: "preparing", done: 0, total: 1 } });
-      await applyImage(client, held.image, held.board, (progress) => this.state.set({ kind: "updating", progress }), { confirmUnknownInstalled: this.confirmUnknown });
-      this.state.set({ kind: "done" });
-      this.held = null;
+      await applyPicked(
+        client,
+        (installed) => {
+          unidentified = installed === null;
+          const picked = this.pick(held, installed);
+          board = this.target = picked.board;
+          return picked;
+        },
+        (progress) => this.state.set({ kind: "updating", progress, board }),
+        { confirmUnknownInstalled: this.chosen !== null },
+      );
+      this.state.set({ kind: "done", board: this.target as BoardId });
+      this.hold(null);
     } catch (e) {
       if (e instanceof UpdateError && e.kind === "confirm") {
-        this.state.set({ kind: "needConfirm" });
+        const boards = held.source === "latest" ? held.images : BOARD_LABELS;
+        this.state.set({ kind: "needConfirm", why: unidentified ? "board" : "file", boards: Object.keys(boards) as BoardId[] });
         return;
       }
       const sector0 = e instanceof UpdateError ? e.sector0Written : false;
@@ -269,6 +293,16 @@ export class UpdateController {
     } finally {
       await client?.close().catch(() => {});
     }
+  }
+
+  private pick(held: Held, installed: BoardId | null): { image: Uf2Image; board: BoardId } {
+    // A file that names no board needs the user's word even on an identified
+    // one; `applyPicked` then refuses an answer that contradicts the board.
+    const board = held.source === "file" && !held.imageBoard ? this.chosen : (installed ?? this.chosen);
+    if (!board) throw new UpdateError("The board could not be identified.", "confirm", false);
+    const image = held.source === "file" ? held.image : held.images[board];
+    if (!image) throw new UpdateError(`The latest release has no image for this board (${BOARD_LABELS[board]}).`, "board", false);
+    return { image, board };
   }
 
   private fail(message: string, sector0Written: boolean, reason: "board" | "verify" | "image" | "other", inBootsel: boolean): void {
@@ -281,7 +315,7 @@ export class UpdateController {
     // A verify failure happened after the board was identified; its sector 0 is now
     // erased or new, so re-identification would wrongly ask again.
     const s = this.state.getSnapshot();
-    if (s.kind === "failed" && s.reason === "verify") this.confirmUnknown = true;
+    if (s.kind === "failed" && s.reason === "verify") this.chosen = this.target;
     await this.continueInBootsel();
   }
 }

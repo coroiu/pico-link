@@ -25,9 +25,10 @@ export function UpdateCard({
   installedVersion?: string;
 }) {
   const st = useStore(controller.state);
-  const [board, setBoard] = React.useState<BoardId>("pimoroni_plus2w");
   const fileRef = React.useRef<HTMLInputElement>(null);
-  const latest = useStore(controller.latest)?.boards[board];
+  const manifest = useStore(controller.latest);
+  const latest = manifest && Object.keys(manifest.boards).length > 0 ? manifest.release : null;
+  const writingBoard = st.kind === "updating" || st.kind === "done" ? st.board : undefined;
 
   React.useEffect(() => {
     if (supported) void controller.refreshLatest();
@@ -35,7 +36,7 @@ export function UpdateCard({
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
-    controller.loadFile(file.name, new Uint8Array(await file.arrayBuffer()), board);
+    controller.loadFile(file.name, new Uint8Array(await file.arrayBuffer()));
   };
 
   return (
@@ -67,38 +68,19 @@ export function UpdateCard({
         <div className="mt-3 flex flex-col gap-3 text-sm">
           {st.kind === "idle" || st.kind === "ready" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2">
-                {C.boardLabel}
-                <select
-                  className="rounded-md border border-border bg-background px-2 py-1"
-                  value={st.kind === "ready" ? st.board : board}
-                  onChange={(e) => {
-                    const b = e.target.value as BoardId;
-                    setBoard(b);
-                    controller.setBoard(b);
-                  }}
-                  data-testid="update-board"
-                >
-                  {(Object.keys(BOARD_LABELS) as BoardId[]).map((b) => (
-                    <option key={b} value={b}>
-                      {BOARD_LABELS[b]}
-                    </option>
-                  ))}
-                </select>
-              </label>
               {st.kind === "idle" && latest ? (
                 standalone ? (
                   <>
-                    <Button onClick={() => void controller.startFromBootsel(board)} data-testid="update-latest-bootsel">
-                      {C.installLatest(latest.version)}
+                    <Button onClick={() => void controller.startFromBootsel(true)} data-testid="update-latest-bootsel">
+                      {C.installLatest(latest)}
                     </Button>
-                    <Button variant="outline" onClick={() => void controller.startFromRunning(board)} data-testid="update-latest-running">
-                      {C.updateRunningLatest(latest.version)}
+                    <Button variant="outline" onClick={() => void controller.startFromRunning(true)} data-testid="update-latest-running">
+                      {C.updateRunningLatest(latest)}
                     </Button>
                   </>
                 ) : (
-                  <Button onClick={() => void controller.start(board)} data-testid="update-latest">
-                    {C.updateLatest(latest.version)}
+                  <Button onClick={() => void controller.start(true)} data-testid="update-latest">
+                    {C.updateLatest(latest)}
                   </Button>
                 )
               ) : null}
@@ -114,7 +96,7 @@ export function UpdateCard({
               {st.kind === "idle" && latest ? <span className="text-[13px] text-muted-foreground">{C.audioNote}</span> : null}
             </div>
           ) : null}
-          {(st.kind === "ready" ? st.board : board) === "pico_link_hw" ? (
+          {writingBoard === "pico_link_hw" ? (
             <p className="text-warning" data-testid="update-esp32-note">
               {C.esp32Note}
             </p>
@@ -166,19 +148,7 @@ export function UpdateCard({
               </Button>
             </div>
           ) : null}
-          {st.kind === "needConfirm" ? (
-            <div className="flex flex-col gap-2" role="alert" data-testid="update-confirm">
-              <p>{C.confirmUnknown}</p>
-              <div className="flex gap-3">
-                <Button onClick={() => void controller.confirmAndInstall()} data-testid="update-confirm-install">
-                  {C.installAnyway}
-                </Button>
-                <Button variant="outline" onClick={() => void controller.restartWithoutUpdating()} data-testid="update-restart">
-                  {C.restartOnly}
-                </Button>
-              </div>
-            </div>
-          ) : null}
+          {st.kind === "needConfirm" ? <ConfirmBoard controller={controller} why={st.why} boards={st.boards} /> : null}
           {st.kind === "idle" && st.notice ? (
             <p role="status" data-testid="update-notice">
               {st.notice}
@@ -222,5 +192,39 @@ export function UpdateCard({
         </div>
       )}
     </section>
+  );
+}
+
+/** An unidentified board or file: no default, the user has to pick before anything is written. */
+function ConfirmBoard({ controller, why, boards }: { controller: UpdateController; why: "board" | "file"; boards: BoardId[] }) {
+  const [board, setBoard] = React.useState<BoardId | "">("");
+  return (
+    <div className="flex flex-col gap-2" role="alert" data-testid="update-confirm">
+      <p>{why === "file" ? C.confirmFile : C.confirmUnknown}</p>
+      <label className="flex items-center gap-2">
+        {C.boardLabel}
+        <select className="rounded-md border border-border bg-background px-2 py-1" value={board} onChange={(e) => setBoard(e.target.value as BoardId | "")} data-testid="update-board">
+          <option value="">{C.boardChoose}</option>
+          {boards.map((b) => (
+            <option key={b} value={b}>
+              {BOARD_LABELS[b]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {board === "pico_link_hw" ? (
+        <p className="text-warning" data-testid="update-esp32-note">
+          {C.esp32Note}
+        </p>
+      ) : null}
+      <div className="flex gap-3">
+        <Button disabled={board === ""} onClick={() => (board ? void controller.confirmAndInstall(board) : undefined)} data-testid="update-confirm-install">
+          {C.installAnyway}
+        </Button>
+        <Button variant="outline" onClick={() => void controller.restartWithoutUpdating()} data-testid="update-restart">
+          {C.restartOnly}
+        </Button>
+      </div>
+    </div>
   );
 }
