@@ -23,6 +23,7 @@ volatile uint32_t pl_usb_mic_arm_fail;
 
 #include <math.h>
 
+#include "hardware/irq.h"
 #include "pico/time.h"
 
 #include "usb_descriptors.h"
@@ -256,6 +257,20 @@ void pl_usb_mic_stats(PlUsbMicStats *out) {
 
 void pl_usb_mic_bus_reset(void) {
     s_open = false;
+#if CFG_FIFO_MUTEX
+    // The mic's IN FIFO is written from USBCTRL_IRQ (sdk-patches/07) and, on
+    // alt-1 open, from tud_task(), which that IRQ preempts. TinyUSB gives it a
+    // write mutex taken with an infinite timeout: the ISR would spin forever
+    // on a lock held by the code it interrupted. Remove it. Masking the IRQ
+    // instead would need another SDK patch around audiod_tx_done_cb, and the
+    // mutex protects nothing: the task path only loads while the endpoint is
+    // unarmed. Called from tud_mount_cb, so before any alt-1 open; the
+    // setting survives bus resets.
+    tu_fifo_t *ff = tud_audio_n_get_ep_in_ff(PL_MIC_FUNC);
+    if (ff != NULL) {
+        tu_fifo_config_mutex(ff, NULL, NULL);
+    }
+#endif
 }
 
 void pl_usb_mic_set_alt(uint8_t alt) {
@@ -263,10 +278,8 @@ void pl_usb_mic_set_alt(uint8_t alt) {
     // consumer (tud_audio_tx_done_pre_load_cb) now runs in USBCTRL_IRQ --
     // which preempts this. Flushing here would write the ring's tail from two
     // contexts at once, so the flush is REQUESTED and the ISR consumer does
-    // it. Note the ordering TinyUSB gives us on an alt-1 open: the first
-    // frame is loaded by audiod_set_interface BEFORE tud_audio_set_itf_cb
-    // reaches here, so that one frame may still carry pre-open samples; the
-    // request below takes effect from the second frame on.
+    // it. The first frame of an alt-1 open is loaded by audiod_set_interface
+    // before this runs; it is silence (see the pre-load callback).
     s_flush_req = 1;
     s_open = (alt != 0);
     if (alt != 0) {
@@ -328,6 +341,17 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
     if (func_id != PL_MIC_FUNC) {
         return true;
     }
+#if PL_USB_MIC_XFER_ISR
+    // The USB ISR is the ring's only consumer. A task-context load (alt-1
+    // open, or the retry after a failed arm) can be preempted by it, so it
+    // sends a silent frame and leaves the ring alone.
+    if (__get_current_exception() != VTABLE_FIRST_IRQ + USBCTRL_IRQ) {
+        static const int16_t silence[PL_MIC_FRAME_NOMINAL];
+        (void)tud_audio_n_write(PL_MIC_FUNC, silence, (uint16_t)sizeof(silence));
+        s_frames++;
+        return true;
+    }
+#endif
     // Bead pico-link-1q4u.11: the ring flush pl_usb_mic_set_alt asked for,
     // performed here so the ring's tail is only ever written by this one
     // consumer -- which, since sdk-patches/07, is a USB ISR.
