@@ -76,6 +76,10 @@
 // on hardware (pico-link-jcy7). Single knob: change only this.
 #define PL_BOARD_LCD_MADCTL 0xA0
 #define PL_BOARD_LCD_INVERT 1 // INVON (Crystalfontz setting; bench-confirmed)
+// Panel takes 18-bit (COLMOD 0x66) windows next to 16-bit ones on one frame
+// (pico-link-gp08 diagnostic); album art goes out as RGB666. See
+// .planning/design/2026-12-07-art-18bit.md.
+#define PL_BOARD_LCD_ART666 1
 
 // Inputs: all active low (switch to GND), external pull-ups R303-R309.
 #define PL_BOARD_INPUT_PIN_ENC_SW 28 // encoder push switch (SW303 S2)
@@ -126,6 +130,9 @@
 #define PL_BOARD_LCD_CRYSTALFONTZ_INIT 0
 #define PL_BOARD_LCD_MADCTL 0x60
 #define PL_BOARD_LCD_INVERT 1
+// Off until mixed COLMOD is checked on this panel; art is then dithered into
+// the RGB565 framebuffer by core.
+#define PL_BOARD_LCD_ART666 0
 
 // Joystick.
 #define PL_BOARD_INPUT_PIN_UP 2

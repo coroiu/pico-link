@@ -43,6 +43,7 @@
 #include "tusb.h"
 
 #include "a2dp.h"
+#include "art_band.h"
 #include "codec_ldac.h"
 #include "bt.h"
 #include "dsp.h"
@@ -101,6 +102,47 @@ void pl_ui_panic_hook(const uint8_t *msg, uintptr_t len) {
 #define COLOR_RED 0xF800
 #define COLOR_GREEN 0x07E0
 #define COLOR_BLUE 0x001F
+
+static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_ui_compose_rows666((const struct PlUi *)ctx, y, rows, out, cap);
+}
+
+// Sends the damaged band `y..y+h` of the frame just rendered: rows inside
+// out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
+// 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
+static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, uint16_t y, uint16_t h) {
+    const pl_art_band_t band = pl_art_band_split(y, h, out->art_y, out->art_h, PANEL_HEIGHT);
+    const uint32_t start_us = time_us_32();
+    if (band.above.h != 0) {
+        st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.above.y, PANEL_WIDTH, band.above.h);
+    }
+    if (!PL_BOARD_LCD_ART666 || band.art.h == 0) {
+        // Without the capability art_h is always 0, so nothing is below either;
+        // the constant also lets the linker drop the 18-bit path and strips.
+        return;
+    }
+    st7789_blit666_stats_t stats;
+    const bool ok = st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+    if (band.below.h != 0) {
+        st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
+    }
+
+    // For the hardware blit-time measurements. Large blits are rare events and
+    // each is logged; the 1 Hz progress band is held to one line a second.
+    static uint32_t s_last_log_us;
+    static uint32_t s_unlogged;
+    const uint32_t now_us = time_us_32();
+    if (!ok || band.art.h >= 64 || now_us - s_last_log_us >= 1000000u) {
+        pl_log("ui: art666 y=%u h=%u compose=%luus blit=%luus frame=%luus rows=%u skipped=%lu%s\r\n",
+               (unsigned)band.art.y, (unsigned)band.art.h, (unsigned long)stats.compose_us,
+               (unsigned long)stats.total_us, (unsigned long)(now_us - start_us), (unsigned)h,
+               (unsigned long)s_unlogged, ok ? "" : " COMPOSE-FAIL");
+        s_last_log_us = now_us;
+        s_unlogged = 0;
+    } else {
+        s_unlogged++;
+    }
+}
 
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
@@ -434,6 +476,12 @@ int main(void) {
         }
     }
     pl_log("pl_ui_create OK (heap arena %lu bytes)\r\n", (unsigned long)sizeof s_ui_heap);
+    // With the capability, art frames leave key pixels in the framebuffer and
+    // those rows are composed at blit time (ui_blit_band). Without it core
+    // composes the art into the framebuffer itself.
+    bool art666_on = PL_BOARD_LCD_ART666;
+    pl_ui_set_panel_caps(ui, art666_on ? PL_PANEL_CAP_ART666 : 0u);
+    pl_log("ui: panel art666=%d\r\n", (int)art666_on);
 
     pl_link_input_init();
     pl_log("pl_link_input_init OK\r\n");
@@ -948,7 +996,16 @@ int main(void) {
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
 
             if (px_len_ok) {
-                if (render_out.version != PL_RENDER_ABI_VERSION) {
+                if (render_out.version != PL_RENDER_ABI_VERSION && art666_on) {
+                    // The framebuffer may hold art key pixels that only a
+                    // matching `art_y`/`art_h` could resolve. Drop the
+                    // capability (marks the UI dirty) and skip this frame;
+                    // the next one is complete in the framebuffer.
+                    art666_on = false;
+                    pl_ui_set_panel_caps(ui, 0u);
+                    pl_log("ui: render abi %lu != %lu, art666 off\r\n", (unsigned long)render_out.version,
+                           (unsigned long)PL_RENDER_ABI_VERSION);
+                } else if (render_out.version != PL_RENDER_ABI_VERSION) {
                     // ABI mismatch: degrade to slow-and-correct, never
                     // fast-and-wrong (design doc §6) -- blit the whole
                     // frame rather than trust a `rects` shape this build
@@ -976,16 +1033,18 @@ int main(void) {
                     // §5); rect_count > 0 here is therefore always 1.
                     const struct PlDamageRect *rect = &render_out.rects[0];
                     // ui_tick()/pl_ui_render_ex() must not be called again
-                    // until this DMA completes (st7789_blit_rect blocks
+                    // until this DMA completes (ui_blit_band blocks
                     // until it does) -- Rust can never write while DMA
                     // reads, per the M1b design's no-tearing, no-double-
                     // buffering contract.
                     if (ui_log_next_blit) {
                         ui_log_next_blit = false;
+                        const pl_art_band_t band =
+                            pl_art_band_split(rect->y, rect->h, render_out.art_y, render_out.art_h, PANEL_HEIGHT);
                         pl_log("ui: blit1 y=%u h=%u bytes=%lu\r\n", (unsigned)rect->y, (unsigned)rect->h,
-                               (unsigned long)rect->h * (unsigned long)PANEL_WIDTH * 2ul);
+                               (unsigned long)(2u * rect->h + band.art.h) * (unsigned long)PANEL_WIDTH);
                     }
-                    st7789_blit_rect(px, (uint16_t)PANEL_WIDTH, 0, rect->y, (uint16_t)PANEL_WIDTH, rect->h);
+                    ui_blit_band(ui, &render_out, rect->y, rect->h);
                     blit_happened = true;
                 }
             }

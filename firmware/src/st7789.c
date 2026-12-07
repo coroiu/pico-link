@@ -9,6 +9,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
@@ -23,6 +24,8 @@
 #define ST7789_CMD_RAMWR 0x2C
 #define ST7789_CMD_MADCTL 0x36
 #define ST7789_CMD_COLMOD 0x3A
+#define ST7789_COLMOD_565 0x55
+#define ST7789_COLMOD_666 0x66
 #define ST7789_CMD_SLPOUT 0x11
 #define ST7789_CMD_DISPON 0x29
 #define ST7789_CMD_SWRESET 0x01
@@ -58,6 +61,12 @@ static const lcd_init_step_t LCD_INIT[] = {
 
 static spi_inst_t *s_spi;
 static int s_dma_chan = -1;
+// Last COLMOD sent; 0 = unknown (after reset). Only st7789_ensure_colmod sends
+// it, and every pixel path calls that before its RAMWR.
+static uint8_t s_colmod;
+// Ping-pong strips for st7789_blit_rows666. Dropped by --gc-sections on boards
+// that never call it.
+static uint8_t s_strip666[2][ST7789_STRIP666_BYTES] __attribute__((aligned(4)));
 
 // PWM backlight (pico-link-qivj.2, S9). The frequency is per board
 // (board.h); the period in counts is derived at init and permille is scaled
@@ -88,6 +97,13 @@ static void st7789_command(uint8_t cmd, const uint8_t *params, size_t len) {
         spi_write_blocking(s_spi, params, len);
     }
     cs_high();
+}
+
+static void st7789_ensure_colmod(uint8_t colmod) {
+    if (colmod != s_colmod) {
+        st7789_command(ST7789_CMD_COLMOD, &colmod, 1);
+        s_colmod = colmod;
+    }
 }
 
 // Sets the panel's CASET/RASET address window, inclusive on both ends
@@ -170,8 +186,8 @@ void st7789_init_and_fill(spi_inst_t *spi, uint16_t color) {
     st7789_command(ST7789_CMD_SLPOUT, NULL, 0);
     sleep_ms(120);
 
-    uint8_t colmod_param = 0x55; // 16 bits/pixel, RGB565
-    st7789_command(ST7789_CMD_COLMOD, &colmod_param, 1);
+    s_colmod = 0; // the reset above forgot it
+    st7789_ensure_colmod(ST7789_COLMOD_565);
     // MADCTL = 0x60 (MX | MV, no MY) -- the only value of the four pure-
     // rotation candidates {0x00, 0x60, 0xA0, 0xC0} that this specific panel
     // renders correctly. Corrected 2026-08-28 (bead pico-link-zzq), a
@@ -287,6 +303,7 @@ void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t 
 
     const uint16_t x1 = (uint16_t)(x + w - 1);
     const uint16_t y1 = (uint16_t)(y + h - 1);
+    st7789_ensure_colmod(ST7789_COLMOD_565);
     st7789_set_window(x, y, x1, y1);
 
     const uint16_t *px = fb + (uint32_t)y * stride;
@@ -360,6 +377,79 @@ void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t 
     pl_wdt_mark(PL_WDT_CP_BLIT_EXIT);
 }
 
+// Composes `rows` rows into `strip`, black if the callback cannot. Returns
+// false in that case.
+static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, uint16_t rows, uint8_t *strip,
+                          st7789_blit666_stats_t *stats) {
+    const size_t want = (size_t)rows * ST7789_WIDTH * 3u;
+    pl_wdt_mark(PL_WDT_CP_BLIT_ENTER); // a hang in the compositor reads as BLIT_ENTER
+    const uint32_t start_us = time_us_32();
+    const size_t got = fill(ctx, y, rows, strip, ST7789_STRIP666_BYTES);
+    stats->compose_us += time_us_32() - start_us;
+    if (got != want) {
+        memset(strip, 0, want);
+        return false;
+    }
+    return true;
+}
+
+bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
+    *stats = (st7789_blit666_stats_t){0};
+    if (h == 0) {
+        return true;
+    }
+    assert((uint32_t)y + h <= ST7789_HEIGHT);
+    const uint32_t start_us = time_us_32();
+    const uint16_t end = (uint16_t)(y + h);
+
+    // First strip before CS goes low.
+    uint16_t rows = h < ST7789_STRIP666_ROWS ? h : ST7789_STRIP666_ROWS;
+    bool ok = fill_strip666(fill, ctx, y, rows, s_strip666[0], stats);
+
+    st7789_ensure_colmod(ST7789_COLMOD_666);
+    st7789_set_window(0, y, ST7789_WIDTH - 1, (uint16_t)(end - 1));
+    cs_low();
+    dc_low();
+    uint8_t ramwr = ST7789_CMD_RAMWR;
+    spi_write_blocking(s_spi, &ramwr, 1);
+    dc_high();
+
+    // SPI stays in 8-bit frames: the stream is bytes R, G, B.
+    dma_channel_config c = dma_channel_get_default_config(s_dma_chan);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+    channel_config_set_dreq(&c, spi_get_dreq(s_spi, true));
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false);
+
+    // CPU composes the next strip while DMA sends the current one. SCK pauses
+    // between strips are harmless: CS and the window stay put.
+    unsigned sending = 0;
+    uint16_t next = y;
+    for (;;) {
+        dma_channel_configure(s_dma_chan, &c, &spi_get_hw(s_spi)->dr, s_strip666[sending],
+                              (uint32_t)rows * ST7789_WIDTH * 3u, true);
+        next = (uint16_t)(next + rows);
+        if (next >= end) {
+            break;
+        }
+        rows = (uint16_t)(end - next) < ST7789_STRIP666_ROWS ? (uint16_t)(end - next) : ST7789_STRIP666_ROWS;
+        sending ^= 1u;
+        ok &= fill_strip666(fill, ctx, next, rows, s_strip666[sending], stats);
+        pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+        dma_channel_wait_for_finish_blocking(s_dma_chan);
+    }
+    pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+    dma_channel_wait_for_finish_blocking(s_dma_chan);
+    pl_wdt_mark(PL_WDT_CP_BLIT_SPI_DRAIN);
+    while (spi_is_busy(s_spi)) {
+        tight_loop_contents();
+    }
+    cs_high();
+    pl_wdt_mark(PL_WDT_CP_BLIT_EXIT);
+    stats->total_us = time_us_32() - start_us;
+    return ok;
+}
+
 void st7789_blit_framebuffer(spi_inst_t *spi, const uint16_t *px, uint32_t pixel_count) {
     (void)spi; // already stashed by st7789_init; see st7789_init_and_fill's
                // matching comment.
@@ -389,6 +479,7 @@ void st7789_reset_window(void) {
 }
 
 void st7789_diag_fill_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t color) {
+    st7789_ensure_colmod(ST7789_COLMOD_565);
     uint8_t caset_params[4] = {(uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xff), (uint8_t)(x1 >> 8), (uint8_t)(x1 & 0xff)};
     st7789_command(ST7789_CMD_CASET, caset_params, sizeof(caset_params));
     uint8_t raset_params[4] = {(uint8_t)(y0 >> 8), (uint8_t)(y0 & 0xff), (uint8_t)(y1 >> 8), (uint8_t)(y1 & 0xff)};
