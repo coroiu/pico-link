@@ -123,6 +123,9 @@ void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t nam
 // and only when `emit` is true.
 void pl_bt_push_volume_changed(uint8_t level, bool muted, uint8_t source);
 
+// Bead pico-link-6cd0.7: headphone battery 0..100, or 0xFF = unknown.
+void pl_bt_push_battery_changed(uint8_t percent);
+
 // pl_bt_push_levels_changed used to live here (bead pico-link-du0). Deleted
 // by pico-link-nli.5 (G4) -- see a2dp.c's pl_a2dp_poll_levels and
 // s_level_snapshot doc comments for the seqlock that replaced this ring

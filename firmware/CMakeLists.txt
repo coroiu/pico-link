@@ -414,6 +414,7 @@ if(NOT PL_BOARD_HAS_CYW43)
     # pico_btstack_* target; our own async_context replaces cyw43_arch's.
     target_sources(pico_link PRIVATE
         src/hal_uart_dma_rp2350.c
+        src/hfp_batt.c
         ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
         ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
     )
