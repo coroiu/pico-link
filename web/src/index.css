@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Tailwind v4 leaves buttons with the arrow cursor; show the hand on anything clickable. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  input[type="file"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
 /*
  * Theme tokens. Three themes selected by [data-theme] on <html>: "device"
  * (default), "light", "dark". Palette direction: IRIS (blue-violet on
