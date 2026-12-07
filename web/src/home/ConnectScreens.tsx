@@ -9,6 +9,8 @@ const DONGLE = (
 interface ConnectScreensProps {
   screen: Exclude<EnvScreen, { kind: "home" }>;
   onConnect: () => void;
+  /** Opens the firmware installer; offered on every one of these screens. */
+  onInstall: () => void;
 }
 
 /**
@@ -17,7 +19,16 @@ interface ConnectScreensProps {
  * firmware too old. Design of record: UMA DESIGN on pico-link-jyhk.8's
  * environment-states section; text verbatim from the mock.
  */
-export function ConnectScreens({ screen, onConnect }: ConnectScreensProps) {
+export function ConnectScreens({ screen, onConnect, onInstall }: ConnectScreensProps) {
+  const install = (
+    <p className="mt-6 border-t border-border pt-4 text-sm text-muted-foreground">
+      New, blank or outdated board?{" "}
+      <button type="button" onClick={onInstall} className="font-semibold text-foreground underline underline-offset-2" data-testid="install-firmware">
+        Install firmware
+      </button>
+    </p>
+  );
+
   if (screen.kind === "nochromium") {
     return (
       <div className="mx-auto mt-[8vh] max-w-[560px]" data-testid="state-nochromium">
@@ -29,6 +40,7 @@ export function ConnectScreens({ screen, onConnect }: ConnectScreensProps) {
         <p className="mb-3.5 text-base leading-[1.55] text-foreground">
           Your dongle does not need this page. Pairing, switching headphones, codec and effects all work from its own screen.
         </p>
+        {install}
       </div>
     );
   }
@@ -44,6 +56,7 @@ export function ConnectScreens({ screen, onConnect }: ConnectScreensProps) {
             Retry
           </button>
         </div>
+        {install}
       </div>
     );
   }
@@ -56,6 +69,7 @@ export function ConnectScreens({ screen, onConnect }: ConnectScreensProps) {
         <p className="mb-3.5 text-base leading-[1.55] text-muted-foreground">
           This Pico Link speaks an older protocol than this page. Everything on the device still works; only the companion needs newer firmware.
         </p>
+        {install}
       </div>
     );
   }
@@ -79,6 +93,7 @@ export function ConnectScreens({ screen, onConnect }: ConnectScreensProps) {
         </button>
       </div>
       <p className="mt-5.5 text-[13px] text-foreground">Audio keeps playing while this page is open. It reads status and writes effects, nothing else.</p>
+      {install}
     </div>
   );
 }

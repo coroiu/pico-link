@@ -14,6 +14,7 @@ function make(over: Partial<UpdateEnv> = {}, fake = new FakePicoboot(), named = 
     requestBootsel: async () => {
       bootsel++;
     },
+    chooseRunning: async () => dev,
     findBootrom: async () => dev,
     chooseBootrom: async () => dev,
     openPicoboot: async () => fake,

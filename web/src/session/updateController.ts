@@ -17,6 +17,8 @@ export interface UpdateEnv {
   /** The running Pico Link (for the iface-4 reset), if any. */
   runningDevice(): USBDevice | null;
   requestBootsel(device: USBDevice): Promise<void>;
+  /** Chooser for a running Pico Link (no session needed); must be called straight from a click. */
+  chooseRunning(): Promise<USBDevice>;
   /** Already-permitted bootrom device, no chooser. */
   findBootrom(): Promise<USBDevice | null>;
   /** Chooser; must be called straight from a click. */
@@ -99,17 +101,54 @@ export class UpdateController {
 
   /** Start from "ready": reboot the running board into update mode, then continue. */
   async start(): Promise<void> {
-    if (!this.held) return;
+    if (!(await this.checkHeld())) return;
+    await this.rebootThenFlash(this.env.runningDevice());
+  }
+
+  /** Installer without a session: the board is already in BOOTSEL (blank, factory-new or button held). */
+  async startFromBootsel(): Promise<void> {
+    if (!(await this.checkHeld())) return;
+    let dev: USBDevice | null = await this.env.findBootrom();
+    if (!dev) {
+      try {
+        dev = await this.env.chooseBootrom();
+      } catch {
+        return this.readyWithError("No board was chosen. Is it in update mode?");
+      }
+    }
+    await this.flash(dev);
+  }
+
+  /** Installer without a session: choose a running Pico Link and restart it into update mode. */
+  async startFromRunning(): Promise<void> {
+    if (!(await this.checkHeld())) return;
+    let dev: USBDevice;
+    try {
+      dev = await this.env.chooseRunning();
+    } catch {
+      return this.readyWithError("No board was chosen. Is it plugged in? It shows up as Pico Link.");
+    }
+    await this.rebootThenFlash(dev);
+  }
+
+  /** A wrong file must never even put the board into update mode. */
+  private async checkHeld(): Promise<boolean> {
+    if (!this.held) return false;
     this.confirmUnknown = false;
-    // A wrong file must never even put the board into update mode.
     try {
       await assertImageMatchesSelection(this.held.image, this.held.board);
     } catch (e) {
-      const msg = e instanceof UpdateError ? e.message : String(e);
-      this.state.set({ kind: "ready", name: this.held.name, image: this.held.image, board: this.held.board, error: msg });
-      return;
+      this.readyWithError(e instanceof UpdateError ? e.message : String(e));
+      return false;
     }
-    const dev = this.env.runningDevice();
+    return true;
+  }
+
+  private readyWithError(error: string): void {
+    if (this.held) this.state.set({ kind: "ready", ...this.held, error });
+  }
+
+  private async rebootThenFlash(dev: USBDevice | null): Promise<void> {
     if (dev) {
       this.state.set({ kind: "restarting" });
       try {

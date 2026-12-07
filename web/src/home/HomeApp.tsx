@@ -13,6 +13,7 @@ import { TopBar } from "./TopBar";
 import type { HomeTab } from "./TopBar";
 import { HomeStack } from "./HomeStack";
 import { ConnectScreens } from "./ConnectScreens";
+import { InstallScreen } from "./InstallScreen";
 import { UnpluggedOverlay } from "./UnpluggedOverlay";
 import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
@@ -129,6 +130,14 @@ export function HomeApp() {
   const [backup, setBackup] = React.useState<BackupController | null>(null);
   const updateController = React.useMemo(() => (session ? new UpdateController(webUsbUpdateEnv(session.transport)) : null), [session]);
   const scenarioRef = React.useRef<ScenarioSetup | null>(null);
+  // The installer outlives sessions: flashing makes the board drop and
+  // reconnect, which must not unmount it or lose its state.
+  const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(null)), []);
+  const [installing, setInstalling] = React.useState(false);
+  const onInstall = React.useCallback(() => {
+    if (installer.state.getSnapshot().kind === "done") installer.reset();
+    setInstalling(true);
+  }, [installer]);
 
   const idleStore = React.useMemo(() => createStore<SessionState>({ phase: "idle", info: null }), []);
   const status = useStore(session?.statusStore ?? idleStore);
@@ -249,7 +258,7 @@ export function HomeApp() {
     chooserCancelled,
   });
 
-  const connected = screen.kind === "home";
+  const connected = screen.kind === "home" && !installing;
   const usbLabel = connected ? (screen.unplugged ? "Unplugged" : "Pico Link · USB") : "Not connected";
 
   const connectedAddr = library?.store.getSnapshot().snapshot?.devices.find((d) => d.connected)?.addr ?? null;
@@ -259,8 +268,10 @@ export function HomeApp() {
     <div className="min-h-svh bg-background text-foreground">
       <TopBar connected={connected} usbLabel={usbLabel} tab={tab} onTabChange={setTab} snapshot={connected ? text : null} mini={mini} />
       <main className="mx-auto max-w-[1180px] px-3.5 pt-4.5 pb-30 sm:px-6 sm:pt-7">
-        {screen.kind !== "home" || !session ? (
-          <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} />
+        {installing ? (
+          <InstallScreen controller={installer} supported={isWebUsbSupported()} onBack={() => setInstalling(false)} />
+        ) : screen.kind !== "home" || !session ? (
+          <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={onInstall} />
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
         ) : tab === "settings" ? (

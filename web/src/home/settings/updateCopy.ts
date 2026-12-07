@@ -3,6 +3,16 @@
 // and "the board can always be finished".
 export const UPDATE_COPY = {
   title: "Update firmware",
+  installTitle: "Install firmware",
+  installIntro: "Puts a firmware file on a board over USB, including a brand-new or blank one.",
+  bootselHead: "Getting into update mode",
+  bootselBlank: "A brand-new or blank board is already in update mode as soon as you plug it in.",
+  bootselPimoroni: "Pimoroni Pico Plus 2 W: hold the BOOTSEL button while plugging it in.",
+  bootselCustom: "Pico Link board: hold the encoder knob while plugging it in (needs Pico Link firmware already on it).",
+  fromBootsel: "Install on a board in update mode",
+  fromRunning: "Restart a running Pico Link and install",
+  esp32Note: "This updates the main chip only. The Pico Link board's ESP32 Bluetooth chip is not updated by this yet.",
+  installDone: "Firmware installed. The board is restarting. Go back and press Connect if this page does not connect by itself.",
   intro: "Installs a new firmware file on this board over USB, with no buttons to press.",
   kept: "Your saved pairings, presets and settings are kept. They live in a part of the board's memory that the update never touches.",
   safe: "If the update is interrupted (cable pulled, tab closed), the board stays in update mode and nothing is lost. Reconnect it and press Resume. Update mode cannot be broken by a failed update.",

@@ -6,8 +6,12 @@ import type { BoardId } from "../../update/binaryInfo";
 import { IMAGE_SOURCES } from "../../update/sources";
 import { UPDATE_COPY as C } from "./updateCopy";
 
-/** "Update firmware" card (design sec 8). Sits beside the Backup card in Settings. */
-export function UpdateCard({ controller, supported }: { controller: UpdateController; supported: boolean }) {
+/**
+ * "Update firmware" card (design sec 8). Sits beside the Backup card in Settings.
+ * `standalone` is the installer on the connect screens: no session, so the user
+ * says whether the board is already in update mode or running.
+ */
+export function UpdateCard({ controller, supported, standalone = false }: { controller: UpdateController; supported: boolean; standalone?: boolean }) {
   const st = useStore(controller.state);
   const [board, setBoard] = React.useState<BoardId>("pimoroni_plus2w");
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -21,13 +25,23 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
   return (
     <section className="rounded-md border border-border bg-card p-4" data-testid="update-card" aria-labelledby="update-card-title">
       <h3 id="update-card-title" className="mb-2 text-base font-semibold">
-        {C.title}
+        {standalone ? C.installTitle : C.title}
       </h3>
       <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
-        <p>{C.intro}</p>
+        <p>{standalone ? C.installIntro : C.intro}</p>
         <p data-testid="update-kept">{C.kept}</p>
         <p className="text-[13px] text-(--text-3)">{C.safe}</p>
       </div>
+      {standalone ? (
+        <div className="mt-3 text-sm leading-[1.55]" data-testid="update-bootsel-help">
+          <p className="font-semibold">{C.bootselHead}</p>
+          <ul className="list-disc pl-5 text-muted-foreground">
+            <li>{C.bootselBlank}</li>
+            <li>{C.bootselPimoroni}</li>
+            <li>{C.bootselCustom}</li>
+          </ul>
+        </div>
+      ) : null}
       {!supported ? (
         <p className="mt-3 text-sm" data-testid="update-unsupported">
           {C.unsupported} {C.fallback}
@@ -64,6 +78,11 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
               </Button>
             </div>
           ) : null}
+          {(st.kind === "ready" ? st.board : board) === "pico_link_hw" ? (
+            <p className="text-warning" data-testid="update-esp32-note">
+              {C.esp32Note}
+            </p>
+          ) : null}
           {st.kind === "ready" && st.error ? (
             <p role="alert" className="text-destructive" data-testid="update-error">
               {st.error}
@@ -77,9 +96,20 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
           {st.kind === "ready" ? (
             <div className="flex flex-wrap items-center gap-3">
               <span data-testid="update-file-line">{C.fileLine(st.name, Math.round(st.image.data.length / 1024))}</span>
-              <Button onClick={() => void controller.start()} data-testid="update-start">
-                {C.start}
-              </Button>
+              {standalone ? (
+                <>
+                  <Button onClick={() => void controller.startFromBootsel()} data-testid="update-from-bootsel">
+                    {C.fromBootsel}
+                  </Button>
+                  <Button variant="outline" onClick={() => void controller.startFromRunning()} data-testid="update-from-running">
+                    {C.fromRunning}
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={() => void controller.start()} data-testid="update-start">
+                  {C.start}
+                </Button>
+              )}
               <span className="text-[13px] text-muted-foreground">{C.audioNote}</span>
             </div>
           ) : null}
@@ -121,7 +151,7 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
           ) : null}
           {st.kind === "done" ? (
             <p role="status" data-testid="update-done">
-              {C.done}
+              {standalone ? C.installDone : C.done}
             </p>
           ) : null}
           {st.kind === "failed" ? (
