@@ -432,6 +432,7 @@ if(NOT PL_BOARD_HAS_CYW43)
         src/hfp_audio.c
         src/voice.c
         src/voice_dsp.c
+        src/voice_ui.c
         ${PICO_BTSTACK_PATH}/src/classic/hfp_codec.c
         ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
         ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c

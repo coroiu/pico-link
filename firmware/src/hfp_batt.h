@@ -4,6 +4,7 @@
 #ifndef PL_HFP_BATT_H
 #define PL_HFP_BATT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "board.h"
@@ -23,6 +24,8 @@ void pl_hfp_batt_on_a2dp_released(void);
 // ACL handle of the established SLC, or HCI_CON_HANDLE_INVALID (0xffff).
 // For hfp_audio.c.
 uint16_t pl_hfp_batt_slc_handle(void);
+// The connected headset turned out to have no HFP service (SDP).
+bool pl_hfp_batt_headset_lacks_hfp(void);
 #endif
 
 #endif

@@ -38,6 +38,7 @@
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
+#include "voice_ui.h"
 #include "watchdog_sup.h"
 
 // One inquiry scan runs for INQUIRY_DURATION_UNITS * 1.28s -- 8 units is
@@ -267,6 +268,9 @@ void pl_bt_drain_events(struct PlUi *ui) {
             event.payload.device_discovered.name = entry->name_buf;
         }
         pl_ui_push_event(ui, event);
+        if (event.tag == PL_EVENT_TAG_LINK_STATE_CHANGED) {
+            pl_voice_ui_link_state(event.payload.link_state_changed.state == PL_LINK_STATE_CONNECTED);
+        }
         s_bt_ring_tail = (uint8_t)((tail + 1) % PL_BT_RING_CAPACITY);
     }
 
@@ -2100,11 +2104,9 @@ void pl_bt_poll_commands(struct PlUi *ui) {
         }
 
         case PL_COMMAND_TAG_SET_VOICE_MODE:
-            // Stub (bead pico-link-1q4u.9): no voice path yet. This firmware
-            // never pushes PL_EVENT_TAG_VOICE_STATE_CHANGED, so the UI never
-            // offers voice and this is unreachable.
-            pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u ignored (no voice path)\r\n",
-                   (unsigned)command.payload.set_voice_mode.on);
+            // Never persisted: voice starts only from this or the console.
+            pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u\r\n", (unsigned)command.payload.set_voice_mode.on);
+            pl_voice_ui_command(command.payload.set_voice_mode.on != 0);
             break;
 
         case PL_COMMAND_TAG_SET_DISPLAY_SETTINGS: {

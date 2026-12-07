@@ -74,6 +74,7 @@
 #include "usb_audio.h"
 #include "usb_config_itf.h"
 #include "usb_pump.h"
+#include "voice_ui.h"
 #include "volume.h"
 #include "watchdog_sup.h"
 
@@ -855,6 +856,7 @@ int main(void) {
         // ordering closes at the root.
 #ifndef PL_DIAG_SKIP_BT
         pl_a2dp_poll_levels(ui);
+        pl_voice_ui_poll(ui, frame_start_us);
         // Bead pico-link-7jol.5: same cadence/ordering rationale as
         // pl_a2dp_poll_levels above, but this event carries no clock-
         // dependent field, so placement relative to it doesn't matter --
