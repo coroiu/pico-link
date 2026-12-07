@@ -9,36 +9,11 @@
 #define PL_VOICE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
-#include "hfp_audio.h" // pl_hfp_audio_codec_t
-
-typedef enum {
-    PL_VOICE_OFF,
-    PL_VOICE_STARTING, // suspending A2DP / opening SCO
-    PL_VOICE_ON,
-    PL_VOICE_STOPPING,
-} pl_voice_state_t;
-
-// Why voice mode is not on, after a start that did not succeed or last.
-typedef enum {
-    PL_VOICE_ERR_NONE,
-    PL_VOICE_ERR_UNSUPPORTED, // board has no SCO
-    PL_VOICE_ERR_NO_HEADSET,  // no HFP service level connection
-    PL_VOICE_ERR_BUSY,        // the SCO link is in use
-    PL_VOICE_ERR_A2DP,        // A2DP did not suspend
-    PL_VOICE_ERR_AUDIO_LINK,  // headset or controller refused, or timed out
-    PL_VOICE_ERR_REMOTE,      // headset closed the audio link
-    PL_VOICE_ERR_LINK_LOST,   // headset disconnected
-} pl_voice_error_t;
-
-typedef struct {
-    pl_voice_state_t state;
-    pl_hfp_audio_codec_t codec; // valid in ON
-    pl_voice_error_t error;     // valid in OFF; cleared by the next start
-    bool available;             // a start can be tried
-} pl_voice_status_t;
+#include "voice_logic.h" // status types
 
 #if PL_BOARD_HAS_CYW43
 
@@ -48,7 +23,7 @@ static inline void pl_voice_start(bool allow_wideband) {
 static inline void pl_voice_stop(void) {
 }
 static inline pl_voice_status_t pl_voice_status(void) {
-    return (pl_voice_status_t){PL_VOICE_OFF, PL_HFP_AUDIO_CODEC_NONE, PL_VOICE_ERR_UNSUPPORTED, false};
+    return (pl_voice_status_t){PL_VOICE_OFF, PL_HFP_AUDIO_CODEC_NONE, PL_VOICE_ERR_UNSUPPORTED, false, false};
 }
 static inline bool pl_voice_active(void) {
     return false;
@@ -70,6 +45,16 @@ void pl_voice_init(void); // before HCI power-on
 bool pl_voice_volume_service(void);
 // AT+VGS from the headset.
 void pl_voice_hfp_speaker_gain(uint8_t gain);
+// Whether the UI shows a connected link. Voice only runs while it does: losing
+// it stops voice, and voice never resumes by itself.
+void pl_voice_set_link(bool connected);
+// The headset's call / play-pause button: ends voice mode, never starts it.
+// True if the press was consumed.
+bool pl_voice_call_button(void);
+// Any AT line from the headset.
+void pl_voice_hfp_at_line(const char *line);
+// Headset mic peak since the last call, 0..255. False if no audio arrived.
+bool pl_voice_take_mic_peak(uint8_t *peak);
 
 #endif
 

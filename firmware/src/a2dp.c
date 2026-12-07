@@ -1426,6 +1426,19 @@ static void pl_a2dp_avrcp_target_packet_handler(uint8_t packet_type, uint16_t ch
             return;
     }
 
+#if !PL_BOARD_HAS_CYW43
+    // In voice mode play/pause means "hang up"; the host must not see it.
+    static bool s_voice_took_press;
+    if (usage == PL_MEDIA_KEY_USAGE_PLAY_PAUSE) {
+        if (pressed) {
+            s_voice_took_press = pl_voice_call_button();
+        }
+        if (s_voice_took_press) {
+            return;
+        }
+    }
+#endif
+
     if (pressed) {
         pl_media_keys_push_press(usage);
     } else {
