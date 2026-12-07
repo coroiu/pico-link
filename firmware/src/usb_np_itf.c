@@ -245,12 +245,13 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_rx_open = false;
         s_disp_idx = (int8_t)s_rx_idx;
         s_rx_idx = (uint8_t)(1 - s_disp_idx);
-        bool ok = pl_ui_np_art_committed(ui, a->xfer_id, committed, a->total_len, PL_ART_FORMAT_RGB565);
+        bool ok = pl_ui_np_art_committed(ui, a->xfer_id, committed, a->total_len, a->format);
         s_c_commits++;
         uint32_t ms = (uint32_t)((now - s_rx_start_us) / 1000u);
         uint32_t kbps = ms ? (uint32_t)(((uint64_t)a->total_len * 1000u / ms) / 1024u) : 0;
-        pl_log("usb-np: art committed xfer=%u %ux%u %lu B in %lu ms = %lu KB/s view=%d\r\n", (unsigned)a->xfer_id,
-               (unsigned)a->w, (unsigned)a->h, (unsigned long)a->total_len, (unsigned long)ms,
+        pl_log("usb-np: art committed xfer=%u %ux%u fmt=%u %lu B in %lu ms = %lu KB/s view=%d\r\n",
+               (unsigned)a->xfer_id, (unsigned)a->w, (unsigned)a->h, (unsigned)a->format,
+               (unsigned long)a->total_len, (unsigned long)ms,
                (unsigned long)kbps, (int)ok);
         break;
     }

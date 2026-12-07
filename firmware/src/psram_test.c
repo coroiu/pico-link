@@ -26,7 +26,7 @@
 #define RUNS 10
 #define COPY_BYTES 153600u            // one 320x240 RGB565 image
 #define CHUNK 6144u                   // 153600 = 25 * 6144, SRAM scratch
-#define WRITE_BYTES 11264u            // ~ the per-second band-cache write
+#define WRITE_BYTES 11264u            // small write per stress iteration
 #define SCRATCH_FLASH_OFFSET (8u * 1024u * 1024u) // unused flash sector, T2c only
 
 static char s_cmd[48];
@@ -249,10 +249,10 @@ static void stress_step(void) {
     if (now < s_stress_next_us) return;
     s_stress_next_us = now + (uint64_t)s_stress_period_ms * 1000u;
     uint32_t us = copy_in(pl_psram_region(PL_PSRAM_ART1));
-    uint8_t *band = pl_psram_region(PL_PSRAM_BAND);
+    uint8_t *dst = pl_psram_region(PL_PSRAM_ART0);
     uint64_t t = time_us_64();
-    for (uint32_t off = 0; off + CHUNK <= WRITE_BYTES; off += CHUNK) memcpy(band + off, s_scratch, CHUNK);
-    memcpy(band + CHUNK, s_scratch, WRITE_BYTES - CHUNK);
+    for (uint32_t off = 0; off + CHUNK <= WRITE_BYTES; off += CHUNK) memcpy(dst + off, s_scratch, CHUNK);
+    memcpy(dst + CHUNK, s_scratch, WRITE_BYTES - CHUNK);
     us += (uint32_t)(time_us_64() - t);
     s_stress_iters++;
     if (us > s_stress_worst_us) s_stress_worst_us = us;

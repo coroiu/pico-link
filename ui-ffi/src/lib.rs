@@ -4174,13 +4174,15 @@ pub unsafe extern "C" fn pl_ui_host_preview_end(ui: *mut PlUi) {
 
 /// What C must do after a now-playing call. `kind`: 0 none, 1 open rx
 /// (`xfer_id`, `total_len`; C re-checks `total_len` <= its receive buffer),
-/// 2 abort rx, 3 art committed (`xfer_id`, `w`, `h`, `total_len` = bytes:
+/// 2 abort rx, 3 art committed (`xfer_id`, `w`, `h`, `format`, `total_len` = bytes:
 /// swap the receive buffer to displayed, then call
 /// [`pl_ui_np_art_committed`]).
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct PlNpAction {
     pub kind: u8,
+    /// `PL_ART_FORMAT_*` of the committed image (kind 3), else 0.
+    pub format: u8,
     pub xfer_id: u16,
     pub w: u16,
     pub h: u16,
@@ -4202,8 +4204,9 @@ fn np_action_to_c(a: NpAction) -> PlNpAction {
             o.total_len = total_len;
         }
         NpAction::AbortRx => o.kind = PL_NP_ACTION_ABORT_RX,
-        NpAction::ArtCommitted { xfer_id, w, h, len } => {
+        NpAction::ArtCommitted { xfer_id, w, h, format, len } => {
             o.kind = PL_NP_ACTION_ART_COMMITTED;
+            o.format = format as u8;
             o.xfer_id = xfer_id;
             o.w = w;
             o.h = h;
@@ -4293,7 +4296,7 @@ impl NpView {
 fn np_idle_art(np: &NowPlaying, view: Option<NpView>) -> Option<IdleArt<'_>> {
     let view = view?;
     let ready = np.ready_art()?;
-    if ready.xfer_id != view.xfer_id || !view.holds(ready.w, ready.h) {
+    if ready.xfer_id != view.xfer_id || ready.format != view.format || !view.holds(ready.w, ready.h) {
         return None;
     }
     // SAFETY: C's contract keeps the displayed buffer alive and unwritten until
@@ -4391,7 +4394,7 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
 /// `PL_ART_FORMAT_*` value; RGB565 must be 2-byte aligned) is now the displayed
 /// buffer for `xfer_id`; the previous view is dropped. Returns false (view not
 /// stored) on null/misaligned input, an unknown format, or if core's ready art
-/// is not `xfer_id` with exactly that length and size.
+/// is not `xfer_id` with exactly that format, length and size.
 ///
 /// # Safety
 ///
@@ -4406,7 +4409,7 @@ pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr
     // SAFETY: caller contract.
     let ui = unsafe { &mut *ui };
     ui.np_view = NpView::new(xfer_id, ptr, len_bytes, format).filter(|view| {
-        ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.len as usize == len_bytes && view.holds(r.w, r.h))
+        ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.format == view.format && r.len as usize == len_bytes && view.holds(r.w, r.h))
     });
     ui.np_view.is_some()
 }
@@ -4529,7 +4532,7 @@ pub unsafe extern "C" fn pl_ui_np_configure(ui: *mut PlUi, boot_id: u32, wants_m
     ui.np_status.paused_dim = paused_dim;
 }
 
-/// Status read for `NP_GET_STATUS` (protocol sec 4). Encodes the 58-byte
+/// Status read for `NP_GET_STATUS` (protocol sec 4). Encodes the 60-byte
 /// snapshot; if any byte other than `status_rev` differs from the last one
 /// published, bumps `status_rev`, copies the snapshot into `buf` and returns
 /// its length. Returns 0 when nothing changed (C keeps serving its previous
@@ -4558,6 +4561,7 @@ pub unsafe extern "C" fn pl_ui_np_status(ui: *mut PlUi, buf: *mut u8, cap: usize
         wants_metadata: st.wants_metadata,
         paused_dim: st.paused_dim,
         helper_present: ui.np.helper_present(now),
+        art666: ui.app.panel_art666(),
     };
     let mut snap = [0u8; STATUS_LEN];
     ui.np.encode_status(&inp, &mut snap);
@@ -7484,7 +7488,7 @@ mod tests {
             assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
             let (c, a) = np_put(ui, "put-art-begin.bin");
             assert_eq!(c, 0);
-            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, xfer_id: 9, w: 0, h: 0, total_len: 51_200 });
+            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: 51_200 });
         }
     }
 
@@ -7546,6 +7550,7 @@ mod tests {
             let (c, a) = np_put(ui, "put-art-end.bin");
             assert_eq!(c, 0);
             assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, 160, 160, 51_200));
+            assert_eq!(a.format, PL_ART_FORMAT_RGB565);
             // Swap signal: C hands back the (now displayed) buffer.
             assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565), "wrong xfer");
             assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100, PL_ART_FORMAT_RGB565), "wrong length");
@@ -7646,7 +7651,7 @@ mod tests {
             let mut buf = [0xEEu8; 64];
             assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 10), 0, "short cap consumes nothing");
             assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
-            assert_eq!(&buf[..4], &[1, 0, 58, 0]);
+            assert_eq!(&buf[..4], &[1, 0, 60, 0]);
             assert_eq!(u16::from_le_bytes([buf[8], buf[9]]), 1);
             assert_eq!(buf[STATUS_LEN], 0xEE, "no write past the snapshot");
             assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0, "unchanged");
@@ -7659,6 +7664,10 @@ mod tests {
             assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
             assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
             assert_eq!((u16::from_le_bytes([buf[20], buf[21]]), buf[19] & 2), (160, 2));
+            assert_eq!((buf[24], buf[58], buf[59]), (1, 1, 0b110));
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!((buf[24], buf[58], buf[59]), (1, 2, 0b110), "legacy format byte stays 565");
             pl_ui_destroy(ui);
         }
     }
@@ -8235,6 +8244,32 @@ mod tests {
             assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), 0);
             tick_in_view(ui, 3);
             assert_eq!(render_out(ui).art_h, 0, "placeholder is plain RGB565");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn an_rgb888_transfer_commits_and_is_viewed_as_rgb888() {
+        let ui = new_ui();
+        let chunk = [0x5Au8; 2048];
+        let mut buf = vec![0u8; 76_800];
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..pico_link_core::NowPlayingSettings::default() });
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, core::ptr::null_mut()), 0);
+            let (c, a) = np_put(ui, "put-art-begin-888.bin");
+            assert_eq!((c, a.kind, a.total_len), (0, PL_NP_ACTION_OPEN_RX, 76_800));
+            for i in 0..38u16 {
+                let len = if i == 37 { 76_800 - 37 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!((c, a.kind, a.format, a.total_len), (0, PL_NP_ACTION_ART_COMMITTED, PL_ART_FORMAT_RGB888, 76_800));
+            assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 76_800, PL_ART_FORMAT_RGB565), "format differs from the transfer");
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 76_800, a.format));
+            assert!(matches!(np_idle_art(&(*ui).np, (*ui).np_view).map(|a| a.pixels), Some(ArtPixels::Rgb888(px)) if px.len() == 76_800));
             pl_ui_destroy(ui);
         }
     }

@@ -29,18 +29,15 @@
 // Fixed region table (design D6). Sized for the largest face (Cover 320x240),
 // reused by every style. A new consumer adds a named row, it does not malloc.
 typedef enum {
-    PL_PSRAM_ART0 = 0,  // art buffer A, 153,600 B
-    PL_PSRAM_ART1,      // art buffer B, 153,600 B
-    PL_PSRAM_BAND,      // darkened-band cache, 84 rows x 320 x 2 = 53,760 B
+    PL_PSRAM_ART0 = 0,  // art buffer A, 320 x 240 x 3 = 230,400 B
+    PL_PSRAM_ART1,      // art buffer B, same
     PL_PSRAM_REGION_COUNT
 } pl_psram_region_t;
 
 #define PL_PSRAM_ART0_OFFSET 0x000000u
-#define PL_PSRAM_ART0_SIZE 153600u
-#define PL_PSRAM_ART1_OFFSET 0x025800u
-#define PL_PSRAM_ART1_SIZE 153600u
-#define PL_PSRAM_BAND_OFFSET 0x04B000u
-#define PL_PSRAM_BAND_SIZE 53760u
+#define PL_PSRAM_ART0_SIZE 230400u
+#define PL_PSRAM_ART1_OFFSET 0x038400u
+#define PL_PSRAM_ART1_SIZE 230400u
 
 typedef struct {
     bool ok;             // init succeeded and smoke test passed

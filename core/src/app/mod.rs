@@ -1340,6 +1340,12 @@ impl App {
         }
     }
 
+    /// What [`Self::set_panel_art666`] last said.
+    #[must_use]
+    pub fn panel_art666(&self) -> bool {
+        self.panel_art666
+    }
+
     /// The art layer of the frame just rendered, given the same art. `None`
     /// when the framebuffer is complete by itself.
     #[must_use]
