@@ -18,6 +18,8 @@ import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
 import { selectEnvScreen } from "./envState";
+import { UpdateController } from "../session/updateController";
+import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
 import { BackupController, createFlowStore } from "../session/backupController";
 import type { ScenarioSetup } from "../dev/backupScenarios";
@@ -117,6 +119,7 @@ export function HomeApp() {
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
   const [backup, setBackup] = React.useState<BackupController | null>(null);
+  const updateController = React.useMemo(() => (session ? new UpdateController(webUsbUpdateEnv(session.transport)) : null), [session]);
   const scenarioRef = React.useRef<ScenarioSetup | null>(null);
 
   const idleStore = React.useMemo(() => createStore<SessionState>({ phase: "idle", info: null }), []);
@@ -253,7 +256,7 @@ export function HomeApp() {
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
         ) : tab === "settings" ? (
-          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} /> : null
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController ?? undefined} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}
