@@ -178,3 +178,107 @@ v5.4.5 example dir; also BR/EDR-only + ACL 2 / SCO 0). RP2350 built with
 stop_queue_full=0 over 3+ min. Flash via the hwtest bridge at 115200 worked (the hwtest menu
 is drivable with cdc_rw.py --vid 0x2e8a --pid 0x9 --iface 1). `PL_BT_LDAC_MAX_KBPS` is now a
 build-time override (`-DPL_BT_LDAC_MAX_KBPS=990`). The ESP32 must match the RP2350 build baud.
+
+## 9. SCO-over-HCI image (bead pico-link-1q4u.3, built 2026-12-07, NOT flashed)
+
+**Version correction:** the images in sections 8 and 9 were built with ESP-IDF **v5.4**
+(`~/esp/esp-idf`, 67c1de1e), not the v5.4.5 that section 1 recommends. Stay on v5.4 so the
+only difference between the two images is SCO.
+
+Patch (stock v5.4 example dir, supersedes the 3mbaud one for voice):
+`2026-12-07-esp32-hci-3mbaud-sco.patch`. Delta from the current image, `sdkconfig.defaults`:
+
+```
+CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1        # was 0
+CONFIG_BTDM_CTRL_BR_EDR_SCO_DATA_PATH_HCI=y    # was PCM (default)
+```
+
+Build: copy the patched example, `. ~/esp/esp-idf/export.sh && idf.py build` (build dirs:
+`~/esp/ctrl3m-sco`; unchanged-config control: `~/esp/ctrl3m-base`; the image believed to be
+on the board: `~/esp/ctrl3m`, do not rebuild it).
+
+**Control build:** stock example + 3mbaud patch reproduces `ctrl3m` sources and `sdkconfig`
+exactly; app and bootloader differ only in build date/time and the hashes over them.
+SCO build `sdkconfig` differs only in the two keys above plus derived symbols (`*_EFF`; the
+PCM pin-role options disappear). In the binary: config struct data path 1 -> 0 (HCI), max
+sync 0 -> 1, a few memory-reservation literals, and hashes.
+
+### Images
+
+In `~/Documents/pico-link/`, each with `flash_args`, `sdkconfig`, ELF and `SHA256SUMS`:
+
+| Directory | App sha256 | Bootloader sha256 |
+| --- | --- | --- |
+| `esp32-hci-3m-sco1-hcipath-20261207/` | `4ba2c84289fa1861d0193983c45f42f40343078ffaf3fadf3cdfbd83fb76fa17` | `177e1c781096ec23944a2c575f341593af1f7ecabaed6c2ce740acc4ff804ac8` |
+| `esp32-hci-3m-sco0-ROLLBACK-20261206/` | `6f05a04d5d45775add9abeb32361c3f1124b2d4dd710f023754a5842ae3026e9` | `8f7b50c2af1346e5875b33f18b13ee27c4131fca01eba348ba1df79799b95b23` |
+
+Partition table (both): `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820`.
+RP2350 bridge: `pico_link_hwtest-35a928d.uf2`
+(`18c9427b3d511e7f4baecd64933655d616738759658979849de4fcc88aa4c3c7`, pico-link-hw 35a928d,
+pico-sdk 2.2.0; built, this particular file not yet run).
+`~/esp/esp32-backup-2026-12-01.bin` is the pre-project 4 MB dump, not the rollback image.
+
+### Flash and rollback (custom board)
+
+```bash
+cd /Users/andreas/code/esp32-bluetooth-tx
+D=~/Documents/pico-link
+# 1. RP2350 into BOOTSEL (debug build; otherwise hold the encoder knob at power-up)
+python3 tools/usb-console/cdc_sender.py --bootsel
+picotool load -v -x $D/pico_link_hwtest-35a928d.uf2
+# 2. enter the bridge
+python3 tools/usb-console/cdc_rw.py --vid 0x2e8a --pid 0x9 --iface 1 --duration 5 u
+. ~/esp/esp-idf/export.sh
+ls /dev/cu.usbmodem*; PORT=/dev/cu.usbmodemXXXX      # the bridge port
+ARGS="--flash_mode dio --flash_freq 40m --flash_size 2MB"
+FILES="0x1000 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 controller_hci_uart.bin"
+# 3. BEFORE writing: prove the rollback image is what is on the chip
+(cd $D/esp32-hci-3m-sco0-ROLLBACK-20261206 && shasum -c SHA256SUMS && \
+  esptool.py --chip esp32 -p $PORT -b 115200 verify_flash ${=ARGS} ${=FILES})
+# If verify fails, stop and dump first:
+#   esptool.py --chip esp32 -p $PORT -b 115200 read_flash 0 0x400000 $D/esp32-before-sco.bin
+# 4. flash the SCO image
+(cd $D/esp32-hci-3m-sco1-hcipath-20261207 && shasum -c SHA256SUMS && \
+  esptool.py --chip esp32 -p $PORT -b 115200 write_flash ${=ARGS} ${=FILES})
+```
+
+**Rollback:** steps 1-2, then
+
+```bash
+(cd $D/esp32-hci-3m-sco0-ROLLBACK-20261206 && \
+  esptool.py --chip esp32 -p $PORT -b 115200 write_flash ${=ARGS} ${=FILES})
+```
+
+(`${=VAR}` is zsh word splitting; in bash write `$VAR`.) Afterwards: press the encoder knob
+to leave the bridge, then `B` back to BOOTSEL
+(`cdc_rw.py --vid 0x2e8a --pid 0x9 --iface 1 B`) and load the pico_link UF2 that was there
+before. Keep to one tool on the port at a time.
+
+### What the controller reports (static analysis of the ESP32 ROM)
+
+`hci_rd_buff_size_cmd_handler` (ROM 0x40052808, identical in rev0 and rev300 ELFs) returns
+constants: **ACL 1021 x 9, SCO 255 x 4**. BTstack will use SCO 255 x **3**
+(`MAX_NR_CONTROLLER_SCO_PACKETS`). Not confirmed on the wire; the boot console line
+`BTSTACK: hci_read_buffer_size: ...` shows it. **These values do not depend on Kconfig**, so
+design spike S0's "SCO len/count > 0" criterion would also pass on the old image and proves
+nothing about SCO. S0 hardware can only show "A2DP/LDAC 990 unharmed"; SCO itself is
+proven in S1 (Setup Synchronous Connection accepted, packets flowing both ways).
+
+### RP2350 side (code reading, BTstack from pico-sdk 2.1.1)
+
+- H4 (`hci_transport_h4.c`) parses type 0x03: 3-byte header, 1-byte length. Max 255 fits the
+  incoming buffer. TX is the same path as ACL.
+- `hal_uart_dma_rp2350.c` is packet-type agnostic: one DMA block per H4 request. No change
+  needed. A SCO packet costs three blocks (type, header, payload); RTS/CTS covers the
+  re-arm gaps. Latency/jitter under load is unmeasured. A SCO TX can wait behind one ACL
+  packet (~3.4 ms at 3 Mbaud, ~11 ms at 921600, against a 7.5 ms period).
+- **S1 must change `btstack_config.h` (PICO_LINK_HW block):** define `ENABLE_SCO_OVER_HCI`
+  (not defined today), and raise `MAX_NR_HCI_CONNECTIONS` from 1 to **2**: a SCO link is a
+  second `hci_connection_t`, so with 1 it cannot be created (design doc omits this).
+- With today's firmware and the SCO image, a headset-initiated SCO request is still
+  rejected by BTstack (no free connection slot, `hci.c` CONNECTION_REQUEST), so flashing
+  the SCO image first is expected to be harmless. The comment in `hfp_batt.c:7` (controller
+  has 0 sync connections) becomes stale.
+- `ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL` is on with 3 x 120-byte host SCO buffers;
+  whether this controller honours SCO flow control in either direction is unknown (S1).
+
