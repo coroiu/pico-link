@@ -19,11 +19,15 @@ export async function requestBootsel(device: USBDevice): Promise<void> {
   if (!device.opened) await device.open();
   if (device.configuration === null) await device.selectConfiguration(1);
   await device.claimInterface(RESET_INTERFACE_NUMBER);
+  let result: USBOutTransferResult;
   try {
-    await device.controlTransferOut({ requestType: "vendor", recipient: "interface", request: RESET_REQUEST_BOOTSEL, value: 1, index: RESET_INTERFACE_NUMBER });
+    // CLASS, not vendor (as picotool): TinyUSB hands vendor-type requests to the
+    // vendor callback, never to the reset interface's driver, which then stalls.
+    result = await device.controlTransferOut({ requestType: "class", recipient: "interface", request: RESET_REQUEST_BOOTSEL, value: 1, index: RESET_INTERFACE_NUMBER });
   } catch {
-    // Expected: the device drops off the bus.
+    return; // Expected: the device drops off the bus.
   }
+  if (result.status === "stall") throw new Error("the board rejected the restart request");
 }
 
 export function bootromFilter(): USBDeviceFilter {
