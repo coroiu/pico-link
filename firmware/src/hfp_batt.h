@@ -20,6 +20,11 @@ void pl_hfp_batt_init(void);
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr);
 // A2DP signaling released: drop the SLC and push "unknown".
 void pl_hfp_batt_on_a2dp_released(void);
+#ifdef PL_SCO_SPIKE
+#include "btstack.h"
+// ACL handle of the established SLC, or HCI_CON_HANDLE_INVALID.
+hci_con_handle_t pl_hfp_batt_slc_handle(void);
+#endif
 #endif
 
 #endif

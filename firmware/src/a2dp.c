@@ -2883,6 +2883,10 @@ uint32_t pl_a2dp_encoder_quiesce_timeouts(void) {
 }
 #endif // PL_ENCODER_ON_CORE1
 
+#ifdef PL_SCO_SPIKE
+static bool s_sco_hold; // see pl_a2dp_sco_hold
+#endif
+
 static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_A2DP_AUDIO_TIMEOUT_MS);
     btstack_run_loop_add_timer(ts);
@@ -2940,6 +2944,11 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     s_ctx.host_silent = host_silent;
 
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
+#ifdef PL_SCO_SPIKE
+        if (s_sco_hold) {
+            return;
+        }
+#endif
         // Bead pico-link-pbv round 2 (C2-4): prime to the structurally
         // derived cushion (s_ctx.priming_target_bytes, computed at
         // STREAM_ESTABLISHED), not the bare setpoint -- see that field's
@@ -4820,6 +4829,26 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]) {
 // Bead pico-link-7jol.5. See a2dp.h's doc comment on pl_a2dp_poll_ldac_
 // bitrate for the push-only-on-change discipline this mirrors from
 // pl_a2dp_poll_levels.
+#ifdef PL_SCO_SPIKE
+bool pl_a2dp_sco_hold(bool hold) {
+    if (s_sco_hold && !hold && s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
+        s_ctx.flush_frames += pl_pcm_reset(); // drop what piled up while held
+    }
+    s_sco_hold = hold;
+    if (!hold || s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+        return true;
+    }
+    if (!s_ctx.pause_requested) {
+        uint8_t status = a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
+        if (status == ERROR_CODE_SUCCESS) {
+            s_ctx.pause_requested = true;
+            s_ctx.auto_resume = true; // SUSPENDED goes back to PRIMING
+        }
+    }
+    return false;
+}
+#endif
+
 void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui) {
     static uint32_t s_last_pushed_kbps;
     static bool s_last_pushed_valid;

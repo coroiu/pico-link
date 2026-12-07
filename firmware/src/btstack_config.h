@@ -166,4 +166,13 @@
 #define ENABLE_HFP_AT_MESSAGES // hfp_batt.c needs the raw line to validate Apple battery events
 #endif
 
+// Bead pico-link-1q4u.4: SCO-over-HCI loopback spike (-DPL_SCO_SPIKE=ON,
+// custom board only). A SCO link is a second hci_connection_t.
+#if defined(PL_SCO_SPIKE) && PL_SCO_SPIKE
+#define ENABLE_SCO_OVER_HCI
+#define ENABLE_HFP_WIDE_BAND_SPEECH
+#undef MAX_NR_HCI_CONNECTIONS
+#define MAX_NR_HCI_CONNECTIONS 2
+#endif
+
 #endif // BTSTACK_CONFIG_H

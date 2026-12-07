@@ -14,8 +14,25 @@
 #include "hfp_batt_decode.h"
 #include "sdp_register.h"
 #include "usb_pump.h" // pl_log
+#ifdef PL_SCO_SPIKE
+#include "sco_spike.h"
+#endif
 
 #define PL_HFP_RFCOMM_CHANNEL 1
+
+// AG features are exchanged once per SLC, so the spike advertises its audio
+// features from boot (it still only opens SCO on "SCO START").
+#ifdef PL_SCO_SPIKE
+#define PL_HFP_AG_FEATURES \
+    ((1u << HFP_AGSF_HF_INDICATORS) | (1u << HFP_AGSF_CODEC_NEGOTIATION) | (1u << HFP_AGSF_ESCO_S4))
+static const uint8_t s_codecs[] = {HFP_CODEC_CVSD, HFP_CODEC_MSBC};
+#define PL_HFP_NR_CODECS 2
+#define PL_HFP_CODECS s_codecs
+#else
+#define PL_HFP_AG_FEATURES (1u << HFP_AGSF_HF_INDICATORS)
+#define PL_HFP_NR_CODECS 0
+#define PL_HFP_CODECS NULL
+#endif
 
 static uint8_t s_sdp_buf[200];
 static hci_con_handle_t s_slc_handle = HCI_CON_HANDLE_INVALID;
@@ -275,6 +292,12 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
                 s_line_has_battery = pl_hfp_batt_line_has_apple_battery(line) != 0;
             }
             break;
+#ifdef PL_SCO_SPIKE
+        case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
+        case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED:
+            pl_sco_spike_hfp_event(packet, size);
+            break;
+#else
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
             // Expected to fail (no SCO); never act on it.
             pl_log(
@@ -282,6 +305,7 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
                 hfp_subevent_audio_connection_established_get_status(packet)
             );
             break;
+#endif
         default:
             break;
     }
@@ -309,7 +333,10 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
 void pl_hfp_batt_init(void) {
     rfcomm_init();
     hfp_ag_init(PL_HFP_RFCOMM_CHANNEL);
-    hfp_ag_init_supported_features(1u << HFP_AGSF_HF_INDICATORS);
+    hfp_ag_init_supported_features(PL_HFP_AG_FEATURES);
+#ifdef PL_SCO_SPIKE
+    hfp_ag_init_codecs(PL_HFP_NR_CODECS, s_codecs);
+#endif
     hfp_ag_init_ag_indicators((int)(sizeof(s_ag_indicators) / sizeof(s_ag_indicators[0])), s_ag_indicators);
     hfp_ag_init_hf_indicators((int)(sizeof(s_hf_indicators) / sizeof(s_hf_indicators[0])), s_hf_indicators);
     // Without this BTstack answers ERROR to AT+XAPL/AT+IPHONEACCEV. Feature
@@ -320,13 +347,22 @@ void pl_hfp_batt_init(void) {
     memset(s_sdp_buf, 0, sizeof(s_sdp_buf));
     hfp_ag_create_sdp_record_with_codecs(
         s_sdp_buf, sdp_create_service_record_handle(), PL_HFP_RFCOMM_CHANNEL, "Pico Link", 0,
-        (uint16_t)(1u << HFP_AGSF_HF_INDICATORS), 0, NULL
+        (uint16_t)PL_HFP_AG_FEATURES, PL_HFP_NR_CODECS, PL_HFP_CODECS
     );
     pl_sdp_register("HFP AG", s_sdp_buf, sizeof(s_sdp_buf));
 
     s_hci_cb.callback = &hci_handler;
     hci_add_event_handler(&s_hci_cb);
+#ifdef PL_SCO_SPIKE
+    pl_sco_spike_init();
+#endif
 }
+
+#ifdef PL_SCO_SPIKE
+hci_con_handle_t pl_hfp_batt_slc_handle(void) {
+    return s_slc_handle;
+}
+#endif
 
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
     if (s_a2dp_up && memcmp(s_addr, addr, 6) != 0) {

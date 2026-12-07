@@ -325,6 +325,14 @@ void pl_a2dp_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms);
 // (persist.c's boot init, bt.c's PL_BT_PENDING_SET_CUSHION_POLICY drain).
 void pl_a2dp_set_cushion_policy(uint8_t policy_wire);
 
+#ifdef PL_SCO_SPIKE
+// Bead pico-link-1q4u.4: keeps A2DP media suspended while SCO is up. While
+// held the stream is paused and never restarted; releasing lets the normal
+// priming path restart it. Returns true once media is not streaming. Run-loop
+// context only; call repeatedly while holding.
+bool pl_a2dp_sco_hold(bool hold);
+#endif
+
 #ifdef PL_DEBUG_REMOTE
 // Bead pico-link-fhf, test A (injection). One-shot: the NEXT `ticks` calls
 // to the media timer handler skip pl_a2dp_fill()'s drain entirely, so the

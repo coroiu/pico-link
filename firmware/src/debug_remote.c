@@ -28,6 +28,9 @@
 #include "dsp.h"
 #include "media_keys.h"
 #include "pl_prio.h"
+#ifdef PL_SCO_SPIKE
+#include "sco_spike.h"
+#endif
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
 #endif
@@ -400,6 +403,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // superloop (pl_psram_test_poll), not under the USB lock.
                     pl_log("debug-remote: %s -> %s\r\n", s_line,
                            pl_psram_test_request(s_line + 6) ? "staged" : "busy");
+#endif
+#ifdef PL_SCO_SPIKE
+                } else if (strncmp(s_line, "SCO ", 4) == 0) {
+                    pl_log("debug-remote: %s -> %s\r\n", s_line,
+                           pl_sco_spike_command(s_line + 4) ? "staged" : "unrecognized");
 #endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
                     // Bead pico-link-fhf, test A: one-shot injection, not

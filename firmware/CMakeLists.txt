@@ -446,6 +446,22 @@ if(NOT PL_BOARD_HAS_CYW43)
     )
 endif()
 
+# Bead pico-link-1q4u.4 (HD voice spike S1): SCO-over-HCI loopback, driven by
+# the "SCO START|START CVSD|STOP" console commands. Throwaway, OFF by default.
+# Needs the ESP32 SCO controller image.
+option(PL_SCO_SPIKE "SCO loopback spike (custom board, needs PL_DEBUG_REMOTE=ON)" OFF)
+if(PL_SCO_SPIKE)
+    if(PL_BOARD_HAS_CYW43 OR NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_SCO_SPIKE=ON requires PICO_BOARD=pico_link_hw and PL_DEBUG_REMOTE=ON")
+    endif()
+    target_sources(pico_link PRIVATE
+        src/sco_spike.c
+        ${PICO_BTSTACK_PATH}/src/classic/hfp_codec.c
+    )
+    target_compile_definitions(pico_link PRIVATE PL_SCO_SPIKE=1)
+    target_link_libraries(pico_link pico_btstack_sbc_decoder)
+endif()
+
 if(PICO_BOARD STREQUAL "pico_link_hw")
     # Custom board only: pre-main() runtime init hook -- safe states for the
     # PSRAM chip select and the ESP32 straps, and "encoder knob held at
