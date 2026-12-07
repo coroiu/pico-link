@@ -29,8 +29,13 @@ describe("requestBootsel", () => {
     await expect(requestBootsel(device)).resolves.toBeUndefined();
   });
 
-  it("reports a stall", async () => {
+  it("reports a stall when the board stays attached", async () => {
     const { device } = fakeDevice(async () => ({ status: "stall" }));
-    await expect(requestBootsel(device)).rejects.toThrow("rejected");
+    await expect(requestBootsel(device, async () => true)).rejects.toThrow("rejected");
+  });
+
+  it("ignores a stall from a board that has gone", async () => {
+    const { device } = fakeDevice(async () => ({ status: "stall" }));
+    await expect(requestBootsel(device, async () => false)).resolves.toBeUndefined();
   });
 });

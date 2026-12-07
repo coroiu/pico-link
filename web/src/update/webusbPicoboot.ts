@@ -11,11 +11,19 @@ export const RESET_INTERFACE_NUMBER = 4;
 export const RESET_REQUEST_BOOTSEL = 0x01;
 const PICOBOOT_IF_RESET = 0x41;
 
+async function attachedAfterAMoment(device: USBDevice): Promise<boolean> {
+  await new Promise((r) => setTimeout(r, 1500));
+  return (await navigator.usb.getDevices()).includes(device);
+}
+
 /**
  * Claims iface 4 on the running Pico Link and asks it to reboot into BOOTSEL.
  * The device resets mid-transfer, so a transfer error is the success case.
  */
-export async function requestBootsel(device: USBDevice): Promise<void> {
+export async function requestBootsel(
+  device: USBDevice,
+  stillAttached: (d: USBDevice) => Promise<boolean> = attachedAfterAMoment,
+): Promise<void> {
   if (!device.opened) await device.open();
   if (device.configuration === null) await device.selectConfiguration(1);
   await device.claimInterface(RESET_INTERFACE_NUMBER);
@@ -27,7 +35,9 @@ export async function requestBootsel(device: USBDevice): Promise<void> {
   } catch {
     return; // Expected: the device drops off the bus.
   }
-  if (result.status === "stall") throw new Error("the board rejected the restart request");
+  // Chrome can also report "stall" for a board that is dropping off the bus, so
+  // it only means rejection if the board is still there afterwards.
+  if (result.status === "stall" && (await stillAttached(device))) throw new Error("the board rejected the restart request");
 }
 
 export function bootromFilter(): USBDeviceFilter {
