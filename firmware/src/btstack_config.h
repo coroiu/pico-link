@@ -27,11 +27,9 @@
 
 #define ENABLE_CLASSIC
 #define ENABLE_LOG_ERROR
-// BTstack log_info is ~170 lines/s while an RFCOMM channel is starved of
-// outgoing credits (hfp_ag.c:2362 alone produced 71187 lines in 7 minutes on
-// 2026-12-07), which overruns the CDC log ring and garbles the firmware's own
-// diagnostics. -DPL_BTSTACK_QUIET=1 silences log_info only; the default is
-// unchanged, so images built without it (including Pimoroni) are unaffected.
+// -DPL_BTSTACK_QUIET=1 silences log_info only. Off globally by default;
+// CMakeLists.txt sets it for hfp_ag.c alone on the custom board, whose
+// log_info floods the CDC log ring (pico-link-1q4u.12).
 #if !defined(PL_BTSTACK_QUIET) || !PL_BTSTACK_QUIET
 #define ENABLE_LOG_INFO
 #endif
