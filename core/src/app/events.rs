@@ -461,6 +461,12 @@ pub enum Event {
         muted: bool,
         source: VolumeSource,
     },
+    /// The connected headphones' battery level changed (bead
+    /// `pico-link-6cd0.4`) -- pushed by C's HFP battery source via
+    /// `pl_bt_push_battery_changed`. `percent` is `Some(0..=100)` or `None`
+    /// for "unknown" (C pushes `None` on SLC release/disconnect). Folds into
+    /// [`BtModel::battery`].
+    BatteryChanged { percent: Option<u8> },
     /// The LDAC encoder's live effective rate changed -- pushed by C
     /// whenever the connected device's active codec is LDAC and the
     /// applied EQMID's bitrate differs from the last pushed reading

@@ -1484,7 +1484,7 @@ pub const PL_DSP_PRESET_BLOB_LEN: usize = 80;
 /// every build, so any future append to `core`'s layout that doesn't also
 /// update this literal fails `cargo build`/`cargo test` for this crate,
 /// not silently at the C header.
-pub const PL_HOME_SNAPSHOT_LEN: usize = 171;
+pub const PL_HOME_SNAPSHOT_LEN: usize = 172;
 
 /// Compile-time proof that [`PL_HOME_SNAPSHOT_LEN`] has not drifted from
 /// [`pico_link_core::app::HOME_SNAPSHOT_LEN`] -- see that constant's doc
@@ -1783,6 +1783,16 @@ pub struct PlVolumeChangedPayload {
     pub level: u8,
     pub muted: u8,
     pub source: u8,
+}
+
+/// [`PlEvent`]'s payload when `tag == PlEventTag::BatteryChanged` (bead
+/// `pico-link-6cd0.4`). `percent` is `0..=100`, or `0xFF` for "unknown"
+/// (C pushes it on SLC release / disconnect). Any other value above 100 is
+/// rejected as malformed in [`pl_ui_push_event`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlBatteryChangedPayload {
+    pub percent: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::LdacBitrateChanged`
@@ -2299,6 +2309,10 @@ pub enum PlEventTag {
     /// boot. Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
     /// [`PlPlatformInfoPayload`].
     PlatformInfo = 26,
+    /// Bead `pico-link-6cd0.4`: the connected headphones' battery level.
+    /// Purely additive -- see [`PlBatteryChangedPayload`];
+    /// [`PL_EVENT_ABI_VERSION`] is unchanged by this tag's addition.
+    BatteryChanged = 27,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2336,6 +2350,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             24 => Ok(PlEventTag::NowPlayingSettingsLoaded),
             25 => Ok(PlEventTag::RemoteLinkUp),
             26 => Ok(PlEventTag::PlatformInfo),
+            27 => Ok(PlEventTag::BatteryChanged),
             _ => Err(()),
         }
     }
@@ -2377,6 +2392,8 @@ pub union PlEventPayload {
     /// Bead pico-link-4v2.5 (VT5). See [`PlVolumeChangedPayload`]'s doc
     /// comment.
     pub volume_changed: PlVolumeChangedPayload,
+    /// Bead `pico-link-6cd0.4`. See [`PlBatteryChangedPayload`]'s doc comment.
+    pub battery_changed: PlBatteryChangedPayload,
     /// Bead pico-link-7jol.5. See [`PlLdacBitrateChangedPayload`]'s doc
     /// comment.
     pub ldac_bitrate_changed: PlLdacBitrateChangedPayload,
@@ -2735,6 +2752,19 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 ui.idle.on_input();
             }
             Event::VolumeChanged { level: volume.level, muted: volume.muted, source: volume.source }
+        }
+        PlEventTag::BatteryChanged => {
+            // SAFETY: `tag` says this union holds `battery_changed`, a
+            // single plain `u8` with no validity invariant.
+            let payload = unsafe { event.payload.battery_changed };
+            match payload.percent {
+                0..=100 => Event::BatteryChanged { percent: Some(payload.percent) },
+                0xFF => Event::BatteryChanged { percent: None },
+                _ => {
+                    ui.malformed_tag_count += 1;
+                    return;
+                }
+            }
         }
         PlEventTag::LdacBitrateChanged => {
             // SAFETY: `tag` says this union currently holds
@@ -5074,10 +5104,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (PlatformInfo = 26 as of
+            // One past the highest legal PlEventTag (BatteryChanged = 27 as of
             // bead pico-link-vu67.2). Derived so adding a tag cannot silently
             // make this "invalid" value valid.
-            tag: PlEventTag::PlatformInfo as u32 + 1,
+            tag: PlEventTag::BatteryChanged as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -5793,6 +5823,7 @@ mod tests {
             PlEventTag::NowPlayingSettingsLoaded,
             PlEventTag::RemoteLinkUp,
             PlEventTag::PlatformInfo,
+            PlEventTag::BatteryChanged,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
@@ -5801,8 +5832,32 @@ mod tests {
         // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
         // the previous highest AbrFloorLoaded = 20, when this bead added
         // tags 21-23).
-        assert!(PlEventTag::try_from(27u32).is_err());
+        assert!(PlEventTag::try_from(28u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_battery_changed() {
+        // Bead pico-link-6cd0.4: 0..=100 folds, 0xFF clears, 101..=254 is malformed.
+        let ui = new_ui();
+        let push = |percent: u8| {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::BatteryChanged as u32,
+                payload: PlEventPayload { battery_changed: PlBatteryChangedPayload { percent } },
+            };
+            unsafe { pl_ui_push_event(ui, ev) };
+        };
+        let battery = || unsafe { (*ui).app.model().battery };
+        push(64);
+        assert_eq!(battery(), Some(64));
+        push(0xFF);
+        assert_eq!(battery(), None);
+        push(64);
+        push(101);
+        assert_eq!(battery(), Some(64), "malformed value must not change the model");
+        assert_eq!(unsafe { pl_ui_malformed_tag_count(ui) }, 1);
+        unsafe { pl_ui_destroy(ui) };
     }
 
     #[test]

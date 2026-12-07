@@ -68,6 +68,7 @@
 //! | 166..168 | `device_editor_effect_id` (`u16`) | `0` when no device editor is open |
 //! | 168..169 | `codec_fallback_reason` (`u8`) | `0` = none; ships `0` until `BtModel` grows a fallback concept |
 //! | 169..171 | `radio_rev` (`u16`) | Bead `pico-link-jyhk.27`, design section 13.4's append |
+//! | 171..172 | `battery_percent` (`u8`) | Bead `pico-link-6cd0.4`: 0..=100, `0xFF` = absent. Read straight from `BtModel::battery` |
 //!
 //! Each fault slot: `count` (`u16`, `0` = absent), `first_seen_ms`
 //! (`u32`), `last_seen_ms` (`u32`), `value_kind` (`u8`: `0` none, `1`
@@ -204,6 +205,13 @@ const OFF_CODEC_FALLBACK_REASON: usize = OFF_DEVICE_EDITOR_EFFECT_ID + 2;
 /// page 0 appends `u16 radio_rev` at `169..171` (len 171, proto stays 1)".
 const OFF_RADIO_REV: usize = OFF_CODEC_FALLBACK_REASON + 1;
 
+/// Bead `pico-link-6cd0.4`: the `171..172` append, headphone battery percent.
+/// `0xFF` ([`BATTERY_ABSENT`]) means absent; older readers ignore the byte.
+const OFF_BATTERY: usize = OFF_RADIO_REV + 2;
+
+/// Wire value for "battery unknown / not applicable".
+pub(crate) const BATTERY_ABSENT: u8 = 0xFF;
+
 /// The whole payload's fixed length, in bytes -- `169` as of the
 /// `pico-link-jyhk.18` append (`163` at proto 1's original shape, see
 /// [`HOME_SNAPSHOT_V1_LEN`], plus its 6-byte tail: this module's doc
@@ -214,7 +222,7 @@ const OFF_RADIO_REV: usize = OFF_CODEC_FALLBACK_REASON + 1;
 /// to emit into `pico_link_ui.h` -- the single source of truth for the C
 /// side's `PL_CFG_HOME_SNAPSHOT_LEN`, which used to be a hand-copied
 /// literal that could silently desync from this value.
-pub const HOME_SNAPSHOT_LEN: usize = OFF_RADIO_REV + 2;
+pub const HOME_SNAPSHOT_LEN: usize = OFF_BATTERY + 1;
 
 /// `flags` bit positions (design section 4).
 const FLAG_ADAPTIVE: u8 = 1 << 0;
@@ -400,6 +408,8 @@ pub(crate) struct HomeSnapshot {
     /// The `169..171` append (bead `pico-link-jyhk.27`) -- see
     /// [`HomeSnapshotExtras::radio_rev`]'s doc comment.
     pub(crate) radio_rev: u16,
+    /// The `171..172` append: `0..=100`, or [`BATTERY_ABSENT`].
+    pub(crate) battery_percent: u8,
 }
 
 /// The `163..169` append's inputs -- bead `pico-link-jyhk.18`, design
@@ -561,6 +571,9 @@ pub(crate) fn encode_home_snapshot(model: &BtModel, presets: &PresetStore, now: 
     // Bead `pico-link-jyhk.27`, design sec 13.4: the `169..171` append.
     buf[OFF_RADIO_REV..OFF_RADIO_REV + 2].copy_from_slice(&extras.radio_rev.to_le_bytes());
 
+    // Bead `pico-link-6cd0.4`: the `171..172` append, straight from the model.
+    buf[OFF_BATTERY] = model.battery.filter(|p| *p <= 100).unwrap_or(BATTERY_ABSENT);
+
     buf
 }
 
@@ -622,6 +635,7 @@ pub(crate) fn decode_home_snapshot(bytes: &[u8]) -> Option<HomeSnapshot> {
 
     // Bead `pico-link-jyhk.27`, design sec 13.4: the `169..171` append.
     let radio_rev = u16::from_le_bytes(bytes[OFF_RADIO_REV..OFF_RADIO_REV + 2].try_into().ok()?);
+    let battery_percent = bytes[OFF_BATTERY];
 
     Some(HomeSnapshot {
         uptime_ms,
@@ -651,6 +665,7 @@ pub(crate) fn decode_home_snapshot(bytes: &[u8]) -> Option<HomeSnapshot> {
         presets_ready: flags2 & FLAG2_PRESETS_READY != 0,
         codec_fallback_reason,
         radio_rev,
+        battery_percent,
     })
 }
 
@@ -979,12 +994,12 @@ mod tests {
         let bytes = encode_home_snapshot(&model, &presets, now, 0xDEAD_BEEF, &no_extras());
 
         assert_eq!(bytes.len(), HOME_SNAPSHOT_LEN);
-        assert_eq!(HOME_SNAPSHOT_LEN, 171, "the layout table in this module's doc comment states 171 (163 + the 6-byte pico-link-jyhk.18 append + the 2-byte pico-link-jyhk.27 append) -- a change here must update that table too");
+        assert_eq!(HOME_SNAPSHOT_LEN, 172, "the layout table in this module's doc comment states 172 (163 + the 6-byte pico-link-jyhk.18 append + the 2-byte pico-link-jyhk.27 append + the 1-byte pico-link-6cd0.4 append) -- a change here must update that table too");
 
         // Header.
         assert_eq!(bytes[0], 1, "proto");
         assert_eq!(bytes[1], 0, "page");
-        assert_eq!(&bytes[2..4], &171u16.to_le_bytes(), "len");
+        assert_eq!(&bytes[2..4], &172u16.to_le_bytes(), "len");
         assert_eq!(&bytes[4..8], &20_000u32.to_le_bytes(), "uptime_ms");
         assert_eq!(&bytes[8..12], &0xDEAD_BEEFu32.to_le_bytes(), "snap_seq");
 
@@ -1042,6 +1057,14 @@ mod tests {
         // The `169..171` append (bead `pico-link-jyhk.27`), at `no_extras()`:
         // all-zero.
         assert_eq!(&bytes[169..171], &0u16.to_le_bytes(), "radio_rev");
+
+        // The `171..172` append (bead `pico-link-6cd0.4`): no battery -> 0xFF.
+        assert_eq!(bytes[171], 0xFF, "battery_percent absent");
+        let mut with_battery = BtModel::default();
+        with_battery.battery = Some(42);
+        let b = encode_home_snapshot(&with_battery, &PresetStore::new(), Instant::from_micros(0), 1, &no_extras());
+        assert_eq!(b[171], 42, "battery_percent present");
+        assert_eq!(decode_home_snapshot(&b).unwrap().battery_percent, 42);
 
         // Full round trip against the same fixture.
         let snap = decode_home_snapshot(&bytes).unwrap();

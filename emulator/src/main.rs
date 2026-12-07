@@ -10,7 +10,9 @@
 //!
 //! Headless: `cargo run --bin desktop --target <host-triple> -- --headless
 //! [--dump-png PATH] [--frames N]`. All modes take `--panel WxH` (`240x240`
-//! default, or `320x240`).. `--dump-png` writes the framebuffer as
+//! default, or `320x240`). `--battery N` (0..=100) injects a headphone
+//! battery reading at startup (bead `pico-link-6cd0.4`), for screenshots.
+//! `--dump-png` writes the framebuffer as
 //! a PNG after `N` frames (default 1) and exits — the fast path for
 //! automated/agent verification. Without `--dump-png`, headless mode runs
 //! the loop until an HTTP shutdown, driven entirely over HTTP: `POST
@@ -34,6 +36,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pico_link_core::app::Event;
 use pico_link_core::{run, App, DisplaySettings};
 use emulator::desktop::HttpServer;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
@@ -51,6 +54,8 @@ struct Args {
     /// `--panel WxH`; default 240x240 (Waveshare Pico-LCD-1.3).
     width: u32,
     height: u32,
+    /// `--battery N`: headphone battery percent injected at startup.
+    battery: Option<u8>,
 }
 
 fn parse_args() -> Args {
@@ -71,7 +76,18 @@ fn parse_args() -> Args {
         eprintln!("{e}");
         std::process::exit(2);
     });
-    Args { headless, dump_png, frames, width, height }
+    let battery = raw
+        .iter()
+        .position(|a| a == "--battery")
+        .and_then(|i| raw.get(i + 1))
+        .map(|s| match s.parse::<u8>() {
+            Ok(p) if p <= 100 => p,
+            _ => {
+                eprintln!("--battery takes 0..=100, got {s:?}");
+                std::process::exit(2);
+            }
+        });
+    Args { headless, dump_png, frames, width, height, battery }
 }
 
 fn main() {
@@ -132,6 +148,9 @@ fn main() {
 
     let mut app = App::new(args.width, args.height);
     app.set_display_settings(display_settings);
+    if let Some(percent) = args.battery {
+        app.handle_event(Event::BatteryChanged { percent: Some(percent) });
+    }
 
     // The `PowerControl` capability, shared by both run modes the same way
     // any other capability field would be (only one branch below actually

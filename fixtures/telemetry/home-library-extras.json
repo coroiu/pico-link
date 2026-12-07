@@ -1,5 +1,5 @@
 {
-  "wire_len": 171,
+  "wire_len": 172,
   "uptime_ms": 8000,
   "snap_seq": 23,
   "link_connected": false,
@@ -33,5 +33,6 @@
   "device_editor_effect_id": 7,
   "presets_ready": true,
   "codec_fallback_reason": 1,
-  "radio_rev": 51966
+  "radio_rev": 51966,
+  "battery_percent": 255
 }

@@ -47,6 +47,7 @@ include = [
     "PL_HOME_SNAPSHOT_LEN",
     "PlLevelsChangedPayload",
     "PlVolumeChangedPayload",
+    "PlBatteryChangedPayload",
     "PlEventTag",
     "PlEventPayload",
     "PlEvent",

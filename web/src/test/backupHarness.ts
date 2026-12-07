@@ -42,7 +42,7 @@ export function libraryWith(effectNames: string[], deviceCount = 0): LibrarySnap
 }
 
 export function homeSnapshot(editorOpen = false, libraryRev = 1) {
-  return { ...emptyHomeSnapshot(), snapSeq: 1, extras: { libraryRev, hostPreviewActive: false, deviceEditorOpen: editorOpen, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0 } };
+  return { ...emptyHomeSnapshot(), snapSeq: 1, extras: { libraryRev, hostPreviewActive: false, deviceEditorOpen: editorOpen, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0, batteryPercent: null } };
 }
 
 export async function startSession(dev: FakeBackupDevice): Promise<Session> {

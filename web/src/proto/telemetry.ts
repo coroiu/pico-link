@@ -29,7 +29,7 @@ export const HOME_SNAPSHOT_LEN = 163;
  * `constants.fixture.test.ts`. A snapshot shorter than this but at least
  * `HOME_SNAPSHOT_LEN` still decodes -- `extras` is `undefined` on it.
  */
-export const HOME_SNAPSHOT_FULL_LEN = 171;
+export const HOME_SNAPSHOT_FULL_LEN = 172;
 
 const CODEC_WORD_CAP = 8;
 const DEVICE_NAME_CAP = 32;
@@ -69,6 +69,9 @@ const OFF_CODEC_FALLBACK_REASON = OFF_DEVICE_EDITOR_EFFECT_ID + 2;
 // without a separate `GET_RADIO` round trip -- see core/src/app/
 // telemetry.rs's `169..171` table.
 const OFF_RADIO_REV = OFF_CODEC_FALLBACK_REASON + 1;
+// `pico-link-6cd0.4` append (`171..172`): headphone battery percent, 0xFF = absent.
+const OFF_BATTERY = OFF_RADIO_REV + 2;
+const BATTERY_ABSENT = 0xff;
 
 const FLAG2_HOST_PREVIEW_ACTIVE = 1 << 0;
 const FLAG2_DEVICE_EDITOR_OPEN = 1 << 1;
@@ -149,6 +152,8 @@ export interface HomeSnapshotExtras {
    * encoded" -- same convention `libraryRev` follows.
    */
   radioRev: number;
+  /** Headphone battery 0..=100, `null` when absent (`pico-link-6cd0.4`, `171..172`). */
+  batteryPercent: number | null;
 }
 
 export interface HomeSnapshot {
@@ -185,6 +190,10 @@ function readFixedStr(view: DataView, lenOff: number, bytesOff: number, cap: num
   const len = Math.min(view.getUint8(lenOff), cap);
   const bytes = new Uint8Array(view.buffer, view.byteOffset + bytesOff, len);
   return utf8Decoder.decode(bytes);
+}
+
+function decodeBattery(raw: number): number | null {
+  return raw <= 100 && raw !== BATTERY_ABSENT ? raw : null;
 }
 
 /**
@@ -246,10 +255,11 @@ export function decodeHomeSnapshot(bytes: ArrayBuffer | Uint8Array): HomeSnapsho
       deviceEditorEffectId: view.getUint16(OFF_DEVICE_EDITOR_EFFECT_ID, true),
       presetsReady: (flags2 & FLAG2_PRESETS_READY) !== 0,
       codecFallbackReason: view.getUint8(OFF_CODEC_FALLBACK_REASON),
-      // `HOME_SNAPSHOT_FULL_LEN` (171) already equals `OFF_RADIO_REV + 2`,
+      // `HOME_SNAPSHOT_FULL_LEN` (172) already covers `OFF_BATTERY`,
       // so this branch (gated on `u8.byteLength >= HOME_SNAPSHOT_FULL_LEN`
       // above) always has the bytes for this field.
       radioRev: view.getUint16(OFF_RADIO_REV, true),
+      batteryPercent: decodeBattery(view.getUint8(OFF_BATTERY)),
     };
   }
 
@@ -343,6 +353,7 @@ export function encodeHomeSnapshotForTest(input: HomeSnapshot): Uint8Array {
     if (input.extras.deviceEditorOpen) flags2 |= FLAG2_DEVICE_EDITOR_OPEN;
     if (input.extras.presetsReady) flags2 |= FLAG2_PRESETS_READY;
     view.setUint8(OFF_FLAGS2, flags2);
+    view.setUint8(OFF_BATTERY, input.extras.batteryPercent ?? BATTERY_ABSENT);
     view.setUint16(OFF_DEVICE_EDITOR_EFFECT_ID, input.extras.deviceEditorEffectId, true);
     view.setUint8(OFF_CODEC_FALLBACK_REASON, input.extras.codecFallbackReason);
   }

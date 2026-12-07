@@ -329,6 +329,14 @@ pub struct BtModel {
     /// volume this most commonly reflects is a USB-side concept, not an
     /// A2DP-link-lifetime one. Populated by [`App::on_volume_changed`].
     pub volume: Option<VolumeState>,
+    /// The connected headphones' battery level, 0..=100, or `None` when
+    /// unknown (bead `pico-link-6cd0.4`, design `.planning/design/2026-12-07-
+    /// headphone-battery.md`). One value: the lowest-earbud rule, if any, is
+    /// applied by the C source. Live state, never persisted; cleared by
+    /// [`App::set_link_state`] on any non-`Connected` state (which also
+    /// covers a device switch) and by a [`Event::BatteryChanged`] with
+    /// `None`. Populated by [`App::on_battery_changed`].
+    pub battery: Option<u8>,
     /// The LDAC encoder's live effective rate, in kbps, if a live figure
     /// has been reported since the current connection came up --
     /// [`Event::LdacBitrateChanged`]'s payload, folded by
