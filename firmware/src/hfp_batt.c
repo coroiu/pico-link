@@ -17,6 +17,7 @@
 #include "hfp_batt_decode.h"
 #include "sdp_register.h"
 #include "usb_pump.h" // pl_log
+#include "voice.h"
 
 #define PL_HFP_RFCOMM_CHANNEL 1
 #define PL_HFP_AG_FEATURES \
@@ -287,6 +288,9 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
         case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED:
             pl_hfp_audio_hfp_event(packet, size);
             break;
+        case HFP_SUBEVENT_SPEAKER_VOLUME:
+            pl_voice_hfp_speaker_gain(hfp_subevent_speaker_volume_get_gain(packet));
+            break;
         default:
             break;
     }
@@ -333,6 +337,7 @@ void pl_hfp_batt_init(void) {
     s_hci_cb.callback = &hci_handler;
     hci_add_event_handler(&s_hci_cb);
     pl_hfp_audio_init();
+    pl_voice_init();
 #ifdef PL_DEBUG_REMOTE
     pl_hfp_loopback_init();
 #endif
