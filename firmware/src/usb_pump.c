@@ -15,6 +15,7 @@
 #include "tusb.h"
 
 #include "drain_servo.h" // pl_drain_servo_tick/_bus_reset -- bead pico-link-ycm2.7.1
+#include "voice.h"
 #include "host_clock_ref.h" // pl_host_clock_ref_bus_reset -- bead pico-link-ycm2.7.1.1
 #include "pcm_ring.h"
 #include "pl_log_ring.h"
@@ -369,7 +370,9 @@ static void pl_usb_pump_worker_irq(void) {
     // See the big comment block below (non-ISO_XFER_ISR branch) for why
     // this is guarded on pl_usb_audio_streaming() -- unchanged reasoning,
     // only the call site moved.
-    if (pl_usb_audio_streaming()) {
+    // In voice mode voice.c drains the ring on the SCO clock with its own
+    // servo; this one must not learn from that.
+    if (pl_usb_audio_streaming() && !pl_voice_active()) {
         // Bead pico-link-ycm2.7.1, design sec 2b: the actual rate-matching
         // PI servo, same cadence/call site the old feedback-value
         // computation had before it moved to drain_servo.c. Bead
@@ -451,7 +454,7 @@ static void pl_usb_pump_worker_irq(void) {
     // feedback endpoint any more, so that hazard is gone structurally; the
     // streaming guard stays because pl_drain_servo_tick() still has nothing
     // useful to steer while the host isn't sending audio.
-    if (pl_usb_audio_streaming()) {
+    if (pl_usb_audio_streaming() && !pl_voice_active()) {
         // Bead pico-link-ycm2.7.1, design sec 2b: same cadence/call site as
         // the ISO_XFER_ISR branch above, for the non-ISO_XFER_ISR build.
         pl_drain_servo_tick();

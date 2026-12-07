@@ -10,5 +10,7 @@
 void pl_hfp_loopback_init(void);
 // Command text after "SCO ". Thread context; only stages the request.
 bool pl_hfp_loopback_command(const char *arg);
+// Holds the SCO link (or A2DP for it). voice.c does not start meanwhile.
+bool pl_hfp_loopback_active(void);
 
 #endif
