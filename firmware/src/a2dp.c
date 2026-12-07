@@ -4547,7 +4547,12 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_enc_state = PL_ENC_STATE_IDLE;
 #endif
             pl_log("a2dp: signaling connection released\r\n");
-            pl_hfp_batt_on_a2dp_released();
+            // Only the LIVE session's release may clear the battery: a stale
+            // release for a previous device must not push 0xFF over the new
+            // device's state (read before a2dp_cid is cleared below).
+            if (released_cid == s_ctx.a2dp_cid) {
+                pl_hfp_batt_on_a2dp_released();
+            }
             // Bead pico-link-drqr: released mid-setup, no other event will
             // conclude this attempt. Read before session_seq is cleared.
             bool ended_attempt = s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT &&

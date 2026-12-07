@@ -22,6 +22,13 @@ int main(void) {
     CHECK(pl_hfp_batt_lowest(PL_BATT_UNKNOWN, 70) == 70);
     CHECK(pl_hfp_batt_lowest(30, PL_BATT_UNKNOWN) == 30);
     CHECK(pl_hfp_batt_lowest(PL_BATT_UNKNOWN, PL_BATT_UNKNOWN) == PL_BATT_UNKNOWN);
+    CHECK(pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=1,1,5"));
+    CHECK(pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=2,1,5,2,0"));
+    CHECK(pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=2,2,0,1,9"));
+    CHECK(!pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=1,2,0"));
+    CHECK(!pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=1,11,0"));
+    CHECK(!pl_hfp_batt_line_has_apple_battery("AT+XAPL=ab-cd-01,6"));
+    CHECK(pl_hfp_batt_may_retry(0) && pl_hfp_batt_may_retry(2) && !pl_hfp_batt_may_retry(3));
     printf("ok: %d checks\n", g_checks);
     return 0;
 }

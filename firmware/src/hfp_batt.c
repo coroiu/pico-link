@@ -23,6 +23,45 @@ static bool s_have_addr;
 static bool s_connecting;
 static uint8_t s_percent = PL_BATT_UNKNOWN;
 static btstack_packet_callback_registration_t s_hci_cb;
+static bool s_a2dp_up;           // A2DP signaling currently up to s_addr
+static bool s_line_has_battery;  // current AT line carried the Apple battery key
+static unsigned s_open_tries;
+static btstack_timer_source_t s_retry_timer;
+static bool s_retry_armed;
+
+static void try_open(void);
+
+static void retry_timer_handler(btstack_timer_source_t *ts) {
+    (void)ts;
+    s_retry_armed = false;
+    try_open();
+}
+
+static void arm_retry(void) {
+    if (s_retry_armed) return;
+    s_retry_armed = true;
+    btstack_run_loop_set_timer_handler(&s_retry_timer, retry_timer_handler);
+    btstack_run_loop_set_timer(&s_retry_timer, 1000);
+    btstack_run_loop_add_timer(&s_retry_timer);
+}
+
+// Open the SLC to s_addr if A2DP is up and nothing is open. Bounded retries
+// (previous device's HFP may still be tearing down: 1 HFP connection max).
+static void try_open(void) {
+    if (!s_a2dp_up || s_slc_handle != HCI_CON_HANDLE_INVALID || s_connecting) return;
+    uint8_t st = hfp_ag_establish_service_level_connection(s_addr);
+    pl_log("hfp_batt: opening SLC status=0x%02x try=%u\r\n", st, s_open_tries + 1u);
+    if (st == ERROR_CODE_SUCCESS) {
+        s_connecting = true;
+        return;
+    }
+    s_open_tries++;
+    if (pl_hfp_batt_may_retry(s_open_tries)) {
+        arm_retry();
+    } else {
+        pl_log("hfp_batt: giving up opening SLC\r\n");
+    }
+}
 
 static const hfp_ag_indicator_t s_ag_indicators[] = {
     // index, name, min, max, status, mandatory, enabled, status_changed
@@ -78,9 +117,17 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             pl_log("hfp_batt: SLC up handle=0x%04x\r\n", s_slc_handle);
             break;
         }
-        case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_RELEASED:
-            slc_gone("released");
+        case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_RELEASED: {
+            hci_con_handle_t h = hfp_subevent_service_level_connection_released_get_acl_handle(packet);
+            if (h == s_slc_handle && s_slc_handle != HCI_CON_HANDLE_INVALID) {
+                slc_gone("released");
+            } else {
+                pl_log("hfp_batt: stale SLC release handle=0x%04x ignored\r\n", h);
+            }
+            // A previous device's teardown may have been blocking our open.
+            if (s_a2dp_up && s_open_tries > 0 && pl_hfp_batt_may_retry(s_open_tries)) try_open();
             break;
+        }
         case HFP_SUBEVENT_HF_INDICATOR: {
             uint16_t uuid = hfp_subevent_hf_indicator_get_uuid(packet);
             uint8_t value = hfp_subevent_hf_indicator_get_value(packet);
@@ -93,12 +140,20 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
         }
         case HFP_SUBEVENT_APPLE_BATTERY_LEVEL: {
             uint8_t level = hfp_subevent_apple_battery_level_get_battery_level(packet);
+            if (!s_line_has_battery) {
+                pl_log("hfp_batt: IPHONEACCEV without battery key; stale level %u ignored\r\n", level);
+                break;
+            }
             report("IPHONEACCEV", level, pl_hfp_batt_decode_apple(level));
             break;
         }
         case HFP_SUBEVENT_AT_MESSAGE_RECEIVED:
             // Raw AT line from the headset, for hardware debugging only.
-            pl_log("hfp_batt: AT rx: %s\r\n", hfp_subevent_at_message_received_get_command(packet));
+            {
+                const char *line = hfp_subevent_at_message_received_get_command(packet);
+                s_line_has_battery = pl_hfp_batt_line_has_apple_battery(line) != 0;
+                pl_log("hfp_batt: AT rx: %s\r\n", line);
+            }
             break;
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
             // Expected to fail (no SCO); never act on it.
@@ -148,18 +203,19 @@ void pl_hfp_batt_init(void) {
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
     memcpy(s_addr, addr, 6);
     s_have_addr = true;
-    if (s_slc_handle == HCI_CON_HANDLE_INVALID && !s_connecting) {
-        s_connecting = true;
-        uint8_t st = hfp_ag_establish_service_level_connection(s_addr);
-        pl_log("hfp_batt: opening SLC status=0x%02x\r\n", st);
-        if (st != ERROR_CODE_SUCCESS) {
-            s_connecting = false;
-        }
-    }
+    s_a2dp_up = true;
+    s_open_tries = 0;
+    try_open();
     pl_bt_push_battery_changed(s_percent);
 }
 
 void pl_hfp_batt_on_a2dp_released(void) {
+    s_a2dp_up = false;
+    s_open_tries = 0;
+    if (s_retry_armed) {
+        btstack_run_loop_remove_timer(&s_retry_timer);
+        s_retry_armed = false;
+    }
     if (s_slc_handle != HCI_CON_HANDLE_INVALID) {
         hfp_ag_release_service_level_connection(s_slc_handle);
     }
