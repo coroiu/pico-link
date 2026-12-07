@@ -17,6 +17,7 @@
 #include "pcm_ring.h"
 #include "usb_audio.h"
 #include "usb_descriptors.h"
+#include "usb_mic.h"
 #include "volume.h" // pl_volume_notify_host_raw -- T3 (pico-link-4v2.3)
 
 // EP1 OUT, the isochronous audio endpoint -- matches usb_descriptors.c's
@@ -220,6 +221,12 @@ static bool feature_unit_set_request(uint8_t rhport, audio_control_request_t con
 //--------------------------------------------------------------------+
 bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
+#if PL_USB_MIC
+    // Entity IDs are per function: route by interface before looking at them.
+    if (request->bInterface == ITF_NUM_MIC_CONTROL) {
+        return pl_usb_mic_get_req(rhport, p_request);
+    }
+#endif
     if (request->bEntityID == UAC2_ENTITY_CLOCK) {
         return clock_get_request(rhport, request);
     }
@@ -231,6 +238,11 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
 
 bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *buf) {
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
+#if PL_USB_MIC
+    if (request->bInterface == ITF_NUM_MIC_CONTROL) {
+        return pl_usb_mic_set_req(rhport, p_request, buf);
+    }
+#endif
     if (request->bEntityID == UAC2_ENTITY_FEATURE_UNIT) {
         return feature_unit_set_request(rhport, request, buf);
     }
@@ -250,6 +262,11 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
     s_set_itf_calls++;
     s_last_set_itf = itf;
     s_last_set_alt = alt;
+#if PL_USB_MIC
+    if (itf == ITF_NUM_MIC_STREAMING) {
+        pl_usb_mic_set_alt(alt);
+    }
+#endif
     if (itf == ITF_NUM_AUDIO_STREAMING) {
         streaming = (alt != 0);
         if (alt == 1) {

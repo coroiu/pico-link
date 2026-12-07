@@ -446,6 +446,28 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // No address, same convention as DISCONNECT above.
                     pl_log("debug-remote: CANCELCONNECT -> dispatched\r\n");
                     pl_bt_debug_cancel_connect();
+                } else if (strcmp(s_line, "MIC STATUS") == 0 || strcmp(s_line, "MIC OFF") == 0 ||
+                           strncmp(s_line, "MIC TONE", 8) == 0) {
+                    // Bead pico-link-1q4u.5: "MIC TONE [hz]" proves the USB
+                    // mic end to end without any Bluetooth. The answer goes
+                    // through slot 4 so log congestion cannot drop it.
+                    if (strcmp(s_line, "MIC OFF") == 0) {
+                        pl_usb_mic_set_test_tone(0);
+                    } else if (strncmp(s_line, "MIC TONE", 8) == 0) {
+                        long hz = (s_line[8] == ' ') ? strtol(s_line + 9, NULL, 10) : 1000;
+                        if (hz < 100 || hz > 7000) {
+                            hz = 1000;
+                        }
+                        pl_usb_mic_set_test_tone((uint32_t)hz);
+                        pl_log("debug-remote: MIC TONE %ld -> on\r\n", hz);
+                    }
+                    PlUsbMicStats mic;
+                    pl_usb_mic_stats(&mic);
+                    pl_prio_publish(
+                        4, "mic open=%d mute=%d opens=%lu frames=%lu under=%lu trim=%lu drop=%lu", (int)mic.open,
+                        (int)mic.muted, (unsigned long)mic.opens, (unsigned long)mic.frames,
+                        (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped
+                    );
                 } else if (strcmp(s_line, "MEDIA PLAYPAUSE") == 0) {
                     // Bead pico-link-47z.2 (T2): exercises the USB HID half
                     // of media keys with NO Bluetooth/AVRCP involved -- see

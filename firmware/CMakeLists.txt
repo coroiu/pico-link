@@ -324,6 +324,8 @@ add_executable(pico_link
     src/panic_recorder.c
     src/usb_descriptors.c
     src/usb_audio.c
+    src/usb_mic.c
+    src/usb_mic_ring.c
     src/usb_pump.c
     # Bead pico-link-ycm2.7.1, design sec 2b/7 step 1: the drain-rate PI
     # servo moved out of usb_audio.c -- see drain_servo.h's module doc.
@@ -612,6 +614,20 @@ if(PL_DEBUG_REMOTE)
     # PL_DEBUG_REMOTE is ON) -- see src/debug_remote.h's module doc.
     target_compile_definitions(pico_link PRIVATE PL_DEBUG_REMOTE=1)
 endif()
+
+# Bead pico-link-1q4u.5: USB microphone (second UAC2 function, ifaces 8/9).
+# Only the custom board can ever feed it (HFP SCO is impossible on the
+# CYW43439), so it is not enumerated on the others unless forced.
+if(PL_BOARD_HAS_CYW43)
+    set(_pl_usb_mic_default OFF)
+else()
+    set(_pl_usb_mic_default ON)
+endif()
+option(PL_USB_MIC "Enumerate the USB headset microphone" ${_pl_usb_mic_default})
+if(PL_USB_MIC)
+    target_compile_definitions(pico_link PRIVATE PL_USB_MIC=1)
+endif()
+message(STATUS "pico-link: USB mic: ${PL_USB_MIC}")
 
 if(PL_USB_ISO_XFER_ISR)
     # Bead pico-link-2ap.6: overrides tusb_config.h's #ifndef-guarded
