@@ -387,7 +387,7 @@ add_executable(pico_link
 )
 
 if(PL_DEBUG_REMOTE)
-    target_sources(pico_link PRIVATE src/debug_remote.c)
+    target_sources(pico_link PRIVATE src/debug_remote.c src/lcd_debug.c)
 endif()
 
 # Bead pico-link-6cd0.7 (2026-12-07 hardware round). BTstack log_info drowns the

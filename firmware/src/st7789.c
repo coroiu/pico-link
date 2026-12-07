@@ -403,6 +403,24 @@ void st7789_diag_fill_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1,
     cs_high();
 }
 
+#ifdef PL_DEBUG_REMOTE
+// TEMPORARY (pico-link-kpmh). Thread context only, between blits.
+void st7789_debug_command(uint8_t cmd, const uint8_t *params, size_t len) { st7789_command(cmd, params, len); }
+
+void st7789_debug_row(uint16_t y, const uint16_t *line) {
+    st7789_set_window(0, y, ST7789_WIDTH - 1, y);
+    cs_low();
+    dc_low();
+    uint8_t ramwr = ST7789_CMD_RAMWR;
+    spi_write_blocking(s_spi, &ramwr, 1);
+    dc_high();
+    spi_set_format(s_spi, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    spi_write16_blocking(s_spi, line, ST7789_WIDTH);
+    cs_high();
+    spi_set_format(s_spi, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+}
+#endif
+
 void st7789_set_backlight_permille(uint16_t permille) {
     // Clamp then skip-if-unchanged -- see st7789.h's doc comment for why
     // this is deliberately not DISPOFF/SLPIN (out of band from SPI1,

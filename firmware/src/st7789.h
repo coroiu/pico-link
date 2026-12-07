@@ -17,6 +17,7 @@
 #define PICO_LINK_ST7789_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
@@ -156,5 +157,11 @@ void st7789_set_backlight_permille(uint16_t permille);
 // byte-write at a time, matching st7789_init_and_fill's fill style --
 // clarity over speed for a one-shot diagnostic.
 void st7789_diag_fill_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t color);
+
+#ifdef PL_DEBUG_REMOTE
+// TEMPORARY (pico-link-kpmh): raw register write and one-scanline blit.
+void st7789_debug_command(uint8_t cmd, const uint8_t *params, size_t len);
+void st7789_debug_row(uint16_t y, const uint16_t *line);
+#endif
 
 #endif // PICO_LINK_ST7789_H

@@ -26,6 +26,7 @@
 #include "bt.h"
 #include "codec_ldac.h"
 #include "dsp.h"
+#include "lcd_debug.h"
 #include "media_keys.h"
 #include "pl_prio.h"
 #ifdef PL_PSRAM_TEST
@@ -394,6 +395,8 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+                } else if (pl_lcd_debug_line(s_line)) {
+                    // TEMPORARY (pico-link-kpmh): queued, run by pl_lcd_debug_service.
 #ifdef PL_PSRAM_TEST
                 } else if (strncmp(s_line, "PSRAM ", 6) == 0) {
                     // Bead pico-link-24wp.9: staged only; runs from the

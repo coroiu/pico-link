@@ -70,6 +70,9 @@
 #include "pl_log_ring.h"
 #include "pl_loop_prof.h"
 #include "st7789.h"
+#ifdef PL_DEBUG_REMOTE
+#include "lcd_debug.h"
+#endif
 #include "usb_audio.h"
 #include "usb_config_itf.h"
 #include "usb_pump.h"
@@ -706,6 +709,7 @@ int main(void) {
         if (debug_n > 0) {
             pl_ui_input(ui, debug_intents, debug_n);
         }
+        pl_lcd_debug_service(); // TEMPORARY (pico-link-kpmh)
         // Bead pico-link-p1r.
         pl_loop_prof_record(PL_LOOP_PHASE_DEBUG_REMOTE, time_us_64() - debug_remote_start_us);
 #endif
@@ -865,7 +869,12 @@ int main(void) {
         // core's requested permille exactly, independent of display_on.
         bool display_on = pl_ui_display_power(ui) != PL_DISPLAY_POWER_OFF;
         uint16_t backlight_permille = pl_ui_backlight_permille(ui);
+#ifdef PL_DEBUG_REMOTE
+        // TEMPORARY (pico-link-kpmh): hold the backlight while a pattern is up.
+        st7789_set_backlight_permille(pl_lcd_debug_backlight(backlight_permille, (pl_ui_idle_status(ui) & 3u) == 0));
+#else
         st7789_set_backlight_permille(backlight_permille);
+#endif
         {
             // pl_ui_idle_status: bits 0-1 tier, bit 2 lease, bits 3-4 playback.
             static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
@@ -925,6 +934,12 @@ int main(void) {
         // §3.3 for the full ordering rationale, including why this
         // composes with pico-link-3uq's (unmerged) blit_wait/blit_start
         // split without needing any change there.
+#ifdef PL_DEBUG_REMOTE
+        // TEMPORARY (pico-link-kpmh): no UI render/blit under a test pattern;
+        // afterwards force one full-frame blit.
+        bool lcd_full = pl_lcd_debug_needs_repaint();
+        needs_paint = !pl_lcd_debug_pattern_active() && (needs_paint || lcd_full);
+#endif
         if (display_on && needs_paint) {
             // Bead pico-link-7h5.8: pl_ui_render_ex/PlRenderOut replace
             // pl_ui_render's bare px/px_len pair so the frame's damage rect
@@ -947,6 +962,13 @@ int main(void) {
             bool px_len_ok =
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
 
+#ifdef PL_DEBUG_REMOTE
+            if (px_len_ok && lcd_full) {
+                st7789_blit_framebuffer(spi1, px, (uint32_t)render_out.px_len);
+                blit_happened = true;
+                pl_lcd_debug_repainted();
+            } else
+#endif
             if (px_len_ok) {
                 if (render_out.version != PL_RENDER_ABI_VERSION) {
                     // ABI mismatch: degrade to slow-and-correct, never
