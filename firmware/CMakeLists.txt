@@ -392,11 +392,9 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
-# Bead pico-link-6cd0.7 (2026-12-07 hardware round). BTstack log_info drowns the
-# CDC log ring whenever an RFCOMM channel runs out of outgoing credits:
-# hfp_ag.c:2362 alone emitted 71187 lines in 7 minutes, garbling the firmware's
-# own diagnostics in exactly the window being measured. Keeps ENABLE_LOG_ERROR.
-# OFF by default, so images built without it (including Pimoroni) are unchanged.
+# Bead pico-link-6cd0.7: silences ALL BTstack log_info, keeping ENABLE_LOG_ERROR.
+# OFF by default. The hfp_ag.c flood that motivated it is now handled per file
+# on the custom board (pico-link-1q4u.12, below).
 option(PL_BTSTACK_QUIET "Silence BTstack log_info, keeping log_error (diagnostic builds)" OFF)
 if(PL_BTSTACK_QUIET)
     target_compile_definitions(pico_link PRIVATE PL_BTSTACK_QUIET=1)
@@ -438,6 +436,14 @@ if(NOT PL_BOARD_HAS_CYW43)
         ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
     )
     target_compile_definitions(pico_link PRIVATE PL_BT_TRANSPORT_H4=1 HAVE_UART_DMA_SET_FLOWCONTROL=1)
+    # pico-link-1q4u.12: hfp_ag.c runs its state machine on EVERY HCI event, and
+    # log_infos "request can send" each time RFCOMM cannot send (hfp_ag.c:2362)
+    # whether or not anything is pending -- ~1000 lines/s with audio flowing,
+    # overrunning the CDC log ring. Not a busy loop: rfcomm.c ignores a channel
+    # without credits and does not re-arm. Drop log_info for this one file only
+    # (AT RX/TX lines come from hfp.c and stay; log_error stays).
+    set_source_files_properties(${PICO_BTSTACK_PATH}/src/classic/hfp_ag.c
+        PROPERTIES COMPILE_DEFINITIONS PL_BTSTACK_QUIET=1)
     if(DEFINED PL_ESP32_HCI_BAUD)
         target_compile_definitions(pico_link PRIVATE PL_ESP32_HCI_BAUD=${PL_ESP32_HCI_BAUD})
     endif()
