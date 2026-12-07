@@ -3,8 +3,8 @@
 //   header: [0x7188ebf2][entries_start][entries_end][mapping_table][0xe71aa390]
 //   entries: array of pointers to structs; ID_AND_STRING (type 6) =
 //   {u16 type, u16 tag, u32 id, u32 value_ptr}; PICO_BOARD id 0xb63cffbb.
-// Constants are from memory of the SDK headers and are [verify]-on-hardware;
-// any parse failure returns null and the UI asks the user instead.
+// Constants match pico-sdk 2.1.1 and real image bytes (realImage.test.ts); any
+// parse failure returns null and the UI asks the user instead.
 import { FLASH_BASE } from "./guard";
 
 export const BI_MARKER_START = 0x7188ebf2;

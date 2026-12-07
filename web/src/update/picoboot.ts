@@ -12,6 +12,7 @@
 // SAFETY: the raw link is private. The only erase/write paths are
 // `flashErase`/`flashWrite`, and both call `FlashGuard.check` first. That is
 // the single choke point; there is deliberately no `rawCommand`.
+import { FLASH_PAGE } from "./guard";
 import type { FlashGuard } from "./guard";
 
 export const PICOBOOT_MAGIC = 0x431fd10b;
@@ -28,7 +29,7 @@ export interface PicobootLink {
   out(data: Uint8Array): Promise<void>;
   /** Bulk IN, up to `length` bytes (0 = read a zero-length ACK). */
   in(length: number): Promise<Uint8Array>;
-  /** Vendor INTERFACE_RESET (0x41): clears stalls and aborted-command state. */
+  /** Clear both endpoint halts, then vendor INTERFACE_RESET (0x41): clears stalls and aborted-command state. */
   resetInterface(): Promise<void>;
   close(): Promise<void>;
 }
@@ -89,18 +90,25 @@ export class PicobootClient {
     await this.ack();
   }
 
-  /** READ is unguarded: it cannot change flash. */
+  /**
+   * READ is unguarded: it cannot change flash. The RP2350 bootrom stalls a
+   * flash READ whose address is not 256-byte aligned (status BAD_ALIGNMENT,
+   * measured on hardware; any length is fine), so start on the page boundary
+   * and drop the leading bytes.
+   */
   async read(addr: number, len: number): Promise<Uint8Array> {
-    const out = new Uint8Array(len);
-    for (let off = 0; off < len; off += READ_CHUNK) {
-      const n = Math.min(READ_CHUNK, len - off);
-      await this.link.out(this.header(PC_READ, [addr + off, n], n, 8));
+    const skip = addr % FLASH_PAGE;
+    const base = addr - skip;
+    const out = new Uint8Array(skip + len);
+    for (let off = 0; off < out.length; off += READ_CHUNK) {
+      const n = Math.min(READ_CHUNK, out.length - off);
+      await this.link.out(this.header(PC_READ, [base + off, n], n, 8));
       const data = await this.link.in(n);
-      if (data.length !== n) throw new PicobootError(`short read at 0x${(addr + off).toString(16)}: ${data.length}/${n}`);
+      if (data.length !== n) throw new PicobootError(`short read at 0x${(base + off).toString(16)}: ${data.length}/${n}`);
       out.set(data, off);
       await this.link.out(new Uint8Array(0));
     }
-    return out;
+    return out.subarray(skip);
   }
 
   async flashErase(addr: number, len: number): Promise<void> {

@@ -41,6 +41,7 @@ export const UPDATE_COPY = {
   installAnyway: "Install anyway",
   audioNote: "Audio stops while the board updates.",
   done: "Update installed. The board is restarting; this page reconnects by itself.",
+  updated: "Update installed. The board is back.",
   phases: {
     preparing: "Checking the board...",
     erasing: "Erasing the old firmware...",

@@ -63,6 +63,8 @@ export class FakePicoboot implements PicobootLink {
         this.pendingWrite = { addr: a0, len: a1 };
         break;
       case PC_READ:
+        // The real bootrom stalls a flash READ that does not start on a page.
+        if (a0 % 256) throw new Error("fake: stall, unaligned read (BAD_ALIGNMENT)");
         this.ops.push({ op: "read", addr: a0, len: a1 });
         this.queue.push(this.flash.slice(a0 - FLASH_BASE, a0 - FLASH_BASE + a1));
         break;

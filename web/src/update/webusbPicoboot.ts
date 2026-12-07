@@ -58,6 +58,14 @@ export async function openPicoboot(device: USBDevice): Promise<PicobootLink> {
       return r.data ? new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) : new Uint8Array(0);
     },
     async resetInterface() {
+      // As picotool: INTERFACE_RESET alone leaves the host side of a stalled endpoint halted.
+      for (const [direction, ep] of [["in", epIn], ["out", epOut]] as const) {
+        try {
+          await device.clearHalt(direction, ep);
+        } catch {
+          // not halted, or the platform refuses: the reset below still runs
+        }
+      }
       await device.controlTransferOut({ requestType: "vendor", recipient: "interface", request: PICOBOOT_IF_RESET, value: 0, index: ifn });
     },
     async close() {

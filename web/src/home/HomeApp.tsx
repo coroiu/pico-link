@@ -19,7 +19,7 @@ import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
 import { selectEnvScreen } from "./envState";
-import { UpdateController } from "../session/updateController";
+import { expectsDisconnect, UpdateController } from "../session/updateController";
 import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
 import { BackupController, createFlowStore } from "../session/backupController";
@@ -128,14 +128,19 @@ export function HomeApp() {
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
   const [backup, setBackup] = React.useState<BackupController | null>(null);
-  const updateController = React.useMemo(() => (session ? new UpdateController(webUsbUpdateEnv(session.transport)) : null), [session]);
+  // Both updaters outlive sessions: flashing makes the board drop and
+  // reconnect, which must not lose the updater's state or its outcome.
+  const sessionRef = React.useRef<Session | null>(null);
+  sessionRef.current = session;
+  const updateController = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => sessionRef.current?.transport ?? null)), []);
   const scenarioRef = React.useRef<ScenarioSetup | null>(null);
-  // The installer outlives sessions: flashing makes the board drop and
-  // reconnect, which must not unmount it or lose its state.
-  const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(null)), []);
+  const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => null)), []);
+  const updateState = useStore(updateController.state);
+  const installerState = useStore(installer.state);
   const [installing, setInstalling] = React.useState(false);
   const onInstall = React.useCallback(() => {
-    if (installer.state.getSnapshot().kind === "done") installer.reset();
+    const { kind } = installer.state.getSnapshot();
+    if (kind === "done" || kind === "idle") installer.reset(); // drop an earlier outcome
     setInstalling(true);
   }, [installer]);
 
@@ -223,8 +228,10 @@ export function HomeApp() {
     if (status.phase === "ready") {
       setEverConnected(true);
       setChooserCancelled(false);
+      updateController.boardReturned();
+      installer.boardReturned();
     }
-  }, [status.phase]);
+  }, [status.phase, updateController, installer]);
 
   React.useEffect(() => {
     if (!session) return;
@@ -275,12 +282,12 @@ export function HomeApp() {
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
         ) : tab === "settings" ? (
-          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController ?? undefined} firmwareVersion={status.info?.version} /> : null
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController} firmwareVersion={status.info?.version} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}
       </main>
-      {connected && screen.kind === "home" && screen.unplugged ? <UnpluggedOverlay /> : null}
+      {connected && screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsDisconnect(installerState) ? <UnpluggedOverlay /> : null}
     </div>
   );
 }

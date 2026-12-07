@@ -3,6 +3,7 @@
 // with `FakePicoboot`.
 import { applyPicked, assertImageMatchesSelection, identifyImageBoard, prepareImage, UpdateError } from "../update/flash";
 import type { UpdateProgress } from "../update/flash";
+import { UPDATE_COPY } from "../home/settings/updateCopy";
 import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";
@@ -38,7 +39,8 @@ export type Held =
   | { source: "latest"; name: string; images: Partial<Record<BoardId, Uf2Image>> };
 
 export type UpdateState =
-  | { kind: "idle"; error?: string; notice?: string }
+  /** `rebooting`: the board was just told to restart and has not come back yet. */
+  | { kind: "idle"; error?: string; notice?: string; rebooting?: boolean }
   | { kind: "ready"; name: string; image: Uf2Image; error?: string }
   /** Fetching and checking the latest release; the board has not been touched. */
   | { kind: "downloading"; version: string }
@@ -64,6 +66,16 @@ export type UpdateState =
       inBootsel: boolean;
       held: Held | null;
     };
+
+/**
+ * True while the board dropping off the bus is part of the flow, or the card
+ * holds a next step or outcome the user must be able to see and click: the
+ * "unplugged" overlay must stay out of the way.
+ */
+export function expectsDisconnect(s: UpdateState): boolean {
+  if (s.kind === "idle") return s.rebooting === true;
+  return s.kind !== "ready";
+}
 
 export interface UpdateOptions {
   /** Polls for the bootrom after the reset. Tests use tiny values. */
@@ -118,6 +130,19 @@ export class UpdateController {
   reset(): void {
     this.hold(null);
     this.state.set({ kind: "idle" });
+  }
+
+  /**
+   * A session with the running board is ready again: it is no longer in update
+   * mode, so pending prompts are stale and the expected disconnect is over.
+   */
+  boardReturned(): void {
+    const s = this.state.getSnapshot();
+    if (s.kind === "needContinue" || s.kind === "needConfirm" || s.kind === "failed") this.reset();
+    else if (s.kind === "done") {
+      this.hold(null);
+      this.state.set({ kind: "idle", notice: UPDATE_COPY.updated });
+    } else if (s.kind === "idle" && s.rebooting) this.state.set({ kind: "idle", notice: s.notice });
   }
 
   // The three entry points. With `latest` the hosted release (every board's
@@ -253,7 +278,7 @@ export class UpdateController {
       await client.begin();
       await client.rebootToFlash();
       this.hold(null);
-      this.state.set({ kind: "idle", notice: "The board was restarted without changes." });
+      this.state.set({ kind: "idle", notice: "The board was restarted without changes.", rebooting: true });
     } catch (e) {
       this.fail(`Could not restart the board: ${String(e)}`, false, "other", true);
     } finally {
