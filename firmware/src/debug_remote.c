@@ -506,13 +506,14 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_prio_publish(
                         5,
                         "micd sof=%lu ma=%lu mu=%lu l1=%lu l2=%lu gx=%lu p17=%lu fs=%lu "
-                        "uf=%lu un=%lu ug=%lu",
+                        "uf=%lu un=%lu ug=%lu il=%lu af=%lu",
                         (unsigned long)mic.sof_open,
                         (unsigned long)mic.sof_miss_avail, (unsigned long)mic.sof_miss_unavail,
                         (unsigned long)mic.gap_late, (unsigned long)mic.gap_late2,
                         (unsigned long)mic.gap_max_us, (unsigned long)mic.pkt17,
                         (unsigned long)mic.fast_skips, (unsigned long)mic.unarmed_with_fs,
-                        (unsigned long)mic.unarmed_no_fs, (unsigned long)mic.unarmed_gap_us
+                        (unsigned long)mic.unarmed_no_fs, (unsigned long)mic.unarmed_gap_us,
+                        (unsigned long)mic.isr_loads, (unsigned long)mic.arm_fail
                     );
                 } else if (strcmp(s_line, "MEDIA PLAYPAUSE") == 0) {
                     // Bead pico-link-47z.2 (T2): exercises the USB HID half
