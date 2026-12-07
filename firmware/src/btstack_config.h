@@ -27,7 +27,14 @@
 
 #define ENABLE_CLASSIC
 #define ENABLE_LOG_ERROR
+// BTstack log_info is ~170 lines/s while an RFCOMM channel is starved of
+// outgoing credits (hfp_ag.c:2362 alone produced 71187 lines in 7 minutes on
+// 2026-12-07), which overruns the CDC log ring and garbles the firmware's own
+// diagnostics. -DPL_BTSTACK_QUIET=1 silences log_info only; the default is
+// unchanged, so images built without it (including Pimoroni) are unaffected.
+#if !defined(PL_BTSTACK_QUIET) || !PL_BTSTACK_QUIET
 #define ENABLE_LOG_INFO
+#endif
 // hci_dump_embedded_stdout.c (linked unconditionally by pico_btstack_base)
 // hard-errors at compile time without this.
 #define ENABLE_PRINTF_HEXDUMP

@@ -63,12 +63,21 @@ static void try_open(void) {
     }
 }
 
+// The full standard AG indicator set, in BTstack hfp_ag_demo's order. The
+// previous 4-entry subset (service/call/callsetup/callheld) is a legal +CIND
+// list, but a HF looking up battchg/signal/roam by name finds nothing; the
+// 2026-12-07 round saw the headset stop after AT+CIND? and never send AT+CMER,
+// so the AG stayed in HFP_W4_ENABLE_INDICATORS_STATUS_UPDATE and never
+// established the SLC. Cheap to test, and harmless if it is not the cause.
 static const hfp_ag_indicator_t s_ag_indicators[] = {
     // index, name, min, max, status, mandatory, enabled, status_changed
     {1, "service", 0, 1, 1, 0, 0, 0},
     {2, "call", 0, 1, 0, 1, 1, 0},
     {3, "callsetup", 0, 3, 0, 1, 1, 0},
-    {4, "callheld", 0, 2, 0, 1, 1, 0},
+    {4, "battchg", 0, 5, 3, 0, 0, 0},
+    {5, "signal", 0, 5, 5, 0, 1, 0},
+    {6, "roam", 0, 1, 0, 0, 1, 0},
+    {7, "callheld", 0, 2, 0, 1, 1, 0},
 };
 static const hfp_generic_status_indicator_t s_hf_indicators[] = {
     {PL_HFP_HF_INDICATOR_BATTERY, 1},
@@ -99,7 +108,6 @@ static void report(const char *src, unsigned raw, uint8_t percent) {
 
 static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
-    (void)size;
     if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_HFP_META) {
         return;
     }
@@ -139,12 +147,19 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             break;
         }
         case HFP_SUBEVENT_APPLE_BATTERY_LEVEL: {
-            uint8_t level = hfp_subevent_apple_battery_level_get_battery_level(packet);
-            if (!s_line_has_battery) {
-                pl_log("hfp_batt: IPHONEACCEV without battery key; stale level %u ignored\r\n", level);
+            // NOT hfp_subevent_apple_battery_level_get_battery_level(): that
+            // accessor reads past the end of what BTstack 1.6.2 emits. See
+            // pl_hfp_batt_apple_event_level().
+            uint16_t raw = pl_hfp_batt_apple_event_level(packet, size);
+            if (raw == PL_HFP_APPLE_LEVEL_ABSENT) {
+                pl_log("hfp_batt: IPHONEACCEV event too short (size=%u) ignored\r\n", (unsigned)size);
                 break;
             }
-            report("IPHONEACCEV", level, pl_hfp_batt_decode_apple(level));
+            if (!s_line_has_battery) {
+                pl_log("hfp_batt: IPHONEACCEV without battery key; stale level %u ignored\r\n", (unsigned)raw);
+                break;
+            }
+            report("IPHONEACCEV", raw, pl_hfp_batt_decode_apple((uint8_t)raw));
             break;
         }
         case HFP_SUBEVENT_AT_MESSAGE_RECEIVED:

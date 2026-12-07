@@ -390,6 +390,16 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+# Bead pico-link-6cd0.7 (2026-12-07 hardware round). BTstack log_info drowns the
+# CDC log ring whenever an RFCOMM channel runs out of outgoing credits:
+# hfp_ag.c:2362 alone emitted 71187 lines in 7 minutes, garbling the firmware's
+# own diagnostics in exactly the window being measured. Keeps ENABLE_LOG_ERROR.
+# OFF by default, so images built without it (including Pimoroni) are unchanged.
+option(PL_BTSTACK_QUIET "Silence BTstack log_info, keeping log_error (diagnostic builds)" OFF)
+if(PL_BTSTACK_QUIET)
+    target_compile_definitions(pico_link PRIVATE PL_BTSTACK_QUIET=1)
+endif()
+
 # Bead pico-link-24wp.9: PSRAM hardware bring-up test hook (design
 # .planning/design/2026-12-06-psram-bringup.md T2-T4). OFF in normal builds;
 # adds the "PSRAM TEST|BENCH|FLASH|STRESS" console commands, so it needs the

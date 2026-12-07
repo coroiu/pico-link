@@ -27,6 +27,27 @@ static inline uint8_t pl_hfp_batt_decode_apple(uint8_t level) {
     return (uint8_t)((level + 1u) * 10u);
 }
 
+// Locate the raw level byte in an HFP_SUBEVENT_APPLE_BATTERY_LEVEL event.
+//
+// BTstack 1.6.2 hfp_ag_emit_apple_accessory_state() (classic/hfp_ag.c:911)
+// emits a 4-byte event -- [HCI_EVENT_HFP_META, len=2, subevent, level] -- with
+// NO acl_handle field, while the generated accessor
+// hfp_subevent_apple_battery_level_get_battery_level() (btstack_event.h:7909)
+// reads event[5], i.e. two bytes PAST the end of the emitted event. Using the
+// documented accessor therefore yields uninitialised stack, which is why a real
+// AT+IPHONEACCEV=1,1,0 from the headset decoded to a junk level and was
+// discarded as out-of-range instead of becoming 10%.
+//
+// Decode via the event's own HCI parameter-length byte so this keeps working if
+// BTstack is later fixed to emit the documented 6-byte layout.
+#define PL_HFP_APPLE_LEVEL_ABSENT 0xFFFFu
+static inline uint16_t pl_hfp_batt_apple_event_level(const uint8_t *packet, uint16_t size) {
+    if (packet == 0 || size < 4u) return PL_HFP_APPLE_LEVEL_ABSENT;
+    if (packet[1] == 2u) return packet[3];  // BTstack 1.6.2: no acl_handle
+    if (size >= 6u) return packet[5];       // documented layout
+    return PL_HFP_APPLE_LEVEL_ABSENT;
+}
+
 // Earbud-pair rule if a source ever reports separate values: show the
 // LOWEST known one (the one that dies first); 0xFF = absent/case = ignored.
 static inline uint8_t pl_hfp_batt_lowest(uint8_t a, uint8_t b) {

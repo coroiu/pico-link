@@ -28,6 +28,24 @@ int main(void) {
     CHECK(!pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=1,2,0"));
     CHECK(!pl_hfp_batt_line_has_apple_battery("AT+IPHONEACCEV=1,11,0"));
     CHECK(!pl_hfp_batt_line_has_apple_battery("AT+XAPL=ab-cd-01,6"));
+
+    // HFP_SUBEVENT_APPLE_BATTERY_LEVEL event layout. BTstack 1.6.2 emits the
+    // 4-byte form with the level at [3] and no acl_handle; the generated
+    // accessor reads [5], past the end. Both layouts must decode.
+    {
+        const uint8_t btstack_162[4] = {0xFC, 0x02, 0x3C, 7};       // len=2
+        const uint8_t documented[6] = {0xFC, 0x04, 0x3C, 0x11, 0x00, 7}; // len=4
+        const uint8_t truncated[3] = {0xFC, 0x02, 0x3C};
+        CHECK(pl_hfp_batt_apple_event_level(btstack_162, 4) == 7);
+        CHECK(pl_hfp_batt_apple_event_level(documented, 6) == 7);
+        CHECK(pl_hfp_batt_apple_event_level(truncated, 3) == PL_HFP_APPLE_LEVEL_ABSENT);
+        CHECK(pl_hfp_batt_apple_event_level(0, 4) == PL_HFP_APPLE_LEVEL_ABSENT);
+        // The real failing capture: AT+IPHONEACCEV=1,1,0 -> raw 0 -> 10%.
+        const uint8_t zero_level[4] = {0xFC, 0x02, 0x3C, 0};
+        CHECK(pl_hfp_batt_apple_event_level(zero_level, 4) == 0);
+        CHECK(pl_hfp_batt_decode_apple(
+                  (uint8_t)pl_hfp_batt_apple_event_level(zero_level, 4)) == 10);
+    }
     CHECK(pl_hfp_batt_may_retry(0) && pl_hfp_batt_may_retry(2) && !pl_hfp_batt_may_retry(3));
     printf("ok: %d checks\n", g_checks);
     return 0;
