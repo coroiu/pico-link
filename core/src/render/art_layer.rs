@@ -1,0 +1,512 @@
+//! The album-art layer and its line compositor (bead `pico-link-x6pg.2`;
+//! design `.planning/design/2026-12-07-art-18bit.md` section 2).
+//!
+//! The RGB565 framebuffer stays the UI layer. The art is a separate layer: a
+//! rectangle on the panel, borrowed pixels and a per-row keep (darkening)
+//! factor. One compositor produces both outputs:
+//!
+//! - [`ArtLayer::compose_565`] writes the darkened, dithered art into the
+//!   framebuffer's art rect (565-only panels, and the default);
+//! - [`ArtLayer::compose_rows666`] produces 3-byte panel rows, taking art
+//!   wherever the framebuffer holds [`ART_KEY`] and UI everywhere else.
+//!
+//! Darkening happens at source precision *before* quantising, and the dither
+//! is ordered: a pure function of (panel x, panel y, value), so a partial
+//! repaint reproduces the full-frame pixels bit for bit. Platform-free: the
+//! caller owns the output buffer and everything below it.
+
+// Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
+#![allow(clippy::many_single_char_names)]
+
+use super::idle_art::cover_keep;
+use super::idle_view::IdleArt;
+
+/// Framebuffer value meaning "the art shows here". Meaningful only inside the
+/// art rect, and only when the panel takes 18-bit art. No theme colour may
+/// equal it (unit-tested below).
+pub const ART_KEY: u16 = 0xF81F;
+
+/// Side of the square, tiling dither threshold matrix.
+const DITHER_SIDE: usize = 8;
+
+/// Ordered-dither thresholds, uniformly spread over `0..=255`, row-major. Only
+/// this table and [`DITHER_SIDE`] define the pattern: to swap it (e.g. for a
+/// 16x16 blue-noise tile) replace both, keeping the thresholds uniform in
+/// `0..=255`. This one is 8x8 Bayer times 4.
+#[rustfmt::skip]
+const DITHER: [u8; DITHER_SIDE * DITHER_SIDE] = [
+      0, 128,  32, 160,   8, 136,  40, 168,
+    192,  64, 224,  96, 200,  72, 232, 104,
+     48, 176,  16, 144,  56, 184,  24, 152,
+    240, 112, 208,  80, 248, 120, 216,  88,
+     12, 140,  44, 172,   4, 132,  36, 164,
+    204,  76, 236, 108, 196,  68, 228, 100,
+     60, 188,  28, 156,  52, 180,  20, 148,
+    252, 124, 220,  92, 244, 116, 212,  84,
+];
+
+fn dither_row(y: u32) -> &'static [u8] {
+    let r = y as usize % DITHER_SIDE;
+    &DITHER[r * DITHER_SIDE..(r + 1) * DITHER_SIDE]
+}
+
+/// Pixel format of an album image. The discriminants are the protocol's
+/// `art_format` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ArtFormat {
+    /// Native-endian `u16`, as the framebuffer.
+    Rgb565 = 1,
+    /// Bytes R, G, B per pixel.
+    Rgb888 = 2,
+}
+
+impl ArtFormat {
+    #[must_use]
+    pub const fn bytes_per_pixel(self) -> usize {
+        match self {
+            Self::Rgb565 => 2,
+            Self::Rgb888 => 3,
+        }
+    }
+}
+
+/// Borrowed image pixels, row-major, no padding.
+#[derive(Debug, Clone, Copy)]
+pub enum ArtPixels<'a> {
+    Rgb565(&'a [u16]),
+    Rgb888(&'a [u8]),
+}
+
+impl ArtPixels<'_> {
+    #[must_use]
+    pub const fn format(&self) -> ArtFormat {
+        match self {
+            Self::Rgb565(_) => ArtFormat::Rgb565,
+            Self::Rgb888(_) => ArtFormat::Rgb888,
+        }
+    }
+
+    /// Whether the slice holds exactly `count` pixels.
+    #[must_use]
+    pub fn holds(&self, count: usize) -> bool {
+        match self {
+            Self::Rgb565(p) => p.len() == count,
+            Self::Rgb888(p) => Some(p.len()) == count.checked_mul(3),
+        }
+    }
+}
+
+/// How much of the art's brightness a row keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Keep {
+    All,
+    Half,
+    Quarter,
+    Eighth,
+}
+
+impl Keep {
+    /// The factor is `1 / 2^shift`.
+    pub(super) const fn shift(self) -> u32 {
+        match self {
+            Self::All => 0,
+            Self::Half => 1,
+            Self::Quarter => 2,
+            Self::Eighth => 3,
+        }
+    }
+}
+
+/// The per-row keep factors of a layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeepProfile {
+    /// Split: the tile is never darkened.
+    Full,
+    /// Cover: text band with soft edge; `dim` halves the art above it (paused).
+    Cover { dim: bool },
+}
+
+impl KeepProfile {
+    fn keep(self, panel_y: u32) -> Keep {
+        match self {
+            Self::Full => Keep::All,
+            Self::Cover { dim } => cover_keep(panel_y, dim),
+        }
+    }
+}
+
+/// Where the art sits on the panel and how its rows are darkened. Holds no
+/// pixels, so it can outlive the render call that decided it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArtPlacement {
+    pub(super) x: u32,
+    pub(super) y: u32,
+    pub(super) w: u32,
+    pub(super) h: u32,
+    pub(super) keep: KeepProfile,
+}
+
+impl ArtPlacement {
+    /// First panel row of the art.
+    #[must_use]
+    pub const fn top(&self) -> u32 {
+        self.y
+    }
+
+    /// Number of panel rows the art covers.
+    #[must_use]
+    pub const fn rows(&self) -> u32 {
+        self.h
+    }
+}
+
+/// One frame's art layer: a placement plus the borrowed image.
+#[derive(Debug, Clone, Copy)]
+pub struct ArtLayer<'a> {
+    placement: ArtPlacement,
+    pixels: ArtPixels<'a>,
+}
+
+/// Quantises one channel to `bits` bits after keeping `1 / 2^shift` of it. `q`
+/// is the channel on the 8-bit scale; the three extra fraction bits make the
+/// darkening exact for every `shift <= 3`. A value already on the output grid
+/// at `shift == 0` passes through unchanged for any threshold.
+#[inline]
+fn quantise(q: u32, shift: u32, bits: u32, threshold: u8) -> u32 {
+    let frac = 11 - bits;
+    let t = u32::from(threshold) >> (8 - frac);
+    (((q << (3 - shift)) + t) >> frac).min((1 << bits) - 1)
+}
+
+#[inline]
+fn split565(p: u16) -> (u32, u32, u32) {
+    let p = u32::from(p);
+    (p >> 11, (p >> 5) & 0x3F, p & 0x1F)
+}
+
+/// 5 to 6 bits by bit replication, as the panel widens 16-bit writes.
+#[inline]
+const fn widen5(v: u32) -> u32 {
+    (v << 1) | (v >> 4)
+}
+
+#[inline]
+fn pack565(q: [u32; 3], shift: u32, threshold: u8) -> u16 {
+    let r = quantise(q[0], shift, 5, threshold);
+    let g = quantise(q[1], shift, 6, threshold);
+    let b = quantise(q[2], shift, 5, threshold);
+    ((r << 11) | (g << 5) | b) as u16
+}
+
+#[inline]
+fn pack666(q: [u32; 3], shift: u32, threshold: u8, out: &mut [u8]) {
+    for (o, c) in out.iter_mut().zip(q) {
+        *o = (quantise(c, shift, 6, threshold) << 2) as u8;
+    }
+}
+
+/// A UI pixel as the panel itself would store a 16-bit write.
+#[inline]
+fn expand666(p: u16, out: &mut [u8]) {
+    let (r, g, b) = split565(p);
+    out[0] = (widen5(r) << 2) as u8;
+    out[1] = (g << 2) as u8;
+    out[2] = (widen5(b) << 2) as u8;
+}
+
+impl<'a> ArtLayer<'a> {
+    /// `None` when the image does not match the placement's size.
+    #[must_use]
+    pub fn new(placement: ArtPlacement, art: &IdleArt<'a>) -> Option<Self> {
+        let fits = u32::from(art.w) == placement.w && u32::from(art.h) == placement.h && art.pixels.holds((placement.w * placement.h) as usize);
+        fits.then_some(Self { placement, pixels: art.pixels })
+    }
+
+    #[must_use]
+    pub const fn placement(&self) -> ArtPlacement {
+        self.placement
+    }
+
+    /// Writes the darkened, dithered art into rows `y0..y1` of a 565
+    /// framebuffer `width` pixels wide. Pixels outside the art rect are left
+    /// alone.
+    pub(super) fn compose_565(&self, fb: &mut [u16], width: u32, y0: u32, y1: u32) {
+        let p = self.placement;
+        let (w, aw) = (width as usize, p.w as usize);
+        for y in y0.max(p.y)..y1.min(p.y + p.h) {
+            let at = y as usize * w + p.x as usize;
+            let Some(out) = fb.get_mut(at..at + aw) else { return };
+            let src = (y - p.y) as usize * aw;
+            let shift = p.keep.keep(y).shift();
+            let thresholds = dither_row(y);
+            let columns = out.iter_mut().zip(thresholds.iter().cycle().skip(p.x as usize % DITHER_SIDE));
+            match self.pixels {
+                // Undarkened 565 art is already on the output grid.
+                ArtPixels::Rgb565(px) if shift == 0 => out.copy_from_slice(&px[src..src + aw]),
+                ArtPixels::Rgb565(px) => {
+                    for ((o, &t), &s) in columns.zip(&px[src..src + aw]) {
+                        let (r, g, b) = split565(s);
+                        *o = pack565([r << 3, g << 2, b << 3], shift, t);
+                    }
+                }
+                ArtPixels::Rgb888(px) => {
+                    for ((o, &t), s) in columns.zip(px[3 * src..3 * (src + aw)].chunks_exact(3)) {
+                        *o = pack565([s[0].into(), s[1].into(), s[2].into()], shift, t);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fills `rows` panel rows starting at `y0` as 3 bytes per pixel (R, G, B,
+    /// six significant bits in D7..D2) from the framebuffer `fb` (`width`
+    /// pixels per row): art where `fb` holds [`ART_KEY`] inside the art rect,
+    /// the UI pixel otherwise. Returns the bytes written, or 0 if `out` is too
+    /// small or the rows are not inside `fb`.
+    pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        let p = self.placement;
+        let w = width as usize;
+        let len = (rows as usize).saturating_mul(w);
+        let start = (y0 as usize).saturating_mul(w);
+        let (Some(src), Some(out)) = (fb.get(start..start.saturating_add(len)), out.get_mut(..len.saturating_mul(3))) else {
+            return 0;
+        };
+        if len == 0 {
+            return 0;
+        }
+        for (row, (ui, out)) in src.chunks_exact(w).zip(out.chunks_exact_mut(3 * w)).enumerate() {
+            let y = y0 + row as u32;
+            for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
+                expand666(s, o);
+            }
+            if y < p.y || y >= p.y + p.h || (p.x + p.w) as usize > w {
+                continue;
+            }
+            let (x, aw) = (p.x as usize, p.w as usize);
+            let art_at = (y - p.y) as usize * aw;
+            let shift = p.keep.keep(y).shift();
+            let thresholds = dither_row(y);
+            let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
+            match self.pixels {
+                ArtPixels::Rgb565(px) => {
+                    for (((&u, o), &t), &s) in columns.zip(&px[art_at..art_at + aw]) {
+                        if u == ART_KEY {
+                            let (r, g, b) = split565(s);
+                            pack666([widen5(r) << 2, g << 2, widen5(b) << 2], shift, t, o);
+                        }
+                    }
+                }
+                ArtPixels::Rgb888(px) => {
+                    for (((&u, o), &t), s) in columns.zip(px[3 * art_at..3 * (art_at + aw)].chunks_exact(3)) {
+                        if u == ART_KEY {
+                            pack666([s[0].into(), s[1].into(), s[2].into()], shift, t, o);
+                        }
+                    }
+                }
+            }
+        }
+        len * 3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::BTreeSet;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    const W: u32 = 320;
+    const H: u32 = 240;
+    const N: usize = (W * H) as usize;
+
+    fn cover(dim: bool) -> ArtPlacement {
+        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim } }
+    }
+
+    fn layer(placement: ArtPlacement, pixels: ArtPixels<'_>) -> ArtLayer<'_> {
+        ArtLayer::new(placement, &IdleArt { pixels, w: placement.w as u16, h: placement.h as u16, generation: 1 }).expect("sizes match")
+    }
+
+    fn noise565(n: usize) -> Vec<u16> {
+        (0..n).map(|i| (i.wrapping_mul(2_654_435_761) >> 7) as u16).collect()
+    }
+
+    fn noise888(n: usize) -> Vec<u8> {
+        (0..n * 3).map(|i| (i.wrapping_mul(2_654_435_761) >> 11) as u8).collect()
+    }
+
+    fn full666(l: &ArtLayer<'_>, fb: &[u16]) -> Vec<u8> {
+        let mut out = vec![0u8; fb.len() * 3];
+        assert_eq!(l.compose_rows666(fb, W, 0, H, &mut out), out.len());
+        out
+    }
+
+    #[test]
+    fn no_theme_colour_is_the_key_colour() {
+        // Read the palette from the source so a newly added colour is covered.
+        let src = include_str!("theme.rs");
+        let mut seen = 0;
+        for tail in src.split("Rgb565::new(").skip(1) {
+            let mut n = tail.split(')').next().unwrap().split(',').map(|v| v.trim().parse::<u16>().expect("literal channel"));
+            let (r, g, b) = (n.next().unwrap(), n.next().unwrap(), n.next().unwrap());
+            assert_ne!((r << 11) | (g << 5) | b, ART_KEY, "theme colour ({r}, {g}, {b}) collides with ART_KEY");
+            seen += 1;
+        }
+        assert!(seen >= 14, "palette not found in theme.rs ({seen})");
+        assert!(!src.contains("Rgb565::MAGENTA") && !src.contains("CSS_"), "named colours would escape this check");
+    }
+
+    #[test]
+    fn dither_thresholds_are_uniform_at_every_depth_used() {
+        for drop in [2, 3] {
+            let mut count = vec![0usize; 256 >> drop];
+            for &t in &DITHER {
+                count[usize::from(t >> drop)] += 1;
+            }
+            assert!(count.iter().all(|&c| c == DITHER.len() / count.len()), "{count:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_on_the_output_grid_is_untouched_when_not_darkened() {
+        for &t in &DITHER {
+            for v in 0..32 {
+                assert_eq!(quantise(v << 3, 0, 5, t), v);
+            }
+            for v in 0..64 {
+                assert_eq!(quantise(v << 2, 0, 6, t), v, "888 pre-dithered to 6 bits passes through");
+            }
+        }
+    }
+
+    #[test]
+    fn partial_composes_equal_the_same_rows_of_a_full_compose() {
+        let (p5, p8) = (noise565(N), noise888(N));
+        let mut ui = vec![ART_KEY; N];
+        ui[210 * W as usize..211 * W as usize].fill(0x1234);
+        for pixels in [ArtPixels::Rgb565(&p5), ArtPixels::Rgb888(&p8)] {
+            let l = layer(cover(false), pixels);
+            let full = full666(&l, &ui);
+            let mut part = vec![0u8; 23 * W as usize * 3];
+            assert_eq!(l.compose_rows666(&ui, W, 207, 23, &mut part), part.len());
+            assert_eq!(part, full[207 * W as usize * 3..230 * W as usize * 3]);
+
+            let mut whole = vec![0u16; N];
+            l.compose_565(&mut whole, W, 0, H);
+            let mut band = vec![0u16; N];
+            l.compose_565(&mut band, W, 207, 230);
+            let rows = 207 * W as usize..230 * W as usize;
+            assert_eq!(band[rows.clone()], whole[rows]);
+            assert!(band[..207 * W as usize].iter().all(|&p| p == 0));
+        }
+    }
+
+    #[test]
+    fn keep_factors_follow_the_cover_rows() {
+        let l = |dim| cover(dim).keep;
+        for (y, playing, paused) in [(0, Keep::All, Keep::Half), (155, Keep::All, Keep::Half), (156, Keep::Half, Keep::Half), (158, Keep::Half, Keep::Half), (159, Keep::Quarter, Keep::Quarter), (161, Keep::Quarter, Keep::Quarter), (162, Keep::Eighth, Keep::Eighth), (239, Keep::Eighth, Keep::Eighth)] {
+            assert_eq!((l(false).keep(y), l(true).keep(y)), (playing, paused), "row {y}");
+        }
+        assert_eq!(KeepProfile::Full.keep(200), Keep::All);
+    }
+
+    /// Per-channel sums over one dither tile at the top-left of row 200.
+    fn tile<T: Copy>(f: impl Fn(usize, usize) -> T) -> Vec<T> {
+        (200..200 + DITHER_SIDE).flat_map(|y| (0..DITHER_SIDE).map(move |x| (x, y))).map(|(x, y)| f(x, y)).collect()
+    }
+
+    /// The `pico-link-2gaa` regression: darkening to 1/8 must not turn a grey
+    /// ramp into coloured steps.
+    #[test]
+    fn darkened_greys_stay_neutral_with_equal_level_counts() {
+        let ui = vec![ART_KEY; N];
+        let mut levels: [BTreeSet<u8>; 3] = Default::default();
+        for v in 0..=255u8 {
+            let px = vec![v; N * 3];
+            let l = layer(cover(false), ArtPixels::Rgb888(&px));
+            let out = full666(&l, &ui);
+            let t = tile(|x, y| {
+                let i = (y * W as usize + x) * 3;
+                [out[i], out[i + 1], out[i + 2]]
+            });
+            for p in &t {
+                assert!(p[0] == p[1] && p[1] == p[2], "666 grey {v} is tinted: {p:?}");
+                for c in 0..3 {
+                    levels[c].insert(p[c]);
+                }
+            }
+
+            let mut fb = vec![0u16; N];
+            l.compose_565(&mut fb, W, 0, H);
+            let sums = tile(|x, y| split565(fb[y * W as usize + x])).iter().fold((0, 0, 0), |s, p| (s.0 + p.0 * 8, s.1 + p.1 * 4, s.2 + p.2 * 8));
+            // The tile mean is exactly v/8 in every channel.
+            let want = u32::from(v) * 8;
+            assert_eq!(sums, (want, want, want), "565 grey {v}");
+        }
+        assert_eq!(levels[0].len(), levels[1].len());
+        assert_eq!(levels[1].len(), levels[2].len());
+        assert!(levels[0].len() >= 9, "{}", levels[0].len());
+    }
+
+    #[test]
+    fn darkening_never_leaks_across_channels() {
+        let ui = vec![ART_KEY; N];
+        for (c, colour) in [0xF800u16, 0x07E0, 0x001F].into_iter().enumerate() {
+            let px = vec![colour; N];
+            let l = layer(cover(true), ArtPixels::Rgb565(&px));
+            let out = full666(&l, &ui);
+            assert!(out.chunks_exact(3).all(|p| (0..3).all(|i| i == c || p[i] == 0)));
+            let mut fb = vec![0u16; N];
+            l.compose_565(&mut fb, W, 0, H);
+            assert!(fb.iter().all(|&p| p & !colour == 0));
+        }
+    }
+
+    #[test]
+    fn rows666_takes_art_at_the_key_and_ui_elsewhere() {
+        let placement = ArtPlacement { x: 12, y: 12, w: 160, h: 160, keep: KeepProfile::Full };
+        let px5 = vec![0xFFFFu16; 160 * 160];
+        let px8: Vec<u8> = [0x40u8, 0x80, 0xC0].repeat(160 * 160);
+        let mut ui = vec![0x0841u16; N];
+        let at = |x: usize, y: usize| y * W as usize + x;
+        for y in 12..172 {
+            ui[at(12, y)..at(172, y)].fill(ART_KEY);
+        }
+        ui[at(20, 20)] = 0xF800; // UI over art
+        ui[at(300, 20)] = ART_KEY; // outside the art rect the key is just a colour
+        for (pixels, art) in [(ArtPixels::Rgb565(&px5), [252, 252, 252]), (ArtPixels::Rgb888(&px8), [0x40, 0x80, 0xC0])] {
+            let out = full666(&layer(placement, pixels), &ui);
+            let got = |x: usize, y: usize| [out[at(x, y) * 3], out[at(x, y) * 3 + 1], out[at(x, y) * 3 + 2]];
+            assert_eq!(got(12, 12), art);
+            assert_eq!(got(171, 171), art);
+            assert_eq!(got(20, 20), [252, 0, 0]);
+            assert_eq!(got(300, 20), [252, 0, 252]);
+            assert_eq!(got(11, 100), [8, 8, 8]);
+            assert_eq!(got(172, 100), [8, 8, 8]);
+        }
+    }
+
+    #[test]
+    fn rows666_refuses_a_short_buffer_or_rows_off_the_panel() {
+        let px = noise565(N);
+        let l = layer(cover(false), ArtPixels::Rgb565(&px));
+        let ui = vec![ART_KEY; N];
+        let mut out = vec![0u8; 8 * W as usize * 3];
+        assert_eq!(l.compose_rows666(&ui, W, 0, 8, &mut out[1..]), 0);
+        assert_eq!(l.compose_rows666(&ui, W, 236, 8, &mut out), 0);
+        assert_eq!(l.compose_rows666(&ui, W, u32::MAX, 8, &mut out), 0);
+        assert_eq!(l.compose_rows666(&ui, W, 232, 8, &mut out), out.len());
+    }
+
+    #[test]
+    fn a_wrong_size_or_short_image_makes_no_layer() {
+        let px = noise888(N);
+        let art = |pixels, w| IdleArt { pixels, w, h: 240, generation: 1 };
+        assert!(ArtLayer::new(cover(false), &art(ArtPixels::Rgb888(&px[1..]), 320)).is_none());
+        assert!(ArtLayer::new(cover(false), &art(ArtPixels::Rgb888(&px), 240)).is_none());
+        assert!(ArtLayer::new(cover(false), &art(ArtPixels::Rgb888(&px), 320)).is_some());
+        assert_eq!((ArtPixels::Rgb888(&px).format(), ArtFormat::Rgb888.bytes_per_pixel()), (ArtFormat::Rgb888, 3));
+    }
+}

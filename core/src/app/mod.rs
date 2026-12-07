@@ -215,6 +215,12 @@ pub struct App {
     /// Whether the board can hold album art (C: PSRAM up). Off keeps the
     /// idle view on the text layout and the wanted art size at none.
     np_art_capable: bool,
+    /// Whether the panel takes 18-bit art next to RGB565 UI. Off (the
+    /// default) composes the art into the framebuffer.
+    panel_art666: bool,
+    /// The art layer's placement in the last idle frame, when that frame left
+    /// key pixels for a blit-time compositor.
+    idle_art_placement: Option<crate::render::art_layer::ArtPlacement>,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -468,6 +474,8 @@ impl App {
             idle_view_active: false,
             idle_view_keys: None,
             np_art_capable: false,
+            panel_art666: false,
+            idle_art_placement: None,
             cushion_policy,
             abr_floor,
             presets,
@@ -1283,6 +1291,7 @@ impl App {
         }
         self.idle_view_active = active;
         self.idle_view_keys = None;
+        self.idle_art_placement = None;
         self.dirty = true;
         if !active {
             self.navigator.force_full_damage();
@@ -1319,6 +1328,25 @@ impl App {
         }
     }
 
+    /// The panel accepts 18-bit (RGB666) art mixed with RGB565 UI. When set,
+    /// a frame with art leaves key pixels in the framebuffer and
+    /// [`Self::idle_art_layer`] must be composed over them.
+    pub fn set_panel_art666(&mut self, capable: bool) {
+        if capable != self.panel_art666 {
+            self.panel_art666 = capable;
+            self.idle_view_keys = None;
+            self.idle_art_placement = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The art layer of the frame just rendered, given the same art. `None`
+    /// when the framebuffer is complete by itself.
+    #[must_use]
+    pub fn idle_art_layer<'a>(&self, art: Option<crate::render::idle_view::IdleArt<'a>>) -> Option<crate::render::art_layer::ArtLayer<'a>> {
+        crate::render::art_layer::ArtLayer::new(self.idle_art_placement?, &art?)
+    }
+
     /// The one art size the active view wants (Cover: the whole panel; Split:
     /// 160x160), or `None` for no art (ALBUM ART Off, or not art-capable).
     /// The FFI feeds this to `NowPlaying::set_art_wanted` every tick.
@@ -1349,6 +1377,7 @@ impl App {
             playing: np.play_state() == crate::app::now_playing::PlayState::Playing,
             muted: model.volume.is_some_and(|v| v.muted),
             progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
+            art666: self.panel_art666,
         })
     }
 
@@ -1366,6 +1395,10 @@ impl App {
     fn render_idle_view(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         let now = Instant::from_micros(self.now_us);
         let content = self.idle_view_content(now);
+        self.idle_art_placement = content
+            .as_ref()
+            .and_then(|c| c.art_layer(self.framebuffer.width(), self.framebuffer.height(), art.as_ref()))
+            .map(|l| l.placement());
         let damage = if let Some(content) = &content {
             let (keys, damage) = content.render(&mut self.framebuffer, art.as_ref(), self.idle_view_keys).expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);

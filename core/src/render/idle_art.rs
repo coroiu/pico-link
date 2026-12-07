@@ -7,6 +7,11 @@
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
+//! The art itself is drawn through [`art_layer`](super::art_layer): either
+//! composed (darkened, then ordered-dithered) into the RGB565 framebuffer, or,
+//! on an 18-bit panel, left as the key colour for the blit-time compositor.
+//! The no-art field is plain UI and is darkened in place.
+//!
 //! Repaint classes: art key -> whole panel (PSRAM copy, one pass per row);
 //! band key -> Cover rows 156.. only; progress key -> rows 207..230 (Cover) or
 //! the strip under the art (Split). There is no separate band *cache*: the
@@ -24,6 +29,7 @@ use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, Triangle}
 use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
+use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
 use super::idle_view::{
@@ -44,36 +50,29 @@ const COVER_PROGRESS_ROWS: u32 = 23;
 const COVER_BAR_Y: i32 = 211;
 const COVER_TIMES_Y: i32 = 217;
 const SPLIT_ART: u32 = 160;
-const SPLIT_ART_Y: i32 = 12;
+const SPLIT_ART_Y: u32 = 12;
 const SPLIT_TITLE_Y: i32 = 180;
 const SPLIT_ARTIST_Y: i32 = 199;
 const SPLIT_WIDE_TEXT_X: i32 = 188;
 const SEED_PROGRESS_ART: u64 = 75;
 
-/// Darkening applied to a row of packed RGB565 pixels.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Keep {
-    All,
-    Half,
-    Quarter,
-    Eighth,
-}
-
+/// Darkens the no-art field's packed RGB565 pixels (never art: that goes
+/// through the dithering compositor).
 fn darken(row: &mut [u16], keep: Keep) {
     // Shift-and-mask on the packed pixel (design 3.2): the mask clears the bits
     // that leak across the channel boundaries.
-    let (shift, mask) = match keep {
+    let mask = match keep {
         Keep::All => return,
-        Keep::Half => (1, 0x7BEF),
-        Keep::Quarter => (2, 0x39E7),
-        Keep::Eighth => (3, 0x18E3),
+        Keep::Half => 0x7BEF,
+        Keep::Quarter => 0x39E7,
+        Keep::Eighth => 0x18E3,
     };
     for p in row {
-        *p = (*p >> shift) & mask;
+        *p = (*p >> keep.shift()) & mask;
     }
 }
 
-fn cover_keep(y: u32, dim_art: bool) -> Keep {
+pub(super) fn cover_keep(y: u32, dim_art: bool) -> Keep {
     if y < COVER_BAND_TOP {
         if dim_art {
             Keep::Half
@@ -94,21 +93,33 @@ fn raw(c: Rgb565) -> u16 {
 }
 
 impl IdleViewContent {
+    /// Where this layout puts art on a `w`x`h` panel.
+    fn art_placement(&self, w: u32, h: u32) -> Option<ArtPlacement> {
+        match self.layout {
+            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing } }),
+            IdleLayout::Split => Some(ArtPlacement { x: Self::split_art_x(w), y: SPLIT_ART_Y, w: SPLIT_ART, h: SPLIT_ART, keep: KeepProfile::Full }),
+            IdleLayout::Text => None,
+        }
+    }
+
     /// The art, if it can be drawn in this layout at this panel size.
-    fn usable<'a>(&self, art: Option<&IdleArt<'a>>, w: u32, h: u32) -> Option<IdleArt<'a>> {
-        let a = *art?;
-        let (aw, ah) = match self.layout {
-            IdleLayout::Cover => (w, h),
-            IdleLayout::Split => (SPLIT_ART, SPLIT_ART),
-            IdleLayout::Text => return None,
-        };
-        (u32::from(a.w) == aw && u32::from(a.h) == ah && a.pixels.len() == (aw * ah) as usize).then_some(a)
+    fn usable<'a>(&self, art: Option<&IdleArt<'a>>, w: u32, h: u32) -> Option<ArtLayer<'a>> {
+        ArtLayer::new(self.art_placement(w, h)?, art?)
+    }
+
+    /// The layer a blit-time compositor must lay under this frame's key
+    /// pixels; `None` when the framebuffer is already complete.
+    #[must_use]
+    pub fn art_layer<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>) -> Option<ArtLayer<'a>> {
+        self.usable(art, w, h).filter(|_| self.art666)
     }
 
     pub(super) fn art_keys(&self, w: u32, h: u32, art: Option<&IdleArt<'_>>) -> IdleKeys {
-        let generation = self.usable(art, w, h).map_or(0, |a| u64::from(a.generation) + 1);
+        let usable = self.usable(art, w, h).is_some();
+        let generation = art.filter(|_| usable).map_or(0, |a| u64::from(a.generation) + 1);
         let layout = u64::from(self.layout == IdleLayout::Cover);
         let mut art_key = PaintKey::of(SEED_ART).fold(1 + layout).fold(u64::from(w)).fold(u64::from(h)).fold(generation).fold(u64::from(self.track_id));
+        art_key = art_key.fold(u64::from(usable && self.art666));
         if self.layout == IdleLayout::Cover {
             // Paused dims the whole cover; Split's art never changes with state.
             art_key = art_key.fold(u64::from(self.playing));
@@ -136,6 +147,14 @@ impl IdleViewContent {
 
     fn split_wide(w: u32) -> bool {
         w > 240
+    }
+
+    fn split_art_x(w: u32) -> u32 {
+        if Self::split_wide(w) {
+            MARGIN as u32
+        } else {
+            w.saturating_sub(SPLIT_ART) / 2
+        }
     }
 
     fn split_bar_y(w: u32) -> i32 {
@@ -166,21 +185,24 @@ impl IdleViewContent {
         Ok(())
     }
 
-    /// Fills rows `y0..y1` with the Cover background (art or SURFACE field),
-    /// darkened per row class.
-    fn cover_rows(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, y0: u32, y1: u32) {
-        let w = fb.width() as usize;
-        let h = fb.height();
-        let field = raw(palette::SURFACE);
-        let dim = !self.playing;
+    /// Fills rows `y0..y1` with the Cover background: the art (composed, or
+    /// keyed for an 18-bit panel) or the darkened SURFACE field.
+    fn cover_rows(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>, y0: u32, y1: u32) {
+        let (width, y1) = (fb.width(), y1.min(fb.height()));
+        let w = width as usize;
         let px = fb.as_raw_u16_mut();
-        for y in y0..y1.min(h) {
-            let row = &mut px[y as usize * w..(y as usize + 1) * w];
-            match art {
-                Some(a) => row.copy_from_slice(&a.pixels[y as usize * w..(y as usize + 1) * w]),
-                None => row.fill(field),
+        match art {
+            Some(_) if self.art666 => px[y0 as usize * w..y1 as usize * w].fill(ART_KEY),
+            Some(a) => a.compose_565(px, width, y0, y1),
+            None => {
+                let field = raw(palette::SURFACE);
+                let dim = !self.playing;
+                for y in y0..y1 {
+                    let row = &mut px[y as usize * w..(y as usize + 1) * w];
+                    row.fill(field);
+                    darken(row, cover_keep(y, dim));
+                }
             }
-            darken(row, cover_keep(y, dim));
         }
     }
 
@@ -295,31 +317,32 @@ impl IdleViewContent {
 
     // ----------------------------------------------------------- split
 
-    fn split_full(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<(), Infallible> {
+    fn split_full(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
         let wide = Self::split_wide(w);
-        let art_x = if wide { MARGIN } else { (w as i32 - SPLIT_ART as i32) / 2 };
-        let s = SPLIT_ART as usize;
-        let field = raw(palette::SURFACE);
-        {
-            let px = fb.as_raw_u16_mut();
-            for r in 0..s {
-                let at = (SPLIT_ART_Y as usize + r) * w as usize + art_x as usize;
-                match art {
-                    Some(a) => px[at..at + s].copy_from_slice(&a.pixels[r * s..(r + 1) * s]),
-                    None => px[at..at + s].fill(field),
+        let art_x = Self::split_art_x(w) as i32;
+        let art_origin = Point::new(art_x, SPLIT_ART_Y as i32);
+        match art {
+            Some(a) if !self.art666 => a.compose_565(fb.as_raw_u16_mut(), w, SPLIT_ART_Y, SPLIT_ART_Y + SPLIT_ART),
+            _ => {
+                let fill = if art.is_some() { ART_KEY } else { raw(palette::SURFACE) };
+                let s = SPLIT_ART as usize;
+                let px = fb.as_raw_u16_mut();
+                for r in 0..s {
+                    let at = (SPLIT_ART_Y as usize + r) * w as usize + art_x as usize;
+                    px[at..at + s].fill(fill);
                 }
             }
         }
         if art.is_none() {
-            draw_note(fb, Point::new(art_x + (SPLIT_ART as i32 - 64) / 2, SPLIT_ART_Y + (SPLIT_ART as i32 - 64) / 2), 64)?;
+            draw_note(fb, art_origin + Point::new((SPLIT_ART as i32 - 64) / 2, (SPLIT_ART as i32 - 64) / 2), 64)?;
         }
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         if wide {
             let budget = (w as i32 - SPLIT_WIDE_TEXT_X - MARGIN).max(0) as u32;
             let tf = font::name();
-            let mut y = SPLIT_ART_Y;
+            let mut y = SPLIT_ART_Y as i32;
             for line in wrap(&tf, &self.title, budget, 4) {
                 let _ = tf.render_aligned(line.as_str(), Point::new(SPLIT_WIDE_TEXT_X, y), VerticalPosition::Top, HorizontalAlignment::Left, FontColor::Transparent(color), fb);
                 y += line_pitch(&tf);
@@ -339,7 +362,7 @@ impl IdleViewContent {
                     y += line_pitch(&af);
                 }
             }
-            self.split_muted(fb, w as i32 - MARGIN, SPLIT_ART_Y + SPLIT_ART as i32 - 10, HorizontalAlignment::Right)?;
+            self.split_muted(fb, w as i32 - MARGIN, (SPLIT_ART_Y + SPLIT_ART) as i32 - 10, HorizontalAlignment::Right)?;
         } else {
             let budget = w.saturating_sub(2 * MARGIN as u32);
             let title: String = truncate_to_width(&font::name(), &self.title, budget);
@@ -399,7 +422,17 @@ fn draw_note(fb: &mut FrameBuffer565, origin: Point, s: i32) -> Result<(), Infal
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::art_layer::ArtPixels;
+    use alloc::vec;
     use alloc::vec::Vec;
+
+    /// The compositor's 565 output for the whole cover.
+    fn composed(a: &IdleArt<'_>, playing: bool) -> Vec<u16> {
+        let (w, h) = (u32::from(a.w), u32::from(a.h));
+        let mut out = vec![0u16; (w * h) as usize];
+        content(IdleLayout::Cover, playing).usable(Some(a), w, h).unwrap().compose_565(&mut out, w, 0, h);
+        out
+    }
 
     fn art_px(w: u32, h: u32) -> Vec<u16> {
         (0..w * h).map(|i| (((i % w) * 31 / w) << 11 | ((i / w) * 63 / h) << 5 | ((i % w + i / w) & 31)) as u16 | 0x0841).collect()
@@ -414,24 +447,12 @@ mod tests {
             playing,
             muted: false,
             progress: Some((83_000, 255_000)),
+            art666: false,
         }
     }
 
     fn art(px: &[u16], w: u16, h: u16, generation: u32) -> IdleArt<'_> {
-        IdleArt { pixels: px, w, h, generation }
-    }
-
-    #[test]
-    fn darken_masks_never_leak_across_channels() {
-        for (keep, shift) in [(Keep::Half, 1u32), (Keep::Quarter, 2), (Keep::Eighth, 3)] {
-            for p in [0xFFFFu16, 0xF800, 0x07E0, 0x001F, 0x8410, 0xAAAA, 0x5555] {
-                let mut row = [p];
-                darken(&mut row, keep);
-                let (r, g, b) = (u32::from(p >> 11), u32::from((p >> 5) & 0x3F), u32::from(p & 0x1F));
-                let want = (((r >> shift) << 11) | ((g >> shift) << 5) | (b >> shift)) as u16;
-                assert_eq!(row[0], want, "p={p:#06x} shift={shift}");
-            }
-        }
+        IdleArt { pixels: ArtPixels::Rgb565(px), w, h, generation }
     }
 
     #[test]
@@ -474,9 +495,11 @@ mod tests {
         assert_eq!((dmg.top_left, dmg.size), (Point::zero(), Size::new(240, 240)));
         let at = |fb: &FrameBuffer565, x: usize, y: usize| fb.as_raw_u16()[y * 240 + x];
         assert_eq!(at(&fb, 200, 100), px[100 * 240 + 200], "art above the band is untouched");
-        assert_eq!(at(&fb, 200, 156), (px[156 * 240 + 200] >> 1) & 0x7BEF, "soft edge keep 1/2");
-        assert_eq!(at(&fb, 200, 160), (px[160 * 240 + 200] >> 2) & 0x39E7, "soft edge keep 1/4");
-        assert_eq!(at(&fb, 235, 200), (px[200 * 240 + 235] >> 3) & 0x18E3, "band keep 1/8");
+        let want = composed(&a, true);
+        for (x, y) in [(200, 156), (200, 160), (235, 200)] {
+            assert_eq!(at(&fb, x, y), want[y * 240 + x], "darkened band at {x},{y}");
+        }
+        assert_ne!(at(&fb, 235, 200), px[200 * 240 + 235]);
 
         // Nothing changed: zero damage.
         let (_, dmg) = c.render(&mut fb, Some(&a), Some(keys)).unwrap();
@@ -515,7 +538,8 @@ mod tests {
         let mut playing = FrameBuffer565::new(240, 240);
         content(IdleLayout::Cover, false).render(&mut fb, Some(&a), None).unwrap();
         content(IdleLayout::Cover, true).render(&mut playing, Some(&a), None).unwrap();
-        assert_eq!(fb.as_raw_u16()[100 * 240 + 200], (px[100 * 240 + 200] >> 1) & 0x7BEF);
+        assert_eq!(fb.as_raw_u16()[100 * 240..101 * 240], composed(&a, false)[100 * 240..101 * 240]);
+        assert!(fb.as_raw_u16()[100 * 240..101 * 240] != px[100 * 240..101 * 240]);
         assert_eq!(fb.as_raw_u16()[235 + 200 * 240], playing.as_raw_u16()[235 + 200 * 240]);
     }
 
@@ -572,6 +596,58 @@ mod tests {
         c.render(&mut fb2, Some(&art(&small, 240, 240, 1)), None).unwrap();
         assert_eq!(fb2.as_raw_u16()[5 * 320 + 5], raw(palette::SURFACE));
         assert_eq!(c.art_progress_rect(320, 240).size, Size::new(320, 23));
+    }
+
+    #[test]
+    fn an_18_bit_panel_gets_the_key_colour_and_a_layer_and_ui_on_top() {
+        for layout in [IdleLayout::Cover, IdleLayout::Split] {
+            for w in [240u32, 320] {
+                let (aw, ah) = if layout == IdleLayout::Cover { (w, 240) } else { (160, 160) };
+                let px = art_px(aw, ah);
+                let a = art(&px, aw as u16, ah as u16, 1);
+                let mut c = content(layout, true);
+                c.muted = true;
+                let mut plain = FrameBuffer565::new(w, 240);
+                let (plain_keys, _) = c.render(&mut plain, Some(&a), None).unwrap();
+                assert!(c.art_layer(w, 240, Some(&a)).is_none(), "off by default");
+                assert!(!plain.as_raw_u16().contains(&ART_KEY));
+
+                c.art666 = true;
+                let mut keyed = FrameBuffer565::new(w, 240);
+                let (_, dmg) = c.render(&mut keyed, Some(&a), Some(plain_keys)).unwrap();
+                assert_eq!(dmg.size, Size::new(w, 240), "switching the capability repaints everything");
+                let p = c.art_layer(w, 240, Some(&a)).expect("layer").placement();
+                let inside = |i: usize| {
+                    let (x, y) = (i as u32 % w, i as u32 / w);
+                    x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h
+                };
+                let mut keys = 0;
+                for (i, (&k, &n)) in keyed.as_raw_u16().iter().zip(plain.as_raw_u16()).enumerate() {
+                    if k == ART_KEY {
+                        assert!(inside(i), "key outside the art rect");
+                        keys += 1;
+                    } else if !inside(i) {
+                        assert_eq!(k, n, "UI outside the art is the same either way");
+                    }
+                }
+                assert!(keys > (p.w * p.h / 2) as usize);
+            }
+        }
+    }
+
+    #[test]
+    fn frames_without_art_have_no_layer_and_do_not_depend_on_the_capability() {
+        for layout in [IdleLayout::Cover, IdleLayout::Split] {
+            let c = content(layout, false);
+            let mut c666 = c.clone();
+            c666.art666 = true;
+            let (mut a, mut b) = (FrameBuffer565::new(320, 240), FrameBuffer565::new(320, 240));
+            let (ka, _) = c.render(&mut a, None, None).unwrap();
+            let (kb, _) = c666.render(&mut b, None, None).unwrap();
+            assert!(a.as_raw_u16() == b.as_raw_u16());
+            assert_eq!(ka, kb);
+            assert!(c666.art_layer(320, 240, None).is_none());
+        }
     }
 
     #[test]

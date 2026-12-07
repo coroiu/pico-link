@@ -52,6 +52,7 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
+use pico_link_core::render::art_layer::ArtPixels;
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
@@ -4172,7 +4173,10 @@ impl PlUi {
     /// the Home renderer bead. `None` after any drop of the ready art.
     #[must_use]
     pub fn np_art_view(&self) -> Option<&[u16]> {
-        np_idle_art(&self.np, self.np_view).map(|a| a.pixels)
+        match np_idle_art(&self.np, self.np_view)?.pixels {
+            ArtPixels::Rgb565(pixels) => Some(pixels),
+            ArtPixels::Rgb888(_) => None,
+        }
     }
 }
 
@@ -4193,7 +4197,7 @@ fn np_idle_art(np: &NowPlaying, view: Option<(u16, *const u16, usize)>) -> Optio
     // turning `None`/changing, checked above). The slice is borrowed from `np`
     // so it cannot outlive the next mutation of the model.
     let pixels = unsafe { core::slice::from_raw_parts(ptr, len) };
-    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
+    Some(IdleArt { pixels: ArtPixels::Rgb565(pixels), w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
 }
 
 /// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0

@@ -24,6 +24,7 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::art_layer::ArtPixels;
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
 use super::paint_key::PaintKey;
@@ -58,12 +59,12 @@ pub enum IdleLayout {
     Split,
 }
 
-/// One displayed album image, borrowed for a single render call. RGB565 in
-/// the framebuffer's native `u16` form, row-major, `w*h` pixels. `generation`
-/// identifies the image (core's xfer id) so a new image repaints.
+/// One displayed album image, borrowed for a single render call: row-major,
+/// `w*h` pixels in either [`ArtPixels`] format. `generation` identifies the
+/// image (core's xfer id) so a new image repaints.
 #[derive(Debug, Clone, Copy)]
 pub struct IdleArt<'a> {
-    pub pixels: &'a [u16],
+    pub pixels: ArtPixels<'a>,
     pub w: u16,
     pub h: u16,
     pub generation: u32,
@@ -91,6 +92,10 @@ pub struct IdleViewContent {
     pub muted: bool,
     /// `(position_ms, duration_ms)`; `None` omits bar and times.
     pub progress: Option<(u32, u32)>,
+    /// The panel takes 18-bit art: the art rect is filled with
+    /// [`ART_KEY`](super::art_layer::ART_KEY) and composed at blit time. Off:
+    /// the art is composed into the RGB565 framebuffer.
+    pub art666: bool,
 }
 
 fn band_top(h: u32) -> i32 {
@@ -369,7 +374,7 @@ mod tests {
     use super::*;
 
     fn content(playing: bool, pos: Option<(u32, u32)>) -> IdleViewContent {
-        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos }
+        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false }
     }
 
     #[test]

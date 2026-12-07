@@ -71,6 +71,7 @@
 // module-wide rather than re-litigating it at each of the ~dozen sites.
 #![allow(clippy::trivially_copy_pass_by_ref)]
 
+pub mod art_layer;
 pub mod chrome;
 pub mod confirm;
 pub mod ctx;

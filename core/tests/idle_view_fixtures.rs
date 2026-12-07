@@ -15,6 +15,7 @@ mod home_fixtures;
 use std::path::Path;
 
 use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+use pico_link_core::render::art_layer::{ArtPixels, ART_KEY};
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::{App, NavIntent, NowPlayingSettings, ViewStyle};
 
@@ -67,7 +68,7 @@ fn art_app(w: u32, h: u32, style: ViewStyle, play: u8, muted: bool) -> App {
 }
 
 fn art(px: &[u16], aw: u16, ah: u16) -> IdleArt<'_> {
-    IdleArt { pixels: px, w: aw, h: ah, generation: 1 }
+    IdleArt { pixels: ArtPixels::Rgb565(px), w: aw, h: ah, generation: 1 }
 }
 
 fn generate_art(out_dir: &Path, w: u32, h: u32) {
@@ -173,4 +174,29 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     }
     let _ = std::fs::remove_dir_all(&tmp_root);
     assert!(update || mismatches.is_empty(), "idle-view goldens differ: {mismatches:?}; see the module doc to regenerate");
+}
+
+/// The capability is off by default; switched on, the frame carries key pixels
+/// and a layer, and both go away with the idle view.
+#[test]
+fn the_18_bit_art_capability_is_off_by_default() {
+    let px = fixture_art(320, 240, false);
+    let a = art(&px, 320, 240);
+    let mut app = art_app(320, 240, ViewStyle::Cover, 2, false);
+    assert!(!app.render_with_art(Some(a)).as_raw_u16().contains(&ART_KEY));
+    assert!(app.idle_art_layer(Some(a)).is_none());
+
+    app.set_panel_art666(true);
+    let frame = app.render_with_art(Some(a));
+    assert_eq!(frame.damage.size.height, 240);
+    let fb = frame.as_raw_u16().to_vec();
+    assert!(fb.contains(&ART_KEY));
+    let layer = app.idle_art_layer(Some(a)).expect("layer for the keyed frame");
+    assert_eq!((layer.placement().top(), layer.placement().rows()), (0, 240));
+    let mut rows = vec![0u8; 8 * 320 * 3];
+    assert_eq!(layer.compose_rows666(&fb, 320, 200, 8, &mut rows), rows.len());
+
+    app.set_idle_view(false);
+    assert!(app.idle_art_layer(Some(a)).is_none());
+    assert!(!app.render_with_art(Some(a)).as_raw_u16().contains(&ART_KEY), "Home repaints over the key");
 }
