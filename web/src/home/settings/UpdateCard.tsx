@@ -3,19 +3,35 @@ import { Button } from "../../components/ui/button";
 import type { UpdateController } from "../../session/updateController";
 import { useStore } from "../../session/store";
 import type { BoardId } from "../../update/binaryInfo";
-import { IMAGE_SOURCES } from "../../update/sources";
+import { BOARD_LABELS } from "../../update/sources";
 import { UPDATE_COPY as C } from "./updateCopy";
 
 /**
  * "Update firmware" card (design sec 8). Sits beside the Backup card in Settings.
  * `standalone` is the installer on the connect screens: no session, so the user
- * says whether the board is already in update mode or running.
+ * says whether the board is already in update mode or running. When a release
+ * is hosted, one click downloads and installs it; a .uf2 file is the fallback.
  */
-export function UpdateCard({ controller, supported, standalone = false }: { controller: UpdateController; supported: boolean; standalone?: boolean }) {
+export function UpdateCard({
+  controller,
+  supported,
+  standalone = false,
+  installedVersion,
+}: {
+  controller: UpdateController;
+  supported: boolean;
+  standalone?: boolean;
+  /** GET_INFO's version string of the connected board, if there is one. */
+  installedVersion?: string;
+}) {
   const st = useStore(controller.state);
   const [board, setBoard] = React.useState<BoardId>("pimoroni_plus2w");
   const fileRef = React.useRef<HTMLInputElement>(null);
-  const hostedAvailable = IMAGE_SOURCES[board].url !== "";
+  const latest = useStore(controller.latest)?.boards[board];
+
+  React.useEffect(() => {
+    if (supported) void controller.refreshLatest();
+  }, [controller, supported]);
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -29,6 +45,7 @@ export function UpdateCard({ controller, supported, standalone = false }: { cont
       </h3>
       <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
         <p>{standalone ? C.installIntro : C.intro}</p>
+        {installedVersion !== undefined ? <p data-testid="update-installed">{C.installed(installedVersion)}</p> : null}
         <p data-testid="update-kept">{C.kept}</p>
         <p className="text-[13px] text-(--text-3)">{C.safe}</p>
       </div>
@@ -62,20 +79,39 @@ export function UpdateCard({ controller, supported, standalone = false }: { cont
                   }}
                   data-testid="update-board"
                 >
-                  {(Object.keys(IMAGE_SOURCES) as BoardId[]).map((b) => (
+                  {(Object.keys(BOARD_LABELS) as BoardId[]).map((b) => (
                     <option key={b} value={b}>
-                      {IMAGE_SOURCES[b].label}
+                      {BOARD_LABELS[b]}
                     </option>
                   ))}
                 </select>
               </label>
+              {st.kind === "idle" && latest ? (
+                standalone ? (
+                  <>
+                    <Button onClick={() => void controller.startFromBootsel(board)} data-testid="update-latest-bootsel">
+                      {C.installLatest(latest.version)}
+                    </Button>
+                    <Button variant="outline" onClick={() => void controller.startFromRunning(board)} data-testid="update-latest-running">
+                      {C.updateRunningLatest(latest.version)}
+                    </Button>
+                  </>
+                ) : (
+                  <Button onClick={() => void controller.start(board)} data-testid="update-latest">
+                    {C.updateLatest(latest.version)}
+                  </Button>
+                )
+              ) : null}
               <input ref={fileRef} type="file" accept=".uf2" className="hidden" data-testid="update-file" onChange={(e) => void onFile(e.target.files?.[0])} />
               <Button variant="outline" onClick={() => fileRef.current?.click()}>
                 {st.kind === "ready" ? C.cancel : C.chooseFile}
               </Button>
-              <Button variant="outline" disabled={!hostedAvailable} onClick={() => void controller.loadHosted(board)} title={hostedAvailable ? undefined : C.hostedNone}>
-                {C.hosted}
-              </Button>
+              {st.kind === "ready" && latest ? (
+                <Button variant="outline" onClick={() => controller.reset()} data-testid="update-back-to-latest">
+                  {C.backToLatest}
+                </Button>
+              ) : null}
+              {st.kind === "idle" && latest ? <span className="text-[13px] text-muted-foreground">{C.audioNote}</span> : null}
             </div>
           ) : null}
           {(st.kind === "ready" ? st.board : board) === "pico_link_hw" ? (
@@ -112,6 +148,11 @@ export function UpdateCard({ controller, supported, standalone = false }: { cont
               )}
               <span className="text-[13px] text-muted-foreground">{C.audioNote}</span>
             </div>
+          ) : null}
+          {st.kind === "downloading" ? (
+            <p role="status" data-testid="update-downloading">
+              {C.downloading(st.version)}
+            </p>
           ) : null}
           {st.kind === "restarting" ? <p role="status">{C.restarting}</p> : null}
           {st.kind === "needContinue" ? (

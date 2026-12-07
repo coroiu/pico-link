@@ -1,20 +1,69 @@
-// Image sources for FWU-1 (bead pico-link-zj1c.1). PLACEHOLDER: FWU-3 replaces
-// this with the CI-published manifest. Until a release URL + sha256 exist,
-// `url` is empty and the UI offers only the file picker.
+// Hosted firmware images (bead pico-link-zj1c.7, design sec 7). The Pages
+// deploy copies the newest `v*` release's firmware-manifest.json and UF2s into
+// `firmware/` beside the page (GitHub release assets send no CORS headers, so
+// the browser cannot fetch them directly). tools/make-firmware-manifest.py
+// writes the manifest.
 import type { BoardId } from "./binaryInfo";
 
-export interface ImageSource {
-  label: string;
-  /** Empty = no hosted image yet (file picker only). */
-  url: string;
-  /** Lower-case hex sha256 of the .uf2; empty = no hosted image. */
+export const BOARD_LABELS: Record<BoardId, string> = {
+  pimoroni_plus2w: "Pimoroni Pico Plus 2 W",
+  pico_link_hw: "Pico Link board",
+};
+
+export interface HostedImage {
+  /** Bare file name, beside the manifest. */
+  file: string;
+  /** Lower-case hex sha256 of the .uf2. */
   sha256: string;
+  size: number;
+  version: string;
 }
 
-export const IMAGE_SOURCES: Record<BoardId, ImageSource> = {
-  pimoroni_plus2w: { label: "Pimoroni Pico Plus 2 W", url: "", sha256: "" },
-  pico_link_hw: { label: "Pico Link board", url: "", sha256: "" },
-};
+export interface FirmwareManifest {
+  release: string;
+  boards: Partial<Record<BoardId, HostedImage>>;
+}
+
+/** Relative to the site base path, so it works from any subpath. */
+export const FIRMWARE_DIR = `${import.meta.env.BASE_URL}firmware/`;
+export const MANIFEST_NAME = "firmware-manifest.json";
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+function parseImage(v: unknown): HostedImage | null {
+  if (!isRecord(v)) return null;
+  const { file, sha256, size, version } = v;
+  if (typeof file !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.uf2$/.test(file)) return null;
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) return null;
+  if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) return null;
+  if (typeof version !== "string" || version === "") return null;
+  return { file, sha256: sha256.toLowerCase(), size, version };
+}
+
+/** Null if it is not a manifest; a malformed board entry is dropped. */
+export function parseManifest(json: unknown): FirmwareManifest | null {
+  if (!isRecord(json) || typeof json.release !== "string" || !isRecord(json.boards)) return null;
+  const boards: FirmwareManifest["boards"] = {};
+  for (const id of Object.keys(BOARD_LABELS) as BoardId[]) {
+    const img = parseImage(json.boards[id]);
+    if (img) boards[id] = img;
+  }
+  return { release: json.release, boards };
+}
+
+// "no-cache" = revalidate: file names repeat across releases.
+const request = (): RequestInit => ({ cache: "no-cache", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+
+/** Never throws: no manifest just means "choose a file". */
+export async function fetchManifest(fetchFn: typeof fetch = fetch): Promise<FirmwareManifest | null> {
+  try {
+    const res = await fetchFn(FIRMWARE_DIR + MANIFEST_NAME, request());
+    return res.ok ? parseManifest(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.length);
@@ -25,13 +74,18 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 export class ImageFetchError extends Error {}
 
-/** Fetches the hosted image and refuses it unless its sha256 matches. */
-export async function fetchHostedImage(src: ImageSource, fetchFn: typeof fetch = fetch): Promise<Uint8Array> {
-  if (!src.url || !src.sha256) throw new ImageFetchError("No hosted image for this board yet. Choose a .uf2 file.");
-  const res = await fetchFn(src.url);
-  if (!res.ok) throw new ImageFetchError(`Download failed (${res.status}).`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const got = await sha256Hex(bytes);
-  if (got !== src.sha256.toLowerCase()) throw new ImageFetchError("Downloaded image failed its checksum and was discarded.");
+/** Fetches a hosted image and refuses it unless its size and sha256 match. */
+export async function fetchHostedImage(img: HostedImage, fetchFn: typeof fetch = fetch): Promise<Uint8Array> {
+  let bytes: Uint8Array;
+  try {
+    const res = await fetchFn(FIRMWARE_DIR + img.file, request());
+    if (!res.ok) throw new ImageFetchError(`Download failed (${res.status}).`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  } catch (e) {
+    throw e instanceof ImageFetchError ? e : new ImageFetchError(`Download failed: ${String(e)}`);
+  }
+  if (bytes.length !== img.size || (await sha256Hex(bytes)) !== img.sha256) {
+    throw new ImageFetchError("Downloaded image failed its checksum and was discarded. Reload the page and try again.");
+  }
   return bytes;
 }

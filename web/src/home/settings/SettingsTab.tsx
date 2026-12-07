@@ -17,10 +17,12 @@ interface SettingsTabProps {
   onGoEffects: () => void;
   /** Firmware update flow (bead pico-link-zj1c.1); omitted in tests that do not cover it. */
   update?: UpdateController;
+  /** GET_INFO version of the connected board. */
+  firmwareVersion?: string;
 }
 
 /** The Settings view (UX spec sec 1-3). Its only section today is Backup and restore. */
-export function SettingsTab({ controller, library, editorOpen, onGoEffects, update }: SettingsTabProps) {
+export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion }: SettingsTabProps) {
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -37,7 +39,7 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
         <p>{COPY.gateBody}</p>
         {update ? (
           <div className="mt-6 text-left">
-            <UpdateCard controller={update} supported={isWebUsbSupported()} />
+            <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} />
           </div>
         ) : null}
       </div>
@@ -73,7 +75,7 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
       </div>
       {update ? (
         <div className="mt-4">
-          <UpdateCard controller={update} supported={isWebUsbSupported()} />
+          <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} />
         </div>
       ) : null}
     </div>

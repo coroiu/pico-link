@@ -8,7 +8,7 @@ import { applyImage, assertImageMatchesSelection, UpdateError } from "./flash";
 import type { UpdateProgress } from "./flash";
 import { boardFromName } from "./binaryInfo";
 import { makeUf2, patternUf2 } from "./testUf2";
-import { fetchHostedImage, sha256Hex } from "./sources";
+import { fetchHostedImage, fetchManifest, parseManifest, sha256Hex } from "./sources";
 
 describe("uf2", () => {
   it("skips absolute blocks and builds a contiguous image", () => {
@@ -195,12 +195,28 @@ describe("board name and sources", () => {
     expect(boardFromName("pico2_w")).toBeNull();
     expect(boardFromName(null)).toBeNull();
   });
-  it("hosted image must match its sha256", async () => {
+  it("hosted image must match its sha256 and size", async () => {
     const bytes = new Uint8Array([1, 2, 3]);
-    const hash = await sha256Hex(bytes);
-    const ok = (async () => new Response(bytes)) as unknown as typeof fetch;
-    expect(await fetchHostedImage({ label: "x", url: "u", sha256: hash }, ok)).toEqual(bytes);
-    await expect(fetchHostedImage({ label: "x", url: "u", sha256: "00" }, ok)).rejects.toThrow(/checksum/);
-    await expect(fetchHostedImage({ label: "x", url: "", sha256: "" })).rejects.toThrow(/No hosted/);
+    const img = { file: "x.uf2", sha256: await sha256Hex(bytes), size: 3, version: "v1" };
+    const urls: string[] = [];
+    const ok = (async (u: string) => (urls.push(u), new Response(bytes))) as unknown as typeof fetch;
+    expect(await fetchHostedImage(img, ok)).toEqual(bytes);
+    expect(urls[0]).toMatch(/firmware\/x\.uf2$/);
+    await expect(fetchHostedImage({ ...img, sha256: "00" }, ok)).rejects.toThrow(/checksum/);
+    await expect(fetchHostedImage({ ...img, size: 4 }, ok)).rejects.toThrow(/checksum/);
+    const gone = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    await expect(fetchHostedImage(img, gone)).rejects.toThrow(/404/);
+  });
+
+  it("drops malformed manifest entries and never throws on a missing manifest", async () => {
+    const good = { file: "pico_link.uf2", sha256: "a".repeat(64), size: 512, version: "v0.2.0" };
+    expect(parseManifest({ release: "v0.2.0", boards: { pimoroni_plus2w: good, pico_link_hw: { ...good, file: "../x.uf2" } } })).toEqual({
+      release: "v0.2.0",
+      boards: { pimoroni_plus2w: good },
+    });
+    expect(parseManifest("<html>")).toBeNull();
+    const answer = (res: Response) => (async () => res) as unknown as typeof fetch;
+    expect(await fetchManifest(answer(new Response("", { status: 404 })))).toBeNull();
+    expect(await fetchManifest(answer(new Response("<!doctype html>")))).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ name: web companion
 on:
   push:
     branches: [main]
-    paths: ["web/**", "fixtures/telemetry/**", ".github/workflows/web-pages.yml"]
+    paths: ["web/**", "fixtures/telemetry/**", "tools/fetch-firmware-release.py", ".github/workflows/web-pages.yml"]
   pull_request:
     paths: ["web/**", "fixtures/telemetry/**"]
   workflow_dispatch:
@@ -31,6 +31,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Also dispatched by firmware.yml after a release.
+      - name: Copy the newest firmware release into the site
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 ../tools/fetch-firmware-release.py dist/firmware
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

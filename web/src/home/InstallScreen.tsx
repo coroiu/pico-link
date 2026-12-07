@@ -7,7 +7,7 @@ import { UpdateCard } from "./settings/UpdateCard";
 export function InstallScreen({ controller, supported, onBack }: { controller: UpdateController; supported: boolean; onBack: () => void }) {
   const kind = useStore(controller.state).kind;
   // Leaving mid-write would hide the progress of an update that keeps running.
-  const busy = kind === "restarting" || kind === "updating";
+  const busy = kind === "downloading" || kind === "restarting" || kind === "updating";
   return (
     <div className="mx-auto max-w-[720px]" data-testid="state-install">
       <Button variant="outline" className="mb-3" disabled={busy} onClick={onBack} data-testid="install-back">

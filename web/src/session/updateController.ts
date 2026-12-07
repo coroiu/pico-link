@@ -7,7 +7,8 @@ import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";
 import type { BoardId } from "../update/binaryInfo";
-import { fetchHostedImage, IMAGE_SOURCES, ImageFetchError } from "../update/sources";
+import { BOARD_LABELS, fetchHostedImage, fetchManifest, ImageFetchError } from "../update/sources";
+import type { FirmwareManifest } from "../update/sources";
 import { parseUf2, Uf2Error } from "../update/uf2";
 import type { Uf2Image } from "../update/uf2";
 import { createStore } from "./store";
@@ -29,6 +30,8 @@ export interface UpdateEnv {
 export type UpdateState =
   | { kind: "idle"; error?: string; notice?: string }
   | { kind: "ready"; name: string; image: Uf2Image; board: BoardId; error?: string }
+  /** Fetching and checking the latest release; the board has not been touched. */
+  | { kind: "downloading"; version: string }
   | { kind: "restarting" }
   /** Board is in update mode but the browser needs a click to grant access. */
   | { kind: "needContinue" }
@@ -52,12 +55,16 @@ export interface UpdateOptions {
   /** Polls for the bootrom after the reset. Tests use tiny values. */
   bootromPollMs?: number;
   bootromPollTries?: number;
+  /** For the manifest and image downloads. Tests inject it. */
+  fetchFn?: typeof fetch;
 }
 
 export class UpdateController {
   readonly state: Store<UpdateState> = createStore<UpdateState>({ kind: "idle" });
   private held: { name: string; image: Uf2Image; board: BoardId } | null = null;
   private confirmUnknown = false;
+  /** The hosted release, once `refreshLatest` has found one. */
+  readonly latest: Store<FirmwareManifest | null> = createStore<FirmwareManifest | null>(null);
 
   private readonly env: UpdateEnv;
   private readonly opts: UpdateOptions;
@@ -77,13 +84,8 @@ export class UpdateController {
     }
   }
 
-  async loadHosted(board: BoardId): Promise<void> {
-    try {
-      const bytes = await fetchHostedImage(IMAGE_SOURCES[board]);
-      this.loadFile(IMAGE_SOURCES[board].label, bytes, board);
-    } catch (e) {
-      this.state.set({ kind: "idle", error: e instanceof ImageFetchError ? e.message : String(e) });
-    }
+  async refreshLatest(): Promise<void> {
+    this.latest.set(await fetchManifest(this.opts.fetchFn));
   }
 
   setBoard(board: BoardId): void {
@@ -99,36 +101,70 @@ export class UpdateController {
     this.state.set({ kind: "idle" });
   }
 
-  /** Start from "ready": reboot the running board into update mode, then continue. */
-  async start(): Promise<void> {
-    if (!(await this.checkHeld())) return;
-    await this.rebootThenFlash(this.env.runningDevice());
+  // The three entry points. With `latest` (a board id) the hosted release is
+  // downloaded and checked as part of the same click, always before the board
+  // is rebooted or written; without it the chosen file ("ready") is used. Any
+  // chooser opens BEFORE the download: it needs the click's user activation,
+  // which a slow download would outlive.
+
+  /** Connected board: reboot it into update mode, then continue. */
+  async start(latest?: BoardId): Promise<void> {
+    if (!latest && !(await this.checkHeld())) return;
+    const dev = this.env.runningDevice();
+    if (latest && !(await this.download(latest))) return;
+    await this.rebootThenFlash(dev);
   }
 
   /** Installer without a session: the board is already in BOOTSEL (blank, factory-new or button held). */
-  async startFromBootsel(): Promise<void> {
-    if (!(await this.checkHeld())) return;
+  async startFromBootsel(latest?: BoardId): Promise<void> {
+    if (!latest && !(await this.checkHeld())) return;
     let dev: USBDevice | null = await this.env.findBootrom();
     if (!dev) {
       try {
         dev = await this.env.chooseBootrom();
       } catch {
-        return this.readyWithError("No board was chosen. Is it in update mode?");
+        return this.noBoard("No board was chosen. Is it in update mode?", latest);
       }
     }
+    if (latest && !(await this.download(latest))) return;
     await this.flash(dev);
   }
 
   /** Installer without a session: choose a running Pico Link and restart it into update mode. */
-  async startFromRunning(): Promise<void> {
-    if (!(await this.checkHeld())) return;
+  async startFromRunning(latest?: BoardId): Promise<void> {
+    if (!latest && !(await this.checkHeld())) return;
     let dev: USBDevice;
     try {
       dev = await this.env.chooseRunning();
     } catch {
-      return this.readyWithError("No board was chosen. Is it plugged in? It shows up as Pico Link.");
+      return this.noBoard("No board was chosen. Is it plugged in? It shows up as Pico Link.", latest);
     }
+    if (latest && !(await this.download(latest))) return;
     await this.rebootThenFlash(dev);
+  }
+
+  private noBoard(error: string, latest: BoardId | undefined): void {
+    if (latest) this.state.set({ kind: "idle", error });
+    else this.readyWithError(error);
+  }
+
+  /** Fetches, verifies and holds the latest image for `board`. False = stopped, state says why. */
+  private async download(board: BoardId): Promise<boolean> {
+    const img = this.latest.getSnapshot()?.boards[board];
+    if (!img) return false;
+    this.held = null;
+    this.confirmUnknown = false;
+    this.state.set({ kind: "downloading", version: img.version });
+    try {
+      const image = parseUf2(await fetchHostedImage(img, this.opts.fetchFn));
+      await assertImageMatchesSelection(image, board);
+      this.held = { name: `${BOARD_LABELS[board]} ${img.version}`, image, board };
+      return true;
+    } catch (e) {
+      const why = e instanceof ImageFetchError || e instanceof Uf2Error || e instanceof UpdateError ? e.message : String(e);
+      this.state.set({ kind: "idle", error: `${why} The board was not changed.` });
+      return false;
+    }
   }
 
   /** A wrong file must never even put the board into update mode. */

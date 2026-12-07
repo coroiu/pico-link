@@ -275,7 +275,7 @@ export function HomeApp() {
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
         ) : tab === "settings" ? (
-          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController ?? undefined} /> : null
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController ?? undefined} firmwareVersion={status.info?.version} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}

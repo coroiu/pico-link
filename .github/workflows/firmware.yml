@@ -11,6 +11,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - "tools/make-firmware-manifest.py"
       - ".github/workflows/firmware.yml"
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - "tools/make-firmware-manifest.py"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
     inputs:
@@ -62,9 +64,11 @@ jobs:
             debug_remote: "ON"
             uf2_name: pico_link-debug.uf2
             board_args: ""
-          # The custom board (github.com/coroiu/pico-link-hw). Build check
-          # only: not attached to releases, and Bluetooth is not implemented
-          # on it yet (see src/board.h).
+          # The custom board (github.com/coroiu/pico-link-hw). A release build.
+          # No baud/bitrate flags on purpose: the source defaults are the
+          # shipping pair (PL_ESP32_HCI_BAUD 3000000 in bt_transport_esp32.h,
+          # PL_BT_LDAC_MAX_KBPS 990 in board.h), matching the ESP32's 3 Mbaud
+          # controller image.
           - name: pico-link-hw
             debug_remote: "OFF"
             uf2_name: pico_link-hw.uf2
@@ -193,6 +197,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -215,7 +221,12 @@ jobs:
         working-directory: dist
         run: |
           ls -la
-          sha256sum pico_link.uf2 pico_link-debug.uf2 > SHA256SUMS
+          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 > SHA256SUMS
+
+      - name: Firmware manifest
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: python3 tools/make-firmware-manifest.py --release "$TAG" dist
 
       - name: Release notes
         id: notes
@@ -223,8 +234,10 @@ jobs:
           {
             echo "Firmware version: \`${{ steps.tag.outputs.tag }}\`"
             echo
-            echo "- \`pico_link.uf2\` - release build (PL_DEBUG_REMOTE off)"
-            echo "- \`pico_link-debug.uf2\` - debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
+            echo "- \`pico_link.uf2\` - Pimoroni Pico Plus 2 W, release build (PL_DEBUG_REMOTE off)"
+            echo "- \`pico_link-hw.uf2\` - Pico Link board (pico-link-hw), release build. Expects the ESP32 to run the 3 Mbaud HCI controller; this file does not update the ESP32."
+            echo "- \`pico_link-debug.uf2\` - Pimoroni debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
+            echo "- \`firmware-manifest.json\` - read by the web installer"
             echo
             echo "LDAC encoding uses Sony's \`libldac\` (Apache License 2.0); see \`firmware/vendor/libldac/NOTICE\`."
           } > /tmp/release-notes.md
@@ -238,5 +251,22 @@ jobs:
           prerelease: ${{ contains(steps.tag.outputs.tag, '-') }}
           files: |
             dist/pico_link.uf2
+            dist/pico_link-hw.uf2
             dist/pico_link-debug.uf2
+            dist/firmware-manifest.json
             dist/SHA256SUMS
+
+  # The web installer serves the release from its own origin, so the site must
+  # be redeployed. A release made with GITHUB_TOKEN fires no `release` event,
+  # but workflow_dispatch is exempt from that rule.
+  redeploy-web:
+    needs: release
+    if: ${{ !contains(needs.release.outputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run web-pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

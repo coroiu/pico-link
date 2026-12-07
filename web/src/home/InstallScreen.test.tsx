@@ -8,6 +8,8 @@ import { UpdateController } from "../session/updateController";
 import type { UpdateEnv } from "../session/updateController";
 import { FakePicoboot } from "../update/fakePicoboot";
 import { patternUf2 } from "../update/testUf2";
+import { fakeRelease } from "../update/testRelease";
+import { UpdateCard } from "./settings/UpdateCard";
 
 afterEach(() => {
   cleanup();
@@ -46,7 +48,7 @@ const cancelled = async (): Promise<USBDevice> => {
   throw new DOMException("none", "NotFoundError");
 };
 
-function mount(over: Partial<UpdateEnv> = {}) {
+function mount(over: Partial<UpdateEnv> = {}, fetchFn?: typeof fetch) {
   const fake = new FakePicoboot(); // blank flash
   const env: UpdateEnv = {
     runningDevice: () => null,
@@ -57,7 +59,7 @@ function mount(over: Partial<UpdateEnv> = {}) {
     openPicoboot: async () => fake,
     ...over,
   };
-  const controller = new UpdateController(env, { bootromPollMs: 1, bootromPollTries: 2 });
+  const controller = new UpdateController(env, { bootromPollMs: 1, bootromPollTries: 2, fetchFn });
   render(<InstallScreen controller={controller} supported onBack={() => {}} />);
   return { fake, env, controller };
 }
@@ -125,5 +127,38 @@ describe("InstallScreen entry states", () => {
     expect(screen.queryByTestId("update-esp32-note")).toBeNull();
     fireEvent.change(screen.getByTestId("update-board"), { target: { value: "pico_link_hw" } });
     await waitFor(() => expect(screen.getByTestId("update-esp32-note")).toHaveTextContent("ESP32"));
+  });
+});
+
+describe("latest release buttons", () => {
+  it("blank board: one 'Install latest version' click, confirm kept, no file", async () => {
+    const { fake } = mount({}, await fakeRelease(patternUf2(4096)));
+    const button = await screen.findByTestId("update-latest-bootsel");
+    expect(button).toHaveTextContent("Install latest version (v0.2.0)");
+    expect(screen.getByTestId("update-latest-running")).toHaveTextContent("Update a running Pico Link to latest version (v0.2.0)");
+    fireEvent.click(button);
+    await screen.findByTestId("update-confirm");
+    fireEvent.click(screen.getByTestId("update-confirm-install"));
+    await screen.findByTestId("update-done");
+    expect(fake.rebooted).toBe(true);
+  });
+
+  it("connected board shows installed and latest versions; no entry for the other board", async () => {
+    const env = {} as UpdateEnv;
+    const controller = new UpdateController(env, { fetchFn: await fakeRelease(patternUf2(4096)) });
+    render(<UpdateCard controller={controller} supported installedVersion="v0.1.0" />);
+    expect(await screen.findByTestId("update-latest")).toHaveTextContent("Update to latest version (v0.2.0)");
+    expect(screen.getByTestId("update-installed")).toHaveTextContent("v0.1.0");
+    fireEvent.change(screen.getByTestId("update-board"), { target: { value: "pico_link_hw" } });
+    expect(screen.queryByTestId("update-latest")).toBeNull();
+    expect(screen.getByTestId("update-file")).toBeInTheDocument();
+  });
+
+  it("no manifest: file picker only", async () => {
+    const gone = vi.fn(async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    mount({}, gone);
+    await waitFor(() => expect(gone).toHaveBeenCalled());
+    expect(screen.queryByTestId("update-latest-bootsel")).toBeNull();
+    await pick();
   });
 });
