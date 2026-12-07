@@ -53,12 +53,12 @@
 #define PL_BOARD_LCD_PIN_BL 34   // U501 AP3031 CTRL, high = on
 // Backlight PWM (bead pico-link-3eic). CTRL goes straight to GPIO34 (no
 // filter). At 25 kHz the 0.47uF output cap (C502) keeps the LEDs lit through
-// much of each off-time, so duty barely changes brightness. 500 Hz is the
-// rate pico-link-hw's bench test found silent and steady at 50 % and 20 %.
+// much of each off-time, so duty barely changes brightness. Confirmed by ear
+// and eye on hardware 2026-12-07: 200 Hz dims clearly and is silent; 500 Hz
+// and 25 kHz were both faintly audible.
 // Below 1 kHz the AP3031 soft-starts (~250us) on every pulse, so a lit level
-// gets a minimum duty (60 permille = 120us) under which it might stay dark.
-// Both numbers want confirming by eye.
-#define PL_BOARD_LCD_BL_PWM_HZ 500
+// gets a minimum duty (60 permille = 300us at 200 Hz).
+#define PL_BOARD_LCD_BL_PWM_HZ 200
 #define PL_BOARD_LCD_BL_MIN_DUTY_PERMILLE 60
 // Panel geometry as the UI sees it (landscape). The CFAF240320A0-024SN is
 // 240x320 native; 320x240 is the landscape face (pico-link-24wp.14). GRAM
