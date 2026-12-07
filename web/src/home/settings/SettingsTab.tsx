@@ -5,6 +5,9 @@ import { BackupCard } from "./BackupCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
+import type { UpdateController } from "../../session/updateController";
+import { UpdateCard } from "./UpdateCard";
+import { isWebUsbSupported } from "../../transport/webusb";
 
 interface SettingsTabProps {
   controller: BackupController;
@@ -12,10 +15,12 @@ interface SettingsTabProps {
   /** Live: the effect editor is open on the dongle (telemetry). */
   editorOpen: boolean;
   onGoEffects: () => void;
+  /** Firmware update flow (bead pico-link-zj1c.1); omitted in tests that do not cover it. */
+  update?: UpdateController;
 }
 
 /** The Settings view (UX spec sec 1-3). Its only section today is Backup and restore. */
-export function SettingsTab({ controller, library, editorOpen, onGoEffects }: SettingsTabProps) {
+export function SettingsTab({ controller, library, editorOpen, onGoEffects, update }: SettingsTabProps) {
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -30,6 +35,11 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects }: Se
       <div className="mx-auto mt-16 max-w-[520px] text-center text-muted-foreground" data-testid="backup-firmware-gate">
         <h2 className="mb-2 text-xl text-foreground">{COPY.gateTitle}</h2>
         <p>{COPY.gateBody}</p>
+        {update ? (
+          <div className="mt-6 text-left">
+            <UpdateCard controller={update} supported={isWebUsbSupported()} />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -61,6 +71,11 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects }: Se
           />
         </div>
       </div>
+      {update ? (
+        <div className="mt-4">
+          <UpdateCard controller={update} supported={isWebUsbSupported()} />
+        </div>
+      ) : null}
     </div>
   );
 }

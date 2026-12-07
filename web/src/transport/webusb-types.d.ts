@@ -31,8 +31,29 @@ interface USBOutTransferResult {
   status: "ok" | "stall" | "babble";
 }
 
+interface USBEndpoint {
+  readonly endpointNumber: number;
+  readonly direction: "in" | "out";
+  readonly type: "bulk" | "interrupt" | "isochronous";
+  readonly packetSize: number;
+}
+
+interface USBAlternateInterface {
+  readonly alternateSetting: number;
+  readonly interfaceClass: number;
+  readonly interfaceSubclass: number;
+  readonly interfaceProtocol: number;
+  readonly endpoints: readonly USBEndpoint[];
+}
+
+interface USBInterface {
+  readonly interfaceNumber: number;
+  readonly alternates: readonly USBAlternateInterface[];
+}
+
 interface USBConfiguration {
   configurationValue: number;
+  readonly interfaces: readonly USBInterface[];
 }
 
 interface USBDevice {
@@ -46,6 +67,8 @@ interface USBDevice {
   claimInterface(interfaceNumber: number): Promise<void>;
   releaseInterface(interfaceNumber: number): Promise<void>;
   controlTransferIn(setup: USBControlTransferParameters, length: number): Promise<USBInTransferResult>;
+  transferIn(endpointNumber: number, length: number): Promise<USBInTransferResult>;
+  transferOut(endpointNumber: number, data: BufferSource): Promise<USBOutTransferResult>;
   controlTransferOut(setup: USBControlTransferParameters, data?: BufferSource): Promise<USBOutTransferResult>;
 }
 

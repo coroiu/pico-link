@@ -1,0 +1,124 @@
+import * as React from "react";
+import { Button } from "../../components/ui/button";
+import type { UpdateController } from "../../session/updateController";
+import { useStore } from "../../session/store";
+import type { BoardId } from "../../update/binaryInfo";
+import { IMAGE_SOURCES } from "../../update/sources";
+import { UPDATE_COPY as C } from "./updateCopy";
+
+/** "Update firmware" card (design sec 8). Sits beside the Backup card in Settings. */
+export function UpdateCard({ controller, supported }: { controller: UpdateController; supported: boolean }) {
+  const st = useStore(controller.state);
+  const [board, setBoard] = React.useState<BoardId>("pimoroni_plus2w");
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const hostedAvailable = IMAGE_SOURCES[board].url !== "";
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    controller.loadFile(file.name, new Uint8Array(await file.arrayBuffer()), board);
+  };
+
+  return (
+    <section className="rounded-md border border-border bg-card p-4" data-testid="update-card" aria-labelledby="update-card-title">
+      <h3 id="update-card-title" className="mb-2 text-base font-semibold">
+        {C.title}
+      </h3>
+      <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
+        <p>{C.intro}</p>
+        <p data-testid="update-kept">{C.kept}</p>
+        <p className="text-[13px] text-(--text-3)">{C.safe}</p>
+      </div>
+      {!supported ? (
+        <p className="mt-3 text-sm" data-testid="update-unsupported">
+          {C.unsupported} {C.fallback}
+        </p>
+      ) : (
+        <div className="mt-3 flex flex-col gap-3 text-sm">
+          {st.kind === "idle" || st.kind === "ready" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2">
+                {C.boardLabel}
+                <select
+                  className="rounded-md border border-border bg-background px-2 py-1"
+                  value={st.kind === "ready" ? st.board : board}
+                  onChange={(e) => {
+                    const b = e.target.value as BoardId;
+                    setBoard(b);
+                    controller.setBoard(b);
+                  }}
+                  data-testid="update-board"
+                >
+                  {(Object.keys(IMAGE_SOURCES) as BoardId[]).map((b) => (
+                    <option key={b} value={b}>
+                      {IMAGE_SOURCES[b].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <input ref={fileRef} type="file" accept=".uf2" className="hidden" data-testid="update-file" onChange={(e) => void onFile(e.target.files?.[0])} />
+              <Button variant="outline" onClick={() => fileRef.current?.click()}>
+                {st.kind === "ready" ? C.cancel : C.chooseFile}
+              </Button>
+              <Button variant="outline" disabled={!hostedAvailable} onClick={() => void controller.loadHosted(board)} title={hostedAvailable ? undefined : C.hostedNone}>
+                {C.hosted}
+              </Button>
+            </div>
+          ) : null}
+          {st.kind === "idle" && st.error ? (
+            <p role="alert" className="text-destructive" data-testid="update-error">
+              {st.error}
+            </p>
+          ) : null}
+          {st.kind === "ready" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span data-testid="update-file-line">{C.fileLine(st.name, Math.round(st.image.data.length / 1024))}</span>
+              <Button onClick={() => void controller.start()} data-testid="update-start">
+                {C.start}
+              </Button>
+              <span className="text-[13px] text-muted-foreground">{C.audioNote}</span>
+            </div>
+          ) : null}
+          {st.kind === "restarting" ? <p role="status">{C.restarting}</p> : null}
+          {st.kind === "needContinue" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="status">{C.needContinue}</p>
+              <Button onClick={() => void controller.continueInBootsel()} data-testid="update-continue">
+                {C.continue}
+              </Button>
+            </div>
+          ) : null}
+          {st.kind === "updating" ? (
+            <div role="status" data-testid="update-progress">
+              <p>{C.phases[st.progress.phase]}</p>
+              <progress className="mt-1 w-full" value={st.progress.done} max={st.progress.total} />
+            </div>
+          ) : null}
+          {st.kind === "done" ? (
+            <p role="status" data-testid="update-done">
+              {C.done}
+            </p>
+          ) : null}
+          {st.kind === "failed" ? (
+            <div role="alert" className="flex flex-col gap-2 text-destructive" data-testid="update-failed">
+              <p className="break-words">
+                {st.message}
+                {st.sector0Written ? ` ${C.sector0Written}` : ""}
+              </p>
+              <div className="flex gap-3">
+                {st.held ? (
+                  <Button onClick={() => void controller.resume()} data-testid="update-resume">
+                    {C.resume}
+                  </Button>
+                ) : null}
+                <Button variant="outline" onClick={() => controller.reset()}>
+                  {C.cancel}
+                </Button>
+              </div>
+              <p className="text-[13px] text-muted-foreground">{C.fallback}</p>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
