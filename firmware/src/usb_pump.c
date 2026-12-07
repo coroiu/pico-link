@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "device/dcd.h" // DCD_EVENT_XFER_COMPLETE -- tud_event_hook_cb
 #include "device/usbd_pvt.h" // usbd_edpt_busy -- bead pico-link-okx D9/D13
 #include "hardware/irq.h"
 #include "hardware/structs/usb.h" // bead pico-link-2ap: raw ISO-OUT buffer-control AVAIL bit at SOF
@@ -18,6 +19,7 @@
 #include "pcm_ring.h"
 #include "pl_log_ring.h"
 #include "usb_audio.h"
+#include "usb_mic.h"
 #include "watchdog_sup.h"
 
 // The USB address of the isochronous OUT audio endpoint (EP1 OUT, direction
@@ -278,12 +280,41 @@ void tud_mount_cb(void) {
     // than let a stale pre-reset sof_count/time_us_64 pair span the
     // boundary and blend two hosts' offsets into one bogus reading.
     pl_host_clock_ref_bus_reset();
+    pl_usb_mic_bus_reset();
 }
+
+// Set by the 1 ms timer. A worker run without it was pended by
+// tud_event_hook_cb below and only services TinyUSB: the periodic work (and
+// the drain servo's 1 ms cadence) must not see extra ticks.
+static volatile bool s_tick_due;
+
+#if PL_USB_MIC
+// Bead pico-link-1q4u.5: the mic's ISO IN endpoint is re-armed from
+// tud_task(). Waiting for the next 1 ms tick would arm it after the host's IN
+// token roughly half the time (the pico-link-2ap failure, in the other
+// direction), so while the mic is open, run the worker as soon as a transfer
+// completion is queued.
+void tud_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
+    (void)rhport;
+    if (in_isr && eventid == DCD_EVENT_XFER_COMPLETE && s_pump_irq_num >= 0 && pl_usb_mic_open()) {
+        irq_set_pending((uint)s_pump_irq_num);
+    }
+}
+#endif
 
 // Runs at PL_USB_PUMP_IRQ_PRIORITY (0xC0) as a claimed user IRQ, pended by
 // the 1ms timer callback below -- never invoked directly from the timer
 // itself, see usb_pump.h's module doc for why.
 static void pl_usb_pump_worker_irq(void) {
+    if (!s_tick_due) {
+        if (mutex_try_enter(&pl_usb_mutex, NULL)) {
+            tud_task();
+            mutex_exit(&pl_usb_mutex);
+        }
+        return;
+    }
+    s_tick_due = false;
+
     uint64_t now_us = time_us_64();
     if (s_last_worker_us != 0) {
         uint32_t interval = (uint32_t)(now_us - s_last_worker_us);
@@ -298,6 +329,7 @@ static void pl_usb_pump_worker_irq(void) {
     // see watchdog_sup.h. Kept ABOVE the mutex_try_enter so a tick that
     // skips tud_task() still proves the IRQ path alive.
     pl_wdt_kick(PL_WDT_USB_TIMER);
+    pl_usb_mic_tick();
 
 #if PL_USB_ISO_XFER_ISR
     // Bead pico-link-9ziq (F1): with PL_USB_ISO_XFER_ISR on (the default),
@@ -436,6 +468,7 @@ static void pl_usb_pump_worker_irq(void) {
 // preempt it (same priority never preempts same priority on this NVIC).
 static bool pl_usb_pump_timer_callback(struct repeating_timer *t) {
     (void)t;
+    s_tick_due = true;
     irq_set_pending((uint)s_pump_irq_num);
     return true; // keep repeating
 }
