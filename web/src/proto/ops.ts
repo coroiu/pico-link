@@ -27,7 +27,7 @@ export const HOST_OP_RESTORE_ABORT = 19;
 export const HOST_OP_RESTORE_STATUS = 20;
 /** Global screen brightness (bead pico-link-3eic). */
 export const HOST_OP_SET_BRIGHTNESS = 21;
-export const BRIGHTNESS_PERCENTS = [100, 75, 50, 25] as const;
+export const BRIGHTNESS_PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10] as const;
 
 /** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
 export const RESTORE_CHUNK_MAX = 1000;

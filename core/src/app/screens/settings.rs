@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P50, "focus starts on the saved level");
 
         app.handle_input(vec![NavIntent::Down]);
-        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P25);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P40);
         assert_eq!(app.screen_brightness(), ScreenBrightness::P50);
         assert_eq!(app.take_screen_brightness_to_save(), None);
 
@@ -505,17 +505,17 @@ mod tests {
 
         app.handle_input(vec![NavIntent::Select]); // reopen
         app.handle_input(vec![NavIntent::Up, NavIntent::Select]);
-        assert_eq!(app.take_screen_brightness_to_save(), Some(ScreenBrightness::P75));
+        assert_eq!(app.take_screen_brightness_to_save(), Some(ScreenBrightness::P60));
         assert_eq!(app.take_screen_brightness_to_save(), None);
         app.handle_input(vec![NavIntent::Back]);
-        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P75);
+        assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P60);
     }
 
     #[test]
     fn a_brightness_boot_load_applies_without_staging_a_save() {
         let mut app = App::new(240, 240);
         app.handle_event(crate::app::Event::ScreenBrightnessLoaded { percent: 25 });
-        assert_eq!(app.screen_brightness(), ScreenBrightness::P25);
+        assert_eq!(app.screen_brightness(), ScreenBrightness::P30);
         assert_eq!(app.take_screen_brightness_to_save(), None);
         app.handle_event(crate::app::Event::ScreenBrightnessLoaded { percent: 0 });
         assert_eq!(app.screen_brightness(), ScreenBrightness::P100);
@@ -535,6 +535,11 @@ mod tests {
             shots.push(("settings-bottom", dump(&mut app)));
             app.handle_input(vec![NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Select, NavIntent::Down]);
             shots.push(("picker", dump(&mut app)));
+            app.handle_input(vec![NavIntent::Down; 4]);
+            shots.push(("picker-middle", dump(&mut app)));
+            app.handle_input(vec![NavIntent::Down; 8]);
+            shots.push(("picker-bottom", dump(&mut app)));
+            assert_eq!(app.effective_screen_brightness(), ScreenBrightness::P10);
             for (name, image) in shots {
                 let zoomed = image::imageops::resize(&image, image.width() * 3, image.height() * 3, image::imageops::FilterType::Nearest);
                 let path = out_dir.join(alloc::format!("{name}-{w}x{h}.png"));

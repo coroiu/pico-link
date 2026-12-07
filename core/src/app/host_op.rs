@@ -19,7 +19,7 @@
 //! | 4 | `PREVIEW` | `effect_id` (`u16`, `0` = unsaved draft), `blob[80]`; `flags` bit0 = bypass |
 //! | 5 | `PREVIEW_END` | (none) |
 //! | 6 | `PARSE_APO` | `name_len` (`u8`), `name`, APO text (rest of the transfer) |
-//! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 100/75/50/25) |
+//! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 10 to 100 in steps of 10) |
 //!
 //! # Semantics kept from the design (section 4)
 //!
@@ -171,7 +171,7 @@ pub(crate) enum HostOpCode {
     /// Op 20.
     RestoreStatus = 20,
     /// Global screen brightness (bead `pico-link-3eic`): body `percent`
-    /// (`u8`: 100/75/50/25).
+    /// (`u8`: 10 to 100 in steps of 10).
     SetBrightness = 21,
 }
 
@@ -648,7 +648,7 @@ impl App {
         HostOpStatus::done_effect(seq, op, effect_id, 0)
     }
 
-    /// Reject, never default: only the four offered percents are accepted.
+    /// Reject, never default: only the offered percents are accepted.
     fn host_op_set_brightness(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
         let Some(&percent) = body.first() else {
             return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);

@@ -33,7 +33,7 @@ export function ScreenCard({ library, brightness }: ScreenCardProps) {
         {COPY.screenTitle}
       </h3>
       <p className="mb-3 text-sm text-muted-foreground">{COPY.brightnessHelp}</p>
-      <div className="flex flex-wrap gap-2" role="group" aria-label={COPY.brightnessLabel}>
+      <div className="grid grid-cols-5 gap-2 sm:flex sm:flex-wrap" role="group" aria-label={COPY.brightnessLabel}>
         {BRIGHTNESS_PERCENTS.map((p) => (
           <Button key={p} size="sm" variant={p === brightness ? "default" : "outline"} aria-pressed={p === brightness} disabled={pending !== null} onClick={() => void pick(p)}>
             {p}%

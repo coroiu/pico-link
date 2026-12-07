@@ -7634,10 +7634,10 @@ mod tests {
                 payload: PlEventPayload { screen_brightness: PlScreenBrightnessPayload { percent: 50 } },
             });
             pl_ui_tick(ui, SEC);
-            assert_eq!(pl_ui_backlight_permille(ui), 200);
+            assert_eq!(pl_ui_backlight_permille(ui), 209);
             np_start_playing(ui);
             run_until(ui, 1, 60);
-            assert_eq!(pl_ui_backlight_permille(ui), 50, "the idle view's 25% stays relative to the user level");
+            assert_eq!(pl_ui_backlight_permille(ui), 52, "the idle view's 25% stays relative to the user level");
             pl_ui_destroy(ui);
         }
     }

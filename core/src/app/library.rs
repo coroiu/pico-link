@@ -43,7 +43,7 @@
 //! | 10..11 | `device_rec_len` (`u8`) | [`DEVICE_RECORD_LEN`] |
 //! | 11..12 | `max_effects` (`u8`) | [`crate::dsp::MAX_PRESETS`] |
 //! | 12..13 | `max_devices` (`u8`) | [`super::model::MAX_PAIRED_DEVICES`] |
-//! | 13..14 | `brightness` (`u8`) | Global screen brightness percent (100/75/50/25); `0` = not reported |
+//! | 13..14 | `brightness` (`u8`) | Global screen brightness percent (10 to 100 in steps of 10); `0` = not reported |
 //!
 //! Effect record ([`EFFECT_RECORD_LEN`], 84 B): `id` (`u16`),
 //! `persisted_seq` (`u16`), `blob` (`[u8; 80]` -- [`Preset::to_wire`],

@@ -79,24 +79,64 @@ const _: () = assert!(
 /// level by a low [`ScreenBrightness`] must never make it invisible.
 pub const MIN_LIT_PERMILLE: u16 = 10;
 
-/// The user's global screen brightness (bead `pico-link-3eic`). Every
-/// backlight level `core` produces is scaled by it.
+/// The user's global screen brightness (bead `pico-link-3eic`): 10% to 100%
+/// in steps of 10. Every backlight level `core` produces is scaled by it.
 ///
-/// The labels are perceived brightness, not PWM duty: duty is linear in
-/// luminance and the eye is not, so the duty values follow roughly the CIE
-/// lightness curve (50% looks about half as bright at ~20% duty).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ScreenBrightness {
-    #[default]
-    P100,
-    P75,
-    P50,
-    P25,
+/// The percents are perceived brightness, not PWM duty: duty is linear in
+/// luminance and the eye is not, so [`Self::permille`] steps evenly in CIE
+/// lightness from L* 15 (10%) to L* 100. A board with a minimum lit duty maps
+/// these into the range above it (`st7789_set_backlight_permille`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenBrightness {
+    /// `0` is 10%, `9` is 100%.
+    step: u8,
 }
 
+impl Default for ScreenBrightness {
+    fn default() -> Self {
+        Self::P100
+    }
+}
+
+/// Duty out of 1000 and label, indexed by step.
+const BRIGHTNESS_STEPS: [(u16, &str); 10] = [
+    (20, "10%"),
+    (42, "20%"),
+    (80, "30%"),
+    (134, "40%"),
+    (209, "50%"),
+    (306, "60%"),
+    (432, "70%"),
+    (587, "80%"),
+    (776, "90%"),
+    (1000, "100%"),
+];
+
 impl ScreenBrightness {
-    /// All options, in display order.
-    pub const ALL: [Self; 4] = [Self::P100, Self::P75, Self::P50, Self::P25];
+    pub const P10: Self = Self { step: 0 };
+    pub const P20: Self = Self { step: 1 };
+    pub const P30: Self = Self { step: 2 };
+    pub const P40: Self = Self { step: 3 };
+    pub const P50: Self = Self { step: 4 };
+    pub const P60: Self = Self { step: 5 };
+    pub const P70: Self = Self { step: 6 };
+    pub const P80: Self = Self { step: 7 };
+    pub const P90: Self = Self { step: 8 };
+    pub const P100: Self = Self { step: 9 };
+
+    /// All options, in display order (brightest first).
+    pub const ALL: [Self; 10] = [
+        Self::P100,
+        Self::P90,
+        Self::P80,
+        Self::P70,
+        Self::P60,
+        Self::P50,
+        Self::P40,
+        Self::P30,
+        Self::P20,
+        Self::P10,
+    ];
 
     /// `Storage` key (emulator persistence).
     pub const STORAGE_KEY: &'static str = "scr_bright";
@@ -105,44 +145,32 @@ impl ScreenBrightness {
     /// the host protocol alike.
     #[must_use]
     pub const fn to_wire(self) -> u8 {
-        match self {
-            Self::P100 => 100,
-            Self::P75 => 75,
-            Self::P50 => 50,
-            Self::P25 => 25,
-        }
+        (self.step + 1) * 10
     }
 
-    /// Any unknown value (including `0`, "never set") is [`Self::P100`].
+    /// `75` and `25`, saved by the unreleased four-level build, read as 80%
+    /// and 30%. Any other unknown value (including `0`, "never set") is
+    /// [`Self::P100`]. Callers that must reject instead of default compare
+    /// [`Self::to_wire`] with the input.
     #[must_use]
     pub const fn from_wire(value: u8) -> Self {
         match value {
-            75 => Self::P75,
-            50 => Self::P50,
-            25 => Self::P25,
+            25 => Self::P30,
+            75 => Self::P80,
+            10..=100 if value % 10 == 0 => Self { step: value / 10 - 1 },
             _ => Self::P100,
         }
     }
 
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::P100 => "100%",
-            Self::P75 => "75%",
-            Self::P50 => "50%",
-            Self::P25 => "25%",
-        }
+        BRIGHTNESS_STEPS[self.step as usize].1
     }
 
     /// PWM duty (out of 1000) of a fully lit screen at this setting.
     #[must_use]
     pub const fn permille(self) -> u16 {
-        match self {
-            Self::P100 => 1000,
-            Self::P75 => 480,
-            Self::P50 => 200,
-            Self::P25 => 60,
-        }
+        BRIGHTNESS_STEPS[self.step as usize].0
     }
 
     /// Scales a backlight level `core` produced for 100% brightness. `0`
@@ -405,11 +433,33 @@ mod tests {
 
     #[test]
     fn brightness_wire_round_trips_and_unknown_reads_as_100() {
-        for b in ScreenBrightness::ALL {
-            assert_eq!(ScreenBrightness::from_wire(b.to_wire()), b);
+        for (b, percent) in ScreenBrightness::ALL.into_iter().zip((1..=10u8).rev().map(|n| n * 10)) {
+            assert_eq!(b.to_wire(), percent);
+            assert_eq!(b.label(), alloc::format!("{percent}%"));
+            assert_eq!(ScreenBrightness::from_wire(percent), b);
         }
-        for v in [0, 1, 99, 255] {
+        for v in [0, 1, 5, 99, 101, 110, 255] {
             assert_eq!(ScreenBrightness::from_wire(v), ScreenBrightness::P100);
+        }
+        assert_eq!(ScreenBrightness::default(), ScreenBrightness::P100);
+    }
+
+    #[test]
+    fn brightness_saved_by_the_four_level_build_reads_as_the_nearest_step() {
+        for (old, new) in [(100, 100), (75, 80), (50, 50), (25, 30)] {
+            assert_eq!(ScreenBrightness::from_wire(old).to_wire(), new);
+        }
+    }
+
+    /// Mirrors `st7789_set_backlight_permille`'s mapping for both boards'
+    /// minimum lit duty (0 and 60).
+    #[test]
+    fn brightness_duty_is_strictly_increasing_on_both_boards() {
+        for min in [0u32, 60] {
+            let duties: Vec<u32> = ScreenBrightness::ALL.iter().rev().map(|b| min + u32::from(b.permille()) * (1000 - min) / 1000).collect();
+            assert!(duties.windows(2).all(|w| w[0] < w[1]), "min {min}: {duties:?}");
+            assert!(duties[0] > min, "the lowest level must sit above the board minimum");
+            assert_eq!(duties[9], 1000);
         }
     }
 
@@ -424,7 +474,8 @@ mod tests {
             }
         }
         assert_eq!(ScreenBrightness::P100.scale(DIM_BACKLIGHT_PERMILLE), DIM_BACKLIGHT_PERMILLE);
-        assert_eq!(ScreenBrightness::P50.scale(250), 50);
+        assert!(ScreenBrightness::P10.scale(DIM_BACKLIGHT_PERMILLE) < ScreenBrightness::P10.permille());
+        assert_eq!(ScreenBrightness::P50.scale(250), 52);
     }
 
     #[test]

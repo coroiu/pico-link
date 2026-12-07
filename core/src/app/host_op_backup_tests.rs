@@ -487,7 +487,7 @@ fn set_brightness_saves_once_rejects_junk_and_shows_in_the_library() {
 
     assert_eq!(run(&mut app, HostOpCode::SetBrightness, &[50]).error, 0);
     assert_eq!(app.take_screen_brightness_to_save(), None, "unchanged value is not rewritten");
-    for bad in [&[][..], &[0], &[60]] {
+    for bad in [&[][..], &[0], &[25], &[55], &[75], &[110]] {
         assert_ne!(run(&mut app, HostOpCode::SetBrightness, bad).error, 0);
     }
     assert_eq!(app.screen_brightness(), crate::power::ScreenBrightness::P50);
