@@ -81,5 +81,8 @@ pub enum SettingsPickerKind {
     /// The BRIGHTNESS row's picker (bead `pico-link-3eic`). While it is on
     /// top, the highlighted option is previewed on the backlight.
     Brightness,
+    /// The NOW PLAYING page's VIEW BRIGHT picker (bead `pico-link-9tr9`),
+    /// previewed like `Brightness`.
+    ViewBright,
 }
 

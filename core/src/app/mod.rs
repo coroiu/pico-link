@@ -611,6 +611,16 @@ impl App {
         self.screen_brightness()
     }
 
+    /// The level highlighted in the VIEW BRIGHT picker while it is on top.
+    #[must_use]
+    pub fn view_bright_preview(&self) -> Option<crate::np_settings::ViewBright> {
+        let screen = self.navigator.current();
+        if screen.id() != Some(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright)) {
+            return None;
+        }
+        u8::try_from(screen.selected_key()?.as_u64()).ok().and_then(crate::np_settings::ViewBright::from_percent)
+    }
+
     /// Seeds the brightness from the boot load; never marks a save.
     pub fn set_screen_brightness(&mut self, brightness: ScreenBrightness) {
         self.display_settings.borrow_mut().brightness = brightness;

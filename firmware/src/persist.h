@@ -373,15 +373,16 @@ void pl_persist_request_abr_floor(uint8_t floor);
 // pl_persist_execute_pending_cushion_policy_write above.
 void pl_persist_execute_pending_abr_floor_write(void);
 
-// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group as ONE
-// packed byte (pico_link_core::NowPlayingSettings::to_wire) -- same
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group as one
+// packed byte (pico_link_core::NowPlayingSettings::to_wire), plus PL:S:6,
+// the view brightness percent (0 = never written) -- same
 // contract as pl_persist_boot_abr_floor / _request_ / _execute_pending_
 // above. Returns false (leaving *packed untouched) if never written or
 // invalid; main.c then leaves core on its defaults. The write is
 // user-initiated and deliberately NOT gated on streaming: it may stall audio
 // briefly and that is accepted, never deferred.
-bool pl_persist_boot_np_settings(uint8_t *packed);
-void pl_persist_request_np_settings(uint8_t packed);
+bool pl_persist_boot_np_settings(uint8_t *packed, uint8_t *view_percent);
+void pl_persist_request_np_settings(uint8_t packed, uint8_t view_percent);
 void pl_persist_execute_pending_np_settings_write(void);
 
 // Bead pico-link-3eic: same three-call shape for PL:S:5, the global screen
@@ -561,6 +562,10 @@ typedef enum {
 // version byte (PL_PERSIST_BRIGHTNESS_VERSION in persist.c). A new record:
 // no schema bump, absent means core's default (100).
 #define PL_PERSIST_INDEX_BRIGHTNESS 5u
+// Bead pico-link-9tr9: PL:S:6, the idle view's exact brightness percent,
+// which the PL:S:4 byte has no room for. Written together with PL:S:4. A new
+// record: no schema bump, absent means core derives it from PL:S:4.
+#define PL_PERSIST_INDEX_NP_VIEW_PERCENT 6u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

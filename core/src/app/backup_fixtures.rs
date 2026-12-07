@@ -126,7 +126,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 },
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
-        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P50, album_art: false },
+        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false },
         brightness: ScreenBrightness::P50,
         presets,
         paired,
@@ -282,11 +282,11 @@ fn crc32_matches_the_ieee_check_value() {
 fn layout_constants_match_the_design() {
     assert_eq!(HEADER_LEN, 24);
     assert_eq!(EFFECT_REC_LEN, 82);
-    // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting) because the fields it lists sum to 47
+    // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1089);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 21 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1090);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 22 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -311,6 +311,23 @@ fn encode_is_deterministic_and_round_trips() {
     assert_eq!(img.devices[1].preset_source_id, 1);
     assert_eq!(img.devices[1].name, "Pixel Buds");
     assert!(img.devices[0].bonded_on_source && img.devices[1].bonded_on_source, "bonded flag exported from PairedDevice.bonded");
+}
+
+/// Images written before `pico-link-9tr9` carry only the packed byte under
+/// key 4; the view brightness then comes from its coarse level.
+#[test]
+fn a_one_byte_np_setting_from_an_older_image_still_restores() {
+    let (presets, paired) = two_effects_two_devices();
+    let src = source(&presets, &paired);
+    let mut sections = split(&encode_backup(&src));
+    let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+    let at = settings.windows(2).position(|w| w == [KEY_NP_SETTINGS, 2]).unwrap();
+    settings[at + 1] = 1;
+    settings.remove(at + 3);
+    let img = decode_backup(&assemble(&encode_backup(&src), &sections)).unwrap();
+    let np = img.np.unwrap();
+    assert_eq!(np.bright, ViewBright::P50);
+    assert_eq!(np.to_wire(), src.np.to_wire());
 }
 
 #[test]

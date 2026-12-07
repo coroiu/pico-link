@@ -2,9 +2,9 @@
 //! `.planning/design/2026-12-06-now-playing-ui.md` section 4): HOME BLOCK,
 //! IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT and ALBUM ART.
 //!
-//! Persisted as ONE packed byte (`to_wire`/`from_wire`), the same
-//! one-record-per-setting shape the cushion policy and the LDAC floor use;
-//! C never parses it. Every field falls back to its own default for a value
+//! Persisted as one packed byte (`to_wire`/`from_wire`) plus the view
+//! brightness percent beside it (the byte has no spare bits); C never parses
+//! either. Every field falls back to its own default for a value
 //! it does not recognise, independently of the others.
 
 use core::time::Duration;
@@ -68,55 +68,106 @@ impl IdleViewDelay {
     }
 }
 
-/// The idle view's own backlight level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ViewBright {
-    P10,
-    #[default]
-    P25,
-    P50,
-    P100,
+/// The idle view's own backlight level (bead `pico-link-9tr9`): 10% to 100%
+/// in steps of 10, as a share of the global [`crate::power::ScreenBrightness`]
+/// level: the backlight gets `ScreenBrightness::scale(ViewBright::permille())`,
+/// so a lit view never drops below [`crate::power::MIN_LIT_PERMILLE`].
+///
+/// The packed settings byte only has room for the four original levels
+/// (10/25/50/100), so it carries the nearest of those and the exact percent
+/// travels beside it ([`NowPlayingSettings::with_view_percent`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewBright {
+    percent: u8,
+}
+
+impl Default for ViewBright {
+    fn default() -> Self {
+        Self::P30
+    }
 }
 
 impl ViewBright {
-    pub const ALL: [Self; 4] = [Self::P10, Self::P25, Self::P50, Self::P100];
+    pub const P10: Self = Self { percent: 10 };
+    pub const P20: Self = Self { percent: 20 };
+    pub const P30: Self = Self { percent: 30 };
+    pub const P40: Self = Self { percent: 40 };
+    pub const P50: Self = Self { percent: 50 };
+    pub const P60: Self = Self { percent: 60 };
+    pub const P70: Self = Self { percent: 70 };
+    pub const P80: Self = Self { percent: 80 };
+    pub const P90: Self = Self { percent: 90 };
+    pub const P100: Self = Self { percent: 100 };
+
+    /// All options, in display order (brightest first).
+    pub const ALL: [Self; 10] = [
+        Self::P100,
+        Self::P90,
+        Self::P80,
+        Self::P70,
+        Self::P60,
+        Self::P50,
+        Self::P40,
+        Self::P30,
+        Self::P20,
+        Self::P10,
+    ];
+
+    /// `None` unless `percent` is a multiple of 10 in `10..=100`.
+    #[must_use]
+    pub const fn from_percent(percent: u8) -> Option<Self> {
+        if percent >= 10 && percent <= 100 && percent % 10 == 0 {
+            Some(Self { percent })
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub const fn percent(self) -> u8 {
+        self.percent
+    }
 
     #[must_use]
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::P10 => "10%",
-            Self::P25 => "25%",
-            Self::P50 => "50%",
-            Self::P100 => "100%",
+        match self.percent {
+            10 => "10%",
+            20 => "20%",
+            30 => "30%",
+            40 => "40%",
+            50 => "50%",
+            60 => "60%",
+            70 => "70%",
+            80 => "80%",
+            90 => "90%",
+            _ => "100%",
         }
     }
 
-    /// Backlight level out of 1000.
+    /// Backlight level out of 1000, before the global brightness.
     #[must_use]
     pub const fn permille(self) -> u16 {
-        match self {
-            Self::P10 => 100,
-            Self::P25 => 250,
-            Self::P50 => 500,
-            Self::P100 => 1000,
-        }
+        self.percent as u16 * 10
     }
 
+    /// The nearest of the packed byte's four levels (10/25/50/100), which is
+    /// what firmware older than `pico-link-9tr9` shows.
     const fn to_bits(self) -> u8 {
-        match self {
-            Self::P10 => 0,
-            Self::P25 => 1,
-            Self::P50 => 2,
-            Self::P100 => 3,
+        match self.percent {
+            10 => 0,
+            20 | 30 => 1,
+            40..=70 => 2,
+            _ => 3,
         }
     }
 
+    /// A packed byte alone: its old 25% reads as 30%, the others unchanged.
     const fn from_bits(bits: u8) -> Self {
         match bits & 3 {
             0 => Self::P10,
             2 => Self::P50,
             3 => Self::P100,
-            _ => Self::P25,
+            _ => Self::P30,
         }
     }
 }
@@ -161,7 +212,8 @@ impl Default for NowPlayingSettings {
 
 impl NowPlayingSettings {
     /// Packed layout: bit0 home block, bit1 album art, bit2 style (1 =
-    /// Split), bits3-4 brightness, bits5-7 idle-view delay.
+    /// Split), bits3-4 brightness (nearest of 10/25/50/100), bits5-7
+    /// idle-view delay.
     #[must_use]
     pub const fn to_wire(self) -> u8 {
         (self.home_block as u8)
@@ -183,6 +235,20 @@ impl NowPlayingSettings {
             idle_view: IdleViewDelay::from_bits(byte >> 5),
         }
     }
+
+    /// Applies the exact view brightness stored beside the packed byte (`0`
+    /// = none). It is ignored unless the byte's coarse level is the one this
+    /// percent packs to: otherwise the byte was rewritten later by firmware
+    /// that does not know the percent, and the byte is the user's choice.
+    #[must_use]
+    pub const fn with_view_percent(mut self, percent: u8) -> Self {
+        if let Some(exact) = ViewBright::from_percent(percent) {
+            if exact.to_bits() == self.bright.to_bits() {
+                self.bright = exact;
+            }
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -195,7 +261,7 @@ mod tests {
         assert!(d.home_block && d.album_art);
         assert_eq!(d.idle_view, IdleViewDelay::Sec30);
         assert_eq!(d.style, ViewStyle::Cover);
-        assert_eq!(d.bright.permille(), 250);
+        assert_eq!(d.bright.permille(), 300);
     }
 
     #[test]
@@ -206,7 +272,7 @@ mod tests {
                     for home_block in [false, true] {
                         for album_art in [false, true] {
                             let s = NowPlayingSettings { home_block, idle_view, style, bright, album_art };
-                            assert_eq!(NowPlayingSettings::from_wire(s.to_wire()), s);
+                            assert_eq!(NowPlayingSettings::from_wire(s.to_wire()).with_view_percent(s.bright.percent()), s);
                         }
                     }
                 }
@@ -222,5 +288,39 @@ mod tests {
         assert_eq!(bad.bright, ViewBright::P50);
         assert_eq!(bad.style, ViewStyle::Split);
         assert!(bad.home_block && !bad.album_art);
+    }
+
+    #[test]
+    fn the_four_old_levels_keep_their_meaning_and_25_reads_as_30() {
+        for (bits, percent) in [(0u8, 10u8), (1, 30), (2, 50), (3, 100)] {
+            let s = NowPlayingSettings::from_wire(bits << 3);
+            assert_eq!(s.bright.percent(), percent);
+            assert_eq!(s.to_wire() >> 3 & 3, bits, "an old byte survives a re-save");
+        }
+    }
+
+    #[test]
+    fn older_firmware_sees_the_nearest_old_level() {
+        let old = ViewBright::ALL.map(|b| [10, 25, 50, 100][usize::from(b.to_bits())]);
+        assert_eq!(old, [100, 100, 100, 50, 50, 50, 50, 25, 25, 10]);
+    }
+
+    #[test]
+    fn a_percent_that_disagrees_with_the_byte_or_is_junk_is_ignored() {
+        let byte = NowPlayingSettings { bright: ViewBright::P100, ..NowPlayingSettings::default() }.to_wire();
+        for percent in [0, 5, 25, 75, 110, 255, 40] {
+            assert_eq!(NowPlayingSettings::from_wire(byte).with_view_percent(percent).bright, ViewBright::P100, "{percent}");
+        }
+        assert_eq!(NowPlayingSettings::from_wire(byte).with_view_percent(80).bright, ViewBright::P80);
+    }
+
+    #[test]
+    fn every_level_stays_lit_at_every_screen_brightness() {
+        use crate::power::{ScreenBrightness, MIN_LIT_PERMILLE};
+        for global in ScreenBrightness::ALL {
+            let levels = ViewBright::ALL.map(|v| global.scale(v.permille()));
+            assert!(levels.iter().all(|&l| l >= MIN_LIT_PERMILLE && l <= global.permille()));
+            assert!(levels.windows(2).all(|w| w[0] >= w[1]));
+        }
     }
 }
