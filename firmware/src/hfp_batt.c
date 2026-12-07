@@ -1,21 +1,27 @@
 // HFP AG service-level connection for headphone battery (bead pico-link-6cd0.7).
 // Design: .planning/design/2026-12-07-headphone-battery.md.
 //
-// SLC only. We advertise HFP_AGSF_HF_INDICATORS and nothing else (no codec
-// negotiation, voice recognition, in-band ring, 3-way), never call
-// hfp_ag_establish_audio_connection and never drive the GSM model, so there is
-// no reason for the headset to ask for SCO. The ESP32 controller has 0 sync
-// connections, so a stray SCO request is refused cleanly.
+// This file owns the SLC; the audio link on top of it is hfp_audio.c. We
+// advertise HF indicators, codec negotiation and eSCO S4 (AG features are
+// exchanged once per SLC, so audio features must be there from the start), no
+// voice recognition, in-band ring or 3-way, and never drive the GSM model.
 #include <string.h>
 
 #include "btstack.h"
 #include "bt.h"
+#include "hfp_audio.h"
 #include "hfp_batt.h"
+#ifdef PL_DEBUG_REMOTE
+#include "hfp_loopback.h"
+#endif
 #include "hfp_batt_decode.h"
 #include "sdp_register.h"
 #include "usb_pump.h" // pl_log
 
 #define PL_HFP_RFCOMM_CHANNEL 1
+#define PL_HFP_AG_FEATURES \
+    ((1u << HFP_AGSF_HF_INDICATORS) | (1u << HFP_AGSF_CODEC_NEGOTIATION) | (1u << HFP_AGSF_ESCO_S4))
+static const uint8_t s_codecs[] = {HFP_CODEC_CVSD, HFP_CODEC_MSBC};
 
 static uint8_t s_sdp_buf[200];
 static hci_con_handle_t s_slc_handle = HCI_CON_HANDLE_INVALID;
@@ -185,6 +191,7 @@ static void slc_gone(const char *why) {
     s_slc_handle = HCI_CON_HANDLE_INVALID;
     s_connecting = false;
     push(PL_BATT_UNKNOWN);
+    pl_hfp_audio_on_slc_down();
 }
 
 static void report(const char *src, unsigned raw, uint8_t percent) {
@@ -274,13 +281,11 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
                 const char *line = hfp_subevent_at_message_received_get_command(packet);
                 s_line_has_battery = pl_hfp_batt_line_has_apple_battery(line) != 0;
             }
+            pl_hfp_audio_hfp_event(packet, size);
             break;
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
-            // Expected to fail (no SCO); never act on it.
-            pl_log(
-                "hfp_batt: SCO event status=0x%02x (expected failure; ignored)\r\n",
-                hfp_subevent_audio_connection_established_get_status(packet)
-            );
+        case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED:
+            pl_hfp_audio_hfp_event(packet, size);
             break;
         default:
             break;
@@ -309,7 +314,8 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
 void pl_hfp_batt_init(void) {
     rfcomm_init();
     hfp_ag_init(PL_HFP_RFCOMM_CHANNEL);
-    hfp_ag_init_supported_features(1u << HFP_AGSF_HF_INDICATORS);
+    hfp_ag_init_supported_features(PL_HFP_AG_FEATURES);
+    hfp_ag_init_codecs(sizeof(s_codecs), s_codecs);
     hfp_ag_init_ag_indicators((int)(sizeof(s_ag_indicators) / sizeof(s_ag_indicators[0])), s_ag_indicators);
     hfp_ag_init_hf_indicators((int)(sizeof(s_hf_indicators) / sizeof(s_hf_indicators[0])), s_hf_indicators);
     // Without this BTstack answers ERROR to AT+XAPL/AT+IPHONEACCEV. Feature
@@ -320,12 +326,20 @@ void pl_hfp_batt_init(void) {
     memset(s_sdp_buf, 0, sizeof(s_sdp_buf));
     hfp_ag_create_sdp_record_with_codecs(
         s_sdp_buf, sdp_create_service_record_handle(), PL_HFP_RFCOMM_CHANNEL, "Pico Link", 0,
-        (uint16_t)(1u << HFP_AGSF_HF_INDICATORS), 0, NULL
+        (uint16_t)PL_HFP_AG_FEATURES, sizeof(s_codecs), s_codecs
     );
     pl_sdp_register("HFP AG", s_sdp_buf, sizeof(s_sdp_buf));
 
     s_hci_cb.callback = &hci_handler;
     hci_add_event_handler(&s_hci_cb);
+    pl_hfp_audio_init();
+#ifdef PL_DEBUG_REMOTE
+    pl_hfp_loopback_init();
+#endif
+}
+
+uint16_t pl_hfp_batt_slc_handle(void) {
+    return s_slc_handle;
 }
 
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {

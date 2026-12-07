@@ -16,6 +16,7 @@
 #ifndef PL_A2DP_H
 #define PL_A2DP_H
 
+#include "board.h"
 #include "btstack.h"
 
 #include "pico_link_ui.h"
@@ -324,6 +325,14 @@ void pl_a2dp_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms);
 // single source of truth this centralizes. Thread-context caller only
 // (persist.c's boot init, bt.c's PL_BT_PENDING_SET_CUSHION_POLICY drain).
 void pl_a2dp_set_cushion_policy(uint8_t policy_wire);
+
+#if defined(PL_DEBUG_REMOTE) && !PL_BOARD_HAS_CYW43
+// Keeps A2DP media suspended while SCO is up (hfp_loopback.c; HD voice step 8
+// takes it over). While held the stream is paused and not restarted; releasing
+// lets the normal priming path restart it. Returns true once media is not
+// streaming. Run-loop context only; call repeatedly while holding.
+bool pl_a2dp_voice_hold(bool hold);
+#endif
 
 #ifdef PL_DEBUG_REMOTE
 // Bead pico-link-fhf, test A (injection). One-shot: the NEXT `ticks` calls

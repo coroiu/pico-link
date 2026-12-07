@@ -427,6 +427,10 @@ if(NOT PL_BOARD_HAS_CYW43)
     target_sources(pico_link PRIVATE
         src/hal_uart_dma_rp2350.c
         src/hfp_batt.c
+        # HD voice: HFP AG audio (SCO). hfp_codec.c is not in any
+        # pico_btstack_* target.
+        src/hfp_audio.c
+        ${PICO_BTSTACK_PATH}/src/classic/hfp_codec.c
         ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
         ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
     )
@@ -445,7 +449,12 @@ if(NOT PL_BOARD_HAS_CYW43)
         pico_async_context_threadsafe_background
         hardware_uart
         hardware_dma
+        pico_btstack_sbc_decoder
     )
+    if(PL_DEBUG_REMOTE)
+        # "SCO START|START CVSD|STOP" console loopback.
+        target_sources(pico_link PRIVATE src/hfp_loopback.c)
+    endif()
 endif()
 
 if(PICO_BOARD STREQUAL "pico_link_hw")
