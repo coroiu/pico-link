@@ -39,6 +39,7 @@ impl App {
             Event::PairedStoreFull => self.on_paired_store_full(),
             Event::LevelsChanged { peak_l, peak_r, rms_l, rms_r } => self.on_levels_changed(peak_l, peak_r, rms_l, rms_r),
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
+            Event::BatteryChanged { percent } => self.on_battery_changed(percent),
             Event::LdacBitrateChanged { kbps } => self.on_ldac_bitrate_changed(kbps),
             Event::FaultRaised { key, value, count } => self.on_fault_raised(key, value, count),
             Event::DisplaySettingsLoaded { mode, timeout_s } => {
@@ -388,6 +389,10 @@ impl App {
                 // the exact same reason -- see `BtModel::ldac_live_kbps`'s
                 // doc comment.
                 model.ldac_live_kbps = None;
+                // `battery` follows the same lifecycle: a stale level
+                // surviving a disconnect or device switch would show the
+                // old headphones' charge on the new ones.
+                model.battery = None;
                 // Deliberately NOT `model.connecting = false` here --
                 // `connecting` is a third, independent axis (see
                 // `BtModel::connecting`'s doc comment). In the future
@@ -468,6 +473,23 @@ impl App {
     /// each one deciding for itself whether a redraw is warranted.
     pub fn on_volume_changed(&mut self, level: u8, muted: bool, source: VolumeSource) {
         self.model.borrow_mut().volume = Some(VolumeState { level, muted, source });
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::BatteryChanged`] reading into [`BtModel::battery`].
+    /// A value above 100 is not a percentage and is treated as unknown.
+    /// Marks the model changed only when the value actually differs, so a
+    /// source that re-reports the same level every few seconds costs no
+    /// repaint.
+    pub fn on_battery_changed(&mut self, percent: Option<u8>) {
+        let percent = percent.filter(|p| *p <= 100);
+        {
+            let mut model = self.model.borrow_mut();
+            if model.battery == percent {
+                return;
+            }
+            model.battery = percent;
+        }
         self.mark_model_changed();
     }
 

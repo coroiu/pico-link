@@ -185,7 +185,7 @@ fn volume_source_label(source: VolumeSource) -> &'static str {
 fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
     let faults: Vec<String> = snap.faults.iter().map(|f| decoded_fault_json(*f)).collect();
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {}\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {}\n}}\n",
         bytes.len(),
         snap.uptime_ms,
         snap.snap_seq,
@@ -214,6 +214,7 @@ fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
         json_bool(snap.presets_ready),
         snap.codec_fallback_reason,
         snap.radio_rev,
+        snap.battery_percent,
     )
 }
 
@@ -296,6 +297,15 @@ fn emit_home_muted_sink_volume() {
     let presets = PresetStore::new();
     model.volume = Some(VolumeState { level: 42, muted: true, source: VolumeSource::Sink });
     emit_snapshot_fixture("muted-sink-volume", &model, &presets, Instant::from_micros(2_000_000), 9);
+}
+
+#[test]
+fn emit_home_battery() {
+    // Bead `pico-link-6cd0.4`: `BtModel::battery` rides the `171..172` byte.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.battery = Some(73);
+    emit_snapshot_fixture("battery", &model, &presets, Instant::from_micros(2_000_000), 10);
 }
 
 #[test]
@@ -399,7 +409,7 @@ fn header_constants_match_this_proto() {
     // `home-*.bin`'s first four bytes) assumes.
     assert_eq!(TELEMETRY_PROTO, 1);
     assert_eq!(TELEMETRY_PAGE_HOME, 0);
-    assert_eq!(HOME_SNAPSHOT_LEN, 171);
+    assert_eq!(HOME_SNAPSHOT_LEN, 172);
 }
 
 fn sample_out_level(received_at: Instant) -> OutLevelSample {

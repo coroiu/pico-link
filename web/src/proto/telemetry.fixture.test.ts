@@ -46,6 +46,7 @@ interface FixtureHomeSnapshot {
   presets_ready: boolean;
   codec_fallback_reason: number;
   radio_rev: number;
+  battery_percent: number;
 }
 
 function faultValueFrom(fixture: FixtureFault): FaultValue {
@@ -77,6 +78,7 @@ function expectedFromFixture(fixture: FixtureHomeSnapshot): HomeSnapshot {
           presetsReady: fixture.presets_ready,
           codecFallbackReason: fixture.codec_fallback_reason,
           radioRev: fixture.radio_rev,
+          batteryPercent: fixture.battery_percent === 255 ? null : fixture.battery_percent,
         }
       : undefined;
   return {

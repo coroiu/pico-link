@@ -1955,3 +1955,44 @@ fn starting_a_scan_leaves_a_device_initiated_attempt_alone() {
     assert_eq!(app.poll_command(), None);
     assert_eq!(app.model().attempt.map(|a| a.seq), Some(seq));
 }
+
+
+// --- Headphone battery (bead pico-link-6cd0.4) ---
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+
+    fn battery(app: &App) -> Option<u8> {
+        app.model().battery
+    }
+
+    #[test]
+    fn battery_event_folds_and_none_clears() {
+        let mut app = App::new(240, 240);
+        assert_eq!(battery(&app), None);
+        app.handle_event(Event::BatteryChanged { percent: Some(80) });
+        assert_eq!(battery(&app), Some(80));
+        app.handle_event(Event::BatteryChanged { percent: None });
+        assert_eq!(battery(&app), None);
+    }
+
+    #[test]
+    fn battery_above_100_is_unknown() {
+        let mut app = App::new(240, 240);
+        app.handle_event(Event::BatteryChanged { percent: Some(101) });
+        assert_eq!(battery(&app), None);
+        app.handle_event(Event::BatteryChanged { percent: Some(100) });
+        assert_eq!(battery(&app), Some(100));
+    }
+
+    #[test]
+    fn battery_cleared_on_disconnect() {
+        let mut app = App::new(240, 240);
+        app.set_link_state(LinkState::Connected);
+        app.handle_event(Event::BatteryChanged { percent: Some(55) });
+        assert_eq!(battery(&app), Some(55));
+        app.set_link_state(LinkState::Idle);
+        assert_eq!(battery(&app), None);
+    }
+}
