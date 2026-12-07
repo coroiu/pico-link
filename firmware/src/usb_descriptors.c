@@ -44,6 +44,8 @@
 // UAC2 feature-unit status interrupt endpoint (AC interface, not HID) --
 // bead pico-link-2ue (VT4a). EP5 IN: the next free address after HID's EP4.
 #define EPNUM_AUDIO_INT (0x85)
+// Microphone isochronous IN -- bead pico-link-1q4u.5.
+#define EPNUM_MIC_IN    (0x86)
 
 //--------------------------------------------------------------------+
 // Device Descriptor
@@ -85,9 +87,14 @@ static const tusb_desc_device_t usbd_desc_device = {
     // pico-link-24wp.19: Windows only re-reads MS OS 2.0 on a new bcdDevice,
     // else WinUSB never binds iface 7 on a PC that saw the old descriptor),
     // then 0x0104 -> 0x0105 for the adaptive/no-feedback-EP descriptor shape
-    // (bead pico-link-ycm2.7.2). PID deliberately NOT bumped -- see
+    // (bead pico-link-ycm2.7.2), then 0x0106 for builds that add the
+    // microphone function (bead pico-link-1q4u.5). PID deliberately NOT bumped -- see
     // .planning/design/2026-09-02-media-keys.md section 2.5.
+#if PL_USB_MIC
+    .bcdDevice = 0x0106,
+#else
     .bcdDevice = 0x0105,
+#endif
     .iManufacturer = STRID_MANUFACTURER,
     .iProduct = STRID_PRODUCT,
     .iSerialNumber = STRID_SERIAL,
@@ -103,13 +110,21 @@ const uint8_t *tud_descriptor_device_cb(void) {
 //--------------------------------------------------------------------+
 #define USBD_MAX_POWER_MA (250)
 
+#if PL_USB_MIC
+#define PL_USB_MIC_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+_Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16 + 1) samples per 1 ms frame");
+#else
+#define PL_USB_MIC_DESC_LEN 0
+#endif
+
 #define USBD_DESC_LEN (TUD_CONFIG_DESC_LEN \
     + TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN \
     + TUD_CDC_DESC_LEN \
     + TUD_RPI_RESET_DESC_LEN \
     + TUD_HID_DESC_LEN \
     + TUD_PL_CONFIG_DESC_LEN \
-    + TUD_PL_NP_DESC_LEN)
+    + TUD_PL_NP_DESC_LEN \
+    + PL_USB_MIC_DESC_LEN)
 
 // HID consumer-control report descriptor -- single 16-bit usage field, no
 // report ID (TinyUSB's stock consumer-control template). Covers play/pause
@@ -162,11 +177,16 @@ static const uint8_t usbd_desc_cfg[] = {
 
     // Pico Link Config -- bead pico-link-ryw.12.5: zero-endpoint vendor
     // interface for host->device preset import (control transfers only,
-    // see usb_config_itf.h). MUST stay last -- appended after every other
-    // interface, same append-only rule ITF_NUM_HID followed for RESET.
+    // see usb_config_itf.h). Interfaces are append-only.
     TUD_PL_CONFIG_DESCRIPTOR(ITF_NUM_CONFIG, STRID_CONFIG)
 
     TUD_PL_NP_DESCRIPTOR(ITF_NUM_NOWPLAYING, STRID_NOWPLAYING)
+
+#if PL_USB_MIC
+    // Microphone: its own IAD, 16 kHz mono 16-bit, async ISO IN.
+    // Interface number, string index, bytes/sample, bits/sample, EP in, EP in size.
+    TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, 2, 16, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#endif
 };
 
 _Static_assert(sizeof(usbd_desc_cfg) == USBD_DESC_LEN,
@@ -356,6 +376,7 @@ static const char *const usbd_desc_str[STRID_COUNT] = {
     [STRID_HID] = "Pico Link Media Keys",
     [STRID_CONFIG] = "Pico Link Config",
     [STRID_NOWPLAYING] = "Pico Link Now Playing",
+    [STRID_MIC] = "Pico Link Mic",
 };
 
 const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {

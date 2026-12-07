@@ -1,0 +1,255 @@
+// USB microphone function (bead pico-link-1q4u.5, design
+// .planning/design/2026-12-07-hd-voice.md sec 1/3.3). Descriptor: TinyUSB's
+// TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR (usb_descriptors.c). Sample ring and IN
+// packet sizing: usb_mic_ring.c.
+#include "usb_audio.h"
+#include "usb_mic.h"
+
+#include <string.h>
+
+#if PL_USB_MIC
+
+#include <math.h>
+
+#include "pico/time.h"
+
+#include "usb_descriptors.h"
+#include "usb_mic_ring.h"
+
+// Speaker is audio function 0, mic function 1: TinyUSB numbers them in
+// descriptor order.
+#define PL_MIC_FUNC 1u
+
+// Entity IDs fixed by TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR. They overlap the
+// speaker's; requests are told apart by interface number first.
+#define MIC_ENTITY_INPUT_TERMINAL 0x01
+#define MIC_ENTITY_FEATURE_UNIT   0x02
+#define MIC_ENTITY_CLOCK          0x04
+
+// UAC2 volume units are 1/256 dB.
+#define MIC_VOL_MIN (-30 * 256)
+#define MIC_VOL_MAX 0
+#define MIC_VOL_RES 256
+
+static pl_mic_ring_t s_ring; // zero-initialised is a valid empty ring
+static volatile bool s_open;
+static int8_t s_mute[2];     // master, channel 1
+static int16_t s_volume[2];
+static volatile int32_t s_gain_q15 = PL_MIC_GAIN_UNITY;
+static volatile uint32_t s_opens;
+static volatile uint32_t s_frames;
+
+#ifdef PL_DEBUG_REMOTE
+static volatile uint32_t s_tone_hz;
+static uint64_t s_tone_t0_us; // 0 = restart the time base
+static uint64_t s_tone_produced;
+static float s_tone_phase;
+#endif
+
+static void update_gain(void) {
+    if (s_mute[0] || s_mute[1]) {
+        s_gain_q15 = 0;
+        return;
+    }
+    float db = (float)(s_volume[0] + s_volume[1]) / 256.0f;
+    s_gain_q15 = (int32_t)(powf(10.0f, db / 20.0f) * (float)PL_MIC_GAIN_UNITY + 0.5f);
+}
+
+bool pl_usb_mic_open(void) {
+    return s_open && tud_ready();
+}
+
+size_t pl_usb_mic_write(const int16_t *samples, size_t n) {
+#ifdef PL_DEBUG_REMOTE
+    if (s_tone_hz != 0) {
+        return 0;
+    }
+#endif
+    if (!pl_usb_mic_open()) {
+        return 0;
+    }
+    return pl_mic_ring_write(&s_ring, samples, n);
+}
+
+void pl_usb_mic_stats(PlUsbMicStats *out) {
+    *out = (PlUsbMicStats){
+        .opens = s_opens,
+        .frames = s_frames,
+        .underruns = s_ring.underruns,
+        .trimmed = s_ring.trimmed,
+        .dropped = s_ring.dropped,
+        .open = pl_usb_mic_open(),
+        .muted = (s_mute[0] || s_mute[1]),
+    };
+}
+
+void pl_usb_mic_bus_reset(void) {
+    s_open = false;
+}
+
+void pl_usb_mic_set_alt(uint8_t alt) {
+    // TinyUSB context, so this is the ring's consumer side.
+    pl_mic_ring_flush(&s_ring);
+    s_open = (alt != 0);
+    if (alt != 0) {
+        s_opens++;
+    }
+}
+
+#ifdef PL_DEBUG_REMOTE
+void pl_usb_mic_set_test_tone(uint32_t hz) {
+    s_tone_t0_us = 0;
+    s_tone_hz = hz;
+}
+#endif
+
+void pl_usb_mic_tick(void) {
+#ifdef PL_DEBUG_REMOTE
+    uint32_t hz = s_tone_hz;
+    if (hz == 0 || !pl_usb_mic_open()) {
+        s_tone_t0_us = 0;
+        return;
+    }
+    uint64_t now = time_us_64();
+    if (s_tone_t0_us == 0) {
+        s_tone_t0_us = now;
+        s_tone_produced = 0;
+    }
+    uint64_t due = (now - s_tone_t0_us) * PL_USB_MIC_SAMPLE_RATE / 1000000u;
+    if (due - s_tone_produced > PL_MIC_RING_SAMPLES) {
+        s_tone_produced = due - 120u; // long stall: do not replay it
+    }
+    const float two_pi = 6.28318530718f;
+    const float step = two_pi * (float)hz / (float)PL_USB_MIC_SAMPLE_RATE;
+    while (due - s_tone_produced >= 120u) {
+        int16_t burst[120];
+        for (size_t i = 0; i < 120u; i++) {
+            burst[i] = (int16_t)(8192.0f * sinf(s_tone_phase));
+            s_tone_phase += step;
+            if (s_tone_phase >= two_pi) {
+                s_tone_phase -= two_pi;
+            }
+        }
+        (void)pl_mic_ring_write(&s_ring, burst, 120u);
+        s_tone_produced += 120u;
+    }
+#endif
+}
+
+// Called by TinyUSB after each IN packet completes (and once when alt 1
+// opens): load the next 1 ms frame. TinyUSB then sends exactly what is in the
+// endpoint FIFO (CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL is 0).
+bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_in, uint8_t cur_alt_setting) {
+    (void)rhport;
+    (void)ep_in;
+    (void)cur_alt_setting;
+    if (func_id != PL_MIC_FUNC) {
+        return true;
+    }
+    int16_t frame[PL_MIC_FRAME_MAX];
+    size_t n = pl_mic_ring_pull_frame(&s_ring, frame);
+    pl_mic_apply_gain(frame, n, s_gain_q15);
+    (void)tud_audio_n_write(PL_MIC_FUNC, frame, (uint16_t)(n * sizeof(frame[0])));
+    s_frames++;
+    return true;
+}
+
+bool pl_usb_mic_get_req(uint8_t rhport, tusb_control_request_t const *p_request) {
+    audio_control_request_t const *request = (audio_control_request_t const *)p_request;
+
+    if (request->bEntityID == MIC_ENTITY_CLOCK) {
+        if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ && request->bRequest == AUDIO_CS_REQ_CUR) {
+            audio_control_cur_4_t cur = {(int32_t)tu_htole32(PL_USB_MIC_SAMPLE_RATE)};
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
+        }
+        if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ && request->bRequest == AUDIO_CS_REQ_RANGE) {
+            audio_control_range_4_n_t(1) range = {.wNumSubRanges = tu_htole16(1)};
+            range.subrange[0].bMin = (int32_t)PL_USB_MIC_SAMPLE_RATE;
+            range.subrange[0].bMax = (int32_t)PL_USB_MIC_SAMPLE_RATE;
+            range.subrange[0].bRes = 0;
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &range, sizeof(range));
+        }
+        if (request->bControlSelector == AUDIO_CS_CTRL_CLK_VALID && request->bRequest == AUDIO_CS_REQ_CUR) {
+            audio_control_cur_1_t valid = {.bCur = 1};
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &valid, sizeof(valid));
+        }
+        return false;
+    }
+
+    // The stock descriptor declares a readable connector control.
+    if (request->bEntityID == MIC_ENTITY_INPUT_TERMINAL && request->bControlSelector == AUDIO_TE_CTRL_CONNECTOR) {
+        audio_desc_channel_cluster_t cluster = {.bNrChannels = 1, .bmChannelConfig = (audio_channel_config_t)0, .iChannelNames = 0};
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cluster, sizeof(cluster));
+    }
+
+    if (request->bEntityID == MIC_ENTITY_FEATURE_UNIT && request->bChannelNumber < 2) {
+        uint8_t ch = request->bChannelNumber;
+        if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->bRequest == AUDIO_CS_REQ_CUR) {
+            audio_control_cur_1_t cur = {.bCur = s_mute[ch]};
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
+        }
+        if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && request->bRequest == AUDIO_CS_REQ_CUR) {
+            audio_control_cur_2_t cur = {.bCur = tu_htole16(s_volume[ch])};
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
+        }
+        if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && request->bRequest == AUDIO_CS_REQ_RANGE) {
+            audio_control_range_2_n_t(1) range = {
+                .wNumSubRanges = tu_htole16(1),
+                .subrange[0] = {.bMin = tu_htole16((int16_t)MIC_VOL_MIN), .bMax = tu_htole16(MIC_VOL_MAX), .bRes = tu_htole16(MIC_VOL_RES)},
+            };
+            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &range, sizeof(range));
+        }
+    }
+    return false;
+}
+
+bool pl_usb_mic_set_req(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t const *buf) {
+    (void)rhport;
+    audio_control_request_t const *request = (audio_control_request_t const *)p_request;
+    // The clock is declared read-only; only the feature unit is settable.
+    if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT || request->bChannelNumber >= 2 ||
+        request->bRequest != AUDIO_CS_REQ_CUR) {
+        return false;
+    }
+    uint8_t ch = request->bChannelNumber;
+    if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->wLength == sizeof(audio_control_cur_1_t)) {
+        s_mute[ch] = ((audio_control_cur_1_t const *)buf)->bCur;
+    } else if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && request->wLength == sizeof(audio_control_cur_2_t)) {
+        int16_t v = ((audio_control_cur_2_t const *)buf)->bCur;
+        s_volume[ch] = v < MIC_VOL_MIN ? MIC_VOL_MIN : (v > MIC_VOL_MAX ? MIC_VOL_MAX : v);
+    } else {
+        return false;
+    }
+    update_gain();
+    return true;
+}
+
+#else // !PL_USB_MIC -- API stays, nothing is enumerated.
+
+bool pl_usb_mic_open(void) {
+    return false;
+}
+
+size_t pl_usb_mic_write(const int16_t *samples, size_t n) {
+    (void)samples;
+    (void)n;
+    return 0;
+}
+
+void pl_usb_mic_stats(PlUsbMicStats *out) {
+    memset(out, 0, sizeof(*out));
+}
+
+void pl_usb_mic_bus_reset(void) {
+}
+
+void pl_usb_mic_tick(void) {
+}
+
+#ifdef PL_DEBUG_REMOTE
+void pl_usb_mic_set_test_tone(uint32_t hz) {
+    (void)hz;
+}
+#endif
+
+#endif // PL_USB_MIC
