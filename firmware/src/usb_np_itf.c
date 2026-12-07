@@ -18,6 +18,7 @@
 #include "psram.h"
 #include "usb_descriptors.h"
 #include "usb_pump.h"
+#include "voice.h"
 
 
 #define PL_NP_LEASE_US          3000000u
@@ -74,6 +75,14 @@ static uint8_t s_reply[PL_NP_STATUS_LEN];
 
 // ---------------------------------------------------------------- IRQ side
 
+// Bus reset, unmount or suspend. Also ends voice mode (bead 1q4u.10): the
+// call's audio has nowhere to go. Only records intent, so this context is
+// fine; the voice tick closes SCO and releases A2DP, and nothing restarts it.
+static void host_gone(void) {
+    s_link_lost = true;
+    pl_voice_stop();
+}
+
 static void npd_init(void) {
     s_wr = s_rd = 0;
     s_pending_valid = false;
@@ -83,7 +92,7 @@ static void npd_init(void) {
 static void npd_reset(uint8_t __unused rhport) {
     itf_num = 0;
     s_pending_valid = false;
-    s_link_lost = true; // bus reset: helper is gone until it says HELLO again
+    host_gone(); // bus reset: helper is gone until it says HELLO again
 }
 
 static uint16_t npd_open(uint8_t __unused rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
@@ -97,8 +106,8 @@ static uint16_t npd_open(uint8_t __unused rhport, tusb_desc_interface_t const *i
     return drv_len;
 }
 
-void tud_umount_cb(void) { s_link_lost = true; }
-void tud_suspend_cb(bool __unused remote_wakeup_en) { s_link_lost = true; }
+void tud_umount_cb(void) { host_gone(); }
+void tud_suspend_cb(bool __unused remote_wakeup_en) { host_gone(); }
 
 // IRQ context. Integer checks and byte copies only; never calls Rust and
 // never touches PSRAM.

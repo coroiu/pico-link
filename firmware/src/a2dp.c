@@ -2909,9 +2909,14 @@ uint32_t pl_a2dp_encoder_quiesce_timeouts(void) {
 }
 #endif // PL_ENCODER_ON_CORE1
 
+// The sink refused the auto-pause: no retry until the host plays again.
+static bool s_auto_pause_rejected;
+
 #if !PL_BOARD_HAS_CYW43
 static bool s_voice_hold; // see pl_a2dp_voice_hold
 static bool s_voice_hold_resume; // media was priming/streaming when held
+// The sink refused SUSPEND during this hold: do not ask again.
+static bool s_voice_suspend_rejected;
 #endif
 
 static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
@@ -2969,6 +2974,9 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     // evaluator -- see s_ctx.host_silent's own doc comment above. Plain
     // assignment, no new time_us_64() call, no new formula.
     s_ctx.host_silent = host_silent;
+    if (!host_silent) {
+        s_auto_pause_rejected = false;
+    }
 
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
 #if !PL_BOARD_HAS_CYW43
@@ -3176,7 +3184,7 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     // already a counted bug signal (underrun_events, incremented in
     // pl_a2dp_fill_sbc_buffer on every starved tick regardless of this
     // branch) -- it must never become a state transition.
-    if (s_ctx.silent_ticks >= PL_A2DP_HOST_SILENT_TICKS && !s_ctx.pause_requested && host_silent) {
+    if (s_ctx.silent_ticks >= PL_A2DP_HOST_SILENT_TICKS && !s_ctx.pause_requested && !s_auto_pause_rejected && host_silent) {
         s_ctx.pause_requested = true;
         s_ctx.auto_resume = true;
         a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
@@ -4661,6 +4669,22 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             break;
         }
 
+        case A2DP_SUBEVENT_COMMAND_REJECTED:
+            if (a2dp_subevent_command_rejected_get_a2dp_cid(packet) != s_ctx.a2dp_cid ||
+                a2dp_subevent_command_rejected_get_signal_identifier(packet) != AVDTP_SI_SUSPEND) {
+                break;
+            }
+            pl_log("a2dp: sink rejected SUSPEND\r\n");
+            // No STREAM_SUSPENDED will follow, so undo the request here.
+            s_ctx.pause_requested = false;
+            s_ctx.auto_resume = false;
+            s_auto_pause_rejected = true;
+#if !PL_BOARD_HAS_CYW43
+            // A voice start then ends on its hold timeout (PL_VOICE_ERR_A2DP).
+            s_voice_suspend_rejected = s_voice_hold;
+#endif
+            break;
+
         case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
             pl_a2dp_send_media_packet();
             break;
@@ -4875,10 +4899,13 @@ bool pl_a2dp_voice_hold(bool hold) {
         }
     }
     s_voice_hold = hold;
+    if (!hold) {
+        s_voice_suspend_rejected = false;
+    }
     if (!hold || s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
         return true;
     }
-    if (!s_ctx.pause_requested) {
+    if (!s_ctx.pause_requested && !s_voice_suspend_rejected) {
         uint8_t status = a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
         if (status == ERROR_CODE_SUCCESS) {
             s_ctx.pause_requested = true;
