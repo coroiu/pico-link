@@ -144,6 +144,43 @@ pub struct VolumeChrome {
     pub muted: bool,
 }
 
+/// Colour tier of the title-bar battery gauge (design
+/// `.planning/design/2026-12-07-headphone-battery-ux.md` section 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryTier {
+    /// 21..=100: grey.
+    Normal,
+    /// 11..=20: amber.
+    Low,
+    /// 0..=10: red.
+    Critical,
+}
+
+/// The title-bar battery gauge, already reduced to what is DRAWN: a fill
+/// width (0..=10 px) and a colour tier -- never the raw percent, so 83 -> 81
+/// is the same key and costs no repaint (damage keys fold only what is
+/// drawn).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatteryChrome {
+    pub fill_px: u8,
+    pub tier: BatteryTier,
+}
+
+impl BatteryChrome {
+    /// Reduces a 0..=100 percent (clamped) to the drawn form: fill is
+    /// `ceil(pct/10)`, so 1..=10% shows 1 px and only 0% is empty.
+    #[must_use]
+    pub fn from_percent(percent: u8) -> Self {
+        let percent = percent.min(100);
+        let tier = match percent {
+            0..=10 => BatteryTier::Critical,
+            11..=20 => BatteryTier::Low,
+            _ => BatteryTier::Normal,
+        };
+        Self { fill_px: percent.div_ceil(10), tier }
+    }
+}
+
 /// What a focused widget wants the chrome (title bar + button rail) to
 /// show on its behalf, for the current frame. Returned fresh from
 /// [`Widget::chrome_contribution`] on every render rather than pushed/
@@ -179,6 +216,10 @@ pub struct ChromeContribution {
     /// derive from `percent`/`muted` (see `Screen::render`), not this
     /// widget's, matching the `status`/`link` fields' own division below.
     pub volume: Option<VolumeChrome>,
+    /// The headphone battery gauge (bead `pico-link-6cd0.5`), drawn
+    /// inboard (left) of the volume with a 10 px gap. `None` draws nothing
+    /// and reserves no width.
+    pub battery: Option<BatteryChrome>,
     /// Overrides the screen's static B-button rail label, if set. **B's
     /// text is always the constant "back"** — only `Navigator` (via
     /// `Screen::render`'s `can_go_back` parameter) decides B's

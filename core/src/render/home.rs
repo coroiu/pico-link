@@ -377,6 +377,7 @@ impl HomeView {
         hero
         .with_track(track)
         .with_volume(hero_volume)
+        .with_battery(model.battery)
         // The Home fault strip (design `.planning/design/2026-09-07-home-
         // fault-strip.md`, bead `pico-link-9eq2.3.3`) -- a straight field
         // pass-through, `Copy`, same "translate BtModel into the widget's

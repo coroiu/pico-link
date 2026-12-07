@@ -45,7 +45,7 @@ use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
 use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::theme::{self, font, palette};
-use super::widget::{ChromeContribution, VolumeChrome, Widget};
+use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
 
 /// Seed for [`HeroStatusView::paint_key`] -- only needs to differ from
 /// other widgets' own seeds.
@@ -472,12 +472,16 @@ pub struct HeroStatusView {
     fault_log: FaultLog,
     /// The Home track block (bead `pico-link-24wp.4`), `None` = absent.
     track: Option<TrackBlock>,
+    /// Title-bar battery gauge (bead `pico-link-6cd0.5`). Chrome-only: the
+    /// hero body never draws it, so it is deliberately NOT folded into
+    /// `paint_key`/`damage_region_key` (the title bar's own key folds it).
+    battery: Option<BatteryChrome>,
 }
 
 impl HeroStatusView {
     #[must_use]
     pub fn new(device_name: impl Into<String>, status: CodecStatus) -> Self {
-        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None }
+        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None, battery: None }
     }
 
     /// The live volume reading (design
@@ -492,6 +496,14 @@ impl HeroStatusView {
     #[must_use]
     pub fn with_volume(mut self, volume: Option<HeroVolume>) -> Self {
         self.volume = volume;
+        self
+    }
+
+    /// The headphone battery percent for the title-bar gauge; `None` draws
+    /// nothing (bead `pico-link-6cd0.5`).
+    #[must_use]
+    pub fn with_battery(mut self, percent: Option<u8>) -> Self {
+        self.battery = percent.map(BatteryChrome::from_percent);
         self
     }
 
@@ -1679,6 +1691,7 @@ impl Widget for HeroStatusView {
         Some(ChromeContribution {
             fallback: self.is_fallback(),
             volume: self.volume.map(|volume| VolumeChrome { percent: volume.percent, muted: volume.muted }),
+            battery: self.battery,
             ..Default::default()
         })
     }

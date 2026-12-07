@@ -29,7 +29,7 @@ use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::rail::{draw_rail, ButtonLabel, ButtonLabels};
 use super::theme::{font, icon, palette};
-use super::widget::{Action, ChromeContribution, ChromeStatus, FocusEvent, LinkGlyph, Verb, Widget};
+use super::widget::{Action, BatteryChrome, BatteryTier, ChromeContribution, ChromeStatus, FocusEvent, LinkGlyph, Verb, Widget};
 
 /// Margin (px) from the title bar's left/right edges to its content —
 /// now the same left rule `L = 12` the body content uses (design doc
@@ -40,6 +40,13 @@ const TITLE_SIDE_MARGIN: i32 = 12;
 /// Gap (px) between adjacent title-bar elements (readout -> status dot,
 /// status dot -> link glyph).
 const TITLE_ELEMENT_GAP: i32 = 6;
+
+/// Gap between the volume text and the battery gauge (design section 4):
+/// wider than [`TITLE_ELEMENT_GAP`] so the gauge doesn't read as a label of
+/// the volume number.
+const BATTERY_VOLUME_GAP: i32 = 10;
+/// Battery gauge footprint: 14x8 body plus a 1 px nub.
+const BATTERY_WIDTH: i32 = 15;
 /// Diameter (px) of the title bar's sync-status dot.
 const STATUS_DOT_DIAMETER: u32 = 6;
 
@@ -100,6 +107,28 @@ fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, title_mid_y: i32, t
     );
 
     right_cursor - link_width - TITLE_ELEMENT_GAP
+}
+
+/// Draws the battery gauge (15x8, primitives) with its right edge at
+/// `right_cursor - gap`, vertically centred on `title_mid_y`, and returns
+/// the next cursor (gauge width + [`TITLE_ELEMENT_GAP`] consumed).
+fn draw_battery_glyph(battery: BatteryChrome, right_cursor: i32, gap: i32, title_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
+    let color = match battery.tier {
+        BatteryTier::Normal => palette::TEXT_SECONDARY,
+        BatteryTier::Low => palette::STATUS_WARNING,
+        BatteryTier::Critical => palette::STATUS_ERROR,
+    };
+    let x0 = right_cursor - gap - BATTERY_WIDTH;
+    let top = title_mid_y - 4;
+    // Body 14x8 outline.
+    Rectangle::new(Point::new(x0, top), Size::new(14, 8)).into_styled(PrimitiveStyle::with_stroke(color, 1)).draw(target)?;
+    // Nub 1x4 at x0+14.
+    Rectangle::new(Point::new(x0 + 14, title_mid_y - 2), Size::new(1, 4)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
+    // Inner well 10x4 at (x0+2, top+2); fill is the drawn px count.
+    if battery.fill_px > 0 {
+        Rectangle::new(Point::new(x0 + 2, top + 2), Size::new(u32::from(battery.fill_px), 4)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
+    }
+    Ok(x0 - TITLE_ELEMENT_GAP)
 }
 
 /// One entry in [`Screen::paint_cache`]: what a chrome pseudo-region or
@@ -177,6 +206,7 @@ fn title_paint_key(
     readout_text: Option<&str>,
     volume_text: Option<&str>,
     volume_muted: bool,
+    battery: Option<BatteryChrome>,
     status: Option<ChromeStatus>,
     link: Option<LinkGlyph>,
 ) -> PaintKey {
@@ -184,6 +214,15 @@ fn title_paint_key(
     let key = fold_opt_str(key, readout_text);
     let key = fold_opt_str(key, volume_text);
     let key = key.fold(u64::from(volume_muted));
+    // Fold (fill px, tier) -- what is drawn -- never the raw percent.
+    let key = match battery {
+        None => key.fold(0),
+        Some(b) => key.fold(1 + u64::from(b.fill_px) * 4 + match b.tier {
+            BatteryTier::Normal => 0,
+            BatteryTier::Low => 1,
+            BatteryTier::Critical => 2,
+        }),
+    };
     let key = key.fold(match status {
         None => 0,
         Some(ChromeStatus::Success) => 1,
@@ -653,6 +692,8 @@ impl Screen {
         let volume_text = volume.map(|v| if v.muted { String::from("MUTE") } else { alloc::format!("{}%", v.percent) });
         let volume_muted_or_zero = volume.is_some_and(|v| v.muted || v.percent == 0);
 
+        let battery = contribution.as_ref().and_then(|c| c.battery);
+
         let labels = ButtonLabels {
             a: self.resolve_a(),
             b: self.resolve_button(Button::B, contribution.as_ref(), can_go_back),
@@ -689,7 +730,7 @@ impl Screen {
         // either way (its area is zero-sized), so there is nothing to
         // gain from actually invoking it, matching the "never measured"
         // treatment above. ---
-        let title_key = title_paint_key(title_text, readout_text, volume_text.as_deref(), volume_muted_or_zero, status, link);
+        let title_key = title_paint_key(title_text, readout_text, volume_text.as_deref(), volume_muted_or_zero, battery, status, link);
         let rail_key = rail_paint_key(&labels);
 
         let mut new_slots: Vec<PaintSlot> = Vec::with_capacity(2 + self.widgets.len());
@@ -852,6 +893,14 @@ impl Screen {
                     target,
                 );
                 right_cursor -= text_width(&volume_font, text) as i32 + TITLE_ELEMENT_GAP;
+            }
+
+            // Battery gauge, inboard of the volume (volume/BT never move);
+            // 10 px gap from the volume, 6 px from a bare BT/dot cursor.
+            // `None` draws nothing and reserves no width.
+            if let Some(battery) = battery {
+                let gap = if volume_text.is_some() { BATTERY_VOLUME_GAP - TITLE_ELEMENT_GAP } else { 0 };
+                right_cursor = draw_battery_glyph(battery, right_cursor, gap, title_mid_y, target)?;
             }
 
             let readout_font = font::title();
@@ -1089,6 +1138,125 @@ mod tests {
         (0..240).any(|x| (0..super::super::chrome::TITLE_BAR_HEIGHT as i32).any(|y| fb.pixel(Point::new(x, y)) == color))
     }
 
+    // --- Battery gauge (bead pico-link-6cd0.5) ---
+
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
+    struct BatteryWidget {
+        percent: Rc<Cell<Option<u8>>>,
+        volume: Option<VolumeChrome>,
+    }
+
+    impl Widget for BatteryWidget {
+        fn measure(&self, _constraints: Size, _ctx: &RenderCtx) -> Size {
+            Size::zero()
+        }
+        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+            Ok(())
+        }
+        fn is_focusable(&self) -> bool {
+            true
+        }
+        fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+            Some(ChromeContribution { volume: self.volume, battery: self.percent.get().map(BatteryChrome::from_percent), ..Default::default() })
+        }
+    }
+
+    fn battery_screen(percent: Option<u8>, volume: Option<VolumeChrome>) -> (Screen, Rc<Cell<Option<u8>>>) {
+        let cell = Rc::new(Cell::new(percent));
+        let mut screen = Screen::new("T", vec![Box::new(BatteryWidget { percent: Rc::clone(&cell), volume })]);
+        screen.initialize_focus();
+        (screen, cell)
+    }
+
+    fn render_damage(screen: &mut Screen, width: u32) -> (FrameBuffer565, Rectangle) {
+        let chrome = super::super::chrome::compute_chrome(Size::new(width, 240));
+        let mut fb = FrameBuffer565::new(width, 240);
+        let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
+        (fb, damage)
+    }
+
+    fn title_pixels(fb: &FrameBuffer565, width: i32) -> alloc::vec::Vec<embedded_graphics::pixelcolor::Rgb565> {
+        let h = super::super::chrome::TITLE_BAR_HEIGHT as i32;
+        (0..h).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| fb.pixel(Point::new(x, y))).collect()
+    }
+
+    #[test]
+    fn battery_chrome_reduces_percent_to_drawn_fill_and_tier() {
+        let c = |p| BatteryChrome::from_percent(p);
+        assert_eq!((c(0).fill_px, c(0).tier), (0, BatteryTier::Critical));
+        assert_eq!((c(1).fill_px, c(1).tier), (1, BatteryTier::Critical));
+        assert_eq!((c(10).fill_px, c(10).tier), (1, BatteryTier::Critical));
+        assert_eq!((c(11).fill_px, c(11).tier), (2, BatteryTier::Low));
+        assert_eq!((c(20).fill_px, c(20).tier), (2, BatteryTier::Low));
+        assert_eq!((c(21).fill_px, c(21).tier), (3, BatteryTier::Normal));
+        assert_eq!((c(100).fill_px, c(100).tier), (10, BatteryTier::Normal));
+        assert_eq!(c(255), c(100));
+    }
+
+    #[test]
+    fn title_paint_key_folds_drawn_battery_not_raw_percent() {
+        let k = |p: Option<u8>| title_paint_key("T", None, None, false, p.map(BatteryChrome::from_percent), None, None);
+        assert_eq!(k(Some(83)), k(Some(81)), "same fill px + tier must not repaint");
+        assert_ne!(k(Some(83)), k(Some(75)), "fill px change repaints");
+        assert_ne!(k(Some(21)), k(Some(20)), "tier change repaints");
+        assert_ne!(k(None), k(Some(0)), "absent differs from empty");
+    }
+
+    #[test]
+    fn battery_value_change_repaints_title_and_unchanged_does_not() {
+        let (mut screen, cell) = battery_screen(Some(83), None);
+        let (_, first) = render_damage(&mut screen, 240);
+        assert!(!first.is_zero_sized(), "first frame paints");
+        let (_, same) = render_damage(&mut screen, 240);
+        assert!(same.is_zero_sized(), "unchanged battery: no repaint");
+        cell.set(Some(81));
+        let (_, undrawn) = render_damage(&mut screen, 240);
+        assert!(undrawn.is_zero_sized(), "83 -> 81 draws identically: no repaint");
+        cell.set(Some(40));
+        let (_, changed) = render_damage(&mut screen, 240);
+        assert!(!changed.is_zero_sized(), "fill change repaints");
+        cell.set(None);
+        let (_, gone) = render_damage(&mut screen, 240);
+        assert!(!gone.is_zero_sized(), "battery disappearing repaints");
+    }
+
+    #[test]
+    fn absent_battery_draws_nothing_and_never_moves_volume() {
+        for width in [240_u32, 320] {
+            let vol = Some(VolumeChrome { percent: 62, muted: false });
+            let (mut none, _) = battery_screen(None, vol);
+            let (mut some, _) = battery_screen(Some(80), vol);
+            let (fb_none, _) = render_damage(&mut none, width);
+            let (fb_some, _) = render_damage(&mut some, width);
+            // The volume/BT cluster sits right of the gauge and the gauge
+            // sits >= 10px left of the volume: the rightmost 40 px (the volume text) must be
+            // byte-identical with and without a battery.
+            let w = width as i32;
+            let right = |fb: &FrameBuffer565| -> alloc::vec::Vec<_> {
+                let h = super::super::chrome::TITLE_BAR_HEIGHT as i32;
+                (0..h).flat_map(|y| (w - 40..w).map(move |x| (x, y))).map(|(x, y)| fb.pixel(Point::new(x, y))).collect()
+            };
+            assert_eq!(right(&fb_none), right(&fb_some), "volume cluster moved at width {width}");
+            assert_ne!(title_pixels(&fb_none, w), title_pixels(&fb_some, w), "battery must draw something");
+            assert!(!any_pixel_in_the_title_bar_w(&fb_none, palette::STATUS_ERROR, width));
+        }
+    }
+
+    fn any_pixel_in_the_title_bar_w(fb: &FrameBuffer565, color: embedded_graphics::pixelcolor::Rgb565, width: u32) -> bool {
+        (0..width as i32).any(|x| (0..super::super::chrome::TITLE_BAR_HEIGHT as i32).any(|y| fb.pixel(Point::new(x, y)) == color))
+    }
+
+    #[test]
+    fn battery_tier_colours_and_empty_outline() {
+        for (pct, color) in [(80, palette::TEXT_SECONDARY), (15, palette::STATUS_WARNING), (5, palette::STATUS_ERROR), (0, palette::STATUS_ERROR)] {
+            let (mut screen, _) = battery_screen(Some(pct), None);
+            let (fb, _) = render_damage(&mut screen, 240);
+            assert!(any_pixel_in_the_title_bar_w(&fb, color, 240), "{pct}% must paint its tier colour");
+        }
+    }
+
     #[test]
     fn some_volume_paints_primary_ink_in_the_title_bar_when_unmuted_and_nonzero() {
         let mut screen = volume_screen(Some(VolumeChrome { percent: 62, muted: false }), None);
@@ -1170,22 +1338,22 @@ mod tests {
         // (rather than through a widget) isolates exactly this: identical
         // `title_text`/`readout_text`/`volume_text`, only `volume_muted`
         // differs.
-        let unmuted = title_paint_key("T", None, Some("0%"), false, None, None);
-        let muted = title_paint_key("T", None, Some("0%"), true, None, None);
+        let unmuted = title_paint_key("T", None, Some("0%"), false, None, None, None);
+        let muted = title_paint_key("T", None, Some("0%"), true, None, None, None);
         assert_ne!(unmuted, muted, "identical volume_text but a different volume_muted must still change the key");
     }
 
     #[test]
     fn title_paint_key_changes_when_volume_text_changes() {
-        let a = title_paint_key("T", None, Some("50%"), false, None, None);
-        let b = title_paint_key("T", None, Some("62%"), false, None, None);
+        let a = title_paint_key("T", None, Some("50%"), false, None, None, None);
+        let b = title_paint_key("T", None, Some("62%"), false, None, None, None);
         assert_ne!(a, b);
     }
 
     #[test]
     fn title_paint_key_distinguishes_no_volume_from_a_present_one() {
-        let none = title_paint_key("T", None, None, false, None, None);
-        let some = title_paint_key("T", None, Some("0%"), false, None, None);
+        let none = title_paint_key("T", None, None, false, None, None, None);
+        let some = title_paint_key("T", None, Some("0%"), false, None, None, None);
         assert_ne!(none, some);
     }
 
@@ -1197,8 +1365,8 @@ mod tests {
     /// didn't change.
     #[test]
     fn title_paint_key_is_unchanged_when_only_the_glyph_stays_the_same() {
-        let live = title_paint_key("T", None, None, false, None, Some(LinkGlyph::Live));
-        let live_again = title_paint_key("T", None, None, false, None, Some(LinkGlyph::Live));
+        let live = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Live));
+        let live_again = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Live));
         assert_eq!(live, live_again, "two resolutions to the same glyph must produce the same key");
     }
 
@@ -1207,8 +1375,8 @@ mod tests {
     /// still change the key.
     #[test]
     fn title_paint_key_changes_when_the_glyph_changes() {
-        let idle = title_paint_key("T", None, None, false, None, Some(LinkGlyph::Idle));
-        let busy = title_paint_key("T", None, None, false, None, Some(LinkGlyph::Busy));
+        let idle = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Idle));
+        let busy = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Busy));
         assert_ne!(idle, busy, "a real glyph change must change the key");
     }
 
