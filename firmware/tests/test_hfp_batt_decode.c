@@ -46,6 +46,17 @@ int main(void) {
         CHECK(pl_hfp_batt_decode_apple(
                   (uint8_t)pl_hfp_batt_apple_event_level(zero_level, 4)) == 10);
     }
+    // Teardown decisions (pico-link-6cd0.8).
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_GONE, 0, 0, 0) == PL_HFP_REAP_DONE);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_SDP, 0, 0, 0) == PL_HFP_REAP_DROP);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPENING, 0, 0, 0) == PL_HFP_REAP_WAIT);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPEN, 0, 0, 1) == PL_HFP_REAP_CLOSE);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPEN, 1, 1, 1) == PL_HFP_REAP_CLOSE);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_GONE, 1, 1, 0) == PL_HFP_REAP_DONE);
+    // after a close was issued, a different context is a new connection
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPEN, 1, 1, 2) == PL_HFP_REAP_DONE);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_SDP, 1, 1, 0) == PL_HFP_REAP_DONE);
+    CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPENING, 1, 1, 0) == PL_HFP_REAP_DONE);
     CHECK(pl_hfp_batt_may_retry(0) && pl_hfp_batt_may_retry(2) && !pl_hfp_batt_may_retry(3));
     printf("ok: %d checks\n", g_checks);
     return 0;

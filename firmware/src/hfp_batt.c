@@ -29,7 +29,95 @@ static unsigned s_open_tries;
 static btstack_timer_source_t s_retry_timer;
 static bool s_retry_armed;
 
+// Pending teardown of an unwanted AG context (MAX_NR_HFP_CONNECTIONS 1, so one
+// slot is enough).
+static bd_addr_t s_reap_addr;
+static bool s_reap_pending;
+static bool s_reap_issued;
+static uint16_t s_reap_cid;
+static btstack_timer_source_t s_reap_timer;
+static bool s_reap_timer_armed;
+
 static void try_open(void);
+static void reap_step(void);
+
+static void reap_timer_handler(btstack_timer_source_t *ts) {
+    (void)ts;
+    s_reap_timer_armed = false;
+    reap_step();
+}
+
+static void reap_arm(void) {
+    if (s_reap_timer_armed) return;
+    s_reap_timer_armed = true;
+    btstack_run_loop_set_timer_handler(&s_reap_timer, reap_timer_handler);
+    btstack_run_loop_set_timer(&s_reap_timer, 500);
+    btstack_run_loop_add_timer(&s_reap_timer);
+}
+
+static void reap_clear(void) {
+    s_reap_pending = false;
+    if (s_reap_timer_armed) {
+        btstack_run_loop_remove_timer(&s_reap_timer);
+        s_reap_timer_armed = false;
+    }
+}
+
+static void reap_request(const uint8_t *addr) {
+    // Never overwrite a teardown whose context still exists (one slot, one
+    // context: the new address cannot have one then).
+    if (s_reap_pending && get_hfp_connection_context_for_bd_addr(s_reap_addr, HFP_ROLE_AG) != NULL) return;
+    memcpy(s_reap_addr, addr, 6);
+    s_reap_pending = true;
+    s_reap_issued = false;
+}
+
+// hfp_ag_release_service_level_connection() alone is not enough before the SLC
+// is up: it needs the ACL handle, strands a context still in SDP/RFCOMM open,
+// and only sends the disconnect once RFCOMM has credits (a stalled headset
+// gives none, so it spins forever). rfcomm_disconnect() needs no credits.
+static void reap_step(void) {
+    if (!s_reap_pending) return;
+    hfp_connection_t *c = get_hfp_connection_context_for_bd_addr(s_reap_addr, HFP_ROLE_AG);
+    pl_hfp_phase_t phase = c == NULL                          ? PL_HFP_PHASE_GONE
+                           : c->state < HFP_W4_RFCOMM_CONNECTED  ? PL_HFP_PHASE_SDP
+                           : c->state == HFP_W4_RFCOMM_CONNECTED ? PL_HFP_PHASE_OPENING
+                                                                 : PL_HFP_PHASE_OPEN;
+    uint16_t cid = c != NULL ? c->rfcomm_cid : 0;
+    switch (pl_hfp_batt_reap_action(phase, s_reap_issued, s_reap_cid, cid)) {
+        case PL_HFP_REAP_DONE:
+            break;
+        case PL_HFP_REAP_DROP:
+            pl_log("hfp_batt: dropping AG connection before RFCOMM\r\n");
+            hfp_finalize_connection_context(c);
+            break;
+        case PL_HFP_REAP_WAIT:
+            reap_arm();
+            return;
+        case PL_HFP_REAP_CLOSE: {
+            if (!s_reap_issued) {
+                pl_log("hfp_batt: closing AG connection cid=0x%02x state=%u\r\n", cid, (unsigned)c->state);
+                s_reap_issued = true;
+                s_reap_cid = cid;
+                // Moves the state past SLC so BTstack will not reuse it.
+                hfp_ag_release_service_level_connection(c->acl_handle);
+            }
+            if (rfcomm_disconnect(cid) != ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER) {
+                reap_arm();
+                return;
+            }
+            // RFCOMM channel already gone but HFP kept the context. Re-look it
+            // up: the release call above may have freed it.
+            c = get_hfp_connection_context_for_bd_addr(s_reap_addr, HFP_ROLE_AG);
+            if (c != NULL && c->rfcomm_cid == cid) hfp_finalize_connection_context(c);
+            break;
+        }
+    }
+    reap_clear();
+    // The context slot is free again; a new device may have been waiting.
+    s_open_tries = 0;
+    try_open();
+}
 
 static void retry_timer_handler(btstack_timer_source_t *ts) {
     (void)ts;
@@ -48,7 +136,8 @@ static void arm_retry(void) {
 // Open the SLC to s_addr if A2DP is up and nothing is open. Bounded retries
 // (previous device's HFP may still be tearing down: 1 HFP connection max).
 static void try_open(void) {
-    if (!s_a2dp_up || s_slc_handle != HCI_CON_HANDLE_INVALID || s_connecting) return;
+    // While a teardown is pending, reap_step() calls back here when it is done.
+    if (!s_a2dp_up || s_reap_pending || s_slc_handle != HCI_CON_HANDLE_INVALID || s_connecting) return;
     uint8_t st = hfp_ag_establish_service_level_connection(s_addr);
     pl_log("hfp_batt: opening SLC status=0x%02x try=%u\r\n", st, s_open_tries + 1u);
     if (st == ERROR_CODE_SUCCESS) {
@@ -106,6 +195,11 @@ static void report(const char *src, unsigned raw, uint8_t percent) {
     push(percent);
 }
 
+static hci_con_handle_t acl_handle_for(const bd_addr_t addr) {
+    const hci_connection_t *conn = hci_connection_for_bd_addr_and_type(addr, BD_ADDR_TYPE_ACL);
+    return conn != NULL ? conn->con_handle : HCI_CON_HANDLE_INVALID;
+}
+
 static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_HFP_META) {
@@ -114,13 +208,19 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
     switch (hci_event_hfp_meta_get_subevent_code(packet)) {
         case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_ESTABLISHED: {
             uint8_t status = hfp_subevent_service_level_connection_established_get_status(packet);
+            bd_addr_t addr;
+            hfp_subevent_service_level_connection_established_get_bd_addr(packet, addr);
+            if (s_reap_pending && memcmp(addr, s_reap_addr, 6) == 0) {
+                pl_log("hfp_batt: SLC result for released device ignored\r\n");
+                break;
+            }
             s_connecting = false;
             if (status != ERROR_CODE_SUCCESS) {
                 pl_log("hfp_batt: SLC failed status=0x%02x\r\n", status);
                 break;
             }
             s_slc_handle = hfp_subevent_service_level_connection_established_get_acl_handle(packet);
-            hfp_subevent_service_level_connection_established_get_bd_addr(packet, s_addr);
+            memcpy(s_addr, addr, 6);
             s_have_addr = true;
             pl_log("hfp_batt: SLC up handle=0x%04x\r\n", s_slc_handle);
             break;
@@ -129,6 +229,11 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             hci_con_handle_t h = hfp_subevent_service_level_connection_released_get_acl_handle(packet);
             if (h == s_slc_handle && s_slc_handle != HCI_CON_HANDLE_INVALID) {
                 slc_gone("released");
+            } else if (s_connecting && h == acl_handle_for(s_addr)) {
+                // Closed before the SLC completed: BTstack reports that as
+                // RELEASED, never as a failed ESTABLISHED.
+                pl_log("hfp_batt: closed before SLC up\r\n");
+                s_connecting = false;
             } else {
                 pl_log("hfp_batt: stale SLC release handle=0x%04x ignored\r\n", h);
             }
@@ -185,10 +290,19 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
 static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
-    if (packet_type == HCI_EVENT_PACKET && hci_event_packet_get_type(packet) == HCI_EVENT_DISCONNECTION_COMPLETE &&
-        s_slc_handle != HCI_CON_HANDLE_INVALID &&
-        hci_event_disconnection_complete_get_connection_handle(packet) == s_slc_handle) {
+    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_DISCONNECTION_COMPLETE) {
+        return;
+    }
+    hci_con_handle_t handle = hci_event_disconnection_complete_get_connection_handle(packet);
+    if (s_slc_handle != HCI_CON_HANDLE_INVALID && handle == s_slc_handle) {
         slc_gone("ACL disconnect");
+    }
+    // Deferred, never inline: let L2CAP/RFCOMM close their channels first, then
+    // sweep whatever HFP still holds.
+    hfp_connection_t *c = get_hfp_connection_context_for_acl_handle(handle, HFP_ROLE_AG);
+    if (c != NULL) {
+        reap_request(c->remote_addr);
+        reap_arm();
     }
 }
 
@@ -216,10 +330,18 @@ void pl_hfp_batt_init(void) {
 }
 
 void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) {
+    if (s_a2dp_up && memcmp(s_addr, addr, 6) != 0) {
+        // Switched device without a release for the old one.
+        reap_request(s_addr);
+        slc_gone("device changed");
+    } else if (s_reap_pending && !s_reap_issued && memcmp(s_reap_addr, addr, 6) == 0) {
+        reap_clear(); // same device is back and nothing was closed yet: reuse it
+    }
     memcpy(s_addr, addr, 6);
     s_have_addr = true;
     s_a2dp_up = true;
     s_open_tries = 0;
+    reap_step();
     try_open();
     pl_bt_push_battery_changed(s_percent);
 }
@@ -231,8 +353,9 @@ void pl_hfp_batt_on_a2dp_released(void) {
         btstack_run_loop_remove_timer(&s_retry_timer);
         s_retry_armed = false;
     }
-    if (s_slc_handle != HCI_CON_HANDLE_INVALID) {
-        hfp_ag_release_service_level_connection(s_slc_handle);
-    }
     slc_gone("a2dp released");
+    if (s_have_addr) {
+        reap_request(s_addr); // by address: works whether or not the SLC came up
+        reap_step();
+    }
 }

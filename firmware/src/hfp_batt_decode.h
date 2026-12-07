@@ -82,4 +82,32 @@ static inline int pl_hfp_batt_line_has_apple_battery(const char *line) {
 #define PL_HFP_OPEN_MAX_TRIES 3u
 static inline int pl_hfp_batt_may_retry(unsigned tries_used) { return tries_used < PL_HFP_OPEN_MAX_TRIES; }
 
+// Tearing down an AG connection we no longer want (bead pico-link-6cd0.8).
+// Phase of the BTstack context found for the unwanted address.
+typedef enum {
+    PL_HFP_PHASE_GONE,    // no context
+    PL_HFP_PHASE_SDP,     // no RFCOMM channel requested yet
+    PL_HFP_PHASE_OPENING, // RFCOMM channel being opened
+    PL_HFP_PHASE_OPEN,    // RFCOMM open (SLC complete or not)
+} pl_hfp_phase_t;
+typedef enum {
+    PL_HFP_REAP_DONE,  // nothing of ours is left
+    PL_HFP_REAP_WAIT,  // cannot touch it yet; poll again
+    PL_HFP_REAP_DROP,  // free the context directly
+    PL_HFP_REAP_CLOSE, // close its RFCOMM channel; poll until gone
+} pl_hfp_reap_t;
+
+// `issued` = a close was already sent for channel `issued_cid`; a context that
+// no longer matches it is a NEW connection and must be left alone.
+static inline pl_hfp_reap_t pl_hfp_batt_reap_action(
+    pl_hfp_phase_t phase, int issued, uint16_t issued_cid, uint16_t cid
+) {
+    if (phase == PL_HFP_PHASE_GONE) return PL_HFP_REAP_DONE;
+    if (issued && (phase != PL_HFP_PHASE_OPEN || cid != issued_cid)) return PL_HFP_REAP_DONE;
+    if (phase == PL_HFP_PHASE_SDP) return PL_HFP_REAP_DROP;
+    // BTstack asserts / strands the context if it is freed or released here.
+    if (phase == PL_HFP_PHASE_OPENING) return PL_HFP_REAP_WAIT;
+    return PL_HFP_REAP_CLOSE;
+}
+
 #endif
