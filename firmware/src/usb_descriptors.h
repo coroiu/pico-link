@@ -41,10 +41,17 @@
 // endpoint that used to share EP1's number (0x81 stays unused, not
 // renumbered onto anything else). EP2 IN is CDC's notification endpoint;
 // EP3 is CDC's data OUT/IN pair. The vendor reset interface has no
-// endpoints (control-transfer only).
+// endpoints (control-transfer only). EP4 IN is HID, EP5 IN the audio status
+// interrupt, EP6 IN the microphone's isochronous data (PL_USB_MIC only).
 
 #ifndef PICO_LINK_USB_DESCRIPTORS_H
 #define PICO_LINK_USB_DESCRIPTORS_H
+
+// 1 = enumerate the USB microphone (second UAC2 function). Set per board by
+// CMakeLists.txt.
+#ifndef PL_USB_MIC
+#define PL_USB_MIC 0
+#endif
 
 // Unit numbers are arbitrarily selected, matching the upstream example.
 #define UAC2_ENTITY_CLOCK           0x04
@@ -80,6 +87,12 @@ enum {
     ITF_NUM_HID,     // Consumer-control (media keys). Appended after RESET.
     ITF_NUM_CONFIG,  // Pico Link Config (preset import). Appended after HID.
     ITF_NUM_NOWPLAYING, // Pico Link Now Playing (iface 7, bead pico-link-24wp.19). Appended after CONFIG.
+#if PL_USB_MIC
+    // Bead pico-link-1q4u.5: the mic is a SECOND audio function with its own
+    // IAD, appended here so interfaces 0-7 keep their numbers.
+    ITF_NUM_MIC_CONTROL,   // 8
+    ITF_NUM_MIC_STREAMING, // 9
+#endif
     ITF_NUM_TOTAL
 };
 
@@ -94,6 +107,7 @@ enum {
     STRID_HID,
     STRID_CONFIG,
     STRID_NOWPLAYING,
+    STRID_MIC,
     STRID_COUNT
 };
 

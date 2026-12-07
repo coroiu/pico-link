@@ -9,6 +9,7 @@
 #define PICO_LINK_USB_AUDIO_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Call every main-loop iteration, after tud_task(). Drains whatever PCM the
@@ -205,5 +206,43 @@ uint32_t pl_usb_audio_int_sent(void);
 // packet was actually transmitted on the wire, not just accepted into
 // TinyUSB's endpoint buffer.
 uint32_t pl_usb_audio_int_done(void);
+
+// --- USB microphone (bead pico-link-1q4u.5, implemented in usb_mic.c) ---
+// The host sees a second UAC2 function (interfaces 8/9): 16 kHz mono 16-bit.
+// The API exists in every build; with PL_USB_MIC=0 (no mic enumerated) it is
+// inert: never open, accepts nothing.
+//
+// Feeding contract: ONE producer, any core 0 context (thread or IRQ), never
+// blocks. Write 16 kHz samples as they arrive (mSBC frames of 120 are fine);
+// the USB side primes at 15 ms, tracks the producer's clock with 15/16/17
+// sample frames, and drops the oldest audio past 40 ms. When nothing feeds it
+// the host receives zeros. Host mute/gain is applied on this side.
+#define PL_USB_MIC_SAMPLE_RATE 16000u
+
+// True while the host has the mic's streaming alt setting open (an app is
+// recording) and the bus is up.
+bool pl_usb_mic_open(void);
+
+// Returns samples accepted. 0 when the mic is not open (the audio is simply
+// discarded -- nothing stale is queued for the next recording) or while the
+// debug test tone owns the ring.
+size_t pl_usb_mic_write(const int16_t *samples, size_t n);
+
+typedef struct {
+    uint32_t opens;     // times the host selected alt 1
+    uint32_t frames;    // IN packets loaded
+    uint32_t underruns; // ran dry while fed
+    uint32_t trimmed;   // stale samples discarded
+    uint32_t dropped;   // samples refused, ring full
+    bool open;
+    bool muted;         // host mute
+} PlUsbMicStats;
+void pl_usb_mic_stats(PlUsbMicStats *out);
+
+#ifdef PL_DEBUG_REMOTE
+// Feeds a -12 dBFS sine of `hz` into the mic (0 = off), in 120-sample bursts
+// paced by the local clock, i.e. the way SCO audio will arrive.
+void pl_usb_mic_set_test_tone(uint32_t hz);
+#endif
 
 #endif // PICO_LINK_USB_AUDIO_H
