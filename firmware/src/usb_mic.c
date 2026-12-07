@@ -5,7 +5,19 @@
 #include "usb_audio.h"
 #include "usb_mic.h"
 
+#include <stdint.h>
 #include <string.h>
+
+// --- Bead pico-link-1q4u.11, THE FIX: arming from true USB ISR context ----
+// Written from inside the patched audio_device.c (sdk-patches/07), which runs
+// in USBCTRL_IRQ. pl_usb_mic_isr_loads counts frames loaded on that ISR path,
+// so "the re-arm actually moved" is measured rather than assumed;
+// pl_usb_mic_arm_fail counts the usbd_edpt_xfer failure that makes patch 07
+// hand the completion back to the old task-context path (one lost frame --
+// see the patch's comment for why that is the correct recovery). Defined
+// outside the PL_USB_MIC guard so the patched SDK links either way.
+volatile uint32_t pl_usb_mic_isr_loads;
+volatile uint32_t pl_usb_mic_arm_fail;
 
 #if PL_USB_MIC
 
@@ -83,6 +95,14 @@ static volatile uint32_t s_u_gap_us;
 static volatile uint32_t s_fs_at_last_load;
 static volatile uint32_t s_ix_base; // pl_ep_inactive_xfer_count[13] at open
 static uint64_t s_last_load_us;
+static volatile uint32_t s_isr_loads_base;
+
+// The mic ring's consumer side now runs in USBCTRL_IRQ (patch 07), so
+// pl_usb_mic_set_alt -- which runs in tud_task() context, and can therefore
+// be preempted by that ISR -- must NOT write the ring's tail itself. It
+// requests the flush here instead and the ISR consumer performs it before
+// its next pull, keeping the ring strictly single-producer/single-consumer.
+static volatile uint8_t s_flush_req;
 
 static void mic_counters_reset(void) {
     s_sof_open = 0;
@@ -100,6 +120,7 @@ static void mic_counters_reset(void) {
     s_fast_skips = 0;
     s_da_base = pl_ep_double_arm_count[PL_MIC_EP_IDX];
     s_ix_base = pl_ep_inactive_xfer_count[PL_MIC_EP_IDX];
+    s_isr_loads_base = pl_usb_mic_isr_loads;
     s_unarmed_cur = 0;
     s_u_first = 0;
     s_last_load_us = 0;
@@ -228,6 +249,8 @@ void pl_usb_mic_stats(PlUsbMicStats *out) {
         .unarmed_with_fs = s_u_with_fs,
         .unarmed_no_fs = s_u_no_fs,
         .unarmed_gap_us = s_u_gap_us,
+        .isr_loads = pl_usb_mic_isr_loads - s_isr_loads_base,
+        .arm_fail = pl_usb_mic_arm_fail,
     };
 }
 
@@ -236,8 +259,15 @@ void pl_usb_mic_bus_reset(void) {
 }
 
 void pl_usb_mic_set_alt(uint8_t alt) {
-    // TinyUSB context, so this is the ring's consumer side.
-    pl_mic_ring_flush(&s_ring);
+    // Bead pico-link-1q4u.11: this runs in tud_task() context, but the ring's
+    // consumer (tud_audio_tx_done_pre_load_cb) now runs in USBCTRL_IRQ --
+    // which preempts this. Flushing here would write the ring's tail from two
+    // contexts at once, so the flush is REQUESTED and the ISR consumer does
+    // it. Note the ordering TinyUSB gives us on an alt-1 open: the first
+    // frame is loaded by audiod_set_interface BEFORE tud_audio_set_itf_cb
+    // reaches here, so that one frame may still carry pre-open samples; the
+    // request below takes effect from the second frame on.
+    s_flush_req = 1;
     s_open = (alt != 0);
     if (alt != 0) {
         s_opens++;
@@ -298,9 +328,19 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
     if (func_id != PL_MIC_FUNC) {
         return true;
     }
+    // Bead pico-link-1q4u.11: the ring flush pl_usb_mic_set_alt asked for,
+    // performed here so the ring's tail is only ever written by this one
+    // consumer -- which, since sdk-patches/07, is a USB ISR.
+    if (s_flush_req) {
+        s_flush_req = 0;
+        pl_mic_ring_flush(&s_ring);
+    }
+
     // Bead pico-link-1q4u.11: the gap between consecutive loads IS the
     // delivery instrument. One load per 1 ms USB frame is the healthy case, so
-    // a gap over ~1.5 ms means a frame went by with nothing armed.
+    // a gap over ~1.5 ms means a frame went by with nothing armed. With the
+    // ISR re-arm (patch 07) the measured maximum is ~1.02-1.15 ms and l1/l2
+    // are 0; before it, 1.4-2.2 ms with l1 up to 21.
     uint64_t now = time_us_64();
     if (s_last_load_us != 0) {
         uint32_t gap = (uint32_t)(now - s_last_load_us);

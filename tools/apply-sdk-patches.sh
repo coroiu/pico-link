@@ -468,4 +468,101 @@ elif STOCK6 in src6:
     print(f"APPLIED: 06-tinyusb-audio-device-c-fifo-shortfall -> {f6}")
 else:
     sys.exit("FAIL: audio_device.c's audiod_xfer_isr tu_fifo_write_n call matches neither stock nor patched form.")
+
+# --- 07: ISO-IN (mic) re-arm in TRUE ISR context -------------------------
+# (bead pico-link-1q4u.11). Patch 04 moved only the ISO-OUT re-arm into
+# audiod_xfer_isr; the mic's ISO IN endpoint was still re-armed from
+# audiod_tx_done_cb in tud_task() context, i.e. on this firmware from
+# pl_usb_pump_worker_irq at a phase set by our own 1 ms timer. Measured
+# consequence: runs of SOFs with EP 0x86's USB_BUF_CTRL_AVAIL clear, matching
+# the host's AppleUSBIORequest transaction errors (0xe00002ed) 1:1, which
+# AppleUSBAudio answers by resetting the input engine.
+#
+# This adds an ep_in branch to audiod_xfer_isr, replicating exactly the
+# branch of audiod_tx_done_cb this project's config actually compiles
+# (!CFG_TUD_AUDIO_ENABLE_ENCODING, !CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL,
+# USE_LINEAR_BUFFER_TX == 1 on RP2040/RP2350) and nothing else; any other
+# configuration is #if'd out and defers to the unchanged task-context path.
+# Gated by PL_USB_MIC_XFER_ISR (firmware/src/tusb_config.h, default 1;
+# cmake -B build -DPL_USB_MIC_XFER_ISR=OFF for the A/B control).
+#
+# The IN branch lives inside audiod_xfer_isr, which patch 04d placed inside
+# audio_device.c's `#if CFG_TUD_AUDIO_ENABLE_EP_OUT` block -- harmless here
+# (this project always has an ISO-OUT speaker) but it DOES mean the IN half is
+# only compiled when EP_OUT is also enabled. Deliberate: keeping one function
+# matches upstream #3150's shape and avoids a second dispatch site.
+f7 = sdk / "lib/tinyusb/src/class/audio/audio_device.c"
+src7 = f7.read_text()
+STOCK7 = """bool audiod_xfer_isr(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes) {
+  (void) result;
+#if PL_USB_ISO_XFER_ISR"""
+MARK7 = "pl_usb_mic_isr_loads"
+PATCHED7 = """bool audiod_xfer_isr(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes) {
+  (void) result;
+
+// pico-link (bead pico-link-1q4u.11), patch 07: the ISO-IN half. Re-arms the
+// mic's isochronous IN endpoint HERE, in true USB ISR context, microseconds
+// after the completion -- instead of from audiod_tx_done_cb in tud_task(),
+// which on this firmware runs from a 1 ms timer-pended IRQ whose phase
+// against the bus is arbitrary, leaving the endpoint unarmed at the host's
+// next IN token often enough to cost a host engine reset per few seconds.
+// Replicates ONLY the branch of audiod_tx_done_cb this project compiles.
+#if defined(PL_USB_MIC_XFER_ISR) && PL_USB_MIC_XFER_ISR && CFG_TUD_AUDIO_ENABLE_EP_IN && !CFG_TUD_AUDIO_ENABLE_ENCODING && !CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL && USE_LINEAR_BUFFER_TX
+  if ((ep_addr & TUSB_DIR_IN_MASK) != 0) {
+    for (uint8_t func_id = 0; func_id < CFG_TUD_AUDIO; func_id++) {
+      audiod_function_t *audio = &_audiod_fct[func_id];
+      // ep_in is cleared to 0 on alt 0 (audiod_set_interface), so a stale
+      // completion arriving after teardown matches nothing and falls through
+      // to the unchanged task-context path.
+      if (audio->ep_in == 0 || audio->ep_in != ep_addr) {
+        continue;
+      }
+
+      uint8_t idxItf = 0;
+      uint8_t const *dummy3;
+      uint8_t idx_audio_fct = audiod_get_audio_fct_idx(audio);
+      if (!audiod_get_AS_interface_index(audio->ep_in_as_intf_num, audio, &idxItf, &dummy3)) {
+        return false;
+      }
+      // UAC2: nothing is to be sent on alt 0.
+      if (audio->alt_setting[idxItf] == 0) {
+        return false;
+      }
+
+      // Counts loads taken on THIS path, so "the re-arm really moved into the
+      // ISR" is measurable rather than assumed. Defined in usb_mic.c.
+      { extern volatile uint32_t pl_usb_mic_isr_loads; pl_usb_mic_isr_loads++; }
+
+      // Weak callback: the app loads the next frame into ep_in_ff here.
+      if (!tud_audio_tx_done_pre_load_cb(rhport, idx_audio_fct, audio->ep_in, audio->alt_setting[idxItf])) {
+        return false;
+      }
+
+      uint16_t n_bytes_tx = tu_min16(tu_fifo_count(&audio->ep_in_ff), audio->ep_in_sz);
+      tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
+      if (!usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx)) {
+        // Returning false hands the completion to the unchanged
+        // audiod_xfer_cb() path, which calls the pre-load callback again and
+        // therefore costs ONE frame of app data -- but it is the only way to
+        // get the endpoint armed again at all. Returning true here would
+        // leave it permanently unarmed, i.e. a dead stream. Counted.
+        { extern volatile uint32_t pl_usb_mic_arm_fail; pl_usb_mic_arm_fail++; }
+        return false;
+      }
+
+      (void) tud_audio_tx_done_post_load_cb(rhport, n_bytes_tx, idx_audio_fct, audio->ep_in, audio->alt_setting[idxItf]);
+      return true;
+    }
+  }
+#endif
+
+#if PL_USB_ISO_XFER_ISR"""
+
+if MARK7 in src7:
+    print("ok: 07-tinyusb-audio-device-c-iso-in-isr already applied")
+elif STOCK7 in src7:
+    f7.write_text(src7.replace(STOCK7, PATCHED7, 1))
+    print(f"APPLIED: 07-tinyusb-audio-device-c-iso-in-isr -> {f7}")
+else:
+    sys.exit("FAIL: audio_device.c's audiod_xfer_isr prologue matches neither stock nor patched form (07).")
 PY

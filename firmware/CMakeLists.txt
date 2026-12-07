@@ -119,6 +119,24 @@ if(_pl_patch6_pos EQUAL -1)
         "See firmware/sdk-patches/README.md (patch 06).")
 endif()
 message(STATUS "pico-link: vendored SDK patch 06 (audio_device.c FIFO shortfall counter) is applied")
+
+# Bead pico-link-1q4u.11: patch 07 (audio_device.c) -- the ISO-IN half of the
+# xfer_isr move, i.e. re-arming the mic's isochronous IN endpoint from true
+# USB ISR context instead of tud_task(). This one is a real behaviour fix, not
+# measurement: without it the endpoint is periodically unarmed at the host's
+# IN token, the host logs a transaction error and AppleUSBAudio resets the
+# input engine mid-recording. A silent revert would bring the bug back with no
+# build-time sign, so FATAL_ERROR like the others.
+string(FIND "${_pl_audio_device_c_src}" "pl_usb_mic_isr_loads" _pl_patch7_pos)
+if(_pl_patch7_pos EQUAL -1)
+    message(FATAL_ERROR
+        "pico-sdk is MISSING a vendored patch (marker pl_usb_mic_isr_loads in audio_device.c).\n"
+        "  Run:  tools/apply-sdk-patches.sh\n"
+        "Without it the USB mic's ISO IN endpoint is re-armed from tud_task()\n"
+        "context and host-side capture breaks intermittently.\n"
+        "See firmware/sdk-patches/README.md (patch 07).")
+endif()
+message(STATUS "pico-link: vendored SDK patch 07 (audio_device.c ISO-IN ISR re-arm) is applied")
 # ---------------------------------------------------------------------------
 
 # --- Board capabilities ------------------------------------------------------
@@ -168,6 +186,12 @@ option(PL_DEBUG_REMOTE "Enable debug NavIntent injection over the CDC console (u
 # pico-link-2ap halving, not a shipping behaviour change. See
 # firmware/src/tusb_config.h and firmware/sdk-patches/README.md.
 option(PL_USB_ISO_XFER_ISR "Re-arm ISO-OUT from true USB ISR context instead of tud_task() -- the pico-link-2ap halving fix, ON by default since bead pico-link-2ap.6" ON)
+
+# Bead pico-link-1q4u.11: the same for the MIC's ISO IN endpoint
+# (sdk-patches/07). ON by default -- it is the fix for the intermittent
+# capture breakage, not an experiment. Gated separately from
+# PL_USB_ISO_XFER_ISR purely so the IN half can be A/B'd on its own.
+option(PL_USB_MIC_XFER_ISR "Re-arm the mic's ISO IN from true USB ISR context instead of tud_task() -- the pico-link-1q4u.11 capture fix" ON)
 
 # Bead pico-link-ufh: software+hardware watchdog supervisor. Armed by
 # default in EVERY build, including debug -- a watchdog only armed in
@@ -638,6 +662,16 @@ if(PL_USB_ISO_XFER_ISR)
     # it, tinyusb's own included.
     target_compile_definitions(pico_link PRIVATE PL_USB_ISO_XFER_ISR=1)
 endif()
+
+# Bead pico-link-1q4u.11: same mechanism as above, for the mic's ISO IN
+# endpoint. Passed explicitly in BOTH directions because tusb_config.h's
+# default is 1 -- an OFF build has to actively say 0 to reach the A/B control.
+if(PL_USB_MIC_XFER_ISR)
+    target_compile_definitions(pico_link PRIVATE PL_USB_MIC_XFER_ISR=1)
+else()
+    target_compile_definitions(pico_link PRIVATE PL_USB_MIC_XFER_ISR=0)
+endif()
+message(STATUS "pico-link: mic ISO-IN ISR re-arm: ${PL_USB_MIC_XFER_ISR}")
 
 # Bead pico-link-ukk: PL_DIAG_* reusable diagnostics -- see the option()
 # block near the top of this file for why these are real CMake options

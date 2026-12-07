@@ -286,6 +286,13 @@ typedef struct {
     uint32_t unarmed_with_fs;
     uint32_t unarmed_no_fs;
     uint32_t unarmed_gap_us;
+    // Bead pico-link-1q4u.11, THE FIX: frames loaded from true USB ISR
+    // context this open (sdk-patches/07) -- should equal `frames` once the
+    // open is past its first frame, and reads 0 if the patch is missing or
+    // PL_USB_MIC_XFER_ISR is off. arm_fail is cumulative since boot (the
+    // usbd_edpt_xfer failure that falls back to the task-context path).
+    uint32_t isr_loads;
+    uint32_t arm_fail;
 } PlUsbMicStats;
 void pl_usb_mic_stats(PlUsbMicStats *out);
 
