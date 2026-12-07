@@ -1,7 +1,7 @@
 // Firmware-update flow owner (bead pico-link-zj1c.1, design sec 8). Pure of
 // WebUSB: every hardware touch goes through `UpdateEnv`, so tests drive it
 // with `FakePicoboot`.
-import { applyImage, UpdateError } from "../update/flash";
+import { applyImage, assertImageMatchesSelection, UpdateError } from "../update/flash";
 import type { UpdateProgress } from "../update/flash";
 import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
@@ -25,15 +25,26 @@ export interface UpdateEnv {
 }
 
 export type UpdateState =
-  | { kind: "idle"; error?: string }
+  | { kind: "idle"; error?: string; notice?: string }
   | { kind: "ready"; name: string; image: Uf2Image; board: BoardId; error?: string }
   | { kind: "restarting" }
   /** Board is in update mode but the browser needs a click to grant access. */
   | { kind: "needContinue" }
+  /** The board's current firmware could not be identified; the user must confirm. */
+  | { kind: "needConfirm" }
   | { kind: "updating"; progress: UpdateProgress }
   | { kind: "done" }
   /** `held`: the image is kept so Resume can finish while the board sits in BOOTSEL. */
-  | { kind: "failed"; message: string; sector0Written: boolean; held: { name: string; image: Uf2Image; board: BoardId } | null };
+  | {
+      kind: "failed";
+      message: string;
+      sector0Written: boolean;
+      /** "board" = wrong file for this board: never offer Resume. */
+      reason: "board" | "verify" | "image" | "other";
+      /** The board is (probably) sitting in update mode: offer "Restart board without updating". */
+      inBootsel: boolean;
+      held: { name: string; image: Uf2Image; board: BoardId } | null;
+    };
 
 export interface UpdateOptions {
   /** Polls for the bootrom after the reset. Tests use tiny values. */
@@ -44,6 +55,7 @@ export interface UpdateOptions {
 export class UpdateController {
   readonly state: Store<UpdateState> = createStore<UpdateState>({ kind: "idle" });
   private held: { name: string; image: Uf2Image; board: BoardId } | null = null;
+  private confirmUnknown = false;
 
   private readonly env: UpdateEnv;
   private readonly opts: UpdateOptions;
@@ -88,13 +100,22 @@ export class UpdateController {
   /** Start from "ready": reboot the running board into update mode, then continue. */
   async start(): Promise<void> {
     if (!this.held) return;
+    this.confirmUnknown = false;
+    // A wrong file must never even put the board into update mode.
+    try {
+      await assertImageMatchesSelection(this.held.image, this.held.board);
+    } catch (e) {
+      const msg = e instanceof UpdateError ? e.message : String(e);
+      this.state.set({ kind: "ready", name: this.held.name, image: this.held.image, board: this.held.board, error: msg });
+      return;
+    }
     const dev = this.env.runningDevice();
     if (dev) {
       this.state.set({ kind: "restarting" });
       try {
         await this.env.requestBootsel(dev);
       } catch (e) {
-        return this.fail(`Could not ask the board to restart into update mode: ${String(e)}`, false);
+        return this.fail(`Could not ask the board to restart into update mode: ${String(e)}`, false, "other", false);
       }
       const tries = this.opts.bootromPollTries ?? 40;
       const ms = this.opts.bootromPollMs ?? 250;
@@ -120,6 +141,36 @@ export class UpdateController {
     await this.flash(dev);
   }
 
+  /** Click handler for "Install anyway" after `needConfirm`. */
+  async confirmAndInstall(): Promise<void> {
+    this.confirmUnknown = true;
+    await this.continueInBootsel();
+  }
+
+  /** REBOOT2 normal, no erase/write: gets a board out of update mode. */
+  async restartWithoutUpdating(): Promise<void> {
+    let dev: USBDevice | null = await this.env.findBootrom();
+    if (!dev) {
+      try {
+        dev = await this.env.chooseBootrom();
+      } catch {
+        return;
+      }
+    }
+    let client: PicobootClient | null = null;
+    try {
+      client = new PicobootClient(await this.env.openPicoboot(dev), new FlashGuard());
+      await client.begin();
+      await client.rebootToFlash();
+      this.held = null;
+      this.state.set({ kind: "idle", notice: "The board was restarted without changes." });
+    } catch (e) {
+      this.fail(`Could not restart the board: ${String(e)}`, false, "other", true);
+    } finally {
+      await client?.close().catch(() => {});
+    }
+  }
+
   private async flash(device: USBDevice): Promise<void> {
     const held = this.held;
     if (!held) return;
@@ -128,25 +179,34 @@ export class UpdateController {
       const link = await this.env.openPicoboot(device);
       client = new PicobootClient(link, new FlashGuard());
       this.state.set({ kind: "updating", progress: { phase: "preparing", done: 0, total: 1 } });
-      await applyImage(client, held.image, held.board, (progress) => this.state.set({ kind: "updating", progress }));
+      await applyImage(client, held.image, held.board, (progress) => this.state.set({ kind: "updating", progress }), { confirmUnknownInstalled: this.confirmUnknown });
       this.state.set({ kind: "done" });
       this.held = null;
     } catch (e) {
+      if (e instanceof UpdateError && e.kind === "confirm") {
+        this.state.set({ kind: "needConfirm" });
+        return;
+      }
       const sector0 = e instanceof UpdateError ? e.sector0Written : false;
       const msg = e instanceof UpdateError || e instanceof GuardError ? e.message : `Update stopped: ${String(e)}`;
-      this.fail(msg, sector0);
+      const reason = e instanceof UpdateError && e.kind !== "confirm" ? e.kind : "other";
+      this.fail(msg, sector0, reason, true);
     } finally {
       await client?.close().catch(() => {});
     }
   }
 
-  private fail(message: string, sector0Written: boolean): void {
-    this.state.set({ kind: "failed", message, sector0Written, held: this.held });
+  private fail(message: string, sector0Written: boolean, reason: "board" | "verify" | "image" | "other", inBootsel: boolean): void {
+    this.state.set({ kind: "failed", message, sector0Written, reason, inBootsel, held: reason === "board" ? null : this.held });
   }
 
   /** Resume after a failure while the board is still in update mode. */
   async resume(): Promise<void> {
     if (!this.held) return;
+    // A verify failure happened after the board was identified; its sector 0 is now
+    // erased or new, so re-identification would wrongly ask again.
+    const s = this.state.getSnapshot();
+    if (s.kind === "failed" && s.reason === "verify") this.confirmUnknown = true;
     await this.continueInBootsel();
   }
 }

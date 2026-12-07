@@ -17,6 +17,9 @@ export const UPDATE_COPY = {
   needContinue: "The board is in update mode. Allow this page to talk to it to continue.",
   continue: "Continue",
   resume: "Resume",
+  restartOnly: "Restart board without updating",
+  confirmUnknown: "Could not identify what is currently on the board (it may be blank or run older firmware), so the board type cannot be double-checked. Install only if you are sure the selected board is right.",
+  installAnyway: "Install anyway",
   audioNote: "Audio stops while the board updates.",
   done: "Update installed. The board is restarting; this page reconnects by itself.",
   phases: {

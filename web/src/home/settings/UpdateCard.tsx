@@ -64,6 +64,11 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
               </Button>
             </div>
           ) : null}
+          {st.kind === "ready" && st.error ? (
+            <p role="alert" className="text-destructive" data-testid="update-error">
+              {st.error}
+            </p>
+          ) : null}
           {st.kind === "idle" && st.error ? (
             <p role="alert" className="text-destructive" data-testid="update-error">
               {st.error}
@@ -85,7 +90,28 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
               <Button onClick={() => void controller.continueInBootsel()} data-testid="update-continue">
                 {C.continue}
               </Button>
+              <Button variant="outline" onClick={() => void controller.restartWithoutUpdating()} data-testid="update-restart">
+                {C.restartOnly}
+              </Button>
             </div>
+          ) : null}
+          {st.kind === "needConfirm" ? (
+            <div className="flex flex-col gap-2" role="alert" data-testid="update-confirm">
+              <p>{C.confirmUnknown}</p>
+              <div className="flex gap-3">
+                <Button onClick={() => void controller.confirmAndInstall()} data-testid="update-confirm-install">
+                  {C.installAnyway}
+                </Button>
+                <Button variant="outline" onClick={() => void controller.restartWithoutUpdating()} data-testid="update-restart">
+                  {C.restartOnly}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {st.kind === "idle" && st.notice ? (
+            <p role="status" data-testid="update-notice">
+              {st.notice}
+            </p>
           ) : null}
           {st.kind === "updating" ? (
             <div role="status" data-testid="update-progress">
@@ -105,7 +131,12 @@ export function UpdateCard({ controller, supported }: { controller: UpdateContro
                 {st.sector0Written ? ` ${C.sector0Written}` : ""}
               </p>
               <div className="flex gap-3">
-                {st.held ? (
+                {st.inBootsel ? (
+                  <Button variant="outline" onClick={() => void controller.restartWithoutUpdating()} data-testid="update-restart">
+                    {C.restartOnly}
+                  </Button>
+                ) : null}
+                {st.held && st.reason !== "board" ? (
                   <Button onClick={() => void controller.resume()} data-testid="update-resume">
                     {C.resume}
                   </Button>

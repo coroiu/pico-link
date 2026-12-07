@@ -4,6 +4,7 @@
 import { PICOBOOT_MAGIC, PC_EXCLUSIVE_ACCESS, PC_FLASH_ERASE, PC_READ, PC_REBOOT2, PC_WRITE } from "./picoboot";
 import type { PicobootLink } from "./picoboot";
 import { FLASH_BASE, PERSIST_STORE_START } from "./guard";
+import { writeBoardInfo } from "./testUf2";
 
 export type FakeOp = { op: "exclusive" } | { op: "erase"; addr: number; len: number } | { op: "write"; addr: number; len: number } | { op: "read"; addr: number; len: number } | { op: "reboot" } | { op: "reset" };
 
@@ -89,23 +90,6 @@ export class FakePicoboot implements PicobootLink {
 
   /** Installs a minimal binary-info block naming `board` into the flash image. */
   installBoardName(board: string): void {
-    const base = FLASH_BASE;
-    const put32 = (addr: number, val: number) => new DataView(this.flash.buffer).setUint32(addr - base, val >>> 0, true);
-    const put16 = (addr: number, val: number) => new DataView(this.flash.buffer).setUint16(addr - base, val, true);
-    const hdr = base + 0x100;
-    const ptrs = base + 0x200;
-    const entry = base + 0x210;
-    const str = base + 0x230;
-    put32(hdr, 0x7188ebf2);
-    put32(hdr + 4, ptrs);
-    put32(hdr + 8, ptrs + 4);
-    put32(hdr + 12, 0);
-    put32(hdr + 16, 0xe71aa390);
-    put32(ptrs, entry);
-    put16(entry, 6);
-    put16(entry + 2, 0x5250);
-    put32(entry + 4, 0xb63cffbb);
-    put32(entry + 8, str);
-    this.flash.set(new TextEncoder().encode(board + "\0"), str - base);
+    writeBoardInfo(this.flash, board);
   }
 }

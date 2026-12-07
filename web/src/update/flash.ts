@@ -20,10 +20,10 @@ export interface UpdateProgress {
 }
 
 export class UpdateError extends Error {
-  readonly kind: "image" | "board" | "verify";
+  readonly kind: "image" | "board" | "verify" | "confirm";
   /** True once sector 0 has been written: the board holds a complete image. */
   readonly sector0Written: boolean;
-  constructor(message: string, kind: "image" | "board" | "verify", sector0Written: boolean) {
+  constructor(message: string, kind: "image" | "board" | "verify" | "confirm", sector0Written: boolean) {
     super(message);
     this.kind = kind;
     this.sector0Written = sector0Written;
@@ -41,6 +41,31 @@ export function prepareImage(image: Uf2Image): Uint8Array {
   return padded;
 }
 
+/** Board named by the image's own binary-info, or null. Reads the parsed UF2 bytes, not the board. */
+export async function identifyImageBoard(image: Uf2Image): Promise<{ name: string | null; board: BoardId | null }> {
+  const name = await readBoardName(async (a, l) => {
+    const off = a - image.base;
+    if (off < 0 || off + l > image.data.length) {
+      // Reads past the image end are erased flash on a real board; mirror that for
+      // short reads of a string near the end, but fail for anything wholly outside.
+      if (off < 0 || off >= image.data.length) throw new Error("outside image");
+      const out = new Uint8Array(l).fill(0xff);
+      out.set(image.data.subarray(off));
+      return out;
+    }
+    return image.data.subarray(off, off + l);
+  });
+  return { name, board: boardFromName(name) };
+}
+
+/** Image-vs-selection check; run before the board is ever rebooted into BOOTSEL. */
+export async function assertImageMatchesSelection(image: Uf2Image, selected: BoardId): Promise<void> {
+  const img = await identifyImageBoard(image);
+  if (img.board !== null && img.board !== selected) {
+    throw new UpdateError(`This file is built for a different board (${img.name ?? "unknown"}) than the one selected.`, "board", false);
+  }
+}
+
 /** Board name from the image currently on the board, or null (blank / legacy / unparsable). */
 export async function identifyInstalledBoard(client: PicobootClient): Promise<{ name: string | null; board: BoardId | null }> {
   const name = await readBoardName((a, l) => client.read(a, l));
@@ -55,8 +80,20 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
 
 const PROGRESS_STEP = 64 * 1024;
 
-export async function applyImage(client: PicobootClient, image: Uf2Image, expectedBoard: BoardId, onProgress: (p: UpdateProgress) => void = () => {}): Promise<void> {
+export interface ApplyOptions {
+  /** The user confirmed installing onto a board whose current firmware could not be identified. */
+  confirmUnknownInstalled?: boolean;
+}
+
+export async function applyImage(
+  client: PicobootClient,
+  image: Uf2Image,
+  expectedBoard: BoardId,
+  onProgress: (p: UpdateProgress) => void = () => {},
+  options: ApplyOptions = {},
+): Promise<void> {
   const data = prepareImage(image);
+  await assertImageMatchesSelection(image, expectedBoard);
   const total = data.length;
   onProgress({ phase: "preparing", done: 0, total });
   await client.begin();
@@ -65,6 +102,9 @@ export async function applyImage(client: PicobootClient, image: Uf2Image, expect
   const installed = await identifyInstalledBoard(client);
   if (installed.board !== null && installed.board !== expectedBoard) {
     throw new UpdateError(`This image is for a different board than the one connected (${installed.name ?? "unknown"}).`, "board", false);
+  }
+  if (installed.board === null && !options.confirmUnknownInstalled) {
+    throw new UpdateError("The board's current firmware could not be identified (blank or older firmware), so the board type cannot be checked.", "confirm", false);
   }
 
   // Erase: sector 0 first, then the remainder.

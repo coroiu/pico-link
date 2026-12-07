@@ -46,14 +46,15 @@ export function parseUf2(bytes: Uint8Array): Uf2Image {
     const family = view.getUint32(off + 28, true);
     if (flags & UF2_FLAG_NOT_MAIN_FLASH) throw new Uf2Error("UF2 contains not-main-flash blocks.");
     if (size === 0 || size > 476) throw new Uf2Error(`Block ${off / UF2_BLOCK_SIZE} has an invalid payload size ${size}.`);
-    if (flags & UF2_FLAG_FAMILY_ID) {
-      if (family === FAMILY_RP2350_ABSOLUTE) {
-        skippedAbsolute++;
-        continue;
-      }
-      if (!ACCEPTED_FAMILIES.has(family)) {
-        throw new Uf2Error(`UF2 family 0x${family.toString(16)} is not an RP2350 Arm image.`);
-      }
+    if (!(flags & UF2_FLAG_FAMILY_ID)) {
+      throw new Uf2Error(`Block ${off / UF2_BLOCK_SIZE} has no family id, so it cannot be checked as an RP2350 image.`);
+    }
+    if (family === FAMILY_RP2350_ABSOLUTE) {
+      skippedAbsolute++;
+      continue;
+    }
+    if (!ACCEPTED_FAMILIES.has(family)) {
+      throw new Uf2Error(`UF2 family 0x${family.toString(16)} is not an RP2350 Arm image.`);
     }
     blocks.push({ addr, payload: bytes.subarray(off + 32, off + 32 + size) });
   }

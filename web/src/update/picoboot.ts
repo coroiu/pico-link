@@ -35,6 +35,14 @@ export interface PicobootLink {
 
 export class PicobootError extends Error {}
 
+/** Bulk endpoint max packet size; ACKs are read into a buffer this big and discarded, as picotool does. */
+const ACK_READ = 64;
+
+/** WebUSB errors that mean "the device went away" (expected after a reboot command). */
+export function isDisconnectError(e: unknown): boolean {
+  return e instanceof Error && (e.name === "NetworkError" || e.name === "NotFoundError" || e.name === "InvalidStateError");
+}
+
 const READ_CHUNK = 16 * 1024;
 const WRITE_CHUNK = 4096;
 
@@ -62,7 +70,11 @@ export class PicobootClient {
   /** Command with no data stage. */
   private async simple(cmdId: number, args: number[], cmdSize: number): Promise<void> {
     await this.link.out(this.header(cmdId, args, 0, cmdSize));
-    await this.link.in(0);
+    await this.ack();
+  }
+
+  private async ack(): Promise<void> {
+    await this.link.in(ACK_READ);
   }
 
   async begin(): Promise<void> {
@@ -74,7 +86,7 @@ export class PicobootClient {
     const buf = this.header(PC_EXCLUSIVE_ACCESS, [], 0, 1);
     buf[16] = 1;
     await this.link.out(buf);
-    await this.link.in(0);
+    await this.ack();
   }
 
   /** READ is unguarded: it cannot change flash. */
@@ -103,16 +115,25 @@ export class PicobootClient {
       this.guard.check("write", addr + off, chunk.length);
       await this.link.out(this.header(PC_WRITE, [addr + off, chunk.length], chunk.length, 8));
       await this.link.out(chunk);
-      await this.link.in(0);
+      await this.ack();
     }
   }
 
   /** Normal reboot into the flash image after `delayMs`. The device drops off the bus. */
   async rebootToFlash(delayMs = 200): Promise<void> {
+    // The command itself must be accepted: a stall or non-OK status surfaces.
+    // Only a device-went-away error is tolerated, and only for the command
+    // OUT or the ACK IN, because the reset can race either.
     try {
-      await this.simple(PC_REBOOT2, [REBOOT2_NORMAL, delayMs, 0, 0], 16);
-    } catch {
-      // The ACK races the reset; a transfer error here is the expected outcome.
+      await this.link.out(this.header(PC_REBOOT2, [REBOOT2_NORMAL, delayMs, 0, 0], 0, 16));
+    } catch (e) {
+      if (!isDisconnectError(e)) throw e;
+      return;
+    }
+    try {
+      await this.ack();
+    } catch (e) {
+      if (!isDisconnectError(e)) throw e;
     }
   }
 

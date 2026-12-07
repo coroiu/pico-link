@@ -6,7 +6,8 @@ import { patternUf2 } from "../update/testUf2";
 
 const dev = {} as USBDevice;
 
-function make(over: Partial<UpdateEnv> = {}, fake = new FakePicoboot()) {
+function make(over: Partial<UpdateEnv> = {}, fake = new FakePicoboot(), named = true) {
+  if (named) fake.installBoardName("pimoroni_pico_plus2_w_rp2350");
   let bootsel = 0;
   const env: UpdateEnv = {
     runningDevice: () => dev,
@@ -68,7 +69,7 @@ describe("UpdateController", () => {
   it("a board mismatch fails before erase", async () => {
     const fake = new FakePicoboot();
     fake.installBoardName("pico_link_hw");
-    const { c } = make({}, fake);
+    const { c } = make({}, fake, false);
     c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
     await c.start();
     expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", message: expect.stringContaining("different board") });
@@ -83,6 +84,48 @@ describe("UpdateController", () => {
     });
     c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
     await c.start();
+    expect(kind(c)).toBe("failed");
+  });
+
+  it("a board mismatch never offers Resume but offers restart; restart reboots without erase/write", async () => {
+    const fake = new FakePicoboot();
+    fake.installBoardName("pico_link_hw");
+    const { c } = make({}, fake, false);
+    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    await c.start();
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board", inBootsel: true, held: null });
+    fake.ops.length = 0;
+    await c.restartWithoutUpdating();
+    expect(fake.rebooted).toBe(true);
+    expect(fake.ops.some((o) => o.op === "erase" || o.op === "write")).toBe(false);
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "idle", notice: expect.stringContaining("restarted") });
+  });
+
+  it("a wrong file never reboots the running board into BOOTSEL", async () => {
+    const { c, bootsel } = make();
+    c.loadFile("x.uf2", patternUf2(4096, false, "pico_link_hw"), "pimoroni_plus2w");
+    await c.start();
+    expect(bootsel()).toBe(0);
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "ready", error: expect.stringContaining("different board") });
+  });
+
+  it("an unidentifiable installed board asks for confirmation, then installs", async () => {
+    const { c, fake } = make({}, new FakePicoboot(), false);
+    c.loadFile("x.uf2", patternUf2(4096), "pimoroni_plus2w");
+    await c.start();
+    expect(kind(c)).toBe("needConfirm");
+    expect(fake.ops.some((o) => o.op === "erase")).toBe(false);
+    await c.confirmAndInstall();
+    expect(kind(c)).toBe("done");
+  });
+
+  it("a failed restart surfaces", async () => {
+    const fake = new FakePicoboot();
+    fake.out = async () => {
+      throw new Error("stall");
+    };
+    const { c } = make({}, fake);
+    await c.restartWithoutUpdating();
     expect(kind(c)).toBe("failed");
   });
 });

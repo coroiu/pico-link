@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { FlashGuard, GuardError, PERSIST_STORE_START } from "./guard";
 import { parseUf2, Uf2Error } from "./uf2";
-import { PicobootClient } from "./picoboot";
+import { isDisconnectError, PicobootClient } from "./picoboot";
+import type { PicobootLink } from "./picoboot";
 import { FakePicoboot } from "./fakePicoboot";
-import { applyImage, UpdateError } from "./flash";
+import { applyImage, assertImageMatchesSelection, UpdateError } from "./flash";
 import type { UpdateProgress } from "./flash";
 import { boardFromName } from "./binaryInfo";
 import { makeUf2, patternUf2 } from "./testUf2";
@@ -68,9 +69,10 @@ describe("FlashGuard", () => {
   });
 });
 
+const run = async (dev: FakePicoboot, uf2: Uint8Array, board: "pimoroni_plus2w" | "pico_link_hw" = "pimoroni_plus2w", prog: UpdateProgress[] = [], confirm = true) =>
+    applyImage(new PicobootClient(dev, new FlashGuard()), parseUf2(uf2), board, (p) => prog.push(p), { confirmUnknownInstalled: confirm });
+
 describe("applyImage", () => {
-  const run = async (dev: FakePicoboot, uf2: Uint8Array, board: "pimoroni_plus2w" | "pico_link_hw" = "pimoroni_plus2w", prog: UpdateProgress[] = []) =>
-    applyImage(new PicobootClient(dev, new FlashGuard()), parseUf2(uf2), board, (p) => prog.push(p));
 
   it("writes, verifies, reboots; store untouched; sector 0 erased first and written last", async () => {
     const dev = new FakePicoboot();
@@ -133,6 +135,56 @@ describe("applyImage", () => {
     const huge = makeUf2([{ addr: 0x10000000, payload: new Uint8Array(256).fill(1) }, { addr: 0x10ffd000, payload: new Uint8Array(256).fill(1) }]);
     await expect(run(dev, huge)).rejects.toBeInstanceOf(UpdateError);
     expect(dev.ops).toEqual([]);
+  });
+});
+
+describe("review fixes", () => {
+  const client = (link: PicobootLink) => new PicobootClient(link, new FlashGuard());
+  const netErr = () => Object.assign(new Error("gone"), { name: "NetworkError" });
+
+  it("rebootToFlash surfaces a real failure, tolerates only a disconnect", async () => {
+    const base = new FakePicoboot();
+    const stallOut: PicobootLink = { ...base, out: async () => { throw new Error("stall"); }, in: base.in.bind(base), resetInterface: async () => {}, close: async () => {} };
+    await expect(client(stallOut).rebootToFlash()).rejects.toThrow("stall");
+    const stallIn: PicobootLink = { out: async () => {}, in: async () => { throw new Error("PICOBOOT IN failed: stall"); }, resetInterface: async () => {}, close: async () => {} };
+    await expect(client(stallIn).rebootToFlash()).rejects.toThrow(/stall/);
+    const goneIn: PicobootLink = { out: async () => {}, in: async () => { throw netErr(); }, resetInterface: async () => {}, close: async () => {} };
+    await expect(client(goneIn).rebootToFlash()).resolves.toBeUndefined();
+    const goneOut: PicobootLink = { out: async () => { throw netErr(); }, in: async () => new Uint8Array(0), resetInterface: async () => {}, close: async () => {} };
+    await expect(client(goneOut).rebootToFlash()).resolves.toBeUndefined();
+    expect(isDisconnectError(new Error("x"))).toBe(false);
+  });
+
+  it("never reads a zero-length ACK; reads the 64-byte packet size", async () => {
+    const dev = new FakePicoboot();
+    const lens: number[] = [];
+    const spy: PicobootLink = { out: dev.out.bind(dev), in: async (n) => { lens.push(n); return dev.in(n); }, resetInterface: dev.resetInterface.bind(dev), close: dev.close.bind(dev) };
+    await applyImage(client(spy), parseUf2(patternUf2(4096)), "pimoroni_plus2w", () => {}, { confirmUnknownInstalled: true });
+    expect(lens.length).toBeGreaterThan(0);
+    expect(lens.includes(0)).toBe(false);
+  });
+
+  it("refuses an image whose own board contradicts the selection, before any bus traffic", async () => {
+    const uf2 = patternUf2(4096, false, "pico_link_hw");
+    await expect(assertImageMatchesSelection(parseUf2(uf2), "pimoroni_plus2w")).rejects.toMatchObject({ kind: "board" });
+    await expect(assertImageMatchesSelection(parseUf2(uf2), "pico_link_hw")).resolves.toBeUndefined();
+    const dev = new FakePicoboot();
+    await expect(run(dev, uf2, "pimoroni_plus2w")).rejects.toMatchObject({ kind: "board" });
+    expect(dev.ops).toEqual([]);
+  });
+
+  it("an unreadable installed board needs explicit confirmation before any erase", async () => {
+    const dev = new FakePicoboot();
+    await expect(run(dev, patternUf2(4096), "pimoroni_plus2w", [], false)).rejects.toMatchObject({ kind: "confirm" });
+    expect(dev.ops.some((o) => o.op === "erase")).toBe(false);
+    await run(dev, patternUf2(4096), "pimoroni_plus2w", [], true);
+    expect(dev.rebooted).toBe(true);
+  });
+
+  it("rejects UF2 blocks without a family flag", () => {
+    const u = patternUf2(256, false);
+    new DataView(u.buffer).setUint32(8, 0, true);
+    expect(() => parseUf2(u)).toThrow(/family/);
   });
 });
 
