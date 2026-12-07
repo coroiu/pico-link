@@ -1,6 +1,7 @@
 import type * as React from "react";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { chromeVolumeText } from "./volume";
+import { BatteryGlyph } from "./BatteryGlyph";
 import { useIsCompact } from "./useIsCompact";
 
 export type HomeTab = "home" | "fx" | "settings";
@@ -24,8 +25,8 @@ interface TopBarProps {
  */
 export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
   const compact = useIsCompact();
-  // The mini strip + USB chip + volume cluster need ~820px next to the tabs; below that the volume cluster must win.
-  const roomForMini = !useIsCompact(820);
+  // The mini strip + USB chip + volume cluster need ~860px (820 + the 36px battery glyph) next to the tabs; below that the volume cluster must win.
+  const roomForMini = !useIsCompact(860);
   const link = connected && (snapshot?.linkConnected ?? false);
   const vol = snapshot ? chromeVolumeText(snapshot) : { text: "", warn: false };
 
@@ -88,6 +89,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
         </span>
       ) : null}
       <div className="flex shrink-0 items-center font-bold" style={{ gap: compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
+        <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />
         <span className={`tabular-nums ${vol.warn ? "text-warning" : ""}`} data-testid="chrome-volume">
           {vol.text}
         </span>

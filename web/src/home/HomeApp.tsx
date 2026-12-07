@@ -27,6 +27,14 @@ import type { ScenarioSetup } from "../dev/backupScenarios";
 const TEXT_REFRESH_MS = 250;
 
 /** DEMO: the golden fake snapshot used when running without hardware (`?fake=1`, and the default when WebUSB is unsupported has nothing to fall back to -- this only backs manual/dev exploration, not the real app path). */
+/** DEMO: `?fake=1&battery=<0-100>` shows a headphone battery level; absent by default. */
+function fakeBatteryPercent(): number | null {
+  if (typeof window === "undefined") return null;
+  const v = new URLSearchParams(window.location.search).get("battery");
+  const n = v === null ? NaN : Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+}
+
 function goldenSnapshot(uptimeMs: number, editorOpen = false): HomeSnapshot {
   const t = uptimeMs / 1000;
   const wobble = (Math.sin(t * 2) + 1) / 2;
@@ -54,7 +62,7 @@ function goldenSnapshot(uptimeMs: number, editorOpen = false): HomeSnapshot {
     // `extras` must be present (with a `libraryRev` matching `goldenLibrary()`)
     // for `LibraryController.checkForLibraryChange` to ever fetch -- without
     // it the fake Effects tab never loads (found while screenshotting).
-    extras: { libraryRev: GOLDEN_LIBRARY_REV, hostPreviewActive: false, deviceEditorOpen: editorOpen, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0, batteryPercent: null },
+    extras: { libraryRev: GOLDEN_LIBRARY_REV, hostPreviewActive: false, deviceEditorOpen: editorOpen, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: 0, batteryPercent: fakeBatteryPercent() },
   };
 }
 
