@@ -111,6 +111,7 @@
 #include "pcm_ring.h"
 #include "persist.h"
 #include "pl_prio.h"
+#include "sdp_register.h"
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h" // pl_volume_take_avrcp_desired (T3) / pl_volume_notify_sink, pl_volume_take_fu_report (T4, pico-link-4v2.4)
@@ -4710,28 +4711,28 @@ void pl_a2dp_init(struct PlUi *ui) {
     a2dp_source_create_sdp_record(
         s_sdp_a2dp_source_buf, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL
     );
-    sdp_register_service(s_sdp_a2dp_source_buf);
+    pl_sdp_register("A2DP source", s_sdp_a2dp_source_buf, sizeof(s_sdp_a2dp_source_buf));
 
     memset(s_sdp_avrcp_target_buf, 0, sizeof(s_sdp_avrcp_target_buf));
     avrcp_target_create_sdp_record(
         s_sdp_avrcp_target_buf, sdp_create_service_record_handle(), AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER, NULL,
         NULL
     );
-    sdp_register_service(s_sdp_avrcp_target_buf);
+    pl_sdp_register("AVRCP target", s_sdp_avrcp_target_buf, sizeof(s_sdp_avrcp_target_buf));
 
     memset(s_sdp_avrcp_controller_buf, 0, sizeof(s_sdp_avrcp_controller_buf));
     avrcp_controller_create_sdp_record(
         s_sdp_avrcp_controller_buf, sdp_create_service_record_handle(), AVRCP_FEATURE_MASK_CATEGORY_MONITOR_OR_AMPLIFIER,
         NULL, NULL
     );
-    sdp_register_service(s_sdp_avrcp_controller_buf);
+    pl_sdp_register("AVRCP controller", s_sdp_avrcp_controller_buf, sizeof(s_sdp_avrcp_controller_buf));
 
     memset(s_sdp_device_id_buf, 0, sizeof(s_sdp_device_id_buf));
     device_id_create_sdp_record(
         s_sdp_device_id_buf, sdp_create_service_record_handle(), DEVICE_ID_VENDOR_ID_SOURCE_BLUETOOTH,
         BLUETOOTH_COMPANY_ID_BLUEKITCHEN_GMBH, 1, 1
     );
-    sdp_register_service(s_sdp_device_id_buf);
+    pl_sdp_register("Device ID", s_sdp_device_id_buf, sizeof(s_sdp_device_id_buf));
 
     gap_set_local_name("Pico Link 00:00:00:00:00:00");
     // Bead pico-link-oevr: gap_discoverable_control(1) used to live here

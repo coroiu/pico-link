@@ -12,6 +12,7 @@
 #include "bt.h"
 #include "hfp_batt.h"
 #include "hfp_batt_decode.h"
+#include "sdp_register.h"
 #include "usb_pump.h" // pl_log
 
 #define PL_HFP_RFCOMM_CHANNEL 1
@@ -322,8 +323,7 @@ void pl_hfp_batt_init(void) {
         s_sdp_buf, sdp_create_service_record_handle(), PL_HFP_RFCOMM_CHANNEL, "Pico Link", 0,
         (uint16_t)(1u << HFP_AGSF_HF_INDICATORS), 0, NULL
     );
-    uint8_t st = sdp_register_service(s_sdp_buf);
-    pl_log("hfp_batt: init sdp_register=0x%02x\r\n", st);
+    pl_sdp_register("HFP AG", s_sdp_buf, sizeof(s_sdp_buf));
 
     s_hci_cb.callback = &hci_handler;
     hci_add_event_handler(&s_hci_cb);

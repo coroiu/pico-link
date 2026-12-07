@@ -105,13 +105,16 @@
 #define MAX_NR_AVRCP_CONNECTIONS 2
 
 // SDP: four service records at boot (A2DP Source, AVRCP Target, AVRCP
-// Controller, Device ID -- matching a2dp_source_demo.c's
-// a2dp_source_and_avrcp_services_init()), plus enough query buffer space
+// Controller, Device ID; the custom board adds HFP AG below), plus enough query buffer space
 // for one on-demand SDP client query issued against the sink we're
 // connecting to (a2dp_source_establish_stream drives this internally to
 // discover the sink's AVDTP PSM).
 #define ENABLE_SDP
 #define SDP_CLIENT_MAX_ATTRIBUTE_VALUE_SIZE 512
+// One per pl_sdp_register() call (sdp_register.h). Without HAVE_MALLOC an
+// undefined pool is size 0 and every registration fails (pico-link-86r3).
+// Adding a record means raising this.
+#define MAX_NR_SERVICE_RECORD_ITEMS 4
 
 // Flow control + buffer limits to avoid overrunning the cyw43 shared SPI
 // bus. M2's floor of 3 was sized for inquiry-only traffic; sustained A2DP
@@ -154,6 +157,8 @@
 #define MAX_NR_L2CAP_CHANNELS 8
 #undef MAX_NR_L2CAP_SERVICES
 #define MAX_NR_L2CAP_SERVICES 5 // + RFCOMM
+#undef MAX_NR_SERVICE_RECORD_ITEMS
+#define MAX_NR_SERVICE_RECORD_ITEMS 5 // + HFP AG
 #define MAX_NR_RFCOMM_MULTIPLEXERS 1
 #define MAX_NR_RFCOMM_SERVICES 1
 #define MAX_NR_RFCOMM_CHANNELS 1
