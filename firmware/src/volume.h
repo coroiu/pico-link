@@ -60,6 +60,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "board.h"
+
 // Carried for display/diagnostics only -- NOT used by the loop-breaking
 // rule (design sec 4c/7). Matches the PlEvent `source` field T5 will add
 // (0=host, 1=sink, 2=device), plus a debug-only value for T2's console.
@@ -122,6 +124,12 @@ bool pl_volume_muted(void);
 // Returns true and fills `out_level` iff a new value is pending; false
 // (out_level untouched) if nothing changed since the last call.
 bool pl_volume_take_avrcp_desired(uint8_t *out_level);
+
+#if !PL_BOARD_HAS_CYW43
+// Marks the current level pending for AVRCP again (voice.c, on leaving voice
+// mode). A level nobody has set (0) is not sent. IRQ-safe.
+void pl_volume_resend_avrcp(void);
+#endif
 
 // T4 (pico-link-4v2.4, direction B: headphones -> host, design sec 6
 // mechanism M1): reads and clears the outbound UAC2 feature-unit latch,

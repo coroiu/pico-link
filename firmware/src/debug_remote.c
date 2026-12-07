@@ -31,6 +31,7 @@
 #include "board.h"
 #if !PL_BOARD_HAS_CYW43
 #include "hfp_loopback.h"
+#include "voice.h"
 #endif
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
@@ -409,6 +410,19 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                 } else if (strncmp(s_line, "SCO ", 4) == 0) {
                     pl_log("debug-remote: %s -> %s\r\n", s_line,
                            pl_hfp_loopback_command(s_line + 4) ? "staged" : "unrecognized");
+                } else if (strncmp(s_line, "VOICE ", 6) == 0) {
+                    const char *arg = s_line + 6;
+                    bool known = true;
+                    if (strcmp(arg, "ON") == 0) {
+                        pl_voice_start(true);
+                    } else if (strcmp(arg, "ON CVSD") == 0) {
+                        pl_voice_start(false);
+                    } else if (strcmp(arg, "OFF") == 0) {
+                        pl_voice_stop();
+                    } else {
+                        known = false;
+                    }
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, known ? "staged" : "unrecognized");
 #endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
                     // Bead pico-link-fhf, test A: one-shot injection, not
