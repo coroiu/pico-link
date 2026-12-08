@@ -136,7 +136,7 @@ pub enum LinkGlyph {
 /// AVRCP level, per design section 3). `muted` is carried separately from
 /// `percent` rather than folded into it (e.g. as a sentinel) because it
 /// changes the rendered *colour*, not just the text -- see
-/// `super::screen::title_paint_key`'s doc comment for why a paint key must
+/// `super::status_bar::status_bar_key`'s doc comment for why a paint key must
 /// fold it independently too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeChrome {

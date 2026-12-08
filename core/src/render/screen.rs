@@ -10,14 +10,11 @@ use alloc::vec::Vec;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    draw_target::DrawTargetExt,
     geometry::OriginDimensions,
     prelude::{Point, Primitive, Size},
-    primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle},
+    primitives::{PrimitiveStyle, Rectangle},
     Drawable,
 };
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
 use crate::app::ScreenId;
 use crate::input::NavIntent;
@@ -28,135 +25,15 @@ use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::rail::{draw_rail, ButtonLabel, ButtonLabels};
-use super::theme::{font, icon, palette};
-use super::widget::{Action, BatteryChrome, BatteryTier, ChromeContribution, ChromeStatus, FocusEvent, LinkGlyph, Verb, Widget};
-
-/// Margin (px) from the title bar's left/right edges to its content —
-/// now the same left rule `L = 12` the body content uses (design doc
-/// `.planning/design/2026-09-01-home-alignment-grid.md` section 3), so
-/// the title text and the device name directly beneath it finally stack
-/// on one shared edge.
-const TITLE_SIDE_MARGIN: i32 = 12;
-/// Gap (px) between adjacent title-bar elements (readout -> status dot,
-/// status dot -> link glyph).
-const TITLE_ELEMENT_GAP: i32 = 6;
-
-/// Gap between the volume text and the battery gauge (design section 4):
-/// wider than [`TITLE_ELEMENT_GAP`] so the gauge doesn't read as a label of
-/// the volume number.
-const BATTERY_VOLUME_GAP: i32 = 10;
-/// MIC chip footprint.
-const MIC_CHIP_WIDTH: i32 = 33;
-const MIC_CHIP_HEIGHT: i32 = 12;
-/// Battery gauge footprint: 14x8 body plus a 1 px nub.
-const BATTERY_WIDTH: i32 = 15;
-/// Diameter (px) of the title bar's sync-status dot.
-const STATUS_DOT_DIAMETER: u32 = 6;
+use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
+use super::theme::palette;
+use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
 /// B's rail text is always this constant — never per-screen authorable.
 /// Only B's *liveness* varies (see `Screen::render`'s `can_go_back`
 /// parameter); its text does not, because a per-screen B label is exactly
 /// how B stops meaning Back. See design section 4/rule 3.
 const BACK_LABEL: &str = "back";
-
-/// The horizontal pixel footprint `u8g2-fonts`' `render_aligned` would give
-/// `text` in `font` — used to right-align/clip chrome elements without
-/// hardcoding a per-character pixel width, so a later `u8g2-fonts` font
-/// swap doesn't require recomputing these layouts by hand.
-fn text_width(font: &FontRenderer, text: &str) -> u32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width)
-}
-
-/// Draws the A2DP/Bluetooth link glyph immediately left of
-/// `right_cursor`, in a
-/// color derived from `link_glyph`, and returns the updated `right_cursor`
-/// after reserving this glyph's width plus [`TITLE_ELEMENT_GAP`] -- the
-/// same "each title-bar element returns the next available cursor" shape
-/// `Screen::render`'s status-dot/readout blocks use inline. Split out of
-/// `render` itself (rather than inlined alongside those) purely to keep
-/// that function's line count in check; there is nothing else this helper
-/// needs to be independently reusable for.
-fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, title_mid_y: i32, target: &mut FrameBuffer565) -> i32 {
-    let link_color = match link_glyph {
-        LinkGlyph::Live => palette::BRAND_BRIGHT,
-        LinkGlyph::Busy => palette::STATUS_WARNING,
-        LinkGlyph::Idle => palette::TEXT_SECONDARY,
-    };
-
-    // `icon_1x`, not `icon_2x` -- fits the fixed `TITLE_BAR_HEIGHT`-px bar
-    // with room to spare. Centered on its own *ink* bounding box, not
-    // `VerticalPosition::Center` (which centers on the font's line
-    // metrics/ascent-descent budget, not this specific glyph's ink) --
-    // the same mismatch `theme::draw_chip`'s doc comment describes for
-    // the chip-letter fix.
-    let link_font = font::icon_1x();
-    let mut link_buf = [0_u8; 4];
-    let link_str: &str = icon::BLUETOOTH.encode_utf8(&mut link_buf);
-    let link_width = text_width(&link_font, link_str) as i32;
-    let link_x = right_cursor - link_width;
-    let link_ink = link_font
-        .get_rendered_dimensions_aligned(link_str, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None);
-    let link_y = link_ink.map_or(title_mid_y, |ink| title_mid_y - (ink.top_left.y + ink.size.height as i32 / 2));
-    let _ = link_font.render_aligned(
-        link_str,
-        Point::new(link_x, link_y),
-        VerticalPosition::Top,
-        HorizontalAlignment::Left,
-        FontColor::Transparent(link_color),
-        target,
-    );
-
-    right_cursor - link_width - TITLE_ELEMENT_GAP
-}
-
-/// Draws the red `MIC` chip (33x12, mic glyph in primitives) with its right
-/// edge at `right_cursor`; returns the cursor left of it.
-fn draw_mic_chip(right_cursor: i32, title_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
-    let left = right_cursor - MIC_CHIP_WIDTH;
-    let top = title_mid_y - MIC_CHIP_HEIGHT / 2;
-    let chip = Rectangle::new(Point::new(left, top), Size::new(MIC_CHIP_WIDTH as u32, MIC_CHIP_HEIGHT as u32));
-    RoundedRectangle::with_equal_corners(chip, Size::new(3, 3)).into_styled(PrimitiveStyle::with_fill(palette::STATUS_ERROR)).draw(target)?;
-    let ink = PrimitiveStyle::with_fill(palette::BACKGROUND);
-    // Capsule, cradle, stem.
-    let x = left + 3;
-    for (dx, dy, w, h) in [(1, 2, 3, 5), (0, 5, 1, 2), (4, 5, 1, 2), (1, 7, 3, 1), (2, 8, 1, 2), (1, 10, 3, 1)] {
-        Rectangle::new(Point::new(x + dx, top + dy), Size::new(w, h)).into_styled(ink).draw(target)?;
-    }
-    let _ = font::label().render_aligned(
-        "MIC",
-        Point::new(left + MIC_CHIP_WIDTH - 2, title_mid_y),
-        VerticalPosition::Center,
-        HorizontalAlignment::Right,
-        FontColor::Transparent(palette::BACKGROUND),
-        target,
-    );
-    Ok(left - TITLE_ELEMENT_GAP)
-}
-
-/// Draws the battery gauge (15x8, primitives) with its right edge at
-/// `right_cursor - gap`, vertically centred on `title_mid_y`, and returns
-/// the next cursor (gauge width + [`TITLE_ELEMENT_GAP`] consumed).
-fn draw_battery_glyph(battery: BatteryChrome, right_cursor: i32, gap: i32, title_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
-    let color = match battery.tier {
-        BatteryTier::Normal => palette::TEXT_SECONDARY,
-        BatteryTier::Low => palette::STATUS_WARNING,
-        BatteryTier::Critical => palette::STATUS_ERROR,
-    };
-    let x0 = right_cursor - gap - BATTERY_WIDTH;
-    let top = title_mid_y - 4;
-    // Body 14x8 outline.
-    Rectangle::new(Point::new(x0, top), Size::new(14, 8)).into_styled(PrimitiveStyle::with_stroke(color, 1)).draw(target)?;
-    // Nub 1x4 at x0+14.
-    Rectangle::new(Point::new(x0 + 14, title_mid_y - 2), Size::new(1, 4)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
-    // Inner well 10x4 at (x0+2, top+2); fill is the drawn px count.
-    if battery.fill_px > 0 {
-        Rectangle::new(Point::new(x0 + 2, top + 2), Size::new(u32::from(battery.fill_px), 4)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
-    }
-    Ok(x0 - TITLE_ELEMENT_GAP)
-}
 
 /// One entry in [`Screen::paint_cache`]: what a chrome pseudo-region or
 /// widget looked like at the end of the last *painted* frame, per the
@@ -191,84 +68,13 @@ struct PaintSlot {
 /// Seeds only need to differ from each other and from a widget's own seed
 /// space (widgets choose their own in bead `pico-link-7h5.5`) -- the exact
 /// values carry no meaning.
-const TITLE_PAINT_KEY_SEED: u64 = 1;
 const RAIL_PAINT_KEY_SEED: u64 = 2;
-
-/// Folds `text` into `key` if present, or a distinguishable "absent" tag if
-/// not -- so `Some("")` (an empty but present string) can never collide
-/// with `None`.
-fn fold_opt_str(key: PaintKey, text: Option<&str>) -> PaintKey {
-    match text {
-        None => key.fold(0),
-        Some(text) => key.fold(1).fold_str(text),
-    }
-}
 
 fn fold_button_label(key: PaintKey, label: &ButtonLabel) -> PaintKey {
     match label {
         ButtonLabel::Inert => key.fold(0),
         ButtonLabel::Live(text) => key.fold(1).fold_str(text),
     }
-}
-
-/// The title bar's own paint key -- everything [`Screen::render`]'s title
-/// bar drawing actually reads: the resolved title text, the volume text,
-/// whether it's muted, the readout, the status dot, and the link glyph.
-/// See the damage design's section 3.5: chrome is not exempt from paint
-/// keys just because it isn't a [`Widget`].
-///
-/// `volume_muted` is folded SEPARATELY from `volume_text` (design
-/// `.planning/design/2026-09-07-volume-on-display.md` section 7) --
-/// `"0%"` and `"62%"` are both just strings, but one renders
-/// `STATUS_WARNING` and the other `TEXT_PRIMARY`. A key folding only the
-/// text would let that colour change through unpainted (a real bug this
-/// module's own `paint_key` contract exists to prevent: a widget/chrome
-/// region whose key doesn't change is never redrawn, so a stale colour
-/// would sit on screen with no way to notice from pixels alone). Despite
-/// its name, `volume_muted` is `true` whenever the WARNING colour applies
-/// -- muted OR at exactly 0%, i.e. it mirrors `Screen::render`'s own
-/// colour decision below, not literally `VolumeChrome::muted` alone.
-fn title_paint_key(
-    title_text: &str,
-    readout_text: Option<&str>,
-    volume_text: Option<&str>,
-    volume_muted: bool,
-    battery: Option<BatteryChrome>,
-    status: Option<ChromeStatus>,
-    link: Option<LinkGlyph>,
-) -> PaintKey {
-    let key = PaintKey::of(TITLE_PAINT_KEY_SEED).fold_str(title_text);
-    let key = fold_opt_str(key, readout_text);
-    let key = fold_opt_str(key, volume_text);
-    let key = key.fold(u64::from(volume_muted));
-    // Fold (fill px, tier) -- what is drawn -- never the raw percent.
-    let key = match battery {
-        None => key.fold(0),
-        Some(b) => key.fold(1 + u64::from(b.fill_px) * 4 + match b.tier {
-            BatteryTier::Normal => 0,
-            BatteryTier::Low => 1,
-            BatteryTier::Critical => 2,
-        }),
-    };
-    let key = key.fold(match status {
-        None => 0,
-        Some(ChromeStatus::Success) => 1,
-        Some(ChromeStatus::Error) => 2,
-        Some(ChromeStatus::Neutral) => 3,
-    });
-    // Bead pico-link-88xs: folds the RESOLVED `LinkGlyph`, not `LinkState`
-    // and `discovering` separately -- see `LinkGlyph`'s doc comment.
-    // Folding both inputs would reinstate a repaint every time
-    // `discovering` flips while the glyph doesn't change (e.g. a scan
-    // while already `Connected`, where the glyph is `Live` either way and
-    // must NOT repaint) -- the "damage keys must fold only what is drawn"
-    // rule.
-    key.fold(match link {
-        None => 0,
-        Some(LinkGlyph::Idle) => 1,
-        Some(LinkGlyph::Busy) => 2,
-        Some(LinkGlyph::Live) => 3,
-    })
 }
 
 /// The button rail's own paint key -- the four already-resolved
@@ -340,7 +146,7 @@ pub struct Screen {
     /// §1. `Screen` importing `crate::app::ScreenId` is the one place
     /// `render` still depends on `app` -- bead `pico-link-88xs` removed the
     /// other one (`crate::app::LinkState`, this file used to import it for
-    /// `draw_link_glyph`/`title_paint_key`; both now take
+    /// the glyph draw and title key, now in `status_bar`; both take
     /// [`super::widget::LinkGlyph`] instead, resolved upstream in
     /// `home.rs`).
     id: Option<ScreenId>,
@@ -712,20 +518,16 @@ impl Screen {
         let readout_text = contribution.as_ref().and_then(|c| c.readout.as_deref());
         let status = contribution.as_ref().and_then(|c| c.status);
         let link = contribution.as_ref().and_then(|c| c.link);
-        // The title-bar volume element (design
-        // `.planning/design/2026-09-07-volume-on-display.md` section 3):
-        // `MUTE` in amber when muted, otherwise the percent, amber only at
-        // exactly 0% -- computed once here so the same `String` backs both
-        // `title_paint_key`'s fold and the actual draw below, rather than
-        // formatting twice. `None` (section 6) draws nothing and consumes
-        // zero width -- there is simply no `volume_text`/`right_cursor`
-        // reservation for it in that case.
-        let volume = contribution.as_ref().and_then(|c| c.volume);
-        let volume_text = volume.map(|v| if v.muted { String::from("MUTE") } else { alloc::format!("{}%", v.percent) });
-        let volume_muted_or_zero = volume.is_some_and(|v| v.muted || v.percent == 0);
-
-        let battery = contribution.as_ref().and_then(|c| c.battery);
-
+        let bar = StatusBarContent {
+            left: Some(title_text),
+            left_color: palette::TEXT_PRIMARY,
+            readout: readout_text,
+            volume: contribution.as_ref().and_then(|c| c.volume),
+            battery: contribution.as_ref().and_then(|c| c.battery),
+            status,
+            link,
+            mic_live: ctx.mic_live(),
+        };
         let labels = ButtonLabels {
             a: self.resolve_a(),
             b: self.resolve_button(Button::B, contribution.as_ref(), can_go_back),
@@ -762,7 +564,7 @@ impl Screen {
         // either way (its area is zero-sized), so there is nothing to
         // gain from actually invoking it, matching the "never measured"
         // treatment above. ---
-        let title_key = title_paint_key(title_text, readout_text, volume_text.as_deref(), volume_muted_or_zero, battery, status, link).fold(u64::from(ctx.mic_live()));
+        let title_key = status_bar_key(&bar);
         let rail_key = rail_paint_key(&labels);
 
         let mut new_slots: Vec<PaintSlot> = Vec::with_capacity(2 + self.widgets.len());
@@ -866,111 +668,8 @@ impl Screen {
                 divider.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
             }
 
-            // Vertically centered in the title bar via `VerticalPosition::Center`
-            // rather than a hand-picked baseline offset (the "+11" this
-            // retires) — `u8g2-fonts` derives the correct baseline from the
-            // font's own ascent/descent metrics for us.
             let title_mid_y = chrome.title.top_left.y + chrome.title.size.height as i32 / 2;
-
-            // Title text starts directly on the left rule -- no shield mark
-            // (pico-link-d9y: the Bitwarden-era brand glyph is deleted, not
-            // replaced; see the design doc's section 5 for why nothing takes
-            // its place). This is also what fixes the 12px title/body
-            // misalignment (pico-link-nvj's D2): the title text and the
-            // device name directly beneath it now share one left edge.
-            let title_text_x = chrome.title.top_left.x + TITLE_SIDE_MARGIN;
-
-            // Right side, built right-to-left so the status dot and readout
-            // can each be omitted independently: status dot first (rightmost),
-            // then the readout to its left.
-            let mut right_cursor = chrome.title.top_left.x + chrome.title.size.width as i32 - TITLE_SIDE_MARGIN;
-
-            if let Some(status) = status {
-                let dot_color = match status {
-                    ChromeStatus::Success => palette::STATUS_SUCCESS,
-                    ChromeStatus::Error => palette::STATUS_ERROR,
-                    ChromeStatus::Neutral => palette::TEXT_SECONDARY,
-                };
-                let dot_center = Point::new(right_cursor - STATUS_DOT_DIAMETER as i32 / 2, title_mid_y);
-                Circle::with_center(dot_center, STATUS_DOT_DIAMETER)
-                    .into_styled(PrimitiveStyle::with_fill(dot_color))
-                    .draw(target)?;
-                right_cursor -= STATUS_DOT_DIAMETER as i32 + TITLE_ELEMENT_GAP;
-            }
-
-            // Bluetooth glyph, immediately left of the status dot, per design
-            // spec. `link` being `None` omits the glyph entirely, rather than
-            // drawing it in some "definitely not connected" color: a widget
-            // with no link-state opinion at all has nothing meaningful to
-            // report here.
-            if let Some(link_glyph) = link {
-                right_cursor = draw_link_glyph(link_glyph, right_cursor, title_mid_y, target);
-            }
-
-            // Volume, inboard of the link glyph/status dot and outboard of
-            // the readout (design section 3: the fixed-width anchors stay
-            // fixed; only this variable-width element floats). `helvB10`
-            // (`font::title()`), `TEXT_PRIMARY` normally, `STATUS_WARNING`
-            // when muted or at exactly 0% -- section 3's states table.
-            // `None` (section 6) draws nothing and reserves no width.
-            if let Some(text) = volume_text.as_deref() {
-                let volume_color = if volume_muted_or_zero { palette::STATUS_WARNING } else { palette::TEXT_PRIMARY };
-                let volume_font = font::title();
-                let _ = volume_font.render_aligned(
-                    text,
-                    Point::new(right_cursor, title_mid_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(volume_color),
-                    target,
-                );
-                right_cursor -= text_width(&volume_font, text) as i32 + TITLE_ELEMENT_GAP;
-            }
-
-            // Battery gauge, inboard of the volume (volume/BT never move);
-            // 10 px gap from the volume, 6 px from a bare BT/dot cursor.
-            // `None` draws nothing and reserves no width.
-            if let Some(battery) = battery {
-                let gap = if volume_text.is_some() { BATTERY_VOLUME_GAP - TITLE_ELEMENT_GAP } else { 0 };
-                right_cursor = draw_battery_glyph(battery, right_cursor, gap, title_mid_y, target)?;
-            }
-
-            let readout_font = font::title();
-            if let Some(readout) = readout_text {
-                let _ = readout_font.render_aligned(
-                    readout,
-                    Point::new(right_cursor, title_mid_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    target,
-                );
-                right_cursor -= text_width(&readout_font, readout) as i32 + TITLE_ELEMENT_GAP;
-            }
-
-            // The MIC chip, inboard-most so its arrival moves nothing else.
-            if ctx.mic_live() {
-                right_cursor = draw_mic_chip(right_cursor, title_mid_y, target)?;
-            }
-
-            // Title text: clipped to `[title_text_x, right_cursor)` so a long
-            // title can never bleed into the readout/status dot — retiring the
-            // old un-clipped single-blob title draw this bead's description
-            // calls out.
-            let title_clip_width = (right_cursor - title_text_x).max(0) as u32;
-            let title_rect = Rectangle::new(
-                Point::new(title_text_x, chrome.title.top_left.y),
-                Size::new(title_clip_width, chrome.title.size.height),
-            );
-            let mut title_target = target.clipped(&title_rect);
-            let _ = font::title().render_aligned(
-                title_text,
-                Point::new(title_text_x, title_mid_y),
-                VerticalPosition::Center,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_PRIMARY),
-                &mut title_target,
-            );
+            draw_status_bar(target, chrome.title, title_mid_y, &bar)?;
         }
 
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
@@ -990,7 +689,7 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::widget::{Verb, VolumeChrome};
+    use super::super::widget::{BatteryChrome, BatteryTier, LinkGlyph, Verb, VolumeChrome};
     use crate::platform::Instant;
     use crate::render::list::{ListItem, VerticalList};
 
@@ -1233,15 +932,6 @@ mod tests {
     }
 
     #[test]
-    fn title_paint_key_folds_drawn_battery_not_raw_percent() {
-        let k = |p: Option<u8>| title_paint_key("T", None, None, false, p.map(BatteryChrome::from_percent), None, None);
-        assert_eq!(k(Some(83)), k(Some(81)), "same fill px + tier must not repaint");
-        assert_ne!(k(Some(83)), k(Some(75)), "fill px change repaints");
-        assert_ne!(k(Some(21)), k(Some(20)), "tier change repaints");
-        assert_ne!(k(None), k(Some(0)), "absent differs from empty");
-    }
-
-    #[test]
     fn battery_value_change_repaints_title_and_unchanged_does_not() {
         let (mut screen, cell) = battery_screen(Some(83), None);
         let (_, first) = render_damage(&mut screen, 240);
@@ -1363,58 +1053,6 @@ mod tests {
         assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_PRIMARY), "the volume element must render");
         assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_SECONDARY), "the readout must still render");
         assert!(any_pixel_in_the_title_bar(&fb, palette::BRAND_BRIGHT), "the link glyph must still render");
-    }
-
-    #[test]
-    fn title_paint_key_changes_when_volume_muted_flag_changes_with_identical_text() {
-        // The exact contract this bead's design calls out (section 7): a
-        // mute-state change that happens to render the SAME text (e.g. an
-        // upstream caller reusing a formatted string across a mute
-        // toggle) must still produce a different key, because the
-        // rendered COLOR differs. Calling `title_paint_key` directly
-        // (rather than through a widget) isolates exactly this: identical
-        // `title_text`/`readout_text`/`volume_text`, only `volume_muted`
-        // differs.
-        let unmuted = title_paint_key("T", None, Some("0%"), false, None, None, None);
-        let muted = title_paint_key("T", None, Some("0%"), true, None, None, None);
-        assert_ne!(unmuted, muted, "identical volume_text but a different volume_muted must still change the key");
-    }
-
-    #[test]
-    fn title_paint_key_changes_when_volume_text_changes() {
-        let a = title_paint_key("T", None, Some("50%"), false, None, None, None);
-        let b = title_paint_key("T", None, Some("62%"), false, None, None, None);
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn title_paint_key_distinguishes_no_volume_from_a_present_one() {
-        let none = title_paint_key("T", None, None, false, None, None, None);
-        let some = title_paint_key("T", None, Some("0%"), false, None, None, None);
-        assert_ne!(none, some);
-    }
-
-    /// Bead pico-link-88xs, design section 5.1 test 5: the key must fold
-    /// only the RESOLVED [`LinkGlyph`], not the two domain inputs that
-    /// produced it. Two identical `LinkGlyph::Live` values (the glyph a
-    /// scan-while-connected and an idle connected both resolve to) must
-    /// key the same, so home's title bar doesn't repaint a pixel that
-    /// didn't change.
-    #[test]
-    fn title_paint_key_is_unchanged_when_only_the_glyph_stays_the_same() {
-        let live = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Live));
-        let live_again = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Live));
-        assert_eq!(live, live_again, "two resolutions to the same glyph must produce the same key");
-    }
-
-    /// The complementary half: an actual glyph change (e.g. `Idle` ->
-    /// `Busy`, which a scan starting while disconnected produces) must
-    /// still change the key.
-    #[test]
-    fn title_paint_key_changes_when_the_glyph_changes() {
-        let idle = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Idle));
-        let busy = title_paint_key("T", None, None, false, None, None, Some(LinkGlyph::Busy));
-        assert_ne!(idle, busy, "a real glyph change must change the key");
     }
 
     // --- Button rail (pico-link-znb.5 / E2) ---
