@@ -1,0 +1,333 @@
+//! The compositor core of design language A (bead `pico-link-isko.4`; design
+//! `.planning/design/2026-12-08-field-impl.md` sections 3.3 and 4).
+//!
+//! The RGB565 framebuffer is the UI layer. A pixel holding one of the key
+//! values below means "the compositor decides": the ground ([`KEY_FIELD`]),
+//! or the ground lifted toward a tint (the four [`Lift`] keys). A
+//! [`Compositor`] resolves them into a 565 framebuffer or into 666 panel rows,
+//! and [`Compositor::sample565`] returns, for one pixel, exactly what the 565
+//! resolve writes there, so anti-aliased edges can blend against a key.
+
+// Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
+#![allow(clippy::many_single_char_names)]
+
+use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
+use embedded_graphics::pixelcolor::Rgb565;
+
+use super::art_field::ArtField;
+use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, DITHER_SIDE};
+use super::idle_view::IdleArt;
+use super::paint_key::PaintKey;
+
+/// An 8-bit sRGB colour: R, G, B.
+pub type Rgb8 = [u8; 3];
+
+/// The accent without art, and for grey, black or white covers (`#AC9FFF`).
+pub const HOUSE_ACCENT: Rgb8 = [0xAC, 0x9F, 0xFF];
+
+const INK: Rgb8 = [0xF4, 0xF1, 0xEA];
+const ERR: Rgb8 = [0xFF, 0x60, 0x54];
+
+/// The ground shows here (and the art, inside the art rect).
+pub const KEY_FIELD: u16 = 0xF81F;
+pub const KEY_LIFT_PANEL: u16 = 0xF83F;
+pub const KEY_LIFT_DIALOG: u16 = 0xF85F;
+pub const KEY_LIFT_SELECTED: u16 = 0xF87F;
+pub const KEY_LIFT_ALERT: u16 = 0xF89F;
+
+const SEED_BACKDROP: u64 = 80;
+const SEED_FLAT: u64 = 81;
+
+/// Whether `v` is one of the five key values.
+#[must_use]
+#[inline]
+pub const fn is_key(v: u16) -> bool {
+    v & 0xF81F == 0xF81F && (v >> 5) & 0x3F <= 4
+}
+
+/// `v`, moved off the key family by clearing blue's lowest bit if needed.
+/// Every blended or computed colour goes through this.
+#[must_use]
+#[inline]
+pub const fn unkey(v: u16) -> u16 {
+    if is_key(v) {
+        v & !1
+    } else {
+        v
+    }
+}
+
+/// A raised surface: the ground blended toward a tint. Lifts never stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lift {
+    Panel,
+    Dialog,
+    Selected,
+    Alert,
+}
+
+impl Lift {
+    pub const ALL: [Self; 4] = [Self::Panel, Self::Dialog, Self::Selected, Self::Alert];
+
+    /// The framebuffer value that asks for this lift.
+    #[must_use]
+    pub const fn key(self) -> u16 {
+        match self {
+            Self::Panel => KEY_LIFT_PANEL,
+            Self::Dialog => KEY_LIFT_DIALOG,
+            Self::Selected => KEY_LIFT_SELECTED,
+            Self::Alert => KEY_LIFT_ALERT,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn from_key(key: u16) -> Option<Self> {
+        match key {
+            KEY_LIFT_PANEL => Some(Self::Panel),
+            KEY_LIFT_DIALOG => Some(Self::Dialog),
+            KEY_LIFT_SELECTED => Some(Self::Selected),
+            KEY_LIFT_ALERT => Some(Self::Alert),
+            _ => None,
+        }
+    }
+
+    /// The tint and its opacity in permille.
+    #[must_use]
+    pub const fn tint(self) -> (Rgb8, u32) {
+        match self {
+            Self::Panel => (INK, 65),
+            Self::Dialog => (INK, 80),
+            Self::Selected => (INK, 110),
+            Self::Alert => (ERR, 70),
+        }
+    }
+
+    /// The lift as a concrete colour over `base`, for a pixel that is not on a
+    /// field. Never a key.
+    #[must_use]
+    pub fn over(self, base: u16) -> u16 {
+        let (tint, permille) = self.tint();
+        let alpha = (permille * 255 + 500) / 1000;
+        let p = u32::from(base);
+        let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+        let wide = [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)];
+        let mix: [u32; 3] = core::array::from_fn(|c| (wide[c] * (255 - alpha) + u32::from(tint[c]) * alpha + 127) / 255);
+        let near = |v: u32, max: u32| (v * max + 127) / 255;
+        unkey(((near(mix[0], 31) << 11) | (near(mix[1], 63) << 5) | near(mix[2], 31)) as u16)
+    }
+
+    /// The lift of a field value at 11-bit precision.
+    #[inline]
+    fn over11(self, q: [u32; 3]) -> [u32; 3] {
+        let (tint, permille) = self.tint();
+        let alpha = (permille << 16) / 1000;
+        core::array::from_fn(|c| (q[c] * ((1 << 16) - alpha) + (u32::from(tint[c]) << 3) * alpha + (1 << 15)) >> 16)
+    }
+}
+
+/// What a field value `q` (11-bit) becomes under `key`.
+#[inline]
+fn keyed(q: [u32; 3], key: u16) -> [u32; 3] {
+    Lift::from_key(key).map_or(q, |l| l.over11(q))
+}
+
+#[inline]
+fn field565(q: [u32; 3], key: u16, threshold: u8) -> u16 {
+    let [r, g, b] = keyed(q, key);
+    unkey(((quantise11(r, 5, threshold) << 11) | (quantise11(g, 6, threshold) << 5) | quantise11(b, 5, threshold)) as u16)
+}
+
+#[inline]
+fn flat565(flat: Rgb565, key: u16) -> u16 {
+    let raw = RawU16::from(flat).into_inner();
+    Lift::from_key(key).map_or(unkey(raw), |l| l.over(raw))
+}
+
+/// A borrowed ground: what the key pixels resolve to outside any art.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum GroundRef<'a> {
+    Flat(Rgb565),
+    Field(&'a ArtField),
+}
+
+impl GroundRef<'_> {
+    /// Resolves the key pixels among columns `x0..x1` of `row`, the whole
+    /// panel row `y`.
+    #[inline]
+    pub(super) fn resolve565(self, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+        match self {
+            Self::Flat(flat) => {
+                for o in row[x0 as usize..x1 as usize].iter_mut().filter(|o| is_key(**o)) {
+                    *o = flat565(flat, *o);
+                }
+            }
+            Self::Field(field) => {
+                let thresholds = dither_row(y);
+                field.for_row(y, x0, x1, |x, q| {
+                    let o = &mut row[x as usize];
+                    if is_key(*o) {
+                        *o = field565(q, *o, thresholds[x as usize % DITHER_SIDE]);
+                    }
+                });
+            }
+        }
+    }
+
+    /// [`Self::resolve565`] into 3-byte panel pixels; `ui` and `out` are the
+    /// whole row.
+    #[inline]
+    pub(super) fn resolve666(self, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+        match self {
+            Self::Flat(flat) => {
+                for x in x0 as usize..x1 as usize {
+                    if is_key(ui[x]) {
+                        expand666(flat565(flat, ui[x]), &mut out[3 * x..3 * x + 3]);
+                    }
+                }
+            }
+            Self::Field(field) => {
+                let thresholds = dither_row(y);
+                field.for_row(y, x0, x1, |x, q| {
+                    let x = x as usize;
+                    if is_key(ui[x]) {
+                        let t = thresholds[x % DITHER_SIDE];
+                        for (o, c) in out[3 * x..3 * x + 3].iter_mut().zip(keyed(q, ui[x])) {
+                            *o = (quantise11(c, 6, t) << 2) as u8;
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// What lies behind the UI layer.
+#[derive(Debug, Clone)]
+pub enum Ground {
+    Flat(Rgb565),
+    Field(ArtField),
+}
+
+/// The ground, the accent that goes with it, and their repaint key.
+#[derive(Debug, Clone)]
+pub struct Backdrop {
+    ground: Ground,
+    accent: Rgb8,
+    key: PaintKey,
+}
+
+impl Backdrop {
+    fn new(ground: Ground, ground_key: PaintKey, accent: Rgb8) -> Self {
+        let key = accent.iter().fold(PaintKey::of(SEED_BACKDROP).fold_key(ground_key), |k, &c| k.fold(u64::from(c)));
+        Self { ground, accent, key }
+    }
+
+    /// A single colour, with the house accent.
+    #[must_use]
+    pub fn flat(colour: Rgb565) -> Self {
+        Self::new(Ground::Flat(colour), PaintKey::of(SEED_FLAT).fold_color(colour), HOUSE_ACCENT)
+    }
+
+    /// A field with its own accent ([`ArtField::house`] or
+    /// [`ArtField::build`]).
+    #[must_use]
+    pub fn field(field: ArtField) -> Self {
+        let (key, accent) = (field.key(), field.accent());
+        Self::new(Ground::Field(field), key, accent)
+    }
+
+    /// The field shown without art.
+    #[must_use]
+    pub fn house(panel_w: u32, panel_h: u32) -> Self {
+        Self::field(ArtField::house(panel_w, panel_h))
+    }
+
+    /// The field and accent of an image.
+    #[must_use]
+    pub fn cover(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> Self {
+        Self::field(ArtField::build(art, track_id, panel_w, panel_h))
+    }
+
+    #[must_use]
+    pub const fn ground(&self) -> &Ground {
+        &self.ground
+    }
+
+    #[must_use]
+    pub const fn accent(&self) -> Rgb8 {
+        self.accent
+    }
+
+    #[must_use]
+    pub const fn key(&self) -> PaintKey {
+        self.key
+    }
+
+    fn ground_ref(&self) -> GroundRef<'_> {
+        match &self.ground {
+            Ground::Flat(c) => GroundRef::Flat(*c),
+            Ground::Field(f) => GroundRef::Field(f),
+        }
+    }
+}
+
+/// One frame's compositor: the backdrop, plus the art layer when one shows.
+#[derive(Debug, Clone, Copy)]
+pub struct Compositor<'a> {
+    pub backdrop: &'a Backdrop,
+    pub art: Option<ArtLayer<'a>>,
+}
+
+impl Compositor<'_> {
+    /// Resolves every key pixel in rows `y0..y1` of a 565 framebuffer `width`
+    /// pixels wide: [`KEY_FIELD`] inside the art rect takes the art, every
+    /// other key the ground. Other pixels are untouched.
+    pub fn compose_565(&self, fb: &mut [u16], width: u32, y0: u32, y1: u32) {
+        let ground = self.backdrop.ground_ref();
+        for y in y0..y1 {
+            let start = (y as usize).saturating_mul(width as usize);
+            let Some(row) = fb.get_mut(start..start.saturating_add(width as usize)) else { break };
+            let (a, b) = self.art.map_or((width, width), |l| l.tile_columns(y, width));
+            ground.resolve565(y, 0, a, row);
+            ground.resolve565(y, b, width, row);
+            if let Some(art) = self.art {
+                art.compose_keys565(y, row);
+                // Lift keys inside the art rect are still the ground's.
+                ground.resolve565(y, a, b, row);
+            }
+        }
+    }
+
+    /// Fills `rows` panel rows starting at `y0` as 3 bytes per pixel (six
+    /// significant bits in D7..D2): UI pixels expanded, key pixels resolved at
+    /// 666. Returns the bytes written, or 0 if `out` is too small or the rows
+    /// are not inside `fb`.
+    pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        rows666(Some(self.backdrop.ground_ref()), self.art.as_ref(), fb, width, y0, rows, out)
+    }
+
+    /// The value [`Self::compose_565`] writes at (`x`, `y`) for a pixel
+    /// holding `dst`; `dst` itself when it is not a key.
+    ///
+    /// The art layer is not sampled yet: inside the art rect this returns the
+    /// ground (bead A1 of the design adds it).
+    #[must_use]
+    #[inline]
+    pub fn sample565(&self, x: u32, y: u32, dst: u16) -> u16 {
+        if !is_key(dst) {
+            return dst;
+        }
+        match self.backdrop.ground_ref() {
+            GroundRef::Flat(flat) => flat565(flat, dst),
+            GroundRef::Field(field) => {
+                let mut out = dst;
+                field.for_row(y, x, x + 1, |_, q| out = field565(q, dst, dither_row(y)[x as usize % DITHER_SIDE]));
+                out
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
