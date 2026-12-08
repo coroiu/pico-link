@@ -115,6 +115,7 @@
 #include "sdp_register.h"
 #include "usb_audio.h"
 #include "usb_pump.h"
+#include "avrcp_volume_logic.h"
 #include "volume.h" // pl_volume_take_avrcp_desired (T3) / pl_volume_notify_sink, pl_volume_take_fu_report (T4, pico-link-4v2.4)
 #include "watchdog_sup.h"
 
@@ -1291,10 +1292,9 @@ static uint16_t s_avrcp_cid;
 // T3: gates "one SET_ABSOLUTE_VOLUME in flight at a time" (design sec 9's
 // explicit constraint -- AVCTP shares the link with A2DP media and this
 // project has a documented crackle history from flooding it). Also 0xFF
-// context only, same reasoning as s_avrcp_cid above.
-static bool s_avrcp_volume_set_in_flight;
-static uint64_t s_avrcp_volume_set_deadline_us;
-#define PL_AVRCP_VOLUME_SET_TIMEOUT_US (1500ull * 1000ull)
+// context only, same reasoning as s_avrcp_cid above. Timeout and bounded
+// retry rules: avrcp_volume_logic.h.
+static pl_avrcp_vol_t s_avrcp_vol;
 
 // T4 (pico-link-4v2.4), design sec 6/9: whether the connected sink actually
 // supports AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED, learned from the
@@ -1337,7 +1337,7 @@ static void pl_a2dp_avrcp_packet_handler(uint8_t packet_type, uint16_t channel, 
         case AVRCP_SUBEVENT_CONNECTION_RELEASED:
             pl_log("avrcp: connection released, cid=%u\r\n", s_avrcp_cid);
             s_avrcp_cid = 0;
-            s_avrcp_volume_set_in_flight = false;
+            pl_avrcp_vol_reset(&s_avrcp_vol);
             s_avrcp_volume_notify_support = PL_AVRCP_VOLUME_NOTIFY_UNKNOWN;
             break;
         default:
@@ -1470,7 +1470,7 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             uint16_t cid = avrcp_subevent_set_absolute_volume_response_get_avrcp_cid(packet);
             uint8_t applied = avrcp_subevent_set_absolute_volume_response_get_absolute_volume(packet);
             pl_log("avrcp: SET_ABSOLUTE_VOLUME response cid=%u applied=%u\r\n", cid, applied);
-            s_avrcp_volume_set_in_flight = false;
+            pl_avrcp_vol_response(&s_avrcp_vol);
             break;
         }
         case AVRCP_SUBEVENT_NOTIFICATION_STATE: {
@@ -1512,6 +1512,7 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             if (!pl_voice_active())
 #endif
             {
+                pl_avrcp_vol_sink_changed(&s_avrcp_vol);
                 pl_volume_notify_sink(volume);
             }
             // AVRCP notifications are one-shot per the spec's
@@ -1537,43 +1538,49 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
 // (bt.c, cyw43 background IRQ 0xFF -- design sec 2/9's "-> heartbeat (0xFF)
 // -> avrcp_controller_set_absolute_volume" path). Consumes volume.c's
 // outbound AVRCP latch and sends AT MOST one SET_ABSOLUTE_VOLUME, gated on
-// the previous one's response (or a timeout) -- design sec 9's explicit
+// the previous one's response (or a timeout, which re-sends the newest
+// value a bounded number of times) -- design sec 9's explicit
 // "one SET in flight at a time" constraint, since AVCTP shares the link
 // with A2DP media (this project's crackle history).
 void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
 #if !PL_BOARD_HAS_CYW43
     if (pl_voice_volume_service()) {
+        pl_avrcp_vol_reset(&s_avrcp_vol); // voice.c resends on the way out
         return;
     }
 #endif
-    if (s_avrcp_volume_set_in_flight) {
-        if (now_us < s_avrcp_volume_set_deadline_us) {
-            return; // still waiting for AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE
-        }
-        pl_log("avrcp: SET_ABSOLUTE_VOLUME timed out waiting for response, cid=%u\r\n", s_avrcp_cid);
-        s_avrcp_volume_set_in_flight = false;
+    if (pl_avrcp_vol_busy(&s_avrcp_vol, now_us)) {
+        return; // still waiting for AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE
     }
 
-    uint8_t level;
-    if (!pl_volume_take_avrcp_desired(&level)) {
-        return; // nothing new since the last tick
+    uint8_t new_level = 0;
+    bool has_new = pl_volume_take_avrcp_desired(&new_level);
+    pl_avrcp_vol_action_t action = pl_avrcp_vol_next(&s_avrcp_vol, has_new, new_level, now_us);
+    if (action == PL_AVRCP_VOL_GIVE_UP) {
+        pl_log("avrcp: SET_ABSOLUTE_VOLUME unconfirmed, not retrying, level=%u cid=%u\r\n", s_avrcp_vol.level, s_avrcp_cid);
     }
+    if (action != PL_AVRCP_VOL_SEND) {
+        return;
+    }
+    uint8_t level = s_avrcp_vol.level;
     if (s_avrcp_cid == 0) {
         // No AVRCP connection right now -- the value is dropped, not
         // queued (design sec 8/9 doesn't call for a retry-on-reconnect;
         // the next real host/sink edge will re-propagate once a
         // connection exists). Logged so this is visible, not silent.
+        pl_avrcp_vol_reset(&s_avrcp_vol);
         pl_log("avrcp: volume SET dropped, no AVRCP connection, level=%u\r\n", level);
         return;
     }
     uint8_t status = avrcp_controller_set_absolute_volume(s_avrcp_cid, level);
+    pl_avrcp_vol_sent(&s_avrcp_vol, status == ERROR_CODE_SUCCESS, now_us);
     if (status != ERROR_CODE_SUCCESS) {
         pl_log("avrcp: avrcp_controller_set_absolute_volume failed status=%u level=%u cid=%u\r\n", status, level, s_avrcp_cid);
         return;
     }
-    s_avrcp_volume_set_in_flight = true;
-    s_avrcp_volume_set_deadline_us = now_us + PL_AVRCP_VOLUME_SET_TIMEOUT_US;
-    pl_log("avrcp: SET_ABSOLUTE_VOLUME sent level=%u cid=%u\r\n", level, s_avrcp_cid);
+    pl_log(
+        "avrcp: SET_ABSOLUTE_VOLUME sent level=%u cid=%u retry=%u\r\n", level, s_avrcp_cid, s_avrcp_vol.retries
+    );
 }
 
 // Bead pico-link-pbv ROUND 3 (R3-4): the one true usable-payload
