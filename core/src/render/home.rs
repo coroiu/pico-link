@@ -253,6 +253,8 @@ struct HomeView {
     /// [`crate::app::build_device_page_screen`], same as every other
     /// `Command`-emitting `PushView` closure in this crate.
     commands: Rc<RefCell<VecDeque<Command>>>,
+    /// Also for that page: its X on a keyless device opens the wizard.
+    wizard_phase: Rc<RefCell<WizardPhase>>,
     /// Re-read from `model.fault_log` every sync, for `ShortcutX`'s "is the
     /// strip non-empty" gate (both `on_intent` and `chrome_contribution`) --
     /// design `.planning/design/2026-09-07-home-fault-strip.md` §8.1: "X is
@@ -527,6 +529,7 @@ impl HomeView {
             connected_addr,
             model: model_for_shortcut_y,
             commands: commands_for_shortcut_y,
+            wizard_phase: Rc::clone(wizard_phase),
             fault_log,
             now,
             presets: Rc::clone(presets),
@@ -663,6 +666,7 @@ impl Widget for HomeView {
                     let model = Rc::clone(&self.model);
                     let presets = Rc::clone(&self.presets);
                     let commands = Rc::clone(&self.commands);
+                    let wizard_phase = Rc::clone(&self.wizard_phase);
                     Action::PushView(Box::new(move || {
                         // The device we just read `connected_addr` for
                         // cannot have vanished between that read and this
@@ -672,7 +676,7 @@ impl Widget for HomeView {
                         // a panic if it ever is (same shape as
                         // `build_devices_screen`'s own `fallback_title`
                         // handling).
-                        build_device_page_screen(&model, addr, &presets, &commands).unwrap_or_else(|| Screen::new(NO_DEVICE_TITLE, vec![]))
+                        build_device_page_screen(&model, addr, &presets, &commands, &wizard_phase).unwrap_or_else(|| Screen::new(NO_DEVICE_TITLE, vec![]))
                     }))
                 } else {
                     Action::PushView(Box::new(|| {

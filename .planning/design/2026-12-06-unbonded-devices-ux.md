@@ -35,6 +35,9 @@ thing only they can do, and nothing at boot looks broken.
 5. No device page for a keyless device. The page is reachable only for the
    connected device (Devices A on the connected row, Home Y), and a keyless
    device cannot be connected. That stays as it is.
+   *Superseded 2026-12-08 (`pico-link-zl75`, user decision):* Y on the Devices
+   list opens any saved device's page, keyless included. Its X reads `pair` and
+   opens the same pairing-mode prompt as A on the list.
 
 ## Flow
 

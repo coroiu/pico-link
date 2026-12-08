@@ -272,6 +272,39 @@ fn device_page_quality_effect_link_and_forget() {
 }
 
 #[test]
+fn disconnected_device_page_from_the_devices_list() {
+    let mut app = fixture(true);
+    app.handle_event(Event::LdacSeen { addr: OTHER_ADDR });
+    open_menu(&mut app, 0);
+    move_to(&mut app, 1);
+    press(&mut app, &[ShortcutY]);
+    assert_eq!(app.current_screen_title(), "Buds");
+
+    for (row, title, wanted) in [(1, "Quality", "SetDeviceLdacQuality"), (2, "Effect", "AssignPreset")] {
+        move_to(&mut app, row);
+        press(&mut app, &[Select]);
+        assert_eq!(app.current_screen_title(), title);
+        drain(&mut app);
+        press(&mut app, &[KnobCw, Select]);
+        let sent = format!("{:?}", drain(&mut app));
+        assert!(sent.contains(wanted), "{title} sent {sent}");
+        press(&mut app, &[Back]);
+    }
+
+    press(&mut app, &[ShortcutX]);
+    let sent = format!("{:?}", drain(&mut app));
+    assert!(sent.contains("Connect {"), "X links: {sent}");
+
+    move_to(&mut app, 8); // last row: Forget this device
+    press(&mut app, &[Select]);
+    drain(&mut app);
+    press(&mut app, &[KnobCw, Select]);
+    assert!(format!("{:?}", drain(&mut app)).contains("ForgetDevice"));
+    press(&mut app, &[Back]);
+    assert_eq!(app.current_screen_title(), "Devices");
+}
+
+#[test]
 fn devices_forget_by_x_and_pairing_wizard() {
     let mut app = fixture(true);
     open_menu(&mut app, 0);

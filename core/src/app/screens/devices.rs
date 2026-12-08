@@ -151,29 +151,11 @@ pub(crate) fn build_devices_screen(
             if Some(device.addr) == connected_addr {
                 // A on the connected row: no reconnect to do -- push the
                 // real device page.
-                let addr = device.addr;
-                let fallback_title = paired_device_label(&device);
-                let model = Rc::clone(&model_for_activate);
-                let presets = Rc::clone(&presets_for_activate);
-                let commands = Rc::clone(&commands_for_activate);
-                return Action::PushView(Box::new(move || {
-                    // The connected device we just resolved cannot have
-                    // vanished between that read and this closure running
-                    // on the very same press -- structurally unreachable,
-                    // but a same-titled empty screen is a harmless
-                    // fallback rather than a panic if it ever is.
-                    build_device_page_screen(&model, addr, &presets, &commands).unwrap_or_else(|| Screen::new(fallback_title, vec![]))
-                }));
+                return push_device_page(&device, &model_for_activate, &presets_for_activate, &commands_for_activate, &wizard_phase_for_activate);
             }
             if !device.bonded {
-                // Keyless: no connect yet -- ask for pairing mode first
-                // (see `WizardPhase::RepairPrompt`). Nothing is queued.
-                *wizard_phase_for_activate.borrow_mut() = WizardPhase::RepairPrompt { addr: device.addr };
-                let phase = Rc::clone(&wizard_phase_for_activate);
-                let model = Rc::clone(&model_for_activate);
-                let commands = Rc::clone(&commands_for_activate);
-                let title = paired_device_label(&device);
-                return Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)));
+                // Keyless: no connect yet -- ask for pairing mode first.
+                return push_repair_prompt(&device, &model_for_activate, &commands_for_activate, &wizard_phase_for_activate);
             }
             // A on any other paired row: switch to it, reusing the
             // wizard -- `Command::Connect` + pushing straight into
@@ -188,13 +170,60 @@ pub(crate) fn build_devices_screen(
         .with_selected_identity(prev_key, prev_index);
     let list = if let Some(top) = prev_scroll_top { list.with_scroll_top(top) } else { list };
 
-    let view = DevicesListView { list, model: Rc::clone(model), commands: Rc::clone(commands), projection_key };
+    let view = DevicesListView {
+        list,
+        model: Rc::clone(model),
+        presets: Rc::clone(presets),
+        commands: Rc::clone(commands),
+        wizard_phase: Rc::clone(wizard_phase),
+        projection_key,
+    };
     Screen::new(DEVICES_TITLE, vec![Box::new(view)]).with_id(ScreenId::Devices)
 }
 
+/// Pushes `device`'s page (A on the connected row, Y on any saved row).
+fn push_device_page(
+    device: &PairedDevice,
+    model: &ModelHandle,
+    presets: &Rc<RefCell<PresetStore>>,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: &Rc<RefCell<WizardPhase>>,
+) -> Action {
+    let addr = device.addr;
+    let fallback_title = paired_device_label(device);
+    let model = Rc::clone(model);
+    let presets = Rc::clone(presets);
+    let commands = Rc::clone(commands);
+    let wizard_phase = Rc::clone(wizard_phase);
+    Action::PushView(Box::new(move || {
+        // The device we just resolved cannot have vanished between that
+        // read and this closure running on the very same press --
+        // structurally unreachable, but a same-titled empty screen is a
+        // harmless fallback rather than a panic if it ever is.
+        build_device_page_screen(&model, addr, &presets, &commands, &wizard_phase).unwrap_or_else(|| Screen::new(fallback_title, vec![]))
+    }))
+}
+
+/// Pushes the "put in pairing mode" prompt for a keyless device (see
+/// `WizardPhase::RepairPrompt`). Nothing is queued until A there.
+pub(in crate::app) fn push_repair_prompt(
+    device: &PairedDevice,
+    model: &ModelHandle,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: &Rc<RefCell<WizardPhase>>,
+) -> Action {
+    *wizard_phase.borrow_mut() = WizardPhase::RepairPrompt { addr: device.addr };
+    let phase = Rc::clone(wizard_phase);
+    let model = Rc::clone(model);
+    let commands = Rc::clone(commands);
+    let title = paired_device_label(device);
+    Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)))
+}
+
 /// Wraps [`VerticalList`] to add the Devices screen's X action ("X opens
-/// a forget confirm") on top of it -- `VerticalList` itself has no
-/// opinion about `ShortcutX` (see `crate::input::NavIntent::
+/// a forget confirm") and Y action (open the selected saved device's page,
+/// connected or not) on top of it -- `VerticalList` itself has no
+/// opinion about `ShortcutX`/`ShortcutY` (see `crate::input::NavIntent::
 /// ShortcutX`'s doc comment), so this is the same "small wrapper widget
 /// intercepts one `NavIntent` variant, delegates the rest" shape
 /// `crate::render::wizard::PairingWizardView` already uses for its own
@@ -218,7 +247,9 @@ struct DevicesListView {
     /// by `on_intent`'s `ShortcutX` arm at press time -- see
     /// [`crate::app::ModelHandle`]'s doc comment for the borrow rule.
     model: ModelHandle,
+    presets: Rc<RefCell<PresetStore>>,
     commands: Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: Rc<RefCell<WizardPhase>>,
     /// The last [`PaintKey`]-shaped hash of every model field this view
     /// reads (`model.connected_addr` plus each paired device's `addr`/
     /// `name`/`mru_seq`) -- see [`Self::projection_key`]'s own doc comment.
@@ -385,12 +416,19 @@ impl Widget for DevicesListView {
                 None => Action::None,
             };
         }
+        if intent == NavIntent::ShortcutY {
+            return match self.selected_device() {
+                Some(device) => push_device_page(&device, &self.model, &self.presets, &self.commands, &self.wizard_phase),
+                None => Action::None,
+            };
+        }
         self.list.on_intent(intent)
     }
 
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
-        let x = if self.selected_device().is_some() { ButtonLabel::Live(String::from("forget")) } else { ButtonLabel::Inert };
-        Some(ChromeContribution { x: Some(x), ..ChromeContribution::default() })
+        let saved = self.selected_device().is_some();
+        let label = |word: &str| if saved { ButtonLabel::Live(String::from(word)) } else { ButtonLabel::Inert };
+        Some(ChromeContribution { x: Some(label("forget")), y: Some(label("info")), ..ChromeContribution::default() })
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -848,5 +886,60 @@ mod tests {
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         assert!(!app.model().repair_attempt);
+    }
+
+    // --- Y: the selected saved device's page ---
+
+    #[test]
+    fn y_on_a_disconnected_row_opens_its_page_without_connecting_and_b_returns() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([6; 6], "Cans", 1));
+        open_devices(&mut app);
+
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        assert_eq!(app.current_screen_title(), "Cans");
+        assert_eq!(app.poll_command(), None, "Y only looks");
+
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.current_screen_title(), DEVICES_TITLE);
+    }
+
+    #[test]
+    fn y_is_inert_on_pair_new_headphones() {
+        let mut app = App::new(240, 240);
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        assert_eq!(app.navigator_depth(), 2);
+        assert_eq!(app.poll_command(), None);
+    }
+
+    #[test]
+    fn x_on_a_keyless_devices_page_asks_for_pairing_mode_before_connecting() {
+        let mut app = App::new(240, 240);
+        let keyless = PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: false };
+        app.handle_event(Event::PairedDeviceUpserted(keyless));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutY]);
+
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        assert_eq!(app.navigator_depth(), 4, "the pairing-mode prompt sits on the page");
+        assert_eq!(app.poll_command(), None, "nothing connects until A");
+        app.handle_input(vec![NavIntent::Select]);
+        app.expect_connect_command_for_test([7; 6], "Cans");
+    }
+
+    #[test]
+    fn forgetting_a_disconnected_device_with_its_picker_open_unwinds_to_devices() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([6; 6], "Cans", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // EFFECT picker
+        assert_eq!(app.navigator_depth(), 4);
+
+        app.handle_event(Event::PairedDeviceForgotten { addr: [6; 6] });
+        app.render();
+        assert_eq!(app.current_screen_title(), DEVICES_TITLE);
+        assert_eq!(app.navigator_depth(), 2);
     }
 }

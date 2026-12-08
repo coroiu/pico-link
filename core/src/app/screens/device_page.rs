@@ -26,12 +26,13 @@ use crate::dsp::store::NO_PRESET_ID;
 
 use crate::app::{VoiceCodec, VoiceState, VoiceUnavailable};
 
-use super::devices::{build_forget_confirm_screen, paired_device_label};
+use super::devices::{build_forget_confirm_screen, paired_device_label, push_repair_prompt};
 use super::effects::resolve_effect_name;
 use super::ldac_quality::{build_ldac_quality_picker_screen, ldac_quality_fixed_kbps, LDAC_QUALITY_ADAPTIVE};
 use super::picker::{build_picker_view_screen, PickerOption};
 use super::super::{
     connect, disconnect, truncate_device_name, BtModel, Command, ConnectInitiator, DeviceAddr, ModelHandle, PairedDevice, PickerKind, ScreenId,
+    WizardPhase,
 };
 
 /// A placeholder for a live value this page cannot honestly report yet --
@@ -231,6 +232,7 @@ pub(crate) fn build_device_page_screen(
     addr: DeviceAddr,
     presets: &Rc<RefCell<PresetStore>>,
     commands: &Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: &Rc<RefCell<WizardPhase>>,
 ) -> Option<Screen> {
     let (title, rows, projection_key) = {
         let snapshot = model.borrow();
@@ -285,7 +287,15 @@ pub(crate) fn build_device_page_screen(
         }
         Action::None
     });
-    let view = DevicePageView { list, addr, model: Rc::clone(model), presets: Rc::clone(presets), commands: Rc::clone(commands), projection_key };
+    let view = DevicePageView {
+        list,
+        addr,
+        model: Rc::clone(model),
+        presets: Rc::clone(presets),
+        commands: Rc::clone(commands),
+        wizard_phase: Rc::clone(wizard_phase),
+        projection_key,
+    };
     Some(Screen::new(title, vec![Box::new(Spacer::new(12)), Box::new(view)]).with_id(ScreenId::DevicePage(addr)))
 }
 
@@ -338,8 +348,9 @@ fn build_effect_picker_screen(
 }
 
 /// Wraps [`FieldList`] to add the device page's `X` action (`drop` when
-/// connected, `link` when not -- both labelled, both real, no confirm
-/// needed since neither is destructive/irreversible) -- the same "small
+/// connected, `link` when not, `pair` for a keyless device, which goes
+/// through the same pairing-mode prompt as the Devices list -- no confirm
+/// needed since none is destructive/irreversible) -- the same "small
 /// wrapper widget intercepts one `NavIntent` variant, delegates the rest"
 /// shape [`DevicesListView`] already uses for its own `ShortcutX`
 /// handling, and every method below that isn't `sync`/`on_intent`/
@@ -363,6 +374,7 @@ struct DevicePageView {
     /// the `EFFECT` row's resolved name (see [`resolve_effect_name`]).
     presets: Rc<RefCell<PresetStore>>,
     commands: Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: Rc<RefCell<WizardPhase>>,
     /// The last [`Self::projection_key`]-shaped hash of every model field
     /// [`device_page_rows`] reads for `addr` -- see that method's own doc
     /// comment. [`Self::sync`] recomputes this every frame and only calls
@@ -448,14 +460,17 @@ impl Widget for DevicePageView {
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
         if intent == NavIntent::ShortcutX {
-            let (connected, name) = {
+            let (connected, device) = {
                 let model = self.model.borrow();
-                (model.connected_addr == Some(self.addr), model.paired.iter().find(|d| d.addr == self.addr).map(|d| d.name.clone()).unwrap_or_default())
+                (model.connected_addr == Some(self.addr), model.paired.iter().find(|d| d.addr == self.addr).cloned())
             };
             if connected {
                 disconnect(&self.commands);
-            } else {
-                connect(&self.model, &self.commands, self.addr, truncate_device_name(&name), ConnectInitiator::Device);
+            } else if let Some(device) = device {
+                if !device.bonded {
+                    return push_repair_prompt(&device, &self.model, &self.commands, &self.wizard_phase);
+                }
+                connect(&self.model, &self.commands, self.addr, truncate_device_name(&device.name), ConnectInitiator::Device);
             }
             return Action::None;
         }
@@ -463,8 +478,14 @@ impl Widget for DevicePageView {
     }
 
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
-        let connected = self.model.borrow().connected_addr == Some(self.addr);
-        let label = if connected { "drop" } else { "link" };
+        let model = self.model.borrow();
+        let label = if model.connected_addr == Some(self.addr) {
+            "drop"
+        } else if model.paired.iter().any(|d| d.addr == self.addr && !d.bonded) {
+            "pair"
+        } else {
+            "link"
+        };
         Some(ChromeContribution { x: Some(ButtonLabel::Live(String::from(label))), ..ChromeContribution::default() })
     }
 

@@ -9,11 +9,8 @@
 //! cargo run --example device_page_screenshots -p pico-link-core -- <out-dir>
 //! ```
 //!
-//! Only the CONNECTED device's page is reachable this way in this bead
-//! (Devices' `X` still opens the forget confirm, not the device page --
-//! rebinding it is its own bead, per
-//! `.planning/design/2026-09-07-device-page-and-single-select-picker.md`
-//! §9). Mirrors `devices_screenshots.rs`'s own shape.
+//! Devices' `Y` opens any saved device's page. Mirrors
+//! `devices_screenshots.rs`'s own shape.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -113,8 +110,7 @@ fn main() {
     save_zoomed_png(&mut app, &out_dir, "05_forget_confirm_from_device_page");
 
     // --- pico-link-zl75.1: disconnected, LDAC seen, never configured ->
-    // QUALITY stays, reading 990 kbps. Reached by dropping the link with the
-    // page open: Devices has no route to a disconnected device's page. ---
+    // QUALITY stays, reading 990 kbps. ---
     let mut app = App::new(240, 240);
     let seq = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq });
@@ -129,4 +125,23 @@ fn main() {
     app.handle_event(Event::LinkStateChanged(LinkState::Idle));
     app.handle_input(vec![NavIntent::Down]); // focus QUALITY
     save_zoomed_png(&mut app, &out_dir, "06_disconnected_ldac_seen_never_configured");
+
+    // --- pico-link-zl75: Y from the Devices list, on both boards' panels. ---
+    for (width, tag) in [(240, "240"), (320, "320")] {
+        let mut app = App::new(width, 240);
+        app.handle_event(upsert(addr, "Sony WH-1000XM5", 2));
+        app.handle_event(Event::LdacSeen { addr });
+        let keyless = PairedDevice { addr: [7; 6], name: String::from("Old Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: false };
+        app.handle_event(Event::PairedDeviceUpserted(keyless));
+        open_devices(&mut app);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_07_devices_y_info"));
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_08_page_from_y"));
+        app.handle_input(vec![NavIntent::Back, NavIntent::Down, NavIntent::ShortcutY]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_09_keyless_page"));
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_10_keyless_x_prompt"));
+        app.handle_input(vec![NavIntent::Back, NavIntent::Back, NavIntent::Down]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_11_pair_new_row_inert"));
+    }
 }
