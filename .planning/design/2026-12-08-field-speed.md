@@ -164,3 +164,23 @@ ink fills 5-10x cheaper (a text line 4 -> <1 ms). Expected: full frames 51-66 ->
 - Backdrop build (`ArtField::build` + `thumbnail_of`) reads art from PSRAM byte by
   byte through the cached window, once per track. It is not measured; P2 should log
   it on a track change.
+
+## 5. Step 3 measured (`pico-link-isko.26`, 2026-12-08): `sram-hot` not shipped
+
+Pimoroni, f2bea43, temporary DWT/XIP-counter instrumentation, LDAC 990 unless said.
+
+- **Core0 interrupt load is the LDAC factor.** An SRAM spin loop loses 50% of its
+  time to interrupts while streaming (8% before the link is up). A full frame is
+  ~32 ms before streaming and 60-80 ms under LDAC.
+- **Own time of a full frame (before streaming):** ground fill 15 ms (~39
+  cycles/px; section 2 assumed 7 ms), glyphs 9 ms, plan 3 ms, rail 2.4 ms, status
+  bar 1.4 ms, rest widget painting. First house-field build adds ~11 ms once.
+- **XIP misses:** ~11-12k per full frame from the render itself, ~110-130 cycles
+  each, spread over one-shot code. The hot kernels barely miss. Under LDAC most
+  counted misses are interrupt/core1 traffic (~500k/s).
+- **A/B, kernels in SRAM** (`fill_run`, `lift_row565`, `blend565`, glyph loop,
+  3 KB): before streaming 43.0 -> 43.8 ms; under LDAC full frames ~0-9% faster,
+  forget card and focus move unchanged. Does not pay. Not shipped.
+- **Found instead:** flash runs at 50 MHz (bootrom XIP setup, M0 CLKDIV 3).
+  CLKDIV 2 gave ~20% on every frame type and cut interrupt load to ~42%.
+  Follow-up: `pico-link-r1l6`.
