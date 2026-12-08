@@ -23,11 +23,15 @@
 
 // This project's schema version for the PL:M:0 marker's stored value --
 // bumped only when pl_persist_device_record_t's on-flash shape changes in a
-// way old readers can't tolerate. A mismatch drops OUR records (device,
-// future preset) but never touches BTstack's own BTL/BTD/BTC link-key tags
-// -- separate namespace, this module never calls delete_tag on anything but
-// its own PL:* tags.
+// way old readers can't tolerate. A marker this build doesn't know (e.g. a
+// downgrade after a bump) deletes NOTHING: the PL:M/D/P records are neither
+// loaded nor written (s_store_frozen), so the firmware that wrote them finds
+// them intact. BTstack's BTL/BTD/BTC link-key tags are a separate namespace.
 #define PL_PERSIST_SCHEMA_VERSION 1u
+// Only schema 1 has ever existed, so there is nothing to migrate from. A bump
+// must add the migration to pl_persist_init before relaxing this: without
+// one, the new firmware freezes (and shows none of) every v1 store.
+_Static_assert(PL_PERSIST_SCHEMA_VERSION == 1u, "write the persist schema migration first");
 
 // Settle + rate-limit timers (design point 4): a save staged by a fresh
 // ConnectSucceeded waits 2s before it's eligible to actually write (in case
@@ -104,6 +108,7 @@ typedef struct __attribute__((packed)) {
     uint16_t preset_id;
     uint16_t crc16;
 } pl_persist_device_record_t;
+_Static_assert(sizeof(pl_persist_device_record_t) == 51u, "on-flash device record changed: schema bump + migration");
 
 // flags bit 0: this device has negotiated LDAC at least once. Set by a
 // pairing/reconnect write, never cleared (Forget deletes the whole record).
@@ -382,6 +387,9 @@ static uint32_t s_next_mru_seq = 1;
 // performs the flash write/delete itself.
 typedef struct {
     bool occupied;
+    // The flash record has a version this build doesn't know: not loaded,
+    // never overwritten.
+    bool reserved;
     uint16_t id;
     uint8_t blob_len;
     uint8_t blob[PL_PERSIST_PRESET_BLOB_LEN];
@@ -396,6 +404,9 @@ static pl_persist_preset_slot_t s_preset_slots[PL_PERSIST_PRESET_SLOTS];
 static uint16_t s_next_preset_id = 1;
 
 static pl_persist_status_t s_preset_boot_status = PL_PERSIST_STATUS_FIRST_BOOT;
+
+// Set at boot when the PL:M:0 schema is not ours: no PL:M/D/P write happens.
+static bool s_store_frozen;
 
 // Staged-save state (design point 4's "staged, gated, flushed" split).
 static bool s_pending;
@@ -625,7 +636,7 @@ void pl_persist_init(void) {
     // version or failed CRC just leaves s_display_settings_loaded false
     // (pl_persist_boot_display_settings returns false, main.c falls back to
     // core's own default) -- this record is never deleted here even when
-    // invalid, unlike the device-store mismatch path, since a truncated/
+    // invalid, unlike a CRC-bad device record, since a truncated/
     // corrupt PL:S:0 isn't evidence the whole store needs resetting.
     {
         pl_persist_display_settings_record_t rec;
@@ -747,19 +758,10 @@ void pl_persist_init(void) {
     if (marker_len != (int)sizeof(marker) || marker.schema_version != PL_PERSIST_SCHEMA_VERSION) {
         pl_log(
             "persist: PL:M:0 marker version mismatch (got %d byte(s), version=%u, expected %u) -- "
-            "dropping our records, link keys untouched\r\n",
+            "keeping every record, store is read-only until a firmware that knows it runs\r\n",
             marker_len, marker_len == (int)sizeof(marker) ? marker.schema_version : 0xFFu, PL_PERSIST_SCHEMA_VERSION
         );
-        for (uint8_t i = 0; i < PL_PERSIST_DEVICE_SLOTS; i++) {
-            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, i));
-        }
-        // Bead pico-link-ryw.6: presets are "our own records" too (this
-        // header's module doc) -- wiped alongside devices on a schema
-        // mismatch, same as every PL:D tag above.
-        for (uint8_t i = 0; i < PL_PERSIST_PRESET_SLOTS; i++) {
-            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, i));
-        }
-        s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_MARKER, 0));
+        s_store_frozen = true;
         s_boot_status = PL_PERSIST_STATUS_VERSION_MISMATCH;
         s_preset_boot_status = PL_PERSIST_STATUS_VERSION_MISMATCH;
         return;
@@ -832,22 +834,27 @@ void pl_persist_init(void) {
     // matches, same as the device loop it mirrors).
     bool any_preset_loaded = false;
     bool any_preset_corrupt = false;
+    bool any_preset_foreign = false;
     uint16_t max_preset_id = 0;
     for (uint8_t slot = 0; slot < PL_PERSIST_PRESET_SLOTS; slot++) {
         pl_persist_preset_record_t rec;
         int rec_len = s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot), (uint8_t *)&rec, sizeof(rec));
-        if (rec_len != (int)sizeof(rec)) {
+        if (rec_len <= 0) {
             // Slot never written -- not an error, just unoccupied.
             continue;
         }
+        // Version before length: another version may well be another size.
         if (rec.version != PL_PERSIST_PRESET_VERSION) {
             pl_log(
-                "persist: preset record version mismatch in slot %u (got %u, expected %u) -- dropping this record "
-                "only\r\n",
+                "persist: preset record version mismatch in slot %u (got %u, expected %u) -- keeping it, slot "
+                "reserved\r\n",
                 slot, rec.version, PL_PERSIST_PRESET_VERSION
             );
-            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot));
-            any_preset_corrupt = true;
+            s_preset_slots[slot].reserved = true;
+            any_preset_foreign = true;
+            continue;
+        }
+        if (rec_len != (int)sizeof(rec)) {
             continue;
         }
         uint16_t crc = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_preset_record_t, crc16));
@@ -894,7 +901,9 @@ void pl_persist_init(void) {
     if (pl_persist_load_preset_next_id(&persisted_next_id) && persisted_next_id > s_next_preset_id) {
         s_next_preset_id = persisted_next_id;
     }
-    s_preset_boot_status = any_preset_corrupt ? PL_PERSIST_STATUS_RECORD_CORRUPT : PL_PERSIST_STATUS_LOADED;
+    s_preset_boot_status = any_preset_foreign   ? PL_PERSIST_STATUS_VERSION_MISMATCH
+                           : any_preset_corrupt ? PL_PERSIST_STATUS_RECORD_CORRUPT
+                                                : PL_PERSIST_STATUS_LOADED;
     if (!any_preset_loaded) {
         pl_log("persist: marker present but no preset records -- valid store, no presets yet\r\n");
     }
@@ -1141,6 +1150,10 @@ typedef struct {
 // Same as pl_persist_do_write's / this file's module doc (Reentrancy
 // section): cyw43/BTstack background async_context ONLY.
 static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t *fields, pl_persist_write_result_t *out_result) {
+    if (s_store_frozen) {
+        pl_log("persist: store has an unknown schema -- not writing device record\r\n");
+        return false;
+    }
     int slot = pl_persist_find_slot_for_addr(addr);
     if (slot < 0) {
         if (!fields->allow_create_slot) {
@@ -1809,7 +1822,7 @@ static int pl_persist_find_preset_slot_for_id(uint16_t id) {
 // pl_persist_find_free_slot.
 static int pl_persist_find_free_preset_slot(void) {
     for (uint8_t i = 0; i < PL_PERSIST_PRESET_SLOTS; i++) {
-        if (!s_preset_slots[i].occupied) {
+        if (!s_preset_slots[i].occupied && !s_preset_slots[i].reserved) {
             return (int)i;
         }
     }
@@ -1937,6 +1950,12 @@ static void pl_persist_drain_preset_stage_head(void) {
     }
 
     // PL_PERSIST_PRESET_OP_SAVE -- Ada's upsert rules (a)-(e).
+    if (s_store_frozen) {
+        pl_log("persist: store has an unknown schema -- not writing preset id=%u\r\n", (unsigned)entry.id);
+        pl_persist_push_preset_truth_echo(entry.id);
+        s_preset_op_write_enqueued = false;
+        return;
+    }
     int slot = pl_persist_find_preset_slot_for_id(entry.id);
     if (slot < 0) {
         if (entry.id < s_next_preset_id) {

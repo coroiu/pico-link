@@ -174,11 +174,10 @@ broken* image boots and wedges: a firmware bug, not an update fault.
 | `flash_nuke.uf2` / `picotool erase` | **ERASED**: not offered by the web | - |
 | Factory-new board | nothing to preserve; first boot logs "no PL:M:0 marker" and starts empty | flashed from scratch |
 | Downgrade | preserved on the flash. Older fw ignores unknown tags; the marker is still v1 | - |
-| Future `PL_PERSIST_SCHEMA_VERSION` bump | **device records dropped** by the current mismatch path (`persist.c:709`); BTstack link-key tags survive | - |
+| Future `PL_PERSIST_SCHEMA_VERSION` bump, then downgrade | preserved: firmware with FWU-9 neither loads nor writes an unknown schema (empty device/preset list until upgraded). Releases before FWU-9 **drop** device and preset records; link-key tags survive | - |
 
-**Debt to name:** the schema-mismatch path drops records instead of migrating
-them. Today it is harmless (v1 everywhere). The first schema bump must ship a
-migration, or the manifest must mark it `wipes_devices` so the web forces a backup.
+**Remaining rule:** only schema 1 exists, so FWU-9 ships no migration. The first
+schema bump must add one (a `_Static_assert` in `persist.c` enforces the stop).
 
 **Web warnings:**
 - The update never erases data, so the normal flow shows no destructive warning.

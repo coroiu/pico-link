@@ -184,9 +184,8 @@ pub enum StoreStatus {
     /// The marker was fine but the device record's CRC16 failed -- that
     /// one record was dropped; the store is otherwise intact.
     RecordCorrupt,
-    /// The marker's schema version didn't match this firmware's -- this
-    /// project's own records were dropped, but BTstack's link-key tags
-    /// (a separate namespace) were left untouched.
+    /// The marker's schema version didn't match this firmware's -- nothing
+    /// was deleted; this project's records are not loaded and not written.
     VersionMismatch,
 }
 

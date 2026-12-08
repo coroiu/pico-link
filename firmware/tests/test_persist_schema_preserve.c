@@ -1,0 +1,245 @@
+// Bead pico-link-zj1c.5: what the store does with on-flash data it did or did
+// not write. Compiles the REAL firmware/src/persist.c against
+// persist_stubs/ and an in-memory TLV. Fixtures are literal flash bytes (CRCs
+// computed outside persist.c), so a layout change fails here.
+//
+// Build + run (firmware/include/pico_link_ui.h is cbindgen-generated; any
+// firmware build produces it):
+//   cc -std=c11 -I firmware/tests/persist_stubs -I firmware/include \
+//      -I firmware/src firmware/tests/test_persist_schema_preserve.c \
+//      -o /tmp/test_persist_schema_preserve && /tmp/test_persist_schema_preserve
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "../src/persist.c"
+
+// --- In-memory TLV, same get_tag contract as btstack_tlv_flash_bank: returns
+// min(stored, buffer) bytes, 0 if absent. ---
+#define FAKE_TAGS 40
+typedef struct {
+    uint32_t tag;
+    uint32_t len; // 0 = free
+    uint8_t data[128];
+} fake_tag_t;
+static fake_tag_t s_flash[FAKE_TAGS];
+
+static fake_tag_t *fake_find(uint32_t tag) {
+    for (int i = 0; i < FAKE_TAGS; i++) {
+        if (s_flash[i].len && s_flash[i].tag == tag) {
+            return &s_flash[i];
+        }
+    }
+    return NULL;
+}
+static int fake_get(void *c, uint32_t tag, uint8_t *buf, uint32_t size) {
+    (void)c;
+    fake_tag_t *t = fake_find(tag);
+    if (!t) {
+        return 0;
+    }
+    uint32_t n = t->len < size ? t->len : size;
+    memcpy(buf, t->data, n);
+    return (int)n;
+}
+static int fake_store(void *c, uint32_t tag, const uint8_t *data, uint32_t size) {
+    (void)c;
+    fake_tag_t *t = fake_find(tag);
+    for (int i = 0; !t && i < FAKE_TAGS; i++) {
+        if (!s_flash[i].len) {
+            t = &s_flash[i];
+        }
+    }
+    assert(t && size <= sizeof(t->data));
+    t->tag = tag;
+    t->len = size;
+    memcpy(t->data, data, size);
+    return 0;
+}
+static void fake_delete(void *c, uint32_t tag) {
+    (void)c;
+    fake_tag_t *t = fake_find(tag);
+    if (t) {
+        memset(t, 0, sizeof(*t));
+    }
+}
+static const btstack_tlv_t s_fake_tlv = {fake_get, fake_store, fake_delete};
+
+// --- Everything else persist.c links against. ---
+char __flash_binary_end;
+const btstack_tlv_t *btstack_tlv_flash_bank_init_instance(btstack_tlv_flash_bank_t *c, const hal_flash_bank_t *b, void *bc) {
+    (void)c, (void)b, (void)bc;
+    return &s_fake_tlv;
+}
+const hal_flash_bank_t *pico_flash_bank_instance(void) { return NULL; }
+void btstack_tlv_set_instance(const btstack_tlv_t *i, void *c) { (void)i, (void)c; }
+const btstack_link_key_db_t *btstack_link_key_db_tlv_get_instance(const btstack_tlv_t *i, void *c) {
+    (void)i, (void)c;
+    return NULL;
+}
+void hci_set_link_key_db(const btstack_link_key_db_t *db) { (void)db; }
+
+static int s_link_keys_dropped, s_upserts, s_preset_loaded_echoes, s_preset_deleted_echoes;
+void gap_drop_link_key_for_bd_addr(uint8_t *a) { (void)a, s_link_keys_dropped++; }
+
+void pl_log(const char *fmt, ...) { (void)fmt; }
+bool pl_usb_audio_streaming(void) { return false; }
+bool pl_a2dp_streaming(void) { return false; }
+bool pl_bt_enqueue_abr_floor_write(void) { return true; }
+bool pl_bt_enqueue_brightness_write(void) { return true; }
+bool pl_bt_enqueue_cushion_policy_write(void) { return true; }
+bool pl_bt_enqueue_device_settings_write(void) { return true; }
+bool pl_bt_enqueue_display_settings_write(void) { return true; }
+bool pl_bt_enqueue_import_device_write(void) { return true; }
+bool pl_bt_enqueue_np_settings_write(void) { return true; }
+bool pl_bt_enqueue_persist_write(void) { return true; }
+bool pl_bt_enqueue_save_preset_write(void) { return true; }
+void pl_bt_get_connect_target_name(const uint8_t a[6], uint8_t n[32], uint8_t *len) { (void)a, (void)n, *len = 0; }
+void pl_bt_push_paired_device_upserted(const uint8_t a[6], const uint8_t n[32], uint8_t nl, uint32_t m, uint8_t q, uint16_t p, bool l) {
+    (void)a, (void)n, (void)nl, (void)m, (void)q, (void)p, (void)l, s_upserts++;
+}
+void pl_bt_push_paired_device_forgotten(const uint8_t a[6]) { (void)a; }
+void pl_bt_push_paired_store_full(void) {}
+void pl_bt_push_preset_loaded(uint16_t id, uint8_t len, const uint8_t *blob) { (void)id, (void)len, (void)blob, s_preset_loaded_echoes++; }
+void pl_bt_push_preset_deleted(uint16_t id) { (void)id, s_preset_deleted_echoes++; }
+
+// --- Fixtures: schema 1 as written by shipped firmware. ---
+// M5 (0322a42): address only, slot 0, no name, preset_id 0, flags 0.
+static const uint8_t FIX_M5_DEVICE[51] = {
+    0x94, 0xdb, 0x56, 0x54, 0x7c, 0xf2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0xaa, 0x29};
+// "WH-1000XM4", Adaptive, LDAC seen=0, volume 0, flags 0, mru 7, preset 1.
+static const uint8_t FIX_DEVICE[51] = {
+    0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 'W', 'H', '-', '1', '0', '0', '0', 'X', 'M', '4', 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0, 0x04, 0, 0x01, 0x07, 0, 0, 0, 0x01, 0,
+    0x71, 0x7e};
+// Preset id 1, 3-byte blob (rest of the 80 zero).
+static const uint8_t FIX_PRESET[86] = {[0] = 0x01, 0x01, 0x00, 0x03, 0xaa, 0xbb, 0xcc, [84] = 0xdb, 0x05};
+static const uint8_t FIX_SETTINGS[6] = {0x01, 0x02, 0x3c, 0x00, 0xec, 0xdc}; // PL:S:0 Dim, 60s
+static const uint8_t FIX_U8[4] = {0x01, 0x02, 0x7c, 0x0e};                   // PL:S:2 floor=2
+
+#define TAG(kind, i) pl_persist_tag((kind), (i))
+#define PUT(kind, i, bytes) fake_store(NULL, TAG(kind, i), (bytes), sizeof(bytes))
+
+static void put_marker(uint8_t version) { fake_store(NULL, TAG(PL_PERSIST_KIND_MARKER, 0), &version, 1); }
+
+static void put_store(uint8_t schema) {
+    put_marker(schema);
+    PUT(PL_PERSIST_KIND_DEVICE, 0, FIX_M5_DEVICE);
+    PUT(PL_PERSIST_KIND_DEVICE, 2, FIX_DEVICE);
+    PUT(PL_PERSIST_KIND_PRESET, 0, FIX_PRESET);
+    PUT(PL_PERSIST_KIND_SETTINGS, 0, FIX_SETTINGS);
+    PUT(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_ABR_FLOOR, FIX_U8);
+}
+
+static void assert_tag_is(uint32_t tag, const uint8_t *bytes, uint32_t len) {
+    fake_tag_t *t = fake_find(tag);
+    assert(t && t->len == len && memcmp(t->data, bytes, len) == 0);
+}
+
+static void current_schema_loads_unchanged(void) {
+    put_store(1);
+    fake_tag_t before[FAKE_TAGS];
+    memcpy(before, s_flash, sizeof(s_flash));
+    pl_persist_init();
+    assert(memcmp(before, s_flash, sizeof(s_flash)) == 0);
+    assert(pl_persist_boot_status() == PL_PERSIST_STATUS_LOADED);
+    assert(pl_persist_boot_device_count() == 2);
+    assert(pl_persist_boot_preset_count() == 1);
+    assert(pl_persist_preset_next_id() == 2);
+    uint8_t mode, floor;
+    uint16_t timeout_s;
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s) && mode == 2 && timeout_s == 60);
+    assert(pl_persist_boot_abr_floor(&floor) && floor == 2);
+}
+
+// Every device/preset write path against a store whose schema we don't know.
+static void unknown_schema(uint8_t schema) {
+    put_store(schema);
+    // A shape this build has never heard of, in a slot it would call free.
+    const uint8_t longer[100] = {9, 9, 9};
+    PUT(PL_PERSIST_KIND_DEVICE, 5, longer);
+    fake_tag_t before[FAKE_TAGS];
+    memcpy(before, s_flash, sizeof(s_flash));
+
+    pl_persist_init();
+    assert(memcmp(before, s_flash, sizeof(s_flash)) == 0);
+    assert(pl_persist_boot_status() == PL_PERSIST_STATUS_VERSION_MISMATCH);
+    assert(pl_persist_preset_boot_status() == PL_PERSIST_STATUS_VERSION_MISMATCH);
+    assert(pl_persist_boot_device_count() == 0 && pl_persist_boot_preset_count() == 0);
+    uint8_t floor;
+    assert(pl_persist_boot_abr_floor(&floor) && floor == 2); // settings still load
+
+    uint8_t addr[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    const uint8_t blob[3] = {1, 2, 3};
+    (void)pl_persist_save_device_now(addr, true);
+    pl_persist_request_save_device(addr, NULL, 0);
+    (void)pl_persist_execute_pending_write();
+    pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_PRESET_ID, 0, 0, 3);
+    pl_persist_execute_pending_device_settings_write();
+    pl_persist_request_import_device(addr, blob, 3, 1, 0);
+    pl_persist_execute_pending_import_write();
+    pl_persist_request_save_preset(5, 3, blob);
+    pl_persist_execute_pending_save_preset_write();
+    pl_persist_request_delete_preset(1);
+    pl_persist_execute_pending_delete_preset_write();
+    assert(!pl_persist_forget_device(addr));
+
+    assert(memcmp(before, s_flash, sizeof(s_flash)) == 0);
+    assert(s_link_keys_dropped == 0 && s_upserts == 0 && s_preset_loaded_echoes == 0);
+    assert(s_preset_deleted_echoes == 2); // refused save + delete both told core
+}
+
+static void downgrade_from_schema_2(void) { unknown_schema(2); }
+static void unmigratable_older_schema(void) { unknown_schema(0); }
+
+// A preset record version we don't know, longer or shorter than ours.
+static void unknown_preset_version_is_kept(void) {
+    put_marker(1);
+    const uint8_t longer[100] = {2, 0x01, 0x00, 7};
+    const uint8_t shorter[5] = {2, 0x02, 0x00, 7, 7};
+    PUT(PL_PERSIST_KIND_PRESET, 0, longer);
+    PUT(PL_PERSIST_KIND_PRESET, 1, shorter);
+
+    pl_persist_init();
+    assert(pl_persist_preset_boot_status() == PL_PERSIST_STATUS_VERSION_MISMATCH);
+    assert(pl_persist_boot_preset_count() == 0);
+
+    // Fill every slot we may use, then one more: refused, never overwritten.
+    const uint8_t blob[3] = {1, 2, 3};
+    for (uint16_t id = 10; id < 10 + PL_PERSIST_PRESET_SLOTS - 1; id++) {
+        pl_persist_request_save_preset(id, 3, blob);
+        pl_persist_execute_pending_save_preset_write();
+    }
+    assert(s_preset_loaded_echoes == (int)PL_PERSIST_PRESET_SLOTS - 2);
+    assert(s_preset_deleted_echoes == 1);
+    assert_tag_is(TAG(PL_PERSIST_KIND_PRESET, 0), longer, sizeof(longer));
+    assert_tag_is(TAG(PL_PERSIST_KIND_PRESET, 1), shorter, sizeof(shorter));
+}
+
+static void run(const char *name, void (*scenario)(void)) {
+    fflush(stdout);
+    pid_t pid = fork(); // fresh persist.c statics per scenario
+    assert(pid >= 0);
+    if (pid == 0) {
+        scenario();
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "FAIL %s\n", name);
+        _exit(1);
+    }
+    fprintf(stdout, "ok %s\n", name);
+}
+
+int main(void) {
+    run("current schema loads, flash untouched", current_schema_loads_unchanged);
+    run("downgrade from schema 2 preserves everything", downgrade_from_schema_2);
+    run("older schema with no migration is preserved", unmigratable_older_schema);
+    run("unknown preset version is kept", unknown_preset_version_is_kept);
+    return 0;
+}
