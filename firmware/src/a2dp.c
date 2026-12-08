@@ -2333,7 +2333,7 @@ static volatile uint32_t s_trim_hard_band_bytes = PL_PCM_TRIM_BAND_BYTES;
 // (bt.c) both need to apply this policy in a SHIPPING build, where
 // debug_remote.c is not even compiled in. hard_band_ms is converted to
 // bytes here (192 B/ms, same conversion this file already uses inline at
-// a2dp.c's STREAM_ESTABLISHED jitter_bytes derivation) so decide() below
+// PL_PCM_TARGET_FILL_BYTES's derivation, pcm_ring.h) so decide() below
 // never does unit conversion in its hot path. Clamped to keep the hard
 // band inside the ring's own headroom (design sec 3: target 30ms + hard
 // 70ms + ~64ms EMA ramp lag ~= 164ms < the 32KB ring's 170ms capacity;
@@ -4216,39 +4216,14 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
 
             // Bead pico-link-pbv round 2 (C2-4): the priming cushion is
-            // DERIVED, not hand-picked -- one media packet's worth of PCM
-            // bytes (the consumer's own excursion size) plus one ISO
-            // packet (192B, the ~1ms USB audio rate) plus the measured
-            // tick jitter (worst_tick_interval_us, in bytes at 192B/ms).
-            // Floored at PL_PCM_TARGET_FILL_BYTES: on a FRESH connection
-            // (this stream's own media timer hasn't ticked yet, so
-            // worst_tick_interval_us may still read whatever a PRIOR
-            // stream left behind, or 0) the derived value could otherwise
-            // be too small -- the macro is the floor that guarantees a
-            // sane minimum regardless.
+            // DERIVED from the negotiated media packet size -- see
+            // pl_pcm_priming_target_bytes (pcm_ring.h). No tick-jitter term:
+            // this stream's media timer has not ticked yet, so any measured
+            // worst tick here belongs to the previous stream and inflated
+            // the target by ~10ms on every reconnect (pico-link-f7np).
             uint32_t one_packet_bytes =
                 s_ctx.frames_per_packet * (uint32_t)s_ctx.frame.pcm_frames_per_encoded_frame * PL_PCM_FRAME_BYTES;
-            uint32_t one_iso_packet_bytes = 192u;
-            uint32_t jitter_bytes = (s_ctx.worst_tick_interval_us / 1000u) * 192u;
-            uint32_t derived_cushion = one_packet_bytes + one_iso_packet_bytes + jitter_bytes;
-            uint32_t unclamped_priming_target_bytes = btstack_max(derived_cushion, PL_PCM_TARGET_FILL_BYTES);
-
-            // Bead pico-link-r44: worst_tick_interval_us is a monotone
-            // maximum that (as of the STREAM_STARTED reset added by this
-            // same bead) can still carry forward a single prior stall
-            // across a reconnect within the same stream. Left unclamped,
-            // one bad tick makes derived_cushion (and therefore
-            // priming_target_bytes) exceed PL_PCM_RING_CAPACITY -- a level
-            // pl_pcm_fill_bytes() can never reach -- and PRIMING's exit
-            // condition (pl_pcm_fill_bytes() >= priming_target_bytes,
-            // below) is never satisfied. That is a SILENT total stream
-            // failure: no error, no counter, just a connection that never
-            // starts playing audio. Clamp to a quarter of ring capacity
-            // (8192 bytes -- still several times PL_PCM_TARGET_FILL_BYTES)
-            // so priming can always complete, and log loudly when the
-            // clamp actually binds since a silent failure is exactly what
-            // this bug was.
-            s_ctx.priming_target_bytes = btstack_min(unclamped_priming_target_bytes, PL_PCM_RING_CAPACITY / 4u);
+            s_ctx.priming_target_bytes = pl_pcm_priming_target_bytes(one_packet_bytes);
 
             // Bead pico-link-fhf (orchestrator decision on Ada's design
             // sec 7): unify the three consumers of "the target" onto one
@@ -4269,16 +4244,14 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // not rate-limited: fires once per stream, same as the
             // "stream established"/"codec=" lines already here.
             pl_log(
-                "a2dp: frames_per_packet=%lu priming_target_bytes=%lu (one_packet_bytes=%lu jitter_bytes=%lu)\r\n",
+                "a2dp: frames_per_packet=%lu priming_target_bytes=%lu (one_packet_bytes=%lu)\r\n",
                 (unsigned long)s_ctx.frames_per_packet, (unsigned long)s_ctx.priming_target_bytes,
-                (unsigned long)one_packet_bytes, (unsigned long)jitter_bytes
+                (unsigned long)one_packet_bytes
             );
-            if (s_ctx.priming_target_bytes != unclamped_priming_target_bytes) {
+            if (one_packet_bytes > s_ctx.priming_target_bytes) {
                 pl_log(
-                    "a2dp: WARNING priming_target_bytes clamped from %lu to %lu "
-                    "(worst_tick_interval_us=%lu would have deadlocked PRIMING)\r\n",
-                    (unsigned long)unclamped_priming_target_bytes, (unsigned long)s_ctx.priming_target_bytes,
-                    (unsigned long)s_ctx.worst_tick_interval_us
+                    "a2dp: WARNING priming_target_bytes capped at %lu, below one media packet (%lu)\r\n",
+                    (unsigned long)s_ctx.priming_target_bytes, (unsigned long)one_packet_bytes
                 );
             }
 
@@ -4403,15 +4376,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
 #endif
             // Bead pico-link-r44: reset the tick-jitter high-water mark
             // exactly at the instant real streaming begins, same reasoning
-            // as the credit-clock reset above -- a stall from a PRIOR
-            // stream (or from PRIMING/IDLE) must not carry forward into
-            // this stream's priming_target_bytes derivation at the next
-            // STREAM_ESTABLISHED (a2dp.c's jitter_bytes computation). This
-            // was the field's only writer besides that computation; it
-            // previously never reset at all (see this file's module doc
-            // and worst_tick_interval_us's own field doc, both of which
-            // cited that as the reason NOT to use it in the credit clamp --
-            // stale now that a reset exists here, see those comments).
+            // as the credit-clock reset above -- the report must show this
+            // stream's worst tick, not a prior stream's. Diagnostic only:
+            // the priming target no longer reads it (pico-link-f7np).
             s_ctx.worst_tick_interval_us = 0;
             // Bead pico-link-85v (D7): high-water marks reset at
             // STREAM_STARTED, same reasoning as worst_tick_interval_us

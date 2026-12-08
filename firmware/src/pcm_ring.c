@@ -163,6 +163,17 @@ uint32_t pl_pcm_misaligned(void) {
     return s_misaligned;
 }
 
+uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes) {
+    uint32_t target = one_packet_bytes + 192u; // plus one ISO packet
+    if (target < PL_PCM_TARGET_FILL_BYTES) {
+        target = PL_PCM_TARGET_FILL_BYTES;
+    }
+    if (target > PL_PCM_RING_CAPACITY / 4u) {
+        target = PL_PCM_RING_CAPACITY / 4u;
+    }
+    return target;
+}
+
 void pl_pcm_set_target_fill_bytes(uint32_t target_bytes) {
     s_target_fill_bytes = target_bytes;
 }
