@@ -397,12 +397,12 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
         if let Some(ground) = ground {
             ground.resolve666(y, 0, a, ui, out);
             ground.resolve666(y, b, width, ui, out);
-            // Inside the art rect, lift keys are still the ground's.
-            for x in a..b {
-                let u = ui[x as usize];
-                if u != ART_KEY && is_key(u) {
-                    ground.resolve666(y, x, x + 1, ui, out);
-                }
+            // Inside the art rect, lift keys are still the ground's. One walk
+            // over their span; the art then overwrites its own keys.
+            let inside = &ui[a as usize..b as usize];
+            let lift = |&u: &u16| u != ART_KEY && is_key(u);
+            if let (Some(first), Some(last)) = (inside.iter().position(lift), inside.iter().rposition(lift)) {
+                ground.resolve666(y, a + first as u32, a + last as u32 + 1, ui, out);
             }
         }
         if let Some(art) = art {

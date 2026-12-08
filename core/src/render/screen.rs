@@ -409,12 +409,13 @@ impl Screen {
     /// `can_go_back` is a navigator fact (`Navigator::depth() > 1`), not a
     /// screen fact — see [`Screen::resolve_button`] and [`BACK_LABEL`].
     #[allow(clippy::too_many_lines)] // the damage pass is one linear sequence of numbered steps (section 3.3) -- splitting it up would scatter, not shrink, the logic
-    pub(super) fn render(
+    pub(super) fn render_over(
         &mut self,
         chrome: &ChromeLayout,
         can_go_back: bool,
         ctx: &RenderCtx,
         force_full_damage: bool,
+        backdrop: &Backdrop,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
         let contribution = self.chrome_contribution(ctx);
@@ -497,8 +498,7 @@ impl Screen {
         }
 
         // --- Step 6: clip to the bands and clear them to the ground. ---
-        let backdrop = Backdrop::flat(palette::BACKGROUND);
-        let compositor = Compositor { backdrop: &backdrop, art: None };
+        let compositor = Compositor { backdrop, art: None };
         let target = &mut Canvas::banded(target, &compositor, &damage);
         for &band in damage.rects() {
             target.clear(band);
@@ -538,6 +538,19 @@ impl Screen {
         }
 
         Ok(damage)
+    }
+
+    /// [`Self::render_over`] the flat theme background.
+    #[cfg(test)]
+    pub(super) fn render(
+        &mut self,
+        chrome: &ChromeLayout,
+        can_go_back: bool,
+        ctx: &RenderCtx,
+        force_full_damage: bool,
+        target: &mut FrameBuffer565,
+    ) -> Result<Damage, Infallible> {
+        self.render_over(chrome, can_go_back, ctx, force_full_damage, &Backdrop::flat(palette::BACKGROUND), target)
     }
 }
 

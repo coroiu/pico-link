@@ -2,6 +2,10 @@
 
 use alloc::vec;
 
+use crate::np_settings::NowPlayingSettings;
+use crate::render::art_layer::ArtPixels;
+use crate::render::backdrop::{is_key, Compositor, THUMB_SIDE};
+use crate::render::idle_view::IdleArt;
 use crate::render::{ButtonLabel, Verb};
 
 use super::model::MAX_PAIRED_DEVICES;
@@ -412,6 +416,149 @@ fn successive_partial_repaints_equal_full_repaints_on_every_screen() {
             previous = full;
         }
     }
+}
+
+// ---- The field-ground invariants (design 2026-12-08-field-impl.md section 8):
+// the same screens over the house field and a cover field, on a 565 panel and
+// composed at blit time for an 18-bit one. The ground is switched on by the
+// test-only seam until it ships.
+
+/// A saturated two-way gradient, so the field and accent are far from house.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+fn cover_pixels() -> Vec<u8> {
+    (0..240u32 * 240).flat_map(|i| [(255 - i / 240) as u8, (i % 240) as u8 / 2, 40]).collect()
+}
+
+fn over_field(build: fn() -> App, art666: bool) -> App {
+    let mut app = build();
+    app.set_field_ground(true);
+    app.set_panel_art666(art666);
+    app
+}
+
+fn render_over_field<'a>(app: &'a mut App, cover: Option<&[u8]>) -> crate::app::RenderOutput<'a> {
+    let art = cover.map(|px| IdleArt { pixels: ArtPixels::Rgb888(px), w: 240, h: 240, generation: 1 });
+    app.render_with_art(art)
+}
+
+/// Sends rows `top..top + rows` to `glass` as the firmware does.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+fn blit(app: &App, glass: &mut [u8], top: usize, rows: usize) {
+    let width = app.framebuffer.width() as usize;
+    let out = &mut glass[top * width * 3..(top + rows) * width * 3];
+    if let Some((first, count)) = app.composed_rows() {
+        assert!(first as usize <= top && top + rows <= (first + count) as usize);
+        assert_eq!(app.compose_rows666(None, top as u32, rows as u32, out), out.len());
+    } else {
+        for (out, &p) in out.chunks_exact_mut(3).zip(&app.framebuffer_raw()[top * width..(top + rows) * width]) {
+            assert!(!is_key(p), "a key in rows that are not composed");
+            let [hi, lo] = p.to_be_bytes();
+            out.copy_from_slice(&[hi, lo, 0]);
+        }
+    }
+}
+
+/// Every key pixel of an 18-bit frame is in the composed rows and samples to
+/// what the 565 compose writes there; the composed frame holds no key.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+fn check_keys(app: &App, name: &str) {
+    let (width, height) = (app.framebuffer.width(), app.framebuffer.height());
+    let keyed = app.framebuffer_raw().to_vec();
+    let compositor = Compositor { backdrop: app.backdrop(), art: None };
+    let mut composed = keyed.clone();
+    compositor.compose_565(&mut composed, width, 0, height);
+    assert!(keyed.iter().any(|&v| is_key(v)), "{name}: no key at all, so nothing was proven");
+    let (first, rows) = app.composed_rows().expect("a field frame is composed");
+    for (i, (&before, &after)) in keyed.iter().zip(&composed).enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        assert!(!is_key(after), "{name}: key survived the compose at {x},{y}");
+        if is_key(before) {
+            assert!((first..first + rows).contains(&y), "{name}: key outside the composed rows at {x},{y}");
+            assert_eq!(compositor.sample565(x, y, before), after, "{name}: sampler differs at {x},{y}");
+        } else {
+            assert_eq!(before, after);
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+#[test]
+fn field_ground_partial_repaints_equal_full_ones_on_both_panel_paths() {
+    let cover = cover_pixels();
+    let steps = [NavIntent::Down, NavIntent::Down, NavIntent::JumpBy(4), NavIntent::Up, NavIntent::JumpBy(-20), NavIntent::Right];
+    for (name, build, _) in freshness_cases() {
+        for (ground, art) in [("house", None), ("cover", Some(cover.as_slice()))] {
+            for art666 in [false, true] {
+                let name = format!("{name}, {ground}, art666 {art666}");
+                let mut app = over_field(build, art666);
+                let size = (app.framebuffer.width() * app.framebuffer.height()) as usize;
+                let mut glass = vec![0u8; size * 3];
+                let mut now = 2;
+                for (index, intent) in core::iter::once(None).chain(steps.iter().copied().map(Some)).enumerate() {
+                    if let Some(intent) = intent {
+                        app.handle_input(vec![intent]);
+                    }
+                    now += 120_000;
+                    app.tick(now);
+                    let damage = render_over_field(&mut app, art).damage;
+                    for band in damage.rects() {
+                        blit(&app, &mut glass, band.top_left.y as usize, band.size.height as usize);
+                    }
+                    let partial = app.framebuffer_raw().to_vec();
+                    if art666 {
+                        check_keys(&app, &name);
+                    } else {
+                        assert_eq!(app.composed_rows(), None);
+                        assert!(!partial.iter().any(|&v| is_key(v)), "{name}, step {index}: key in a 565 frame");
+                    }
+
+                    app.mark_dirty();
+                    render_over_field(&mut app, art);
+                    assert!(partial == app.framebuffer_raw(), "{name}, step {index}: framebuffer differs from a full repaint");
+                    let mut full = vec![0u8; size * 3];
+                    blit(&app, &mut full, 0, app.framebuffer.height() as usize);
+                    assert!(glass == full, "{name}, step {index}: glass differs from a full repaint");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_backdrop_repaints_everything_once_and_art_off_keeps_the_house_field() {
+    let cover = cover_pixels();
+    let mut app = over_field(|| App::new(240, 240), false);
+    let rows = |damage: crate::render::damage::Damage| damage.bounding().size.height;
+    render_over_field(&mut app, None);
+    let house = app.backdrop().key();
+    assert_eq!(rows(render_over_field(&mut app, None).damage), 0);
+    assert_eq!(rows(render_over_field(&mut app, Some(&cover)).damage), 240);
+    assert_ne!(app.backdrop().key(), house);
+    assert_eq!(rows(render_over_field(&mut app, Some(&cover)).damage), 0);
+    assert_eq!(app.backdrop().thumbnail(), None, "240 wide has no card thumbnail");
+    assert_eq!(rows(render_over_field(&mut app, None).damage), 240);
+    assert_eq!(app.backdrop().key(), house);
+
+    app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..NowPlayingSettings::default() });
+    render_over_field(&mut app, Some(&cover));
+    assert_eq!(app.backdrop().key(), house);
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+#[test]
+fn a_wide_panel_caches_a_thumbnail_of_the_cover() {
+    let cover = cover_pixels();
+    let mut app = App::new(320, 240);
+    app.set_field_ground(true);
+    render_over_field(&mut app, Some(&cover));
+    let thumbnail = app.backdrop().thumbnail().expect("320 wide");
+    assert_eq!(thumbnail.len(), (THUMB_SIDE * THUMB_SIDE) as usize);
+    assert!(!thumbnail.iter().any(|&v| is_key(v)));
+    // Red falls down the gradient and green rises across it.
+    let red = |x: u32, y: u32| thumbnail[(y * THUMB_SIDE + x) as usize] >> 11;
+    let green = |x: u32, y: u32| (thumbnail[(y * THUMB_SIDE + x) as usize] >> 5) & 0x3F;
+    assert!(red(0, 0) > red(0, THUMB_SIDE - 1));
+    assert!(green(THUMB_SIDE - 1, 0) > green(0, 0));
 }
 
 /// "A's liveness and A's label are the same fact." This is the **one

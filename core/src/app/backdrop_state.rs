@@ -1,0 +1,192 @@
+//! The backdrop's lifecycle and the blit-time compose of the frame just
+//! rendered (bead `pico-link-isko.7`; design
+//! `.planning/design/2026-12-08-field-impl.md` sections 4.3 to 4.6).
+//!
+//! The ground is flat unless the field ground is switched on; the idle Split
+//! view takes its image's field either way. A 565 panel gets its keys resolved
+//! in the framebuffer, an 18-bit panel at blit time.
+
+use embedded_graphics::prelude::{OriginDimensions, Size};
+
+use crate::app::App;
+use crate::render::art_field::ArtField;
+use crate::render::art_layer::{ArtLayer, ArtPlacement};
+use crate::render::backdrop::{Backdrop, Compositor, Ground, THUMB_SIDE};
+use crate::render::damage::Damage;
+use crate::render::idle_view::IdleArt;
+use crate::render::theme::palette;
+
+/// Narrowest content width with a card thumbnail (design section 6).
+const THUMB_MIN_CONTENT_WIDTH: u32 = 260;
+const RAIL_WIDTH: u32 = 34;
+
+/// What the last frame left for the blit-time compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    /// The framebuffer is complete.
+    Nothing,
+    /// A navigator frame over a field.
+    Field,
+    /// An idle frame with its art keyed; `field` when the ground shows around
+    /// it.
+    Art { placement: ArtPlacement, field: bool },
+}
+
+pub(super) struct BackdropState {
+    current: Backdrop,
+    /// Built on first use and kept: it only depends on the panel size.
+    house: Option<ArtField>,
+    /// Show the house or cover field behind every screen.
+    field_ground: bool,
+    pending: Pending,
+}
+
+impl BackdropState {
+    pub(super) fn new() -> Self {
+        Self { current: flat(), house: None, field_ground: false, pending: Pending::Nothing }
+    }
+
+    pub(super) fn current(&self) -> &Backdrop {
+        &self.current
+    }
+
+    pub(super) fn field(&self) -> Option<&ArtField> {
+        match self.current.ground() {
+            Ground::Field(f) => Some(f),
+            Ground::Flat(_) => None,
+        }
+    }
+
+    pub(super) fn forget_frame(&mut self) {
+        self.pending = Pending::Nothing;
+    }
+
+    /// The idle view came or went: with a flat ground its field goes too.
+    pub(super) fn leave_view(&mut self) {
+        self.forget_frame();
+        if !self.field_ground {
+            self.current = flat();
+        }
+    }
+
+    pub(super) fn set_idle_frame(&mut self, placement: Option<ArtPlacement>, field: bool) {
+        self.pending = placement.map_or(Pending::Nothing, |placement| Pending::Art { placement, field });
+    }
+}
+
+fn flat() -> Backdrop {
+    Backdrop::flat(palette::BACKGROUND)
+}
+
+impl App {
+    /// Puts the house field, or the field of the held art, behind every
+    /// screen. Off (flat ground) by default.
+    #[doc(hidden)]
+    pub fn set_field_ground(&mut self, on: bool) {
+        if on != self.backdrop.field_ground {
+            self.backdrop.field_ground = on;
+            self.backdrop.current = flat();
+            self.backdrop.forget_frame();
+            self.idle_view_keys = None;
+            self.navigator.force_full_damage();
+            self.dirty = true;
+        }
+    }
+
+    /// The backdrop of the last frame.
+    #[must_use]
+    pub fn backdrop(&self) -> &Backdrop {
+        &self.backdrop.current
+    }
+
+    /// Keeps the backdrop in step with the frame about to be rendered, built
+    /// once per image. `split` says the idle Split view shows `art`. A change
+    /// forces the navigator's next frame to repaint whole.
+    pub(super) fn update_backdrop(&mut self, art: Option<&IdleArt<'_>>, split: bool) {
+        let before = self.backdrop.current.key();
+        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
+        let field_ground = self.backdrop.field_ground;
+        let wanted_art = split || (field_ground && self.now_playing_settings().album_art);
+        let art = art.filter(|a| wanted_art && a.w > 0 && a.h > 0 && a.pixels.holds(usize::from(a.w) * usize::from(a.h)));
+        if let Some(art) = art {
+            let track_id = self.model.borrow().now_playing.track_id().unwrap_or(0);
+            if self.backdrop.current.field_key() != Some(ArtField::key_of(art, track_id, w, h)) {
+                // Freed first: only one cover field is ever allocated.
+                self.backdrop.current = flat();
+                let mut built = Backdrop::cover(art, track_id, w, h);
+                if field_ground && w >= THUMB_MIN_CONTENT_WIDTH + RAIL_WIDTH && h >= THUMB_SIDE {
+                    built = built.with_thumbnail(art);
+                }
+                self.backdrop.current = built;
+            }
+        } else if field_ground {
+            let house = self.backdrop.house.get_or_insert_with(|| ArtField::house(w, h));
+            if self.backdrop.current.field_key() != Some(house.key()) {
+                self.backdrop.current = Backdrop::field(house.clone());
+            }
+        } else if self.backdrop.current.field_key().is_some() {
+            self.backdrop.current = flat();
+        }
+        if self.backdrop.current.key() != before {
+            self.navigator.force_full_damage();
+        }
+    }
+
+    /// Resolves a navigator frame's keys: in the framebuffer for a 565 panel,
+    /// left for [`Self::compose_rows666`] otherwise.
+    pub(super) fn finish_navigator_frame(&mut self, damage: &Damage) {
+        let field = self.backdrop.field().is_some();
+        self.backdrop.pending = if field && self.panel_art666 { Pending::Field } else { Pending::Nothing };
+        if field && !self.panel_art666 {
+            let Size { width, .. } = self.framebuffer.size();
+            let compositor = Compositor { backdrop: &self.backdrop.current, art: None };
+            for band in damage.rects() {
+                let top = u32::try_from(band.top_left.y).unwrap_or(0);
+                compositor.compose_565(self.framebuffer.as_raw_u16_mut(), width, top, top + band.size.height);
+            }
+        }
+    }
+
+    /// The art layer of the idle frame just rendered, given the same art.
+    /// `None` when that frame keyed no art.
+    #[must_use]
+    pub fn idle_art_layer<'a>(&'a self, art: Option<IdleArt<'a>>) -> Option<ArtLayer<'a>> {
+        let Pending::Art { placement, field } = self.backdrop.pending else { return None };
+        let layer = ArtLayer::new(placement, &art?)?;
+        Some(layer.with_backdrop(self.backdrop.field().filter(|_| field)))
+    }
+
+    /// First panel row and row count the last frame left for the blit-time
+    /// compositor; `None` when the framebuffer is complete by itself. With a
+    /// field that is the whole panel.
+    #[must_use]
+    pub fn composed_rows(&self) -> Option<(u32, u32)> {
+        match self.backdrop.pending {
+            Pending::Nothing => None,
+            Pending::Field | Pending::Art { field: true, .. } => Some((0, self.framebuffer.height())),
+            Pending::Art { placement, field: false } => Some((placement.top(), placement.rows())),
+        }
+    }
+
+    /// Composes `rows` panel rows from `y0` of the frame just rendered into
+    /// `out`, 3 bytes per pixel ([`Compositor::compose_rows666`]). `art` must
+    /// be the image that frame was rendered with; only an idle art frame reads
+    /// it. Returns the bytes written, 0 when the frame has nothing to compose,
+    /// its art is gone, or the request does not fit.
+    pub fn compose_rows666<'a>(&'a self, art: Option<IdleArt<'a>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        let (fb, width) = (self.framebuffer.as_raw_u16(), self.framebuffer.width());
+        let layer = match self.backdrop.pending {
+            Pending::Nothing => return 0,
+            Pending::Field => None,
+            Pending::Art { field, .. } => {
+                let Some(layer) = self.idle_art_layer(art) else { return 0 };
+                // Without a field, keys outside the art are not the ground's.
+                if !field && self.backdrop.field().is_none() {
+                    return layer.compose_rows666(fb, width, y0, rows, out);
+                }
+                Some(layer)
+            }
+        };
+        Compositor { backdrop: &self.backdrop.current, art: layer }.compose_rows666(fb, width, y0, rows, out)
+    }
+}

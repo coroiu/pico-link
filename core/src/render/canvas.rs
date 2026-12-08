@@ -4,6 +4,7 @@
 //!
 //! The clip is a set of bands ([`Damage`]): the frame's damaged rows, so a
 //! widget cannot draw onto a pixel that was not cleared this frame.
+//! The anti-aliased paint primitives are in [`super::paint`].
 //! Every draw is clipped. [`Canvas::with_clip`] narrows the clip,
 //! [`Canvas::needs`] says whether drawing somewhere could matter, and
 //! [`Canvas::clear`] paints the compositor's ground.
@@ -24,10 +25,10 @@ use super::theme::palette;
 
 /// A clipped view of the framebuffer, plus the compositor behind it.
 pub struct Canvas<'a> {
-    fb: &'a mut FrameBuffer565,
+    pub(super) fb: &'a mut FrameBuffer565,
     /// Always inside the framebuffer.
-    clip: Damage,
-    comp: &'a Compositor<'a>,
+    pub(super) clip: Damage,
+    pub(super) comp: &'a Compositor<'a>,
 }
 
 impl<'a> Canvas<'a> {

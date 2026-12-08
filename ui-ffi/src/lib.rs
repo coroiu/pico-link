@@ -1187,7 +1187,7 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     let rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
     let px = raw.as_ptr();
     let px_len = raw.len();
-    let (art_y, art_h) = ui.app.idle_art_rows().unwrap_or((0, 0));
+    let (art_y, art_h) = ui.app.composed_rows().unwrap_or((0, 0));
 
     // SAFETY: caller contract -- `out` is valid, writable storage.
     unsafe {
@@ -1222,7 +1222,8 @@ pub unsafe extern "C" fn pl_ui_set_panel_caps(ui: *mut PlUi, caps: u32) {
 /// rendered, 3 bytes per pixel (R, G, B, six significant bits in D7..D2).
 /// Returns the bytes written (`rows * width * 3`), or 0 -- writing nothing --
 /// if `ui`/`out` is null, `cap` is too small, the rows leave the panel, or the
-/// frame has no art layer (`art_h == 0`, or the art has since been dropped).
+/// frame left nothing to compose (`art_h == 0`, or its art has since been
+/// dropped).
 ///
 /// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
 ///
@@ -1239,7 +1240,7 @@ pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u
     let ui = unsafe { &*ui };
     // SAFETY: caller contract -- `cap` writable, unaliased bytes.
     let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
-    ui.app.compose_art_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
+    ui.app.compose_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
 }
 
 // --- The Bluetooth link surface: one PlEvent union in, one PlCommand union out ---

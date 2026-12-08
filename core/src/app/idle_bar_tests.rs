@@ -206,7 +206,7 @@ fn cover_darkens_the_top_rows_in_the_design_steps() {
                 if art666 {
                     let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: aw, h: ah, generation: 1 };
                     assert!(app.framebuffer_raw()[y * w as usize + x] == ART_KEY);
-                    assert_eq!(app.compose_art_rows666(Some(art), 0, 30, out), out.len());
+                    assert_eq!(app.compose_rows666(Some(art), 0, 30, out), out.len());
                     u32::from(out[(y * w as usize + x) * 3 + 1] >> 2)
                 } else {
                     u32::from((app.framebuffer_raw()[y * w as usize + x] >> 5) & 0x3F)

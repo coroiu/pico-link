@@ -10,6 +10,7 @@
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 mod volume_hold;
+mod backdrop_state;
 #[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
@@ -233,12 +234,9 @@ pub struct App {
     /// Whether the panel takes 18-bit art next to RGB565 UI. Off (the
     /// default) composes the art into the framebuffer.
     panel_art666: bool,
-    /// The art layer's placement in the last idle frame, when that frame left
-    /// key pixels for a blit-time compositor.
-    idle_art_placement: Option<crate::render::art_layer::ArtPlacement>,
-    /// Split's blurred cover field (about 2 KB) while its image is shown.
-    /// Built only inside a render; the compositor just reads it.
-    idle_field: Option<crate::render::art_field::ArtField>,
+    /// What lies behind the UI and what the last frame left for the blit-time
+    /// compositor; see `backdrop_state.rs`.
+    backdrop: backdrop_state::BackdropState,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -495,8 +493,7 @@ impl App {
             idle_view_keys: None,
             np_art_capable: false,
             panel_art666: false,
-            idle_art_placement: None,
-            idle_field: None,
+            backdrop: backdrop_state::BackdropState::new(),
             cushion_policy,
             abr_floor,
             presets,
@@ -1432,15 +1429,18 @@ impl App {
     /// never fail to draw). The `expect` exists only because
     /// `Result::expect` is how that's asserted at the call site.
     pub fn render(&mut self) -> RenderOutput<'_> {
-        if self.idle_view_active {
-            return self.render_idle_view(None);
-        }
+        self.render_with_art(None)
+    }
+
+    fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        self.update_backdrop(art.as_ref(), false);
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us)).with_mic_live(self.mic_live());
         self.navigator.sync_top(&ctx);
         let damage = self
             .navigator
-            .render(&ctx, &mut self.framebuffer)
+            .render_over(&ctx, self.backdrop.current(), &mut self.framebuffer)
             .expect("core DrawTarget is Infallible");
+        self.finish_navigator_frame(&damage);
         self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
@@ -1458,8 +1458,7 @@ impl App {
         }
         self.idle_view_active = active;
         self.idle_view_keys = None;
-        self.idle_art_placement = None;
-        self.idle_field = None;
+        self.backdrop.leave_view();
         self.dirty = true;
         if !active {
             self.navigator.force_full_damage();
@@ -1496,14 +1495,15 @@ impl App {
         }
     }
 
-    /// The panel accepts 18-bit (RGB666) art mixed with RGB565 UI. When set,
-    /// a frame with art leaves key pixels in the framebuffer and
-    /// [`Self::idle_art_layer`] must be composed over them.
+    /// The panel accepts 18-bit (RGB666) rows mixed with RGB565 UI. When set,
+    /// a frame with art or a field ground leaves key pixels in the framebuffer
+    /// and [`Self::composed_rows`] must go through [`Self::compose_rows666`].
     pub fn set_panel_art666(&mut self, capable: bool) {
         if capable != self.panel_art666 {
             self.panel_art666 = capable;
             self.idle_view_keys = None;
-            self.idle_art_placement = None;
+            self.backdrop.forget_frame();
+            self.navigator.force_full_damage();
             self.dirty = true;
         }
     }
@@ -1512,38 +1512,6 @@ impl App {
     #[must_use]
     pub fn panel_art666(&self) -> bool {
         self.panel_art666
-    }
-
-    /// The art layer of the frame just rendered, given the same art. `None`
-    /// when the framebuffer is complete by itself.
-    #[must_use]
-    pub fn idle_art_layer<'a>(&'a self, art: Option<crate::render::idle_view::IdleArt<'a>>) -> Option<crate::render::art_layer::ArtLayer<'a>> {
-        let layer = crate::render::art_layer::ArtLayer::new(self.idle_art_placement?, &art?)?;
-        // Present only after a Split render of this image; never built here.
-        Some(layer.with_backdrop(self.idle_field.as_ref()))
-    }
-
-    /// First panel row and row count the last frame left for the blit-time
-    /// compositor; `None` when the framebuffer is complete by itself. With a
-    /// blurred field that is the whole panel.
-    #[must_use]
-    pub fn idle_art_rows(&self) -> Option<(u32, u32)> {
-        let rows = |p: crate::render::art_layer::ArtPlacement| match self.idle_field {
-            Some(_) => (0, self.framebuffer.height()),
-            None => (p.top(), p.rows()),
-        };
-        self.idle_art_placement.map(rows)
-    }
-
-    /// Composes `rows` panel rows from `y0` of the frame just rendered into
-    /// `out`, 3 bytes per pixel ([`ArtLayer::compose_rows666`]). `art` must be
-    /// the image that frame was rendered with. Returns the bytes written, 0
-    /// when the frame has no art layer or the request does not fit.
-    ///
-    /// [`ArtLayer::compose_rows666`]: crate::render::art_layer::ArtLayer::compose_rows666
-    pub fn compose_art_rows666<'a>(&'a self, art: Option<crate::render::idle_view::IdleArt<'a>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
-        self.idle_art_layer(art)
-            .map_or(0, |l| l.compose_rows666(self.framebuffer.as_raw_u16(), self.framebuffer.width(), y0, rows, out))
     }
 
     /// The one art size the active view wants (Cover: the whole panel; Split:
@@ -1616,45 +1584,30 @@ impl App {
         })
     }
 
-    /// [`App::render`] with the displayed album image, for the idle view. The
-    /// caller (the FFI) must pass `Some` only while core's own ready-art state
-    /// still names that image: a stale slice is the caller's bug, and the
-    /// renderer cannot detect it. Ignored outside the idle view.
+    /// [`App::render`] with the displayed album image, which the idle view
+    /// draws and the backdrop is built from. The caller (the FFI) must pass
+    /// `Some` only while core's own ready-art state still names that image: a
+    /// stale slice is the caller's bug, and the renderer cannot detect it.
     pub fn render_with_art(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         if self.idle_view_active {
             return self.render_idle_view(art);
         }
-        self.render()
-    }
-
-    /// Keeps [`Self::idle_field`] in step with the frame about to be rendered:
-    /// built once per image, dropped when the view stops showing it.
-    fn update_idle_field(&mut self, content: Option<&crate::render::idle_view::IdleViewContent>, art: Option<&crate::render::idle_view::IdleArt<'_>>) {
-        use crate::render::art_field::ArtField;
-        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
-        let Some((content, art)) = content.and_then(|c| Some((c, c.field_source(w, h, art)?))) else {
-            self.idle_field = None;
-            return;
-        };
-        let key = ArtField::key_of(art, content.track_id, w, h);
-        if self.idle_field.as_ref().map(ArtField::key) != Some(key) {
-            // Freed first: only one field is ever allocated.
-            self.idle_field = None;
-            self.idle_field = Some(ArtField::build(art, content.track_id, w, h));
-        }
+        self.render_navigator(art)
     }
 
     fn render_idle_view(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         let now = Instant::from_micros(self.now_us);
         let content = self.idle_view_content(now);
-        self.idle_art_placement = content
-            .as_ref()
-            .and_then(|c| c.art_layer(self.framebuffer.width(), self.framebuffer.height(), art.as_ref()))
-            .map(|l| l.placement());
-        self.update_idle_field(content.as_ref(), art.as_ref());
+        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
+        let placement = content.as_ref().and_then(|c| c.art_layer(w, h, art.as_ref())).map(|l| l.placement());
+        // Split shows its image's field; the other layouts show none.
+        let split = content.as_ref().is_some_and(|c| c.field_source(w, h, art.as_ref()).is_some());
+        self.update_backdrop(art.as_ref(), split);
+        self.backdrop.set_idle_frame(placement, split);
         let damage = if let Some(content) = &content {
+            let field = self.backdrop.field().filter(|_| split);
             let (keys, damage) = content
-                .render_bands(&mut self.framebuffer, art.as_ref(), self.idle_field.as_ref(), self.idle_view_keys)
+                .render_bands(&mut self.framebuffer, art.as_ref(), field, self.idle_view_keys)
                 .expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
             damage

@@ -279,7 +279,7 @@ fn save_666(app: &mut App, aw: u16, ah: u16, out_dir: &Path, name: &str) {
     let frame = app.render_with_art(Some(a));
     let (w, h) = (frame.width(), frame.height());
     let mut out = vec![0u8; (w * h * 3) as usize];
-    assert_eq!(app.compose_art_rows666(Some(a), 0, h, &mut out), out.len());
+    assert_eq!(app.compose_rows666(Some(a), 0, h, &mut out), out.len());
     // Six bits in D7..D2: replicate the top two so white reads as white.
     out.iter_mut().for_each(|c| *c |= *c >> 6);
     let image = image::RgbImage::from_raw(w, h, out).unwrap();
