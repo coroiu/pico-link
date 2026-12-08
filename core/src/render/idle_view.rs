@@ -28,6 +28,7 @@ use u8g2_fonts::FontRenderer;
 use super::art_layer::ArtPixels;
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
+use crate::render::damage::Damage;
 use super::paint_key::PaintKey;
 use super::theme::{font, palette};
 
@@ -135,15 +136,6 @@ pub fn progress_rect(w: u32, h: u32) -> Rectangle {
     Rectangle::new(Point::new(0, band_top(h)), Size::new(w, BAND_HEIGHT))
 }
 
-/// The smallest rectangle holding both (neither may be empty).
-fn bounding(a: Rectangle, b: Rectangle) -> Rectangle {
-    let end = |r: Rectangle| r.top_left + Point::new(r.size.width as i32, r.size.height as i32);
-    let top_left = Point::new(a.top_left.x.min(b.top_left.x), a.top_left.y.min(b.top_left.y));
-    let (ea, eb) = (end(a), end(b));
-    let size = Size::new((ea.x.max(eb.x) - top_left.x) as u32, (ea.y.max(eb.y) - top_left.y) as u32);
-    Rectangle::new(top_left, size)
-}
-
 pub(super) fn bar_width(w: u32) -> u32 {
     (w as i32 - MARGIN - BAR_X).max(0) as u32
 }
@@ -219,44 +211,50 @@ impl IdleViewContent {
         }
     }
 
-    /// Repaints whatever changed since `prev` (everything when `None`) and
-    /// returns the new keys plus the damaged rectangle
+    /// [`Self::render_bands`] reporting one rect over all the damage
     /// (`Rectangle::zero()` when nothing changed).
     ///
     /// # Errors
     /// Never (`Infallible`).
     pub fn render(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Rectangle), Infallible> {
+        let (keys, damage) = self.render_bands(fb, art, prev)?;
+        Ok((keys, damage.bounding()))
+    }
+
+    /// Repaints whatever changed since `prev` (everything when `None`) and
+    /// returns the new keys plus the damaged bands.
+    ///
+    /// # Errors
+    /// Never (`Infallible`).
+    pub fn render_bands(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Damage), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         let keys = self.keys(w, h, art);
         let full = Rectangle::new(Point::zero(), Size::new(w, h));
         let damage = match prev {
-            Some(p) if p == keys => Rectangle::zero(),
+            Some(p) if p == keys => Damage::none(),
             Some(p) if p.art == keys.art && p.band == keys.band => {
-                // One bounding rect: a meter frame that coincides with a
-                // progress update spans both.
-                let mut damage = Rectangle::zero();
+                let mut damage = Damage::none();
                 if p.progress != keys.progress {
                     match self.layout {
                         IdleLayout::Text => self.render_progress(fb)?,
                         IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art)?,
                     }
-                    damage = self.progress_damage(w, h);
+                    damage.push(self.progress_damage(w, h));
                 }
                 if p.meter != keys.meter {
-                    let meter = self.render_meter_rows(fb, art)?;
-                    damage = if damage.size == Size::zero() { meter } else { bounding(damage, meter) };
+                    damage.push(self.render_meter_rows(fb, art)?);
                 }
                 damage
             }
             Some(p) if p.art == keys.art && self.layout == IdleLayout::Cover => {
-                self.render_cover_band(fb, art)?
+                self.render_cover_band(fb, art)?.into()
             }
             _ => {
                 match self.layout {
                     IdleLayout::Text => self.render_full(fb)?,
                     IdleLayout::Cover | IdleLayout::Split => self.render_art_full(fb, art)?,
                 }
-                full
+                full.into()
             }
         };
         Ok((keys, damage))

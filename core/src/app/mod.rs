@@ -20,11 +20,11 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::time::Duration;
 
-use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{MicBoost, import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
+use crate::render::damage::Damage;
 use crate::render::ListItemKey;
 
 /// What can go wrong dispatching one `EQ BEGIN`/`EQ <line>`/`EQ END`
@@ -1407,7 +1407,7 @@ impl App {
             .expect("core DrawTarget is Infallible");
         self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
-        RenderOutput { framebuffer: &self.framebuffer, damage }
+        RenderOutput { framebuffer: &self.framebuffer, damage: damage.into() }
     }
 }
 
@@ -1586,11 +1586,11 @@ impl App {
             .and_then(|c| c.art_layer(self.framebuffer.width(), self.framebuffer.height(), art.as_ref()))
             .map(|l| l.placement());
         let damage = if let Some(content) = &content {
-            let (keys, damage) = content.render(&mut self.framebuffer, art.as_ref(), self.idle_view_keys).expect("core DrawTarget is Infallible");
+            let (keys, damage) = content.render_bands(&mut self.framebuffer, art.as_ref(), self.idle_view_keys).expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
             damage
         } else {
-            Rectangle::zero()
+            Damage::none()
         };
         let meter_due = content.as_ref().and_then(|c| self.idle_level_meter(now, c.playing).1);
         let progress_due = content.and_then(|c| c.next_change_in_ms()).map(|ms| Duration::from_millis(u64::from(ms)));
@@ -1601,17 +1601,17 @@ impl App {
 }
 
 /// The result of one [`App::render`] call: the framebuffer that was drawn
-/// into, plus the frame damage rect the damage pass actually painted this
-/// frame -- `Rectangle::zero()` on a frame that changed nothing on screen.
+/// into, plus what the damage pass actually painted this frame -- empty on a
+/// frame that changed nothing on screen.
 ///
 /// `Deref`s to [`FrameBuffer565`] so every existing call site that only
 /// ever wanted the framebuffer itself (`.pixel(..)`, `.pixels()`,
 /// `.size()`, a `DisplaySurface::flush(&output)`) keeps compiling
-/// unchanged -- only a caller that actually needs the rect (the FFI seam)
+/// unchanged -- only a caller that actually needs the damage (the FFI seam)
 /// reads [`Self::damage`] directly.
 pub struct RenderOutput<'a> {
     framebuffer: &'a FrameBuffer565,
-    pub damage: Rectangle,
+    pub damage: Damage,
 }
 
 impl core::ops::Deref for RenderOutput<'_> {

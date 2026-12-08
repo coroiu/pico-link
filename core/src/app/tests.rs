@@ -959,8 +959,8 @@ fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {
 
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     let output = app.render();
-    let damage = output.damage;
-    let whole_frame = Rectangle::new(Point::zero(), output.size());
+    let damage = output.damage.bounding();
+    let whole_frame = embedded_graphics::primitives::Rectangle::new(Point::zero(), output.size());
 
     assert_ne!(damage, whole_frame, "a live OUT-level reading must not damage the whole frame -- B1's damage forwarding is missing or broken");
     assert!(

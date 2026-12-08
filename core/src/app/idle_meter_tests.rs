@@ -58,7 +58,12 @@ fn art_px() -> Vec<u16> {
 
 fn render(app: &mut App, px: &[u16]) -> Rectangle {
     let art = IdleArt { pixels: ArtPixels::Rgb565(px), w: 320, h: 240, generation: 1 };
-    app.render_with_art(Some(art)).damage
+    app.render_with_art(Some(art)).damage.bounding()
+}
+
+fn bands(app: &mut App, px: &[u16]) -> Vec<(i32, u32)> {
+    let art = IdleArt { pixels: ArtPixels::Rgb565(px), w: 320, h: 240, generation: 1 };
+    app.render_with_art(Some(art)).damage.rects().iter().map(|&r| rows(r)).collect()
 }
 
 fn rows(r: Rectangle) -> (i32, u32) {
@@ -110,10 +115,10 @@ fn a_live_meter_repaints_only_its_seven_rows_and_only_when_a_segment_moves() {
     assert_eq!(app.framebuffer_raw()[155 * W + W - 14], raw(palette::STATUS_ERROR), "clip cap");
     assert_eq!(app.framebuffer_raw()[159 * W + 12], raw(palette::METER_SAFE), "R rule");
 
-    // Coinciding with the m:ss change: one rect over both.
+    // Coinciding with the m:ss change: two bands, nothing in between.
     app.tick(1001 * MS);
     levels(&mut app, 40);
-    assert_eq!(rows(render(&mut app, &px)), (155, 79));
+    assert_eq!(bands(&mut app, &px), [(155, 7), (211, 23)]);
 }
 
 #[test]
@@ -169,21 +174,55 @@ fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
     assert!(out[..36].iter().all(|&b| b <= 36), "art under the meter is darkened to 1/8");
 }
 
-/// Blitting only each frame's damage rows keeps the glass equal to the
-/// framebuffer through level changes, dropouts and progress ticks.
-#[test]
-fn damage_only_blits_never_leave_stale_meter_rows_on_the_glass() {
-    let px = art_px();
-    let mut app = view(true, 2);
-    let mut glass = vec![0u16; W * 240];
-    for step in 0..600u64 {
-        app.tick(step * 50 * MS);
-        if (step / 37) % 3 != 2 {
-            levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+/// What `main.c` puts on the glass for rows `y..y + h` of the last frame, as
+/// three bytes per pixel: art rows through the 18-bit compositor, the rest
+/// from the framebuffer.
+fn blit(app: &App, px: &[u16], glass: &mut [u8], y: usize, h: usize) {
+    let art = IdleArt { pixels: ArtPixels::Rgb565(px), w: 320, h: 240, generation: 1 };
+    let (art_top, art_rows) = app.idle_art_rows().map_or((0, 0), |(t, n)| (t as usize, n as usize));
+    for row in y..y + h {
+        let out = &mut glass[row * W * 3..(row + 1) * W * 3];
+        if (art_top..art_top + art_rows).contains(&row) {
+            assert_eq!(app.compose_art_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
+        } else {
+            for (out, &p) in out.chunks_exact_mut(3).zip(&app.framebuffer_raw()[row * W..(row + 1) * W]) {
+                let [hi, lo] = p.to_be_bytes();
+                out.copy_from_slice(&[hi, lo, 0]);
+            }
         }
-        let (top, height) = rows(render(&mut app, &px));
-        let at = usize::try_from(top).unwrap() * W..(usize::try_from(top).unwrap() + height as usize) * W;
-        glass[at.clone()].copy_from_slice(&app.framebuffer_raw()[at]);
-        assert!(glass == app.framebuffer_raw(), "step {step}");
+    }
+}
+
+/// Blitting only each frame's damage bands leaves the glass bit-identical to a
+/// full repaint of the same state, through level changes, dropouts and
+/// progress ticks, with the art in the framebuffer and composed at blit time.
+#[test]
+fn partial_bands_compose_bit_identically_to_a_full_frame() {
+    let px = art_px();
+    for art666 in [false, true] {
+        let mut app = view(true, 2);
+        app.set_panel_art666(art666);
+        let mut glass = vec![0u8; W * 240 * 3];
+        let mut two_band_frames = 0;
+        for step in 0..600u64 {
+            app.tick(step * 50 * MS);
+            if (step / 37) % 3 != 2 {
+                levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+            }
+            let damage = bands(&mut app, &px);
+            two_band_frames += usize::from(damage.len() == 2);
+            for (top, height) in damage {
+                blit(&app, &px, &mut glass, usize::try_from(top).unwrap(), height as usize);
+            }
+            let partial_fb = app.framebuffer_raw().to_vec();
+
+            app.idle_view_keys = None;
+            assert_eq!(bands(&mut app, &px), [(0, 240)]);
+            assert!(partial_fb == app.framebuffer_raw(), "art666 {art666} step {step}: framebuffer");
+            let mut full = vec![0u8; W * 240 * 3];
+            blit(&app, &px, &mut full, 0, 240);
+            assert!(glass == full, "art666 {art666} step {step}: glass");
+        }
+        assert!(two_band_frames > 0, "the run never exercised two bands");
     }
 }

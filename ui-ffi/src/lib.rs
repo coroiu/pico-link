@@ -54,6 +54,7 @@ use alloc::vec::Vec;
 use embedded_alloc::LlffHeap as Heap;
 use pico_link_core::render::art_layer::{ArtFormat, ArtPixels};
 use pico_link_core::app::{VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable};
+use pico_link_core::render::damage::MAX_DAMAGE_RECTS;
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
@@ -401,12 +402,8 @@ pub struct PlUi {
     /// -- `PlRenderOut.rects` borrows this, so it must outlive the call and
     /// live somewhere with the same lifetime contract as the framebuffer
     /// pointer (valid until the next `pl_ui_input`/`pl_ui_tick`/
-    /// `pl_ui_render*`). Phase 1 (`pico-link-7h5.6`) only ever needs one
-    /// slot -- `App::render` reports a single bounding `Rectangle` -- but
-    /// this is a fixed-size array rather than a scalar field so a future
-    /// core-side move to multiple damage rects (design section 5) only
-    /// grows how many of these slots get filled, not the FFI shape.
-    last_damage_rects: [PlDamageRect; 1],
+    /// `pl_ui_render*`).
+    last_damage_rects: [PlDamageRect; MAX_DAMAGE_RECTS],
     /// The last [`pico_link_core::dsp::Program`] handed to C by
     /// [`pl_ui_take_dsp_program`], if any -- the "newest wins, pull only
     /// on change" seqlock-style state design sec 3.2 describes ("the
@@ -526,7 +523,7 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len:
         input_since_last_tick: false,
         volume_wake_since_last_tick: false,
         malformed_tag_count: 0,
-        last_damage_rects: [PlDamageRect { x: 0, y: 0, w: 0, h: 0 }; 1],
+        last_damage_rects: [PlDamageRect { x: 0, y: 0, w: 0, h: 0 }; MAX_DAMAGE_RECTS],
         last_dsp_program: None,
         last_mic_boost: None,
         last_library_rev: core::cell::Cell::new(0),
@@ -1059,8 +1056,8 @@ pub struct PlDamageRect {
 /// mismatch degrades to slow-and-correct, never fast-and-wrong (design doc
 /// section 6).
 ///
-/// Version 2 appended `art_y`/`art_h`.
-pub const PL_RENDER_ABI_VERSION: u32 = 2;
+/// Version 2 appended `art_y`/`art_h`. Version 3: `rect_count` may exceed 1.
+pub const PL_RENDER_ABI_VERSION: u32 = 3;
 
 /// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
 /// windows mixed with 16-bit ones on one frame.
@@ -1078,6 +1075,9 @@ pub const PL_ART_FORMAT_RGB888: u8 = 2;
 /// always points at the **whole** framebuffer -- `rects` narrows which part
 /// of it is worth transferring to the panel, it never repackages the pixels
 /// themselves.
+///
+/// `rects` holds `rect_count` (at most 4) damaged rects, top to bottom, no two
+/// sharing a row; C must send every one of them.
 ///
 /// `rect_count == 0` means "nothing to paint this frame" and C must not
 /// blit at all. In practice this is reachable only if C calls
@@ -1116,7 +1116,7 @@ pub struct PlRenderOut {
 /// (pico-link-vxc). This function is what clears the dirty flag
 /// [`pl_ui_dirty`] reports, so C must not call this while the panel is
 /// blanked (it would clear dirty for a frame nobody saw). Additionally
-/// reports the frame damage rect via `out`.
+/// reports the frame damage rects via `out`.
 ///
 /// Writes `*out` unconditionally when `ui` and `out` are both non-null:
 /// on a null `ui`, `out->version` is still set to [`PL_RENDER_ABI_VERSION`]
@@ -1125,7 +1125,7 @@ pub struct PlRenderOut {
 /// at all) if `out` itself is null.
 ///
 /// `out->rect_count` is `0` when the just-rendered frame changed nothing
-/// visible (`App::render`'s reported damage rect was empty) -- C must treat
+/// visible (`App::render`'s reported damage was empty) -- C must treat
 /// that as "do not blit," matching [`pl_ui_dirty`]'s gating contract.
 ///
 /// # Safety
@@ -1170,19 +1170,16 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     // framebuffer size.
     let stride = u16::try_from(output.width()).unwrap_or(u16::MAX);
     let raw = output.as_raw_u16();
-    let damage = output.damage;
-
-    let rect_count = if damage.size.width == 0 || damage.size.height == 0 {
-        0u16
-    } else {
-        ui.last_damage_rects[0] = PlDamageRect {
-            x: u16::try_from(damage.top_left.x).unwrap_or(0),
-            y: u16::try_from(damage.top_left.y).unwrap_or(0),
-            w: u16::try_from(damage.size.width).unwrap_or(u16::MAX),
-            h: u16::try_from(damage.size.height).unwrap_or(u16::MAX),
+    let rects = output.damage.rects();
+    for (slot, rect) in ui.last_damage_rects.iter_mut().zip(rects) {
+        *slot = PlDamageRect {
+            x: u16::try_from(rect.top_left.x).unwrap_or(0),
+            y: u16::try_from(rect.top_left.y).unwrap_or(0),
+            w: u16::try_from(rect.size.width).unwrap_or(u16::MAX),
+            h: u16::try_from(rect.size.height).unwrap_or(u16::MAX),
         };
-        1u16
-    };
+    }
+    let rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
     let px = raw.as_ptr();
     let px_len = raw.len();
     let (art_y, art_h) = ui.app.idle_art_rows().unwrap_or((0, 0));
@@ -8203,7 +8200,7 @@ mod tests {
             assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "content stays rendered");
             assert_eq!(pl_ui_backlight_permille(ui), 300, "VIEW BRIGHT default");
             let out = (*ui).app.render();
-            assert!(out.damage.size.width > 0, "the first view frame paints");
+            assert!(!out.damage.rects().is_empty(), "the first view frame paints");
 
             // A track change changes content only: no wake, no brightness change.
             assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
@@ -8315,7 +8312,7 @@ mod tests {
     }
 
     // --- Bead pico-link-murp: a faithful model of firmware/src/main.c's
-    // blit gating (display_on && (dirty || forced), band blit of rects[0],
+    // blit gating (display_on && (dirty || forced), band blit of every rect,
     // nothing reaches the panel while Off). `panel` is what the glass shows. ---
 
     const PW: usize = 240;
@@ -8346,9 +8343,9 @@ mod tests {
                 if display_on && pl_ui_dirty(self.ui) {
                     let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
                     pl_ui_render_ex(self.ui, &mut out);
-                    if out.rect_count > 0 {
-                        let r = &*out.rects;
-                        let px = core::slice::from_raw_parts(out.px, out.px_len);
+                    let px = core::slice::from_raw_parts(out.px, out.px_len);
+                    for i in 0..usize::from(out.rect_count) {
+                        let r = &*out.rects.add(i);
                         let (y, h) = (r.y as usize, r.h as usize);
                         self.panel[y * PW..(y + h) * PW].copy_from_slice(&px[y * PW..(y + h) * PW]);
                         self.blits.push((r.y, r.h, h == PW));
@@ -8639,6 +8636,26 @@ mod tests {
     }
 
     #[test]
+    fn a_meter_and_progress_frame_crosses_the_seam_as_two_rects() {
+        unsafe {
+            let ui = new_ui_240();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { level_meter: true, ..Default::default() });
+            tick_in_view(ui, 1);
+            render_out(ui);
+            // Not tick_in_view: pl_ui_tick would drop and retake the view.
+            (*ui).app.tick(3 * SEC);
+            (*ui).app.handle_event(pico_link_core::Event::LevelsChanged { peak_l: 200, peak_r: 200, rms_l: 200, rms_r: 200 });
+            let out = render_out(ui);
+            assert_eq!(out.rect_count, 2);
+            let rows: Vec<_> = (0..2).map(|i| &*out.rects.add(i)).map(|r| (r.x, r.y, r.w, r.h)).collect();
+            assert_eq!(rows, [(0, 155, 240, 7), (0, 211, 240, 23)]);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
     fn without_the_capability_art_stays_in_the_framebuffer() {
         let mut buf = art_buf();
         let mut rows = vec![0x55u8; 240 * 3];
@@ -8646,7 +8663,7 @@ mod tests {
             unsafe {
                 let ui = ui_with_split_art(&mut buf, caps);
                 let out = render_out(ui);
-                assert_eq!((out.version, out.art_y, out.art_h), (2, 0, 0));
+                assert_eq!((out.version, out.art_y, out.art_h), (PL_RENDER_ABI_VERSION, 0, 0));
                 assert_eq!(*out.px.add(12 * 240 + 40), ART_PX);
                 assert_eq!(pl_ui_compose_rows666(ui, 12, 1, rows.as_mut_ptr(), rows.len()), 0);
                 assert!(rows.iter().all(|&b| b == 0x55));

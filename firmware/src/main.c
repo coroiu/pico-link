@@ -119,8 +119,11 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
         st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.above.y, PANEL_WIDTH, band.above.h);
     }
     if (!PL_BOARD_LCD_ART666 || band.art.h == 0) {
-        // Without the capability art_h is always 0, so nothing is below either;
-        // the constant also lets the linker drop the 18-bit path and strips.
+        // A band wholly under the art rows is all `below`. The constant lets
+        // the linker drop the 18-bit path and strips.
+        if (band.below.h != 0) {
+            st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
+        }
         return;
     }
     st7789_blit666_stats_t stats;
@@ -1040,23 +1043,26 @@ int main(void) {
                     // source pixels stay contiguous (fb + y*stride, count
                     // h*stride) and st7789_blit_rect's phase-1 assert
                     // (x==0 && w==stride) holds. Column clipping is
-                    // pico-link-7h5.11. Only rects[0] is read: core reports
-                    // exactly one bounding rect in phase 1 (design doc
-                    // §5); rect_count > 0 here is therefore always 1.
-                    const struct PlDamageRect *rect = &render_out.rects[0];
+                    // pico-link-7h5.11. Core sends rect_count (<= 4) bands that
+                    // share no rows; each is blitted in turn.
+                    //
                     // ui_tick()/pl_ui_render_ex() must not be called again
                     // until this DMA completes (ui_blit_band blocks
                     // until it does) -- Rust can never write while DMA
                     // reads, per the M1b design's no-tearing, no-double-
                     // buffering contract.
-                    if (ui_log_next_blit) {
-                        ui_log_next_blit = false;
-                        const pl_art_band_t band =
-                            pl_art_band_split(rect->y, rect->h, render_out.art_y, render_out.art_h, PANEL_HEIGHT);
-                        pl_log("ui: blit1 y=%u h=%u bytes=%lu\r\n", (unsigned)rect->y, (unsigned)rect->h,
-                               (unsigned long)(2u * rect->h + band.art.h) * (unsigned long)PANEL_WIDTH);
+                    const bool log_blit = ui_log_next_blit;
+                    ui_log_next_blit = false;
+                    for (uint16_t i = 0; i < render_out.rect_count; i++) {
+                        const struct PlDamageRect *rect = &render_out.rects[i];
+                        if (log_blit) {
+                            const pl_art_band_t band = pl_art_band_split(rect->y, rect->h, render_out.art_y,
+                                                                         render_out.art_h, PANEL_HEIGHT);
+                            pl_log("ui: blit1 y=%u h=%u bytes=%lu\r\n", (unsigned)rect->y, (unsigned)rect->h,
+                                   (unsigned long)(2u * rect->h + band.art.h) * (unsigned long)PANEL_WIDTH);
+                        }
+                        ui_blit_band(ui, &render_out, rect->y, rect->h);
                     }
-                    ui_blit_band(ui, &render_out, rect->y, rect->h);
                     blit_happened = true;
                 }
             }

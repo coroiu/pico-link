@@ -761,11 +761,11 @@ mod tests {
         let whole_frame = Rectangle::new(Point::zero(), output.size());
 
         assert_ne!(
-            output.damage, whole_frame,
+            output.damage.bounding(), whole_frame,
             "a paired-device rename must not force the whole frame to repaint -- Devices is being rebuilt, not kept live"
         );
         assert!(
-            output.damage.top_left.y >= i32::try_from(crate::render::chrome::TITLE_BAR_HEIGHT).expect("TITLE_BAR_HEIGHT is a small constant, fits in i32"),
+            output.damage.bounding().top_left.y >= i32::try_from(crate::render::chrome::TITLE_BAR_HEIGHT).expect("TITLE_BAR_HEIGHT is a small constant, fits in i32"),
             "the title bar must not repaint on a Devices content change: damage={:?}",
             output.damage
         );
@@ -793,7 +793,7 @@ mod tests {
         // `TEXT_PRIMARY` -- confirm some non-background ink is present in
         // the damaged region rather than asserting a specific glyph.
         assert!(
-            output.pixels().any(|p| p.0.y >= output.damage.top_left.y && p.1 != palette::BACKGROUND),
+            output.pixels().any(|p| p.0.y >= output.damage.bounding().top_left.y && p.1 != palette::BACKGROUND),
             "the renamed row must actually repaint something inside the damaged region"
         );
     }
