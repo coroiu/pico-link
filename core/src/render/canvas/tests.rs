@@ -7,7 +7,7 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::Pixel;
 
 use super::Canvas;
-use crate::render::backdrop::{Backdrop, Compositor, KEY_FIELD};
+use crate::render::backdrop::{Backdrop, Compositor, Resolve, KEY_FIELD};
 use crate::render::framebuffer::FrameBuffer565;
 use crate::render::theme;
 
@@ -60,7 +60,7 @@ fn clear_writes_the_ground_inside_the_clip() {
     assert_eq!(fb.pixel(Point::new(3, 2)), Rgb565::BLACK);
 
     let backdrop = Backdrop::house(16, 16);
-    let comp = Compositor { backdrop: &backdrop, art: None };
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     Canvas::new(&mut fb, &comp).with_clip(rect(0, 0, 4, 4), |c| c.clear(rect(0, 0, 16, 16)));
     assert_eq!(fb.as_raw_u16().iter().filter(|&&v| v == KEY_FIELD).count(), 16);
 }
@@ -75,7 +75,7 @@ fn text_over_art_blends_as_it_would_over_the_composed_art() {
     let placement = ArtPlacement { x: 0, y: 0, w: 64, h: 64, keep: KeepProfile::Full, frame: TileFrame::SQUARE }.with_scrim(20..64, 930, [6, 6, 8]);
     let layer = ArtLayer::new(placement, &IdleArt { pixels: ArtPixels::Rgb565(&px), w: 64, h: 64, generation: 1 }).unwrap();
     for backdrop in [Backdrop::house(64, 64), Backdrop::flat(theme::BACKGROUND)] {
-        let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
+        let comp = Compositor { backdrop: &backdrop, art: Some(layer), resolve: Resolve::Keys };
         let blend = |c: &mut Canvas<'_>| {
             for y in 0..64 {
                 for x in 0..64 {

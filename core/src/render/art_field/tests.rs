@@ -69,7 +69,7 @@ fn brightest_shown(field: &ArtField, side: u32, px: &[u8], w: u32) -> (f64, f64)
     )
     .unwrap();
     let backdrop = crate::render::backdrop::Backdrop::field(field.clone());
-    let comp = crate::render::backdrop::Compositor { backdrop: &backdrop, art: Some(layer) };
+    let comp = crate::render::backdrop::Compositor { backdrop: &backdrop, art: Some(layer), resolve: crate::render::backdrop::Resolve::Keys };
     let ui = vec![ART_KEY; (w * H) as usize];
     let mut out = vec![0u8; ui.len() * 3];
     assert_eq!(comp.compose_rows666(&ui, w, 0, H, &mut out), out.len());

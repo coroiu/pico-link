@@ -4,7 +4,7 @@ use alloc::vec;
 
 use crate::np_settings::NowPlayingSettings;
 use crate::render::art_layer::ArtPixels;
-use crate::render::backdrop::{is_key, Compositor, THUMB_SIDE};
+use crate::render::backdrop::{is_key, Compositor, Resolve, THUMB_SIDE};
 use crate::render::idle_view::IdleArt;
 use crate::render::{ButtonLabel, Verb};
 
@@ -464,7 +464,7 @@ fn blit(app: &App, glass: &mut [u8], top: usize, rows: usize) {
 fn check_keys(app: &App, name: &str) {
     let (width, height) = (app.framebuffer.width(), app.framebuffer.height());
     let keyed = app.framebuffer_raw().to_vec();
-    let compositor = Compositor { backdrop: app.backdrop(), art: None };
+    let compositor = Compositor { backdrop: app.backdrop(), art: None, resolve: Resolve::Keys };
     let mut composed = keyed.clone();
     compositor.compose_565(&mut composed, width, 0, height);
     assert!(keyed.iter().any(|&v| is_key(v)), "{name}: no key at all, so nothing was proven");
@@ -477,6 +477,50 @@ fn check_keys(app: &App, name: &str) {
             assert_eq!(compositor.sample565(x, y, before), after, "{name}: sampler differs at {x},{y}");
         } else {
             assert_eq!(before, after);
+        }
+    }
+}
+
+/// A 565 panel's frames, resolved in place, are pixel for pixel the keyed
+/// frames of the 18-bit path put through the 565 compose.
+#[allow(clippy::cast_possible_truncation)] // test levels
+#[test]
+fn in_place_frames_equal_composed_keyed_frames() {
+    let cover = cover_pixels();
+    let steps = [
+        NavIntent::Down,
+        NavIntent::Down,
+        NavIntent::JumpBy(4),
+        NavIntent::Up,
+        NavIntent::JumpBy(-20),
+        NavIntent::Right,
+        NavIntent::Select,
+        NavIntent::Down,
+        NavIntent::ShortcutY,
+        NavIntent::ShortcutX,
+        NavIntent::Back,
+    ];
+    for (name, build, _) in freshness_cases() {
+        for (ground, art) in [("house", None), ("cover", Some(cover.as_slice()))] {
+            let (mut in_place, mut keyed) = (over_field(build, false), over_field(build, true));
+            let mut now = 2;
+            for (index, intent) in core::iter::once(None).chain(steps.iter().copied().map(Some)).enumerate() {
+                now += 400_000;
+                let level = (index * 17 % 90) as u8;
+                for app in [&mut in_place, &mut keyed] {
+                    if let Some(intent) = intent {
+                        app.handle_input(vec![intent]);
+                    }
+                    app.tick(now);
+                    app.handle_event(Event::LevelsChanged { peak_l: level, peak_r: level / 2, rms_l: level / 2, rms_r: level / 4 });
+                    render_over_field(app, art);
+                }
+                let width = keyed.framebuffer.width();
+                let mut composed = keyed.framebuffer_raw().to_vec();
+                Compositor { backdrop: keyed.backdrop(), art: None, resolve: Resolve::Keys }.compose_565(&mut composed, width, 0, keyed.framebuffer.height());
+                let differs = in_place.framebuffer_raw().iter().zip(&composed).position(|(a, b)| a != b).map(|i| (i as u32 % width, i as u32 / width));
+                assert_eq!(differs, None, "{name}, {ground}, step {index}");
+            }
         }
     }
 }

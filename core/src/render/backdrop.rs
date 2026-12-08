@@ -7,6 +7,14 @@
 //! [`Compositor`] resolves them into a 565 framebuffer or into 666 panel rows,
 //! and [`Compositor::sample565`] returns, for one pixel, exactly what the 565
 //! resolve writes there, so anti-aliased edges can blend against a key.
+//!
+//! A 565 panel's navigator frames need no keys ([`Resolve::InPlace`]): the
+//! framebuffer is written with the ground when it is cleared, and what is
+//! painted over it reads the pixel itself.
+//!
+//! The row loops here do not saturate or test for keys: the field's brightness
+//! cap keeps every channel, lifted or not, below the top of its range (see the
+//! `no_field_value_needs_clamping` test).
 
 // Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
 #![allow(clippy::many_single_char_names)]
@@ -122,15 +130,39 @@ impl Lift {
         unkey(((near(mix[0], 31) << 11) | (near(mix[1], 63) << 5) | near(mix[2], 31)) as u16)
     }
 
+    /// The constants of [`Self::over11`]: the weight kept of the field, and
+    /// the tint's rounded share per channel.
+    #[inline]
+    fn terms(self) -> (u32, [u32; 3]) {
+        let (tint, permille) = self.tint();
+        let alpha = (permille << 16) / 1000;
+        let [r, g, b] = tint;
+        let add = |t: u8| (u32::from(t) << 3) * alpha + (1 << 15);
+        ((1 << 16) - alpha, [add(r), add(g), add(b)])
+    }
+
     /// The lift of a field value at 11-bit precision. Written out per
     /// channel: it runs per pixel.
     #[inline]
     fn over11(self, [r, g, b]: [u32; 3]) -> [u32; 3] {
-        let ([tr, tg, tb], permille) = self.tint();
-        let alpha = (permille << 16) / 1000;
-        let mix = |q: u32, t: u8| (q * ((1 << 16) - alpha) + (u32::from(t) << 3) * alpha + (1 << 15)) >> 16;
-        [mix(r, tr), mix(g, tg), mix(b, tb)]
+        let (keep, [ar, ag, ab]) = self.terms();
+        [(r * keep + ar) >> 16, (g * keep + ag) >> 16, (b * keep + ab) >> 16]
     }
+}
+
+/// A row's dither thresholds, shifted to be added to a 13-bit-fraction field
+/// accumulator: `[0]` for a 5-bit channel, `[1]` for a 6-bit one.
+#[inline]
+fn thresholds13(y: u32) -> [[u32; 2]; DITHER_SIDE] {
+    let row = dither_row(y);
+    core::array::from_fn(|i| [u32::from(row[i] >> 2) << 13, u32::from(row[i] >> 3) << 13])
+}
+
+/// [`quantise11`] to 565 straight from the accumulators, without the clamp:
+/// the field's cap keeps every channel inside its range.
+#[inline]
+fn pack13(r: u32, g: u32, b: u32, [t5, t6]: [u32; 2]) -> u16 {
+    ((((r + t5) >> 8) & 0xF800) | (((g + t6) >> 13) & 0x07E0) | ((b + t5) >> 19)) as u16
 }
 
 /// What a field value `q` (11-bit) becomes under `key`.
@@ -206,6 +238,61 @@ impl GroundRef<'_> {
         }
     }
 
+    /// Writes the bare ground into columns `x0..x1` of `row`, the whole panel
+    /// row `y`: what [`Self::resolve565`] makes of [`KEY_FIELD`] there.
+    #[inline]
+    pub(super) fn fill_row565(self, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+        match self {
+            Self::Flat(flat) => row[x0 as usize..x1 as usize].fill(flat565(flat, KEY_FIELD)),
+            Self::Field(field) => {
+                let thresholds = thresholds13(y);
+                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
+                    for (phase, o) in (x as usize..).zip(&mut row[x as usize..(x + len) as usize]) {
+                        *o = pack13(r, g, b, thresholds[phase % DITHER_SIDE]);
+                        r = r.wrapping_add(dr);
+                        g = g.wrapping_add(dg);
+                        b = b.wrapping_add(db);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Applies `lift` to columns `x0..x1` of the already resolved `row`, the
+    /// whole panel row `y`, of a field ground. A pixel still holding the bare
+    /// ground is lifted at the field's precision, as its lift key would have
+    /// been; anything else takes [`Lift::over`]. A flat ground only does the
+    /// latter.
+    #[inline]
+    pub(super) fn lift_row565(self, y: u32, x0: u32, x1: u32, lift: Lift, row: &mut [u16]) {
+        match self {
+            Self::Flat(_) => {
+                for o in &mut row[x0 as usize..x1 as usize] {
+                    *o = lift.over(*o);
+                }
+            }
+            Self::Field(field) => {
+                let thresholds = thresholds13(y);
+                let (keep, [ar, ag, ab]) = lift.terms();
+                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
+                    for (phase, o) in (x as usize..).zip(&mut row[x as usize..(x + len) as usize]) {
+                        let t = thresholds[phase % DITHER_SIDE];
+                        *o = if *o == pack13(r, g, b, t) {
+                            // The lifted 11-bit value back on the accumulators' scale.
+                            let raised = |v: u32, add: u32| (((v >> 13) * keep + add) >> 16) << 13;
+                            pack13(raised(r, ar), raised(g, ag), raised(b, ab), t)
+                        } else {
+                            lift.over(*o)
+                        };
+                        r = r.wrapping_add(dr);
+                        g = g.wrapping_add(dg);
+                        b = b.wrapping_add(db);
+                    }
+                });
+            }
+        }
+    }
+
     /// [`Self::resolve565`] into 3-byte panel pixels; `ui` and `out` are the
     /// whole row.
     #[inline]
@@ -219,14 +306,25 @@ impl GroundRef<'_> {
                 }
             }
             Self::Field(field) => {
-                let thresholds = dither_row(y);
-                field.for_row(y, x0, x1, |x, q| {
-                    let x = x as usize;
-                    if is_key(ui[x]) {
-                        let t = thresholds[x % DITHER_SIDE];
-                        for (o, c) in out[3 * x..3 * x + 3].iter_mut().zip(keyed(q, ui[x])) {
-                            *o = (quantise11(c, 6, t) << 2) as u8;
+                let thresholds = thresholds13(y);
+                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
+                    let (from, to) = (x as usize, (x + len) as usize);
+                    for (phase, (&key, o)) in (from..).zip(ui[from..to].iter().zip(out[3 * from..3 * to].chunks_exact_mut(3))) {
+                        if is_key(key) {
+                            let [_, t] = thresholds[phase % DITHER_SIDE];
+                            // Bare field is nearly every key pixel.
+                            let [vr, vg, vb] = if key == KEY_FIELD {
+                                [r, g, b]
+                            } else {
+                                keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13)
+                            };
+                            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
+                            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
+                            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
                         }
+                        r = r.wrapping_add(dr);
+                        g = g.wrapping_add(dg);
+                        b = b.wrapping_add(db);
                     }
                 });
             }
@@ -378,11 +476,23 @@ fn rgb8_at(pixels: ArtPixels<'_>, i: usize) -> [u32; 3] {
     }
 }
 
+/// When a frame's ground reaches the pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolve {
+    /// As it is painted: the framebuffer never holds a key. For a 565 panel
+    /// with no art layer.
+    InPlace,
+    /// Afterwards: clearing and lifting write keys, resolved by
+    /// [`Compositor::compose_565`] or at blit time.
+    Keys,
+}
+
 /// One frame's compositor: the backdrop, plus the art layer when one shows.
 #[derive(Debug, Clone, Copy)]
 pub struct Compositor<'a> {
     pub backdrop: &'a Backdrop,
     pub art: Option<ArtLayer<'a>>,
+    pub resolve: Resolve,
 }
 
 impl Compositor<'_> {
@@ -430,6 +540,28 @@ impl Compositor<'_> {
             }
         }
         ground.sample565(x, y, dst)
+    }
+
+    /// Whether clearing and lifting write concrete field pixels.
+    #[inline]
+    pub(super) fn field_in_place(&self) -> bool {
+        self.resolve == Resolve::InPlace && self.art.is_none() && matches!(self.backdrop.ground, Ground::Field(_))
+    }
+
+    /// The ground at (`x`, `y`) under `key`, never the art.
+    #[inline]
+    pub(super) fn ground565(&self, x: u32, y: u32, key: u16) -> u16 {
+        self.backdrop.ground_ref().sample565(x, y, key)
+    }
+
+    /// [`GroundRef::fill_row565`] of this backdrop.
+    pub(super) fn fill_row565(&self, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+        self.backdrop.ground_ref().fill_row565(y, x0, x1, row);
+    }
+
+    /// [`GroundRef::lift_row565`] of this backdrop.
+    pub(super) fn lift_row565(&self, y: u32, x0: u32, x1: u32, lift: Lift, row: &mut [u16]) {
+        self.backdrop.ground_ref().lift_row565(y, x0, x1, lift, row);
     }
 }
 

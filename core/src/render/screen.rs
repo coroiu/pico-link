@@ -21,7 +21,9 @@ use crate::panel::Button;
 
 use crate::platform::Instant;
 
-use super::backdrop::{Backdrop, Compositor};
+#[cfg(test)]
+use super::backdrop::{Backdrop, Resolve};
+use super::backdrop::Compositor;
 use super::canvas::Canvas;
 use super::chrome::ChromeLayout;
 use super::ctx::RenderCtx;
@@ -434,7 +436,7 @@ impl Screen {
         trail: Trail<'_>,
         ctx: &RenderCtx,
         force_full_damage: bool,
-        backdrop: &Backdrop,
+        compositor: &Compositor<'_>,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
         let contribution = self.chrome_contribution(ctx);
@@ -517,8 +519,7 @@ impl Screen {
         }
 
         // --- Step 6: clip to the bands and clear them to the ground. ---
-        let compositor = Compositor { backdrop, art: None };
-        let target = &mut Canvas::banded(target, &compositor, &damage);
+        let target = &mut Canvas::banded(target, compositor, &damage);
         for &band in damage.rects() {
             target.clear(band);
         }
@@ -552,7 +553,9 @@ impl Screen {
         force_full_damage: bool,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
-        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &Backdrop::flat(theme::BACKGROUND), target)
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
+        let compositor = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
+        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &compositor, target)
     }
 }
 

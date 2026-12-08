@@ -5,7 +5,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use super::{blend_over, paint_pixel, widen, Filled, Paint, Shape, Stroked, FULL};
 use crate::render::art_layer::ArtPixels;
-use crate::render::backdrop::{is_key, unkey, Backdrop, Compositor, Lift, KEY_FIELD, THUMB_SIDE};
+use crate::render::backdrop::{is_key, unkey, Backdrop, Compositor, Lift, Resolve, KEY_FIELD, THUMB_SIDE};
 use crate::render::canvas::Canvas;
 use crate::render::damage::Damage;
 use crate::render::framebuffer::FrameBuffer565;
@@ -51,7 +51,7 @@ fn backdrops() -> [Backdrop; 2] {
 
 /// One frame over `bands`: clear, paint, then the 565 compose.
 fn frame(fb: &mut FrameBuffer565, backdrop: &Backdrop, bands: &Damage) {
-    let comp = Compositor { backdrop, art: None };
+    let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
     let c = &mut Canvas::banded(fb, &comp, bands);
     for &band in bands.rects() {
         c.clear(band);
@@ -67,7 +67,7 @@ fn frame(fb: &mut FrameBuffer565, backdrop: &Backdrop, bands: &Damage) {
 #[test]
 fn ink_over_keys_equals_ink_over_the_composed_ground() {
     for backdrop in backdrops() {
-        let comp = Compositor { backdrop: &backdrop, art: None };
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
         let scene = |compose_first: bool| {
             let mut fb = FrameBuffer565::new(W, H);
             {
@@ -107,7 +107,7 @@ fn a_banded_repaint_equals_a_full_one_and_leaves_the_rest_alone() {
 #[test]
 fn nothing_outside_the_clip_is_touched() {
     let backdrop = Backdrop::house(W, H);
-    let comp = Compositor { backdrop: &backdrop, art: None };
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let mut fb = FrameBuffer565::new(W, H);
     let band = rect(0, 24, W, 8);
     Canvas::new(&mut fb, &comp).with_clip(band, |c| {
@@ -122,7 +122,7 @@ fn nothing_outside_the_clip_is_touched() {
 #[test]
 fn a_lift_keys_bare_field_rounds_its_corners_and_never_stacks() {
     let backdrop = Backdrop::house(W, H);
-    let comp = Compositor { backdrop: &backdrop, art: None };
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let mut fb = FrameBuffer565::new(W, H);
     let c = &mut Canvas::new(&mut fb, &comp);
     c.clear(whole());
@@ -142,7 +142,7 @@ fn a_lift_keys_bare_field_rounds_its_corners_and_never_stacks() {
 #[test]
 fn a_flat_ground_never_leaves_a_key() {
     let backdrop = &backdrops()[1];
-    let comp = Compositor { backdrop, art: None };
+    let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
     let mut fb = FrameBuffer565::new(W, H);
     let c = &mut Canvas::new(&mut fb, &comp);
     c.clear(whole());
@@ -180,7 +180,7 @@ fn the_backdrops_thumbnail_can_be_drawn_on_the_same_canvas() {
     let px = alloc::vec![0x07E0u16; 80 * 80];
     let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: 80, h: 80, generation: 1 };
     let backdrop = Backdrop::cover(&art, 1, W, THUMB_SIDE).with_thumbnail(&art);
-    let comp = Compositor { backdrop: &backdrop, art: None };
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let mut fb = FrameBuffer565::new(W, THUMB_SIDE);
     let c = &mut Canvas::new(&mut fb, &comp);
     let thumbnail = c.thumbnail().expect("built with one");
@@ -279,7 +279,7 @@ fn painted_shapes_equal_the_per_pixel_ones_wherever_clipped() {
     let mut kinds = alloc::vec![Kind::Image, Kind::Fill(Paint::Ink(INK)), Kind::Fill(Paint::Lift(Lift::Panel))];
     kinds.extend([8, 16, 18, 24, 40, 48].map(Kind::Stroke));
     for backdrop in backdrops() {
-        let comp = Compositor { backdrop: &backdrop, art: None };
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
         for clip in &clips {
             for (x, y, w, h) in places {
                 let r = rect(x, y, w, h);
@@ -302,6 +302,80 @@ fn painted_shapes_equal_the_per_pixel_ones_wherever_clipped() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Everything the in-place path treats differently: lifts over the bare
+/// ground, over each other, over ink, hanging off the panel, and odd sizes.
+fn awkward(c: &mut Canvas<'_>) {
+    lifts(c);
+    ink(c);
+    c.fill_rrect(rect(20, 10, 50, 30), 96, Paint::Lift(Lift::Dialog));
+    c.fill_rrect(rect(-7, 30, 31, 41), 200, Paint::Lift(Lift::Panel));
+    c.fill_rrect(rect(77, -3, 40, 9), 72, Paint::Lift(Lift::Alert));
+    for (i, side) in (1..8).enumerate() {
+        c.fill_rrect(rect(2 + 11 * i as i32, 50, side, side), 255, Paint::Lift(Lift::Selected));
+    }
+    c.fill_rrect(rect(0, 58, W, 6), 0, Paint::Lift(Lift::Panel));
+    face(Role::Body).draw(c, "over lifts", Point::new(2, 62), Anchor::LeftBaseline, INK);
+}
+
+#[test]
+fn painting_in_place_equals_keys_then_compose() {
+    for backdrop in backdrops() {
+        for band in [whole(), rect(0, 7, W, 29), rect(0, 33, W, 31)] {
+            let render = |resolve: Resolve| {
+                let mut fb = FrameBuffer565::new(W, H);
+                let comp = Compositor { backdrop: &backdrop, art: None, resolve };
+                {
+                    let c = &mut Canvas::banded(&mut fb, &comp, &Damage::from(band));
+                    c.clear(band);
+                    awkward(c);
+                }
+                if resolve == Resolve::Keys {
+                    let top = band.top_left.y as u32;
+                    comp.compose_565(fb.as_raw_u16_mut(), W, top, top + band.size.height);
+                }
+                fb.as_raw_u16().to_vec()
+            };
+            let in_place = render(Resolve::InPlace);
+            assert!(!in_place.iter().any(|&v| is_key(v)), "a key in an in-place frame");
+            let keyed = render(Resolve::Keys);
+            let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
+            let mut excepted = 0;
+            for (i, (&a, &b)) in in_place.iter().zip(&keyed).enumerate() {
+                let (x, y) = (i as u32 % W, i as u32 / W);
+                if a != b {
+                    // The exception below: a faint corner of an earlier lift
+                    // rounded back to the ground, then lifted again.
+                    assert!(Lift::ALL.iter().any(|l| a == comp.ground565(x, y, l.key())), "band {band:?} at {x},{y}: {a:#06x} {b:#06x}");
+                    excepted += 1;
+                }
+            }
+            assert!(excepted <= 8, "band {band:?}: {excepted} pixels differ");
+        }
+    }
+}
+
+/// The one place the two paths can differ: a painted pixel that happens to
+/// hold exactly the ground's value (a faint blend that rounded back to it) is
+/// still bare ground to a later lift in place, and takes the lift at the
+/// field's precision, which is visually the same. No screen does this
+/// (`in_place_frames_equal_composed_keyed_frames`).
+#[test]
+fn in_place_a_pixel_equal_to_the_ground_counts_as_bare() {
+    let backdrop = Backdrop::house(W, H);
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
+    let mut fb = FrameBuffer565::new(W, H);
+    let c = &mut Canvas::new(&mut fb, &comp);
+    c.clear(whole());
+    // Too faint to move any channel.
+    c.fill_rrect(rect(8, 8, 16, 16), 0, Paint::Ink(Ink { rgb: [0, 0, 0], alpha: 1 }));
+    c.fill_rrect(rect(8, 8, 16, 16), 0, Paint::Lift(Lift::Panel));
+    for y in 8..24 {
+        for x in 8..24 {
+            assert_eq!(fb.as_raw_u16()[(y * W + x) as usize], comp.ground565(x, y, Lift::Panel.key()), "{x},{y}");
         }
     }
 }

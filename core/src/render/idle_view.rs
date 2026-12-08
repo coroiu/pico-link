@@ -21,7 +21,7 @@ use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
 use super::art_layer::ArtPixels;
-use super::backdrop::{Backdrop, Compositor};
+use super::backdrop::{Backdrop, Compositor, Resolve};
 use super::canvas::Canvas;
 use super::framebuffer::FrameBuffer565;
 use super::idle_bar::IdleBar;
@@ -296,7 +296,7 @@ impl IdleViewContent {
             return Ok((keys, damage));
         }
         let layer = self.usable(art, w, h);
-        let compositor = Compositor { backdrop, art: layer };
+        let compositor = Compositor { backdrop, art: layer, resolve: Resolve::Keys };
         let mut canvas = Canvas::banded(fb, &compositor, &damage);
         for band in damage.rects() {
             canvas.clear(*band);

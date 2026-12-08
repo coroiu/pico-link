@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::*;
 use crate::render::art_layer::{ArtPixels, ART_KEY};
-use crate::render::backdrop::{is_key, Backdrop, Compositor};
+use crate::render::backdrop::{is_key, Backdrop, Compositor, Resolve};
 use crate::render::framebuffer::FrameBuffer565;
 use crate::render::idle_bar::IdleBar;
 use crate::render::idle_view::{IdleCodec, IdleKeys};
@@ -284,7 +284,7 @@ fn an_18_bit_panel_keeps_keys_that_compose_to_the_565_frame() {
             assert!(keyed.as_raw_u16().contains(&ART_KEY));
             let backdrop = Backdrop::flat(theme::BACKGROUND);
             let layer = c.art_layer(w, H, Some(&a)).expect("layer");
-            Compositor { backdrop: &backdrop, art: Some(layer) }.compose_565(keyed.as_raw_u16_mut(), w, 0, H);
+            Compositor { backdrop: &backdrop, art: Some(layer), resolve: Resolve::Keys }.compose_565(keyed.as_raw_u16_mut(), w, 0, H);
             assert_eq!(keyed.as_raw_u16(), plain.as_raw_u16(), "{layout:?} {w}");
         }
     }

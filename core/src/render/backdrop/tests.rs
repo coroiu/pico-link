@@ -100,7 +100,7 @@ fn sample_equals_compose_at_every_pixel_and_no_key_survives() {
         let mut all = backdrops(w);
         all.push(Backdrop::flat(Rgb565::new(1, 2, 2)));
         for (i, backdrop) in all.iter().enumerate() {
-            let comp = Compositor { backdrop, art: None };
+            let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
             let before = ui(w);
             let mut after = before.clone();
             comp.compose_565(&mut after, w, 0, H);
@@ -129,7 +129,7 @@ fn a_666_strip_at_565_precision_equals_the_565_compose_for_ui_pixels() {
     let mut all = backdrops(w);
     all.push(Backdrop::flat(Rgb565::new(3, 6, 4)));
     for backdrop in &all {
-        let comp = Compositor { backdrop, art: None };
+        let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
         let mut fb = before.clone();
         comp.compose_565(&mut fb, w, 0, H);
         let mut out = vec![0u8; before.len() * 3];
@@ -151,7 +151,7 @@ fn a_666_strip_at_565_precision_equals_the_565_compose_for_ui_pixels() {
 #[test]
 fn lifts_raise_the_field_in_order_on_both_depths() {
     let backdrop = Backdrop::house(320, H);
-    let comp = Compositor { backdrop: &backdrop, art: None };
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let sum = |key: u16| {
         let mut out = vec![0u8; 320 * 8 * 3];
         assert_eq!(comp.compose_rows666(&vec![key; 320 * 8], 320, 0, 8, &mut out), out.len());
@@ -171,7 +171,7 @@ fn with_art_the_compositor_keeps_ui_and_lifts_on_top() {
     let backdrop = Backdrop::cover(&art(&px), 1, w, H);
     let placement = ArtPlacement { x: 12, y: 12, w: SIDE as u32, h: SIDE as u32, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
     let layer = ArtLayer::new(placement, &art(&px)).unwrap();
-    let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
+    let comp = Compositor { backdrop: &backdrop, art: Some(layer), resolve: Resolve::Keys };
 
     let mut keys = vec![KEY_FIELD; (w * H) as usize];
     keys[(20 * w + 20) as usize] = 0x1234;
@@ -187,7 +187,7 @@ fn with_art_the_compositor_keeps_ui_and_lifts_on_top() {
     let mut got = keys.clone();
     comp.compose_565(&mut got, w, 0, H);
     assert_eq!(got[(40 * w + 40) as usize], comp.sample565(40, 40, KEY_LIFT_SELECTED));
-    let bare = Compositor { backdrop: &backdrop, art: None };
+    let bare = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let mut ground = vec![0u8; b.len()];
     assert_eq!(bare.compose_rows666(&keys, w, 0, H, &mut ground), ground.len());
     assert_eq!(comp.compose_rows666(&keys, w, 0, H, &mut b), b.len());
@@ -314,7 +314,7 @@ fn with_art_the_sampler_equals_compose_on_both_paths() {
         for backdrop in &backdrops {
             for (name, placement, px) in art_scenes(w) {
                 let layer = ArtLayer::new(placement, &sized_art(&px, placement)).unwrap();
-                let comp = Compositor { backdrop, art: Some(layer) };
+                let comp = Compositor { backdrop, art: Some(layer), resolve: Resolve::Keys };
                 // Mostly art keys, with lifts and UI pixels sprinkled in.
                 let before: Vec<u16> = ui(w).iter().enumerate().map(|(i, &v)| if i % 7 < 5 { KEY_FIELD } else { v }).collect();
                 for before in [vec![KEY_FIELD; before.len()], before] {
@@ -359,11 +359,11 @@ fn the_framed_tile_rounds_its_corners_and_draws_its_ring() {
     let compose = |placement| {
         let layer = ArtLayer::new(placement, &sized_art(&white, placement)).unwrap();
         let mut fb = vec![KEY_FIELD; (w * H) as usize];
-        Compositor { backdrop: &backdrop, art: Some(layer) }.compose_565(&mut fb, w, 0, H);
+        Compositor { backdrop: &backdrop, art: Some(layer), resolve: Resolve::Keys }.compose_565(&mut fb, w, 0, H);
         fb
     };
     let (plain, framed) = (compose(square), compose(square.framed(TileFrame::SPLIT)));
-    let ground = Compositor { backdrop: &backdrop, art: None };
+    let ground = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
     let green = |v: u16| (v >> 5) & 0x3F;
     for (x, y) in [(14, 14), (177, 14), (14, 177), (177, 177)] {
         assert_eq!(framed[(y * w + x) as usize], ground.sample565(x, y, KEY_FIELD), "corner {x},{y}");
@@ -373,4 +373,88 @@ fn the_framed_tile_rounds_its_corners_and_draws_its_ring() {
         assert_eq!(framed[(15 * w + x) as usize], plain[(15 * w + x) as usize], "inside the ring at {x}");
     }
     assert_eq!(framed[(100 * w + 100) as usize], plain[(100 * w + 100) as usize]);
+}
+
+/// Covers of one fully saturated colour: the most any channel can reach under
+/// the brightness cap.
+fn extreme_backdrops(w: u32) -> Vec<Backdrop> {
+    let mut all = backdrops(w);
+    for c in [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 255, 255], [255, 0, 255], [255, 255, 0], [255, 255, 255]] {
+        all.push(Backdrop::cover(&art(&image(|_, _| c)), 1, w, H));
+    }
+    all
+}
+
+#[test]
+fn no_field_value_needs_clamping() {
+    for w in [240u32, 320] {
+        for backdrop in extreme_backdrops(w) {
+            let Ground::Field(field) = backdrop.ground() else { unreachable!() };
+            for (x, y) in (0..H).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                for key in KEYS {
+                    let [r, g, b] = keyed(field.at(x, y), key);
+                    // With the largest dither threshold, still short of the
+                    // top code: no clamp, and no key can be produced.
+                    assert!((r + 63) >> 6 < 31 && (g + 31) >> 5 < 63 && (b + 63) >> 6 < 31, "{x},{y} {key:#06x}: {r} {g} {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_row_kernels_write_what_the_per_pixel_sampler_says() {
+    for w in [240u32, 320] {
+        for backdrop in extreme_backdrops(w).into_iter().chain([Backdrop::flat(Rgb565::new(3, 6, 4))]) {
+            let ground = backdrop.ground_ref();
+            for y in 0..H {
+                // Runs that start and end at every phase of cell and dither.
+                let (x0, x1) = (y % 19, w - y % 23);
+                let bare: Vec<u16> = (0..w).map(|x| ground.sample565(x, y, KEY_FIELD)).collect();
+                let outside = |x: u32| x < x0 || x >= x1;
+                let mut row = vec![0x1234; w as usize];
+                ground.fill_row565(y, x0, x1, &mut row);
+                for x in 0..w {
+                    assert_eq!(row[x as usize], if outside(x) { 0x1234 } else { bare[x as usize] }, "fill {x},{y}");
+                }
+                for lift in Lift::ALL {
+                    // Bare ground, broken up by other colours.
+                    let before: Vec<u16> = (0..w).map(|x| if (x + y) % 5 == 0 { (x * 131 + y) as u16 & !0x0800 } else { bare[x as usize] }).collect();
+                    let mut row = before.clone();
+                    ground.lift_row565(y, x0, x1, lift, &mut row);
+                    for x in 0..w {
+                        let was = before[x as usize];
+                        let want = match () {
+                            () if outside(x) => was,
+                            () if matches!(backdrop.ground(), Ground::Field(_)) && was == bare[x as usize] => ground.sample565(x, y, lift.key()),
+                            () => lift.over(was),
+                        };
+                        assert_eq!(row[x as usize], want, "{lift:?} {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_666_kernel_quantises_the_field_to_six_bits() {
+    for w in [240u32, 320] {
+        for backdrop in extreme_backdrops(w) {
+            let Ground::Field(field) = backdrop.ground() else { unreachable!() };
+            let before = ui(w);
+            let mut out = vec![0u8; before.len() * 3];
+            let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
+            assert_eq!(comp.compose_rows666(&before, w, 0, H, &mut out), out.len());
+            for (n, (&key, p)) in before.iter().zip(out.chunks_exact(3)).enumerate() {
+                if !is_key(key) {
+                    continue;
+                }
+                let (x, y) = (n as u32 % w, n as u32 / w);
+                let t = dither_row(y)[x as usize % DITHER_SIDE];
+                let want = keyed(field.at(x, y), key).map(|c| (quantise11(c, 6, t) << 2) as u8);
+                assert_eq!(p, want.as_slice(), "{x},{y} {key:#06x}");
+            }
+        }
+    }
 }

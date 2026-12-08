@@ -12,7 +12,7 @@
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
-use super::backdrop::{unkey, Compositor, Ground, Lift, Rgb8, KEY_FIELD};
+use super::backdrop::{unkey, Compositor, Ground, Lift, Resolve, Rgb8, KEY_FIELD};
 use super::canvas::Canvas;
 use super::text::{blend565, Anchor, BlendTarget, Icon, Ink};
 
@@ -197,8 +197,12 @@ fn widen(v: u16) -> Rgb8 {
 
 /// `ink` at `alpha` over the pixel `slot` at (`x`, `y`).
 fn blend_over(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, rgb: Rgb8, alpha: u8) {
-    // A fully opaque source does not depend on what is behind it.
-    let dst = if alpha == u8::MAX { 0 } else { comp.sample565(x, y, *slot) };
+    let dst = match comp.resolve {
+        Resolve::InPlace => *slot,
+        // A fully opaque source does not depend on what is behind it.
+        Resolve::Keys if alpha == u8::MAX => 0,
+        Resolve::Keys => comp.sample565(x, y, *slot),
+    };
     *slot = blend565(dst, rgb, alpha);
 }
 
@@ -216,14 +220,21 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
             }
         }
         Paint::Lift(lift) => {
-            // Only bare field takes a lift key: lifts never stack.
-            let on_field = *slot == KEY_FIELD && matches!(comp.backdrop.ground(), Ground::Field(_));
-            if coverage == FULL && on_field {
-                *slot = lift.key();
-                return;
-            }
-            let base = comp.sample565(x, y, *slot);
-            let raised = if on_field { comp.sample565(x, y, lift.key()) } else { lift.over(base) };
+            // Only bare field is lifted at the field's precision, or takes a
+            // lift key: lifts never stack.
+            let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+            let (base, on_field) = match comp.resolve {
+                Resolve::InPlace => (*slot, field && *slot == comp.ground565(x, y, KEY_FIELD)),
+                Resolve::Keys => {
+                    let on_field = field && *slot == KEY_FIELD;
+                    if coverage == FULL && on_field {
+                        *slot = lift.key();
+                        return;
+                    }
+                    (comp.sample565(x, y, *slot), on_field)
+                }
+            };
+            let raised = if on_field { comp.ground565(x, y, lift.key()) } else { lift.over(base) };
             *slot = if coverage == FULL {
                 raised
             } else {
@@ -294,8 +305,29 @@ impl Canvas<'_> {
             return;
         }
         let shape = Filled::new(r.size, radius_16);
-        self.for_pixels(r, |_| None, |comp, slot, at, local| {
-            paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, shape.at(local.x, local.y));
+        match paint {
+            Paint::Lift(lift) if self.comp.field_in_place() => self.lift_in_place(r, &shape, lift),
+            _ => self.for_pixels(r, |_| None, |comp, slot, at, local| {
+                paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, shape.at(local.x, local.y));
+            }),
+        }
+    }
+
+    /// A lift fill over resolved field pixels: the fully covered run of each
+    /// row at once, the corner pixels one by one.
+    fn lift_in_place(&mut self, r: Rectangle, shape: &Filled, lift: Lift) {
+        let comp = self.comp;
+        self.for_rows(r, |y, x0, x1, row| {
+            let ly = y as i32 - r.top_left.y;
+            let (from, to) = if fold(ly, shape.h) >= shape.corner { (0, shape.w) } else { (shape.corner, shape.w - shape.corner) };
+            // `r` may start left of the panel; the clipped columns never do.
+            let from = (r.top_left.x + from).clamp(x0 as i32, x1 as i32) as u32;
+            let to = (r.top_left.x + to).clamp(from as i32, x1 as i32) as u32;
+            for x in (x0..from).chain(to..x1) {
+                let coverage = shape.at(x as i32 - r.top_left.x, ly);
+                paint_pixel(comp, &mut row[x as usize], x, y, Paint::Lift(lift), coverage);
+            }
+            comp.lift_row565(y, from, to, lift, row);
         });
     }
 

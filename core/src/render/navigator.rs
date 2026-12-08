@@ -16,7 +16,7 @@ use core::convert::Infallible;
 use embedded_graphics::geometry::OriginDimensions;
 use embedded_graphics::prelude::Size;
 
-use super::backdrop::Backdrop;
+use super::backdrop::{Backdrop, Compositor, Resolve};
 use super::damage::Damage;
 use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
@@ -386,12 +386,13 @@ impl Navigator {
     /// `Infallible`. The `Result` return exists so this can use `?`
     /// against embedded-graphics `Drawable::draw` calls internally.
     pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
-        self.render_over(ctx, &Backdrop::flat(theme::BACKGROUND), target)
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
+        self.render_over(ctx, &Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace }, target)
     }
 
-    /// [`Self::render`] over `backdrop`. With a field ground the framebuffer
-    /// is left holding key pixels for the compositor, and the caller forces
-    /// full damage when [`Backdrop::key`] changes.
+    /// [`Self::render`] over `compositor`'s ground. With a field ground and
+    /// [`Resolve::Keys`] the framebuffer is left holding key pixels, and the
+    /// caller forces full damage when the backdrop's key changes.
     ///
     /// # Errors
     ///
@@ -400,7 +401,7 @@ impl Navigator {
     /// # Panics
     ///
     /// Never: the stack always holds the root.
-    pub fn render_over(&mut self, ctx: &RenderCtx, backdrop: &Backdrop, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
+    pub fn render_over(&mut self, ctx: &RenderCtx, compositor: &Compositor<'_>, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
         self.last_size = Some(size);
@@ -411,7 +412,7 @@ impl Navigator {
         let (top, below) = self.stack.split_last_mut().expect("navigator stack must never be empty");
         // The root is Home, which is never a crumb.
         let parent_title = below.get(1..).and_then(<[Screen]>::last).map(|s| s.title.as_str());
-        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, backdrop, target)
+        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, compositor, target)
     }
 
     /// Delegates to the currently visible screen's

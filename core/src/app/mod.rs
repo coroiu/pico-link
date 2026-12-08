@@ -25,6 +25,7 @@ use core::time::Duration;
 use crate::input::NavIntent;
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{MicBoost, import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
+use crate::render::backdrop::Compositor;
 use crate::render::damage::Damage;
 use crate::render::ListItemKey;
 
@@ -1438,11 +1439,10 @@ impl App {
         self.update_backdrop(art.as_ref(), false);
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us)).with_mic_live(self.mic_live());
         self.navigator.sync_top(&ctx);
-        let damage = self
-            .navigator
-            .render_over(&ctx, self.backdrop.current(), &mut self.framebuffer)
-            .expect("core DrawTarget is Infallible");
-        self.finish_navigator_frame(&damage);
+        let resolve = self.navigator_resolve();
+        let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
+        let damage = self.navigator.render_over(&ctx, &compositor, &mut self.framebuffer).expect("core DrawTarget is Infallible");
+        self.finish_navigator_frame();
         self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }

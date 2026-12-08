@@ -337,6 +337,22 @@ impl ArtField {
     /// channel at 11-bit precision (8-bit value times 8). Needs no row buffer.
     #[inline]
     pub fn for_row(&self, y: u32, x0: u32, x1: u32, mut put: impl FnMut(u32, [u32; 3])) {
+        self.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut bl], [dr, dg, db]| {
+            for x in x..x + len {
+                put(x, [r >> 13, g >> 13, bl >> 13]);
+                r = r.wrapping_add(dr);
+                g = g.wrapping_add(dg);
+                bl = bl.wrapping_add(db);
+            }
+        });
+    }
+
+    /// Splits columns `x0..x1` of panel row `y` at the cell edges and calls
+    /// `run(x, len, value, step)` for each piece. `value >> 13` is the 11-bit
+    /// colour at `x`; adding `step` (wrapping: it may be negative) moves one
+    /// column right. This is what the per-pixel loops are written over.
+    #[inline]
+    pub(super) fn for_cells(&self, y: u32, x0: u32, x1: u32, mut run: impl FnMut(u32, u32, [u32; 3], [u32; 3])) {
         let cy = ((y / CELL) as usize).min(self.rows - 2);
         let fy = y.saturating_sub(cy as u32 * CELL).min(CELL);
         // The left or right edge of a cell, interpolated down to this row
@@ -357,23 +373,14 @@ impl ArtField {
             let (a, b) = (column(cx), column(cx + 1));
             let dx = x - left;
             // 8.8 times 256; the steps may be negative, the sums never are.
-            let mut acc = [0i32; 3];
-            let mut step = [0i32; 3];
+            let mut acc = [0u32; 3];
+            let mut step = [0u32; 3];
             for c in 0..3 {
-                step[c] = b[c] as i32 - a[c] as i32;
-                acc[c] = (a[c] * CELL) as i32 + step[c] * dx as i32;
+                step[c] = b[c].wrapping_sub(a[c]);
+                acc[c] = (a[c] * CELL).wrapping_add(step[c].wrapping_mul(dx));
             }
-            // Channels in scalars, not arrays: this is the per-pixel loop of
-            // every field repaint, and at `opt-level = "s"` arrays stay on
-            // the stack.
-            let ([mut r, mut g, mut bl], [dr, dg, db]) = (acc, step);
-            while x < end {
-                put(x, [(r >> 13) as u32, (g >> 13) as u32, (bl >> 13) as u32]);
-                r += dr;
-                g += dg;
-                bl += db;
-                x += 1;
-            }
+            run(x, end - x, acc, step);
+            x = end;
         }
     }
 }

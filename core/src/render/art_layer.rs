@@ -541,7 +541,7 @@ mod tests {
     use crate::render::theme::ink;
     use embedded_graphics::prelude::IntoStorage;
     use alloc::collections::BTreeSet;
-    use crate::render::backdrop::{Backdrop, Compositor};
+    use crate::render::backdrop::{Backdrop, Compositor, Resolve};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -563,7 +563,7 @@ mod tests {
     fn compose565(l: &ArtLayer<'_>, y0: u32, y1: u32) -> Vec<u16> {
         let backdrop = Backdrop::flat(embedded_graphics::pixelcolor::Rgb565::new(0, 0, 0));
         let mut fb = vec![ART_KEY; N];
-        Compositor { backdrop: &backdrop, art: Some(*l) }.compose_565(&mut fb, W, y0, y1);
+        Compositor { backdrop: &backdrop, art: Some(*l), resolve: Resolve::Keys }.compose_565(&mut fb, W, y0, y1);
         fb
     }
 

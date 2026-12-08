@@ -18,7 +18,7 @@ use embedded_graphics::prelude::{Dimensions, Point, PointsIter, Size};
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::Pixel;
 
-use super::backdrop::{unkey, Backdrop, Compositor, Ground, KEY_FIELD};
+use super::backdrop::{unkey, Backdrop, Compositor, Ground, Resolve, KEY_FIELD};
 use super::damage::Damage;
 use super::framebuffer::FrameBuffer565;
 use super::theme;
@@ -58,18 +58,42 @@ impl<'a> Canvas<'a> {
     /// theme background, for callers that hold no compositor.
     pub fn flat<R>(fb: &mut FrameBuffer565, f: impl FnOnce(&mut Canvas<'_>) -> R) -> R {
         let backdrop = Backdrop::flat(theme::BACKGROUND);
-        let comp = Compositor { backdrop: &backdrop, art: None };
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
         f(&mut Canvas::new(fb, &comp))
     }
 
-    /// Fills `r` with what lies behind the UI: the flat colour, or
-    /// [`KEY_FIELD`] over a field or art for the compositor to resolve.
+    /// Fills `r` with what lies behind the UI: the flat colour or, in place,
+    /// the field itself; otherwise [`KEY_FIELD`] over a field or art for the
+    /// compositor to resolve.
     pub fn clear(&mut self, r: Rectangle) {
+        if self.comp.field_in_place() {
+            let comp = self.comp;
+            self.for_rows(r, |y, x0, x1, row| comp.fill_row565(y, x0, x1, row));
+            return;
+        }
         let colour = match self.comp.backdrop.ground() {
             Ground::Flat(c) if self.comp.art.is_none() => unkey(RawU16::from(*c).into_inner()),
             _ => KEY_FIELD,
         };
         let Ok(()) = self.fill_solid(&r, Rgb565::from(RawU16::new(colour)));
+    }
+
+    /// Calls `f(y, x0, x1, row)` for the clipped columns `x0..x1` of every
+    /// clipped row of `r`; `row` is the whole panel row `y`.
+    pub(super) fn for_rows(&mut self, r: Rectangle, mut f: impl FnMut(u32, u32, u32, &mut [u16])) {
+        let width = self.fb.width() as usize;
+        let clip = self.clip;
+        let px = self.fb.as_raw_u16_mut();
+        for band in clip.rects() {
+            let area = r.intersection(band);
+            let Some(last) = area.bottom_right() else { continue };
+            // The clip is inside the framebuffer, so none are negative.
+            let (x0, x1) = (area.top_left.x as u32, last.x as u32 + 1);
+            for y in area.top_left.y as u32..=last.y as u32 {
+                let start = y as usize * width;
+                f(y, x0, x1, &mut px[start..start + width]);
+            }
+        }
     }
 
     /// Runs `f` with the clip narrowed to its intersection with `r`.

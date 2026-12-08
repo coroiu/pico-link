@@ -1116,7 +1116,7 @@ impl Widget for HeroStatusView {
 
 #[cfg(test)]
 mod tests {
-    use crate::render::backdrop::{Backdrop, Compositor};
+    use crate::render::backdrop::{Backdrop, Compositor, Resolve};
     use crate::render::damage::Damage;
     use crate::render::FrameBuffer565;
     use super::*;
@@ -1443,7 +1443,7 @@ mod tests {
     /// `new`, and requires the result to equal a full render of `new`.
     fn assert_partial_equals_full(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) {
         let backdrop = Backdrop::flat(theme::BACKGROUND);
-        let comp = Compositor { backdrop: &backdrop, art: None };
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
         let cleared = |view: &HeroStatusView, ctx: &RenderCtx| {
             let mut fb = FrameBuffer565::new(240, 224);
             let mut canvas = Canvas::new(&mut fb, &comp);

@@ -4,16 +4,14 @@
 //!
 //! The ground is the held art's field, or the house field without art. With
 //! the field ground switched off (tests) it is flat, and only the idle Split
-//! view takes its image's field. A 565 panel gets its keys resolved in the
-//! framebuffer, an 18-bit panel at blit time.
-
-use embedded_graphics::prelude::{OriginDimensions, Size};
+//! view takes its image's field. A 565 panel's frames are complete in the
+//! framebuffer ([`Resolve::InPlace`]; its idle art frames resolve their keys
+//! there too), an 18-bit panel resolves at blit time.
 
 use crate::app::App;
 use crate::render::art_field::ArtField;
 use crate::render::art_layer::{ArtLayer, ArtPlacement};
-use crate::render::backdrop::{Backdrop, Compositor, Ground, THUMB_SIDE};
-use crate::render::damage::Damage;
+use crate::render::backdrop::{Backdrop, Compositor, Ground, Resolve, THUMB_SIDE};
 use crate::render::idle_view::IdleArt;
 use crate::render::theme;
 
@@ -151,19 +149,20 @@ impl App {
         }
     }
 
-    /// Resolves a navigator frame's keys: in the framebuffer for a 565 panel,
-    /// left for [`Self::compose_rows666`] otherwise.
-    pub(super) fn finish_navigator_frame(&mut self, damage: &Damage) {
-        let field = self.backdrop.field().is_some();
-        self.backdrop.pending = if field && self.panel_art666 { Pending::Field } else { Pending::Nothing };
-        if field && !self.panel_art666 {
-            let Size { width, .. } = self.framebuffer.size();
-            let compositor = Compositor { backdrop: &self.backdrop.current, art: None };
-            for band in damage.rects() {
-                let top = u32::try_from(band.top_left.y).unwrap_or(0);
-                compositor.compose_565(self.framebuffer.as_raw_u16_mut(), width, top, top + band.size.height);
-            }
+    /// How a navigator frame is painted: in place on a 565 panel, keyed for
+    /// [`Self::compose_rows666`] otherwise.
+    pub(super) fn navigator_resolve(&self) -> Resolve {
+        if self.panel_art666 {
+            Resolve::Keys
+        } else {
+            Resolve::InPlace
         }
+    }
+
+    /// Records what a navigator frame left for the blit-time compositor.
+    pub(super) fn finish_navigator_frame(&mut self) {
+        let keyed = self.panel_art666 && self.backdrop.field().is_some();
+        self.backdrop.pending = if keyed { Pending::Field } else { Pending::Nothing };
     }
 
     /// The art layer of the idle frame just rendered, given the same art.
@@ -200,6 +199,6 @@ impl App {
                 Some(layer)
             }
         };
-        Compositor { backdrop: &self.backdrop.current, art: layer }.compose_rows666(fb, width, y0, rows, out)
+        Compositor { backdrop: &self.backdrop.current, art: layer, resolve: Resolve::Keys }.compose_rows666(fb, width, y0, rows, out)
     }
 }
