@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "tusb.h"
+#include "device/dcd.h" // dcd_edpt_stall
 
 #include "hardware/sync.h"
 #include "pico/rand.h"
@@ -26,6 +27,11 @@
 #define PL_NP_STATUS_SLOW_US    250000u
 #define PL_NP_SUMMARY_US        1000000u
 #define PL_NP_REJECT_LOG_US     1000000u
+// Longest a data stage is held for a ring slot before STALLing. Must stay under
+// the helper's 500 ms control timeout (helper/src/transport.rs).
+#define PL_NP_HOLD_MAX_US       300000u
+// Ring drain cadence inside the superloop's pacing sleep during a receive.
+#define PL_NP_IDLE_DRAIN_US     500u
 
 static uint8_t itf_num;
 
@@ -41,6 +47,17 @@ static np_slot_t s_ring[PL_NP_RING_SLOTS];
 static volatile uint32_t s_wr; // written only by the IRQ side (ACK stage)
 static volatile uint32_t s_rd; // written only by the superloop
 static volatile bool s_pending_valid; // a data stage into slot s_wr is in flight
+
+// Backpressure: an OUT request that arrived with the ring full. EP0 is left
+// unarmed (the host sees NAKs) until pl_np_itf_usb_service() finds a slot.
+// All of it is touched only in USB context (0xC0 worker), except s_hold, which
+// the superloop reads to decide whether to kick the worker.
+static volatile bool s_hold;
+static tusb_control_request_t s_hold_req;
+static uint8_t s_hold_rhport;
+static uint32_t s_hold_setup_count;
+static uint32_t s_hold_t0_us;
+static volatile uint32_t s_c_held, s_c_hold_max_us;
 
 // --- IRQ-visible state ---
 static volatile uint32_t s_setup_seq; // bumped on every iface-7 SETUP
@@ -66,6 +83,7 @@ static int8_t s_disp_idx = -1; // displayed PSRAM buffer, -1 none
 static uint8_t s_rx_idx = 0;   // receive PSRAM buffer
 static uint16_t s_rx_xfer;
 static uint64_t s_rx_start_us;
+static uint32_t s_rx_held0, s_rx_stall0, s_rx_fast0, s_rx_capped0; // counters at OPEN_RX
 static uint32_t s_c_put_ok, s_c_put_rej, s_c_chunk_ok, s_c_chunk_rej, s_c_chunk_drop, s_c_commits, s_c_aborts;
 static uint32_t s_logged_sum;
 static uint64_t s_last_summary_us, s_last_reject_log_us;
@@ -79,6 +97,7 @@ static uint8_t s_reply[PL_NP_STATUS_LEN];
 // call's audio has nowhere to go. Only records intent, so this context is
 // fine; the voice tick closes SCO and releases A2DP, and nothing restarts it.
 static void host_gone(void) {
+    s_hold = false;
     s_link_lost = true;
     pl_voice_stop();
 }
@@ -123,6 +142,7 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
     if (stage == CONTROL_STAGE_SETUP) {
         s_c_setups++;
         s_setup_seq++;
+        s_hold = false; // a new request supersedes a held one
         uint32_t wr = s_wr;
         uint32_t used = wr - s_rd;
         if (used > s_c_hwm) {
@@ -162,8 +182,16 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         }
 
         if (used >= PL_NP_RING_SLOTS) {
-            s_c_stall_full++;
-            return false;
+            // Bead pico-link-24wp.28: do not STALL (the helper abandons the
+            // image on a stall); accept and arm the data stage later.
+            s_hold_req = *request;
+            s_hold_rhport = rhport;
+            s_hold_setup_count = pl_usb_pump_setup_count();
+            s_hold_t0_us = time_us_32();
+            s_pending_valid = false;
+            s_c_held++;
+            s_hold = true;
+            return true;
         }
         s_pending_valid = true;
         return tud_control_xfer(rhport, request, s_ring[wr % PL_NP_RING_SLOTS].data, request->wLength);
@@ -182,6 +210,35 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         return true;
     }
     return true;
+}
+
+bool pl_np_itf_rx_open(void) {
+    return s_rx_open;
+}
+
+void pl_np_itf_usb_service(void) {
+    if (!s_hold) {
+        return;
+    }
+    uint32_t waited = time_us_32() - s_hold_t0_us;
+    // Interrupts off so no new SETUP can slip in between the check and the arm.
+    uint32_t irq = save_and_disable_interrupts();
+    if (pl_usb_pump_setup_count() != s_hold_setup_count) {
+        s_hold = false; // the host moved on
+    } else if (s_wr - s_rd < PL_NP_RING_SLOTS) {
+        s_hold = false;
+        s_pending_valid = true;
+        tud_control_xfer(s_hold_rhport, &s_hold_req, s_ring[s_wr % PL_NP_RING_SLOTS].data, s_hold_req.wLength);
+        if (waited > s_c_hold_max_us) {
+            s_c_hold_max_us = waited;
+        }
+    } else if (waited > PL_NP_HOLD_MAX_US) {
+        s_hold = false;
+        s_c_stall_full++;
+        dcd_edpt_stall(s_hold_rhport, 0x00);
+        dcd_edpt_stall(s_hold_rhport, 0x80);
+    }
+    restore_interrupts(irq);
 }
 
 static bool npd_xfer_cb(uint8_t __unused rhport, uint8_t __unused ep_addr, xfer_result_t __unused result,
@@ -236,6 +293,10 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_rx_total = a->total_len;
         s_rx_open = true;
         s_rx_start_us = now;
+        s_rx_held0 = s_c_held;
+        s_rx_stall0 = s_c_stall_full;
+        s_c_hold_max_us = 0;
+        pl_usb_pump_ep0_fast_stats(&s_rx_fast0, &s_rx_capped0);
         pl_log("usb-np: art open xfer=%u len=%lu buf=%u\r\n", (unsigned)a->xfer_id, (unsigned long)a->total_len,
                (unsigned)s_rx_idx);
         break;
@@ -262,6 +323,12 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
                (unsigned)a->xfer_id, (unsigned)a->w, (unsigned)a->h, (unsigned)a->format,
                (unsigned long)a->total_len, (unsigned long)ms,
                (unsigned long)kbps, (int)ok);
+        uint32_t fast, capped;
+        pl_usb_pump_ep0_fast_stats(&fast, &capped);
+        pl_log("usb-np: art xfer=%u held=%lu hold_max_us=%lu stall_full=%lu ep0_fast=%lu capped=%lu\r\n",
+               (unsigned)a->xfer_id, (unsigned long)(s_c_held - s_rx_held0), (unsigned long)s_c_hold_max_us,
+               (unsigned long)(s_c_stall_full - s_rx_stall0), (unsigned long)(fast - s_rx_fast0),
+               (unsigned long)(capped - s_rx_capped0));
         break;
     }
     default:
@@ -277,6 +344,49 @@ static void note_reject(const char *what, uint8_t err, uint64_t now) {
         s_suppressed_rejects = 0;
     } else {
         s_suppressed_rejects++;
+    }
+}
+
+static void drain_chunk(struct PlUi *ui, const np_slot_t *s, uint64_t now) {
+    if (!s_rx_open) {
+        s_c_chunk_drop++;
+        return;
+    }
+    uint8_t err = pl_ui_np_art_chunk(ui, s->idx, s->data, s->len, rx_buf(), rx_cap());
+    if (err == 0) {
+        s_c_chunk_ok++;
+    } else {
+        s_c_chunk_rej++;
+        note_reject("ART_CHUNK", err, now);
+    }
+}
+
+// Frees the slot at s_rd and wakes the worker if the host is waiting for it.
+static void slot_done(void) {
+    __compiler_memory_barrier();
+    s_rd = s_rd + 1;
+    if (s_hold) {
+        pl_usb_pump_kick();
+    }
+}
+
+void pl_np_itf_idle_wait(struct PlUi *ui, uint64_t deadline_us) {
+    for (;;) {
+        // Chunks only: a PUT keeps its place for pl_np_itf_poll(), which owns
+        // the ordering against pl_ui_np_take_action.
+        while (!s_link_lost && s_rd != s_wr && s_ring[s_rd % PL_NP_RING_SLOTS].kind == PL_NP_REQ_ART_CHUNK) {
+            drain_chunk(ui, &s_ring[s_rd % PL_NP_RING_SLOTS], time_us_64());
+            slot_done();
+        }
+        uint64_t now = time_us_64();
+        if (now >= deadline_us) {
+            return;
+        }
+        uint64_t left = deadline_us - now;
+        if (s_rx_open && left > PL_NP_IDLE_DRAIN_US) {
+            left = PL_NP_IDLE_DRAIN_US;
+        }
+        sleep_us(left);
     }
 }
 
@@ -345,18 +455,10 @@ void pl_np_itf_poll(struct PlUi *ui) {
                 note_reject("NP_PUT", err, now);
             }
             apply_action(ui, &a, now);
-        } else if (!s_rx_open) {
-            s_c_chunk_drop++;
         } else {
-            uint8_t err = pl_ui_np_art_chunk(ui, s->idx, s->data, s->len, rx_buf(), rx_cap());
-            if (err == 0) {
-                s_c_chunk_ok++;
-            } else {
-                s_c_chunk_rej++;
-                note_reject("ART_CHUNK", err, now);
-            }
+            drain_chunk(ui, s, now);
         }
-        s_rd = s_rd + 1;
+        slot_done();
     }
 
     bool recent = s_last_setup_us != 0 && (now - s_last_setup_us) < (uint64_t)PL_NP_LEASE_US + 1000000u;

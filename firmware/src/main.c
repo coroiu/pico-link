@@ -1282,7 +1282,8 @@ int main(void) {
         uint32_t sleep_phase_us = 0;
         if (frame_elapsed_us < frame_budget_us) {
             sleep_phase_us = (uint32_t)(frame_budget_us - frame_elapsed_us);
-            sleep_us(sleep_phase_us);
+            // Bead pico-link-24wp.28: drains art chunks while it waits.
+            pl_np_itf_idle_wait(ui, frame_start_us + frame_budget_us);
         }
         pl_loop_prof_record(PL_LOOP_PHASE_SLEEP, sleep_phase_us);
     }
