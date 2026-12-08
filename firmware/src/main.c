@@ -74,6 +74,7 @@
 #include "usb_audio.h"
 #include "usb_config_itf.h"
 #include "usb_pump.h"
+#include "voice.h"
 #include "voice_ui.h"
 #include "volume.h"
 #include "watchdog_sup.h"
@@ -873,6 +874,11 @@ int main(void) {
             pl_dsp_submit(&dsp_program);
         }
         pl_dsp_service();
+        // Mic boost: independent of the playback program (and of its bypass).
+        float mic_gain;
+        if (pl_ui_take_mic_gain(ui, &mic_gain)) {
+            pl_voice_set_mic_gain(mic_gain);
+        }
 #endif
 
         // Bead pico-link-jyhk.4, ADA DESIGN comment on pico-link-jyhk.1

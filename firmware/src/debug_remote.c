@@ -1,5 +1,6 @@
 #include "debug_remote.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -428,6 +429,20 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                         known = false;
                     }
                     pl_log("debug-remote: %s -> %s\r\n", s_line, known ? "staged" : "unrecognized");
+                } else if (strncmp(s_line, "MIC BOOST ", 10) == 0) {
+                    const char *arg = s_line + 10;
+                    char *end;
+                    long db = strtol(arg, &end, 10);
+                    if (strcmp(arg, "AUTO") == 0) {
+                        pl_voice_debug_force_mic_gain(0.0f);
+                        pl_log("debug-remote: MIC BOOST AUTO -> UI's value\r\n");
+                    } else if (end != arg && *end == '\0' && db >= 0 && db <= 12) {
+                        // 0 must be exactly 1.0f: the bit-exact path.
+                        pl_voice_debug_force_mic_gain(db == 0 ? 1.0f : powf(10.0f, (float)db / 20.0f));
+                        pl_log("debug-remote: MIC BOOST %ld -> forced\r\n", db);
+                    } else {
+                        pl_log("debug-remote: MIC BOOST requires 0..12 or AUTO\r\n");
+                    }
 #endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
                     // Bead pico-link-fhf, test A: one-shot injection, not

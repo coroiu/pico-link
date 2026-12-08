@@ -131,6 +131,10 @@
 //                        macOS's own output-volume slider (design sec 6,
 //                        mechanism M2) and whether macOS then writes our FU
 //                        back in response.
+//   MIC BOOST <dB>   -- bead pico-link-1q4u.17 (custom board): forces the
+//   MIC BOOST AUTO      headset mic boost to 0..12 dB over whatever the
+//                        assigned preset says (0 = Off, bit-exact); AUTO
+//                        hands it back. Watch "voice: up peak=pre/post lim=".
 // An unrecognized or malformed line is logged and ignored -- never fatal,
 // never wedges the poll loop. See tools/usb-console/cdc_sender.py for the
 // host-side counterpart.
