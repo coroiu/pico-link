@@ -80,6 +80,7 @@ const CHIP_RADIUS_16: u16 = 152;
 const CHIP_PADDING: u32 = 11;
 const TITLE_PITCH: i32 = 23;
 const NOTE_SIDE: i32 = 64;
+const PAUSE_HEIGHT: i32 = 8;
 
 const TRACK_ALPHA: u8 = ink::TRACK;
 const COVER_TRACK_ALPHA: u8 = ink::DOT;
@@ -326,7 +327,7 @@ impl IdleViewContent {
                     line(c, Role::Meta, artist, Point::new(x, artist_y), anchor, budget, ARTIST_ALPHA);
                 }
                 if let Some(column) = g.codec {
-                    self.draw_codec_column(c, column);
+                    self.draw_codec_column(c, column, g.tile);
                 }
             }
         }
@@ -349,14 +350,14 @@ impl IdleViewContent {
 
     /// The narrow face's codec word and bitrate beside the tile, with the
     /// mute and pause marks the chip row and the times row carry elsewhere.
-    fn draw_codec_column(&self, c: &mut Canvas<'_>, column: Rectangle) {
+    fn draw_codec_column(&self, c: &mut Canvas<'_>, column: Rectangle, tile: Rectangle) {
         let (x, budget) = (column.top_left.x, column.size.width);
         if let Some(codec) = &self.codec {
             let label = face(Role::Label);
             let accent = ink::of(c.accent(), ink::PRIMARY);
             let word = label.ellipsize(&codec.word, budget);
             label.draw(c, &word, Point::new(x, 30), Anchor::LeftBaseline, accent);
-            if let Some(kbps) = codec.kbps {
+            if let Some(kbps) = codec.telling_kbps() {
                 line(c, Role::Display, &alloc::format!("{kbps}"), Point::new(x, 58), Anchor::LeftBaseline, budget, ink::PRIMARY);
                 line(c, Role::Caption, "kbps", Point::new(x, 72), Anchor::LeftBaseline, budget, ink::HALF);
             }
@@ -365,7 +366,7 @@ impl IdleViewContent {
             face(Role::Label).draw(c, "MUTED", Point::new(x, 96), Anchor::LeftBaseline, ink::of(ink::WARN, ink::PRIMARY));
         }
         if !self.playing {
-            c.icon(Icon::Pause, Point::new(x, 128), Anchor::LeftBaseline, ink::text(GLYPH_ALPHA));
+            c.icon(Icon::Pause, Point::new(x, tile.top_left.y + tile.size.height as i32 - PAUSE_HEIGHT), Anchor::LeftBaseline, ink::text(GLYPH_ALPHA));
         }
     }
 

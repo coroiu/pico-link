@@ -31,7 +31,7 @@ use super::paint_key::PaintPlan;
 use super::rail::{draw_rail, rail_paint_plan, ButtonLabel, ButtonLabels};
 use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
 #[cfg(test)]
-use super::theme::palette;
+use super::theme;
 use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
 /// B's rail text is always this constant — never per-screen authorable.
@@ -552,7 +552,7 @@ impl Screen {
         force_full_damage: bool,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
-        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &Backdrop::flat(palette::BACKGROUND), target)
+        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &Backdrop::flat(theme::BACKGROUND), target)
     }
 }
 
@@ -608,7 +608,7 @@ mod tests {
         let mut fb = FrameBuffer565::new(240, 240);
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
         // The status line sits on the ground and carries the title.
-        assert_eq!(fb.pixel(Point::new(0, 0)), palette::BACKGROUND);
+        assert_eq!(fb.pixel(Point::new(0, 0)), theme::BACKGROUND);
         assert!(ink_count(&fb, chrome.title) > 20);
     }
 
@@ -651,7 +651,7 @@ mod tests {
 
     /// How many pixels of `rect` are not the bare ground.
     fn ink_count(fb: &FrameBuffer565, rect: Rectangle) -> usize {
-        rect.points().filter(|&p| fb.pixel(p) != palette::BACKGROUND).count()
+        rect.points().filter(|&p| fb.pixel(p) != theme::BACKGROUND).count()
     }
 
     /// The pixels of the rune's box in Home's status line.
@@ -664,7 +664,7 @@ mod tests {
     fn each_link_glyph_paints_a_rune_of_its_own_colour() {
         let [live, busy, idle] = [LinkGlyph::Live, LinkGlyph::Busy, LinkGlyph::Idle].map(|g| rune_pixels(Some(g)));
         for rune in [&live, &busy, &idle] {
-            assert!(rune.iter().any(|&p| p != palette::BACKGROUND));
+            assert!(rune.iter().any(|&p| p != theme::BACKGROUND));
         }
         assert!(live != busy && busy != idle && live != idle);
     }
@@ -1080,7 +1080,7 @@ mod tests {
         };
         let (chrome, fb) = render_buttons_screen(PanelOrientation::ButtonsRight, widget);
 
-        let background = palette::BACKGROUND;
+        let background = theme::BACKGROUND;
         let rail_left = chrome.rail.top_left.x;
         for y in chrome.content.top_left.y..240 {
             for x in 0..rail_left {

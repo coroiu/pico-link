@@ -15,7 +15,7 @@ use crate::input::NavIntent;
 use crate::np_settings::{NowPlayingSettings, ViewStyle};
 use crate::render::art_layer::{ArtPixels, ART_KEY};
 use crate::render::idle_view::IdleArt;
-use crate::render::theme::palette;
+use crate::render::theme;
 
 const MS: u64 = 1000;
 const FACES: [u32; 2] = [240, 320];
@@ -92,7 +92,7 @@ fn the_bar_ink_stays_inside_its_rows_and_off_the_side_edges() {
                 }
                 render(&mut app, None);
                 let width = w as usize;
-                let bg = raw(palette::BACKGROUND);
+                let bg = raw(theme::BACKGROUND);
                 let inked: Vec<(usize, usize)> =
                     (0..24).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| app.framebuffer_raw()[y * width + x] != bg).collect();
                 assert!(!inked.is_empty());
@@ -236,7 +236,7 @@ fn split_ink_below_the_bar_keeps_its_margins() {
             app.handle_event(Event::LevelsChanged { peak_l: 255, peak_r: 255, rms_l: 255, rms_r: 255 });
             render(&mut app, None);
             let width = w as usize;
-            let bg = raw(palette::BACKGROUND);
+            let bg = raw(theme::BACKGROUND);
             for (i, &p) in app.framebuffer_raw().iter().enumerate() {
                 let (x, y) = (i % width, i / width);
                 if y < 24 {

@@ -14,7 +14,7 @@ use super::{App, Event, VolumeSource};
 use crate::np_settings::{NowPlayingSettings, ViewStyle};
 use crate::render::art_layer::{ArtPixels, ART_KEY};
 use crate::render::idle_view::IdleArt;
-use crate::render::theme::palette;
+use crate::render::theme;
 
 const W: usize = 320;
 const MS: u64 = 1000;
@@ -390,14 +390,14 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
 
         // Loading: flat background, no field.
         app.render_with_art(None);
-        assert_eq!((key(&app), app.framebuffer_raw()[100 * width + 2]), (None, raw(palette::BACKGROUND)), "{w}");
+        assert_eq!((key(&app), app.framebuffer_raw()[100 * width + 2]), (None, raw(theme::BACKGROUND)), "{w}");
 
         // Arrival repaints everything.
         levels(&mut app, 40);
         let damage = app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding();
         assert_eq!(rows(damage), (0, 240), "{w}");
         let first = key(&app).expect("a field");
-        assert_ne!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
+        assert_ne!(app.framebuffer_raw()[100 * width + 2], raw(theme::BACKGROUND), "{w}");
 
         // Same image: kept, nothing repainted.
         assert_eq!(app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding().size.height, 0, "{w}");
@@ -411,7 +411,7 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
         // Withdrawn (a track change): the field goes with the tile.
         let damage = app.render_with_art(None).damage.bounding();
         assert_eq!((rows(damage), key(&app)), ((0, 240), None), "{w}");
-        assert_eq!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
+        assert_eq!(app.framebuffer_raw()[100 * width + 2], raw(theme::BACKGROUND), "{w}");
 
         // Leaving the view and leaving Split drop it too.
         app.render_with_art(Some(tile_art(&px, side, 2)));

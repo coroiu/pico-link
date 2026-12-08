@@ -66,7 +66,7 @@ fn handle_input_with_no_intents_does_not_mark_dirty() {
 
 #[test]
 fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffer() {
-    use crate::render::theme::palette;
+    use crate::render::theme;
     use embedded_graphics::prelude::Point;
 
     let mut app = App::new(240, 240);
@@ -83,13 +83,13 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
 
     // Inside row 0's selection lift, clear of its text and chevron.
     let frame_0 = app.render().pixel(Point::new(195, 32));
-    assert_ne!(frame_0, palette::BACKGROUND, "row 0 should start selected");
+    assert_ne!(frame_0, theme::BACKGROUND, "row 0 should start selected");
 
     app.handle_input(vec![NavIntent::Down]);
     assert!(app.dirty(), "moving selection should mark the app dirty");
 
     let frame_1_row_0 = app.render().pixel(Point::new(195, 32));
-    assert_eq!(frame_1_row_0, palette::BACKGROUND, "row 0 should no longer be selected");
+    assert_eq!(frame_1_row_0, theme::BACKGROUND, "row 0 should no longer be selected");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_paired_device_upserted_mid_navigation_does_not_reset_the_devices_screens_se
     let mut app = App::new(240, 240);
     // MRU-descending: B (seq 2) sorts above A (seq 1).
     // Upserted BEFORE opening Devices so the screen's very first build
-    // already reflects them -- Home's Bluetooth row always opens
+    // already reflects them -- Home's Headphones row always opens
     // Devices with `(prev_key: None, prev_index: 0)`, so starting
     // selection is row 0 of whatever the model holds at that moment.
     app.handle_event(upsert([1, 1, 1, 1, 1, 1], "Device A", 1));
@@ -549,7 +549,7 @@ fn y_toggles_home_to_the_menu_face_and_b_back_without_pushing() {
     assert_eq!(app.navigator_depth(), 1, "toggling to the menu face must not push a screen");
     assert!(
         menu_row0_lifted(&mut app),
-        "the menu face's Bluetooth row (index 0) is selected by default"
+        "the menu face's Headphones row (index 0) is selected by default"
     );
 
     app.handle_input(vec![NavIntent::Back]); // menu -> status

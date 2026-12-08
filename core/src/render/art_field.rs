@@ -19,13 +19,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 
 use super::art_layer::ArtPixels;
 use super::backdrop::{Rgb8, HOUSE_ACCENT};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
-use super::theme::palette;
 
 /// The only brightness knob: the most linear luminance (0.0..=1.0 as
 /// `0..=65535`) a node may have. Low is 0.035.
@@ -46,9 +44,6 @@ const SAT_BINS: usize = 64;
 const CELL: u32 = 16;
 /// Side of the block-mean grid.
 const BLOCKS: usize = 10;
-/// How far the unlit colour sits from the field's mean toward
-/// `TEXT_SECONDARY`, in percent.
-const UNLIT_PERCENT: u32 = 22;
 const SEED_FIELD: u64 = 78;
 const SEED_HOUSE: u64 = 79;
 
@@ -237,8 +232,6 @@ pub struct ArtField {
     cols: usize,
     rows: usize,
     key: PaintKey,
-    /// Meter-unlit and progress-track colour over this field.
-    unlit: Rgb565,
     accent: Rgb8,
 }
 
@@ -306,8 +299,7 @@ impl ArtField {
         }
         cap(&mut nodes, l_max);
 
-        let unlit = unlit_over(&nodes, cols, rows);
-        Self { nodes, cols, rows, key, unlit, accent }
+        Self { nodes, cols, rows, key, accent }
     }
 
     #[must_use]
@@ -319,12 +311,6 @@ impl ArtField {
     #[must_use]
     pub const fn accent(&self) -> Rgb8 {
         self.accent
-    }
-
-    /// Meter-unlit and progress-track colour while this field is shown.
-    #[must_use]
-    pub const fn unlit(&self) -> Rgb565 {
-        self.unlit
     }
 
     /// The value [`Self::for_row`] puts at (`x`, `y`), without setting up a
@@ -390,34 +376,6 @@ impl ArtField {
             }
         }
     }
-}
-
-/// The field's mean over the panel, moved toward `TEXT_SECONDARY`.
-fn unlit_over(nodes: &[Node], cols: usize, rows: usize) -> Rgb565 {
-    // The exact mean of a bilinear surface: edge nodes weigh half.
-    let weight = |i: usize, n: usize| if i == 0 || i == n - 1 { 1 } else { 2 };
-    let mut sum = [0u64; 3];
-    let mut total = 0u64;
-    for (i, node) in nodes.iter().enumerate() {
-        let w = weight(i % cols, cols) * weight(i / cols, rows);
-        total += w;
-        for (s, &c) in sum.iter_mut().zip(node) {
-            *s += w * u64::from(c);
-        }
-    }
-    let ts = palette::TEXT_SECONDARY;
-    let text = [
-        u32::from(ts.r()) * 255 / 31,
-        u32::from(ts.g()) * 255 / 63,
-        u32::from(ts.b()) * 255 / 31,
-    ];
-    let mut mixed = [0u32; 3];
-    for c in 0..3 {
-        let mean = (sum[c] / total.max(1) / 256) as u32;
-        mixed[c] = (mean * (100 - UNLIT_PERCENT) + text[c] * UNLIT_PERCENT) / 100;
-    }
-    let to = |v: u32, max: u32| ((v * max + 127) / 255) as u8;
-    Rgb565::new(to(mixed[0], 31), to(mixed[1], 63), to(mixed[2], 31))
 }
 
 #[cfg(test)]

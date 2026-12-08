@@ -38,7 +38,7 @@
 //! owner, so it's a hand-written fixture backed by a C
 //! `_Static_assert` on the struct's size instead -- see that header's doc
 //! comment. The vertical meter's segment count and colour zones
-//! (`crate::render::theme::VERTICAL_METER_SEGMENT_COUNT` and friends) are
+//! (`crate::render::render::meter::SEGMENTS` and friends) are
 //! deliberately NOT fixture-exported: bead pico-link-5ful is about to
 //! change both, so only the underlying ballistics
 //! ([`super::model::decay_peak`], `RELEASE_RATIO_PER_MS_Q16`) are pinned

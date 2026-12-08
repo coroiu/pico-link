@@ -23,8 +23,6 @@ use core::time::Duration;
 
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
 use crate::app::{FaultGlyphClass, FaultKey, FaultLog, FaultSeverity};
 use crate::platform::Instant;
@@ -989,50 +987,6 @@ fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; Fault
     (keys, count)
 }
 
-/// The horizontal pixel footprint `render_aligned` would give `text` in
-/// `font` — duplicated from `screen.rs`'s private `text_width` for the
-/// same "no shared home for a helper this small" reason.
-fn text_width(font: &FontRenderer, text: &str) -> u32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width)
-}
-
-/// Truncates `text` with a trailing "..." so it fits within `max_width`
-/// pixels in `font` — the device name's "truncates with an ellipsis, never
-/// a marquee" rule (design section 6). A full-frame marquee redraw is
-/// retired (see `widget.rs`'s `Widget::render` doc comment: clipping is
-/// "the mechanism the old character-skip marquee code is retired in
-/// favor of"); this widget still calls `with_clip` around the
-/// name line as a defensive backstop (belt-and-suspenders against any
-/// width this function's own math gets wrong), but the primary truncation
-/// behaviour — an actual visible "..." rather than a mid-glyph hard cut —
-/// happens here. ASCII "..." rather than a single "…" glyph: the `_tf`
-/// u8g2 font subsets this crate uses are not guaranteed to carry the
-/// Unicode ellipsis codepoint, and `with_ignore_unknown_chars(true)` would
-/// silently drop it if absent.
-pub(crate) fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32) -> String {
-    const ELLIPSIS: &str = "...";
-    if text_width(font, text) <= max_width {
-        return String::from(text);
-    }
-    if text_width(font, ELLIPSIS) > max_width {
-        return String::new();
-    }
-    let mut end = text.len();
-    while end > 0 {
-        end -= 1;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let candidate = format!("{}{}", &text[..end], ELLIPSIS);
-        if text_width(font, &candidate) <= max_width {
-            return candidate;
-        }
-    }
-    String::from(ELLIPSIS)
-}
-
 impl HeroStatusView {
     /// [`Widget::render`], on a canvas already clipped to `area`.
     fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) {
@@ -1166,7 +1120,7 @@ mod tests {
     use crate::render::damage::Damage;
     use crate::render::FrameBuffer565;
     use super::*;
-    use crate::render::theme::{font, palette};
+    use crate::render::theme;
     use crate::platform::Instant;
     use crate::render::widget::FocusEvent;
 
@@ -1354,29 +1308,6 @@ mod tests {
     // --- Device name: ellipsis truncation, not marquee, not overflow --
 
     #[test]
-    fn a_long_device_name_truncates_with_an_ellipsis_rather_than_overflowing_its_slot() {
-        // This project has already shipped a sub-row text overflow that
-        // passed weak checks (CLAUDE.md's rendering-verification rule) --
-        // this test asserts the actual truncated string, not just "it
-        // rendered without panicking".
-        let long_name = "Sennheiser Momentum 4 Wireless Over-Ear Headphones Extended Name";
-        let truncated = truncate_to_width(&font::name(), long_name, 224);
-        assert!(truncated.ends_with("..."), "an overflowing name must end in an ellipsis, got {truncated:?}");
-        assert!(truncated.len() < long_name.len(), "the truncated name must be strictly shorter than the source");
-        assert!(
-            text_width(&font::name(), &truncated) <= 224,
-            "the truncated name (with its ellipsis) must actually fit the budget"
-        );
-    }
-
-    #[test]
-    fn a_short_device_name_is_never_truncated() {
-        let short_name = "Sony WH-1000XM5";
-        let result = truncate_to_width(&font::name(), short_name, 224);
-        assert_eq!(result, short_name);
-    }
-
-    #[test]
     fn the_device_name_goes_to_the_status_line_not_the_body() {
         let connected = || CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Idle { adaptive: false } };
         let ctx = RenderCtx::at(Instant::from_micros(0));
@@ -1429,7 +1360,7 @@ mod tests {
     fn paint_key_does_not_change_from_ctx_now_alone_while_the_out_level_is_still_fresh() {
         // Same `OutLevelDisplay`, same `received_at` -- only `ctx.now()`
         // moves, by an amount too small for the release ballistic to
-        // cross even one of `theme::VERTICAL_METER_DBFS_THRESHOLDS`' 32
+        // cross even one of the meter's 32
         // segment boundaries (1ms of decay is well under 1% of any
         // starting value -- see `decay_peak`'s own doc comment for the
         // decay curve). This is the "folding raw now() makes the widget
@@ -1511,7 +1442,7 @@ mod tests {
     /// Renders `old` in full, then repaints only the changed row bands with
     /// `new`, and requires the result to equal a full render of `new`.
     fn assert_partial_equals_full(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) {
-        let backdrop = Backdrop::flat(palette::BACKGROUND);
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
         let comp = Compositor { backdrop: &backdrop, art: None };
         let cleared = |view: &HeroStatusView, ctx: &RenderCtx| {
             let mut fb = FrameBuffer565::new(240, 224);
@@ -1853,7 +1784,7 @@ mod tests {
     }
     fn is_ink(c: embedded_graphics::pixelcolor::Rgb565) -> bool {
         use embedded_graphics::prelude::RgbColor;
-        c != embedded_graphics::pixelcolor::Rgb565::BLACK && c != palette::BACKGROUND
+        c != embedded_graphics::pixelcolor::Rgb565::BLACK && c != theme::BACKGROUND
     }
     /// The view drawn as `Screen` does it: ground cleared first.
     fn on_ground(view: &HeroStatusView, ctx: &RenderCtx) -> FrameBuffer565 {

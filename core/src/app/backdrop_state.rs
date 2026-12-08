@@ -15,7 +15,7 @@ use crate::render::art_layer::{ArtLayer, ArtPlacement};
 use crate::render::backdrop::{Backdrop, Compositor, Ground, THUMB_SIDE};
 use crate::render::damage::Damage;
 use crate::render::idle_view::IdleArt;
-use crate::render::theme::palette;
+use crate::render::theme;
 
 /// Narrowest content width with a card thumbnail (design section 6).
 const THUMB_MIN_CONTENT_WIDTH: u32 = 260;
@@ -86,7 +86,7 @@ impl BackdropState {
 }
 
 fn flat() -> Backdrop {
-    Backdrop::flat(palette::BACKGROUND)
+    Backdrop::flat(theme::BACKGROUND)
 }
 
 impl App {

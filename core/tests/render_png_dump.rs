@@ -16,7 +16,7 @@
 use pico_link_core::input::NavIntent;
 use pico_link_core::platform::Instant;
 use pico_link_core::render::chrome::TITLE_BAR_HEIGHT;
-use pico_link_core::render::theme::palette;
+use pico_link_core::render::theme;
 use pico_link_core::render::{FrameBuffer565, ListItem, Navigator, RenderCtx, Screen, VerticalList, LIST_TOP_PAD, ROW_HEIGHT};
 use embedded_graphics::prelude::{Point, RgbColor};
 
@@ -50,20 +50,20 @@ fn scene_renders_expected_chrome_colors() {
     navigator.render(&test_ctx(), &mut framebuffer).expect("core DrawTarget is Infallible");
 
     // The status line has no fill: it sits on the ground.
-    assert_eq!(framebuffer.pixel(Point::new(0, 0)), palette::BACKGROUND);
-    assert_eq!(framebuffer.pixel(Point::new(239, 0)), palette::BACKGROUND);
+    assert_eq!(framebuffer.pixel(Point::new(0, 0)), theme::BACKGROUND);
+    assert_eq!(framebuffer.pixel(Point::new(239, 0)), theme::BACKGROUND);
 
     // First row is selected by default (initialize_focus + selected == 0):
     // it carries the selection lift. x=195 is inside the lift and clear of
     // the row's text and chevron.
     let sample_x = 195;
-    assert_ne!(framebuffer.pixel(Point::new(sample_x, row_top(0) + 2)), palette::BACKGROUND);
+    assert_ne!(framebuffer.pixel(Point::new(sample_x, row_top(0) + 2)), theme::BACKGROUND);
 
     // Below the last row (blank content area) should still be plain
     // screen background — proves the list isn't painting outside its own
     // rows.
     let below_last_row = row_top(ITEM_COUNT) + 5;
-    assert_eq!(framebuffer.pixel(Point::new(sample_x, below_last_row)), palette::BACKGROUND);
+    assert_eq!(framebuffer.pixel(Point::new(sample_x, below_last_row)), theme::BACKGROUND);
 }
 
 #[test]
@@ -76,8 +76,8 @@ fn dispatching_next_moves_the_selection_highlight_down_one_row() {
 
     let sample_x = 195;
     // Row 0 is no longer highlighted, row 1 is.
-    assert_eq!(framebuffer.pixel(Point::new(sample_x, row_top(0) + 2)), palette::BACKGROUND);
-    assert_ne!(framebuffer.pixel(Point::new(sample_x, row_top(1) + 2)), palette::BACKGROUND);
+    assert_eq!(framebuffer.pixel(Point::new(sample_x, row_top(0) + 2)), theme::BACKGROUND);
+    assert_ne!(framebuffer.pixel(Point::new(sample_x, row_top(1) + 2)), theme::BACKGROUND);
 }
 
 /// Text and selection stay out of the gap between rows: the last two pixel
@@ -92,7 +92,7 @@ fn nothing_bleeds_into_the_gap_under_a_row() {
         let bottom = row_top(index) + ROW_HEIGHT as i32;
         for y in (bottom - 2)..bottom {
             for x in 0..206 {
-                assert_eq!(framebuffer.pixel(Point::new(x, y)), palette::BACKGROUND, "row {index} bled at ({x},{y})");
+                assert_eq!(framebuffer.pixel(Point::new(x, y)), theme::BACKGROUND, "row {index} bled at ({x},{y})");
             }
         }
     }
@@ -161,11 +161,11 @@ fn framebuffer_round_trips_through_a_real_png_encoder() {
     image.save(&path).expect("failed to encode/write PNG");
 
     // Round-trip: decode what we just wrote and check the title bar pixel
-    // survived encoding intact (the theme's `palette::BACKGROUND`, downsampled
+    // survived encoding intact (the theme's `theme::BACKGROUND`, downsampled
     // to 565 and back up to 8-bit-per-channel space).
     let decoded = image::open(&path).expect("failed to decode PNG we just wrote").to_rgb8();
     let title_pixel = decoded.get_pixel(0, 0);
-    let expected = palette::BACKGROUND;
+    let expected = theme::BACKGROUND;
     assert_eq!(
         *title_pixel,
         image::Rgb([expected.r() << 3, expected.g() << 2, expected.b() << 3])

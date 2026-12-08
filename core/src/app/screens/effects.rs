@@ -15,17 +15,15 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::convert::Infallible;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
 
-use crate::render::text::{face, Role};
+use crate::render::text::{face, Anchor, Role};
 use crate::render::theme::Tone;
 use crate::dsp::preset::{nearest_q_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, Preamp, Q_TABLE};
 use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
-use crate::render::theme::{font, palette};
+use crate::render::theme::ink;
 use crate::render::{Canvas, 
     Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan,
     RenderCtx, Screen, Step, StepBounds, Verb, Widget,
@@ -705,19 +703,19 @@ fn mic_peak_dbfs(peak: u8) -> i32 {
 
 /// The footer while MIC BOOST is focused: the playback footer says nothing
 /// true about the mic.
-fn mic_footer_text(model: &BtModel) -> (String, Rgb565) {
+fn mic_footer_text(model: &BtModel) -> (String, Tone) {
     if !model.voice.mic_live() {
-        return (String::from("For the mic in voice mode (B on Home)"), palette::TEXT_SECONDARY);
+        return (String::from("For mic in voice mode (B on Home)"), Tone::Secondary);
     }
     if model.mic_limiting {
-        return (String::from("Limiting - try less boost"), palette::STATUS_WARNING);
+        return (String::from("Limiting - try less boost"), Tone::Warn);
     }
     let text = match model.mic_level.map(crate::app::MicLevelSample::recent_peak) {
         None => String::from("Mic live"),
         Some(0) => String::from("Mic live - silent"),
         Some(peak) => format!("Mic live - peaks {} dB", mic_peak_dbfs(peak)),
     };
-    (text, palette::TEXT_SECONDARY)
+    (text, Tone::Secondary)
 }
 
 /// Every OTHER effect's name (i.e. every stored preset's name except
@@ -731,26 +729,26 @@ fn other_effect_names(presets: &PresetStore, excluding: u16) -> Vec<String> {
 /// 4.6): true only when a device is connected, presumed streaming (a
 /// recent `LevelsChanged` reading), and its resolved `preset_id` is
 /// `assigned_id`.
-fn footer_text(model: &BtModel, bypassed: bool, boost_warning: bool, assigned_id: Option<u16>) -> (String, Rgb565) {
+fn footer_text(model: &BtModel, bypassed: bool, boost_warning: bool, assigned_id: Option<u16>) -> (String, Tone) {
     if bypassed {
-        return (String::from("Bypassed - X to hear the effect"), palette::STATUS_WARNING);
+        return (String::from("Bypassed - X to hear the effect"), Tone::Warn);
     }
     if boost_warning {
-        return (String::from("Too much boost - may distort"), palette::STATUS_WARNING);
+        return (String::from("Too much boost - may distort"), Tone::Warn);
     }
     let Some(addr) = model.connected_addr else {
-        return (String::from("No headphones connected"), palette::TEXT_SECONDARY);
+        return (String::from("No headphones connected"), Tone::Secondary);
     };
     let device_name = model.paired.iter().find(|d| d.addr == addr).map_or_else(|| String::from("device"), |d| d.name.clone());
     let streaming = model.out_level.is_some();
     let in_use = assigned_id.is_some() && model.paired.iter().any(|d| d.addr == addr && Some(d.preset_id) == assigned_id);
     if !streaming {
-        return (String::from("Nothing playing - start audio to hear it"), palette::TEXT_SECONDARY);
+        return (String::from("Nothing playing - start some audio"), Tone::Secondary);
     }
     if in_use {
-        (format!("Playing on {device_name} (in use)"), palette::TEXT_SECONDARY)
+        (format!("Playing on {device_name} (in use)"), Tone::Secondary)
     } else {
-        (format!("Preview on {device_name} - not in use"), palette::TEXT_SECONDARY)
+        (format!("Preview on {device_name} - not in use"), Tone::Secondary)
     }
 }
 
@@ -759,6 +757,9 @@ const EDITOR_PAINT_KEY_SEED: u64 = 61;
 /// Height (px) reserved for the one-line footer at the bottom of the
 /// editor's content area.
 const FOOTER_HEIGHT: u32 = 20;
+/// The footer's left edge, and its baseline down from the strip's top.
+const FOOTER_X: i32 = 10;
+const FOOTER_BASELINE: i32 = 10;
 
 /// The handles a draft change goes out through, shared by the editor and its
 /// pickers so a picked value behaves exactly like a stepped one.
@@ -953,7 +954,7 @@ impl EffectEditorView {
     }
 
     /// The footer for the focused row.
-    fn footer(&self) -> (String, Rgb565) {
+    fn footer(&self) -> (String, Tone) {
         let model = self.model.borrow();
         if self.list.selected_key() == Some(ROW_MIC_BOOST) {
             return mic_footer_text(&model);
@@ -1088,22 +1089,15 @@ impl Widget for EffectEditorView {
         let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
         self.list.render(list_area, ctx, target)?;
 
-        let (text, color) = self.footer();
-        let footer_font = font::label();
-        // `list_height` is a content-region height (well under `i32::MAX`
-        // on any display this project targets) -- same "no display this
-        // project targets is anywhere near large enough to wrap" allowance
-        // `render::list`/`render::message` already carry.
+        let (text, tone) = self.footer();
+        // The list footer's type and inset; a warning keeps its state colour.
+        let footer_ink = if tone == Tone::Warn { tone.ink(target.accent()) } else { ink::text(ink::HINT) };
+        let caption = face(Role::Caption);
+        // `list_height` is a content-region height, far under `i32::MAX`.
         #[allow(clippy::cast_possible_wrap)]
-        let footer_y = area.top_left.y + list_height as i32 + 4;
-        let _ = footer_font.render_aligned(
-            text.as_str(),
-            Point::new(area.top_left.x + 12, footer_y),
-            VerticalPosition::Top,
-            HorizontalAlignment::Left,
-            u8g2_fonts::types::FontColor::Transparent(color),
-            target,
-        );
+        let at = area.top_left + Point::new(FOOTER_X, list_height as i32 + FOOTER_BASELINE);
+        let fits = caption.ellipsize(&text, area.size.width.saturating_sub(FOOTER_X.unsigned_abs()));
+        caption.draw(target, &fits, at, Anchor::LeftBaseline, footer_ink);
         Ok(())
     }
 
@@ -1113,10 +1107,10 @@ impl Widget for EffectEditorView {
         let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
         let mut plan = PaintPlan::new(area).with_identity(EDITOR_PAINT_KEY_SEED);
         plan.append(&self.list.paint_plan(list_area, ctx));
-        let (footer, footer_color) = self.footer();
+        let (footer, footer_tone) = self.footer();
         #[allow(clippy::cast_possible_wrap)]
         let footer_area = Rectangle::new(area.top_left + Point::new(0, list_height as i32), Size::new(area.size.width, area.size.height - list_height));
-        plan.push(footer_area, PaintKey::of(EDITOR_PAINT_KEY_SEED).fold_str(&footer).fold_color(footer_color));
+        plan.push(footer_area, PaintKey::of(EDITOR_PAINT_KEY_SEED).fold_str(&footer).fold(footer_tone as u64));
         plan
     }
 }
@@ -1210,7 +1204,7 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
             let count = usage_count(model, id);
             let mut row = FieldRow::action(preset.name.clone()).with_value(usage_label(count), Tone::Secondary).with_key(effect_row_key(id));
             if connected_preset_id == Some(id) {
-                row = row.with_leading_glyph(crate::render::theme::icon::CHECK);
+                row = row.with_leading_glyph(crate::render::text::Icon::Check);
             }
             if preset.eq_locked {
                 row = row.with_lock();
@@ -2033,7 +2027,7 @@ mod tests {
         app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Up]); // the menu's selection persisted from earlier in this test (Effects) -- force it back to Bluetooth (index 0)
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices
+        app.handle_input(vec![NavIntent::Select]); // Headphones row -> Devices
         app.handle_input(vec![NavIntent::Select]); // the connected device row -> device page
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // CODEC -> QUALITY -> EFFECT row
         app.handle_input(vec![NavIntent::Select]); // -> picker

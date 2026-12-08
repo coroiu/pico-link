@@ -9,7 +9,7 @@ use embedded_graphics::Pixel;
 use super::Canvas;
 use crate::render::backdrop::{Backdrop, Compositor, KEY_FIELD};
 use crate::render::framebuffer::FrameBuffer565;
-use crate::render::theme::palette;
+use crate::render::theme;
 
 fn rect(x: i32, y: i32, w: u32, h: u32) -> Rectangle {
     Rectangle::new(Point::new(x, y), Size::new(w, h))
@@ -56,7 +56,7 @@ fn nested_clips_intersect_and_are_restored() {
 fn clear_writes_the_ground_inside_the_clip() {
     let mut fb = FrameBuffer565::new(16, 16);
     Canvas::flat(&mut fb, |c| c.clear(rect(2, 2, 1, 1)));
-    assert_eq!(fb.pixel(Point::new(2, 2)), palette::BACKGROUND);
+    assert_eq!(fb.pixel(Point::new(2, 2)), theme::BACKGROUND);
     assert_eq!(fb.pixel(Point::new(3, 2)), Rgb565::BLACK);
 
     let backdrop = Backdrop::house(16, 16);
@@ -74,7 +74,7 @@ fn text_over_art_blends_as_it_would_over_the_composed_art() {
     let px: Vec<u16> = (0..64 * 64u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 7) as u16).collect();
     let placement = ArtPlacement { x: 0, y: 0, w: 64, h: 64, keep: KeepProfile::Full, frame: TileFrame::SQUARE }.with_scrim(20..64, 930, [6, 6, 8]);
     let layer = ArtLayer::new(placement, &IdleArt { pixels: ArtPixels::Rgb565(&px), w: 64, h: 64, generation: 1 }).unwrap();
-    for backdrop in [Backdrop::house(64, 64), Backdrop::flat(palette::BACKGROUND)] {
+    for backdrop in [Backdrop::house(64, 64), Backdrop::flat(theme::BACKGROUND)] {
         let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
         let blend = |c: &mut Canvas<'_>| {
             for y in 0..64 {

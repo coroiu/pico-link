@@ -207,6 +207,12 @@ def battery(d, p):
     d.rectangle(box(19, 3, 2, 4), fill=255)
 
 
+def padlock(d, p):
+    # Origin = top left of an 8x9 box: shackle over a solid body.
+    line([(2.2, 4.5), (2.2, 2.2), (3.2, 1), (4.8, 1), (5.8, 2.2), (5.8, 4.5)], 1.1)(d, p)
+    d.rectangle([p(1, 4), (p(7, 9)[0] - 1, p(7, 9)[1] - 1)], fill=255)
+
+
 # Codepoints from U+E000, in this order. Keep in step with `Icon` in
 # core/src/render/text/mod.rs. Chevron origins are the left edge of the box.
 ICONS = [
@@ -216,6 +222,8 @@ ICONS = [
     poly([(0, -1), (4.5, -9), (9, -1)]),  # fault up
     poly([(0, -9), (9, -9), (4.5, -1)]),  # fault down
     rail_dot, battery,
+    line([(.7, 4), (3, 6.3), (7.5, 1.5)], 1.4),  # check
+    padlock,
 ]
 
 

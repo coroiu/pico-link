@@ -21,7 +21,7 @@
 
 use pico_link_core::input::NavIntent;
 use pico_link_core::platform::{DisplayPower, DisplaySurface, Instant};
-use pico_link_core::render::theme::palette;
+use pico_link_core::render::theme;
 use pico_link_core::render::{FrameBuffer565, ListItem, Navigator, RenderCtx, Screen, VerticalList};
 use embedded_graphics::prelude::RgbColor;
 use emulator::platform::minifb_surface::rasterize_scaled;
@@ -124,7 +124,7 @@ fn known_chrome_colors_match_between_surfaces_at_scale_one() {
     let mut minifb_buffer = vec![0u32; (240 * 240) as usize];
     rasterize_scaled(&framebuffer, 1, &mut minifb_buffer);
 
-    let title_bar = palette::BACKGROUND;
+    let title_bar = theme::BACKGROUND;
     let expected_title = (title_bar.r() << 3, title_bar.g() << 2, title_bar.b() << 3);
 
     let png_title = decoded.get_pixel(0, 0);

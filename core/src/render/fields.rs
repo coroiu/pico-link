@@ -35,6 +35,7 @@ use super::ctx::RenderCtx;
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_slot, Row, RowEnd, FIELD_PITCH, FIRST_ROW_INSET};
 use super::paint_key::{PaintKey, PaintPlan};
+use super::text::Icon;
 use super::theme::{self, Tone};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
@@ -111,7 +112,7 @@ pub struct FieldRow {
     value_tone: Tone,
     /// Starts the value at the smaller face -- see [`Self::with_compact_value`].
     compact_value: bool,
-    leading: Option<char>,
+    leading: Option<Icon>,
     /// Bead `pico-link-ryw.12.4`: an imported effect's row (the effects
     /// list, the device-page effect picker) draws a padlock right after
     /// its (ellipsis-truncated-if-needed) label -- see
@@ -227,7 +228,7 @@ impl FieldRow {
     /// silently ignored, same as `MenuItem`'s trailing fields when their
     /// container doesn't draw them).
     #[must_use]
-    pub fn with_leading_glyph(mut self, glyph: char) -> Self {
+    pub fn with_leading_glyph(mut self, glyph: Icon) -> Self {
         self.leading = Some(glyph);
         self
     }
@@ -569,7 +570,7 @@ impl FieldList {
             .fold(row.value_tone as u64)
             .fold(u64::from(row.compact_value))
             .fold(match row.leading {
-                Some(c) => u64::from(u32::from(c)) + 1,
+                Some(icon) => icon as u64 + 1,
                 None => 0,
             })
             .fold(u64::from(row.locked))
@@ -1030,7 +1031,7 @@ mod tests {
         // pixels only in the gutter region, not by shifting where the
         // label starts (the label's left edge is a style-level constant,
         // not per-row).
-        let with_glyph = FieldList::new(vec![FieldRow::readonly("Sample rate").with_leading_glyph('\u{6f}')]).with_leading_gutter();
+        let with_glyph = FieldList::new(vec![FieldRow::readonly("Sample rate").with_leading_glyph(Icon::Check)]).with_leading_gutter();
         let without_glyph = FieldList::new(vec![FieldRow::readonly("Sample rate")]).with_leading_gutter();
 
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));

@@ -11,10 +11,27 @@ use super::canvas::Canvas;
 use super::paint::Paint;
 use super::paint_key::PaintKey;
 use super::theme::ink;
-use super::theme::{vertical_level_dbfs_segment_count, vertical_level_hold_index};
 
 /// Segments in one rule.
 pub const SEGMENTS: i32 = 32;
+
+/// The linear 0..=255 level that lights each segment, quietest first:
+/// `round(255 * 10^((-48 + 1.5 * (i + 1)) / 20))`, a 1.5 dB step from -48
+/// dBFS to full scale. A table because `core` is `no_std`. The lowest
+/// entries repeat once quantised, so those segments light together.
+const DBFS_THRESHOLDS: [u8; SEGMENTS as usize] = [
+    1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 10, 11, 14, 16, 19, 23, 27, 32, 38, 45, 54, 64, 76, 90, 108, 128, 152, 181, 215, 255,
+];
+
+/// How many segments `level` lights.
+fn lit_segments(level: u8) -> i32 {
+    DBFS_THRESHOLDS.iter().filter(|&&threshold| level >= threshold).count() as i32
+}
+
+/// The segment the peak-hold cap sits on, `None` for no peak.
+fn hold_segment(hold: u8) -> Option<i32> {
+    (hold != 0).then(|| (lit_segments(hold) - 1).clamp(0, SEGMENTS - 1))
+}
 /// Rows from the top of the first rule to the bottom of the second.
 pub const HEIGHT: u32 = 9;
 /// The last segments that read as clipping, and the ones below them as hot.
@@ -41,8 +58,8 @@ impl MeterRow {
     #[must_use]
     pub fn from_levels(level: u8, hold: u8) -> Self {
         Self {
-            lit: u8::try_from(vertical_level_dbfs_segment_count(level)).unwrap_or(0),
-            hold: vertical_level_hold_index(hold).and_then(|i| u8::try_from(i + 1).ok()).unwrap_or(0),
+            lit: u8::try_from(lit_segments(level)).unwrap_or(0),
+            hold: hold_segment(hold).and_then(|i| u8::try_from(i + 1).ok()).unwrap_or(0),
         }
     }
 

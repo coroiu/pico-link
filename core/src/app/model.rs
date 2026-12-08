@@ -595,7 +595,7 @@ pub struct OutLevelSample {
 /// continuous release. Expressed as a Q16.16 fixed-point ratio-per-
 /// millisecond (`10^(-1/1000)`, precomputed offline as a constant) rather
 /// than a runtime `powf`/`log10` call: `core` is `no_std` with no `libm`
-/// (same constraint [`crate::render::theme::VERTICAL_METER_DBFS_THRESHOLDS`]
+/// (same constraint the meter's dBFS table
 /// documents), so [`decay_peak`] raises this ratio to the elapsed
 /// millisecond count via integer exponentiation-by-squaring instead.
 pub(crate) const RELEASE_RATIO_PER_MS_Q16: u32 = 65384;

@@ -25,7 +25,7 @@ use pico_link_core::{
 pub const SETS: [(&str, u32, u32, bool); 3] = [("320x240", 320, 240, false), ("240x240", 240, 240, false), ("320x240-666", 320, 240, true)];
 
 /// The mockups, without a `_240` suffix.
-pub const SCENES: [&str; 22] = [
+pub const SCENES: [&str; 23] = [
     "a_menu",
     "a_settings",
     "a_devices",
@@ -44,6 +44,8 @@ pub const SCENES: [&str; 22] = [
     // Label rows only: no mockup.
     "a_home_aptx",
     "a_home_aptxhd",
+    // The fault panel past three keys: no mockup.
+    "a_home_fault_more",
     "a_cover",
     "a_cover_kiln",
     "a_split",
@@ -153,6 +155,17 @@ fn connecting(w: u32, h: u32) -> App {
     let mut app = scanning(w, h);
     app.handle_input(vec![NavIntent::Select]);
     app.handle_event(Event::ConnectStepChanged(ConnectStep::SettingUpAudio, 1));
+    app
+}
+
+/// Home with these faults, raised apart: the panel lists them in the order
+/// first seen.
+fn faulted(w: u32, h: u32, faults: &[(FaultKey, u16)]) -> App {
+    let mut app = connected(w, h);
+    for (at, &(key, count)) in (1_000_000..).zip(faults) {
+        app.tick(at);
+        app.handle_event(Event::FaultRaised { key, value: None, count });
+    }
     app
 }
 
@@ -289,15 +302,12 @@ pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
             plain(app)
         }
         "a_home_nolink" => plain(App::new(w, h)),
-        "a_home_fault" => {
-            let mut app = connected(w, h);
-            // Raised apart: the panel lists them in the order first seen.
-            for (at, (key, count)) in (1_000_000..).zip([(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9)]) {
-                app.tick(at);
-                app.handle_event(Event::FaultRaised { key, value: None, count });
-            }
-            plain(app)
-        }
+        "a_home_fault" => plain(faulted(w, h, &[(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9)])),
+        "a_home_fault_more" => plain(faulted(
+            w,
+            h,
+            &[(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9), (FaultKey::AirLinkLost, 2), (FaultKey::EncResync, 5)],
+        )),
         "a_cover" => idle(w, h, ViewStyle::Cover, Cover::Dusk, 2, false),
         "a_cover_kiln" => idle(w, h, ViewStyle::Cover, Cover::Kiln, 2, false),
         "a_split" => idle(w, h, ViewStyle::Split, Cover::Dusk, 2, true),

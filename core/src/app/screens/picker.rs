@@ -10,7 +10,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::icon;
+use crate::render::text::Icon;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::ScreenId;
@@ -86,7 +86,7 @@ fn options_to_rows(options: &[PickerOption], checked: Option<ListItemKey>) -> Ve
                 row = row.with_value(text.clone(), *tone);
             }
             if checked_here {
-                row = row.with_leading_glyph(icon::CHECK);
+                row = row.with_leading_glyph(Icon::Check);
             }
             if option.locked {
                 row = row.with_lock();
@@ -263,7 +263,7 @@ mod tests {
 
     use crate::app::App;
     use crate::input::NavIntent;
-    use crate::render::theme::palette;
+    use crate::render::theme;
 
     use super::*;
 
@@ -370,7 +370,7 @@ mod tests {
 
         *checked.borrow_mut() = Some(ListItemKey::from_u64(2));
         let output = app.render();
-        assert!(output.pixels().any(|p| p.1 != palette::BACKGROUND), "the live projection change must actually repaint something");
+        assert!(output.pixels().any(|p| p.1 != theme::BACKGROUND), "the live projection change must actually repaint something");
         assert_eq!(app.navigator_depth(), depth_before, "the checked row must move in place, with no push/pop of the screen itself");
     }
 

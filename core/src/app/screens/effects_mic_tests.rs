@@ -29,13 +29,6 @@ fn last_saved(app: &mut App) -> Option<Preset> {
     last
 }
 
-fn measure_text_width(font: &u8g2_fonts::FontRenderer, text: &str) -> i32 {
-    use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
-    font.get_rendered_dimensions_aligned(text, embedded_graphics::prelude::Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| i32::try_from(bbox.size.width).unwrap_or(i32::MAX))
-}
-
 /// CROSSFEED -> MIC BOOST in the hand-made editor.
 fn focus_mic_boost(app: &mut App) {
     app.handle_input(vec![NavIntent::Down; 5]);
@@ -115,7 +108,7 @@ fn an_editor_without_the_row_keeps_a_stored_boost() {
 #[test]
 fn the_footer_follows_the_voice_state_and_the_one_second_peak() {
     let model = BtModel { voice: VoiceState::Off, ..BtModel::default() };
-    assert_eq!(mic_footer_text(&model).0, "For the mic in voice mode (B on Home)");
+    assert_eq!(mic_footer_text(&model).0, "For mic in voice mode (B on Home)");
 
     let mut app = voice_board(240);
     app.handle_event(Event::VoiceStateChanged(VoiceState::On(VoiceCodec::Msbc)));
@@ -128,15 +121,15 @@ fn the_footer_follows_the_voice_state_and_the_one_second_peak() {
     assert_eq!(at(&mut app, 1700, 10, false).0, "Mic live - peaks -7 dB", "held");
     assert_eq!(at(&mut app, 2300, 10, false).0, "Mic live - peaks -28 dB", "released after a second");
     let (text, color) = at(&mut app, 2400, 228, true);
-    assert_eq!((text.as_str(), color), ("Limiting - try less boost", palette::STATUS_WARNING));
+    assert_eq!((text.as_str(), color), ("Limiting - try less boost", Tone::Warn));
 }
 
 #[test]
 fn every_mic_footer_fits_the_narrow_content_width() {
     let content = 240 - i32::try_from(RAIL_WIDTH).unwrap();
-    for text in ["For the mic in voice mode (B on Home)", "Limiting - try less boost", "Mic live - peaks -48 dB"] {
-        let width = measure_text_width(&font::label(), text);
-        assert!(12 + width <= content, "{text:?} is {width}px, content is {content}px");
+    for text in ["For mic in voice mode (B on Home)", "Limiting - try less boost", "Mic live - peaks -48 dB", "Nothing playing - start some audio", "Preview on WH-1000XM5 - not in use"] {
+        let width = i32::try_from(face(Role::Caption).width(text)).unwrap();
+        assert!(10 + width <= content, "{text:?} is {width}px, content is {content}px");
     }
 }
 

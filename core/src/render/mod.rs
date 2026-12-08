@@ -32,11 +32,7 @@
 //!   for any "are you sure?" flow.
 //! - [`screen`]: [`Screen`], one entry in the navigation stack.
 //! - [`navigator`]: [`Navigator`], owning the screen stack.
-//! - [`theme`]: the visual design language — the semantic color palette,
-//!   per-role `u8g2-fonts` accessors, `open_iconic` icon codepoints, and
-//!   the shared chip/selection drawing primitives. `screen`/`list` and
-//!   other views render through this instead of `embedded-graphics`'
-//!   built-in `MonoFont`/`WebColors`.
+//! - [`theme`]: the colour tokens (`ink`, `Tone`) and shared list furniture.
 //!
 //! What's deliberately NOT here yet:
 //! - Any `DisplaySurface`/`InputSource`/`Clock`/`Storage` *implementation*

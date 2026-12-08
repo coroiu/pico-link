@@ -23,18 +23,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
 use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::paint_key::{PaintKey, PaintPlan};
-use super::text::{face, Anchor, Role};
-use super::theme::{self, font, icon, ink, EditValue, Tone};
+use super::text::{Icon, face, Anchor, Role};
+use super::theme::{self, ink, EditValue, Tone};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
 /// Seed for [`MenuList::paint_plan`] -- only needs to differ from other
@@ -62,9 +60,8 @@ const LABEL_VALUE_GAP: i32 = 8;
 const CHECK_GUTTER_WIDTH: i32 = 12;
 /// Room for the padlock after a locked row's label (glyph plus gap).
 const LOCK_GLYPH_RESERVE: i32 = 12;
-/// The check and padlock are 1-bit glyphs, so their colours are solid.
-const CHECK_COLOR: Rgb565 = Rgb565::new(30, 60, 29);
-const LOCK_COLOR: Rgb565 = Rgb565::new(18, 36, 17);
+/// Rows from the label's baseline up to the check and padlock's top.
+const MARK_RISE: i32 = 9;
 
 /// The value faces, widest first: a value steps down rather than squeeze its
 /// label.
@@ -101,7 +98,7 @@ pub(crate) struct Row<'a> {
     pub selected: bool,
     /// The list reserves the check gutter (for every row).
     pub gutter: bool,
-    pub leading: Option<char>,
+    pub leading: Option<Icon>,
     /// A padlock after the label.
     pub locked: bool,
 }
@@ -206,13 +203,13 @@ pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
 
     let label_x = rect.top_left.x + row.label_offset();
     if let (true, Some(glyph)) = (row.gutter, row.leading) {
-        draw_glyph(c, glyph, Point::new(rect.top_left.x + LABEL_X, top + BASELINE - 5), CHECK_COLOR);
+        c.icon(glyph, Point::new(rect.top_left.x + LABEL_X, top + BASELINE - MARK_RISE), Anchor::LeftBaseline, ink::text(ink::PRIMARY));
     }
 
     let Fit { label, label_role, value } = row.fit(rect.size.width as i32);
     let width = face(label_role).draw(c, &label, Point::new(label_x, top + BASELINE), Anchor::LeftBaseline, row.label_ink());
     if row.locked {
-        draw_glyph(c, icon::LOCK, Point::new(label_x + width as i32 + 4, top + BASELINE - 5), LOCK_COLOR);
+        c.icon(Icon::Lock, Point::new(label_x + width as i32 + 4, top + BASELINE - MARK_RISE), Anchor::LeftBaseline, ink::text(ink::SECONDARY));
     }
 
     let value_right = right - VALUE_INSET;
@@ -232,12 +229,6 @@ pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
         let ink = row.value_ink(tone, c.accent());
         face(role).draw(c, &text, Point::new(x, top + BASELINE), Anchor::RightBaseline, ink);
     }
-}
-
-/// An `icon_1x` glyph, left edge at `at.x`, centred on `at.y`.
-fn draw_glyph(c: &mut Canvas<'_>, glyph: char, at: Point, color: Rgb565) {
-    let mut buf = [0_u8; 4];
-    let _ = font::icon_1x().render_aligned(&*glyph.encode_utf8(&mut buf), at, VerticalPosition::Center, HorizontalAlignment::Left, FontColor::Transparent(color), c);
 }
 
 /// The slot of the `index`th visible row of a list in `area`.

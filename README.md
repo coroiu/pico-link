@@ -17,7 +17,7 @@ pair, switch headphones, pick quality and watch the link on the device itself.
 - **LDAC up to 990 kbps**, SBC fallback, adaptive bitrate that steps down
   instead of stuttering when the air gets busy
 - **Live link on screen**: codec, bitrate, stereo meter, volume, and a plain
-  reason when quality drops (`AIR CONGESTED`, not just a crackle)
+  reason when quality drops (`Air congested`, not just a crackle)
 - **Headphones managed on the device**: pair, switch, forget; pairings survive
   a power cycle and reconnect on their own
 - **Per-headphone EQ**: up to 10-band parametric EQ, crossfeed and preamp,

@@ -21,8 +21,8 @@ sha256 41d86e19407b1cb271be5d916fed8bb14051402270fb61cc28daf802e1a8ca63 GeistMon
    6277 micro.a4f
    6626 mono.a4f
    7475 monol.a4f
-    687 icons.a4f
- 170862 total
+    762 icons.a4f
+ 170937 total
 missing Display: U+00AD
 missing Title: U+00AD
 missing Heading: U+00AD

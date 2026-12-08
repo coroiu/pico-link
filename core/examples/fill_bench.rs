@@ -5,41 +5,23 @@
 //! from reading the fallback code path, not a measurement -- this example
 //! is the measurement.
 //!
-//! Three things are timed, host-side, release build:
+//! Two things are timed, host-side, release build:
 //!
 //! 1. A full, forced-full-damage production render of the busiest real
-//!    screen we have (`App`'s Home status face with a live LDAC link and
-//!    a running stereo OUT level meter -- `home_fixtures::generate`'s
-//!    `04_connected_with_out_level` scenario) -- the actual end-to-end
-//!    number this bead's fix is trying to move.
-//! 2. A synthetic rectangle-fill-only workload sized to roughly the same
-//!    total fill area a full Home repaint pushes through `fill_solid`
-//!    (full-screen background clear plus the meter/rail/divider rects) --
-//!    isolates the `draw_iter` fallback this bead's fix targets.
-//! 3. A synthetic text-only workload using the same `u8g2-fonts` faces and
-//!    representative strings the real screen draws (title, hero codec
-//!    word, hero bitrate line, rail glyphs) -- isolates glyph
-//!    rasterization, which this bead's fix does NOT change (glyphs stay
-//!    on `draw_iter`; only solid/contiguous rectangle fills move off it).
+//!    screen (Home with a live LDAC link and a running OUT meter).
+//! 2. A synthetic rectangle-fill-only workload of about the same fill area,
+//!    isolating the solid-fill path.
 //!
 //! Run with: `cargo run --release -p pico-link-core --example fill_bench`
-//!
-//! Report reads: full render ns/frame, rects-only ns/frame, text-only
-//! ns/frame, and how (2)+(3) compares to (1) (the remainder is layout,
-//! widget-tree walk, and any overdraw not captured by either synthetic
-//! workload).
 
 use std::time::Instant as StdInstant;
 
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{Point, Primitive, RgbColor, Size, WebColors};
+use embedded_graphics::prelude::{WebColors, Point, Primitive, RgbColor, Size};
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::Drawable;
 use pico_link_core::{App, ConnectedCodec, Event, LinkState, PairedDevice};
-use u8g2_fonts::fonts;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
 const ITERATIONS: u32 = 500;
 
@@ -50,8 +32,6 @@ fn main() {
     bench_full_render();
     println!();
     bench_rects_only();
-    println!();
-    bench_text_only();
 }
 
 /// Times `App::render()` on the busiest real Home scenario, forcing full
@@ -140,79 +120,6 @@ fn bench_rects_only() {
     }
     let elapsed = start.elapsed();
     report("2. RECTS ONLY (full-screen clear + meter/rail/divider/selection rects)", elapsed, ITERATIONS);
-}
-
-/// Synthetic text-only workload: the same `u8g2-fonts` faces and roughly
-/// the same strings the real Home screen draws (title, hero codec word,
-/// hero bitrate line, a rail glyph, a list row's name/username pair).
-/// This is genuine per-pixel rasterization work (glyph bitmaps aren't
-/// solid rects) and is NOT changed by this bead's fix -- it's measured
-/// here purely so the full-render number in (1) can be attributed.
-fn bench_text_only() {
-    use pico_link_core::render::FrameBuffer565;
-
-    let mut fb = FrameBuffer565::new(240, 240);
-
-    let title_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB10_tf>().with_ignore_unknown_chars(true);
-    let hero_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB24_tf>().with_ignore_unknown_chars(true);
-    let value_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvR12_tf>().with_ignore_unknown_chars(true);
-    let name_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB12_tf>().with_ignore_unknown_chars(true);
-    let username_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvR10_tf>().with_ignore_unknown_chars(true);
-    let label_font: FontRenderer = FontRenderer::new::<fonts::u8g2_font_helvB08_tf>().with_ignore_unknown_chars(true);
-
-    let start = StdInstant::now();
-    for _ in 0..ITERATIONS {
-        let _ = title_font.render_aligned(
-            "Pico Link",
-            Point::new(120, 4),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(Rgb565::WHITE),
-            &mut fb,
-        );
-        let _ = hero_font.render_aligned(
-            "LDAC",
-            Point::new(95, 100),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(Rgb565::WHITE),
-            &mut fb,
-        );
-        let _ = value_font.render_aligned(
-            "990 kbps",
-            Point::new(95, 140),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(Rgb565::CSS_LIGHT_GRAY),
-            &mut fb,
-        );
-        let _ = name_font.render_aligned(
-            "Sony WH-1000XM5",
-            Point::new(10, 60),
-            VerticalPosition::Top,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(Rgb565::WHITE),
-            &mut fb,
-        );
-        let _ = username_font.render_aligned(
-            "Connected",
-            Point::new(10, 80),
-            VerticalPosition::Top,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(Rgb565::CSS_LIGHT_GRAY),
-            &mut fb,
-        );
-        let _ = label_font.render_aligned(
-            "OUT",
-            Point::new(215, 6),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(Rgb565::CSS_LIGHT_GRAY),
-            &mut fb,
-        );
-    }
-    let elapsed = start.elapsed();
-    report("3. TEXT ONLY (title + hero word + hero value + name/username + rail label)", elapsed, ITERATIONS);
 }
 
 fn report(label: &str, elapsed: std::time::Duration, iterations: u32) {
