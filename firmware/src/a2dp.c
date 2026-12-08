@@ -3853,6 +3853,28 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
             uint16_t info_len = a2dp_subevent_signaling_media_codec_other_capability_get_media_codec_information_len(packet);
             const uint8_t *info = a2dp_subevent_signaling_media_codec_other_capability_get_media_codec_information(packet);
+            // Probe log (pico-link-2tc2.2): every vendor SEP, before any filtering.
+            {
+                static const char hex_digits[] = "0123456789abcdef";
+                char hex[3 * 24 + 1];
+                size_t n = 0;
+                for (uint16_t i = 0; info != NULL && i < info_len && i < 24; i++) {
+                    hex[n++] = ' ';
+                    hex[n++] = hex_digits[info[i] >> 4];
+                    hex[n++] = hex_digits[info[i] & 0x0f];
+                }
+                hex[n] = '\0';
+                uint32_t log_vendor = 0;
+                uint16_t log_codec = 0;
+                if (info != NULL && info_len >= 6) {
+                    log_vendor = (uint32_t)info[0] | ((uint32_t)info[1] << 8) | ((uint32_t)info[2] << 16) |
+                                 ((uint32_t)info[3] << 24);
+                    log_codec = (uint16_t)((uint32_t)info[4] | ((uint32_t)info[5] << 8));
+                }
+                pl_log("a2dp: vendor cap seid=%u vendor=0x%08lx codec=0x%04x len=%u info=%s\r\n",
+                       (unsigned)a2dp_subevent_signaling_media_codec_other_capability_get_remote_seid(packet),
+                       (unsigned long)log_vendor, (unsigned)log_codec, (unsigned)info_len, hex);
+            }
             if (info_len < 8 || info == NULL) {
                 break; // too short to carry any vendor codec identity we know
             }
