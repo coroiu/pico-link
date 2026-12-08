@@ -18,6 +18,14 @@
 //! 80-byte blob (design sec 2's whole point: no C, FFI or `persist.c`
 //! change), and reads v1 exactly, rewriting as v2 on the next save (see
 //! [`Preset::from_wire`]).
+//!
+//! # Blob v3 (`.planning/design/2026-12-08-mic-boost-fx-arch.md`)
+//!
+//! v2's layout, except bytes 18-19 hold `preamp_mic u16 LE`: bits 0-12 the
+//! preamp in centi-dB (13-bit two's complement), bits 13-15 the mic boost
+//! step. The writer emits the LOWEST version that can represent the preset:
+//! v2, byte for byte, while the boost is Off. The blob has no slack left, so
+//! the next field needs a bigger [`BLOB_LEN`].
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,7 +37,7 @@ pub const MAX_BANDS: usize = 10;
 /// The blob's name field width (design sec 2.2/ryw.12 sec 2: `name[16]`).
 pub const MAX_NAME_BYTES: usize = 16;
 
-/// The blob's total wire length, unchanged across v1 and v2 (ryw.12 sec 2:
+/// The blob's total wire length, unchanged across v1, v2 and v3 (ryw.12 sec 2:
 /// "still 80 bytes: no C, FFI or persist change"). v1 only used about 70 of
 /// these 80 bytes; v2 uses all of them. C's on-flash record reserves
 /// `blob[80]` regardless of which version core wrote.
@@ -63,11 +71,12 @@ mod v2_layout {
     pub const BANDS_OFF: usize = PREAMP_OFF + 2; // 20
 }
 
-/// The wire format version this build WRITES (ryw.12 sec 2's "Writes
-/// always emit v2"). [`Preset::from_wire`] still reads v1 (see its doc
-/// comment) and any other byte via [`Preset::from_wire_unknown`].
+/// The blob versions this build reads. It writes v2, or v3 when the preset
+/// has a mic boost ([`Preset::to_wire`]); any other byte reads via
+/// [`Preset::from_wire_unknown`].
 const BLOB_VERSION_V1: u8 = 1;
 const BLOB_VERSION_V2: u8 = 2;
+const BLOB_VERSION_V3: u8 = 3;
 
 /// A fixed table of musically useful Q values -- as of blob v2, this is
 /// PURELY the on-device editor's picker vocabulary (ryw.12 sec 2: "`Q_TABLE`
@@ -189,6 +198,31 @@ const KIND_GAIN_GAIN_SIGN_BIT: i16 = 1 << (KIND_GAIN_GAIN_BITS - 1); // 0x1000
 const KIND_GAIN_GAIN_MAX: i16 = KIND_GAIN_GAIN_SIGN_BIT - 1; // 4095
 const KIND_GAIN_GAIN_MIN: i16 = -KIND_GAIN_GAIN_MAX; // -4095, kept symmetric
 
+/// Packs a 3-bit field (bits 13-15) with a signed 13-bit value (bits 0-12),
+/// clamping the value to `+/-4095`. Shared by v2's `kind_gain` and v3's
+/// `preamp_mic`.
+#[allow(clippy::cast_sign_loss)] // two's-complement truncation, documented below
+fn pack_s13_u3(high: u8, value: i16) -> u16 {
+    let clamped = value.clamp(KIND_GAIN_GAIN_MIN, KIND_GAIN_GAIN_MAX);
+    // Truncating a value that fits in N signed bits to its low N bits of
+    // two's-complement representation IS that value's N-bit two's-complement
+    // encoding -- not a lossy reinterpretation.
+    let low = (clamped as u16) & KIND_GAIN_GAIN_MASK;
+    (u16::from(high & 0x7) << KIND_GAIN_GAIN_BITS) | low
+}
+
+#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+fn unpack_s13_u3(raw: u16) -> (u8, i16) {
+    let high = (raw >> KIND_GAIN_GAIN_BITS) as u8 & 0x7;
+    let low = raw & KIND_GAIN_GAIN_MASK;
+    let value = if low & (KIND_GAIN_GAIN_SIGN_BIT as u16) != 0 {
+        (low as i16) - (1 << KIND_GAIN_GAIN_BITS)
+    } else {
+        low as i16
+    };
+    (high, value)
+}
+
 impl Band {
     #[must_use]
     pub fn freq_hz(self) -> f32 {
@@ -212,26 +246,12 @@ impl Band {
     /// fit; the clamp only guards a future caller that doesn't.
     #[allow(clippy::cast_sign_loss)] // two's-complement truncation, documented below
     fn pack_kind_gain(kind: BandKind, gain_cdb: i16) -> u16 {
-        let clamped = gain_cdb.clamp(KIND_GAIN_GAIN_MIN, KIND_GAIN_GAIN_MAX);
-        // Truncating a value that fits in N signed bits to its low N bits
-        // of two's-complement representation IS that value's N-bit
-        // two's-complement encoding -- not a lossy reinterpretation, see
-        // `kind_gain_pack_unpack_round_trips_the_full_clamped_range`.
-        let gain_bits = (clamped as u16) & KIND_GAIN_GAIN_MASK;
-        let kind_bits = u16::from(kind.to_wire()) << KIND_GAIN_GAIN_BITS;
-        kind_bits | gain_bits
+        pack_s13_u3(kind.to_wire(), gain_cdb)
     }
 
-    #[allow(clippy::cast_possible_wrap)]
     fn unpack_kind_gain(raw: u16) -> (BandKind, i16) {
-        let kind = BandKind::from_wire((raw >> KIND_GAIN_GAIN_BITS) as u8 & 0x7);
-        let gain_bits = raw & KIND_GAIN_GAIN_MASK;
-        let gain_cdb = if gain_bits & (KIND_GAIN_GAIN_SIGN_BIT as u16) != 0 {
-            (gain_bits as i16) - (1 << KIND_GAIN_GAIN_BITS)
-        } else {
-            gain_bits as i16
-        };
-        (kind, gain_cdb)
+        let (kind, gain_cdb) = unpack_s13_u3(raw);
+        (BandKind::from_wire(kind), gain_cdb)
     }
 
     fn to_wire_v2(self, out: &mut [u8; V2_BAND_RECORD_LEN]) {
@@ -309,6 +329,54 @@ impl CrossfeedLevel {
     }
 }
 
+/// Gain applied to the headset microphone while this preset is active. Wire
+/// (v3 only): the step `0..=4`, `5..=7` reserved. The step is stored, not dB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MicBoost {
+    #[default]
+    Off,
+    Db3,
+    Db6,
+    Db9,
+    Db12,
+}
+
+/// The highest defined [`MicBoost`] wire step.
+const MIC_BOOST_MAX_STEP: u8 = 4;
+
+impl MicBoost {
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::Off => 0,
+            Self::Db3 => 1,
+            Self::Db6 => 2,
+            Self::Db9 => 3,
+            Self::Db12 => 4,
+        }
+    }
+
+    /// A reserved step clamps to the top rung, [`Self::Db12`].
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Self {
+        match value {
+            0 => Self::Off,
+            1 => Self::Db3,
+            2 => Self::Db6,
+            3 => Self::Db9,
+            _ => Self::Db12,
+        }
+    }
+
+    /// The linear gain C applies. [`Self::Off`] is exactly `1.0`, which C
+    /// treats as "leave the samples untouched".
+    #[must_use]
+    pub const fn linear(self) -> f32 {
+        const GAIN: [f32; 5] = [1.0, 1.412_537_5, 1.995_262_3, 2.818_383, 3.981_071_7];
+        GAIN[self.to_wire() as usize]
+    }
+}
+
 /// A preset's preamp: hand-made (on-device editor) presets are always
 /// [`Self::Auto`] -- the editor never shows or edits a preamp, so that UX
 /// is unchanged by v2 -- while an IMPORTED preset carries the published
@@ -337,8 +405,8 @@ const FLAGS_BAND_COUNT_SHIFT: u32 = 4;
 /// separate from the blob and from the slot index, so a delete-then-create
 /// in the same flash slot allocates a fresh id rather than aliasing an old
 /// reference. [`Preset::to_wire`]/[`Preset::from_wire`] therefore only
-/// round-trip `name`/`crossfeed`/`bands`/`preamp`/`eq_locked` -- callers
-/// that need the id (the store, or a caller building a full record) carry
+/// round-trip `name`/`crossfeed`/`bands`/`preamp`/`eq_locked`/`mic_boost`
+/// -- callers that need the id (the store, or a caller building a full record) carry
 /// it alongside.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
@@ -354,12 +422,18 @@ pub struct Preset {
     /// blob can never overwrite it through the editor). Never set by
     /// [`Self::new`] or the on-device editor itself.
     pub eq_locked: bool,
+    /// Headset microphone boost; [`MicBoost::Off`] for every v1/v2 blob.
+    pub mic_boost: MicBoost,
+    /// NOT on the wire. Set only by the unknown-version fallback: this
+    /// build cannot represent the stored blob, so the editor shows it
+    /// read-only and never saves it. Delete and assignment still work.
+    pub foreign: bool,
 }
 
 impl Preset {
     #[must_use]
     pub fn new(name: &str) -> Self {
-        Self { name: truncate_name(name), crossfeed: CrossfeedLevel::Off, bands: Vec::new(), preamp: Preamp::Auto, eq_locked: false }
+        Self { name: truncate_name(name), crossfeed: CrossfeedLevel::Off, bands: Vec::new(), preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false }
     }
 
     /// Appends `band`, silently dropping it if the preset is already at
@@ -375,13 +449,15 @@ impl Preset {
         true
     }
 
-    /// Serialises to the exact [`BLOB_LEN`]-byte v2 wire format (ryw.12
-    /// sec 2): `{version=2, name[16], flags, preamp_cdb[2], band[10]}`.
+    /// Serialises to the exact [`BLOB_LEN`]-byte wire format (ryw.12 sec
+    /// 2): `{version, name[16], flags, preamp_cdb[2], band[10]}`, version 2
+    /// while [`Self::mic_boost`] is Off and version 3 (see the module doc)
+    /// otherwise. The preamp is clamped to `+/-4095` centi-dB in both.
     /// Always produces a fixed-length buffer regardless of how many bands
     /// are set -- unused band slots are zeroed and ignored by
     /// [`Self::from_wire_v2`] via the flags byte's `band_count`. v1
     /// records loaded via [`Self::from_wire`] are therefore rewritten as
-    /// v2 the next time they're saved (no separate migration pass, no
+    /// v2 (or v3) the next time they're saved (no separate migration pass, no
     /// flash write at boot -- ryw.12 sec 2).
     #[must_use]
     // `band_count` is `.min()`-clamped to `MAX_BANDS` (10) just above its
@@ -391,7 +467,7 @@ impl Preset {
     #[allow(clippy::cast_possible_truncation)]
     pub fn to_wire(&self) -> [u8; BLOB_LEN] {
         let mut out = [0u8; BLOB_LEN];
-        out[0] = BLOB_VERSION_V2;
+        out[0] = if self.mic_boost == MicBoost::Off { BLOB_VERSION_V2 } else { BLOB_VERSION_V3 };
 
         let name_bytes = self.name.as_bytes();
         let name_len = name_bytes.len().min(MAX_NAME_BYTES);
@@ -413,7 +489,13 @@ impl Preset {
             Preamp::Auto => 0,
             Preamp::Explicit(v) => v,
         };
-        out[v2_layout::PREAMP_OFF..v2_layout::PREAMP_OFF + 2].copy_from_slice(&preamp_cdb.to_le_bytes());
+        let preamp_cdb = preamp_cdb.clamp(KIND_GAIN_GAIN_MIN, KIND_GAIN_GAIN_MAX);
+        let preamp_field = if self.mic_boost == MicBoost::Off {
+            preamp_cdb.to_le_bytes()
+        } else {
+            pack_s13_u3(self.mic_boost.to_wire(), preamp_cdb).to_le_bytes()
+        };
+        out[v2_layout::PREAMP_OFF..v2_layout::PREAMP_OFF + 2].copy_from_slice(&preamp_field);
 
         let mut record = [0u8; V2_BAND_RECORD_LEN];
         for (i, band) in self.bands.iter().take(MAX_BANDS).enumerate() {
@@ -430,6 +512,7 @@ impl Preset {
     /// - `1`: [`Self::from_wire_v1`], widened exactly to v2's in-memory
     ///   representation, `preamp: Auto`, `eq_locked: false`.
     /// - `2`: [`Self::from_wire_v2`].
+    /// - `3`: [`Self::from_wire_v3`].
     /// - anything else: [`Self::from_wire_unknown`] -- an empty, LOCKED
     ///   preset that keeps its name bytes, so an older firmware reading a
     ///   newer blob format can never overwrite it through the editor.
@@ -444,6 +527,7 @@ impl Preset {
         match raw.first().copied().unwrap_or(0) {
             BLOB_VERSION_V1 => Self::from_wire_v1(raw),
             BLOB_VERSION_V2 => Self::from_wire_v2(raw),
+            BLOB_VERSION_V3 => Self::from_wire_v3(raw),
             _ => Self::from_wire_unknown(raw),
         }
     }
@@ -468,7 +552,7 @@ impl Preset {
             bands.push(Band::from_wire_v1(record));
         }
 
-        Self { name, crossfeed, bands, preamp: Preamp::Auto, eq_locked: false }
+        Self { name, crossfeed, bands, preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false }
     }
 
     fn from_wire_v2(raw: &[u8]) -> Self {
@@ -499,15 +583,25 @@ impl Preset {
             bands.push(Band::from_wire_v2(record));
         }
 
-        Self { name, crossfeed, bands, preamp, eq_locked }
+        Self { name, crossfeed, bands, preamp, eq_locked, mic_boost: MicBoost::Off, foreign: false }
+    }
+
+    fn from_wire_v3(raw: &[u8]) -> Self {
+        let mut preset = Self::from_wire_v2(raw);
+        let (step, preamp_cdb) = unpack_s13_u3(preamp_mic_field(raw));
+        preset.mic_boost = MicBoost::from_wire(step);
+        if matches!(preset.preamp, Preamp::Explicit(_)) {
+            preset.preamp = Preamp::Explicit(preamp_cdb);
+        }
+        preset
     }
 
     /// An unrecognised blob version: empty, locked, `Off` crossfeed, `Auto`
     /// preamp, but the name bytes are still read (at v2's name offset --
     /// the only layout a real future version is expected to share) so a
     /// forward-versioned preset at least keeps showing its name rather
-    /// than going blank (ryw.12 sec 2).
-    fn from_wire_unknown(raw: &[u8]) -> Self {
+    /// than going blank (ryw.12 sec 2). Marked [`Self::foreign`].
+    pub(super) fn from_wire_unknown(raw: &[u8]) -> Self {
         let get = |i: usize| -> u8 { raw.get(i).copied().unwrap_or(0) };
         let mut name_buf = [0u8; MAX_NAME_BYTES];
         for (i, b) in name_buf.iter_mut().enumerate() {
@@ -516,8 +610,22 @@ impl Preset {
         let name_len = name_buf.iter().position(|&b| b == 0).unwrap_or(MAX_NAME_BYTES);
         let name = String::from_utf8_lossy(&name_buf[..name_len]).into_owned();
 
-        Self { name, crossfeed: CrossfeedLevel::Off, bands: Vec::new(), preamp: Preamp::Auto, eq_locked: true }
+        Self {
+            name,
+            crossfeed: CrossfeedLevel::Off,
+            bands: Vec::new(),
+            preamp: Preamp::Auto,
+            eq_locked: true,
+            mic_boost: MicBoost::Off,
+            foreign: true,
+        }
     }
+}
+
+/// Bytes 18-19: v2's `preamp_cdb`, v3's `preamp_mic`.
+fn preamp_mic_field(raw: &[u8]) -> u16 {
+    let get = |i: usize| -> u8 { raw.get(i).copied().unwrap_or(0) };
+    u16::from_le_bytes([get(v2_layout::PREAMP_OFF), get(v2_layout::PREAMP_OFF + 1)])
 }
 
 /// What [`Preset::from_wire_checked`] rejects outright, where
@@ -529,7 +637,7 @@ impl Preset {
 /// destructive for input").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetBlobError {
-    /// Anything other than the v2 blob version this build writes (`v1` is
+    /// Anything other than the v2/v3 blob versions this build writes (`v1` is
     /// a legacy *reader*-only format -- host/web input is never expected to
     /// send it, and accepting it here would let a host silently downgrade a
     /// stored preset's precision).
@@ -550,6 +658,11 @@ pub enum PresetBlobError {
     /// rejecting; strict host input treats a non-UTF-8 name as invalid
     /// input (design section 4: "`NAME_INVALID` (empty / not UTF-8)").
     InvalidNameUtf8,
+    /// A v3 mic boost step in the reserved range (`5`-`7`).
+    MicBoostOutOfRange { step: u8 },
+    /// An explicit preamp that does not fit v3's symmetric 13-bit field --
+    /// accepting it would silently truncate it on a later re-write.
+    PreampOutOfRange { cdb: i16 },
 }
 
 impl Preset {
@@ -568,11 +681,11 @@ impl Preset {
     /// # Errors
     ///
     /// The first [`PresetBlobError`] found, in the order: version, band
-    /// count, then each band's `kind` in order, then the name's UTF-8
-    /// validity.
+    /// count, then each band's `kind` in order, then the mic boost step,
+    /// then the preamp, then the name's UTF-8 validity.
     pub fn from_wire_checked(raw: &[u8]) -> Result<Self, PresetBlobError> {
         let version = raw.first().copied().unwrap_or(0);
-        if version != BLOB_VERSION_V2 {
+        if version != BLOB_VERSION_V2 && version != BLOB_VERSION_V3 {
             return Err(PresetBlobError::UnsupportedVersion { version });
         }
 
@@ -593,6 +706,22 @@ impl Preset {
             }
         }
 
+        let explicit = flags & FLAGS_PREAMP_EXPLICIT_BIT != 0;
+        let preamp_cdb = if version == BLOB_VERSION_V3 {
+            let (step, cdb) = unpack_s13_u3(preamp_mic_field(raw));
+            if step > MIC_BOOST_MAX_STEP {
+                return Err(PresetBlobError::MicBoostOutOfRange { step });
+            }
+            cdb
+        } else {
+            #[allow(clippy::cast_possible_wrap)]
+            let cdb = preamp_mic_field(raw) as i16;
+            cdb
+        };
+        if explicit && !(KIND_GAIN_GAIN_MIN..=KIND_GAIN_GAIN_MAX).contains(&preamp_cdb) {
+            return Err(PresetBlobError::PreampOutOfRange { cdb: preamp_cdb });
+        }
+
         let mut name_buf = [0u8; MAX_NAME_BYTES];
         for (i, b) in name_buf.iter_mut().enumerate() {
             *b = get(v2_layout::NAME_OFF + i);
@@ -602,7 +731,7 @@ impl Preset {
             return Err(PresetBlobError::InvalidNameUtf8);
         }
 
-        Ok(Self::from_wire_v2(raw))
+        Ok(Self::from_wire(raw))
     }
 }
 
