@@ -66,6 +66,8 @@ fn bench_full_render() {
         addr,
         name: String::from("Sony WH-1000XM5"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: 0,
         bonded: true,

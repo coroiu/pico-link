@@ -53,6 +53,7 @@ use crate::render::Screen;
 
 #[allow(dead_code)] // decode half is consumed by the import plan (pico-link-vu67.3)
 mod backup;
+pub(crate) mod codec_pref;
 #[cfg(test)]
 mod backup_fixtures;
 mod events;
@@ -1199,7 +1200,7 @@ impl App {
             let gone = match self.navigator.id_at(index) {
                 Some(
                     ScreenId::DevicePage(addr)
-                    | ScreenId::Picker(PickerKind::LdacQuality | PickerKind::Effect, addr),
+                    | ScreenId::Picker(PickerKind::LdacQuality | PickerKind::Effect | PickerKind::Codec, addr),
                 ) => !self.model.borrow().paired.iter().any(|d| d.addr == addr),
                 _ => false,
             };

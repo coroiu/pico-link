@@ -53,7 +53,8 @@ use alloc::string::String;
 use super::events::Command;
 use super::host_op::{HostOpStatus, OpError};
 use super::model::{is_audio_sink, truncate_device_name, ConnectInitiator, MAX_PAIRED_DEVICES};
-use super::radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
+use super::codec_pref::CODEC_ID_MAX;
+use super::radio_actions::{cancel_connect, cancel_scan, codec_change_needs_reconnect, connect, disconnect, forget, set_codec, set_quality, start_scan};
 use super::screen_id::ScreenId;
 use super::App;
 use crate::app::model::ScanOwner;
@@ -284,6 +285,32 @@ impl App {
         HostOpStatus::done(seq, op)
     }
 
+    /// `SET_DEVICE_CODEC` (op 23). Storing alone is never gated; a pick that
+    /// reconnects the live stream is gated like `CONNECT`. Done word: the
+    /// reconnect's attempt seq, 0 if none.
+    pub(super) fn host_op_set_device_codec(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let (Some(addr), Some(&codec_id)) = (decode_addr(body), body.get(ADDR_BODY_LEN)) else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        if !self.model.borrow().paired.iter().any(|d| d.addr == addr) {
+            return HostOpStatus::rejected(seq, op, OpError::UnknownDevice);
+        }
+        if codec_id > CODEC_ID_MAX {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        }
+        if codec_change_needs_reconnect(&self.model, addr, codec_id) {
+            if self.device_busy_for_new_choice() {
+                return HostOpStatus::rejected(seq, op, OpError::DeviceBusy);
+            }
+            if self.radio_busy() {
+                return HostOpStatus::rejected(seq, op, OpError::RadioBusy);
+            }
+        }
+        let reconnecting = set_codec(&self.model, &self.commands, addr, codec_id, ConnectInitiator::Host);
+        let attempt_seq = if reconnecting { self.model.borrow().attempt.as_ref().map_or(0, |a| a.seq) } else { 0 };
+        HostOpStatus::done_word(seq, op, attempt_seq)
+    }
+
     /// `CONNECT_CANCEL` (design sec 13.3, op 13; new since the design's
     /// original "reserved" placeholder -- bead `pico-link-jyhk.26`'s
     /// INVESTIGATION comment: C's `PL_COMMAND_TAG_CANCEL_CONNECT` merged
@@ -367,6 +394,8 @@ mod tests {
             addr,
             name: String::from(name),
             mru_seq,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 0,
             bonded: true,
@@ -803,6 +832,24 @@ mod tests {
         let (_, state, ..) = run(&mut app, &req(12, 1, &body));
         assert_eq!(state, 1);
         assert_eq!(app.poll_command(), Some(Command::SetDeviceLdacQuality { addr: ADDR_A, ldac_quality: 4 }));
+    }
+
+    // --- SET_DEVICE_CODEC (op 23) -----------------------------------------
+
+    #[test]
+    fn set_device_codec_stores_the_pin_and_rejects_junk() {
+        let mut app = App::new(240, 240);
+        ready(&mut app);
+        upsert(&mut app, ADDR_A, "", 1);
+        let mut body = ADDR_A.to_vec();
+        body.push(4);
+        let (_, state, ..) = run(&mut app, &req(23, 1, &body));
+        assert_eq!(state, 1);
+        assert_eq!(app.poll_command(), Some(Command::SetDeviceCodec { addr: ADDR_A, codec_id: 4, seq: 0 }));
+        body[6] = 5;
+        let (_, state, error, _) = run(&mut app, &req(23, 2, &body));
+        assert_eq!((state, error), (2, OpError::InvalidRequest as u8));
+        assert_eq!(app.poll_command(), None);
     }
 
     // --- CONNECT_CANCEL (op 13) -------------------------------------------

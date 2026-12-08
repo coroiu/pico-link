@@ -19,6 +19,18 @@ static const uint8_t xm3_ldac[] = {0x2d, 0x01, 0x00, 0x00, 0xaa, 0x00, 0x3c, 0x0
 static const uint8_t xm3_aptx_hd[] = {0xd7, 0x00, 0x00, 0x00, 0x24, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00};
 static const uint8_t xm3_aptx[] = {0x4f, 0x00, 0x00, 0x00, 0x01, 0x00, 0x32};
 
+static uint8_t accept(const uint8_t *info, uint8_t len, const uint8_t **cfg) {
+    *cfg = info;
+    return len;
+}
+
+static uint8_t refuse(const uint8_t *info, uint8_t len, const uint8_t **cfg) {
+    (void)info;
+    (void)len;
+    (void)cfg;
+    return 0;
+}
+
 int main(void) {
     // Every vendor SEP lands in its own row's slot, whatever the order.
     pl_codec_remote_sep_t seps[4] = {0};
@@ -54,6 +66,16 @@ int main(void) {
     pl_codec_remote_sep_t empty[4] = {0};
     assert(pl_codec_first_offered_row(table, 4, empty, SBC_TYPE, true) == 3);
     assert(pl_codec_first_offered_row(table, 4, empty, SBC_TYPE, false) == 0);
+    // Offered mask: by codec_id, only rows that accept what was offered.
+    ldac.codec_id = 2;
+    aptx_hd.codec_id = 4;
+    aptx.codec_id = 3;
+    sbc.codec_id = 1;
+    ldac.select_config = accept;
+    aptx_hd.select_config = refuse;
+    aptx.select_config = accept;
+    assert(pl_codec_offered_mask(table, 4, seps, SBC_TYPE, true) == ((1u << 1) | (1u << 2) | (1u << 3)));
+    assert(pl_codec_offered_mask(table, 4, empty, SBC_TYPE, false) == 0);
     puts("ok");
     return 0;
 }

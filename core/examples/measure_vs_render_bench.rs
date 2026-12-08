@@ -58,7 +58,7 @@ fn home_connected_with_out_level() -> App {
     let addr = [7u8; 6];
     let seq_for_test_1008 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1008 });
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1);
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });

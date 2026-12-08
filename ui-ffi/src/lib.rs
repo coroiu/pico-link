@@ -2121,6 +2121,11 @@ pub struct PlPairedDeviceUpsertedPayload {
     /// [`PL_EVENT_ABI_VERSION`] bump: zero means "not seen". Never clears
     /// the bit; only Forget does.
     pub ldac_seen: u8,
+    /// The pinned codec id, `0` = Automatic. Appended, additive.
+    pub codec_id: u8,
+    /// Bit `id` set for each codec the headphone and this board both
+    /// support; `0` = not known. Appended, additive.
+    pub codecs: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PairedDeviceForgotten`
@@ -2931,6 +2936,8 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 addr: payload.addr,
                 name,
                 mru_seq: payload.mru_seq,
+                codec_id: payload.codec_id,
+                codecs: 0,
                 ldac_quality: payload.ldac_quality,
                 preset_id: payload.preset_id,
                 bonded: payload.keyless == 0,
@@ -3415,6 +3422,8 @@ pub enum PlCommandTag {
     SetVoiceMode = 18,
     /// The volume knob turned: [`PlAdjustVolumePayload`].
     AdjustVolume = 19,
+    /// Per-headphone codec choice: [`PlSetDeviceCodecPayload`]. Additive.
+    SetDeviceCodec = 20,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3501,6 +3510,16 @@ pub struct PlSetDeviceLdacQualityPayload {
     pub ldac_quality: u8,
 }
 
+/// `PlCommandTag::SetDeviceCodec`: store `addr`'s codec pin (`0` =
+/// Automatic); a non-zero `seq` also reconnects it as that connect attempt.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlSetDeviceCodecPayload {
+    pub addr: [u8; 6],
+    pub codec_id: u8,
+    pub seq: u16,
+}
+
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::SavePreset` (bead
 /// `pico-link-ryw.5`, design sec 3.2; reallocation contract updated by bead
 /// `pico-link-ryw.14`, [`PL_COMMAND_ABI_VERSION`] 3 -> 4). `preset_id` is
@@ -3557,6 +3576,7 @@ pub struct PlImportDevicePayload {
     pub name_len: u8,
     pub ldac_quality: u8,
     pub preset_id: u16,
+    pub codec_id: u8,
 }
 
 /// The union of every [`PlCommand`] payload shape -- mirrors
@@ -3615,6 +3635,7 @@ pub union PlCommandPayload {
     pub import_device: PlImportDevicePayload,
     pub set_voice_mode: PlSetVoiceModePayload,
     pub adjust_volume: PlAdjustVolumePayload,
+    pub set_device_codec: PlSetDeviceCodecPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -3785,7 +3806,12 @@ fn pl_command_from(command: Command) -> PlCommand {
             tag: PlCommandTag::SetVoiceMode,
             payload: PlCommandPayload { set_voice_mode: PlSetVoiceModePayload { on: u8::from(on) } },
         },
-        Command::ImportDevice { addr, name, ldac_quality, preset_id } => {
+        Command::SetDeviceCodec { addr, codec_id, seq } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetDeviceCodec,
+            payload: PlCommandPayload { set_device_codec: PlSetDeviceCodecPayload { addr, codec_id, seq } },
+        },
+        Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
             let mut name_buf = [0u8; 32];
             let len = name.len().min(name_buf.len());
             name_buf[..len].copy_from_slice(&name.as_bytes()[..len]);
@@ -3793,7 +3819,7 @@ fn pl_command_from(command: Command) -> PlCommand {
             PlCommand {
                 version: PL_COMMAND_ABI_VERSION,
                 tag: PlCommandTag::ImportDevice,
-                payload: PlCommandPayload { import_device: PlImportDevicePayload { addr, name: name_buf, name_len, ldac_quality, preset_id } },
+                payload: PlCommandPayload { import_device: PlImportDevicePayload { addr, name: name_buf, name_len, ldac_quality, preset_id, codec_id } },
             }
         }
     }
@@ -6170,14 +6196,14 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 },
             },
         };
         let upsert_new = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 },
             },
         };
         let store_loaded = PlEvent {
@@ -6248,7 +6274,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 } },
         };
         let forget = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -6290,7 +6316,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless, ldac_seen: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless, ldac_seen: 0, codec_id: 0, codecs: 0 },
             },
         };
         unsafe {
@@ -6313,7 +6339,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: [1; 6], name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: [1; 6], name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen, codec_id: 0, codecs: 0 },
             },
         };
         unsafe {
@@ -6535,7 +6561,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 } },
         };
         let up = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -7348,6 +7374,8 @@ mod tests {
                 addr,
                 name: "Cans".into(),
                 mru_seq: 1,
+                codec_id: 0,
+                codecs: 0,
                 ldac_quality: 0,
                 preset_id: 1,
                 bonded: true,
@@ -7402,7 +7430,7 @@ mod tests {
                             mru_seq: 1,
                             ldac_quality: 0,
                             preset_id: 7,
-                            keyless: 0, ldac_seen: 0,
+                            keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0,
                         },
                     },
                 },

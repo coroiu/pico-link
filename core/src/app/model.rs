@@ -676,6 +676,11 @@ pub struct PairedDevice {
     /// [`build_single_select_screen`]'s `checked` parameter and the
     /// `QUALITY` row's check both read -- never the local press.
     pub ldac_quality: u8,
+    /// The pinned codec (`codec_pref`'s ids), `0` = Automatic. Stored echo.
+    pub codec_id: u8,
+    /// Bit `id` set for each codec the headphone offered, and this board
+    /// supports, at its last connection. `0` = not known yet.
+    pub codecs: u8,
     /// The assigned DSP effects preset's id (bead `pico-link-ryw.5`, design
     /// `.planning/design/2026-09-25-dsp-effects-stage.md` sec 2.3/3.2):
     /// [`crate::dsp::store::NO_PRESET_ID`] (`0`) means "no preset assigned"

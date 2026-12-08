@@ -507,6 +507,14 @@ bool pl_persist_forget_device(const uint8_t addr[6]);
 // read, not a cross-context one.
 bool pl_persist_get_device_settings(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_ldac_quality);
 
+// The codecs `addr` and this board both support (bit = PL_CODEC_ID_*), as
+// just discovered. Echoed to core at once; written with the next record write
+// for that address. async_context only.
+void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs);
+
+// The codec pin and supported set for the upsert echo (0/0 when unknown).
+void pl_persist_get_codec_prefs(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_codecs);
+
 // Bead pico-link-ryw.6, design sec 2.3: field-mask bits for
 // pl_persist_request_device_settings/pl_persist_execute_pending_device_
 // settings_write's shared staging slot -- which of
@@ -741,7 +749,7 @@ void pl_persist_execute_pending_delete_preset_write(void);
 // mru_seq and NO link key. Echoes PairedDeviceUpserted (keyless derived from
 // BTstack's key DB, never forced) or PairedStoreFull. Not streaming-gated:
 // user-initiated, audio may skip. See the NAMED EXCEPTION note above.
-void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t ldac_quality, uint16_t preset_id);
+void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t codec_id, uint8_t ldac_quality, uint16_t preset_id);
 
 // True while an import is queued and not yet written (for tests/diagnostics).
 bool pl_persist_import_pending(void);

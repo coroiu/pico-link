@@ -117,6 +117,8 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
         addr: [1, 2, 3, 4, 5, 6],
         name: String::from("Test Headphones"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: 0,
         bonded: true,

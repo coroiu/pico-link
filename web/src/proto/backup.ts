@@ -76,6 +76,8 @@ export interface BackupDevice {
   /** `0` = Off. */
   presetSourceId: number;
   bondedOnSource: boolean;
+  /** Pinned codec id, `0` = Automatic. */
+  codecId: number;
 }
 
 export interface BackupImage {
@@ -238,8 +240,14 @@ function decodeDevices(p: Uint8Array, img: BackupImage): void {
       ldacQuality: rec[o + 4]!,
       presetSourceId: rec[o + 5]! | (rec[o + 6]! << 8),
       bondedOnSource: (rec[o + 7]! & 1) !== 0,
+      codecId: knownCodecId((rec[o + 7]! >> 1) & 0b111),
     });
   }
+}
+
+/** An id this build does not know reads as Automatic (core does the same). */
+function knownCodecId(id: number): number {
+  return id <= 4 ? id : 0;
 }
 
 // --- Display summary -----------------------------------------------------

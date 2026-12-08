@@ -19,6 +19,10 @@ export const items = (n: number): string => (n === 1 ? "1 item" : `${n} items`);
 // --- static strings -------------------------------------------------------------
 export const COPY = {
   settingsTitle: "Settings",
+  codecTitle: "Headphone codec",
+  codecHelp: "Automatic picks the best one both sides support. Changing the codec of connected headphones reconnects them.",
+  codecFailed: "The dongle did not accept the change. Try again.",
+  codecAutomatic: "Automatic",
   screenTitle: "Screen",
   brightnessLabel: "Brightness",
   brightnessHelp: "How bright the dongle's screen is. Dimmed states stay relative to this.",

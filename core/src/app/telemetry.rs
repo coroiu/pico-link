@@ -781,7 +781,7 @@ mod tests {
         let mut presets = PresetStore::new();
         let preset_id = presets.create(Preset::new("Warm"));
 
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Test Headphones".to_string(), mru_seq: 1, ldac_quality: 4, preset_id, bonded: true });
+        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Test Headphones".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(909);
@@ -805,7 +805,7 @@ mod tests {
         let mut model = BtModel::default();
         let presets = PresetStore::new();
 
-        model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr(0x01));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
         // A live LDAC figure left over from a prior LDAC connection must
@@ -828,7 +828,7 @@ mod tests {
         let mut model = BtModel::default();
         let presets = PresetStore::new(); // preset_id 7 is dangling -- resolves to Off.
 
-        model.paired.push(PairedDevice { addr: addr(0x02), name: "Dangling FX".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 7, bonded: true });
+        model.paired.push(PairedDevice { addr: addr(0x02), name: "Dangling FX".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 7, bonded: true });
         model.connected_addr = Some(addr(0x02));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0x02), word: "AAC".to_string(), nominal_bitrate_bps: 256_000, sample_rate_hz: 48_000 });
 
@@ -1033,7 +1033,7 @@ mod tests {
         let mut presets = PresetStore::new();
         let preset_id = presets.create(Preset::new("Warm"));
 
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id, bonded: true });
+        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(909);

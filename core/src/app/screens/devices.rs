@@ -725,7 +725,7 @@ mod tests {
 
     #[test]
     fn a_nameless_paired_device_renders_the_unknown_device_fallback_label() {
-        let device = PairedDevice { addr: [0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33], name: String::new(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true };
+        let device = PairedDevice { addr: [0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33], name: String::new(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true };
         assert_eq!(paired_device_label(&device), "(unknown device) 11:22:33");
     }
 
@@ -836,7 +836,7 @@ mod tests {
     }
 
     fn keyless(addr: DeviceAddr, name: &str, mru_seq: u32) -> Event {
-        Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality: 3, preset_id: 5, bonded: false })
+        Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, codec_id: 0, codecs: 0, ldac_quality: 3, preset_id: 5, bonded: false })
     }
 
     #[test]
@@ -928,7 +928,7 @@ mod tests {
     #[test]
     fn x_on_a_keyless_devices_page_asks_for_pairing_mode_before_connecting() {
         let mut app = App::new(240, 240);
-        let keyless = PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: false };
+        let keyless = PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: false };
         app.handle_event(Event::PairedDeviceUpserted(keyless));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::ShortcutY]);

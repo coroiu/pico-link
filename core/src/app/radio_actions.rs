@@ -29,6 +29,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
 
+use super::codec_pref::{codec_name, effective_codec};
 use super::events::Command;
 use super::model::{ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ScanOwner};
 use super::{DeviceAddr, ModelHandle};
@@ -166,6 +167,40 @@ pub(crate) fn disconnect(commands: &Rc<RefCell<VecDeque<Command>>>) {
 /// for the single-writer rule this preserves.
 pub(crate) fn forget(commands: &Rc<RefCell<VecDeque<Command>>>, addr: DeviceAddr) {
     commands.borrow_mut().push_back(Command::ForgetDevice { addr });
+}
+
+/// Whether storing `codec_id` for `addr` changes the codec of its live
+/// stream, so that applying it needs a reconnect.
+pub(crate) fn codec_change_needs_reconnect(model: &ModelHandle, addr: DeviceAddr, codec_id: u8) -> bool {
+    let model = model.borrow();
+    if model.connected_addr != Some(addr) {
+        return false;
+    }
+    let target = model.paired.iter().find(|d| d.addr == addr).and_then(|d| effective_codec(codec_id, d.codecs)).and_then(codec_name);
+    target.is_some_and(|name| model.connected_codec.as_ref().is_some_and(|c| c.word != name))
+}
+
+/// SET_DEVICE_CODEC (op 23) / the `CODEC` picker's `A`. Returns `true` when
+/// it started a reconnect, recorded in [`BtModel::attempt`] like
+/// [`connect`]. Callers gate on radio busy first.
+pub(crate) fn set_codec(
+    model: &ModelHandle,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    addr: DeviceAddr,
+    codec_id: u8,
+    initiator: ConnectInitiator,
+) -> bool {
+    let seq = if codec_change_needs_reconnect(model, addr, codec_id) {
+        let mut model = model.borrow_mut();
+        let seq = model.bump_attempt_seq();
+        model.attempt = Some(ConnectAttempt { seq, addr, initiator, step: None, retries: 0 });
+        model.repair_attempt = false;
+        seq
+    } else {
+        0
+    };
+    commands.borrow_mut().push_back(Command::SetDeviceCodec { addr, codec_id, seq });
+    seq != 0
 }
 
 /// SET_DEVICE_QUALITY (design sec 13.3, op 12) / the `QUALITY` picker's

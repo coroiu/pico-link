@@ -22,6 +22,8 @@ interface FixtureDevice {
   addr: string;
   preset_id: number;
   connected: boolean;
+  codec_pin: number;
+  codecs: number;
   name: string;
 }
 
@@ -45,6 +47,8 @@ function expectedDevice(fixture: FixtureDevice, decoded: LibraryDevice): void {
   expect(decoded.addr).toBe(fixture.addr);
   expect(decoded.presetId).toBe(fixture.preset_id);
   expect(decoded.connected).toBe(fixture.connected);
+  expect(decoded.codecPin).toBe(fixture.codec_pin);
+  expect(decoded.codecs).toBe(fixture.codecs);
   expect(decoded.name).toBe(fixture.name);
 }
 
