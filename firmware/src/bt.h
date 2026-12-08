@@ -63,6 +63,15 @@ void pl_bt_drain_events(struct PlUi *ui);
 // than duplicated.
 void pl_bt_push_link_state_connected(void);
 
+// Bead pico-link-pvsy, inputs for a2dp.c's wedge poll. Run-loop context only.
+// False if there is no ACL connection; one that is being disconnected still
+// counts, since a wedged path never finishes that.
+bool pl_bt_acl_probe(bool *buf_reserved, bool *acl_can_send);
+// Cumulative events received from the controller (RX liveness).
+uint32_t pl_bt_rx_events(void);
+// Link supervision timeout in effect, 0.625 ms units; 0 = disabled.
+uint16_t pl_bt_supervision_slots(void);
+
 // Pushes Event::LinkStateChanged{state: Idle} -- the disconnected
 // counterpart of pl_bt_push_link_state_connected above. Bead
 // pico-link-4vb.5: before this, nothing in firmware told core when a
