@@ -775,7 +775,7 @@ fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, &'static str) {
 fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRow> {
     let style_row = FieldRow::action("VIEW STYLE").with_value(np.style.label(), if np.album_art { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY }).with_verb(Verb::Select);
     vec![
-        FieldRow::action("HOME BLOCK").with_value(on_off(np.home_block), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
+        FieldRow::action("HOME ROW").with_value(on_off(np.home_block), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
         FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
         style_row.with_key(NP_STYLE_KEY),
         FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_key(NP_BRIGHT_KEY),
@@ -911,7 +911,7 @@ mod now_playing_page_tests {
         let mut app = App::new(240, 240);
         open_np_page(&mut app);
         assert!(app.take_now_playing_settings_to_save().is_none(), "opening the page saves nothing");
-        app.handle_input(vec![NavIntent::Select]); // HOME BLOCK On -> Off
+        app.handle_input(vec![NavIntent::Select]); // HOME ROW On -> Off
         let saved = app.take_now_playing_settings_to_save().expect("a pick stages a save");
         assert!(!saved.home_block);
         assert_eq!(app.take_now_playing_settings_to_save(), None, "one save per pick");
@@ -986,7 +986,7 @@ mod now_playing_page_tests {
         let mut without = App::new(240, 240);
         let a: Vec<_> = with.render().pixels().map(|p| p.1).collect();
         let b: Vec<_> = without.render().pixels().map(|p| p.1).collect();
-        assert!(a == b, "HOME BLOCK Off must leave Home exactly as with no helper");
+        assert!(a == b, "HOME ROW Off must leave Home exactly as with no helper");
     }
 
     fn app_with_helper() -> App {
