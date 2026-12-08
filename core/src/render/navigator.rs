@@ -16,12 +16,12 @@ use core::convert::Infallible;
 use embedded_graphics::geometry::OriginDimensions;
 use embedded_graphics::prelude::Size;
 
+use super::backdrop::Backdrop;
 use super::damage::Damage;
 use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
 use super::screen::Screen;
-#[cfg(test)]
 use super::theme::palette;
 use super::widget::Action;
 use crate::app::ScreenId;
@@ -386,6 +386,17 @@ impl Navigator {
     /// `Infallible`. The `Result` return exists so this can use `?`
     /// against embedded-graphics `Drawable::draw` calls internally.
     pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
+        self.render_over(ctx, &Backdrop::flat(palette::BACKGROUND), target)
+    }
+
+    /// [`Self::render`] over `backdrop`. With a field ground the framebuffer
+    /// is left holding key pixels for the compositor, and the caller forces
+    /// full damage when [`Backdrop::key`] changes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render`].
+    pub fn render_over(&mut self, ctx: &RenderCtx, backdrop: &Backdrop, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
         self.last_size = Some(size);
@@ -393,7 +404,7 @@ impl Navigator {
 
         let chrome = compute_chrome(size);
         let can_go_back = self.depth() > 1;
-        self.current_mut().render(&chrome, can_go_back, ctx, force_full_damage, target)
+        self.current_mut().render_over(&chrome, can_go_back, ctx, force_full_damage, backdrop, target)
     }
 
     /// Delegates to the currently visible screen's

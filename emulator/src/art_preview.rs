@@ -74,7 +74,7 @@ impl ArtPreview {
 
         let mut framebuffer = FrameBuffer565::new(width, height);
         framebuffer.as_raw_u16_mut().copy_from_slice(app.render_with_art(Some(art)).as_raw_u16());
-        if app.idle_art_rows().is_none() {
+        if app.composed_rows().is_none() {
             return PreviewFrame::Rgb565(framebuffer);
         }
         let stride = width as usize * 3;
@@ -82,7 +82,7 @@ impl ArtPreview {
         for (i, strip) in out.chunks_mut(stride * STRIP_ROWS as usize).enumerate() {
             let rows = u32::try_from(strip.len() / stride).expect("strip rows");
             let y = u32::try_from(i).expect("strip index") * STRIP_ROWS;
-            assert_eq!(app.compose_art_rows666(Some(art), y, rows, strip), strip.len());
+            assert_eq!(app.compose_rows666(Some(art), y, rows, strip), strip.len());
         }
         PreviewFrame::Rgb888 { width, height, pixels: out }
     }

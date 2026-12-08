@@ -11,11 +11,13 @@
 // Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
 #![allow(clippy::many_single_char_names)]
 
+use alloc::vec::Vec;
+
 use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
-use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, DITHER_SIDE};
+use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, ArtPixels, DITHER_SIDE};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 
@@ -34,6 +36,9 @@ pub const KEY_LIFT_PANEL: u16 = 0xF83F;
 pub const KEY_LIFT_DIALOG: u16 = 0xF85F;
 pub const KEY_LIFT_SELECTED: u16 = 0xF87F;
 pub const KEY_LIFT_ALERT: u16 = 0xF89F;
+
+/// Side of the Home card's cover thumbnail.
+pub const THUMB_SIDE: u32 = 66;
 
 const SEED_BACKDROP: u64 = 80;
 const SEED_FLAT: u64 = 81;
@@ -215,12 +220,14 @@ pub struct Backdrop {
     ground: Ground,
     accent: Rgb8,
     key: PaintKey,
+    /// Cut from the image the field came from, so it shares its key.
+    thumbnail: Option<Vec<u16>>,
 }
 
 impl Backdrop {
     fn new(ground: Ground, ground_key: PaintKey, accent: Rgb8) -> Self {
         let key = accent.iter().fold(PaintKey::of(SEED_BACKDROP).fold_key(ground_key), |k, &c| k.fold(u64::from(c)));
-        Self { ground, accent, key }
+        Self { ground, accent, key, thumbnail: None }
     }
 
     /// A single colour, with the house accent.
@@ -249,6 +256,28 @@ impl Backdrop {
         Self::field(ArtField::build(art, track_id, panel_w, panel_h))
     }
 
+    /// The same backdrop carrying `art`'s [`THUMB_SIDE`] square thumbnail
+    /// (8.7 KB). `art` must be the image the backdrop was built from.
+    #[must_use]
+    pub fn with_thumbnail(mut self, art: &IdleArt<'_>) -> Self {
+        self.thumbnail = thumbnail_of(art);
+        self
+    }
+
+    #[must_use]
+    pub fn thumbnail(&self) -> Option<&[u16]> {
+        self.thumbnail.as_deref()
+    }
+
+    /// The key of the field, if the ground is one.
+    #[must_use]
+    pub fn field_key(&self) -> Option<PaintKey> {
+        match &self.ground {
+            Ground::Field(f) => Some(f.key()),
+            Ground::Flat(_) => None,
+        }
+    }
+
     #[must_use]
     pub const fn ground(&self) -> &Ground {
         &self.ground
@@ -269,6 +298,54 @@ impl Backdrop {
             Ground::Flat(c) => GroundRef::Flat(*c),
             Ground::Field(f) => GroundRef::Field(f),
         }
+    }
+}
+
+/// The centred square of `art`, box-averaged to [`THUMB_SIDE`] and
+/// ordered-dithered to 565. `None` if the pixels do not match the size.
+fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
+    let (w, h) = (usize::from(art.w), usize::from(art.h));
+    let side = w.min(h);
+    let out_side = THUMB_SIDE as usize;
+    if side == 0 || !art.pixels.holds(w * h) {
+        return None;
+    }
+    let (left, top) = ((w - side) / 2, (h - side) / 2);
+    // The source columns or rows behind output `i`, at least one.
+    let span = |i: usize| (i * side / out_side, ((i + 1) * side / out_side).max(i * side / out_side + 1));
+    let mut out = Vec::with_capacity(out_side * out_side);
+    for ty in 0..out_side {
+        let (y0, y1) = span(ty);
+        let thresholds = dither_row(ty as u32);
+        for tx in 0..out_side {
+            let (x0, x1) = span(tx);
+            let mut sum = [0u32; 3];
+            for y in top + y0..top + y1 {
+                for x in left + x0..left + x1 {
+                    let c = rgb8_at(art.pixels, y * w + x);
+                    for (s, v) in sum.iter_mut().zip(c) {
+                        *s += v;
+                    }
+                }
+            }
+            let count = ((x1 - x0) * (y1 - y0)) as u32;
+            let [r, g, b] = sum.map(|s| (s << 3) / count);
+            let t = thresholds[tx % DITHER_SIDE];
+            out.push(unkey(((quantise11(r, 5, t) << 11) | (quantise11(g, 6, t) << 5) | quantise11(b, 5, t)) as u16));
+        }
+    }
+    Some(out)
+}
+
+/// Pixel `i` of an image on the 8-bit scale.
+fn rgb8_at(pixels: ArtPixels<'_>, i: usize) -> [u32; 3] {
+    match pixels {
+        ArtPixels::Rgb565(px) => {
+            let p = u32::from(px[i]);
+            let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+            [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+        }
+        ArtPixels::Rgb888(px) => [px[3 * i].into(), px[3 * i + 1].into(), px[3 * i + 2].into()],
     }
 }
 
@@ -294,7 +371,9 @@ impl Compositor<'_> {
             if let Some(art) = self.art {
                 art.compose_keys565(y, row);
                 // Lift keys inside the art rect are still the ground's.
-                ground.resolve565(y, a, b, row);
+                if row[a as usize..b as usize].iter().any(|&v| is_key(v)) {
+                    ground.resolve565(y, a, b, row);
+                }
             }
         }
     }

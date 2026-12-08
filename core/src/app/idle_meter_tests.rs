@@ -167,7 +167,7 @@ fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
     levels(&mut app, 255);
     let damage = render(&mut app, &px);
     assert_eq!(rows(damage), (155, 7));
-    let (top, art_rows) = app.idle_art_rows().expect("an art layer");
+    let (top, art_rows) = app.composed_rows().expect("an art layer");
     assert!(top <= 155 && top + art_rows >= 162, "meter rows go through the compositor");
     let fb = app.framebuffer_raw();
     assert_eq!(fb[155 * W], ART_KEY, "margin is art");
@@ -175,7 +175,7 @@ fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
     assert_eq!(fb[155 * W + 12], raw(palette::METER_SAFE));
     let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: 320, h: 240, generation: 1 };
     let mut out = vec![0u8; 7 * W * 3];
-    assert_eq!(app.compose_art_rows666(Some(art), 155, 7, &mut out), out.len());
+    assert_eq!(app.compose_rows666(Some(art), 155, 7, &mut out), out.len());
     assert!(out[..36].iter().all(|&b| b <= 36), "art under the meter is darkened to 1/8");
 }
 
@@ -184,11 +184,11 @@ fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
 /// from the framebuffer.
 fn blit(app: &App, px: &[u16], glass: &mut [u8], y: usize, h: usize) {
     let art = IdleArt { pixels: ArtPixels::Rgb565(px), w: 320, h: 240, generation: 1 };
-    let (art_top, art_rows) = app.idle_art_rows().map_or((0, 0), |(t, n)| (t as usize, n as usize));
+    let (art_top, art_rows) = app.composed_rows().map_or((0, 0), |(t, n)| (t as usize, n as usize));
     for row in y..y + h {
         let out = &mut glass[row * W * 3..(row + 1) * W * 3];
         if (art_top..art_top + art_rows).contains(&row) {
-            assert_eq!(app.compose_art_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
+            assert_eq!(app.compose_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
         } else {
             for (out, &p) in out.chunks_exact_mut(3).zip(&app.framebuffer_raw()[row * W..(row + 1) * W]) {
                 let [hi, lo] = p.to_be_bytes();
@@ -261,7 +261,7 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
                 assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
                 assert_ne!(at(&app, px_x, px_y), raw(palette::METER_SAFE), "{w}: no wider than the tile");
             }
-            assert_eq!(app.idle_art_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
+            assert_eq!(app.composed_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
 
             let before = app.framebuffer_raw().to_vec();
             app.tick(2 * MS);
@@ -305,9 +305,9 @@ fn split_blit(app: &App, art: IdleArt<'_>, glass: &mut [u8], y: usize, h: usize)
     let width = app.framebuffer.width() as usize;
     for row in y..y + h {
         let out = &mut glass[row * width * 3..(row + 1) * width * 3];
-        let composed = app.idle_art_rows().is_some_and(|(t, n)| (t as usize..(t + n) as usize).contains(&row));
+        let composed = app.composed_rows().is_some_and(|(t, n)| (t as usize..(t + n) as usize).contains(&row));
         if composed {
-            assert_eq!(app.compose_art_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
+            assert_eq!(app.compose_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
         } else {
             for (out, &p) in out.chunks_exact_mut(3).zip(&app.framebuffer_raw()[row * width..(row + 1) * width]) {
                 let [hi, lo] = p.to_be_bytes();
@@ -363,7 +363,7 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
     for (w, side, x, meter_top) in SPLIT_FACES {
         let width = w as usize;
         let mut app = view_on(w, ViewStyle::Split, true, 2);
-        let key = |app: &App| app.idle_field.as_ref().map(crate::render::art_field::ArtField::key);
+        let key = |app: &App| app.backdrop().field_key();
 
         // Loading: flat background, no field.
         app.render_with_art(None);
@@ -374,7 +374,7 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
         let damage = app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding();
         assert_eq!(rows(damage), (0, 240), "{w}");
         let first = key(&app).expect("a field");
-        let unlit = raw(app.idle_field.as_ref().unwrap().unlit());
+        let unlit = raw(app.backdrop.field().unwrap().unlit());
         assert_ne!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
         assert_eq!(app.framebuffer_raw()[meter_top * width + x + usize::from(side) - 2], unlit, "{w}: unlit segment");
         assert!(!app.framebuffer_raw().contains(&raw(palette::DIVIDER)), "{w}: no flat tracks over a field");

@@ -20,7 +20,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use embedded_graphics::prelude::Point;
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 
 use self::atlas::{Atlas, Glyph};
 use super::backdrop::{unkey, Rgb8};
@@ -39,6 +40,11 @@ pub trait BlendTarget {
     /// Blends `rgb` at `alpha` (`1..=255`) over the pixel at (`x`, `y`).
     /// Off-target coordinates are ignored.
     fn blend(&mut self, x: i32, y: i32, rgb: Rgb8, alpha: u8);
+
+    /// Whether blending anywhere inside `r` could matter.
+    fn needs(&self, _r: Rectangle) -> bool {
+        true
+    }
 }
 
 impl BlendTarget for FrameBuffer565 {
@@ -149,6 +155,10 @@ const fn px(pen16: i32) -> i32 {
 }
 
 fn draw_glyph<T: BlendTarget + ?Sized>(target: &mut T, glyph: &Glyph, pen: Point, ink: Ink) {
+    let top_left = pen + Point::new(i32::from(glyph.x_off), i32::from(glyph.y_off));
+    if !target.needs(Rectangle::new(top_left, Size::new(glyph.width.into(), glyph.height.into()))) {
+        return;
+    }
     for row in 0..glyph.height {
         for col in 0..glyph.width {
             let coverage = u16::from(glyph.coverage(col, row));
@@ -304,7 +314,7 @@ pub enum Icon {
 static ICONS: Atlas = Atlas::new(include_bytes!("../../../assets/fonts/icons.a4f"));
 
 impl Icon {
-    fn glyph(self) -> Option<Glyph> {
+    pub(super) fn glyph(self) -> Option<Glyph> {
         ICONS.glyph(char::from_u32(0xE000 + self as u32)?)
     }
 
