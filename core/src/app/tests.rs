@@ -930,7 +930,7 @@ fn home_menu_selection_survives_a_live_refresh_while_streaming() {
 /// must not touch the title bar, which nothing about an OUT-level reading
 /// ever redraws. Fails on pre-M1 `main` (every model event forced
 /// `force_full_damage` via the old `ScreenId::Home` rebuild arm); passes
-/// once `HomeView` forwards `damage_hint`/`damage_region_key` to `hero`
+/// once `HomeView` forwards `paint_plan` to `hero`
 /// (`Widget::sync`, plus `HomeView` never being rebuilt at all).
 #[test]
 fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {

@@ -335,7 +335,7 @@ impl DevicesListView {
     /// `.planning/design/2026-09-24-live-widgets-retire-refresh-stack.md`
     /// §5's R2 vocabulary: "everything the view READS"), never compared
     /// against anything a widget draws, and never itself returned from
-    /// [`Widget::paint_key`]/[`Widget::damage_region_key`] -- folding it in
+    /// [`Widget::paint_key`]/[`Widget::paint_plan`] -- folding it in
     /// there would be exactly R2's "fold a projection key into a paint
     /// key" mistake this design explicitly forbids.
     fn projection_key(model: &BtModel) -> PaintKey {

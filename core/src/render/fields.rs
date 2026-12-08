@@ -38,7 +38,7 @@ use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_height, RowStyle, RowTrailing, RowValue};
-use super::paint_key::PaintKey;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::theme::{font, icon, palette, CHIP_CORNER_RADIUS};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
@@ -591,6 +591,46 @@ impl FieldList {
 }
 
 impl FieldList {
+    /// The row height and the index of the row at the top of `area`.
+    fn viewport(&self, area: Rectangle) -> (u32, usize) {
+        let height = row_height(&self.style, &font::value());
+        let visible_rows = (area.size.height / height).max(1) as usize;
+        (height, reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.rows.len()))
+    }
+
+    /// Everything drawn in the slot showing row `index` (blank past the
+    /// last row). `verb`/`key` are excluded: neither is a pixel.
+    fn row_paint_key(&self, base: PaintKey, index: usize) -> PaintKey {
+        let Some(row) = self.rows.get(index) else {
+            return base.fold(0);
+        };
+        let selected = self.focused && index == self.selected;
+        let mut key = base.fold(1).fold(u64::from(selected)).fold_str(&row.label);
+        key = key.fold(match row.kind {
+            FieldKind::Action => 0,
+            FieldKind::Readonly => 1,
+            FieldKind::Value(_) => 2,
+        });
+        // Chevron liveness and edit mode are only drawn on the focused
+        // value row (the "must fold only what is drawn" rule).
+        if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
+            key = key.fold(u64::from(bounds.prev)).fold(u64::from(bounds.next)).fold(u64::from(self.editing));
+        }
+        key.fold_color(row.resolved_label_color())
+            .fold_opt_str(row.value.as_deref())
+            .fold_color(row.value_color)
+            .fold(match row.value_font {
+                ValueFont::Normal => 0,
+                ValueFont::Small => 1,
+                ValueFont::Compact => 2,
+            })
+            .fold(match row.leading {
+                Some(c) => u64::from(u32::from(c)) + 1,
+                None => 0,
+            })
+            .fold(u64::from(row.locked))
+    }
+
     /// [`Widget::render`], on a canvas already clipped to `area`.
     fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
         // Every row's LABEL shares one font regardless of that row's own
@@ -599,10 +639,7 @@ impl FieldList {
         // the list is the same height (field-list ruling §3.4/§7.6: the
         // height is style-and-font derived, never hardcoded).
         let label_font = font::value();
-        let height = row_height(&self.style, &label_font);
-
-        let visible_rows = (area.size.height / height).max(1) as usize;
-        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.rows.len());
+        let (height, top) = self.viewport(area);
         self.top_index.set(top);
 
         for (index, row) in self.rows.iter().enumerate() {
@@ -616,100 +653,111 @@ impl FieldList {
                 break;
             }
             let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
-            let selected = self.focused && index == self.selected;
+            // A row neither draws outside its slot (its paint region) nor
+            // at all when no damaged row crosses it.
+            if !clipped.needs(row_rect) {
+                continue;
+            }
+            clipped.with_clip(row_rect, |clipped| self.render_row(clipped, row_rect, index, row, &label_font))?;
+        }
 
-            let value_font_owned = row.value_font.font();
-            let trailing = RowTrailing {
-                value: row.value.as_deref().map(|text| RowValue { text, color: row.value_color, font: &value_font_owned }),
-                // The caret is drawn only while `selected` (`draw_row`'s
-                // own gate) -- reserving it unconditionally for every
-                // `Action` row is what makes "gaining focus never moves
-                // the value" hold, since `RowStyle::FIELD`'s
-                // `caret_right_margin` already puts the caret in its own
-                // gutter right of the value column.
-                caret: row.kind == FieldKind::Action,
-            };
+        Ok(())
+    }
 
-            draw_row(
-                clipped,
-                row_rect,
-                &self.style,
-                &row.label,
-                row.resolved_label_color(),
-                &label_font,
-                row.leading,
-                &trailing,
-                selected,
-                row.locked,
-            )?;
+    fn render_row(&self, clipped: &mut Canvas<'_>, row_rect: Rectangle, index: usize, row: &FieldRow, label_font: &FontRenderer) -> Result<(), Infallible> {
+        let selected = self.focused && index == self.selected;
 
-            // Value-row chevrons -- drawn on the FOCUSED value row only
-            // (design §2), flanking the value text; a dead side draws in
-            // `palette::DIVIDER` rather than being omitted, so the row's
-            // shape doesn't shift depending on which sides are live.
-            // Never drawn for an unfocused/unselected `Value` row (which
-            // renders identically to `Readonly`, just bright -- see
-            // `FieldRow::resolved_label_color`) or any non-`Value` row.
-            // Never a caret either -- `trailing.caret` above is gated on
-            // `FieldKind::Action` alone, so a `Value` row never reaches
-            // `draw_row`'s caret branch.
-            if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
-                let value_text = row.value.as_deref().unwrap_or_default();
-                let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
-                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.value_right_margin;
-                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.caret_right_margin;
-                let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
+        let value_font_owned = row.value_font.font();
+        let trailing = RowTrailing {
+            value: row.value.as_deref().map(|text| RowValue { text, color: row.value_color, font: &value_font_owned }),
+            // The caret is drawn only while `selected` (`draw_row`'s
+            // own gate) -- reserving it unconditionally for every
+            // `Action` row is what makes "gaining focus never moves
+            // the value" hold, since `RowStyle::FIELD`'s
+            // `caret_right_margin` already puts the caret in its own
+            // gutter right of the value column.
+            caret: row.kind == FieldKind::Action,
+        };
 
-                let chevron_font = font::icon_1x();
-                // Edit mode: a solid chip behind chevrons and value, so the
-                // row the knob is changing cannot be mistaken for a merely
-                // focused one.
-                if self.editing {
-                    let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
-                    let chip_right = caret_right_edge + EDIT_CHIP_PAD;
-                    #[allow(clippy::cast_sign_loss)]
-                    let chip = Rectangle::new(
-                        Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
-                        Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
-                    );
-                    RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
-                        .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
-                        .draw(clipped)?;
-                    let _ = value_font_owned.render_aligned(
-                        value_text,
-                        Point::new(value_right_edge, row_center_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Right,
-                        FontColor::Transparent(palette::TEXT_PRIMARY),
-                        clipped,
-                    );
-                }
-                let mut prev_buf = [0_u8; 4];
-                let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
-                let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-                let _ = chevron_font.render_aligned(
-                    prev_str,
-                    Point::new(value_left_edge - VALUE_CHEVRON_GAP, row_center_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(prev_color),
-                    clipped,
+        draw_row(
+            clipped,
+            row_rect,
+            &self.style,
+            &row.label,
+            row.resolved_label_color(),
+            label_font,
+            row.leading,
+            &trailing,
+            selected,
+            row.locked,
+        )?;
+
+        // Value-row chevrons -- drawn on the FOCUSED value row only
+        // (design §2), flanking the value text; a dead side draws in
+        // `palette::DIVIDER` rather than being omitted, so the row's
+        // shape doesn't shift depending on which sides are live.
+        // Never drawn for an unfocused/unselected `Value` row (which
+        // renders identically to `Readonly`, just bright -- see
+        // `FieldRow::resolved_label_color`) or any non-`Value` row.
+        // Never a caret either -- `trailing.caret` above is gated on
+        // `FieldKind::Action` alone, so a `Value` row never reaches
+        // `draw_row`'s caret branch.
+        if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
+            let value_text = row.value.as_deref().unwrap_or_default();
+            let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
+            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+            let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.value_right_margin;
+            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+            let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.caret_right_margin;
+            let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
+
+            let chevron_font = font::icon_1x();
+            // Edit mode: a solid chip behind chevrons and value, so the
+            // row the knob is changing cannot be mistaken for a merely
+            // focused one.
+            if self.editing {
+                let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
+                let chip_right = caret_right_edge + EDIT_CHIP_PAD;
+                #[allow(clippy::cast_sign_loss)]
+                let chip = Rectangle::new(
+                    Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
+                    Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
                 );
-
-                let mut next_buf = [0_u8; 4];
-                let next_str: &str = icon::CARET_RIGHT.encode_utf8(&mut next_buf);
-                let next_color = if bounds.next { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-                let _ = chevron_font.render_aligned(
-                    next_str,
-                    Point::new(caret_right_edge, row_center_y),
+                RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
+                    .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
+                    .draw(clipped)?;
+                let _ = value_font_owned.render_aligned(
+                    value_text,
+                    Point::new(value_right_edge, row_center_y),
                     VerticalPosition::Center,
                     HorizontalAlignment::Right,
-                    FontColor::Transparent(next_color),
+                    FontColor::Transparent(palette::TEXT_PRIMARY),
                     clipped,
                 );
             }
+            let mut prev_buf = [0_u8; 4];
+            let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
+            let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };
+            let _ = chevron_font.render_aligned(
+                prev_str,
+                Point::new(value_left_edge - VALUE_CHEVRON_GAP, row_center_y),
+                VerticalPosition::Center,
+                HorizontalAlignment::Right,
+                FontColor::Transparent(prev_color),
+                clipped,
+            );
+
+            let mut next_buf = [0_u8; 4];
+            let next_str: &str = icon::CARET_RIGHT.encode_utf8(&mut next_buf);
+            let next_color = if bounds.next { palette::TEXT_PRIMARY } else { palette::DIVIDER };
+            let _ = chevron_font.render_aligned(
+                next_str,
+                Point::new(caret_right_edge, row_center_y),
+                VerticalPosition::Center,
+                HorizontalAlignment::Right,
+                FontColor::Transparent(next_color),
+                clipped,
+            );
         }
 
         Ok(())
@@ -824,63 +872,30 @@ impl Widget for FieldList {
     // `redraw_after` is deliberately NOT overridden here -- the default
     // `None` is correct: nothing on a field list is time-driven (field-
     // list ruling §6.1). Per the mechanical review rule (`PaintKey`'s doc
-    // comment), `paint_key` below must therefore NOT fold time either --
+    // comment), `paint_plan` below must therefore NOT fold time either --
     // it doesn't.
 
-    /// Folds everything [`FieldList::render`] actually reads: which row is
-    /// selected/focused, the scroll-top row, the row style in use (`FIELD`
-    /// vs `FIELD_GUTTERED` -- differ only in `leading_gutter`, but every
-    /// margin is folded so a future style tweak can't silently go
-    /// unnoticed), the row count, and per row its label, kind (bears on
-    /// caret-while-selected gating and the resolved label color), resolved
-    /// label color, value text + color, value font face, and leading
-    /// glyph. `verb`/`key` are excluded -- neither is a pixel this widget
-    /// draws.
-    #[allow(clippy::cast_sign_loss)] // RowStyle's fields are all small non-negative layout constants; see the type's own doc comment.
-    fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        let mut key = PaintKey::of(FIELD_PAINT_KEY_SEED)
-            .fold(self.selected as u64)
-            .fold(u64::from(self.focused))
-            .fold(self.top_index.get() as u64)
+    /// One region per row *slot* of the viewport (blank slots included, so
+    /// the regions cover `area`), keyed by what is drawn there: a focus move
+    /// damages the two rows involved, a value change one row, a scroll every
+    /// row. The row style is the plan's identity.
+    #[allow(clippy::cast_sign_loss)] // RowStyle's fields are small non-negative layout constants.
+    fn paint_plan(&self, area: Rectangle, _ctx: &RenderCtx) -> PaintPlan {
+        let (height, top) = self.viewport(area);
+        let style = PaintKey::of(FIELD_PAINT_KEY_SEED)
             .fold(self.style.left_margin as u64)
             .fold(self.style.value_right_margin as u64)
             .fold(self.style.caret_right_margin as u64)
             .fold(self.style.leading_gutter as u64)
-            .fold(self.style.vertical_padding as u64)
-            .fold(self.rows.len() as u64);
-        for (index, row) in self.rows.iter().enumerate() {
-            key = key.fold_str(&row.label);
-            key = key.fold(match row.kind {
-                FieldKind::Action => 0,
-                FieldKind::Readonly => 1,
-                FieldKind::Value(_) => 2,
-            });
-            // The chevron liveness (`StepBounds`) is only ever DRAWN on
-            // the focused value row (see `Self::render`'s chevron block)
-            // -- folding it for every row regardless of focus would
-            // invalidate the cache on a sync that changes an unfocused
-            // row's bounds even though nothing about its pixels changed
-            // (the "must fold only what is drawn" rule).
-            if let FieldKind::Value(bounds) = row.kind {
-                if self.focused && index == self.selected {
-                    key = key.fold(u64::from(bounds.prev)).fold(u64::from(bounds.next)).fold(u64::from(self.editing));
-                }
-            }
-            key = key.fold_color(row.resolved_label_color());
-            key = key.fold_opt_str(row.value.as_deref());
-            key = key.fold_color(row.value_color);
-            key = key.fold(match row.value_font {
-                ValueFont::Normal => 0,
-                ValueFont::Small => 1,
-                ValueFont::Compact => 2,
-            });
-            key = key.fold(match row.leading {
-                Some(c) => u64::from(u32::from(c)) + 1,
-                None => 0,
-            });
-            key = key.fold(u64::from(row.locked));
+            .fold(self.style.vertical_padding as u64);
+        let mut plan = PaintPlan::new(area);
+        for slot in 0..area.size.height.div_ceil(height) {
+            #[allow(clippy::cast_possible_wrap)]
+            let slot_top = area.top_left.y + (slot * height) as i32;
+            let rect = Rectangle::new(Point::new(area.top_left.x, slot_top), Size::new(area.size.width, height));
+            plan.push(rect, self.row_paint_key(style, top + slot as usize));
         }
-        key
+        plan
     }
 
     fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
@@ -893,6 +908,8 @@ mod tests {
     use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
+
+    const PLAN_AREA: Rectangle = Rectangle::new(Point::new(0, 16), Size::new(206, 224));
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -1094,20 +1111,22 @@ mod tests {
     #[test]
     fn paint_key_is_stable_across_calls_with_no_state_change() {
         let list = FieldList::new(rows(3));
-        assert_eq!(list.paint_key(&test_ctx()), list.paint_key(&test_ctx()));
+        assert_eq!(list.paint_plan(PLAN_AREA, &test_ctx()), list.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_changes_when_selection_or_focus_changes() {
+        // The selection is only drawn while focused.
         let mut list = FieldList::new(rows(3));
-        let before = list.paint_key(&test_ctx());
+        list.on_focus(FocusEvent::Gained);
+        let before = list.paint_plan(PLAN_AREA, &test_ctx());
         list.on_intent(NavIntent::Down);
-        assert_ne!(before, list.paint_key(&test_ctx()), "moving the selection must change the paint key");
+        assert_ne!(before, list.paint_plan(PLAN_AREA, &test_ctx()), "moving the selection must change the paint key");
 
         let mut list = FieldList::new(rows(3));
-        let before = list.paint_key(&test_ctx());
+        let before = list.paint_plan(PLAN_AREA, &test_ctx());
         list.on_focus(FocusEvent::Gained);
-        assert_ne!(before, list.paint_key(&test_ctx()), "gaining focus must change the paint key");
+        assert_ne!(before, list.paint_plan(PLAN_AREA, &test_ctx()), "gaining focus must change the paint key");
     }
 
     #[test]
@@ -1115,8 +1134,8 @@ mod tests {
         let a = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_SUCCESS)]);
         let b = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Idle", palette::STATUS_SUCCESS)]);
         let c = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_ERROR)]);
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
-        assert_ne!(a.paint_key(&test_ctx()), c.paint_key(&test_ctx()));
+        assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
+        assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), c.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
@@ -1125,28 +1144,28 @@ mod tests {
         let b = FieldList::new(vec![
             FieldRow::readonly("ADDRESS").with_value("94:DB:56:54:7C:F2", palette::TEXT_PRIMARY).with_small_value(),
         ]);
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_distinguishes_action_from_readonly_kind() {
         let action = FieldList::new(vec![FieldRow::action("CODEC")]);
         let readonly = FieldList::new(vec![FieldRow::readonly("CODEC")]);
-        assert_ne!(action.paint_key(&test_ctx()), readonly.paint_key(&test_ctx()));
+        assert_ne!(action.paint_plan(PLAN_AREA, &test_ctx()), readonly.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_changes_with_the_leading_gutter_style() {
         let plain = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE")]);
         let guttered = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE")]).with_leading_gutter();
-        assert_ne!(plain.paint_key(&test_ctx()), guttered.paint_key(&test_ctx()));
+        assert_ne!(plain.paint_plan(PLAN_AREA, &test_ctx()), guttered.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_ignores_the_identity_key_and_verb_since_neither_is_a_pixel() {
         let a = FieldList::new(vec![FieldRow::action("CODEC").with_key(ListItemKey::from_u64(1))]);
         let b = FieldList::new(vec![FieldRow::action("CODEC").with_key(ListItemKey::from_u64(2))]);
-        assert_eq!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        assert_eq!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]

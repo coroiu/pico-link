@@ -82,14 +82,11 @@ use super::ctx::RenderCtx;
 use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
-use super::paint_key::PaintKey;
+use super::paint_key::PaintPlan;
 use super::rail::ButtonLabel;
 use super::screen::Screen;
 use super::widget::{Action, ChromeContribution, FocusEvent, LinkGlyph, Verb, Widget};
 
-/// Seed for [`HomeView::paint_key`] -- only needs to differ from other
-/// widgets' own seeds.
-const HOME_PAINT_KEY_SEED: u64 = 15;
 
 /// Home's fixed title -- the "Pico Link" brand mark, now that Home (not
 /// Devices) is the navigator root (design section 5's screen inventory).
@@ -744,92 +741,16 @@ impl Widget for HomeView {
         }
     }
 
-    /// Forwards to `hero`'s own narrowing on the status face -- `HomeView`
-    /// is a composite (design section 5's R3, `pico-link-yn5i.1`'s B1):
-    /// `hero` occupies exactly `HomeView`'s own `area` when it's the
-    /// visible face, so its meter-footprint hint applies unchanged. The
-    /// menu face has no sub-widget narrowing of its own (`MenuList`
-    /// doesn't override this), so `None` there -- exactly the inherited
-    /// default, meaning a menu-face change damages the whole widget area,
-    /// same as before this override existed.
-    fn damage_hint(&self, area: Rectangle, ctx: &RenderCtx) -> Option<Rectangle> {
+    /// Forwards the showing face's plan, with the face as part of its
+    /// identity so a toggle repaints everything. The hidden face
+    /// contributes nothing. Time is folded by the child (see `redraw_after`).
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
         match self.face() {
-            HomeFace::Status => self.hero.damage_hint(area, ctx),
-            HomeFace::Menu => None,
+            HomeFace::Status => self.hero.paint_plan(area, ctx).with_identity(0),
+            HomeFace::Menu => self.menu.paint_plan(area, ctx).with_identity(1),
         }
     }
 
-    /// The B1 half of `damage_hint`'s contract: "everything outside the
-    /// hint rectangle," diffed by `Screen` against its own cache, never by
-    /// this widget (see [`Widget::damage_region_key`]'s doc comment -- a
-    /// `HomeView` instance no longer dies every frame the way it used to,
-    /// but the contract is the same regardless: `Screen` owns the diff).
-    ///
-    /// Folds the active face into the key, the same shape [`Self::
-    /// paint_key`] uses just below, for the same reason: a face toggle is
-    /// itself a change to "everything outside the hint," so it must never
-    /// compare equal to the previous frame's key even though the folded
-    /// face bit isn't drawn by either child directly. On the status face
-    /// this forwards `hero`'s own `damage_region_key` (its "did anything
-    /// but the meter change" body key) unchanged. On the menu face there
-    /// is no hint to protect (`damage_hint` returns `None` there, so
-    /// `Screen` always falls back to the whole widget area regardless of
-    /// this value) -- folding `PaintKey::ALWAYS` keeps that path honest
-    /// rather than accidentally comparing equal across frames.
-    fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-        let face = self.face();
-        PaintKey::of(HOME_PAINT_KEY_SEED)
-            .fold(match face {
-                HomeFace::Status => 0,
-                HomeFace::Menu => 1,
-            })
-            .fold_key(match face {
-                HomeFace::Status => self.hero.damage_region_key(ctx),
-                HomeFace::Menu => PaintKey::ALWAYS,
-            })
-    }
-
-    /// Folds which face is active plus that active child's own
-    /// [`Widget::paint_key`] (via [`PaintKey::fold_key`]) -- the same
-    /// "forward to whichever child is actually showing" shape [`Self::
-    /// render`] itself uses, since only one face is ever drawn at a time.
-    /// The hidden face's key is not folded at all: it contributes nothing
-    /// to what's on screen, and folding it anyway would make `HomeView`
-    /// spuriously dirty every time the *other* face's state changed.
-    ///
-    /// `HomeView` overrides [`Widget::redraw_after`] (forwarding the `min`
-    /// over both children), so per the mechanical review rule this
-    /// `paint_key` must fold time -- and it does, transitively: whichever
-    /// child is active folds its own quantised time consequence into the
-    /// key this method returns (`hero.rs`'s `paint_key` does; `menu.rs`'s
-    /// does not, correctly, since `MenuList` has no time-driven appearance
-    /// of its own). There is nothing further for this wrapper to fold
-    /// directly.
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        let face = self.face();
-        let child_key = match face {
-            HomeFace::Status => self.hero.paint_key(ctx),
-            HomeFace::Menu => self.menu.paint_key(ctx),
-        };
-        PaintKey::of(HOME_PAINT_KEY_SEED)
-            .fold(match face {
-                HomeFace::Status => 0,
-                HomeFace::Menu => 1,
-            })
-            .fold_key(child_key)
-    }
-
-    /// The `min` over `hero` and `menu`'s own answers (pico-link-vxc, D2) --
-    /// matching [`Screen::redraw_after`]'s fold over multiple widgets.
-    /// Without this override the default (`None`) would silently swallow
-    /// either child's time-driven request the moment one exists (neither
-    /// does today), freezing Home under the dirty gate. Folded over both
-    /// children regardless of which face is showing, same as `render`
-    /// only draws the active one but `chrome_contribution` only asks the
-    /// focused widget -- `redraw_after` intentionally does neither: a
-    /// hidden face isn't rendered so it can't go stale, but computing the
-    /// `min` unconditionally is simpler than face-gating it and costs
-    /// nothing since both children default to `None` today.
     fn redraw_after(&self, ctx: &RenderCtx) -> Option<core::time::Duration> {
         [self.hero.redraw_after(ctx), self.menu.redraw_after(ctx)].into_iter().flatten().min()
     }
@@ -840,6 +761,8 @@ mod tests {
     use super::*;
     use crate::app::BtModel;
     use crate::platform::Instant;
+
+    const AREA: Rectangle = Rectangle::new(embedded_graphics::prelude::Point::new(0, 16), Size::new(206, 224));
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -1045,16 +968,16 @@ mod tests {
     #[test]
     fn paint_key_is_stable_across_calls_with_no_state_change() {
         let view = fresh_home_view();
-        assert_eq!(view.paint_key(&test_ctx()), view.paint_key(&test_ctx()));
+        assert_eq!(view.paint_plan(AREA, &test_ctx()), view.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_changes_when_toggling_faces() {
         let mut view = fresh_home_view();
-        let status_key = view.paint_key(&test_ctx());
+        let status_key = view.paint_plan(AREA, &test_ctx());
         view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.face(), HomeFace::Menu);
-        let menu_key = view.paint_key(&test_ctx());
+        let menu_key = view.paint_plan(AREA, &test_ctx());
         assert_ne!(status_key, menu_key, "toggling faces must change the paint key even if a child's own state happens to match");
     }
 
@@ -1062,9 +985,9 @@ mod tests {
     fn paint_key_on_the_menu_face_changes_when_the_menus_selection_moves() {
         let mut view = fresh_home_view();
         view.on_intent(NavIntent::ShortcutY); // status -> menu
-        let before = view.paint_key(&test_ctx());
+        let before = view.paint_plan(AREA, &test_ctx());
         view.on_intent(NavIntent::Down);
-        let after = view.paint_key(&test_ctx());
+        let after = view.paint_plan(AREA, &test_ctx());
         assert_ne!(before, after, "moving the menu's selection must change HomeView's own paint key");
     }
 

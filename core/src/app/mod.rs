@@ -1443,7 +1443,7 @@ impl App {
             .expect("core DrawTarget is Infallible");
         self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
-        RenderOutput { framebuffer: &self.framebuffer, damage: damage.into() }
+        RenderOutput { framebuffer: &self.framebuffer, damage }
     }
 }
 

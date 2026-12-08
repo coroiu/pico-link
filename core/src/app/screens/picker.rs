@@ -11,7 +11,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::render::theme::icon;
-use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::ScreenId;
 
@@ -204,8 +204,8 @@ impl Widget for PickerView {
     /// Folds `list`'s own key and nothing else -- `projection`/
     /// `projection_key` are a projection, never a pixel this widget draws
     /// (same rule `DevicePageView::paint_key`'s doc comment states).
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(PICKER_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(PICKER_PROJECTION_SEED)
     }
 }
 

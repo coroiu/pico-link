@@ -1,9 +1,11 @@
 //! [`Canvas`], what a [`super::widget::Widget`] renders into (bead
 //! `pico-link-isko.5`; design `.planning/design/2026-12-08-field-impl.md`
-//! sections 1 and 4.2): the framebuffer, a clip rectangle and the frame's
-//! compositor.
+//! sections 1 and 4.2): the framebuffer, a clip and the frame's compositor.
 //!
-//! Every draw is clipped. [`Canvas::with_clip`] narrows the clip, and
+//! The clip is a set of bands ([`Damage`]): the frame's damaged rows, so a
+//! widget cannot draw onto a pixel that was not cleared this frame.
+//! Every draw is clipped. [`Canvas::with_clip`] narrows the clip,
+//! [`Canvas::needs`] says whether drawing somewhere could matter, and
 //! [`Canvas::clear`] paints the compositor's ground.
 
 use core::convert::Infallible;
@@ -16,6 +18,7 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::Pixel;
 
 use super::backdrop::{unkey, Backdrop, Compositor, Ground, KEY_FIELD};
+use super::damage::Damage;
 use super::framebuffer::FrameBuffer565;
 use super::theme::palette;
 
@@ -23,7 +26,7 @@ use super::theme::palette;
 pub struct Canvas<'a> {
     fb: &'a mut FrameBuffer565,
     /// Always inside the framebuffer.
-    clip: Rectangle,
+    clip: Damage,
     comp: &'a Compositor<'a>,
 }
 
@@ -31,8 +34,23 @@ impl<'a> Canvas<'a> {
     /// A canvas over the whole of `fb`.
     #[must_use]
     pub fn new(fb: &'a mut FrameBuffer565, comp: &'a Compositor<'a>) -> Self {
-        let clip = Rectangle::new(Point::zero(), Size::new(fb.width(), fb.height()));
+        let clip = Rectangle::new(Point::zero(), Size::new(fb.width(), fb.height())).into();
         Self { fb, clip, comp }
+    }
+
+    /// A canvas clipped to `bands`.
+    #[must_use]
+    pub fn banded(fb: &'a mut FrameBuffer565, comp: &'a Compositor<'a>, bands: &Damage) -> Self {
+        let mut canvas = Self::new(fb, comp);
+        canvas.clip = bands.clipped(canvas.clip.bounding());
+        canvas
+    }
+
+    /// Whether any pixel of `r` is inside the clip. A widget asks this to
+    /// SKIP its own drawing code, which clipping alone does not save.
+    #[must_use]
+    pub fn needs(&self, r: Rectangle) -> bool {
+        self.clip.intersects(r)
     }
 
     /// Runs `f` on a canvas over the whole of `fb` whose ground is the flat
@@ -56,17 +74,17 @@ impl<'a> Canvas<'a> {
     /// Runs `f` with the clip narrowed to its intersection with `r`.
     pub fn with_clip<R>(&mut self, r: Rectangle, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = self.clip;
-        self.clip = outer.intersection(&r);
+        self.clip = outer.clipped(r);
         let result = f(self);
         self.clip = outer;
         result
     }
 }
 
-/// The clip rectangle, as `DrawTargetExt::clipped` reports it.
+/// The rectangle around the clip.
 impl Dimensions for Canvas<'_> {
     fn bounding_box(&self) -> Rectangle {
-        self.clip
+        self.clip.bounding()
     }
 }
 
@@ -88,19 +106,27 @@ impl DrawTarget for Canvas<'_> {
     {
         // `colors` is row-major over the unclipped `area`, so a partial area
         // pairs each colour with its point before filtering.
-        if area.intersection(&self.clip) == *area {
+        if self.clip.rects().iter().any(|r| area.intersection(r) == *area) {
             self.fb.fill_contiguous(area, colors)
-        } else {
+        } else if self.needs(*area) {
             self.draw_iter(area.points().zip(colors).map(|(p, c)| Pixel(p, c)))
+        } else {
+            Ok(())
         }
     }
 
     fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
-        self.fb.fill_solid(&area.intersection(&self.clip), color)
+        for r in self.clip.rects() {
+            self.fb.fill_solid(&area.intersection(r), color)?;
+        }
+        Ok(())
     }
 
     fn clear(&mut self, color: Rgb565) -> Result<(), Self::Error> {
-        self.fb.fill_solid(&self.clip, color)
+        for r in self.clip.rects() {
+            self.fb.fill_solid(r, color)?;
+        }
+        Ok(())
     }
 }
 

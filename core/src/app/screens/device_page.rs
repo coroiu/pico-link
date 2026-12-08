@@ -18,7 +18,7 @@ use u8g2_fonts::FontRenderer;
 use crate::input::NavIntent;
 use crate::render::theme::{self, palette};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, RenderCtx, Screen, Spacer,
+    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Spacer,
     Verb, Widget,
 };
 
@@ -552,8 +552,8 @@ impl Widget for DevicePageView {
     /// every link-state change for zero changed body pixels -- exactly the
     /// "fold something you don't draw" defect this project has already
     /// shipped once.
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(DEVICE_PAGE_PAINT_KEY_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(DEVICE_PAGE_PAINT_KEY_SEED)
     }
 }
 
