@@ -18,6 +18,7 @@
 
 #include "board.h"
 #include "btstack.h"
+#include "connect_step_logic.h"
 
 #include "pico_link_ui.h"
 
@@ -262,21 +263,10 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]);
 // caller's time_us_64(), used for the in-flight timeout.
 void pl_a2dp_avrcp_volume_service(uint64_t now_us);
 
-// Raw wire values of ui-ffi's PlConnectStep enum (Connecting=0, Pairing=1,
-// SettingUpAudio=2, NegotiatingCodec=3 -- see ui-ffi/src/lib.rs). Not
-// emitted by cbindgen into pico_link_ui.h because no FFI struct field is
-// typed as PlConnectStep itself, only as a plain u32 (see
-// PlConnectStepChangedPayload's doc comment there) -- so this project
-// defines its own constants matching those discriminants exactly, same
-// convention as every other PlXxx enum crossing this FFI (pico-link-ptu).
-#define PL_CONNECT_STEP_CONNECTING 0u
-#define PL_CONNECT_STEP_PAIRING 1u
-#define PL_CONNECT_STEP_SETTING_UP_AUDIO 2u
-#define PL_CONNECT_STEP_NEGOTIATING_CODEC 3u
-// Bead pico-link-sfw6, design sec 3: additive fifth step -- A's teardown
-// during a break-before-make device switch. Matches ui-ffi's
-// PlConnectStep::Disconnecting = 4 and core's ConnectStep::Disconnecting.
-#define PL_CONNECT_STEP_DISCONNECTING 4u
+// The attempt's peer is being authenticated (link key, SSP or PIN request
+// for `addr`): reports PAIRING if the attempt has not got further. Run-loop
+// context only, like every other call into this module from bt.c.
+void pl_a2dp_on_authentication_started(const uint8_t *addr);
 
 // --- Bead pico-link-9eq2.3.2, design `.planning/design/2026-09-07-audio-
 // fault-model.md` §7.2: the seam fault.c evaluates against. Plain getters
