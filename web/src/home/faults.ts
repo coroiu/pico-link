@@ -10,8 +10,8 @@
 // uptimeMs`), not host wall-clock -- both `firstSeenMs`/`lastSeenMs` and
 // `uptimeMs` are the same clock domain, so no offset estimation is needed
 // here (unlike the meter, which must interpolate between polls).
-import type { DecodedFault, FaultKey } from "../proto/telemetry";
-import { FAULT_KEYS } from "../proto/telemetry";
+import type { DecodedFault, FaultKey, Faults } from "../proto/telemetry";
+import { ALL_FAULT_KEYS } from "../proto/telemetry";
 import { FAULT_LIVE_WINDOW_MS, FAULT_RETIRE_MS } from "../meter/constants";
 
 export const FAULT_ROW_CAP = 4;
@@ -24,6 +24,8 @@ export const FAULT_NAMES: Record<FaultKey, string> = {
   air_congested: "AIR CONGESTED",
   air_link_lost: "AIR LINK LOST",
   enc_resync: "ENC RESYNC",
+  mic_start_failed: "Mic didn't start",
+  mic_link_dropped: "Mic link dropped",
 };
 
 /** `FaultKey::severity` (fault.rs:97-102): red (audible) vs amber (concealed). */
@@ -34,6 +36,8 @@ export const FAULT_SEVERITY: Record<FaultKey, "audible" | "concealed"> = {
   air_congested: "concealed",
   air_link_lost: "audible",
   enc_resync: "concealed",
+  mic_start_failed: "concealed",
+  mic_link_dropped: "concealed",
 };
 
 /** `FaultKey::glyph` (fault.rs:71-76): the drawn primitive class. */
@@ -44,6 +48,8 @@ export const FAULT_GLYPH: Record<FaultKey, "up" | "down" | "square"> = {
   air_congested: "square",
   air_link_lost: "square",
   enc_resync: "square",
+  mic_start_failed: "square",
+  mic_link_dropped: "square",
 };
 
 export type FaultTier = "live" | "recent";
@@ -80,9 +86,9 @@ function faultValueText(fault: DecodedFault): string {
  * `FAULT_ROW_CAP`. `age`/`tier` come from `lastSeenMs`, matching
  * `FaultLog::is_live`'s `< FAULT_LIVE_WINDOW_MS` test.
  */
-export function buildFaultRows(faults: Record<FaultKey, DecodedFault | null>, nowMs: number): FaultRow[] {
+export function buildFaultRows(faults: Faults, nowMs: number): FaultRow[] {
   const rows: Array<FaultRow & { firstSeenMs: number }> = [];
-  for (const key of FAULT_KEYS) {
+  for (const key of ALL_FAULT_KEYS) {
     const entry = faults[key];
     if (!entry) continue;
     const age = Math.max(0, nowMs - entry.lastSeenMs);

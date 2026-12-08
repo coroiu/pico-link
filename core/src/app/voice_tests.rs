@@ -163,3 +163,52 @@ fn a_live_mic_keeps_the_display_on_and_restarts_the_idle_clock_after() {
     policy.tick(at(661), false, true, true, false);
     assert_eq!(policy.display_power(), crate::platform::DisplayPower::Off);
 }
+
+/// `HOST_OP` 22; returns the status's `(state, error)`.
+fn host_voice(app: &mut App, on: u8) -> (u8, u8) {
+    app.host_op(&[1, 22, 9, 0, on]);
+    let mut buf = [0u8; MAX_OP_STATUS_LEN];
+    let len = app.host_op_status(&mut buf);
+    assert!(len >= 5);
+    (buf[3], buf[4])
+}
+
+const DONE: (u8, u8) = (1, 0);
+const REJECTED_INVALID: (u8, u8) = (2, 1);
+const REJECTED_BUSY: (u8, u8) = (2, 20);
+const REJECTED_NOT_CONNECTED: (u8, u8) = (2, 22);
+
+#[test]
+fn the_web_switch_sets_a_state_and_never_toggles() {
+    let mut app = connected(320);
+    report(&mut app, VoiceState::Off);
+    assert_eq!(host_voice(&mut app, 0), DONE);
+    assert_eq!(app.poll_command(), None, "already off");
+    assert_eq!(host_voice(&mut app, 1), DONE);
+    assert_eq!(app.poll_command(), Some(Command::SetVoiceMode { on: true }));
+    assert_eq!(app.model().voice, VoiceState::Starting);
+    assert_eq!(host_voice(&mut app, 1), DONE);
+    assert_eq!(host_voice(&mut app, 0), REJECTED_BUSY);
+    assert_eq!(app.poll_command(), None, "nothing queued twice or against a switch");
+
+    report(&mut app, VoiceState::On(VoiceCodec::Msbc));
+    assert_eq!(host_voice(&mut app, 1), DONE);
+    assert_eq!(app.poll_command(), None, "already on");
+    assert_eq!(host_voice(&mut app, 0), DONE);
+    assert_eq!(app.poll_command(), Some(Command::SetVoiceMode { on: false }));
+    assert_eq!(host_voice(&mut app, 1), REJECTED_BUSY);
+    assert_eq!(host_voice(&mut app, 2), REJECTED_INVALID);
+    assert_eq!(app.poll_command(), None);
+}
+
+#[test]
+fn the_web_cannot_open_the_mic_without_a_headset_that_offers_voice() {
+    let mut app = connected(320);
+    assert_eq!(host_voice(&mut app, 1), REJECTED_NOT_CONNECTED, "board without voice");
+    report(&mut app, VoiceState::Off);
+    app.handle_event(Event::LinkStateChanged(LinkState::Idle));
+    while app.poll_command().is_some() {}
+    assert_eq!(host_voice(&mut app, 1), REJECTED_NOT_CONNECTED, "headset gone");
+    assert_eq!(app.poll_command(), None);
+    assert!(!app.mic_live());
+}

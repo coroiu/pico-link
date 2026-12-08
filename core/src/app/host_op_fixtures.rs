@@ -175,6 +175,7 @@ fn emit_op_errors() {
         ("RESTORE_ABORT", HostOpCode::RestoreAbort.wire()),
         ("RESTORE_STATUS", HostOpCode::RestoreStatus.wire()),
         ("SET_BRIGHTNESS", HostOpCode::SetBrightness.wire()),
+        ("SET_VOICE_MODE", HostOpCode::SetVoiceMode.wire()),
     ];
     let flags = [("BYPASS", FLAG_BYPASS)];
 

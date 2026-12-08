@@ -70,6 +70,13 @@
 //! | 169..171 | `radio_rev` (`u16`) | Bead `pico-link-jyhk.27`, design section 13.4's append |
 //! | 171..172 | `battery_percent` (`u8`) | Bead `pico-link-6cd0.4`: 0..=100, `0xFF` = absent. Read straight from `BtModel::battery` |
 //!
+//! | 172..173 | `voice_state` (`u8`) | Bead `pico-link-1q4u.14`: `0` not offered, `1` off, `2` starting, `3` on, `4` stopping, `5` failed |
+//! | 173..174 | `voice_detail` (`u8`) | Not offered: `0` board, `1` controller, `2` headset, `3` no headset. On: `0` mSBC, `1` CVSD. Failed: `0` did not start, `1` link dropped |
+//! | 174..200 | 2x fault slot | `MicStartFailed`, `MicLinkDropped` |
+//!
+//! A reader older than the voice append ignores it; a snapshot shorter than
+//! 200 bytes, or `voice_state` `0`, means "show nothing about voice".
+//!
 //! Each fault slot: `count` (`u16`, `0` = absent), `first_seen_ms`
 //! (`u32`), `last_seen_ms` (`u32`), `value_kind` (`u8`: `0` none, `1`
 //! ratio, `2` count, `3` millis), `value` (`u16`).
@@ -212,6 +219,13 @@ const OFF_BATTERY: usize = OFF_RADIO_REV + 2;
 /// Wire value for "battery unknown / not applicable".
 pub(crate) const BATTERY_ABSENT: u8 = 0xFF;
 
+/// Bead `pico-link-1q4u.14`: the `172..200` voice append.
+const OFF_VOICE_STATE: usize = OFF_BATTERY + 1;
+const OFF_VOICE_DETAIL: usize = OFF_VOICE_STATE + 1;
+const OFF_MIC_FAULTS: usize = OFF_VOICE_DETAIL + 1;
+/// The fault keys carried after the voice bytes, in wire order.
+const MIC_FAULTS: [FaultKey; 2] = [FaultKey::MicStartFailed, FaultKey::MicLinkDropped];
+
 /// The whole payload's fixed length, in bytes -- `169` as of the
 /// `pico-link-jyhk.18` append (`163` at proto 1's original shape, see
 /// [`HOME_SNAPSHOT_V1_LEN`], plus its 6-byte tail: this module's doc
@@ -222,7 +236,7 @@ pub(crate) const BATTERY_ABSENT: u8 = 0xFF;
 /// to emit into `pico_link_ui.h` -- the single source of truth for the C
 /// side's `PL_CFG_HOME_SNAPSHOT_LEN`, which used to be a hand-copied
 /// literal that could silently desync from this value.
-pub const HOME_SNAPSHOT_LEN: usize = OFF_BATTERY + 1;
+pub const HOME_SNAPSHOT_LEN: usize = OFF_MIC_FAULTS + MIC_FAULTS.len() * FAULT_SLOT_LEN;
 
 /// `flags` bit positions (design section 4).
 const FLAG_ADAPTIVE: u8 = 1 << 0;
@@ -410,6 +424,10 @@ pub(crate) struct HomeSnapshot {
     pub(crate) radio_rev: u16,
     /// The `171..172` append: `0..=100`, or [`BATTERY_ABSENT`].
     pub(crate) battery_percent: u8,
+    /// The `172..200` voice append.
+    pub(crate) voice_state: u8,
+    pub(crate) voice_detail: u8,
+    pub(crate) mic_faults: [Option<DecodedFault>; 2],
 }
 
 /// The `163..169` append's inputs -- bead `pico-link-jyhk.18`, design
@@ -452,6 +470,34 @@ pub(crate) struct HomeSnapshotExtras {
     /// sec 13.4), sourced by [`super::App::telemetry_snapshot`] the same
     /// way [`Self::library_rev`] is sourced.
     pub(crate) radio_rev: u16,
+}
+
+/// A never-raised key's slot stays all-zero: `count == 0` already means
+/// absent on the wire, so no per-slot "present" flag is needed.
+fn write_fault_slot(buf: &mut [u8], slot_off: usize, model: &BtModel, key: FaultKey) {
+    if let Some(entry) = model.fault_log.entry(key) {
+        let (kind, value) = value_kind_and_value(entry.value);
+        buf[slot_off..slot_off + 2].copy_from_slice(&entry.count.to_le_bytes());
+        buf[slot_off + 2..slot_off + 6].copy_from_slice(&instant_to_millis_u32(entry.first_seen).to_le_bytes());
+        buf[slot_off + 6..slot_off + 10].copy_from_slice(&instant_to_millis_u32(entry.last_seen).to_le_bytes());
+        buf[slot_off + 10] = kind;
+        buf[slot_off + 11..slot_off + 13].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// `None` only if `bytes` is too short; `Some(None)` is an absent fault.
+#[allow(dead_code)] // Host-side decode helper; no call site yet (see this module's doc comment).
+#[allow(clippy::option_option)]
+fn read_fault_slot(bytes: &[u8], slot_off: usize) -> Option<Option<DecodedFault>> {
+    let count = u16::from_le_bytes(bytes.get(slot_off..slot_off + 2)?.try_into().ok()?);
+    if count == 0 {
+        return Some(None);
+    }
+    let first_seen_ms = u32::from_le_bytes(bytes.get(slot_off + 2..slot_off + 6)?.try_into().ok()?);
+    let last_seen_ms = u32::from_le_bytes(bytes.get(slot_off + 6..slot_off + 10)?.try_into().ok()?);
+    let kind = *bytes.get(slot_off + 10)?;
+    let value = u16::from_le_bytes(bytes.get(slot_off + 11..slot_off + 13)?.try_into().ok()?);
+    Some(Some(DecodedFault { count, first_seen_ms, last_seen_ms, value: value_from_kind(kind, value) }))
 }
 
 /// Builds the page-0 Home snapshot from a live `&BtModel` read plus the
@@ -538,18 +584,7 @@ pub(crate) fn encode_home_snapshot(model: &BtModel, presets: &PresetStore, now: 
     buf[OFF_FLAGS] = flags;
 
     for (i, key) in FaultKey::TELEMETRY.into_iter().enumerate() {
-        let slot_off = OFF_FAULTS + i * FAULT_SLOT_LEN;
-        if let Some(entry) = model.fault_log.entry(key) {
-            let (kind, value) = value_kind_and_value(entry.value);
-            buf[slot_off..slot_off + 2].copy_from_slice(&entry.count.to_le_bytes());
-            buf[slot_off + 2..slot_off + 6].copy_from_slice(&instant_to_millis_u32(entry.first_seen).to_le_bytes());
-            buf[slot_off + 6..slot_off + 10].copy_from_slice(&instant_to_millis_u32(entry.last_seen).to_le_bytes());
-            buf[slot_off + 10] = kind;
-            buf[slot_off + 11..slot_off + 13].copy_from_slice(&value.to_le_bytes());
-        }
-        // A never-raised key's slot stays all-zero: `count == 0` already
-        // means absent on the wire, matching `FaultLog::entry`'s own
-        // `None` -- no separate "present" flag is needed per slot.
+        write_fault_slot(&mut buf, OFF_FAULTS + i * FAULT_SLOT_LEN, model, key);
     }
 
     // Bead `pico-link-jyhk.18`, design section 8: the `163..169` append.
@@ -573,6 +608,12 @@ pub(crate) fn encode_home_snapshot(model: &BtModel, presets: &PresetStore, now: 
 
     // Bead `pico-link-6cd0.4`: the `171..172` append, straight from the model.
     buf[OFF_BATTERY] = model.battery.filter(|p| *p <= 100).unwrap_or(BATTERY_ABSENT);
+
+    // Bead `pico-link-1q4u.14`: the `172..200` voice append.
+    (buf[OFF_VOICE_STATE], buf[OFF_VOICE_DETAIL]) = model.voice.wire();
+    for (i, key) in MIC_FAULTS.into_iter().enumerate() {
+        write_fault_slot(&mut buf, OFF_MIC_FAULTS + i * FAULT_SLOT_LEN, model, key);
+    }
 
     buf
 }
@@ -615,16 +656,11 @@ pub(crate) fn decode_home_snapshot(bytes: &[u8]) -> Option<HomeSnapshot> {
 
     let mut faults = [None; FAULT_SLOT_COUNT];
     for (i, slot) in faults.iter_mut().enumerate() {
-        let slot_off = OFF_FAULTS + i * FAULT_SLOT_LEN;
-        let count = u16::from_le_bytes(bytes[slot_off..slot_off + 2].try_into().ok()?);
-        if count == 0 {
-            continue;
-        }
-        let first_seen_ms = u32::from_le_bytes(bytes[slot_off + 2..slot_off + 6].try_into().ok()?);
-        let last_seen_ms = u32::from_le_bytes(bytes[slot_off + 6..slot_off + 10].try_into().ok()?);
-        let kind = bytes[slot_off + 10];
-        let value = u16::from_le_bytes(bytes[slot_off + 11..slot_off + 13].try_into().ok()?);
-        *slot = Some(DecodedFault { count, first_seen_ms, last_seen_ms, value: value_from_kind(kind, value) });
+        *slot = read_fault_slot(bytes, OFF_FAULTS + i * FAULT_SLOT_LEN)?;
+    }
+    let mut mic_faults = [None; 2];
+    for (i, slot) in mic_faults.iter_mut().enumerate() {
+        *slot = read_fault_slot(bytes, OFF_MIC_FAULTS + i * FAULT_SLOT_LEN)?;
     }
 
     // Bead `pico-link-jyhk.18`, design section 8's `163..169` append.
@@ -666,6 +702,9 @@ pub(crate) fn decode_home_snapshot(bytes: &[u8]) -> Option<HomeSnapshot> {
         codec_fallback_reason,
         radio_rev,
         battery_percent,
+        voice_state: bytes[OFF_VOICE_STATE],
+        voice_detail: bytes[OFF_VOICE_DETAIL],
+        mic_faults,
     })
 }
 
@@ -676,7 +715,7 @@ mod tests {
 
     use super::*;
     use crate::app::model::{ConnectedCodec, OutLevelSample, PairedDevice};
-    use crate::app::VolumeState;
+    use crate::app::{VolumeState, VoiceCodec, VoiceState};
     use crate::dsp::Preset;
 
     fn sample_out_level(received_at: Instant) -> OutLevelSample {
@@ -967,6 +1006,19 @@ mod tests {
 
     // --- Layout stability (the "golden bytes" test) --------------------
 
+    #[test]
+    fn voice_state_and_mic_faults_sit_after_the_battery_byte() {
+        let mut model = BtModel::default();
+        model.voice = VoiceState::On(VoiceCodec::Cvsd);
+        model.fault_log.record(FaultKey::MicLinkDropped, Instant::from_micros(3_000_000), None, 2);
+        let b = encode_home_snapshot(&model, &PresetStore::new(), Instant::from_micros(4_000_000), 1, &no_extras());
+        assert_eq!((b[172], b[173]), (3, 1));
+        assert!(b[174..187].iter().all(|&x| x == 0), "MicStartFailed never raised");
+        assert_eq!(&b[187..189], &2u16.to_le_bytes(), "MicLinkDropped count");
+        let snap = decode_home_snapshot(&b).unwrap();
+        assert_eq!(snap.mic_faults[1].map(|f| f.last_seen_ms), Some(3_000));
+    }
+
     /// Locks the exact byte layout for a fully-populated snapshot. This is
     /// the regression guard this module's doc comment promises ("its doc
     /// comment plus the golden test IS the spec") -- a change to any
@@ -994,12 +1046,12 @@ mod tests {
         let bytes = encode_home_snapshot(&model, &presets, now, 0xDEAD_BEEF, &no_extras());
 
         assert_eq!(bytes.len(), HOME_SNAPSHOT_LEN);
-        assert_eq!(HOME_SNAPSHOT_LEN, 172, "the layout table in this module's doc comment states 172 (163 + the 6-byte pico-link-jyhk.18 append + the 2-byte pico-link-jyhk.27 append + the 1-byte pico-link-6cd0.4 append) -- a change here must update that table too");
+        assert_eq!(HOME_SNAPSHOT_LEN, 200, "the layout table in this module's doc comment states 200 -- a change here must update that table too");
 
         // Header.
         assert_eq!(bytes[0], 1, "proto");
         assert_eq!(bytes[1], 0, "page");
-        assert_eq!(&bytes[2..4], &172u16.to_le_bytes(), "len");
+        assert_eq!(&bytes[2..4], &200u16.to_le_bytes(), "len");
         assert_eq!(&bytes[4..8], &20_000u32.to_le_bytes(), "uptime_ms");
         assert_eq!(&bytes[8..12], &0xDEAD_BEEFu32.to_le_bytes(), "snap_seq");
 
@@ -1065,6 +1117,9 @@ mod tests {
         let b = encode_home_snapshot(&with_battery, &PresetStore::new(), Instant::from_micros(0), 1, &no_extras());
         assert_eq!(b[171], 42, "battery_percent present");
         assert_eq!(decode_home_snapshot(&b).unwrap().battery_percent, 42);
+
+        // The `172..200` voice append: a board without voice is all zero.
+        assert!(bytes[172..200].iter().all(|&b| b == 0), "no voice, no mic faults");
 
         // Full round trip against the same fixture.
         let snap = decode_home_snapshot(&bytes).unwrap();

@@ -323,7 +323,9 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
      /* bead pico-link-vu67.7: backup ops 14-20 (BACKUP_PREPARE .. RESTORE_STATUS). */ \
      (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | \
      /* bead pico-link-3eic: SET_BRIGHTNESS. */ \
-     (1u << 21))
+     (1u << 21) | \
+     /* bead pico-link-1q4u.14: SET_VOICE_MODE (core rejects it where there is no voice). */ \
+     (1u << 22))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so

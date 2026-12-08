@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { buildFaultRows, formatAge } from "./faults";
 import type { FaultRow } from "./faults";
-import type { FaultKey, DecodedFault } from "../proto/telemetry";
+import type { Faults } from "../proto/telemetry";
 
 const GLYPH_PATH: Record<FaultRow["glyph"], ReactNode> = {
   up: <path d="M7 2 L13 12 L1 12 Z" fill="currentColor" />,
@@ -10,7 +10,7 @@ const GLYPH_PATH: Record<FaultRow["glyph"], ReactNode> = {
 };
 
 interface FaultStripProps {
-  faults: Record<FaultKey, DecodedFault | null>;
+  faults: Faults;
   nowMs: number;
 }
 

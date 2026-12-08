@@ -6,7 +6,7 @@ import { FakeTransport } from "../transport/fake";
 import { isWebUsbSupported } from "../transport/webusb";
 import { WebUsbSessionManager } from "../session/webusbSession";
 import { emptyHomeSnapshot } from "../proto/telemetry";
-import type { HomeSnapshot } from "../proto/telemetry";
+import type { HomeSnapshot, VoiceStatus } from "../proto/telemetry";
 import { emptyLibrarySnapshot } from "../proto/library";
 import type { LibrarySnapshot } from "../proto/library";
 import { TopBar } from "./TopBar";
@@ -36,11 +36,35 @@ function fakeBatteryPercent(): number | null {
   return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
 }
 
-function goldenSnapshot(uptimeMs: number, editorOpen = false): HomeSnapshot {
+/** DEMO: `?fake=1&voice=off|starting|on|cvsd|stopping|failed|dropped` shows the microphone row; absent by default. */
+const FAKE_VOICE: Record<string, VoiceStatus> = {
+  off: { state: "off" },
+  starting: { state: "starting" },
+  on: { state: "on", codec: "mSBC" },
+  cvsd: { state: "on", codec: "CVSD" },
+  stopping: { state: "stopping" },
+  failed: { state: "failed", reason: "didNotStart" },
+  dropped: { state: "failed", reason: "linkDropped" },
+};
+
+function fakeVoice(): VoiceStatus | undefined {
+  if (typeof window === "undefined") return undefined;
+  const v = new URLSearchParams(window.location.search).get("voice");
+  return v === null ? undefined : FAKE_VOICE[v];
+}
+
+function goldenSnapshot(uptimeMs: number, editorOpen = false, voice?: VoiceStatus): HomeSnapshot {
   const t = uptimeMs / 1000;
   const wobble = (Math.sin(t * 2) + 1) / 2;
+  const empty = emptyHomeSnapshot();
+  const faults = { ...empty.faults };
+  if (voice?.state === "failed") {
+    faults[voice.reason === "linkDropped" ? "mic_link_dropped" : "mic_start_failed"] = { count: 1, firstSeenMs: uptimeMs, lastSeenMs: uptimeMs, value: { kind: "none" } };
+  }
   return {
-    ...emptyHomeSnapshot(),
+    ...empty,
+    faults,
+    voice,
     uptimeMs,
     snapSeq: Math.floor(uptimeMs / 33) + 1,
     linkConnected: true,
@@ -197,7 +221,15 @@ export function HomeApp() {
       };
     }
     if (useFake) {
-      const fakeSession = new Session(new FakeTransport({ snapshot: () => goldenSnapshot(performance.now()), enableLibrary: !noLib, library: goldenLibrary() }));
+      let voice = fakeVoice();
+      const fakeSession = new Session(
+        new FakeTransport({
+          snapshot: () => goldenSnapshot(performance.now(), false, voice),
+          enableLibrary: !noLib,
+          library: goldenLibrary(),
+          onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
+        }),
+      );
       setSession(fakeSession);
       void fakeSession.start();
       return () => void fakeSession.stop();
@@ -268,6 +300,14 @@ export function HomeApp() {
   const connected = screen.kind === "home" && !installing;
   const usbLabel = connected ? (screen.unplugged ? "Unplugged" : "Pico Link · USB") : "Not connected";
 
+  const onSetVoice = library?.voiceSwitchAvailable()
+    ? (on: boolean) =>
+        library.setVoiceMode(on).then(
+          (outcome) => outcome.kind === "done",
+          () => false,
+        )
+    : undefined;
+
   const connectedAddr = library?.store.getSnapshot().snapshot?.devices.find((d) => d.connected)?.addr ?? null;
   const mini = session ? <MiniLiveStrip text={text} snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} onClickHome={() => setTab("home")} /> : null;
 
@@ -280,7 +320,7 @@ export function HomeApp() {
         ) : screen.kind !== "home" || !session ? (
           <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={onInstall} />
         ) : tab === "home" ? (
-          <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} />
+          <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
         ) : tab === "settings" ? (
           backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController} firmwareVersion={status.info?.version} /> : null
         ) : library ? (

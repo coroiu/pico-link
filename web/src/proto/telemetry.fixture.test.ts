@@ -5,8 +5,8 @@
 // cross-check against what `cargo test` actually generated, per FERN DESIGN
 // section 5 ("core emits, JS asserts").
 import { describe, expect, it } from "vitest";
-import { decodeHomeSnapshot, FAULT_KEYS, HOME_SNAPSHOT_LEN, HOME_SNAPSHOT_FULL_LEN } from "./telemetry";
-import type { FaultValue, HomeSnapshot, HomeSnapshotExtras, VolumeSource } from "./telemetry";
+import { decodeHomeSnapshot, FAULT_KEYS, HOME_SNAPSHOT_EXTRAS_LEN, HOME_SNAPSHOT_FULL_LEN, HOME_SNAPSHOT_LEN, MIC_FAULT_KEYS } from "./telemetry";
+import type { FaultValue, HomeSnapshot, HomeSnapshotExtras, VoiceStatus, VolumeSource } from "./telemetry";
 import { fixtureBytes, fixtureJson, homeSnapshotFixtureNames } from "../test/fixtures";
 
 interface FixtureFault {
@@ -47,7 +47,16 @@ interface FixtureHomeSnapshot {
   codec_fallback_reason: number;
   radio_rev: number;
   battery_percent: number;
+  voice_state: number;
+  voice_detail: number;
+  mic_faults: Array<FixtureFault | null>;
 }
+
+/** The fixtures' voice bytes, spelled out rather than run through the decoder under test. */
+const VOICE_BY_WIRE: Record<string, VoiceStatus> = {
+  "3,0": { state: "on", codec: "mSBC" },
+  "5,0": { state: "failed", reason: "didNotStart" },
+};
 
 function faultValueFrom(fixture: FixtureFault): FaultValue {
   switch (fixture.value_kind) {
@@ -68,8 +77,13 @@ function expectedFromFixture(fixture: FixtureHomeSnapshot): HomeSnapshot {
     const entry = fixture.faults[i];
     faults[key] = entry ? { count: entry.count, firstSeenMs: entry.first_seen_ms, lastSeenMs: entry.last_seen_ms, value: faultValueFrom(entry) } : null;
   });
+  MIC_FAULT_KEYS.forEach((key, i) => {
+    const entry = fixture.mic_faults[i];
+    if (entry) faults[key] = { count: entry.count, firstSeenMs: entry.first_seen_ms, lastSeenMs: entry.last_seen_ms, value: faultValueFrom(entry) };
+  });
+  const voice = VOICE_BY_WIRE[`${fixture.voice_state},${fixture.voice_detail}`];
   const extras: HomeSnapshotExtras | undefined =
-    fixture.wire_len >= HOME_SNAPSHOT_FULL_LEN
+    fixture.wire_len >= HOME_SNAPSHOT_EXTRAS_LEN
       ? {
           libraryRev: fixture.library_rev,
           hostPreviewActive: fixture.host_preview_active,
@@ -102,6 +116,7 @@ function expectedFromFixture(fixture: FixtureHomeSnapshot): HomeSnapshot {
     receivedMs: fixture.received_ms,
     levelPresent: fixture.level_present,
     faults,
+    ...(voice ? { voice } : {}),
     extras,
   };
 }
@@ -124,6 +139,15 @@ describe("decodeHomeSnapshot vs fixtures/telemetry/home-*.bin+json", () => {
     const decoded = decodeHomeSnapshot(bytes);
     expect(decoded).not.toBeNull();
     expect(decoded).toEqual(expectedFromFixture(fixture));
+  });
+
+  it("decodes pre-voice firmware (172 bytes) with extras and no voice", () => {
+    const full = fixtureBytes("home-voice-failed.bin");
+    expect(full.byteLength).toBe(HOME_SNAPSHOT_FULL_LEN);
+    const decoded = decodeHomeSnapshot(full.slice(0, HOME_SNAPSHOT_EXTRAS_LEN))!;
+    expect(decoded.extras).toBeDefined();
+    expect(decoded.voice).toBeUndefined();
+    expect(decoded.faults.mic_start_failed).toBeUndefined();
   });
 
   it("still decodes a pre-append 163-byte snapshot, with extras undefined", () => {

@@ -20,6 +20,11 @@
 //! | 5 | `PREVIEW_END` | (none) |
 //! | 6 | `PARSE_APO` | `name_len` (`u8`), `name`, APO text (rest of the transfer) |
 //! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 10 to 100 in steps of 10) |
+//! | 22 | `SET_VOICE_MODE` | `on` (`u8`: `0` or `1`) |
+//!
+//! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
+//! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
+//! a state (never toggles) and nothing about it is persisted.
 //!
 //! # Semantics kept from the design (section 4)
 //!
@@ -72,6 +77,7 @@
 use alloc::vec::Vec;
 
 use super::events::Command;
+use super::voice::VoiceRequest;
 use super::App;
 use crate::dsp::preset::{Band, Preamp, Preset, MAX_NAME_BYTES};
 use crate::dsp::store::{PresetStore, NO_PRESET_ID};
@@ -173,6 +179,8 @@ pub(crate) enum HostOpCode {
     /// Global screen brightness (bead `pico-link-3eic`): body `percent`
     /// (`u8`: 10 to 100 in steps of 10).
     SetBrightness = 21,
+    /// Headset microphone on/off (bead `pico-link-1q4u.14`): body `on` (`u8`).
+    SetVoiceMode = 22,
 }
 
 impl HostOpCode {
@@ -199,6 +207,7 @@ impl HostOpCode {
             19 => Some(Self::RestoreAbort),
             20 => Some(Self::RestoreStatus),
             21 => Some(Self::SetBrightness),
+            22 => Some(Self::SetVoiceMode),
             _ => None,
         }
     }
@@ -511,6 +520,7 @@ impl App {
             HostOpCode::RestoreAbort => self.host_op_restore_abort(seq, op_byte),
             HostOpCode::RestoreStatus => self.host_op_restore_status(seq, op_byte),
             HostOpCode::SetBrightness => self.host_op_set_brightness(seq, op_byte, body),
+            HostOpCode::SetVoiceMode => self.host_op_set_voice_mode(seq, op_byte, body),
         }
     }
 
@@ -661,6 +671,19 @@ impl App {
             self.request_screen_brightness(brightness);
         }
         HostOpStatus::done(seq, op)
+    }
+
+    fn host_op_set_voice_mode(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let on = match body.first() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        match self.request_voice_mode(on) {
+            VoiceRequest::Accepted => HostOpStatus::done(seq, op),
+            VoiceRequest::Busy => HostOpStatus::rejected(seq, op, OpError::DeviceBusy),
+            VoiceRequest::Unavailable => HostOpStatus::rejected(seq, op, OpError::NotConnected),
+        }
     }
 
     fn host_op_preview_end_request(&mut self, seq: u8, op: u8) -> HostOpStatus {
