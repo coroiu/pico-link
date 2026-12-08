@@ -15,3 +15,5 @@ Third-party components keep their own licences:
   - TinyUSB patches: MIT, per the original file headers.
   - pico-sdk, BTstack and cyw43-driver are fetched at build time, not
     vendored here, and are governed by their own licences.
+Released firmware comes with pico-link-licenses.txt, the full texts for
+everything linked into it (tools/make-license-bundle.py).

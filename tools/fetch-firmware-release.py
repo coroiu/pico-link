@@ -58,6 +58,13 @@ def main() -> None:
         return dest / name
 
     manifest = json.loads(download(MANIFEST).read_text())
+    # Releases made before the licence bundle existed have no "licenses" key.
+    licenses = manifest.get("licenses")
+    if licenses is not None:
+        if pathlib.Path(licenses).name != licenses:
+            sys.exit(f"Bad file name in manifest: {licenses!r}")
+        if not download(licenses).stat().st_size:
+            sys.exit(f"{licenses} is empty")
     for entry in manifest["boards"].values():
         name = entry["file"]
         if pathlib.Path(name).name != name:

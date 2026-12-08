@@ -12,6 +12,10 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "tools/make-firmware-manifest.py"
+      - "tools/make-license-bundle.py"
+      - "licenses/**"
+      - "LICENSE.md"
+      - "NOTICE"
       - ".github/workflows/firmware.yml"
   pull_request:
     paths:
@@ -22,6 +26,10 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "tools/make-firmware-manifest.py"
+      - "tools/make-license-bundle.py"
+      - "licenses/**"
+      - "LICENSE.md"
+      - "NOTICE"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
     inputs:
@@ -195,6 +203,20 @@ jobs:
           path: dist/${{ matrix.uf2_name }}
           if-no-files-found: error
 
+      # One bundle covers every board; one matrix leg makes it (PRs too).
+      - name: Third-party licence bundle
+        if: matrix.name == 'release'
+        env:
+          PICO_SDK_PATH: /home/runner/.pico-sdk/sdk/${{ env.PICO_SDK_VERSION }}
+        run: python3 tools/make-license-bundle.py dist/pico-link-licenses.txt
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'release'
+        with:
+          name: pico-link-licenses.txt
+          path: dist/pico-link-licenses.txt
+          if-no-files-found: error
+
   release:
     needs: build
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
@@ -233,7 +255,7 @@ jobs:
         working-directory: dist
         run: |
           ls -la
-          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 > SHA256SUMS
+          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 pico-link-licenses.txt > SHA256SUMS
 
       - name: Firmware manifest
         env:
@@ -251,7 +273,7 @@ jobs:
             echo "- \`pico_link-debug.uf2\` - Pimoroni debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
             echo "- \`firmware-manifest.json\` - read by the web installer"
             echo
-            echo "LDAC encoding uses Sony's \`libldac\` (Apache License 2.0); see \`firmware/vendor/libldac/NOTICE\`."
+            echo "- \`pico-link-licenses.txt\` - licences and notices for these binaries (includes Sony's \`libldac\` NOTICE)"
           } > /tmp/release-notes.md
 
       - uses: softprops/action-gh-release@v2
@@ -266,6 +288,7 @@ jobs:
             dist/pico_link-hw.uf2
             dist/pico_link-debug.uf2
             dist/firmware-manifest.json
+            dist/pico-link-licenses.txt
             dist/SHA256SUMS
 
   # The web installer serves the release from its own origin, so the site must

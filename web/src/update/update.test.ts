@@ -215,6 +215,8 @@ describe("board name and sources", () => {
       boards: { pimoroni_plus2w: good },
     });
     expect(parseManifest("<html>")).toBeNull();
+    expect(parseManifest({ release: "v1", boards: {}, licenses: "l.txt" })?.licenses).toBe("l.txt");
+    expect(parseManifest({ release: "v1", boards: {}, licenses: "../l.txt" })?.licenses).toBeUndefined();
     const answer = (res: Response) => (async () => res) as unknown as typeof fetch;
     expect(await fetchManifest(answer(new Response("", { status: 404 })))).toBeNull();
     expect(await fetchManifest(answer(new Response("<!doctype html>")))).toBeNull();
