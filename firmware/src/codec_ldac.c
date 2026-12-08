@@ -570,6 +570,8 @@ static bool pl_codec_ldac_init(
     // reserved-but-unbuilt before this bead).
     out_frame->encoded_frame_bytes = 0;
     out_frame->header_bytes = 1; // same 1-byte AVDTP media header as SBC -- see a2dp.c's send site comment
+    out_frame->rtp_header = true;
+    out_frame->max_payload_bytes = 0;
     // Bead pico-link-371 (hardware capture, 2026-08-30): measured HQ
     // ldacBT_encode cost on real target hardware, 200 iterations,
     // MTU=679: avg=1069us min=1046 max=1814. worst_case_encode_us is this
