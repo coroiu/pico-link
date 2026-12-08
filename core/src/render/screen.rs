@@ -637,7 +637,7 @@ impl Screen {
     /// navigator depth 1 (nothing to pop to) — see
     /// [`Widget::handles_back`]'s doc comment (e.g. Home's menu face
     /// folding back to its status face).
-    fn widget_handles_back(&self) -> bool {
+    pub(super) fn widget_handles_back(&self) -> bool {
         self.focused_index.is_some_and(|index| self.widgets[index].handles_back())
     }
 

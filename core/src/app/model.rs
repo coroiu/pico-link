@@ -344,6 +344,8 @@ pub struct BtModel {
     pub battery: Option<u8>,
     /// HD voice (headset microphone) state, as the firmware last reported it.
     pub voice: super::VoiceState,
+    /// The device has no Left/Right (see `App::set_knob_only_input`).
+    pub knob_only_input: bool,
     /// The headset microphone level; only populated while the mic is live.
     pub mic_level: Option<super::MicLevelSample>,
     /// The firmware's mic boost limiter flag; false unless the mic is live.

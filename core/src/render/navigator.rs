@@ -341,24 +341,17 @@ impl Navigator {
                 self.apply_action(action);
             }
             NavIntent::Back => {
-                // Forward to the focused widget first, purely so it gets a
-                // chance to react as a **side effect** -- e.g. the pairing
-                // wizard's scanning phase queuing `Command::CancelScan`
-                // (design section 9: "B cancels the scan", pico-link-znb.7)
-                // before the screen it's shown on disappears. The
-                // *navigation* decision is unconditional and stays
-                // `Navigator`'s alone: B always pops (or no-ops at the
-                // root), regardless of what the widget returns, so its
-                // `Action` is deliberately discarded rather than run
-                // through `apply_action` -- a widget cannot use `Back` to
-                // push, and cannot prevent the pop. This is safe to add
-                // for every existing widget: every `on_intent` impl in
-                // this crate already matches `NavIntent::Back` as an
-                // explicit no-op returning `Action::None` (see
-                // `list::VerticalList`/`menu::MenuList`), so this forward
-                // changes nothing for them.
+                // The widget always sees B first, for side effects (the
+                // pairing wizard queues `Command::CancelScan`), and its
+                // `Action` is discarded: it cannot use B to push. B then
+                // pops, unless the widget said beforehand that B is its own
+                // (`Widget::handles_back`: Home's menu face, a value row in
+                // edit mode). Asked before forwarding, which clears it.
+                let consumed = self.current().widget_handles_back();
                 let _ = self.current_mut().forward_to_focused(intent);
-                self.pop();
+                if !consumed {
+                    self.pop();
+                }
             }
             NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {
                 let action = self.current_mut().forward_to_focused(intent);
