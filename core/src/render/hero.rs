@@ -725,7 +725,7 @@ impl HeroStatusView {
         // code-review defect caught by a temporary probe test: percent-only
         // 40->41 unmuted/nonzero gave `body_paint_key` `equal=false` before
         // this fix). `source` still must fold -- unlike `Screen`'s
-        // `title_paint_key` (which never shows it), THIS widget's own
+        // `status_bar_key` (which never shows it), THIS widget's own
         // banner text depends on it (the MUTED remedy differs by source --
         // design section 4.2).
         let key = match &self.volume {
