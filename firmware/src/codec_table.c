@@ -13,6 +13,7 @@
 #include "codec_table.h"
 
 #include "codec_aptx.h"
+#include "codec_aptx_hd.h"
 #include "codec_ldac.h"
 #include "codec_sbc.h"
 
@@ -28,6 +29,9 @@
 
 pl_codec_t *const PL_CODECS[] = {
     &pl_codec_ldac,
+#if PL_LINK_CARRIES(576)
+    &pl_codec_aptx_hd,
+#endif
 #if PL_LINK_CARRIES(384)
     &pl_codec_aptx,
 #endif

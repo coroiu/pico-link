@@ -99,7 +99,7 @@ pl_codec_t pl_codec_aptx = {
     .vendor_codec_id = 0x0001,
     .codec_id = PL_CODEC_ID_APTX,
 
-    .preference = 1,
+    .preference = 2,
     .capabilities = s_aptx_info,
     .capabilities_len = sizeof(s_aptx_info),
     .configuration = s_aptx_configuration,

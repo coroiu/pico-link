@@ -332,8 +332,8 @@ add_custom_target(pl_ldac_enc_sram ALL DEPENDS ${PL_LDAC_SRAM_STAMP})
 
 # Bead pico-link-2tc2.3: AOSP aptX / aptX HD encoders, vendored under
 # firmware/vendor/aptx. Moved to SRAM the same way as libldac above, for the
-# same reason. The check inspects the archives, not the .elf: an encoder with
-# no codec row (aptX HD today) is not linked at all.
+# same reason. The check inspects the archives, not the .elf: an encoder whose
+# codec row the link cap leaves out of the table need not be linked at all.
 add_subdirectory(vendor/aptx)
 foreach(pl_lib pl_aptx_enc pl_aptxhd_enc)
     set(pl_stamp ${CMAKE_CURRENT_BINARY_DIR}/${pl_lib}_sram.stamp)
@@ -374,6 +374,7 @@ add_executable(pico_link
     src/codec_table.c
     src/codec_sbc.c
     src/codec_aptx.c
+    src/codec_aptx_hd.c
     src/codec_ldac.c
     src/panic_recorder.c
     src/usb_descriptors.c
@@ -829,7 +830,7 @@ target_link_libraries(pico_link
     # pico-link-cz0.5.6 (LDAC L3) adds the real A2DP codec row
     # (src/codec_ldac.c) on top of the same library.
     pl_ldac_enc
-    # Bead pico-link-2tc2.3: AOSP aptX / aptX HD encoders (codec_aptx.c).
+    # Bead pico-link-2tc2.3: AOSP aptX / aptX HD encoders (codec_aptx{,_hd}.c).
     pl_aptx_enc
     pl_aptxhd_enc
     # Empty on a board without CYW43 -- see "Board capabilities" above.
