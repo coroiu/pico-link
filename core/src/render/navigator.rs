@@ -15,8 +15,8 @@ use core::convert::Infallible;
 
 use embedded_graphics::geometry::OriginDimensions;
 use embedded_graphics::prelude::Size;
-use embedded_graphics::primitives::Rectangle;
 
+use super::damage::Damage;
 use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
@@ -362,7 +362,7 @@ impl Navigator {
 
     /// Renders the current screen into `target`, computing chrome regions
     /// from whatever size `target` happens to be, and returns the frame
-    /// damage rect that was actually (re)painted -- `Rectangle::zero()` if
+    /// [`Damage`] that was actually (re)painted -- empty if
     /// nothing needed repainting this frame.
     ///
     /// No longer clears `target` unconditionally: that whole-framebuffer
@@ -385,7 +385,7 @@ impl Navigator {
     /// Never, in practice: `FrameBuffer565`'s `DrawTarget::Error` is
     /// `Infallible`. The `Result` return exists so this can use `?`
     /// against embedded-graphics `Drawable::draw` calls internally.
-    pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Rectangle, Infallible> {
+    pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
         self.last_size = Some(size);

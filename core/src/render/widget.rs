@@ -33,7 +33,7 @@ use crate::platform::OutputRequest;
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::list::ListItemKey;
-use super::paint_key::PaintKey;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::rail::ButtonLabel;
 use super::screen::Screen;
 
@@ -376,84 +376,36 @@ pub trait Widget {
     /// contract, the SKIP-not-CLIP framing, and the time trap that must be
     /// respected by any override.
     ///
-    /// Defaults to [`PaintKey::ALWAYS`], which compares unequal to
-    /// everything (including another `ALWAYS`): this is the entire
-    /// migration strategy for the damage-rect render pass (bead
-    /// `pico-link-7h5`) -- every widget is repainted every frame, exactly
-    /// as today, until it opts in to a real key one widget at a time (bead
-    /// `pico-link-7h5.5`). **There is no caller of this method yet**; this
-    /// bead (`pico-link-7h5.3`) only adds the vocabulary.
+    /// The key of the default [`Self::paint_plan`]. Defaults to
+    /// [`PaintKey::ALWAYS`], which compares unequal to everything (including
+    /// another `ALWAYS`): the widget is repainted every frame.
     ///
     /// **Mechanical review rule** (see [`PaintKey`]'s doc comment): every
     /// widget that overrides [`Self::redraw_after`] must fold time into
-    /// its `paint_key`, and no widget that does not override
-    /// `redraw_after` should fold time into its `paint_key`.
+    /// its key, and no widget that does not override `redraw_after` should
+    /// fold time into it.
     fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
         PaintKey::ALWAYS
     }
 
-    /// For a widget whose `paint_key` has changed, which sub-rectangle of
-    /// its own `_area` actually needs repainting -- `None` (the default)
-    /// means "all of it". Composite widgets that internally cover only
-    /// part of their area on a given change (e.g. only the OUT meter's
-    /// two columns, not its whole hero region) can narrow this to shrink
-    /// the frame damage rect their change contributes (design section 4).
+    /// What this widget will paint into `area` this frame, as keyed
+    /// regions -- see [`PaintPlan`] for the covering rule. `Screen` diffs it
+    /// against the plan of the last painted frame (never the widget itself,
+    /// which may have been rebuilt since) and repaints the rows of the
+    /// regions that changed.
     ///
-    /// `Screen` only trusts this method's `Some(r)` once it has ALSO
-    /// established, via [`Self::damage_region_key`] compared against its
-    /// own cache, that nothing outside `r` could have changed this frame
-    /// -- see that method's doc comment for why that comparison cannot
-    /// live here, in the widget itself. When `Screen` has not established
-    /// that (the common case for a widget that hasn't opted in via
-    /// `damage_region_key`), it damages this widget's whole `area`
-    /// regardless of what this method returns -- so implementations that
-    /// only narrow via `damage_hint` without also overriding
-    /// `damage_region_key` are dead code, not a partial win.
+    /// Defaults to one region keyed by [`Self::paint_key`]. Override it to
+    /// narrow the damage; [`Self::paint_key`] is then unused.
     ///
-    /// A widget that returns `Some(r)` here still must itself consult
-    /// `ctx.needs(..)` inside its own `render` if it wants to actually
-    /// *skip* rasterising the untouched part; returning `Some(r)` only
-    /// narrows what the *caller* considers damaged, it does not, by
-    /// itself, skip anything -- see [`RenderCtx::needs`] and the
-    /// module-level SKIP-not-CLIP note on [`PaintKey`].
-    fn damage_hint(&self, _area: Rectangle, _ctx: &RenderCtx) -> Option<Rectangle> {
-        None
-    }
-
-    /// A cheap, total summary of everything OUTSIDE the sub-rectangle
-    /// [`Self::damage_hint`] would report, for widgets that narrow their
-    /// own damage to less than their full area (bead `pico-link-7h5.9`).
+    /// `render` is called with the canvas clipped to the damaged rows, which
+    /// span the full panel width: everything this widget draws in those rows
+    /// must be drawn again, changed or not. Use [`Canvas::needs`] to skip.
     ///
-    /// **This must be compared across frames by the CALLER (`Screen`,
-    /// via its own [`PaintKey`]-caching mechanism -- the same one that
-    /// already tracks [`Self::paint_key`]), never by the widget itself.**
-    /// As of the live-widgets refactor (bead `pico-link-bgnd`) an
-    /// interactive widget on a long-lived screen (`FieldList`,
-    /// `VerticalList`, and the app-level views wrapping them) *is* the same
-    /// instance across frames, updated in place via `set_rows`/`set_items`
-    /// rather than reconstructed -- but a leaf display widget projected
-    /// fresh from live state each `Widget::sync` call (the motivating case,
-    /// `HeroStatusView`) can still be a brand-new instance every sync. A
-    /// widget-local `Cell` attempting to remember "my own key last frame"
-    /// would, for that leaf case, compare a freshly-constructed instance's
-    /// key against itself the very first time it is asked -- structurally
-    /// always "unchanged", regardless of what actually differs from the
-    /// *previous* instance's last-painted state. `Screen`'s [`PaintSlot`]
-    /// cache is the only thing that's guaranteed to genuinely span frames
-    /// for every widget shape here, exactly the reasoning that already gave
-    /// `paint_key` its own external cache rather than a widget-local one --
-    /// see `pico-link-7h5.9`'s postmortem for the concrete bug this
-    /// prevents (a stale device name/codec word after `damage_hint`
-    /// wrongly narrowed a real body change down to a sub-region).
-    ///
-    /// Defaults to [`PaintKey::ALWAYS`] (never equal to a previous frame's
-    /// value, including another `ALWAYS`) -- the same "opt in one widget
-    /// at a time" migration guarantee `paint_key`'s own default gives:
-    /// until a widget overrides this, `Screen` always treats its
-    /// `damage_hint` as untrustworthy and damages its whole `area`
-    /// instead, exactly today's behaviour.
-    fn damage_region_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        PaintKey::ALWAYS
+    /// **A widget that wraps other widgets must forward this** (a switch
+    /// folds which child shows into [`PaintPlan::with_identity`]; a stack
+    /// uses [`PaintPlan::append`]).
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        PaintPlan::whole(area, self.paint_key(ctx))
     }
 
     /// Whether this widget can receive focus. Defaults to `false` (e.g.

@@ -16,7 +16,7 @@ use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyl
 use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
 use crate::render::theme::palette;
-use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
 use super::picker::{build_picker_view_screen, build_picker_view_screen_focused, PickerOption};
@@ -235,8 +235,8 @@ impl Widget for SettingsView {
         self.list.redraw_after(ctx)
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(SETTINGS_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(SETTINGS_PROJECTION_SEED)
     }
 }
 
@@ -892,8 +892,8 @@ impl Widget for NowPlayingView {
         self.list.redraw_after(ctx)
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(NP_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(NP_PROJECTION_SEED)
     }
 }
 

@@ -11,7 +11,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::render::theme::palette;
-use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{BtModel, FaultGlyphClass, FaultKey, FaultSeverity, FaultValue, ModelHandle, ScreenId};
 
@@ -313,8 +313,8 @@ impl Widget for WhyPageView {
     /// Folds `list`'s own key and nothing else -- `order`/`projection_key`
     /// are a projection, never a pixel this widget draws (same rule
     /// `PickerView::paint_key`'s doc comment states).
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(WHY_PAGE_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(WHY_PAGE_PROJECTION_SEED)
     }
 }
 

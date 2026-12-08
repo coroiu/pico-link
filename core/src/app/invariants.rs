@@ -346,6 +346,74 @@ fn damage_rendered_frame_matches_a_full_frame_render_of_the_same_state_for_every
     }
 }
 
+/// The same property over a run of successive incremental frames: after each
+/// step the damage-painted framebuffer must equal a full repaint of that
+/// state, and nothing outside the reported bands may have moved. Steps move
+/// focus (adjacent and far), scroll, and let time pass between them.
+#[test]
+fn successive_partial_repaints_equal_full_repaints_on_every_screen() {
+    enum Step {
+        Input(NavIntent),
+        Wait(u64),
+        Level(u8),
+    }
+    let steps = [
+        Step::Input(NavIntent::Down),
+        Step::Input(NavIntent::Down),
+        Step::Input(NavIntent::JumpBy(4)),
+        Step::Level(220),
+        Step::Wait(120_000),
+        Step::Input(NavIntent::Up),
+        Step::Input(NavIntent::JumpBy(20)),
+        Step::Level(40),
+        Step::Wait(400_000),
+        Step::Input(NavIntent::JumpBy(-20)),
+        Step::Input(NavIntent::Right),
+        Step::Input(NavIntent::Left),
+        Step::Wait(3_000_000),
+        Step::Input(NavIntent::Down),
+    ];
+
+    // The footer-under-a-list editor, whose Left/Right steps change values.
+    fn effect_editor() -> App {
+        let mut app = App::new(240, 240);
+        open_new_effect_editor(&mut app);
+        app
+    }
+
+    let mut screens: Vec<_> = freshness_cases().into_iter().map(|(name, build, _)| (name, build)).collect();
+    screens.push(("effect editor", effect_editor));
+
+    for (name, build) in screens {
+        let mut app = build();
+        let mut now = 2;
+        app.tick(now);
+        let mut previous: Vec<u16> = app.render().as_raw_u16().to_vec();
+        for (index, step) in steps.iter().enumerate() {
+            match *step {
+                Step::Input(intent) => app.handle_input(vec![intent]),
+                Step::Wait(micros) => now += micros,
+                Step::Level(peak) => app.handle_event(Event::LevelsChanged { peak_l: peak, peak_r: peak / 2, rms_l: peak / 2, rms_r: peak / 4 }),
+            }
+            app.tick(now);
+            let output = app.render();
+            let damage = output.damage;
+            let partial: Vec<u16> = output.as_raw_u16().to_vec();
+            let width = embedded_graphics::prelude::OriginDimensions::size(&*output).width as usize;
+            for (offset, (old, new)) in previous.iter().zip(&partial).enumerate() {
+                let point = embedded_graphics::prelude::Point::new((offset % width) as i32, (offset / width) as i32);
+                assert!(old == new || damage.contains(point), "{name}, step {index}: {point:?} changed outside {damage:?}");
+            }
+            // Forces a whole-frame repaint of the same state.
+            app.mark_dirty();
+            let full: Vec<u16> = app.render().as_raw_u16().to_vec();
+            let differs = partial.iter().zip(&full).position(|(a, b)| a != b).map(|i| (i % width, i / width));
+            assert_eq!(differs, None, "{name}, step {index}: partial repaint differs from full at this pixel; damage {damage:?}");
+            previous = full;
+        }
+    }
+}
+
 /// "A's liveness and A's label are the same fact." This is the **one
 /// central test**, not one per screen -- a per-screen assertion is the
 /// exact scatter that caused the bug this rule fixes.

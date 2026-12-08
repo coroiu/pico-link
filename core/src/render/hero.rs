@@ -42,13 +42,15 @@ use super::canvas::Canvas;
 use super::chrome::carve_edge;
 use super::ctx::RenderCtx;
 use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
-use super::paint_key::PaintKey;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::theme::{self, font, palette};
 use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
 
 /// Seed for [`HeroStatusView::paint_key`] -- only needs to differ from
 /// other widgets' own seeds.
 const HERO_PAINT_KEY_SEED: u64 = 14;
+const BAR_PAINT_KEY_SEED: u64 = 16;
+const METER_PAINT_KEY_SEED: u64 = 17;
 
 /// Left rule `L` (px, area-relative) — shared by the device-name line, the
 /// hero codec word, the banner text and the stat strip. Design
@@ -496,7 +498,7 @@ pub struct HeroStatusView {
     track: Option<TrackBlock>,
     /// Title-bar battery gauge (bead `pico-link-6cd0.5`). Chrome-only: the
     /// hero body never draws it, so it is deliberately NOT folded into
-    /// `paint_key`/`damage_region_key` (the title bar's own key folds it).
+    /// `paint_plan` (the title bar's own key folds it).
     battery: Option<BatteryChrome>,
     /// `None` outside voice mode and its transitions.
     voice: Option<HeroVoice>,
@@ -671,23 +673,12 @@ impl HeroStatusView {
         matches!(&self.status, CodecStatus::Connected { fallback: Some(_), .. })
     }
 
-    /// Folds everything [`Self::render`] paints EXCEPT the OUT meter --
-    /// device name, codec status (word/fallback/bitrate), muted, stat
-    /// line. This is [`Self::paint_key`] minus its OUT-sample fold (see
-    /// that method, which now builds on this), factored out so it can
-    /// also serve as [`Self::damage_region_key`] -- the "did anything
-    /// other than the meter change?" question `Screen` asks by comparing
-    /// THIS across frames in its own cache. This method itself holds no
-    /// memory of its own (bead `pico-link-7h5.9`'s postmortem: a widget
-    /// instance does not survive frames, so a widget-local comparison
-    /// would be comparing a freshly-built instance's key against itself
-    /// -- see [`Widget::damage_region_key`]'s doc comment for the full
-    /// reasoning).
+    /// Folds everything [`Self::render`] paints EXCEPT the OUT meter and the
+    /// progress bar's step -- device name, codec status, muted, stat line,
+    /// fault strip, track: the key of [`Self::paint_plan`]'s body region.
     ///
-    /// Takes `now` (only used to derive the fault strip's tier/visibility
-    /// fold below) rather than a `RenderCtx`, so both call sites
-    /// ([`Self::paint_key`]/[`Self::damage_region_key`]) can pass
-    /// `ctx.now()` without this method depending on the rest of `RenderCtx`.
+    /// Takes `now` only to derive the fault strip's tier/visibility and the
+    /// track glyph's state.
     fn body_paint_key(&self, now: Instant) -> PaintKey {
         let key = PaintKey::of(HERO_PAINT_KEY_SEED).fold_str(&self.device_name);
         let key = match &self.status {
@@ -709,11 +700,8 @@ impl HeroStatusView {
             }
         };
         // Folds ONLY the banner-relevant bool (`muted || percent == 0`)
-        // plus `source` -- NOT the raw `percent`. This is
-        // `damage_region_key`'s value too (see that method below), which
-        // `Screen` diffs to decide whether a frame can narrow to
-        // `damage_hint`'s meter-only rect or must repaint the WHOLE hero
-        // widget area. The hero body never draws the percent -- only the
+        // plus `source` -- NOT the raw `percent`. A change here repaints
+        // the WHOLE hero widget area. The hero body never draws the percent -- only the
         // title bar does (`Screen::render`, via `ChromeContribution::
         // volume`) -- so folding it here would make an ordinary,
         // banner-irrelevant tick (e.g. 40% -> 41%, still unmuted and
@@ -748,8 +736,7 @@ impl HeroStatusView {
         // --- Track block (bead `pico-link-24wp.4`): folds only what is
         // drawn. Presence moves the FX line; while a banner hides the text,
         // only presence is folded. The bar STEP is deliberately NOT here
-        // (it is the bar's own sub-rect: see `paint_key` /
-        // `damage_region_key`), and time enters only as the quantised
+        // (it is the bar's own region: see `paint_plan`), and time enters only as the quantised
         // glyph state (hollow or not), never a timestamp. ---
         let key = match (&self.track, self.track_shown()) {
             (None, _) => key.fold(0),
@@ -854,9 +841,9 @@ impl HeroStatusView {
 
 /// The OUT meter's own footprint within `area`, as ONE bounding rectangle
 /// (design section 5, section 8) -- shared by [`HeroStatusView::render`]
-/// (as the `ctx.needs(..)` gate for the meter's legend+columns) and
-/// [`HeroStatusView::damage_hint`] (as the narrowed hint it reports), so
-/// the two can never disagree about what the meter actually paints.
+/// (as the `needs` gate for the meter's legend+columns) and
+/// [`HeroStatusView::paint_plan`] (as the meter's region), so the two can
+/// never disagree about what the meter actually paints.
 ///
 /// It is the meter strip's x-span, carved off `PANEL.button_edge()`
 /// immediately inboard of the button rail exactly as `render` does, but
@@ -864,7 +851,7 @@ impl HeroStatusView {
 /// y-range below `NAME_BAND_HEIGHT`. That widening is deliberate: the
 /// "OUT" legend renders in the *name row* (see `render`'s legend comment),
 /// sharing the device-name line's y but the meter's x-position, above the
-/// columns' own block. A single rect covering both keeps this hint honest
+/// columns' own block. A single rect covering both keeps the region honest
 /// about everything the meter paints, with no meter-specific carve
 /// anywhere outside this module.
 fn meter_footprint(area: Rectangle) -> Rectangle {
@@ -889,17 +876,12 @@ fn hero_body_of(area: Rectangle) -> Rectangle {
     hero_body
 }
 
-/// The track progress bar's own rectangle (track + fill), the sub-rect
-/// `damage_hint` reports when only the bar moved.
+/// The track progress bar's own rectangle (track + fill), and its paint
+/// region.
 fn track_bar_rect(area: Rectangle) -> Rectangle {
     let body = hero_body_of(area);
     let width = (text_right_rule(body) - TRACK_TEXT_X).max(0) as u32;
     Rectangle::new(Point::new(body.top_left.x + TRACK_TEXT_X, area.top_left.y + TRACK_BAR_TOP), Size::new(width, TRACK_BAR_HEIGHT))
-}
-
-/// Whether `inner` lies wholly inside `outer`.
-fn rect_within(inner: Rectangle, outer: Rectangle) -> bool {
-    inner.intersection(&outer) == inner
 }
 
 /// Draws the 8px state glyph at `top_left`: filled triangle (playing),
@@ -1061,6 +1043,39 @@ pub(crate) fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32)
 }
 
 impl HeroStatusView {
+    /// Everything the OUT and MIC meters draw.
+    ///
+    /// **THE TIME-FOLDING TRAP** (design section 3.2): `redraw_after`
+    /// schedules repaints so the release ballistic keeps decaying between
+    /// publishes, so this must fold the *quantised visual consequence* of
+    /// time -- never `ctx.now()` itself, and never nothing. The bar draws
+    /// `decay_peak` of `attack_peak_*`, so that value is folded through
+    /// [`theme::vertical_level_dbfs_segment_count`], the mapping the drawing
+    /// uses: it changes only when a segment lights or goes out. The hold cap
+    /// does not decay; `received_at` and the stale boolean cover a new
+    /// sample and the "stream went silent" transition.
+    fn meter_paint_key(&self, ctx: &RenderCtx) -> PaintKey {
+        // The MIC bar's drawn segments.
+        let key = PaintKey::of(METER_PAINT_KEY_SEED).fold(self.live_mic_level(ctx.now()).map_or(0, |mic| {
+            let peak = crate::app::decay_peak(mic.attack_peak, ctx.elapsed_since(mic.attack_peak_at));
+            1 + u64::try_from(theme::vertical_level_dbfs_segment_count(peak)).unwrap_or(0)
+        }));
+        match &self.out_level {
+            None => key.fold(0),
+            Some(level) => {
+                let stale = ctx.elapsed_since(level.received_at) >= OUT_LEVEL_STALE_AFTER;
+                let displayed_peak_l = crate::app::decay_peak(level.attack_peak_l, ctx.elapsed_since(level.attack_peak_l_at));
+                let displayed_peak_r = crate::app::decay_peak(level.attack_peak_r, ctx.elapsed_since(level.attack_peak_r_at));
+                [displayed_peak_l, displayed_peak_r, level.hold_l, level.hold_r]
+                    .into_iter()
+                    .fold(key.fold(1).fold(level.received_at.as_micros()), |key, peak| {
+                        key.fold(u64::try_from(theme::vertical_level_dbfs_segment_count(peak)).expect("segment count is in 0..=16"))
+                    })
+                    .fold(u64::from(stale))
+            }
+        }
+    }
+
     /// [`Widget::render`], on a canvas already clipped to `area`.
     // `l_block`/`r_block`/`l_col`/`r_col` are the OUT meter's two channel
     // columns -- the L/R domain vocabulary, same false-positive
@@ -1109,30 +1124,16 @@ impl HeroStatusView {
         // Shared between the `hero_body`-gated block below and the OUT
         // meter's own "OUT" legend, which renders at this same row (see
         // `meter_footprint`'s doc comment) -- hoisted out of the gated
-        // block so both can read it regardless of which `ctx.needs(..)`
-        // fired this frame.
+        // block so both can read it whichever of them is needed this frame.
         let name_y = name_band.top_left.y + TOP_PADDING;
 
         // --- Everything below is the widget's "body" -- device name,
-        // hero codec word, bitrate, banner, stat strip -- i.e. everything
-        // [`Self::body_paint_key`] folds and the OUT meter does not touch
-        // (bead pico-link-7h5.9, design section 4/8). Gated on
-        // `ctx.needs(hero_body)` so a meter-only repaint (the release
-        // ballistic decaying between publishes with no new sample, or a
-        // fresh publish that only moved the meter) SKIPS rasterising all
-        // of this text -- not merely clips its writes -- which is where
-        // this bead's win actually lives: phase 1's blit is still a
-        // full-width row band (design section 7.1), so nothing here saves
-        // SPI time, only CPU. `hero_body`'s x-range is disjoint from the
-        // meter strip's, so this gate is unaffected by whether the meter
-        // also changed this frame; when the body itself changed,
-        // `Self::damage_hint` returns `None` and `Screen` damages the
-        // whole widget area, so this `needs` call is trivially true. ---
-        // A frame whose whole damage is the progress bar's own sub-rect must
-        // not re-rasterise the body (bead `pico-link-24wp.4`, bug-4ny class).
+        // hero codec word, bitrate, banner, stat strip: what
+        // `Self::body_paint_key` folds. Skipped when no damaged row crosses
+        // it. The damaged rows span the full width, so whatever is drawn in
+        // them is redrawn even when only the meter or the bar changed. ---
         let bar_rect = track_bar_rect(area);
-        let only_bar = ctx.damage().is_some_and(|d| rect_within(d, bar_rect));
-        if ctx.needs(hero_body) && !only_bar {
+        if clipped.needs(name_band) || clipped.needs(hero_body) {
             // --- Device name: truncates with an ellipsis, never a
             // marquee. Uses `name_band`'s full width -- protected
             // alongside the hero word by the same "if it crowds, it
@@ -1417,15 +1418,9 @@ impl HeroStatusView {
             // 07-home-fault-strip.md`, bead `pico-link-9eq2.3.3`),
             // bottom-anchored inside `hero_body`, part of the hero
             // composite rather than a `Screen` sibling (design §12 Fern
-            // item 1). Drawn INSIDE the same `ctx.needs(hero_body)` gate
-            // as everything else above -- there is no independent
-            // damage_hint for the strip, so any change here (a tier
-            // crossing, a new key, a count tick) forces the same
-            // whole-`hero_body` repaint the device name/hero word/banner
-            // already trigger on any change of their own; `paint_key`
-            // below is what makes that repaint actually fire only when
-            // the strip's DRAWN state changes, never merely because time
-            // passed (design §6.5's fold rule). Absent entirely (zero
+            // item 1). Drawn inside the body gate and folded into
+            // `body_paint_key` by DRAWN state only, never by time passing
+            // (design §6.5's fold rule). Absent entirely (zero
             // pixels, no divider) whenever the strip is empty (design §9:
             // "the healthy state occupies zero pixels" -- empty Home must
             // be pixel-identical to today's). ---
@@ -1503,14 +1498,12 @@ impl HeroStatusView {
                     );
                 }
             }
-        } // end `if ctx.needs(hero_body)` (bead pico-link-7h5.9)
+        } // end of the body
 
-        // --- Track progress bar: its own damage sub-rect (bead
-        // `pico-link-24wp.4`). Opaque on all its rows (DIVIDER track, then
-        // the TEXT_SECONDARY fill), so it can repaint alone after the
-        // damage clear. ---
+        // --- Track progress bar: its own paint region (bead
+        // `pico-link-24wp.4`). ---
         if let Some(step) = self.bar_step_drawn() {
-            if ctx.needs(bar_rect) {
+            if clipped.needs(bar_rect) {
                 bar_rect.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(clipped)?;
                 let fill = (u64::from(step) * u64::from(bar_rect.size.width) / u64::from(TRACK_BAR_STEPS)) as u32;
                 if fill > 0 {
@@ -1539,13 +1532,9 @@ impl HeroStatusView {
         // redraw_after` for how this widget schedules its own repaint to
         // *notice* staleness with no new event to trigger a rebuild.
         //
-        // Gated on `ctx.needs(meter_area)` (bead pico-link-7h5.9, design
-        // section 4/8): the SKIP that makes a meter-only repaint actually
-        // cheap, not just narrowly reported. `meter_area` is the exact
-        // rect `Self::damage_hint` reports for this same change, via the
-        // shared `meter_footprint` helper, so the two can never disagree
-        // about what this block paints. ---
-        if ctx.needs(meter_area) && self.voice_on() {
+        // `meter_area` is also the meter's paint region (`Self::paint_plan`),
+        // so the two cannot disagree about what this block paints. ---
+        if clipped.needs(meter_area) && self.voice_on() {
             // Voice mode: OUT (the mono host mix) beside MIC. The two legends
             // are staggered because the columns are too close for one row.
             let label_font = font::label();
@@ -1573,7 +1562,7 @@ impl HeroStatusView {
                 let peak = crate::app::decay_peak(mic.attack_peak, ctx.now().saturating_duration_since(mic.attack_peak_at));
                 theme::draw_vertical_level_meter(clipped, r_block, peak, 0)?;
             }
-        } else if ctx.needs(meter_area) {
+        } else if clipped.needs(meter_area) {
             if let Some(level) = &self.out_level {
                 if ctx.now().saturating_duration_since(level.received_at) <= OUT_LEVEL_STALE_AFTER {
                     let label_font = font::label();
@@ -1634,183 +1623,17 @@ impl Widget for HeroStatusView {
         target.with_clip(area, |clipped| self.render_clipped(area, ctx, clipped))
     }
 
-    /// Folds everything [`HeroStatusView::render`] actually reads: the
-    /// device name, the codec status (word/fallback reason/bitrate), the
-    /// muted flag (together with `fallback` this fully determines
-    /// [`Self::active_banner`] -- see that method's own priority rule, so
-    /// there is nothing left of the banner to fold separately), the stat
-    /// line, and the OUT-meter sample.
-    ///
-    /// **THE TIME-FOLDING TRAP** (design section 3.2, this widget's own
-    /// worked example in section 8): [`Self::redraw_after`] overrides the
-    /// default, so per the mechanical review rule this `paint_key` MUST
-    /// fold the *quantised visual consequence* of time -- never
-    /// `ctx.now()` itself.
-    ///
-    /// CORRECTED 2026-09-06 (coordinator finding, bead pico-link-7h5.5):
-    /// an earlier version of this method reasoned that the continuously-
-    /// decaying release ballistic `render` computes from `attack_peak_*`/
-    /// `attack_peak_*_at` (bead pico-link-ajj) didn't need folding, on the
-    /// theory that a fresh sample arrives on every `Event::LevelsChanged`
-    /// and that alone drives the visible motion. That reasoning was
-    /// backwards: `Self::redraw_after` schedules a repaint every
-    /// `OUT_LEVEL_REFRESH_INTERVAL` *specifically* so the bar keeps
-    /// decaying between publishes, with no new sample and therefore no
-    /// change to `received_at`. With nothing time-derived folded, the
-    /// damage pass saw an unchanged key on every one of those scheduled
-    /// repaints and skipped `render` outright -- the exact "folding
-    /// nothing time-related freezes a time-driven widget" failure this
-    /// bead's own rule warns about, and it made the ballistic invisible
-    /// (the bar only ever stepped at publish cadence, the behaviour bead
-    /// pico-link-ajj was written to eliminate).
-    ///
-    /// The fix: recompute the same decayed value `render` does from
-    /// `ctx.elapsed_since(attack_peak_*_at)`, then quantise it through
-    /// [`theme::vertical_level_dbfs_segment_count`] -- the exact mapping
-    /// [`theme::draw_vertical_level_meter`] uses to choose how many of the
-    /// segments light up. That segment count (0..=`VERTICAL_METER_SEGMENT_COUNT`
-    /// per channel) *is* the quantised visual consequence: it changes
-    /// only at the instant a segment actually lights or extinguishes on
-    /// screen, never merely because `ctx.now()` advanced. The peak-hold
-    /// cap gets the same treatment for scale consistency, though it needs
-    /// no time term of its own -- `render` draws it straight from
-    /// `level.hold_l`/`hold_r` with no decay, so its position cannot move
-    /// without a new sample, which `received_at` already catches.
-    ///
-    /// Also still folded: `level.received_at` (a sample timestamp, not the
-    /// render instant -- it only changes when a new reading actually
-    /// arrives, catching everything a new sample can change) and the
-    /// already-computed boolean `age >= OUT_LEVEL_STALE_AFTER` (the same
-    /// comparison `render` and `redraw_after` both make, catching the
-    /// "stream went silent" transition to absent). Folding `ctx.now()`
-    /// directly would make this widget permanently dirty (a silent no-op
-    /// -- see `PaintKey`'s doc comment); folding nothing time-related at
-    /// all is exactly the bug described above.
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        // Bead pico-link-7h5.9: the non-OUT-meter fold sequence now lives
-        // in `Self::body_paint_key` (identical order and values to what
-        // this method folded inline before this bead -- a pure factor-out,
-        // not a behaviour change), shared with `Self::damage_hint`'s "did
-        // only the meter change?" test.
-        let key = self.body_paint_key(ctx.now());
-        // The bar's own fold: its drawn step only (never seconds).
-        let key = key.fold(self.bar_step_drawn().map_or(0, |step| u64::from(step) + 1));
-        // The MIC bar's drawn segments.
-        let key = key.fold(self.live_mic_level(ctx.now()).map_or(0, |mic| {
-            let peak = crate::app::decay_peak(mic.attack_peak, ctx.elapsed_since(mic.attack_peak_at));
-            1 + u64::try_from(theme::vertical_level_dbfs_segment_count(peak)).unwrap_or(0)
-        }));
-        match &self.out_level {
-            None => key.fold(0),
-            Some(level) => {
-                let stale = ctx.elapsed_since(level.received_at) >= OUT_LEVEL_STALE_AFTER;
-                // The bar's actually-drawn value (coordinator finding on
-                // this bead, 2026-09-06): `render` does not draw
-                // `level.peak_l`/`peak_r` at all -- it draws
-                // `crate::app::decay_peak` applied to `attack_peak_*` and
-                // `attack_peak_*_at`, a value that changes continuously
-                // between publishes purely as `ctx.now()` advances (the
-                // release ballistic, bead pico-link-ajj). Folding the raw,
-                // publish-cadence `peak_l`/`peak_r` fields (as this key used
-                // to) folds a value the widget never paints, and folds
-                // nothing that actually tracks the bar's motion between
-                // samples -- exactly the "folding nothing time-related
-                // freezes a time-driven widget" failure this bead's own
-                // rule warns about: `HeroStatusView::redraw_after`
-                // schedules a repaint every `OUT_LEVEL_REFRESH_INTERVAL`
-                // while live, the damage pass would call this `paint_key`,
-                // see no change, and skip `render` -- the decay would only
-                // ever visibly step at publish events again.
-                //
-                // The fix folds the *quantised visual consequence*
-                // instead of `ctx.now()` itself: run the same decayed
-                // value `render` computes through
-                // `theme::vertical_level_dbfs_segment_count`, the exact
-                // mapping `draw_vertical_level_meter` uses to choose how
-                // many of the segments light up. That count only has
-                // `VERTICAL_METER_SEGMENT_COUNT + 1` possible values and
-                // only changes at the instant a segment actually lights or
-                // extinguishes on screen -- an honest, cheap total summary
-                // of what the eye can see, not a proxy for "time passed".
-                let displayed_peak_l = crate::app::decay_peak(level.attack_peak_l, ctx.elapsed_since(level.attack_peak_l_at));
-                let displayed_peak_r = crate::app::decay_peak(level.attack_peak_r, ctx.elapsed_since(level.attack_peak_r_at));
-                let segments_l = theme::vertical_level_dbfs_segment_count(displayed_peak_l);
-                let segments_r = theme::vertical_level_dbfs_segment_count(displayed_peak_r);
-                // The peak-hold cap (`draw_vertical_level_meter`'s `hold`
-                // parameter) is drawn straight from `level.hold_l`/
-                // `hold_r` with no decay applied -- its on-screen position
-                // cannot move without a new sample, so it needs no
-                // time-derived fold, only the same segment-count
-                // quantisation for consistency with the bar it shares a
-                // scale with.
-                let hold_segments_l = theme::vertical_level_dbfs_segment_count(level.hold_l);
-                let hold_segments_r = theme::vertical_level_dbfs_segment_count(level.hold_r);
-                key.fold(1)
-                    .fold(level.received_at.as_micros())
-                    .fold(u64::try_from(segments_l).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(segments_r).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(hold_segments_l).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(hold_segments_r).expect("segment count is in 0..=16"))
-                    .fold(u64::from(stale))
-            }
-        }
-    }
-
-    /// Bead `pico-link-7h5.9` (design section 4/8): the OUT meter's own
-    /// footprint (via the shared `meter_footprint` helper), unconditionally.
-    ///
-    /// This is trustworthy ONLY because `Screen` never narrows to this
-    /// rectangle unless [`Self::damage_region_key`] (below) also proved,
-    /// against `Screen`'s OWN cache, that nothing outside the meter could
-    /// have changed -- see that method's doc comment, and
-    /// [`Widget::damage_hint`]'s, for why that check cannot live here and
-    /// why `Screen` falls back to this widget's whole `area` whenever it
-    /// hasn't been established.
-    fn damage_hint(&self, area: Rectangle, ctx: &RenderCtx) -> Option<Rectangle> {
-        // Bead `pico-link-24wp.4`: with a bar drawn and NO live meter, the
-        // only thing that can differ while `damage_region_key` is equal is
-        // the bar step, so the bar's own rect is the damage. While the
-        // meter is live the step is folded into `damage_region_key`
-        // instead (a single frame damage rect cannot be both the meter
-        // strip and the bar without covering the whole body).
-        if self.bar_step_drawn().is_some() && !self.meter_live(ctx.now()) {
-            return Some(track_bar_rect(area));
-        }
-        Some(meter_footprint(area))
-    }
-
-    /// The "did anything other than the meter change?" half of
-    /// [`Self::damage_hint`]'s contract (bead `pico-link-7h5.9`) -- see
-    /// [`Widget::damage_region_key`]'s doc comment for why this value must
-    /// be diffed by `Screen` itself, against its own cache, rather than by
-    /// this widget remembering its own previous value: a `HeroStatusView`
-    /// instance is routinely rebuilt from fresh `BtModel` data far more
-    /// often than once per render, so any widget-local "last frame" memory
-    /// would in practice be comparing a freshly-built instance's key
-    /// against itself.
-    ///
-    /// Exactly [`Self::body_paint_key`] -- the identical value
-    /// [`Self::paint_key`] folds the OUT-sample part onto, so "only the
-    /// OUT-sample part changed" is precisely "this value is unchanged from
-    /// last frame while `paint_key` is not", which is exactly the
-    /// condition `Screen`'s diff evaluates.
-    fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-        let key = self.body_paint_key(ctx.now());
-        // With a bar drawn, "everything outside the hint" depends on whether
-        // the meter is live (see `damage_hint`): fold that, and the bar step
-        // while the meter is live. Absent bar -> byte-identical to before.
-        match self.bar_step_drawn() {
-            None => key,
-            Some(step) => {
-                let live = self.meter_live(ctx.now());
-                let key = key.fold(u64::from(live));
-                if live {
-                    key.fold(u64::from(step))
-                } else {
-                    key
-                }
-            }
-        }
+    /// Three regions: the body over the whole area, the progress bar, and
+    /// the OUT meter's footprint, so a meter tick or a progress step does
+    /// not damage what the body alone covers.
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        let mut plan = PaintPlan::new(area);
+        plan.push(area, self.body_paint_key(ctx.now()));
+        // The bar's drawn step only (never seconds).
+        let step = self.bar_step_drawn().map_or(0, |step| u64::from(step) + 1);
+        plan.push(track_bar_rect(area), PaintKey::of(BAR_PAINT_KEY_SEED).fold(step));
+        plan.push(meter_footprint(area), self.meter_paint_key(ctx));
+        plan
     }
 
     /// Exposes the fallback state (design section 6.2, link 3: the X-rail
@@ -1866,6 +1689,8 @@ impl Widget for HeroStatusView {
 
 #[cfg(test)]
 mod tests {
+    use crate::render::backdrop::{Backdrop, Compositor};
+    use crate::render::damage::Damage;
     use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
@@ -2222,7 +2047,7 @@ mod tests {
     #[test]
     fn paint_key_is_stable_across_calls_with_no_state_change() {
         let view = nominal();
-        assert_eq!(view.paint_key(&test_ctx()), view.paint_key(&test_ctx()));
+        assert_eq!(view.paint_plan(AREA, &test_ctx()), view.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
@@ -2234,7 +2059,7 @@ mod tests {
         let view = nominal();
         let t0 = RenderCtx::at(Instant::from_micros(0));
         let t1 = RenderCtx::at(Instant::from_micros(10_000_000));
-        assert_eq!(view.paint_key(&t0), view.paint_key(&t1), "advancing the clock alone must not dirty a widget with no live OUT sample");
+        assert_eq!(view.paint_plan(AREA, &t0), view.paint_plan(AREA, &t1), "advancing the clock alone must not dirty a widget with no live OUT sample");
     }
 
     #[test]
@@ -2256,8 +2081,8 @@ mod tests {
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1));
         assert_eq!(
-            view.paint_key(&t0),
-            view.paint_key(&t1),
+            view.paint_plan(AREA, &t0),
+            view.paint_plan(AREA, &t1),
             "the paint key must not change purely from ctx.now() advancing by an amount too small to move any segment"
         );
     }
@@ -2275,8 +2100,8 @@ mod tests {
         let just_before = RenderCtx::at(received_at + OUT_LEVEL_STALE_AFTER.checked_sub(Duration::from_millis(1)).expect("OUT_LEVEL_STALE_AFTER is well over 1ms"));
         let just_after = RenderCtx::at(received_at + (OUT_LEVEL_STALE_AFTER + Duration::from_millis(1)));
         assert_ne!(
-            view.paint_key(&just_before),
-            view.paint_key(&just_after),
+            view.paint_plan(AREA, &just_before),
+            view.paint_plan(AREA, &just_after),
             "crossing the stale threshold with no new sample must still change the paint key"
         );
     }
@@ -2286,7 +2111,7 @@ mod tests {
         let ctx = test_ctx();
         let a = nominal().with_out_level(Some(out_level_at(Instant::from_micros(0))));
         let b = nominal().with_out_level(Some(out_level_at(Instant::from_micros(1))));
-        assert_ne!(a.paint_key(&ctx), b.paint_key(&ctx), "a new sample's received_at must change the key even under the same render instant");
+        assert_ne!(a.paint_plan(AREA, &ctx), b.paint_plan(AREA, &ctx), "a new sample's received_at must change the key even under the same render instant");
     }
 
     #[test]
@@ -2302,7 +2127,7 @@ mod tests {
         let mut sample = out_level_at(received_at);
         sample.attack_peak_l = 255;
         let b = nominal().with_out_level(Some(sample));
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        assert_ne!(a.paint_plan(AREA, &test_ctx()), b.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
@@ -2315,7 +2140,7 @@ mod tests {
         let mut sample = out_level_at(received_at);
         sample.hold_l = 255;
         let b = nominal().with_out_level(Some(sample));
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        assert_ne!(a.paint_plan(AREA, &test_ctx()), b.paint_plan(AREA, &test_ctx()));
     }
 
     /// THE DELIVERABLE for the coordinator's finding on this bead
@@ -2354,45 +2179,54 @@ mod tests {
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1000));
 
         assert_ne!(
-            view.paint_key(&t0),
-            view.paint_key(&t1),
+            view.paint_plan(AREA, &t0),
+            view.paint_plan(AREA, &t1),
             "the release ballistic decaying between publishes must change the paint key even though the OutLevelSample itself never changed -- otherwise the damage pass would freeze the bar mid-decay"
         );
     }
 
-    // --- damage_hint (bead pico-link-7h5.9) -----------------------------
+    // --- paint plan -------------------------------------------------------
 
-    /// The deliverable for THIS bead, not `7h5.5`'s: the test above proves
-    /// the *key* changes across the segment boundary; it says nothing
-    /// about whether a render actually driven through `damage_hint` +
-    /// `ctx.needs` -- the real production pipeline `Screen::render` uses
-    /// -- still updates the meter's pixels. The A4 property test
-    /// (`damage_rendered_frame_matches_a_full_frame_render_of_the_same_
-    /// state_for_every_screen`, `core/src/app.rs`) only ever compares two
-    /// renders at the SAME final instant (its "damage-path" and
-    /// "full-render comparator" both tick forward by the identical
-    /// duration before rendering), so a `damage_hint`/`ctx.needs` bug that
-    /// wrongly narrows or wrongly skips rasterising the meter is exactly
-    /// the class of bug this test exists to catch and A4 cannot: it
-    /// renders at t0, computes the real `damage_hint` for t1, refills the
-    /// hinted rect's background (`Screen`'s own job, done here by hand so
-    /// this test can call `Widget::render` directly without a whole
-    /// `Screen`), renders at t1 through that narrowed `RenderCtx`, and
-    /// checks the result against an independent full render at t1.
-    #[test]
-    fn damage_narrowed_render_still_updates_the_meter_across_a_segment_boundary_with_no_new_sample() {
-        // `Screen::render` always fills BACKGROUND under the damage rect
-        // before calling `Widget::render` (step 6 of the design's damage
-        // pass) -- for a first frame that damage rect is the whole
-        // framebuffer, so this widget never has to self-clear its own
-        // area, only the specific slots it owns (bitrate/banner). Every
-        // `render` call below reproduces that pre-fill by hand so this
-        // widget-level test matches what production actually hands
-        // `render`, rather than a raw, un-filled `FrameBuffer565::new`.
-        fn background_fill(fb: &mut FrameBuffer565, rect: Rectangle) {
-            Canvas::flat(fb, |c| c.clear(rect));
+    /// The rects `Screen` would damage going from `old` at `t0` to `new` at `t1`.
+    fn changed(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) -> alloc::vec::Vec<Rectangle> {
+        let mut out = alloc::vec::Vec::new();
+        new.paint_plan(AREA, t1).changes_since(&old.paint_plan(AREA, t0), |r| out.push(r));
+        out
+    }
+
+    /// `AREA`'s rows of `r`, across the whole framebuffer, as `Screen` damages them.
+    fn row_band(r: Rectangle) -> Rectangle {
+        Rectangle::new(Point::new(0, r.top_left.y), Size::new(240, r.size.height))
+    }
+
+    /// Renders `old` in full, then repaints only the changed row bands with
+    /// `new`, and requires the result to equal a full render of `new`.
+    fn assert_partial_equals_full(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) {
+        let backdrop = Backdrop::flat(palette::BACKGROUND);
+        let comp = Compositor { backdrop: &backdrop, art: None };
+        let cleared = |view: &HeroStatusView, ctx: &RenderCtx| {
+            let mut fb = FrameBuffer565::new(240, 224);
+            let mut canvas = Canvas::new(&mut fb, &comp);
+            canvas.clear(Rectangle::new(Point::zero(), Size::new(240, 224)));
+            view.render(AREA, ctx, &mut canvas).unwrap();
+            fb
+        };
+        let mut fb = cleared(old, t0);
+        let mut damage = Damage::none();
+        for r in changed(old, t0, new, t1) {
+            damage.push(row_band(r));
         }
+        let mut canvas = Canvas::banded(&mut fb, &comp, &damage);
+        for &band in damage.rects() {
+            canvas.clear(band);
+        }
+        new.render(AREA, t1, &mut canvas).unwrap();
 
+        assert!(fb.as_raw_u16() == cleared(new, t1).as_raw_u16(), "partial repaint differs from full");
+    }
+
+    #[test]
+    fn a_meter_decay_with_no_new_sample_changes_only_the_meter_region_and_repaints_exactly() {
         let received_at = Instant::from_micros(1_000_000);
         let mut sample = out_level_at(received_at);
         sample.attack_peak_l = 200;
@@ -2401,59 +2235,12 @@ mod tests {
 
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1000));
-        assert_ne!(view.paint_key(&t0), view.paint_key(&t1), "test premise: the key must actually change between t0 and t1");
-
-        // Frame 0: a full render, exactly like `Screen` gives every widget
-        // on its first frame (`force_full_damage`).
-        let mut fb = FrameBuffer565::new(240, 224);
-        background_fill(&mut fb, AREA);
-        Canvas::flat(&mut fb, |c| view.render(AREA, &t0, c)).unwrap();
-
-        // `Screen`'s diff, reproduced by hand: key changed, area did not
-        // move -> consult `damage_hint`.
-        let hint = view
-            .damage_hint(AREA, &t1)
-            .expect("a change driven purely by the OUT sample must narrow to the meter strip, not None");
-        background_fill(&mut fb, hint);
-        let ctx1 = t1.with_damage(hint);
-        Canvas::flat(&mut fb, |c| view.render(AREA, &ctx1, c)).unwrap();
-
-        // Ground truth: an independent, fully undamaged render at t1.
-        let mut fb_full = FrameBuffer565::new(240, 224);
-        background_fill(&mut fb_full, AREA);
-        Canvas::flat(&mut fb_full, |c| view.render(AREA, &t1, c)).unwrap();
-
-        let damaged_pixels: alloc::vec::Vec<_> = fb.pixels().collect();
-        let full_pixels: alloc::vec::Vec<_> = fb_full.pixels().collect();
-        assert_eq!(
-            damaged_pixels, full_pixels,
-            "a damage-narrowed render at t1 must be pixel-identical to a full render at t1 -- the meter must not freeze mid-decay just because damage_hint narrowed the repaint"
-        );
+        assert_eq!(changed(&view, &t0, &view, &t1), [meter_footprint(AREA).intersection(&AREA)]);
+        assert_partial_equals_full(&view, &t0, &view, &t1);
     }
 
-    // --- damage_region_key / Screen integration (coordinator finding,
-    // bead pico-link-7h5.9): the tests above prove `damage_hint`'s
-    // rectangle and the `ctx.needs`-gated render are correct IN
-    // ISOLATION; they say nothing about whether the mechanism stays safe
-    // once a genuine BODY change (not the OUT sample) is driven through
-    // the real `Screen` diff. A widget-local memory of "my own body key
-    // last frame" cannot answer that soundly, because a `HeroStatusView`
-    // instance does not survive frames in production -- `HomeView::sync`
-    // re-projects it fresh from the live model every frame Home is on top
-    // (bead `pico-link-bgnd` M1, live-widgets design rule 3: a leaf display
-    // widget with no interaction state may be reconstructed from the
-    // projection each sync) -- see `Widget::damage_region_key`'s doc
-    // comment. This test drives the real `Screen::render` with
-    // `force_full_damage: false` on frame 2, deliberately NOT leaning on a
-    // caller-forced full-damage flag (which would paper over this exact
-    // bug, but must not be what makes the MECHANISM itself correct).
-
-    /// Delegates every `Widget` method this test needs to a shared, swappable
-    /// `HeroStatusView` -- `Rc<RefCell<_>>` so the test can hold its own
-    /// handle to swap the widget's content between frames while `Screen`
-    /// keeps the SAME widget slot identity, exactly reproducing the
-    /// "reconstructed-but-in-the-same-slot" shape `HomeView::sync` produces
-    /// in production every time it re-projects `HeroStatusView`.
+    /// Delegates to a shared, swappable `HeroStatusView`: the same widget
+    /// slot, a freshly projected view behind it, as `HomeView::sync` does.
     struct HeroSlot(alloc::rc::Rc<core::cell::RefCell<HeroStatusView>>);
 
     impl Widget for HeroSlot {
@@ -2463,14 +2250,8 @@ mod tests {
         fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
             self.0.borrow().render(area, ctx, target)
         }
-        fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-            self.0.borrow().paint_key(ctx)
-        }
-        fn damage_hint(&self, area: Rectangle, ctx: &RenderCtx) -> Option<Rectangle> {
-            self.0.borrow().damage_hint(area, ctx)
-        }
-        fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-            self.0.borrow().damage_region_key(ctx)
+        fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+            self.0.borrow().paint_plan(area, ctx)
         }
     }
 
@@ -2493,12 +2274,8 @@ mod tests {
         let mut fb = FrameBuffer565::new(240, 240);
 
         // Frame 1: a real first render -- `Screen`'s own cache is empty,
-        // so this is unconditionally full damage (`cache_miss`) regardless
-        // of the `force_full_damage: true` passed here, matching what
-        // production's very first render of any screen always does. This
-        // is what primes `Screen`'s cache with frame 1's REAL
-        // `damage_region_key`, the value frame 2 below must be diffed
-        // against.
+        // so this is full damage regardless of the `force_full_damage: true`
+        // passed here. It primes the cache frame 2 is diffed against.
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
 
         // Frame 2: ONLY the codec word changes -- a genuine BODY change,
@@ -2517,18 +2294,12 @@ mod tests {
 
         let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
 
-        // The bug this test exists to catch: a widget-local "did only the
-        // meter change?" check that is comparing a freshly-built
-        // instance's key against itself would say "yes" here too (it was
-        // seeded from THIS instance's own construction), wrongly narrowing
-        // `damage` down to `meter_footprint`'s ~48px-wide strip at the
-        // content's button-edge side and leaving the OLD codec word's
-        // stale ink on screen. The correct damage rect must extend into
-        // the hero body's text region, near the content's LEFT edge.
-        assert!(
-            damage.top_left.x <= chrome.content.top_left.x + 20,
-            "a genuine body change (codec word) must damage the hero body's text region near the content's left edge, not just the meter strip -- got damage {damage:?} against content {:?}",
-            chrome.content
+        // The codec word lives in the body region, which covers the whole
+        // widget: narrowing to the meter would leave the old word on screen.
+        assert_eq!(
+            damage.bounding(),
+            Rectangle::new(Point::new(0, chrome.content.top_left.y), Size::new(240, chrome.content.size.height)),
+            "a body change must damage every content row"
         );
     }
 
@@ -2536,7 +2307,7 @@ mod tests {
     fn paint_key_distinguishes_no_out_level_from_a_present_one() {
         let without = nominal();
         let with = nominal().with_out_level(Some(out_level_at(Instant::from_micros(0))));
-        assert_ne!(without.paint_key(&test_ctx()), with.paint_key(&test_ctx()));
+        assert_ne!(without.paint_plan(AREA, &test_ctx()), with.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
@@ -2546,7 +2317,7 @@ mod tests {
             "Sony WH-1000XM5",
             CodecStatus::Connected { word: String::from("SBC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
         );
-        assert_ne!(word_a.paint_key(&test_ctx()), word_b.paint_key(&test_ctx()), "a different codec word must change the key");
+        assert_ne!(word_a.paint_plan(AREA, &test_ctx()), word_b.paint_plan(AREA, &test_ctx()), "a different codec word must change the key");
 
         let fallback = HeroStatusView::new(
             "Sony WH-1000XM5",
@@ -2556,28 +2327,28 @@ mod tests {
                 bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false },
             },
         );
-        assert_ne!(word_a.paint_key(&test_ctx()), fallback.paint_key(&test_ctx()), "a fallback reason must change the key");
+        assert_ne!(word_a.paint_plan(AREA, &test_ctx()), fallback.paint_plan(AREA, &test_ctx()), "a fallback reason must change the key");
 
         let bitrate = HeroStatusView::new(
             "Sony WH-1000XM5",
             CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false } },
         );
-        assert_ne!(word_a.paint_key(&test_ctx()), bitrate.paint_key(&test_ctx()), "a different bitrate must change the key");
+        assert_ne!(word_a.paint_plan(AREA, &test_ctx()), bitrate.paint_plan(AREA, &test_ctx()), "a different bitrate must change the key");
 
         let no_link = HeroStatusView::new("Sony WH-1000XM5", CodecStatus::NoLink);
-        assert_ne!(word_a.paint_key(&test_ctx()), no_link.paint_key(&test_ctx()), "NoLink must differ from Connected");
+        assert_ne!(word_a.paint_plan(AREA, &test_ctx()), no_link.paint_plan(AREA, &test_ctx()), "NoLink must differ from Connected");
     }
 
     #[test]
     fn paint_key_changes_with_muted_and_stat_line() {
         let base = nominal();
         let muted = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Host)));
-        assert_ne!(base.paint_key(&test_ctx()), muted.paint_key(&test_ctx()));
+        assert_ne!(base.paint_plan(AREA, &test_ctx()), muted.paint_plan(AREA, &test_ctx()));
 
         let same_muted_different_source = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Other)));
         assert_ne!(
-            muted.paint_key(&test_ctx()),
-            same_muted_different_source.paint_key(&test_ctx()),
+            muted.paint_plan(AREA, &test_ctx()),
+            same_muted_different_source.paint_plan(AREA, &test_ctx()),
             "a different source must change the key even with percent/muted unchanged -- the MUTED banner's remedy clause depends on source (design section 4.2)"
         );
 
@@ -2585,45 +2356,36 @@ mod tests {
             "Sony WH-1000XM5",
             CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
         );
-        assert_ne!(no_stat.paint_key(&test_ctx()), base.paint_key(&test_ctx()), "a stat line vs none must change the key");
+        assert_ne!(no_stat.paint_plan(AREA, &test_ctx()), base.paint_plan(AREA, &test_ctx()), "a stat line vs none must change the key");
     }
 
-    // --- Code-review regression: `body_paint_key`/`damage_region_key` must
-    // NOT fold the raw percent, only the banner-relevant bool -- folding
-    // the raw percent would force a full hero repaint on every ordinary
-    // volume tick (~60/sec during a slider drag), exactly what design
-    // section 9.2 rejected a hero-body VOL row for and section 2.4/7 sold
-    // the title-bar placement as avoiding. `damage_region_key` is the
-    // value `Screen` actually diffs to decide whether it can narrow to
-    // `damage_hint`'s meter-only rect (bead pico-link-7h5.9) -- see that
-    // method's doc comment. ---
+    // --- Code-review regression: `body_paint_key` must NOT fold the raw
+    // percent, only the banner-relevant bool -- folding it would force a
+    // full hero repaint on every volume tick (design section 9.2). ---
 
     #[test]
-    fn damage_region_key_is_unchanged_by_a_percent_only_change_with_no_banner_state_change() {
+    fn body_key_is_unchanged_by_a_percent_only_change_with_no_banner_state_change() {
         let ctx = test_ctx();
         let at_40 = nominal().with_volume(Some(HeroVolume { percent: 40, muted: false, source: HeroVolumeSource::Host }));
         let at_41 = nominal().with_volume(Some(HeroVolume { percent: 41, muted: false, source: HeroVolumeSource::Host }));
         assert_eq!(
-            at_40.damage_region_key(&ctx),
-            at_41.damage_region_key(&ctx),
-            "an ordinary percent-only tick (both unmuted, both nonzero) must NOT change damage_region_key --              folding the raw percent here would force a full hero repaint on every volume tick"
+            at_40.body_paint_key(ctx.now()),
+            at_41.body_paint_key(ctx.now()),
+            "an ordinary percent-only tick (both unmuted, both nonzero) must NOT change the body key -- folding the raw percent here would force a full hero repaint on every volume tick"
         );
-        // The same must hold for `paint_key`/`body_paint_key` (what
-        // `damage_region_key` is defined to equal) -- checked directly too
-        // so a future refactor that breaks that equality is caught here,
-        // not only via `damage_region_key`.
-        assert_eq!(at_40.paint_key(&ctx), at_41.paint_key(&ctx));
+        // Nor any other region.
+        assert_eq!(at_40.paint_plan(AREA, &ctx), at_41.paint_plan(AREA, &ctx));
     }
 
     #[test]
-    fn damage_region_key_changes_when_crossing_into_or_out_of_the_banner_state() {
+    fn body_key_changes_when_crossing_into_or_out_of_the_banner_state() {
         let ctx = test_ctx();
         let normal = nominal().with_volume(Some(HeroVolume { percent: 41, muted: false, source: HeroVolumeSource::Host }));
         let zero = nominal().with_volume(Some(HeroVolume { percent: 0, muted: false, source: HeroVolumeSource::Host }));
         let muted = nominal().with_volume(Some(HeroVolume { percent: 41, muted: true, source: HeroVolumeSource::Host }));
 
-        assert_ne!(normal.damage_region_key(&ctx), zero.damage_region_key(&ctx), "crossing into VOLUME 0 must change the key -- the banner appears");
-        assert_ne!(normal.damage_region_key(&ctx), muted.damage_region_key(&ctx), "crossing into MUTED must change the key -- the banner appears");
+        assert_ne!(normal.body_paint_key(ctx.now()), zero.body_paint_key(ctx.now()), "crossing into VOLUME 0 must change the key -- the banner appears");
+        assert_ne!(normal.body_paint_key(ctx.now()), muted.body_paint_key(ctx.now()), "crossing into MUTED must change the key -- the banner appears");
     }
 
     #[test]
@@ -2806,8 +2568,8 @@ mod tests {
         let ctx_a = RenderCtx::at(Instant::from_micros(0));
         let ctx_b = RenderCtx::at(Instant::from_micros(1_000_000)); // 1s later, still Live (<20s)
         assert_eq!(
-            view.paint_key(&ctx_a),
-            view.paint_key(&ctx_b),
+            view.paint_plan(AREA, &ctx_a),
+            view.paint_plan(AREA, &ctx_b),
             "the fold must not change merely because `now` advanced within the same tier (design §6.5's timestamp-folding trap)"
         );
     }
@@ -2819,7 +2581,7 @@ mod tests {
         let view = nominal().with_fault_log(log);
         let live = RenderCtx::at(Instant::from_micros(0));
         let recent = RenderCtx::at(Instant::from_micros(crate::run::FAULT_LIVE_WINDOW.as_micros() as u64));
-        assert_ne!(view.paint_key(&live), view.paint_key(&recent), "crossing the Live->Recent boundary must change the fold");
+        assert_ne!(view.paint_plan(AREA, &live), view.paint_plan(AREA, &recent), "crossing the Live->Recent boundary must change the fold");
     }
 
     #[test]
@@ -2829,10 +2591,10 @@ mod tests {
         let view = nominal().with_fault_log(log);
         let live = RenderCtx::at(Instant::from_micros(0));
         let retired = RenderCtx::at(Instant::from_micros(crate::run::FAULT_RETIRE.as_micros() as u64));
-        assert_ne!(view.paint_key(&live), view.paint_key(&retired), "retirement (the row disappearing) must change the fold");
+        assert_ne!(view.paint_plan(AREA, &live), view.paint_plan(AREA, &retired), "retirement (the row disappearing) must change the fold");
         assert_eq!(
-            view.paint_key(&retired),
-            nominal().paint_key(&retired),
+            view.paint_plan(AREA, &retired),
+            nominal().paint_plan(AREA, &retired),
             "once retired, the key must fold identically to a view with no fault log at all"
         );
     }
@@ -2959,47 +2721,30 @@ mod tests {
     }
 
     #[test]
-    fn bar_step_changes_paint_key_but_not_region_key_without_a_live_meter() {
-        let ctx = at(1_000_000);
-        let a = nominal().with_track(Some(track(true, 10_000)));
-        let b = nominal().with_track(Some(track(true, 60_000)));
-        assert_ne!(a.paint_key(&ctx), b.paint_key(&ctx));
-        assert_eq!(a.damage_region_key(&ctx), b.damage_region_key(&ctx));
-        assert_eq!(b.damage_hint(AREA, &ctx), Some(track_bar_rect(AREA)));
-    }
-
-    #[test]
-    fn bar_step_folds_into_the_region_key_while_the_meter_is_live_so_meter_frames_stay_narrow() {
+    fn a_bar_step_changes_only_the_bar_region_with_or_without_a_live_meter() {
         let ctx = at(100_000);
-        let lvl = Some(out_level_at(Instant::from_micros(100_000)));
-        let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(lvl);
-        let b = nominal().with_track(Some(track(true, 60_000))).with_out_level(lvl);
-        assert_ne!(a.damage_region_key(&ctx), b.damage_region_key(&ctx), "bar px change repaints the widget while live");
-        assert_eq!(a.damage_hint(AREA, &ctx), Some(meter_footprint(AREA)), "meter-only frames keep the narrow hint");
-        // A change within one bar step moves neither key.
-        let same_step = nominal().with_track(Some(track(true, 10_500))).with_out_level(lvl);
-        assert_eq!(a.paint_key(&ctx), same_step.paint_key(&ctx));
-    }
-
-    #[test]
-    fn no_track_leaves_region_key_and_hint_exactly_as_before() {
-        let ctx = at(100_000);
-        let v = nominal().with_out_level(Some(out_level_at(Instant::from_micros(100_000))));
-        assert_eq!(v.damage_hint(AREA, &ctx), Some(meter_footprint(AREA)));
-        assert_eq!(v.damage_region_key(&ctx), v.body_paint_key(ctx.now()));
+        for level in [None, Some(out_level_at(Instant::from_micros(100_000)))] {
+            let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(level);
+            let b = nominal().with_track(Some(track(true, 60_000))).with_out_level(level);
+            assert_eq!(changed(&a, &ctx, &b, &ctx), [track_bar_rect(AREA)]);
+            assert_partial_equals_full(&a, &ctx, &b, &ctx);
+            // A change within one bar step moves nothing.
+            let same_step = nominal().with_track(Some(track(true, 10_500))).with_out_level(level);
+            assert!(changed(&a, &ctx, &same_step, &ctx).is_empty());
+        }
     }
 
     #[test]
     fn paint_key_ignores_the_clock_while_a_track_plays_within_one_step_and_one_glyph_state() {
         let v = nominal().with_track(Some(track(true, 10_000)));
-        assert_eq!(v.paint_key(&at(1_000_000)), v.paint_key(&at(1_900_000)));
+        assert_eq!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(1_900_000)));
     }
 
     #[test]
     fn hollow_transition_is_folded_and_scheduled() {
         let t0 = Instant::from_micros(0);
         let v = nominal().with_track(Some(track(true, 10_000))).with_out_level(Some(out_level_at(t0)));
-        assert_ne!(v.paint_key(&at(1_000_000)), v.paint_key(&at(2_500_000)));
+        assert_ne!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(2_500_000)));
         let due = v.track_redraw_after(Instant::from_micros(500_000)).unwrap();
         assert!(due <= Duration::from_millis(1500), "must wake at the 2s hollow boundary, got {due:?}");
     }
@@ -3008,24 +2753,5 @@ mod tests {
     fn a_paused_or_absent_track_schedules_nothing() {
         assert_eq!(nominal().track_redraw_after(Instant::from_micros(0)), None);
         assert_eq!(nominal().with_track(Some(track(false, 10_000))).track_redraw_after(Instant::from_micros(0)), None);
-    }
-
-    #[test]
-    fn a_bar_only_damage_frame_repaints_the_bar_and_skips_the_body() {
-        let a = nominal().with_track(Some(track(true, 10_000)));
-        let b = nominal().with_track(Some(track(true, 120_000)));
-        let mut fb = FrameBuffer565::new(240, 224);
-        Canvas::flat(&mut fb, |c| a.render(AREA, &at(0), c)).unwrap();
-        // Poison one inked name pixel: a body re-raster would overwrite it.
-        let probe = fb.pixels().find(|p| p.1 == palette::TEXT_PRIMARY && p.0.y < 40).expect("name ink").0;
-        let sentinel = embedded_graphics::pixelcolor::Rgb565::new(31, 0, 31);
-        Rectangle::new(probe, Size::new(1, 1)).into_styled(PrimitiveStyle::with_fill(sentinel)).draw(&mut fb).unwrap();
-        let bar = track_bar_rect(AREA);
-        Canvas::flat(&mut fb, |c| c.clear(bar));
-        Canvas::flat(&mut fb, |c| b.render(AREA, &at(0).with_damage(bar), c)).unwrap();
-        assert_eq!(fb.pixel(probe), sentinel, "body must not be re-rasterised");
-        let filled = (0..bar.size.width as i32).filter(|dx| fb.pixel(bar.top_left + Point::new(*dx, 0)) == palette::TEXT_SECONDARY).count();
-        assert_eq!(filled as u64, u64::from(b.bar_step_drawn().unwrap()) * u64::from(bar.size.width) / u64::from(TRACK_BAR_STEPS));
-        assert!(filled > 0, "the fill must have grown");
     }
 }

@@ -15,6 +15,7 @@ pub use crate::panel::Button;
 use crate::panel::PanelOrientation;
 
 use super::canvas::Canvas;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::theme::{font, palette};
 
 /// A single button's label state for the rail.
@@ -84,6 +85,32 @@ const fn letter(button: Button) -> &'static str {
         Button::X => "X",
         Button::Y => "Y",
     }
+}
+
+/// Only needs to differ between this module's keys.
+const RAIL_PAINT_KEY_SEED: u64 = 2;
+
+/// One region per slot, keyed by that slot's label, so a label change damages
+/// its own rows and not the whole height of the rail. Slot geometry matches
+/// [`draw_rail`]; the last slot takes the leftover rows.
+#[must_use]
+pub fn rail_paint_plan(rail: Rectangle, orientation: PanelOrientation, labels: &ButtonLabels) -> PaintPlan {
+    let slot_order = orientation.slot_order();
+    let slot_count = slot_order.len() as u32;
+    let slot_height = rail.size.height / slot_count;
+    let mut plan = PaintPlan::new(rail);
+    for (i, &button) in (0..slot_count).zip(slot_order.iter()) {
+        let rows = if i + 1 == slot_count { rail.size.height - i * slot_height } else { slot_height };
+        #[allow(clippy::cast_possible_wrap)]
+        let top = rail.top_left + Point::new(0, (i * slot_height) as i32);
+        let key = PaintKey::of(RAIL_PAINT_KEY_SEED);
+        let key = match labels.get(button) {
+            ButtonLabel::Inert => key.fold(0),
+            ButtonLabel::Live(text) => key.fold(1).fold_str(text),
+        };
+        plan.push(Rectangle::new(top, Size::new(rail.size.width, rows)), key);
+    }
+    plan
 }
 
 /// Draws the button rail into `rail` (a

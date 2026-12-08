@@ -26,7 +26,7 @@ use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
 use crate::render::theme::{font, palette};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, MenuItem, PaintKey,
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, MenuItem, PaintKey, PaintPlan,
     RenderCtx, Screen, Step, StepBounds, Verb, Widget,
 };
 
@@ -1117,12 +1117,17 @@ impl Widget for EffectEditorView {
         Ok(())
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
+    /// The list's rows, then the footer strip under it.
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        let list_height = area.size.height.saturating_sub(FOOTER_HEIGHT);
+        let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
+        let mut plan = PaintPlan::new(area).with_identity(EDITOR_PAINT_KEY_SEED);
+        plan.append(&self.list.paint_plan(list_area, ctx));
         let (footer, footer_color) = self.footer();
-        PaintKey::of(EDITOR_PAINT_KEY_SEED)
-            .fold_key(self.list.paint_key(ctx))
-            .fold_str(&footer)
-            .fold_color(footer_color)
+        #[allow(clippy::cast_possible_wrap)]
+        let footer_area = Rectangle::new(area.top_left + Point::new(0, list_height as i32), Size::new(area.size.width, area.size.height - list_height));
+        plan.push(footer_area, PaintKey::of(EDITOR_PAINT_KEY_SEED).fold_str(&footer).fold_color(footer_color));
+        plan
     }
 }
 
@@ -1373,8 +1378,8 @@ impl Widget for EffectsListView {
         self.list.render(area, ctx, target)
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(EFFECTS_LIST_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(EFFECTS_LIST_PROJECTION_SEED)
     }
 }
 

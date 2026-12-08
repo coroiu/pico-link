@@ -2,11 +2,12 @@
 //! given frame — the vocabulary the damage-rect render pass (bead
 //! `pico-link-7h5`) uses to decide which widgets to skip.
 //!
-//! See `.planning/design/2026-09-06-damage-rect-render-and-partial-blit.md`
-//! section 3 for the full design; this module implements section 3.1 only.
-//! **There is no consumer yet.** [`crate::render::widget::Widget::paint_key`]
-//! defaults to [`PaintKey::ALWAYS`], so nothing changes what gets painted
-//! until a widget opts in (bead `pico-link-7h5.5`).
+//! [`PaintPlan`] is the set of keyed regions a widget reports through
+//! [`crate::render::widget::Widget::paint_plan`]; `Screen` diffs one frame's
+//! plans against the last painted frame's to find what to repaint. See
+//! `.planning/design/2026-09-07-composite-damage-and-paint-plan.md` section 3.
+//! [`crate::render::widget::Widget::paint_key`] defaults to
+//! [`PaintKey::ALWAYS`], which repaints the widget every frame.
 //!
 //! # The contract
 //!
@@ -19,8 +20,8 @@
 //!
 //! # The mechanism this exists to serve is a SKIP, not a CLIP
 //!
-//! `PaintKey` (and the `RenderCtx::damage` it feeds, see `super::ctx`) exist
-//! so `Screen::render` can avoid *calling* `Widget::render` at all for a
+//! `PaintKey` (and the damage bands it feeds, see `super::canvas::Canvas::
+//! needs`) exist so `Screen::render` can avoid *calling* `Widget::render` at all for a
 //! widget that cannot have changed. Do not reach for
 //! `embedded_graphics::draw_target::DrawTargetExt::clipped()` as "the same
 //! idea" — `clipped()` still shapes every glyph and walks its bitmap and
@@ -55,6 +56,8 @@
 //! all. `redraw_after` is already the project's registry of "this widget's
 //! appearance depends on the clock" (see that method's doc comment), so a
 //! `paint_key` that disagrees with it is a bug in one of the two methods.
+
+use embedded_graphics::primitives::Rectangle;
 
 /// A cheap, total summary of everything that affects a widget's pixels in a
 /// given frame. See the module docs for the full contract, the SKIP-not-CLIP
@@ -158,6 +161,133 @@ impl PaintKey {
             (Some(_), Some(v)) => self.fold(v),
             _ => PaintKey::ALWAYS,
         }
+    }
+}
+
+/// Most regions one [`PaintPlan`] holds before it collapses.
+pub const PAINT_PLAN_CAPACITY: usize = 20;
+
+/// One keyed sub-rectangle of a widget's area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaintRegion {
+    pub rect: Rectangle,
+    pub key: PaintKey,
+}
+
+/// What a widget will paint this frame, region by region.
+///
+/// **The regions must cover the widget's area**, and a region's key must
+/// summarise everything drawn inside its rectangle that can change without
+/// [`PaintPlan::with_identity`]'s value or the region count changing. Overlap
+/// is allowed and only costs precision. There is no "outside every region",
+/// so a plan cannot leave a pixel untracked.
+///
+/// Fixed capacity, no allocation. A plan pushed past
+/// [`PAINT_PLAN_CAPACITY`] collapses to one whole-area region folding every
+/// rectangle and key: still correct, only less precise.
+#[derive(Debug, Clone, Copy)]
+pub struct PaintPlan {
+    area: Rectangle,
+    identity: PaintKey,
+    regions: [PaintRegion; PAINT_PLAN_CAPACITY],
+    len: usize,
+    collapsed: bool,
+}
+
+const PLAN_SEED: u64 = 0x504C_414E;
+
+fn fold_rect(key: PaintKey, r: Rectangle) -> PaintKey {
+    #[allow(clippy::cast_sign_loss)] // only a bit pattern to hash
+    key.fold(r.top_left.x as u64).fold(r.top_left.y as u64).fold(u64::from(r.size.width)).fold(u64::from(r.size.height))
+}
+
+impl PaintPlan {
+    /// An empty plan for a widget occupying `area`.
+    #[must_use]
+    pub fn new(area: Rectangle) -> Self {
+        let empty = PaintRegion { rect: Rectangle::zero(), key: PaintKey::ALWAYS };
+        Self { area, identity: PaintKey::of(PLAN_SEED), regions: [empty; PAINT_PLAN_CAPACITY], len: 0, collapsed: false }
+    }
+
+    /// One region covering the whole of `area`.
+    #[must_use]
+    pub fn whole(area: Rectangle, key: PaintKey) -> Self {
+        let mut plan = Self::new(area);
+        plan.push(area, key);
+        plan
+    }
+
+    /// Folds `v` into the plan's identity. A change of identity repaints the
+    /// whole area: use it for a face or layout discriminant.
+    #[must_use]
+    pub fn with_identity(mut self, v: u64) -> Self {
+        self.identity = self.identity.fold(v);
+        self
+    }
+
+    /// Adds a region (clipped to the plan's area).
+    pub fn push(&mut self, rect: Rectangle, key: PaintKey) {
+        let rect = rect.intersection(&self.area);
+        if !self.collapsed && self.len < PAINT_PLAN_CAPACITY {
+            self.regions[self.len] = PaintRegion { rect, key };
+            self.len += 1;
+            return;
+        }
+        if !self.collapsed {
+            let mut all = PaintKey::of(PLAN_SEED);
+            for region in &self.regions[..self.len] {
+                all = fold_rect(all, region.rect).fold_key(region.key);
+            }
+            self.regions[0] = PaintRegion { rect: self.area, key: all };
+            self.len = 1;
+            self.collapsed = true;
+        }
+        self.regions[0].key = fold_rect(self.regions[0].key, rect).fold_key(key);
+    }
+
+    /// Adds a child widget's plan: its regions, and its identity.
+    pub fn append(&mut self, child: &PaintPlan) {
+        self.identity = self.identity.fold_key(child.identity);
+        for region in child.regions() {
+            self.push(region.rect, region.key);
+        }
+    }
+
+    #[must_use]
+    pub fn area(&self) -> Rectangle {
+        self.area
+    }
+
+    #[must_use]
+    pub fn regions(&self) -> &[PaintRegion] {
+        &self.regions[..self.len]
+    }
+
+    /// Calls `damaged` for every rectangle that must be repainted to turn a
+    /// frame painted from `old` into one painted from `self`. A rectangle may
+    /// be empty.
+    pub fn changes_since(&self, old: &PaintPlan, mut damaged: impl FnMut(Rectangle)) {
+        if self.area != old.area || self.identity != old.identity || self.len != old.len {
+            damaged(old.area);
+            damaged(self.area);
+            return;
+        }
+        for (new, old) in self.regions().iter().zip(old.regions()) {
+            if new.rect != old.rect {
+                damaged(old.rect);
+                damaged(new.rect);
+            } else if new.key != old.key {
+                damaged(new.rect);
+            }
+        }
+    }
+}
+
+/// Equal when nothing would need repainting. Like [`PaintKey`], not
+/// reflexive for a plan holding an `ALWAYS` region.
+impl PartialEq for PaintPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.area == other.area && self.identity == other.identity && self.regions() == other.regions()
     }
 }
 
@@ -332,5 +462,68 @@ mod tests {
         let c = a.clone();
         assert_eq!(a, b);
         assert_eq!(a, c);
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use alloc::vec::Vec;
+
+    use embedded_graphics::prelude::{Point, Size};
+    use embedded_graphics::primitives::Rectangle;
+
+    use super::{PaintKey, PaintPlan, PAINT_PLAN_CAPACITY};
+
+    const AREA: Rectangle = Rectangle::new(Point::new(0, 16), Size::new(200, 224));
+
+    fn row(i: usize) -> Rectangle {
+        Rectangle::new(Point::new(0, 16 + i as i32 * 5), Size::new(200, 5))
+    }
+
+    fn plan(n: usize, changed: Option<usize>) -> PaintPlan {
+        let mut plan = PaintPlan::new(AREA);
+        for i in 0..n {
+            plan.push(row(i), PaintKey::of(i as u64).fold(u64::from(changed == Some(i))));
+        }
+        plan
+    }
+
+    fn changes(new: &PaintPlan, old: &PaintPlan) -> Vec<Rectangle> {
+        let mut out = Vec::new();
+        new.changes_since(old, |r| out.push(r));
+        out
+    }
+
+    #[test]
+    fn only_the_changed_region_is_reported() {
+        assert!(changes(&plan(7, None), &plan(7, None)).is_empty());
+        assert_eq!(changes(&plan(7, Some(3)), &plan(7, None)), [row(3)]);
+    }
+
+    #[test]
+    fn a_different_identity_or_region_count_reports_the_whole_area() {
+        assert_eq!(changes(&plan(7, None).with_identity(1), &plan(7, None)), [AREA, AREA]);
+        assert_eq!(changes(&plan(6, None), &plan(7, None)), [AREA, AREA]);
+    }
+
+    #[test]
+    fn overflow_collapses_to_one_whole_area_region_that_still_sees_every_change() {
+        let n = PAINT_PLAN_CAPACITY + 5;
+        let base = plan(n, None);
+        assert_eq!(base.regions().len(), 1);
+        assert_eq!(base.regions()[0].rect, AREA);
+        assert_eq!(base, plan(n, None));
+        // A change before, at, and after the point of overflow.
+        for changed in [0, PAINT_PLAN_CAPACITY, n - 1] {
+            assert_eq!(changes(&plan(n, Some(changed)), &base), [AREA], "region {changed}");
+        }
+    }
+
+    #[test]
+    fn an_always_region_stays_always_dirty_through_a_collapse() {
+        let mut plan = plan(PAINT_PLAN_CAPACITY, None);
+        plan.push(row(0), PaintKey::ALWAYS);
+        plan.push(row(1), PaintKey::of(1));
+        assert_eq!(changes(&plan, &plan), [AREA]);
     }
 }

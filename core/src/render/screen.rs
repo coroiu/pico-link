@@ -24,9 +24,10 @@ use super::backdrop::{Backdrop, Compositor};
 use super::canvas::Canvas;
 use super::chrome::ChromeLayout;
 use super::ctx::RenderCtx;
+use super::damage::Damage;
 use super::framebuffer::FrameBuffer565;
-use super::paint_key::PaintKey;
-use super::rail::{draw_rail, ButtonLabel, ButtonLabels};
+use super::paint_key::PaintPlan;
+use super::rail::{draw_rail, rail_paint_plan, ButtonLabel, ButtonLabels};
 use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
 use super::theme::palette;
 use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
@@ -36,90 +37,6 @@ use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 /// parameter); its text does not, because a per-screen B label is exactly
 /// how B stops meaning Back. See design section 4/rule 3.
 const BACK_LABEL: &str = "back";
-
-/// One entry in [`Screen::paint_cache`]: what a chrome pseudo-region or
-/// widget looked like at the end of the last *painted* frame, per the
-/// damage pass design (`.planning/design/2026-09-06-damage-rect-render-
-/// and-partial-blit.md` section 3.3). Slot order is fixed and matches
-/// [`Screen::render`]'s own build order every frame: index 0 is the title
-/// bar pseudo-region, index 1 is the button rail pseudo-region, and index
-/// `2 + i` is `self.widgets[i]`. `damage_hint`'s own *rectangle* is
-/// deliberately not part of this cache -- unlike `key`/`area`, it is
-/// cheap to recompute from the still-live widget the moment a slot turns
-/// out to be dirty (section 3.3 step 4), so there is nothing stale here
-/// to compare against.
-///
-/// `region_key` (bead `pico-link-7h5.9`) IS cached, unlike `damage_hint`'s
-/// rectangle -- it is what makes narrowing to `damage_hint`'s rectangle
-/// trustworthy at all. A leaf widget instance projected fresh from live
-/// state is not guaranteed to survive frames (see [`Widget::damage_region_key`]'s
-/// doc comment for the live-widgets-era caveat), so "did only the narrow
-/// sub-region change?" can only be answered by comparing THIS frame's
-/// [`Widget::damage_region_key`] against the value `Screen` itself cached
-/// last frame -- never by the widget remembering its own previous value,
-/// which would compare a freshly-built instance's key against itself and
-/// be trivially "unchanged" every time. See [`Widget::damage_region_key`]
-/// for the full reasoning.
-#[derive(Debug, Clone, Copy)]
-struct PaintSlot {
-    key: PaintKey,
-    area: Rectangle,
-    region_key: PaintKey,
-}
-
-/// Seeds only need to differ from each other and from a widget's own seed
-/// space (widgets choose their own in bead `pico-link-7h5.5`) -- the exact
-/// values carry no meaning.
-const RAIL_PAINT_KEY_SEED: u64 = 2;
-
-fn fold_button_label(key: PaintKey, label: &ButtonLabel) -> PaintKey {
-    match label {
-        ButtonLabel::Inert => key.fold(0),
-        ButtonLabel::Live(text) => key.fold(1).fold_str(text),
-    }
-}
-
-/// The button rail's own paint key -- the four already-resolved
-/// [`ButtonLabel`]s, which already fold in the focused widget's
-/// [`ChromeContribution`], `can_go_back`, and the screen's static labels
-/// (see [`Screen::resolve_a`]/[`Screen::resolve_button`]), so nothing that
-/// can change the rail's pixels is missing from this key.
-fn rail_paint_key(labels: &ButtonLabels) -> PaintKey {
-    let key = PaintKey::of(RAIL_PAINT_KEY_SEED);
-    let key = fold_button_label(key, &labels.a);
-    let key = fold_button_label(key, &labels.b);
-    let key = fold_button_label(key, &labels.x);
-    fold_button_label(key, &labels.y)
-}
-
-/// The smallest rect containing both `a` and `b`. `embedded-graphics`'s
-/// `Rectangle` ships `intersection` but no `union`, so the damage pass
-/// grows its own. A zero-sized operand is the identity element (returns
-/// the other rect unchanged) -- load-bearing for a widget whose *old*
-/// cached area is `Rectangle::zero()` (never rendered last frame, per
-/// `Screen::render`'s layout pass): unioning that in must not corrupt the
-/// result with a spurious corner at the origin.
-fn union_rect(a: Rectangle, b: Rectangle) -> Rectangle {
-    if a.is_zero_sized() {
-        return b;
-    }
-    if b.is_zero_sized() {
-        return a;
-    }
-    let a_end = Point::new(a.top_left.x + a.size.width as i32, a.top_left.y + a.size.height as i32);
-    let b_end = Point::new(b.top_left.x + b.size.width as i32, b.top_left.y + b.size.height as i32);
-    let top_left = Point::new(a.top_left.x.min(b.top_left.x), a.top_left.y.min(b.top_left.y));
-    let end = Point::new(a_end.x.max(b_end.x), a_end.y.max(b_end.y));
-    Rectangle::new(top_left, Size::new((end.x - top_left.x).max(0) as u32, (end.y - top_left.y).max(0) as u32))
-}
-
-/// Whether `a` and `b` share any pixels -- the SKIP test itself (design
-/// section 1/3.3 step 7): a chrome pseudo-region or widget is drawn this
-/// frame exactly when its own area intersects the frame damage rect,
-/// regardless of whether *it* is the thing that changed.
-fn rects_intersect(a: Rectangle, b: Rectangle) -> bool {
-    !a.intersection(&b).is_zero_sized()
-}
 
 pub struct Screen {
     pub title: String,
@@ -140,7 +57,7 @@ pub struct Screen {
     /// flag needed here (`Navigator` still forces it too, since a *pop*
     /// reveals an already-primed `Screen` whose own cache would otherwise
     /// see nothing dirty -- see `Navigator`'s `force_full_damage`).
-    paint_cache: Vec<PaintSlot>,
+    paint_cache: Vec<PaintPlan>,
     /// This screen's identity for live-rebuild purposes -- `None` means
     /// "never refresh me" (the wizard, confirms, Settings): see
     /// [`crate::app::ScreenId`]'s doc comment and
@@ -472,40 +389,25 @@ impl Screen {
         }
     }
 
-    /// Draws the title bar (title text, position readout, the
-    /// keyboard-output-link Bluetooth glyph, sync status dot), the content
-    /// widgets (stacked vertically, sized via
-    /// `Widget::measure`), and the button rail — pulling live overrides
-    /// from the focused widget's [`ChromeContribution`] (see
-    /// [`Self::chrome_contribution`]) over this screen's static
-    /// `title`/button labels wherever the widget supplies one.
+    /// The frame damage pass (`.planning/design/2026-12-08-field-impl.md`
+    /// section 5.1). Lays out the widgets, gathers one [`PaintPlan`] per
+    /// chrome region and widget, and diffs them against
+    /// [`Self::paint_cache`]. What changed becomes full-width row bands
+    /// (the panel is blitted by rows), which are cleared, set as the
+    /// canvas clip, and redrawn by every chrome region and widget that
+    /// intersects one -- changed or not. Returns the bands, empty if
+    /// nothing needed repainting.
+    ///
+    /// Draws the title bar and button rail from the focused widget's
+    /// [`ChromeContribution`] over this screen's static labels.
+    ///
+    /// `force_full_damage` skips the diff and damages the whole framebuffer
+    /// -- [`super::navigator::Navigator::render`] sets it on first frame,
+    /// push/pop/replace, resize and wake; an empty or mismatched
+    /// [`Self::paint_cache`] forces it independently.
     ///
     /// `can_go_back` is a navigator fact (`Navigator::depth() > 1`), not a
-    /// screen fact — see [`Screen::resolve_button`] and [`BACK_LABEL`]'s
-    /// doc comments for why B is resolved outside the normal
-    /// widget-then-screen fallback chain.
-    /// The frame damage pass (`.planning/design/2026-09-06-damage-rect-
-    /// render-and-partial-blit.md` section 3.3): lays out every widget
-    /// plus the two chrome pseudo-regions, diffs their [`PaintKey`]s and
-    /// areas against [`Self::paint_cache`], fills only the resulting
-    /// damage rect (replacing the old whole-framebuffer clear), redraws
-    /// every chrome region/widget whose area *intersects* that rect (not
-    /// just the ones that changed -- section 3.3's correctness rule, so an
-    /// unrelated widget overlapping a repainted region never goes stale),
-    /// commits the fresh cache, and returns the damage rect actually
-    /// painted -- `Rectangle::zero()` if nothing needed repainting.
-    ///
-    /// `force_full_damage` short-circuits the diff and damages the whole
-    /// framebuffer -- the caller ([`super::navigator::Navigator::render`])
-    /// sets this on the enumerated full-damage triggers (first frame,
-    /// push/pop/replace, resize, wake); an empty-or-mismatched
-    /// [`Self::paint_cache`] (this screen's own first render, or a
-    /// screen whose widget count somehow changed) forces it independently.
-    ///
-    /// `can_go_back` is a navigator fact (`Navigator::depth() > 1`), not a
-    /// screen fact — see [`Screen::resolve_button`] and [`BACK_LABEL`]'s
-    /// doc comments for why B is resolved outside the normal
-    /// widget-then-screen fallback chain.
+    /// screen fact — see [`Screen::resolve_button`] and [`BACK_LABEL`].
     #[allow(clippy::too_many_lines)] // the damage pass is one linear sequence of numbered steps (section 3.3) -- splitting it up would scatter, not shrink, the logic
     pub(super) fn render(
         &mut self,
@@ -514,7 +416,7 @@ impl Screen {
         ctx: &RenderCtx,
         force_full_damage: bool,
         target: &mut FrameBuffer565,
-    ) -> Result<Rectangle, Infallible> {
+    ) -> Result<Damage, Infallible> {
         let contribution = self.chrome_contribution(ctx);
         let title_text = contribution.as_ref().and_then(|c| c.title.as_deref()).unwrap_or(self.title.as_str());
         let readout_text = contribution.as_ref().and_then(|c| c.readout.as_deref());
@@ -558,105 +460,53 @@ impl Screen {
             y += height as i32;
         }
 
-        // --- Step 2: collect keys. Chrome pseudo-regions first (indices
-        // 0/1) to match `Self::paint_cache`'s fixed slot order. A widget
-        // past the content region's bottom (zero-sized area, never
-        // rendered) gets `PaintKey::ALWAYS` rather than a real
-        // `paint_key()` call -- it contributes nothing to the damage rect
-        // either way (its area is zero-sized), so there is nothing to
-        // gain from actually invoking it, matching the "never measured"
-        // treatment above. ---
-        let title_key = status_bar_key(&bar);
-        let rail_key = rail_paint_key(&labels);
-
-        let mut new_slots: Vec<PaintSlot> = Vec::with_capacity(2 + self.widgets.len());
-        // Chrome pseudo-regions have no `damage_hint`/`damage_region_key`
-        // of their own (see the diff loop below) -- `PaintKey::ALWAYS` is
-        // an inert placeholder for `region_key` here, never compared.
-        new_slots.push(PaintSlot { key: title_key, area: chrome.title, region_key: PaintKey::ALWAYS });
-        new_slots.push(PaintSlot { key: rail_key, area: chrome.rail, region_key: PaintKey::ALWAYS });
+        // --- Step 2: collect plans: the two chrome regions, then one per
+        // widget. A widget past the content region's bottom (zero-sized
+        // area) is never asked: it paints nothing. ---
+        let mut plans: Vec<PaintPlan> = Vec::with_capacity(2 + self.widgets.len());
+        plans.push(PaintPlan::whole(chrome.title, status_bar_key(&bar)));
+        plans.push(rail_paint_plan(chrome.rail, chrome.orientation, &labels));
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
-            let (key, region_key) = if area.is_zero_sized() {
-                (PaintKey::ALWAYS, PaintKey::ALWAYS)
-            } else {
-                (widget.paint_key(ctx), widget.damage_region_key(ctx))
-            };
-            new_slots.push(PaintSlot { key, area, region_key });
+            plans.push(if area.is_zero_sized() { PaintPlan::new(area) } else { widget.paint_plan(area, ctx) });
         }
 
-        // --- Steps 3-5: diff against the last painted frame, narrow via
-        // `damage_hint`, union into one frame damage rect. ---
+        // --- Steps 3-5: diff against the last painted frame; every change
+        // damages its rows across the full width. ---
         let whole_frame = Rectangle::new(Point::zero(), target.size());
-        let cache_miss = self.paint_cache.len() != new_slots.len();
-        let mut damage = Rectangle::zero();
-
-        if force_full_damage || cache_miss {
-            damage = whole_frame;
+        let mut damage = Damage::none();
+        let mut damage_rows = |r: Rectangle| {
+            if !r.is_zero_sized() {
+                let band = Rectangle::new(Point::new(0, r.top_left.y), Size::new(whole_frame.size.width, r.size.height));
+                damage.push(band.intersection(&whole_frame));
+            }
+        };
+        if force_full_damage || self.paint_cache.len() != plans.len() {
+            damage_rows(whole_frame);
         } else {
-            for (index, new_slot) in new_slots.iter().enumerate() {
-                let old_slot = self.paint_cache[index];
-                let moved = old_slot.area != new_slot.area;
-                let key_changed = old_slot.key != new_slot.key;
-                if !moved && !key_changed {
-                    continue;
-                }
-                let region = if moved {
-                    // The slot itself relocated: the whole old-and-new
-                    // footprint is damaged (its old pixels must be
-                    // cleared too), not just a `damage_hint` narrowing of
-                    // the new position.
-                    union_rect(old_slot.area, new_slot.area)
-                } else if index >= 2 && old_slot.region_key == new_slot.region_key {
-                    // Only a real widget can narrow its own dirty area,
-                    // and only once `region_key` -- diffed HERE, against
-                    // `Screen`'s own cache, never by the widget itself
-                    // (see `Widget::damage_region_key`'s doc comment) --
-                    // proves nothing outside `damage_hint`'s rectangle
-                    // could have changed. A `region_key` change (or the
-                    // default `PaintKey::ALWAYS`, which never equals
-                    // anything) falls through to the `else` branch below:
-                    // the whole widget area, exactly like a widget with no
-                    // sub-widget damage support at all.
-                    match self.widgets[index - 2].damage_hint(new_slot.area, ctx) {
-                        Some(hint) => hint.intersection(&new_slot.area),
-                        None => new_slot.area,
-                    }
-                } else {
-                    new_slot.area
-                };
-                damage = union_rect(damage, region);
+            for (new, old) in plans.iter().zip(&self.paint_cache) {
+                new.changes_since(old, &mut damage_rows);
             }
         }
 
-        // Clamp to the framebuffer -- defensive against a stale cache
-        // entry from a since-shrunk screen size handing back a rect past
-        // its edge (`force_full_damage`/resize already covers the normal
-        // resize path; this is the belt).
-        damage = damage.intersection(&whole_frame);
+        // Committed before any early return: a frame that painted nothing
+        // still has to be what the next one is diffed against.
+        self.paint_cache = plans;
 
-        // --- Step 8 (part 1): commit the cache for next frame, before any
-        // early return below -- a frame that painted nothing still needs
-        // its keys/areas recorded so the *next* frame's diff is correct.
-        self.paint_cache = new_slots;
-
-        if damage.is_zero_sized() {
+        if damage.rects().is_empty() {
             return Ok(damage);
         }
 
-        // --- Step 6: fill only the damage rect -- replaces
-        // `Navigator::render`'s old whole-framebuffer `target.clear(...)`.
+        // --- Step 6: clip to the bands and clear them to the ground. ---
         let backdrop = Backdrop::flat(palette::BACKGROUND);
         let compositor = Compositor { backdrop: &backdrop, art: None };
-        let target = &mut Canvas::new(target, &compositor);
-        target.clear(damage);
+        let target = &mut Canvas::banded(target, &compositor, &damage);
+        for &band in damage.rects() {
+            target.clear(band);
+        }
 
-        let frame_ctx = ctx.with_damage(damage);
-
-        // --- Step 7: redraw every chrome pseudo-region/widget whose area
-        // intersects the damage rect -- a SKIP (the drawing code below is
-        // not called at all when it doesn't), never a clip. Title bar
-        // first, matching the original paint order. ---
-        if rects_intersect(chrome.title, damage) {
+        // --- Step 7: redraw every chrome region/widget that intersects a
+        // band (a SKIP when it doesn't). Title bar first. ---
+        if target.needs(chrome.title) {
             chrome.title.into_styled(PrimitiveStyle::with_fill(palette::SURFACE)).draw(target)?;
 
             // Hairline divider along the title bar's bottom edge — the same
@@ -678,12 +528,12 @@ impl Screen {
         }
 
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
-            if rects_intersect(area, damage) {
-                widget.render(area, &frame_ctx, target)?;
+            if target.needs(area) {
+                widget.render(area, ctx, target)?;
             }
         }
 
-        if chrome.rail.size.width > 0 && rects_intersect(chrome.rail, damage) {
+        if chrome.rail.size.width > 0 && target.needs(chrome.rail) {
             draw_rail(chrome.rail, chrome.orientation, &labels, target)?;
         }
 
@@ -696,7 +546,10 @@ mod tests {
     use super::*;
     use super::super::widget::{BatteryChrome, BatteryTier, LinkGlyph, Verb, VolumeChrome};
     use crate::platform::Instant;
+    use crate::render::fields::{FieldList, FieldRow, StepBounds};
     use crate::render::list::{ListItem, VerticalList};
+    use crate::render::menu::{row_height, RowStyle};
+    use crate::render::theme::font;
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -915,7 +768,7 @@ mod tests {
         let chrome = super::super::chrome::compute_chrome(Size::new(width, 240));
         let mut fb = FrameBuffer565::new(width, 240);
         let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
-        (fb, damage)
+        (fb, damage.bounding())
     }
 
     fn title_pixels(fb: &FrameBuffer565, width: i32) -> alloc::vec::Vec<embedded_graphics::pixelcolor::Rgb565> {
@@ -1271,5 +1124,100 @@ mod tests {
                 );
             }
         }
+    }
+
+    // --- band damage ------------------------------------------------------
+
+    /// Seven value-less action rows, which all fit in the content region.
+    fn seven_row_screen() -> Screen {
+        let rows = (0..7).map(|i| FieldRow::action(alloc::format!("row-{i}"))).collect();
+        let mut screen = Screen::new("Test", vec![Box::new(FieldList::new(rows))]);
+        screen.initialize_focus();
+        screen
+    }
+
+    /// A focus move damages the two rows involved and nothing between them,
+    /// and the result equals a full repaint.
+    #[test]
+    fn a_focus_move_in_a_seven_row_list_reports_two_bands() {
+        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
+        let mut screen = seven_row_screen();
+        let mut fb = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
+
+        screen.forward_to_focused(NavIntent::JumpBy(4));
+        let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
+
+        let height = row_height(&RowStyle::FIELD, &font::value());
+        let row = |i: u32| Rectangle::new(Point::new(0, chrome.content.top_left.y + (i * height) as i32), Size::new(240, height));
+        assert_eq!(damage.rects(), [row(0), row(4)]);
+
+        let mut full = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut full).unwrap();
+        assert!(fb.as_raw_u16() == full.as_raw_u16(), "partial repaint differs from full");
+    }
+
+    /// Rows that touch merge into one band; the rest of the list stays put.
+    #[test]
+    fn a_one_row_focus_move_damages_just_the_two_adjacent_rows() {
+        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
+        let mut screen = seven_row_screen();
+        let mut fb = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
+
+        screen.forward_to_focused(NavIntent::Down);
+        let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
+
+        let height = row_height(&RowStyle::FIELD, &font::value());
+        assert_eq!(damage.rects(), [Rectangle::new(Point::new(0, chrome.content.top_left.y), Size::new(240, 2 * height))]);
+    }
+
+    /// A list longer than the viewport, walked there and back through value
+    /// rows in and out of edit mode: scrolls, peeking rows and chevrons.
+    #[test]
+    fn a_scrolling_list_repaints_partially_exactly_as_in_full() {
+        let rows = (0..20)
+            .map(|i| match i % 3 {
+                0 => FieldRow::value_row(alloc::format!("row-{i}"), "Medium", StepBounds { prev: true, next: i % 2 == 0 }),
+                _ => FieldRow::action(alloc::format!("row-{i}")),
+            })
+            .collect();
+        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
+        let mut screen = Screen::new("Test", vec![Box::new(FieldList::new(rows).with_knob_edit(true))]);
+        screen.initialize_focus();
+        let mut fb = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
+
+        let walk = core::iter::repeat_n(NavIntent::Down, 21).chain(core::iter::repeat_n(NavIntent::Up, 21));
+        for (step, intent) in walk.enumerate() {
+            screen.forward_to_focused(intent);
+            for toggle_edit in [false, true, true] {
+                if toggle_edit {
+                    screen.activate_focused();
+                }
+                screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
+                let mut full = FrameBuffer565::new(240, 240);
+                screen.render(&chrome, false, &test_ctx(), true, &mut full).unwrap();
+                assert!(fb.as_raw_u16() == full.as_raw_u16(), "step {step}: partial repaint differs from full");
+            }
+        }
+    }
+
+    /// The rail is a full-height column and damage is full-width rows, so a
+    /// label change must damage its own slot only.
+    #[test]
+    fn a_rail_label_change_damages_only_that_slot() {
+        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
+        let mut screen = Screen::new("T", vec![]);
+        let mut fb = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
+
+        screen.buttons.x = ButtonLabel::Live(alloc::string::String::from("why?"));
+        let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
+
+        assert_eq!(damage.bounding().size.height, chrome.rail.size.height / 4);
+        let mut full = FrameBuffer565::new(240, 240);
+        screen.render(&chrome, false, &test_ctx(), true, &mut full).unwrap();
+        assert!(fb.as_raw_u16() == full.as_raw_u16(), "partial repaint differs from full");
     }
 }

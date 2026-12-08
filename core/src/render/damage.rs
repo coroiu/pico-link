@@ -86,6 +86,22 @@ impl Damage {
         self.rects().iter().copied().reduce(union).unwrap_or_else(Rectangle::zero)
     }
 
+    /// The parts of these rects that lie inside `r`.
+    #[must_use]
+    pub fn clipped(&self, r: Rectangle) -> Self {
+        let mut out = Self::none();
+        for rect in self.rects() {
+            out.push(rect.intersection(&r));
+        }
+        out
+    }
+
+    /// Whether any rect shares a pixel with `r`.
+    #[must_use]
+    pub fn intersects(&self, r: Rectangle) -> bool {
+        self.rects().iter().any(|own| !own.intersection(&r).is_zero_sized())
+    }
+
     /// Whether any rect holds `point`.
     #[must_use]
     pub fn contains(&self, point: Point) -> bool {

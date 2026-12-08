@@ -114,7 +114,7 @@ pub use list::{ListItem, ListItemKey, VerticalList, ROW_HEIGHT};
 pub use menu::{MenuItem, MenuList};
 pub use message::MessageView;
 pub use navigator::Navigator;
-pub use paint_key::PaintKey;
+pub use paint_key::{PaintKey, PaintPlan, PaintRegion};
 pub use rail::{Button, ButtonLabel, ButtonLabels};
 pub use screen::Screen;
 pub use spacer::Spacer;
