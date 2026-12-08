@@ -683,8 +683,8 @@ impl core::convert::TryFrom<PlIntent> for NavIntent {
 ///
 /// **Idle/wake:** if the display is currently blanked (see
 /// [`pl_ui_display_power`]), this call only wakes it -- the batch is
-/// swallowed, never forwarded to `app.handle_input` (except knob detents over
-/// Home, which change the volume at once), matching
+/// swallowed, never forwarded to `app.handle_input` (except knob detents and
+/// Up/Down over Home, which change the volume at once), matching
 /// `pico_link_core::run::Runner::step`'s wake contract exactly (see
 /// [`IdlePolicy::on_input`]'s doc comment: the wake-triggering input must
 /// never itself navigate). Otherwise forwarded normally. Either way, this
@@ -724,8 +724,8 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
     }
 
     if ui.idle.on_input() {
-        // Was Asleep, now woken: the batch is dropped apart from the Home
-        // volume knob, and the app marked dirty so the just-woken display
+        // Was Asleep, now woken: the batch is dropped apart from Home volume
+        // input, and the app marked dirty so the just-woken display
         // gets a fresh flush -- see the doc comment above.
         ui.app.handle_wake_input(&mapped);
         return;
@@ -733,6 +733,22 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
 
     if !mapped.is_empty() {
         ui.app.handle_input(mapped);
+    }
+}
+
+/// Which d-pad directions are physically held, for hold-to-repeat. Call every
+/// loop iteration, after [`pl_ui_input`] and before [`pl_ui_tick`]. A no-op if
+/// `ui` is null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_vertical_held(ui: *mut PlUi, up: bool, down: bool) {
+    // SAFETY: caller contract above.
+    if let Some(ui) = ui.as_mut() {
+        ui.app.set_vertical_held(up, down);
     }
 }
 
@@ -5445,6 +5461,29 @@ mod tests {
             pl_ui_tick(ui, 31 * SEC + 1);
             assert!(!(*ui).app.idle_view_active());
             assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_held_down_press_from_a_blanked_display_steps_then_repeats() {
+        let ui = new_ui();
+        let asleep = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, asleep);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+            let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+            pl_ui_input(ui, down.as_ptr(), down.len());
+            pl_ui_set_vertical_held(ui, false, true);
+            pl_ui_tick(ui, asleep + 1);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_tick(ui, asleep + SEC / 2);
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_set_vertical_held(ui, false, false);
+            pl_ui_tick(ui, asleep + SEC);
+            assert_eq!(poll_volume_step(ui), None);
             pl_ui_destroy(ui);
         }
     }

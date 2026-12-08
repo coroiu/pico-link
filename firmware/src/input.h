@@ -3,15 +3,16 @@
 //
 // Boundary rule (M1b design): debounce is C's job; anything the emulator
 // must be able to reproduce headlessly (auto-repeat, held-direction
-// acceleration into NavIntent::JumpBy) stays in Rust core instead, which is
-// why this module only ever emits discrete press-edge events, never
-// sustained/held state.
+// acceleration) stays in Rust core instead, which is why this module only
+// emits discrete press-edge events, plus the debounced level of Up/Down for
+// core to time repeats against.
 //
 // Pull-UPS, not pull-downs: RP2350 erratum E9 affects pull-downs on GPIO
 // inputs (see CLAUDE.md).
 #ifndef PICO_LINK_INPUT_H
 #define PICO_LINK_INPUT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "board.h"
@@ -61,5 +62,9 @@ void pl_link_input_init(void);
 // already queued are preserved and the newest overflowing ones are dropped
 // with a diagnostic counter bumped internally -- see input.c.
 size_t pl_link_input_poll(PlIntent *out, size_t max);
+
+// The debounced level of the joystick's Up and Down, for pl_ui_set_vertical_held.
+// Both false on a board without a d-pad.
+void pl_link_input_vertical_held(bool *up, bool *down);
 
 #endif // PICO_LINK_INPUT_H

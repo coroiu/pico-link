@@ -628,9 +628,9 @@ impl Widget for HomeView {
                 Action::None
             }
             NavIntent::Up | NavIntent::Down | NavIntent::JumpBy(_) => match self.face() {
-                // Up/Down are unbound on the status face. Volume is the
-                // rotary knob only, taken by `App::handle_input` before it
-                // reaches here.
+                // Volume on the status face (d-pad and knob) is taken by
+                // `App::handle_input` before it reaches here; `JumpBy` is
+                // unbound.
                 HomeFace::Status => Action::None,
                 HomeFace::Menu => self.menu.on_intent(intent),
             },

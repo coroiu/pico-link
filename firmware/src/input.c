@@ -68,9 +68,9 @@ static const pl_input_pin_t PINS[] = {
 static uint8_t s_history[PL_INPUT_PIN_COUNT];
 // Whether each pin's last *debounced* (not raw) state was "pressed" --
 // this is what edge detection compares against, so a press event fires
-// exactly once per press, not once per still-bouncing sample. Same
-// IRQ-only ownership as s_history above.
-static bool s_debounced_pressed[PL_INPUT_PIN_COUNT];
+// exactly once per press, not once per still-bouncing sample. Written only
+// by the IRQ; pl_link_input_vertical_held reads it from the superloop.
+static volatile bool s_debounced_pressed[PL_INPUT_PIN_COUNT];
 
 static struct repeating_timer s_sample_timer;
 
@@ -200,6 +200,15 @@ void pl_link_input_init(void) {
     // finished -- keeps the sample rate exact regardless of how long the
     // callback itself takes (pico-sdk's add_repeating_timer_us convention).
     add_repeating_timer_us(-PL_INPUT_SAMPLE_INTERVAL_US, sample_and_debounce_callback, NULL, &s_sample_timer);
+}
+
+void pl_link_input_vertical_held(bool *up, bool *down) {
+    *up = false;
+    *down = false;
+    for (size_t i = 0; i < PL_INPUT_PIN_COUNT; i++) {
+        if (PINS[i].tag == PL_INTENT_TAG_UP) *up = s_debounced_pressed[i];
+        if (PINS[i].tag == PL_INTENT_TAG_DOWN) *down = s_debounced_pressed[i];
+    }
 }
 
 // Edge-triggered physical-input log (bead pico-link-tq04). Runs from the

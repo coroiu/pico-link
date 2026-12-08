@@ -14,11 +14,91 @@ fn knob_on_home_status_face_steps_volume_and_coalesces() {
 }
 
 #[test]
-fn joystick_up_down_never_touch_volume() {
+fn joystick_up_is_louder_and_down_quieter_on_the_status_face() {
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Up, NavIntent::Down, NavIntent::JumpBy(3)]);
+    app.handle_input(vec![NavIntent::Up, NavIntent::Up]);
+    assert_eq!(app.take_volume_step(), Some(2));
+    app.handle_input(vec![NavIntent::Down]);
+    assert_eq!(app.take_volume_step(), Some(-1));
+    app.handle_input(vec![NavIntent::Left, NavIntent::Right, NavIntent::JumpBy(3)]);
     assert_eq!(app.take_volume_step(), None);
     assert!(app.is_at_home_root());
+}
+
+#[test]
+fn joystick_up_down_only_navigate_on_the_menu_face_and_never_repeat_there() {
+    let mut app = App::new(240, 240);
+    app.handle_input(vec![NavIntent::Select, NavIntent::Down]);
+    app.set_vertical_held(false, true);
+    assert_eq!(steps(&mut app, 0, 3_000_000), (0, 0));
+}
+
+/// Ticks every 10 ms over `from..=to`; returns (repeat count, summed step).
+fn steps(app: &mut App, from: u64, to: u64) -> (u32, i16) {
+    let mut out = (0, 0);
+    for now in (from..=to).step_by(10_000) {
+        app.tick(now);
+        if let Some(step) = app.take_volume_step() {
+            out = (out.0 + 1, out.1 + step);
+        }
+    }
+    out
+}
+
+fn press_and_hold_up(app: &mut App) {
+    app.handle_input(vec![NavIntent::Up]);
+    app.set_vertical_held(true, false);
+    assert_eq!(app.take_volume_step(), Some(1));
+}
+
+#[test]
+fn holding_repeats_after_a_delay_then_speeds_up() {
+    let mut app = App::new(240, 240);
+    press_and_hold_up(&mut app);
+    assert_eq!(steps(&mut app, 0, 390_000), (0, 0), "delay");
+    // 400 ms, then every 100 ms: ten repeats by 1.3 s.
+    assert_eq!(steps(&mut app, 400_000, 1_300_000), (10, 10));
+    // Then every 50 ms.
+    assert_eq!(steps(&mut app, 1_310_000, 2_300_000), (20, 20));
+    app.set_vertical_held(false, false);
+    assert_eq!(steps(&mut app, 2_310_000, 3_000_000), (0, 0));
+    app.set_vertical_held(true, false);
+    assert_eq!(steps(&mut app, 3_010_000, 4_000_000), (0, 0), "release ends it until a new press");
+}
+
+#[test]
+fn a_stalled_loop_yields_one_repeat_not_a_burst() {
+    let mut app = App::new(240, 240);
+    press_and_hold_up(&mut app);
+    app.tick(0);
+    app.tick(5_000_000);
+    assert_eq!(app.take_volume_step(), Some(1));
+}
+
+#[test]
+fn a_press_never_reported_as_held_never_repeats() {
+    let mut app = App::new(240, 240);
+    app.handle_input(vec![NavIntent::Up]);
+    app.take_volume_step();
+    assert_eq!(steps(&mut app, 0, 3_000_000), (0, 0));
+}
+
+#[test]
+fn any_other_input_ends_the_repeat() {
+    let mut app = App::new(240, 240);
+    press_and_hold_up(&mut app);
+    // To the menu and back while still holding Up.
+    app.handle_input(vec![NavIntent::Select, NavIntent::Back]);
+    assert_eq!(steps(&mut app, 0, 3_000_000), (0, 0));
+}
+
+#[test]
+fn a_press_that_wakes_the_display_steps_and_can_be_held() {
+    let mut app = App::new(240, 240);
+    app.handle_wake_input(&[NavIntent::Down]);
+    app.set_vertical_held(false, true);
+    assert_eq!(app.take_volume_step(), Some(-1));
+    assert_eq!(steps(&mut app, 0, 400_000), (1, -1));
 }
 
 #[test]
