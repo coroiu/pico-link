@@ -1213,6 +1213,18 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             break;
         }
 
+        // Authentication of the peer is starting, with a stored key or a new
+        // pairing. Plain HCI events, so the same on CYW43 and on the ESP32
+        // controller.
+        case HCI_EVENT_LINK_KEY_REQUEST:
+        case HCI_EVENT_IO_CAPABILITY_REQUEST:
+        case HCI_EVENT_PIN_CODE_REQUEST: {
+            bd_addr_t addr;
+            reverse_bd_addr(&packet[2], addr);
+            pl_a2dp_on_authentication_started(addr);
+            break;
+        }
+
         // Bead pico-link-oevr, Q1/Q5: the other half of the ACL-up edge --
         // an ACL going away (headset power-off, out of range, link loss)
         // must turn page scan back on so the headset (or a fresh pairing)

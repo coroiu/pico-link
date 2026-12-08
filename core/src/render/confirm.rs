@@ -11,7 +11,8 @@
 //! A is armed only once the card has been drawn and has then been up for
 //! [`ARM_DWELL`], so a double press, or two buttons in one input batch, cannot
 //! confirm something nobody has seen. The clock is `App::tick`'s, which both
-//! the firmware loop and `run.rs` drive.
+//! the firmware loop and `run.rs` drive. Waking the display restarts the
+//! dwell.
 
 #![allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
@@ -133,10 +134,17 @@ impl Widget for ConfirmView {
         self.now = ctx.now();
     }
 
+    fn on_wake(&mut self, now: Instant) {
+        // A card never drawn stays unarmed until it is.
+        if self.shown_at.get().is_some() {
+            self.shown_at.set(Some(now));
+        }
+    }
+
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
         Some(ChromeContribution {
             title: self.status_title.clone(),
-            b: Some(ButtonLabel::Live(String::from(KEEP_RAIL))),
+            back_verb: Some(KEEP_RAIL),
             x: Some(ButtonLabel::Inert),
             y: Some(ButtonLabel::Inert),
             ..ChromeContribution::default()
@@ -266,7 +274,7 @@ mod tests {
         let view = view(&Rc::new(Cell::new(0)));
         let contribution = view.chrome_contribution(&at(0)).unwrap();
         assert_eq!(view.activation().map(Verb::as_str), Some("forget"));
-        assert_eq!(contribution.b, Some(ButtonLabel::Live(String::from("keep"))));
+        assert_eq!(contribution.back_verb, Some("keep"));
         assert_eq!(view.button_word(), "Forget");
     }
 }

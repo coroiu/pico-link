@@ -757,6 +757,25 @@ mod tests {
     }
 
     #[test]
+    fn waking_the_display_restarts_the_confirm_dwell() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([6; 6], "Cans", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        show_confirm(&mut app);
+        // Long asleep, then the press that wakes and a quick second one.
+        app.tick(60_000_000);
+        app.handle_wake_input(&[NavIntent::Select]);
+        app.tick(60_100_000);
+        app.render();
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.poll_command(), None);
+        app.tick(60_400_000);
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.poll_command(), Some(Command::ForgetDevice { addr: [6; 6] }));
+    }
+
+    #[test]
     fn x_on_the_pair_new_row_does_nothing() {
         let mut app = App::new(240, 240);
         open_devices(&mut app); // no paired devices -- the sole row is "Pair new headphones"

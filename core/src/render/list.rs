@@ -213,11 +213,6 @@ const CHEVRON_TOP: i32 = 14;
 /// The scroll track's left edge, in from the row's right edge.
 const TRACK_INSET: i32 = 5;
 
-/// Line offset of the older block the wizard's step list still draws with.
-pub(crate) const fn name_top_offset() -> i32 {
-    3
-}
-
 /// Reconciles a list's scroll-top **row index** against a newly resolved
 /// selection — the "only scroll at the viewport edges" rule, replacing
 /// the retired `scroll_offset_for_selection`/

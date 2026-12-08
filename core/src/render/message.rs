@@ -22,7 +22,6 @@ use alloc::string::String;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    pixelcolor::Rgb565,
     prelude::{Point, Size},
     primitives::Rectangle,
 };
@@ -31,7 +30,7 @@ use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::paint_key::PaintKey;
 use super::text::{face, Anchor, Role};
-use super::theme::{ink, palette, Tone};
+use super::theme::{ink, Tone};
 use super::widget::Widget;
 
 /// Seed for [`MessageView::paint_key`] -- only needs to differ from other
@@ -65,19 +64,6 @@ impl MessageView {
     pub fn with_headline_tone(mut self, tone: Tone) -> Self {
         self.headline_tone = tone;
         self
-    }
-
-    /// [`Self::with_headline_tone`] for callers still holding a [`palette`]
-    /// colour: a status colour keeps its meaning, anything else is primary.
-    #[must_use]
-    pub fn with_headline_color(self, color: Rgb565) -> Self {
-        let tone = match color {
-            c if c == palette::STATUS_ERROR => Tone::Err,
-            c if c == palette::STATUS_WARNING => Tone::Warn,
-            c if c == palette::STATUS_SUCCESS => Tone::Ok,
-            _ => Tone::Primary,
-        };
-        self.with_headline_tone(tone)
     }
 
     #[must_use]
@@ -134,6 +120,7 @@ impl Widget for MessageView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::RgbColor;
     use crate::platform::Instant;
     use crate::render::FrameBuffer565;
@@ -158,7 +145,7 @@ mod tests {
 
     #[test]
     fn an_error_headline_draws_red_not_white() {
-        let pixels = render(&MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR));
+        let pixels = render(&MessageView::new("Sync error").with_headline_tone(Tone::Err));
         assert!(pixels.iter().any(|p| p.r() > 24 && p.g() < 32));
         assert!(!pixels.iter().any(|p| p.r() > 24 && p.g() > 48 && p.b() > 24));
     }
@@ -179,9 +166,9 @@ mod tests {
     }
 
     #[test]
-    fn paint_key_changes_when_the_headline_color_changes() {
+    fn paint_key_changes_when_the_headline_tone_changes() {
         let a = MessageView::new("Sync error");
-        let b = MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR);
+        let b = MessageView::new("Sync error").with_headline_tone(Tone::Err);
         assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
     }
 

@@ -30,6 +30,8 @@ use crate::input::NavIntent;
 use crate::panel::Button;
 use crate::platform::OutputRequest;
 
+use crate::platform::Instant;
+
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::list::ListItemKey;
@@ -219,10 +221,14 @@ pub struct ChromeContribution {
     /// inboard (left) of the volume with a 10 px gap. `None` draws nothing
     /// and reserves no width.
     pub battery: Option<BatteryChrome>,
-    /// B's rail word. Only `Navigator` decides whether B pops; where it does,
-    /// B reads "back" unless a live label here names what popping means
-    /// (a confirmation's "keep"). At the root it labels B's own action.
+    /// Overrides the screen's static B-button rail label, if set. **B's
+    /// text is always the constant "back"** — only `Navigator` (via
+    /// `Screen::render`'s `can_go_back` parameter) decides B's
+    /// *liveness*; nothing here or on `Screen` should author B's text.
     pub b: Option<ButtonLabel>,
+    /// A more exact word for "back" where B also does something on the way
+    /// out. Changes the text only, never whether B is live.
+    pub back_verb: Option<&'static str>,
     /// Overrides the screen's static X-button rail label, if set.
     pub x: Option<ButtonLabel>,
     /// Overrides the screen's static Y-button rail label, if set.
@@ -414,6 +420,11 @@ pub trait Widget {
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
         PaintPlan::whole(area, self.paint_key(ctx))
     }
+
+    /// The display has just been woken by input, at `now`. For widgets whose
+    /// input handling depends on how long they have been looked at. A wrapper
+    /// must forward it.
+    fn on_wake(&mut self, _now: Instant) {}
 
     /// Whether this widget can receive focus. Defaults to `false` (e.g.
     /// static labels, dividers).

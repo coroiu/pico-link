@@ -42,7 +42,7 @@ use u8g2_fonts::FontRenderer;
 
 use super::canvas::Canvas;
 use super::art_field::ArtField;
-use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
+use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, TileFrame, ART_KEY};
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
 use super::idle_bar::{bar_rect, plain_background, IDLE_BAR_ROWS};
@@ -285,10 +285,10 @@ impl IdleViewContent {
     /// Where this layout puts art on a `w`x`h` panel.
     fn art_placement(&self, w: u32, h: u32) -> Option<ArtPlacement> {
         match self.layout {
-            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top(), top_band: self.bar.is_some() } }),
+            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top(), top_band: self.bar.is_some() }, frame: TileFrame::SQUARE }),
             IdleLayout::Split => {
                 let tile = self.split_geometry(w, h).tile;
-                Some(ArtPlacement { x: tile.top_left.x as u32, y: tile.top_left.y as u32, w: tile.size.width, h: tile.size.height, keep: KeepProfile::Full })
+                Some(ArtPlacement { x: tile.top_left.x as u32, y: tile.top_left.y as u32, w: tile.size.width, h: tile.size.height, keep: KeepProfile::Full, frame: TileFrame::SQUARE })
             }
             IdleLayout::Text => None,
         }

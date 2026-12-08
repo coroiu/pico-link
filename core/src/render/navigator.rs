@@ -438,6 +438,11 @@ impl Navigator {
     pub fn sync_top(&mut self, ctx: &RenderCtx) {
         self.current_mut().sync(ctx);
     }
+
+    /// Passes a wake on to the top screen's widgets ([`Widget::on_wake`](super::widget::Widget::on_wake)).
+    pub fn wake_top(&mut self, now: crate::platform::Instant) {
+        self.current_mut().wake(now);
+    }
 }
 
 #[cfg(test)]

@@ -376,6 +376,8 @@ typedef struct {
         bd_addr_t addr;
         uint16_t cid;
         enum { PL_A2DP_ATT_NONE, PL_A2DP_ATT_IN_FLIGHT } phase;
+        // The last PL_CONNECT_STEP_* reached by this page.
+        uint32_t step;
     } attempt;
     uint32_t attempt_epoch;
     // `session_seq`: the seq owning whatever `a2dp_cid` is currently live.
@@ -3250,6 +3252,19 @@ static void pl_a2dp_emit_connect_step(uint32_t step, uint16_t cid, uint16_t seq)
     pl_bt_push_connect_step(step, seq);
 }
 
+// Reports `step` for the local attempt if it is further than the last one.
+static void pl_a2dp_advance_connect_step(uint32_t step) {
+    if (s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT && pl_connect_step_advance(&s_ctx.attempt.step, step)) {
+        pl_a2dp_emit_connect_step(step, s_ctx.attempt.cid, s_ctx.attempt.seq);
+    }
+}
+
+void pl_a2dp_on_authentication_started(const uint8_t *addr) {
+    if (memcmp(s_ctx.attempt.addr, addr, 6) == 0) {
+        pl_a2dp_advance_connect_step(PL_CONNECT_STEP_PAIRING);
+    }
+}
+
 static void pl_a2dp_emit_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t cid, uint16_t seq) {
     if (pl_a2dp_cid_is_cancelled(cid)) {
         s_ctx.events_suppressed++;
@@ -3362,6 +3377,9 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
         row->display_name, (unsigned long)s_ctx.format.sample_rate_hz, s_ctx.frame.pcm_frames_per_encoded_frame,
         s_ctx.frame.encoded_frame_bytes, (unsigned long)s_ctx.frame.nominal_bitrate_bps
     );
+    if (s_ctx.session_seq == s_ctx.attempt.seq) {
+        s_ctx.attempt.step = PL_CONNECT_STEP_NEGOTIATING_CODEC;
+    }
     pl_a2dp_emit_connect_step(PL_CONNECT_STEP_NEGOTIATING_CODEC, s_ctx.a2dp_cid, s_ctx.session_seq);
 
     // Bead pico-link-1v5: tells the Home hero which codec is now live and
@@ -3447,7 +3465,10 @@ static void pl_a2dp_establish_stream_now(const uint8_t *addr) {
     }
     // The out-param above just wrote the real avdtp cid for this attempt.
     s_ctx.attempt.cid = s_ctx.a2dp_cid;
-    pl_a2dp_emit_connect_step(PL_CONNECT_STEP_SETTING_UP_AUDIO, s_ctx.attempt.cid, s_ctx.attempt.seq);
+    // Only queued so far: paging, pairing and signaling are still to come.
+    // Also restarts the steps for the 0x0b retry.
+    s_ctx.attempt.step = PL_CONNECT_STEP_CONNECTING;
+    pl_a2dp_emit_connect_step(PL_CONNECT_STEP_CONNECTING, s_ctx.attempt.cid, s_ctx.attempt.seq);
 }
 
 // Bead pico-link-648: cancels any pending 0x0b retry. Safe to call even
@@ -3541,9 +3562,10 @@ bool pl_a2dp_adopt_in_flight(const uint8_t *addr, uint16_t seq) {
         s_ctx.session_seq = seq;
     }
     s_ctx.attempt.seq = seq;
-    pl_a2dp_emit_connect_step(
-        signaling_up ? PL_CONNECT_STEP_NEGOTIATING_CODEC : PL_CONNECT_STEP_SETTING_UP_AUDIO, s_ctx.attempt.cid, seq
-    );
+    // The new owner learns where the attempt already is. A pending 0x0b
+    // retry will page again, so it is back at the start.
+    uint32_t step = s_ctx.reconnect_retry_armed ? PL_CONNECT_STEP_CONNECTING : s_ctx.attempt.step;
+    pl_a2dp_emit_connect_step(step, s_ctx.attempt.cid, seq);
     return true;
 }
 
@@ -3797,6 +3819,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 break;
             }
             s_ctx.session_established = true;
+            if (s_ctx.session_seq != 0) {
+                pl_a2dp_advance_connect_step(PL_CONNECT_STEP_SETTING_UP_AUDIO);
+            }
             // Fresh discovery pass starting -- clear any capability bits
             // left over from a previous connection attempt.
             memset(&s_ctx.discovered, 0, sizeof(s_ctx.discovered));

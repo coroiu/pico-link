@@ -30,7 +30,7 @@ const FULL: u32 = 16;
 
 /// A rounded rectangle in 1/16 px, relative to the painted rect's top left.
 #[derive(Clone, Copy)]
-struct Shape {
+pub(super) struct Shape {
     x0: i32,
     y0: i32,
     x1: i32,
@@ -39,13 +39,13 @@ struct Shape {
 }
 
 impl Shape {
-    fn new(size: Size, radius_16: u16) -> Self {
+    pub(super) fn new(size: Size, radius_16: u16) -> Self {
         let (x1, y1) = (size.width as i32 * 16, size.height as i32 * 16);
         Self { x0: 0, y0: 0, x1, y1, r: i32::from(radius_16).min(x1 / 2).min(y1 / 2) }
     }
 
     /// The shape `by` inside this one.
-    fn inset(self, by: i32) -> Self {
+    pub(super) fn inset(self, by: i32) -> Self {
         Self { x0: self.x0 + by, y0: self.y0 + by, x1: self.x1 - by, y1: self.y1 - by, r: (self.r - by).max(0) }
     }
 
@@ -60,7 +60,7 @@ impl Shape {
 
     /// How many of pixel (`px`, `py`)'s samples are inside this shape and
     /// outside `hole`.
-    fn coverage(&self, px: i32, py: i32, hole: Option<&Shape>) -> u32 {
+    pub(super) fn coverage(&self, px: i32, py: i32, hole: Option<&Shape>) -> u32 {
         let mut n = 0;
         for j in 0..4 {
             for i in 0..4 {

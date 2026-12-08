@@ -1298,6 +1298,7 @@ impl App {
                 self.apply_volume_intent(intent);
             }
         }
+        self.navigator.wake_top(Instant::from_micros(self.now_us));
         self.mark_dirty();
     }
 

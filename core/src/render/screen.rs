@@ -19,6 +19,8 @@ use crate::app::ScreenId;
 use crate::input::NavIntent;
 use crate::panel::Button;
 
+use crate::platform::Instant;
+
 use super::backdrop::{Backdrop, Compositor};
 use super::canvas::Canvas;
 use super::chrome::ChromeLayout;
@@ -245,6 +247,13 @@ impl Screen {
         }
     }
 
+    /// Tells every widget the display was just woken ([`Widget::on_wake`]).
+    pub(super) fn wake(&mut self, now: Instant) {
+        for widget in &mut self.widgets {
+            widget.on_wake(now);
+        }
+    }
+
     /// Focuses the first focusable widget, if none is focused yet. Called
     /// when a screen is first pushed onto the stack. A no-op if focus was
     /// already established (which is how per-screen focus memory works:
@@ -381,20 +390,16 @@ impl Screen {
     /// [`ChromeContribution`] wins when it has an opinion (`Some(_)`,
     /// including `Some(Inert)`), otherwise this screen's static
     /// [`Screen::buttons`] label is used. **Never called for A** — see
-    /// [`Screen::resolve_a`]. B is further special-cased: its liveness is
-    /// `can_go_back` OR'd with [`Screen::widget_handles_back`], and its text
-    /// is [`BACK_LABEL`] unless the widget renames a popping B.
+    /// [`Screen::resolve_a`]. B is further special-cased: its text is
+    /// [`BACK_LABEL`] (or the widget's `back_verb`) and its liveness is `can_go_back` OR'd with
+    /// [`Screen::widget_handles_back`] rather than anything either the
+    /// widget or the screen authored for it.
     fn resolve_button(&self, button: Button, contribution: Option<&ChromeContribution>, can_go_back: bool) -> ButtonLabel {
         if button == Button::B {
             // "back" wherever there is somewhere to go back to; otherwise B
             // is free and a widget may name it (Home's voice toggle).
-            if can_go_back && !self.widget_handles_back() {
-                if let Some(label @ ButtonLabel::Live(_)) = contribution.and_then(|c| c.b.as_ref()) {
-                    return label.clone();
-                }
-            }
             if can_go_back || self.widget_handles_back() {
-                return ButtonLabel::Live(String::from(BACK_LABEL));
+                return ButtonLabel::Live(String::from(contribution.and_then(|c| c.back_verb).unwrap_or(BACK_LABEL)));
             }
             return contribution.and_then(|c| c.b.clone()).unwrap_or(ButtonLabel::Inert);
         }
