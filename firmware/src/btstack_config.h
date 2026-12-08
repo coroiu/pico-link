@@ -86,7 +86,7 @@
 // negotiation ahead of L3 adding the LDAC row. Bump it now, not when L3
 // lands, so this bead can be built and reasoned about against its real
 // target shape.
-#define MAX_NR_AVDTP_STREAM_ENDPOINTS 2
+#define MAX_NR_AVDTP_STREAM_ENDPOINTS 4
 #define MAX_NR_AVDTP_CONNECTIONS 1
 // pico-link-4v2.3 (T3), root-caused on hardware: raised from 1 -- one
 // `avrcp_connect()` to a SINGLE peer allocates TWO avrcp_connection_t

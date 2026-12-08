@@ -20,6 +20,8 @@ pl_codec_t *const PL_CODECS[] = {
     &pl_codec_sbc,
 };
 
+_Static_assert(sizeof(PL_CODECS) / sizeof(PL_CODECS[0]) <= PL_CODEC_ROWS_MAX, "raise PL_CODEC_ROWS_MAX");
+
 const size_t PL_CODEC_COUNT = sizeof(PL_CODECS) / sizeof(PL_CODECS[0]);
 
 pl_codec_t *pl_codec_table_find_by_id_in(pl_codec_t *const *table, size_t count, uint8_t codec_id) {
