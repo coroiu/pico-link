@@ -65,6 +65,9 @@
 #include "input.h"
 #include "media_keys.h"
 #include "ldac_bench.h"
+#ifdef PL_DIAG_APTX_BENCH
+#include "aptx_bench.h"
+#endif
 #include "panic_recorder.h"
 #include "persist.h"
 #include "pico_link_ui.h"
@@ -456,6 +459,10 @@ int main(void) {
     // once already during this bead's own measurement.
     pl_ldac_bench_run();
     pl_log("PL_DIAG_LDAC_BENCH: done, continuing normal boot\r\n");
+#endif
+
+#ifdef PL_DIAG_APTX_BENCH
+    pl_aptx_bench_run();
 #endif
 
     // --- The Rust UI ---
@@ -1251,6 +1258,9 @@ int main(void) {
         // ONLY, never an IRQ or the 0xC0 worker (see pl_log_ring.h's module
         // doc). Called every iteration, not rate-limited, so the ring stays
         // close to empty between report bursts.
+#ifdef PL_DIAG_APTX_BENCH
+        pl_aptx_bench_report();
+#endif
         pl_wdt_mark(PL_WDT_CP_LOG_DRAIN);
         uint64_t log_drain_start_us = time_us_64();
         pl_log_ring_drain();

@@ -70,7 +70,7 @@ fn b_enters_and_leaves_voice_and_is_ignored_while_switching() {
 fn b_on_the_menu_face_is_still_back() {
     let mut app = connected(320);
     report(&mut app, VoiceState::Off);
-    app.handle_input(vec![NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY]);
     press_b(&mut app);
     assert_eq!(app.poll_command(), None);
 }
@@ -79,7 +79,7 @@ fn b_on_the_menu_face_is_still_back() {
 fn a_back_that_lands_on_the_status_face_arms_the_guard() {
     let mut app = connected(320);
     report(&mut app, VoiceState::Off);
-    app.handle_input(vec![NavIntent::Select]); // menu face
+    app.handle_input(vec![NavIntent::ShortcutY]); // menu face
     press_b(&mut app); // lands on status at t = 10 s
 
     app.tick(10_700_000);
@@ -97,7 +97,7 @@ fn a_back_that_lands_on_the_status_face_arms_the_guard() {
 fn popping_a_pushed_screen_back_to_the_status_face_arms_the_guard() {
     let mut app = connected(320);
     report(&mut app, VoiceState::Off);
-    app.handle_input(vec![NavIntent::ShortcutY]); // device page from status
+    app.handle_input(vec![NavIntent::Select]); // Devices from status
     press_b(&mut app);
     assert!(app.is_at_home_root());
     app.tick(10_100_000);

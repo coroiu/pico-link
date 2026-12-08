@@ -45,13 +45,12 @@ fn main() {
     // Pins App's clock at t=0 first, so phase 2's own `started` (not under
     // test here, but exercised along the way) is deterministic.
     //
-    // Home status face -> menu face (Bluetooth pre-selected) -> Devices
+    // Home status face -> Devices
     // ("Scan for headphones" pre-selected) -> the wizard, straight into
     // phase 2 (Scanning) -- pico-link-4vb.2 deleted the old instructions
-    // phase 1, so this third `Select` now lands directly in Scanning
+    // phase 1, so the second `Select` now lands directly in Scanning
     // rather than needing a fourth one.
     app.tick(0);
-    app.handle_input(vec![NavIntent::Select]);
     app.handle_input(vec![NavIntent::Select]);
     app.handle_input(vec![NavIntent::Select]);
 

@@ -98,7 +98,7 @@ fn an_editor_without_the_row_keeps_a_stored_boost() {
     ready_presets(&mut app);
     let stored = Preset { mic_boost: MicBoost::Db6, ..new_effect_preset("Meetings") };
     app.handle_event(Event::PresetLoaded { id: 1, blob: stored.to_wire().to_vec() });
-    app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Select, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Select, NavIntent::Select]);
     assert_eq!(app.current_screen_title(), "Meetings");
     app.handle_input(vec![NavIntent::Right]);
     assert_eq!(last_saved(&mut app).expect("a crossfeed save").mic_boost, MicBoost::Db6);
@@ -177,7 +177,7 @@ fn connected(width: u32, name: &str) -> App {
 }
 
 fn open_first_effect(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Select, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Select, NavIntent::Select]);
 }
 
 #[test]

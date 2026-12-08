@@ -7467,7 +7467,7 @@ mod tests {
 
             ready_ui(ui);
             let open_new_effect_editor = [
-                PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // Home status -> menu face
+                PlIntent { tag: PlIntentTag::ShortcutY as u32, jump_by: 0 }, // Home status -> menu face
                 PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 },   // -> Effects row
                 PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // -> Effects list
                 PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // -> "New effect" -> editor

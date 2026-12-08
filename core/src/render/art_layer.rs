@@ -23,16 +23,17 @@
 #![allow(clippy::many_single_char_names)]
 
 use super::art_field::ArtField;
+use super::backdrop::{is_key, unkey, GroundRef, KEY_FIELD};
 use super::idle_art::cover_keep;
 use super::idle_view::IdleArt;
 
 /// Framebuffer value meaning "the art layer shows here". Meaningful inside the
 /// art rect, and outside it when the layer has a backdrop. No theme colour may
 /// equal it (unit-tested below).
-pub const ART_KEY: u16 = 0xF81F;
+pub const ART_KEY: u16 = KEY_FIELD;
 
 /// Side of the square, tiling dither threshold matrix.
-const DITHER_SIDE: usize = 8;
+pub(super) const DITHER_SIDE: usize = 8;
 
 /// Ordered-dither thresholds, uniformly spread over `0..=255`, row-major. Only
 /// this table and [`DITHER_SIDE`] define the pattern: to swap it (e.g. for a
@@ -50,7 +51,7 @@ const DITHER: [u8; DITHER_SIDE * DITHER_SIDE] = [
     252, 124, 220,  92, 244, 116, 212,  84,
 ];
 
-fn dither_row(y: u32) -> &'static [u8] {
+pub(super) fn dither_row(y: u32) -> &'static [u8] {
     let r = y as usize % DITHER_SIDE;
     &DITHER[r * DITHER_SIDE..(r + 1) * DITHER_SIDE]
 }
@@ -186,39 +187,10 @@ fn quantise(q: u32, shift: u32, bits: u32, threshold: u8) -> u32 {
 
 /// [`quantise`] for a value already at 11-bit precision.
 #[inline]
-fn quantise11(q: u32, bits: u32, threshold: u8) -> u32 {
+pub(super) fn quantise11(q: u32, bits: u32, threshold: u8) -> u32 {
     let frac = 11 - bits;
     let t = u32::from(threshold) >> (8 - frac);
     ((q + t) >> frac).min((1 << bits) - 1)
-}
-
-/// The field at columns `x0..x1` of panel row `y`, wherever `fb` (the whole
-/// row) holds [`ART_KEY`].
-#[inline]
-fn backdrop565(field: &ArtField, y: u32, x0: u32, x1: u32, fb: &mut [u16]) {
-    let thresholds = dither_row(y);
-    field.for_row(y, x0, x1, |x, [r, g, b]| {
-        let o = &mut fb[x as usize];
-        if *o == ART_KEY {
-            let t = thresholds[x as usize % DITHER_SIDE];
-            *o = ((quantise11(r, 5, t) << 11) | (quantise11(g, 6, t) << 5) | quantise11(b, 5, t)) as u16;
-        }
-    });
-}
-
-/// [`backdrop565`] into 3-byte panel pixels; `ui` and `out` are the whole row.
-#[inline]
-fn backdrop666(field: &ArtField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
-    let thresholds = dither_row(y);
-    field.for_row(y, x0, x1, |x, q| {
-        let x = x as usize;
-        if ui[x] == ART_KEY {
-            let t = thresholds[x % DITHER_SIDE];
-            for (o, c) in out[3 * x..3 * x + 3].iter_mut().zip(q) {
-                *o = (quantise11(c, 6, t) << 2) as u8;
-            }
-        }
-    });
 }
 
 #[inline]
@@ -250,7 +222,7 @@ fn pack666(q: [u32; 3], shift: u32, threshold: u8, out: &mut [u8]) {
 
 /// A UI pixel as the panel itself would store a 16-bit write.
 #[inline]
-fn expand666(p: u16, out: &mut [u8]) {
+pub(super) fn expand666(p: u16, out: &mut [u8]) {
     let (r, g, b) = split565(p);
     out[0] = (widen5(r) << 2) as u8;
     out[1] = (g << 2) as u8;
@@ -279,7 +251,7 @@ impl<'a> ArtLayer<'a> {
 
     /// The panel columns of row `y` that the art rect covers on a `width`-wide
     /// panel; empty (at the right edge) for a row it does not reach.
-    fn tile_columns(&self, y: u32, width: u32) -> (u32, u32) {
+    pub(super) fn tile_columns(&self, y: u32, width: u32) -> (u32, u32) {
         let p = self.placement;
         if y >= p.y && y < p.y + p.h && p.x + p.w <= width {
             (p.x, p.x + p.w)
@@ -298,13 +270,13 @@ impl<'a> ArtLayer<'a> {
     /// alone unless there is a backdrop, which replaces [`ART_KEY`] ones.
     pub(super) fn compose_565(&self, fb: &mut [u16], width: u32, y0: u32, y1: u32) {
         let p = self.placement;
-        if let Some(field) = self.backdrop {
+        if let Some(ground) = self.backdrop.map(GroundRef::Field) {
             for y in y0..y1 {
                 let start = y as usize * width as usize;
                 let Some(row) = fb.get_mut(start..start + width as usize) else { break };
                 let (a, b) = self.tile_columns(y, width);
-                backdrop565(field, y, 0, a, row);
-                backdrop565(field, y, b, width, row);
+                ground.resolve565(y, 0, a, row);
+                ground.resolve565(y, b, width, row);
             }
         }
         let (w, aw) = (width as usize, p.w as usize);
@@ -333,6 +305,32 @@ impl<'a> ArtLayer<'a> {
         }
     }
 
+    /// Writes the art into the [`ART_KEY`] pixels of `row` (the whole panel
+    /// row `y`) that lie inside the art rect.
+    pub(super) fn compose_keys565(&self, y: u32, row: &mut [u16]) {
+        let (a, b) = self.tile_columns(y, row.len() as u32);
+        if a == b {
+            return;
+        }
+        let p = self.placement;
+        let src = (y - p.y) as usize * p.w as usize;
+        let shift = p.keep.keep(y).shift();
+        let thresholds = dither_row(y);
+        for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
+            if *o != ART_KEY {
+                continue;
+            }
+            let q = match self.pixels {
+                ArtPixels::Rgb565(px) => {
+                    let (r, g, b) = split565(px[src + i]);
+                    [r << 3, g << 2, b << 3]
+                }
+                ArtPixels::Rgb888(px) => core::array::from_fn(|c| u32::from(px[3 * (src + i) + c])),
+            };
+            *o = unkey(pack565(q, shift, thresholds[(a as usize + i) % DITHER_SIDE]));
+        }
+    }
+
     /// Fills `rows` panel rows starting at `y0` as 3 bytes per pixel (R, G, B,
     /// six significant bits in D7..D2) from the framebuffer `fb` (`width`
     /// pixels per row): art where `fb` holds [`ART_KEY`] inside the art rect,
@@ -340,54 +338,78 @@ impl<'a> ArtLayer<'a> {
     /// otherwise. Returns the bytes written, or 0 if `out` is too
     /// small or the rows are not inside `fb`.
     pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
-        let p = self.placement;
-        let w = width as usize;
-        let len = (rows as usize).saturating_mul(w);
-        let start = (y0 as usize).saturating_mul(w);
-        let (Some(src), Some(out)) = (fb.get(start..start.saturating_add(len)), out.get_mut(..len.saturating_mul(3))) else {
-            return 0;
-        };
-        if len == 0 {
-            return 0;
-        }
-        for (row, (ui, out)) in src.chunks_exact(w).zip(out.chunks_exact_mut(3 * w)).enumerate() {
-            let y = y0 + row as u32;
-            for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
-                expand666(s, o);
-            }
-            if let Some(field) = self.backdrop {
-                let (a, b) = self.tile_columns(y, width);
-                backdrop666(field, y, 0, a, ui, out);
-                backdrop666(field, y, b, width, ui, out);
-            }
-            if y < p.y || y >= p.y + p.h || (p.x + p.w) as usize > w {
-                continue;
-            }
-            let (x, aw) = (p.x as usize, p.w as usize);
-            let art_at = (y - p.y) as usize * aw;
-            let shift = p.keep.keep(y).shift();
-            let thresholds = dither_row(y);
-            let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
-            match self.pixels {
-                ArtPixels::Rgb565(px) => {
-                    for (((&u, o), &t), &s) in columns.zip(&px[art_at..art_at + aw]) {
-                        if u == ART_KEY {
-                            let (r, g, b) = split565(s);
-                            pack666([widen5(r) << 2, g << 2, widen5(b) << 2], shift, t, o);
-                        }
-                    }
-                }
-                ArtPixels::Rgb888(px) => {
-                    for (((&u, o), &t), s) in columns.zip(px[3 * art_at..3 * (art_at + aw)].chunks_exact(3)) {
-                        if u == ART_KEY {
-                            pack666([s[0].into(), s[1].into(), s[2].into()], shift, t, o);
-                        }
-                    }
-                }
-            }
-        }
-        len * 3
+        rows666(self.backdrop.map(GroundRef::Field), Some(self), fb, width, y0, rows, out)
     }
+
+    /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
+    /// the art rect.
+    fn keys_to_art666(&self, y: u32, ui: &[u16], out: &mut [u8]) {
+        let p = self.placement;
+        let (a, b) = self.tile_columns(y, ui.len() as u32);
+        if a == b {
+            return;
+        }
+        let (x, aw) = (p.x as usize, p.w as usize);
+        let art_at = (y - p.y) as usize * aw;
+        let shift = p.keep.keep(y).shift();
+        let thresholds = dither_row(y);
+        let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
+        match self.pixels {
+            ArtPixels::Rgb565(px) => {
+                for (((&u, o), &t), &s) in columns.zip(&px[art_at..art_at + aw]) {
+                    if u == ART_KEY {
+                        let (r, g, b) = split565(s);
+                        pack666([widen5(r) << 2, g << 2, widen5(b) << 2], shift, t, o);
+                    }
+                }
+            }
+            ArtPixels::Rgb888(px) => {
+                for (((&u, o), &t), s) in columns.zip(px[3 * art_at..3 * (art_at + aw)].chunks_exact(3)) {
+                    if u == ART_KEY {
+                        pack666([s[0].into(), s[1].into(), s[2].into()], shift, t, o);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The 666 line compositor behind [`ArtLayer::compose_rows666`] and
+/// [`Compositor::compose_rows666`](super::backdrop::Compositor::compose_rows666):
+/// UI pixels expanded, key pixels resolved from `art` inside its rect and from
+/// `ground` otherwise.
+pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+    let w = width as usize;
+    let len = (rows as usize).saturating_mul(w);
+    let start = (y0 as usize).saturating_mul(w);
+    let (Some(src), Some(out)) = (fb.get(start..start.saturating_add(len)), out.get_mut(..len.saturating_mul(3))) else {
+        return 0;
+    };
+    if len == 0 {
+        return 0;
+    }
+    for (row, (ui, out)) in src.chunks_exact(w).zip(out.chunks_exact_mut(3 * w)).enumerate() {
+        let y = y0 + row as u32;
+        for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
+            expand666(s, o);
+        }
+        let (a, b) = art.map_or((width, width), |l| l.tile_columns(y, width));
+        if let Some(ground) = ground {
+            ground.resolve666(y, 0, a, ui, out);
+            ground.resolve666(y, b, width, ui, out);
+            // Inside the art rect, lift keys are still the ground's.
+            for x in a..b {
+                let u = ui[x as usize];
+                if u != ART_KEY && is_key(u) {
+                    ground.resolve666(y, x, x + 1, ui, out);
+                }
+            }
+        }
+        if let Some(art) = art {
+            art.keys_to_art666(y, ui, out);
+        }
+    }
+    len * 3
 }
 
 #[cfg(test)]
@@ -424,14 +446,14 @@ mod tests {
     }
 
     #[test]
-    fn no_theme_colour_is_the_key_colour() {
+    fn no_theme_colour_is_a_key_colour() {
         // Read the palette from the source so a newly added colour is covered.
         let src = include_str!("theme.rs");
         let mut seen = 0;
         for tail in src.split("Rgb565::new(").skip(1) {
             let mut n = tail.split(')').next().unwrap().split(',').map(|v| v.trim().parse::<u16>().expect("literal channel"));
             let (r, g, b) = (n.next().unwrap(), n.next().unwrap(), n.next().unwrap());
-            assert_ne!((r << 11) | (g << 5) | b, ART_KEY, "theme colour ({r}, {g}, {b}) collides with ART_KEY");
+            assert!(!is_key((r << 11) | (g << 5) | b), "theme colour ({r}, {g}, {b}) collides with a paint key");
             seen += 1;
         }
         assert!(seen >= 14, "palette not found in theme.rs ({seen})");

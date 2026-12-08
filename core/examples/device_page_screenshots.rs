@@ -55,8 +55,7 @@ fn upsert(addr: [u8; 6], name: &str, mru_seq: u32) -> Event {
 /// Home(1) -> Devices(2), same shape as `devices_screenshots.rs`'s own
 /// helper.
 fn open_devices(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
 }
 
 fn main() {

@@ -68,8 +68,7 @@ fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
 /// `start_scan` step any more; every call site below that used to call
 /// `start_scan(&mut app)` right after `open_wizard` had that line deleted.
 fn open_wizard(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
     app.handle_input(vec![NavIntent::Select]); // "Scan for headphones" row -> pushes the wizard, straight into Scanning
 }
 
