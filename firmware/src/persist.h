@@ -104,9 +104,9 @@ void pl_persist_init(void);
 // PL_PERSIST_STATUS_RECORD_CORRUPT means the marker was fine but the device
 // record's CRC16 failed (that ONE record is dropped, not the whole store);
 // PL_PERSIST_STATUS_VERSION_MISMATCH means the marker's schema version byte
-// doesn't match this firmware's (our own records are dropped, but BTstack's
-// link-key tags are UNTOUCHED -- separate tag namespace, nothing here ever
-// deletes a BT* tag); PL_PERSIST_STATUS_LOADED means a valid device record
+// doesn't match this firmware's (nothing is deleted; our device/preset
+// records are neither loaded nor written until a firmware that knows that
+// schema runs); PL_PERSIST_STATUS_LOADED means a valid device record
 // was found. Surfaced to the UI (via bt.c's PlEventTag::StoreLoaded) so a
 // reset store never renders identically to a healthy one that just has no
 // device yet.
@@ -531,7 +531,7 @@ typedef enum {
 // owns the wire format, same discipline as every PL:S:<i> value byte
 // above). Own version byte (PL_PERSIST_PRESET_VERSION in persist.c), own
 // slot count (PL_PERSIST_PRESET_SLOTS below) -- independent of
-// PL_PERSIST_DEVICE_SLOTS, and loaded/wiped alongside the device slots on a
+// PL_PERSIST_DEVICE_SLOTS, and loaded/frozen alongside the device slots on a
 // PL_PERSIST_SCHEMA_VERSION mismatch (both are "our own records", per this
 // header's module doc).
 #define PL_PERSIST_KIND_PRESET 0x50u // 'P'
@@ -640,7 +640,7 @@ void pl_persist_boot_preset_at(uint8_t index, uint16_t *out_id, uint8_t *out_blo
 // store's own load pass -- see persist.c's pl_persist_init for exactly what
 // this reflects (first-boot / loaded / a per-record CRC drop / a
 // PL_PERSIST_SCHEMA_VERSION mismatch, same statuses as the device store,
-// since presets are wiped alongside devices on a schema mismatch -- see
+// since presets are left unloaded alongside devices on a schema mismatch -- see
 // PL_PERSIST_KIND_PRESET's doc comment above).
 pl_persist_status_t pl_persist_preset_boot_status(void);
 
