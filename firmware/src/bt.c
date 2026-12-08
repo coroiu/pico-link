@@ -596,6 +596,7 @@ void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name
         link_key_type_t link_key_type;
         bd_addr_t key_addr;
         memcpy(key_addr, addr, 6);
+        pl_persist_get_codec_prefs(addr, &event.payload.paired_device_upserted.codec_id, &event.payload.paired_device_upserted.codecs);
         event.payload.paired_device_upserted.keyless = gap_get_link_key_for_bd_addr(key_addr, link_key, &link_key_type) ? 0 : 1;
     }
     memcpy(event.payload.paired_device_upserted.addr, addr, 6);
@@ -1352,6 +1353,8 @@ typedef enum {
     PL_BT_PENDING_CANCEL_CONNECT,
     // Bead pico-link-vu67.7: one ImportDevice ring entry (persist.c).
     PL_BT_PENDING_IMPORT_DEVICE,
+    // Drop and re-page the connected device (a codec change). `seq` applies.
+    PL_BT_PENDING_RECONNECT,
 } pl_bt_pending_tag_t;
 
 typedef struct {
@@ -1412,6 +1415,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
             return "IMPORT_DEVICE";
+        case PL_BT_PENDING_RECONNECT:
+            return "RECONNECT";
         default:
             return "?";
     }
@@ -1445,10 +1450,11 @@ static bool pl_bt_pending_push_seq(pl_bt_pending_tag_t tag, const uint8_t *addr,
         return false;
     }
     s_bt_pending[head].tag = tag;
-    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_FORGET_DEVICE || tag == PL_BT_PENDING_CANCEL_CONNECT) {
+    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_FORGET_DEVICE || tag == PL_BT_PENDING_CANCEL_CONNECT ||
+        tag == PL_BT_PENDING_RECONNECT) {
         memcpy(s_bt_pending[head].addr, addr, sizeof(bd_addr_t));
     }
-    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_CANCEL_CONNECT) {
+    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_CANCEL_CONNECT || tag == PL_BT_PENDING_RECONNECT) {
         s_bt_pending[head].seq = seq;
     }
     s_bt_pending_head = next_head;
@@ -1492,6 +1498,20 @@ static void pl_bt_switch_begin_wait(void) {
     pl_bt_disconnect_all_open_acl();
 }
 
+// Breaks whatever is up and pages `addr` once the radio is idle. A second
+// call while still waiting overwrites the target: last press wins.
+static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
+    memcpy(s_switch_target, addr, sizeof(bd_addr_t));
+    s_switch_target_seq = seq;
+    s_switch_has_target = true;
+    pl_log(
+        "BT: switch target=%02x:%02x:%02x:%02x:%02x:%02x seq=%u\r\n", addr[0], addr[1], addr[2], addr[3], addr[4],
+        addr[5], (unsigned)seq
+    );
+    pl_bt_push_connect_step(PL_CONNECT_STEP_DISCONNECTING, seq);
+    pl_bt_switch_begin_wait();
+}
+
 // Bead pico-link-sfw6, design sec 2: turns a Connect that arrives while the
 // radio is occupied into a break-before-make switch. Called from
 // pl_bt_pending_service's PL_BT_PENDING_CONNECT case below (run-loop/IRQ
@@ -1530,17 +1550,7 @@ static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
         }
         pl_a2dp_prepare_switch();
     }
-    // A second Connect while still waiting overwrites the target: last press
-    // wins.
-    memcpy(s_switch_target, addr, sizeof(bd_addr_t));
-    s_switch_target_seq = seq;
-    s_switch_has_target = true;
-    pl_log(
-        "BT: switch target=%02x:%02x:%02x:%02x:%02x:%02x seq=%u\r\n", addr[0], addr[1], addr[2], addr[3], addr[4],
-        addr[5], (unsigned)seq
-    );
-    pl_bt_push_connect_step(PL_CONNECT_STEP_DISCONNECTING, seq);
-    pl_bt_switch_begin_wait();
+    pl_bt_switch_to(addr, seq);
 }
 
 // Bead pico-link-drqr: the cancel half of the switch state machine. Run-loop/
@@ -1644,6 +1654,12 @@ static void pl_bt_pending_service(void) {
                     pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
                 }
                 pl_bt_cancel_scan_radio();
+                break;
+            case PL_BT_PENDING_RECONNECT:
+                if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
+                    pl_a2dp_prepare_switch();
+                }
+                pl_bt_switch_to(entry.addr, entry.seq);
                 break;
             case PL_BT_PENDING_CONNECT:
                 // Bead pico-link-sfw6: was a direct pl_a2dp_connect call --
@@ -2105,6 +2121,24 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             break;
         }
 
+        case PL_COMMAND_TAG_SET_DEVICE_CODEC: {
+            // Stage the pin (written within a heartbeat, long before a
+            // reconnect reaches negotiation); core asks for the reconnect.
+            const uint8_t *addr = command.payload.set_device_codec.addr;
+            uint8_t codec_id = command.payload.set_device_codec.codec_id;
+            uint16_t seq = command.payload.set_device_codec.seq;
+            pl_log(
+                "BT: PL_CMD_SET_DEVICE_CODEC %02x:%02x:%02x:%02x:%02x:%02x codec=%u seq=%u\r\n", addr[0], addr[1], addr[2],
+                addr[3], addr[4], addr[5], (unsigned)codec_id, (unsigned)seq
+            );
+            pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_CODEC_ID, codec_id, 0, 0);
+            if (seq != 0) {
+                pl_bt_push_link_state(PL_LINK_STATE_CONNECTING);
+                pl_bt_pending_push_seq(PL_BT_PENDING_RECONNECT, addr, seq);
+            }
+            break;
+        }
+
         case PL_COMMAND_TAG_SET_VOICE_MODE:
             // Never persisted: voice starts only from this or the console.
             pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u\r\n", (unsigned)command.payload.set_voice_mode.on);
@@ -2235,11 +2269,12 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             // no link key -- see persist.h's NAMED EXCEPTION note.
             const struct PlImportDevicePayload *p = &command.payload.import_device;
             pl_log(
-                "BT: PL_CMD_IMPORT_DEVICE %02x:%02x:%02x:%02x:%02x:%02x name_len=%u quality=%u preset_id=%u\r\n", p->addr[0],
-                p->addr[1], p->addr[2], p->addr[3], p->addr[4], p->addr[5], (unsigned)p->name_len, (unsigned)p->ldac_quality,
+                "BT: PL_CMD_IMPORT_DEVICE %02x:%02x:%02x:%02x:%02x:%02x name_len=%u codec=%u quality=%u preset_id=%u\r\n", p->addr[0],
+                p->addr[1], p->addr[2], p->addr[3], p->addr[4], p->addr[5], (unsigned)p->name_len, (unsigned)p->codec_id,
+                (unsigned)p->ldac_quality,
                 (unsigned)p->preset_id
             );
-            pl_persist_request_import_device(p->addr, p->name, p->name_len, p->ldac_quality, p->preset_id);
+            pl_persist_request_import_device(p->addr, p->name, p->name_len, p->codec_id, p->ldac_quality, p->preset_id);
             break;
         }
 

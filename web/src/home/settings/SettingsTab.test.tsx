@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsTab } from "./SettingsTab";
 import { ScreenCard } from "./ScreenCard";
+import { CodecCard } from "./CodecCard";
 import { FakeTransport } from "../../transport/fake";
 import { BackupController, createFlowStore } from "../../session/backupController";
 import { LibraryController } from "../../session/library";
@@ -280,5 +281,24 @@ describe("Screen brightness", () => {
     expect(screen.getByRole("button", { name: "100%" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "50%" }));
     await waitFor(() => expect(library.store.getSnapshot().snapshot?.brightness).toBe(50));
+  });
+});
+
+describe("Headphone codec", () => {
+  it("offers Automatic plus the supported codecs and sends a pick", async () => {
+    const device = { addr: "94:DB:56:54:7C:F2", presetId: 0, connected: true, name: "Cans", codecPin: 0, codecs: (1 << 1) | (1 << 4) };
+    const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [device] };
+    const session = new Session(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true, library }), { now: () => 0, visibilityDocument: undefined });
+    await session.start();
+    sessions.push(session);
+    const controller = new LibraryController(session, { opStatusPollMs: 0 });
+    controllers.push(controller);
+    controller.start();
+    await controller.refreshLibrary();
+    render(<CodecCard library={controller} devices={controller.store.getSnapshot().snapshot!.devices} />);
+    expect(screen.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "LDAC" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "aptX HD" }));
+    await waitFor(() => expect(controller.store.getSnapshot().snapshot?.devices[0].codecPin).toBe(4));
   });
 });

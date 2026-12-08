@@ -243,6 +243,7 @@ pub(crate) fn plan_import(bytes: &[u8], dest: &ImportDest<'_>) -> Result<ImportP
             let Some(cur) = dest.paired.iter().find(|p| p.addr == d.addr) else { return false };
             let name_same = d.name.is_empty() || d.name == cur.name;
             let q_same = d.ldac_quality == 0 || d.ldac_quality == cur.ldac_quality;
+            let codec_same = d.codec_id == 0 || d.codec_id == cur.codec_id;
             let preset_same = if d.preset_source_id == NO_PRESET_ID {
                 cur.preset_id == NO_PRESET_ID
             } else {
@@ -252,7 +253,7 @@ pub(crate) fn plan_import(bytes: &[u8], dest: &ImportDest<'_>) -> Result<ImportP
                     .and_then(|(_, p)| find_effect_by_name(dest.presets, &p.name))
                     .is_some_and(|id| id == cur.preset_id)
             };
-            !(name_same && q_same && preset_same)
+            !(name_same && q_same && codec_same && preset_same)
         })
         .count();
     let keyless = device_decision.iter().filter(|d| **d != DeviceDecision::UpdateBonded).count();
@@ -316,20 +317,21 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         } else {
             remap.iter().find(|(s, _)| *s == d.preset_source_id).map_or(NO_PRESET_ID, |(_, id)| *id)
         };
-        let (name, ldac_quality) = match paired.iter().find(|p| p.addr == d.addr) {
+        let (name, ldac_quality, codec_id) = match paired.iter().find(|p| p.addr == d.addr) {
             Some(cur) => {
                 // An empty name / never-chosen quality in the backup carries no
                 // information: keep what is here rather than erase it.
                 let name: String = if d.name.is_empty() { cur.name.clone() } else { d.name.clone() };
                 let q = if d.ldac_quality == 0 { cur.ldac_quality } else { d.ldac_quality };
-                if name == cur.name && q == cur.ldac_quality && preset_id == cur.preset_id {
+                let codec = if d.codec_id == 0 { cur.codec_id } else { d.codec_id };
+                if name == cur.name && q == cur.ldac_quality && codec == cur.codec_id && preset_id == cur.preset_id {
                     continue;
                 }
-                (name, q)
+                (name, q, codec)
             }
-            None => (d.name.clone(), d.ldac_quality),
+            None => (d.name.clone(), d.ldac_quality, d.codec_id),
         };
-        commands.push(Command::ImportDevice { addr: d.addr, name, ldac_quality, preset_id });
+        commands.push(Command::ImportDevice { addr: d.addr, name, codec_id, ldac_quality, preset_id });
         device_targets.push((d.addr, small(didx)));
         device_writes += 1;
     }
@@ -401,8 +403,8 @@ mod tests {
         let warm = presets.create(Preset::new("Warm"));
         presets.create(Preset::new("Bright"));
         let paired = vec![
-            PairedDevice { addr: addr(1), name: "XM5".to_string(), mru_seq: 3, ldac_quality: 1, preset_id: warm, bonded: true },
-            PairedDevice { addr: addr(2), name: "Buds".to_string(), mru_seq: 9, ldac_quality: 4, preset_id: 0, bonded: true },
+            PairedDevice { addr: addr(1), name: "XM5".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: warm, bonded: true },
+            PairedDevice { addr: addr(2), name: "Buds".to_string(), mru_seq: 9, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true },
         ];
         (presets, paired)
     }
@@ -447,14 +449,15 @@ mod tests {
     /// Simulates C echoing every command back into a destination model.
     fn echo(cmds: &[Command], paired: &mut Vec<PairedDevice>, seq: &mut u32) {
         for c in cmds {
-            if let Command::ImportDevice { addr, name, ldac_quality, preset_id } = c {
+            if let Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } = c {
                 if let Some(p) = paired.iter_mut().find(|p| p.addr == *addr) {
                     p.name.clone_from(name);
                     p.ldac_quality = *ldac_quality;
+                    p.codec_id = *codec_id;
                     p.preset_id = *preset_id;
                 } else {
                     *seq += 1;
-                    paired.push(PairedDevice { addr: *addr, name: name.clone(), mru_seq: *seq, ldac_quality: *ldac_quality, preset_id: *preset_id, bonded: false });
+                    paired.push(PairedDevice { addr: *addr, name: name.clone(), mru_seq: *seq, codec_id: *codec_id, codecs: 0, ldac_quality: *ldac_quality, preset_id: *preset_id, bonded: false });
                 }
             }
         }
@@ -491,8 +494,8 @@ mod tests {
         dp.update(7, changed);
         dp.load(8, Preset::new("Mine"));
         let dd = vec![
-            PairedDevice { addr: addr(1), name: "old".to_string(), mru_seq: 50, ldac_quality: 2, preset_id: 8, bonded: true },
-            PairedDevice { addr: addr(9), name: "Only here".to_string(), mru_seq: 60, ldac_quality: 3, preset_id: 8, bonded: true },
+            PairedDevice { addr: addr(1), name: "old".to_string(), mru_seq: 50, codec_id: 0, codecs: 0, ldac_quality: 2, preset_id: 8, bonded: true },
+            PairedDevice { addr: addr(9), name: "Only here".to_string(), mru_seq: 60, codec_id: 0, codecs: 0, ldac_quality: 3, preset_id: 8, bonded: true },
         ];
         let plan = plan_import(&bytes, &dest(settings_default(), &dp, &dd)).unwrap();
         assert_eq!((plan.effects_create, plan.effects_overwrite), (1, 1));
@@ -511,8 +514,8 @@ mod tests {
         // Commands: effects first, then devices oldest-mru first, references remapped.
         let kinds: Vec<_> = out.commands.iter().map(|c| matches!(c, Command::SavePreset { .. })).collect();
         assert_eq!(kinds, vec![true, true, false, false]);
-        assert_eq!(out.commands[2], Command::ImportDevice { addr: addr(1), name: "XM5".to_string(), ldac_quality: 1, preset_id: 7 });
-        assert_eq!(out.commands[3], Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), ldac_quality: 4, preset_id: 0 });
+        assert_eq!(out.commands[2], Command::ImportDevice { addr: addr(1), name: "XM5".to_string(), codec_id: 0, ldac_quality: 1, preset_id: 7 });
+        assert_eq!(out.commands[3], Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), codec_id: 0, ldac_quality: 4, preset_id: 0 });
         assert_eq!((out.effect_writes, out.device_writes), (2, 2));
         assert!(out.display.is_some() && out.cushion.is_some() && out.abr_floor.is_some() && out.np.is_some());
     }
@@ -574,10 +577,10 @@ mod tests {
         sd[1].ldac_quality = 0;
         let bytes = image(&sp, &sd);
         let mut dp = PresetStore::new();
-        let dd = vec![PairedDevice { addr: addr(2), name: "Named here".to_string(), mru_seq: 1, ldac_quality: 3, preset_id: 0, bonded: true }];
+        let dd = vec![PairedDevice { addr: addr(2), name: "Named here".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 3, preset_id: 0, bonded: true }];
         let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
         let out = apply_import(&plan, &settings_a(), &mut dp, &dd).unwrap();
-        assert!(!out.commands.contains(&Command::ImportDevice { addr: addr(2), name: String::new(), ldac_quality: 0, preset_id: 0 }));
+        assert!(!out.commands.contains(&Command::ImportDevice { addr: addr(2), name: String::new(), codec_id: 0, ldac_quality: 0, preset_id: 0 }));
         assert_eq!(out.device_writes, 1, "only device 1 is new; device 2 is unchanged after keep-rules");
     }
 
@@ -603,9 +606,9 @@ mod tests {
     #[test]
     fn plan_refuses_when_devices_will_not_fit_and_apply_rechecks_live_state() {
         let sp = PresetStore::new();
-        let sd: Vec<_> = (0..8).map(|n| PairedDevice { addr: addr(n), name: alloc::format!("S{n}"), mru_seq: u32::from(n), ldac_quality: 1, preset_id: 0, bonded: true }).collect();
+        let sd: Vec<_> = (0..8).map(|n| PairedDevice { addr: addr(n), name: alloc::format!("S{n}"), mru_seq: u32::from(n), codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: true }).collect();
         let bytes = image(&sp, &sd);
-        let dd = vec![PairedDevice { addr: addr(0xEE), name: "D".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: true }];
+        let dd = vec![PairedDevice { addr: addr(0xEE), name: "D".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: true }];
         let dp = PresetStore::new();
         assert_eq!(plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap_err(), ImportError::StoreFull { effects_over: 0, devices_over: 1 });
 
@@ -717,12 +720,12 @@ mod tests {
     #[test]
     fn decisions_distinguish_new_update_bonded_and_update_keyless() {
         let (sp, mut sd) = source();
-        sd.push(PairedDevice { addr: addr(3), name: "Third".to_string(), mru_seq: 5, ldac_quality: 2, preset_id: 0, bonded: true });
+        sd.push(PairedDevice { addr: addr(3), name: "Third".to_string(), mru_seq: 5, codec_id: 0, codecs: 0, ldac_quality: 2, preset_id: 0, bonded: true });
         let bytes = image(&sp, &sd);
         let dp = PresetStore::new();
         let dd = vec![
-            PairedDevice { addr: addr(1), name: "x".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: true },
-            PairedDevice { addr: addr(2), name: "y".to_string(), mru_seq: 2, ldac_quality: 1, preset_id: 0, bonded: false },
+            PairedDevice { addr: addr(1), name: "x".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: true },
+            PairedDevice { addr: addr(2), name: "y".to_string(), mru_seq: 2, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: false },
         ];
         let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
         // Image order is the encoder's: mru-ascending (addr1=3, addr3=5, addr2=9).
@@ -737,9 +740,9 @@ mod tests {
         let (sp, sd) = source();
         let bytes = image(&sp, &sd);
         let mut dp = PresetStore::new();
-        let dd = vec![PairedDevice { addr: addr(2), name: "old".to_string(), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: false }];
+        let dd = vec![PairedDevice { addr: addr(2), name: "old".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: false }];
         let plan = plan_import(&bytes, &dest(settings_a(), &dp, &dd)).unwrap();
         let out = apply_import(&plan, &settings_a(), &mut dp, &dd).unwrap();
-        assert!(out.commands.contains(&Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), ldac_quality: 4, preset_id: 0 }));
+        assert!(out.commands.contains(&Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), codec_id: 0, ldac_quality: 4, preset_id: 0 }));
     }
 }

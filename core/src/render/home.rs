@@ -791,7 +791,7 @@ mod tests {
     /// `addr` -- for tests that need a connected device.
     fn connected_home_view(addr: crate::app::DeviceAddr) -> HomeView {
         let mut model = BtModel { connected_addr: Some(addr), ..BtModel::default() };
-        model.paired.push(crate::app::PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(crate::app::PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         let model = Rc::new(RefCell::new(model));
         let home_face = Rc::new(RefCell::new(HomeFace::default()));
         let commands = Rc::new(RefCell::new(VecDeque::new()));
@@ -1032,6 +1032,8 @@ mod tests {
             addr,
             name: String::from("Cans"),
             mru_seq: 1,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 0,
             bonded: true,
@@ -1083,6 +1085,8 @@ mod tests {
             addr,
             name: String::from("Sony WH-1000XM5"),
             mru_seq: 1,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 1,
             bonded: true,

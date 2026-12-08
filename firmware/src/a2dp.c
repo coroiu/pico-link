@@ -482,6 +482,9 @@ typedef struct {
         // Most preferred row the remote offered; set at
         // CAPABILITIES_COMPLETE, read for "degraded".
         size_t first_offered_row;
+        // This headphone's stored codec pin, 0 = Automatic; also set at
+        // CAPABILITIES_COMPLETE.
+        uint8_t pinned_codec_id;
     } discovered;
 
     pl_a2dp_media_state_t state;
@@ -3291,6 +3294,10 @@ _Static_assert(PL_CODEC_ROWS_MAX <= MAX_NR_AVDTP_STREAM_ENDPOINTS, "one stream e
 
 // Degraded: a better codec than the live one was offered by the remote.
 static bool pl_a2dp_codec_degraded(void) {
+    // Getting the codec the user chose is not a downgrade.
+    if (s_ctx.codec != NULL && s_ctx.codec->codec_id == s_ctx.discovered.pinned_codec_id) {
+        return false;
+    }
     for (size_t i = 0; i <= s_ctx.discovered.first_offered_row && i < PL_CODEC_COUNT; i++) {
         if (PL_CODECS[i] == s_ctx.codec) {
             return false;
@@ -3912,9 +3919,19 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.discovered.first_offered_row = pl_codec_first_offered_row(
                 PL_CODECS, PL_CODEC_COUNT, s_ctx.discovered.vendor, AVDTP_CODEC_SBC, s_ctx.discovered.sbc_offered
             );
-            // Diagnostic builds may name one row to try first; the normal
-            // order follows. Step 0 of the walk is that row (or nothing).
-            pl_codec_t *forced = NULL;
+            uint8_t offered_mask = pl_codec_offered_mask(
+                PL_CODECS, PL_CODEC_COUNT, s_ctx.discovered.vendor, AVDTP_CODEC_SBC, s_ctx.discovered.sbc_offered
+            );
+            pl_persist_note_codecs(s_ctx.connect_addr, offered_mask);
+            uint8_t pin = PL_CODEC_ID_AUTOMATIC;
+            uint8_t unused_quality = 0;
+            pl_persist_get_device_settings(s_ctx.connect_addr, &pin, &unused_quality);
+            s_ctx.discovered.pinned_codec_id = pin;
+            pl_log("a2dp: codec choice pin=%u offered=0x%02x\r\n", (unsigned)pin, (unsigned)offered_mask);
+            // The pinned row is tried first; the normal order follows, so a
+            // pin the remote lacks falls back to Automatic. Step 0 of the
+            // walk is that row (or nothing).
+            pl_codec_t *forced = pl_codec_table_find_by_id(pin);
 #ifdef PL_DIAG_FORCE_CODEC_ID
             forced = pl_codec_table_find_by_id(PL_DIAG_FORCE_CODEC_ID);
             pl_log("a2dp: DIAG forced codec id=%u (%s)\r\n", (unsigned)PL_DIAG_FORCE_CODEC_ID,

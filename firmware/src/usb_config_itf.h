@@ -330,7 +330,9 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
      /* bead pico-link-3eic: SET_BRIGHTNESS. */ \
      (1u << 21) | \
      /* bead pico-link-1q4u.14: SET_VOICE_MODE (core rejects it where there is no voice). */ \
-     (1u << 22))
+     (1u << 22) | \
+     /* bead pico-link-2tc2.13: SET_DEVICE_CODEC. */ \
+     (1u << 23))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so

@@ -26,7 +26,7 @@ interface Golden {
   brightness: number | null;
   skipped_unknown: number;
   effects: { source_id: number; blob_hex: string }[];
-  devices: { addr: string; name: string; mru_seq: number; ldac_quality: number; preset_source_id: number; bonded_on_source: boolean }[];
+  devices: { addr: string; name: string; mru_seq: number; ldac_quality: number; preset_source_id: number; bonded_on_source: boolean; codec_id: number }[];
 }
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -47,7 +47,7 @@ function toGolden(img: BackupImage): Golden {
     brightness: img.brightness,
     skipped_unknown: img.skippedUnknown,
     effects: img.effects.map((e) => ({ source_id: e.sourceId, blob_hex: hex(e.blob) })),
-    devices: img.devices.map((d) => ({ addr: d.addr, name: d.name, mru_seq: d.mruSeq, ldac_quality: d.ldacQuality, preset_source_id: d.presetSourceId, bonded_on_source: d.bondedOnSource })),
+    devices: img.devices.map((d) => ({ addr: d.addr, name: d.name, mru_seq: d.mruSeq, ldac_quality: d.ldacQuality, preset_source_id: d.presetSourceId, bonded_on_source: d.bondedOnSource, codec_id: d.codecId })),
   };
 }
 

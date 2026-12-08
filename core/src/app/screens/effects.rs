@@ -1685,9 +1685,9 @@ mod tests {
         let mut presets = PresetStore::new();
         let id = presets.create(new_effect_preset("Relaxed"));
         let mut model = BtModel::default();
-        model.paired.push(PairedDevice { addr: [1; 6], name: String::from("A"), mru_seq: 1, ldac_quality: 0, preset_id: id, bonded: true });
-        model.paired.push(PairedDevice { addr: [2; 6], name: String::from("B"), mru_seq: 2, ldac_quality: 0, preset_id: id, bonded: true });
-        model.paired.push(PairedDevice { addr: [3; 6], name: String::from("C"), mru_seq: 3, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr: [1; 6], name: String::from("A"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true });
+        model.paired.push(PairedDevice { addr: [2; 6], name: String::from("B"), mru_seq: 2, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true });
+        model.paired.push(PairedDevice { addr: [3; 6], name: String::from("C"), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         let rows = effects_list_rows(&model, &presets);
         let relaxed_row = rows.iter().find(|r| r.label == "Relaxed").unwrap();
         assert_eq!(relaxed_row.value(), Some("2 devices"));
@@ -1987,7 +1987,7 @@ mod tests {
         let seq_for_test_16 = app.seed_connect_attempt_for_test([7; 6]);
         app.handle_event(Event::ConnectSucceeded { addr: [7; 6], degraded: false, seq: seq_for_test_16 });
         let _ = app.poll_command();
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 1, bonded: true }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 1, bonded: true }));
         app.handle_event(Event::CodecChanged(ConnectedCodec { addr: [7; 6], word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_event(Event::PresetLoaded { id: 1, blob: new_effect_preset("Relaxed").to_wire().to_vec() });
         app.handle_event(Event::PresetLoaded { id: 2, blob: new_effect_preset("Long session").to_wire().to_vec() });
@@ -2054,7 +2054,7 @@ mod tests {
         let seq_for_test_1030 = app.seed_connect_attempt_for_test(addr);
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1030 });
         let _ = app.poll_command();
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: id, bonded: true }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true }));
         app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Up]); // the menu's selection persisted from earlier in this test (Effects) -- force it back to Bluetooth (index 0)

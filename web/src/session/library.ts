@@ -27,9 +27,11 @@ import {
   encodePreviewRequest,
   encodeSaveEffectRequest,
   encodeSetBrightnessRequest,
+  encodeSetDeviceCodecRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_BRIGHTNESS,
+  HOST_OP_SET_DEVICE_CODEC,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -212,6 +214,18 @@ export class LibraryController {
   /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
   async setBrightness(percent: number): Promise<OpOutcome> {
     const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the firmware lets a headphone's codec be chosen. */
+  deviceCodecAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_DEVICE_CODEC);
+  }
+
+  /** Stores a headphone's codec (`0` = Automatic); the dongle reconnects it if that changes the live codec. */
+  async setDeviceCodec(addr: string, codecId: number): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_DEVICE_CODEC, (seq) => encodeSetDeviceCodecRequest(seq, addr, codecId));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
   }

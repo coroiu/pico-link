@@ -3,6 +3,7 @@ import type { BackupController } from "../../session/backupController";
 import type { LibraryController } from "../../session/library";
 import { BackupCard } from "./BackupCard";
 import { ScreenCard } from "./ScreenCard";
+import { CodecCard } from "./CodecCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
@@ -59,6 +60,11 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
       {library.brightnessAvailable() && snap?.brightness !== undefined ? (
         <div className="mb-4">
           <ScreenCard library={library} brightness={snap.brightness} />
+        </div>
+      ) : null}
+      {library.deviceCodecAvailable() && devices.some((d) => d.codecs || d.codecPin) ? (
+        <div className="mb-4">
+          <CodecCard library={library} devices={devices} />
         </div>
       ) : null}
       <h2 className="mb-3 text-lg font-semibold">{COPY.sectionTitle}</h2>

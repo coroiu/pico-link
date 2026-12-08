@@ -64,6 +64,7 @@
 //! [`encode_library_snapshot`] is a pure projection: same inputs (including
 //! `library_rev`), same bytes, every time.
 
+use super::codec_pref::CODEC_ID_MAX;
 use alloc::vec::Vec;
 
 use super::model::{PairedDevice, MAX_PAIRED_DEVICES};
@@ -174,6 +175,9 @@ pub(crate) struct DecodedDevice {
     pub(crate) addr: [u8; 6],
     pub(crate) preset_id: u16,
     pub(crate) connected: bool,
+    pub(crate) codec_pin: u8,
+    /// Same bit layout as [`PairedDevice::codecs`].
+    pub(crate) codecs: u8,
     pub(crate) name: alloc::string::String,
 }
 
@@ -261,12 +265,20 @@ pub(crate) fn encode_library_snapshot(presets: &PresetStore, paired: &[PairedDev
         if Some(device.addr) == connected_addr {
             device_flags |= DEVICE_FLAG_CONNECTED;
         }
+        device_flags |= device_codec_flags(device);
         buf[off + 8] = device_flags;
         write_fixed_str(&mut buf, off + 9, off + 10, DEVICE_NAME_CAP, &device.name);
         off += DEVICE_RECORD_LEN;
     }
 
     buf
+}
+
+/// Device flags bits1-3: the pinned codec id (0 = Automatic). Bits4-7: the
+/// offered set, bit4 = codec id 1 .. bit7 = id 4. Zero from older firmware.
+fn device_codec_flags(device: &PairedDevice) -> u8 {
+    let pin = if device.codec_id <= CODEC_ID_MAX { device.codec_id } else { 0 };
+    (pin << 1) | ((device.codecs & 0b1_1110) << 3)
 }
 
 /// Decodes a [`encode_library_snapshot`] payload. Returns `None` if
@@ -324,7 +336,11 @@ pub(crate) fn decode_library_snapshot(bytes: &[u8]) -> Option<LibrarySnapshot> {
         let preset_id = u16::from_le_bytes(bytes[off + 6..off + 8].try_into().ok()?);
         let device_flags = bytes[off + 8];
         let name = read_fixed_str(bytes, off + 9, off + 10, DEVICE_NAME_CAP);
-        devices.push(DecodedDevice { addr, preset_id, connected: device_flags & DEVICE_FLAG_CONNECTED != 0, name });
+        devices.push(DecodedDevice { addr, preset_id, connected: device_flags & DEVICE_FLAG_CONNECTED != 0,
+            codec_pin: (device_flags >> 1) & 0b111,
+            codecs: (device_flags >> 3) & 0b1_1110,
+            name,
+        });
         off += device_rec_len;
     }
 
@@ -391,8 +407,8 @@ mod tests {
         let presets = PresetStore::new();
         let seqs = BTreeMap::new();
         let paired = alloc::vec![
-            PairedDevice { addr: addr(0x01), name: "Buds A".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true },
-            PairedDevice { addr: addr(0x02), name: "Buds B".to_string(), mru_seq: 2, ldac_quality: 4, preset_id: 9, bonded: true },
+            PairedDevice { addr: addr(0x01), name: "Buds A".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true },
+            PairedDevice { addr: addr(0x02), name: "Buds B".to_string(), mru_seq: 2, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 9, bonded: true },
         ];
 
         let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0x02)), false, &seqs, 1);
@@ -410,7 +426,7 @@ mod tests {
         let presets = PresetStore::new();
         let seqs = BTreeMap::new();
         let long_name: alloc::string::String = "\u{20AC}".repeat(11); // 33 bytes, cap is 32.
-        let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }];
+        let paired = alloc::vec![PairedDevice { addr: addr(0x03), name: long_name, mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }];
 
         let bytes = encode_library_snapshot(&presets, &paired, None, false, &seqs, 1);
         let snap = decode_library_snapshot(&bytes).unwrap();
@@ -424,7 +440,7 @@ mod tests {
             presets.create(Preset::new(&alloc::format!("Effect {i}")));
         }
         let seqs = BTreeMap::new();
-        let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
+        let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
         assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN);
@@ -471,7 +487,7 @@ mod tests {
         let id = presets.create(Preset::new("Warm"));
         let mut seqs = BTreeMap::new();
         seqs.insert(id, 2u16);
-        let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: id, bonded: true }];
+        let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: id, bonded: true }];
 
         let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0xF2)), true, &seqs, 5);
 

@@ -15,13 +15,13 @@
     {"id": 8, "persisted_seq": 0, "preset_name": "Effect 7"}
   ],
   "devices": [
-    {"addr": "94:DB:56:54:7C:00", "preset_id": 0, "connected": false, "name": "Buds 0"},
-    {"addr": "94:DB:56:54:7C:01", "preset_id": 0, "connected": false, "name": "Buds 1"},
-    {"addr": "94:DB:56:54:7C:02", "preset_id": 0, "connected": false, "name": "Buds 2"},
-    {"addr": "94:DB:56:54:7C:03", "preset_id": 0, "connected": false, "name": "Buds 3"},
-    {"addr": "94:DB:56:54:7C:04", "preset_id": 0, "connected": false, "name": "Buds 4"},
-    {"addr": "94:DB:56:54:7C:05", "preset_id": 0, "connected": false, "name": "Buds 5"},
-    {"addr": "94:DB:56:54:7C:06", "preset_id": 0, "connected": false, "name": "Buds 6"},
-    {"addr": "94:DB:56:54:7C:07", "preset_id": 0, "connected": false, "name": "Buds 7"}
+    {"addr": "94:DB:56:54:7C:00", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 0"},
+    {"addr": "94:DB:56:54:7C:01", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 1"},
+    {"addr": "94:DB:56:54:7C:02", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 2"},
+    {"addr": "94:DB:56:54:7C:03", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 3"},
+    {"addr": "94:DB:56:54:7C:04", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 4"},
+    {"addr": "94:DB:56:54:7C:05", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 5"},
+    {"addr": "94:DB:56:54:7C:06", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 6"},
+    {"addr": "94:DB:56:54:7C:07", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds 7"}
   ]
 }

@@ -177,7 +177,7 @@ mod tests {
         let mut app = App::new(240, 240);
         app.tick(0);
         for (addr, name, mru) in [(A, "Headphones", 2), (B, "Other", 1)] {
-            app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: name.into(), mru_seq: mru, ldac_quality: 0, preset_id: 0, bonded: true }));
+            app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: name.into(), mru_seq: mru, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
         }
         app
     }
@@ -379,7 +379,7 @@ mod tests {
     }
 
     fn make_keyless(app: &mut App, addr: DeviceAddr, mru: u32) {
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: "Keyless".into(), mru_seq: mru, ldac_quality: 0, preset_id: 0, bonded: false }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: "Keyless".into(), mru_seq: mru, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: false }));
     }
 
     #[test]

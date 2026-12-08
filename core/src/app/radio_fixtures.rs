@@ -289,7 +289,7 @@ fn emit_radio_paired_full_and_store_ready() {
     for i in 0..super::model::MAX_PAIRED_DEVICES {
         #[allow(clippy::cast_possible_truncation)]
         let last_byte = i as u8;
-        model.paired.push(PairedDevice { addr: addr(last_byte), name: std::format!("Buds {i}"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr: addr(last_byte), name: std::format!("Buds {i}"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
     }
     emit_radio_fixture("paired-full-and-store-ready", &model, false, 9);
 }
