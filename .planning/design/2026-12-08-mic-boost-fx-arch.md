@@ -12,7 +12,7 @@ the wire, the seam to C, the limiter, and the step split.
 | Which bits | Blob **v3**: v2 layout, but bytes 18-19 become `preamp_mic u16 LE` = 13-bit signed preamp cdB (bits 0-12) + mic boost step (bits 13-15) |
 | Version written | **The lowest version that can represent the preset**: boost Off writes v2 byte-identical to today; boost > Off writes v3 |
 | Older firmware reading v3 | Degrades to ryw.12's empty/locked/name-kept preset. Only presets that actually use the boost are affected |
-| Strict host/backup input | Accept v2 (boost Off) and v3. Reject step > 4 and an out-of-13-bit preamp |
+| Strict host/backup input | Accept v2 (boost Off) and v3. Reject step > 6 and an out-of-13-bit preamp |
 | How it reaches C | A **sibling pull** `pl_ui_take_mic_gain(ui, float *out)`, not a `PlDspProgram` field. Rust sends linear gain; `1.0f` exactly means Off |
 | Limiter | In `voice.c mic_out`, float, per-frame, no added latency, ceiling -1 dBFS, release about 30 dB/s. Cost about 0.1% of core0 |
 | Off path | Skips the gain loop entirely, so it is bit-exact. This is the A/B arm |
@@ -37,16 +37,17 @@ gain this way (`preset.rs:186-190`), so v3 reuses those helpers:
 v3 bytes 18-19, u16 LE "preamp_mic":
   bits 0-12   preamp cdB, 13-bit two's complement, symmetric ±4095
               (only read when flags.preamp_explicit, as in v2)
-  bits 13-15  mic boost step: 0 Off, 1 +3, 2 +6, 3 +9, 4 +12 dB; 5-7 reserved
+  bits 13-15  mic boost step: 0 Off, 1 +3, 2 +6, 3 +9, 4 +12, 5 +15, 6 +18 dB; 7 reserved
 ```
 
 Everything else is v2 byte for byte. In Rust it is a `MicBoost` enum
-(`Off/Db3/Db6/Db9/Db12`, with `from_wire` clamping like `CrossfeedLevel`) and a
+(`Off/Db3/Db6/Db9/Db12/Db15/Db18`, with `from_wire` clamping like `CrossfeedLevel`) and a
 new `Preset::mic_boost` field. `Preset::new` and every v1/v2 decode default it
 to `Off`.
 
 **Store the step, not dB.** The ladder is a UX choice, and the step keeps 3 bits
-enough. Values 5-7 leave room for one more rung (+15) without a new version.
+enough. +15 and +18 were added to it (2026-12-08, after +12 tested clean on
+hardware) without a new version.
 
 ### 1.1 Write the lowest version (this is the load-bearing choice)
 
@@ -79,20 +80,20 @@ Rejected alternatives:
   consistent in backup. Rejected as seam-blurring.
 
 **Named debt:** after v3 the blob has **no slack left** (only the reserved
-boost steps 5-7). The next effect field means `BLOB_LEN` growth across
+boost step 7). The next effect field means `BLOB_LEN` growth across
 persist, backup, host-op and web. Record that in the INDEX entry so nobody tries
 another bit-steal.
 
 ### 1.2 Readers
 
-- **Tolerant `from_wire` (flash/echo):** v1, v2 and v3 dispatch. Step > 4 clamps
-  to `Db12`. Unknown versions still go to `from_wire_unknown`.
+- **Tolerant `from_wire` (flash/echo):** v1, v2 and v3 dispatch. Step 7 clamps
+  to `Db18`. Unknown versions still go to `from_wire_unknown`.
 - **Strict `from_wire_checked` (host SAVE/PREVIEW, backup import, web):** accept
   **v2 and v3**. v2 must stay accepted, for two reasons:
   - backup images taken before this ships are all v2;
   - a cached older web app sends v2.
   Add two errors:
-  - `MicBoostOutOfRange { step }` for a v3 step > 4;
+  - `MicBoostOutOfRange { step }` for a v3 step > 6;
   - `PreampOutOfRange { cdb }` for a v2 explicit preamp outside ±4095.
 
   The second one stops a v2 blob from being silently truncated when it is
@@ -164,8 +165,8 @@ Rust:
   The debug override yields `Off`.
 - Live preview in the editor and from the web therefore works on the mic with no
   extra code.
-- `MicBoost::linear()` comes from a 5-entry const table:
-  `1.0, 1.4125375, 1.9952623, 2.8183829, 3.9810717`.
+- `MicBoost::linear()` comes from a 7-entry const table:
+  `1.0, 1.4125375, 1.9952623, 2.8183829, 3.9810717, 5.623413, 7.943282`.
   It is not `powf`, and `Off` is exactly `1.0`.
 
 ui-ffi:

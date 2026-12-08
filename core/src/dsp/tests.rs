@@ -686,7 +686,7 @@ fn a_boosted_preset_writes_the_v3_golden() {
 
 #[test]
 fn v3_round_trips_every_step_and_preamp_extreme() {
-    for boost in [MicBoost::Db3, MicBoost::Db6, MicBoost::Db9, MicBoost::Db12] {
+    for boost in [MicBoost::Db3, MicBoost::Db6, MicBoost::Db9, MicBoost::Db12, MicBoost::Db15, MicBoost::Db18] {
         for preamp in [Preamp::Auto, Preamp::Explicit(-3000), Preamp::Explicit(0), Preamp::Explicit(600), Preamp::Explicit(-4095), Preamp::Explicit(4095)] {
             let preset = Preset { mic_boost: boost, preamp, ..golden_preset() };
             assert_eq!(Preset::from_wire(&preset.to_wire()), preset);
@@ -710,10 +710,10 @@ fn an_older_reader_sees_a_locked_foreign_preset_with_its_name() {
 
 #[test]
 fn a_reserved_boost_step_is_rejected_strictly_and_clamped_tolerantly() {
-    let mut blob = Preset { mic_boost: MicBoost::Db12, ..golden_preset() }.to_wire();
-    blob[19] = (blob[19] & 0x1F) | (5 << 5);
-    assert_eq!(Preset::from_wire_checked(&blob), Err(PresetBlobError::MicBoostOutOfRange { step: 5 }));
-    assert_eq!(Preset::from_wire(&blob).mic_boost, MicBoost::Db12);
+    let mut blob = Preset { mic_boost: MicBoost::Db18, ..golden_preset() }.to_wire();
+    blob[19] = (blob[19] & 0x1F) | (7 << 5);
+    assert_eq!(Preset::from_wire_checked(&blob), Err(PresetBlobError::MicBoostOutOfRange { step: 7 }));
+    assert_eq!(Preset::from_wire(&blob).mic_boost, MicBoost::Db18);
 }
 
 #[test]
@@ -731,7 +731,7 @@ fn strict_decode_rejects_an_explicit_preamp_outside_13_bits() {
 #[test]
 fn mic_boost_linear_gains_match_their_db_and_off_is_exactly_unity() {
     assert_eq!(MicBoost::Off.linear().to_bits(), 1.0f32.to_bits());
-    for (boost, db) in [(MicBoost::Db3, 3.0f32), (MicBoost::Db6, 6.0), (MicBoost::Db9, 9.0), (MicBoost::Db12, 12.0)] {
+    for (boost, db) in [(MicBoost::Db3, 3.0f32), (MicBoost::Db6, 6.0), (MicBoost::Db9, 9.0), (MicBoost::Db12, 12.0), (MicBoost::Db15, 15.0), (MicBoost::Db18, 18.0)] {
         assert!((20.0 * libm::log10f(boost.linear()) - db).abs() < 1e-4, "{boost:?}");
     }
 }

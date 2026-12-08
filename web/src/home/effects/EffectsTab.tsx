@@ -32,6 +32,8 @@ const MIC_BOOST_OPTIONS: { step: MicBoost; label: string }[] = [
   { step: 2, label: "+6" },
   { step: 3, label: "+9" },
   { step: 4, label: "+12" },
+  { step: 5, label: "+15" },
+  { step: 6, label: "+18" },
 ];
 
 const DEFAULT_BANDS: Band[] = [
@@ -543,7 +545,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
               {micBoostOk ? (
                 <div className="rounded-md border border-border bg-card p-3" data-testid="mic-boost">
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Mic boost</h3>
-                  <div className="flex gap-1" role="group" aria-label="Mic boost">
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Mic boost">
                     {MIC_BOOST_OPTIONS.map((opt) => (
                       <Button key={opt.step} type="button" size="sm" variant={(draft.micBoost ?? 0) === opt.step ? "default" : "outline"} aria-pressed={(draft.micBoost ?? 0) === opt.step} onClick={() => patchDraft({ micBoost: opt.step })}>
                         {opt.label}

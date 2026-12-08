@@ -216,7 +216,8 @@ static void fill(int16_t *x, size_t n, int16_t v) {
     for (size_t i = 0; i < n; i++) x[i] = v;
 }
 
-static const float BOOSTS[] = {1.0f, 1.4125375f, 1.9952623f, 2.8183829f, 3.9810717f};
+static const float BOOSTS[] = {1.0f, 1.4125375f, 1.9952623f, 2.8183829f, 3.9810717f,
+                              5.6234133f, 7.9432823f};
 
 static void test_limiter_off_is_bit_exact(void) {
     pl_voice_limiter_t l;
@@ -249,7 +250,7 @@ static void test_limiter_ceiling(void) {
     int32_t worst = 0;
     srand(1);
     for (int f = 0; f < 200000; f++) {
-        if (rand() % 20 == 0) target = BOOSTS[rand() % 5];
+        if (rand() % 20 == 0) target = BOOSTS[rand() % 7];
         size_t n = rand() % 4 == 0 ? (size_t)(rand() % 120) + 1u : 120u;
         int32_t amp = rand() % 3 == 0 ? 32767 : rand() % 3000;
         for (size_t i = 0; i < n; i++) in[i] = (int16_t)(rand() % (2 * amp + 1) - amp);
@@ -310,6 +311,21 @@ static void test_limiter_steps_and_release(void) {
     CHECK(out[0] == 3981 && out[119] < 1450 && l.gain == BOOSTS[1]);
 }
 
+// The top rung, +18 dB: full-scale input of either sign stays at the ceiling.
+static void test_limiter_ceiling_at_top_step(void) {
+    pl_voice_limiter_t l;
+    pl_voice_limiter_init(&l);
+    int16_t in[120], out[120];
+    fill(in, 120, 1000);
+    for (int f = 0; f < 200; f++) CHECK(pl_voice_limiter_run(&l, BOOSTS[6], in, 120, out));
+    CHECK(out[119] == 7943); // settled at +18 dB
+    for (int f = 0; f < 4; f++) {
+        fill(in, 120, f % 2 ? INT16_MIN : INT16_MAX);
+        CHECK(pl_voice_limiter_run(&l, BOOSTS[6], in, 120, out));
+        CHECK(peak_abs(out, 120) <= PL_VOICE_LIM_CEILING && l.at_ceiling);
+    }
+}
+
 static void test_limiter_flag(void) {
     pl_voice_limiter_t l;
     pl_voice_limiter_init(&l);
@@ -336,6 +352,7 @@ int main(void) {
     test_limiter_off_is_bit_exact();
     test_limiter_ceiling();
     test_limiter_steps_and_release();
+    test_limiter_ceiling_at_top_step();
     test_limiter_flag();
     test_down_response();
     test_down_downmix();

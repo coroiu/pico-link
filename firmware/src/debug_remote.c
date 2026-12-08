@@ -436,12 +436,12 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     if (strcmp(arg, "AUTO") == 0) {
                         pl_voice_debug_force_mic_gain(0.0f);
                         pl_log("debug-remote: MIC BOOST AUTO -> UI's value\r\n");
-                    } else if (end != arg && *end == '\0' && db >= 0 && db <= 12) {
+                    } else if (end != arg && *end == '\0' && db >= 0 && db <= 18) {
                         // 0 must be exactly 1.0f: the bit-exact path.
                         pl_voice_debug_force_mic_gain(db == 0 ? 1.0f : powf(10.0f, (float)db / 20.0f));
                         pl_log("debug-remote: MIC BOOST %ld -> forced\r\n", db);
                     } else {
-                        pl_log("debug-remote: MIC BOOST requires 0..12 or AUTO\r\n");
+                        pl_log("debug-remote: MIC BOOST requires 0..18 or AUTO\r\n");
                     }
 #endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
