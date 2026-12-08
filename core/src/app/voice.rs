@@ -89,6 +89,13 @@ impl VoiceState {
         matches!(self, VoiceState::On(_) | VoiceState::Stopping)
     }
 
+    /// This board has a voice path at all (the firmware has said something
+    /// other than "no voice on this board").
+    #[must_use]
+    pub const fn board_has_voice(self) -> bool {
+        !matches!(self, VoiceState::Unavailable(VoiceUnavailable::Board))
+    }
+
     /// What a press of B would ask for; `None` while B is not offered.
     #[must_use]
     pub const fn toggle_target(self) -> Option<bool> {
@@ -127,6 +134,31 @@ pub struct MicLevelSample {
     pub received_at: Instant,
     pub(crate) attack_peak: u8,
     pub(crate) attack_peak_at: Instant,
+    /// The loudest sample in the current and previous half-second windows.
+    window_peak: u8,
+    previous_peak: u8,
+    window_start: Instant,
+}
+
+const MIC_PEAK_WINDOW: Duration = Duration::from_millis(500);
+
+impl MicLevelSample {
+    /// The peak over the last half to whole second.
+    #[must_use]
+    pub fn recent_peak(self) -> u8 {
+        self.window_peak.max(self.previous_peak)
+    }
+
+    /// `(window_peak, previous_peak, window_start)` after one more reading.
+    fn next_window(last: Option<Self>, peak: u8, now: Instant) -> (u8, u8, Instant) {
+        let Some(last) = last else { return (peak, 0, now) };
+        let age = now.saturating_duration_since(last.window_start);
+        if age < MIC_PEAK_WINDOW {
+            (last.window_peak.max(peak), last.previous_peak, last.window_start)
+        } else {
+            (peak, if age < MIC_PEAK_WINDOW * 2 { last.window_peak } else { 0 }, now)
+        }
+    }
 }
 
 /// B on Home's status face. Applies the back-mash guard, then moves to
@@ -234,7 +266,8 @@ impl App {
             let (anchor, anchor_at) = model.mic_level.map_or((0, now), |s| (s.attack_peak, s.attack_peak_at));
             let (attack_peak, attack_peak_at) =
                 if peak >= decay_peak(anchor, now.saturating_duration_since(anchor_at)) { (peak, now) } else { (anchor, anchor_at) };
-            model.mic_level = Some(MicLevelSample { received_at: now, attack_peak, attack_peak_at });
+            let (window_peak, previous_peak, window_start) = MicLevelSample::next_window(model.mic_level, peak, now);
+            model.mic_level = Some(MicLevelSample { received_at: now, attack_peak, attack_peak_at, window_peak, previous_peak, window_start });
             model.mic_limiting = limiting;
         }
         self.mark_model_changed();

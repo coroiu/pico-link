@@ -165,7 +165,7 @@ def get_info(dev) -> bytes:
 
 def decode_info(buf: bytes) -> dict:
     if len(buf) < 51:
-        raise ToolError(f"GET_INFO returned {len(buf)} bytes (expected 51 or 53)")
+        raise ToolError(f"GET_INFO returned {len(buf)} bytes (expected at least 51)")
     info_ver = buf[0]
     op_mask = struct.unpack("<I", buf[45:49])[0]
     out = {"info_ver": info_ver, "op_mask": op_mask, "version": buf[9:9 + buf[8]].decode("utf-8", "replace")}

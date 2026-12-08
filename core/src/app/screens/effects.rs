@@ -22,7 +22,7 @@ use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
 use crate::dsp::preset::{nearest_q_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, Preamp, Q_TABLE};
-use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB};
+use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
 use crate::render::theme::{font, palette};
 use crate::render::{
@@ -367,6 +367,34 @@ const ROW_NAME: ListItemKey = ListItemKey::from_u64(6);
 /// makes it a structural no-op with no extra gating code (see this
 /// function's own doc comment).
 const ROW_PREAMP: ListItemKey = ListItemKey::from_u64(7);
+/// MIC BOOST, in both editors; only on a board with voice.
+const ROW_MIC_BOOST: ListItemKey = ListItemKey::from_u64(8);
+
+fn mic_boost_word(boost: MicBoost) -> &'static str {
+    match boost {
+        MicBoost::Off => "Off",
+        MicBoost::Db3 => "+3 dB",
+        MicBoost::Db6 => "+6 dB",
+        MicBoost::Db9 => "+9 dB",
+        MicBoost::Db12 => "+12 dB",
+        MicBoost::Db15 => "+15 dB",
+        MicBoost::Db18 => "+18 dB",
+    }
+}
+
+/// One rung up or down, clamped at both ends.
+fn step_mic_boost(boost: MicBoost, dir: Step) -> MicBoost {
+    let step = boost.to_wire();
+    match dir {
+        Step::Prev => MicBoost::from_wire(step.saturating_sub(1)),
+        Step::Next => MicBoost::from_wire(step + 1),
+    }
+}
+
+fn mic_boost_row(boost: MicBoost) -> FieldRow {
+    let bounds = StepBounds { prev: boost != MicBoost::Off, next: boost != MicBoost::Db18 };
+    FieldRow::value_row("MIC BOOST", mic_boost_word(boost), bounds).with_key(ROW_MIC_BOOST)
+}
 
 /// One locked band row's identity key -- `100 + index` keeps every band
 /// row's key distinct from [`ROW_CROSSFEED`]/[`ROW_PREAMP`]/every hand-
@@ -513,7 +541,7 @@ fn format_band_value(band: &Band, degrade: BandRowDegrade) -> String {
 /// row, then one read-only row per band in FILE order. Deliberately NO
 /// NAME row -- design sec 4: "the canned cycle would destroy a
 /// computer-chosen name; rename = re-import."
-fn locked_editor_rows(state: &EditorState) -> Vec<FieldRow> {
+fn locked_editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     // A foreign preset (a blob this build cannot represent) is read-only
     // throughout.
     let mut rows = vec![if state.draft.foreign {
@@ -538,22 +566,32 @@ fn locked_editor_rows(state: &EditorState) -> Vec<FieldRow> {
         }
         rows.push(row);
     }
+    // Locking protects the imported EQ curve; the mic is not part of it.
+    if mic_row && !state.draft.foreign {
+        rows.push(mic_boost_row(state.draft.mic_boost));
+    }
     rows
 }
 
-fn editor_rows(state: &EditorState) -> Vec<FieldRow> {
+/// `mic_row` is whether this board has voice at all. The field itself is
+/// kept and saved either way.
+fn editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     if state.draft.eq_locked {
-        return locked_editor_rows(state);
+        return locked_editor_rows(state, mic_row);
     }
     let band = state.draft.bands.get(state.band_index).copied().unwrap_or_else(|| band_default(state.band_index.min(BAND_COUNT - 1)));
-    vec![
+    let mut rows = vec![
         FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
         FieldRow::value_row("BAND", band_label(state.band_index, band.kind), band_index_bounds(state.band_index)).with_key(ROW_BAND),
         FieldRow::value_row("FREQ", format_freq(band.freq_half_hz), freq_bounds(band.freq_half_hz)).with_key(ROW_FREQ),
         FieldRow::value_row("GAIN", format_gain_db(band.gain_cdb), gain_bounds(band.gain_cdb)).with_key(ROW_GAIN),
         FieldRow::value_row("Q", format_q(band.q_milli), q_bounds(band.q_milli)).with_key(ROW_Q),
-        FieldRow::value_row("NAME", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME),
-    ]
+    ];
+    if mic_row {
+        rows.push(mic_boost_row(state.draft.mic_boost));
+    }
+    rows.push(FieldRow::value_row("NAME", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME));
+    rows
 }
 
 /// Applies one Left/Right press to `state` -- returns whether the draft's
@@ -572,6 +610,13 @@ fn apply_step(state: &mut EditorState, key: ListItemKey, dir: Step, other_names:
             return false;
         }
         state.draft.crossfeed = new;
+        true
+    } else if key == ROW_MIC_BOOST {
+        let new = step_mic_boost(state.draft.mic_boost, dir);
+        if new == state.draft.mic_boost {
+            return false;
+        }
+        state.draft.mic_boost = new;
         true
     } else if key == ROW_BAND {
         state.band_index = step_band_index(state.band_index, dir);
@@ -622,6 +667,49 @@ fn reset_selected_band(state: &mut EditorState) -> bool {
     }
     *band = default;
     true
+}
+
+/// `Y` on the selected row: MIC BOOST goes to Off; a band row restores that
+/// band. Y does nothing elsewhere, nor on a locked band.
+fn y_reset_target(state: &EditorState, selected: Option<ListItemKey>) -> Option<ResetTarget> {
+    if state.draft.foreign {
+        return None;
+    }
+    match selected {
+        Some(ROW_MIC_BOOST) => (state.draft.mic_boost != MicBoost::Off).then_some(ResetTarget::MicBoost),
+        Some(ROW_CROSSFEED | ROW_NAME) | None => None,
+        Some(_) if state.draft.eq_locked => None,
+        Some(_) => state.draft.bands.get(state.band_index).is_some_and(|band| *band != band_default(state.band_index)).then_some(ResetTarget::Band),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetTarget {
+    Band,
+    MicBoost,
+}
+
+/// A linear 0..=255 mic peak (full scale 256) in whole dBFS.
+#[allow(clippy::cast_possible_truncation)] // -48..=0
+fn mic_peak_dbfs(peak: u8) -> i32 {
+    libm::roundf(20.0 * libm::log10f(f32::from(peak) / 256.0)) as i32
+}
+
+/// The footer while MIC BOOST is focused: the playback footer says nothing
+/// true about the mic.
+fn mic_footer_text(model: &BtModel) -> (String, Rgb565) {
+    if !model.voice.mic_live() {
+        return (String::from("For the mic in voice mode (B on Home)"), palette::TEXT_SECONDARY);
+    }
+    if model.mic_limiting {
+        return (String::from("Limiting - try less boost"), palette::STATUS_WARNING);
+    }
+    let text = match model.mic_level.map(crate::app::MicLevelSample::recent_peak) {
+        None => String::from("Mic live"),
+        Some(0) => String::from("Mic live - silent"),
+        Some(peak) => format!("Mic live - peaks {} dB", mic_peak_dbfs(peak)),
+    };
+    (text, palette::TEXT_SECONDARY)
 }
 
 /// Every OTHER effect's name (i.e. every stored preset's name except
@@ -692,8 +780,10 @@ impl EffectEditorView {
     // distinct `i16` values fold to distinct `u64`s (same reasoning
     // `Band::pack_kind_gain`'s own cast documents).
     #[allow(clippy::cast_sign_loss)]
-    fn rows_key_of(state: &EditorState) -> PaintKey {
+    fn rows_key_of(state: &EditorState, mic_row: bool) -> PaintKey {
         let mut key = PaintKey::of(EDITOR_PAINT_KEY_SEED)
+            .fold(u64::from(mic_row))
+            .fold(u64::from(state.draft.mic_boost.to_wire()))
             .fold(u64::from(state.draft.crossfeed.to_wire()))
             .fold(u64::from(state.draft.eq_locked));
         if state.draft.eq_locked {
@@ -723,6 +813,20 @@ impl EffectEditorView {
             .fold(band.map_or(0, |b| u64::from(b.gain_cdb as u16)))
             .fold(band.map_or(0, |b| u64::from(b.q_milli)))
             .fold_str(&state.draft.name)
+    }
+
+    fn mic_row(&self) -> bool {
+        self.model.borrow().voice.board_has_voice()
+    }
+
+    /// The footer for the focused row.
+    fn footer(&self) -> (String, Rgb565) {
+        let model = self.model.borrow();
+        if self.list.selected_key() == Some(ROW_MIC_BOOST) {
+            return mic_footer_text(&model);
+        }
+        let state = self.state.borrow();
+        footer_text(&model, state.bypassed, boost_may_distort(&state.draft), *self.editor_preset_id.borrow())
     }
 
     /// Mirrors [`Self::state`]'s current draft/bypassed contents into
@@ -764,10 +868,11 @@ impl Widget for EffectEditorView {
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
+        let mic_row = self.mic_row();
         let state = self.state.borrow();
-        let key = Self::rows_key_of(&state);
+        let key = Self::rows_key_of(&state, mic_row);
         if key != self.rows_key {
-            let rows = editor_rows(&state);
+            let rows = editor_rows(&state, mic_row);
             drop(state);
             self.list.set_rows(rows);
             self.rows_key = key;
@@ -789,26 +894,20 @@ impl Widget for EffectEditorView {
                 Action::None
             }
             NavIntent::ShortcutY => {
-                // Bead `pico-link-ryw.12.4`: Y is unlabelled/inert
-                // everywhere in the locked editor (Uma's design sec 4) --
-                // there is no per-band cursor to reset against, and a
-                // locked band has no "default" to reset TO in the first
-                // place.
-                if self.state.borrow().draft.eq_locked {
-                    return Action::None;
-                }
                 let changed = {
                     let mut state = self.state.borrow_mut();
-                    let on_band_row = self.list.selected_key() != Some(ROW_CROSSFEED) && self.list.selected_key() != Some(ROW_NAME);
-                    if on_band_row {
-                        let changed = reset_selected_band(&mut state);
-                        if changed {
-                            state.bypassed = false;
+                    let changed = match y_reset_target(&state, self.list.selected_key()) {
+                        Some(ResetTarget::Band) => reset_selected_band(&mut state),
+                        Some(ResetTarget::MicBoost) => {
+                            state.draft.mic_boost = MicBoost::Off;
+                            true
                         }
-                        changed
-                    } else {
-                        false
+                        None => false,
+                    };
+                    if changed {
+                        state.bypassed = false;
                     }
+                    changed
                 };
                 if changed {
                     self.sync_preview();
@@ -847,19 +946,11 @@ impl Widget for EffectEditorView {
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
         let state = self.state.borrow();
         let x_label = if state.bypassed { "on" } else { "off" };
-        // Bead `pico-link-ryw.12.4`: Y is unlabelled/inert everywhere in
-        // the locked editor -- see `on_intent`'s `ShortcutY` arm.
-        let y = if state.draft.eq_locked {
-            ButtonLabel::Inert
+        // Y is labelled only when a press would change something.
+        let y = if y_reset_target(&state, self.list.selected_key()).is_some() {
+            ButtonLabel::Live(String::from("reset"))
         } else {
-            let on_band_row = !matches!(self.list.selected_key(), Some(ROW_CROSSFEED | ROW_NAME) | None);
-            let y_live = on_band_row
-                && state
-                    .draft
-                    .bands
-                    .get(state.band_index)
-                    .is_some_and(|band| *band != band_default(state.band_index));
-            if y_live { ButtonLabel::Live(String::from("reset")) } else { ButtonLabel::Inert }
+            ButtonLabel::Inert
         };
         Some(ChromeContribution {
             title: Some(state.draft.name.clone()),
@@ -882,10 +973,7 @@ impl Widget for EffectEditorView {
         let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
         self.list.render(list_area, ctx, target)?;
 
-        let state = self.state.borrow();
-        let boost_warning = boost_may_distort(&state.draft);
-        let assigned_id = *self.editor_preset_id.borrow();
-        let (text, color) = footer_text(&self.model.borrow(), state.bypassed, boost_warning, assigned_id);
+        let (text, color) = self.footer();
         let footer_font = font::label();
         // `list_height` is a content-region height (well under `i32::MAX`
         // on any display this project targets) -- same "no display this
@@ -905,10 +993,7 @@ impl Widget for EffectEditorView {
     }
 
     fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        let state = self.state.borrow();
-        let boost_warning = boost_may_distort(&state.draft);
-        let assigned_id = *self.editor_preset_id.borrow();
-        let (footer, footer_color) = footer_text(&self.model.borrow(), state.bypassed, boost_warning, assigned_id);
+        let (footer, footer_color) = self.footer();
         PaintKey::of(EDITOR_PAINT_KEY_SEED)
             .fold_key(self.list.paint_key(ctx))
             .fold_str(&footer)
@@ -939,7 +1024,8 @@ fn build_effect_editor_screen(
     editor_preview: &Rc<RefCell<Option<(u16, Preset, bool)>>>,
 ) -> Screen {
     let state = Rc::new(RefCell::new(EditorState { draft: initial.clone(), band_index: 0, bypassed: false }));
-    let rows = editor_rows(&state.borrow());
+    let mic_row = model.borrow().voice.board_has_voice();
+    let rows = editor_rows(&state.borrow(), mic_row);
     let list = FieldList::new(rows);
     // Seed the preview mailbox immediately on push -- design sec 5.1: the
     // stream previews the draft (unbypassed) from the moment the editor
@@ -954,7 +1040,7 @@ fn build_effect_editor_screen(
         commands: Rc::clone(commands),
         editor_preset_id: Rc::clone(editor_preset_id),
         editor_preview: Rc::clone(editor_preview),
-        rows_key: EffectEditorView::rows_key_of(&state.borrow()),
+        rows_key: EffectEditorView::rows_key_of(&state.borrow(), mic_row),
     };
     let editor_preset_id_for_exit = Rc::clone(editor_preset_id);
     let editor_preview_for_exit = Rc::clone(editor_preview);
@@ -1700,7 +1786,7 @@ mod tests {
         assert_eq!(app.current_screen_title(), "XM3 Harman");
 
         let preset = app.presets_for_test().get(id).unwrap().clone();
-        let rows = editor_rows(&EditorState { draft: preset, band_index: 0, bypassed: false });
+        let rows = editor_rows(&EditorState { draft: preset, band_index: 0, bypassed: false }, false);
 
         assert!(rows.iter().all(|r| r.label != "NAME"), "a locked editor must have no NAME row");
         assert_eq!(rows[0].label, "CROSSFEED");
@@ -1848,3 +1934,7 @@ mod tests {
         println!("wrote ryw.12.4 screenshots to {}", out_dir.display());
     }
 }
+
+#[cfg(test)]
+#[path = "effects_mic_tests.rs"]
+mod mic_tests;
