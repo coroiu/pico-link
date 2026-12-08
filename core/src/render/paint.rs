@@ -102,7 +102,7 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
         }
         Paint::Lift(lift) => {
             // Only bare field takes a lift key: lifts never stack.
-            let bare = *slot == KEY_FIELD && matches!(comp.backdrop.ground(), Ground::Field(_));
+            let on_field = *slot == KEY_FIELD && matches!(comp.backdrop.ground(), Ground::Field(_));
             if coverage == FULL && on_field {
                 *slot = lift.key();
                 return;
