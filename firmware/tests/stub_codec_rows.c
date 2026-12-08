@@ -40,6 +40,13 @@ pl_codec_t pl_codec_aptx = {
     .codec_id = PL_CODEC_ID_APTX,
 };
 
+pl_codec_t pl_codec_aptx_hd = {
+    .display_name = "aptX HD",
+    .vendor_id = 0x000000D7,
+    .vendor_codec_id = 0x0024,
+    .codec_id = PL_CODEC_ID_APTX_HD,
+};
+
 pl_codec_t pl_codec_ldac = {
     .display_name = "LDAC",
     .avdtp_codec_type = 0,
