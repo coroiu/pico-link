@@ -238,7 +238,7 @@ const SPLIT_FACES: [(u32, u16, usize, usize); 2] = [(240, 148, 46, 164), (320, 1
 fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
     let n = usize::from(side) * usize::from(side);
     let art = IdleArt { pixels: ArtPixels::Rgb565(&px[..n]), w: side, h: side, generation: 1 };
-    app.render_with_art(Some(art)).damage
+    app.render_with_art(Some(art)).damage.bounding()
 }
 
 #[test]
