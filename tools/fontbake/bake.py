@@ -55,7 +55,7 @@ ROLES = {
 }
 
 CHARSET = sorted(
-    set(map(chr, range(32, 127))) | set(map(chr, range(160, 256))) | set("…×−’“”–·")
+    set(map(chr, range(32, 127))) | set(map(chr, range(160, 256))) | set("…×−‘’“”–—·")
 )
 HERO_CHARSET = sorted(set("0123456789%.:-–"))
 
@@ -227,7 +227,7 @@ def bake_icons():
 
 CORPUS = [
     "WH-1000XM5", "Pixel Buds Pro", "QC45", "Desk Cans", "Everything In Its Right Place", "Radiohead",
-    "Scanning…", "94:DB:56:54:7C:F2", "0123456789", "Björk – Jóga", "“Quoted” ’n’ ×14 −3 ·",
+    "Scanning…", "94:DB:56:54:7C:F2", "0123456789", "Björk – Jóga", "“Quoted” ‘n’ ×14 −3 ·", "Rock ‘n’ Roll — Live…",
     "LDAC", "aptX HD", "NOT CONNECTED", "AVATAR To fjord, y/j", " ",
 ]
 HERO_CORPUS = ["990", "328", "62", "0", "100%", "1:23", "-2.5", "–", "0123456789"]

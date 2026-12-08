@@ -23,15 +23,8 @@ use alloc::vec::Vec;
 use embedded_graphics::prelude::Point;
 
 use self::atlas::{Atlas, Glyph};
+use super::backdrop::{unkey, Rgb8};
 use super::framebuffer::FrameBuffer565;
-
-/// An 8-bit-per-channel colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rgb8 {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
 
 /// A colour and its opacity (`0..=255`), applied per pixel against whatever is
 /// already there.
@@ -62,22 +55,19 @@ impl BlendTarget for FrameBuffer565 {
 
 /// `src` over the RGB565 pixel `dst` at `alpha`: widened by bit replication,
 /// mixed in sRGB, packed round-to-nearest. The result is never a compositor
-/// key (`0xF81F` with green `0..=4`).
+/// key.
 #[must_use]
 pub fn blend565(dst: u16, src: Rgb8, alpha: u8) -> u16 {
+    let [src_r, src_g, src_b] = src;
     let (r5, g6, b5) = (i32::from(dst >> 11), i32::from((dst >> 5) & 0x3F), i32::from(dst & 0x1F));
     // Floor division, so that full alpha lands exactly on `src` when darkening.
     let mix = |d: i32, s: u8| d + ((i32::from(s) - d) * i32::from(alpha) + 127).div_euclid(255);
-    let r = (mix((r5 << 3) | (r5 >> 2), src.r) * 31 + 127) / 255;
-    let g = (mix((g6 << 2) | (g6 >> 4), src.g) * 63 + 127) / 255;
-    let b = (mix((b5 << 3) | (b5 >> 2), src.b) * 31 + 127) / 255;
+    let r = (mix((r5 << 3) | (r5 >> 2), src_r) * 31 + 127) / 255;
+    let g = (mix((g6 << 2) | (g6 >> 4), src_g) * 63 + 127) / 255;
+    let b = (mix((b5 << 3) | (b5 >> 2), src_b) * 31 + 127) / 255;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // each channel is within its field.
     let out = ((r << 11) | (g << 5) | b) as u16;
-    if out & 0xF81F == 0xF81F && (out >> 5) & 0x3F <= 4 {
-        out & !1
-    } else {
-        out
-    }
+    unkey(out)
 }
 
 /// The closed type scale (design section 2.2).

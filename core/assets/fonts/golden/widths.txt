@@ -17,7 +17,8 @@ Display	114	Scanning…
 Display	205	94:DB:56:54:7C:F2
 Display	134	0123456789
 Display	135	Björk – Jóga
-Display	206	“Quoted” ’n’ ×14 −3 ·
+Display	206	“Quoted” ‘n’ ×14 −3 ·
+Display	219	Rock ‘n’ Roll — Live…
 Display	61	LDAC
 Display	88	aptX HD
 Display	189	NOT CONNECTED
@@ -33,7 +34,8 @@ Title	103	Scanning…
 Title	184	94:DB:56:54:7C:F2
 Title	123	0123456789
 Title	123	Björk – Jóga
-Title	194	“Quoted” ’n’ ×14 −3 ·
+Title	194	“Quoted” ‘n’ ×14 −3 ·
+Title	203	Rock ‘n’ Roll — Live…
 Title	54	LDAC
 Title	79	aptX HD
 Title	170	NOT CONNECTED
@@ -49,7 +51,8 @@ Heading	83	Scanning…
 Heading	150	94:DB:56:54:7C:F2
 Heading	98	0123456789
 Heading	100	Björk – Jóga
-Heading	154	“Quoted” ’n’ ×14 −3 ·
+Heading	154	“Quoted” ‘n’ ×14 −3 ·
+Heading	161	Rock ‘n’ Roll — Live…
 Heading	43	LDAC
 Heading	64	aptX HD
 Heading	137	NOT CONNECTED
@@ -65,7 +68,8 @@ Row	78	Scanning…
 Row	142	94:DB:56:54:7C:F2
 Row	92	0123456789
 Row	92	Björk – Jóga
-Row	141	“Quoted” ’n’ ×14 −3 ·
+Row	141	“Quoted” ‘n’ ×14 −3 ·
+Row	150	Rock ‘n’ Roll — Live…
 Row	42	LDAC
 Row	60	aptX HD
 Row	128	NOT CONNECTED
@@ -81,7 +85,8 @@ RowLight	75	Scanning…
 RowLight	139	94:DB:56:54:7C:F2
 RowLight	88	0123456789
 RowLight	90	Björk – Jóga
-RowLight	139	“Quoted” ’n’ ×14 −3 ·
+RowLight	139	“Quoted” ‘n’ ×14 −3 ·
+RowLight	147	Rock ‘n’ Roll — Live…
 RowLight	41	LDAC
 RowLight	59	aptX HD
 RowLight	128	NOT CONNECTED
@@ -97,7 +102,8 @@ Body	71	Scanning…
 Body	126	94:DB:56:54:7C:F2
 Body	83	0123456789
 Body	85	Björk – Jóga
-Body	128	“Quoted” ’n’ ×14 −3 ·
+Body	128	“Quoted” ‘n’ ×14 −3 ·
+Body	137	Rock ‘n’ Roll — Live…
 Body	38	LDAC
 Body	55	aptX HD
 Body	119	NOT CONNECTED
@@ -113,7 +119,8 @@ Meta	66	Scanning…
 Meta	118	94:DB:56:54:7C:F2
 Meta	77	0123456789
 Meta	79	Björk – Jóga
-Meta	120	“Quoted” ’n’ ×14 −3 ·
+Meta	120	“Quoted” ‘n’ ×14 −3 ·
+Meta	128	Rock ‘n’ Roll — Live…
 Meta	35	LDAC
 Meta	49	aptX HD
 Meta	110	NOT CONNECTED
@@ -129,7 +136,8 @@ MetaStrong	70	Scanning…
 MetaStrong	120	94:DB:56:54:7C:F2
 MetaStrong	79	0123456789
 MetaStrong	80	Björk – Jóga
-MetaStrong	125	“Quoted” ’n’ ×14 −3 ·
+MetaStrong	125	“Quoted” ‘n’ ×14 −3 ·
+MetaStrong	133	Rock ‘n’ Roll — Live…
 MetaStrong	35	LDAC
 MetaStrong	52	aptX HD
 MetaStrong	112	NOT CONNECTED
@@ -145,7 +153,8 @@ Small	60	Scanning…
 Small	112	94:DB:56:54:7C:F2
 Small	72	0123456789
 Small	71	Björk – Jóga
-Small	113	“Quoted” ’n’ ×14 −3 ·
+Small	113	“Quoted” ‘n’ ×14 −3 ·
+Small	117	Rock ‘n’ Roll — Live…
 Small	32	LDAC
 Small	47	aptX HD
 Small	102	NOT CONNECTED
@@ -161,7 +170,8 @@ Caption	57	Scanning…
 Caption	101	94:DB:56:54:7C:F2
 Caption	66	0123456789
 Caption	67	Björk – Jóga
-Caption	101	“Quoted” ’n’ ×14 −3 ·
+Caption	101	“Quoted” ‘n’ ×14 −3 ·
+Caption	106	Rock ‘n’ Roll — Live…
 Caption	30	LDAC
 Caption	44	aptX HD
 Caption	93	NOT CONNECTED
@@ -177,7 +187,8 @@ Label	67	Scanning…
 Label	120	94:DB:56:54:7C:F2
 Label	79	0123456789
 Label	83	Björk – Jóga
-Label	133	“Quoted” ’n’ ×14 −3 ·
+Label	133	“Quoted” ‘n’ ×14 −3 ·
+Label	137	Rock ‘n’ Roll — Live…
 Label	34	LDAC
 Label	51	aptX HD
 Label	107	NOT CONNECTED
@@ -193,7 +204,8 @@ Rail	52	Scanning…
 Rail	89	94:DB:56:54:7C:F2
 Rail	58	0123456789
 Rail	60	Björk – Jóga
-Rail	89	“Quoted” ’n’ ×14 −3 ·
+Rail	89	“Quoted” ‘n’ ×14 −3 ·
+Rail	98	Rock ‘n’ Roll — Live…
 Rail	27	LDAC
 Rail	38	aptX HD
 Rail	84	NOT CONNECTED
@@ -209,7 +221,8 @@ Tag	56	Scanning…
 Tag	97	94:DB:56:54:7C:F2
 Tag	62	0123456789
 Tag	64	Björk – Jóga
-Tag	98	“Quoted” ’n’ ×14 −3 ·
+Tag	98	“Quoted” ‘n’ ×14 −3 ·
+Tag	107	Rock ‘n’ Roll — Live…
 Tag	28	LDAC
 Tag	41	aptX HD
 Tag	89	NOT CONNECTED
@@ -225,7 +238,8 @@ Micro	52	Scanning…
 Micro	99	94:DB:56:54:7C:F2
 Micro	64	0123456789
 Micro	64	Björk – Jóga
-Micro	101	“Quoted” ’n’ ×14 −3 ·
+Micro	101	“Quoted” ‘n’ ×14 −3 ·
+Micro	103	Rock ‘n’ Roll — Live…
 Micro	26	LDAC
 Micro	40	aptX HD
 Micro	89	NOT CONNECTED
@@ -241,7 +255,8 @@ Mono	54	Scanning…
 Mono	102	94:DB:56:54:7C:F2
 Mono	60	0123456789
 Mono	72	Björk – Jóga
-Mono	126	“Quoted” ’n’ ×14 −3 ·
+Mono	126	“Quoted” ‘n’ ×14 −3 ·
+Mono	126	Rock ‘n’ Roll — Live…
 Mono	24	LDAC
 Mono	42	aptX HD
 Mono	78	NOT CONNECTED
@@ -257,7 +272,8 @@ MonoL	63	Scanning…
 MonoL	119	94:DB:56:54:7C:F2
 MonoL	70	0123456789
 MonoL	84	Björk – Jóga
-MonoL	147	“Quoted” ’n’ ×14 −3 ·
+MonoL	147	“Quoted” ‘n’ ×14 −3 ·
+MonoL	147	Rock ‘n’ Roll — Live…
 MonoL	28	LDAC
 MonoL	49	aptX HD
 MonoL	91	NOT CONNECTED

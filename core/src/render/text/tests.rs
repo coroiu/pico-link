@@ -2,6 +2,7 @@
 //! "matches the mock generator" checks, not self-consistency ones.
 
 use super::*;
+use crate::render::backdrop::is_key;
 
 const WIDTHS: &str = include_str!("../../../assets/fonts/golden/widths.txt");
 const MASKS: &str = include_str!("../../../assets/fonts/golden/masks.txt");
@@ -42,7 +43,7 @@ const ICON_LIST: [Icon; 13] = [
     Icon::Battery,
 ];
 
-const WHITE: Ink = Ink { rgb: Rgb8 { r: 255, g: 255, b: 255 }, alpha: 255 };
+const WHITE: Ink = Ink { rgb: [255, 255, 255], alpha: 255 };
 
 fn role(name: &str) -> Role {
     ROLES.into_iter().find(|r| format!("{r:?}") == name).expect("unknown role in golden")
@@ -137,7 +138,7 @@ fn every_face_holds_its_charset() {
     let full = (32u8..127)
         .chain(160..=255)
         .map(char::from)
-        .chain("…×−’“”–·".chars())
+        .chain("…×−‘’“”–—·".chars())
         // Geist has no soft hyphen.
         .filter(|&c| c != '\u{ad}');
     for c in full {
@@ -205,7 +206,7 @@ fn wrap_breaks_on_words_and_ellipsizes_the_last_line() {
 
 #[test]
 fn blend_reaches_the_source_at_full_alpha_in_both_directions() {
-    let black = Rgb8 { r: 0, g: 0, b: 0 };
+    let black = [0, 0, 0];
     assert_eq!(blend565(0xFFFF, black, 255), 0);
     assert_eq!(blend565(0, WHITE.rgb, 255), 0xFFFF);
     assert_eq!(blend565(0x1234, WHITE.rgb, 0), 0x1234);
@@ -213,10 +214,9 @@ fn blend_reaches_the_source_at_full_alpha_in_both_directions() {
 
 #[test]
 fn blend_never_produces_a_compositor_key() {
-    let magenta = Rgb8 { r: 255, g: 0, b: 255 };
     for g in 0..=4u8 {
-        let out = blend565(0, Rgb8 { g: g << 2, ..magenta }, 255);
-        assert!(out & 0xF81F != 0xF81F || (out >> 5) & 0x3F > 4, "{out:#06x}");
+        let out = blend565(0, [255, g << 2, 255], 255);
+        assert!(!is_key(out), "{out:#06x}");
     }
 }
 
