@@ -251,24 +251,6 @@ pub mod palette {
     /// A caution/attention status indicator (`#FFB221`) — e.g. "secret
     /// currently revealed." Identical across all three directions.
     pub const STATUS_WARNING: Rgb565 = Rgb565::new(31, 44, 4);
-    /// [`STATUS_ERROR`] blended toward [`BACKGROUND`] (design's ~45-50%
-    /// band) — the Home fault strip's "Recent" tier for an `Audible` (red)
-    /// key (design `.planning/design/2026-09-07-home-fault-strip.md`
-    /// §3/§6.3: outline glyph, dim colour, 20-120s since last occurrence).
-    /// Value from `.planning/design/2026-09-27-visual-identity.md`'s token
-    /// table (identical across all three directions). Verified
-    /// distinguishable from [`STATUS_WARNING_DIM`] and from
-    /// [`TEXT_SECONDARY`] at 8px on a zoomed capture (`core/examples/
-    /// fault_strip_probe.rs`, its `dim_swatch` output) rather than asserted
-    /// from the hex values alone -- confirmed 2026-09-08: at 6x zoom the
-    /// three read as dark maroon-red, dark olive-brown and blue-gray
-    /// respectively, clearly separable by hue, not merely by brightness.
-    pub const STATUS_ERROR_DIM: Rgb565 = Rgb565::new(16, 12, 6);
-    /// [`STATUS_WARNING`] blended toward [`BACKGROUND`] — the Home fault
-    /// strip's "Recent" tier for a `Concealed` (amber) key. Same derivation
-    /// and verification as [`STATUS_ERROR_DIM`]; value from the Iris column
-    /// of `.planning/design/2026-09-27-visual-identity.md`'s token table.
-    pub const STATUS_WARNING_DIM: Rgb565 = Rgb565::new(16, 23, 3);
 }
 
 /// Per-role `u8g2-fonts` accessors. Each returns a fresh, independently

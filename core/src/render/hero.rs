@@ -3,7 +3,7 @@
 //!
 //! The top block is a label row, the hero number and a horizontal level
 //! meter; muted, volume, voice and no-link states take the same places.
-//! Below it sit the FX line and the track card, whose place the fault strip
+//! Below it sit the FX line and the track card, whose place the fault panel
 //! takes while any fault shows.
 //!
 //! What the top block shows is resolved once into a [`Top`] value, which both
@@ -21,10 +21,9 @@ use alloc::string::{String, ToString};
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::prelude::{Point, Primitive, Size};
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::Drawable;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
+use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
 use crate::app::{FaultGlyphClass, FaultKey, FaultLog, FaultSeverity};
@@ -33,12 +32,11 @@ use crate::platform::Instant;
 use super::backdrop::{Lift, THUMB_SIDE};
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
 use super::meter::{self, draw_meter, MeterRow};
 use super::paint::Paint;
 use super::paint_key::{PaintKey, PaintPlan};
 use super::text::{face, Anchor, Icon, Role};
-use super::theme::{font, ink, palette};
+use super::theme::ink;
 use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
 
 const FRAME_KEY_SEED: u64 = 14;
@@ -124,9 +122,6 @@ const VOICE_HINT_TEXT: &str = "Music is mono, lower quality";
 /// How long a volume step takes over the number.
 pub(crate) const VOLUME_STEP_SHOWN_FOR: Duration = Duration::from_millis(1500);
 
-/// Side margin of the fault strip.
-const LEFT_MARGIN: i32 = 12;
-const RIGHT_MARGIN: i32 = 12;
 /// Host says Playing but no PCM has reached the OUT meter for this long:
 /// the state glyph goes hollow ("the host thinks it plays; nothing arrives").
 pub(crate) const TRACK_NO_PCM_AFTER: Duration = Duration::from_secs(2);
@@ -140,49 +135,21 @@ pub(crate) const OUT_LEVEL_STALE_AFTER: Duration = Duration::from_millis(200);
 /// [`HeroStatusView::redraw_after`]).
 pub(crate) const OUT_LEVEL_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
-// --- Home fault strip geometry (design `.planning/design/2026-09-07-home-
-// fault-strip.md` §4's fixed absolute-y table, bead `pico-link-9eq2.3.3`).
-// Every constant below is `area`-relative. ---
-
-/// The strip's 1px divider rule. Drawn (like every
-/// row) only while the strip is non-empty (`has_visible_entry`): an empty
-/// Home occupies zero pixels with it (design §9).
-const FAULT_DIVIDER_Y: i32 = 162;
-/// Height (px) of one fault row's slot -- design's own "unmeasured
-/// assumption" (§4), confirmed here against `font::label()`'s real
-/// `line_height` (`core/examples/fault_strip_probe.rs`, bead
-/// `pico-link-9eq2.3.3`): `helvB08`'s worst-case single-line probe
-/// measures 10px, comfortably inside a 12px slot (8px ink + 4px leading
-/// budgeted; the font gives back 2px more leading than assumed, not less
-/// -- so 12px was never tight). Ship the design's own number.
-const FAULT_ROW_HEIGHT: i32 = 12;
-/// Each row slot's top y (area-relative), **index 0 is row 1 -- the
-/// bottom row, the first-seen key** -- through **index 3, row 4**. `visible_fault_keys`
-/// (below) hands rows out bottom-up in first-seen order, so index 0 always
-/// gets the oldest surviving key.
-const FAULT_ROW_TOP: [i32; 4] = [204, 192, 180, 168];
-/// Glyph column left rule -- design §4: abs x12, same as `LEFT_MARGIN`
-/// (the two coincide by construction; kept as its own named constant so a
-/// future re-tuning of one doesn't silently move the other).
-const FAULT_GLYPH_X: i32 = LEFT_MARGIN;
-/// Name column left rule -- design §4: abs x24.
-const FAULT_NAME_X: i32 = 24;
-/// Right text rule of the area below the top block, area-relative and
-/// exclusive. Everything right-aligned there hangs off this one helper.
-pub(crate) fn text_right_rule(body: Rectangle) -> i32 {
-    body.size.width as i32 - RIGHT_MARGIN
-}
-/// Count column's right edge: one px inside the text rule.
-fn fault_count_right_x(body: Rectangle) -> i32 {
-    text_right_rule(body) - 1
-}
-/// Minimum content height the absolute-y grid needs (the 240px panel less the
-/// status line). A shorter panel clips silently in release; in debug and
-/// tests `render` asserts instead.
-const HERO_MIN_HEIGHT: u32 = 216;
-/// The row cap (design §6.4): at most 4 rows ever, the 4th becoming an
-/// overflow indicator once more than 4 keys are simultaneously visible.
-const FAULT_ROW_CAP: usize = 4;
+// The fault panel, from the mock generator. It takes the card's place.
+const PANEL_X: i32 = 8;
+const PANEL_TOP: i32 = row(150);
+const PANEL_HEIGHT: u32 = 80;
+const PANEL_RADIUS_16: u16 = 10 * 16;
+const FAULT_ROWS: usize = 3;
+const FAULT_BASELINES: [i32; FAULT_ROWS] = [row(172), row(194), row(216)];
+/// The fault marks' own origin column (see [`Icon`]).
+const FAULT_ICON_X: i32 = 19;
+const FAULT_NAME_X: i32 = 36;
+/// From the face's right edge to the count's.
+const FAULT_COUNT_INSET: i32 = 20;
+const FAULT_COUNT_ALPHA: u8 = ink::percent(85);
+/// A fault that stopped recurring keeps its colour at this opacity.
+const FAULT_RECENT_ALPHA: u8 = ink::SECONDARY;
 
 /// The link as the label row and number show it. The codec word in the
 /// accent means "you got what you asked for"; in WARN it means a downgrade,
@@ -546,9 +513,33 @@ impl HeroStatusView {
             && self.out_level.as_ref().map_or(true, |level| now.saturating_duration_since(level.received_at) >= TRACK_NO_PCM_AFTER)
     }
 
-    /// The track the card shows at `now`: the fault strip takes its place.
+    /// The track the card shows at `now`: the fault panel takes its place.
     fn card(&self, now: Instant) -> Option<&TrackBlock> {
-        self.track_shown().filter(|_| visible_fault_keys(&self.fault_log, now).1 == 0)
+        self.track_shown().filter(|_| !self.fault_log.has_visible_entry(now))
+    }
+
+    /// What the fault panel shows at `now`; `None` when no fault is visible.
+    ///
+    /// Keys are listed first-seen first, so a new one lands below the others
+    /// and never moves them. Past [`FAULT_ROWS`] keys the last row counts the
+    /// rest.
+    fn fault_panel(&self, now: Instant) -> Option<FaultPanel> {
+        let (keys, count) = visible_fault_keys(&self.fault_log, now);
+        if count == 0 {
+            return None;
+        }
+        let named = if count > FAULT_ROWS { FAULT_ROWS - 1 } else { count };
+        let mut rows = [None; FAULT_ROWS];
+        for (slot, key) in rows.iter_mut().zip(keys.into_iter().take(named).flatten()) {
+            let entry = self.fault_log.entry(key).expect("visible_fault_keys only returns populated keys");
+            *slot = Some(FaultRow {
+                key,
+                tier: FaultTier::of(now, entry.last_seen),
+                count: u32::from(entry.count).min(FAULT_COUNT_CAP + 1),
+                last_seen: entry.last_seen,
+            });
+        }
+        Some(FaultPanel { rows, more: count - named })
     }
 
     /// The card's state glyph at `now`.
@@ -691,39 +682,15 @@ impl HeroStatusView {
                 .fold(u64::from(track.seconds().is_some())),
         };
 
-        // --- The Home fault strip's fold (design §6.5's rule, bead
-        // `pico-link-9eq2.3.3`): folds ONLY the DERIVED, drawn state --
-        // which key sits in each of up to 4 slots, its tier (Live/Recent
-        // -- NOT `last_seen`), and its displayed count (already
-        // saturated/omitted exactly as `render` draws it) -- plus the
-        // overflow slot's displayed number. Never folds a raw timestamp:
-        // doing so would change this key every microsecond and silently
-        // reinstate full repaints (project note: "damage keys must fold
-        // only what is drawn", already shipped once as a real bug on this
-        // project). `visible_fault_keys`/`FaultTier::of` are the exact
-        // same functions `render` calls, so this can never disagree with
-        // what actually got drawn. ---
-        let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, now);
-        let key = key.fold(u64::try_from(visible_count).expect("visible_count fits in u64"));
-        let shown = visible_count.min(FAULT_ROW_CAP);
-        let overflow = visible_count > FAULT_ROW_CAP;
-        let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-        let key = visible_keys.iter().take(rows_to_draw).fold(key, |key, slot| match slot {
-            None => key.fold(0),
-            Some(fault_key) => {
-                let entry = self.fault_log.entry(*fault_key).expect("visible_fault_keys only returns populated keys");
-                let tier = FaultTier::of(now, entry.last_seen);
-                key.fold(1)
-                    .fold_str(fault_key.name()) // identifies the key -- unique per key, no private index needed
-                    .fold(u64::from(tier == FaultTier::Live))
-                    .fold(u64::from(entry.count.min(100))) // saturate the fold too -- x99+ and x150 draw identically
-            }
+        // The panel folds what it draws: never a timestamp, which would change
+        // the key every microsecond and repaint every frame.
+        let Some(panel) = self.fault_panel(now) else {
+            return key.fold(0);
+        };
+        let key = panel.rows.iter().flatten().fold(key.fold(1), |key, row| {
+            key.fold_str(row.key.name()).fold(u64::from(row.tier == FaultTier::Live)).fold(u64::from(row.count))
         });
-        if overflow {
-            key.fold(u64::try_from(visible_count - (FAULT_ROW_CAP - 1)).expect("bounded by visible_count"))
-        } else {
-            key.fold(0)
-        }
+        key.fold(panel.more as u64)
     }
 
     /// The card's repaint schedule: the next second while Playing, and the
@@ -740,39 +707,19 @@ impl HeroStatusView {
         [second, hollow].into_iter().flatten().min()
     }
 
-    /// The Home fault strip's own repaint schedule (design §6.5):
-    /// `min(1s, next tier boundary)` while the strip is non-empty, and
-    /// **nothing scheduled at all when it is empty** -- a strip with no
-    /// entries must never keep the render loop ticking. "Next tier
-    /// boundary" is the earliest instant any currently-visible key's
-    /// `Live` window closes (`last_seen + FAULT_LIVE_WINDOW`) or its
-    /// `Recent` window closes into retirement (`last_seen +
-    /// FAULT_RETIRE`) -- whichever is soonest across every row actually
-    /// shown (the overflow slot has no key of its own and needs no
-    /// schedule beyond the rows below it). The `min(1s, ...)` half is the
-    /// count field's own at-most-1Hz update cadence (design §6.5) --
-    /// folded in even when no tier boundary is imminent, so a count that
-    /// ticks without a tier change still gets noticed within a second.
-    fn fault_strip_redraw_after(&self, now: Instant) -> Option<Duration> {
-        let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, now);
-        if visible_count == 0 {
-            return None;
-        }
-        let shown = visible_count.min(FAULT_ROW_CAP);
-        let rows_to_draw = if visible_count > FAULT_ROW_CAP { FAULT_ROW_CAP - 1 } else { shown };
-        let mut earliest: Option<Duration> = None;
-        for key in visible_keys.iter().take(rows_to_draw).flatten() {
-            let entry = self.fault_log.entry(*key).expect("visible_fault_keys only returns populated keys");
-            let boundary = if FaultTier::of(now, entry.last_seen) == FaultTier::Live {
-                entry.last_seen + crate::run::FAULT_LIVE_WINDOW
-            } else {
-                entry.last_seen + crate::run::FAULT_RETIRE
+    /// The fault panel's repaint schedule: the next tier boundary of a named
+    /// row, at most a second away so a rising count is seen. Nothing while the
+    /// panel is absent.
+    fn fault_redraw_after(&self, now: Instant) -> Option<Duration> {
+        let panel = self.fault_panel(now)?;
+        let boundary = panel.rows.iter().flatten().map(|row| {
+            let window = match row.tier {
+                FaultTier::Live => crate::run::FAULT_LIVE_WINDOW,
+                FaultTier::Recent => crate::run::FAULT_RETIRE,
             };
-            let until = boundary.saturating_duration_since(now);
-            earliest = Some(earliest.map_or(until, |e: Duration| e.min(until)));
-        }
-        let one_second = Duration::from_secs(1);
-        Some(earliest.map_or(one_second, |e| e.min(one_second)))
+            (row.last_seen + window).saturating_duration_since(now)
+        });
+        boundary.chain([Duration::from_secs(1)]).min()
     }
 }
 
@@ -934,11 +881,7 @@ fn draw_card(c: &mut Canvas<'_>, area: Rectangle, track: &TrackBlock, glyph: Ico
     mono.draw(c, &remaining, at(x + width as i32, TIME_BASELINE), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
 }
 
-/// The Home fault strip's freshness tier (design §6.3's table), derived at
-/// render time from `now - last_seen`. `Retired` (`> FAULT_RETIRE`) is not
-/// a variant here -- a retired key is simply absent from
-/// [`visible_fault_keys`]'s result, so there is nothing left for this enum
-/// to represent for it.
+/// A fault's freshness. A retired key is not in [`visible_fault_keys`] at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FaultTier {
     Live,
@@ -955,50 +898,82 @@ impl FaultTier {
     }
 }
 
-/// [`FaultGlyphClass`] (the `app`-layer, wire-matching enum) -> the drawn
-/// primitive shape (design §3's table) -- the one place this crate
-/// translates between the two.
-fn fault_glyph_shape(class: FaultGlyphClass) -> FaultGlyphShape {
+/// The largest count shown as itself.
+const FAULT_COUNT_CAP: u32 = 99;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FaultRow {
+    key: FaultKey,
+    tier: FaultTier,
+    /// Saturated one past [`FAULT_COUNT_CAP`].
+    count: u32,
+    last_seen: Instant,
+}
+
+/// What the fault panel draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FaultPanel {
+    rows: [Option<FaultRow>; FAULT_ROWS],
+    /// Visible keys without a row of their own.
+    more: usize,
+}
+
+fn fault_icon(class: FaultGlyphClass) -> Icon {
     match class {
-        FaultGlyphClass::Filled => FaultGlyphShape::Up,
-        FaultGlyphClass::Starved => FaultGlyphShape::Down,
-        FaultGlyphClass::Neutral => FaultGlyphShape::Square,
+        FaultGlyphClass::Filled => Icon::FaultUp,
+        FaultGlyphClass::Starved => Icon::FaultDown,
+        FaultGlyphClass::Neutral => Icon::FaultSquare,
     }
 }
 
-/// The row's ink colour: severity picks the hue (red/amber), tier picks
-/// full vs `_DIM` (design §3/§6.3's tables combined -- there is no third
-/// axis, so this is a plain 2x2).
-fn fault_row_color(severity: FaultSeverity, tier: FaultTier) -> embedded_graphics::pixelcolor::Rgb565 {
-    match (severity, tier) {
-        (FaultSeverity::Audible, FaultTier::Live) => palette::STATUS_ERROR,
-        (FaultSeverity::Audible, FaultTier::Recent) => palette::STATUS_ERROR_DIM,
-        (FaultSeverity::Concealed, FaultTier::Live) => palette::STATUS_WARNING,
-        (FaultSeverity::Concealed, FaultTier::Recent) => palette::STATUS_WARNING_DIM,
+/// The count column's text; a count of one is not worth saying.
+fn fault_count_text(count: u32) -> Option<String> {
+    match count {
+        0 | 1 => None,
+        n if n > FAULT_COUNT_CAP => Some(format!("×{FAULT_COUNT_CAP}+")),
+        n => Some(format!("×{n}")),
     }
 }
 
-/// Gathers every non-retired key from `log` (design §6.3: `now -
-/// last_seen <= FAULT_RETIRE`), ordered **first-seen ascending** -- index
-/// 0 is the oldest surviving key, which [`HeroStatusView::render`] and
-/// [`fault_strip_paint_fold`] both hand to [`FAULT_ROW_TOP`]'s index 0,
-/// the bottom row (design §6.2: "the first fault of the session sits on
-/// the bottom row ... and stays there. The next new key appears above
-/// it"). A fixed `[Option<FaultKey>; 6]` array, not a `Vec` -- there are
-/// only ever 6 keys, so this needs no allocation on the render hot path
-/// (design §12 Ruby item 1's "no `Vec`, no allocation" rule, extended
-/// here to the render side even though that item was written about
-/// `FaultLog` itself).
-///
-/// **Ordering note** (documented because it is easy to miss): when a key
-/// among the first three retires, the remaining visible keys shift down
-/// to fill its row -- this is NOT a re-sort (the surviving keys' relative
-/// first-seen order is unchanged), it is what "the row is gone" (design
-/// §6.3) necessarily looks like once the rows below it are a fixed,
-/// gap-free stack. What §6.2 forbids is a key changing position RELATIVE
-/// TO OTHER STILL-VISIBLE KEYS because of a new arrival -- that never
-/// happens here, since new keys are only ever appended past the current
-/// end.
+/// The alert lift and its rows: mark and name in the state colour, count at
+/// the right.
+fn draw_fault_panel(c: &mut Canvas<'_>, area: Rectangle, panel: &FaultPanel) {
+    let at = |x, y| area.top_left + Point::new(x, y);
+    let width = (area.size.width as i32 - 2 * PANEL_X).max(0) as u32;
+    let rect = Rectangle::new(at(PANEL_X, PANEL_TOP), Size::new(width, PANEL_HEIGHT));
+    if !c.needs(rect) {
+        return;
+    }
+    c.fill_rrect(rect, PANEL_RADIUS_16, Paint::Lift(Lift::Alert));
+
+    let name = face(Role::Meta);
+    let mono = face(Role::MonoL);
+    for (row, &baseline) in panel.rows.iter().zip(&FAULT_BASELINES) {
+        let Some(row) = row else { continue };
+        let rgb = match row.key.severity() {
+            FaultSeverity::Audible => ink::ERR,
+            FaultSeverity::Concealed => ink::WARN,
+        };
+        let (alpha, count_alpha) = match row.tier {
+            FaultTier::Live => (ink::PRIMARY, FAULT_COUNT_ALPHA),
+            FaultTier::Recent => (FAULT_RECENT_ALPHA, FAULT_RECENT_ALPHA),
+        };
+        c.icon(fault_icon(row.key.glyph()), at(FAULT_ICON_X, baseline), Anchor::LeftBaseline, ink::of(rgb, alpha));
+        name.draw(c, row.key.name(), at(FAULT_NAME_X, baseline), Anchor::LeftBaseline, ink::of(rgb, alpha));
+        if let Some(count) = fault_count_text(row.count) {
+            let right = area.size.width as i32 - FAULT_COUNT_INSET;
+            mono.draw(c, &count, at(right, baseline), Anchor::RightBaseline, ink::of(rgb, count_alpha));
+        }
+    }
+    if panel.more > 0 {
+        let text = format!("+{} more", panel.more);
+        let baseline = FAULT_BASELINES[FAULT_ROWS - 1];
+        name.draw(c, &text, at(FAULT_NAME_X, baseline), Anchor::LeftBaseline, ink::text(ink::SECONDARY));
+    }
+}
+
+/// Every non-retired key of `log`, first-seen ascending. A fixed array: there
+/// are few keys, and this runs on the render path.
 fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; FaultKey::ALL.len()], usize) {
     let mut keys = [None; FaultKey::ALL.len()];
     let mut count = 0;
@@ -1060,14 +1035,7 @@ pub(crate) fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32)
 
 impl HeroStatusView {
     /// [`Widget::render`], on a canvas already clipped to `area`.
-    // One block per element below the top block.
-    #[allow(clippy::too_many_lines)]
-    fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
-        debug_assert!(
-            area.size.height >= HERO_MIN_HEIGHT,
-            "hero needs {HERO_MIN_HEIGHT}px of height, got {}",
-            area.size.height
-        );
+    fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) {
         let top = self.top(ctx.now());
         draw_label_row(clipped, area, &top);
         draw_main(clipped, area, &top.main);
@@ -1082,101 +1050,13 @@ impl HeroStatusView {
             caption.draw(clipped, &text, area.top_left + Point::new(TEXT_X, STAT_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
         }
 
-        // Below the top block. Skipped when no damaged row crosses it.
-        let hero_body = area;
-        let lower = rows_of(area, (LOWER_TOP, area.size.height.saturating_sub(LOWER_TOP as u32)));
-        if clipped.needs(lower) {
-            if let Some(track) = self.card(ctx.now()) {
-                draw_card(clipped, area, track, self.track_glyph(track, ctx.now()));
-            }
-
-            // --- The Home fault strip (design `.planning/design/2026-09-
-            // 07-home-fault-strip.md`, bead `pico-link-9eq2.3.3`),
-            // bottom-anchored inside `hero_body`, part of the hero
-            // composite rather than a `Screen` sibling (design §12 Fern
-            // item 1). Drawn inside the body gate and folded into
-            // `body_paint_key` by DRAWN state only, never by time passing
-            // (design §6.5's fold rule). Absent entirely (zero
-            // pixels, no divider) whenever the strip is empty (design §9:
-            // "the healthy state occupies zero pixels" -- empty Home must
-            // be pixel-identical to today's). ---
-            let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, ctx.now());
-            if visible_count > 0 {
-                let divider_y = area.top_left.y + FAULT_DIVIDER_Y;
-                Rectangle::new(Point::new(hero_body.top_left.x, divider_y), Size::new(hero_body.size.width, 1))
-                    .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
-                    .draw(clipped)?;
-
-                let label_font = font::label();
-                let shown = visible_count.min(FAULT_ROW_CAP);
-                // Overflow: more than `FAULT_ROW_CAP` visible keys means
-                // rows 1-3 (the three oldest, indices 0..3) are shown as
-                // normal and row 4 (index 3, the top slot) becomes the
-                // "+N MORE" indicator instead of the 4th-oldest key
-                // (design §6.4's sketch 10.5) -- the 3 rows that DO show
-                // are still exactly the first-seen-stable set §6.2
-                // requires; only the 4th slot's CONTENT (key vs overflow
-                // banner) depends on the total count.
-                let overflow = visible_count > FAULT_ROW_CAP;
-                let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-
-                for (row_index, key) in visible_keys.iter().take(rows_to_draw).enumerate() {
-                    let Some(key) = key else { break };
-                    let entry = self.fault_log.entry(*key).expect("visible_fault_keys only returns populated keys");
-                    let tier = FaultTier::of(ctx.now(), entry.last_seen);
-                    let color = fault_row_color(key.severity(), tier);
-                    let row_top = area.top_left.y + FAULT_ROW_TOP[row_index];
-
-                    let glyph_top = Point::new(
-                        hero_body.top_left.x + FAULT_GLYPH_X,
-                        row_top + (FAULT_ROW_HEIGHT - FAULT_GLYPH_SIZE as i32) / 2,
-                    );
-                    draw_fault_glyph(clipped, glyph_top, fault_glyph_shape(key.glyph()), tier == FaultTier::Live, color)?;
-
-                    let row_mid_y = row_top + FAULT_ROW_HEIGHT / 2;
-                    let _ = label_font.render_aligned(
-                        key.name(),
-                        Point::new(hero_body.top_left.x + FAULT_NAME_X, row_mid_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(color),
-                        clipped,
-                    );
-
-                    // Count: `x2`..`x99`, saturating at `x99+`; `x1`
-                    // renders as nothing at all (design §4: "a count of
-                    // one is the default and printing it is noise").
-                    if entry.count > 1 {
-                        let count_text = if entry.count > 99 { String::from("x99+") } else { format!("x{}", entry.count) };
-                        let _ = label_font.render_aligned(
-                            count_text.as_str(),
-                            Point::new(hero_body.top_left.x + fault_count_right_x(hero_body), row_mid_y),
-                            VerticalPosition::Center,
-                            HorizontalAlignment::Right,
-                            FontColor::Transparent(color),
-                            clipped,
-                        );
-                    }
-                }
-
-                if overflow {
-                    let more = visible_count - (FAULT_ROW_CAP - 1);
-                    let row_top = area.top_left.y + FAULT_ROW_TOP[FAULT_ROW_CAP - 1];
-                    let row_mid_y = row_top + FAULT_ROW_HEIGHT / 2;
-                    let overflow_text = format!("+{more} MORE - PRESS X");
-                    let _ = label_font.render_aligned(
-                        overflow_text.as_str(),
-                        Point::new(hero_body.top_left.x + FAULT_NAME_X, row_mid_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(palette::TEXT_SECONDARY),
-                        clipped,
-                    );
-                }
-            }
-        } // end of the lower block
-
-        Ok(())
+        // Below the top block: the card, or the fault panel in its place.
+        if let Some(track) = self.card(ctx.now()) {
+            draw_card(clipped, area, track, self.track_glyph(track, ctx.now()));
+        }
+        if let Some(panel) = self.fault_panel(ctx.now()) {
+            draw_fault_panel(clipped, area, &panel);
+        }
     }
 }
 
@@ -1186,7 +1066,8 @@ impl Widget for HeroStatusView {
     }
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        target.with_clip(area, |clipped| self.render_clipped(area, ctx, clipped))
+        target.with_clip(area, |clipped| self.render_clipped(area, ctx, clipped));
+        Ok(())
     }
 
     /// One region per element, so a meter tick, a bitrate change or a
@@ -1275,7 +1156,7 @@ impl Widget for HeroStatusView {
         let out_level = self.out_level.and_then(|level| stale_in(level.received_at));
         let mic = self.live_mic_level(now).and_then(|mic| stale_in(mic.received_at));
         let volume = self.volume_step(now).and(self.volume_step_until).map(|until| until.saturating_duration_since(now));
-        [out_level, mic, volume, self.fault_strip_redraw_after(now), self.track_redraw_after(now)].into_iter().flatten().min()
+        [out_level, mic, volume, self.fault_redraw_after(now), self.track_redraw_after(now)].into_iter().flatten().min()
     }
 }
 
@@ -1285,6 +1166,7 @@ mod tests {
     use crate::render::damage::Damage;
     use crate::render::FrameBuffer565;
     use super::*;
+    use crate::render::theme::{font, palette};
     use crate::platform::Instant;
     use crate::render::widget::FocusEvent;
 
@@ -1737,21 +1619,9 @@ mod tests {
         assert_eq!(at_40.paint_plan(AREA, &ctx), at_41.paint_plan(AREA, &ctx));
     }
 
-    // --- The Home fault strip (design `.planning/design/2026-09-07-home-
-    // fault-strip.md`, bead `pico-link-9eq2.3.3`). `AREA` above (206px
-    // tall) clips the strip's own rows, so these tests use a taller area
-    // matching the design's real content geometry (206 x 224). ---
+    // --- The fault panel ------------------------------------------------
 
     use crate::app::{FaultKey, FaultLog};
-
-    const FAULT_AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(206, 224));
-
-    fn render_at(view: &HeroStatusView, now_us: u64) -> FrameBuffer565 {
-        let mut fb = FrameBuffer565::new(206, 224);
-        let ctx = RenderCtx::at(Instant::from_micros(now_us));
-        Canvas::flat(&mut fb, |c| view.render(FAULT_AREA, &ctx, c)).unwrap();
-        fb
-    }
 
     #[test]
     fn visible_fault_keys_orders_first_seen_ascending() {
@@ -1784,116 +1654,120 @@ mod tests {
     }
 
     #[test]
-    fn empty_fault_log_renders_pixel_identical_to_no_fault_log_at_all() {
+    fn empty_fault_log_draws_nothing_below_the_top_block() {
         let with_default_log = nominal().with_fault_log(FaultLog::default());
-        let without_call = nominal();
-        assert_eq!(render_at(&with_default_log, 0).pixels().collect::<alloc::vec::Vec<_>>(), render_at(&without_call, 0).pixels().collect::<alloc::vec::Vec<_>>());
+        assert!(differing_rows(&with_default_log, &nominal(), &test_ctx()).is_empty());
+        assert!(nominal().fault_panel(Instant::from_micros(0)).is_none());
     }
 
-    #[test]
-    fn empty_fault_log_draws_no_divider_and_no_strip_ink() {
-        let fb = render_at(&nominal(), 0);
-        // The divider is TEXT_SECONDARY at FAULT_DIVIDER_Y -- but so is the
-        // stat strip a few rows up, so isolate rows AT/BELOW the divider.
-        let divider_or_below = fb.pixels().any(|p| p.1 == palette::TEXT_SECONDARY && p.0.y >= FAULT_DIVIDER_Y);
-        assert!(!divider_or_below, "an empty strip must draw nothing at or below the divider row -- zero pixels, per design §9");
-    }
-
-    #[test]
-    fn a_single_live_fault_draws_status_error_ink() {
+    /// A log with `keys` raised one microsecond apart, in order.
+    fn log_of(keys: &[(FaultKey, u16)]) -> FaultLog {
         let mut log = FaultLog::default();
-        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let fb = render_at(&nominal().with_fault_log(log), 0);
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_ERROR), "a live Audible fault must draw full-brightness STATUS_ERROR ink");
-    }
-
-    #[test]
-    fn a_recent_fault_draws_dim_ink_not_bright_ink() {
-        let mut log = FaultLog::default();
-        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let now = crate::run::FAULT_LIVE_WINDOW.as_micros() as u64 + 1;
-        let fb = render_at(&nominal().with_fault_log(log), now);
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_ERROR_DIM), "a Recent fault must draw STATUS_ERROR_DIM ink");
-        assert!(!fb.pixels().any(|p| p.1 == palette::STATUS_ERROR), "a Recent fault must NOT draw the bright STATUS_ERROR colour");
-    }
-
-    #[test]
-    fn count_of_one_renders_no_count_text_but_count_of_two_does() {
-        let mut one = FaultLog::default();
-        one.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let mut two = FaultLog::default();
-        two.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 2);
-
-        let fb_one = render_at(&nominal().with_fault_log(one), 0);
-        let fb_two = render_at(&nominal().with_fault_log(two), 0);
-        // Both draw glyph + name ink (same STATUS_ERROR pixel count from
-        // those), but only `two` should have MORE ink than `one` -- the
-        // extra pixels are the "x2" count text `one` must not draw.
-        let count_one = fb_one.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
-        let count_two = fb_two.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
-        assert!(count_two > count_one, "x2 must draw strictly more ink than the omitted x1 (count_one={count_one}, count_two={count_two})");
-    }
-
-    #[test]
-    fn text_right_rule_and_fault_count_edge_follow_the_body_width() {
-        let body = |w| Rectangle::new(Point::new(0, 0), Size::new(w, 224));
-        assert_eq!(text_right_rule(body(206)), 194);
-        assert_eq!(fault_count_right_x(body(206)), 193);
-        assert_eq!(fault_count_right_x(body(286)), 273);
-    }
-
-    /// Rightmost `STATUS_ERROR` ink column in the count column's row band
-    /// (row 1, `FAULT_ROW_TOP[0]`), for a hero rendered `width` px wide.
-    fn count_ink_right_edge(width: u32) -> i32 {
-        let mut log = FaultLog::default();
-        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 42);
-        let view = nominal().with_fault_log(log);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(width, 224));
-        let mut fb = FrameBuffer565::new(width, 224);
-        Canvas::flat(&mut fb, |c| view.render(area, &RenderCtx::at(Instant::from_micros(0)), c)).unwrap();
-        fb.pixels()
-            .filter(|p| p.1 == palette::STATUS_ERROR && p.0.y >= FAULT_ROW_TOP[0] && p.0.y < FAULT_ROW_TOP[0] + FAULT_ROW_HEIGHT && p.0.x > 60)
-            .map(|p| p.0.x)
-            .max()
-            .expect("the count text must draw ink")
-    }
-
-    #[test]
-    fn fault_count_right_edge_follows_the_face_width() {
-        let narrow = count_ink_right_edge(206);
-        let wide = count_ink_right_edge(286);
-        assert!((191..=193).contains(&narrow), "240 face count ink right edge {narrow}");
-        assert_eq!(wide - narrow, 80, "the count column must move right by exactly the 80px of extra width");
-        assert!(wide <= 273, "320 face count ink right edge {wide} must not pass x273");
-    }
-
-    #[test]
-    #[should_panic(expected = "hero needs")]
-    #[cfg(debug_assertions)]
-    fn a_panel_shorter_than_the_hero_needs_fails_loudly() {
-        let area = Rectangle::new(Point::new(0, 0), Size::new(206, HERO_MIN_HEIGHT - 1));
-        let mut fb = FrameBuffer565::new(206, HERO_MIN_HEIGHT - 1);
-        let _ = Canvas::flat(&mut fb, |c| nominal().render(area, &test_ctx(), c));
-    }
-
-    #[test]
-    fn five_visible_keys_draw_an_overflow_row_and_only_three_key_rows() {
-        let mut log = FaultLog::default();
-        for (i, key) in [FaultKey::EncResync, FaultKey::BufOverflow, FaultKey::AirCongested, FaultKey::AirLinkLost, FaultKey::UsbSupplyLow]
-            .into_iter()
-            .enumerate()
-        {
-            log.record(key, Instant::from_micros(i as u64), None, 1);
+        for (i, &(key, count)) in keys.iter().enumerate() {
+            log.record(key, Instant::from_micros(i as u64), None, count);
         }
-        let (visible, count) = visible_fault_keys(&log, Instant::from_micros(4));
-        assert_eq!(count, 5);
-        // The overflow arithmetic `render`/`body_paint_key` both use.
-        let shown = count.min(FAULT_ROW_CAP);
-        let overflow = count > FAULT_ROW_CAP;
-        let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-        assert_eq!(rows_to_draw, 3, "only the 3 oldest keys get a real row when overflowing");
-        assert!(overflow);
-        let _ = visible; // exercised above via visible_fault_keys directly
+        log
+    }
+    fn faulted(keys: &[(FaultKey, u16)]) -> HeroStatusView {
+        nominal().with_fault_log(log_of(keys))
+    }
+    fn named(view: &HeroStatusView, now_us: u64) -> (alloc::vec::Vec<FaultKey>, usize) {
+        let panel = view.fault_panel(Instant::from_micros(now_us)).expect("a visible fault");
+        (panel.rows.iter().flatten().map(|r| r.key).collect(), panel.more)
+    }
+
+    #[test]
+    fn the_panel_stands_on_panel_rows_150_to_230() {
+        let rows = differing_rows(&nominal(), &faulted(&[(FaultKey::BufStarved, 1)]), &test_ctx());
+        assert_eq!((rows.first().copied(), rows.last().copied()), (Some(row(150)), Some(row(229))));
+    }
+
+    #[test]
+    fn a_new_key_lands_below_and_moves_nothing() {
+        let two = [(FaultKey::EncResync, 1), (FaultKey::BufStarved, 1)];
+        assert_eq!(named(&faulted(&two), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufStarved], 0));
+        let three = [two[0], two[1], (FaultKey::AirCongested, 1)];
+        assert_eq!(named(&faulted(&three), 5).0, [FaultKey::EncResync, FaultKey::BufStarved, FaultKey::AirCongested]);
+    }
+
+    #[test]
+    fn past_three_keys_the_third_row_counts_the_rest() {
+        let keys = [FaultKey::EncResync, FaultKey::BufOverflow, FaultKey::AirCongested, FaultKey::AirLinkLost, FaultKey::UsbSupplyLow].map(|k| (k, 1));
+        assert_eq!(named(&faulted(&keys[..3]), 5).1, 0);
+        assert_eq!(named(&faulted(&keys[..4]), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufOverflow], 2));
+        assert_eq!(named(&faulted(&keys), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufOverflow], 3));
+        let ctx = at(5);
+        assert_ne!(faulted(&keys[..4]).paint_plan(AREA, &ctx), faulted(&keys).paint_plan(AREA, &ctx));
+    }
+
+    /// The panel's mark pixel inside the first row's square, and its bare lift.
+    fn mark_and_lift(view: &HeroStatusView, now_us: u64) -> (embedded_graphics::pixelcolor::Rgb565, embedded_graphics::pixelcolor::Rgb565) {
+        let fb = on_ground(view, &at(now_us));
+        let pixel = |x, y| fb.pixels().find(|p| p.0 == Point::new(x, y)).unwrap().1;
+        let baseline = FAULT_BASELINES[0];
+        (pixel(FAULT_ICON_X + 4, baseline - 4), pixel(FAULT_NAME_X, PANEL_TOP + 4))
+    }
+
+    #[test]
+    fn a_live_fault_is_in_its_state_colour_and_a_recent_one_at_60_percent() {
+        use embedded_graphics::pixelcolor::raw::RawU16;
+        use embedded_graphics::prelude::IntoStorage;
+        let blend = |under: embedded_graphics::pixelcolor::Rgb565, alpha| {
+            embedded_graphics::pixelcolor::Rgb565::from(RawU16::new(crate::render::text::blend565(under.into_storage(), ink::WARN, alpha)))
+        };
+        let view = faulted(&[(FaultKey::AirCongested, 3)]);
+        let (live, lift) = mark_and_lift(&view, 0);
+        assert_eq!(live, blend(lift, ink::PRIMARY));
+        let (recent, lift) = mark_and_lift(&view, crate::run::FAULT_LIVE_WINDOW.as_micros() as u64);
+        assert_eq!(recent, blend(lift, ink::percent(60)));
+        assert_ne!(live, recent);
+    }
+
+    #[test]
+    fn counts_start_at_two_and_saturate_past_99() {
+        assert_eq!(fault_count_text(1), None);
+        assert_eq!(fault_count_text(2).as_deref(), Some("×2"));
+        assert_eq!(fault_count_text(99).as_deref(), Some("×99"));
+        assert_eq!(fault_count_text(100).as_deref(), Some("×99+"));
+        let ctx = at(0);
+        let plan = |count| faulted(&[(FaultKey::BufOverflow, count)]).paint_plan(AREA, &ctx);
+        assert_eq!(plan(100), plan(500), "two counts drawn alike must key alike");
+        assert_ne!(plan(1), plan(2));
+    }
+
+    #[test]
+    fn every_name_clears_the_widest_count_on_the_narrow_face() {
+        let widest = face(Role::MonoL).width("×99+") as i32;
+        // The 240 panel's content width.
+        for key in FaultKey::ALL {
+            let name_right = FAULT_NAME_X + face(Role::Meta).width(key.name()) as i32;
+            assert!(name_right + 4 <= 206 - FAULT_COUNT_INSET - widest, "{}", key.name());
+        }
+    }
+
+    #[test]
+    fn card_to_fault_panel_and_back_repaints_exactly() {
+        let card = nominal().with_track(Some(track(true, 83_000)));
+        let fault = card_faulted();
+        let ctx = at(0);
+        assert_partial_equals_full(&card, &ctx, &fault, &ctx);
+        assert_partial_equals_full(&fault, &ctx, &card, &ctx);
+        // Retirement hands the rows back to the card with no new event.
+        assert_partial_equals_full(&fault, &ctx, &fault, &at(crate::run::FAULT_RETIRE.as_micros() as u64));
+    }
+    fn card_faulted() -> HeroStatusView {
+        nominal().with_track(Some(track(true, 83_000))).with_fault_log(log_of(&[(FaultKey::BufStarved, 9)]))
+    }
+
+    #[test]
+    fn the_headline_face_has_every_glyph_of_the_no_link_headline() {
+        // The face is a subset baked for this one string; a missing glyph is
+        // skipped silently.
+        let headline = face(Role::Headline);
+        for ch in NO_LINK_HEADLINE.chars() {
+            let mut one = [0; 4];
+            assert!(headline.width(ch.encode_utf8(&mut one)) > 0, "no glyph for {ch:?}; update HEADLINE in tools/fontbake/bake.py");
+        }
     }
 
     #[test]

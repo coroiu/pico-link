@@ -122,8 +122,8 @@ impl FaultKey {
 }
 
 /// A fault key's glyph shape class -- the render-layer enum
-/// [`FaultKey::glyph`] maps into; `render::hero`/`render::fault_glyph`
-/// resolve this to one of the three drawn primitives.
+/// [`FaultKey::glyph`] maps into; `render::hero`
+/// resolves this to one of the three fault marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FaultGlyphClass {
     /// Up triangle -- "the level went up past the top" (over-run/overflow).
