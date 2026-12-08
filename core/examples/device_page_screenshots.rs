@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use embedded_graphics::prelude::RgbColor;
 use pico_link_core::input::NavIntent;
-use pico_link_core::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, PairedDevice};
+use pico_link_core::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, PairedDevice, StreamStatus, UsbFormat};
 
 const ZOOM: u32 = 3;
 
@@ -64,7 +64,7 @@ fn main() {
     std::fs::create_dir_all(&out_dir).expect("failed to create output directory");
 
     // --- Connected device, streaming LDAC: CODEC shows the live codec,
-    // SAMPLE RATE/USB IN/A2DP dash honestly, ADDRESS in small font, X =
+    // SAMPLE RATE/USB IN/A2DP live, ADDRESS in small font, X =
     // drop. ---
     let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
     let mut app = App::new(240, 240);
@@ -72,7 +72,10 @@ fn main() {
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1009 });
     app.poll_command(); // drain PersistDevice
     app.handle_event(upsert(addr, "Sony WH-1000XM5", 1));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
+    app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+    let usb_in = Some(UsbFormat { sample_rate_hz: 48_000, bits_per_sample: 16 });
+    app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in, a2dp_streaming: true }));
     open_devices(&mut app);
     app.handle_input(vec![NavIntent::Select]); // connected row -> device page
     save_zoomed_png(&mut app, &out_dir, "01_connected_ldac");
@@ -117,7 +120,7 @@ fn main() {
     app.poll_command(); // drain PersistDevice
     app.handle_event(upsert(addr, "Sony WH-1000XM5", 1));
     app.handle_event(Event::LdacSeen { addr });
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     open_devices(&mut app);
     app.handle_input(vec![NavIntent::Select]); // connected row -> device page
     app.handle_input(vec![NavIntent::ShortcutX]);
@@ -125,6 +128,25 @@ fn main() {
     app.handle_event(Event::LinkStateChanged(LinkState::Idle));
     app.handle_input(vec![NavIntent::Down]); // focus QUALITY
     save_zoomed_png(&mut app, &out_dir, "06_disconnected_ldac_seen_never_configured");
+
+    // --- pico-link-vv1w: live rows streaming and idle, on both panels. ---
+    for width in [240, 320] {
+        let mut app = App::new(width, 240);
+        let seq = app.seed_connect_attempt_for_test(addr);
+        app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq });
+        app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+        app.handle_event(upsert(addr, "Sony WH-1000XM5", 1));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 44_100 }));
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in, a2dp_streaming: true }));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{width}_16_live_streaming"));
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in: None, a2dp_streaming: false }));
+        save_zoomed_png(&mut app, &out_dir, &format!("{width}_17_live_idle"));
+        app.handle_event(Event::LinkStateChanged(LinkState::Idle));
+        save_zoomed_png(&mut app, &out_dir, &format!("{width}_18_live_disconnected"));
+    }
 
     // --- pico-link-zl75: Y from the Devices list, on both boards' panels. ---
     for (width, tag) in [(240, "240"), (320, "320")] {

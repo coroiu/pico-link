@@ -239,6 +239,10 @@ void pl_a2dp_poll_levels(struct PlUi *ui);
 // later LDAC session's first reading is never suppressed as "unchanged").
 void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui);
 
+// Pushes StreamStatusChanged (USB input format, A2DP media state) when either
+// changes. Thread context, once per superloop iteration.
+void pl_a2dp_poll_stream_status(struct PlUi *ui);
+
 // Bead pico-link-7jol.5: is `addr` the currently connected device AND is
 // LDAC its live codec? Gates bt.c's SET_DEVICE_LDAC_QUALITY command
 // handler's live-apply path (pl_codec_ldac_pin_now) -- a pick for a

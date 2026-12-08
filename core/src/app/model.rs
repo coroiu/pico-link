@@ -303,6 +303,9 @@ pub struct BtModel {
     /// clearing keys off the *link state* rather than a dedicated
     /// disconnect event.
     pub connected_codec: Option<ConnectedCodec>,
+    /// `None` until C first reports. NOT cleared on disconnect: C pushes only
+    /// on change, so a cleared value would stay lost.
+    pub stream_status: Option<StreamStatus>,
     /// What C's flash-backed store looked like at boot -- `None` until
     /// [`Event::StoreLoaded`] has arrived (i.e. before the radio has
     /// finished powering on).
@@ -725,6 +728,25 @@ pub struct ConnectedCodec {
     /// payload's native unit -- converted to kbps only at render time, see
     /// `render/home.rs`).
     pub nominal_bitrate_bps: u32,
+    /// The negotiated A2DP sample rate in Hz; 0 if unknown.
+    pub sample_rate_hz: u32,
+}
+
+/// The two ends of the audio pipe, as C last reported them
+/// ([`Event::StreamStatusChanged`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamStatus {
+    /// The host's stream format; `None` while it has no stream open.
+    pub usb_in: Option<UsbFormat>,
+    /// Media packets are flowing to the headphones.
+    pub a2dp_streaming: bool,
+}
+
+/// A USB audio stream format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbFormat {
+    pub sample_rate_hz: u32,
+    pub bits_per_sample: u8,
 }
 
 #[cfg(test)]

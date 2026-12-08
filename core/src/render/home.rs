@@ -1266,6 +1266,7 @@ mod tests {
             addr,
             word: String::from("LDAC"),
             nominal_bitrate_bps: 990_000,
+            sample_rate_hz: 48_000,
         }));
         app.handle_event(crate::app::Event::PresetLoaded { id: 1, blob: crate::dsp::Preset::new("Relaxed").to_wire().to_vec() });
         save_zoomed_png(&mut app, &out_dir.join("02_status_face_fx_line.png"));

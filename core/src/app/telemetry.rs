@@ -783,7 +783,7 @@ mod tests {
 
         model.paired.push(PairedDevice { addr: addr(0xF2), name: "Test Headphones".to_string(), mru_seq: 1, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(909);
 
         let now = Instant::from_micros(2_000_000);
@@ -807,7 +807,7 @@ mod tests {
 
         model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr(0x01));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000 });
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
         // A live LDAC figure left over from a prior LDAC connection must
         // never leak onto a non-LDAC codec's kbps -- `ldac_live_kbps` is
         // documented as cleared on codec change, but this projection must
@@ -830,7 +830,7 @@ mod tests {
 
         model.paired.push(PairedDevice { addr: addr(0x02), name: "Dangling FX".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 7, bonded: true });
         model.connected_addr = Some(addr(0x02));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0x02), word: "AAC".to_string(), nominal_bitrate_bps: 256_000 });
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0x02), word: "AAC".to_string(), nominal_bitrate_bps: 256_000, sample_rate_hz: 48_000 });
 
         let bytes = encode_home_snapshot(&model, &presets, Instant::from_micros(0), 1, &no_extras());
         let snap = decode_home_snapshot(&bytes).unwrap();
@@ -1035,7 +1035,7 @@ mod tests {
 
         model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(909);
         model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
         let received_at = Instant::from_micros(12_345_000);

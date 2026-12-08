@@ -263,7 +263,7 @@ fn emit_home_golden() {
 
     model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0xF2));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
     model.ldac_live_kbps = Some(909);
     model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
     model.out_level = Some(sample_out_level(Instant::from_micros(12_345_000)));
@@ -290,7 +290,7 @@ fn emit_home_not_ready() {
     let preset_id = presets.create(Preset::new("Bright"));
     model.paired.push(PairedDevice { addr: addr(0x10), name: "Not Ready Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x10));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x10), word: "AAC".to_string(), nominal_bitrate_bps: 256_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x10), word: "AAC".to_string(), nominal_bitrate_bps: 256_000, sample_rate_hz: 48_000 });
     emit_snapshot_fixture("not-ready", &model, &presets, Instant::from_micros(500_000), 0);
 }
 
@@ -339,7 +339,7 @@ fn emit_home_non_ldac() {
     let preset_id = presets.create(Preset::new("Flat"));
     model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x01));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
     // A leftover live LDAC figure must never leak onto a non-LDAC codec --
     // see `telemetry::tests::encode_connected_non_ldac_never_reports_
     // live_or_adaptive` for the same guard.
@@ -385,7 +385,7 @@ fn emit_home_max_length_multibyte_names() {
     let preset_id = presets.create(Preset::new("\u{20AC}\u{20AC}\u{20AC}\u{20AC}\u{20AC}"));
     model.paired.push(PairedDevice { addr: addr(0x77), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x77));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x77), word: long_codec_word, nominal_bitrate_bps: 328_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x77), word: long_codec_word, nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
     emit_snapshot_fixture("max-length-multibyte-names", &model, &presets, Instant::from_micros(6_000_000), 17);
 }
 

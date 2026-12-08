@@ -219,7 +219,7 @@ fn failed_switch_keeps_established_link() {
     let seq_for_test_7 = app.seed_connect_attempt_for_test(addr_a);
     app.handle_event(Event::ConnectSucceeded { addr: addr_a, degraded: false, seq: seq_for_test_7 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
 
@@ -280,7 +280,7 @@ fn switch_success_follows_new_device() {
     app.handle_event(Event::ConnectSucceeded { addr: addr_b, degraded: false, seq: seq_for_test_11 });
     app.poll_command();
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
 
     assert_eq!(app.model().connected_addr, Some(addr_b));
     assert!(!app.model().connecting);
@@ -327,7 +327,7 @@ fn switch_success_passes_through_disconnecting() {
     let seq_for_test_12 = app.seed_connect_attempt_for_test(addr_a);
     app.handle_event(Event::ConnectSucceeded { addr: addr_a, degraded: false, seq: seq_for_test_12 });
     app.poll_command(); // drain PersistDevice(A)
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     assert_eq!(app.model().link_state, LinkState::Connected, "A is up before the switch starts");
 
     // The switch starts: firmware pushes ConnectAttemptStarted, then the
@@ -348,7 +348,7 @@ fn switch_success_passes_through_disconnecting() {
     app.handle_event(Event::ConnectSucceeded { addr: addr_b, degraded: false, seq: seq_for_test_13 });
     app.poll_command(); // drain PersistDevice(B)
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
 
     assert_eq!(app.model().connected_addr, Some(addr_b));
     assert_eq!(app.model().link_state, LinkState::Connected);
@@ -950,7 +950,7 @@ fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {
     let seq_for_test_1019 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1019 });
     app.handle_event(upsert(addr, "Cans", 1));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1);
     // Establish a clean baseline frame -- the very first render is always
     // a full-frame cache miss (`Screen::render`'s `cache_miss` branch), so
@@ -982,7 +982,7 @@ fn home_bitrate_line_shows_the_live_number_and_the_adaptive_tag_when_the_device_
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1020 });
     app.poll_command();
     app.handle_event(upsert_with_quality(addr, "Cans", 1, LDAC_QUALITY_ADAPTIVE));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert_eq!(app.model().ldac_live_kbps, Some(660));
     // Home's own bitrate-line assembly is exercised end to end by
@@ -990,7 +990,7 @@ fn home_bitrate_line_shows_the_live_number_and_the_adaptive_tag_when_the_device_
     // `ADAPTIVE` tag's drawing/damage-key rules; this test asserts the
     // model-level fact those depend on: the live figure actually
     // reaches `BtModel`, and a codec change away from LDAC drops it.
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 }));
     assert_eq!(app.model().ldac_live_kbps, None, "a renegotiation away from LDAC must drop the stale live figure");
 }
 
@@ -1011,7 +1011,7 @@ fn ldac_live_kbps_is_cleared_on_disconnect() {
     let seq_for_test_1021 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1021 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert_eq!(app.model().ldac_live_kbps, Some(660));
     app.handle_event(Event::LinkStateChanged(LinkState::Idle));
@@ -1036,7 +1036,7 @@ fn a_scan_while_connected_does_not_wipe_the_connected_model() {
     let seq_for_test_1022 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1022 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
 
@@ -1072,7 +1072,7 @@ fn a_real_disconnect_still_clears_the_connected_model() {
     let seq_for_test_1023 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1023 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert!(app.model().connected_codec.is_some());
