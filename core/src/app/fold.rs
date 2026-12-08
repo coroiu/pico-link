@@ -41,7 +41,7 @@ impl App {
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
             Event::BatteryChanged { percent } => self.on_battery_changed(percent),
             Event::VoiceStateChanged(state) => self.on_voice_state_changed(state),
-            Event::MicLevelChanged { peak } => self.on_mic_level_changed(peak),
+            Event::MicLevelChanged { peak, limiting } => self.on_mic_level_changed(peak, limiting),
             Event::LdacBitrateChanged { kbps } => self.on_ldac_bitrate_changed(kbps),
             Event::FaultRaised { key, value, count } => self.on_fault_raised(key, value, count),
             Event::DisplaySettingsLoaded { mode, timeout_s } => {

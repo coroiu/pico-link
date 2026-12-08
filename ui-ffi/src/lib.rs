@@ -416,6 +416,9 @@ pub struct PlUi {
     /// (the initial Off program still needs to reach C's engine once, so
     /// its own bypass path is armed correctly at boot).
     last_dsp_program: Option<pico_link_core::dsp::Program>,
+    /// The mic boost [`pl_ui_take_mic_gain`] last handed to C; `None` until
+    /// the first take, which always counts as a change.
+    last_mic_boost: Option<pico_link_core::dsp::MicBoost>,
     /// The `library_rev` [`pl_ui_library`] last returned a nonzero-length
     /// encode for, or `0` if it has never yet published one -- bead
     /// `pico-link-jyhk.20`'s "returns 0 when unchanged" contract (design
@@ -525,6 +528,7 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len:
         malformed_tag_count: 0,
         last_damage_rects: [PlDamageRect { x: 0, y: 0, w: 0, h: 0 }; 1],
         last_dsp_program: None,
+        last_mic_boost: None,
         last_library_rev: core::cell::Cell::new(0),
         last_radio_rev: core::cell::Cell::new(0),
         last_backup_seq: core::cell::Cell::new(0),
@@ -2508,6 +2512,9 @@ pub struct PlVoiceStatePayload {
 #[derive(Clone, Copy)]
 pub struct PlMicLevelPayload {
     pub peak: u8,
+    /// Nonzero while the mic boost limiter is holding the level down.
+    /// Appended: the union does not grow, so no ABI version bump.
+    pub limiting: u8,
 }
 
 fn voice_state_from_wire(payload: PlVoiceStatePayload) -> Option<VoiceState> {
@@ -2954,7 +2961,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
         PlEventTag::MicLevelChanged => {
             // SAFETY: `tag` says this union holds `mic_level`, a plain `u8`.
             let payload = unsafe { event.payload.mic_level };
-            Event::MicLevelChanged { peak: payload.peak }
+            Event::MicLevelChanged { peak: payload.peak, limiting: payload.limiting != 0 }
         }
         PlEventTag::LdacBitrateChanged => {
             // SAFETY: `tag` says this union currently holds
@@ -3931,6 +3938,32 @@ pub unsafe extern "C" fn pl_ui_take_dsp_program(ui: *mut PlUi, out: *mut PlDspPr
     // valid writable `PlDspProgram` storage.
     unsafe { *out = wire };
     ui.last_dsp_program = Some(program);
+    true
+}
+
+/// The microphone boost pull, a sibling of [`pl_ui_take_dsp_program`] (the
+/// mic path is independent of the playback program). Returns `true` and
+/// writes the linear gain to `*out_gain` when it differs from the last value
+/// returned; the first call always does. Exactly `1.0` means Off.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed. `out_gain`, if non-null, must point to a writable `float`.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_take_mic_gain(ui: *mut PlUi, out_gain: *mut f32) -> bool {
+    if ui.is_null() || out_gain.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    let boost = ui.app.mic_boost();
+    if ui.last_mic_boost == Some(boost) {
+        return false;
+    }
+    // SAFETY: `out_gain` is non-null and writable per the caller contract.
+    unsafe { *out_gain = boost.linear() };
+    ui.last_mic_boost = Some(boost);
     true
 }
 
@@ -6989,6 +7022,44 @@ mod tests {
                 !pl_ui_take_dsp_program(ui, &mut out2),
                 "an unchanged Off program must not be reported as a change on the second call"
             );
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_take_mic_gain_reports_unity_once_then_only_changes() {
+        use pico_link_core::dsp::{MicBoost, Preset};
+
+        let ui = new_ui();
+        let mut gain = 0.0f32;
+        unsafe {
+            assert!(!pl_ui_take_mic_gain(core::ptr::null_mut(), &mut gain));
+            assert!(!pl_ui_take_mic_gain(ui, core::ptr::null_mut()));
+            assert!(pl_ui_take_mic_gain(ui, &mut gain));
+            assert_eq!(gain.to_bits(), 1.0f32.to_bits());
+            assert!(!pl_ui_take_mic_gain(ui, &mut gain));
+
+            let addr = [1u8, 2, 3, 4, 5, 6];
+            let preset = Preset { mic_boost: MicBoost::Db6, ..Preset::new("Mic") };
+            (*ui).app.handle_event(Event::PresetLoaded { id: 1, blob: preset.to_wire().to_vec() });
+            (*ui).app.handle_event(Event::PairedDeviceUpserted(pico_link_core::app::PairedDevice {
+                addr,
+                name: "Cans".into(),
+                mru_seq: 1,
+                ldac_quality: 0,
+                preset_id: 1,
+                bonded: true,
+            }));
+            pl_ui_push_event(
+                ui,
+                PlEvent {
+                    version: PL_EVENT_ABI_VERSION,
+                    tag: PlEventTag::ConnectSucceeded as u32,
+                    payload: PlEventPayload { connect_succeeded: PlConnectSucceededPayload { addr, degraded: 0, seq: 0 } },
+                },
+            );
+            assert!(pl_ui_take_mic_gain(ui, &mut gain));
+            assert_eq!(gain.to_bits(), MicBoost::Db6.linear().to_bits());
             pl_ui_destroy(ui);
         }
     }

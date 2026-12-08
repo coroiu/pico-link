@@ -133,6 +133,7 @@ pub(in crate::app) fn clear_voice_on_link_down(model: &mut BtModel) {
         model.voice = VoiceState::Unavailable(VoiceUnavailable::NoHeadset);
     }
     model.mic_level = None;
+    model.mic_limiting = false;
 }
 
 impl App {
@@ -153,6 +154,7 @@ impl App {
             model.voice = state;
             if !state.mic_live() {
                 model.mic_level = None;
+                model.mic_limiting = false;
             }
             if let VoiceState::Failed(failure) = state {
                 let key = match failure {
@@ -167,7 +169,7 @@ impl App {
     }
 
     /// Ignored unless the mic is live.
-    pub(in crate::app) fn on_mic_level_changed(&mut self, peak: u8) {
+    pub(in crate::app) fn on_mic_level_changed(&mut self, peak: u8, limiting: bool) {
         let now = Instant::from_micros(self.now_us);
         {
             let mut model = self.model.borrow_mut();
@@ -178,6 +180,7 @@ impl App {
             let (attack_peak, attack_peak_at) =
                 if peak >= decay_peak(anchor, now.saturating_duration_since(anchor_at)) { (peak, now) } else { (anchor, anchor_at) };
             model.mic_level = Some(MicLevelSample { received_at: now, attack_peak, attack_peak_at });
+            model.mic_limiting = limiting;
         }
         self.mark_model_changed();
     }

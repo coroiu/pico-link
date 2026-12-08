@@ -15,7 +15,7 @@ use super::coeffs::{
     Program, MAX_BOOST_HEADROOM_DB,
 };
 use super::preset::{
-    nearest_q_index, q_from_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, Preamp, Preset, PresetBlobError, Q_TABLE, BLOB_LEN,
+    nearest_q_index, q_from_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, MicBoost, Preamp, Preset, PresetBlobError, Q_TABLE, BLOB_LEN,
 };
 use super::store::{PresetStore, NO_PRESET_ID};
 
@@ -641,5 +641,97 @@ fn from_wire_checked_never_panics_on_a_short_buffer() {
     for len in 0..BLOB_LEN {
         let short = vec![2u8; len]; // claims v2 but is truncated
         let _ = Preset::from_wire_checked(&short);
+    }
+}
+
+// --- Blob v3 / mic boost (`2026-12-08-mic-boost-fx-arch.md`) ------------
+
+/// The preset behind the two golden blobs: crossfeed Medium, explicit
+/// -6.50 dB preamp, locked, one band.
+fn golden_preset() -> Preset {
+    let mut preset = Preset::new("Warm");
+    preset.crossfeed = CrossfeedLevel::Medium;
+    preset.preamp = Preamp::Explicit(-650);
+    preset.eq_locked = true;
+    preset.push_band(Band { kind: BandKind::LowShelf, freq_half_hz: 210, gain_cdb: -250, q_milli: 710 });
+    preset
+}
+
+/// Hand-written bytes of [`golden_preset`] in v2, as written before v3 existed.
+fn golden_v2() -> [u8; BLOB_LEN] {
+    let mut raw = [0u8; BLOB_LEN];
+    raw[..5].copy_from_slice(&[2, b'W', b'a', b'r', b'm']);
+    raw[17] = 0x1E; // count 1, locked, explicit preamp, crossfeed 2
+    raw[18..20].copy_from_slice(&[0x76, 0xFD]); // -650
+    raw[20..26].copy_from_slice(&[0x06, 0x3F, 210, 0, 0xC6, 0x02]);
+    raw
+}
+
+#[test]
+fn boost_off_writes_the_v2_golden_byte_for_byte() {
+    assert_eq!(golden_preset().to_wire(), golden_v2());
+    assert_eq!(Preset::from_wire(&golden_v2()), golden_preset());
+}
+
+#[test]
+fn a_boosted_preset_writes_the_v3_golden() {
+    let preset = Preset { mic_boost: MicBoost::Db6, ..golden_preset() };
+    let mut expected = golden_v2();
+    expected[0] = 3;
+    expected[18..20].copy_from_slice(&[0x76, 0x5D]); // step 2 << 13 | 13-bit -650
+    assert_eq!(preset.to_wire(), expected);
+    assert_eq!(Preset::from_wire(&expected), preset);
+    assert_eq!(Preset::from_wire_checked(&expected), Ok(preset));
+}
+
+#[test]
+fn v3_round_trips_every_step_and_preamp_extreme() {
+    for boost in [MicBoost::Db3, MicBoost::Db6, MicBoost::Db9, MicBoost::Db12] {
+        for preamp in [Preamp::Auto, Preamp::Explicit(-3000), Preamp::Explicit(0), Preamp::Explicit(600), Preamp::Explicit(-4095), Preamp::Explicit(4095)] {
+            let preset = Preset { mic_boost: boost, preamp, ..golden_preset() };
+            assert_eq!(Preset::from_wire(&preset.to_wire()), preset);
+        }
+    }
+}
+
+/// What a pre-v3 build does with a v3 blob: its unknown-version fallback.
+#[test]
+fn an_older_reader_sees_a_locked_foreign_preset_with_its_name() {
+    let blob = Preset { mic_boost: MicBoost::Db9, ..golden_preset() }.to_wire();
+    let seen = Preset::from_wire_unknown(&blob);
+    assert_eq!(seen.name, "Warm");
+    assert!(seen.eq_locked && seen.foreign && seen.bands.is_empty());
+
+    let mut future = blob;
+    future[0] = 4;
+    assert!(Preset::from_wire(&future).foreign);
+    assert_eq!(Preset::from_wire_checked(&future), Err(PresetBlobError::UnsupportedVersion { version: 4 }));
+}
+
+#[test]
+fn a_reserved_boost_step_is_rejected_strictly_and_clamped_tolerantly() {
+    let mut blob = Preset { mic_boost: MicBoost::Db12, ..golden_preset() }.to_wire();
+    blob[19] = (blob[19] & 0x1F) | (5 << 5);
+    assert_eq!(Preset::from_wire_checked(&blob), Err(PresetBlobError::MicBoostOutOfRange { step: 5 }));
+    assert_eq!(Preset::from_wire(&blob).mic_boost, MicBoost::Db12);
+}
+
+#[test]
+fn strict_decode_rejects_an_explicit_preamp_outside_13_bits() {
+    let mut v2 = golden_v2();
+    v2[18..20].copy_from_slice(&4096i16.to_le_bytes());
+    assert_eq!(Preset::from_wire_checked(&v2), Err(PresetBlobError::PreampOutOfRange { cdb: 4096 }));
+
+    let mut v3 = golden_v2();
+    v3[0] = 3;
+    v3[18..20].copy_from_slice(&[0x00, 0x30]); // step 1, 13-bit -4096
+    assert_eq!(Preset::from_wire_checked(&v3), Err(PresetBlobError::PreampOutOfRange { cdb: -4096 }));
+}
+
+#[test]
+fn mic_boost_linear_gains_match_their_db_and_off_is_exactly_unity() {
+    assert_eq!(MicBoost::Off.linear().to_bits(), 1.0f32.to_bits());
+    for (boost, db) in [(MicBoost::Db3, 3.0f32), (MicBoost::Db6, 6.0), (MicBoost::Db9, 9.0), (MicBoost::Db12, 12.0)] {
+        assert!((20.0 * libm::log10f(boost.linear()) - db).abs() < 1e-4, "{boost:?}");
     }
 }

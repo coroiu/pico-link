@@ -492,3 +492,20 @@ fn set_brightness_saves_once_rejects_junk_and_shows_in_the_library() {
     }
     assert_eq!(app.screen_brightness(), crate::power::ScreenBrightness::P50);
 }
+
+/// A v3 effect survives export, staged restore and apply with its blob intact.
+#[test]
+fn a_boosted_effect_survives_backup_and_restore() {
+    let mut source = booted();
+    let preset = Preset { mic_boost: crate::dsp::MicBoost::Db6, ..Preset::new("Mic") };
+    source.handle_event(Event::PresetLoaded { id: 1, blob: preset.to_wire().to_vec() });
+    let image = download(&mut source);
+
+    let mut dest = booted();
+    upload(&mut dest, &image);
+    let planned = plan(&mut dest);
+    ok(&mut dest, HostOpCode::RestoreApply, &token(&planned));
+    fake_c(&mut dest, &mut 0);
+    let restored: Vec<_> = dest.presets.borrow().iter().map(|(_, p)| p.clone()).collect();
+    assert_eq!(restored, alloc::vec![preset]);
+}

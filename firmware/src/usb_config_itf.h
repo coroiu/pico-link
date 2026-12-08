@@ -304,8 +304,9 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
-// bead pico-link-jyhk.21, design section 3/4.
-#define PL_CFG_LIB_PROTO_VERSION 1
+// bead pico-link-jyhk.21, design section 3/4. 2: effect blobs may be v3 (mic
+// boost); the web writes v3 only when it reads >= 2.
+#define PL_CFG_LIB_PROTO_VERSION 2
 #define PL_CFG_OP_PROTO_VERSION  1
 
 // Bitmask of supported telemetry pages, bit N == page N. Only Home (page

@@ -291,6 +291,8 @@ fn op_error_from_blob_error(err: PresetBlobError) -> OpError {
         PresetBlobError::TooManyBands { .. } => OpError::BandCount,
         PresetBlobError::ReservedBandKind { .. } => OpError::ReservedBandKind,
         PresetBlobError::InvalidNameUtf8 => OpError::NameInvalid,
+        PresetBlobError::MicBoostOutOfRange { .. } => OpError::GainRange,
+        PresetBlobError::PreampOutOfRange { .. } => OpError::PreampRange,
     }
 }
 

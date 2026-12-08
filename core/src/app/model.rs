@@ -341,6 +341,8 @@ pub struct BtModel {
     pub voice: super::VoiceState,
     /// The headset microphone level; only populated while the mic is live.
     pub mic_level: Option<super::MicLevelSample>,
+    /// The firmware's mic boost limiter flag; false unless the mic is live.
+    pub mic_limiting: bool,
     /// When a Back last landed on Home's status face (the voice button's
     /// back-mash guard).
     pub(crate) back_to_status_at: Option<Instant>,

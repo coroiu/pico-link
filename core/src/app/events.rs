@@ -486,6 +486,8 @@ pub enum Event {
     /// Headset microphone peak, 0..=255 linear. Ignored unless the mic is live.
     MicLevelChanged {
         peak: u8,
+        /// The mic boost limiter is holding the level down.
+        limiting: bool,
     },
     LdacBitrateChanged {
         kbps: u32,
