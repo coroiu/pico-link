@@ -33,15 +33,14 @@ use alloc::string::String;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    draw_target::DrawTargetExt,
     pixelcolor::Rgb565,
     prelude::{Point, Size},
     primitives::Rectangle,
 };
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::list::{name_top_offset, username_top_offset};
 use super::paint_key::PaintKey;
 use super::theme::{font, palette};
@@ -128,8 +127,10 @@ impl Widget for MessageView {
     /// Returns `Infallible`'s uninhabited variant in practice — see
     /// [`Widget::render`]'s doc comment for why the `Result` return exists
     /// at all.
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        render_message(area, self.icon, self.icon_color, &self.headline, self.headline_color, self.subline.as_deref(), target);
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| {
+            render_message(area, self.icon, self.icon_color, &self.headline, self.headline_color, self.subline.as_deref(), clipped);
+        });
         Ok(())
     }
 
@@ -169,9 +170,8 @@ fn render_message(
     headline: &str,
     headline_color: Rgb565,
     subline: Option<&str>,
-    target: &mut FrameBuffer565,
+    clipped: &mut Canvas<'_>,
 ) {
-    let mut clipped = target.clipped(&area);
     let center_x = area.top_left.x + area.size.width as i32 / 2;
 
     let text_top = area.top_left.y
@@ -187,7 +187,7 @@ fn render_message(
             VerticalPosition::Top,
             HorizontalAlignment::Center,
             FontColor::Transparent(icon_color),
-            &mut clipped,
+            clipped,
         );
     }
 
@@ -197,7 +197,7 @@ fn render_message(
         VerticalPosition::Top,
         HorizontalAlignment::Center,
         FontColor::Transparent(headline_color),
-        &mut clipped,
+        clipped,
     );
 
     if let Some(subline) = subline {
@@ -207,7 +207,7 @@ fn render_message(
             VerticalPosition::Top,
             HorizontalAlignment::Center,
             FontColor::Transparent(palette::TEXT_SECONDARY),
-            &mut clipped,
+            clipped,
         );
     }
 }
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_headline_only_message_draws_ink_in_its_default_color() {
         let mut fb = FrameBuffer565::new(240, 240);
-        MessageView::new("Waiting for sync...").render(AREA, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| MessageView::new("Waiting for sync...").render(AREA, &test_ctx(), c)).unwrap();
 
         let any_headline_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
         assert!(any_headline_ink, "the headline should have drawn something in the default text color");
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn an_overridden_headline_color_draws_in_that_color_instead() {
         let mut fb = FrameBuffer565::new(240, 240);
-        MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR).render(AREA, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR).render(AREA, &test_ctx(), c)).unwrap();
 
         let any_error_ink = fb.pixels().any(|p| p.1 == palette::STATUS_ERROR);
         assert!(any_error_ink, "an overridden headline color should be visible");
@@ -280,10 +280,10 @@ mod tests {
     #[test]
     fn a_subline_is_optional_and_changes_the_rendered_output_when_present() {
         let mut fb_without = FrameBuffer565::new(240, 240);
-        MessageView::new("Nothing here yet").render(AREA, &test_ctx(), &mut fb_without).unwrap();
+        Canvas::flat(&mut fb_without, |c| MessageView::new("Nothing here yet").render(AREA, &test_ctx(), c)).unwrap();
 
         let mut fb_with = FrameBuffer565::new(240, 240);
-        MessageView::new("Nothing here yet").with_subline("Check back later").render(AREA, &test_ctx(), &mut fb_with).unwrap();
+        Canvas::flat(&mut fb_with, |c| MessageView::new("Nothing here yet").with_subline("Check back later").render(AREA, &test_ctx(), c)).unwrap();
 
         let without: Vec<Rgb565> = fb_without.pixels().map(|p| p.1).collect();
         let with: Vec<Rgb565> = fb_with.pixels().map(|p| p.1).collect();

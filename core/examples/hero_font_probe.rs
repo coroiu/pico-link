@@ -13,27 +13,16 @@
 //! Writes `hero_font_probe.png` to the current directory.
 
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{Point, Primitive, RgbColor};
-use embedded_graphics::Drawable;
+use embedded_graphics::prelude::{Point, RgbColor};
 use pico_link_core::render::theme::{font, palette};
-use pico_link_core::render::FrameBuffer565;
+use pico_link_core::render::{Canvas, FrameBuffer565};
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
 fn main() {
     let mut framebuffer = FrameBuffer565::new(240, 240);
     // Fill BACKGROUND explicitly rather than relying on a default — this
     // is the exact backdrop the hero word renders against on Home.
-    embedded_graphics::primitives::Rectangle::new(
-        Point::zero(),
-        embedded_graphics::prelude::Size::new(240, 240),
-    )
-    .into_styled(
-        embedded_graphics::primitives::PrimitiveStyleBuilder::new()
-            .fill_color(palette::BACKGROUND)
-            .build(),
-    )
-    .draw(&mut framebuffer)
-    .expect("core DrawTarget is Infallible");
+    Canvas::flat(&mut framebuffer, |c| c.clear(embedded_graphics::primitives::Rectangle::new(embedded_graphics::prelude::Point::zero(), embedded_graphics::prelude::Size::new(240, 240))));
 
     // The longest real codec words the design names (section 6 / S11):
     // LDAC, SBC, AAC, aptX HD. Rendered stacked, each centered, with a

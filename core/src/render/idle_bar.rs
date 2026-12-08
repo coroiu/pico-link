@@ -11,6 +11,7 @@ use embedded_graphics::prelude::{Point, Primitive, Size};
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::Drawable;
 
+use super::canvas::Canvas;
 use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
@@ -56,7 +57,7 @@ impl IdleBar {
     /// The ink only, over whatever background is already in place.
     pub(super) fn draw(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
         let rect = bar_rect(fb.width());
-        draw_status_bar(fb, rect, INK_MID_Y, &self.content())
+        Canvas::flat(fb, |c| draw_status_bar(c, rect, INK_MID_Y, &self.content()))
     }
 }
 

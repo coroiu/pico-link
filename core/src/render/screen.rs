@@ -20,6 +20,8 @@ use crate::app::ScreenId;
 use crate::input::NavIntent;
 use crate::panel::Button;
 
+use super::backdrop::{Backdrop, Compositor};
+use super::canvas::Canvas;
 use super::chrome::ChromeLayout;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
@@ -643,7 +645,10 @@ impl Screen {
 
         // --- Step 6: fill only the damage rect -- replaces
         // `Navigator::render`'s old whole-framebuffer `target.clear(...)`.
-        damage.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(target)?;
+        let backdrop = Backdrop::flat(palette::BACKGROUND);
+        let compositor = Compositor { backdrop: &backdrop, art: None };
+        let target = &mut Canvas::new(target, &compositor);
+        target.clear(damage);
 
         let frame_ctx = ctx.with_damage(damage);
 
@@ -751,7 +756,7 @@ mod tests {
         fn measure(&self, _constraints: Size, _ctx: &RenderCtx) -> Size {
             Size::zero()
         }
-        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
             Ok(())
         }
         fn is_focusable(&self) -> bool {
@@ -846,7 +851,7 @@ mod tests {
         fn measure(&self, _constraints: Size, _ctx: &RenderCtx) -> Size {
             Size::zero()
         }
-        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
             Ok(())
         }
         fn is_focusable(&self) -> bool {
@@ -888,7 +893,7 @@ mod tests {
         fn measure(&self, _constraints: Size, _ctx: &RenderCtx) -> Size {
             Size::zero()
         }
-        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
             Ok(())
         }
         fn is_focusable(&self) -> bool {
@@ -1032,7 +1037,7 @@ mod tests {
             fn measure(&self, _c: Size, _ctx: &RenderCtx) -> Size {
                 Size::zero()
             }
-            fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+            fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
                 Ok(())
             }
             fn is_focusable(&self) -> bool {
@@ -1076,7 +1081,7 @@ mod tests {
         fn measure(&self, _constraints: Size, _ctx: &RenderCtx) -> Size {
             Size::zero()
         }
-        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
             Ok(())
         }
         fn is_focusable(&self) -> bool {

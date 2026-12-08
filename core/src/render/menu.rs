@@ -34,7 +34,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 
-use embedded_graphics::draw_target::{DrawTarget, DrawTargetExt};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Primitive, Size};
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
@@ -44,8 +43,8 @@ use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::theme::{self, font, icon, palette};
 use super::widget::{Action, FocusEvent, Verb, Widget};
@@ -305,8 +304,8 @@ pub(crate) fn row_height(style: &RowStyle, font: &FontRenderer) -> u32 {
 /// [`super::widget::Widget::render`]'s doc comment for why the `Result`
 /// return exists at all.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_row<D>(
-    target: &mut D,
+pub(crate) fn draw_row(
+    target: &mut Canvas<'_>,
     row_rect: Rectangle,
     style: &RowStyle,
     label: &str,
@@ -316,10 +315,7 @@ pub(crate) fn draw_row<D>(
     trailing: &RowTrailing<'_>,
     selected: bool,
     locked: bool,
-) -> Result<(), Infallible>
-where
-    D: DrawTarget<Color = Rgb565, Error = Infallible>,
-{
+) -> Result<(), Infallible> {
     if selected {
         theme::draw_selection(row_rect, target)?;
     } else {
@@ -398,15 +394,16 @@ where
             Point::new(label_x, row_rect.top_left.y),
             Size::new(label_clip_width, row_rect.size.height),
         );
-        let mut label_target = target.clipped(&label_rect);
-        let _ = label_font.render_aligned(
-            label,
-            Point::new(label_x, row_center_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(label_color),
-            &mut label_target,
-        );
+        target.with_clip(label_rect, |label_target| {
+            let _ = label_font.render_aligned(
+                label,
+                Point::new(label_x, row_center_y),
+                VerticalPosition::Center,
+                HorizontalAlignment::Left,
+                FontColor::Transparent(label_color),
+                label_target,
+            );
+        });
     }
 
     if let Some(value) = &trailing.value {
@@ -514,6 +511,38 @@ impl MenuList {
     }
 }
 
+impl MenuList {
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
+        let value_font = font::value();
+        let height = row_height(&RowStyle::MENU, &value_font);
+
+        for (index, item) in self.items.iter().enumerate() {
+            let row_top = area.top_left.y + (index as u32 * height) as i32;
+            if row_top >= area.top_left.y + area.size.height as i32 {
+                break;
+            }
+            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
+            let selected = self.focused && index == self.selected;
+            let trailing = item.trailing(&value_font);
+            draw_row(
+                clipped,
+                row_rect,
+                &RowStyle::MENU,
+                &item.label,
+                item.label_color,
+                &value_font,
+                None,
+                &trailing,
+                selected,
+                false, // MenuList rows are never locked -- only FieldList's imported-effect rows are.
+            )?;
+        }
+
+        Ok(())
+    }
+}
+
 impl Widget for MenuList {
     fn measure(&self, constraints: Size, _ctx: &RenderCtx) -> Size {
         constraints
@@ -587,39 +616,14 @@ impl Widget for MenuList {
         Action::None
     }
 
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let mut clipped = target.clipped(&area);
-        let value_font = font::value();
-        let height = row_height(&RowStyle::MENU, &value_font);
-
-        for (index, item) in self.items.iter().enumerate() {
-            let row_top = area.top_left.y + (index as u32 * height) as i32;
-            if row_top >= area.top_left.y + area.size.height as i32 {
-                break;
-            }
-            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
-            let selected = self.focused && index == self.selected;
-            let trailing = item.trailing(&value_font);
-            draw_row(
-                &mut clipped,
-                row_rect,
-                &RowStyle::MENU,
-                &item.label,
-                item.label_color,
-                &value_font,
-                None,
-                &trailing,
-                selected,
-                false, // MenuList rows are never locked -- only FieldList's imported-effect rows are.
-            )?;
-        }
-
-        Ok(())
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
 
@@ -698,7 +702,7 @@ mod tests {
         let menu = MenuList::new(vec![MenuItem::new("Reveal"), MenuItem::new("Type password")]);
         let mut fb = FrameBuffer565::new(200, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        menu.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         let any_chip_fill = fb.pixels().any(|p| p.1 == palette::BRAND);
         assert!(!any_chip_fill, "the restyled menu must never draw the list-row letter-chip fill color");
@@ -710,7 +714,7 @@ mod tests {
         menu.on_focus(FocusEvent::Gained);
         let mut fb = FrameBuffer565::new(200, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        menu.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         let any_selection_ink = fb.pixels().any(|p| p.1 == palette::SURFACE_ELEVATED);
         assert!(any_selection_ink, "the focused row must show the shared selection fill");
@@ -726,7 +730,7 @@ mod tests {
         // must draw its state label regardless.
         let mut fb = FrameBuffer565::new(200, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        menu.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         let any_label_ink = fb.pixels().any(|p| p.1 == palette::STATUS_SUCCESS);
         assert!(any_label_ink, "a trailing label must be visible even on an unselected row");
@@ -737,11 +741,11 @@ mod tests {
         let mut menu = MenuList::new(vec![MenuItem::new("Clear all items")]);
         let mut fb_unselected = FrameBuffer565::new(200, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        menu.render(area, &test_ctx(), &mut fb_unselected).unwrap();
+        Canvas::flat(&mut fb_unselected, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         menu.on_focus(FocusEvent::Gained);
         let mut fb_selected = FrameBuffer565::new(200, 100);
-        menu.render(area, &test_ctx(), &mut fb_selected).unwrap();
+        Canvas::flat(&mut fb_selected, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         let unselected_pixels: Vec<_> = fb_unselected.pixels().map(|p| p.1).collect();
         let selected_pixels: Vec<_> = fb_selected.pixels().map(|p| p.1).collect();
@@ -753,7 +757,7 @@ mod tests {
         let menu = MenuList::new(vec![MenuItem::new("Clear everything").with_label_color(palette::STATUS_ERROR)]);
         let mut fb = FrameBuffer565::new(200, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        menu.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
 
         let any_error_ink = fb.pixels().any(|p| p.1 == palette::STATUS_ERROR);
         assert!(any_error_ink, "a custom label color must actually be used when drawing the row's text");

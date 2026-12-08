@@ -41,7 +41,7 @@ use embedded_graphics::prelude::Size;
 
 use pico_link_core::app::{App, ConnectedCodec, Event, PairedDevice};
 use pico_link_core::render::hero::{BitrateStatus, CodecStatus, HeroStatusView, OutLevelDisplay};
-use pico_link_core::render::{compute_chrome, FrameBuffer565, RenderCtx, Widget};
+use pico_link_core::render::{compute_chrome, Canvas, FrameBuffer565, RenderCtx, Widget};
 use pico_link_core::platform::Instant;
 
 const ITERS: u32 = 20_000;
@@ -109,7 +109,7 @@ fn main() {
     // timed section -- untimed, discarded.
     for _ in 0..200 {
         black_box(view.measure(black_box(content_area.size), &ctx));
-        view.render(content_area, &ctx, &mut fb).expect("core DrawTarget is Infallible");
+        Canvas::flat(&mut fb, |c| view.render(content_area, &ctx, c)).expect("core DrawTarget is Infallible");
     }
 
     // --- 1. HeroStatusView in isolation: measure vs render. ---
@@ -117,7 +117,7 @@ fn main() {
         black_box(view.measure(black_box(content_area.size), &ctx));
     });
     let render_elapsed = time_iters(ITERS, || {
-        view.render(content_area, &ctx, &mut fb).expect("core DrawTarget is Infallible");
+        Canvas::flat(&mut fb, |c| view.render(content_area, &ctx, c)).expect("core DrawTarget is Infallible");
     });
 
     // --- 2. Whole-frame App::render() for the same scenario, for scale. ---

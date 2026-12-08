@@ -420,7 +420,7 @@ impl crate::render::Widget for FixedRedrawWidget {
         &self,
         _area: embedded_graphics::primitives::Rectangle,
         _ctx: &crate::render::RenderCtx,
-        _target: &mut FrameBuffer565,
+        _target: &mut crate::render::Canvas<'_>,
     ) -> Result<(), core::convert::Infallible> {
         Ok(())
     }

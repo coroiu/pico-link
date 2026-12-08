@@ -26,6 +26,7 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::canvas::Canvas;
 use super::art_field::ArtField;
 use super::art_layer::ArtPixels;
 use super::framebuffer::FrameBuffer565;
@@ -309,7 +310,7 @@ impl IdleViewContent {
     /// Never (`Infallible`).
     pub fn render_full(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
+        Canvas::flat(fb, |c| c.clear(Rectangle::new(Point::zero(), Size::new(w, h))));
         let budget = w.saturating_sub(2 * MARGIN as u32);
         // The status bar replaces the label.
         if self.bar.is_some() {
@@ -367,7 +368,7 @@ impl IdleViewContent {
     pub fn render_progress(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         let band = progress_rect(w, h);
-        band.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
+        Canvas::flat(fb, |c| c.clear(band));
         let top = band.top_left.y;
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         let glyph = Point::new(MARGIN, top + BAR_TOP_IN_BAND - 3);

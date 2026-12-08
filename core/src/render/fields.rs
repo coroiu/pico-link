@@ -25,7 +25,6 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::convert::Infallible;
 
-use embedded_graphics::draw_target::DrawTargetExt;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::{Primitive, PrimitiveStyle, Rectangle, RoundedRectangle};
@@ -35,8 +34,8 @@ use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_height, RowStyle, RowTrailing, RowValue};
 use super::paint_key::PaintKey;
@@ -591,6 +590,132 @@ impl FieldList {
     }
 }
 
+impl FieldList {
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
+        // Every row's LABEL shares one font regardless of that row's own
+        // trailing-value font override -- `row_height` is therefore
+        // computed once, from that shared label font, so every row in
+        // the list is the same height (field-list ruling §3.4/§7.6: the
+        // height is style-and-font derived, never hardcoded).
+        let label_font = font::value();
+        let height = row_height(&self.style, &label_font);
+
+        let visible_rows = (area.size.height / height).max(1) as usize;
+        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.rows.len());
+        self.top_index.set(top);
+
+        for (index, row) in self.rows.iter().enumerate() {
+            if index < top {
+                continue;
+            }
+            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+            let row_top = area.top_left.y + ((index - top) as u32 * height) as i32;
+            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+            if row_top >= area.top_left.y + area.size.height as i32 {
+                break;
+            }
+            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
+            let selected = self.focused && index == self.selected;
+
+            let value_font_owned = row.value_font.font();
+            let trailing = RowTrailing {
+                value: row.value.as_deref().map(|text| RowValue { text, color: row.value_color, font: &value_font_owned }),
+                // The caret is drawn only while `selected` (`draw_row`'s
+                // own gate) -- reserving it unconditionally for every
+                // `Action` row is what makes "gaining focus never moves
+                // the value" hold, since `RowStyle::FIELD`'s
+                // `caret_right_margin` already puts the caret in its own
+                // gutter right of the value column.
+                caret: row.kind == FieldKind::Action,
+            };
+
+            draw_row(
+                clipped,
+                row_rect,
+                &self.style,
+                &row.label,
+                row.resolved_label_color(),
+                &label_font,
+                row.leading,
+                &trailing,
+                selected,
+                row.locked,
+            )?;
+
+            // Value-row chevrons -- drawn on the FOCUSED value row only
+            // (design §2), flanking the value text; a dead side draws in
+            // `palette::DIVIDER` rather than being omitted, so the row's
+            // shape doesn't shift depending on which sides are live.
+            // Never drawn for an unfocused/unselected `Value` row (which
+            // renders identically to `Readonly`, just bright -- see
+            // `FieldRow::resolved_label_color`) or any non-`Value` row.
+            // Never a caret either -- `trailing.caret` above is gated on
+            // `FieldKind::Action` alone, so a `Value` row never reaches
+            // `draw_row`'s caret branch.
+            if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
+                let value_text = row.value.as_deref().unwrap_or_default();
+                let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
+                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+                let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.value_right_margin;
+                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+                let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.caret_right_margin;
+                let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
+
+                let chevron_font = font::icon_1x();
+                // Edit mode: a solid chip behind chevrons and value, so the
+                // row the knob is changing cannot be mistaken for a merely
+                // focused one.
+                if self.editing {
+                    let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
+                    let chip_right = caret_right_edge + EDIT_CHIP_PAD;
+                    #[allow(clippy::cast_sign_loss)]
+                    let chip = Rectangle::new(
+                        Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
+                        Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
+                    );
+                    RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
+                        .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
+                        .draw(clipped)?;
+                    let _ = value_font_owned.render_aligned(
+                        value_text,
+                        Point::new(value_right_edge, row_center_y),
+                        VerticalPosition::Center,
+                        HorizontalAlignment::Right,
+                        FontColor::Transparent(palette::TEXT_PRIMARY),
+                        clipped,
+                    );
+                }
+                let mut prev_buf = [0_u8; 4];
+                let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
+                let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };
+                let _ = chevron_font.render_aligned(
+                    prev_str,
+                    Point::new(value_left_edge - VALUE_CHEVRON_GAP, row_center_y),
+                    VerticalPosition::Center,
+                    HorizontalAlignment::Right,
+                    FontColor::Transparent(prev_color),
+                    clipped,
+                );
+
+                let mut next_buf = [0_u8; 4];
+                let next_str: &str = icon::CARET_RIGHT.encode_utf8(&mut next_buf);
+                let next_color = if bounds.next { palette::TEXT_PRIMARY } else { palette::DIVIDER };
+                let _ = chevron_font.render_aligned(
+                    next_str,
+                    Point::new(caret_right_edge, row_center_y),
+                    VerticalPosition::Center,
+                    HorizontalAlignment::Right,
+                    FontColor::Transparent(next_color),
+                    clipped,
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
 impl Widget for FieldList {
     fn measure(&self, constraints: Size, _ctx: &RenderCtx) -> Size {
         // Fills its area and manages overflow by scrolling, exactly as
@@ -758,133 +883,14 @@ impl Widget for FieldList {
         key
     }
 
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let mut clipped = target.clipped(&area);
-        // Every row's LABEL shares one font regardless of that row's own
-        // trailing-value font override -- `row_height` is therefore
-        // computed once, from that shared label font, so every row in
-        // the list is the same height (field-list ruling §3.4/§7.6: the
-        // height is style-and-font derived, never hardcoded).
-        let label_font = font::value();
-        let height = row_height(&self.style, &label_font);
-
-        let visible_rows = (area.size.height / height).max(1) as usize;
-        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.rows.len());
-        self.top_index.set(top);
-
-        for (index, row) in self.rows.iter().enumerate() {
-            if index < top {
-                continue;
-            }
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            let row_top = area.top_left.y + ((index - top) as u32 * height) as i32;
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            if row_top >= area.top_left.y + area.size.height as i32 {
-                break;
-            }
-            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
-            let selected = self.focused && index == self.selected;
-
-            let value_font_owned = row.value_font.font();
-            let trailing = RowTrailing {
-                value: row.value.as_deref().map(|text| RowValue { text, color: row.value_color, font: &value_font_owned }),
-                // The caret is drawn only while `selected` (`draw_row`'s
-                // own gate) -- reserving it unconditionally for every
-                // `Action` row is what makes "gaining focus never moves
-                // the value" hold, since `RowStyle::FIELD`'s
-                // `caret_right_margin` already puts the caret in its own
-                // gutter right of the value column.
-                caret: row.kind == FieldKind::Action,
-            };
-
-            draw_row(
-                &mut clipped,
-                row_rect,
-                &self.style,
-                &row.label,
-                row.resolved_label_color(),
-                &label_font,
-                row.leading,
-                &trailing,
-                selected,
-                row.locked,
-            )?;
-
-            // Value-row chevrons -- drawn on the FOCUSED value row only
-            // (design §2), flanking the value text; a dead side draws in
-            // `palette::DIVIDER` rather than being omitted, so the row's
-            // shape doesn't shift depending on which sides are live.
-            // Never drawn for an unfocused/unselected `Value` row (which
-            // renders identically to `Readonly`, just bright -- see
-            // `FieldRow::resolved_label_color`) or any non-`Value` row.
-            // Never a caret either -- `trailing.caret` above is gated on
-            // `FieldKind::Action` alone, so a `Value` row never reaches
-            // `draw_row`'s caret branch.
-            if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
-                let value_text = row.value.as_deref().unwrap_or_default();
-                let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
-                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.value_right_margin;
-                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.caret_right_margin;
-                let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
-
-                let chevron_font = font::icon_1x();
-                // Edit mode: a solid chip behind chevrons and value, so the
-                // row the knob is changing cannot be mistaken for a merely
-                // focused one.
-                if self.editing {
-                    let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
-                    let chip_right = caret_right_edge + EDIT_CHIP_PAD;
-                    #[allow(clippy::cast_sign_loss)]
-                    let chip = Rectangle::new(
-                        Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
-                        Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
-                    );
-                    RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
-                        .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
-                        .draw(&mut clipped)?;
-                    let _ = value_font_owned.render_aligned(
-                        value_text,
-                        Point::new(value_right_edge, row_center_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Right,
-                        FontColor::Transparent(palette::TEXT_PRIMARY),
-                        &mut clipped,
-                    );
-                }
-                let mut prev_buf = [0_u8; 4];
-                let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
-                let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-                let _ = chevron_font.render_aligned(
-                    prev_str,
-                    Point::new(value_left_edge - VALUE_CHEVRON_GAP, row_center_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(prev_color),
-                    &mut clipped,
-                );
-
-                let mut next_buf = [0_u8; 4];
-                let next_str: &str = icon::CARET_RIGHT.encode_utf8(&mut next_buf);
-                let next_color = if bounds.next { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-                let _ = chevron_font.render_aligned(
-                    next_str,
-                    Point::new(caret_right_edge, row_center_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(next_color),
-                    &mut clipped,
-                );
-            }
-        }
-
-        Ok(())
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
 
@@ -978,11 +984,11 @@ mod tests {
         let unfocused = FieldList::new(action_row());
         let mut fb_unfocused = FrameBuffer565::new(220, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
-        unfocused.render(area, &test_ctx(), &mut fb_unfocused).unwrap();
+        Canvas::flat(&mut fb_unfocused, |c| unfocused.render(area, &test_ctx(), c)).unwrap();
 
         let focused = FieldList::new(action_row()).with_focused(true).with_selected(0);
         let mut fb_focused = FrameBuffer565::new(220, 100);
-        focused.render(area, &test_ctx(), &mut fb_focused).unwrap();
+        Canvas::flat(&mut fb_focused, |c| focused.render(area, &test_ctx(), c)).unwrap();
 
         let unfocused_pixels: Vec<_> = fb_unfocused.pixels().map(|p| p.1).collect();
         let focused_pixels: Vec<_> = fb_focused.pixels().map(|p| p.1).collect();
@@ -1003,7 +1009,7 @@ mod tests {
         let list = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_SUCCESS)]);
         let mut fb = FrameBuffer565::new(220, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
 
         let any_value_ink = fb.pixels().any(|p| p.1 == palette::STATUS_SUCCESS);
         assert!(any_value_ink, "a trailing value must be visible even when the row is not focused");
@@ -1073,13 +1079,13 @@ mod tests {
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100)); // ~3 rows visible
         let mut fb = FrameBuffer565::new(220, 100);
         list.on_focus(FocusEvent::Gained);
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
         let scroll_top_before = list.scroll_top().expect("a scrolled FieldList must report a scroll-top row");
         assert!(scroll_top_before > 0, "selecting the last of 10 rows on a ~3-row viewport must have scrolled");
 
         let rebuilt = FieldList::new(rows(10)).with_selected(9).with_scroll_top(scroll_top_before);
         let mut fb2 = FrameBuffer565::new(220, 100);
-        rebuilt.render(area, &test_ctx(), &mut fb2).unwrap();
+        Canvas::flat(&mut fb2, |c| rebuilt.render(area, &test_ctx(), c)).unwrap();
         assert_eq!(rebuilt.scroll_top(), Some(scroll_top_before), "carrying scroll_top forward must survive a render unchanged");
     }
 
@@ -1156,9 +1162,9 @@ mod tests {
 
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
         let mut fb_with = FrameBuffer565::new(220, 100);
-        with_glyph.render(area, &test_ctx(), &mut fb_with).unwrap();
+        Canvas::flat(&mut fb_with, |c| with_glyph.render(area, &test_ctx(), c)).unwrap();
         let mut fb_without = FrameBuffer565::new(220, 100);
-        without_glyph.render(area, &test_ctx(), &mut fb_without).unwrap();
+        Canvas::flat(&mut fb_without, |c| without_glyph.render(area, &test_ctx(), c)).unwrap();
 
         // Both must render without panicking regardless of glyph
         // presence -- the gutter is reserved either way.
@@ -1229,7 +1235,7 @@ mod tests {
 
         let unfocused = FieldList::new(vec![FieldRow::value_row("CUSHION", "3 dB", StepBounds { prev: true, next: true })]);
         let mut fb_unfocused = FrameBuffer565::new(220, 100);
-        unfocused.render(area, &test_ctx(), &mut fb_unfocused).unwrap();
+        Canvas::flat(&mut fb_unfocused, |c| unfocused.render(area, &test_ctx(), c)).unwrap();
 
         let mut focused_both_live = FieldList::new(vec![FieldRow::value_row("CUSHION", "3 dB", StepBounds { prev: true, next: true })])
             .with_focused(true)
@@ -1240,7 +1246,7 @@ mod tests {
         // drives it.
         focused_both_live.on_focus(FocusEvent::Gained);
         let mut fb_focused = FrameBuffer565::new(220, 100);
-        focused_both_live.render(area, &test_ctx(), &mut fb_focused).unwrap();
+        Canvas::flat(&mut fb_focused, |c| focused_both_live.render(area, &test_ctx(), c)).unwrap();
 
         let unfocused_pixels: Vec<_> = fb_unfocused.pixels().map(|p| p.1).collect();
         let focused_pixels: Vec<_> = fb_focused.pixels().map(|p| p.1).collect();
@@ -1253,7 +1259,7 @@ mod tests {
             .with_selected(0);
         dead_left.on_focus(FocusEvent::Gained);
         let mut fb_dead_left = FrameBuffer565::new(220, 100);
-        dead_left.render(area, &test_ctx(), &mut fb_dead_left).unwrap();
+        Canvas::flat(&mut fb_dead_left, |c| dead_left.render(area, &test_ctx(), c)).unwrap();
         let dead_left_pixels: Vec<_> = fb_dead_left.pixels().map(|p| p.1).collect();
         assert_ne!(dead_left_pixels, focused_pixels, "a dead side must render differently (DIVIDER, not TEXT_PRIMARY)");
     }

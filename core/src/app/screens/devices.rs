@@ -14,8 +14,8 @@ use embedded_graphics::primitives::Rectangle;
 use crate::input::NavIntent;
 use crate::render::theme::palette;
 use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled, WIZARD_TITLE};
-use crate::render::{
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, FrameBuffer565, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
+use crate::render::{Canvas, 
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
     Verb, VerticalList, Widget,
 };
 
@@ -459,7 +459,7 @@ impl Widget for DevicesListView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
