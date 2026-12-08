@@ -141,7 +141,7 @@ fn codec_row(model: &BtModel, addr: DeviceAddr) -> FieldRow {
         (None, Some(name)) => String::from(name),
         (None, None) => String::from("Automatic"),
     };
-    let row = if codecs != 0 || pin != 0 { FieldRow::action("CODEC") } else { FieldRow::readonly("CODEC") };
+    let row = if codecs != 0 || pin != 0 { FieldRow::action("Codec") } else { FieldRow::readonly("Codec") };
     row.with_value(value, Tone::Primary).with_key(CODEC_ROW_KEY)
 }
 
@@ -164,7 +164,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
         let default_device = PairedDevice { addr, name: String::new(), mru_seq: 0, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true };
         let device = model.paired.iter().find(|d| d.addr == addr).unwrap_or(&default_device);
         rows.push(
-            FieldRow::action("QUALITY")
+            FieldRow::action("Quality")
                 .with_value(device_page_quality_row_value(model, device, connected), Tone::Primary)
                 .with_key(QUALITY_ROW_KEY),
         );
@@ -179,7 +179,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     let device_preset_id =
         model.paired.iter().find(|d| d.addr == addr).map_or(NO_PRESET_ID, |d| d.preset_id);
     rows.push(
-        FieldRow::action("EFFECT")
+        FieldRow::action("Effect")
             .with_value(resolve_effect_name(presets, device_preset_id), Tone::Primary)
             .with_key(EFFECT_ROW_KEY),
     );
@@ -187,18 +187,18 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     // Why Home offers no voice button for this headset (UX section 3). Only
     // for the connected one, and only when there is a reason worth stating.
     if let Some(note) = connected.then(|| microphone_note(model.voice)).flatten() {
-        rows.push(FieldRow::readonly("MIC").with_value(note, Tone::Secondary).with_key(MICROPHONE_ROW_KEY));
+        rows.push(FieldRow::readonly("Mic").with_value(note, Tone::Secondary).with_key(MICROPHONE_ROW_KEY));
     }
 
     // Live fields: dashed unless this is the connected device.
     let sample_rate = model.connected_codec.as_ref().filter(|c| connected && c.sample_rate_hz != 0);
-    rows.push(live_row("SAMPLE RATE", sample_rate.map(|c| (format_khz(c.sample_rate_hz), Tone::Primary))).with_key(SAMPLE_RATE_ROW_KEY));
+    rows.push(live_row("Sample rate", sample_rate.map(|c| (format_khz(c.sample_rate_hz), Tone::Primary))).with_key(SAMPLE_RATE_ROW_KEY));
     let status = model.stream_status.filter(|_| connected);
     let usb_in = status.map(|s| match s.usb_in {
         Some(f) => (format!("{} {}-bit", format_khz(f.sample_rate_hz), f.bits_per_sample), Tone::Primary),
         None => (String::from("Idle"), Tone::Secondary),
     });
-    rows.push(live_row("USB IN", usb_in).with_key(USB_IN_ROW_KEY));
+    rows.push(live_row("USB in", usb_in).with_key(USB_IN_ROW_KEY));
     let a2dp = status.map(|s| {
         if s.a2dp_streaming {
             (String::from("Streaming"), Tone::Ok)
@@ -212,7 +212,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
             .with_value(format_device_address(addr), Tone::Primary)
             .with_key(ADDRESS_ROW_KEY),
     );
-    rows.push(FieldRow::action("Forget this device").with_label_tone(Tone::Err).with_key(FORGET_ROW_KEY));
+    rows.push(FieldRow::action("Forget").with_label_tone(Tone::Err).with_key(FORGET_ROW_KEY));
     rows
 }
 
@@ -595,7 +595,7 @@ mod tests {
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
 
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        assert_eq!(rows[0].label, "CODEC");
+        assert_eq!(rows[0].label, "Codec");
         assert_eq!(rows[0].value(), Some("LDAC"), "a connected device must show its live codec, not Automatic");
     }
 
@@ -615,7 +615,7 @@ mod tests {
         let model = BtModel::default();
         let addr = [3; 6];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        for label in ["SAMPLE RATE", "USB IN", "A2DP"] {
+        for label in ["Sample rate", "USB in", "A2DP"] {
             let row = rows.iter().find(|r| r.label == label).unwrap_or_else(|| panic!("missing row {label}"));
             assert_eq!(row.value(), Some(DASH), "{label} must dash when not connected");
         }
@@ -636,7 +636,7 @@ mod tests {
         let addr = [4; 6];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let row_count = rows.len();
-        assert_eq!(rows.last().expect("device page must have at least one row").label, "Forget this device");
+        assert_eq!(rows.last().expect("device page must have at least one row").label, "Forget");
 
         // Black-box, per this crate's own `Navigator`/`FieldList` test
         // convention (selection/kind state lives inside the widget, not
@@ -810,7 +810,7 @@ mod tests {
         // Not connected, ldac_quality == 0 -- no first-run prompt, the
         // row simply doesn't exist yet.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        assert!(!rows.iter().any(|r| r.label == "QUALITY"), "a never-touched, disconnected device must not show QUALITY");
+        assert!(!rows.iter().any(|r| r.label == "Quality"), "a never-touched, disconnected device must not show QUALITY");
     }
 
     #[test]
@@ -820,7 +820,7 @@ mod tests {
         app.handle_event(upsert(addr, "Cans", 1));
         app.handle_event(Event::LdacSeen { addr });
         let rows = device_page_rows(&app.model.borrow(), &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").expect("seen-LDAC must show QUALITY while disconnected");
+        let row = rows.iter().find(|r| r.label == "Quality").expect("seen-LDAC must show QUALITY while disconnected");
         assert_eq!(row.value(), Some("990 kbps"), "design §7.1: the effective default, no new string");
         assert_eq!(rows[0].value(), Some("Automatic"), "the seen bit must not feed CODEC");
 
@@ -852,7 +852,7 @@ mod tests {
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").expect("QUALITY must be present when the live codec is LDAC");
+        let row = rows.iter().find(|r| r.label == "Quality").expect("QUALITY must be present when the live codec is LDAC");
         assert_eq!(row.value(), Some("990 kbps"), "ldac_quality==0 (never chosen) renders the effective default, checked, per design §7");
     }
 
@@ -864,7 +864,7 @@ mod tests {
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        assert!(!rows.iter().any(|r| r.label == "QUALITY"), "a live SBC fallback must not show QUALITY even if a stale ldac_quality pick exists");
+        assert!(!rows.iter().any(|r| r.label == "Quality"), "a live SBC fallback must not show QUALITY even if a stale ldac_quality pick exists");
     }
 
     #[test]
@@ -875,7 +875,7 @@ mod tests {
         // Not connected -- "picking a quality while disconnected is
         // allowed", and a previously pinned device stays visible.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").expect("a previously-pinned device must show QUALITY even while disconnected");
+        let row = rows.iter().find(|r| r.label == "Quality").expect("a previously-pinned device must show QUALITY even while disconnected");
         assert_eq!(row.value(), Some("660 kbps"), "a stored pin never dashes, any link state (design §4.2)");
     }
 
@@ -888,7 +888,7 @@ mod tests {
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(660);
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").unwrap();
+        let row = rows.iter().find(|r| r.label == "Quality").unwrap();
         assert_eq!(row.value(), Some("Adaptive \u{b7} 660"));
     }
 
@@ -902,7 +902,7 @@ mod tests {
         // No `ldac_live_kbps` yet -- fresh connect, before the first
         // reading arrives.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").unwrap();
+        let row = rows.iter().find(|r| r.label == "Quality").unwrap();
         assert_eq!(row.value(), Some("Adaptive"), "must never claim a number that hasn't actually arrived yet");
     }
 
@@ -912,7 +912,7 @@ mod tests {
         let addr = [26; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "QUALITY").unwrap();
+        let row = rows.iter().find(|r| r.label == "Quality").unwrap();
         assert_eq!(row.value(), Some("Adaptive"));
     }
 
@@ -925,8 +925,8 @@ mod tests {
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         assert_eq!(rows.len(), 8, "CODEC, QUALITY, EFFECT, SAMPLE RATE, USB IN, A2DP, ADDRESS, Forget");
-        assert_eq!(rows.last().unwrap().label, "Forget this device");
-        assert_eq!(rows[1].label, "QUALITY", "QUALITY sits directly under CODEC (design §2/§4.2)");
+        assert_eq!(rows.last().unwrap().label, "Forget");
+        assert_eq!(rows[1].label, "Quality", "QUALITY sits directly under CODEC (design §2/§4.2)");
     }
 
     #[test]
@@ -953,13 +953,13 @@ mod tests {
         // optimistic local state anywhere in this path.
         app.handle_input(vec![NavIntent::Back]); // -> device page
         let rows_before_echo = device_page_rows(&app.model(), &PresetStore::new(), addr);
-        assert_eq!(rows_before_echo.iter().find(|r| r.label == "QUALITY").unwrap().value(), Some("990 kbps"), "no optimistic update before the echo");
+        assert_eq!(rows_before_echo.iter().find(|r| r.label == "Quality").unwrap().value(), Some("990 kbps"), "no optimistic update before the echo");
 
         // The echo lands (C's PairedDeviceUpserted, same write that
         // produced the command above) -- the live model read must now show 660.
         app.handle_event(upsert_with_quality(addr, "Cans", 2, 2));
         let rows_after_echo = device_page_rows(&app.model(), &PresetStore::new(), addr);
-        assert_eq!(rows_after_echo.iter().find(|r| r.label == "QUALITY").unwrap().value(), Some("660 kbps"), "the check follows the stored echo");
+        assert_eq!(rows_after_echo.iter().find(|r| r.label == "Quality").unwrap().value(), Some("660 kbps"), "the check follows the stored echo");
     }
 
     #[test]
@@ -978,7 +978,7 @@ mod tests {
         // uses for Adaptive's note -- disconnected must never read "N now".
         model.paired[0].ldac_quality = LDAC_QUALITY_ADAPTIVE;
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        assert_eq!(rows.iter().find(|r| r.label == "QUALITY").unwrap().value(), Some("Adaptive"));
+        assert_eq!(rows.iter().find(|r| r.label == "Quality").unwrap().value(), Some("Adaptive"));
     }
 
     // --- EFFECT row + picker (bead pico-link-ryw.7) ---
@@ -988,7 +988,7 @@ mod tests {
         let model = BtModel::default();
         let addr = [40; 6];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "EFFECT").expect("EFFECT must always be present");
+        let row = rows.iter().find(|r| r.label == "Effect").expect("EFFECT must always be present");
         assert_eq!(row.value(), Some("Off"));
     }
 
@@ -1000,7 +1000,7 @@ mod tests {
         let mut presets = PresetStore::new();
         presets.load(5, crate::dsp::Preset::new("Relaxed"));
         let rows = device_page_rows(&model, &presets, addr);
-        let row = rows.iter().find(|r| r.label == "EFFECT").unwrap();
+        let row = rows.iter().find(|r| r.label == "Effect").unwrap();
         assert_eq!(row.value(), Some("Relaxed"));
     }
 
@@ -1010,7 +1010,7 @@ mod tests {
         let addr = [42; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 99, bonded: true });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let row = rows.iter().find(|r| r.label == "EFFECT").unwrap();
+        let row = rows.iter().find(|r| r.label == "Effect").unwrap();
         assert_eq!(row.value(), Some("Off"), "a since-deleted preset id must never render a dangling name");
     }
 
@@ -1080,7 +1080,7 @@ mod tests {
     /// The (SAMPLE RATE, USB IN, A2DP) values as built for `addr`.
     fn live_values(app: &App, addr: DeviceAddr) -> [String; 3] {
         let rows = device_page_rows(&app.model.borrow(), &PresetStore::new(), addr);
-        ["SAMPLE RATE", "USB IN", "A2DP"].map(|label| {
+        ["Sample rate", "USB in", "A2DP"].map(|label| {
             let row = rows.iter().find(|r| r.label == label).expect(label);
             String::from(row.value().expect(label))
         })

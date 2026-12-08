@@ -262,12 +262,14 @@ pub struct MenuItem {
     pub label: String,
     label_tone: Option<Tone>,
     trailing: Trailing,
+    /// A nav row's current value, left of its chevron.
+    nav_value: Option<String>,
 }
 
 impl MenuItem {
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
-        Self { label: label.into(), label_tone: None, trailing: Trailing::Caret }
+        Self { label: label.into(), label_tone: None, trailing: Trailing::Caret, nav_value: None }
     }
 
     /// Colours the label by meaning, e.g. [`Tone::Err`] for a destructive
@@ -300,6 +302,9 @@ impl MenuItem {
             Trailing::Label(text, tone) => row.value = Some((text, *tone)),
             Trailing::Caret | Trailing::None => {}
         }
+        if let Some(value) = &self.nav_value {
+            row.value = Some((value, Tone::Secondary));
+        }
         row
     }
 
@@ -307,7 +312,8 @@ impl MenuItem {
         let key = PaintKey::of(MENU_PAINT_KEY_SEED)
             .fold(u64::from(selected))
             .fold_str(&self.label)
-            .fold(self.label_tone.map_or(0, |tone| tone as u64 + 1));
+            .fold(self.label_tone.map_or(0, |tone| tone as u64 + 1))
+            .fold_str(self.nav_value.as_deref().unwrap_or(""));
         match &self.trailing {
             Trailing::Caret => key.fold(0),
             Trailing::Label(text, tone) => key.fold(1).fold_str(text).fold(*tone as u64),
@@ -395,6 +401,13 @@ impl MenuList {
 }
 
 impl MenuList {
+    /// Sets the value row `index` shows beside its chevron.
+    pub(crate) fn set_nav_value(&mut self, index: usize, value: Option<String>) {
+        if let Some(item) = self.items.get_mut(index) {
+            item.nav_value = value;
+        }
+    }
+
     /// The items whose slot starts inside `area`, with their slots.
     fn slots(&self, area: Rectangle) -> impl Iterator<Item = (usize, &MenuItem, Rectangle)> {
         let bottom = area.top_left.y + area.size.height as i32;
@@ -604,9 +617,9 @@ mod tests {
     #[test]
     fn a_long_value_is_ellipsised_before_a_short_label() {
         let name = "A very long imported headphone effect name";
-        let row = Row { value: Some((name, Tone::Primary)), end: RowEnd::Nav, ..Row::new("EFFECT") };
+        let row = Row { value: Some((name, Tone::Primary)), end: RowEnd::Nav, ..Row::new("Effect") };
         let fit = row.fit(NARROW);
-        assert_eq!(fit.label, "EFFECT");
+        assert_eq!(fit.label, "Effect");
         let (value, _, role) = fit.value.unwrap();
         assert!(value.len() > 6 && value.len() < name.len() && role == Role::Body, "{value}");
     }

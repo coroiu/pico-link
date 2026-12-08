@@ -42,17 +42,17 @@ impl FaultKey {
         FaultKey::MicLinkDropped,
     ];
 
-    /// <= 16 char, uppercase ASCII display name. A rename is a Rust-only
+    /// <= 16 char, sentence-case ASCII display name. A rename is a Rust-only
     /// change -- never a firmware reflash.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            FaultKey::BufStarved => "BUF STARVED",
-            FaultKey::BufOverflow => "BUF OVERFLOW",
-            FaultKey::UsbSupplyLow => "USB SUPPLY LOW",
-            FaultKey::AirCongested => "AIR CONGESTED",
-            FaultKey::AirLinkLost => "AIR LINK LOST",
-            FaultKey::EncResync => "ENC RESYNC",
+            FaultKey::BufStarved => "Buffer starved",
+            FaultKey::BufOverflow => "Buffer overflow",
+            FaultKey::UsbSupplyLow => "USB supply low",
+            FaultKey::AirCongested => "Air congested",
+            FaultKey::AirLinkLost => "Air link lost",
+            FaultKey::EncResync => "Encoder resync",
             FaultKey::MicStartFailed => "Mic didn't start",
             FaultKey::MicLinkDropped => "Mic link dropped",
         }

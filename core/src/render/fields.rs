@@ -841,7 +841,7 @@ mod tests {
 
     #[test]
     fn a_on_a_readonly_row_is_a_noop_even_with_a_callback_that_would_panic() {
-        let mut list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary)])
+        let mut list = FieldList::new(vec![FieldRow::readonly("Sample rate").with_value("48 kHz", Tone::Secondary)])
             .on_activate_index(|_| panic!("a readonly row must never invoke the activation callback"));
         list.on_focus(FocusEvent::Gained);
         let action = list.on_focus(FocusEvent::Activated);
@@ -850,7 +850,7 @@ mod tests {
 
     #[test]
     fn a_on_an_action_row_invokes_the_callback() {
-        let mut list = FieldList::new(vec![FieldRow::action("CODEC").with_value("LDAC", Tone::Primary)])
+        let mut list = FieldList::new(vec![FieldRow::action("Codec").with_value("LDAC", Tone::Primary)])
             .on_activate_index(|index| {
                 assert_eq!(index, 0);
                 Action::PopView
@@ -865,12 +865,12 @@ mod tests {
         // Down from row 0 of a list whose rows 1..5 are all Readonly must
         // land on row 1, not jump past them (field-list ruling §5 test 7).
         let mut list = FieldList::new(vec![
-            FieldRow::action("CODEC"),
-            FieldRow::readonly("SAMPLE RATE"),
-            FieldRow::readonly("USB IN"),
+            FieldRow::action("Codec"),
+            FieldRow::readonly("Sample rate"),
+            FieldRow::readonly("USB in"),
             FieldRow::readonly("A2DP"),
             FieldRow::readonly("ADDRESS"),
-            FieldRow::action("Forget this device"),
+            FieldRow::action("Forget"),
         ]);
         list.on_intent(NavIntent::Down);
         assert_eq!(list.selected_index(), 1, "Down from row 0 must land on row 1, even though it's Readonly");
@@ -882,7 +882,7 @@ mod tests {
         // the label itself uses TEXT_PRIMARY too, so this case instead
         // proves the caret specifically via the focused/unfocused delta
         // below).
-        let action_row = || vec![FieldRow::action("CODEC").with_value("LDAC", Tone::Primary)];
+        let action_row = || vec![FieldRow::action("Codec").with_value("LDAC", Tone::Primary)];
 
         let unfocused = FieldList::new(action_row());
         let mut fb_unfocused = FrameBuffer565::new(220, 100);
@@ -902,7 +902,7 @@ mod tests {
         // `is_focusable`/`on_focus`; here we additionally confirm
         // `activation()` reports `None`, the structural half of "never a
         // caret".
-        let mut readonly_list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary)]);
+        let mut readonly_list = FieldList::new(vec![FieldRow::readonly("Sample rate").with_value("48 kHz", Tone::Secondary)]);
         readonly_list.on_focus(FocusEvent::Gained);
         assert_eq!(readonly_list.activation(), None);
     }
@@ -922,7 +922,7 @@ mod tests {
     fn with_selected_identity_carries_selection_across_a_rebuild_that_inserts_rows() {
         let key_b = ListItemKey::from_u64(2);
         let original = FieldList::new(vec![
-            FieldRow::action("CODEC").with_key(ListItemKey::from_u64(1)),
+            FieldRow::action("Codec").with_key(ListItemKey::from_u64(1)),
             FieldRow::action("LDAC QUALITY").with_key(key_b),
         ])
         .with_selected(1);
@@ -933,7 +933,7 @@ mod tests {
         // index.
         let rebuilt = FieldList::new(vec![
             FieldRow::action("EQ PRESET").with_key(ListItemKey::from_u64(3)),
-            FieldRow::action("CODEC").with_key(ListItemKey::from_u64(1)),
+            FieldRow::action("Codec").with_key(ListItemKey::from_u64(1)),
             FieldRow::action("LDAC QUALITY").with_key(key_b),
         ])
         .with_selected_identity(original.selected_key(), original.selected_index());
@@ -1003,22 +1003,22 @@ mod tests {
 
     #[test]
     fn paint_key_distinguishes_action_from_readonly_kind() {
-        let action = FieldList::new(vec![FieldRow::action("CODEC")]);
-        let readonly = FieldList::new(vec![FieldRow::readonly("CODEC")]);
+        let action = FieldList::new(vec![FieldRow::action("Codec")]);
+        let readonly = FieldList::new(vec![FieldRow::readonly("Codec")]);
         assert_ne!(action.paint_plan(PLAN_AREA, &test_ctx()), readonly.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_changes_with_the_leading_gutter_style() {
-        let plain = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE")]);
-        let guttered = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE")]).with_leading_gutter();
+        let plain = FieldList::new(vec![FieldRow::readonly("Sample rate")]);
+        let guttered = FieldList::new(vec![FieldRow::readonly("Sample rate")]).with_leading_gutter();
         assert_ne!(plain.paint_plan(PLAN_AREA, &test_ctx()), guttered.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
     fn paint_key_ignores_the_identity_key_and_verb_since_neither_is_a_pixel() {
-        let a = FieldList::new(vec![FieldRow::action("CODEC").with_key(ListItemKey::from_u64(1))]);
-        let b = FieldList::new(vec![FieldRow::action("CODEC").with_key(ListItemKey::from_u64(2))]);
+        let a = FieldList::new(vec![FieldRow::action("Codec").with_key(ListItemKey::from_u64(1))]);
+        let b = FieldList::new(vec![FieldRow::action("Codec").with_key(ListItemKey::from_u64(2))]);
         assert_eq!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
@@ -1030,8 +1030,8 @@ mod tests {
         // pixels only in the gutter region, not by shifting where the
         // label starts (the label's left edge is a style-level constant,
         // not per-row).
-        let with_glyph = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_leading_glyph('\u{6f}')]).with_leading_gutter();
-        let without_glyph = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE")]).with_leading_gutter();
+        let with_glyph = FieldList::new(vec![FieldRow::readonly("Sample rate").with_leading_glyph('\u{6f}')]).with_leading_gutter();
+        let without_glyph = FieldList::new(vec![FieldRow::readonly("Sample rate")]).with_leading_gutter();
 
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
         let mut fb_with = FrameBuffer565::new(220, 100);
@@ -1079,8 +1079,8 @@ mod tests {
     #[test]
     fn left_right_on_action_and_readonly_rows_are_noops() {
         let mut list = FieldList::new(vec![
-            FieldRow::action("CODEC").with_value("LDAC", Tone::Primary),
-            FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary),
+            FieldRow::action("Codec").with_value("LDAC", Tone::Primary),
+            FieldRow::readonly("Sample rate").with_value("48 kHz", Tone::Secondary),
         ])
         .on_step(|_, _| panic!("a non-Value row must never invoke the step callback"));
         list.on_focus(FocusEvent::Gained);

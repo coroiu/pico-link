@@ -199,9 +199,9 @@ fn locked_read_only_rows_stay_inert() {
     app.handle_event(Event::PresetLoaded { id: 1, blob: stored.to_wire().to_vec() });
     press(&mut app, &[ShortcutY, KnobCw, Select, Select]);
     assert_eq!(app.current_screen_title(), "Imported");
-    assert_eq!(a_verb(&app), Some(Verb::Open), "CROSSFEED");
+    assert_eq!(a_verb(&app), Some(Verb::Open), "Crossfeed");
     press(&mut app, &[KnobCw]);
-    assert_eq!(a_verb(&app), None, "PREAMP");
+    assert_eq!(a_verb(&app), None, "Preamp");
     press(&mut app, &[Select, KnobCw]);
     assert_eq!(row(&app), Some(locked_band_row_key(0)));
     assert_eq!(a_verb(&app), None);

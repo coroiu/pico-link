@@ -16,7 +16,7 @@ use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, Li
 use super::super::{BtModel, FaultGlyphClass, FaultKey, FaultSeverity, FaultValue, ModelHandle, ScreenId};
 
 /// The `why?` page's fixed title.
-const WHY_PAGE_TITLE: &str = "WHY?";
+const WHY_PAGE_TITLE: &str = "Why?";
 
 /// Seed for [`WhyPageView`]'s own projection key -- see
 /// [`WhyPageView::sync`]'s doc comment. Unrelated to any widget's

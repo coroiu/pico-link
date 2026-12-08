@@ -143,7 +143,7 @@ fn band_kind_word(kind: BandKind) -> &'static str {
 }
 
 fn band_label(index: usize, kind: BandKind) -> String {
-    format!("{} . {}", index + 1, band_kind_word(kind))
+    format!("{} \u{b7} {}", index + 1, band_kind_word(kind))
 }
 
 /// `100 Hz` below 1kHz, `1 kHz`/`1.25 kHz`/`12.5 kHz` above it -- trims a
@@ -393,7 +393,7 @@ fn step_mic_boost(boost: MicBoost, dir: Step) -> MicBoost {
 
 fn mic_boost_row(boost: MicBoost) -> FieldRow {
     let bounds = StepBounds { prev: boost != MicBoost::Off, next: boost != MicBoost::Db18 };
-    FieldRow::value_row("MIC BOOST", mic_boost_word(boost), bounds).with_key(ROW_MIC_BOOST)
+    FieldRow::value_row("Mic boost", mic_boost_word(boost), bounds).with_key(ROW_MIC_BOOST)
 }
 
 /// One locked band row's identity key -- `100 + index` keeps every band
@@ -534,16 +534,16 @@ fn locked_editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     // A foreign preset (a blob this build cannot represent) is read-only
     // throughout.
     let mut rows = vec![if state.draft.foreign {
-        FieldRow::readonly("CROSSFEED").with_value(crossfeed_word(state.draft.crossfeed), Tone::Secondary).with_key(ROW_CROSSFEED)
+        FieldRow::readonly("Crossfeed").with_value(crossfeed_word(state.draft.crossfeed), Tone::Secondary).with_key(ROW_CROSSFEED)
     } else {
-        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED)
+        FieldRow::value_row("Crossfeed", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED)
     }];
 
     let preamp_cdb = match state.draft.preamp {
         Preamp::Explicit(v) => v,
         Preamp::Auto => 0, // structurally unreachable for a locked preset -- import always sets Explicit (ryw.12.2's `to_preset`).
     };
-    rows.push(FieldRow::readonly("PREAMP").with_value(format_preamp_exact(preamp_cdb), Tone::Secondary).with_key(ROW_PREAMP));
+    rows.push(FieldRow::readonly("Preamp").with_value(format_preamp_exact(preamp_cdb), Tone::Secondary).with_key(ROW_PREAMP));
 
     let degrade = band_row_degrade();
     for (i, band) in state.draft.bands.iter().enumerate() {
@@ -570,16 +570,16 @@ fn editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     }
     let band = state.draft.bands.get(state.band_index).copied().unwrap_or_else(|| band_default(state.band_index.min(BAND_COUNT - 1)));
     let mut rows = vec![
-        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
-        FieldRow::value_row("BAND", band_label(state.band_index, band.kind), band_index_bounds(state.band_index)).with_key(ROW_BAND),
-        FieldRow::value_row("FREQ", format_freq(band.freq_half_hz), freq_bounds(band.freq_half_hz)).with_key(ROW_FREQ),
-        FieldRow::value_row("GAIN", format_gain_db(band.gain_cdb), gain_bounds(band.gain_cdb)).with_key(ROW_GAIN),
+        FieldRow::value_row("Crossfeed", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
+        FieldRow::value_row("Band", band_label(state.band_index, band.kind), band_index_bounds(state.band_index)).with_key(ROW_BAND),
+        FieldRow::value_row("Frequency", format_freq(band.freq_half_hz), freq_bounds(band.freq_half_hz)).with_key(ROW_FREQ),
+        FieldRow::value_row("Gain", format_gain_db(band.gain_cdb), gain_bounds(band.gain_cdb)).with_key(ROW_GAIN),
         FieldRow::value_row("Q", format_q(band.q_milli), q_bounds(band.q_milli)).with_key(ROW_Q),
     ];
     if mic_row {
         rows.push(mic_boost_row(state.draft.mic_boost));
     }
-    rows.push(FieldRow::value_row("NAME", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME));
+    rows.push(FieldRow::value_row("Name", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME));
     rows
 }
 
@@ -1523,9 +1523,9 @@ mod tests {
 
     #[test]
     fn band_labels_number_from_one_and_name_the_fixed_kind() {
-        assert_eq!(band_label(0, BandKind::LowShelf), "1 . low shelf");
-        assert_eq!(band_label(2, BandKind::Peak), "3 . peak");
-        assert_eq!(band_label(4, BandKind::HighShelf), "5 . high shelf");
+        assert_eq!(band_label(0, BandKind::LowShelf), "1 \u{b7} low shelf");
+        assert_eq!(band_label(2, BandKind::Peak), "3 \u{b7} peak");
+        assert_eq!(band_label(4, BandKind::HighShelf), "5 \u{b7} high shelf");
     }
 
     // --- Stepping / bounds ---
@@ -1911,9 +1911,9 @@ mod tests {
         let preset = app.presets_for_test().get(id).unwrap().clone();
         let rows = editor_rows(&EditorState { draft: preset, band_index: 0, bypassed: false }, false);
 
-        assert!(rows.iter().all(|r| r.label != "NAME"), "a locked editor must have no NAME row");
-        assert_eq!(rows[0].label, "CROSSFEED");
-        assert_eq!(rows[1].label, "PREAMP");
+        assert!(rows.iter().all(|r| r.label != "Name"), "a locked editor must have no NAME row");
+        assert_eq!(rows[0].label, "Crossfeed");
+        assert_eq!(rows[1].label, "Preamp");
         assert_eq!(rows[1].value(), Some("-4.41 dB"));
         assert_eq!(rows.len(), 2 + 10, "CROSSFEED + PREAMP + one row per one of the 10 XM3 bands");
         assert_eq!(rows[2].label, "1 LS");
