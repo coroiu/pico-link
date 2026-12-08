@@ -38,6 +38,7 @@
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
+#include "volume.h"
 #include "voice_ui.h"
 #include "watchdog_sup.h"
 
@@ -2107,6 +2108,10 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             // Never persisted: voice starts only from this or the console.
             pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u\r\n", (unsigned)command.payload.set_voice_mode.on);
             pl_voice_ui_command(command.payload.set_voice_mode.on != 0);
+            break;
+
+        case PL_COMMAND_TAG_ADJUST_VOLUME:
+            pl_volume_device_step(command.payload.adjust_volume.percent_delta, time_us_64());
             break;
 
         case PL_COMMAND_TAG_SET_DISPLAY_SETTINGS: {

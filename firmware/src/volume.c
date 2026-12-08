@@ -7,6 +7,7 @@
 #include "pl_prio.h"
 #endif
 #include "usb_pump.h" // pl_log() -- only for the circuit-breaker trip line, thread context
+#include "volume_logic.h"
 
 // --- Canonical state (thread context only -- design sec 2/3) ---
 static uint8_t s_level;    // 0..127
@@ -129,7 +130,7 @@ static void apply_and_propagate(uint8_t new_level, PlVolumeSource source, uint64
     if (new_level == s_level) {
         return; // absorbed silently -- design sec 4, rule (a)/(b)
     }
-    if (!circuit_breaker_allows(now_us)) {
+    if (source != PL_VOLUME_SOURCE_DEVICE && !circuit_breaker_allows(now_us)) {
         pl_log(
             "volume: change from source=%d to level=%u DROPPED (breaker cooling down)\r\n",
             (int)source,
@@ -206,6 +207,16 @@ void pl_volume_service(uint64_t now_us) {
     if (sink_dirty) {
         apply_and_propagate(sink_level, PL_VOLUME_SOURCE_SINK, now_us, true);
     }
+}
+
+void pl_volume_device_step(int delta_percent, uint64_t now_us) {
+    apply_and_propagate(pl_volume_step_level(s_level, delta_percent), PL_VOLUME_SOURCE_DEVICE, now_us, true);
+}
+
+void pl_volume_retry_fu_report(void) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_fu_dirty = true;
+    restore_interrupts(irq_state);
 }
 
 void pl_volume_debug_set(uint8_t n, uint64_t now_us) {

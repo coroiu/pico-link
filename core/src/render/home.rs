@@ -628,12 +628,9 @@ impl Widget for HomeView {
                 Action::None
             }
             NavIntent::Up | NavIntent::Down | NavIntent::JumpBy(_) => match self.face() {
-                // Tier 1 scope boundary (design section 13): Up/Down means
-                // volume on the status face, but that binding is Tier 2
-                // (E16, gated on an AVRCP capability flag). The gauge and
-                // the binding are absent together, not inert -- so no
-                // binding here, rather than one that visibly does
-                // nothing.
+                // Up/Down are unbound on the status face. Volume is the
+                // rotary knob only, taken by `App::handle_input` before it
+                // reaches here.
                 HomeFace::Status => Action::None,
                 HomeFace::Menu => self.menu.on_intent(intent),
             },
@@ -708,7 +705,7 @@ impl Widget for HomeView {
             // Select` reaches `Widget::on_focus`'s `FocusEvent::Activated`,
             // not `on_intent` -- see `Navigator::dispatch`), so it never
             // reaches here.
-            NavIntent::Left | NavIntent::Right | NavIntent::Select => Action::None,
+            NavIntent::Left | NavIntent::Right | NavIntent::Select | NavIntent::KnobCw | NavIntent::KnobCcw => Action::None,
         }
     }
 

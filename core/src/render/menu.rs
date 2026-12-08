@@ -582,7 +582,7 @@ impl Widget for MenuList {
             NavIntent::Down => self.move_selection(1),
             NavIntent::Up => self.move_selection(-1),
             NavIntent::JumpBy(n) => self.move_selection(i32::from(n)),
-            NavIntent::Select | NavIntent::Back | NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY => {}
+            NavIntent::Select | NavIntent::Back | NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {}
         }
         Action::None
     }
