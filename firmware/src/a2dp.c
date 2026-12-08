@@ -2420,10 +2420,20 @@ void pl_a2dp_debug_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms) {
 // last_resync_us) while a request is outstanding, so decide can never
 // stack a second cut ahead of the first one's COMPLETE.
 static uint64_t s_soft_over_since_us;
+// Bead pico-link-1015: core0-private, same owner as s_soft_over_since_us.
+static pl_pcm_overflow_trim_t s_overflow_trim;
+
+// Publishes one trim request to the tail owner.
+static void pl_a2dp_resync_request(uint64_t now_us) {
+    s_ctx.last_resync_us = now_us;
+    __dmb(); // publish-after-write: order last_resync_us before the request that signals the applier
+    s_trim_req_seq++;
+}
 
 static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
     if (host_silent) {
         s_soft_over_since_us = 0;
+        pl_pcm_overflow_trim_reset(&s_overflow_trim, pl_pcm_overrun_frames());
         return;
     }
     if (s_trim_req_seq != s_ctx.trim_seen_ack) {
@@ -2433,6 +2443,15 @@ static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
     }
     int32_t fill_ema = pl_drain_servo_fill_ema();
     uint32_t target = pl_pcm_target_fill_bytes();
+
+    // Bead pico-link-1015: the ring overflowed since the last look -- trim
+    // now, ahead of the EMA trips and their 2s lockout below. See
+    // pl_pcm_overflow_trim_due (pcm_ring.h).
+    if (pl_pcm_overflow_trim_due(&s_overflow_trim, pl_pcm_overrun_frames(), pl_pcm_fill_bytes(), target, now_us,
+                                 s_ctx.last_resync_us)) {
+        pl_a2dp_resync_request(now_us);
+        return;
+    }
 
     // Bead pico-link-8pp1.1, design sec 5 instrumentation: fill_ema peak,
     // updated whenever this decide loop actually reads a fresh EMA (i.e.
@@ -2457,9 +2476,7 @@ static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
     bool soft_trip = over_soft && (now_us - s_soft_over_since_us) >= (uint64_t)s_trim_hold_ms * 1000u;
 
     if ((over_hard || soft_trip) && (now_us - s_ctx.last_resync_us) > PL_PCM_TRIM_MIN_INTERVAL_US) {
-        s_ctx.last_resync_us = now_us;
-        __dmb(); // publish-after-write: order last_resync_us before the request that signals the applier
-        s_trim_req_seq++;
+        pl_a2dp_resync_request(now_us);
     }
 }
 
@@ -2883,9 +2900,8 @@ static void pl_a2dp_core1_arm_running(void) {
     // Bead pico-link-quzf, "Cancel at stream (re)arm -- REQUIRED": drop any
     // resync request left outstanding across SUSPEND/RELEASE by declaring
     // it already-seen, so pl_a2dp_resync_apply() never fires it on this
-    // fresh stream's first RUNNING iteration and trims the priming cushion
-    // (fhf's rule: no trim at STREAM_STARTED -- see the deleted C2-3 trim
-    // below). Safe here because core1 is quiesced: it only applies while
+    // fresh stream's first RUNNING iteration (STREAM_STARTED does its own
+    // trim to the priming target). Safe here because core1 is quiesced: it only applies while
     // RUNNING, and every path into this function passed through a quiesce
     // or boot IDLE first (pl_a2dp_core1_quiesce_and_wait's doc comment).
     s_trim_req_seq = s_trim_ack_seq;
@@ -4353,6 +4369,18 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // lifecycle -- meaningful only while actually streaming.
             pl_wdt_set_enabled(PL_WDT_ENCODER, true);
 #endif
+            // Bead pico-link-1015: the ring kept filling through the AVDTP
+            // START round trip -- cut that overshoot back to the priming
+            // target here, before anything is played. core0 may move the
+            // tail only because the stream is not yet draining (core1 is
+            // quiesced until arm_running below), hence the state check.
+            // Counted in flush_frames, not resync_drops: it is a stream-
+            // boundary discard.
+            uint32_t start_trim_frames = 0;
+            if (s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+                start_trim_frames = pl_pcm_trim_to(s_ctx.priming_target_bytes);
+                s_ctx.flush_frames += start_trim_frames;
+            }
             s_ctx.state = PL_A2DP_MEDIA_STREAMING;
             s_ctx.silent_ticks = 0;
             s_ctx.pause_requested = false;
@@ -4395,17 +4423,6 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.abr_last_step_us = 0;
             s_ctx.abr_qfull_snapshot = s_ctx.stop_queue_full;
             s_ctx.abr_up_clean_since_us = 0;
-            // Bead pico-link-pbv round 2 (C2-3): round 1's trim-to-target
-            // here is DELETED -- it discarded exactly the cushion that
-            // keeps one late tick from reaching zero (PRIMING now waits
-            // for the derived priming_target_bytes cushion instead, C2-4
-            // above; there is no overshoot left worth trimming away, and
-            // trimming it destroyed the margin the fix depends on). Prime
-            // to the target and start; do not trim here -- this stays
-            // deleted even after pico-link-fhf wires up the media-timer
-            // trim block above, because the priming cushion is not
-            // overshoot.
-            //
             // Bead pico-link-fhf: reset resync_events and last_resync_us
             // at the same instant, same reasoning as the other high-water/
             // clock resets above -- a trim from a PRIOR stream must not
@@ -4432,6 +4449,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.max_trim_frames = 0;
             s_last_grant_us = 0;
             s_soft_over_since_us = 0;
+            pl_pcm_overflow_trim_reset(&s_overflow_trim, pl_pcm_overrun_frames());
 #ifndef PL_ENCODER_ON_CORE1
             // Bead pico-link-quzf, "Cancel at stream (re)arm": the OFF-
             // build twin of pl_a2dp_core1_arm_running's cancel above --
@@ -4456,7 +4474,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // EMA to the actual current fill and reset the windowed
             // fill_min -- see pl_drain_servo_reset's doc comment.
             pl_drain_servo_reset();
-            pl_log("a2dp: stream started\r\n");
+            pl_log("a2dp: stream started (start_trim_frames=%lu)\r\n", (unsigned long)start_trim_frames);
             // Bead pico-link-4vb.2 (bug 2): ConnectSucceeded/LinkState
             // (Connected) moved to A2DP_SUBEVENT_STREAM_ESTABLISHED above
             // -- the link is fully up well before the host actually
