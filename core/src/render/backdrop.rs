@@ -163,6 +163,27 @@ pub(super) enum GroundRef<'a> {
 }
 
 impl GroundRef<'_> {
+    /// What [`Self::resolve565`] writes at (`x`, `y`) for the key `key`.
+    #[inline]
+    pub(super) fn sample565(self, x: u32, y: u32, key: u16) -> u16 {
+        match self {
+            Self::Flat(flat) => flat565(flat, key),
+            Self::Field(field) => field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE]),
+        }
+    }
+
+    /// The bare ground at (`x`, `y`) at 11-bit precision. A flat colour sits
+    /// on the 565 grid, so quantising it back changes nothing.
+    pub(super) fn q11_at(self, x: u32, y: u32) -> [u32; 3] {
+        match self {
+            Self::Flat(flat) => {
+                let p = u32::from(RawU16::from(flat).into_inner());
+                [(p >> 11) << 6, ((p >> 5) & 0x3F) << 5, (p & 0x1F) << 6]
+            }
+            Self::Field(field) => field.at(x, y),
+        }
+    }
+
     /// Resolves the key pixels among columns `x0..x1` of `row`, the whole
     /// panel row `y`.
     #[inline]
@@ -377,7 +398,7 @@ impl Compositor<'_> {
             ground.resolve565(y, 0, a, row);
             ground.resolve565(y, b, width, row);
             if let Some(art) = self.art {
-                art.compose_keys565(y, row);
+                art.compose_keys565(ground, y, row);
                 // Lift keys inside the art rect are still the ground's.
                 if row[a as usize..b as usize].iter().any(|&v| is_key(v)) {
                     ground.resolve565(y, a, b, row);
@@ -396,19 +417,19 @@ impl Compositor<'_> {
 
     /// The value [`Self::compose_565`] writes at (`x`, `y`) for a pixel
     /// holding `dst`; `dst` itself when it is not a key.
-    ///
-    /// The art layer is not sampled yet: inside the art rect this returns the
-    /// ground (bead A1 of the design adds it).
     #[must_use]
     #[inline]
     pub fn sample565(&self, x: u32, y: u32, dst: u16) -> u16 {
         if !is_key(dst) {
             return dst;
         }
-        match self.backdrop.ground_ref() {
-            GroundRef::Flat(flat) => flat565(flat, dst),
-            GroundRef::Field(field) => field565(field.at(x, y), dst, dither_row(y)[x as usize % DITHER_SIDE]),
+        let ground = self.backdrop.ground_ref();
+        if dst == KEY_FIELD {
+            if let Some(v) = self.art.as_ref().and_then(|art| art.sample565(ground, x, y)) {
+                return v;
+            }
         }
+        ground.sample565(x, y, dst)
     }
 }
 
