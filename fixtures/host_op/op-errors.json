@@ -48,7 +48,8 @@
     "RESTORE_APPLY": 18,
     "RESTORE_ABORT": 19,
     "RESTORE_STATUS": 20,
-    "SET_BRIGHTNESS": 21
+    "SET_BRIGHTNESS": 21,
+    "SET_VOICE_MODE": 22
   },
   "flags": {
     "BYPASS": 1

@@ -100,6 +100,26 @@ impl VoiceState {
     }
 }
 
+impl VoiceState {
+    /// `(state, detail)` as the telemetry page carries them: the same values
+    /// as the C voice event payload. State `0` is "not offered".
+    pub(crate) const fn wire(self) -> (u8, u8) {
+        match self {
+            VoiceState::Unavailable(VoiceUnavailable::Board) => (0, 0),
+            VoiceState::Unavailable(VoiceUnavailable::ControllerNoSco) => (0, 1),
+            VoiceState::Unavailable(VoiceUnavailable::Headset) => (0, 2),
+            VoiceState::Unavailable(VoiceUnavailable::NoHeadset) => (0, 3),
+            VoiceState::Off => (1, 0),
+            VoiceState::Starting => (2, 0),
+            VoiceState::On(VoiceCodec::Msbc) => (3, 0),
+            VoiceState::On(VoiceCodec::Cvsd) => (3, 1),
+            VoiceState::Stopping => (4, 0),
+            VoiceState::Failed(VoiceFailure::DidNotStart) => (5, 0),
+            VoiceState::Failed(VoiceFailure::LinkDropped) => (5, 1),
+        }
+    }
+}
+
 /// The headset microphone level, 0..=255 linear peak, with the same release
 /// ballistic anchor the OUT meter uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +155,42 @@ pub(in crate::app) fn clear_voice_on_link_down(model: &mut BtModel) {
     model.mic_level = None;
 }
 
+/// What a host's explicit "voice on/off" request came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoiceRequest {
+    /// Queued, or already what was asked for.
+    Accepted,
+    /// A switch is in progress; nothing was queued.
+    Busy,
+    /// No connected headset that offers voice.
+    Unavailable,
+}
+
 impl App {
+    /// The web companion's switch. Sets an explicit state, never toggles, so
+    /// a stale or repeated request cannot open the microphone by accident.
+    /// Nothing here is stored: voice stays off after any disconnect.
+    pub(crate) fn request_voice_mode(&mut self, on: bool) -> VoiceRequest {
+        {
+            let mut model = self.model.borrow_mut();
+            let connected = model.connected_addr.is_some();
+            match (model.voice, on) {
+                (VoiceState::On(_) | VoiceState::Starting, true) if connected => return VoiceRequest::Accepted,
+                (VoiceState::Off | VoiceState::Failed(_) | VoiceState::Unavailable(_) | VoiceState::Stopping, false) => {
+                    return VoiceRequest::Accepted;
+                }
+                (VoiceState::Unavailable(_), true) => return VoiceRequest::Unavailable,
+                (VoiceState::Starting, false) | (VoiceState::Stopping, true) => return VoiceRequest::Busy,
+                _ if !connected => return VoiceRequest::Unavailable,
+                _ => {}
+            }
+            model.voice = if on { VoiceState::Starting } else { VoiceState::Stopping };
+        }
+        self.commands.borrow_mut().push_back(Command::SetVoiceMode { on });
+        self.mark_model_changed();
+        VoiceRequest::Accepted
+    }
+
     /// The microphone could be hearing the user: draws the MIC chip and keeps
     /// the display from blanking.
     #[must_use]

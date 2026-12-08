@@ -27,6 +27,8 @@ export const HOST_OP_RESTORE_ABORT = 19;
 export const HOST_OP_RESTORE_STATUS = 20;
 /** Global screen brightness (bead pico-link-3eic). */
 export const HOST_OP_SET_BRIGHTNESS = 21;
+/** Headset microphone on/off (bead pico-link-1q4u.14). */
+export const HOST_OP_SET_VOICE_MODE = 22;
 export const BRIGHTNESS_PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10] as const;
 
 /** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
@@ -102,6 +104,14 @@ export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8A
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_BRIGHTNESS, seq, 0);
   out[REQ_HEADER_LEN] = percent;
+  return out;
+}
+
+/** Sets a state, never toggles. */
+export function encodeSetVoiceModeRequest(seq: number, on: boolean): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_VOICE_MODE, seq, 0);
+  out[REQ_HEADER_LEN] = on ? 1 : 0;
   return out;
 }
 

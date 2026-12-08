@@ -40,8 +40,9 @@ export function MiniLiveStrip({ text, snapshotRef, ballistics, clock, onClickHom
     return () => cancelAnimationFrame(raf);
   }, [snapshotRef, ballistics, clock]);
 
-  const codec = text.linkConnected ? text.codecWord || "–" : "NO LINK";
-  const kbps = text.linkConnected && text.kbpsIsLive ? `${text.kbps}` : "";
+  const voiceCodec = text.linkConnected && text.voice?.state === "on" ? text.voice.codec : null;
+  const codec = !text.linkConnected ? "NO LINK" : (voiceCodec ?? (text.codecWord || "–"));
+  const kbps = text.linkConnected && !voiceCodec && text.kbpsIsLive ? `${text.kbps}` : "";
 
   return (
     <button

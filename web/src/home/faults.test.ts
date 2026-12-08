@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildFaultRows, formatAge, FAULT_ROW_CAP } from "./faults";
-import type { FaultKey, DecodedFault } from "../proto/telemetry";
+import type { DecodedFault, Faults } from "../proto/telemetry";
 import { FAULT_KEYS } from "../proto/telemetry";
 import { FAULT_LIVE_WINDOW_MS, FAULT_RETIRE_MS } from "../meter/constants";
 
-function emptyFaults(): Record<FaultKey, DecodedFault | null> {
-  const out = {} as Record<FaultKey, DecodedFault | null>;
+function emptyFaults(): Faults {
+  const out = {} as Faults;
   for (const key of FAULT_KEYS) out[key] = null;
   return out;
 }

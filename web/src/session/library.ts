@@ -27,6 +27,8 @@ import {
   encodePreviewRequest,
   encodeSaveEffectRequest,
   encodeSetBrightnessRequest,
+  encodeSetVoiceModeRequest,
+  HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_BRIGHTNESS,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
@@ -197,6 +199,19 @@ export class LibraryController {
     const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
+  }
+
+  /** `true` when the firmware accepts the microphone switch. */
+  voiceSwitchAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_VOICE_MODE);
+  }
+
+  /**
+   * Turns the headset microphone on or off. Only ever called from a user's
+   * click: sent once, never retried, re-sent on reconnect or remembered.
+   */
+  async setVoiceMode(on: boolean): Promise<OpOutcome> {
+    return this.runOp(HOST_OP_SET_VOICE_MODE, (seq) => encodeSetVoiceModeRequest(seq, on));
   }
 
   /**

@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { micLive } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { chromeVolumeText } from "./volume";
 import { BatteryGlyph } from "./BatteryGlyph";
@@ -26,19 +27,28 @@ interface TopBarProps {
 export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
   const compact = useIsCompact();
   // The mini strip + USB chip + volume cluster need ~860px (820 + the 36px battery glyph) next to the tabs; below that the volume cluster must win.
-  const roomForMini = !useIsCompact(860);
+  const mic = micLive(snapshot?.voice);
+  // The MIC pill needs another ~60px.
+  const roomForMini = !useIsCompact(mic ? 920 : 860);
+  // On a phone the pill has to come out of the spacing, or it overlaps the tabs.
+  const tight = compact && mic;
+  const narrow = useIsCompact(380);
+  // The USB chip gives way to the pill just above the compact breakpoint.
+  const crowded = useIsCompact(700) && mic;
   const link = connected && (snapshot?.linkConnected ?? false);
   const vol = snapshot ? chromeVolumeText(snapshot) : { text: "", warn: false };
 
   return (
     <header
       className="sticky top-0 z-10 flex h-13 items-center border-b border-border bg-card"
-      style={{ gap: compact ? 10 : 20, padding: compact ? "0 12px" : "0 20px" }}
+      style={{ gap: tight ? 4 : compact ? 10 : 20, padding: tight ? "0 8px" : compact ? "0 12px" : "0 20px" }}
       data-testid="topbar"
     >
-      <div className="whitespace-nowrap font-bold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
-        Pico Link
-      </div>
+      {mic && narrow ? null : (
+        <div className="whitespace-nowrap font-bold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
+          Pico Link
+        </div>
+      )}
       <nav className="flex h-full min-w-0 gap-1" role="tablist">
         <button
           role="tab"
@@ -46,7 +56,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           disabled={!connected}
           onClick={() => onTabChange("home")}
           data-testid="tab-home"
-          style={{ padding: compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
+          style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
           className={`h-full border-b-[3px] font-semibold disabled:cursor-default disabled:opacity-35 ${tab === "home" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
         >
           Home
@@ -57,7 +67,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           disabled={!connected}
           onClick={() => onTabChange("fx")}
           data-testid="tab-fx"
-          style={{ padding: compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
+          style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
           className={`h-full border-b-[3px] font-semibold disabled:cursor-default disabled:opacity-35 ${tab === "fx" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
         >
           Effects
@@ -69,7 +79,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           disabled={!connected}
           onClick={() => onTabChange("settings")}
           data-testid="tab-settings"
-          style={{ padding: compact ? "0 8px" : "0 14px" }}
+          style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px" }}
           className={`flex h-full items-center border-b-[3px] disabled:cursor-default disabled:opacity-35 ${tab === "settings" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -80,7 +90,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
       </nav>
       <div className="flex-1" />
       {tab !== "home" && connected && roomForMini ? mini : null}
-      {!compact ? (
+      {!compact && !crowded ? (
         <span
           className={`whitespace-nowrap rounded-full border border-border px-2.5 py-0.5 text-xs font-semibold ${connected ? "text-foreground" : "text-muted-foreground"}`}
           data-testid="usb-chip"
@@ -88,7 +98,18 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           {usbLabel}
         </span>
       ) : null}
-      <div className="flex shrink-0 items-center font-bold" style={{ gap: compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
+      <div className="flex shrink-0 items-center font-bold" style={{ gap: tight ? 6 : compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
+        {mic ? (
+          <span
+            role="status"
+            aria-label="Microphone live"
+            data-testid="chrome-mic"
+            className="flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive px-1.5 py-0.5 sm:px-2 text-xs font-bold text-destructive-foreground"
+          >
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+            MIC
+          </span>
+        ) : null}
         <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />
         <span className={`tabular-nums ${vol.warn ? "text-warning" : ""}`} data-testid="chrome-volume">
           {vol.text}

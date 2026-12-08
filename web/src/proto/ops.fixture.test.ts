@@ -15,6 +15,7 @@ import {
   HOST_OP_RESTORE_PLAN,
   HOST_OP_RESTORE_STATUS,
   HOST_OP_SET_BRIGHTNESS,
+  HOST_OP_SET_VOICE_MODE,
   decodeBackupPrepareResult,
   decodeRestorePlan,
   decodeRestoreStatus,
@@ -266,6 +267,7 @@ describe("backup/restore ops (14-20) vs fixtures", () => {
     expect(HOST_OP_RESTORE_ABORT).toBe(opErrors.ops.RESTORE_ABORT);
     expect(HOST_OP_RESTORE_STATUS).toBe(opErrors.ops.RESTORE_STATUS);
     expect(HOST_OP_SET_BRIGHTNESS).toBe(opErrors.ops.SET_BRIGHTNESS);
+    expect(HOST_OP_SET_VOICE_MODE).toBe(opErrors.ops.SET_VOICE_MODE);
   });
 
   it("request encoders reproduce the real-handler request fixtures", () => {

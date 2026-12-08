@@ -1,5 +1,5 @@
 {
-  "wire_len": 172,
+  "wire_len": 200,
   "uptime_ms": 2000,
   "snap_seq": 9,
   "link_connected": false,
@@ -34,5 +34,11 @@
   "presets_ready": false,
   "codec_fallback_reason": 0,
   "radio_rev": 0,
-  "battery_percent": 255
+  "battery_percent": 255,
+  "voice_state": 0,
+  "voice_detail": 0,
+  "mic_faults": [
+    null,
+    null
+  ]
 }

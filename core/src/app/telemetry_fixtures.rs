@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use super::model::{decay_peak, ConnectedCodec, OutLevelSample, PairedDevice, OUT_LEVEL_HOLD_DURATION, RELEASE_RATIO_PER_MS_Q16};
 use super::telemetry::{decode_home_snapshot, encode_home_snapshot, DecodedFault, HomeSnapshot, HomeSnapshotExtras, HOME_SNAPSHOT_LEN, TELEMETRY_PAGE_HOME, TELEMETRY_PROTO};
-use super::{App, BtModel, FaultKey, FaultValue, VolumeSource, VolumeState};
+use super::{App, BtModel, FaultKey, FaultValue, VoiceCodec, VoiceFailure, VoiceState, VolumeSource, VolumeState};
 use crate::dsp::{Preset, PresetStore};
 use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
 use crate::render::Instant;
@@ -185,7 +185,7 @@ fn volume_source_label(source: VolumeSource) -> &'static str {
 fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
     let faults: Vec<String> = snap.faults.iter().map(|f| decoded_fault_json(*f)).collect();
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {}\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {},\n  \"voice_state\": {},\n  \"voice_detail\": {},\n  \"mic_faults\": [\n    {}\n  ]\n}}\n",
         bytes.len(),
         snap.uptime_ms,
         snap.snap_seq,
@@ -215,6 +215,9 @@ fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
         snap.codec_fallback_reason,
         snap.radio_rev,
         snap.battery_percent,
+        snap.voice_state,
+        snap.voice_detail,
+        snap.mic_faults.iter().map(|f| decoded_fault_json(*f)).collect::<Vec<_>>().join(",\n    "),
     )
 }
 
@@ -306,6 +309,27 @@ fn emit_home_battery() {
     let presets = PresetStore::new();
     model.battery = Some(73);
     emit_snapshot_fixture("battery", &model, &presets, Instant::from_micros(2_000_000), 10);
+}
+
+#[test]
+fn emit_home_voice_on() {
+    // Bead `pico-link-1q4u.14`: the `172..200` voice append, mic live.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+    model.connected_addr = Some(addr(0xF2));
+    model.voice = VoiceState::On(VoiceCodec::Msbc);
+    emit_snapshot_fixture("voice-on", &model, &presets, Instant::from_micros(9_000_000), 25);
+}
+
+#[test]
+fn emit_home_voice_failed() {
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.voice = VoiceState::Failed(VoiceFailure::DidNotStart);
+    model.fault_log.record(FaultKey::MicStartFailed, Instant::from_micros(2_000_000), None, 1);
+    model.fault_log.record(FaultKey::MicLinkDropped, Instant::from_micros(1_000_000), None, 3);
+    emit_snapshot_fixture("voice-failed", &model, &presets, Instant::from_micros(4_000_000), 26);
 }
 
 #[test]
@@ -409,7 +433,7 @@ fn header_constants_match_this_proto() {
     // `home-*.bin`'s first four bytes) assumes.
     assert_eq!(TELEMETRY_PROTO, 1);
     assert_eq!(TELEMETRY_PAGE_HOME, 0);
-    assert_eq!(HOME_SNAPSHOT_LEN, 172);
+    assert_eq!(HOME_SNAPSHOT_LEN, 200);
 }
 
 fn sample_out_level(received_at: Instant) -> OutLevelSample {

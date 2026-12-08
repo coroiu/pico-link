@@ -22,8 +22,8 @@ describe("constants vs fixtures/telemetry/constants.json", () => {
 
   it("matches every named constant", () => {
     expect(TELEMETRY_PROTO).toBe(fixture.TELEMETRY_PROTO);
-    // fixture's HOME_SNAPSHOT_LEN is the current *full* wire length (169, jyhk.18's
-    // append); web's own HOME_SNAPSHOT_LEN stays the proto-1 minimum (163) so a
+    // fixture's HOME_SNAPSHOT_LEN is the current *full* wire length (every
+    // appends); web's own HOME_SNAPSHOT_LEN stays the proto-1 minimum (163) so a
     // pre-append 163-byte snapshot still decodes -- see HOME_SNAPSHOT_FULL_LEN.
     expect(fixture.HOME_SNAPSHOT_LEN).toBe(HOME_SNAPSHOT_FULL_LEN);
     expect(HOME_SNAPSHOT_FULL_LEN).toBeGreaterThanOrEqual(HOME_SNAPSHOT_LEN);
