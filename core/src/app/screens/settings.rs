@@ -64,12 +64,12 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// `QUALITY` could gate it.
 fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
     vec![
-        FieldRow::action("BUFFER").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
-        FieldRow::action("LDAC MIN").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
-        FieldRow::action("BRIGHTNESS").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
-        FieldRow::action("IDLE SCREEN").with_value(current.mode.label(), Tone::Primary).with_key(ROW_MODE_KEY),
-        FieldRow::action("IDLE AFTER").with_value(current.timeout.label(), Tone::Primary).with_key(ROW_TIMEOUT_KEY),
-        FieldRow::action("NOW PLAYING").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
+        FieldRow::action("Buffer").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
+        FieldRow::action("LDAC min").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
+        FieldRow::action("Brightness").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
+        FieldRow::action("Idle screen").with_value(current.mode.label(), Tone::Primary).with_key(ROW_MODE_KEY),
+        FieldRow::action("Idle after").with_value(current.timeout.label(), Tone::Primary).with_key(ROW_TIMEOUT_KEY),
+        FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
     ]
 }
 
@@ -501,14 +501,14 @@ mod tests {
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
         let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper");
-        assert_eq!(rows[0].label, "BUFFER");
+        assert_eq!(rows[0].label, "Buffer");
         assert_eq!(rows[0].value(), Some("Low latency"));
-        assert_eq!(rows[1].label, "LDAC MIN");
+        assert_eq!(rows[1].label, "LDAC min");
         assert_eq!(rows[1].value(), Some("330 kbps"));
-        assert_eq!(rows[2].label, "BRIGHTNESS");
+        assert_eq!(rows[2].label, "Brightness");
         assert_eq!(rows[2].value(), Some("100%"));
-        assert_eq!(rows[3].label, "IDLE SCREEN");
-        assert_eq!(rows[4].label, "IDLE AFTER");
+        assert_eq!(rows[3].label, "Idle screen");
+        assert_eq!(rows[4].label, "Idle after");
     }
 
     fn open_brightness_picker(app: &mut App) {
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
         let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper");
-        assert_eq!(rows[1].label, "LDAC MIN");
+        assert_eq!(rows[1].label, "LDAC min");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }
 
@@ -774,17 +774,17 @@ fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, &'static str) {
 }
 
 fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRow> {
-    let style_row = FieldRow::action("VIEW STYLE").with_value(np.style.label(), if np.album_art { Tone::Primary } else { Tone::Secondary }).with_verb(Verb::Select);
+    let style_row = FieldRow::action("View style").with_value(np.style.label(), if np.album_art { Tone::Primary } else { Tone::Secondary }).with_verb(Verb::Select);
     vec![
-        FieldRow::action("HOME ROW").with_value(on_off(np.home_block), Tone::Primary).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
-        FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), Tone::Primary).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
+        FieldRow::action("Home row").with_value(on_off(np.home_block), Tone::Primary).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
+        FieldRow::action("Idle view").with_value(np.idle_view.label(), Tone::Primary).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
         style_row.with_key(NP_STYLE_KEY),
-        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), Tone::Primary).with_key(NP_BRIGHT_KEY),
-        FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), Tone::Primary).with_verb(Verb::Select).with_key(NP_ART_KEY),
-        FieldRow::action("LEVEL METER").with_value(on_off(np.level_meter), Tone::Primary).with_verb(Verb::Select).with_key(NP_METER_KEY),
-        FieldRow::action("STATUS BAR").with_value(on_off(np.status_bar), Tone::Primary).with_verb(Verb::Select).with_key(NP_STATUS_BAR_KEY),
-        FieldRow::readonly("HELPER").with_value(helper, Tone::Secondary).with_key(NP_HELPER_KEY),
-        FieldRow::readonly("LAST SEEN").with_value(last_seen, Tone::Secondary).with_key(NP_LAST_SEEN_KEY),
+        FieldRow::action("View brightness").with_value(np.bright.label(), Tone::Primary).with_key(NP_BRIGHT_KEY),
+        FieldRow::action("Album art").with_value(on_off(np.album_art), Tone::Primary).with_verb(Verb::Select).with_key(NP_ART_KEY),
+        FieldRow::action("Level meter").with_value(on_off(np.level_meter), Tone::Primary).with_verb(Verb::Select).with_key(NP_METER_KEY),
+        FieldRow::action("Status bar").with_value(on_off(np.status_bar), Tone::Primary).with_verb(Verb::Select).with_key(NP_STATUS_BAR_KEY),
+        FieldRow::readonly("Helper").with_value(helper, Tone::Secondary).with_key(NP_HELPER_KEY),
+        FieldRow::readonly("Last seen").with_value(last_seen, Tone::Secondary).with_key(NP_LAST_SEEN_KEY),
     ]
 }
 

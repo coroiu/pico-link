@@ -38,13 +38,13 @@ const PAIR_NEW_ROW_KEY: ListItemKey = ListItemKey::from_bytes([0xFE; 8]);
 /// The Devices screen's fixed title -- reached by "A"/the menu face's
 /// "Bluetooth" row from Home, which owns the "Pico Link" brand title
 /// instead.
-pub(crate) const DEVICES_TITLE: &str = "Devices";
+pub(crate) const DEVICES_TITLE: &str = "Headphones";
 
 /// A paired device's display label -- its name, or, if C never reported one
 /// (or it hasn't resolved yet), `(unknown device)` plus the address's last
 /// three bytes as the discriminator, so a nameless row is still
 /// distinguishable from every other nameless row.
-pub(in crate::app) fn paired_device_label(device: &PairedDevice) -> String {
+pub(crate) fn paired_device_label(device: &PairedDevice) -> String {
     if device.name.is_empty() {
         format!("(unknown device) {:02X}:{:02X}:{:02X}", device.addr[3], device.addr[4], device.addr[5])
     } else {
@@ -303,7 +303,7 @@ impl DevicesListView {
                 let sublabel = if keyless {
                     NEEDS_PAIRING_SUBLABEL
                 } else {
-                    "Paired"
+                    "Saved"
                 };
                 // `Verb::Open`: every paired row pushes a deeper screen --
                 // device detail for the connected row, the wizard's
@@ -847,7 +847,7 @@ mod tests {
         app.handle_event(upsert([1; 6], "Bonded", 2));
         app.handle_event(keyless([2; 6], "Restored", 1));
         let items = DevicesListView::build_items(&app.model());
-        assert_eq!(items[0].sublabel.as_deref(), Some("Paired"));
+        assert_eq!(items[0].sublabel.as_deref(), Some("Saved"));
         assert_eq!(items[0].verb_override(), Some(Verb::Open));
         assert_eq!(items[1].sublabel.as_deref(), Some("Needs pairing"));
         assert_eq!(items[1].verb_override(), Some(Verb::Pair));

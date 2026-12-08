@@ -105,7 +105,7 @@ pub use model::{
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
 pub use screen_id::{PickerKind, ScreenId, SettingsPickerKind};
-pub(crate) use screens::devices::build_devices_screen;
+pub(crate) use screens::devices::{build_devices_screen, paired_device_label};
 #[cfg(test)]
 pub(crate) use screens::devices::DEVICES_TITLE;
 pub(crate) use screens::effects::{build_effects_list_screen, resolve_effect_name};

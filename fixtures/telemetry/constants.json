@@ -8,7 +8,7 @@
   "RELEASE_RATIO_PER_MS_Q16": 65384,
   "FAULT_LIVE_WINDOW_MS": 20000,
   "FAULT_RETIRE_MS": 120000,
-  "FAULT_KEY_ORDER": ["BUF STARVED", "BUF OVERFLOW", "USB SUPPLY LOW", "AIR CONGESTED", "AIR LINK LOST", "ENC RESYNC"],
+  "FAULT_KEY_ORDER": ["Buffer starved", "Buffer overflow", "USB supply low", "Air congested", "Air link lost", "Encoder resync"],
   "VOLUME_PERCENT_SAMPLES": [
     {"level": 0, "percent": 0},
     {"level": 1, "percent": 1},

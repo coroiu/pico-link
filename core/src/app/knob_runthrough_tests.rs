@@ -305,7 +305,7 @@ fn disconnected_device_page_from_the_devices_list() {
     press(&mut app, &[KnobCw, Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("ForgetDevice"));
     press(&mut app, &[Back]);
-    assert_eq!(app.current_screen_title(), "Devices");
+    assert_eq!(app.current_screen_title(), "Headphones");
 }
 
 #[test]
@@ -360,7 +360,7 @@ fn home_volume_voice_why_page_and_menu() {
     press(&mut app, &[ShortcutX]);
     assert_eq!(app.navigator.depth(), 2, "why page");
     press(&mut app, &[Back]);
-    for (row, title) in [(0, "Bluetooth"), (1, "Effects"), (2, "Settings")] {
+    for (row, title) in [(0, "Headphones"), (1, "Effects"), (2, "Settings")] {
         open_menu(&mut app, row);
         assert_eq!(app.navigator.depth(), 2, "menu row {title}");
         press(&mut app, &[Back, Back]);

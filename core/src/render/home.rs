@@ -71,7 +71,7 @@ use embedded_graphics::primitives::Rectangle;
 use crate::app::{
     build_devices_screen, build_effects_list_screen, build_settings_screen, build_why_page_screen, press_voice_button, AbrFloorState,
     BtModel, Command, CushionPolicyState, DeviceAddr, DisplaySettingsState, FaultKey, FaultLog, HomeFace, LinkState, ModelHandle, OutLevelSample, ScreenId,
-    VoiceState, VolumeSource, WizardPhase, LDAC_QUALITY_ADAPTIVE,
+    VoiceState, VolumeSource, WizardPhase, LDAC_QUALITY_ADAPTIVE, paired_device_label,
 };
 use crate::dsp::{Preset, PresetStore};
 use crate::input::NavIntent;
@@ -92,13 +92,13 @@ use super::widget::{Action, ChromeContribution, FocusEvent, LinkGlyph, Verb, Wid
 /// Devices) is the navigator root (design section 5's screen inventory).
 pub const HOME_TITLE: &str = "Pico Link";
 
-/// The menu face's fixed row order (design section 7: "Rows: Bluetooth,
+/// The menu face's fixed row order (design section 7: "Rows: Headphones,
 /// Settings", no "Home" row -- B already does that, and a row meaning "go
 /// back" is wasted on a 240px screen).
-const MENU_ROW_BLUETOOTH: usize = 0;
+const MENU_ROW_HEADPHONES: usize = 0;
 /// Bead `pico-link-ryw.7`: the third Home menu row, opening the DSP
 /// effects list (design sec 0: "The Home menu face gets a third row,
-/// Effects (Bluetooth / Effects / Settings)").
+/// Effects (Headphones / Effects / Settings)").
 const MENU_ROW_EFFECTS: usize = 1;
 const MENU_ROW_SETTINGS: usize = 2;
 
@@ -165,7 +165,7 @@ fn out_level_display(level: OutLevelSample) -> OutLevelDisplay {
     }
 }
 
-/// The Devices push, from the status face's A and the menu's Bluetooth row.
+/// The Devices push, from the status face's A and the menu's Headphones row.
 fn push_devices(
     model: &ModelHandle,
     presets: &Rc<RefCell<PresetStore>>,
@@ -433,10 +433,10 @@ impl HomeView {
 
         let model_for_view = Rc::clone(model);
         let commands_for_view = Rc::clone(commands);
-        let model_for_bluetooth = Rc::clone(model);
-        let commands_for_bluetooth = Rc::clone(commands);
-        let wizard_phase_for_bluetooth = Rc::clone(wizard_phase);
-        let presets_for_bluetooth = Rc::clone(presets);
+        let model_for_headphones = Rc::clone(model);
+        let commands_for_headphones = Rc::clone(commands);
+        let wizard_phase_for_headphones = Rc::clone(wizard_phase);
+        let presets_for_headphones = Rc::clone(presets);
         let display_settings_for_settings_row = Rc::clone(display_settings);
         let cushion_policy_for_settings_row = Rc::clone(cushion_policy);
         let abr_floor_for_settings_row = Rc::clone(abr_floor);
@@ -448,7 +448,7 @@ impl HomeView {
         let editor_preview_for_effects = Rc::clone(editor_preview);
         let import_focus_for_effects = Rc::clone(import_focus);
         let presets_ready_for_effects = Rc::clone(presets_ready);
-        let menu = MenuList::new(vec![MenuItem::new("Bluetooth"), MenuItem::new("Effects"), MenuItem::new("Settings")]).on_activate_index(
+        let menu = MenuList::new(vec![MenuItem::new("Headphones"), MenuItem::new("Effects"), MenuItem::new("Settings")]).on_activate_index(
             // `Verb::Open`: both rows push a deeper screen and draw a
             // caret (design section 4's assignment table -- Home menu's A
             // word changed from "select" to "open" as part of the rule 4
@@ -456,7 +456,7 @@ impl HomeView {
             // back).
             Verb::Open,
             move |index| match index {
-                MENU_ROW_BLUETOOTH => push_devices(&model_for_bluetooth, &presets_for_bluetooth, &commands_for_bluetooth, &wizard_phase_for_bluetooth),
+                MENU_ROW_HEADPHONES => push_devices(&model_for_headphones, &presets_for_headphones, &commands_for_headphones, &wizard_phase_for_headphones),
                 MENU_ROW_EFFECTS => {
                     let model = Rc::clone(&model_for_effects);
                     let presets = Rc::clone(&presets_for_effects);
@@ -558,6 +558,12 @@ impl Widget for HomeView {
         self.connected_addr = model.connected_addr;
         self.fault_log = model.fault_log;
         self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now(), self.display_settings.borrow().np.home_block);
+        // The menu face's right values: the connected headphones and their
+        // effect, both absent with nothing connected.
+        let device = model.connected_addr.and_then(|addr| model.paired.iter().find(|d| d.addr == addr));
+        let effect = device.map(|d| crate::app::resolve_effect_name(&self.presets.borrow(), d.preset_id));
+        self.menu.set_nav_value(MENU_ROW_HEADPHONES, device.map(paired_device_label));
+        self.menu.set_nav_value(MENU_ROW_EFFECTS, effect);
         drop(model);
         self.menu.sync(ctx);
     }
@@ -576,7 +582,7 @@ impl Widget for HomeView {
                 // Status face: centre/A/knob push opens Devices.
                 HomeFace::Status => push_devices(&self.model, &self.presets, &self.commands, &self.wizard_phase),
                 // Menu face: centre/A activates whichever row is
-                // selected (Bluetooth/Settings) -- ordinary menu
+                // selected (Headphones/Settings) -- ordinary menu
                 // activation, delegated to the wrapped `MenuList`.
                 HomeFace::Menu => self.menu.on_focus(FocusEvent::Activated),
             },
@@ -1013,7 +1019,7 @@ mod tests {
         assert_eq!(app.current_screen_title(), HOME_TITLE);
         app.handle_input(vec![NavIntent::Down]); // Effects
         app.handle_input(vec![NavIntent::Select]); // open it
-        assert_eq!(app.current_screen_title(), "Effects", "Down once from Bluetooth must reach Effects");
+        assert_eq!(app.current_screen_title(), "Effects", "Down once from Headphones must reach Effects");
     }
 
     #[test]
@@ -1099,6 +1105,23 @@ mod tests {
         }));
         app.handle_event(crate::app::Event::PresetLoaded { id: 1, blob: crate::dsp::Preset::new("Relaxed").to_wire().to_vec() });
         save_zoomed_png(&mut app, &out_dir.join("02_status_face_fx_line.png"));
+
+        // Menu face values: connected headphones and their effect.
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        save_zoomed_png(&mut app, &out_dir.join("03_menu_face_values.png"));
+        let before: Vec<_> = app.render().pixels().collect();
+        app.handle_event(crate::app::Event::PairedDeviceUpserted(crate::app::PairedDevice {
+            addr,
+            name: String::from("Bose QuietComfort Ultra Headphones"),
+            mru_seq: 1,
+            codec_id: 0,
+            codecs: 0,
+            ldac_quality: 0,
+            preset_id: 0,
+            bonded: true,
+        }));
+        save_zoomed_png(&mut app, &out_dir.join("04_menu_face_long_name.png"));
+        assert!(before != app.render().pixels().collect::<Vec<_>>(), "a changed value must repaint the menu face");
 
         println!("wrote Home effects screenshots to {}", out_dir.display());
     }

@@ -16,14 +16,14 @@ import { FAULT_LIVE_WINDOW_MS, FAULT_RETIRE_MS } from "../meter/constants";
 
 export const FAULT_ROW_CAP = 4;
 
-/** `<=16 char, uppercase ASCII` names -- `FaultKey::name` (fault.rs:33-40). */
+/** `<=16 char, sentence-case ASCII` names -- `FaultKey::name` (fault.rs:33-40). */
 export const FAULT_NAMES: Record<FaultKey, string> = {
-  buf_starved: "BUF STARVED",
-  buf_overflow: "BUF OVERFLOW",
-  usb_supply_low: "USB SUPPLY LOW",
-  air_congested: "AIR CONGESTED",
-  air_link_lost: "AIR LINK LOST",
-  enc_resync: "ENC RESYNC",
+  buf_starved: "Buffer starved",
+  buf_overflow: "Buffer overflow",
+  usb_supply_low: "USB supply low",
+  air_congested: "Air congested",
+  air_link_lost: "Air link lost",
+  enc_resync: "Encoder resync",
   mic_start_failed: "Mic didn't start",
   mic_link_dropped: "Mic link dropped",
 };

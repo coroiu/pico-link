@@ -52,15 +52,15 @@ fn labels(rows: &[FieldRow]) -> Vec<&str> {
 #[test]
 fn the_row_sits_before_name_and_is_absent_without_voice_or_when_foreign() {
     let state = state_of(new_effect_preset("Meetings"));
-    assert_eq!(labels(&editor_rows(&state, true)), ["CROSSFEED", "BAND", "FREQ", "GAIN", "Q", "MIC BOOST", "NAME"]);
-    assert!(!labels(&editor_rows(&state, false)).contains(&"MIC BOOST"));
+    assert_eq!(labels(&editor_rows(&state, true)), ["Crossfeed", "Band", "Frequency", "Gain", "Q", "Mic boost", "Name"]);
+    assert!(!labels(&editor_rows(&state, false)).contains(&"Mic boost"));
 
     let mut locked = new_effect_preset("Imported");
     locked.eq_locked = true;
-    assert_eq!(labels(&editor_rows(&state_of(locked.clone()), true)).last(), Some(&"MIC BOOST"));
-    assert!(!labels(&editor_rows(&state_of(locked.clone()), false)).contains(&"MIC BOOST"));
+    assert_eq!(labels(&editor_rows(&state_of(locked.clone()), true)).last(), Some(&"Mic boost"));
+    assert!(!labels(&editor_rows(&state_of(locked.clone()), false)).contains(&"Mic boost"));
     locked.foreign = true;
-    assert!(!labels(&editor_rows(&state_of(locked), true)).contains(&"MIC BOOST"));
+    assert!(!labels(&editor_rows(&state_of(locked), true)).contains(&"Mic boost"));
 }
 
 #[test]
