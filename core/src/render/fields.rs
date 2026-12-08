@@ -28,7 +28,8 @@ use core::convert::Infallible;
 use embedded_graphics::draw_target::DrawTargetExt;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
-use embedded_graphics::primitives::Rectangle;
+use embedded_graphics::primitives::{Primitive, PrimitiveStyle, Rectangle, RoundedRectangle};
+use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
@@ -39,7 +40,7 @@ use super::framebuffer::FrameBuffer565;
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_height, RowStyle, RowTrailing, RowValue};
 use super::paint_key::PaintKey;
-use super::theme::{font, icon, palette};
+use super::theme::{font, icon, palette, CHIP_CORNER_RADIUS};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
 /// Seed for [`FieldList::paint_key`] -- only needs to differ from other
@@ -52,6 +53,12 @@ const FIELD_PAINT_KEY_SEED: u64 = 13;
 /// `RowStyle::FIELD`'s `value_right_margin - caret_right_margin` gutter
 /// on the right (both already sized for an `icon_1x` glyph).
 const VALUE_CHEVRON_GAP: i32 = 2;
+
+/// The edit-mode chip: room left of the value for the chevron glyph and a
+/// margin, padding past the right chevron, and inset from the row's edges.
+const EDIT_CHIP_CHEVRON_ROOM: i32 = 11;
+const EDIT_CHIP_PAD: i32 = 3;
+const EDIT_CHIP_INSET: i32 = 2;
 
 /// A single line's rendered pixel width in `font` -- duplicated from
 /// `menu.rs`'s private `text_width` (same small-private-helper rationale
@@ -236,6 +243,17 @@ impl FieldRow {
         self
     }
 
+    /// Turns a `Value` row into an `Action` row showing the same value: for
+    /// a device that cannot step in place, where the value is picked from a
+    /// list instead. Other kinds are unchanged.
+    #[must_use]
+    pub fn into_picker_row(mut self) -> Self {
+        if matches!(self.kind, FieldKind::Value(_)) {
+            self.kind = FieldKind::Action;
+        }
+        self
+    }
+
     /// Draws this row's trailing value in [`ValueFont::Small`] instead of
     /// the default [`ValueFont::Normal`] — see [`ValueFont`]'s doc
     /// comment.
@@ -306,6 +324,12 @@ impl FieldRow {
         self.value.as_deref()
     }
 
+    /// This row's identity key, if any.
+    #[must_use]
+    pub fn key(&self) -> Option<ListItemKey> {
+        self.key
+    }
+
     fn resolved_label_color(&self) -> Rgb565 {
         self.label_color.unwrap_or(match self.kind {
             FieldKind::Action | FieldKind::Value(_) => palette::TEXT_PRIMARY,
@@ -346,6 +370,12 @@ pub struct FieldList {
     /// when Left/Right is pressed on that row's live side — see
     /// [`Self::on_step`].
     on_step: Option<OnStep>,
+    /// The device has no Left/Right, so `Value` rows are edited modally:
+    /// see [`Self::with_knob_edit`].
+    knob_edit: bool,
+    /// The selected `Value` row is in edit mode. Only ever set with
+    /// `knob_edit`.
+    editing: bool,
 }
 
 type OnStep = Box<dyn Fn(ListItemKey, Step) -> Action>;
@@ -362,6 +392,31 @@ impl FieldList {
             on_activate_index: None,
             on_activate_key: None,
             on_step: None,
+            knob_edit: false,
+            editing: false,
+        }
+    }
+
+    /// For a device with a knob and no Left/Right. `A` on a focused `Value`
+    /// row enters edit mode, Down/Up (the knob, clockwise first) step it
+    /// Next/Prev, and `A` or `B` leave. Off, nothing changes.
+    #[must_use]
+    pub fn with_knob_edit(mut self, enabled: bool) -> Self {
+        self.knob_edit = enabled;
+        self
+    }
+
+    /// While editing, the vertical intents as the horizontal ones they stand
+    /// for; anything else, and everything outside edit mode, unchanged. A
+    /// wrapper that handles Left/Right itself calls this first.
+    #[must_use]
+    pub fn translate_edit_intent(&self, intent: NavIntent) -> NavIntent {
+        match intent {
+            NavIntent::Down if self.editing => NavIntent::Right,
+            NavIntent::Up if self.editing => NavIntent::Left,
+            NavIntent::JumpBy(n) if self.editing && n > 0 => NavIntent::Right,
+            NavIntent::JumpBy(n) if self.editing && n < 0 => NavIntent::Left,
+            other => other,
         }
     }
 
@@ -419,6 +474,12 @@ impl FieldList {
         self.selected = prev_key
             .and_then(|key| self.rows.iter().position(|row| row.key == Some(key)))
             .unwrap_or_else(|| prev_index.min(self.rows.len().saturating_sub(1)));
+        // Edit mode belongs to one row: drop it if that row is gone or is no
+        // longer steppable.
+        let still_value = matches!(self.rows.get(self.selected).map(|row| row.kind), Some(FieldKind::Value(_)));
+        if self.selected_key() != prev_key || !still_value {
+            self.editing = false;
+        }
     }
 
     /// Sets the initially selected row, clamped to the row list's bounds
@@ -487,6 +548,9 @@ impl FieldList {
     /// retrying on a later frame, e.g. before the row has appeared yet).
     pub fn focus_key(&mut self, key: ListItemKey) -> bool {
         if let Some(index) = self.rows.iter().position(|row| row.key == Some(key)) {
+            if index != self.selected {
+                self.editing = false;
+            }
             self.selected = index;
             true
         } else {
@@ -558,6 +622,7 @@ impl Widget for FieldList {
             }
             FocusEvent::Lost => {
                 self.focused = false;
+                self.editing = false;
                 Action::None
             }
             // The activation gate lives HERE, in the widget -- not in the
@@ -580,7 +645,11 @@ impl Widget for FieldList {
                     }
                     self.on_activate_index.as_ref().map_or(Action::None, |callback| callback(self.selected))
                 }
-                Some(FieldKind::Readonly | FieldKind::Value(_)) | None => Action::None,
+                Some(FieldKind::Value(_)) => {
+                    self.editing = self.knob_edit && !self.editing;
+                    Action::None
+                }
+                Some(FieldKind::Readonly) | None => Action::None,
             },
         }
     }
@@ -592,7 +661,7 @@ impl Widget for FieldList {
         // jumps by an unpredictable amount is a navigation failure, and
         // on the codec picker the skipped row's text is the entire
         // payload (field-list ruling §4.4).
-        match intent {
+        match self.translate_edit_intent(intent) {
             NavIntent::Down => self.move_selection(1),
             NavIntent::Up => self.move_selection(-1),
             NavIntent::JumpBy(n) => self.move_selection(i32::from(n)),
@@ -603,7 +672,8 @@ impl Widget for FieldList {
             // treating an unconsumed Left as Back.
             NavIntent::Left => return self.step(Step::Prev),
             NavIntent::Right => return self.step(Step::Next),
-            NavIntent::Select | NavIntent::Back | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {}
+            NavIntent::Back => self.editing = false,
+            NavIntent::Select | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {}
         }
         Action::None
     }
@@ -617,8 +687,13 @@ impl Widget for FieldList {
         let row = self.rows.get(self.selected)?;
         match row.kind {
             FieldKind::Action => Some(row.verb.unwrap_or(Verb::Open)),
+            FieldKind::Value(_) if self.knob_edit => Some(if self.editing { Verb::Done } else { Verb::Edit }),
             FieldKind::Readonly | FieldKind::Value(_) => None,
         }
+    }
+
+    fn handles_back(&self) -> bool {
+        self.editing
     }
 
     // `redraw_after` is deliberately NOT overridden here -- the default
@@ -663,7 +738,7 @@ impl Widget for FieldList {
             // (the "must fold only what is drawn" rule).
             if let FieldKind::Value(bounds) = row.kind {
                 if self.focused && index == self.selected {
-                    key = key.fold(u64::from(bounds.prev)).fold(u64::from(bounds.next));
+                    key = key.fold(u64::from(bounds.prev)).fold(u64::from(bounds.next)).fold(u64::from(self.editing));
                 }
             }
             key = key.fold_color(row.resolved_label_color());
@@ -755,6 +830,29 @@ impl Widget for FieldList {
                 let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
 
                 let chevron_font = font::icon_1x();
+                // Edit mode: a solid chip behind chevrons and value, so the
+                // row the knob is changing cannot be mistaken for a merely
+                // focused one.
+                if self.editing {
+                    let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
+                    let chip_right = caret_right_edge + EDIT_CHIP_PAD;
+                    #[allow(clippy::cast_sign_loss)]
+                    let chip = Rectangle::new(
+                        Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
+                        Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
+                    );
+                    RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
+                        .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
+                        .draw(&mut clipped)?;
+                    let _ = value_font_owned.render_aligned(
+                        value_text,
+                        Point::new(value_right_edge, row_center_y),
+                        VerticalPosition::Center,
+                        HorizontalAlignment::Right,
+                        FontColor::Transparent(palette::TEXT_PRIMARY),
+                        &mut clipped,
+                    );
+                }
                 let mut prev_buf = [0_u8; 4];
                 let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
                 let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };

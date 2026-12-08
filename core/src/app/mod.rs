@@ -13,6 +13,8 @@ mod volume_hold;
 #[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
+mod knob_runthrough_tests;
+#[cfg(test)]
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -1311,6 +1313,13 @@ impl App {
         }
         self.volume_step_percent = self.volume_step_percent.saturating_add(step);
         true
+    }
+
+    /// The device has a knob and no Left/Right, so value rows are edited
+    /// modally. A board fact: set once, before the first screen is pushed
+    /// (an already open screen keeps what it was built with).
+    pub fn set_knob_only_input(&mut self, knob_only: bool) {
+        self.model.borrow_mut().knob_only_input = knob_only;
     }
 
     /// Which d-pad directions are physically held right now. Call every

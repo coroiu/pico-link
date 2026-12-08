@@ -484,6 +484,8 @@ int main(void) {
     bool art666_on = PL_BOARD_LCD_ART666;
     pl_ui_set_panel_caps(ui, art666_on ? PL_PANEL_CAP_ART666 : 0u);
     pl_log("ui: panel art666=%d\r\n", (int)art666_on);
+    // No joystick means no Left/Right: core edits value rows with the knob.
+    pl_ui_set_input_caps(ui, PL_BOARD_HAS_DPAD ? 0u : PL_INPUT_CAP_KNOB_ONLY);
 
     pl_link_input_init();
     pl_log("pl_link_input_init OK\r\n");

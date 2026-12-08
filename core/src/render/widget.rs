@@ -301,6 +301,10 @@ pub enum Verb {
     Pair,
     /// (Re)starts discovery. Used where the screen has no focused row.
     Scan,
+    /// Enters edit mode on a value row (knob-only devices).
+    Edit,
+    /// Leaves edit mode.
+    Done,
     /// The one sanctioned escape hatch, with exactly one use today: Home's
     /// status face shows `devs` (design section 4's rail table, inside
     /// the already-declared Home exception — this adds zero new Home
@@ -321,6 +325,8 @@ impl Verb {
             Verb::Select => "select",
             Verb::Pair => "pair",
             Verb::Scan => "scan",
+            Verb::Edit => "edit",
+            Verb::Done => "done",
             Verb::Exception(word) => word,
         }
     }
@@ -330,6 +336,8 @@ const _: () = assert!(Verb::Open.as_str().len() <= 6);
 const _: () = assert!(Verb::Select.as_str().len() <= 6);
 const _: () = assert!(Verb::Pair.as_str().len() <= 6);
 const _: () = assert!(Verb::Scan.as_str().len() <= 6);
+const _: () = assert!(Verb::Edit.as_str().len() <= 6);
+const _: () = assert!(Verb::Done.as_str().len() <= 6);
 
 /// A retained-mode UI element. Implementors own their own state (selection
 /// index, scroll offset, ...) and are told their assigned screen-space

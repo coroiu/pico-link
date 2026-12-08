@@ -31,6 +31,7 @@ use crate::render::{
 };
 
 use super::super::{BtModel, Command, ModelHandle, ScreenId};
+use super::picker::{build_picker_view_screen_focused, PickerOption};
 
 /// How many DSP effects the flash store can remember (`PL:P:0`..`PL:P:7`,
 /// design sec 2.2) -- the effects list gates "New effect" on this, the
@@ -594,6 +595,25 @@ fn editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     rows
 }
 
+/// Whether this row's value is short enough to pick from a list: `A` opens
+/// one on both boards. FREQ, GAIN and Q are long ladders and are not.
+fn is_pick_row(key: ListItemKey) -> bool {
+    [ROW_CROSSFEED, ROW_MIC_BOOST, ROW_BAND, ROW_NAME].contains(&key)
+}
+
+/// [`editor_rows`] as this device draws them: with no Left/Right, a pick row
+/// looks like every other row that opens a list.
+fn view_rows(state: &EditorState, mic_row: bool, knob_only: bool) -> Vec<FieldRow> {
+    let mut rows = editor_rows(state, mic_row);
+    if knob_only {
+        rows = rows
+            .into_iter()
+            .map(|row| if row.key().is_some_and(is_pick_row) { row.into_picker_row() } else { row })
+            .collect();
+    }
+    rows
+}
+
 /// Applies one Left/Right press to `state` -- returns whether the draft's
 /// SAVED shape (name/crossfeed/bands) actually changed, i.e. whether a
 /// [`Command::SavePreset`] is warranted (Andreas's ruling: every value
@@ -752,6 +772,139 @@ const EDITOR_PAINT_KEY_SEED: u64 = 61;
 /// editor's content area.
 const FOOTER_HEIGHT: u32 = 20;
 
+/// The handles a draft change goes out through, shared by the editor and its
+/// pickers so a picked value behaves exactly like a stepped one.
+#[derive(Clone)]
+struct DraftOutput {
+    state: Rc<RefCell<EditorState>>,
+    commands: Rc<RefCell<VecDeque<Command>>>,
+    editor_preset_id: Rc<RefCell<Option<u16>>>,
+    /// The `App`-owned live-preview mailbox -- bead `pico-link-ryw.7`
+    /// review fix, design sec 5.1. Mirrored from [`Self::state`] on every
+    /// mutation; see [`super::super::App`]'s `editor_preview` doc comment.
+    editor_preview: Rc<RefCell<Option<(u16, Preset, bool)>>>,
+}
+
+impl DraftOutput {
+    fn preset_id(&self) -> u16 {
+        self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id")
+    }
+
+    /// Mirrors the current draft/bypassed contents into the preview mailbox
+    /// -- called after every mutation so `App::dsp_program` (design sec 5.1
+    /// rules 1/2) sees the change instantly, independent of
+    /// [`Self::save_now`]'s `SavePreset` round trip.
+    fn sync_preview(&self) {
+        let state = self.state.borrow();
+        *self.editor_preview.borrow_mut() = Some((self.preset_id(), state.draft.clone(), state.bypassed));
+    }
+
+    /// Queues exactly one `SavePreset` for the draft's current contents,
+    /// against the real, Rust-allocated id -- Andreas's ruling: every value
+    /// change saves immediately. Ada's preset-id-allocation contract (bead
+    /// `pico-link-ryw.14`): the id is final from the moment the editor opens
+    /// (see `build_effect_editor_screen`'s doc comment).
+    fn save_now(&self) {
+        let preset_id = self.preset_id();
+        let blob = self.state.borrow().draft.to_wire();
+        self.commands.borrow_mut().push_back(Command::SavePreset { preset_id, blob: blob.to_vec() });
+    }
+
+    /// Runs one edit of the draft; a real change ends bypass, previews and
+    /// saves. Returns whether there was one.
+    fn change(&self, edit: impl FnOnce(&mut EditorState) -> bool) -> bool {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = edit(&mut state);
+            if changed {
+                state.bypassed = false;
+            }
+            changed
+        };
+        if changed {
+            self.sync_preview();
+            self.save_now();
+        }
+        changed
+    }
+}
+
+fn pick_option(key: u64, label: impl Into<String>) -> PickerOption {
+    PickerOption { key: ListItemKey::from_u64(key), label: label.into(), note: None, selectable: true, locked: false }
+}
+
+/// The picker key of the draft's current value.
+type CurrentOf = fn(&EditorState, &[String]) -> u64;
+
+/// The single-select list for one pick row, focused on the current value.
+/// `A` applies and returns to the editor; `B` returns unchanged.
+fn build_editor_picker_screen(row: ListItemKey, out: &DraftOutput, other_names: &[String]) -> Screen {
+    // NAME's candidates are fixed for the picker's life: the current name,
+    // then every canned one no other effect uses.
+    let names: Vec<String> = {
+        let current = out.state.borrow().draft.name.clone();
+        let canned: Vec<String> = (0..=FIXED_NAME_CANDIDATES.len())
+            .map(|i| name_candidate_at(i, other_names))
+            .filter(|name| !other_names.contains(name))
+            .collect();
+        if canned.contains(&current) {
+            canned
+        } else {
+            core::iter::once(current).chain(canned).collect()
+        }
+    };
+
+    let (title, options, current): (&str, Vec<PickerOption>, CurrentOf) = if row == ROW_CROSSFEED {
+        let options = (0..=CrossfeedLevel::Strong.to_wire()).map(|w| pick_option(u64::from(w), crossfeed_word(CrossfeedLevel::from_wire(w)))).collect();
+        ("Crossfeed", options, |s, _| u64::from(s.draft.crossfeed.to_wire()))
+    } else if row == ROW_MIC_BOOST {
+        let options = (0..=MicBoost::Db18.to_wire()).map(|w| pick_option(u64::from(w), mic_boost_word(MicBoost::from_wire(w)))).collect();
+        ("Mic boost", options, |s, _| u64::from(s.draft.mic_boost.to_wire()))
+    } else if row == ROW_BAND {
+        let state = out.state.borrow();
+        let options = state.draft.bands.iter().enumerate().map(|(i, band)| pick_option(i as u64, band_label(i, band.kind))).collect();
+        ("Band", options, |s, _| s.band_index as u64)
+    } else {
+        let options = names.iter().enumerate().map(|(i, name)| pick_option(i as u64, name.clone())).collect();
+        ("Name", options, |s, names| names.iter().position(|n| *n == s.draft.name).map_or(0, |i| i as u64))
+    };
+
+    let focus = ListItemKey::from_u64(current(&out.state.borrow(), &names));
+    let labels: Vec<(ListItemKey, String)> = options.into_iter().map(|o| (o.key, o.label)).collect();
+    let projection = {
+        let state = Rc::clone(&out.state);
+        let names = names.clone();
+        move || {
+            let options = labels.iter().map(|(key, label)| pick_option(key.as_u64(), label.clone())).collect();
+            (options, Some(ListItemKey::from_u64(current(&state.borrow(), &names))))
+        }
+    };
+    let out = out.clone();
+    let on_pick = move |key: ListItemKey| {
+        let picked = key.as_u64();
+        out.change(|state| {
+            let wire = u8::try_from(picked).unwrap_or(0);
+            let index = usize::try_from(picked).unwrap_or(0);
+            if row == ROW_CROSSFEED {
+                let new = CrossfeedLevel::from_wire(wire);
+                core::mem::replace(&mut state.draft.crossfeed, new) != new
+            } else if row == ROW_MIC_BOOST {
+                let new = MicBoost::from_wire(wire);
+                core::mem::replace(&mut state.draft.mic_boost, new) != new
+            } else if row == ROW_BAND {
+                // Moving the band cursor is not a change to the effect.
+                state.band_index = index.min(BAND_COUNT - 1);
+                false
+            } else {
+                let Some(new) = names.get(index) else { return false };
+                core::mem::replace(&mut state.draft.name, new.clone()) != *new
+            }
+        });
+        Action::PopView
+    };
+    build_picker_view_screen_focused(ScreenId::EffectEditorPicker, title, focus, projection, on_pick)
+}
+
 /// The one-screen editor's sole content widget -- owns the draft
 /// ([`EditorState`]), wraps a [`FieldList`] of the six value rows, and
 /// draws the one-line footer itself below it (see the module doc comment
@@ -760,17 +913,9 @@ const FOOTER_HEIGHT: u32 = 20;
 /// [`super::device_page::DevicePageView`]'s `X`).
 struct EffectEditorView {
     list: FieldList,
-    state: Rc<RefCell<EditorState>>,
+    out: DraftOutput,
     model: ModelHandle,
     presets: Rc<RefCell<PresetStore>>,
-    commands: Rc<RefCell<VecDeque<Command>>>,
-    editor_preset_id: Rc<RefCell<Option<u16>>>,
-    /// The `App`-owned live-preview mailbox -- bead `pico-link-ryw.7`
-    /// review fix, design sec 5.1. Mirrored from [`Self::state`] by
-    /// [`Self::sync_preview`] on every mutation; see
-    /// [`super::super::App`]'s `editor_preview` doc comment for the full
-    /// shape.
-    editor_preview: Rc<RefCell<Option<(u16, Preset, bool)>>>,
     rows_key: PaintKey,
 }
 
@@ -825,32 +970,20 @@ impl EffectEditorView {
         if self.list.selected_key() == Some(ROW_MIC_BOOST) {
             return mic_footer_text(&model);
         }
-        let state = self.state.borrow();
-        footer_text(&model, state.bypassed, boost_may_distort(&state.draft), *self.editor_preset_id.borrow())
+        let state = self.out.state.borrow();
+        footer_text(&model, state.bypassed, boost_may_distort(&state.draft), *self.out.editor_preset_id.borrow())
     }
 
-    /// Mirrors [`Self::state`]'s current draft/bypassed contents into
-    /// [`Self::editor_preview`] -- called after every mutation so
-    /// `App::dsp_program` (design sec 5.1 rules 1/2) sees the change
-    /// instantly, independent of [`Self::save_now`]'s `SavePreset` round
-    /// trip.
-    fn sync_preview(&self) {
-        let state = self.state.borrow();
-        let id = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-        *self.editor_preview.borrow_mut() = Some((id, state.draft.clone(), state.bypassed));
+    fn other_names(&self) -> Vec<String> {
+        other_effect_names(&self.presets.borrow(), self.out.preset_id())
     }
 
-    /// Queues exactly one `SavePreset` for the draft's current contents,
-    /// against [`Self::editor_preset_id`]'s real, Rust-allocated id --
-    /// Andreas's ruling: every value change saves immediately. Ada's
-    /// preset-id-allocation contract (bead `pico-link-ryw.14`): the id is
-    /// final from the moment the editor opens (see `build_effect_editor_
-    /// screen`'s doc comment) -- there is no longer a `Some(0)`
-    /// "allocation pending" state to fall back from.
-    fn save_now(&self) {
-        let preset_id = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-        let blob = self.state.borrow().draft.to_wire();
-        self.commands.borrow_mut().push_back(Command::SavePreset { preset_id, blob: blob.to_vec() });
+    /// The focused row, when `A` on it opens a list.
+    fn focused_pick_row(&self) -> Option<ListItemKey> {
+        if self.out.state.borrow().draft.foreign {
+            return None;
+        }
+        self.list.selected_key().filter(|key| is_pick_row(*key))
     }
 }
 
@@ -864,15 +997,25 @@ impl Widget for EffectEditorView {
     }
 
     fn activation(&self) -> Option<Verb> {
-        None // every row is a Value row -- A is always dim/inert here
+        // A short list of values opens a picker. On the rest the list
+        // decides: edit mode on a knob, inert with a d-pad or read-only.
+        if self.focused_pick_row().is_some() {
+            return Some(Verb::Open);
+        }
+        self.list.activation()
+    }
+
+    fn handles_back(&self) -> bool {
+        self.list.handles_back()
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
         let mic_row = self.mic_row();
-        let state = self.state.borrow();
+        let knob_only = self.model.borrow().knob_only_input;
+        let state = self.out.state.borrow();
         let key = Self::rows_key_of(&state, mic_row);
         if key != self.rows_key {
-            let rows = editor_rows(&state, mic_row);
+            let rows = view_rows(&state, mic_row, knob_only);
             drop(state);
             self.list.set_rows(rows);
             self.rows_key = key;
@@ -880,60 +1023,44 @@ impl Widget for EffectEditorView {
     }
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
-        self.list.on_focus(event)
+        match (event, self.focused_pick_row()) {
+            (FocusEvent::Activated, Some(row)) => {
+                let out = self.out.clone();
+                let other_names = self.other_names();
+                Action::PushView(Box::new(move || build_editor_picker_screen(row, &out, &other_names)))
+            }
+            _ => self.list.on_focus(event),
+        }
     }
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
+        let intent = self.list.translate_edit_intent(intent);
         match intent {
             NavIntent::ShortcutX => {
                 {
-                    let mut state = self.state.borrow_mut();
+                    let mut state = self.out.state.borrow_mut();
                     state.bypassed = !state.bypassed;
                 }
-                self.sync_preview();
+                self.out.sync_preview();
                 Action::None
             }
             NavIntent::ShortcutY => {
-                let changed = {
-                    let mut state = self.state.borrow_mut();
-                    let changed = match y_reset_target(&state, self.list.selected_key()) {
-                        Some(ResetTarget::Band) => reset_selected_band(&mut state),
-                        Some(ResetTarget::MicBoost) => {
-                            state.draft.mic_boost = MicBoost::Off;
-                            true
-                        }
-                        None => false,
-                    };
-                    if changed {
-                        state.bypassed = false;
+                let selected = self.list.selected_key();
+                self.out.change(|state| match y_reset_target(state, selected) {
+                    Some(ResetTarget::Band) => reset_selected_band(state),
+                    Some(ResetTarget::MicBoost) => {
+                        state.draft.mic_boost = MicBoost::Off;
+                        true
                     }
-                    changed
-                };
-                if changed {
-                    self.sync_preview();
-                    self.save_now();
-                }
+                    None => false,
+                });
                 Action::None
             }
             NavIntent::Left | NavIntent::Right => {
                 let dir = if intent == NavIntent::Left { Step::Prev } else { Step::Next };
                 let Some(key) = self.list.selected_key() else { return Action::None };
-                let changed = {
-                    let other_names = {
-                        let presets = self.presets.borrow();
-                        let excluding = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-                        other_effect_names(&presets, excluding)
-                    };
-                    let mut state = self.state.borrow_mut();
-                    let changed = apply_step(&mut state, key, dir, &other_names);
-                    if changed {
-                        state.bypassed = false;
-                    }
-                    changed
-                };
-                if changed {
-                    self.sync_preview();
-                    self.save_now();
+                let other_names = self.other_names();
+                if self.out.change(|state| apply_step(state, key, dir, &other_names)) {
                     Action::None
                 } else {
                     self.list.on_intent(intent)
@@ -944,7 +1071,7 @@ impl Widget for EffectEditorView {
     }
 
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
-        let state = self.state.borrow();
+        let state = self.out.state.borrow();
         let x_label = if state.bypassed { "on" } else { "off" };
         // Y is labelled only when a press would change something.
         let y = if y_reset_target(&state, self.list.selected_key()).is_some() {
@@ -1025,8 +1152,9 @@ fn build_effect_editor_screen(
 ) -> Screen {
     let state = Rc::new(RefCell::new(EditorState { draft: initial.clone(), band_index: 0, bypassed: false }));
     let mic_row = model.borrow().voice.board_has_voice();
-    let rows = editor_rows(&state.borrow(), mic_row);
-    let list = FieldList::new(rows);
+    let knob_only = model.borrow().knob_only_input;
+    let rows = view_rows(&state.borrow(), mic_row, knob_only);
+    let list = FieldList::new(rows).with_knob_edit(knob_only);
     // Seed the preview mailbox immediately on push -- design sec 5.1: the
     // stream previews the draft (unbypassed) from the moment the editor
     // opens, not from the first Left/Right press.
@@ -1034,12 +1162,14 @@ fn build_effect_editor_screen(
     *editor_preview.borrow_mut() = Some((id, initial.clone(), false));
     let view = EffectEditorView {
         list,
-        state: Rc::clone(&state),
+        out: DraftOutput {
+            state: Rc::clone(&state),
+            commands: Rc::clone(commands),
+            editor_preset_id: Rc::clone(editor_preset_id),
+            editor_preview: Rc::clone(editor_preview),
+        },
         model: Rc::clone(model),
         presets: Rc::clone(presets),
-        commands: Rc::clone(commands),
-        editor_preset_id: Rc::clone(editor_preset_id),
-        editor_preview: Rc::clone(editor_preview),
         rows_key: EffectEditorView::rows_key_of(&state.borrow(), mic_row),
     };
     let editor_preset_id_for_exit = Rc::clone(editor_preset_id);
@@ -1938,3 +2068,7 @@ mod tests {
 #[cfg(test)]
 #[path = "effects_mic_tests.rs"]
 mod mic_tests;
+
+#[cfg(test)]
+#[path = "effects_knob_tests.rs"]
+mod knob_edit_tests;

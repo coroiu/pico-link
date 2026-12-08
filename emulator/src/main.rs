@@ -40,7 +40,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pico_link_core::app::Event;
+use pico_link_core::app::{Event, StoreStatus};
 use pico_link_core::platform::{Clock, DisplaySurface, Platform};
 use pico_link_core::{run::Runner, App, DisplaySettings, ScreenBrightness};
 use emulator::art_preview::{ArtPreview, PreviewFrame};
@@ -72,6 +72,8 @@ struct Args {
     volume: u8,
     /// `--knob DETENTS`: turn the knob at startup, positive is clockwise.
     knob: i16,
+    /// `--knob-only`: no Left/Right, as on the custom board.
+    knob_only: bool,
 }
 
 fn parse_args() -> Args {
@@ -122,7 +124,8 @@ fn parse_args() -> Args {
     };
     let volume = u8::try_from(number("--volume", 50).clamp(0, 100)).unwrap_or(50);
     let knob = number("--knob", 0);
-    Args { headless, dump_png, frames, width, height, battery, art_preview, voice, volume, knob }
+    let knob_only = raw.iter().any(|a| a == "--knob-only");
+    Args { headless, dump_png, frames, width, height, battery, art_preview, voice, volume, knob, knob_only }
 }
 
 fn main() {
@@ -190,6 +193,10 @@ fn main() {
     let mut app = App::new(args.width, args.height);
     app.set_display_settings(display_settings);
     app.set_screen_brightness(screen_brightness);
+    app.set_knob_only_input(args.knob_only);
+    // An empty preset store, as the firmware reports at boot: without it
+    // "New effect" stays gated.
+    app.handle_event(Event::PresetStoreLoaded { count: 0, status: StoreStatus::FirstBoot, next_id: 1 });
     if let Some(percent) = args.battery {
         app.handle_event(Event::BatteryChanged { percent: Some(percent) });
     }
@@ -329,7 +336,7 @@ fn run_windowed(
     deep_sleep_timeout: Option<Duration>,
     fakes: Fakes,
 ) {
-    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back), [ ] (Volume knob)");
+    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back), [ ] (Knob)");
     println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
 
     let window = open_window(width, height);

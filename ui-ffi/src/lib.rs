@@ -740,6 +740,22 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
     }
 }
 
+/// Tells core what input the board has (`PL_INPUT_CAP_*` bits; unknown bits
+/// are ignored). Call once after [`pl_ui_create`]. The default is a d-pad
+/// with Left/Right; with [`PL_INPUT_CAP_KNOB_ONLY`] value rows are edited
+/// modally.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_input_caps(ui: *mut PlUi, caps: u32) {
+    // SAFETY: caller contract above.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.set_knob_only_input(caps & PL_INPUT_CAP_KNOB_ONLY != 0);
+    }
+}
+
 /// Which d-pad directions are physically held, for hold-to-repeat. Call every
 /// loop iteration, after [`pl_ui_input`] and before [`pl_ui_tick`]. A no-op if
 /// `ui` is null.
@@ -1049,6 +1065,9 @@ pub const PL_RENDER_ABI_VERSION: u32 = 2;
 /// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
 /// windows mixed with 16-bit ones on one frame.
 pub const PL_PANEL_CAP_ART666: u32 = 1;
+
+/// [`pl_ui_set_input_caps`] bit: a rotary knob and no Left/Right.
+pub const PL_INPUT_CAP_KNOB_ONLY: u32 = 1;
 
 /// [`pl_ui_np_art_committed`] format: native-endian RGB565, 2 bytes per pixel.
 pub const PL_ART_FORMAT_RGB565: u8 = 1;

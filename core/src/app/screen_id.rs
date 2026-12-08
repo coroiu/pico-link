@@ -48,6 +48,9 @@ pub enum ScreenId {
     /// ... move FOCUS to the new/updated row. Anywhere else: nothing on
     /// screen").
     EffectsList,
+    /// A single-select picker pushed from an effect editor row. The editor
+    /// under it keeps the draft.
+    EffectEditorPicker,
     /// The pairing wizard -- a singleton, no payload, reached only from
     /// Devices' "Pair new" row. Added by bead `pico-link-vuou` so
     /// `App::on_wizard_auto_dismiss` can require this screen actually be on
