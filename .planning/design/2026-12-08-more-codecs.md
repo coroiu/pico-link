@@ -346,7 +346,7 @@ rule as LDAC (`codec_ldac.c:23-34`): UAC2 is 48 kHz only.
   - frame: `pcm_frames_per_encoded_frame = 112`, `encoded_frame_bytes = 112`,
     `header_bytes = 0`, `rtp_header = false`, `max_payload_bytes = 672`,
     `self_packetising_frames_per_packet = 0`, `nominal_bitrate_bps = 384000`,
-    `worst_case_encode_us` = bench value + margin (step 3).
+    `worst_case_encode_us = 1600` (bench max 1352 µs loaded, plus margin; see 2.5a).
   - 112 frames is 28 encoder calls producing 112 B. 6 blocks make exactly AOSP's 672 B
     packet (14 ms), and a2dp.c's existing fixed-size path computes
     `frames_per_packet = 672/112 = 6` (`a2dp.c:4195-4199`) with no new logic.
@@ -438,6 +438,65 @@ both rows are fixed-size.
 
 **ABR.** Only LDAC has ABR (`a2dp.c:3051` gates on `PL_CODEC_ID_LDAC`). The aptX rows
 leave `apply_pending_tuning` NULL.
+
+### 2.5a Core1 budget after the step 3 bench (2026-12-08, bead pico-link-2tc2.4)
+
+**Measured** (Pimoroni, 150 MHz, core1, encoder `.text`/`.rodata` in SRAM, -O3,
+4000 never-repeating blocks, de-interleave + packing included):
+
+| | block | idle avg / max | core0 loaded avg / p99 / max |
+|---|---|---|---|
+| aptX | 112 fr, 2333 µs | 1238 / 1247 µs | 1315 / 1338 / 1352 µs (58 %) |
+| aptX HD | 108 fr, 2250 µs | 1232 / 1239 µs | 1324 / 1350 / 1362 µs (61 %) |
+
+The original pass line ("worst < 25 % of block", step 3) failed by more than 2x.
+
+**Where 25 % came from: nowhere load-bearing.** It was an expectation written into
+step 3 ("aptX is light") with no budget derivation behind it. Nothing in the firmware
+depends on it. The constraints that do exist are:
+
+1. Quiesce handshake: `PL_A2DP_CORE1_FILL_BUDGET_US (2000) +
+   PL_A2DP_WORST_CASE_ENCODE_US_MAX (2000) + PL_DSP_WORST_CASE_US (300) <
+   PL_A2DP_QUIESCE_TIMEOUT_US (5000)` (`a2dp.c:2652`). Any encode call must stay
+   under 2000 µs. aptX worst 1362 µs fits.
+2. Real time: encode + DSP + fill overhead per block must stay below the block.
+   Core1 runs only the encoder and the DSP stage (UI/display, USB and Bluetooth are
+   core0; HFP/mSBC never coexists with A2DP streaming). DSP worst is 300 µs by
+   declaration, about 135 µs for 10 bands + crossfeed by estimate
+   (`2026-09-25-dsp-effects-stage.md:66`). Estimated live duty: 1350 + 150 ≈ 1500 µs
+   of 2333, about 65 %; worst declared 1600 + 300 = 1900 µs, still under 2250.
+3. Catch-up headroom: `PL_A2DP_CATCHUP_K = 2` is a cap, not a guarantee. aptX
+   gives about 1.5x real-time capacity (LDAC 990 gives about 2.8x: ~945 of 2667 µs,
+   35 %). A 100 ms stall retires in about 200 ms instead of 100 ms. With the
+   freshness-first ring policy that is a few dropped frames, not a fault.
+
+**Is the bench trustworthy?** Yes. Clock 150 MHz, Release `-O3`, archives contain only
+`.time_critical.*` sections and no libgcc helper calls (`nm -u`: only the encoder's
+own internal functions and `memset`, which is init-only). p99 and max sit within
+10 µs of the mean, so the cost is data-independent and the synthetic input does not
+hide a worst case. The core0-loaded delta (+6-10 %) is SRAM/bus contention, as
+expected.
+
+**Is it implausibly slow?** No. 1240 µs per block is about 6600 cycles per
+`encodestereo` call, about 825 cycles per sample per channel. Per call and channel the
+AOSP code does four 32-tap QMF convolutions, four subband predictors (24/12/6/12-tap
+zero filters with sign-sign coefficient updates, 64-bit accumulation) and four
+table-search quantisers with distortion penalties. A naive op count puts that at about
+half the measured figure; 2x over a naive count is normal for branchy C on an M33. No
+order-of-magnitude defect (flash tables, int64 helpers, debug build) exists to fix.
+
+**Verdict: proceed as is.** No optimisation gates steps 4-7. One optional, one-flash
+experiment if core1 headroom is ever needed: build the two aptX archives with `-O2`
+and with `-O3 -funroll-loops` and re-run `PL_DIAG_APTX_BENCH`. Do not hand-optimise
+vendored AOSP code; that loses the verbatim-vendoring property.
+
+**New pass criteria (replace "< 25 %"):**
+- Bench (done): loaded worst per block <= 1600 µs (`worst_case_encode_us`), and
+  1600 + `PL_DSP_WORST_CASE_US` < block (1900 < 2250). Met.
+- Live, step 6/7 hardware round, with the heaviest effects preset (10-band EQ +
+  crossfeed) active: `enc_max_us` < 1600, `stop_core1_budget`/s about 0 in steady
+  state, `ovr_frames` 0, `resync_drops` within the LDAC baseline, `pkt_sent`
+  non-zero. Failing this, not the bench, is the do-not-ship trigger.
 
 ### 2.6 Volume and effects
 
@@ -534,8 +593,9 @@ steps run after the board is free (one agent per board).
      `ldac_bench.c`.
    - Measure µs per 112-frame aptX block and per 108-frame HD block, on core1 and from
      SRAM.
-   - Pass: worst case < 25 % of block duration (aptX block = 2333 µs, HD = 2250 µs).
-     Record the figures for `worst_case_encode_us`.
+   - ~~Pass: worst case < 25 % of block duration~~ (superseded 2026-12-08: the 25 %
+     line had no derivation; it failed at 58 % / 61 %). Pass: see 2.5a. Result: met,
+     `worst_case_encode_us = 1600` for both rows.
    - Board time: one flash, one read.
 4. **Packet-shape seam** (no new codec; must not change SBC/LDAC on the wire).
    - Add `rtp_header` and `max_payload_bytes` to `pl_codec_frame_info_t`.
