@@ -165,14 +165,29 @@ pub fn draw_nav_chevron(c: &mut Canvas<'_>, at: Point, selected: bool) {
     c.icon(Icon::ChevronRight8, at, Anchor::LeftBaseline, ink::text(alpha));
 }
 
-/// The value of the row being edited, between two accent chevrons. `right` is
-/// where an unedited value would end; `row_top` the row's first row.
-pub fn draw_edit_value(c: &mut Canvas<'_>, value: &str, right: i32, row_top: i32) {
+/// What [`draw_edit_value`] takes from the right edge besides the text.
+pub const EDIT_VALUE_FURNITURE: i32 = 20;
+
+/// A stepped value on the focused row.
+#[derive(Debug, Clone, Copy)]
+pub struct EditValue<'a> {
+    pub text: &'a str,
+    pub role: Role,
+    pub ink: ink::Ink,
+    /// Whether each side can step; a dead side's chevron is faint.
+    pub prev: bool,
+    pub next: bool,
+}
+
+/// A stepped value between two accent chevrons. `right` is where a plain value
+/// would end; `row_top` the row's first row.
+pub fn draw_edit_value(c: &mut Canvas<'_>, value: &EditValue<'_>, right: i32, row_top: i32) {
     let accent = ink::of(c.accent(), ink::PRIMARY);
-    c.icon(Icon::ChevronRight8, Point::new(right - 3, row_top + 10), Anchor::LeftBaseline, accent);
+    let side = |live: bool| if live { accent } else { ink::text(ink::SEPARATOR) };
+    c.icon(Icon::ChevronRight8, Point::new(right - 3, row_top + 10), Anchor::LeftBaseline, side(value.next));
     let right = right - 11;
-    let width = face(Role::Body).draw(c, value, Point::new(right, row_top + 19), Anchor::RightBaseline, ink::text(ink::PRIMARY));
-    c.icon(Icon::ChevronLeft8, Point::new(right - width as i32 - 9, row_top + 10), Anchor::LeftBaseline, accent);
+    let width = face(value.role).draw(c, value.text, Point::new(right, row_top + 19), Anchor::RightBaseline, value.ink);
+    c.icon(Icon::ChevronLeft8, Point::new(right - width as i32 - 9, row_top + 10), Anchor::LeftBaseline, side(value.prev));
 }
 
 /// A list's scroll indicator: a 2 px `track` with the thumb `thumb_len` rows
@@ -1100,7 +1115,7 @@ mod tests {
         Canvas::flat(&mut fb, |c| {
             draw_row_selection(c, Rectangle::new(Point::new(0, 29), Size::new(206, 29)));
             draw_nav_chevron(c, Point::new(184, 39), true);
-            draw_edit_value(c, "30 sec", 150, 29);
+            draw_edit_value(c, &EditValue { text: "30 sec", role: Role::Body, ink: ink::text(ink::PRIMARY), prev: true, next: false }, 150, 29);
         });
         let lit = |y: i32| (0..206).any(|x| fb.pixel(Point::new(x, y)) != Rgb565::new(0, 0, 0));
         assert!(!(0..29).any(lit) && !(56..80).any(lit), "nothing outside the row's 27 rows");

@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use crate::render::theme::palette;
+use crate::render::theme::Tone;
 use crate::render::{Action, ListItemKey};
 
 use super::picker::{build_picker_view_screen, PickerOption};
@@ -88,7 +88,7 @@ fn ldac_quality_options(model: &BtModel, addr: DeviceAddr) -> (Vec<PickerOption>
         .map(|i| PickerOption {
             key: LDAC_QUALITY_PICKER_KEYS[i],
             label: format!("{} kbps", rates[i]),
-            note: Some((String::from(NOTES[i]), palette::TEXT_SECONDARY)),
+            note: Some((String::from(NOTES[i]), Tone::Secondary)),
             selectable: true,
             locked: false,
         })
@@ -102,7 +102,7 @@ fn ldac_quality_options(model: &BtModel, addr: DeviceAddr) -> (Vec<PickerOption>
     options.push(PickerOption {
         key: LDAC_QUALITY_PICKER_KEYS[3],
         label: String::from("Adaptive"),
-        note: Some((adaptive_note, palette::TEXT_SECONDARY)),
+        note: Some((adaptive_note, Tone::Secondary)),
         selectable: true,
         locked: false,
     });

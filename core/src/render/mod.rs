@@ -30,11 +30,6 @@
 //! - [`confirm`]: [`ConfirmView`] — a self-contained
 //!   destructive-confirmation screen (headline + a wrapped [`MenuList`]),
 //!   for any "are you sure?" flow.
-//! - [`spacer`]: [`Spacer`] — a fixed-height, non-focusable, non-drawing
-//!   widget that reserves vertical space in a screen's widget stack (the
-//!   device page's 12px top gutter; see
-//!   `.planning/design/2026-09-07-device-page-and-single-select-picker.md`
-//!   §3.3).
 //! - [`screen`]: [`Screen`], one entry in the navigation stack.
 //! - [`navigator`]: [`Navigator`], owning the screen stack.
 //! - [`theme`]: the visual design language — the semantic color palette,
@@ -95,7 +90,6 @@ pub mod paint;
 pub mod paint_key;
 pub mod rail;
 pub mod screen;
-pub mod spacer;
 pub(crate) mod status_bar;
 pub mod text;
 pub mod theme;
@@ -108,7 +102,7 @@ pub use ctx::RenderCtx;
 pub use canvas::Canvas;
 pub use framebuffer::FrameBuffer565;
 pub use crate::platform::Instant;
-pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds, ValueFont};
+pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds};
 pub use hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource};
 pub use home::HOME_TITLE;
 pub use list::{ListItem, ListItemKey, VerticalList, ROW_HEIGHT};
@@ -119,6 +113,5 @@ pub use paint::Paint;
 pub use paint_key::{PaintKey, PaintPlan, PaintRegion};
 pub use rail::{Button, ButtonLabel, ButtonLabels};
 pub use screen::Screen;
-pub use spacer::Spacer;
 pub use widget::{Action, ChromeContribution, ChromeStatus, FocusEvent, Verb, VolumeChrome, Widget};
 pub use wizard::{build_wizard_screen, WIZARD_TITLE};

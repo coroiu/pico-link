@@ -136,8 +136,8 @@ impl PaintKey {
 
     /// Chains an `Rgb565` color into this key -- every widget-level
     /// `paint_key` that draws label/value/accent text in a
-    /// caller-selectable color (e.g. `MenuItem::with_label_color`,
-    /// `FieldRow::with_value`) needs the color folded in: two renders with
+    /// caller-selectable color (e.g. a
+    /// footer line) needs the color folded in: two renders with
     /// the same text but different colors must not compare equal, or the
     /// SKIP would leave the old color's ink on screen.
     #[must_use]

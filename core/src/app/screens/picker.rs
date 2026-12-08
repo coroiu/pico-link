@@ -5,10 +5,10 @@ use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::theme::icon;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
@@ -23,7 +23,7 @@ pub(crate) struct PickerOption {
     pub key: ListItemKey,
     pub label: String,
     /// The trailing note (e.g. `best audio`, `660 now`, `not offered`).
-    pub note: Option<(String, Rgb565)>,
+    pub note: Option<(String, Tone)>,
     /// `false` -> [`FieldKind::Readonly`](crate::render::fields::FieldKind::Readonly):
     /// focusable, dim, no caret, `A` dead -- an unavailable option cannot be
     /// picked, structurally (the activation gate lives in [`FieldList`], not
@@ -82,8 +82,8 @@ fn options_to_rows(options: &[PickerOption], checked: Option<ListItemKey>) -> Ve
             if option.selectable {
                 row = row.with_verb(Verb::Select);
             }
-            if let Some((text, color)) = &option.note {
-                row = row.with_value(text.clone(), *color);
+            if let Some((text, tone)) = &option.note {
+                row = row.with_value(text.clone(), *tone);
             }
             if checked_here {
                 row = row.with_leading_glyph(icon::CHECK);
@@ -108,7 +108,7 @@ fn projection_key_of(options: &[PickerOption], checked: Option<ListItemKey>) -> 
         key = key.fold(option.key.as_u64());
         key = key.fold_str(&option.label);
         key = match &option.note {
-            Some((text, color)) => key.fold_str(text).fold_color(*color),
+            Some((text, color)) => key.fold_str(text).fold(*color as u64),
             None => key.fold(0),
         };
         key = key.fold(u64::from(option.selectable));
@@ -279,9 +279,9 @@ mod tests {
 
     fn three_options() -> Vec<PickerOption> {
         vec![
-            PickerOption { key: ListItemKey::from_u64(1), label: String::from("Alpha"), note: Some((String::from("best"), palette::TEXT_SECONDARY)), selectable: true, locked: false },
+            PickerOption { key: ListItemKey::from_u64(1), label: String::from("Alpha"), note: Some((String::from("best"), Tone::Secondary)), selectable: true, locked: false },
             PickerOption { key: ListItemKey::from_u64(2), label: String::from("Beta"), note: None, selectable: true, locked: false },
-            PickerOption { key: ListItemKey::from_u64(3), label: String::from("Gamma"), note: Some((String::from("not offered"), palette::TEXT_SECONDARY)), selectable: false, locked: false },
+            PickerOption { key: ListItemKey::from_u64(3), label: String::from("Gamma"), note: Some((String::from("not offered"), Tone::Secondary)), selectable: false, locked: false },
         ]
     }
 

@@ -10,12 +10,12 @@ use core::time::Duration;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::theme::Tone;
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::input::NavIntent;
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
-use crate::render::theme::palette;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
@@ -64,12 +64,12 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// `QUALITY` could gate it.
 fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
     vec![
-        FieldRow::action("BUFFER").with_value(cushion.label(), palette::TEXT_PRIMARY).with_key(ROW_CUSHION_KEY),
-        FieldRow::action("LDAC MIN").with_value(abr_floor.label(), palette::TEXT_PRIMARY).with_key(ROW_ABR_FLOOR_KEY),
-        FieldRow::action("BRIGHTNESS").with_value(brightness.label(), palette::TEXT_PRIMARY).with_key(ROW_BRIGHTNESS_KEY),
-        FieldRow::action("IDLE SCREEN").with_value(current.mode.label(), palette::TEXT_PRIMARY).with_key(ROW_MODE_KEY),
-        FieldRow::action("IDLE AFTER").with_value(current.timeout.label(), palette::TEXT_PRIMARY).with_key(ROW_TIMEOUT_KEY),
-        FieldRow::action("NOW PLAYING").with_value(np_summary, palette::TEXT_PRIMARY).with_key(ROW_NOW_PLAYING_KEY),
+        FieldRow::action("BUFFER").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
+        FieldRow::action("LDAC MIN").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
+        FieldRow::action("BRIGHTNESS").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
+        FieldRow::action("IDLE SCREEN").with_value(current.mode.label(), Tone::Primary).with_key(ROW_MODE_KEY),
+        FieldRow::action("IDLE AFTER").with_value(current.timeout.label(), Tone::Primary).with_key(ROW_TIMEOUT_KEY),
+        FieldRow::action("NOW PLAYING").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
     ]
 }
 
@@ -248,14 +248,14 @@ fn screensaver_mode_options(current: DisplaySettings) -> (Vec<PickerOption>, Opt
         PickerOption {
             key: ListItemKey::from_u64(u64::from(ScreensaverMode::Dim.to_wire())),
             label: String::from(ScreensaverMode::Dim.label()),
-            note: Some((String::from("stays readable"), palette::TEXT_SECONDARY)),
+            note: Some((String::from("stays readable"), Tone::Secondary)),
             selectable: true,
             locked: false,
         },
         PickerOption {
             key: ListItemKey::from_u64(u64::from(ScreensaverMode::Off.to_wire())),
             label: String::from(ScreensaverMode::Off.label()),
-            note: Some((String::from("saves power"), palette::TEXT_SECONDARY)),
+            note: Some((String::from("saves power"), Tone::Secondary)),
             selectable: true,
             locked: false,
         },
@@ -343,14 +343,14 @@ fn cushion_options(current: CushionPolicy) -> (Vec<PickerOption>, Option<ListIte
         PickerOption {
             key: ListItemKey::from_u64(u64::from(CushionPolicy::Low.to_wire())),
             label: String::from(CushionPolicy::Low.label()),
-            note: Some((String::from("for calls"), palette::TEXT_SECONDARY)),
+            note: Some((String::from("for calls"), Tone::Secondary)),
             selectable: true,
             locked: false,
         },
         PickerOption {
             key: ListItemKey::from_u64(u64::from(CushionPolicy::Stable.to_wire())),
             label: String::from(CushionPolicy::Stable.label()),
-            note: Some((String::from("fewer skips"), palette::TEXT_SECONDARY)),
+            note: Some((String::from("fewer skips"), Tone::Secondary)),
             selectable: true,
             locked: false,
         },
@@ -369,7 +369,7 @@ fn abr_floor_options(current: AbrFloor) -> (Vec<PickerOption>, Option<ListItemKe
         .map(|&(floor, note)| PickerOption {
             key: ListItemKey::from_u64(u64::from(floor.to_wire())),
             label: String::from(floor.label()),
-            note: Some((String::from(note), palette::TEXT_SECONDARY)),
+            note: Some((String::from(note), Tone::Secondary)),
             selectable: true,
             locked: false,
         })
@@ -774,17 +774,17 @@ fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, &'static str) {
 }
 
 fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRow> {
-    let style_row = FieldRow::action("VIEW STYLE").with_value(np.style.label(), if np.album_art { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY }).with_verb(Verb::Select);
+    let style_row = FieldRow::action("VIEW STYLE").with_value(np.style.label(), if np.album_art { Tone::Primary } else { Tone::Secondary }).with_verb(Verb::Select);
     vec![
-        FieldRow::action("HOME ROW").with_value(on_off(np.home_block), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
-        FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
+        FieldRow::action("HOME ROW").with_value(on_off(np.home_block), Tone::Primary).with_verb(Verb::Select).with_key(NP_HOME_BLOCK_KEY),
+        FieldRow::action("IDLE VIEW").with_value(np.idle_view.label(), Tone::Primary).with_verb(Verb::Select).with_key(NP_IDLE_VIEW_KEY),
         style_row.with_key(NP_STYLE_KEY),
-        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), palette::TEXT_PRIMARY).with_key(NP_BRIGHT_KEY),
-        FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_ART_KEY),
-        FieldRow::action("LEVEL METER").with_value(on_off(np.level_meter), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_METER_KEY),
-        FieldRow::action("STATUS BAR").with_value(on_off(np.status_bar), palette::TEXT_PRIMARY).with_verb(Verb::Select).with_key(NP_STATUS_BAR_KEY),
-        FieldRow::readonly("HELPER").with_value(helper, palette::TEXT_SECONDARY).with_key(NP_HELPER_KEY),
-        FieldRow::readonly("LAST SEEN").with_value(last_seen, palette::TEXT_SECONDARY).with_key(NP_LAST_SEEN_KEY),
+        FieldRow::action("VIEW BRIGHT").with_value(np.bright.label(), Tone::Primary).with_key(NP_BRIGHT_KEY),
+        FieldRow::action("ALBUM ART").with_value(on_off(np.album_art), Tone::Primary).with_verb(Verb::Select).with_key(NP_ART_KEY),
+        FieldRow::action("LEVEL METER").with_value(on_off(np.level_meter), Tone::Primary).with_verb(Verb::Select).with_key(NP_METER_KEY),
+        FieldRow::action("STATUS BAR").with_value(on_off(np.status_bar), Tone::Primary).with_verb(Verb::Select).with_key(NP_STATUS_BAR_KEY),
+        FieldRow::readonly("HELPER").with_value(helper, Tone::Secondary).with_key(NP_HELPER_KEY),
+        FieldRow::readonly("LAST SEEN").with_value(last_seen, Tone::Secondary).with_key(NP_LAST_SEEN_KEY),
     ]
 }
 

@@ -1,22 +1,10 @@
-//! A chip-less, single-line, vertically-centered "action row" style —
-//! distinct from `list.rs`'s two-line row (label+sublabel+letter/icon
-//! chip). A menu of plain actions (e.g. "Reveal"/"Type") reusing
-//! `list::VerticalList`/`ListItem` would draw every row with a
-//! letter-chip badge and reserve two-line label+sublabel height — visually
-//! indistinguishable from a two-line list item, when these rows are
-//! *actions*, not list entries. [`MenuList`]/[`MenuItem`] give menu
-//! screens their own narrow widget instead of bolting a third chip-less
-//! mode onto `VerticalList` (which would let `VerticalList`'s other,
-//! unrelated list-style consumers accidentally end up chip-less too).
-//!
-//! [`draw_row`] (the shared row-drawing primitive, `pub(crate)`) is the
-//! **one row-drawing path** shared by [`MenuList`] and
-//! `super::fields::FieldList` (`.planning/design/2026-09-02-field-list-
-//! widget-ruling.md` is the design of record — read it before touching
-//! this module). [`RowStyle`] parameterizes margins/padding/gutter so
-//! each caller gets its own visual rhythm without a second,
-//! independently-drawn row implementation drifting from this one on
-//! selection fill, divider, or caret.
+//! Single-line rows (design `.planning/design/2026-12-08-field-impl.md`
+//! section 7; mocks `a_menu`, `a_settings`, `a_device`, `a_effect`):
+//! [`draw_row`] is the **one row-drawing path** shared by [`MenuList`] (a
+//! short list of actions, 34 px pitch) and `super::fields::FieldList` (a
+//! scrolling label/value sheet, 29 px pitch). Coordinates are the mock
+//! generator's; the first row starts [`FIRST_ROW_INSET`] below the list's
+//! area, which is y 30 under the status line.
 
 // Identical allow (and rationale) as `list.rs`:
 // this module does the same `embedded-graphics` `Point`(i32)/`Size`(u32)
@@ -35,157 +23,194 @@ use alloc::vec::Vec;
 use core::convert::Infallible;
 
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{Point, Primitive, Size};
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::Drawable;
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::paint_key::PaintKey;
-use super::theme::{self, font, icon, palette};
+use super::paint_key::{PaintKey, PaintPlan};
+use super::text::{face, Anchor, Role};
+use super::theme::{self, font, icon, ink, EditValue, Tone};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
-/// Seed for [`MenuList::paint_key`] -- only needs to differ from other
+/// Seed for [`MenuList::paint_plan`] -- only needs to differ from other
 /// widgets' own seeds.
 const MENU_PAINT_KEY_SEED: u64 = 12;
 
-/// Row metrics — one per **list**, not per row: a list whose rows use
-/// different margins is not a list. Threaded through [`draw_row`] so
-/// every caller's own visual rhythm (left margin, trailing margins, an
-/// optional leading glyph gutter, vertical padding) lives in one place
-/// instead of being re-derived per call site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RowStyle {
-    /// x inset from the row's left edge to the leading gutter (or, when
-    /// `leading_gutter == 0`, to the label itself).
-    pub left_margin: i32,
-    /// x inset from the row's RIGHT edge to the trailing value's right
-    /// edge.
-    pub value_right_margin: i32,
-    /// x inset from the row's RIGHT edge to the caret's right edge. Must
-    /// be `<= value_right_margin`. When it is strictly less, the caret
-    /// occupies the gutter to the RIGHT of the value column, so gaining
-    /// focus never moves the value — see `fields.rs`'s module doc for
-    /// why that matters on the field list.
-    pub caret_right_margin: i32,
-    /// Reserved width (px) of the leading glyph gutter, applied to EVERY
-    /// row whether or not that row carries a glyph, so labels align
-    /// whether checked or not. `0` = no gutter.
-    pub leading_gutter: i32,
-    /// Padding above and below the single text line. Drives
-    /// [`row_height`].
-    pub vertical_padding: i32,
-}
+/// A `FieldList` row's pitch.
+pub(crate) const FIELD_PITCH: u32 = 29;
+/// A [`MenuList`] row's pitch.
+pub(crate) const MENU_PITCH: u32 = 34;
+/// Gap between a list's area top and its first row.
+pub(crate) const FIRST_ROW_INSET: u32 = 6;
 
-impl RowStyle {
-    /// `MenuList`'s shipped metrics, reproduced exactly (legacy: the
-    /// original `TEXT_LEFT_MARGIN`/`CARET_RIGHT_MARGIN`/`ROW_PADDING`
-    /// values, pre-alignment-grid — see
-    /// `.planning/design/2026-09-02-field-list-widget-ruling.md` §7.2/7.3
-    /// for why the numbers stay put here while the false "matches a
-    /// detail view" rationale they used to carry does not). Do not
-    /// change these numbers as part of porting `MenuList` onto
-    /// [`draw_row`] — see [`MenuList`]'s module-level acceptance test.
-    pub const MENU: Self =
-        Self { left_margin: 8, value_right_margin: 6, caret_right_margin: 6, leading_gutter: 0, vertical_padding: 10 };
-    /// The field list: the alignment grid's 12/12
-    /// (`.planning/design/2026-09-01-home-alignment-grid.md`), a compact
-    /// row, and a caret that lives right of the value column so gaining
-    /// focus never moves the value.
-    pub const FIELD: Self =
-        Self { left_margin: 12, value_right_margin: 12, caret_right_margin: 4, leading_gutter: 0, vertical_padding: 6 };
-    /// [`Self::FIELD`] plus the pickers' current-choice check gutter.
-    pub const FIELD_GUTTERED: Self = Self { leading_gutter: CHECK_GUTTER_WIDTH, ..Self::FIELD };
-}
-
-/// Width (px) of the leading glyph gutter: an `icon_1x` glyph (~8px)
-/// plus a 4px gap before the label.
-pub(crate) const CHECK_GUTTER_WIDTH: i32 = 12;
-
-/// Compile-time enforcement of "the caret never moves the value"
-/// (field-list ruling §4.2/§5 test 5): `RowStyle::FIELD`'s caret must sit
-/// strictly right of the value column's right edge, in its own gutter, so
-/// gaining focus can never move the value. A `const` assertion catches a
-/// future edit to either margin immediately, at compile time, rather than
-/// only when the test suite happens to run.
-const _: () = assert!(RowStyle::FIELD.caret_right_margin < RowStyle::FIELD.value_right_margin);
-
-/// Gap (px) between a clipped label's right edge and the trailing value
-/// column's left edge — see [`draw_row`]'s label-clipping step.
+/// Label x, from the row's left edge.
+const LABEL_X: i32 = 20;
+/// The value's right edge, from the row's right edge.
+const VALUE_INSET: i32 = 18;
+/// Text baseline, from the row's top.
+const BASELINE: i32 = 19;
+/// A chevron's top, from the row's top.
+const CHEVRON_TOP: i32 = 10;
+/// Least room between a label and what trails it.
 const LABEL_VALUE_GAP: i32 = 8;
-
-/// Width (px) reserved for the padlock glyph a `locked` row draws right
-/// after its label -- bead `pico-link-ryw.12.4`, Uma's design (`ryw12-3-
-/// ux.md` sec 1): "the name ellipsises BEFORE the lock and trailing
-/// count; lock and count never clip". An `icon_1x` glyph (~8px) plus a
-/// small gap, mirroring [`CHECK_GUTTER_WIDTH`]'s own "glyph + gap"
-/// shape.
+/// Width of the pickers' current-choice check gutter.
+const CHECK_GUTTER_WIDTH: i32 = 12;
+/// Room for the padlock after a locked row's label (glyph plus gap).
 const LOCK_GLYPH_RESERVE: i32 = 12;
+/// The check and padlock are 1-bit glyphs, so their colours are solid.
+const CHECK_COLOR: Rgb565 = Rgb565::new(30, 60, 29);
+const LOCK_COLOR: Rgb565 = Rgb565::new(18, 36, 17);
 
-/// Ellipsis-truncates `label` (byte-boundary-safe) so it renders at or
-/// under `max_width` in `font`, appending `"..."` (three ASCII dots, not
-/// U+2026 -- `helv*_tf` fonts in this codebase are `_tf` "full" glyph
-/// sets over Latin-1, and this project's other ASCII-only formatting
-/// helpers, e.g. `effects.rs`'s number formatters, already avoid non-
-/// ASCII punctuation for the same font-coverage reason). Only called for
-/// a `locked` row, so this per-prefix measuring loop -- the exact
-/// "character-walking text hack" this module's clip-not-ellipsise
-/// default deliberately avoids for every OTHER row -- runs for at most
-/// the handful of locked rows a screen ever has (bead `pico-link-ryw.12`'s
-/// own `MAX_PRESETS` bound is 8), not the whole list.
-fn ellipsis_truncate(font: &FontRenderer, label: &str, max_width: i32) -> String {
-    if text_width(font, label) <= max_width {
-        return String::from(label);
+/// The value faces, widest first: a value steps down rather than squeeze its
+/// label.
+const VALUE_ROLES: [Role; 4] = [Role::Body, Role::Small, Role::Caption, Role::Rail];
+
+/// What follows a row's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowEnd {
+    /// Nothing: the value ends at the row's right inset.
+    Plain,
+    /// A chevron: the row opens a deeper screen.
+    Nav,
+    /// Accent chevrons around the value: Left/Right (or the knob, while
+    /// `editing`) steps it. A dead side's chevron is faint.
+    Edit { prev: bool, next: bool, editing: bool },
+}
+
+/// Everything [`draw_row`] draws.
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // independent drawing flags.
+pub(crate) struct Row<'a> {
+    pub label: &'a str,
+    /// `None` is the ordinary label ink for the row's state.
+    pub label_tone: Option<Tone>,
+    pub value: Option<(&'a str, Tone)>,
+    /// Starts the value at the smaller face.
+    pub compact_value: bool,
+    pub end: RowEnd,
+    /// A disabled or purely informational row.
+    pub dim: bool,
+    pub selected: bool,
+    /// The list reserves the check gutter (for every row).
+    pub gutter: bool,
+    pub leading: Option<char>,
+    /// A padlock after the label.
+    pub locked: bool,
+}
+
+impl<'a> Row<'a> {
+    pub(crate) fn new(label: &'a str) -> Self {
+        Self { label, label_tone: None, value: None, compact_value: false, end: RowEnd::Plain, dim: false, selected: false, gutter: false, leading: None, locked: false }
     }
-    let mut end = label.len();
-    loop {
-        if end == 0 {
-            return String::from("...");
+
+    fn label_ink(&self) -> ink::Ink {
+        match self.label_tone {
+            Some(tone) => tone.ink([0; 3]),
+            None if self.dim => ink::text(ink::OFF),
+            None if self.selected => ink::text(ink::PRIMARY),
+            None => ink::text(ink::ROW_VALUE),
         }
-        end -= 1;
-        while end > 0 && !label.is_char_boundary(end) {
-            end -= 1;
-        }
-        let candidate = alloc::format!("{}...", &label[..end]);
-        if end == 0 || text_width(font, &candidate) <= max_width {
-            return candidate;
+    }
+
+    /// `Primary` and `Secondary` are neutral values, whose opacity follows
+    /// the row; the other tones carry meaning and keep their colour.
+    fn value_ink(&self, tone: Tone, accent: [u8; 3]) -> ink::Ink {
+        match tone {
+            Tone::Primary | Tone::Secondary if self.dim => ink::text(ink::SEPARATOR),
+            Tone::Primary if self.selected && self.end != RowEnd::Nav => ink::text(ink::LETTER),
+            Tone::Primary | Tone::Secondary => ink::text(ink::NAV_VALUE),
+            _ => tone.ink(accent),
         }
     }
 }
 
-/// A row's right-aligned trailing value text — drawn REGARDLESS of
-/// `selected` (today's `Trailing::Label` semantics, unchanged and still
-/// the point: `menu.rs`'s original doc comment on that variant).
-pub(crate) struct RowValue<'a> {
-    pub text: &'a str,
-    pub color: Rgb565,
-    pub font: &'a FontRenderer,
+/// Draws one single-line row in `rect`, its whole slot (the list's width by
+/// the pitch): the selection lift, the check gutter, the label (ellipsised
+/// before anything trailing it), the value and the chevrons.
+pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
+    let top = rect.top_left.y;
+    let right = rect.top_left.x + rect.size.width as i32;
+    if row.selected {
+        theme::draw_row_selection(c, rect);
+    }
+
+    let mut label_x = rect.top_left.x + LABEL_X;
+    if row.gutter {
+        if let Some(glyph) = row.leading {
+            draw_glyph(c, glyph, Point::new(label_x, top + BASELINE - 5), CHECK_COLOR);
+        }
+        label_x += CHECK_GUTTER_WIDTH;
+    }
+
+    // An edit value is only drawn between chevrons on the selected row.
+    let edit = match row.end {
+        RowEnd::Edit { prev, next, editing } if row.selected => Some((prev, next, editing)),
+        _ => None,
+    };
+    let value_right = right - VALUE_INSET;
+    // What trails the label besides the value's own width, and how far in the
+    // trailing block ends.
+    let furniture = match (edit, row.end) {
+        (Some(_), _) => theme::EDIT_VALUE_FURNITURE,
+        (None, RowEnd::Nav) => 12,
+        _ => 0,
+    };
+
+    let body = face(Role::Body);
+    let lock_room = if row.locked { LOCK_GLYPH_RESERVE } else { 0 };
+    let room_beside = |trailing: i32| value_right - trailing - label_x - lock_room - if trailing > 0 { LABEL_VALUE_GAP } else { 0 };
+    let value = row.value.map(|(text, tone)| {
+        let roles = &VALUE_ROLES[usize::from(row.compact_value)..];
+        let fits = |role: &&Role| body.width(row.label) as i32 <= room_beside(furniture + face(**role).width(text) as i32);
+        let role = roles.iter().find(fits).copied().unwrap_or(Role::Rail);
+        (text, tone, role)
+    });
+    let trailing = furniture + value.map_or(0, |(text, _, role)| face(role).width(text) as i32);
+
+    let label = body.ellipsize(row.label, room_beside(trailing).max(0) as u32);
+    let width = body.draw(c, &label, Point::new(label_x, top + BASELINE), Anchor::LeftBaseline, row.label_ink());
+    if row.locked {
+        draw_glyph(c, icon::LOCK, Point::new(label_x + width as i32 + 4, top + BASELINE - 5), LOCK_COLOR);
+    }
+
+    if let Some((prev, next, editing)) = edit {
+        let (text, _, role) = value.unwrap_or(("", Tone::Primary, Role::Body));
+        let ink = if editing { Tone::Accent.ink(c.accent()) } else { ink::text(ink::PRIMARY) };
+        theme::draw_edit_value(c, &EditValue { text, role, ink, prev, next }, value_right, top);
+        return;
+    }
+    let mut x = value_right;
+    if row.end == RowEnd::Nav {
+        theme::draw_nav_chevron(c, Point::new(x - 4, top + CHEVRON_TOP), row.selected);
+        x -= 12;
+    }
+    if let Some((text, tone, role)) = value {
+        let ink = row.value_ink(tone, c.accent());
+        face(role).draw(c, text, Point::new(x, top + BASELINE), Anchor::RightBaseline, ink);
+    }
 }
 
-/// A row's trailing content. A STRUCT, not an enum: the value and the
-/// caret are independent — `CODEC` must show `LDAC` unconditionally and
-/// grow a caret only while focused, which the old `Trailing` enum's
-/// Label-xor-Caret exclusivity could not express (see the field-list
-/// ruling §3.2/§7.4 for why that enum is retired rather than extended).
-pub(crate) struct RowTrailing<'a> {
-    pub value: Option<RowValue<'a>>,
-    /// Whether this row draws a disclosure caret WHILE SELECTED.
-    /// Unchanged `Trailing::Caret` semantics.
-    pub caret: bool,
+/// An `icon_1x` glyph, left edge at `at.x`, centred on `at.y`.
+fn draw_glyph(c: &mut Canvas<'_>, glyph: char, at: Point, color: Rgb565) {
+    let mut buf = [0_u8; 4];
+    let _ = font::icon_1x().render_aligned(&*glyph.encode_utf8(&mut buf), at, VerticalPosition::Center, HorizontalAlignment::Left, FontColor::Transparent(color), c);
 }
 
-/// [`MenuItem`]'s owned counterpart to [`RowTrailing`] — a borrowed
-/// `RowTrailing<'a>` can't be stored on a long-lived `MenuItem`, so this
-/// owns whatever text a labelled trailing needs and hands out a borrowed
-/// [`RowTrailing`] view via [`MenuItem::trailing`] at render time.
+/// The slot of the `index`th visible row of a list in `area`.
+pub(crate) fn row_slot(area: Rectangle, pitch: u32, index: usize) -> Rectangle {
+    let top = area.top_left.y + (FIRST_ROW_INSET + index as u32 * pitch) as i32;
+    Rectangle::new(Point::new(area.top_left.x, top), Size::new(area.size.width, pitch))
+}
+
+/// A [`MenuItem`]'s trailing content.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum OwnedTrailing {
+enum Trailing {
     Caret,
-    Label(String, Rgb565),
+    Label(String, Tone),
     None,
 }
 
@@ -195,242 +220,60 @@ enum OwnedTrailing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     pub label: String,
-    /// The label's own text color. Defaults to [`palette::TEXT_PRIMARY`]
-    /// (the original, uniform row color) — overridden via
-    /// [`MenuItem::with_label_color`] for a row that needs
-    /// to carry meaning in its color (e.g. a destructive action in
-    /// [`palette::STATUS_ERROR`]).
-    label_color: Rgb565,
-    trailing: OwnedTrailing,
+    label_tone: Option<Tone>,
+    trailing: Trailing,
 }
 
 impl MenuItem {
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
-        Self { label: label.into(), label_color: palette::TEXT_PRIMARY, trailing: OwnedTrailing::Caret }
+        Self { label: label.into(), label_tone: None, trailing: Trailing::Caret }
     }
 
-    /// Overrides this row's label text color (default
-    /// [`palette::TEXT_PRIMARY`]) — e.g. [`palette::STATUS_ERROR`] for a
-    /// destructive action row (e.g. a confirm-clear screen).
+    /// Colours the label by meaning, e.g. [`Tone::Err`] for a destructive
+    /// action, which also draws no chevron.
     #[must_use]
-    pub fn with_label_color(mut self, color: Rgb565) -> Self {
-        self.label_color = color;
+    pub fn with_label_tone(mut self, tone: Tone) -> Self {
+        self.label_tone = Some(tone);
         self
     }
 
-    /// Replaces this row's trailing disclosure caret with a state label
-    /// (e.g. "On"/"Off"), drawn in `color`, shown regardless of focus —
-    /// e.g. a settings-screen toggle row.
+    /// Replaces the chevron with a state label (e.g. "On"/"Off"), shown
+    /// regardless of focus.
     #[must_use]
-    pub fn with_trailing_label(mut self, text: impl Into<String>, color: Rgb565) -> Self {
-        self.trailing = OwnedTrailing::Label(text.into(), color);
+    pub fn with_trailing_label(mut self, text: impl Into<String>, tone: Tone) -> Self {
+        self.trailing = Trailing::Label(text.into(), tone);
         self
     }
 
-    /// Suppresses this row's trailing content entirely (no caret, no
-    /// label).
+    /// Suppresses this row's trailing content entirely.
     #[must_use]
     pub fn with_no_trailing(mut self) -> Self {
-        self.trailing = OwnedTrailing::None;
+        self.trailing = Trailing::None;
         self
     }
 
-    /// Lowers this row's owned trailing state into a borrowed
-    /// [`RowTrailing`] for [`draw_row`]. `value_font` is the caller's
-    /// single trailing-value font (every `MenuList` row shares one) —
-    /// borrowed rather than constructed here so the returned
-    /// `RowTrailing<'a>`'s lifetime ties to a `FontRenderer` that
-    /// outlives the [`draw_row`] call it feeds, not a temporary dropped
-    /// at the end of this method.
-    fn trailing<'a>(&'a self, value_font: &'a FontRenderer) -> RowTrailing<'a> {
+    fn row(&self, selected: bool) -> Row<'_> {
+        let mut row = Row { label_tone: self.label_tone, selected, ..Row::new(&self.label) };
         match &self.trailing {
-            OwnedTrailing::Caret => RowTrailing { value: None, caret: true },
-            OwnedTrailing::Label(text, color) => {
-                RowTrailing { value: Some(RowValue { text, color: *color, font: value_font }), caret: false }
-            }
-            OwnedTrailing::None => RowTrailing { value: None, caret: false },
+            Trailing::Caret if self.label_tone != Some(Tone::Err) => row.end = RowEnd::Nav,
+            Trailing::Label(text, tone) => row.value = Some((text, *tone)),
+            Trailing::Caret | Trailing::None => {}
+        }
+        row
+    }
+
+    fn paint_key(&self, selected: bool) -> PaintKey {
+        let key = PaintKey::of(MENU_PAINT_KEY_SEED)
+            .fold(u64::from(selected))
+            .fold_str(&self.label)
+            .fold(self.label_tone.map_or(0, |tone| tone as u64 + 1));
+        match &self.trailing {
+            Trailing::Caret => key.fold(0),
+            Trailing::Label(text, tone) => key.fold(1).fold_str(text).fold(*tone as u64),
+            Trailing::None => key.fold(2),
         }
     }
-}
-
-/// Fallback line height (px): only used if a font's metrics are somehow
-/// unavailable.
-const FALLBACK_LINE_HEIGHT: i32 = 16;
-
-/// Measures a font's worst-case single-line pixel footprint using the
-/// same "all five ASCII descenders (+ a capital, for ascent)" probe
-/// string technique used elsewhere in this module tree; duplicated
-/// locally rather than shared since this is a small private helper and
-/// this module has no other reason to depend on another view module.
-fn line_height(font: &FontRenderer) -> i32 {
-    font.get_rendered_dimensions_aligned("Agjpqy", Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(FALLBACK_LINE_HEIGHT, |bbox| bbox.size.height as i32)
-}
-
-/// A single line's rendered pixel width in `font` — duplicated from
-/// `list.rs`'s private `text_width` for the same "small private helper,
-/// no other reason to depend on that module" rationale [`line_height`]
-/// already states.
-fn text_width(font: &FontRenderer, text: &str) -> i32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width as i32)
-}
-
-/// Pixel height of one chip-less action row: `style.vertical_padding`
-/// above and below a single line rendered in `font`. Style-and-font
-/// derived (not hardcoded to [`font::value`]) — see the field-list
-/// ruling §3.4/§7.6 for why the caller's own trailing/label font drives
-/// this rather than a font the caller may not even be using.
-#[must_use]
-pub(crate) fn row_height(style: &RowStyle, font: &FontRenderer) -> u32 {
-    (style.vertical_padding * 2 + line_height(font)) as u32
-}
-
-/// Draws one chip-less action row: the shared selection fill + left accent
-/// bar (via [`theme::draw_selection`]) when `selected`, else a plain
-/// bottom hairline divider; an optional leading glyph in `style`'s gutter;
-/// `label` (in `label_color`) vertically centered in `label_font`,
-/// clipped before it would run under the trailing value column; and, per
-/// `trailing`, a right-aligned value (drawn regardless of `selected`)
-/// and/or the shared disclosure caret (drawn only while `selected`), per
-/// [`RowStyle::caret_right_margin`]'s placement rule.
-///
-/// # Errors
-///
-/// Returns `Infallible`'s uninhabited variant in practice — see
-/// [`super::widget::Widget::render`]'s doc comment for why the `Result`
-/// return exists at all.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_row(
-    target: &mut Canvas<'_>,
-    row_rect: Rectangle,
-    style: &RowStyle,
-    label: &str,
-    label_color: Rgb565,
-    label_font: &FontRenderer,
-    leading: Option<char>,
-    trailing: &RowTrailing<'_>,
-    selected: bool,
-    locked: bool,
-) -> Result<(), Infallible> {
-    if selected {
-        theme::draw_selection(row_rect, target)?;
-    } else {
-        let divider = Rectangle::new(
-            Point::new(row_rect.top_left.x, row_rect.top_left.y + row_rect.size.height as i32 - 1),
-            Size::new(row_rect.size.width, 1),
-        );
-        divider.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
-    }
-
-    let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
-    let gutter_x = row_rect.top_left.x + style.left_margin;
-    let label_x = gutter_x + style.leading_gutter;
-
-    // The leading glyph gutter is reserved whether or not THIS row
-    // carries a glyph -- see `RowStyle::leading_gutter`'s doc comment --
-    // so only the draw call, not the label's start x, is conditional on
-    // `leading`.
-    if style.leading_gutter > 0 {
-        if let Some(glyph) = leading {
-            let mut buf = [0_u8; 4];
-            let glyph_str: &str = glyph.encode_utf8(&mut buf);
-            let _ = font::icon_1x().render_aligned(
-                glyph_str,
-                Point::new(gutter_x, row_center_y),
-                VerticalPosition::Center,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(label_color),
-                target,
-            );
-        }
-    }
-
-    let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - style.value_right_margin;
-    let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - style.caret_right_margin;
-
-    // Measure the value first (§4.6 of the field-list ruling): the label
-    // is clipped -- not ellipsised, which would need a measure-per-prefix
-    // loop this render core has already retired one character-walking
-    // text hack for -- at the value column's left edge, so a long label
-    // never runs underneath a right-aligned value.
-    let label_clip_right = trailing.value.as_ref().map_or(
-        row_rect.top_left.x + row_rect.size.width as i32,
-        |value| value_right_edge - text_width(value.font, value.text) - LABEL_VALUE_GAP,
-    );
-
-    if locked {
-        // Bead `pico-link-ryw.12.4`: a locked row's padlock and trailing
-        // value must NEVER clip (Uma's design, `ryw12-3-ux.md` sec 1) --
-        // the label is ellipsis-truncated to leave room for the padlock
-        // instead of being clipped like every other row's label.
-        let label_budget_right = label_clip_right - LOCK_GLYPH_RESERVE;
-        let truncated = ellipsis_truncate(label_font, label, (label_budget_right - label_x).max(0));
-        let _ = label_font.render_aligned(
-            truncated.as_str(),
-            Point::new(label_x, row_center_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(label_color),
-            target,
-        );
-        let lock_x = label_x + text_width(label_font, &truncated) + 4;
-        let mut buf = [0_u8; 4];
-        let lock: &str = icon::LOCK.encode_utf8(&mut buf);
-        let _ = font::icon_1x().render_aligned(
-            lock,
-            Point::new(lock_x, row_center_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(palette::TEXT_SECONDARY),
-            target,
-        );
-    } else {
-        let label_clip_width = (label_clip_right - label_x).max(0) as u32;
-        let label_rect = Rectangle::new(
-            Point::new(label_x, row_rect.top_left.y),
-            Size::new(label_clip_width, row_rect.size.height),
-        );
-        target.with_clip(label_rect, |label_target| {
-            let _ = label_font.render_aligned(
-                label,
-                Point::new(label_x, row_center_y),
-                VerticalPosition::Center,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(label_color),
-                label_target,
-            );
-        });
-    }
-
-    if let Some(value) = &trailing.value {
-        let _ = value.font.render_aligned(
-            value.text,
-            Point::new(value_right_edge, row_center_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Right,
-            FontColor::Transparent(value.color),
-            target,
-        );
-    }
-
-    if trailing.caret && selected {
-        let mut buf = [0_u8; 4];
-        let caret: &str = icon::CARET_RIGHT.encode_utf8(&mut buf);
-        let _ = font::icon_1x().render_aligned(
-            caret,
-            Point::new(caret_right_edge, row_center_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Right,
-            FontColor::Transparent(palette::TEXT_PRIMARY),
-            target,
-        );
-    }
-
-    Ok(())
 }
 
 /// Callback invoked with the selected row's index on activation — the
@@ -442,7 +285,7 @@ type OnActivateIndex = Box<dyn Fn(usize) -> Action>;
 
 /// A focusable, chip-less vertical menu of [`MenuItem`]s — the restyled
 /// field action menu style, drawn via the shared [`draw_row`] primitive
-/// at [`RowStyle::MENU`]. No scrolling: every current caller has at most
+/// at [`MENU_PITCH`]. No scrolling: every current caller has at most
 /// two rows, well within any content area this app renders into, so
 /// `list::reconcile_top_index`'s viewport-edge scrolling isn't needed
 /// here (unlike `VerticalList`, or `super::fields::FieldList`, which do
@@ -512,34 +355,18 @@ impl MenuList {
 }
 
 impl MenuList {
-    /// [`Widget::render`], on a canvas already clipped to `area`.
-    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
-        let value_font = font::value();
-        let height = row_height(&RowStyle::MENU, &value_font);
+    /// The items whose slot starts inside `area`, with their slots.
+    fn slots(&self, area: Rectangle) -> impl Iterator<Item = (usize, &MenuItem, Rectangle)> {
+        let bottom = area.top_left.y + area.size.height as i32;
+        self.items
+            .iter()
+            .enumerate()
+            .map(move |(index, item)| (index, item, row_slot(area, MENU_PITCH, index)))
+            .take_while(move |(_, _, slot)| slot.top_left.y < bottom)
+    }
 
-        for (index, item) in self.items.iter().enumerate() {
-            let row_top = area.top_left.y + (index as u32 * height) as i32;
-            if row_top >= area.top_left.y + area.size.height as i32 {
-                break;
-            }
-            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
-            let selected = self.focused && index == self.selected;
-            let trailing = item.trailing(&value_font);
-            draw_row(
-                clipped,
-                row_rect,
-                &RowStyle::MENU,
-                &item.label,
-                item.label_color,
-                &value_font,
-                None,
-                &trailing,
-                selected,
-                false, // MenuList rows are never locked -- only FieldList's imported-effect rows are.
-            )?;
-        }
-
-        Ok(())
+    fn is_selected(&self, index: usize) -> bool {
+        self.focused && index == self.selected
     }
 }
 
@@ -579,31 +406,14 @@ impl Widget for MenuList {
         }
     }
 
-    /// Folds everything [`MenuList::render`] actually reads: which row is
-    /// selected/focused (selection fill + caret gating), the item count,
-    /// and per item the label, its resolved text color, and its resolved
-    /// [`RowTrailing`] content (a caret draws no extra state of its own; a
-    /// label trailing folds its text and color; no trailing folds nothing
-    /// beyond its own discriminant).
-    ///
-    /// `MenuList` does not override [`Widget::redraw_after`], so per the
-    /// mechanical review rule this `paint_key` must not fold time either,
-    /// and it doesn't -- `_ctx` is unused.
-    fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        let mut key = PaintKey::of(MENU_PAINT_KEY_SEED)
-            .fold(self.selected as u64)
-            .fold(u64::from(self.focused))
-            .fold(self.items.len() as u64);
-        for item in &self.items {
-            key = key.fold_str(&item.label);
-            key = key.fold_color(item.label_color);
-            key = match &item.trailing {
-                OwnedTrailing::Caret => key.fold(0),
-                OwnedTrailing::Label(text, color) => key.fold(1).fold_str(text).fold_color(*color),
-                OwnedTrailing::None => key.fold(2),
-            };
+    /// One region per row, keyed by what is drawn there, so a focus move
+    /// damages the two rows involved. Nothing here is time-driven.
+    fn paint_plan(&self, area: Rectangle, _ctx: &RenderCtx) -> PaintPlan {
+        let mut plan = PaintPlan::new(area).with_identity(self.items.len() as u64);
+        for (index, item, slot) in self.slots(area) {
+            plan.push(slot, item.paint_key(self.is_selected(index)));
         }
-        key
+        plan
     }
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
@@ -617,7 +427,14 @@ impl Widget for MenuList {
     }
 
     fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
+        target.with_clip(area, |clipped| {
+            for (index, item, slot) in self.slots(area) {
+                if clipped.needs(slot) {
+                    clipped.with_clip(slot, |c| draw_row(c, slot, &item.row(self.is_selected(index))));
+                }
+            }
+        });
+        Ok(())
     }
 }
 
@@ -626,6 +443,8 @@ mod tests {
     use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
+    use alloc::{format, vec};
+    use embedded_graphics::prelude::RgbColor;
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -677,137 +496,80 @@ mod tests {
         assert!(matches!(action, Action::PopView));
     }
 
-    #[test]
-    fn row_height_is_shorter_than_the_two_line_list_row_height() {
-        assert!(
-            row_height(&RowStyle::MENU, &font::value()) < crate::render::ROW_HEIGHT,
-            "a chip-less single-line row must be shorter than the two-line list row"
-        );
+    const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(206, 110));
+
+    fn draw(menu: &MenuList) -> FrameBuffer565 {
+        let mut fb = FrameBuffer565::new(206, 110);
+        Canvas::flat(&mut fb, |c| menu.render(AREA, &test_ctx(), c)).unwrap();
+        fb
+    }
+
+    /// Whether any pixel of the columns `x` of row `index` differs from the
+    /// row's background at its left edge.
+    fn has_ink(fb: &FrameBuffer565, index: usize, x: core::ops::Range<i32>) -> bool {
+        let slot = row_slot(AREA, MENU_PITCH, index);
+        let rows = slot.top_left.y..slot.top_left.y + MENU_PITCH as i32;
+        rows.into_iter().any(|y| x.clone().any(|x| fb.pixel(Point::new(x, y)) != fb.pixel(Point::new(12, y))))
     }
 
     #[test]
-    fn field_row_is_shorter_than_the_menu_row() {
-        // Field-list ruling §5 test 2: FIELD's tighter vertical_padding
-        // must actually produce a shorter row than MENU's.
-        assert!(
-            row_height(&RowStyle::FIELD, &font::value()) < row_height(&RowStyle::MENU, &font::value()),
-            "RowStyle::FIELD must be shorter than RowStyle::MENU"
-        );
+    fn rows_are_34_apart_from_six_below_the_area_top() {
+        assert_eq!(row_slot(AREA, MENU_PITCH, 0).top_left.y, 6);
+        assert_eq!(row_slot(AREA, MENU_PITCH, 2).top_left.y, 74);
     }
 
     #[test]
-    fn render_never_draws_the_list_row_letter_chip_fill_color() {
-        // The whole point of this widget: unlike `list::draw_row`, it must
-        // never paint `palette::BRAND` (the letter-chip's fill) anywhere.
-        let menu = MenuList::new(vec![MenuItem::new("Reveal"), MenuItem::new("Type password")]);
-        let mut fb = FrameBuffer565::new(200, 100);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        let any_chip_fill = fb.pixels().any(|p| p.1 == palette::BRAND);
-        assert!(!any_chip_fill, "the restyled menu must never draw the list-row letter-chip fill color");
-    }
-
-    #[test]
-    fn render_focused_row_shows_the_shared_selection_fill() {
-        let mut menu = MenuList::new(items(2)).on_activate_index(Verb::Open, |_| Action::None);
-        menu.on_focus(FocusEvent::Gained);
-        let mut fb = FrameBuffer565::new(200, 100);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        let any_selection_ink = fb.pixels().any(|p| p.1 == palette::SURFACE_ELEVATED);
-        assert!(any_selection_ink, "the focused row must show the shared selection fill");
-    }
-
-    // --- Trailing ---
-
-    #[test]
-    fn a_trailing_label_is_drawn_even_when_the_row_is_not_selected() {
-        let menu = MenuList::new(vec![MenuItem::new("Screen sleep").with_trailing_label("On", palette::STATUS_SUCCESS)]);
-        // Not focused, so nothing is selected -- a caret-only row would
-        // draw nothing on the right edge here; a labelled trailing row
-        // must draw its state label regardless.
-        let mut fb = FrameBuffer565::new(200, 100);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        let any_label_ink = fb.pixels().any(|p| p.1 == palette::STATUS_SUCCESS);
-        assert!(any_label_ink, "a trailing label must be visible even on an unselected row");
-    }
-
-    #[test]
-    fn a_trailing_caret_is_still_gated_on_selection() {
-        let mut menu = MenuList::new(vec![MenuItem::new("Clear all items")]);
-        let mut fb_unselected = FrameBuffer565::new(200, 100);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        Canvas::flat(&mut fb_unselected, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        menu.on_focus(FocusEvent::Gained);
-        let mut fb_selected = FrameBuffer565::new(200, 100);
-        Canvas::flat(&mut fb_selected, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        let unselected_pixels: Vec<_> = fb_unselected.pixels().map(|p| p.1).collect();
-        let selected_pixels: Vec<_> = fb_selected.pixels().map(|p| p.1).collect();
-        assert_ne!(unselected_pixels, selected_pixels, "selecting the row must change its rendered output (the caret appearing)");
-    }
-
-    #[test]
-    fn a_custom_label_color_is_used_for_the_rows_own_text() {
-        let menu = MenuList::new(vec![MenuItem::new("Clear everything").with_label_color(palette::STATUS_ERROR)]);
-        let mut fb = FrameBuffer565::new(200, 100);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(200, 100));
-        Canvas::flat(&mut fb, |c| menu.render(area, &test_ctx(), c)).unwrap();
-
-        let any_error_ink = fb.pixels().any(|p| p.1 == palette::STATUS_ERROR);
-        assert!(any_error_ink, "a custom label color must actually be used when drawing the row's text");
-    }
-
-    // --- paint_key (bead pico-link-7h5.5) ---
-
-    #[test]
-    fn paint_key_is_stable_across_calls_with_no_state_change() {
-        let menu = MenuList::new(items(2));
-        assert_eq!(menu.paint_key(&test_ctx()), menu.paint_key(&test_ctx()));
-    }
-
-    #[test]
-    fn paint_key_changes_when_selection_or_focus_changes() {
+    fn the_focused_row_alone_is_lifted() {
         let mut menu = MenuList::new(items(2));
-        let before = menu.paint_key(&test_ctx());
+        menu.on_focus(FocusEvent::Gained);
+        let fb = draw(&menu);
+        assert_ne!(fb.pixel(Point::new(100, 7)), fb.pixel(Point::new(2, 7)), "selection lift");
+        assert_eq!(fb.pixel(Point::new(100, 41)), fb.pixel(Point::new(2, 41)), "no lift on the other row");
+    }
+
+    #[test]
+    fn a_chevron_or_label_trails_a_row_whether_or_not_it_is_selected() {
+        let value_column = 150..188;
+        let caret = draw(&MenuList::new(vec![MenuItem::new("A")]));
+        let label = draw(&MenuList::new(vec![MenuItem::new("A").with_trailing_label("On", Tone::Ok)]));
+        let none = draw(&MenuList::new(vec![MenuItem::new("A").with_no_trailing()]));
+        let danger = draw(&MenuList::new(vec![MenuItem::new("A").with_label_tone(Tone::Err)]));
+        assert!(has_ink(&caret, 0, value_column.clone()));
+        assert!(has_ink(&label, 0, value_column.clone()));
+        assert!(!has_ink(&none, 0, value_column.clone()));
+        assert!(!has_ink(&danger, 0, value_column), "a destructive row draws no chevron");
+        assert!(danger.pixels().any(|p| p.1.r() > p.1.g() * 2 / 3 + 4), "a destructive label is red");
+    }
+
+    // --- paint plan ---
+
+    #[test]
+    fn a_focus_move_changes_exactly_the_two_rows_involved() {
+        let mut menu = MenuList::new(items(3));
+        menu.on_focus(FocusEvent::Gained);
+        let before = menu.paint_plan(AREA, &test_ctx());
         menu.on_intent(NavIntent::Down);
-        assert_ne!(before, menu.paint_key(&test_ctx()), "moving the selection must change the paint key");
-
-        let mut menu = MenuList::new(items(2));
-        let before = menu.paint_key(&test_ctx());
-        menu.on_focus(FocusEvent::Gained);
-        assert_ne!(before, menu.paint_key(&test_ctx()), "gaining focus must change the paint key (selection fill/caret)");
+        let mut damaged = Vec::new();
+        menu.paint_plan(AREA, &test_ctx()).changes_since(&before, |r| damaged.push(r.top_left.y));
+        damaged.sort_unstable();
+        damaged.dedup();
+        assert_eq!(damaged, [6, 40]);
     }
 
     #[test]
-    fn paint_key_changes_when_a_trailing_label_or_its_color_changes() {
-        let a = MenuList::new(vec![MenuItem::new("Screen sleep").with_trailing_label("On", palette::STATUS_SUCCESS)]);
-        let b = MenuList::new(vec![MenuItem::new("Screen sleep").with_trailing_label("Off", palette::STATUS_SUCCESS)]);
-        let c = MenuList::new(vec![MenuItem::new("Screen sleep").with_trailing_label("On", palette::STATUS_ERROR)]);
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()), "a different trailing label text must change the key");
-        assert_ne!(a.paint_key(&test_ctx()), c.paint_key(&test_ctx()), "a different trailing label color must change the key");
-    }
-
-    #[test]
-    fn paint_key_distinguishes_caret_label_and_no_trailing() {
-        let caret = MenuList::new(vec![MenuItem::new("Reveal")]);
-        let label = MenuList::new(vec![MenuItem::new("Reveal").with_trailing_label("On", palette::STATUS_SUCCESS)]);
-        let none = MenuList::new(vec![MenuItem::new("Reveal").with_no_trailing()]);
-        assert_ne!(caret.paint_key(&test_ctx()), label.paint_key(&test_ctx()));
-        assert_ne!(caret.paint_key(&test_ctx()), none.paint_key(&test_ctx()));
-        assert_ne!(label.paint_key(&test_ctx()), none.paint_key(&test_ctx()));
-    }
-
-    #[test]
-    fn paint_key_changes_when_the_label_color_changes() {
-        let a = MenuList::new(vec![MenuItem::new("Clear everything")]);
-        let b = MenuList::new(vec![MenuItem::new("Clear everything").with_label_color(palette::STATUS_ERROR)]);
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+    fn the_paint_plan_follows_every_drawn_field() {
+        let plan = |item: MenuItem| MenuList::new(vec![item]).paint_plan(AREA, &test_ctx());
+        let on = plan(MenuItem::new("Screen sleep").with_trailing_label("On", Tone::Ok));
+        assert_eq!(on, plan(MenuItem::new("Screen sleep").with_trailing_label("On", Tone::Ok)));
+        for other in [
+            MenuItem::new("Screen sleep").with_trailing_label("Off", Tone::Ok),
+            MenuItem::new("Screen sleep").with_trailing_label("On", Tone::Err),
+            MenuItem::new("Screen sleep").with_trailing_label("On", Tone::Ok).with_label_tone(Tone::Err),
+            MenuItem::new("Screen sleep"),
+            MenuItem::new("Screen sleep").with_no_trailing(),
+        ] {
+            assert_ne!(on, plan(other));
+        }
     }
 
     #[test]

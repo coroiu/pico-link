@@ -556,8 +556,7 @@ mod tests {
     use embedded_graphics::prelude::PointsIter;
     use crate::render::fields::{FieldList, FieldRow, StepBounds};
     use crate::render::list::{ListItem, VerticalList};
-    use crate::render::menu::{row_height, RowStyle};
-    use crate::render::theme::font;
+    use crate::render::menu::{FIELD_PITCH, FIRST_ROW_INSET};
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -1107,8 +1106,8 @@ mod tests {
         screen.forward_to_focused(NavIntent::JumpBy(4));
         let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
 
-        let height = row_height(&RowStyle::FIELD, &font::value());
-        let row = |i: u32| Rectangle::new(Point::new(0, chrome.content.top_left.y + (i * height) as i32), Size::new(240, height));
+        let first = chrome.content.top_left.y + FIRST_ROW_INSET as i32;
+        let row = |i: u32| Rectangle::new(Point::new(0, first + (i * FIELD_PITCH) as i32), Size::new(240, FIELD_PITCH));
         assert_eq!(damage.rects(), [row(0), row(4)]);
 
         let mut full = FrameBuffer565::new(240, 240);
@@ -1127,8 +1126,8 @@ mod tests {
         screen.forward_to_focused(NavIntent::Down);
         let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
 
-        let height = row_height(&RowStyle::FIELD, &font::value());
-        assert_eq!(damage.rects(), [Rectangle::new(Point::new(0, chrome.content.top_left.y), Size::new(240, 2 * height))]);
+        let first = chrome.content.top_left.y + FIRST_ROW_INSET as i32;
+        assert_eq!(damage.rects(), [Rectangle::new(Point::new(0, first), Size::new(240, 2 * FIELD_PITCH))]);
     }
 
     /// A list longer than the viewport, walked there and back through value

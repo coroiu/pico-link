@@ -9,16 +9,16 @@ use core::cell::RefCell;
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::{self, palette};
+use crate::render::theme;
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Spacer,
+    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen,
     Verb, Widget,
 };
 
@@ -147,7 +147,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     let codec_value =
         if connected { model.connected_codec.as_ref().map_or_else(|| String::from("Automatic"), |c| c.word.clone()) } else { String::from("Automatic") };
 
-    let mut rows = vec![FieldRow::readonly("CODEC").with_value(codec_value, palette::TEXT_PRIMARY).with_key(CODEC_ROW_KEY)];
+    let mut rows = vec![FieldRow::readonly("CODEC").with_value(codec_value, Tone::Primary).with_key(CODEC_ROW_KEY)];
 
     if device_page_quality_present(model, addr) {
         // `unwrap_or` fallback below only matters for the pathological
@@ -159,7 +159,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
         let device = model.paired.iter().find(|d| d.addr == addr).unwrap_or(&default_device);
         rows.push(
             FieldRow::action("QUALITY")
-                .with_value(device_page_quality_row_value(model, device, connected), palette::TEXT_PRIMARY)
+                .with_value(device_page_quality_row_value(model, device, connected), Tone::Primary)
                 .with_key(QUALITY_ROW_KEY),
         );
     }
@@ -174,47 +174,46 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
         model.paired.iter().find(|d| d.addr == addr).map_or(NO_PRESET_ID, |d| d.preset_id);
     rows.push(
         FieldRow::action("EFFECT")
-            .with_value(resolve_effect_name(presets, device_preset_id), palette::TEXT_PRIMARY)
+            .with_value(resolve_effect_name(presets, device_preset_id), Tone::Primary)
             .with_key(EFFECT_ROW_KEY),
     );
 
     // Why Home offers no voice button for this headset (UX section 3). Only
     // for the connected one, and only when there is a reason worth stating.
     if let Some(note) = connected.then(|| microphone_note(model.voice)).flatten() {
-        rows.push(FieldRow::readonly("MIC").with_value(note, palette::TEXT_SECONDARY).with_key(MICROPHONE_ROW_KEY));
+        rows.push(FieldRow::readonly("MIC").with_value(note, Tone::Secondary).with_key(MICROPHONE_ROW_KEY));
     }
 
     // Live fields: dashed unless this is the connected device.
     let sample_rate = model.connected_codec.as_ref().filter(|c| connected && c.sample_rate_hz != 0);
-    rows.push(live_row("SAMPLE RATE", sample_rate.map(|c| (format_khz(c.sample_rate_hz), palette::TEXT_PRIMARY))).with_key(SAMPLE_RATE_ROW_KEY));
+    rows.push(live_row("SAMPLE RATE", sample_rate.map(|c| (format_khz(c.sample_rate_hz), Tone::Primary))).with_key(SAMPLE_RATE_ROW_KEY));
     let status = model.stream_status.filter(|_| connected);
     let usb_in = status.map(|s| match s.usb_in {
-        Some(f) => (format!("{} {}-bit", format_khz(f.sample_rate_hz), f.bits_per_sample), palette::TEXT_PRIMARY),
-        None => (String::from("Idle"), palette::TEXT_SECONDARY),
+        Some(f) => (format!("{} {}-bit", format_khz(f.sample_rate_hz), f.bits_per_sample), Tone::Primary),
+        None => (String::from("Idle"), Tone::Secondary),
     });
     rows.push(live_row("USB IN", usb_in).with_key(USB_IN_ROW_KEY));
     let a2dp = status.map(|s| {
         if s.a2dp_streaming {
-            (String::from("Streaming"), palette::STATUS_SUCCESS)
+            (String::from("Streaming"), Tone::Ok)
         } else {
-            (String::from("Idle"), palette::TEXT_SECONDARY)
+            (String::from("Idle"), Tone::Secondary)
         }
     });
     rows.push(live_row("A2DP", a2dp).with_key(A2DP_ROW_KEY));
     rows.push(
         FieldRow::readonly("ADDRESS")
-            .with_value(format_device_address(addr), palette::TEXT_PRIMARY)
-            .with_small_value()
+            .with_value(format_device_address(addr), Tone::Primary)
             .with_key(ADDRESS_ROW_KEY),
     );
-    rows.push(FieldRow::action("Forget this device").with_label_color(palette::STATUS_ERROR).with_key(FORGET_ROW_KEY));
+    rows.push(FieldRow::action("Forget this device").with_label_tone(Tone::Err).with_key(FORGET_ROW_KEY));
     rows
 }
 
 /// A read-only row for a live value, dashed when there is none.
-fn live_row(label: &'static str, value: Option<(String, Rgb565)>) -> FieldRow {
-    let (text, color) = value.unwrap_or_else(|| (String::from(DASH), palette::TEXT_SECONDARY));
-    FieldRow::readonly(label).with_value(text, color)
+fn live_row(label: &'static str, value: Option<(String, Tone)>) -> FieldRow {
+    let (text, tone) = value.unwrap_or_else(|| (String::from(DASH), Tone::Secondary));
+    FieldRow::readonly(label).with_value(text, tone)
 }
 
 /// `48 kHz`, `44.1 kHz`.
@@ -320,7 +319,7 @@ pub(crate) fn build_device_page_screen(
         wizard_phase: Rc::clone(wizard_phase),
         projection_key,
     };
-    Some(Screen::new(title, vec![Box::new(Spacer::new(12)), Box::new(view)]).with_id(ScreenId::DevicePage(addr)))
+    Some(Screen::new(title, vec![Box::new(view)]).with_id(ScreenId::DevicePage(addr)))
 }
 
 /// The device page's `EFFECT` picker -- a single-select over `Off` plus

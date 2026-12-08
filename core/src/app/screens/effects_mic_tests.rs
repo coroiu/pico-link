@@ -7,6 +7,7 @@ use crate::app::test_support::{open_new_effect_editor, ready_presets};
 use crate::app::{App, ConnectedCodec, Event, PairedDevice, VoiceCodec, VoiceState, VoiceUnavailable};
 use crate::input::NavIntent;
 use crate::render::chrome::{RAIL_WIDTH, TITLE_BAR_HEIGHT};
+use crate::render::menu::{FIELD_PITCH, FIRST_ROW_INSET};
 
 use super::*;
 
@@ -26,6 +27,13 @@ fn last_saved(app: &mut App) -> Option<Preset> {
         }
     }
     last
+}
+
+fn measure_text_width(font: &u8g2_fonts::FontRenderer, text: &str) -> i32 {
+    use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
+    font.get_rendered_dimensions_aligned(text, embedded_graphics::prelude::Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
+        .unwrap_or(None)
+        .map_or(0, |bbox| i32::try_from(bbox.size.width).unwrap_or(i32::MAX))
 }
 
 /// CROSSFEED -> MIC BOOST in the hand-made editor.
@@ -132,13 +140,12 @@ fn every_mic_footer_fits_the_narrow_content_width() {
     }
 }
 
-/// Height budget: seven 28px rows (196px) fit the 204px above the footer,
-/// with no scrolling. Both panels are 240 tall.
+/// Height budget: at the 29px pitch six of the seven editor rows fit above
+/// the footer, so the editor scrolls to its last.
 #[test]
-fn the_seven_row_editor_fits_above_the_footer() {
-    let row = crate::render::menu::row_height(&crate::render::menu::RowStyle::FIELD, &font::value());
-    let list = 240 - TITLE_BAR_HEIGHT - FOOTER_HEIGHT;
-    assert!(row * 7 <= list, "7 rows of {row}px exceed {list}px: the editor would scroll");
+fn six_editor_rows_fit_above_the_footer() {
+    let list = 240 - TITLE_BAR_HEIGHT - FOOTER_HEIGHT - FIRST_ROW_INSET;
+    assert_eq!(list / FIELD_PITCH, 6);
 }
 
 // --- Screenshots, at zoom --------------------------------------------------

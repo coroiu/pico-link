@@ -526,43 +526,36 @@ fn disconnect_command_round_trips_through_poll_command() {
 // Home has no test-only accessor for "which face is showing" (that's
 // an internal `HomeView`/`HomeFace` implementation detail -- see
 // `render::home`'s module doc), so these prove the toggle
-// black-box, the same way `render_png_dump.rs` proves selection
-// moves: by sampling the menu face's row-0 ("Bluetooth")
-// selection-highlight pixel. The status face never paints
-// `SURFACE_ELEVATED` at this coordinate (the hero widget draws no
-// list-row fill there), so this single pixel distinguishes the two
-// faces unambiguously.
+// black-box, by sampling the menu face's row-0 ("Bluetooth")
+// selection lift. The status face paints nothing of that colour there,
+// so this single pixel distinguishes the two faces unambiguously.
 
-/// x=200, y=18: the same "row 0's selection-highlight fill, clear of
-/// any chip/glyph ink" sample point `handle_input_marks_dirty_and_
-/// moving_selection_changes_the_rendered_framebuffer` and the
-/// `emulator` HTTP/idle-wake e2e tests all use.
-fn menu_face_row0_pixel(app: &mut App) -> embedded_graphics::pixelcolor::Rgb565 {
+/// Whether the menu face's first row is lifted: a pixel inside it, clear of
+/// its label and chevron, against the ground beside the lift.
+fn menu_row0_lifted(app: &mut App) -> bool {
     use embedded_graphics::prelude::Point;
-    app.render().pixel(Point::new(200, 26))
+    let frame = app.render();
+    frame.pixel(Point::new(150, 33)) != frame.pixel(Point::new(2, 33))
 }
 
 #[test]
 fn y_toggles_home_to_the_menu_face_and_b_back_without_pushing() {
-    use crate::render::theme::palette;
-
     let mut app = App::new(240, 240);
     assert_eq!(app.navigator_depth(), 1, "Home starts alone on the stack");
-    assert_ne!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "the status face draws no selected list row");
+    assert!(
+        !menu_row0_lifted(&mut app), "the status face draws no selected list row");
 
     app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
     assert_eq!(app.navigator_depth(), 1, "toggling to the menu face must not push a screen");
-    assert_eq!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
+    assert!(
+        menu_row0_lifted(&mut app),
         "the menu face's Bluetooth row (index 0) is selected by default"
     );
 
     app.handle_input(vec![NavIntent::Back]); // menu -> status
     assert_eq!(app.navigator_depth(), 1, "returning to the status face must not pop a screen");
-    assert_ne!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
+    assert!(
+        !menu_row0_lifted(&mut app),
         "back on the menu face must return to the status face, not leave the menu showing"
     );
 }
@@ -616,11 +609,10 @@ fn up_and_down_do_nothing_on_homes_status_face_in_tier_1() {
 
 #[test]
 fn a_live_bluetooth_event_does_not_flip_the_face_or_reset_the_navigator() {
-    use crate::render::theme::palette;
-
     let mut app = App::new(240, 240);
     app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
-    assert_eq!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "menu face showing before the event");
+    assert!(
+        menu_row0_lifted(&mut app), "menu face showing before the event");
 
     // `App::mark_model_changed` runs on every one of these -- proving the
     // menu face (held in `App::home_face`, shared with the never-rebuilt
@@ -631,9 +623,8 @@ fn a_live_bluetooth_event_does_not_flip_the_face_or_reset_the_navigator() {
     app.handle_event(Event::DevicesCleared);
 
     assert_eq!(app.navigator_depth(), 1, "a live Bluetooth event must not push or pop anything");
-    assert_eq!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
+    assert!(
+        menu_row0_lifted(&mut app),
         "a live Bluetooth event must not flip Home back to the status face"
     );
 }

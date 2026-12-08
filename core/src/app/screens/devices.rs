@@ -11,8 +11,8 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::palette;
 use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled, WIZARD_TITLE};
 use crate::render::{Canvas, 
     Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
@@ -520,7 +520,7 @@ const FORGET_CONFIRM_TITLE: &str = "Forget device?";
 
 pub(in crate::app) fn build_forget_confirm_screen(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
     let headline = format!("Forget {label}?");
-    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Forget").with_label_color(palette::STATUS_ERROR)];
+    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Forget").with_label_tone(Tone::Err)];
     let view = ConfirmView::new(headline, rows).on_activate_index(Verb::Select, move |index| {
         if index == 1 {
             forget(&commands, addr);

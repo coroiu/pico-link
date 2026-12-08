@@ -25,50 +25,22 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::convert::Infallible;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
-use embedded_graphics::primitives::{Primitive, PrimitiveStyle, Rectangle, RoundedRectangle};
-use embedded_graphics::Drawable;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
+use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::list::{reconcile_top_index, ListItemKey};
-use super::menu::{draw_row, row_height, RowStyle, RowTrailing, RowValue};
+use super::menu::{draw_row, row_slot, Row, RowEnd, FIELD_PITCH, FIRST_ROW_INSET};
 use super::paint_key::{PaintKey, PaintPlan};
-use super::theme::{font, icon, palette, CHIP_CORNER_RADIUS};
+use super::theme::{self, Tone};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
 /// Seed for [`FieldList::paint_key`] -- only needs to differ from other
 /// widgets' own seeds.
 const FIELD_PAINT_KEY_SEED: u64 = 13;
-
-/// Gap (px) between a [`FieldKind::Value`] row's chevron and the value
-/// text it flanks — small enough to sit inside `draw_row`'s existing
-/// `LABEL_VALUE_GAP` reservation on the left, and inside
-/// `RowStyle::FIELD`'s `value_right_margin - caret_right_margin` gutter
-/// on the right (both already sized for an `icon_1x` glyph).
-const VALUE_CHEVRON_GAP: i32 = 2;
-
-/// The edit-mode chip: room left of the value for the chevron glyph and a
-/// margin, padding past the right chevron, and inset from the row's edges.
-const EDIT_CHIP_CHEVRON_ROOM: i32 = 11;
-const EDIT_CHIP_PAD: i32 = 3;
-const EDIT_CHIP_INSET: i32 = 2;
-
-/// A single line's rendered pixel width in `font` -- duplicated from
-/// `menu.rs`'s private `text_width` (same small-private-helper rationale
-/// that function's own doc comment gives; this module has no reason to
-/// depend on `menu.rs` beyond the `draw_row` primitive it already uses).
-#[allow(clippy::cast_possible_wrap)]
-fn value_text_width(font: &FontRenderer, text: &str) -> i32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width as i32)
-}
 
 /// A field row's kind. `Action`/`Readonly` collapsing Uma's `Info` and
 /// `Disabled` kinds into one variant IS the finding the field-list ruling
@@ -109,7 +81,7 @@ pub enum FieldKind {
 /// model's own ladder, never by the widget (design §2: "clamp vs wrap is
 /// not a widget concept"). A clamped ladder reports `prev: false` at its
 /// low end; a wrapping ladder reports both `true` always. The widget only
-/// renders this (a dead side's chevron draws in [`palette::DIVIDER`]) and
+/// renders this (a dead side's chevron is faint) and
 /// gates on it (a dead side's Left/Right is a no-op, no callback call).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepBounds {
@@ -126,51 +98,19 @@ pub enum Step {
     Next,
 }
 
-/// Which face a row's trailing value uses. A closed two-variant enum, not
-/// a stored [`FontRenderer`]: [`FieldRow`] must stay `Clone + PartialEq`
-/// like its siblings `ListItem`/`MenuItem`, and the capability asked for
-/// is exactly one override, for the device page's `ADDRESS` row (which
-/// measures over budget at [`ValueFont::Normal`] — device-page design
-/// §3.6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ValueFont {
-    /// [`font::value`] (`helvR12`). The default.
-    Normal,
-    /// [`font::label`] (`helvB08`) — the small face a dense value (e.g.
-    /// a Bluetooth address) needs to fit its column.
-    Small,
-    /// [`font::username`] (`helvR10`) -- bead `pico-link-ryw.12.4`'s
-    /// imported-preset band rows' last-resort width degrade (Uma's
-    /// design, `ryw12-3-ux.md` sec 4: "then band values in
-    /// `font::username`"), one size down from [`Self::Normal`] but not as
-    /// small/bold as [`Self::Small`] (which is styled for a *label*, not
-    /// a dense numeric value row).
-    Compact,
-}
-
-impl ValueFont {
-    fn font(self) -> FontRenderer {
-        match self {
-            ValueFont::Normal => font::value(),
-            ValueFont::Small => font::label(),
-            ValueFont::Compact => font::username(),
-        }
-    }
-}
-
 /// A single field-list row. Display-only, like `ListItem`/`MenuItem` —
 /// builders mirror their conventions exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldRow {
     pub label: String,
     kind: FieldKind,
-    /// Overrides the derived label color (`Action` ->
-    /// [`palette::TEXT_PRIMARY`], `Readonly` -> [`palette::TEXT_SECONDARY`])
-    /// — e.g. the red "Forget this device" row.
-    label_color: Option<Rgb565>,
+    /// Colours the label by meaning, e.g. [`Tone::Err`] on "Forget this
+    /// device". `None` is the ordinary ink for the row's kind and focus.
+    label_tone: Option<Tone>,
     value: Option<String>,
-    value_color: Rgb565,
-    value_font: ValueFont,
+    value_tone: Tone,
+    /// Starts the value at the smaller face -- see [`Self::with_compact_value`].
+    compact_value: bool,
     leading: Option<char>,
     /// Bead `pico-link-ryw.12.4`: an imported effect's row (the effects
     /// list, the device-page effect picker) draws a padlock right after
@@ -190,10 +130,10 @@ impl FieldRow {
         Self {
             label: label.into(),
             kind,
-            label_color: None,
+            label_tone: None,
             value: None,
-            value_color: palette::TEXT_PRIMARY,
-            value_font: ValueFont::Normal,
+            value_tone: Tone::Primary,
+            compact_value: false,
             leading: None,
             locked: false,
             verb: None,
@@ -232,13 +172,13 @@ impl FieldRow {
     /// screen's own row-content tests; the two cannot share a name.
     #[must_use]
     pub fn value_row(label: impl Into<String>, text: impl Into<String>, bounds: StepBounds) -> Self {
-        Self::new(label, FieldKind::Value(bounds)).with_value(text, palette::TEXT_PRIMARY)
+        Self::new(label, FieldKind::Value(bounds)).with_value(text, Tone::Primary)
     }
 
     #[must_use]
-    pub fn with_value(mut self, text: impl Into<String>, color: Rgb565) -> Self {
+    pub fn with_value(mut self, text: impl Into<String>, tone: Tone) -> Self {
         self.value = Some(text.into());
-        self.value_color = color;
+        self.value_tone = tone;
         self
     }
 
@@ -253,29 +193,19 @@ impl FieldRow {
         self
     }
 
-    /// Draws this row's trailing value in [`ValueFont::Small`] instead of
-    /// the default [`ValueFont::Normal`] — see [`ValueFont`]'s doc
-    /// comment.
-    #[must_use]
-    pub fn with_small_value(mut self) -> Self {
-        self.value_font = ValueFont::Small;
-        self
-    }
-
-    /// Draws this row's trailing value in [`ValueFont::Compact`] --
-    /// bead `pico-link-ryw.12.4`'s last-resort band-row width degrade
-    /// (see [`ValueFont::Compact`]'s doc comment).
+    /// Starts this row's value at the smaller face (it steps down further
+    /// by itself if the label would not fit beside it) -- the imported
+    /// effect's dense band rows.
     #[must_use]
     pub fn with_compact_value(mut self) -> Self {
-        self.value_font = ValueFont::Compact;
+        self.compact_value = true;
         self
     }
 
     /// Marks this row as an imported/locked effect -- draws a padlock
     /// right after the label, ellipsis-truncating the label first rather
     /// than letting the padlock (or a trailing value) clip. See
-    /// [`Self::locked`]'s doc comment and `menu::draw_row`'s `locked`
-    /// branch.
+    /// [`Self::locked`]'s doc comment.
     #[must_use]
     pub fn with_lock(mut self) -> Self {
         self.locked = true;
@@ -293,8 +223,8 @@ impl FieldRow {
     }
 
     #[must_use]
-    pub fn with_label_color(mut self, color: Rgb565) -> Self {
-        self.label_color = Some(color);
+    pub fn with_label_tone(mut self, tone: Tone) -> Self {
+        self.label_tone = Some(tone);
         self
     }
 
@@ -329,11 +259,10 @@ impl FieldRow {
         self.key
     }
 
-    fn resolved_label_color(&self) -> Rgb565 {
-        self.label_color.unwrap_or(match self.kind {
-            FieldKind::Action | FieldKind::Value(_) => palette::TEXT_PRIMARY,
-            FieldKind::Readonly => palette::TEXT_SECONDARY,
-        })
+    /// Whether this row opens a deeper screen, which is what its chevron
+    /// says: an `Action` row whose verb is `open`, unless destructive.
+    fn opens(&self) -> bool {
+        self.kind == FieldKind::Action && matches!(self.verb, None | Some(Verb::Open)) && self.label_tone != Some(Tone::Err)
     }
 }
 
@@ -346,6 +275,7 @@ type OnActivateKey = Box<dyn Fn(ListItemKey) -> Action>;
 
 /// A focusable, scrolling field list — see the module doc for the shape
 /// this fills relative to `MenuList`/`VerticalList`.
+#[allow(clippy::struct_excessive_bools)] // independent state flags.
 pub struct FieldList {
     rows: Vec<FieldRow>,
     selected: usize,
@@ -356,7 +286,8 @@ pub struct FieldList {
     /// reconciliation runs in `render`, never `on_intent`.
     top_index: Cell<usize>,
     focused: bool,
-    style: RowStyle,
+    /// Reserves the check gutter -- see [`Self::with_leading_gutter`].
+    gutter: bool,
     on_activate_index: Option<OnActivateIndex>,
     /// A live-model-backed alternative to [`Self::on_activate_index`] --
     /// invoked with the selected row's [`ListItemKey`] rather than its
@@ -387,7 +318,7 @@ impl FieldList {
             selected: 0,
             top_index: Cell::new(0),
             focused: false,
-            style: RowStyle::FIELD,
+            gutter: false,
             on_activate_index: None,
             on_activate_key: None,
             on_step: None,
@@ -519,12 +450,11 @@ impl FieldList {
         self
     }
 
-    /// Switches this list's row style to [`RowStyle::FIELD_GUTTERED`],
-    /// reserving the leading glyph gutter for the pickers'
-    /// current-choice check.
+    /// Reserves the leading glyph gutter for the pickers' current-choice
+    /// check, on every row so labels align.
     #[must_use]
     pub fn with_leading_gutter(mut self) -> Self {
-        self.style = RowStyle::FIELD_GUTTERED;
+        self.gutter = true;
         self
     }
 
@@ -591,15 +521,22 @@ impl FieldList {
 }
 
 impl FieldList {
-    /// The row height and the index of the row at the top of `area`.
-    fn viewport(&self, area: Rectangle) -> (u32, usize) {
-        let height = row_height(&self.style, &font::value());
-        let visible_rows = (area.size.height / height).max(1) as usize;
-        (height, reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.rows.len()))
+    /// How many whole rows `area` shows, and the index of the top one.
+    fn viewport(&self, area: Rectangle) -> (usize, usize) {
+        let visible = (area.size.height.saturating_sub(FIRST_ROW_INSET) / FIELD_PITCH).max(1) as usize;
+        (visible, reconcile_top_index(self.top_index.get(), self.selected, visible, self.rows.len()))
+    }
+
+    /// The scroll indicator's 2 px track beside `visible` rows.
+    fn scroll_track(area: Rectangle, visible: usize) -> Rectangle {
+        let first = row_slot(area, FIELD_PITCH, 0);
+        let right = area.top_left.x + area.size.width as i32;
+        Rectangle::new(Point::new(right - 5, first.top_left.y), Size::new(2, visible as u32 * FIELD_PITCH))
     }
 
     /// Everything drawn in the slot showing row `index` (blank past the
-    /// last row). `verb`/`key` are excluded: neither is a pixel.
+    /// last row). `verb` is folded only as the chevron it decides, `key`
+    /// not at all: neither is otherwise a pixel.
     fn row_paint_key(&self, base: PaintKey, index: usize) -> PaintKey {
         let Some(row) = self.rows.get(index) else {
             return base.fold(0);
@@ -616,14 +553,11 @@ impl FieldList {
         if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
             key = key.fold(u64::from(bounds.prev)).fold(u64::from(bounds.next)).fold(u64::from(self.editing));
         }
-        key.fold_color(row.resolved_label_color())
+        key.fold(u64::from(row.opens()))
+            .fold(row.label_tone.map_or(0, |tone| tone as u64 + 1))
             .fold_opt_str(row.value.as_deref())
-            .fold_color(row.value_color)
-            .fold(match row.value_font {
-                ValueFont::Normal => 0,
-                ValueFont::Small => 1,
-                ValueFont::Compact => 2,
-            })
+            .fold(row.value_tone as u64)
+            .fold(u64::from(row.compact_value))
             .fold(match row.leading {
                 Some(c) => u64::from(u32::from(c)) + 1,
                 None => 0,
@@ -631,136 +565,47 @@ impl FieldList {
             .fold(u64::from(row.locked))
     }
 
-    /// [`Widget::render`], on a canvas already clipped to `area`.
-    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
-        // Every row's LABEL shares one font regardless of that row's own
-        // trailing-value font override -- `row_height` is therefore
-        // computed once, from that shared label font, so every row in
-        // the list is the same height (field-list ruling §3.4/§7.6: the
-        // height is style-and-font derived, never hardcoded).
-        let label_font = font::value();
-        let (height, top) = self.viewport(area);
-        self.top_index.set(top);
-
-        for (index, row) in self.rows.iter().enumerate() {
-            if index < top {
-                continue;
-            }
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            let row_top = area.top_left.y + ((index - top) as u32 * height) as i32;
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            if row_top >= area.top_left.y + area.size.height as i32 {
-                break;
-            }
-            let row_rect = Rectangle::new(Point::new(area.top_left.x, row_top), Size::new(area.size.width, height));
-            // A row neither draws outside its slot (its paint region) nor
-            // at all when no damaged row crosses it.
-            if !clipped.needs(row_rect) {
-                continue;
-            }
-            clipped.with_clip(row_rect, |clipped| self.render_row(clipped, row_rect, index, row, &label_font))?;
+    fn row_to_draw<'a>(&self, index: usize, row: &'a FieldRow) -> Row<'a> {
+        let end = match row.kind {
+            FieldKind::Value(bounds) => RowEnd::Edit { prev: bounds.prev, next: bounds.next, editing: self.editing },
+            _ if row.opens() => RowEnd::Nav,
+            _ => RowEnd::Plain,
+        };
+        Row {
+            label_tone: row.label_tone,
+            value: row.value.as_deref().map(|text| (text, row.value_tone)),
+            compact_value: row.compact_value,
+            end,
+            dim: row.kind == FieldKind::Readonly,
+            selected: self.focused && index == self.selected,
+            gutter: self.gutter,
+            leading: row.leading,
+            locked: row.locked,
+            ..Row::new(&row.label)
         }
-
-        Ok(())
     }
 
-    fn render_row(&self, clipped: &mut Canvas<'_>, row_rect: Rectangle, index: usize, row: &FieldRow, label_font: &FontRenderer) -> Result<(), Infallible> {
-        let selected = self.focused && index == self.selected;
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) {
+        let (visible, top) = self.viewport(area);
+        self.top_index.set(top);
 
-        let value_font_owned = row.value_font.font();
-        let trailing = RowTrailing {
-            value: row.value.as_deref().map(|text| RowValue { text, color: row.value_color, font: &value_font_owned }),
-            // The caret is drawn only while `selected` (`draw_row`'s
-            // own gate) -- reserving it unconditionally for every
-            // `Action` row is what makes "gaining focus never moves
-            // the value" hold, since `RowStyle::FIELD`'s
-            // `caret_right_margin` already puts the caret in its own
-            // gutter right of the value column.
-            caret: row.kind == FieldKind::Action,
-        };
-
-        draw_row(
-            clipped,
-            row_rect,
-            &self.style,
-            &row.label,
-            row.resolved_label_color(),
-            label_font,
-            row.leading,
-            &trailing,
-            selected,
-            row.locked,
-        )?;
-
-        // Value-row chevrons -- drawn on the FOCUSED value row only
-        // (design §2), flanking the value text; a dead side draws in
-        // `palette::DIVIDER` rather than being omitted, so the row's
-        // shape doesn't shift depending on which sides are live.
-        // Never drawn for an unfocused/unselected `Value` row (which
-        // renders identically to `Readonly`, just bright -- see
-        // `FieldRow::resolved_label_color`) or any non-`Value` row.
-        // Never a caret either -- `trailing.caret` above is gated on
-        // `FieldKind::Action` alone, so a `Value` row never reaches
-        // `draw_row`'s caret branch.
-        if let (true, FieldKind::Value(bounds)) = (selected, row.kind) {
-            let value_text = row.value.as_deref().unwrap_or_default();
-            let row_center_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            let value_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.value_right_margin;
-            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-            let caret_right_edge = row_rect.top_left.x + row_rect.size.width as i32 - self.style.caret_right_margin;
-            let value_left_edge = value_right_edge - value_text_width(&value_font_owned, value_text);
-
-            let chevron_font = font::icon_1x();
-            // Edit mode: a solid chip behind chevrons and value, so the
-            // row the knob is changing cannot be mistaken for a merely
-            // focused one.
-            if self.editing {
-                let chip_left = value_left_edge - VALUE_CHEVRON_GAP - EDIT_CHIP_CHEVRON_ROOM;
-                let chip_right = caret_right_edge + EDIT_CHIP_PAD;
-                #[allow(clippy::cast_sign_loss)]
-                let chip = Rectangle::new(
-                    Point::new(chip_left, row_rect.top_left.y + EDIT_CHIP_INSET),
-                    Size::new((chip_right - chip_left).max(0) as u32, row_rect.size.height.saturating_sub(2 * EDIT_CHIP_INSET as u32)),
-                );
-                RoundedRectangle::with_equal_corners(chip, Size::new_equal(CHIP_CORNER_RADIUS))
-                    .into_styled(PrimitiveStyle::with_fill(palette::BRAND))
-                    .draw(clipped)?;
-                let _ = value_font_owned.render_aligned(
-                    value_text,
-                    Point::new(value_right_edge, row_center_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Right,
-                    FontColor::Transparent(palette::TEXT_PRIMARY),
-                    clipped,
-                );
+        for (slot, (index, row)) in self.rows.iter().enumerate().skip(top).take(visible).enumerate() {
+            let rect = row_slot(area, FIELD_PITCH, slot);
+            // A row neither draws outside its slot (its paint region) nor
+            // at all when no damaged row crosses it.
+            if clipped.needs(rect) {
+                clipped.with_clip(rect, |c| draw_row(c, rect, &self.row_to_draw(index, row)));
             }
-            let mut prev_buf = [0_u8; 4];
-            let prev_str: &str = icon::CARET_LEFT.encode_utf8(&mut prev_buf);
-            let prev_color = if bounds.prev { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-            let _ = chevron_font.render_aligned(
-                prev_str,
-                Point::new(value_left_edge - VALUE_CHEVRON_GAP, row_center_y),
-                VerticalPosition::Center,
-                HorizontalAlignment::Right,
-                FontColor::Transparent(prev_color),
-                clipped,
-            );
-
-            let mut next_buf = [0_u8; 4];
-            let next_str: &str = icon::CARET_RIGHT.encode_utf8(&mut next_buf);
-            let next_color = if bounds.next { palette::TEXT_PRIMARY } else { palette::DIVIDER };
-            let _ = chevron_font.render_aligned(
-                next_str,
-                Point::new(caret_right_edge, row_center_y),
-                VerticalPosition::Center,
-                HorizontalAlignment::Right,
-                FontColor::Transparent(next_color),
-                clipped,
-            );
         }
 
-        Ok(())
+        let len = self.rows.len();
+        if len > visible {
+            let track = Self::scroll_track(area, visible);
+            let thumb = track.size.height * visible as u32 / len as u32;
+            let thumb_top = track.size.height * top as u32 / len as u32;
+            theme::draw_scroll_indicator(clipped, track, thumb_top, thumb);
+        }
     }
 }
 
@@ -875,31 +720,26 @@ impl Widget for FieldList {
     // comment), `paint_plan` below must therefore NOT fold time either --
     // it doesn't.
 
-    /// One region per row *slot* of the viewport (blank slots included, so
-    /// the regions cover `area`), keyed by what is drawn there: a focus move
-    /// damages the two rows involved, a value change one row, a scroll every
-    /// row. The row style is the plan's identity.
-    #[allow(clippy::cast_sign_loss)] // RowStyle's fields are small non-negative layout constants.
+    /// One region per row *slot* of the viewport (blank slots included),
+    /// keyed by what is drawn there, plus one for the scroll indicator: a
+    /// focus move damages the two rows involved, a value change one row, a
+    /// scroll every row.
     fn paint_plan(&self, area: Rectangle, _ctx: &RenderCtx) -> PaintPlan {
-        let (height, top) = self.viewport(area);
-        let style = PaintKey::of(FIELD_PAINT_KEY_SEED)
-            .fold(self.style.left_margin as u64)
-            .fold(self.style.value_right_margin as u64)
-            .fold(self.style.caret_right_margin as u64)
-            .fold(self.style.leading_gutter as u64)
-            .fold(self.style.vertical_padding as u64);
-        let mut plan = PaintPlan::new(area);
-        for slot in 0..area.size.height.div_ceil(height) {
-            #[allow(clippy::cast_possible_wrap)]
-            let slot_top = area.top_left.y + (slot * height) as i32;
-            let rect = Rectangle::new(Point::new(area.top_left.x, slot_top), Size::new(area.size.width, height));
-            plan.push(rect, self.row_paint_key(style, top + slot as usize));
+        let (visible, top) = self.viewport(area);
+        let base = PaintKey::of(FIELD_PAINT_KEY_SEED).fold(u64::from(self.gutter));
+        let mut plan = PaintPlan::new(area).with_identity(u64::from(self.gutter));
+        for slot in 0..visible {
+            plan.push(row_slot(area, FIELD_PITCH, slot), self.row_paint_key(base, top + slot));
         }
+        let len = self.rows.len();
+        let scroll = if len > visible { base.fold(top as u64).fold(len as u64) } else { base };
+        plan.push(Self::scroll_track(area, visible), scroll);
         plan
     }
 
     fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
+        target.with_clip(area, |clipped| self.render_clipped(area, clipped));
+        Ok(())
     }
 }
 
@@ -908,6 +748,8 @@ mod tests {
     use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
+    use alloc::vec;
+    use embedded_graphics::prelude::RgbColor;
 
     const PLAN_AREA: Rectangle = Rectangle::new(Point::new(0, 16), Size::new(206, 224));
 
@@ -919,30 +761,48 @@ mod tests {
         (0..n).map(|i| FieldRow::action(alloc::format!("row-{i}"))).collect()
     }
 
-    // --- metrics (field-list ruling §5, tests 3/4; 1/2/5 live in menu.rs
-    // next to `RowStyle` itself) ---
+    // --- geometry (the mock's: 29 px pitch from y 30) ---
 
     #[test]
-    fn peek_invariant_a_row_below_the_fold_always_shows_a_sliver() {
-        // Device page: 224px content minus a 12px top gutter = 212px
-        // available. `visible_rows * field_row_height` must be strictly
-        // less than that, so an 8th row always peeks rather than landing
-        // exactly on the edge with no hint it exists.
-        let height = row_height(&RowStyle::FIELD, &font::value());
-        let available = 224 - 12;
-        let visible_rows = available / height as i32;
-        assert!(
-            (visible_rows * height as i32) < available,
-            "the device page's row budget must leave a scroll peek, not land exactly on the fold"
-        );
+    fn rows_are_29_apart_from_y_30_and_seven_fit_under_the_status_line() {
+        let area = Rectangle::new(Point::new(0, 24), Size::new(206, 216));
+        assert_eq!(row_slot(area, FIELD_PITCH, 0).top_left.y, 30);
+        assert_eq!(row_slot(area, FIELD_PITCH, 6).top_left.y, 204);
+        assert_eq!(FieldList::new(rows(9)).viewport(area), (7, 0));
     }
 
     #[test]
-    fn tier_one_seven_rows_fit_without_scrolling() {
-        let height = row_height(&RowStyle::FIELD, &font::value());
-        let available = 224 - 12;
-        let visible_rows = available / height as i32;
-        assert!(visible_rows >= 7, "Tier 1's 7 rows must be fully visible without scrolling");
+    fn the_scroll_indicator_shows_only_when_rows_do_not_fit() {
+        let area = Rectangle::new(Point::new(0, 24), Size::new(206, 216));
+        let track_lit = |n: usize| {
+            let mut fb = FrameBuffer565::new(206, 240);
+            let list = FieldList::new(rows(n));
+            Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
+            fb.pixel(Point::new(201, 40)) != fb.pixel(Point::new(2, 40))
+        };
+        assert!(!track_lit(7));
+        assert!(track_lit(8));
+    }
+
+    #[test]
+    fn a_focus_move_changes_two_rows_and_not_the_scroll_indicator() {
+        let area = Rectangle::new(Point::new(0, 24), Size::new(206, 216));
+        let mut list = FieldList::new(rows(9)).with_focused(true);
+        let before = list.paint_plan(area, &test_ctx());
+        list.on_intent(NavIntent::JumpBy(4));
+        let mut damaged = Vec::new();
+        list.paint_plan(area, &test_ctx()).changes_since(&before, |r| damaged.push((r.top_left.y, r.size.height)));
+        damaged.sort_unstable();
+        damaged.dedup();
+        assert_eq!(damaged, [(30, 29), (146, 29)]);
+    }
+
+    #[test]
+    fn only_a_row_that_opens_a_screen_gets_a_chevron() {
+        assert!(FieldRow::action("Effect").opens());
+        assert!(!FieldRow::action("Album art").with_verb(Verb::Select).opens());
+        assert!(!FieldRow::action("Forget").with_label_tone(Tone::Err).opens());
+        assert!(!FieldRow::readonly("Address").opens());
     }
 
     // --- behaviour ---
@@ -955,7 +815,7 @@ mod tests {
 
     #[test]
     fn a_on_a_readonly_row_is_a_noop_even_with_a_callback_that_would_panic() {
-        let mut list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", palette::TEXT_SECONDARY)])
+        let mut list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary)])
             .on_activate_index(|_| panic!("a readonly row must never invoke the activation callback"));
         list.on_focus(FocusEvent::Gained);
         let action = list.on_focus(FocusEvent::Activated);
@@ -964,7 +824,7 @@ mod tests {
 
     #[test]
     fn a_on_an_action_row_invokes_the_callback() {
-        let mut list = FieldList::new(vec![FieldRow::action("CODEC").with_value("LDAC", palette::TEXT_PRIMARY)])
+        let mut list = FieldList::new(vec![FieldRow::action("CODEC").with_value("LDAC", Tone::Primary)])
             .on_activate_index(|index| {
                 assert_eq!(index, 0);
                 Action::PopView
@@ -996,7 +856,7 @@ mod tests {
         // the label itself uses TEXT_PRIMARY too, so this case instead
         // proves the caret specifically via the focused/unfocused delta
         // below).
-        let action_row = || vec![FieldRow::action("CODEC").with_value("LDAC", palette::TEXT_PRIMARY)];
+        let action_row = || vec![FieldRow::action("CODEC").with_value("LDAC", Tone::Primary)];
 
         let unfocused = FieldList::new(action_row());
         let mut fb_unfocused = FrameBuffer565::new(220, 100);
@@ -1016,50 +876,20 @@ mod tests {
         // `is_focusable`/`on_focus`; here we additionally confirm
         // `activation()` reports `None`, the structural half of "never a
         // caret".
-        let mut readonly_list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", palette::TEXT_SECONDARY)]);
+        let mut readonly_list = FieldList::new(vec![FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary)]);
         readonly_list.on_focus(FocusEvent::Gained);
         assert_eq!(readonly_list.activation(), None);
     }
 
     #[test]
     fn a_value_is_drawn_on_an_unfocused_row() {
-        let list = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_SUCCESS)]);
+        let list = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", Tone::Ok)]);
         let mut fb = FrameBuffer565::new(220, 100);
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
         Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
 
-        let any_value_ink = fb.pixels().any(|p| p.1 == palette::STATUS_SUCCESS);
+        let any_value_ink = fb.pixels().any(|p| p.1.g() > p.1.r() + 12);
         assert!(any_value_ink, "a trailing value must be visible even when the row is not focused");
-    }
-
-    #[test]
-    fn small_value_font_measures_narrower_than_normal_for_the_address_string() {
-        let address = "94:DB:56:54:7C:F2"; // 17 characters
-        let normal_width = font::value()
-            .get_rendered_dimensions_aligned(
-                address,
-                Point::zero(),
-                u8g2_fonts::types::VerticalPosition::Top,
-                u8g2_fonts::types::HorizontalAlignment::Left,
-            )
-            .unwrap()
-            .unwrap()
-            .size
-            .width;
-        let small_width = font::label()
-            .get_rendered_dimensions_aligned(
-                address,
-                Point::zero(),
-                u8g2_fonts::types::VerticalPosition::Top,
-                u8g2_fonts::types::HorizontalAlignment::Left,
-            )
-            .unwrap()
-            .unwrap()
-            .size
-            .width;
-        assert!(small_width < normal_width, "ValueFont::Small must measure narrower than Normal for the address string");
-        // Content width budget: R - L = 194 - 12 = 182px.
-        assert!(small_width <= 182, "the address value must fit inside the R - L = 182px content budget at the small font");
     }
 
     #[test]
@@ -1131,19 +961,17 @@ mod tests {
 
     #[test]
     fn paint_key_changes_when_a_rows_value_or_value_color_changes() {
-        let a = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_SUCCESS)]);
-        let b = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Idle", palette::STATUS_SUCCESS)]);
-        let c = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", palette::STATUS_ERROR)]);
+        let a = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", Tone::Ok)]);
+        let b = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Idle", Tone::Ok)]);
+        let c = FieldList::new(vec![FieldRow::readonly("A2DP").with_value("Streaming", Tone::Err)]);
         assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
         assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), c.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
     #[test]
-    fn paint_key_changes_when_the_value_font_changes() {
-        let a = FieldList::new(vec![FieldRow::readonly("ADDRESS").with_value("94:DB:56:54:7C:F2", palette::TEXT_PRIMARY)]);
-        let b = FieldList::new(vec![
-            FieldRow::readonly("ADDRESS").with_value("94:DB:56:54:7C:F2", palette::TEXT_PRIMARY).with_small_value(),
-        ]);
+    fn paint_key_changes_when_the_value_face_changes() {
+        let a = FieldList::new(vec![FieldRow::readonly("Band").with_value("19999.5", Tone::Primary)]);
+        let b = FieldList::new(vec![FieldRow::readonly("Band").with_value("19999.5", Tone::Primary).with_compact_value()]);
         assert_ne!(a.paint_plan(PLAN_AREA, &test_ctx()), b.paint_plan(PLAN_AREA, &test_ctx()));
     }
 
@@ -1225,8 +1053,8 @@ mod tests {
     #[test]
     fn left_right_on_action_and_readonly_rows_are_noops() {
         let mut list = FieldList::new(vec![
-            FieldRow::action("CODEC").with_value("LDAC", palette::TEXT_PRIMARY),
-            FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", palette::TEXT_SECONDARY),
+            FieldRow::action("CODEC").with_value("LDAC", Tone::Primary),
+            FieldRow::readonly("SAMPLE RATE").with_value("48 kHz", Tone::Secondary),
         ])
         .on_step(|_, _| panic!("a non-Value row must never invoke the step callback"));
         list.on_focus(FocusEvent::Gained);
@@ -1249,7 +1077,7 @@ mod tests {
     }
 
     #[test]
-    fn chevrons_only_on_focused_value_row_and_dead_side_is_divider() {
+    fn chevrons_only_on_focused_value_row_and_a_dead_side_is_faint() {
         let area = Rectangle::new(Point::new(0, 0), Size::new(220, 100));
 
         let unfocused = FieldList::new(vec![FieldRow::value_row("CUSHION", "3 dB", StepBounds { prev: true, next: true })]);
@@ -1271,8 +1099,7 @@ mod tests {
         let focused_pixels: Vec<_> = fb_focused.pixels().map(|p| p.1).collect();
         assert_ne!(unfocused_pixels, focused_pixels, "focusing a Value row must draw the chevrons");
 
-        // A dead left side draws DIVIDER-colored ink somewhere it wasn't
-        // present when both sides were live.
+        // A dead left side draws its chevron faintly.
         let mut dead_left = FieldList::new(vec![FieldRow::value_row("MIN", "0 dB", StepBounds { prev: false, next: true })])
             .with_focused(true)
             .with_selected(0);

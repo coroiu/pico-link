@@ -74,9 +74,9 @@ pub struct ConfirmView {
 
 impl ConfirmView {
     /// `rows` becomes the wrapped [`MenuList`]'s items verbatim — build
-    /// them with [`MenuItem::with_label_color`]/[`MenuItem::
+    /// them with [`MenuItem::with_label_tone`]/[`MenuItem::
     /// with_trailing_label`] as needed (e.g. a destructive row in
-    /// [`palette::STATUS_ERROR`]).
+    /// [`super::theme::Tone::Err`]).
     #[must_use]
     pub fn new(headline: impl Into<String>, rows: Vec<MenuItem>) -> Self {
         Self { headline: headline.into(), subline: None, list: MenuList::new(rows) }
@@ -177,6 +177,7 @@ mod tests {
     use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
+    use embedded_graphics::prelude::RgbColor;
     use crate::render::theme::palette;
 
     fn test_ctx() -> RenderCtx {
@@ -184,7 +185,7 @@ mod tests {
     }
 
     fn rows() -> Vec<MenuItem> {
-        vec![MenuItem::new("Cancel"), MenuItem::new("Clear everything").with_label_color(palette::STATUS_ERROR)]
+        vec![MenuItem::new("Cancel"), MenuItem::new("Clear everything").with_label_tone(crate::render::theme::Tone::Err)]
     }
 
     #[test]
@@ -237,7 +238,7 @@ mod tests {
 
         let any_headline_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
         assert!(any_headline_ink, "the headline should have drawn something in the default text color");
-        let any_destructive_ink = fb.pixels().any(|p| p.1 == palette::STATUS_ERROR);
+        let any_destructive_ink = fb.pixels().any(|p| p.1.r() > p.1.g() * 2 / 3 + 4);
         assert!(any_destructive_ink, "the destructive row's custom label color should be visible");
     }
 
@@ -249,7 +250,8 @@ mod tests {
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
         Canvas::flat(&mut fb, |c| view.render(area, &test_ctx(), c)).unwrap();
 
-        let any_selection_ink = fb.pixels().any(|p| p.1 == palette::SURFACE_ELEVATED);
+        let ground = fb.pixel(Point::zero());
+        let any_selection_ink = (0..206).any(|y| fb.pixel(Point::new(12, y)) != ground);
         assert!(any_selection_ink, "the single Back row must still render (and be selected)");
     }
 }

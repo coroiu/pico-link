@@ -19,8 +19,9 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
+use crate::render::text::{face, Role};
+use crate::render::theme::Tone;
 use crate::dsp::preset::{nearest_q_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, Preamp, Q_TABLE};
 use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
@@ -467,7 +468,7 @@ fn format_preamp_exact(preamp_cdb: i16) -> String {
 /// How far the locked editor's band-row VALUE text has to degrade to fit
 /// [`BAND_ROW_VALUE_BUDGET_PX`] -- Uma's design sec 4's ladder: "drop
 /// `dB` on band rows ... then drop `Hz`, then band values in
-/// `font::username`. Never ellipsise a number." Computed ONCE per
+/// a smaller face. Never ellipsise a number." Computed ONCE per
 /// [`locked_editor_rows`] call (not per row -- every band row shares one
 /// font/budget), from the worst-case string the design names: `"10 HS
 /// 19999.5 Hz -29.99 dB Q 65.00"`'s VALUE half, `"19999.5 Hz -29.99 dB Q
@@ -476,46 +477,35 @@ fn format_preamp_exact(preamp_cdb: i16) -> String {
 /// probe's `19999.5`, `GAIN_DB_MAX` `30` minus a hair, `Q_MAX` `65`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BandRowDegrade {
-    /// `"19999.5 Hz -29.99 dB Q 65.00"` at [`font::value`].
+    /// `"19999.5 Hz -29.99 dB Q 65.00"` at `Role::Body`.
     Full,
-    /// `"19999.5 Hz -29.99 Q 65.00"` at [`font::value`] (dropped `dB`).
+    /// `"19999.5 Hz -29.99 Q 65.00"` at `Role::Body` (dropped `dB`).
     NoDb,
-    /// `"19999.5 -29.99 Q 65.00"` at [`font::value`] (dropped `Hz` too).
+    /// `"19999.5 -29.99 Q 65.00"` at `Role::Body` (dropped `Hz` too).
     NoDbNoHz,
-    /// [`Self::NoDbNoHz`]'s text, but at [`ValueFont::Compact`]
-    /// ([`font::username`]) -- the last resort, when even the shortest
+    /// [`Self::NoDbNoHz`]'s text, but at the compact value face
+    /// (`Role::Small`, stepping down by itself) -- the last resort, when even the shortest
     /// text doesn't fit at the normal face.
     NoDbNoHzCompact,
 }
 
-/// The pixel budget a locked band row's VALUE text must fit inside, at
-/// [`font::value`] before any degrade -- Uma's design sec 4: "Ruby must
-/// measure worst case ... within ~182px."
-const BAND_ROW_VALUE_BUDGET_PX: i32 = 182;
-
-/// A single line's rendered pixel width in `font` -- same small private
-/// measuring helper `menu.rs`/`fields.rs` each keep their own copy of
-/// (see either's doc comment for why this isn't shared: each is a small
-/// leaf helper with no other reason to depend on a sibling view module).
-#[allow(clippy::cast_possible_wrap)]
-fn measure_text_width(font: &FontRenderer, text: &str) -> i32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width as i32)
-}
+/// The pixel budget a locked band row's VALUE text must fit inside before
+/// any degrade: the narrow panel's row less its "10 HS" label (Uma's design
+/// sec 4: "Ruby must measure worst case").
+const BAND_ROW_VALUE_BUDGET_PX: i32 = 124;
 
 fn band_row_degrade() -> BandRowDegrade {
-    let value_font = font::value();
+    let width = |text| i32::try_from(face(Role::Body).width(text)).unwrap_or(i32::MAX);
     let full = "19999.5 Hz -29.99 dB Q 65.00";
-    if measure_text_width(&value_font, full) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(full) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::Full;
     }
     let no_db = "19999.5 Hz -29.99 Q 65.00";
-    if measure_text_width(&value_font, no_db) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(no_db) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::NoDb;
     }
     let no_db_no_hz = "19999.5 -29.99 Q 65.00";
-    if measure_text_width(&value_font, no_db_no_hz) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(no_db_no_hz) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::NoDbNoHz;
     }
     BandRowDegrade::NoDbNoHzCompact
@@ -544,7 +534,7 @@ fn locked_editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     // A foreign preset (a blob this build cannot represent) is read-only
     // throughout.
     let mut rows = vec![if state.draft.foreign {
-        FieldRow::readonly("CROSSFEED").with_value(crossfeed_word(state.draft.crossfeed), palette::TEXT_SECONDARY).with_key(ROW_CROSSFEED)
+        FieldRow::readonly("CROSSFEED").with_value(crossfeed_word(state.draft.crossfeed), Tone::Secondary).with_key(ROW_CROSSFEED)
     } else {
         FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED)
     }];
@@ -553,12 +543,12 @@ fn locked_editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
         Preamp::Explicit(v) => v,
         Preamp::Auto => 0, // structurally unreachable for a locked preset -- import always sets Explicit (ryw.12.2's `to_preset`).
     };
-    rows.push(FieldRow::readonly("PREAMP").with_value(format_preamp_exact(preamp_cdb), palette::TEXT_SECONDARY).with_key(ROW_PREAMP));
+    rows.push(FieldRow::readonly("PREAMP").with_value(format_preamp_exact(preamp_cdb), Tone::Secondary).with_key(ROW_PREAMP));
 
     let degrade = band_row_degrade();
     for (i, band) in state.draft.bands.iter().enumerate() {
         let mut row = FieldRow::readonly(locked_band_label(i, band.kind))
-            .with_value(format_band_value(band, degrade), palette::TEXT_SECONDARY)
+            .with_value(format_band_value(band, degrade), Tone::Secondary)
             .with_key(locked_band_row_key(i));
         if degrade == BandRowDegrade::NoDbNoHzCompact {
             row = row.with_compact_value();
@@ -1218,7 +1208,7 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
         .iter()
         .map(|(id, preset)| {
             let count = usage_count(model, id);
-            let mut row = FieldRow::action(preset.name.clone()).with_value(usage_label(count), palette::TEXT_SECONDARY).with_key(effect_row_key(id));
+            let mut row = FieldRow::action(preset.name.clone()).with_value(usage_label(count), Tone::Secondary).with_key(effect_row_key(id));
             if connected_preset_id == Some(id) {
                 row = row.with_leading_glyph(crate::render::theme::icon::CHECK);
             }
@@ -1232,7 +1222,7 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
     if presets.len() < MAX_EFFECTS {
         rows.push(FieldRow::action("New effect").with_key(NEW_EFFECT_ROW_KEY));
     } else {
-        rows.push(FieldRow::readonly("New effect").with_value("full", palette::TEXT_SECONDARY).with_key(NEW_EFFECT_ROW_KEY));
+        rows.push(FieldRow::readonly("New effect").with_value("full", Tone::Secondary).with_key(NEW_EFFECT_ROW_KEY));
     }
     rows
 }
@@ -1397,7 +1387,7 @@ fn build_delete_confirm_screen(id: u16, name: &str, usage: usize, commands: Rc<R
         1 => String::from("1 device will lose this effect."),
         n => format!("{n} devices will lose this effect."),
     };
-    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Delete").with_label_color(palette::STATUS_ERROR)];
+    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Delete").with_label_tone(Tone::Err)];
     let view = ConfirmView::new(headline, rows).with_subline(subline).on_activate_index(Verb::Select, move |index| {
         if index == 1 {
             commands.borrow_mut().push_back(Command::DeletePreset { preset_id: id });
@@ -1947,14 +1937,13 @@ mod tests {
     #[test]
     fn band_row_degrade_measures_a_real_font_and_picks_a_fitting_level() {
         // Bead `pico-link-ryw.12.4`: actually measuring the worst-case
-        // string against `helvR12` (Uma's design sec 4's own instruction:
-        // "Ruby must measure worst case ... within ~182px") shows even
-        // `NoDb` doesn't fit -- the panel needs `NoDbNoHz`. This is a
+        // string shows not even the shortest text fits beside the label at
+        // the normal face. This is a
         // regression net on the MEASUREMENT, not an assumption: if a
         // future font/budget change moves the answer, this test documents
         // what it moved to rather than silently drifting. Every digit
         // still survives at every level -- see the test above.
-        assert_eq!(band_row_degrade(), BandRowDegrade::NoDbNoHz);
+        assert_eq!(band_row_degrade(), BandRowDegrade::NoDbNoHzCompact);
     }
 
     // --- Headless screenshots, at zoom ---

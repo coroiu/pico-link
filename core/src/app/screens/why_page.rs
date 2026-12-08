@@ -9,8 +9,8 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::palette;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{BtModel, FaultGlyphClass, FaultKey, FaultSeverity, FaultValue, ModelHandle, ScreenId};
@@ -120,22 +120,23 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
             FaultGlyphClass::Neutral => '#',
         };
         let color = match key.severity() {
-            FaultSeverity::Audible => palette::STATUS_ERROR,
-            FaultSeverity::Concealed => palette::STATUS_WARNING,
+            FaultSeverity::Audible => Tone::Err,
+            FaultSeverity::Concealed => Tone::Warn,
         };
         // Line 1: glyph, name, TOTAL count -- "no saturation here, show
         // the real number", unlike Home's own `x99+` cap.
         rows.push(
             FieldRow::readonly(format!("{glyph_char} {}", key.name()))
-                .with_label_color(color)
+                .with_label_tone(color)
                 .with_value(format!("x{}", entry.count), color)
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
-        // Line 2: relative times only, `TEXT_SECONDARY` (readonly's default
-        // label color -- no override needed).
+        // Line 2: relative times only, in secondary ink (a readonly row's
+        // default would be too faint to read).
         rows.push(
             FieldRow::readonly(format!("last {} . first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
+                .with_label_tone(Tone::Secondary)
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
@@ -145,11 +146,11 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         // (`None`) until `pl_usb_supply_q8()` exists") -- absent, never
         // faked.
         for &line in voice_fault_explanation(key) {
-            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
+            rows.push(FieldRow::readonly(line).with_label_tone(Tone::Secondary).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
         }
         if let Some(text) = fault_consequence_text(key, entry.value) {
-            rows.push(FieldRow::readonly(text).with_key(ListItemKey::from_u64(next_key)));
+            rows.push(FieldRow::readonly(text).with_label_tone(Tone::Secondary).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
         }
     }
@@ -338,6 +339,7 @@ mod tests {
     use core::time::Duration;
 
     use super::*;
+    use crate::render::theme::palette;
 
     // --- `why?` page ---
 
