@@ -120,6 +120,8 @@ static const uint8_t FIX_PRESET[86] = {[0] = 0x01, 0x01, 0x00, 0x03, 0xaa, 0xbb,
 static const uint8_t FIX_SETTINGS[6] = {0x01, 0x02, 0x3c, 0x00, 0xec, 0xdc}; // PL:S:0 Dim, 60s
 static const uint8_t FIX_U8[4] = {0x01, 0x02, 0x7c, 0x0e};                   // PL:S:2 floor=2
 
+static const uint8_t FIX_NEXT_ID[5] = {0x01, 0x05, 0x00, 0x59, 0x04};          // PL:S:3 next_id=5
+
 #define TAG(kind, i) pl_persist_tag((kind), (i))
 #define PUT(kind, i, bytes) fake_store(NULL, TAG(kind, i), (bytes), sizeof(bytes))
 
@@ -219,6 +221,49 @@ static void unknown_preset_version_is_kept(void) {
     assert_tag_is(TAG(PL_PERSIST_KIND_PRESET, 1), shorter, sizeof(shorter));
 }
 
+// pico-link-ujgd: a preset saved before any device must survive a reboot.
+static void preset_saved_before_any_device_survives_reboot(void) {
+    pl_persist_init();
+    assert(pl_persist_boot_status() == PL_PERSIST_STATUS_FIRST_BOOT);
+    assert(pl_persist_preset_boot_status() == PL_PERSIST_STATUS_FIRST_BOOT);
+
+    const uint8_t blob[3] = {1, 2, 3};
+    pl_persist_request_save_preset(1, 3, blob);
+    pl_persist_execute_pending_save_preset_write();
+    const uint8_t schema = 1;
+    assert_tag_is(TAG(PL_PERSIST_KIND_MARKER, 0), &schema, 1);
+
+    // Reboot: drop the RAM state, keep flash.
+    memset(s_preset_slots, 0, sizeof(s_preset_slots));
+    s_next_preset_id = 1;
+    pl_persist_init();
+    assert(pl_persist_boot_preset_count() == 1);
+    assert(pl_persist_preset_next_id() == 2);
+}
+
+// pico-link-ujgd: what shipped firmware left behind -- presets, no marker.
+static void markerless_presets_are_recovered(void) {
+    const uint8_t foreign[5] = {2, 0x02, 0x00, 7, 7};
+    PUT(PL_PERSIST_KIND_PRESET, 0, FIX_PRESET);
+    PUT(PL_PERSIST_KIND_PRESET, 1, foreign);
+    PUT(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_PRESET_NEXT_ID, FIX_NEXT_ID);
+    fake_tag_t before[FAKE_TAGS];
+    memcpy(before, s_flash, sizeof(s_flash));
+
+    pl_persist_init();
+    assert(memcmp(before, s_flash, sizeof(s_flash)) == 0);
+    assert(pl_persist_boot_status() == PL_PERSIST_STATUS_FIRST_BOOT);
+    assert(pl_persist_boot_preset_count() == 1);
+    assert(pl_persist_preset_next_id() == 5);
+
+    const uint8_t blob[3] = {1, 2, 3};
+    pl_persist_request_save_preset(5, 3, blob);
+    pl_persist_execute_pending_save_preset_write();
+    assert_tag_is(TAG(PL_PERSIST_KIND_PRESET, 0), FIX_PRESET, sizeof(FIX_PRESET));
+    assert_tag_is(TAG(PL_PERSIST_KIND_PRESET, 1), foreign, sizeof(foreign));
+    assert(fake_find(TAG(PL_PERSIST_KIND_PRESET, 2)));
+}
+
 static void run(const char *name, void (*scenario)(void)) {
     fflush(stdout);
     pid_t pid = fork(); // fresh persist.c statics per scenario
@@ -241,5 +286,7 @@ int main(void) {
     run("downgrade from schema 2 preserves everything", downgrade_from_schema_2);
     run("older schema with no migration is preserved", unmigratable_older_schema);
     run("unknown preset version is kept", unknown_preset_version_is_kept);
+    run("preset saved before any device survives reboot", preset_saved_before_any_device_survives_reboot);
+    run("marker-less presets are recovered", markerless_presets_are_recovered);
     return 0;
 }
