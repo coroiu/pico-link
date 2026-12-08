@@ -3,9 +3,9 @@ use alloc::vec::Vec;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
-use super::Paint;
+use super::{blend_over, paint_pixel, widen, Filled, Paint, Shape, Stroked, FULL};
 use crate::render::art_layer::ArtPixels;
-use crate::render::backdrop::{is_key, Backdrop, Compositor, Lift, KEY_FIELD, THUMB_SIDE};
+use crate::render::backdrop::{is_key, unkey, Backdrop, Compositor, Lift, KEY_FIELD, THUMB_SIDE};
 use crate::render::canvas::Canvas;
 use crate::render::damage::Damage;
 use crate::render::framebuffer::FrameBuffer565;
@@ -187,4 +187,121 @@ fn the_backdrops_thumbnail_can_be_drawn_on_the_same_canvas() {
     c.image565(rect(2, 0, THUMB_SIDE, THUMB_SIDE), thumbnail, 0);
     assert_eq!(fb.as_raw_u16()[2], 0x07E0);
     assert_eq!(fb.as_raw_u16()[1], 0);
+}
+
+// The oracle: coverage sampled per pixel over the whole rect, as the painters
+// did before corner tables and straight sides (bead pico-link-isko.24).
+
+#[test]
+fn tabulated_coverage_equals_sampling_every_pixel() {
+    // Every radius to past the table's limit, over sizes 1..=64 on each axis.
+    let sizes = (1..=64u32).flat_map(|n| [(n, n), (n, 65 - n)]);
+    for (w, h) in sizes {
+        let size = Size::new(w, h);
+        for radius in 0..=17 * 16u16 {
+            let outer = Shape::new(size, radius);
+            let filled = Filled::new(size, radius);
+            // Radii the size clamps to the same shape need no second pass.
+            if radius > 0 && Shape::new(size, radius - 1).r == outer.r {
+                break;
+            }
+            let widths: &[u16] = if radius % 32 == 0 { &WIDTHS } else { &[16] };
+            let strokes: Vec<_> = widths.iter().map(|&width| (width, Stroked::new(size, radius, width))).collect();
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    assert_eq!(filled.at(x, y), outer.coverage(x, y, None), "fill {w}x{h} r{radius} at {x},{y}");
+                    for (width, stroke) in &strokes {
+                        let want = outer.coverage(x, y, Some(&outer.inset(i32::from(*width))));
+                        assert_eq!(stroke.at(x, y), want, "stroke {w}x{h} r{radius} w{width} at {x},{y}");
+                        let skipped = stroke.hollow(y).is_some_and(|(from, to)| x >= from && x < to);
+                        assert!(!skipped || want == 0, "skipped {w}x{h} r{radius} w{width} at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1 to 3 px in 1/16 steps, plus none, thicker than a table and thicker than
+/// the shape.
+const WIDTHS: [u16; 38] = {
+    let mut all = [0; 38];
+    let mut i = 0;
+    while i < 33 {
+        all[i] = 16 + i as u16;
+        i += 1;
+    }
+    all[33] = 0;
+    all[34] = 1;
+    all[35] = 160;
+    all[36] = 272;
+    all[37] = 1024;
+    all
+};
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Fill(Paint),
+    Stroke(u16),
+    Image,
+}
+
+fn oracle(c: &mut Canvas<'_>, r: Rectangle, radius: u16, kind: Kind, px: &[u16]) {
+    let outer = Shape::new(r.size, radius);
+    c.for_pixels(r, |_| None, |comp, slot, at, local| {
+        let (x, y) = (at.x as u32, at.y as u32);
+        match kind {
+            Kind::Fill(paint) => paint_pixel(comp, slot, x, y, paint, outer.coverage(local.x, local.y, None)),
+            Kind::Stroke(width) => {
+                let coverage = outer.coverage(local.x, local.y, Some(&outer.inset(i32::from(width))));
+                paint_pixel(comp, slot, x, y, Paint::Ink(INK), coverage);
+            }
+            Kind::Image => {
+                let source = unkey(px[(local.y * r.size.width as i32 + local.x) as usize]);
+                let coverage = outer.coverage(local.x, local.y, None);
+                if coverage == FULL {
+                    *slot = source;
+                } else if coverage != 0 {
+                    blend_over(comp, slot, x, y, widen(source), (coverage * 255 / FULL) as u8);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn painted_shapes_equal_the_per_pixel_ones_wherever_clipped() {
+    let mut bands = Damage::from(rect(0, 3, W, 5));
+    bands.push(rect(7, 30, 50, 9));
+    bands.push(rect(60, 52, W, 20));
+    let clips = [Damage::from(whole()), bands, Damage::from(rect(11, 9, 3, 41))];
+    let places = [(4, 4, 60, 40), (-7, -5, 33, 29), (70, 40, 48, 48), (1, 2, 5, 3), (20, 10, 1, 1), (-20, 20, 140, 36), (200, 0, 20, 20)];
+    let mut kinds = alloc::vec![Kind::Image, Kind::Fill(Paint::Ink(INK)), Kind::Fill(Paint::Lift(Lift::Panel))];
+    kinds.extend([8, 16, 18, 24, 40, 48].map(Kind::Stroke));
+    for backdrop in backdrops() {
+        let comp = Compositor { backdrop: &backdrop, art: None };
+        for clip in &clips {
+            for (x, y, w, h) in places {
+                let r = rect(x, y, w, h);
+                let px: Vec<u16> = (0..w * h).map(|i| (i * 131) as u16).collect();
+                for radius in [0, 16, 24, 40, 96, 128, 152, 160, 192, 256, 288, 640] {
+                    for &kind in &kinds {
+                        let paint = |new: bool| {
+                            let mut fb = FrameBuffer565::new(W, H);
+                            Canvas::new(&mut fb, &comp).clear(whole());
+                            let c = &mut Canvas::banded(&mut fb, &comp, clip);
+                            match kind {
+                                _ if !new => oracle(c, r, radius, kind, &px),
+                                Kind::Fill(p) => c.fill_rrect(r, radius, p),
+                                Kind::Stroke(width) => c.stroke_rrect(r, radius, width, INK),
+                                Kind::Image => c.image565(r, &px, radius),
+                            }
+                            fb.as_raw_u16().to_vec()
+                        };
+                        assert_eq!(paint(true), paint(false), "{kind:?} at {x},{y} {w}x{h} r{radius}");
+                    }
+                }
+            }
+        }
+    }
 }

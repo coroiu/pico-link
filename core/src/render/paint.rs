@@ -72,6 +72,121 @@ impl Shape {
     }
 }
 
+/// The widest corner, in px, that [`Corner`] can tabulate.
+const MAX_CORNER: i32 = 16;
+const TABLE: usize = MAX_CORNER as usize + 1;
+
+/// The distance in pixels of `at` from the nearer end of a run of `len`.
+fn fold(at: i32, len: i32) -> i32 {
+    at.min(len - 1 - at)
+}
+
+/// The coverage of one corner quadrant, computed once per paint call and
+/// mirrored to the other three: the sample grid is symmetric within a pixel.
+struct Corner([[u8; TABLE]; TABLE]);
+
+impl Corner {
+    /// Entries `0..side` in both axes.
+    fn new(shape: &Shape, hole: Option<&Shape>, side: i32) -> Self {
+        let mut table = [[0; TABLE]; TABLE];
+        for (v, row) in (0..side).zip(table.iter_mut()) {
+            for (u, slot) in (0..side).zip(row.iter_mut()) {
+                #[allow(clippy::cast_possible_truncation)] // at most FULL.
+                let n = shape.coverage(u, v, hole) as u8;
+                *slot = n;
+            }
+        }
+        Self(table)
+    }
+
+    fn get(&self, u: i32, v: i32) -> u32 {
+        u32::from(self.0[v as usize][u as usize])
+    }
+}
+
+/// The coverage of every pixel of a filled rounded rectangle.
+struct Filled {
+    shape: Shape,
+    w: i32,
+    h: i32,
+    /// Side of the corner squares, in px; only they are partly covered.
+    corner: i32,
+    /// `None` for a corner too large to tabulate.
+    table: Option<Corner>,
+}
+
+impl Filled {
+    fn new(size: Size, radius_16: u16) -> Self {
+        let shape = Shape::new(size, radius_16);
+        let corner = (shape.r + 15) / 16;
+        let table = (corner <= MAX_CORNER).then(|| Corner::new(&shape, None, corner));
+        Self { shape, w: size.width as i32, h: size.height as i32, corner, table }
+    }
+
+    fn at(&self, x: i32, y: i32) -> u32 {
+        let (u, v) = (fold(x, self.w), fold(y, self.h));
+        if u >= self.corner || v >= self.corner {
+            return FULL;
+        }
+        match &self.table {
+            Some(table) => table.get(u, v),
+            None => self.shape.coverage(x, y, None),
+        }
+    }
+}
+
+/// The coverage of every pixel of a stroked rounded rectangle.
+struct Stroked {
+    outer: Shape,
+    hole: Shape,
+    w: i32,
+    h: i32,
+    /// Side of the corner squares, in px.
+    edge: i32,
+    /// Rows or columns of a straight side that the stroke reaches.
+    thick: i32,
+    /// Entries `0..edge` are the corner; entry `edge` is the straight side,
+    /// whose pixels are all alike along its length. `None` when too large to
+    /// tabulate, or when the width puts samples exactly on the hole's edge,
+    /// which is half open and so does not mirror.
+    table: Option<Corner>,
+}
+
+impl Stroked {
+    fn new(size: Size, radius_16: u16, width_16: u16) -> Self {
+        let width = i32::from(width_16);
+        let outer = Shape::new(size, radius_16);
+        let hole = outer.inset(width);
+        let edge = (outer.r.max(width) + 15) / 16;
+        // Samples sit at 2, 6, 10 and 14 sixteenths of a pixel.
+        let mirrors = width % 4 != 2;
+        let table = (edge <= MAX_CORNER && mirrors).then(|| Corner::new(&outer, Some(&hole), edge + 1));
+        Self { outer, hole, w: size.width as i32, h: size.height as i32, edge, thick: (width + 15) / 16, table }
+    }
+
+    fn at(&self, x: i32, y: i32) -> u32 {
+        match &self.table {
+            Some(table) => table.get(fold(x, self.w).min(self.edge), fold(y, self.h).min(self.edge)),
+            None => self.outer.coverage(x, y, Some(&self.hole)),
+        }
+    }
+
+    /// The columns of row `y` that the stroke cannot reach.
+    fn hollow(&self, y: i32) -> Option<(i32, i32)> {
+        let v = fold(y, self.h);
+        let inset = if v >= self.edge {
+            // Beside a straight side only the stroke itself is covered.
+            if self.table.is_some() { self.thick } else { self.edge }
+        } else if self.table.is_some() && v >= self.thick {
+            // Below the top (or above the bottom) side, between the corners.
+            self.edge
+        } else {
+            return None;
+        };
+        Some((inset, self.w - inset))
+    }
+}
+
 /// The 8-bit colour of an RGB565 value, by bit replication.
 fn widen(v: u16) -> Rgb8 {
     let (r, g, b) = (v >> 11, (v >> 5) & 0x3F, v & 0x1F);
@@ -138,10 +253,14 @@ impl Canvas<'_> {
     }
 
     /// Calls `f` for every clipped pixel of `r` with its slot and its position
-    /// inside `r`. With `edge`, rows further than `edge` from the top and
-    /// bottom visit only the columns within `edge` of the sides.
-    fn for_pixels(&mut self, r: Rectangle, edge: Option<i32>, mut f: impl FnMut(&Compositor<'_>, &mut u16, Point, Point)) {
-        let (w, h) = (r.size.width as i32, r.size.height as i32);
+    /// inside `r`. `hollow` gives, for a row inside `r`, a half-open range of
+    /// its columns to skip.
+    fn for_pixels(
+        &mut self,
+        r: Rectangle,
+        hollow: impl Fn(i32) -> Option<(i32, i32)>,
+        mut f: impl FnMut(&Compositor<'_>, &mut u16, Point, Point),
+    ) {
         let stride = self.fb.width() as usize;
         let comp = self.comp;
         let clip = self.clip;
@@ -151,13 +270,13 @@ impl Canvas<'_> {
             let Some(last) = area.bottom_right() else { continue };
             for y in area.top_left.y..=last.y {
                 let ly = y - r.top_left.y;
-                let hollow = edge.filter(|&e| ly >= e && ly < h - e);
+                let skip = hollow(ly);
                 let mut x = area.top_left.x;
                 while x <= last.x {
                     let lx = x - r.top_left.x;
-                    if let Some(e) = hollow {
-                        if lx >= e && lx < w - e {
-                            x = r.top_left.x + w - e;
+                    if let Some((from, to)) = skip {
+                        if lx >= from && lx < to {
+                            x = r.top_left.x + to;
                             continue;
                         }
                     }
@@ -171,25 +290,24 @@ impl Canvas<'_> {
 
     /// Fills the rounded rectangle `r` (`radius_16` in 1/16 px).
     pub fn fill_rrect(&mut self, r: Rectangle, radius_16: u16, paint: Paint) {
-        let shape = Shape::new(r.size, radius_16);
-        let corner = (shape.r + 15) / 16;
-        let (w, h) = (r.size.width as i32, r.size.height as i32);
-        self.for_pixels(r, None, |comp, slot, at, local| {
-            let in_corner = (local.x < corner || local.x >= w - corner) && (local.y < corner || local.y >= h - corner);
-            let coverage = if in_corner { shape.coverage(local.x, local.y, None) } else { FULL };
-            paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, coverage);
+        if !self.needs(r) {
+            return;
+        }
+        let shape = Filled::new(r.size, radius_16);
+        self.for_pixels(r, |_| None, |comp, slot, at, local| {
+            paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, shape.at(local.x, local.y));
         });
     }
 
     /// Strokes the inside edge of the rounded rectangle `r`, `width_16` (1/16
     /// px) wide.
     pub fn stroke_rrect(&mut self, r: Rectangle, radius_16: u16, width_16: u16, ink: Ink) {
-        let outer = Shape::new(r.size, radius_16);
-        let hole = outer.inset(i32::from(width_16));
-        let edge = (outer.r.max(i32::from(width_16)) + 15) / 16;
-        self.for_pixels(r, Some(edge), |comp, slot, at, local| {
-            let coverage = outer.coverage(local.x, local.y, Some(&hole));
-            paint_pixel(comp, slot, at.x as u32, at.y as u32, Paint::Ink(ink), coverage);
+        if !self.needs(r) {
+            return;
+        }
+        let shape = Stroked::new(r.size, radius_16, width_16);
+        self.for_pixels(r, |y| shape.hollow(y), |comp, slot, at, local| {
+            paint_pixel(comp, slot, at.x as u32, at.y as u32, Paint::Ink(ink), shape.at(local.x, local.y));
         });
     }
 
@@ -213,16 +331,14 @@ impl Canvas<'_> {
     /// Draws an `r.size` image of row-major RGB565 pixels with rounded
     /// corners. Does nothing if `px` is not exactly that size.
     pub fn image565(&mut self, r: Rectangle, px: &[u16], radius_16: u16) {
-        let (w, h) = (r.size.width as i32, r.size.height as i32);
-        if px.len() != r.size.width as usize * r.size.height as usize {
+        let w = r.size.width as i32;
+        if px.len() != r.size.width as usize * r.size.height as usize || !self.needs(r) {
             return;
         }
-        let shape = Shape::new(r.size, radius_16);
-        let corner = (shape.r + 15) / 16;
-        self.for_pixels(r, None, |comp, slot, at, local| {
+        let shape = Filled::new(r.size, radius_16);
+        self.for_pixels(r, |_| None, |comp, slot, at, local| {
             let source = unkey(px[(local.y * w + local.x) as usize]);
-            let in_corner = (local.x < corner || local.x >= w - corner) && (local.y < corner || local.y >= h - corner);
-            let coverage = if in_corner { shape.coverage(local.x, local.y, None) } else { FULL };
+            let coverage = shape.at(local.x, local.y);
             if coverage == FULL {
                 *slot = source;
             } else if coverage != 0 {
