@@ -18,7 +18,8 @@ use crate::platform::Instant;
 use crate::render::Verb;
 
 use super::test_support::{connect_link, ready_presets, upsert, DGX_ADDR};
-use super::{App, Command, DeviceEntry, Event, FaultKey, VoiceState};
+use super::model::MAX_PAIRED_DEVICES;
+use super::{App, Command, ConnectFailureReason, DeviceEntry, Event, FaultKey, VoiceState};
 
 const OTHER_ADDR: [u8; 6] = [3; 6];
 
@@ -328,4 +329,41 @@ fn home_volume_voice_why_page_and_menu() {
         press(&mut app, &[Back, Back]);
         assert!(app.on_home_status_face());
     }
+}
+
+#[test]
+fn forget_picker_when_the_list_is_full() {
+    let mut app = fixture(true);
+    for i in 10..10 + u8::try_from(MAX_PAIRED_DEVICES).expect("small") {
+        app.handle_event(upsert([i; 6], "Cans", u32::from(i)));
+    }
+    open_menu(&mut app, 0);
+    press(&mut app, &[KnobCw; 16]); // Pair new headphones
+    press(&mut app, &[Select]);
+    assert_eq!(app.navigator.depth(), 3, "at the cap: choose one to forget");
+    press(&mut app, &[KnobCw, Select]);
+    assert_eq!(app.navigator.depth(), 4, "then confirm");
+    drain(&mut app);
+    press(&mut app, &[KnobCw, Select]);
+    assert!(format!("{:?}", drain(&mut app)).contains("Forget"));
+}
+
+#[test]
+fn wizard_rescan_and_retry() {
+    let mut app = App::new(320, 240);
+    app.set_knob_only_input(true);
+    open_menu(&mut app, 0);
+    press(&mut app, &[Select]); // Pair new headphones
+    app.handle_event(Event::DiscoveryStateChanged { scanning: false });
+    app.render();
+    drain(&mut app);
+    press(&mut app, &[Select]);
+    assert!(format!("{:?}", drain(&mut app)).contains("Scan"), "nothing found: A scans again");
+
+    let seq = app.seed_connect_attempt_for_test([4; 6]);
+    app.handle_event(Event::ConnectFailed { addr: [4; 6], reason: ConnectFailureReason::Timeout, seq });
+    app.render();
+    drain(&mut app);
+    press(&mut app, &[ShortcutX]);
+    assert!(format!("{:?}", drain(&mut app)).contains("Connect"), "failed: X retries");
 }
