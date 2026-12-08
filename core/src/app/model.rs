@@ -432,6 +432,9 @@ pub struct BtModel {
     /// wizard's failure copy / `Settings kept` success line must describe
     /// the attempt as it began. Overwritten by the next attempt.
     pub repair_attempt: bool,
+    /// The last step reported by the connect attempt that last failed, for
+    /// the wizard's stepper. `None` if it reported none.
+    pub failed_step: Option<ConnectStep>,
     /// Monotonic counter bumped once per [`crate::app::radio_actions::connect`]
     /// call -- the wire's `attempt_seq` (design sec 13.4). Never reset, for
     /// the same "tell a stale attempt from a fresh one" reason

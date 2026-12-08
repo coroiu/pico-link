@@ -43,7 +43,6 @@ use core::convert::Infallible;
 
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
 use crate::app::{
     cancel_connect, cancel_scan, connect, scan_list_view, signal_bar_level, start_scan, truncate_device_name, Command, ConnectFailureReason, ConnectInitiator,
@@ -53,13 +52,17 @@ use crate::app::{
 use crate::input::NavIntent;
 
 use super::canvas::Canvas;
+use super::chrome;
 use super::ctx::RenderCtx;
-use super::list::{name_top_offset, ListItem, ListItemKey, VerticalList};
+use super::list::{ListItem, ListItemKey, VerticalList};
 use super::message::MessageView;
 use super::paint_key::{PaintKey, PaintPlan};
 use super::rail::ButtonLabel;
+use super::paint::Paint;
 use super::screen::Screen;
-use super::theme::{font, palette};
+use super::text::{face, Anchor, Role};
+use super::theme::ink::{self, Ink};
+use super::theme::palette;
 use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
 /// The wizard screen's fixed title -- also doubles as this crate's only
@@ -101,44 +104,27 @@ pub fn build_wizard_screen_titled(
 // records use the exact same bar thresholds -- see that function's doc
 // comment for the rest of this history.
 
-/// The headline/subline pair for one of the five named failure causes
-/// (design section 9's table). Not `pub`: only [`PairingWizardView::render`]
-/// needs this.
-/// Headline/subline text, kept short enough to fit one line at
-/// `font::name()`/`font::username()` size within the wizard's content
-/// width (240px screen minus the 34px button rail -- see
-/// `chrome::RAIL_WIDTH` -- leaves ~206px, not the full 240px `MessageView`'s
-/// own doc-comment example assumes). `MessageView` has no wrapping/
-/// truncation of its own (unlike `VerticalList`'s row labels), so this is
-/// a real, screenshot-caught constraint on the copy itself, not a
-/// stylistic choice -- see this bead's completion report.
+/// The two lines for one of the named failure causes: what happened, then
+/// what to do about it.
 ///
 /// `repair`: the attempt started against a keyless record
 /// ([`crate::app::BtModel::repair_attempt`]), where the likely remedy for a
 /// timeout or refusal is pairing mode, not a stale key on the headphones.
-fn failure_text(reason: ConnectFailureReason, repair: bool) -> (&'static str, &'static str) {
+/// `step` is where the attempt stopped, if C reported one.
+fn failure_text(reason: ConnectFailureReason, repair: bool, step: Option<ConnectStep>) -> (&'static str, &'static str) {
     match reason {
-        ConnectFailureReason::Timeout if repair => ("No response", "On and in pairing mode?"),
-        ConnectFailureReason::Rejected if repair => ("Pairing refused", "Put in pairing mode first"),
-        ConnectFailureReason::Timeout => ("No response", "On and in range?"),
-        ConnectFailureReason::Rejected => ("Pairing refused", "Remove dongle from paired list"),
-        ConnectFailureReason::NoA2dpSink => ("Can't play audio", "Doesn't support audio"),
-        ConnectFailureReason::NeedsPin => ("Needs a PIN", "Can't enter a PIN code"),
-        ConnectFailureReason::RadioError => ("Bluetooth error", "Try again"),
+        ConnectFailureReason::Timeout if repair => ("The headphones did not respond.", "Check they are on and in pairing mode."),
+        ConnectFailureReason::Timeout => ("The headphones did not respond.", "Check they are on and in range."),
+        ConnectFailureReason::Rejected if step == Some(ConnectStep::SettingUpAudio) => {
+            ("The headphones refused the audio link.", "Put them back in pairing mode and try again.")
+        }
+        ConnectFailureReason::Rejected if repair => ("The headphones refused to pair.", "Put them in pairing mode first."),
+        ConnectFailureReason::Rejected => ("The headphones refused to pair.", "Remove Pico Link from their paired list."),
+        ConnectFailureReason::NoA2dpSink => ("This device can't play audio.", "Pick a pair of headphones or a speaker."),
+        ConnectFailureReason::NeedsPin => ("These headphones need a PIN.", "Pico Link can't enter a PIN code."),
+        ConnectFailureReason::RadioError => ("Bluetooth reported an error.", "Try again."),
     }
 }
-
-/// Top padding (px) before phase 4's first step line -- same value as
-/// `message::MESSAGE_TOP_PADDING`, kept as a private local constant rather
-/// than importing that one since the two are only *coincidentally* equal,
-/// not conceptually the same budget.
-const STEPS_TOP_PADDING: i32 = 20;
-/// Vertical spacing (px) between phase 4's four step lines.
-const STEP_ROW_HEIGHT: i32 = 26;
-
-/// Vertical gap (px) between the last connect-step line and the elapsed-
-/// time readout below it.
-const ELAPSED_GAP: i32 = 12;
 
 /// Refresh cadence for phase 4's elapsed-time readout -- see
 /// [`PairingWizardView::redraw_after`]. Coarse on purpose: the readout
@@ -148,78 +134,109 @@ const ELAPSED_GAP: i32 = 12;
 /// module) can assert against the real value instead of duplicating it.
 pub(crate) const ELAPSED_REDRAW_INTERVAL: core::time::Duration = core::time::Duration::from_millis(250);
 
-/// Draws phase 4 (connecting): all four named sub-steps
-/// ([`ConnectStep::all`]'s fixed order), each colored by whether it's
-/// already completed (`TEXT_SECONDARY`), the one currently in progress
-/// (`BRAND_BRIGHT`), or not yet reached (`DIVIDER`) -- naming *every* step
-/// (not just the current one) is what lets the user see how far the
-/// attempt has gotten, per design section 9's "each step fails
-/// differently; naming the current one tells the user *and us* where it
-/// stalled" -- plus, below them, an elapsed-seconds readout
-/// (`RenderCtx`/`WizardPhase::Connecting::started`'s first real consumer,
-/// pico-link-znb.10 step 6): this is the "the screen isn't hung, it's
-/// still working" liveness signal payoff 1 of the frame-scoped clock ADR
-/// names, replacing a step list that could otherwise sit static and
-/// indistinguishable from a wedge for the several real seconds a connect
-/// attempt can take.
-fn render_connecting_steps(area: Rectangle, current: ConnectStep, elapsed: core::time::Duration, target: &mut Canvas<'_>) {
+// Connection-progress layout (`.planning/design/2026-12-08-field-impl.md`
+// section 7, mocks `a_connect`/`a_failed`). Baselines are panel rows.
+const NAME_Y: i32 = 82;
+const STEPPER_Y: i32 = 112;
+const STEPPER_H: u32 = 4;
+const STEPPER_GAP: i32 = 6;
+const STEPPER_INSET: i32 = 34;
+const STEP_LABEL_Y: i32 = 134;
+const STATUS_Y: i32 = 172;
+const STATUS_PITCH: i32 = 17;
+const DETAIL_PITCH: i32 = 16;
+const ELAPSED_Y: i32 = 214;
+/// Side margin of the centred text.
+const TEXT_MARGIN: u32 = 8;
+/// The mock's opacities for the status line and the failure's two lines.
+const STATUS_ALPHA: u8 = ink::percent(70);
+const CAUSE_ALPHA: u8 = ink::percent(85);
+const REMEDY_ALPHA: u8 = ink::percent(55);
+
+/// The stepper's captions, in [`ConnectStep::all`] order.
+const STEP_NAMES: [&str; 4] = ["Link", "Pair", "Audio", "Codec"];
+
+/// Where the stepper stands.
+#[derive(Clone, Copy)]
+enum Progress {
+    /// Nothing reached yet.
+    Waiting,
+    At(usize),
+    FailedAt(usize),
+    Done,
+}
+
+/// `step`'s segment. [`ConnectStep::Disconnecting`] comes before the first.
+fn step_index(step: ConnectStep) -> Option<usize> {
+    ConnectStep::all().iter().position(|&s| s == step)
+}
+
+/// One centred, wrapped block of text. Returns the baseline after it.
+fn draw_block(target: &mut Canvas<'_>, area: Rectangle, role: Role, text: &str, y: i32, pitch: i32, color: Ink) -> i32 {
+    let font = face(role);
     let center_x = area.top_left.x + area.size.width as i32 / 2;
-    let steps = ConnectStep::all();
-
-    // Bead pico-link-sfw6, design sec 3: `Disconnecting` is deliberately
-    // outside `ConnectStep::all()` (see that enum's doc comment) -- it's a
-    // virtual "step -1" shown as its own highlighted line, with the four
-    // normal steps below it all rendered not-yet-reached, rather than
-    // being spliced into the fixed four-element array. `row_offset` shifts
-    // every normal-step row down by one line to make room for it;
-    // `current_index` is signed (`isize`, not `usize`) so "step -1 is
-    // current" correctly leaves every real index (0..=3) `Greater` --
-    // not-yet-reached -- rather than wrapping to `usize::MAX` and reading
-    // every real step as already-completed.
-    let (current_index, row_offset): (isize, i32) = if current == ConnectStep::Disconnecting {
-        let y = area.top_left.y + STEPS_TOP_PADDING + name_top_offset();
-        let _ = font::name().render_aligned(
-            format!("- {}", ConnectStep::Disconnecting.label()).as_str(),
-            Point::new(center_x, y),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(palette::BRAND_BRIGHT),
-            target,
-        );
-        (-1, 1)
-    } else {
-        (steps.iter().position(|&s| s == current).unwrap_or(0) as isize, 0)
-    };
-
-    for (index, step) in steps.iter().enumerate() {
-        let (color, prefix) = match (index as isize).cmp(&current_index) {
-            core::cmp::Ordering::Less => (palette::TEXT_SECONDARY, "> "),
-            core::cmp::Ordering::Equal => (palette::BRAND_BRIGHT, "- "),
-            core::cmp::Ordering::Greater => (palette::DIVIDER, "  "),
-        };
-        let line = format!("{prefix}{}", step.label());
-        let y = area.top_left.y + STEPS_TOP_PADDING + name_top_offset() + (index as i32 + row_offset) * STEP_ROW_HEIGHT;
-        let _ = font::name().render_aligned(
-            line.as_str(),
-            Point::new(center_x, y),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(color),
-            target,
-        );
+    let mut y = y;
+    for line in font.wrap(text, area.size.width.saturating_sub(2 * TEXT_MARGIN), 2) {
+        font.draw(target, &line, Point::new(center_x, y), Anchor::CenterBaseline, color);
+        y += pitch;
     }
+    y
+}
 
-    let elapsed_y =
-        area.top_left.y + STEPS_TOP_PADDING + name_top_offset() + (steps.len() as i32 + row_offset) * STEP_ROW_HEIGHT + ELAPSED_GAP;
-    let elapsed_line = format!("{}s", elapsed.as_secs());
-    let _ = font::username().render_aligned(
-        elapsed_line.as_str(),
-        Point::new(center_x, elapsed_y),
-        VerticalPosition::Top,
-        HorizontalAlignment::Center,
-        FontColor::Transparent(palette::TEXT_SECONDARY),
-        target,
-    );
+/// The device name over the four-segment stepper.
+fn draw_progress(target: &mut Canvas<'_>, area: Rectangle, name: &str, progress: Progress) {
+    // `area` starts under the status line.
+    let top = area.top_left.y - chrome::TITLE_BAR_HEIGHT as i32;
+    let width = area.size.width as i32;
+
+    let font = face(Role::Display);
+    let name = font.ellipsize(name, area.size.width.saturating_sub(2 * TEXT_MARGIN));
+    let center = Point::new(area.top_left.x + width / 2, top + NAME_Y);
+    font.draw(target, &name, center, Anchor::CenterBaseline, ink::text(ink::PRIMARY));
+
+    let segment = (width - 2 * STEPPER_INSET - 3 * STEPPER_GAP) / 4;
+    let accent = target.accent();
+    for (index, caption) in STEP_NAMES.iter().enumerate() {
+        let x = area.top_left.x + STEPPER_INSET + index as i32 * (segment + STEPPER_GAP);
+        let (bar, label) = match progress {
+            Progress::At(current) if index == current => (ink::of(accent, ink::PRIMARY), ink::of(accent, ink::PRIMARY)),
+            Progress::FailedAt(current) if index == current => {
+                (ink::of(ink::ERR, ink::PRIMARY), ink::of(ink::ERR, ink::PRIMARY))
+            }
+            Progress::At(current) | Progress::FailedAt(current) if index < current => {
+                (ink::text(ink::PRIMARY), ink::text(STATUS_ALPHA))
+            }
+            Progress::Done => (ink::text(ink::PRIMARY), ink::text(STATUS_ALPHA)),
+            _ => (ink::text(ink::TRACK), ink::text(ink::OFF)),
+        };
+        let rect = Rectangle::new(Point::new(x, top + STEPPER_Y), Size::new(segment.max(0) as u32, STEPPER_H));
+        target.fill_rrect(rect, 2 * 16, Paint::Ink(bar));
+        let at = Point::new(x + segment / 2, top + STEP_LABEL_Y);
+        face(Role::Caption).draw(target, caption, at, Anchor::CenterBaseline, label);
+    }
+}
+
+/// The line or lines under the stepper: a `Meta` first line and an optional
+/// quieter second one.
+fn draw_status(target: &mut Canvas<'_>, area: Rectangle, first: &str, first_ink: Ink, second: Option<&str>) {
+    let top = area.top_left.y - chrome::TITLE_BAR_HEIGHT as i32;
+    let y = draw_block(target, area, Role::Meta, first, top + STATUS_Y, STATUS_PITCH, first_ink);
+    if let Some(second) = second {
+        // The mock sets the second line 18 rows under the first.
+        draw_block(target, area, Role::Small, second, y + 1, DETAIL_PITCH, ink::text(REMEDY_ALPHA));
+    }
+}
+
+/// Phase 4's status line, and the seconds spent once there is at least one:
+/// the sign that a slow attempt is still alive.
+fn draw_connecting(target: &mut Canvas<'_>, area: Rectangle, step: ConnectStep, elapsed: core::time::Duration) {
+    let status = format!("{}\u{2026}", step.label());
+    draw_status(target, area, &status, ink::text(STATUS_ALPHA), None);
+    if elapsed.as_secs() > 0 {
+        let top = area.top_left.y - chrome::TITLE_BAR_HEIGHT as i32;
+        let seconds = format!("{}s", elapsed.as_secs());
+        draw_block(target, area, Role::Caption, &seconds, top + ELAPSED_Y, DETAIL_PITCH, ink::text(ink::TERTIARY));
+    }
 }
 
 /// The single content widget on the wizard [`Screen`], covering all six
@@ -271,6 +288,18 @@ impl PairingWizardView {
         let new_list = build_scan_list(&current, &self.phase, &self.model, &self.commands, prev_key, prev_index);
         *self.list.borrow_mut() = new_list;
         *self.list_devices.borrow_mut() = current;
+    }
+
+    /// The remembered name of `addr`, else the scan's, else a plain noun.
+    fn device_name(&self, addr: Option<[u8; 6]>) -> String {
+        let model = self.model.borrow();
+        let named = |name: &String| !name.is_empty();
+        addr.and_then(|addr| {
+            let saved = model.paired.iter().filter(|d| d.addr == addr).map(|d| &d.name);
+            let found = model.discovered.iter().filter(|d| d.addr == addr).map(|d| &d.name);
+            saved.chain(found).find(|n| named(n)).cloned()
+        })
+        .unwrap_or_else(|| String::from("Headphones"))
     }
 }
 
@@ -527,6 +556,10 @@ impl Widget for PairingWizardView {
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
         let phase = self.phase.borrow().clone();
         let mut contribution = ChromeContribution { y: Some(ButtonLabel::Inert), ..ChromeContribution::default() };
+        if matches!(phase, WizardPhase::Connecting { .. } | WizardPhase::NotResponding { .. }) {
+            // B aborts the attempt here, not just leaves the screen.
+            contribution.back_verb = Some("cancel");
+        }
         match phase {
             WizardPhase::NothingFound
             | WizardPhase::Scanning { .. }
@@ -579,7 +612,7 @@ impl Widget for PairingWizardView {
     }
 
     /// Requests a periodic redraw while phase 4 (Connecting) is showing,
-    /// so its elapsed-seconds readout (see [`render_connecting_steps`])
+    /// so its elapsed-seconds readout (see [`draw_connecting`])
     /// actually advances instead of freezing at whatever value happened to
     /// be on screen when the last real event arrived. Every other phase
     /// has nothing time-driven to show, so this returns `None` -- see the
@@ -628,14 +661,7 @@ impl Widget for PairingWizardView {
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         let phase = self.phase.borrow().clone();
-        let repair = self.model.borrow().repair_attempt;
         match phase {
-            WizardPhase::RepairPrompt { .. } => {
-                MessageView::new("Put in pairing mode")
-                    .with_headline_color(palette::TEXT_PRIMARY)
-                    .with_subline("Then press A to pair")
-                    .render(area, ctx, target)?;
-            }
             WizardPhase::NothingFound => {
                 MessageView::new("No headphones found")
                     .with_headline_color(palette::STATUS_WARNING)
@@ -646,29 +672,48 @@ impl Widget for PairingWizardView {
                 self.sync_list();
                 self.list.borrow().render(area, ctx, target)?;
             }
-            WizardPhase::Connecting { step, started, .. } => {
-                render_connecting_steps(area, step, ctx.elapsed_since(started), target);
+            WizardPhase::RepairPrompt { addr } => {
+                draw_progress(target, area, &self.device_name(Some(addr)), Progress::Waiting);
+                let first = ink::text(CAUSE_ALPHA);
+                draw_status(target, area, "Put them in pairing mode.", first, Some("Then press A to pair."));
             }
-            WizardPhase::NotResponding { attempt, .. } => {
-                MessageView::new("Not responding")
-                    .with_headline_color(palette::STATUS_WARNING)
-                    .with_subline(format!("Still trying ({attempt})"))
-                    .render(area, ctx, target)?;
+            WizardPhase::Connecting { addr, step, started } => {
+                let progress = step_index(step).map_or(Progress::Waiting, Progress::At);
+                draw_progress(target, area, &self.device_name(Some(addr)), progress);
+                draw_connecting(target, area, step, ctx.elapsed_since(started));
+            }
+            WizardPhase::NotResponding { addr, attempt } => {
+                let step = self.model.borrow().attempt.and_then(|a| a.step).unwrap_or(ConnectStep::Connecting);
+                let progress = step_index(step).map_or(Progress::Waiting, Progress::At);
+                draw_progress(target, area, &self.device_name(Some(addr)), progress);
+                let warn = ink::of(ink::WARN, ink::PRIMARY);
+                let detail = format!("Still trying ({attempt})");
+                draw_status(target, area, "Not responding", warn, Some(&detail));
             }
             WizardPhase::Succeeded { degraded } => {
-                if degraded {
-                    MessageView::new("Connected")
-                        .with_headline_color(palette::STATUS_WARNING)
-                        .with_subline("Using a fallback codec")
-                        .render(area, ctx, target)?;
+                let (addr, repair) = {
+                    let model = self.model.borrow();
+                    (model.last_outcome.map(|o| o.addr), model.repair_attempt)
+                };
+                draw_progress(target, area, &self.device_name(addr), Progress::Done);
+                let (color, second) = if degraded {
+                    (ink::WARN, Some("Using a fallback codec"))
                 } else {
-                    let message = MessageView::new("Connected").with_headline_color(palette::STATUS_SUCCESS);
-                    if repair { message.with_subline("Settings kept") } else { message }.render(area, ctx, target)?;
-                }
+                    (ink::OK, repair.then_some("Settings kept"))
+                };
+                draw_status(target, area, "Connected", ink::of(color, ink::PRIMARY), second);
             }
-            WizardPhase::Failed { reason, .. } => {
-                let (headline, subline) = failure_text(reason, repair);
-                MessageView::new(headline).with_headline_color(palette::STATUS_ERROR).with_subline(subline).render(area, ctx, target)?;
+            WizardPhase::Failed { addr, reason } => {
+                let (step, repair) = {
+                    let model = self.model.borrow();
+                    (model.failed_step, model.repair_attempt)
+                };
+                // No report, or only the teardown of the old device: the
+                // attempt stopped before it had a link.
+                let stopped = step.and_then(step_index).unwrap_or(0);
+                draw_progress(target, area, &self.device_name(Some(addr)), Progress::FailedAt(stopped));
+                let (cause, remedy) = failure_text(reason, repair, step);
+                draw_status(target, area, cause, ink::text(CAUSE_ALPHA), Some(remedy));
             }
         }
         Ok(())
@@ -1436,15 +1481,31 @@ mod tests {
     }
 
     #[test]
-    fn repair_failure_copy_blames_pairing_mode_and_bonded_copy_is_unchanged() {
-        assert_eq!(failure_text(ConnectFailureReason::Timeout, true), ("No response", "On and in pairing mode?"));
-        assert_eq!(failure_text(ConnectFailureReason::Rejected, true), ("Pairing refused", "Put in pairing mode first"));
-        assert_eq!(failure_text(ConnectFailureReason::Timeout, false), ("No response", "On and in range?"));
-        assert_eq!(failure_text(ConnectFailureReason::Rejected, false), ("Pairing refused", "Remove dongle from paired list"));
+    fn repair_failure_copy_blames_pairing_mode_and_bonded_copy_does_not() {
+        let remedy = |reason, repair| failure_text(reason, repair, None).1;
+        assert_eq!(remedy(ConnectFailureReason::Timeout, true), "Check they are on and in pairing mode.");
+        assert_eq!(remedy(ConnectFailureReason::Rejected, true), "Put them in pairing mode first.");
+        assert_eq!(remedy(ConnectFailureReason::Timeout, false), "Check they are on and in range.");
+        assert_eq!(remedy(ConnectFailureReason::Rejected, false), "Remove Pico Link from their paired list.");
         // The other reasons do not depend on the flag.
         for r in [ConnectFailureReason::NoA2dpSink, ConnectFailureReason::NeedsPin, ConnectFailureReason::RadioError] {
-            assert_eq!(failure_text(r, true), failure_text(r, false));
+            assert_eq!(failure_text(r, true, None), failure_text(r, false, None));
         }
+    }
+
+    #[test]
+    fn a_failure_remembers_the_step_it_stopped_at() {
+        let mut app = App::new(240, 240);
+        open_wizard(&mut app);
+        let addr = [0x41; 6];
+        let seq = app.seed_connect_attempt_for_test(addr);
+        app.handle_event(Event::ConnectStepChanged(ConnectStep::SettingUpAudio, seq));
+        app.handle_event(Event::ConnectFailed { addr, reason: ConnectFailureReason::Rejected, seq });
+        assert_eq!(app.model().failed_step, Some(ConnectStep::SettingUpAudio));
+
+        let seq = app.seed_connect_attempt_for_test(addr);
+        app.handle_event(Event::ConnectFailed { addr, reason: ConnectFailureReason::Timeout, seq });
+        assert_eq!(app.model().failed_step, None, "an earlier attempt's step must not carry over");
     }
 
     #[test]

@@ -296,10 +296,10 @@ impl ConnectFailureReason {
         }
     }
 
-    /// Short, user-facing text for this failure -- the same headline copy
-    /// `crate::render::wizard`'s `failure_text` shows on the device, so a
-    /// web client renders the identical message rather than inventing its
-    /// own for the same wire code (`pico-link-jyhk.27`'s `reasons.json`
+    /// Short, user-facing text for this failure, so a web client does not
+    /// invent its own for the same wire code. The device's wizard has room
+    /// for fuller sentences (`crate::render::wizard`'s `failure_text`)
+    /// (`pico-link-jyhk.27`'s `reasons.json`
     /// fixture pins this down byte-for-byte per variant).
     #[must_use]
     pub fn text(self) -> &'static str {

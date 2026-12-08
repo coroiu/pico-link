@@ -224,6 +224,9 @@ pub struct ChromeContribution {
     /// `Screen::render`'s `can_go_back` parameter) decides B's
     /// *liveness*; nothing here or on `Screen` should author B's text.
     pub b: Option<ButtonLabel>,
+    /// A more exact word for "back" where B also does something on the way
+    /// out. Changes the text only, never whether B is live.
+    pub back_verb: Option<&'static str>,
     /// Overrides the screen's static X-button rail label, if set.
     pub x: Option<ButtonLabel>,
     /// Overrides the screen's static Y-button rail label, if set.

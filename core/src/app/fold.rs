@@ -723,7 +723,9 @@ impl App {
             // `attempt_seq_matches` above already proved `model.attempt`
             // is `Some` with this exact `seq` when `seq != 0`; `seq == 0`
             // falls back to `0` (there was nothing to conclude).
-            let concluded_seq = model.attempt.take().map_or(seq, |a| a.seq);
+            let concluded = model.attempt.take();
+            model.failed_step = concluded.and_then(|a| a.step);
+            let concluded_seq = concluded.map_or(seq, |a| a.seq);
             model.last_outcome = Some(ConnectOutcome { seq: concluded_seq, addr, result: ConnectOutcomeResult::Failed, reason: Some(reason) });
         }
         self.set_connecting(false);

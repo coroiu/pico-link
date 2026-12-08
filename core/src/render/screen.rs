@@ -382,7 +382,7 @@ impl Screen {
     /// including `Some(Inert)`), otherwise this screen's static
     /// [`Screen::buttons`] label is used. **Never called for A** — see
     /// [`Screen::resolve_a`]. B is further special-cased: its text is
-    /// always [`BACK_LABEL`] and its liveness is `can_go_back` OR'd with
+    /// [`BACK_LABEL`] (or the widget's `back_verb`) and its liveness is `can_go_back` OR'd with
     /// [`Screen::widget_handles_back`] rather than anything either the
     /// widget or the screen authored for it.
     fn resolve_button(&self, button: Button, contribution: Option<&ChromeContribution>, can_go_back: bool) -> ButtonLabel {
@@ -390,7 +390,7 @@ impl Screen {
             // "back" wherever there is somewhere to go back to; otherwise B
             // is free and a widget may name it (Home's voice toggle).
             if can_go_back || self.widget_handles_back() {
-                return ButtonLabel::Live(String::from(BACK_LABEL));
+                return ButtonLabel::Live(String::from(contribution.and_then(|c| c.back_verb).unwrap_or(BACK_LABEL)));
             }
             return contribution.and_then(|c| c.b.clone()).unwrap_or(ButtonLabel::Inert);
         }

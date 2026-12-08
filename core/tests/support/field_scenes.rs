@@ -137,9 +137,11 @@ fn levels(app: &mut App) {
 fn scanning(w: u32, h: u32) -> App {
     let mut app = App::new(w, h);
     app.handle_input(vec![NavIntent::Select, NavIntent::Select]);
-    for (i, (name, rssi)) in [("WH-1000XM5", -40), ("Pixel Buds Pro", -55), ("QC45", -65), ("Flip 6", -75)].into_iter().enumerate() {
+    // Audio/Video class of device: headphones, headset, headphones, speaker.
+    let found = [("WH-1000XM5", -40, 0x24_04_18), ("Pixel Buds Pro", -55, 0x24_04_04), ("QC45", -65, 0x24_04_18), ("Flip 6", -75, 0x24_04_14)];
+    for (i, (name, rssi, class_of_device)) in found.into_iter().enumerate() {
         let addr = [u8::try_from(i).unwrap() + 1; 6];
-        app.handle_event(Event::DeviceDiscovered(DeviceEntry { addr, name: name.into(), rssi, class_of_device: 0 }));
+        app.handle_event(Event::DeviceDiscovered(DeviceEntry { addr, name: name.into(), rssi, class_of_device }));
     }
     app
 }
@@ -231,6 +233,7 @@ fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
         "a_failed" => {
             let mut app = connecting(w, h);
             let seq = app.seed_connect_attempt_for_test([1; 6]);
+            app.handle_event(Event::ConnectStepChanged(ConnectStep::SettingUpAudio, seq));
             app.handle_event(Event::ConnectFailed { addr: [1; 6], reason: ConnectFailureReason::Rejected, seq });
             plain(app)
         }
