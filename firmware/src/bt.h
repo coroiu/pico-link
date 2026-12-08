@@ -113,7 +113,7 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
 // drain time -- see PlCodecChangedPayload's doc comment in
 // pico_link_ui.h. Call only from the signaling codec-configuration
 // handler (a2dp.c), never from the media timer path.
-void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps);
+void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz);
 
 // Pushes Event::VolumeChanged{level, muted, source} (bead pico-link-4v2.5,
 // VT5, design section 7). `level` is volume.c's canonical 0..127 AVRCP-

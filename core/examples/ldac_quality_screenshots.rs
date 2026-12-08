@@ -70,7 +70,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1001 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 0));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]); // -> device page
         save_zoomed_png(&mut app, &out_dir, "row_01_fixed_990_default");
@@ -84,7 +84,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1002 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 4));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]);
@@ -100,7 +100,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1003 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 4));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         app.handle_input(vec![NavIntent::ShortcutX]); // drop
@@ -118,7 +118,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1004 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 3));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         save_zoomed_png(&mut app, &out_dir, "row_04_fixed_330_pinned");
@@ -142,7 +142,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1005 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, ldac_quality));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         if let Some(kbps) = adaptive_live_kbps {
             app.handle_event(Event::LdacBitrateChanged { kbps });
         }
@@ -188,7 +188,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1006 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 4));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
         save_zoomed_png(&mut app, &out_dir, "home_10_adaptive_streaming_tag");
     }
@@ -200,7 +200,7 @@ fn main() {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1007 });
         app.poll_command();
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 1, 1));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         save_zoomed_png(&mut app, &out_dir, "home_11_fixed_990_no_tag");
     }
 }

@@ -404,6 +404,8 @@ pub enum Event {
     /// [`BtModel::connected_codec`]; see [`ConnectedCodec`]'s doc comment
     /// for why `core` never derives the name/bitrate itself.
     CodecChanged(ConnectedCodec),
+    /// The USB input format or the A2DP media state changed.
+    StreamStatusChanged(super::StreamStatus),
     /// C's flash-backed store finished loading at boot -- fired exactly
     /// once, after the radio is confirmed up (see `firmware/src/bt.c`'s
     /// `BTSTACK_EVENT_STATE`/`HCI_STATE_WORKING` case; pushed there rather

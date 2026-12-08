@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use pico_link_core::app::{
-    Command, ConnectedCodec, Event, LinkState, PairedDevice, VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable,
+    Command, ConnectedCodec, StreamStatus, UsbFormat, Event, LinkState, PairedDevice, VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable,
 };
 use pico_link_core::platform::Instant;
 use pico_link_core::App;
@@ -55,7 +55,9 @@ impl FakeVoice {
         app.handle_event(Event::RemoteLinkUp { addr: ADDR });
         app.handle_event(Event::ConnectSucceeded { addr: ADDR, degraded: false, seq: 0 });
         app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: ADDR, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: ADDR, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
+        let usb_in = Some(UsbFormat { sample_rate_hz: 48_000, bits_per_sample: 16 });
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in, a2dp_streaming: true }));
         app.handle_event(Event::VoiceStateChanged(self.state));
     }
 

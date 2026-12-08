@@ -487,11 +487,11 @@ static void pl_bt_push_remote_link_up(const uint8_t *addr) {
 // (never stored as a pointer), so -- unlike
 // pl_bt_push_device_discovered -- pl_bt_ring_push's separate deferred
 // name-buffer path is not needed; NULL/0 is passed for that parameter.
-void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps) {
+void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz) {
     struct PlEvent event = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_CODEC_CHANGED,
-        .payload = {.codec_changed = {.name_len = name_len, .nominal_bitrate_bps = nominal_bitrate_bps}},
+        .payload = {.codec_changed = {.name_len = name_len, .nominal_bitrate_bps = nominal_bitrate_bps, .sample_rate_hz = sample_rate_hz}},
     };
     memcpy(event.payload.codec_changed.addr, addr, 6);
     if (name_len > sizeof(event.payload.codec_changed.name)) {

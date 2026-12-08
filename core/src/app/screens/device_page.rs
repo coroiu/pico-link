@@ -9,6 +9,7 @@ use core::cell::RefCell;
 use core::convert::Infallible;
 use core::time::Duration;
 
+use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
@@ -34,12 +35,8 @@ use super::super::{
     disconnect, BtModel, Command, DeviceAddr, ModelHandle, PairedDevice, PickerKind, ScreenId, WizardPhase,
 };
 
-/// A placeholder for a live value this page cannot honestly report yet --
-/// `core` has no `SetDeviceCodecPref`/`CodecAvailability`/
-/// `A2dpStreamStateChanged` seam. A *live* field dashes when the value is
-/// unknown; a *stored* setting never dashes, because it is still true
-/// when nothing is connected. `CODEC`/`ADDRESS` are the latter and never
-/// use this.
+/// A *live* field with no value. A *stored* setting (`CODEC`/`ADDRESS`)
+/// never dashes, because it is still true when nothing is connected.
 ///
 /// Plain ASCII hyphen-minus, not a typographic em dash (`\u{2014}`):
 /// `theme::font`'s `u8g2_font_helv*_tf` faces are built with
@@ -187,9 +184,23 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
         rows.push(FieldRow::readonly("MIC").with_value(note, palette::TEXT_SECONDARY).with_key(MICROPHONE_ROW_KEY));
     }
 
-    rows.push(FieldRow::readonly("SAMPLE RATE").with_value(DASH, palette::TEXT_SECONDARY).with_key(SAMPLE_RATE_ROW_KEY));
-    rows.push(FieldRow::readonly("USB IN").with_value(DASH, palette::TEXT_SECONDARY).with_key(USB_IN_ROW_KEY));
-    rows.push(FieldRow::readonly("A2DP").with_value(DASH, palette::TEXT_SECONDARY).with_key(A2DP_ROW_KEY));
+    // Live fields: dashed unless this is the connected device.
+    let sample_rate = model.connected_codec.as_ref().filter(|c| connected && c.sample_rate_hz != 0);
+    rows.push(live_row("SAMPLE RATE", sample_rate.map(|c| (format_khz(c.sample_rate_hz), palette::TEXT_PRIMARY))).with_key(SAMPLE_RATE_ROW_KEY));
+    let status = model.stream_status.filter(|_| connected);
+    let usb_in = status.map(|s| match s.usb_in {
+        Some(f) => (format!("{} {}-bit", format_khz(f.sample_rate_hz), f.bits_per_sample), palette::TEXT_PRIMARY),
+        None => (String::from("Idle"), palette::TEXT_SECONDARY),
+    });
+    rows.push(live_row("USB IN", usb_in).with_key(USB_IN_ROW_KEY));
+    let a2dp = status.map(|s| {
+        if s.a2dp_streaming {
+            (String::from("Streaming"), palette::STATUS_SUCCESS)
+        } else {
+            (String::from("Idle"), palette::TEXT_SECONDARY)
+        }
+    });
+    rows.push(live_row("A2DP", a2dp).with_key(A2DP_ROW_KEY));
     rows.push(
         FieldRow::readonly("ADDRESS")
             .with_value(format_device_address(addr), palette::TEXT_PRIMARY)
@@ -198,6 +209,20 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     );
     rows.push(FieldRow::action("Forget this device").with_label_color(palette::STATUS_ERROR).with_key(FORGET_ROW_KEY));
     rows
+}
+
+/// A read-only row for a live value, dashed when there is none.
+fn live_row(label: &'static str, value: Option<(String, Rgb565)>) -> FieldRow {
+    let (text, color) = value.unwrap_or_else(|| (String::from(DASH), palette::TEXT_SECONDARY));
+    FieldRow::readonly(label).with_value(text, color)
+}
+
+/// `48 kHz`, `44.1 kHz`.
+fn format_khz(hz: u32) -> String {
+    match (hz % 1000) / 100 {
+        0 => format!("{} kHz", hz / 1000),
+        tenth => format!("{}.{tenth} kHz", hz / 1000),
+    }
 }
 
 fn microphone_note(voice: VoiceState) -> Option<&'static str> {
@@ -414,6 +439,14 @@ impl DevicePageView {
         });
         key = key.fold(u64::from(model.ldac_live_kbps.unwrap_or(0)));
         key = key.fold_opt_str(microphone_note(model.voice));
+        // SAMPLE RATE / USB IN / A2DP are only drawn for the connected device.
+        if connected {
+            key = key.fold(u64::from(model.connected_codec.as_ref().map_or(0, |c| c.sample_rate_hz)));
+            if let Some(status) = model.stream_status {
+                let usb = status.usb_in.map_or(0, |f| (u64::from(f.sample_rate_hz) << 8) | u64::from(f.bits_per_sample));
+                key = key.fold(usb).fold(u64::from(status.a2dp_streaming));
+            }
+        }
         // The `EFFECT` row's resolved name -- folds the whole store's
         // shape (via `resolve_effect_name`), not just `device_preset_id`,
         // so a rename of the assigned effect (done from the effects list
@@ -533,7 +566,7 @@ mod tests {
     use embedded_graphics::prelude::RgbColor;
 
     use crate::app::test_support::{open_devices, upsert, upsert_with_quality};
-    use crate::app::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, StoreStatus};
+    use crate::app::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, StoreStatus, StreamStatus, UsbFormat};
     use crate::input::NavIntent;
     use crate::render::FieldList;
 
@@ -547,7 +580,7 @@ mod tests {
         let addr = [1; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
 
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         assert_eq!(rows[0].label, "CODEC");
@@ -805,7 +838,7 @@ mod tests {
         let addr = [21; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let row = rows.iter().find(|r| r.label == "QUALITY").expect("QUALITY must be present when the live codec is LDAC");
         assert_eq!(row.value(), Some("990 kbps"), "ldac_quality==0 (never chosen) renders the effective default, checked, per design §7");
@@ -817,7 +850,7 @@ mod tests {
         let addr = [22; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         assert!(!rows.iter().any(|r| r.label == "QUALITY"), "a live SBC fallback must not show QUALITY even if a stale ldac_quality pick exists");
     }
@@ -840,7 +873,7 @@ mod tests {
         let addr = [24; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(660);
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let row = rows.iter().find(|r| r.label == "QUALITY").unwrap();
@@ -853,7 +886,7 @@ mod tests {
         let addr = [25; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         // No `ldac_live_kbps` yet -- fresh connect, before the first
         // reading arrives.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -877,7 +910,7 @@ mod tests {
         let addr = [27; 6];
         model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
-        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 });
+        model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         assert_eq!(rows.len(), 8, "CODEC, QUALITY, EFFECT, SAMPLE RATE, USB IN, A2DP, ADDRESS, Forget");
         assert_eq!(rows.last().unwrap().label, "Forget this device");
@@ -892,7 +925,7 @@ mod tests {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1036 });
         app.poll_command();
         app.handle_event(upsert(addr, "Cans", 1));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]); // -> device page
         app.handle_input(vec![NavIntent::Down]); // focus QUALITY
@@ -1030,5 +1063,45 @@ mod tests {
         app.handle_input(vec![NavIntent::Select]); // -> picker
         save_zoomed_png(&mut app, &out_dir.join("02_effect_picker.png"));
         println!("wrote device page/effect screenshots to {}", out_dir.display());
+    }
+
+    /// The (SAMPLE RATE, USB IN, A2DP) values as built for `addr`.
+    fn live_values(app: &App, addr: DeviceAddr) -> [String; 3] {
+        let rows = device_page_rows(&app.model.borrow(), &PresetStore::new(), addr);
+        ["SAMPLE RATE", "USB IN", "A2DP"].map(|label| {
+            let row = rows.iter().find(|r| r.label == label).expect(label);
+            String::from(row.value().expect(label))
+        })
+    }
+
+    #[test]
+    fn live_rows_follow_the_stream_and_dash_when_disconnected() {
+        let addr = [1; 6];
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert(addr, "Buds", 1));
+        let usb = Some(UsbFormat { sample_rate_hz: 48_000, bits_per_sample: 16 });
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in: usb, a2dp_streaming: false }));
+        assert_eq!(live_values(&app, addr), ["-", "-", "-"]);
+
+        app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+        app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: 0 });
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 44_100 }));
+        app.model.borrow_mut().connected_addr = Some(addr);
+        assert_eq!(live_values(&app, addr), ["44.1 kHz", "48 kHz 16-bit", "Idle"]);
+
+        let key = |app: &App| DevicePageView::projection_key(&app.model.borrow(), &PresetStore::new(), addr);
+        let before = key(&app);
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in: usb, a2dp_streaming: true }));
+        assert!(key(&app) != before);
+        assert_eq!(live_values(&app, addr), ["44.1 kHz", "48 kHz 16-bit", "Streaming"]);
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in: None, a2dp_streaming: false }));
+        assert_eq!(live_values(&app, addr), ["44.1 kHz", "Idle", "Idle"]);
+
+        app.handle_event(Event::LinkStateChanged(LinkState::Idle));
+        assert_eq!(live_values(&app, addr), ["-", "-", "-"]);
+        // Nothing live is drawn now, so a stream change must not rebuild rows.
+        let before = key(&app);
+        app.handle_event(Event::StreamStatusChanged(StreamStatus { usb_in: usb, a2dp_streaming: false }));
+        assert!(key(&app) == before);
     }
 }

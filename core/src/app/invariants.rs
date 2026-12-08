@@ -187,7 +187,7 @@ fn freshness_cases() -> Vec<FreshnessCase> {
         let seq_for_test_1013 = app.seed_connect_attempt_for_test(addr);
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1013 });
         app.handle_event(upsert(addr, "Cans", 1));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.tick(1);
         app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
         app

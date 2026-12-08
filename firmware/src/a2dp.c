@@ -113,6 +113,7 @@
 #include "persist.h"
 #include "pl_prio.h"
 #include "sdp_register.h"
+#include "tusb_config.h" // CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "avrcp_volume_logic.h"
@@ -3257,12 +3258,12 @@ static void pl_a2dp_emit_connect_failed(const uint8_t *addr, uint32_t reason, ui
     pl_a2dp_conclude_attempt_if_owner(seq);
 }
 
-static void pl_a2dp_emit_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint16_t cid) {
+static void pl_a2dp_emit_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz, uint16_t cid) {
     if (pl_a2dp_cid_is_cancelled(cid)) {
         s_ctx.events_suppressed++;
         return;
     }
-    pl_bt_push_codec_changed(addr, name, name_len, nominal_bitrate_bps);
+    pl_bt_push_codec_changed(addr, name, name_len, nominal_bitrate_bps, sample_rate_hz);
 }
 
 static void pl_a2dp_emit_link_state_connected(uint16_t cid) {
@@ -3351,7 +3352,7 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
     // device is actually connected. Never called from the media timer
     // path (s_ctx.frame is already fully populated by row->init above, so
     // this reads only settled state).
-    pl_a2dp_emit_codec_changed(s_ctx.connect_addr, row->display_name, (uint8_t)strlen(row->display_name), s_ctx.frame.nominal_bitrate_bps, s_ctx.a2dp_cid);
+    pl_a2dp_emit_codec_changed(s_ctx.connect_addr, row->display_name, (uint8_t)strlen(row->display_name), s_ctx.frame.nominal_bitrate_bps, s_ctx.format.sample_rate_hz, s_ctx.a2dp_cid);
 }
 
 static void pl_a2dp_media_timer_arm(void) {
@@ -4932,6 +4933,37 @@ void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui) {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_LDAC_BITRATE_CHANGED,
         .payload = {.ldac_bitrate_changed = {.kbps = kbps}},
+    };
+    pl_ui_push_event(ui, event);
+}
+
+// See a2dp.h. Same push-only-on-change shape as pl_a2dp_poll_ldac_bitrate.
+void pl_a2dp_poll_stream_status(struct PlUi *ui) {
+    static uint32_t s_last_rate;
+    static uint8_t s_last_usb, s_last_a2dp;
+    static bool s_pushed;
+
+    uint8_t usb = pl_usb_audio_streaming() ? 1u : 0u;
+    uint32_t rate = pl_usb_audio_sample_rate();
+    // Exactly STREAMING: PRIMING also covers an auto-paused stream waiting
+    // for the host, which sends nothing.
+    uint8_t a2dp = pl_a2dp_media_streaming() ? 1u : 0u;
+    if (s_pushed && usb == s_last_usb && rate == s_last_rate && a2dp == s_last_a2dp) {
+        return;
+    }
+    s_pushed = true;
+    s_last_usb = usb;
+    s_last_rate = rate;
+    s_last_a2dp = a2dp;
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_STREAM_STATUS_CHANGED,
+        .payload = {.stream_status = {
+            .usb_sample_rate_hz = rate,
+            .usb_bits_per_sample = CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+            .usb_streaming = usb,
+            .a2dp_streaming = a2dp,
+        }},
     };
     pl_ui_push_event(ui, event);
 }

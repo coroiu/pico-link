@@ -75,6 +75,7 @@ fn bench_full_render() {
         addr,
         word: String::from("LDAC"),
         nominal_bitrate_bps: 990_000,
+        sample_rate_hz: 48_000,
     }));
     app.tick(1);
     app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });

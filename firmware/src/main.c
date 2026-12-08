@@ -866,6 +866,7 @@ int main(void) {
         // kept adjacent purely because both are "poll a live a2dp.c
         // reading, push if changed" calls.
         pl_a2dp_poll_ldac_bitrate(ui);
+        pl_a2dp_poll_stream_status(ui);
         // Bead pico-link-ryw.5, design sec 3.2: pull the active DSP
         // program (core computes it from the connected device's assigned
         // preset) and submit it to core1's engine only when it changed;

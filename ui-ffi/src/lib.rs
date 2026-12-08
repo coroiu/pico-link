@@ -59,7 +59,7 @@ use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusIn
 use pico_link_core::platform::DisplayPower;
 use pico_link_core::run::IdlePolicy;
 use pico_link_core::{
-    App, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, DeviceEntry, Event, LinkState, NavIntent, PairedDevice,
+    App, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, StreamStatus, UsbFormat, DeviceEntry, Event, LinkState, NavIntent, PairedDevice,
     StoreStatus, VolumeSource, DEFAULT_IDLE_TIMEOUT,
 };
 
@@ -1832,6 +1832,20 @@ pub struct PlCodecChangedPayload {
     pub name: [u8; 16],
     pub name_len: u8,
     pub nominal_bitrate_bps: u32,
+    /// The negotiated A2DP sample rate in Hz; 0 if unknown. Appended, no
+    /// [`PL_EVENT_ABI_VERSION`] bump.
+    pub sample_rate_hz: u32,
+}
+
+/// `PlEventTag::StreamStatusChanged`. `usb_sample_rate_hz` and
+/// `usb_bits_per_sample` are ignored while `usb_streaming` is 0.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlStreamStatusPayload {
+    pub usb_sample_rate_hz: u32,
+    pub usb_bits_per_sample: u8,
+    pub usb_streaming: u8,
+    pub a2dp_streaming: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::LevelsChanged`. Bead
@@ -2462,6 +2476,9 @@ pub enum PlEventTag {
     /// Headset microphone peak while voice is on. Purely additive. See
     /// [`PlMicLevelPayload`].
     MicLevelChanged = 30,
+    /// USB input format and A2DP media state. Purely additive. See
+    /// [`PlStreamStatusPayload`].
+    StreamStatusChanged = 31,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2503,6 +2520,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             28 => Ok(PlEventTag::ScreenBrightnessLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
+            31 => Ok(PlEventTag::StreamStatusChanged),
             _ => Err(()),
         }
     }
@@ -2599,6 +2617,7 @@ pub union PlEventPayload {
     pub connect_retrying: PlConnectRetryingPayload,
     pub connect_succeeded: PlConnectSucceededPayload,
     pub codec_changed: PlCodecChangedPayload,
+    pub stream_status: PlStreamStatusPayload,
     pub store_loaded: PlStoreLoadedPayload,
     /// Bead pico-link-4vb.6 (T2). See [`PlPairedDeviceUpsertedPayload`]'s
     /// doc comment.
@@ -2848,6 +2867,19 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 addr: payload.addr,
                 word,
                 nominal_bitrate_bps: payload.nominal_bitrate_bps,
+                sample_rate_hz: payload.sample_rate_hz,
+            })
+        }
+        PlEventTag::StreamStatusChanged => {
+            // SAFETY: `tag` says this union holds `stream_status`, whose
+            // fields are all plain integers.
+            let payload = unsafe { event.payload.stream_status };
+            Event::StreamStatusChanged(StreamStatus {
+                usb_in: (payload.usb_streaming != 0).then_some(UsbFormat {
+                    sample_rate_hz: payload.usb_sample_rate_hz,
+                    bits_per_sample: payload.usb_bits_per_sample,
+                }),
+                a2dp_streaming: payload.a2dp_streaming != 0,
             })
         }
         PlEventTag::StoreLoaded => {
@@ -5565,10 +5597,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (MicLevelChanged = 30).
+            // One past the highest legal PlEventTag (StreamStatusChanged = 31).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::MicLevelChanged as u32 + 1,
+            tag: PlEventTag::StreamStatusChanged as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -5682,7 +5714,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::CodecChanged as u32,
             payload: PlEventPayload {
-                codec_changed: PlCodecChangedPayload { addr, name, name_len: 4, nominal_bitrate_bps: 990_000 },
+                codec_changed: PlCodecChangedPayload { addr, name, name_len: 4, nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 },
             },
         };
         let link_connected = PlEvent {
@@ -6310,15 +6342,13 @@ mod tests {
             PlEventTag::ScreenBrightnessLoaded,
             PlEventTag::VoiceStateChanged,
             PlEventTag::MicLevelChanged,
+            PlEventTag::StreamStatusChanged,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
-        // 24 -- one past PresetStoreLoaded = 23, the highest legal
-        // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
-        // the previous highest AbrFloorLoaded = 20, when this bead added
-        // tags 21-23).
-        assert!(PlEventTag::try_from(31u32).is_err());
+        // One past the highest legal tag.
+        assert!(PlEventTag::try_from(32u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 

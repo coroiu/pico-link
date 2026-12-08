@@ -98,7 +98,7 @@ pub use telemetry::HOME_SNAPSHOT_LEN;
 pub use fault::{FaultEntry, FaultGlyphClass, FaultKey, FaultLog, FaultSeverity, FaultValue};
 pub use model::{
     BoardId, BtModel, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ConnectedCodec, DeviceAddr, DeviceEntry, LinkState,
-    OutLevelSample, PairedDevice, PlatformInfo, ScanOwner,
+    OutLevelSample, PairedDevice, PlatformInfo, ScanOwner, StreamStatus, UsbFormat,
 };
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};

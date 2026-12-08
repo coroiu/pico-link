@@ -70,7 +70,7 @@ fn connected_ldac_app(w: u32, h: u32) -> App {
     let addr = [0xCC; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app
 }
 const NP_TITLE: &str = "Everything In Its Right Place";
@@ -161,7 +161,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     // hero widget's device-name line silently renders empty (pico-link-70b).
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[1]);
 
     // --- Disconnect after being connected: proves the codec is cleared,
@@ -190,7 +190,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     let addr = [0xDD; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1);
     app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[3]);
@@ -204,7 +204,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     let addr = [0xEE; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 909_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 909_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::VolumeChanged { level: 79, muted: false, source: VolumeSource::Sink });
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[4]);
 
@@ -252,7 +252,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     app.handle_event(Event::ConnectSucceeded { addr: addr_a, degraded: false, seq: seq_a });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::ConnectAttemptStarted);
     let seq_b = app.seed_connect_attempt_for_test(addr_b);
     app.handle_event(Event::ConnectFailed { addr: addr_b, reason: ConnectFailureReason::RadioError, seq: seq_b });
@@ -265,7 +265,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     let addr = [0xCC; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1_000_000);
     app.handle_event(Event::FaultRaised { key: FaultKey::BufStarved, value: None::<FaultValue>, count: 9 });
     app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 3 });
@@ -285,7 +285,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     let addr = [0xCC; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_input(vec![NavIntent::Select]);
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[11]);
 

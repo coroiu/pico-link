@@ -40,9 +40,7 @@ use super::picker::{build_picker_view_screen_focused, PickerOption};
 pub(in crate::app) const MAX_EFFECTS: usize = 8;
 
 /// The sample rate every DSP program in this build is compiled at -- this
-/// project's USB chain is 48k-only today (same "no `sample_rate_hz` seam
-/// yet" honesty rule `ldac_quality.rs` already documents for its own rate
-/// ladder).
+/// project's USB chain is 48k-only today.
 const DSP_FS_HZ: u32 = 48_000;
 
 // --- Resolving a preset id to a display name (used by the device page and
@@ -1985,7 +1983,7 @@ mod tests {
         app.handle_event(Event::ConnectSucceeded { addr: [7; 6], degraded: false, seq: seq_for_test_16 });
         let _ = app.poll_command();
         app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 1, bonded: true }));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: [7; 6], word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: [7; 6], word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_event(Event::PresetLoaded { id: 1, blob: new_effect_preset("Relaxed").to_wire().to_vec() });
         app.handle_event(Event::PresetLoaded { id: 2, blob: new_effect_preset("Long session").to_wire().to_vec() });
         open_effects(&mut app);
@@ -2052,7 +2050,7 @@ mod tests {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1030 });
         let _ = app.poll_command();
         app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: id, bonded: true }));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Up]); // the menu's selection persisted from earlier in this test (Effects) -- force it back to Bluetooth (index 0)
         app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices

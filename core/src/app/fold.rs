@@ -10,7 +10,7 @@ use super::model::{decay_peak, truncate_device_name, ConnectInitiator, ConnectOu
 use super::radio_actions;
 use super::screen_id::ScreenId;
 use super::ui_state::{HomeFace, PENDING_TIMESTAMP, WizardPhase};
-use super::{App, ConnectedCodec, DeviceAddr, LinkState, PairedDevice};
+use super::{App, ConnectedCodec, DeviceAddr, LinkState, PairedDevice, StreamStatus};
 
 impl App {
     /// Folds one inbound Bluetooth-domain [`Event`] into [`BtModel`] and
@@ -33,6 +33,7 @@ impl App {
             Event::RemoteLinkUp { addr } => self.on_remote_link_up(addr),
             Event::WizardAutoDismiss => self.on_wizard_auto_dismiss(),
             Event::CodecChanged(codec) => self.set_connected_codec(codec),
+            Event::StreamStatusChanged(status) => self.on_stream_status_changed(status),
             Event::StoreLoaded { status } => self.on_store_loaded(status),
             Event::PairedDeviceUpserted(device) => self.on_paired_device_upserted(device),
             Event::PairedDeviceForgotten { addr } => self.on_paired_device_forgotten(addr),
@@ -485,6 +486,15 @@ impl App {
             }
             model.connected_codec = Some(codec);
         }
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::StreamStatusChanged`] into [`BtModel::stream_status`].
+    pub fn on_stream_status_changed(&mut self, status: StreamStatus) {
+        if self.model.borrow().stream_status == Some(status) {
+            return;
+        }
+        self.model.borrow_mut().stream_status = Some(status);
         self.mark_model_changed();
     }
 
