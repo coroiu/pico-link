@@ -7,7 +7,9 @@
 //! [`COVER_METER_BAND_TOP`] and carries a stereo meter in rows 155..162.
 //! **Split**: a square art tile plus text; every position comes from
 //! [`SplitGeometry`]. With LEVEL METER On the same meter sits under the tile,
-//! as wide as it.
+//! as wide as it. Behind it all, while the tile shows an image, is that
+//! image's blurred field ([`ArtField`]), whose unlit colour the meter and
+//! progress track take.
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
@@ -35,6 +37,7 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::art_field::ArtField;
 use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
@@ -237,13 +240,13 @@ impl IdleViewContent {
     }
 
     /// The two meter rules over whatever background is already in place.
-    fn meter_body(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn meter_body(&self, fb: &mut FrameBuffer565, unlit: Rgb565) -> Result<(), Infallible> {
         let LevelMeter::Live(channels) = self.meter else { return Ok(()) };
         let Some(area) = self.meter_rect(fb.width(), fb.height()) else { return Ok(()) };
         let mut at = area.top_left;
         for c in channels {
             let rect = Rectangle::new(at, Size::new(area.size.width, METER_ROW_HEIGHT));
-            draw_horizontal_dbfs_meter(fb, rect, i32::from(c.lit), c.hold.map(i32::from))?;
+            draw_horizontal_dbfs_meter(fb, rect, i32::from(c.lit), c.hold.map(i32::from), unlit)?;
             at.y += METER_ROW_PITCH;
         }
         Ok(())
@@ -251,17 +254,17 @@ impl IdleViewContent {
 
     /// Meter key changed: its rows only, background first so a vanished meter
     /// leaves what was under it. Returns the damaged rows, full width.
-    pub(super) fn render_meter_rows(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<Rectangle, Infallible> {
+    pub(super) fn render_meter_rows<'a>(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> Result<Rectangle, Infallible> {
         let (w, h) = (fb.width(), fb.height());
         let Some(area) = self.meter_rect(w, h) else { return Ok(Rectangle::zero()) };
         let top = area.top_left.y as u32;
+        let art = self.usable(art, w, h, field);
         if self.layout == IdleLayout::Cover {
-            let art = self.usable(art, w, h);
             self.cover_rows(fb, art.as_ref(), top, top + area.size.height);
         } else {
-            area.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
+            self.split_background(fb, art.as_ref(), area)?;
         }
-        self.meter_body(fb)?;
+        self.meter_body(fb, unlit_of(art.as_ref()))?;
         Ok(Rectangle::new(Point::new(0, area.top_left.y), Size::new(w, area.size.height)))
     }
 
@@ -277,20 +280,30 @@ impl IdleViewContent {
         }
     }
 
-    /// The art, if it can be drawn in this layout at this panel size.
-    fn usable<'a>(&self, art: Option<&IdleArt<'a>>, w: u32, h: u32) -> Option<ArtLayer<'a>> {
-        ArtLayer::new(self.art_placement(w, h)?, art?)
+    /// The art, if it can be drawn in this layout at this panel size. Split
+    /// takes `field` as its backdrop.
+    fn usable<'a>(&self, art: Option<&IdleArt<'a>>, w: u32, h: u32, field: Option<&'a ArtField>) -> Option<ArtLayer<'a>> {
+        let layer = ArtLayer::new(self.art_placement(w, h)?, art?)?;
+        Some(layer.with_backdrop(field.filter(|_| self.layout == IdleLayout::Split)))
+    }
+
+    /// The image a blurred field belongs behind in this frame: Split's, when
+    /// it can be drawn.
+    #[must_use]
+    pub(crate) fn field_source<'b, 'a>(&self, w: u32, h: u32, art: Option<&'b IdleArt<'a>>) -> Option<&'b IdleArt<'a>> {
+        art.filter(|a| self.layout == IdleLayout::Split && self.usable(Some(a), w, h, None).is_some())
     }
 
     /// The layer a blit-time compositor must lay under this frame's key
     /// pixels; `None` when the framebuffer is already complete.
     #[must_use]
     pub fn art_layer<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>) -> Option<ArtLayer<'a>> {
-        self.usable(art, w, h).filter(|_| self.art666)
+        self.usable(art, w, h, None).filter(|_| self.art666)
     }
 
-    pub(super) fn art_keys(&self, w: u32, h: u32, art: Option<&IdleArt<'_>>) -> IdleKeys {
-        let usable = self.usable(art, w, h).is_some();
+    pub(super) fn art_keys<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> IdleKeys {
+        let layer = self.usable(art, w, h, field);
+        let usable = layer.is_some();
         let generation = art.filter(|_| usable).map_or(0, |a| u64::from(a.generation) + 1);
         let layout = u64::from(self.layout == IdleLayout::Cover);
         let mut art_key = PaintKey::of(SEED_ART).fold(1 + layout).fold(u64::from(w)).fold(u64::from(h)).fold(generation).fold(u64::from(self.track_id));
@@ -302,6 +315,9 @@ impl IdleViewContent {
             // Split paints text and art in one pass; fold the text into the art
             // key. LEVEL METER moves the tile and the text.
             art_key = art_key.fold_key(self.band_key(w, h)).fold(u64::from(self.meter != LevelMeter::Off));
+            if let Some(field) = layer.and_then(|l| l.backdrop()) {
+                art_key = art_key.fold_key(field.key());
+            }
         }
         IdleKeys {
             art: art_key,
@@ -353,9 +369,9 @@ impl IdleViewContent {
 
     // ------------------------------------------------------------ full
 
-    pub(super) fn render_art_full(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<(), Infallible> {
+    pub(super) fn render_art_full<'a>(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let art = self.usable(art, w, h);
+        let art = self.usable(art, w, h, field);
         match self.layout {
             IdleLayout::Cover => {
                 self.cover_rows(fb, art.as_ref(), 0, h);
@@ -363,7 +379,7 @@ impl IdleViewContent {
                     let s = 80i32;
                     draw_note(fb, Point::new((w as i32 - s) / 2, (self.cover_band_top() as i32 - s) / 2), s)?;
                 }
-                self.meter_body(fb)?;
+                self.meter_body(fb, palette::DIVIDER)?;
                 self.cover_text(fb)?;
                 self.cover_progress_body(fb)?;
             }
@@ -448,13 +464,13 @@ impl IdleViewContent {
     }
 
     /// Glyph, bar and times over whatever background is already in place.
-    fn progress_foreground(&self, fb: &mut FrameBuffer565, glyph_y: i32, bar_y: i32, times_y: i32) -> Result<(), Infallible> {
+    fn progress_foreground(&self, fb: &mut FrameBuffer565, glyph_y: i32, bar_y: i32, times_y: i32, track: Rgb565) -> Result<(), Infallible> {
         let w = fb.width();
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         self.state_glyph(fb, glyph_y)?;
         if let Some((fill, elapsed, remaining)) = self.progress_drawn(w) {
             let bar = Rectangle::new(Point::new(BAR_X, bar_y), Size::new(bar_width(w), BAR_HEIGHT));
-            bar.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(fb)?;
+            bar.into_styled(PrimitiveStyle::with_fill(track)).draw(fb)?;
             if fill > 0 {
                 Rectangle::new(bar.top_left, Size::new(fill, BAR_HEIGHT)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
             }
@@ -480,12 +496,12 @@ impl IdleViewContent {
     }
 
     /// The one-row form of [`Self::progress_foreground`], `y` its top row.
-    fn inline_progress_foreground(&self, fb: &mut FrameBuffer565, y: i32) -> Result<(), Infallible> {
+    fn inline_progress_foreground(&self, fb: &mut FrameBuffer565, y: i32, track: Rgb565) -> Result<(), Infallible> {
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         self.state_glyph(fb, y)?;
         let Some(p) = self.inline_progress(fb.width()) else { return Ok(()) };
         let bar = Rectangle::new(Point::new(p.bar_x, y + INLINE_BAR_DY), Size::new(p.bar_w, BAR_HEIGHT));
-        bar.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(fb)?;
+        bar.into_styled(PrimitiveStyle::with_fill(track)).draw(fb)?;
         if p.fill > 0 {
             Rectangle::new(bar.top_left, Size::new(p.fill, BAR_HEIGHT)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
         }
@@ -503,16 +519,16 @@ impl IdleViewContent {
     }
 
     fn cover_progress_body(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
-        self.progress_foreground(fb, COVER_BAR_Y - 3, COVER_BAR_Y, COVER_TIMES_Y)
+        self.progress_foreground(fb, COVER_BAR_Y - 3, COVER_BAR_Y, COVER_TIMES_Y, palette::DIVIDER)
     }
 
     /// Band key changed, art did not: the band rows only, re-read from the art.
     pub(super) fn render_cover_band(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<Rectangle, Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let art = self.usable(art, w, h);
+        let art = self.usable(art, w, h, None);
         let top = self.cover_band_top();
         self.cover_rows(fb, art.as_ref(), top, h);
-        self.meter_body(fb)?;
+        self.meter_body(fb, palette::DIVIDER)?;
         self.cover_text(fb)?;
         self.cover_progress_body(fb)?;
         Ok(Rectangle::new(Point::new(0, top as i32), Size::new(w, h - top)))
@@ -520,35 +536,59 @@ impl IdleViewContent {
 
     // -------------------------------------------------------- progress
 
-    pub(super) fn render_art_progress(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<(), Infallible> {
+    pub(super) fn render_art_progress<'a>(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let art = self.usable(art, w, h);
+        let art = self.usable(art, w, h, field);
         if self.layout == IdleLayout::Cover {
             self.cover_rows(fb, art.as_ref(), COVER_PROGRESS_TOP, COVER_PROGRESS_TOP + COVER_PROGRESS_ROWS);
             self.cover_progress_body(fb)
         } else {
             let geometry = self.split_geometry(w, h);
-            geometry.progress.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
-            let top = geometry.progress.top_left.y;
-            if geometry.progress_inline {
-                self.inline_progress_foreground(fb, top)
-            } else {
-                let bar_y = top + COLUMN_PROGRESS_ABOVE_BAR;
-                self.progress_foreground(fb, bar_y - 3, bar_y, bar_y + COLUMN_TIMES_BELOW_BAR)
-            }
+            self.split_background(fb, art.as_ref(), geometry.progress)?;
+            self.split_progress_body(fb, &geometry, unlit_of(art.as_ref()))
+        }
+    }
+
+    fn split_progress_body(&self, fb: &mut FrameBuffer565, geometry: &SplitGeometry, track: Rgb565) -> Result<(), Infallible> {
+        let top = geometry.progress.top_left.y;
+        if geometry.progress_inline {
+            self.inline_progress_foreground(fb, top, track)
+        } else {
+            let bar_y = top + COLUMN_PROGRESS_ABOVE_BAR;
+            self.progress_foreground(fb, bar_y - 3, bar_y, bar_y + COLUMN_TIMES_BELOW_BAR, track)
         }
     }
 
     // ----------------------------------------------------------- split
 
+    /// Clears `area` (outside the tile) to Split's background: the field of a
+    /// layer with a backdrop (keyed for an 18-bit panel, composed otherwise),
+    /// else the flat BACKGROUND.
+    fn split_background(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>, area: Rectangle) -> Result<(), Infallible> {
+        let Some(layer) = art.filter(|a| a.backdrop().is_some()) else {
+            return area.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb);
+        };
+        area.into_styled(PrimitiveStyle::with_fill(Rgb565::from(RawU16::new(ART_KEY)))).draw(fb)?;
+        if !self.art666 {
+            let (w, top) = (fb.width(), area.top_left.y as u32);
+            layer.compose_565(fb.as_raw_u16_mut(), w, top, top + area.size.height);
+        }
+        Ok(())
+    }
+
     fn split_full(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
         let geometry = self.split_geometry(w, h);
         let tile = geometry.tile;
         let (art_x, art_y, side) = (tile.top_left.x as usize, tile.top_left.y as u32, tile.size.width);
+        // With a backdrop this composes the tile as well as the field.
+        self.split_background(fb, art, Rectangle::new(Point::zero(), Size::new(w, h)))?;
         match art {
-            Some(a) if !self.art666 => a.compose_565(fb.as_raw_u16_mut(), w, art_y, art_y + side),
+            Some(a) if !self.art666 => {
+                if a.backdrop().is_none() {
+                    a.compose_565(fb.as_raw_u16_mut(), w, art_y, art_y + side);
+                }
+            }
             _ => {
                 let fill = if art.is_some() { ART_KEY } else { raw(palette::SURFACE) };
                 let px = fb.as_raw_u16_mut();
@@ -613,8 +653,9 @@ impl IdleViewContent {
                 self.split_muted(fb, w as i32 - MARGIN, 4, HorizontalAlignment::Right)?;
             }
         }
-        self.meter_body(fb)?;
-        self.render_art_progress(fb, None)
+        let unlit = unlit_of(art);
+        self.meter_body(fb, unlit)?;
+        self.split_progress_body(fb, &geometry, unlit)
     }
 
     fn split_muted(&self, fb: &mut FrameBuffer565, x: i32, y: i32, align: HorizontalAlignment) -> Result<(), Infallible> {
@@ -623,6 +664,11 @@ impl IdleViewContent {
         }
         Ok(())
     }
+}
+
+/// What unlit meter segments and the progress track draw in over this layer.
+fn unlit_of(art: Option<&ArtLayer<'_>>) -> Rgb565 {
+    art.and_then(ArtLayer::backdrop).map_or(palette::DIVIDER, ArtField::unlit)
 }
 
 /// A dim eighth-note glyph in an `s`x`s` box (the "no art yet" mark).
@@ -658,7 +704,7 @@ mod tests {
     fn composed(a: &IdleArt<'_>, playing: bool) -> Vec<u16> {
         let (w, h) = (u32::from(a.w), u32::from(a.h));
         let mut out = vec![0u16; (w * h) as usize];
-        content(IdleLayout::Cover, playing).usable(Some(a), w, h).unwrap().compose_565(&mut out, w, 0, h);
+        content(IdleLayout::Cover, playing).usable(Some(a), w, h, None).unwrap().compose_565(&mut out, w, 0, h);
         out
     }
 
@@ -689,29 +735,29 @@ mod tests {
         let px = art_px(240, 240);
         let a = art(&px, 240, 240, 4);
         let c = content(IdleLayout::Cover, true);
-        let k = c.keys(240, 240, Some(&a));
+        let k = c.keys(240, 240, Some(&a), None);
         // New image: art key only.
-        let k2 = c.keys(240, 240, Some(&art(&px, 240, 240, 5)));
+        let k2 = c.keys(240, 240, Some(&art(&px, 240, 240, 5)), None);
         assert_ne!(k.art, k2.art);
         assert_eq!(k.band, k2.band);
         // Title change: band key, not art.
         let mut t = c.clone();
         t.title = "Idioteque".into();
-        let k3 = t.keys(240, 240, Some(&a));
+        let k3 = t.keys(240, 240, Some(&a), None);
         assert_eq!((k.art, k.band == k3.band), (k3.art, false));
         // Progress only.
         let mut p = c.clone();
         p.progress = Some((130_000, 255_000));
-        let k4 = p.keys(240, 240, Some(&a));
+        let k4 = p.keys(240, 240, Some(&a), None);
         assert_eq!((k.art, k.band), (k4.art, k4.band));
         assert_ne!(k.progress, k4.progress);
         // Pause dims the art: art key moves.
-        assert_ne!(k.art, content(IdleLayout::Cover, false).keys(240, 240, Some(&a)).art);
+        assert_ne!(k.art, content(IdleLayout::Cover, false).keys(240, 240, Some(&a), None).art);
         // Art vs no art differ; a wrong-size image counts as none.
-        let none = c.keys(240, 240, None);
+        let none = c.keys(240, 240, None, None);
         assert_ne!(k.art, none.art);
         let bad = art(&px[..160 * 160], 160, 160, 4);
-        assert_eq!(c.keys(240, 240, Some(&bad)).art, none.art);
+        assert_eq!(c.keys(240, 240, Some(&bad), None).art, none.art);
     }
 
     #[test]

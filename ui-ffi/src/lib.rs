@@ -8713,7 +8713,8 @@ mod tests {
         unsafe {
             let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
             let out = render_out(ui);
-            assert_eq!((out.art_y, out.art_h), (12, 160));
+            // Split's blurred field sends every row through the compositor.
+            assert_eq!((out.art_y, out.art_h), (0, 240));
             assert_eq!(*out.px.add(12 * 240 + 40), ART_KEY);
             assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), rows.len());
             // ART_PX 0xABCD = (21, 30, 13), widened to six bits in D7..D2.

@@ -1,0 +1,305 @@
+//! The Split view's blurred cover field (bead `pico-link-24wp.26.3`; design
+//! `.planning/design/2026-12-08-split-meter-impl.md` section 4, maths of record
+//! `.planning/design/mockups/split_meter_mock.py`, `field_nodes` and
+//! `cap_nodes`).
+//!
+//! Built once per image: 10x10 block means of the tile, two `[1,2,1]` tent
+//! passes, then a node every 16 px that cover-fills the panel, scaled so no
+//! node is brighter than [`FIELD_L_MAX`]. Sampling is bilinear between nodes,
+//! a pure function of (x, y), so a partial repaint is bit-identical to a full
+//! one. Integer maths only.
+//!
+//! Brightness bound: linearisation is convex, so an interpolated colour is
+//! never more luminous than the brightest of its nodes. Only the ordered
+//! dither at the panel's depth adds to it.
+
+// Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
+#![allow(clippy::many_single_char_names)]
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+
+use super::art_layer::ArtPixels;
+use super::idle_view::IdleArt;
+use super::paint_key::PaintKey;
+use super::theme::palette;
+
+/// The only brightness knob: the most linear luminance (0.0..=1.0 as
+/// `0..=65535`) a node may have. Low is 0.035.
+pub const FIELD_L_MAX: u16 = 2294;
+
+/// Panel pixels between nodes.
+const CELL: u32 = 16;
+/// Side of the block-mean grid.
+const BLOCKS: usize = 10;
+/// How far the unlit colour sits from the field's mean toward
+/// `TEXT_SECONDARY`, in percent.
+const UNLIT_PERCENT: u32 = 22;
+const SEED_FIELD: u64 = 78;
+
+/// A colour on the 8-bit scale with 8 fraction bits.
+type Node = [u16; 3];
+
+/// sRGB (8-bit) to linear light (`0..=65535`).
+#[rustfmt::skip]
+const LINEAR: [u16; 256] = [
+    0, 20, 40, 60, 80, 99, 119, 139, 159, 179, 199, 219,
+    241, 264, 288, 313, 340, 367, 396, 427, 458, 491, 526, 562,
+    599, 637, 677, 718, 761, 805, 851, 898, 947, 997, 1048, 1101,
+    1156, 1212, 1270, 1330, 1391, 1453, 1517, 1583, 1651, 1720, 1790, 1863,
+    1937, 2013, 2090, 2170, 2250, 2333, 2418, 2504, 2592, 2681, 2773, 2866,
+    2961, 3058, 3157, 3258, 3360, 3464, 3570, 3678, 3788, 3900, 4014, 4129,
+    4247, 4366, 4488, 4611, 4736, 4864, 4993, 5124, 5257, 5392, 5530, 5669,
+    5810, 5953, 6099, 6246, 6395, 6547, 6700, 6856, 7014, 7174, 7335, 7500,
+    7666, 7834, 8004, 8177, 8352, 8528, 8708, 8889, 9072, 9258, 9445, 9635,
+    9828, 10022, 10219, 10417, 10619, 10822, 11028, 11235, 11446, 11658, 11873, 12090,
+    12309, 12530, 12754, 12980, 13209, 13440, 13673, 13909, 14146, 14387, 14629, 14874,
+    15122, 15371, 15623, 15878, 16135, 16394, 16656, 16920, 17187, 17456, 17727, 18001,
+    18277, 18556, 18837, 19121, 19407, 19696, 19987, 20281, 20577, 20876, 21177, 21481,
+    21787, 22096, 22407, 22721, 23038, 23357, 23678, 24002, 24329, 24658, 24990, 25325,
+    25662, 26001, 26344, 26688, 27036, 27386, 27739, 28094, 28452, 28813, 29176, 29542,
+    29911, 30282, 30656, 31033, 31412, 31794, 32179, 32567, 32957, 33350, 33745, 34143,
+    34544, 34948, 35355, 35764, 36176, 36591, 37008, 37429, 37852, 38278, 38706, 39138,
+    39572, 40009, 40449, 40891, 41337, 41785, 42236, 42690, 43147, 43606, 44069, 44534,
+    45002, 45473, 45947, 46423, 46903, 47385, 47871, 48359, 48850, 49344, 49841, 50341,
+    50844, 51349, 51858, 52369, 52884, 53401, 53921, 54445, 54971, 55500, 56032, 56567,
+    57105, 57646, 58190, 58737, 59287, 59840, 60396, 60955, 61517, 62082, 62650, 63221,
+    63795, 64372, 64952, 65535,
+];
+
+/// Linear light of an 8.8 channel. Interpolating a convex curve errs high, so
+/// the cap errs dark.
+fn linear(v: u32) -> u32 {
+    let (i, f) = ((v >> 8) as usize, v & 0xFF);
+    let lo = u32::from(LINEAR[i.min(255)]);
+    let hi = u32::from(LINEAR[(i + 1).min(255)]);
+    lo + (((hi - lo) * f) >> 8)
+}
+
+/// Linear luminance (`0..=65535`) of a colour scaled by `k / 65536`.
+fn luminance(node: Node, k: u32) -> u32 {
+    let [r, g, b] = node.map(|c| linear((u32::from(c) * k) >> 16));
+    (2126 * r + 7152 * g + 722 * b) / 10_000
+}
+
+/// Scales every node by the largest common factor that keeps all of them at or
+/// below [`FIELD_L_MAX`]; a field already dark enough is untouched.
+fn cap(nodes: &mut [Node]) {
+    let max = u32::from(FIELD_L_MAX);
+    let fits = |k: u32| nodes.iter().all(|&n| luminance(n, k) <= max);
+    let (mut lo, mut hi) = (0u32, 1 << 16);
+    if fits(hi) {
+        return;
+    }
+    // `lo` always fits, `hi` never does.
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    for c in nodes.iter_mut().flatten() {
+        *c = ((u32::from(*c) * lo) >> 16) as u16;
+    }
+}
+
+/// Mean colour of each of the 10x10 blocks of a `w`x`h` image.
+fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize) -> Vec<Node> {
+    let edge = |i: usize, len: usize| i * len / BLOCKS;
+    let mut means = vec![Node::default(); BLOCKS * BLOCKS];
+    for (i, mean) in means.iter_mut().enumerate() {
+        let (bx, by) = (i % BLOCKS, i / BLOCKS);
+        let (x0, x1) = (edge(bx, w), edge(bx + 1, w));
+        let (y0, y1) = (edge(by, h), edge(by + 1, h));
+        let mut sum = [0u32; 3];
+        for y in y0..y1 {
+            let row = y * w + x0..y * w + x1;
+            match pixels {
+                ArtPixels::Rgb565(px) => {
+                    for &p in &px[row] {
+                        let p = u32::from(p);
+                        let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                        sum[0] += (r << 3) | (r >> 2);
+                        sum[1] += (g << 2) | (g >> 4);
+                        sum[2] += (b << 3) | (b >> 2);
+                    }
+                }
+                ArtPixels::Rgb888(px) => {
+                    for p in px[3 * row.start..3 * row.end].chunks_exact(3) {
+                        for (s, &c) in sum.iter_mut().zip(p) {
+                            *s += u32::from(c);
+                        }
+                    }
+                }
+            }
+        }
+        let count = ((x1 - x0) * (y1 - y0)).max(1) as u32;
+        *mean = sum.map(|s| ((s << 8) / count) as u16);
+    }
+    means
+}
+
+/// One `[1,2,1]` pass along each axis, edges clamped.
+fn tent(grid: &mut [Node]) {
+    for step in [BLOCKS, 1] {
+        let src = grid.to_vec();
+        for (i, out) in grid.iter_mut().enumerate() {
+            let at = if step == 1 { i % BLOCKS } else { i / BLOCKS };
+            let prev = if at == 0 { i } else { i - step };
+            let next = if at == BLOCKS - 1 { i } else { i + step };
+            for (c, o) in out.iter_mut().enumerate() {
+                *o = ((u32::from(src[prev][c]) + 2 * u32::from(src[i][c]) + u32::from(src[next][c]) + 2) / 4) as u16;
+            }
+        }
+    }
+}
+
+/// Where panel coordinate `p` falls on the block grid when the tile covers a
+/// `side`-long square centred on an axis `len` long: the lower block and the
+/// weight (`0..=256`) of the one after it.
+fn block_at(p: u32, len: u32, side: u32) -> (usize, u32) {
+    let from_square = 2 * p + side - len;
+    let q8 = (from_square * (BLOCKS as u32) * 256 / (2 * side)).saturating_sub(128).min((BLOCKS as u32 - 1) * 256);
+    let i = (q8 >> 8).min(BLOCKS as u32 - 2);
+    (i as usize, q8 - i * 256)
+}
+
+/// The blurred field of one image on one panel size. About 2 KB.
+#[derive(Debug, Clone)]
+pub struct ArtField {
+    nodes: Vec<Node>,
+    cols: usize,
+    rows: usize,
+    key: PaintKey,
+    /// Meter-unlit and progress-track colour over this field.
+    unlit: Rgb565,
+}
+
+impl ArtField {
+    /// What [`Self::build`] would produce, without building it.
+    #[must_use]
+    pub fn key_of(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> PaintKey {
+        [art.generation, track_id, u32::from(art.w), u32::from(art.h), panel_w, panel_h, u32::from(FIELD_L_MAX)]
+            .into_iter()
+            .fold(PaintKey::of(SEED_FIELD), |k, v| k.fold(u64::from(v)))
+    }
+
+    /// Reads the whole image once. `art.pixels` must hold `art.w * art.h`
+    /// pixels.
+    #[must_use]
+    pub fn build(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> Self {
+        let mut grid = block_means(art.pixels, usize::from(art.w), usize::from(art.h));
+        tent(&mut grid);
+        tent(&mut grid);
+
+        let side = panel_w.max(panel_h).max(1);
+        let (cols, rows) = ((panel_w / CELL) as usize + 1, (panel_h / CELL) as usize + 1);
+        let mut nodes = Vec::with_capacity(cols * rows);
+        for ny in 0..rows as u32 {
+            let (y, fy) = block_at(ny * CELL, panel_h, side);
+            for nx in 0..cols as u32 {
+                let (x, fx) = block_at(nx * CELL, panel_w, side);
+                let at = y * BLOCKS + x;
+                let mut node = Node::default();
+                for (c, o) in node.iter_mut().enumerate() {
+                    let g = |i: usize| u32::from(grid[i][c]);
+                    let top = g(at) * (256 - fx) + g(at + 1) * fx;
+                    let bottom = g(at + BLOCKS) * (256 - fx) + g(at + BLOCKS + 1) * fx;
+                    // Fits: 65280 * 256 * 256 is below u32::MAX.
+                    *o = ((top * (256 - fy) + bottom * fy) >> 16) as u16;
+                }
+                nodes.push(node);
+            }
+        }
+        cap(&mut nodes);
+
+        let unlit = unlit_over(&nodes, cols, rows);
+        Self { nodes, cols, rows, key: Self::key_of(art, track_id, panel_w, panel_h), unlit }
+    }
+
+    #[must_use]
+    pub const fn key(&self) -> PaintKey {
+        self.key
+    }
+
+    /// Meter-unlit and progress-track colour while this field is shown.
+    #[must_use]
+    pub const fn unlit(&self) -> Rgb565 {
+        self.unlit
+    }
+
+    /// Calls `put(x, value)` for panel row `y`, columns `x0..x1`, with each
+    /// channel at 11-bit precision (8-bit value times 8). Needs no row buffer.
+    #[inline]
+    pub fn for_row(&self, y: u32, x0: u32, x1: u32, mut put: impl FnMut(u32, [u32; 3])) {
+        let cy = ((y / CELL) as usize).min(self.rows - 2);
+        let fy = y.saturating_sub(cy as u32 * CELL).min(CELL);
+        // The left or right edge of a cell, interpolated down to this row
+        // (8.8 times 16).
+        let column = |i: usize| {
+            let (a, b) = (self.nodes[cy * self.cols + i], self.nodes[(cy + 1) * self.cols + i]);
+            let mut v = [0u32; 3];
+            for c in 0..3 {
+                v[c] = u32::from(a[c]) * (CELL - fy) + u32::from(b[c]) * fy;
+            }
+            v
+        };
+        let mut x = x0;
+        while x < x1 {
+            let cx = ((x / CELL) as usize).min(self.cols - 2);
+            let left = cx as u32 * CELL;
+            let end = if cx == self.cols - 2 { x1 } else { x1.min(left + CELL) };
+            let (a, b) = (column(cx), column(cx + 1));
+            let dx = x - left;
+            // 8.8 times 256; the steps may be negative, the sums never are.
+            let mut acc = [0i32; 3];
+            let mut step = [0i32; 3];
+            for c in 0..3 {
+                step[c] = b[c] as i32 - a[c] as i32;
+                acc[c] = (a[c] * CELL) as i32 + step[c] * dx as i32;
+            }
+            while x < end {
+                put(x, acc.map(|v| (v >> 13) as u32));
+                for c in 0..3 {
+                    acc[c] += step[c];
+                }
+                x += 1;
+            }
+        }
+    }
+}
+
+/// The field's mean over the panel, moved toward `TEXT_SECONDARY`.
+fn unlit_over(nodes: &[Node], cols: usize, rows: usize) -> Rgb565 {
+    // The exact mean of a bilinear surface: edge nodes weigh half.
+    let weight = |i: usize, n: usize| if i == 0 || i == n - 1 { 1 } else { 2 };
+    let mut sum = [0u64; 3];
+    let mut total = 0u64;
+    for (i, node) in nodes.iter().enumerate() {
+        let w = weight(i % cols, cols) * weight(i / cols, rows);
+        total += w;
+        for (s, &c) in sum.iter_mut().zip(node) {
+            *s += w * u64::from(c);
+        }
+    }
+    let ts = palette::TEXT_SECONDARY;
+    let text = [
+        u32::from(ts.r()) * 255 / 31,
+        u32::from(ts.g()) * 255 / 63,
+        u32::from(ts.b()) * 255 / 31,
+    ];
+    let mut mixed = [0u32; 3];
+    for c in 0..3 {
+        let mean = (sum[c] / total.max(1) / 256) as u32;
+        mixed[c] = (mean * (100 - UNLIT_PERCENT) + text[c] * UNLIT_PERCENT) / 100;
+    }
+    let to = |v: u32, max: u32| ((v * max + 127) / 255) as u8;
+    Rgb565::new(to(mixed[0], 31), to(mixed[1], 63), to(mixed[2], 31))
+}
+
+#[cfg(test)]
+mod tests;

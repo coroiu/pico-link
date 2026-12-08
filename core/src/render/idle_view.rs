@@ -25,6 +25,7 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::art_field::ArtField;
 use super::art_layer::ArtPixels;
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
@@ -198,9 +199,10 @@ impl IdleViewContent {
     }
 
     /// The three paint keys for this frame. `art` must be the slice that
-    /// will be rendered; an image of the wrong size counts as no art.
+    /// will be rendered; an image of the wrong size counts as no art. `field`
+    /// is that image's blurred backdrop; only Split draws it.
     #[must_use]
-    pub fn keys(&self, w: u32, h: u32, art: Option<&IdleArt<'_>>) -> IdleKeys {
+    pub fn keys<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> IdleKeys {
         match self.layout {
             IdleLayout::Text => IdleKeys {
                 art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)),
@@ -208,17 +210,17 @@ impl IdleViewContent {
                 progress: self.progress_key(w, h),
                 meter: self.meter_key(),
             },
-            IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art),
+            IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art, field),
         }
     }
 
-    /// [`Self::render_bands`] reporting one rect over all the damage
-    /// (`Rectangle::zero()` when nothing changed).
+    /// [`Self::render_bands`] without a backdrop, reporting one rect over all
+    /// the damage (`Rectangle::zero()` when nothing changed).
     ///
     /// # Errors
     /// Never (`Infallible`).
     pub fn render(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Rectangle), Infallible> {
-        let (keys, damage) = self.render_bands(fb, art, prev)?;
+        let (keys, damage) = self.render_bands(fb, art, None, prev)?;
         Ok((keys, damage.bounding()))
     }
 
@@ -227,9 +229,15 @@ impl IdleViewContent {
     ///
     /// # Errors
     /// Never (`Infallible`).
-    pub fn render_bands(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Damage), Infallible> {
+    pub fn render_bands<'a>(
+        &self,
+        fb: &mut FrameBuffer565,
+        art: Option<&IdleArt<'a>>,
+        field: Option<&'a ArtField>,
+        prev: Option<IdleKeys>,
+    ) -> Result<(IdleKeys, Damage), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let keys = self.keys(w, h, art);
+        let keys = self.keys(w, h, art, field);
         let full = Rectangle::new(Point::zero(), Size::new(w, h));
         let damage = match prev {
             Some(p) if p == keys => Damage::none(),
@@ -238,12 +246,12 @@ impl IdleViewContent {
                 if p.progress != keys.progress {
                     match self.layout {
                         IdleLayout::Text => self.render_progress(fb)?,
-                        IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art)?,
+                        IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art, field)?,
                     }
                     damage.push(self.progress_damage(w, h));
                 }
                 if p.meter != keys.meter {
-                    damage.push(self.render_meter_rows(fb, art)?);
+                    damage.push(self.render_meter_rows(fb, art, field)?);
                 }
                 damage
             }
@@ -253,7 +261,7 @@ impl IdleViewContent {
             _ => {
                 match self.layout {
                     IdleLayout::Text => self.render_full(fb)?,
-                    IdleLayout::Cover | IdleLayout::Split => self.render_art_full(fb, art)?,
+                    IdleLayout::Cover | IdleLayout::Split => self.render_art_full(fb, art, field)?,
                 }
                 full.into()
             }

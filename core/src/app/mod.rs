@@ -237,6 +237,9 @@ pub struct App {
     /// The art layer's placement in the last idle frame, when that frame left
     /// key pixels for a blit-time compositor.
     idle_art_placement: Option<crate::render::art_layer::ArtPlacement>,
+    /// Split's blurred cover field (about 2 KB) while its image is shown.
+    /// Built only inside a render; the compositor just reads it.
+    idle_field: Option<crate::render::art_field::ArtField>,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -494,6 +497,7 @@ impl App {
             np_art_capable: false,
             panel_art666: false,
             idle_art_placement: None,
+            idle_field: None,
             cushion_policy,
             abr_floor,
             presets,
@@ -1423,6 +1427,7 @@ impl App {
         self.idle_view_active = active;
         self.idle_view_keys = None;
         self.idle_art_placement = None;
+        self.idle_field = None;
         self.dirty = true;
         if !active {
             self.navigator.force_full_damage();
@@ -1480,15 +1485,22 @@ impl App {
     /// The art layer of the frame just rendered, given the same art. `None`
     /// when the framebuffer is complete by itself.
     #[must_use]
-    pub fn idle_art_layer<'a>(&self, art: Option<crate::render::idle_view::IdleArt<'a>>) -> Option<crate::render::art_layer::ArtLayer<'a>> {
-        crate::render::art_layer::ArtLayer::new(self.idle_art_placement?, &art?)
+    pub fn idle_art_layer<'a>(&'a self, art: Option<crate::render::idle_view::IdleArt<'a>>) -> Option<crate::render::art_layer::ArtLayer<'a>> {
+        let layer = crate::render::art_layer::ArtLayer::new(self.idle_art_placement?, &art?)?;
+        // Present only after a Split render of this image; never built here.
+        Some(layer.with_backdrop(self.idle_field.as_ref()))
     }
 
     /// First panel row and row count the last frame left for the blit-time
-    /// compositor; `None` when the framebuffer is complete by itself.
+    /// compositor; `None` when the framebuffer is complete by itself. With a
+    /// blurred field that is the whole panel.
     #[must_use]
     pub fn idle_art_rows(&self) -> Option<(u32, u32)> {
-        self.idle_art_placement.map(|p| (p.top(), p.rows()))
+        let rows = |p: crate::render::art_layer::ArtPlacement| match self.idle_field {
+            Some(_) => (0, self.framebuffer.height()),
+            None => (p.top(), p.rows()),
+        };
+        self.idle_art_placement.map(rows)
     }
 
     /// Composes `rows` panel rows from `y0` of the frame just rendered into
@@ -1497,7 +1509,7 @@ impl App {
     /// when the frame has no art layer or the request does not fit.
     ///
     /// [`ArtLayer::compose_rows666`]: crate::render::art_layer::ArtLayer::compose_rows666
-    pub fn compose_art_rows666(&self, art: Option<crate::render::idle_view::IdleArt<'_>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+    pub fn compose_art_rows666<'a>(&'a self, art: Option<crate::render::idle_view::IdleArt<'a>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
         self.idle_art_layer(art)
             .map_or(0, |l| l.compose_rows666(self.framebuffer.as_raw_u16(), self.framebuffer.width(), y0, rows, out))
     }
@@ -1582,6 +1594,23 @@ impl App {
         self.render()
     }
 
+    /// Keeps [`Self::idle_field`] in step with the frame about to be rendered:
+    /// built once per image, dropped when the view stops showing it.
+    fn update_idle_field(&mut self, content: Option<&crate::render::idle_view::IdleViewContent>, art: Option<&crate::render::idle_view::IdleArt<'_>>) {
+        use crate::render::art_field::ArtField;
+        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
+        let Some((content, art)) = content.and_then(|c| Some((c, c.field_source(w, h, art)?))) else {
+            self.idle_field = None;
+            return;
+        };
+        let key = ArtField::key_of(art, content.track_id, w, h);
+        if self.idle_field.as_ref().map(ArtField::key) != Some(key) {
+            // Freed first: only one field is ever allocated.
+            self.idle_field = None;
+            self.idle_field = Some(ArtField::build(art, content.track_id, w, h));
+        }
+    }
+
     fn render_idle_view(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         let now = Instant::from_micros(self.now_us);
         let content = self.idle_view_content(now);
@@ -1589,8 +1618,11 @@ impl App {
             .as_ref()
             .and_then(|c| c.art_layer(self.framebuffer.width(), self.framebuffer.height(), art.as_ref()))
             .map(|l| l.placement());
+        self.update_idle_field(content.as_ref(), art.as_ref());
         let damage = if let Some(content) = &content {
-            let (keys, damage) = content.render_bands(&mut self.framebuffer, art.as_ref(), self.idle_view_keys).expect("core DrawTarget is Infallible");
+            let (keys, damage) = content
+                .render_bands(&mut self.framebuffer, art.as_ref(), self.idle_field.as_ref(), self.idle_view_keys)
+                .expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
             damage
         } else {

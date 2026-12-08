@@ -255,12 +255,13 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             let at = |app: &App, x: usize, y: usize| app.framebuffer_raw()[y * width + x];
             assert_eq!(at(&app, x, top), raw(palette::METER_SAFE), "{w}: L rule");
             assert_eq!(at(&app, x, top + 4), raw(palette::METER_SAFE), "{w}: R rule");
-            assert_eq!(at(&app, x - 1, top), raw(palette::BACKGROUND), "{w}: no wider than the tile");
-            assert_eq!(at(&app, x + usize::from(side), top), raw(palette::BACKGROUND), "{w}");
-            assert_eq!(at(&app, x, top + 3), raw(palette::BACKGROUND), "{w}: gap row");
-            if let Some((art_top, art_rows)) = app.idle_art_rows() {
-                assert!(art666 && (art_top + art_rows) as usize <= top, "{w}: the art ends above the meter");
+            // Outside the segments is the field: keyed for an 18-bit panel,
+            // composed into the framebuffer otherwise.
+            for (px_x, px_y) in [(x - 1, top), (x + usize::from(side), top), (x, top + 3)] {
+                assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
+                assert_ne!(at(&app, px_x, px_y), raw(palette::METER_SAFE), "{w}: no wider than the tile");
             }
+            assert_eq!(app.idle_art_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
 
             let before = app.framebuffer_raw().to_vec();
             app.tick(2 * MS);
@@ -272,11 +273,15 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
                 assert!(b == n || (top..top + 7).contains(&(i / width)), "{w}: row {} changed outside the meter", i / width);
             }
 
-            // Stale: the same seven rows go back to plain background.
+            // Stale: the same seven rows go back to the bare field.
             app.tick(300 * MS);
             assert_eq!(rows(split_render(&mut app, &px, side)), (i32::try_from(top).unwrap(), 7), "{w}");
-            let meter_rows = &app.framebuffer_raw()[top * width..(top + 7) * width];
-            assert!(meter_rows[x..x + usize::from(side)].iter().all(|&p| p == raw(palette::BACKGROUND)), "{w}");
+            let stale = app.framebuffer_raw().to_vec();
+            app.idle_view_keys = None;
+            split_render(&mut app, &px, side);
+            assert!(stale == app.framebuffer_raw(), "{w}: same as a view repainted without the meter");
+            let meter_rows = &stale[top * width..(top + 7) * width];
+            assert!(!meter_rows.contains(&raw(palette::METER_SAFE)), "{w}");
         }
     }
 }
@@ -294,23 +299,123 @@ fn split_off_keeps_the_160_tile_and_ignores_levels() {
     }
 }
 
+/// What the glass holds after `main.c` sends rows `y..y + h` of the last
+/// Split frame, three bytes per pixel.
+fn split_blit(app: &App, art: IdleArt<'_>, glass: &mut [u8], y: usize, h: usize) {
+    let width = app.framebuffer.width() as usize;
+    for row in y..y + h {
+        let out = &mut glass[row * width * 3..(row + 1) * width * 3];
+        let composed = app.idle_art_rows().is_some_and(|(t, n)| (t as usize..(t + n) as usize).contains(&row));
+        if composed {
+            assert_eq!(app.compose_art_rows666(Some(art), u32::try_from(row).unwrap(), 1, out), out.len());
+        } else {
+            for (out, &p) in out.chunks_exact_mut(3).zip(&app.framebuffer_raw()[row * width..(row + 1) * width]) {
+                let [hi, lo] = p.to_be_bytes();
+                out.copy_from_slice(&[hi, lo, 0]);
+            }
+        }
+    }
+}
+
+fn tile_art(px: &[u16], side: u16, generation: u32) -> IdleArt<'_> {
+    IdleArt { pixels: ArtPixels::Rgb565(&px[..usize::from(side) * usize::from(side)]), w: side, h: side, generation }
+}
+
 #[test]
-fn damage_only_blits_keep_the_split_glass_current() {
+fn split_partial_bands_over_the_field_are_bit_identical_to_a_full_frame() {
     let px = art_px();
     for (w, side, _, _) in SPLIT_FACES {
         let width = w as usize;
-        let mut app = view_on(w, ViewStyle::Split, true, 2);
-        let mut glass = vec![0u16; width * 240];
-        for step in 0..600u64 {
-            app.tick(step * 50 * MS);
-            if (step / 37) % 3 != 2 {
-                levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+        for art666 in [false, true] {
+            let mut app = view_on(w, ViewStyle::Split, true, 2);
+            app.set_panel_art666(art666);
+            let art = tile_art(&px, side, 1);
+            let mut glass = vec![0u8; width * 240 * 3];
+            let (mut partial_frames, mut two_band_frames) = (0, 0);
+            for step in 0..600u64 {
+                app.tick(step * 50 * MS);
+                if (step / 37) % 3 != 2 {
+                    levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+                }
+                let damage: Vec<_> = app.render_with_art(Some(art)).damage.rects().iter().map(|&r| rows(r)).collect();
+                partial_frames += usize::from(damage.iter().any(|&(_, h)| h < 240));
+                two_band_frames += usize::from(damage.len() == 2);
+                for (top, height) in damage {
+                    split_blit(&app, art, &mut glass, usize::try_from(top).unwrap(), height as usize);
+                }
+                let partial_fb = app.framebuffer_raw().to_vec();
+
+                app.idle_view_keys = None;
+                app.render_with_art(Some(art));
+                assert!(partial_fb == app.framebuffer_raw(), "{w} art666 {art666} step {step}: framebuffer");
+                let mut full = vec![0u8; width * 240 * 3];
+                split_blit(&app, art, &mut full, 0, 240);
+                assert!(glass == full, "{w} art666 {art666} step {step}: glass");
             }
-            let (top, height) = rows(split_render(&mut app, &px, side));
-            let top = usize::try_from(top).unwrap();
-            let at = top * width..(top + height as usize) * width;
-            glass[at.clone()].copy_from_slice(&app.framebuffer_raw()[at]);
-            assert!(glass == app.framebuffer_raw(), "{w}: step {step}");
+            assert!(partial_frames > 100 && two_band_frames > 0, "{w}: {partial_frames} {two_band_frames}");
         }
+    }
+}
+
+#[test]
+fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
+    let px = art_px();
+    for (w, side, x, meter_top) in SPLIT_FACES {
+        let width = w as usize;
+        let mut app = view_on(w, ViewStyle::Split, true, 2);
+        let key = |app: &App| app.idle_field.as_ref().map(crate::render::art_field::ArtField::key);
+
+        // Loading: flat background, no field.
+        app.render_with_art(None);
+        assert_eq!((key(&app), app.framebuffer_raw()[100 * width + 2]), (None, raw(palette::BACKGROUND)), "{w}");
+
+        // Arrival repaints everything; the unlit colour is the field's.
+        levels(&mut app, 40);
+        let damage = app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding();
+        assert_eq!(rows(damage), (0, 240), "{w}");
+        let first = key(&app).expect("a field");
+        let unlit = raw(app.idle_field.as_ref().unwrap().unlit());
+        assert_ne!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
+        assert_eq!(app.framebuffer_raw()[meter_top * width + x + usize::from(side) - 2], unlit, "{w}: unlit segment");
+        assert!(!app.framebuffer_raw().contains(&raw(palette::DIVIDER)), "{w}: no flat tracks over a field");
+
+        // Same image: kept, nothing repainted.
+        assert_eq!(app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding().size.height, 0, "{w}");
+        assert_eq!(key(&app), Some(first));
+
+        // A new image: rebuilt, whole panel.
+        let damage = app.render_with_art(Some(tile_art(&px, side, 2))).damage.bounding();
+        assert_eq!(rows(damage), (0, 240), "{w}");
+        assert_ne!(key(&app), Some(first));
+
+        // Withdrawn (a track change): the field goes with the tile.
+        let damage = app.render_with_art(None).damage.bounding();
+        assert_eq!((rows(damage), key(&app)), ((0, 240), None), "{w}");
+        assert_eq!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
+        assert!(app.framebuffer_raw().contains(&raw(palette::DIVIDER)), "{w}: today's tracks");
+
+        // Leaving the view and leaving Split drop it too.
+        app.render_with_art(Some(tile_art(&px, side, 2)));
+        app.set_idle_view(false);
+        assert_eq!(key(&app), None);
+        app.set_idle_view(true);
+        app.render_with_art(Some(tile_art(&px, side, 2)));
+        assert!(key(&app).is_some());
+        app.set_now_playing_settings(NowPlayingSettings { style: ViewStyle::Cover, ..NowPlayingSettings::default() });
+        app.render_with_art(Some(tile_art(&px, side, 2)));
+        assert_eq!(key(&app), None, "{w}");
+    }
+}
+
+#[test]
+fn a_paused_split_keeps_the_field() {
+    let px = art_px();
+    for (w, side, _, _) in SPLIT_FACES {
+        let mut playing = view_on(w, ViewStyle::Split, true, 2);
+        let mut paused = view_on(w, ViewStyle::Split, true, 3);
+        playing.render_with_art(Some(tile_art(&px, side, 1)));
+        paused.render_with_art(Some(tile_art(&px, side, 1)));
+        let margin = |app: &App| (0..240).map(|y| app.framebuffer_raw()[y * w as usize..][..8].to_vec()).collect::<Vec<_>>();
+        assert!(margin(&playing) == margin(&paused), "{w}");
     }
 }

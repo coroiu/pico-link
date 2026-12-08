@@ -14,15 +14,20 @@
 //! is ordered: a pure function of (panel x, panel y, value), so a partial
 //! repaint reproduces the full-frame pixels bit for bit. Platform-free: the
 //! caller owns the output buffer and everything below it.
+//!
+//! A layer may carry a backdrop ([`ArtField`]). Both outputs then also fill
+//! every [`ART_KEY`] pixel *outside* the art rect with the field: the UI layer
+//! says "background shows here", the compositor decides what that is.
 
 // Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
 #![allow(clippy::many_single_char_names)]
 
+use super::art_field::ArtField;
 use super::idle_art::cover_keep;
 use super::idle_view::IdleArt;
 
-/// Framebuffer value meaning "the art shows here". Meaningful only inside the
-/// art rect, and only when the panel takes 18-bit art. No theme colour may
+/// Framebuffer value meaning "the art layer shows here". Meaningful inside the
+/// art rect, and outside it when the layer has a backdrop. No theme colour may
 /// equal it (unit-tested below).
 pub const ART_KEY: u16 = 0xF81F;
 
@@ -120,7 +125,7 @@ impl Keep {
 
 /// The per-row keep factors of a layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeepProfile {
+pub(crate) enum KeepProfile {
     /// Split: the tile is never darkened.
     Full,
     /// Cover: text band with soft edge; `dim` halves the art above it (paused).
@@ -166,6 +171,7 @@ impl ArtPlacement {
 pub struct ArtLayer<'a> {
     placement: ArtPlacement,
     pixels: ArtPixels<'a>,
+    backdrop: Option<&'a ArtField>,
 }
 
 /// Quantises one channel to `bits` bits after keeping `1 / 2^shift` of it. `q`
@@ -174,9 +180,44 @@ pub struct ArtLayer<'a> {
 /// at `shift == 0` passes through unchanged for any threshold.
 #[inline]
 fn quantise(q: u32, shift: u32, bits: u32, threshold: u8) -> u32 {
+    quantise11(q << (3 - shift), bits, threshold)
+}
+
+/// [`quantise`] for a value already at 11-bit precision.
+#[inline]
+fn quantise11(q: u32, bits: u32, threshold: u8) -> u32 {
     let frac = 11 - bits;
     let t = u32::from(threshold) >> (8 - frac);
-    (((q << (3 - shift)) + t) >> frac).min((1 << bits) - 1)
+    ((q + t) >> frac).min((1 << bits) - 1)
+}
+
+/// The field at columns `x0..x1` of panel row `y`, wherever `fb` (the whole
+/// row) holds [`ART_KEY`].
+#[inline]
+fn backdrop565(field: &ArtField, y: u32, x0: u32, x1: u32, fb: &mut [u16]) {
+    let thresholds = dither_row(y);
+    field.for_row(y, x0, x1, |x, [r, g, b]| {
+        let o = &mut fb[x as usize];
+        if *o == ART_KEY {
+            let t = thresholds[x as usize % DITHER_SIDE];
+            *o = ((quantise11(r, 5, t) << 11) | (quantise11(g, 6, t) << 5) | quantise11(b, 5, t)) as u16;
+        }
+    });
+}
+
+/// [`backdrop565`] into 3-byte panel pixels; `ui` and `out` are the whole row.
+#[inline]
+fn backdrop666(field: &ArtField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+    let thresholds = dither_row(y);
+    field.for_row(y, x0, x1, |x, q| {
+        let x = x as usize;
+        if ui[x] == ART_KEY {
+            let t = thresholds[x % DITHER_SIDE];
+            for (o, c) in out[3 * x..3 * x + 3].iter_mut().zip(q) {
+                *o = (quantise11(c, 6, t) << 2) as u8;
+            }
+        }
+    });
 }
 
 #[inline]
@@ -220,7 +261,30 @@ impl<'a> ArtLayer<'a> {
     #[must_use]
     pub fn new(placement: ArtPlacement, art: &IdleArt<'a>) -> Option<Self> {
         let fits = u32::from(art.w) == placement.w && u32::from(art.h) == placement.h && art.pixels.holds((placement.w * placement.h) as usize);
-        fits.then_some(Self { placement, pixels: art.pixels })
+        fits.then_some(Self { placement, pixels: art.pixels, backdrop: None })
+    }
+
+    /// The same layer with `field` behind everything outside the art rect.
+    #[must_use]
+    pub(crate) fn with_backdrop(mut self, field: Option<&'a ArtField>) -> Self {
+        self.backdrop = field;
+        self
+    }
+
+    #[must_use]
+    pub(super) const fn backdrop(&self) -> Option<&'a ArtField> {
+        self.backdrop
+    }
+
+    /// The panel columns of row `y` that the art rect covers on a `width`-wide
+    /// panel; empty (at the right edge) for a row it does not reach.
+    fn tile_columns(&self, y: u32, width: u32) -> (u32, u32) {
+        let p = self.placement;
+        if y >= p.y && y < p.y + p.h && p.x + p.w <= width {
+            (p.x, p.x + p.w)
+        } else {
+            (width, width)
+        }
     }
 
     #[must_use]
@@ -229,10 +293,19 @@ impl<'a> ArtLayer<'a> {
     }
 
     /// Writes the darkened, dithered art into rows `y0..y1` of a 565
-    /// framebuffer `width` pixels wide. Pixels outside the art rect are left
-    /// alone.
+    /// framebuffer `width` pixels wide. Outside the art rect, pixels are left
+    /// alone unless there is a backdrop, which replaces [`ART_KEY`] ones.
     pub(super) fn compose_565(&self, fb: &mut [u16], width: u32, y0: u32, y1: u32) {
         let p = self.placement;
+        if let Some(field) = self.backdrop {
+            for y in y0..y1 {
+                let start = y as usize * width as usize;
+                let Some(row) = fb.get_mut(start..start + width as usize) else { break };
+                let (a, b) = self.tile_columns(y, width);
+                backdrop565(field, y, 0, a, row);
+                backdrop565(field, y, b, width, row);
+            }
+        }
         let (w, aw) = (width as usize, p.w as usize);
         for y in y0.max(p.y)..y1.min(p.y + p.h) {
             let at = y as usize * w + p.x as usize;
@@ -262,7 +335,8 @@ impl<'a> ArtLayer<'a> {
     /// Fills `rows` panel rows starting at `y0` as 3 bytes per pixel (R, G, B,
     /// six significant bits in D7..D2) from the framebuffer `fb` (`width`
     /// pixels per row): art where `fb` holds [`ART_KEY`] inside the art rect,
-    /// the UI pixel otherwise. Returns the bytes written, or 0 if `out` is too
+    /// the backdrop (if any) where it holds it outside, the UI pixel
+    /// otherwise. Returns the bytes written, or 0 if `out` is too
     /// small or the rows are not inside `fb`.
     pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
         let p = self.placement;
@@ -279,6 +353,11 @@ impl<'a> ArtLayer<'a> {
             let y = y0 + row as u32;
             for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
                 expand666(s, o);
+            }
+            if let Some(field) = self.backdrop {
+                let (a, b) = self.tile_columns(y, width);
+                backdrop666(field, y, 0, a, ui, out);
+                backdrop666(field, y, b, width, ui, out);
             }
             if y < p.y || y >= p.y + p.h || (p.x + p.w) as usize > w {
                 continue;

@@ -798,7 +798,7 @@ fn dbfs_meter_segment_color(index: i32, filled: i32, is_hold: bool) -> Rgb565 {
 ///
 /// # Errors
 /// Never (`Infallible`).
-pub(crate) fn draw_horizontal_dbfs_meter<D>(target: &mut D, rect: Rectangle, filled: i32, hold: Option<i32>) -> Result<(), Infallible>
+pub(crate) fn draw_horizontal_dbfs_meter<D>(target: &mut D, rect: Rectangle, filled: i32, hold: Option<i32>, unlit: Rgb565) -> Result<(), Infallible>
 where
     D: DrawTarget<Color = Rgb565, Error = Infallible>,
 {
@@ -808,7 +808,8 @@ where
     let start = |i: i32| (i * span + n / 2) / n;
     for i in 0..n {
         let width = (start(i + 1) - start(i) - 1).max(0) as u32;
-        let color = dbfs_meter_segment_color(i, filled, hold == Some(i));
+        let held = hold == Some(i);
+        let color = if held || i < filled { dbfs_meter_segment_color(i, filled, held) } else { unlit };
         Rectangle::new(Point::new(rect.top_left.x + start(i), rect.top_left.y), Size::new(width, rect.size.height))
             .into_styled(PrimitiveStyle::with_fill(color))
             .draw(target)?;
