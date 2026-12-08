@@ -14,27 +14,21 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::convert::Infallible;
 
-use embedded_graphics::{
-    draw_target::DrawTarget,
-    pixelcolor::Rgb565,
-    prelude::{Point, Primitive, Size},
-    primitives::{PrimitiveStyle, Rectangle},
-    Drawable,
-};
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::paint_key::PaintKey;
-use super::theme::{self, font, icon, palette};
+use super::paint::Paint;
+use super::paint_key::{PaintKey, PaintPlan};
+use super::text::{face, Anchor, Icon, Role};
+use super::theme::{self, ink};
 use super::widget::{Action, FocusEvent, Verb, Widget};
 
-/// Seed for [`VerticalList::paint_key`] -- only needs to differ from other
-/// widgets' own seeds (each screen only ever compares a widget's key
-/// against its own previous frame).
+/// Seed for [`VerticalList::paint_plan`]'s region keys -- only needs to
+/// differ from other widgets' own seeds.
 const LIST_PAINT_KEY_SEED: u64 = 11;
 
 /// An opaque row-identity key, supplied by the call site — e.g. a
@@ -101,20 +95,11 @@ impl From<[u8; 6]> for ListItemKey {
 pub struct ListItem {
     pub label: String,
     pub sublabel: Option<String>,
-    /// Overrides the row's chip content with an `open_iconic` glyph drawn
-    /// with **no** background fill, instead of the default filled
-    /// brand-colored chip with `label`'s initial letter — for a widget
-    /// that wants "icon, no colored background" instead of "no chip at
-    /// all". `None` (the default) keeps the letter chip. See [`RowChip`].
-    pub icon: Option<char>,
-    /// Overrides the row's second (sublabel) line with a graphical 4-bar
-    /// signal-strength glyph ([`theme::draw_signal_bars`]) instead of
-    /// `sublabel`'s plain text — design section 14, F10, unconditional
-    /// for the pairing wizard's scan list (pico-link-0r3). `0..=4`; a
-    /// caller passing both this and `sublabel` gets the glyph, since a
-    /// row has exactly one second-line slot and the glyph is the more
-    /// specific request. `None` (the default) leaves the slot to
-    /// `sublabel`, unchanged from before this field existed.
+    /// Draws `sublabel` as a good status: a dot and the text, both in the
+    /// OK colour (e.g. `Connected`).
+    pub ok_status: bool,
+    /// A 4-bar signal-strength glyph (`0..=4`) at the row's right edge,
+    /// where it replaces the navigation chevron.
     pub signal_bars: Option<u8>,
     /// This row's stable identity, if the caller has one (e.g. a
     /// Bluetooth device address). `None` for rows with no natural
@@ -142,7 +127,7 @@ impl ListItem {
         Self {
             label: label.into(),
             sublabel: None,
-            icon: None,
+            ok_status: false,
             signal_bars: None,
             key: None,
             verb: None,
@@ -156,21 +141,19 @@ impl ListItem {
         self
     }
 
-    /// Draws this row's second line as a 4-bar signal glyph instead of
-    /// text — see [`Self::signal_bars`]'s doc comment. `level` is not
-    /// clamped here; [`theme::draw_signal_bars`] clamps at draw time.
+    /// A sub-line drawn as a good status — see [`Self::ok_status`].
     #[must_use]
-    pub fn with_signal_bars(mut self, level: u8) -> Self {
-        self.signal_bars = Some(level);
+    pub fn with_ok_sublabel(mut self, sublabel: impl Into<String>) -> Self {
+        self.sublabel = Some(sublabel.into());
+        self.ok_status = true;
         self
     }
 
-    /// Draws this row's chip slot as a background-less icon glyph instead
-    /// of the default filled letter chip — see [`Self::icon`]'s doc
-    /// comment.
+    /// Adds the signal glyph — see [`Self::signal_bars`]. A level above 4
+    /// draws as 4.
     #[must_use]
-    pub fn with_icon(mut self, icon: char) -> Self {
-        self.icon = Some(icon);
+    pub fn with_signal_bars(mut self, level: u8) -> Self {
+        self.signal_bars = Some(level);
         self
     }
 
@@ -208,129 +191,37 @@ impl ListItem {
     }
 }
 
-/// Vertical padding above the name line and below the username line, and
-/// the gap between the two lines.
-///
-/// Bumped from the original `1`/`1` (tuned only to fit the theme fonts
-/// without overflow) per an explicit design-review tweak: the approved
-/// mockup read as
-/// cramped, both between a row's own name/username lines and between
-/// consecutive rows (the bottom padding of row N plus the top padding of
-/// row N+1 is what a user perceives as "space between rows"). Chosen to
-/// visibly loosen both without shrinking the list to fewer than ~3 full
-/// rows + a scroll peek — see `ROW_HEIGHT`'s doc comment for the
-/// resulting row budget. (Epic B2 recomputed that budget for the 240x240
-/// Pico Plus 2 W panel: unchanged padding still lands 5 full rows + a
-/// 6px peek in the taller content area — see `ROW_HEIGHT`'s doc comment
-/// for the arithmetic and the reasoning behind leaving these constants
-/// alone rather than loosening them.)
-const ROW_PADDING: i32 = 3;
-const LINE_GAP: i32 = 2;
+/// Row pitch (design `.planning/design/2026-12-08-field-impl.md` section 7,
+/// two-line rows). All offsets below are the mock's.
+pub const ROW_HEIGHT: u32 = 42;
+/// Rows between the top of the list's area and its first row.
+pub const LIST_TOP_PAD: u32 = 6;
+/// Rows kept free under the list for its footer.
+const FOOTER_RESERVE: u32 = 20;
+/// The footer's baseline, up from the bottom of the area.
+const FOOTER_LIFT: i32 = 10;
+/// Left edge of the label, sub-line and footer.
+const TEXT_X: i32 = 20;
+const LABEL_BASELINE: i32 = 18;
+const SUB_BASELINE: i32 = 32;
+/// The signal glyph's left edge, in from the row's right edge.
+const BARS_INSET: i32 = 40;
+const BARS_TOP: i32 = 12;
+/// The chevron's left edge, in from the row's right edge.
+const CHEVRON_INSET: i32 = 22;
+const CHEVRON_TOP: i32 = 14;
+/// The scroll track's left edge, in from the row's right edge.
+const TRACK_INSET: i32 = 5;
 
-/// Worst-case pixel footprint (leading + ink height, including
-/// descenders) of a single line rendered with [`font::name`]/
-/// [`font::username`] from a `VerticalPosition::Top`-anchored position —
-/// i.e. how much vertical room a `render_aligned(.., VerticalPosition::Top,
-/// ..)` call at row-relative y=0 actually occupies in the worst case.
-///
-/// These are measured constants, not something `u8g2-fonts` can compute at
-/// compile time (`FontRenderer::get_rendered_dimensions*` take `&self` and
-/// aren't `const fn`) — derived once via a throwaway probe
-/// (`core/examples/dim_probe.rs`, run manually, not part of the build)
-/// against `"gjpqy"` (all five ASCII descenders) rendered in each font,
-/// then hardcoded here the same way the retired `FONT_ASCENT`/
-/// `FONT_DESCENT` constants were hardcoded from `FONT_6X10`'s metrics.
-///
-/// Using the worst case (not the specific name/username string being
-/// rendered) is deliberate: this guards every possible name/username the
-/// same way `ROW_HEIGHT`'s previous, font-metric-derived formula did,
-/// rather than only the non-descender demo strings the design-review
-/// spike's mockup happened to use (its "+2/+15" row offsets were tuned
-/// against short, no-descender-style names, which real row data can't
-/// guarantee).
-const NAME_LINE_FOOTPRINT: i32 = 17;
-const USERNAME_LINE_FOOTPRINT: i32 = 15;
-
-/// Pixel height of a single row (padding + name line + gap + username
-/// line + padding). Fixed, like the chrome bar heights in `chrome.rs` — a
-/// pixel budget, not a screen-resolution assumption.
-///
-/// Grew from `FONT_6X10`'s 23px to accommodate the larger, proportional
-/// `helvB12`/`helvR10` theme fonts, then grew again (35px -> 40px) for
-/// `ROW_PADDING`/`LINE_GAP`'s "more vertical air" bump.
-///
-/// **Epic B2 (240x240 retarget) row budget, recomputed:** the content
-/// area (screen height minus `chrome::TITLE_BAR_HEIGHT` and
-/// `chrome::HINT_BAR_HEIGHT`) was 136px on the retired 320x170 panel,
-/// giving 3 full rows (120px) plus a 16px partial-row "scroll peek". On
-/// the 240x240 panel the same subtraction gives 206px of content — `206 /
-/// 40 = 5` full rows (200px) plus a 6px peek. That is a deliberate
-/// choice, not an accident of leaving the formula alone: the panel lost
-/// 80px of *width* (a 25% cut to the already-tight chip+text+caret row
-/// layout) while gaining 70px of *height*, so the extra vertical room
-/// goes to showing more rows outright — cheaper scrolling through
-/// device/codec lists on a screen that's already asking a user to read
-/// more compressed row text — rather than to loosening rows further,
-/// which would only spend the gain on whitespace the wider panel already
-/// had enough of. `ROW_PADDING`/`LINE_GAP` (and therefore this constant's
-/// formula) are unchanged from the design-reviewed 320x170 values; only
-/// the resulting row *count* for the new panel is documented here. The
-/// smaller 6px peek is still a real partial row (clipped, not hidden —
-/// see `VerticalList::render`), just a less generous one than the old
-/// panel's 16px. Still derived so the two lines' worst-case ink always
-/// fits entirely inside `[0, ROW_HEIGHT)`, the same guarantee the
-/// original `ROW_HEIGHT` doc comment describes and `render_png_dump.rs`'s
-/// `text_never_bleeds_past_a_rows_bottom_padding` test still enforces.
-pub const ROW_HEIGHT: u32 =
-    (ROW_PADDING + NAME_LINE_FOOTPRINT + LINE_GAP + USERNAME_LINE_FOOTPRINT + ROW_PADDING) as u32;
-
-/// Left margin (px) from a row's left edge to its chip's left edge.
-const CHIP_LEFT_MARGIN: i32 = 6;
-/// Gap (px) between a chip's right edge and the row's text block.
-const CHIP_TEXT_GAP: i32 = 8;
-/// Right margin (px) reserved for the focused row's disclosure caret.
-const CARET_RIGHT_MARGIN: i32 = 6;
-
-/// Side length (px) of a row's chip: sized to the two-line name+username
-/// text block's own height (`NAME_LINE_FOOTPRINT + LINE_GAP +
-/// USERNAME_LINE_FOOTPRINT`, i.e. `ROW_HEIGHT` minus its top/bottom
-/// `ROW_PADDING`) so the chip's vertical extent lines up with the text
-/// beside it instead of bleeding into the row's padding — the same
-/// "vertical padding is sacred" invariant `text_never_bleeds_past_a_rows_
-/// bottom_padding` enforces for text.
-pub(crate) fn chip_size() -> u32 {
-    (NAME_LINE_FOOTPRINT + LINE_GAP + USERNAME_LINE_FOOTPRINT) as u32
-}
-
-/// Row-relative X offset where a row's text block (name/username) starts —
-/// past the chip's left margin, its own width, and the chip-to-text gap.
-/// `pub(crate)`: see [`name_top_offset`]'s doc comment for why other
-/// modules need to reuse layout constants like this one rather than
-/// recomputing them independently.
-pub(crate) fn text_left_offset() -> i32 {
-    CHIP_LEFT_MARGIN + chip_size() as i32 + CHIP_TEXT_GAP
-}
-
-/// Row-relative Y offset for the name line's
-/// `render_aligned(.., VerticalPosition::Top, ..)` call.
-///
-/// `pub(crate)`: shared with other views (e.g. `message.rs`) that draw
-/// their own rows rather than delegating to `VerticalList`, but must
-/// reuse this exact offset to avoid reintroducing the row-overflow bug
-/// `ROW_HEIGHT`'s doc comment describes. Plain
-/// layout constants now, not baseline-derived math — `u8g2-fonts`'
-/// `VerticalPosition::Top` does the ascent/descent arithmetic internally,
-/// which is the whole point of retiring the old `FONT_ASCENT`/
-/// `FONT_DESCENT`/baseline-offset math this replaces.
+/// Line offsets of the older two-line block that `message.rs` and the
+/// wizard's step list still draw with.
 pub(crate) const fn name_top_offset() -> i32 {
-    ROW_PADDING
+    3
 }
 
-/// Row-relative Y offset for the username line's `render_aligned` call —
-/// directly below the name line's worst-case footprint, plus `LINE_GAP`.
-/// `pub(crate)`: see [`name_top_offset`]'s doc comment.
+/// See [`name_top_offset`].
 pub(crate) const fn username_top_offset() -> i32 {
-    name_top_offset() + NAME_LINE_FOOTPRINT + LINE_GAP
+    22
 }
 
 /// Reconciles a list's scroll-top **row index** against a newly resolved
@@ -403,255 +294,87 @@ pub(crate) fn reconcile_top_index(prev_top: usize, selected: usize, visible_rows
     top.min(max_top)
 }
 
-/// What [`draw_row`] draws inside a row's fixed chip slot — the slot's
-/// position/size ([`CHIP_LEFT_MARGIN`]/[`chip_size`]) and the text block's
-/// offset ([`text_left_offset`]) never change; only the slot's *content*
-/// does — a plain boolean "show a chip or don't" would be the wrong shape
-/// for a widget that wants "icon, no colored background" as its
-/// differentiator from the default letter chip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowChip {
-    /// The default style: a solid [`palette::BRAND`]-filled chip with
-    /// `name`'s uppercased first character centered in it, via
-    /// [`theme::draw_chip`].
-    Letter,
-    /// The icon style: no background fill, just an `open_iconic` glyph,
-    /// via [`theme::draw_icon_chip`].
-    Icon(char),
+/// The 4-bar signal glyph with its box's top left at `at`: bars 3 px wide on
+/// a 5 px pitch, 4 to 13 px tall, the unlit ones faint.
+fn draw_bars(c: &mut Canvas<'_>, at: Point, level: u8) {
+    for i in 0..4_u8 {
+        let height = 4 + i32::from(i) * 3;
+        let alpha = if i < level { ink::PRIMARY } else { ink::percent(22) };
+        let bar = Rectangle::new(at + Point::new(i32::from(i) * 5, 13 - height), Size::new(3, height.unsigned_abs()));
+        c.fill_rrect(bar, 0, Paint::Ink(ink::text(alpha)));
+    }
 }
 
-/// What [`draw_row`] draws in a row's second (sublabel) line slot — a
-/// row has exactly one such slot, so this is an enum (mutually exclusive
-/// content) rather than the two separate `Option`s [`ListItem`] itself
-/// carries (`sublabel`/`signal_bars`), which `draw_row`'s caller resolves
-/// down to one of these three per [`ListItem::signal_bars`]'s
-/// priority-over-`sublabel` doc comment. Folding two parameters into one
-/// also keeps `draw_row`'s argument count under `clippy::pedantic`'s
-/// `too_many_arguments` threshold.
+/// Draws one row into its slot `row` (the content's width by [`ROW_HEIGHT`]).
+fn draw_row(c: &mut Canvas<'_>, row: Rectangle, item: &ListItem, selected: bool) {
+    let at = row.top_left;
+    let right = at.x + row.size.width as i32;
+    if selected {
+        theme::draw_row_selection(c, row);
+    }
+
+    // The right-hand slot is reserved whether or not it is filled on this
+    // frame, so focus never moves a label's truncation point.
+    let slot_left = if item.signal_bars.is_some() { right - BARS_INSET - 8 } else { right - CHEVRON_INSET - 6 };
+    let width = |x: i32| u32::try_from(slot_left - x).unwrap_or(0);
+
+    let label = face(Role::Row);
+    let x = at.x + TEXT_X;
+    let alpha = if selected { ink::PRIMARY } else { ink::ROW };
+    label.draw(c, &label.ellipsize(&item.label, width(x)), Point::new(x, at.y + LABEL_BASELINE), Anchor::LeftBaseline, ink::text(alpha));
+
+    if let Some(sublabel) = item.sublabel.as_deref() {
+        let sub = face(Role::Caption);
+        let (x, colour) = if item.ok_status {
+            let dot = Rectangle::new(Point::new(x + 1, at.y + 26), Size::new(5, 5));
+            c.fill_rrect(dot, 40, Paint::Ink(ink::of(ink::OK, ink::PRIMARY)));
+            (x + 11, ink::of(ink::OK, ink::percent(95)))
+        } else {
+            (x, ink::text(ink::HALF))
+        };
+        sub.draw(c, &sub.ellipsize(sublabel, width(x)), Point::new(x, at.y + SUB_BASELINE), Anchor::LeftBaseline, colour);
+    }
+
+    if let Some(level) = item.signal_bars {
+        draw_bars(c, Point::new(right - BARS_INSET, at.y + BARS_TOP), level);
+    } else if selected && item.activatable {
+        let at = Point::new(right - CHEVRON_INSET, at.y + CHEVRON_TOP);
+        c.icon(Icon::ChevronRight9, at, Anchor::LeftBaseline, ink::text(ink::SECONDARY));
+    }
+}
+
+/// Everything `draw_row` reads. `key`/`verb` are not pixels.
+fn row_key(item: &ListItem, selected: bool) -> PaintKey {
+    PaintKey::of(LIST_PAINT_KEY_SEED)
+        .fold_str(&item.label)
+        .fold_opt_str(item.sublabel.as_deref())
+        .fold(u64::from(item.ok_status))
+        .fold(item.signal_bars.map_or(0, |level| u64::from(level) + 1))
+        .fold(u64::from(item.activatable))
+        .fold(u64::from(selected))
+}
+
+/// Where a frame's rows land: the first row shown and how many fit.
 #[derive(Clone, Copy)]
-pub(crate) enum RowSecondLine<'a> {
-    /// No second line at all.
-    None,
-    /// Plain sublabel text, rendered with [`font::username`].
-    Text(&'a str),
-    /// A graphical 4-bar signal glyph (pico-link-0r3, design section 14
-    /// F10) via [`theme::draw_signal_bars`], instead of text.
-    SignalBars(u8),
+struct Layout {
+    area: Rectangle,
+    top: usize,
+    visible: usize,
 }
 
-/// Draws one list row's shared visual language: an optional hairline
-/// bottom divider, the chip, the bold name line, the muted username line,
-/// and — for the focused/selected row — the full-width selection fill
-/// (via [`theme::draw_selection`]) plus a right-edge disclosure caret.
-///
-/// Extracted as a free function (rather than duplicated inside both
-/// `VerticalList::render` and other views' hand-rolled row loops, per
-/// [`name_top_offset`]'s doc comment on why that duplication exists at
-/// all) so the independent row-rendering call sites cannot visually
-/// drift apart — a design tweak here lands in all of them by
-/// construction, not by remembering to update each one.
-///
-/// `draw_divider` is the caller's decision, not derived here: a caller
-/// iterating its own rows top-to-bottom knows whether *this* row is
-/// selected, which is the only input the divider rule needs (see the call
-/// sites) — drawn only below an *unselected* row, since a following
-/// selected row's own full-width fill (drawn on top, after, when that next
-/// row is rendered) already paints over/replaces it, and a divider
-/// directly below a *selected* row would fight the selection block's own
-/// bottom edge instead of reading as a plain row separator.
-///
-/// `chip` ([`RowChip`]) selects what's drawn in the row's chip slot — a
-/// call site can pass `RowChip::Letter` (the default) or
-/// `RowChip::Icon(..)` per [`ListItem::icon`]. The slot's geometry is
-/// identical either way, so the text block's `text_left_offset` never
-/// needs to change.
-///
-/// Generic over `D: DrawTarget<Color = Rgb565, Error = Infallible>` for
-/// the same reason [`theme::draw_selection`] is — callers pass a
-/// `Canvas::with_clip` region directly.
-///
-/// # Errors
-///
-/// Returns `Infallible`'s uninhabited variant in practice — see
-/// [`super::widget::Widget::render`]'s doc comment for why the `Result`
-/// return exists at all.
-/// Ellipsis appended by [`truncate_label_to_width`] when a label is cut.
-///
-/// Three ASCII periods, not the Unicode `…` (U+2026), for the same reason
-/// [`hero.rs`](super::hero)'s own `truncate_to_width` uses ASCII: every
-/// `FontRenderer` in [`theme::font`] is built `with_ignore_unknown_chars(true)`,
-/// which silently *drops* glyphs missing from a `u8g2` font's embedded
-/// glyph set rather than erroring, and the `_tf` font subsets used here
-/// aren't guaranteed to carry the Unicode ellipsis codepoint. An ellipsis
-/// glyph that silently vanished would make a truncated label look merely
-/// short, not truncated; every font here embeds ASCII `.`, so three of
-/// them are guaranteed to render.
-const ELLIPSIS: &str = "...";
-
-/// The horizontal pixel footprint `render_aligned` would give `text` in
-/// `font` — duplicated from [`hero.rs`](super::hero)'s private
-/// `text_width` (itself duplicated from `screen.rs`) for the same "no
-/// shared home for a helper this small, used by only one module each"
-/// reason those two give.
-fn text_width(font: &FontRenderer, text: &str) -> u32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width)
-}
-
-/// Truncates `name` to fit within `max_width` px when set in `font`,
-/// appending [`ELLIPSIS`] when truncation actually happens — the width
-/// clamp `draw_row` was missing entirely (pico-link-ok1). Row labels come
-/// from live Bluetooth scan results, so their length is never in this
-/// widget's control; the previous code drew them left-aligned with no
-/// clamp at all, so a name a few characters over budget silently
-/// overflowed into the disclosure caret's slot.
-///
-/// Same shape as [`hero.rs`](super::hero)'s `truncate_to_width` (the
-/// device name's own "truncates with an ellipsis, never a marquee" rule),
-/// duplicated rather than shared for the reason [`text_width`]'s doc
-/// comment gives. Widths are measured, not assumed from a fixed
-/// characters-per-row count, because the row font is proportional: `i`
-/// and `M` do not cost the same px, and a per-font "average character
-/// width" would either under-truncate wide names or over-truncate narrow
-/// ones.
-///
-/// Returns `name` itself (as an owned `String`, since the caller needs a
-/// value it can render either way) when it already fits — the common
-/// case, so no truncation search runs at all.
-///
-/// If `max_width` is too small to fit even [`ELLIPSIS`] alone, returns an
-/// empty string rather than a misleading lone glyph or a half-drawn
-/// ellipsis: there's no readable state smaller than the ellipsis itself,
-/// and drawing nothing reads more clearly as "no room" than a fragment
-/// that looks like its own rendering bug. This never happens on the
-/// current 240px panel — `chip_size()` + `CHIP_TEXT_GAP` +
-/// `CARET_RIGHT_MARGIN` + a caret glyph still leaves comfortably more
-/// than three periods' worth of width — but a future narrower row
-/// (a nested list, a smaller panel) could reach it, so the branch exists
-/// deliberately rather than by omission.
-pub(crate) fn truncate_label_to_width(font: &FontRenderer, name: &str, max_width: i32) -> String {
-    if max_width <= 0 {
-        return String::new();
-    }
-    let Ok(max_width) = u32::try_from(max_width) else {
-        return String::new();
-    };
-    if text_width(font, name) <= max_width {
-        return String::from(name);
-    }
-    if text_width(font, ELLIPSIS) > max_width {
-        return String::new();
-    }
-    let mut end = name.len();
-    while end > 0 {
-        end -= 1;
-        while end > 0 && !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut candidate = String::from(&name[..end]);
-        candidate.push_str(ELLIPSIS);
-        if text_width(font, &candidate) <= max_width {
-            return candidate;
-        }
-    }
-    String::from(ELLIPSIS)
-}
-
-pub(crate) fn draw_row<D>(
-    target: &mut D,
-    row_rect: Rectangle,
-    name: &str,
-    second_line: RowSecondLine<'_>,
-    selected: bool,
-    draw_divider: bool,
-    chip: RowChip,
-) -> Result<(), Infallible>
-where
-    D: DrawTarget<Color = Rgb565, Error = Infallible>,
-{
-    if selected {
-        theme::draw_selection(row_rect, target)?;
-    } else if draw_divider {
-        let divider = Rectangle::new(
-            Point::new(row_rect.top_left.x, row_rect.top_left.y + row_rect.size.height as i32 - 1),
-            Size::new(row_rect.size.width, 1),
-        );
-        divider.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
+impl Layout {
+    /// The slot of the `n`th visible row.
+    fn slot(&self, n: usize) -> Rectangle {
+        let y = self.area.top_left.y + (LIST_TOP_PAD + n as u32 * ROW_HEIGHT) as i32;
+        Rectangle::new(Point::new(self.area.top_left.x, y), Size::new(self.area.size.width, ROW_HEIGHT))
     }
 
-    let chip_rect = Rectangle::new(
-        Point::new(row_rect.top_left.x + CHIP_LEFT_MARGIN, row_rect.top_left.y + ROW_PADDING),
-        Size::new_equal(chip_size()),
-    );
-    match chip {
-        RowChip::Letter => {
-            let initial = name.chars().next().map_or('#', |c| c.to_ascii_uppercase());
-            theme::draw_chip(target, chip_rect, initial)?;
-        }
-        RowChip::Icon(glyph) => {
-            theme::draw_icon_chip(target, chip_rect, glyph)?;
-        }
+    /// The scroll track beside the rows.
+    fn track(&self) -> Rectangle {
+        let x = self.area.top_left.x + self.area.size.width as i32 - TRACK_INSET;
+        let height = (self.visible as u32 * ROW_HEIGHT).saturating_sub(2);
+        Rectangle::new(Point::new(x, self.slot(0).top_left.y), Size::new(2, height))
     }
-    let text_x = row_rect.top_left.x + text_left_offset();
-
-    // Reserved unconditionally, whether or not *this* row is selected —
-    // reserving it only when `selected` would make a row's available
-    // text width (and therefore its truncation point) change the moment
-    // focus lands on or leaves it, which would read as the label itself
-    // changing rather than the same label just losing/gaining a caret.
-    let mut caret_buf = [0_u8; 4];
-    let caret: &str = icon::CARET_RIGHT.encode_utf8(&mut caret_buf);
-    let caret_reserved_width = text_width(&font::icon_1x(), caret) as i32;
-    let available_text_width =
-        row_rect.size.width as i32 - text_left_offset() - CARET_RIGHT_MARGIN - caret_reserved_width;
-
-    let name_display = truncate_label_to_width(&font::name(), name, available_text_width);
-    let _ = font::name().render_aligned(
-        name_display.as_str(),
-        Point::new(text_x, row_rect.top_left.y + name_top_offset()),
-        VerticalPosition::Top,
-        HorizontalAlignment::Left,
-        FontColor::Transparent(palette::TEXT_PRIMARY),
-        target,
-    );
-
-    match second_line {
-        RowSecondLine::SignalBars(level) => {
-            let bars_rect = Rectangle::new(
-                Point::new(text_x, row_rect.top_left.y + username_top_offset()),
-                Size::new(theme::SIGNAL_GLYPH_WIDTH, USERNAME_LINE_FOOTPRINT as u32),
-            );
-            theme::draw_signal_bars(target, bars_rect, level)?;
-        }
-        RowSecondLine::Text(username) => {
-            let username_display = truncate_label_to_width(&font::username(), username, available_text_width);
-            let _ = font::username().render_aligned(
-                username_display.as_str(),
-                Point::new(text_x, row_rect.top_left.y + username_top_offset()),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                target,
-            );
-        }
-        RowSecondLine::None => {}
-    }
-
-    if selected {
-        let caret_x = row_rect.top_left.x + row_rect.size.width as i32 - CARET_RIGHT_MARGIN;
-        let caret_y = row_rect.top_left.y + row_rect.size.height as i32 / 2;
-        let _ = font::icon_1x().render_aligned(
-            caret,
-            Point::new(caret_x, caret_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Right,
-            FontColor::Transparent(palette::TEXT_PRIMARY),
-            target,
-        );
-    }
-
-    Ok(())
 }
 
 /// Callback invoked with the selected item on activation. Named as a type
@@ -702,6 +425,8 @@ pub struct VerticalList {
     /// callback is registered, which is also when [`Widget::activation`]
     /// must report `None` (an unactivatable list has no verb to report).
     default_verb: Option<Verb>,
+    /// A hint under the rows, longest form first; see [`Self::with_footer`].
+    footer: Option<[String; 2]>,
 }
 
 impl VerticalList {
@@ -716,6 +441,7 @@ impl VerticalList {
             on_activate_index: None,
             on_activate_key: None,
             default_verb: None,
+            footer: None,
         }
     }
 
@@ -892,6 +618,13 @@ impl VerticalList {
         self
     }
 
+    /// A muted line under the rows: `full` where it fits, else `short`.
+    #[must_use]
+    pub fn with_footer(mut self, full: impl Into<String>, short: impl Into<String>) -> Self {
+        self.footer = Some([full.into(), short.into()]);
+        self
+    }
+
     #[must_use]
     pub fn selected_index(&self) -> usize {
         self.selected
@@ -913,63 +646,46 @@ impl VerticalList {
 }
 
 impl VerticalList {
-    /// [`Widget::render`], on a canvas already clipped to `area`.
-    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
-        // Real clipping (`Canvas::with_clip`), not the retired
-        // character-skip marquee: anything a row draws outside `area` —
-        // an over-long label, a row scrolled partway off the top/bottom —
-        // is simply dropped by the clip, not manually truncated by the
-        // widget.
+    /// The footer form that fits `area`.
+    fn footer_text(&self, area: Rectangle) -> Option<&str> {
+        let [full, short] = self.footer.as_ref()?;
+        let room = area.size.width.saturating_sub(TEXT_X as u32 + 4);
+        Some(if face(Role::Caption).width(full) <= room { full } else { short })
+    }
 
-        // "Only scroll at the viewport edges" -- see
-        // `reconcile_top_index`'s doc comment for the full rule and why
-        // this reconciliation happens here, in `render`, rather than in
-        // `on_intent`.
-        let visible_rows = (area.size.height / ROW_HEIGHT).max(1) as usize;
-        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.items.len());
+    /// Resolves the scroll position for `area` ("only scroll at the viewport
+    /// edges", see [`reconcile_top_index`]). Idempotent, so the paint plan
+    /// and the render that follows it agree.
+    fn layout(&self, area: Rectangle) -> Layout {
+        let reserve = LIST_TOP_PAD + if self.footer.is_some() { FOOTER_RESERVE } else { 0 };
+        let visible = (area.size.height.saturating_sub(reserve) / ROW_HEIGHT).max(1) as usize;
+        let top = reconcile_top_index(self.top_index.get(), self.selected, visible, self.items.len());
         self.top_index.set(top);
-        let scroll = top as u32 * ROW_HEIGHT;
+        Layout { area, top, visible }
+    }
 
-        for (index, item) in self.items.iter().enumerate() {
-            let row_top =
-                area.top_left.y + (index as u32 * ROW_HEIGHT) as i32 - scroll as i32;
-
-            // Skip rows fully outside the viewport — a cheap early-out;
-            // `clipped` would drop their pixels anyway, but there's no
-            // point building draw commands for off-screen rows.
-            if row_top + ROW_HEIGHT as i32 <= area.top_left.y
-                || row_top >= area.top_left.y + area.size.height as i32
-            {
-                continue;
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, c: &mut Canvas<'_>) {
+        let layout = self.layout(area);
+        for (n, (index, item)) in self.items.iter().enumerate().skip(layout.top).take(layout.visible).enumerate() {
+            let slot = layout.slot(n);
+            if c.needs(slot) {
+                draw_row(c, slot, item, self.focused && index == self.selected);
             }
-
-            let row_rect = Rectangle::new(
-                Point::new(area.top_left.x, row_top),
-                Size::new(area.size.width, ROW_HEIGHT),
-            );
-
-            let selected = self.focused && index == self.selected;
-            let chip = item.icon.map_or(RowChip::Letter, RowChip::Icon);
-            // `signal_bars` wins over plain sublabel text when both are
-            // set on one item — see `ListItem::signal_bars`'s doc
-            // comment for why a row has exactly one second-line slot.
-            let second_line = match (item.signal_bars, item.sublabel.as_deref()) {
-                (Some(level), _) => RowSecondLine::SignalBars(level),
-                (None, Some(text)) => RowSecondLine::Text(text),
-                (None, None) => RowSecondLine::None,
-            };
-            draw_row(
-                clipped,
-                row_rect,
-                item.label.as_str(),
-                second_line,
-                selected,
-                !selected,
-                chip,
-            )?;
         }
 
-        Ok(())
+        if self.items.len() > layout.visible {
+            let track = layout.track();
+            let length = track.size.height;
+            let thumb = (length * layout.visible as u32 / self.items.len() as u32).max(8).min(length);
+            let hidden = (self.items.len() - layout.visible) as u32;
+            theme::draw_scroll_indicator(c, track, (length - thumb) * layout.top as u32 / hidden, thumb);
+        }
+
+        if let Some(text) = self.footer_text(area) {
+            let at = Point::new(area.top_left.x + TEXT_X, area.top_left.y + area.size.height as i32 - FOOTER_LIFT);
+            face(Role::Caption).draw(c, text, at, Anchor::LeftBaseline, ink::text(ink::HINT));
+        }
     }
 }
 
@@ -1013,37 +729,30 @@ impl Widget for VerticalList {
         Some(self.top_index.get())
     }
 
-    /// Folds everything [`VerticalList::render`] actually reads: which row
-    /// is selected/focused (the selection fill + caret), the scroll-top row
-    /// (which rows are even visible), the item count, and per item the
-    /// label, sublabel, icon, signal-bars level, and activatable flag --
-    /// everything `draw_row` branches on. `key`/`verb` are deliberately
-    /// NOT folded: neither is ever read by `render` (identity and A-rail
-    /// verb are not pixels this widget itself draws).
-    ///
-    /// `VerticalList` does not override [`Widget::redraw_after`], so per
-    /// the mechanical review rule this `paint_key` must not fold time
-    /// either, and it doesn't -- `_ctx` is unused.
-    fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        let mut key = PaintKey::of(LIST_PAINT_KEY_SEED)
-            .fold(self.selected as u64)
-            .fold(u64::from(self.focused))
-            .fold(self.top_index.get() as u64)
-            .fold(self.items.len() as u64);
-        for item in &self.items {
-            key = key.fold_str(&item.label);
-            key = key.fold_opt_str(item.sublabel.as_deref());
-            key = key.fold(match item.icon {
-                Some(c) => u64::from(u32::from(c)) + 1,
-                None => 0,
-            });
-            key = key.fold(match item.signal_bars {
-                Some(level) => u64::from(level) + 1,
-                None => 0,
-            });
-            key = key.fold(u64::from(item.activatable));
+    /// One region per row slot, one for the scroll indicator and one for the
+    /// strip under the rows (the footer), so a focus move repaints two rows.
+    /// `VerticalList` draws nothing time-driven, so `_ctx` is unused.
+    fn paint_plan(&self, area: Rectangle, _ctx: &RenderCtx) -> PaintPlan {
+        let layout = self.layout(area);
+        let mut plan = PaintPlan::new(area).with_identity(layout.visible as u64);
+        let blank = PaintKey::of(LIST_PAINT_KEY_SEED);
+        let width = area.size.width;
+        plan.push(Rectangle::new(area.top_left, Size::new(width, LIST_TOP_PAD)), blank);
+        for n in 0..layout.visible {
+            let index = layout.top + n;
+            let key = self.items.get(index).map_or(blank, |item| row_key(item, self.focused && index == self.selected));
+            plan.push(layout.slot(n), key);
         }
-        key
+        let scrolls = self.items.len() > layout.visible;
+        let scroll_key = if scrolls { blank.fold(layout.top as u64).fold(self.items.len() as u64) } else { blank };
+        plan.push(layout.track(), scroll_key);
+        let rows_end = LIST_TOP_PAD + layout.visible as u32 * ROW_HEIGHT;
+        let rest = Rectangle::new(
+            area.top_left + Point::new(0, rows_end as i32),
+            Size::new(width, area.size.height.saturating_sub(rows_end)),
+        );
+        plan.push(rest, blank.fold_opt_str(self.footer_text(area)));
+        plan
     }
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
@@ -1093,7 +802,8 @@ impl Widget for VerticalList {
     }
 
     fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
+        target.with_clip(area, |clipped| self.render_clipped(area, clipped));
+        Ok(())
     }
 }
 
@@ -1204,44 +914,47 @@ mod tests {
         assert!(matches!(action, Action::Back), "on_activate_index must win when both callbacks are set");
     }
 
-    // --- paint_key (bead pico-link-7h5.5) ---
+    // --- paint_plan ---
 
-    #[test]
-    fn paint_key_is_stable_across_calls_with_no_state_change() {
-        let list = VerticalList::new(items(3));
-        assert_eq!(list.paint_key(&test_ctx()), list.paint_key(&test_ctx()));
+    fn plan_of(list: &VerticalList) -> PaintPlan {
+        list.paint_plan(Rectangle::new(Point::new(0, 24), Size::new(286, 216)), &test_ctx())
+    }
+
+    fn damaged(old: &PaintPlan, new: &PaintPlan) -> Vec<Rectangle> {
+        let mut rects = Vec::new();
+        new.changes_since(old, |r| rects.push(r));
+        rects
     }
 
     #[test]
-    fn paint_key_changes_when_selection_moves() {
-        let mut list = VerticalList::new(items(3));
-        let before = list.paint_key(&test_ctx());
+    fn a_focus_move_damages_exactly_the_two_rows_involved() {
+        let mut list = VerticalList::new(items(4)).with_focused(true);
+        let before = plan_of(&list);
+        assert!(damaged(&before, &plan_of(&list)).is_empty());
         list.on_intent(NavIntent::Down);
-        let after = list.paint_key(&test_ctx());
-        assert_ne!(before, after, "moving the selection must change the paint key");
+        let slot = |n: i32| Rectangle::new(Point::new(0, 30 + n * 42), Size::new(286, 42));
+        assert_eq!(damaged(&before, &plan_of(&list)), vec![slot(0), slot(1)]);
     }
 
     #[test]
-    fn paint_key_changes_when_focus_changes() {
-        let mut list = VerticalList::new(items(3));
-        let before = list.paint_key(&test_ctx());
-        list.on_focus(FocusEvent::Gained);
-        let after = list.paint_key(&test_ctx());
-        assert_ne!(before, after, "gaining focus changes the selection fill, so the paint key must change");
-    }
-
-    #[test]
-    fn paint_key_changes_when_a_labels_signal_bars_change() {
+    fn the_plan_sees_what_a_row_draws_and_not_its_key_or_verb() {
         let a = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(1)]);
         let b = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(2)]);
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        assert_ne!(plan_of(&a), plan_of(&b));
+        let a = VerticalList::new(vec![ListItem::new("Cans").with_sublabel("Connected")]);
+        let b = VerticalList::new(vec![ListItem::new("Cans").with_ok_sublabel("Connected")]);
+        assert_ne!(plan_of(&a), plan_of(&b));
+        let a = VerticalList::new(vec![ListItem::new("Cans").with_key(ListItemKey::from_u64(1))]);
+        let b = VerticalList::new(vec![ListItem::new("Cans").with_key(ListItemKey::from_u64(2))]);
+        assert_eq!(plan_of(&a), plan_of(&b));
     }
 
     #[test]
-    fn paint_key_ignores_the_identity_key_and_verb_since_neither_is_a_pixel() {
-        let a = VerticalList::new(vec![ListItem::new("Cans").with_key(ListItemKey::from_u64(1))]);
-        let b = VerticalList::new(vec![ListItem::new("Cans").with_key(ListItemKey::from_u64(2))]);
-        assert_eq!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()), "the identity key is never drawn, so it must not affect the paint key");
+    fn a_footer_costs_one_visible_row() {
+        let area = Rectangle::new(Point::new(0, 24), Size::new(286, 216));
+        let list = VerticalList::new(items(9));
+        assert_eq!(list.layout(area).visible, 5);
+        assert_eq!(list.with_footer("full", "short").layout(area).visible, 4);
     }
 
     #[test]
@@ -1263,7 +976,7 @@ mod tests {
         // pin-to-bottom behavior).
         let mut list = VerticalList::new(items(10));
         let visible_rows = 3;
-        let viewport_height = visible_rows as u32 * ROW_HEIGHT; // fits 3 rows
+        let viewport_height = LIST_TOP_PAD + visible_rows as u32 * ROW_HEIGHT; // fits 3 rows
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, viewport_height));
         let mut fb = FrameBuffer565::new(240, viewport_height);
 
@@ -1287,7 +1000,7 @@ mod tests {
         let selected_top = 4 * ROW_HEIGHT;
         let selected_bottom = selected_top + ROW_HEIGHT;
         assert!(selected_top >= scroll);
-        assert!(selected_bottom <= scroll + viewport_height);
+        assert!(selected_bottom <= scroll + viewport_height - LIST_TOP_PAD);
     }
 
     #[test]
@@ -1298,7 +1011,7 @@ mod tests {
         // the list must not scroll again.
         let mut list = VerticalList::new(items(10));
         let visible_rows = 3;
-        let viewport_height = visible_rows as u32 * ROW_HEIGHT;
+        let viewport_height = LIST_TOP_PAD + visible_rows as u32 * ROW_HEIGHT;
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, viewport_height));
         let mut fb = FrameBuffer565::new(240, viewport_height);
 
@@ -1414,70 +1127,27 @@ mod tests {
         Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
     }
 
-    // --- pico-link-0r3: F10, the scan list's real 4-bar signal glyph ---
+    // --- the signal glyph ---
 
-    /// Scans the row's second (sublabel/signal-bars) line for any pixel
-    /// in `color` -- coarse ("is this color present at all in the slot",
-    /// not "exactly where") on purpose, since the goal here is telling
-    /// "a graphical glyph was drawn" apart from "plain text was drawn"
-    /// (which never paints `palette::BRAND_BRIGHT`/`palette::DIVIDER`,
-    /// only `palette::TEXT_SECONDARY` glyph ink), not pinning down the
-    /// bar layout `theme::draw_signal_bars`'s own tests already cover.
-    fn second_line_contains_color(fb: &FrameBuffer565, row_rect: Rectangle, color: embedded_graphics::pixelcolor::Rgb565) -> bool {
-        let y_top = row_rect.top_left.y + username_top_offset();
-        let y_bottom = y_top + USERNAME_LINE_FOOTPRINT;
-        (row_rect.top_left.x..row_rect.top_left.x + row_rect.size.width as i32)
-            .any(|x| (y_top..y_bottom).any(|y| fb.pixel(Point::new(x, y)) == color))
+    /// One focused-less row on black, and the brightness at the foot of each
+    /// of its four signal bars.
+    fn bar_brightness(level: u8) -> [u8; 4] {
+        use embedded_graphics::prelude::RgbColor;
+        let list = VerticalList::new(vec![ListItem::new("Cans").with_sublabel("Headphones").with_signal_bars(level)]);
+        let area = Rectangle::new(Point::new(0, 0), Size::new(286, LIST_TOP_PAD + ROW_HEIGHT));
+        let mut fb = FrameBuffer565::new(286, LIST_TOP_PAD + ROW_HEIGHT);
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
+        let foot = LIST_TOP_PAD as i32 + BARS_TOP + 12;
+        core::array::from_fn(|i| fb.pixel(Point::new(286 - BARS_INSET + 5 * i as i32 + 1, foot)).g())
     }
 
     #[test]
-    fn a_row_with_signal_bars_draws_the_graphical_glyph_not_sublabel_text() {
-        let list = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(3)]);
-        let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
-
-        assert!(
-            second_line_contains_color(&fb, area, theme::palette::BRAND_BRIGHT),
-            "a filled bar should paint BRAND_BRIGHT into the sublabel row"
-        );
-        assert!(
-            second_line_contains_color(&fb, area, theme::palette::DIVIDER),
-            "an unfilled bar (level 3 of 4) should paint DIVIDER into the sublabel row"
-        );
-    }
-
-    #[test]
-    fn zero_signal_bars_still_draws_the_glyph_not_a_blank_row() {
-        // The all-empty case matters on its own: this is exactly what a
-        // weak nearby device looks like, and it must read as "no signal"
-        // (four dim bars), not as "nothing rendered" (a rendering bug).
-        let list = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(0)]);
-        let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
-
-        assert!(
-            second_line_contains_color(&fb, area, theme::palette::DIVIDER),
-            "zero bars must still paint four dim bars, not leave the slot blank"
-        );
-        assert!(
-            !second_line_contains_color(&fb, area, theme::palette::BRAND_BRIGHT),
-            "zero bars must have no filled bar"
-        );
-    }
-
-    #[test]
-    fn signal_bars_take_priority_over_a_sublabel_set_on_the_same_item() {
-        let list = VerticalList::new(vec![ListItem::new("Cans").with_sublabel("-40 dBm").with_signal_bars(4)]);
-        let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
-
-        assert!(
-            second_line_contains_color(&fb, area, theme::palette::BRAND_BRIGHT),
-            "signal_bars must win over sublabel text when both are set on one item"
-        );
+    fn signal_bars_light_the_level_and_leave_the_rest_faint_but_present() {
+        let [a, b, c, d] = bar_brightness(2);
+        assert!(a == b && b > c && c == d && d > 0, "{:?}", [a, b, c, d]);
+        let none = bar_brightness(0);
+        assert!(none.iter().all(|&v| v == c), "no signal still shows four faint bars: {none:?}");
+        assert!(bar_brightness(200).iter().all(|&v| v == a));
     }
 
     // --- pico-link-znb.4: stable identity across rebuilds ---
@@ -1577,87 +1247,5 @@ mod tests {
     fn selected_key_is_none_for_an_empty_list_or_an_unkeyed_row() {
         assert_eq!(VerticalList::new(vec![]).selected_key(), None);
         assert_eq!(VerticalList::new(items(3)).selected_key(), None, "plain ListItem::new rows carry no key");
-    }
-
-    // -- truncate_label_to_width (pico-link-ok1) --------------------------
-    //
-    // These exercise the pure function directly rather than rendering a
-    // full row: the widths involved come straight from the real
-    // `u8g2-fonts` glyph metrics (`text_width`), so a short/exact/
-    // overflow/pathological label is expressed relative to a *measured*
-    // budget rather than a hardcoded pixel number that would silently
-    // drift out of sync with the font.
-
-    #[test]
-    fn a_short_label_that_fits_is_returned_unchanged() {
-        let font = font::name();
-        let width = text_width(&font, "Pixel Buds") as i32;
-        // Generous headroom -- this is the "doesn't even need truncation"
-        // case, not a boundary test.
-        let result = truncate_label_to_width(&font, "Pixel Buds", width + 40);
-        assert_eq!(result, "Pixel Buds", "a label with room to spare must render untouched, no ellipsis");
-    }
-
-    #[test]
-    fn a_label_that_exactly_fills_the_width_is_returned_unchanged() {
-        let font = font::name();
-        let name = "Sony WH-1000XM5";
-        let exact_width = text_width(&font, name) as i32;
-        let result = truncate_label_to_width(&font, name, exact_width);
-        assert_eq!(result, name, "a label whose measured width equals the budget exactly must not be truncated");
-    }
-
-    #[test]
-    fn a_label_that_overflows_by_one_character_gets_truncated_with_an_ellipsis() {
-        let font = font::name();
-        let name = "Sony WH-1000XM5"; // fits at `exact_width`
-        let exact_width = text_width(&font, name) as i32;
-        // One pixel under "exactly fits" forces truncation even though
-        // only the last glyph's width worth of ink is actually over
-        // budget -- this is the "overflow by one character" case, not a
-        // drastic cut.
-        let budget = exact_width - 1;
-        let result = truncate_label_to_width(&font, name, budget);
-        assert_ne!(result, name, "a label one pixel over budget must be truncated");
-        assert!(result.ends_with(ELLIPSIS), "a truncated label must end in the ellipsis: got {result:?}");
-        assert!(name.starts_with(result.trim_end_matches(ELLIPSIS)), "the kept prefix must be a real prefix of the original label");
-        assert!(text_width(&font, &result) as i32 <= budget, "the truncated-plus-ellipsis result must itself fit the budget");
-    }
-
-    #[test]
-    fn a_pathological_long_label_still_fits_the_budget_and_keeps_the_ellipsis() {
-        let font = font::name();
-        let name = "Bang and Olufsen Beoplay H95 Wireless Over-Ear Headphones Extended Edition";
-        // A budget representative of the real row layout: about what's
-        // left after the chip, chip-text gap and caret reservation on a
-        // 240px-wide panel (see `available_text_width` in `draw_row`).
-        let budget = 150;
-        let result = truncate_label_to_width(&font, name, budget);
-        assert!(result.ends_with(ELLIPSIS), "a wildly-overflowing label must still end in the ellipsis: got {result:?}");
-        assert!(text_width(&font, &result) as i32 <= budget, "the result must fit the given budget: {result:?} measured wider than {budget}px");
-        assert!(result.len() < name.len(), "a pathologically long label must actually be shortened");
-    }
-
-    #[test]
-    fn a_budget_too_narrow_for_even_the_ellipsis_renders_nothing() {
-        let font = font::name();
-        // 1px cannot fit three periods in any real font; this exercises
-        // the documented "no readable state smaller than the ellipsis"
-        // fallback rather than drawing a stray fragment.
-        let result = truncate_label_to_width(&font, "Sennheiser Momentum 4 Wireless", 1);
-        assert_eq!(result, "", "an unfittable budget must render nothing, not a partial ellipsis or a stray glyph");
-    }
-
-    #[test]
-    fn a_non_positive_max_width_renders_nothing() {
-        let font = font::name();
-        assert_eq!(truncate_label_to_width(&font, "Anything", 0), "");
-        assert_eq!(truncate_label_to_width(&font, "Anything", -5), "");
-    }
-
-    #[test]
-    fn an_empty_label_stays_empty_regardless_of_width() {
-        let font = font::name();
-        assert_eq!(truncate_label_to_width(&font, "", 200), "");
     }
 }

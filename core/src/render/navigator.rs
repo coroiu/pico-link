@@ -553,16 +553,15 @@ mod tests {
         let mut nav = Navigator::new(list_screen("List", 3));
 
         nav.render(&test_ctx(), &mut fb).unwrap();
-        // x=20: past the 4px selection accent bar, so this samples the
-        // row's plain elevated fill rather than the accent stripe.
-        let row0_highlighted = fb.pixel(Point::new(20, 26));
-        assert_eq!(row0_highlighted, palette::SURFACE_ELEVATED, "row 0 starts selected");
+        // Inside row 0's selection lift, left of its text.
+        let row0_highlighted = fb.pixel(Point::new(12, 40));
+        assert_ne!(row0_highlighted, palette::BACKGROUND, "row 0 starts selected");
 
         nav.dispatch(NavIntent::Down);
         nav.render(&test_ctx(), &mut fb).unwrap();
-        let row0_after_move = fb.pixel(Point::new(20, 26));
-        assert_ne!(
-            row0_after_move, palette::SURFACE_ELEVATED,
+        let row0_after_move = fb.pixel(Point::new(12, 40));
+        assert_eq!(
+            row0_after_move, palette::BACKGROUND,
             "row 0's stale highlight from the first render must not survive into the second"
         );
     }

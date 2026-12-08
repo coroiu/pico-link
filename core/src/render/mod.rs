@@ -111,7 +111,7 @@ pub use crate::platform::Instant;
 pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds, ValueFont};
 pub use hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource};
 pub use home::HOME_TITLE;
-pub use list::{ListItem, ListItemKey, VerticalList, ROW_HEIGHT};
+pub use list::{ListItem, ListItemKey, VerticalList, LIST_TOP_PAD, ROW_HEIGHT};
 pub use menu::{MenuItem, MenuList};
 pub use message::MessageView;
 pub use navigator::Navigator;
