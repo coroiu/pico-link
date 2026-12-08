@@ -25,7 +25,7 @@ use pico_link_core::{
 pub const SETS: [(&str, u32, u32, bool); 3] = [("320x240", 320, 240, false), ("240x240", 240, 240, false), ("320x240-666", 320, 240, true)];
 
 /// The mockups, without a `_240` suffix.
-pub const SCENES: [&str; 20] = [
+pub const SCENES: [&str; 22] = [
     "a_menu",
     "a_settings",
     "a_devices",
@@ -41,6 +41,9 @@ pub const SCENES: [&str; 20] = [
     "a_home_nolink",
     "a_home_fault",
     "a_home_paused",
+    // Label rows only: no mockup.
+    "a_home_aptx",
+    "a_home_aptxhd",
     "a_cover",
     "a_cover_kiln",
     "a_split",
@@ -190,11 +193,34 @@ fn idle(w: u32, h: u32, style: ViewStyle, cover: Cover, play: u8, level_meter: b
 }
 
 /// The app in the state a mockup shows, and the art it holds.
+#[allow(clippy::too_many_lines)] // one arm per mockup.
 fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
     let dusk = || Some(Art::square(Cover::Dusk, 240));
     let plain = |app: App| (app, None);
-    let home = |play: u8| {
+    // Home's mocks show the LDAC quality set to Adaptive.
+    let adaptive = || {
         let mut app = connected(w, h);
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice {
+            addr: HEADSET,
+            name: "WH-1000XM5".into(),
+            mru_seq: 3,
+            codec_id: 0,
+            codecs: 0,
+            ldac_quality: 4,
+            preset_id: 1u8.into(),
+            bonded: true,
+        }));
+        while app.poll_command().is_some() {}
+        app
+    };
+    let codec = |word: &str, bps: u32| {
+        let mut app = connected(w, h);
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: HEADSET, word: word.into(), nominal_bitrate_bps: bps, sample_rate_hz: 48_000 }));
+        levels(&mut app);
+        app
+    };
+    let home = |play: u8| {
+        let mut app = adaptive();
         feed_track(&mut app, play);
         levels(&mut app);
         app
@@ -245,10 +271,13 @@ fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
         "a_home" => (home(2), dusk()),
         "a_volume" => {
             let mut app = home(2);
+            app.handle_event(Event::VolumeChanged { level: 60, muted: false, source: VolumeSource::Sink });
             app.handle_event(Event::VolumeChanged { level: 79, muted: false, source: VolumeSource::Sink });
             (app, dusk())
         }
         "a_home_paused" => (home(3), dusk()),
+        "a_home_aptx" => plain(codec("aptX", 352_000)),
+        "a_home_aptxhd" => plain(codec("aptX HD", 576_000)),
         "a_home_muted" => {
             let mut app = connected(w, h);
             app.handle_event(Event::VolumeChanged { level: 0, muted: true, source: VolumeSource::Host });

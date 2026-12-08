@@ -3,6 +3,8 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
+use embedded_graphics::pixelcolor::Rgb565;
 
 use crate::input::NavIntent;
 
@@ -122,26 +124,17 @@ pub(in crate::app) fn assert_no_commands_queued(app: &mut App) {
     assert!(drained.is_empty(), "navigating to Home must not queue any command, got {drained:?}");
 }
 
-/// Renders Home (must be at depth 1, status face) and checks the hero
-/// paints the connected codec word in `TEXT_PRIMARY` (nominal, non-
-/// fallback connection -- see `render::hero`'s own
-/// `nominal_codec_renders_the_hero_word_in_text_primary` for the same
-/// pixel-presence technique) and paints no `STATUS_ERROR` ink anywhere
-/// -- `STATUS_ERROR` is exactly what `CodecStatus::NoLink` uses for the
-/// "NO LINK" word (`render/hero.rs`'s `no_link_renders_the_hero_word_
-/// in_status_error`), so its presence would mean Home rendered
-/// disconnected even though the model says otherwise.
+/// Renders Home (must be at depth 1, status face) and checks the label row
+/// carries accent ink: the codec word of a nominal connection. The no-link
+/// label is neutral ink.
 pub(in crate::app) fn assert_home_hero_renders_connected(app: &mut App) {
-    use crate::render::theme::palette;
-
     assert_eq!(app.navigator_depth(), 1, "hero only renders on Home's status face at the root");
+    app.render();
+    let accent = crate::render::text::blend565(0, app.backdrop().accent(), u8::MAX);
     let fb = app.render();
+    let in_label_row = |p: embedded_graphics::Pixel<Rgb565>| (38..56).contains(&p.0.y) && p.0.x < 180;
     assert!(
-        fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY),
-        "a nominal connected codec word should paint TEXT_PRIMARY ink somewhere"
-    );
-    assert!(
-        !fb.pixels().any(|p| p.1 == palette::STATUS_ERROR),
-        "STATUS_ERROR ink anywhere means Home rendered NO LINK despite a connected model"
+        fb.pixels().any(|p| in_label_row(p) && RawU16::from(p.1).into_inner() == accent),
+        "a connected codec word should paint accent ink on the label row"
     );
 }
