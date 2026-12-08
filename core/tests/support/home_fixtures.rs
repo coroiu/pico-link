@@ -272,13 +272,13 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_event(Event::FaultRaised { key: FaultKey::BufOverflow, value: None, count: 14 });
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[9]);
 
-    // --- Bead pico-link-xlb3: Home's MENU face (first Select toggles the
+    // --- Bead pico-link-xlb3: Home's MENU face (Y toggles the
     // status face to it), disconnected and connected. Event order matters
     // (core/src/app/mod.rs ~3057): the connect events must follow the
     // paired upsert, then the menu is entered last so it is built from
     // the final model. ---
     let mut app = App::new(w, h);
-    app.handle_input(vec![NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY]);
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[10]);
 
     let mut app = App::new(w, h);
@@ -286,7 +286,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
-    app.handle_input(vec![NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY]);
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[11]);
 
     // --- Bead pico-link-24wp.4: Home track block. 15: playing with live PCM

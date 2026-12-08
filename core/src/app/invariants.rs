@@ -67,7 +67,7 @@ fn freshness_cases() -> Vec<FreshnessCase> {
     }
     fn home_menu_face() -> App {
         let mut app = App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app
     }
     fn devices_list() -> App {
@@ -168,9 +168,9 @@ fn freshness_cases() -> Vec<FreshnessCase> {
     }
     fn settings() -> App {
         let mut app = App::new(240, 240);
-        // Settings is reached the ordinary way: A/centre to the menu
-        // face, Down to the Settings row, A/centre to activate it.
-        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Select]);
+        // Settings is reached the ordinary way: Y to the menu face, Down
+        // to the row, A/centre to activate it.
+        app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Select]);
         app
     }
     /// Home's status face, connected, with a live OUT-meter reading.
@@ -441,4 +441,26 @@ fn a_rail_liveness_matches_activation_for_every_screen() {
             "{name}: A's verb is {activation:?}, expected {expected:?} per design doc section 4's assignment table"
         );
     }
+}
+
+/// `pico-link-rt4x`: Home's rail words do what they say. The knob push is
+/// the same `Select` as A, so it is covered by the A half.
+#[test]
+fn home_rail_words_match_behaviour_on_both_faces() {
+    let mut app = App::new(240, 240);
+    assert_eq!(app.navigator.current().focused_activation(), Some(Verb::Exception("devs")));
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.current_screen_title(), super::DEVICES_TITLE);
+    app.handle_input(vec![NavIntent::Back]);
+    assert!(app.on_home_status_face(), "B from Devices returns to the status face");
+
+    // "menu"
+    app.handle_input(vec![NavIntent::ShortcutY]);
+    assert_eq!(app.navigator_depth(), 1);
+    assert_eq!(app.home_face_for_test(), super::HomeFace::Menu);
+    assert_eq!(app.navigator.current().focused_activation(), Some(Verb::Open));
+    // Y is inert on the menu face.
+    app.handle_input(vec![NavIntent::ShortcutY]);
+    assert_eq!(app.navigator_depth(), 1);
+    assert_eq!(app.home_face_for_test(), super::HomeFace::Menu);
 }

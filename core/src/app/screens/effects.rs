@@ -1712,7 +1712,7 @@ mod tests {
         // preset needs this pushed first -- see `ready_presets`'s doc
         // comment.
         ready_presets(app);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down]); // Effects row
         app.handle_input(vec![NavIntent::Select]); // open Effects list
     }
@@ -2051,7 +2051,7 @@ mod tests {
         let _ = app.poll_command();
         app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: id, bonded: true }));
         app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Up]); // the menu's selection persisted from earlier in this test (Effects) -- force it back to Bluetooth (index 0)
         app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices
         app.handle_input(vec![NavIntent::Select]); // the connected device row -> device page

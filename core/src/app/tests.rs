@@ -543,14 +543,14 @@ fn menu_face_row0_pixel(app: &mut App) -> embedded_graphics::pixelcolor::Rgb565 
 }
 
 #[test]
-fn centre_toggles_home_to_the_menu_face_and_back_without_pushing() {
+fn y_toggles_home_to_the_menu_face_and_b_back_without_pushing() {
     use crate::render::theme::palette;
 
     let mut app = App::new(240, 240);
     assert_eq!(app.navigator_depth(), 1, "Home starts alone on the stack");
     assert_ne!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "the status face draws no selected list row");
 
-    app.handle_input(vec![NavIntent::Select]); // status -> menu
+    app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
     assert_eq!(app.navigator_depth(), 1, "toggling to the menu face must not push a screen");
     assert_eq!(
         menu_face_row0_pixel(&mut app),
@@ -581,7 +581,7 @@ fn b_on_the_status_face_is_a_harmless_no_op_and_does_not_leave_home() {
 fn navigator_depth_stays_one_across_many_toggles() {
     let mut app = App::new(240, 240);
     for _ in 0..10 {
-        app.handle_input(vec![NavIntent::Select]); // status -> menu
+        app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
         assert_eq!(app.navigator_depth(), 1);
         app.handle_input(vec![NavIntent::Back]); // menu -> status
         assert_eq!(app.navigator_depth(), 1);
@@ -619,7 +619,7 @@ fn a_live_bluetooth_event_does_not_flip_the_face_or_reset_the_navigator() {
     use crate::render::theme::palette;
 
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Select]); // status -> menu
+    app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
     assert_eq!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "menu face showing before the event");
 
     // `App::mark_model_changed` runs on every one of these -- proving the
@@ -661,8 +661,7 @@ fn back_from_wizard_success_to_home(degraded: bool) {
     connect_link(&mut app);
     assert_no_commands_queued(&mut app); // sanity: the connect events themselves queue nothing
 
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
     app.handle_input(vec![NavIntent::Select]); // Scan row -> pushes the wizard, straight into Scanning
     assert_eq!(app.navigator_depth(), 3);
     app.poll_command(); // drain StartScan, queued by opening the wizard
@@ -685,17 +684,9 @@ fn back_from_wizard_success_to_home(degraded: bool) {
     assert_no_commands_queued(&mut app);
     assert_link_still_connected(&app);
 
-    // B: Devices -> pop to Home (root). Home's `home_face` is still
-    // `Menu` here (set by the first Select above and untouched by any
-    // pop), so this lands on Home's menu face, not the hero.
+    // B: Devices -> pop to Home (root), still on the status face.
     app.handle_input(vec![NavIntent::Back]);
     assert_eq!(app.navigator_depth(), 1, "second Back should land on Home");
-    assert_no_commands_queued(&mut app);
-    assert_link_still_connected(&app);
-
-    // B: Home menu face -> status face (Home's own local toggle, no
-    // pop -- this is the step that actually makes the hero visible).
-    app.handle_input(vec![NavIntent::Back]);
     assert_no_commands_queued(&mut app);
     assert_link_still_connected(&app);
 
@@ -920,7 +911,7 @@ fn home_menu_selection_survives_a_live_refresh_while_streaming() {
     // while the user was looking at Settings. As of M1, `HomeView` is
     // never rebuilt at all, so there is nothing left to reset it.
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected, row 0)
+    app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face (Bluetooth selected, row 0)
     app.handle_input(vec![NavIntent::Down]); // move to Settings (row 1) -- not activated
     assert_eq!(app.navigator.selected_index_at(0), Some(1), "Down must move the menu's own selection to row 1 before any refresh");
 

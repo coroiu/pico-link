@@ -493,8 +493,8 @@ impl Widget for PairingWizardView {
             // dismiss (`App::on_wizard_auto_dismiss`) resets Home to its
             // status face, because there the app itself is choosing the
             // destination. A user who backs out manually lands on Devices,
-            // then a further B on Home's menu face (wherever it was left),
-            // exactly retracing Home -> A -> Devices -> wizard.
+            // then a further B reaches Home (on whichever face was left),
+            // exactly retracing the way in.
             _ => Action::None,
         }
     }
@@ -656,15 +656,11 @@ mod tests {
         Instant::from_micros(0)
     }
 
-    /// Home(1) -> Devices(2) -> Wizard(3), all three `Select`s -- since
-    /// `pico-link-znb.8`/E7, Home (not Devices) is the navigator root, so
-    /// reaching the wizard takes one more step than it used to: centre
-    /// toggles Home to its menu face (Bluetooth pre-selected), centre
-    /// again activates that row (pushing Devices, "Scan for headphones"
-    /// pre-selected on a fresh screen), centre again opens the wizard.
+    /// Home(1) -> Devices(2) -> Wizard(3): centre on Home's status face
+    /// pushes Devices ("Scan for headphones" pre-selected on a fresh
+    /// screen), centre again opens the wizard.
     fn open_wizard(app: &mut App) {
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+        app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
         app.handle_input(vec![NavIntent::Select]); // "Scan for headphones" row -> pushes the wizard
     }
 
@@ -1027,7 +1023,7 @@ mod tests {
         // `on_connect_succeeded` sets unconditionally -- so this scenario
         // yanked the user back to Home ~2s later from wherever they were.
         let mut app = App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
         assert_eq!(app.navigator_depth(), 2, "sitting on Devices, not the wizard");
 
@@ -1051,8 +1047,7 @@ mod tests {
         // Mirrors `background_connect_success_does_not_navigate_away_
         // from_another_screen`'s shape, but for the failure path.
         let mut app = App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+        app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
         assert_eq!(app.navigator_depth(), 2, "sitting on Devices, no wizard open, no attempt in flight");
 
         let phase_before = app.wizard_phase_for_test();
@@ -1417,8 +1412,7 @@ mod tests {
         let mut app = App::new(240, 240);
         let addr = [0x31; 6];
         keyless_device(&mut app, addr);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices
+        app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
         app.handle_input(vec![NavIntent::Select]); // keyless row -> prompt
         app.handle_input(vec![NavIntent::Select]); // prompt -> Connecting
         assert!(app.model().repair_attempt);

@@ -41,7 +41,6 @@ fn dev(addr: [u8; 6], name: &str, mru_seq: u32, bonded: bool) -> Event {
 
 fn open_devices(app: &mut App) {
     app.handle_input(vec![NavIntent::Select]);
-    app.handle_input(vec![NavIntent::Select]);
 }
 
 /// Connected row first, then Pixel Buds (bonded), then the keyless pair.
