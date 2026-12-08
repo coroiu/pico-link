@@ -12,11 +12,25 @@
 // only ever iterates PL_CODECS and reads through the vtable.
 #include "codec_table.h"
 
+#include "codec_aptx.h"
 #include "codec_ldac.h"
 #include "codec_sbc.h"
 
+// A fixed-rate row the Bluetooth link cannot carry is left out of the table.
+// board.h needs pico-sdk, so host tests see no cap unless they pass one.
+#ifdef PICO_ON_DEVICE
+#include "board.h"
+#endif
+#ifndef PL_BT_LINK_MAX_KBPS
+#define PL_BT_LINK_MAX_KBPS 0
+#endif
+#define PL_LINK_CARRIES(kbps) (PL_BT_LINK_MAX_KBPS == 0 || (kbps) <= PL_BT_LINK_MAX_KBPS)
+
 pl_codec_t *const PL_CODECS[] = {
     &pl_codec_ldac,
+#if PL_LINK_CARRIES(384)
+    &pl_codec_aptx,
+#endif
     &pl_codec_sbc,
 };
 

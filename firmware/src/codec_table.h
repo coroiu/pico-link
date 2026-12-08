@@ -145,7 +145,8 @@ typedef struct {
 #define PL_CODEC_ID_AUTOMATIC 0u
 #define PL_CODEC_ID_SBC 1u
 #define PL_CODEC_ID_LDAC 2u
-// Next new codec's id is 3, allocated here (not at the call site) and
+#define PL_CODEC_ID_APTX 3u
+// Next new codec's id is 4, allocated here (not at the call site) and
 // permanent from the moment it ships.
 
 // Upper bound on PL_CODECS rows, for per-row arrays (codec_negotiate.h).

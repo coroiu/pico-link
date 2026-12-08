@@ -4060,6 +4060,11 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
 
             uint16_t info_len = a2dp_subevent_signaling_media_codec_other_configuration_get_media_codec_information_len(packet);
             const uint8_t *info = a2dp_subevent_signaling_media_codec_other_configuration_get_media_codec_information(packet);
+            // The length is the remote's own; the event copy is truncated
+            // (30 B), so never let a row read past the packet.
+            if (info_len > size - 13) {
+                info_len = (uint16_t)(size - 13);
+            }
             if (info == NULL || info_len < PL_CODEC_VENDOR_IDENTITY_LEN || info_len > UINT8_MAX) {
                 pl_log("a2dp: OTHER_CONFIGURATION bad length (%u bytes)\r\n", (unsigned)info_len);
                 pl_a2dp_emit_connect_failed(s_ctx.connect_addr, PL_FAILURE_REASON_NO_A2DP_SINK, cid, s_ctx.session_seq);
