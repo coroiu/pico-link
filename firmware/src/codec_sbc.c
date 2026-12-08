@@ -126,6 +126,8 @@ static bool pl_codec_sbc_init(
     // what a2dp.c hardcoded before this bead -- see codec_table.h's
     // header_bytes doc comment).
     out_frame->header_bytes = 1;
+    out_frame->rtp_header = true;
+    out_frame->max_payload_bytes = 0;
     // Bead pico-link-i6zn: SBC is fixed-size, not self-packetising --
     // a2dp.c's encoded_frame_bytes division above governs frames_per_packet
     // for this row, unchanged. Set explicitly (not left to zero-init) so a

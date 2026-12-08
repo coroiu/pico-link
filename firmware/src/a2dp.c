@@ -86,6 +86,7 @@
 // elapsed_us -- never from PL_A2DP_AUDIO_TIMEOUT_MS.
 #include "hfp_batt.h"
 #include "a2dp.h"
+#include "a2dp_payload.h"
 
 #include <string.h>
 
@@ -1603,9 +1604,8 @@ void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
 // codec row's own header_bytes (codec_table.h), not a hardcoded 1 --
 // SBC's row sets header_bytes=1, reproducing today's behaviour exactly;
 // a future codec with a different header shape changes only its own row.
-static inline uint32_t pl_a2dp_usable_payload(int max_media_payload_size, uint8_t header_bytes) {
-    return max_media_payload_size > (int)header_bytes ? (uint32_t)(max_media_payload_size - (int)header_bytes) : 0u;
-}
+// The row's max_payload_bytes ceiling is applied here too. The function
+// itself lives in a2dp_payload.h so a host test can include it.
 
 // Bead pico-link-nli.3 (G2): the tx ring's depth, DERIVED rather than
 // stored. The old stored `tx_count` was a read-modify-write touched by
@@ -1782,7 +1782,9 @@ static void pl_a2dp_fill(void) {
     // must be the one shared computation -- the single correction point
     // for the reserved header-byte offset (do not hardcode `1` anywhere
     // else, D5/pico-link-cz0.5.6).
-    uint32_t usable_payload = pl_a2dp_usable_payload(s_ctx.max_media_payload_size, s_ctx.frame.header_bytes);
+    uint32_t usable_payload = pl_a2dp_usable_payload(
+        s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_payload_bytes
+    );
 
 #ifndef PL_ENCODER_ON_CORE1
     // Bead pico-link-85v (D4): the dwell budget, derived fresh every call.
@@ -2143,22 +2145,27 @@ static void pl_a2dp_send_media_packet(void) {
     __dmb(); // read-after-acquire: order the tx_count() read above before the slot reads that follow
 
     pl_a2dp_slot_t *slot = &s_ctx.tx[s_ctx.tx_tail];
-    // Bead pico-link-cz0.5.6: byte 0 is the num_frames header content for
-    // BOTH codec rows today (SBC and LDAC each declare header_bytes==1 --
-    // codec_table.h) -- header_bytes governs reservation/offset math
-    // elsewhere in this file, not this byte's content, which is specific
-    // to the shared 1-byte fragmentation/start/last/num_frames format.
-    slot->data[0] = (uint8_t)slot->frames; // (fragmentation<<7)|(start<<6)|(last<<5)|num_frames -- no fragmentation here
-    uint8_t status = a2dp_source_stream_send_media_payload_rtp(
-        s_ctx.a2dp_cid, s_ctx.local_seid, 0, slot->rtp_ts, slot->data, slot->len
-    );
+    // header_bytes == 1 is the shared 1-byte fragmentation/start/last/
+    // num_frames header (SBC, LDAC). A row with no header has audio at
+    // data[0], which must not be overwritten.
+    if (s_ctx.frame.header_bytes == 1) {
+        slot->data[0] = (uint8_t)slot->frames; // (fragmentation<<7)|(start<<6)|(last<<5)|num_frames -- no fragmentation here
+    }
+    uint8_t status;
+    if (s_ctx.frame.rtp_header) {
+        status = a2dp_source_stream_send_media_payload_rtp(
+            s_ctx.a2dp_cid, s_ctx.local_seid, 0, slot->rtp_ts, slot->data, slot->len
+        );
+    } else {
+        status = a2dp_source_stream_send_media_packet(s_ctx.a2dp_cid, s_ctx.local_seid, slot->data, slot->len);
+    }
     if (status == ERROR_CODE_SUCCESS) {
         s_ctx.pkt_sent++;
     } else {
         s_ctx.pkt_fail++;
     }
 
-    // a2dp_source_stream_send_media_payload_rtp copies into an L2CAP
+    // Both send calls copy into an L2CAP
     // buffer synchronously -- the slot is free the instant this call
     // returns (no in-flight retention, no DMA-lifetime hazard). len == 0
     // is this slot's "fresh" sentinel for pl_a2dp_fill's next use of it.
@@ -3918,8 +3925,19 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // codec_table.c forbids. Only SBC is wired today; L3 adds an
             // AVDTP_CODEC_NON_A2DP arm here for LDAC.
             bool matched = false;
-            for (size_t i = 0; i < PL_CODEC_COUNT; i++) {
-                pl_codec_t *row = PL_CODECS[i];
+            // Diagnostic builds may name one row to try first; the normal
+            // order follows. Step 0 of the walk is that row (or nothing).
+            pl_codec_t *forced = NULL;
+#ifdef PL_DIAG_FORCE_CODEC_ID
+            forced = pl_codec_table_find_by_id(PL_DIAG_FORCE_CODEC_ID);
+            pl_log("a2dp: DIAG forced codec id=%u (%s)\r\n", (unsigned)PL_DIAG_FORCE_CODEC_ID,
+                   forced != NULL ? forced->display_name : "no such row");
+#endif
+            for (size_t step = 0; step <= PL_CODEC_COUNT; step++) {
+                pl_codec_t *row = step == 0 ? forced : PL_CODECS[step - 1];
+                if (row == NULL || (step > 0 && row == forced)) {
+                    continue;
+                }
                 if (row->avdtp_codec_type == AVDTP_CODEC_SBC) {
                     if (!s_ctx.discovered.sbc_offered) {
                         continue;
@@ -4216,7 +4234,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             if (s_ctx.frame.encoded_frame_bytes > 0) {
                 s_ctx.frames_per_packet = btstack_max(
                     1u,
-                    pl_a2dp_usable_payload(s_ctx.max_media_payload_size, s_ctx.frame.header_bytes) /
+                    pl_a2dp_usable_payload(
+                        s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_payload_bytes
+                    ) /
                         s_ctx.frame.encoded_frame_bytes
                 );
             } else if (s_ctx.frame.self_packetising_frames_per_packet > 0) {

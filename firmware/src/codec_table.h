@@ -45,6 +45,11 @@ typedef struct {
     // rows agree on 1, so a future codec with a different header shape is
     // a table-row change, not a2dp.c surgery.
     uint8_t header_bytes;
+    // Whether the media packet carries an RTP header (aptX classic does not).
+    bool rtp_header;
+    // Ceiling on encoded audio bytes per media packet, below the negotiated
+    // MTU; 0 == no cap.
+    uint16_t max_payload_bytes;
     // Bead pico-link-i6zn: PACKET framing for a self-packetising row
     // (encoded_frame_bytes == 0 above), reported SEPARATELY from FRAME
     // size because there is no fixed frame size to derive it from. Before
