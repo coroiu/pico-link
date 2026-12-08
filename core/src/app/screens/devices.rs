@@ -15,7 +15,7 @@ use crate::input::NavIntent;
 use crate::render::theme::palette;
 use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled, WIZARD_TITLE};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, MenuItem, PaintKey, PaintPlan, RenderCtx, Screen,
     Verb, VerticalList, Widget,
 };
 
@@ -300,9 +300,7 @@ impl DevicesListView {
             .map(|device| {
                 let connected_row = Some(device.addr) == model.connected_addr;
                 let keyless = !device.bonded && !connected_row;
-                let sublabel = if connected_row {
-                    "Connected"
-                } else if keyless {
+                let sublabel = if keyless {
                     NEEDS_PAIRING_SUBLABEL
                 } else {
                     "Paired"
@@ -312,9 +310,9 @@ impl DevicesListView {
                 // `Connecting` phase for any other.
                 // A keyless row's A opens the re-pair prompt, so it is
                 // labelled `pair` (bead `pico-link-vu67.3`).
-                ListItem::new(paired_device_label(device))
-                    .with_sublabel(sublabel)
-                    .with_key(ListItemKey::from(device.addr))
+                let item = ListItem::new(paired_device_label(device));
+                let item = if connected_row { item.with_ok_sublabel("Connected") } else { item.with_sublabel(sublabel) };
+                item.with_key(ListItemKey::from(device.addr))
                     .with_verb(if keyless { Verb::Pair } else { Verb::Open })
             })
             .collect();
@@ -457,6 +455,10 @@ impl Widget for DevicesListView {
     /// `redraw_after` below already guards against).
     fn scroll_top(&self) -> Option<usize> {
         self.list.scroll_top()
+    }
+
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx)
     }
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {

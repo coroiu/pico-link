@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use pico_link_core::render::chrome::TITLE_BAR_HEIGHT;
 use pico_link_core::render::theme::palette;
-use pico_link_core::render::ROW_HEIGHT;
+use pico_link_core::render::{LIST_TOP_PAD, ROW_HEIGHT};
 use pico_link_core::{App, Event, PairedDevice};
 use embedded_graphics::prelude::RgbColor;
 use emulator::desktop::HttpServer;
@@ -137,11 +137,11 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     // comfortably past both of these short labels' text and well clear of
     // the chip, landing on the plain fill/background every time, and
     // still inside the 240px-wide (Epic B2) panel.
-    let row0_y = TITLE_BAR_HEIGHT + 2;
-    let row1_y = TITLE_BAR_HEIGHT + ROW_HEIGHT + 2;
-    let sample_x = 200;
-    let highlight = palette::SURFACE_ELEVATED;
-    let highlight_rgb8 = image::Rgb([highlight.r() << 3, highlight.g() << 2, highlight.b() << 3]);
+    let row0_y = TITLE_BAR_HEIGHT + LIST_TOP_PAD + 2;
+    let row1_y = row0_y + ROW_HEIGHT;
+    let sample_x = 195;
+    let ground = palette::BACKGROUND;
+    let ground_rgb8 = image::Rgb([ground.r() << 3, ground.g() << 2, ground.b() << 3]);
 
     // --- Navigate from Home (the root screen since `pico-link-znb.8`/E7)
     // to the Devices screen, entirely over HTTP: Home's status face has
@@ -161,8 +161,8 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
     let before = decode_screenshot(get(addr, "/api/screenshot"));
-    assert_eq!(*before.get_pixel(sample_x, row0_y), highlight_rgb8, "row 0 starts selected");
-    assert_ne!(*before.get_pixel(sample_x, row1_y), highlight_rgb8, "row 1 is not selected before any input");
+    assert_ne!(*before.get_pixel(sample_x, row0_y), ground_rgb8, "row 0 starts selected");
+    assert_eq!(*before.get_pixel(sample_x, row1_y), ground_rgb8, "row 1 is not selected before any input");
 
     // --- Inject NavIntent::Down over HTTP -- the exact wire shape
     // `pico_link_core::input::NavIntent`'s derived `Deserialize` expects for a
@@ -177,14 +177,14 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
     let after = decode_screenshot(get(addr, "/api/screenshot"));
-    assert_ne!(
+    assert_eq!(
         *after.get_pixel(sample_x, row0_y),
-        highlight_rgb8,
+        ground_rgb8,
         "row 0's highlight must not still be showing after the injected Down moved the selection away"
     );
-    assert_eq!(
+    assert_ne!(
         *after.get_pixel(sample_x, row1_y),
-        highlight_rgb8,
+        ground_rgb8,
         "row 1 must become selected once the HTTP-injected Down reaches the running App"
     );
 }

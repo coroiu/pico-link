@@ -79,17 +79,15 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
     app.handle_event(upsert([1, 2, 3, 4, 5, 6], "Test Headphones", 1));
     open_devices(&mut app);
 
-    // x=200: past the chip/accent area and these short labels' text,
-    // so it samples the row's plain elevated fill rather than a glyph
-    // pixel, and still inside the 240px-wide (Epic B2) panel.
-    let frame_0 = app.render().pixel(Point::new(200, 26));
-    assert_eq!(frame_0, palette::SURFACE_ELEVATED, "row 0 should start selected");
+    // Inside row 0's selection lift, clear of its text and chevron.
+    let frame_0 = app.render().pixel(Point::new(195, 32));
+    assert_ne!(frame_0, palette::BACKGROUND, "row 0 should start selected");
 
     app.handle_input(vec![NavIntent::Down]);
     assert!(app.dirty(), "moving selection should mark the app dirty");
 
-    let frame_1_row_0 = app.render().pixel(Point::new(200, 26));
-    assert_ne!(frame_1_row_0, palette::SURFACE_ELEVATED, "row 0 should no longer be selected");
+    let frame_1_row_0 = app.render().pixel(Point::new(195, 32));
+    assert_eq!(frame_1_row_0, palette::BACKGROUND, "row 0 should no longer be selected");
 }
 
 #[test]
