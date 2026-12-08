@@ -1529,7 +1529,7 @@ impl App {
             IdleLayout::Cover => Some(ArtWanted { w, h }),
             IdleLayout::Split => {
                 let np = self.now_playing_settings();
-                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), np.status_bar, np.level_meter).tile.size;
+                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), np.status_bar).tile.size;
                 Some(ArtWanted { w: u16::try_from(tile.width).ok()?, h: u16::try_from(tile.height).ok()? })
             }
         }
@@ -1541,8 +1541,8 @@ impl App {
     /// draw nothing.
     fn idle_level_meter(&self, now: Instant, playing: bool) -> (crate::render::idle_view::LevelMeter, Option<Duration>) {
         use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
-        use crate::render::idle_view::{IdleLayout, LevelMeter, MeterChannel};
-        use crate::render::theme::{vertical_level_dbfs_segment_count, vertical_level_hold_index};
+        use crate::render::idle_view::{IdleLayout, LevelMeter};
+        use crate::render::meter::MeterRow;
         if !self.now_playing_settings().level_meter || self.idle_layout() == IdleLayout::Text {
             return (LevelMeter::Off, None);
         }
@@ -1553,10 +1553,7 @@ impl App {
         if age >= OUT_LEVEL_STALE_AFTER {
             return (LevelMeter::Hidden, None);
         }
-        let channel = |anchor: u8, anchor_at: Instant, hold: u8| MeterChannel {
-            lit: u8::try_from(vertical_level_dbfs_segment_count(decay_peak(anchor, now.saturating_duration_since(anchor_at)))).unwrap_or(0),
-            hold: vertical_level_hold_index(hold).and_then(|i| u8::try_from(i).ok()),
-        };
+        let channel = |anchor: u8, anchor_at: Instant, hold: u8| MeterRow::from_levels(decay_peak(anchor, now.saturating_duration_since(anchor_at)), hold);
         let meter = LevelMeter::Live([
             channel(level.attack_peak_l, level.attack_peak_l_at, level.hold_l),
             channel(level.attack_peak_r, level.attack_peak_r_at, level.hold_r),
@@ -1583,6 +1580,7 @@ impl App {
             art666: self.panel_art666,
             meter: self.idle_level_meter(now, playing).0,
             bar: self.now_playing_settings().status_bar.then(|| idle_bar_of(&model)),
+            codec: idle_codec_of(&model),
         })
     }
 
@@ -1602,14 +1600,13 @@ impl App {
         let content = self.idle_view_content(now);
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
         let placement = content.as_ref().and_then(|c| c.art_layer(w, h, art.as_ref())).map(|l| l.placement());
-        // Split shows its image's field; the other layouts show none.
+        // With a flat ground (tests) only Split builds a field from its image.
         let split = content.as_ref().is_some_and(|c| c.field_source(w, h, art.as_ref()).is_some());
         self.update_backdrop(art.as_ref(), split);
-        self.backdrop.set_idle_frame(placement, split);
+        self.backdrop.set_idle_frame(content.is_some() && self.panel_art666, placement);
         let damage = if let Some(content) = &content {
-            let field = self.backdrop.field().filter(|_| split);
             let (keys, damage) = content
-                .render_bands(&mut self.framebuffer, art.as_ref(), field, self.idle_view_keys)
+                .render_bands(&mut self.framebuffer, art.as_ref(), self.backdrop.backdrop(), self.idle_view_keys)
                 .expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
             damage
@@ -1624,23 +1621,26 @@ impl App {
     }
 }
 
+/// The live codec as the idle views show it.
+fn idle_codec_of(model: &model::BtModel) -> Option<crate::render::idle_view::IdleCodec> {
+    use crate::render::idle_view::IdleCodec;
+    // In voice mode the link is mSBC/CVSD whatever A2DP last negotiated.
+    match model.voice {
+        VoiceState::On(codec) => Some(IdleCodec { word: alloc::string::String::from(codec.word()), kbps: None }),
+        _ => model.connected_codec.as_ref().map(|c| {
+            let live = (c.word == "LDAC").then_some(model.ldac_live_kbps).flatten();
+            let kbps = Some(live.unwrap_or(c.nominal_bitrate_bps / 1000)).filter(|&k| k > 0);
+            IdleCodec { word: c.word.clone(), kbps }
+        }),
+    }
+}
+
 /// The idle views' status bar as the model stands: Home's elements, with the
-/// codec readout where Home has its title.
+/// codec readout where Home has the device name.
 fn idle_bar_of(model: &model::BtModel) -> crate::render::idle_bar::IdleBar {
     use crate::render::widget::{BatteryChrome, VolumeChrome};
-    // In voice mode the link is mSBC/CVSD whatever A2DP last negotiated.
-    let readout = match model.voice {
-        VoiceState::On(codec) => Some(alloc::string::String::from(codec.word())),
-        _ => model.connected_codec.as_ref().map(|c| {
-            if c.word == "LDAC" {
-                alloc::format!("LDAC {}", model.ldac_live_kbps.unwrap_or(c.nominal_bitrate_bps / 1000))
-            } else {
-                c.word.clone()
-            }
-        }),
-    };
     crate::render::idle_bar::IdleBar {
-        readout,
+        readout: idle_codec_of(model).map(|c| c.readout()),
         volume: model.volume.map(|v| VolumeChrome { percent: v.percent(), muted: v.muted }),
         battery: model.battery.map(BatteryChrome::from_percent),
         link: Some(crate::render::home::resolve_link_glyph(model.link_state, model.connecting, model.discovering)),

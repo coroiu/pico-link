@@ -80,26 +80,24 @@ fn render(app: &mut App, art: Option<(&[u16], u16, u16)>) -> Vec<(i32, u32)> {
 }
 
 #[test]
-fn the_bar_ink_starts_on_row_4_and_stays_off_the_side_edges() {
+fn the_bar_ink_stays_inside_its_rows_and_off_the_side_edges() {
     for w in FACES {
         for look in LOOKS {
             for voice in [false, true] {
                 let mut app = view(w, look, true, false);
+                app.set_field_ground(false);
                 app.handle_event(Event::BatteryChanged { percent: Some(55) });
                 if voice {
-                    // The MIC chip is the tallest element.
                     app.handle_event(Event::VoiceStateChanged(super::VoiceState::On(super::VoiceCodec::Msbc)));
                 }
                 render(&mut app, None);
                 let width = w as usize;
-                let bg = raw(palette::SURFACE);
+                let bg = raw(palette::BACKGROUND);
                 let inked: Vec<(usize, usize)> =
-                    (0..19).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| app.framebuffer_raw()[y * width + x] != bg).collect();
-                let top = inked.iter().map(|p| p.1).min().unwrap();
-                assert_eq!(top, 4, "{w} {look:?} voice {voice}: first inked row");
-                assert!(inked.iter().all(|&(_, y)| y <= 16), "{w} {look:?}: room under the ink");
+                    (0..24).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| app.framebuffer_raw()[y * width + x] != bg).collect();
+                assert!(!inked.is_empty());
+                assert!(inked.iter().all(|&(_, y)| (5..=20).contains(&y)), "{w} {look:?} voice {voice}: ink rows");
                 assert!(inked.iter().all(|&(x, _)| (12..=width - 12).contains(&x)), "{w} {look:?}: side margins");
-                assert!(app.framebuffer_raw()[19 * width..20 * width].iter().all(|&p| p == raw(palette::DIVIDER)), "{w} {look:?}: hairline");
             }
         }
     }
@@ -117,7 +115,7 @@ fn a_volume_step_repaints_the_bar_rows_only() {
                 assert_eq!(render(&mut app, art), [(0, 240)]);
                 let before = app.framebuffer_raw().to_vec();
                 app.on_volume_changed(90, false, VolumeSource::Host);
-                assert_eq!(render(&mut app, art), [(0, 20)], "{w} {look:?} {art666}");
+                assert_eq!(render(&mut app, art), [(0, 24)], "{w} {look:?} {art666}");
                 assert!(before != app.framebuffer_raw());
                 let partial = app.framebuffer_raw().to_vec();
                 app.idle_view_keys = None;
@@ -132,7 +130,7 @@ fn a_volume_step_repaints_the_bar_rows_only() {
 
 #[test]
 fn muting_repaints_only_the_bar_and_draws_no_in_content_label() {
-    let warn = raw(palette::STATUS_WARNING);
+    let warn = crate::render::text::blend565(0, crate::render::theme::ink::WARN, u8::MAX);
     for w in FACES {
         for look in LOOKS {
             let mut app = view(w, look, true, false);
@@ -140,11 +138,11 @@ fn muting_repaints_only_the_bar_and_draws_no_in_content_label() {
             let art = Some((&px[..], aw, ah));
             render(&mut app, art);
             app.on_volume_changed(62, true, VolumeSource::Host);
-            assert_eq!(render(&mut app, art), [(0, 20)], "{w} {look:?}");
+            assert_eq!(render(&mut app, art), [(0, 24)], "{w} {look:?}");
             app.idle_view_keys = None;
             render(&mut app, art);
             let rows: Vec<usize> = (0..240).filter(|y| app.framebuffer_raw()[y * w as usize..(y + 1) * w as usize].contains(&warn)).collect();
-            assert!(!rows.is_empty() && rows.iter().all(|&y| y < 20), "{w} {look:?}: MUTE rows {rows:?}");
+            assert!(!rows.is_empty() && rows.iter().all(|&y| y < 24), "{w} {look:?}: MUTE rows {rows:?}");
         }
     }
 }
@@ -154,7 +152,7 @@ fn the_readout_follows_the_live_bitrate() {
     let mut app = view(320, Look::Cover, true, false);
     render(&mut app, None);
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
-    assert_eq!(render(&mut app, None), [(0, 20)]);
+    assert_eq!(render(&mut app, None), [(0, 24)]);
 }
 
 #[test]
@@ -186,45 +184,44 @@ fn bar_and_meter_change_as_separate_bands() {
             app.handle_event(Event::LevelsChanged { peak_l: 255, peak_r: 255, rms_l: 255, rms_r: 255 });
             let bands = render(&mut app, art);
             assert_eq!(bands.len(), 2, "{w} {look:?}: {bands:?}");
-            assert_eq!((bands[0], bands[1].1), ((0, 20), 7), "{w} {look:?}");
+            assert_eq!((bands[0], bands[1].1), ((0, 24), 9), "{w} {look:?}");
         }
     }
 }
 
 #[test]
-fn cover_darkens_the_top_rows_in_the_design_steps() {
+fn cover_darkens_the_top_rows_under_the_bar_and_fades_out() {
     for w in FACES {
         for art666 in [false, true] {
             let mut app = view(w, Look::Cover, true, false);
             app.set_panel_art666(art666);
             let (px, aw, ah) = art_of(&app);
             render(&mut app, Some((&px, aw, ah)));
-            let mut out = vec![0u8; w as usize * 30 * 3];
+            let mut out = vec![0u8; w as usize * 48 * 3];
             let green = |app: &App, out: &mut [u8], y: usize| -> u32 {
                 // Column 100 carries no bar ink or text on either face.
                 let x = 100;
                 if art666 {
                     let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: aw, h: ah, generation: 1 };
                     assert!(app.framebuffer_raw()[y * w as usize + x] == ART_KEY);
-                    assert_eq!(app.compose_rows666(Some(art), 0, 30, out), out.len());
+                    assert_eq!(app.compose_rows666(Some(art), 0, 48, out), out.len());
                     u32::from(out[(y * w as usize + x) * 3 + 1] >> 2)
                 } else {
                     u32::from((app.framebuffer_raw()[y * w as usize + x] >> 5) & 0x3F)
                 }
             };
             // The source's green is 56 of 63.
-            for (rows, want) in [(0..20, 7), (20..23, 14), (23..26, 28), (26..30, 56)] {
-                for y in rows {
-                    assert_eq!(green(&app, &mut out, y), want, "{w} {art666}: row {y}");
-                }
-            }
+            let greens: Vec<u32> = (0..48).map(|y| green(&app, &mut out, y)).collect();
+            assert!(greens[..24].iter().all(|g| (12..=14).contains(g)), "{w} {art666}: {greens:?}");
+            assert!(greens.windows(2).all(|p| p[1] + 1 >= p[0]), "{w} {art666}: {greens:?}");
+            assert!(greens[40..].iter().all(|&g| g == 56), "{w} {art666}: {greens:?}");
         }
     }
 }
 
 #[test]
 fn split_asks_for_the_bar_on_tile_sizes() {
-    for (w, meter, side) in [(240, false, 148), (240, true, 136), (320, false, 164), (320, true, 164)] {
+    for (w, meter, side) in [(240, false, 124), (240, true, 124), (320, false, 156), (320, true, 156)] {
         let app = view(w, Look::Split, true, meter);
         assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((side, side)), "{w} {meter}");
     }
@@ -235,16 +232,17 @@ fn split_ink_below_the_bar_keeps_its_margins() {
     for w in FACES {
         for meter in [false, true] {
             let mut app = view(w, Look::Split, true, meter);
+            app.set_field_ground(false);
             app.handle_event(Event::LevelsChanged { peak_l: 255, peak_r: 255, rms_l: 255, rms_r: 255 });
             render(&mut app, None);
             let width = w as usize;
             let bg = raw(palette::BACKGROUND);
             for (i, &p) in app.framebuffer_raw().iter().enumerate() {
                 let (x, y) = (i % width, i / width);
-                if y < 20 {
+                if y < 24 {
                     continue;
                 }
-                assert!(p == bg || ((26..232).contains(&y) && (8..width - 8).contains(&x)), "{w} {meter}: ink at {x},{y}");
+                assert!(p == bg || ((28..234).contains(&y) && (8..width - 8).contains(&x)), "{w} {meter}: ink at {x},{y}");
             }
         }
     }

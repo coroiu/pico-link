@@ -948,34 +948,6 @@ fn dbfs_meter_segment_color(index: i32, filled: i32, is_hold: bool) -> Rgb565 {
     }
 }
 
-/// [`draw_vertical_level_meter`] turned on its side, for the Cover view
-/// (design `.planning/design/2026-12-07-cover-visualizer-ux.md` option A):
-/// the same 32 segments, zones and hold cap, left to right across the whole
-/// of `rect`, each segment one pixel short of its slot. Takes the already
-/// quantised `filled` count and `hold` segment so the caller's paint key can
-/// fold exactly what is drawn.
-///
-/// # Errors
-/// Never (`Infallible`).
-pub(crate) fn draw_horizontal_dbfs_meter<D>(target: &mut D, rect: Rectangle, filled: i32, hold: Option<i32>, unlit: Rgb565) -> Result<(), Infallible>
-where
-    D: DrawTarget<Color = Rgb565, Error = Infallible>,
-{
-    let n = VERTICAL_METER_SEGMENT_COUNT;
-    let span = rect.size.width as i32;
-    // Slot starts spread the remainder evenly (round to nearest).
-    let start = |i: i32| (i * span + n / 2) / n;
-    for i in 0..n {
-        let width = (start(i + 1) - start(i) - 1).max(0) as u32;
-        let held = hold == Some(i);
-        let color = if held || i < filled { dbfs_meter_segment_color(i, filled, held) } else { unlit };
-        Rectangle::new(Point::new(rect.top_left.x + start(i), rect.top_left.y), Size::new(width, rect.size.height))
-            .into_styled(PrimitiveStyle::with_fill(color))
-            .draw(target)?;
-    }
-    Ok(())
-}
-
 /// Which colour segment `index` (0-based, quietest/bottom-most first) draws
 /// in when filled — design section 5: the colour zones keep the *same
 /// proportions* as the horizontal meter (green bottom 5/8, amber next 2/8,

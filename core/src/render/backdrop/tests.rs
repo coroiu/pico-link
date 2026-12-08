@@ -165,29 +165,22 @@ fn lifts_raise_the_field_in_order_on_both_depths() {
 }
 
 #[test]
-fn with_art_the_compositor_matches_the_art_layer_and_keeps_ui_on_top() {
+fn with_art_the_compositor_keeps_ui_and_lifts_on_top() {
     let w = 320;
     let px = covers()[0].clone();
     let backdrop = Backdrop::cover(&art(&px), 1, w, H);
-    let Ground::Field(field) = backdrop.ground() else { panic!("a field") };
     let placement = ArtPlacement { x: 12, y: 12, w: SIDE as u32, h: SIDE as u32, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
     let layer = ArtLayer::new(placement, &art(&px)).unwrap();
     let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
 
     let mut keys = vec![KEY_FIELD; (w * H) as usize];
     keys[(20 * w + 20) as usize] = 0x1234;
-    let old = layer.with_backdrop(Some(field));
-    let (mut a, mut b) = (vec![0u8; keys.len() * 3], vec![0u8; keys.len() * 3]);
-    assert_eq!(old.compose_rows666(&keys, w, 0, H, &mut a), a.len());
-    assert_eq!(comp.compose_rows666(&keys, w, 0, H, &mut b), b.len());
-    assert_eq!(a, b);
-
-    let mut want = vec![KEY_FIELD; keys.len()];
-    old.compose_565(&mut want, w, 0, H);
-    want[(20 * w + 20) as usize] = 0x1234;
     let mut got = keys.clone();
     comp.compose_565(&mut got, w, 0, H);
-    assert_eq!(got, want);
+    assert_eq!(got[(20 * w + 20) as usize], 0x1234);
+    assert_eq!(got[(100 * w + 100) as usize], comp.sample565(100, 100, KEY_FIELD));
+    let mut b = vec![0u8; keys.len() * 3];
+    assert_eq!(comp.compose_rows666(&keys, w, 0, H, &mut b), b.len());
 
     // A lift inside the art rect is the lifted ground on both paths.
     keys[(40 * w + 40) as usize] = KEY_LIFT_SELECTED;
@@ -287,12 +280,12 @@ fn the_backdrop_key_follows_the_ground_and_the_image() {
 fn art_scenes(w: u32) -> Vec<(&'static str, ArtPlacement, Vec<u8>)> {
     let sized = |pw: u32, ph: u32| (0..pw * ph).flat_map(|i| [(i % pw) as u8, (i / pw) as u8, (i % 251) as u8]).collect::<Vec<u8>>();
     let place = |x, y, pw, ph, keep| ArtPlacement { x, y, w: pw, h: ph, keep, frame: TileFrame::SQUARE };
-    let banded = place(0, 0, w, H, KeepProfile::Cover { dim: true, band_top: 156, top_band: true });
+    let paused = place(0, 0, w, H, KeepProfile::Full).with_scrim(118..H, 930, [6, 6, 8]).dimmed().with_head_scrim(24..36, 780);
     let smooth = place(0, 0, w, H, KeepProfile::Full).with_scrim(118..H, 930, [6, 6, 8]);
     let tile = place(14, 14, 164, 164, KeepProfile::Full);
     let mut magenta = sized(164, 164);
     magenta.chunks_exact_mut(3).skip(500).take(2000).for_each(|p| p.copy_from_slice(&[255, 0, 255]));
-    vec![("banded cover", banded, sized(w, H)), ("smooth cover", smooth, sized(w, H)), ("square split", tile, magenta), ("framed split", tile.framed(TileFrame::SPLIT), sized(164, 164))]
+    vec![("paused cover", paused, sized(w, H)), ("smooth cover", smooth, sized(w, H)), ("square split", tile, magenta), ("framed split", tile.framed(TileFrame::SPLIT), sized(164, 164))]
 }
 
 fn sized_art(px: &[u8], p: ArtPlacement) -> IdleArt<'_> {
@@ -361,17 +354,12 @@ fn with_art_the_sampler_equals_compose_on_both_paths() {
 fn the_framed_tile_rounds_its_corners_and_draws_its_ring() {
     let w = 320;
     let backdrop = Backdrop::house(w, H);
-    let Ground::Field(field) = backdrop.ground() else { panic!("a field") };
     let white = vec![0x40u8; 164 * 164 * 3];
     let square = ArtPlacement { x: 14, y: 14, w: 164, h: 164, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
     let compose = |placement| {
         let layer = ArtLayer::new(placement, &sized_art(&white, placement)).unwrap();
         let mut fb = vec![KEY_FIELD; (w * H) as usize];
         Compositor { backdrop: &backdrop, art: Some(layer) }.compose_565(&mut fb, w, 0, H);
-        // The layer's own overwrite path draws the same frame.
-        let mut direct = vec![KEY_FIELD; fb.len()];
-        layer.with_backdrop(Some(field)).compose_565(&mut direct, w, 0, H);
-        assert_eq!(direct, fb);
         fb
     };
     let (plain, framed) = (compose(square), compose(square.framed(TileFrame::SPLIT)));

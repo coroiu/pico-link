@@ -8039,19 +8039,34 @@ mod tests {
         (code, a)
     }
 
-    /// hello + track(1, art follows) + art wanted 160x160 + art-begin(xfer 9).
+    /// Split's tile on a 240 panel, and its RGB565 byte count.
+    const TILE: u16 = 136;
+    const TILE_LEN: usize = 136 * 136 * 2;
+    const TILE_LEN_U32: u32 = 136 * 136 * 2;
+
+    /// The shared art-begin fixture says 160x160: patch in the tile's size.
+    unsafe fn np_art_begin(ui: *mut PlUi) -> (u8, PlNpAction) {
+        let mut b = np_fx("put-art-begin.bin");
+        b[10..12].copy_from_slice(&TILE.to_le_bytes());
+        b[12..14].copy_from_slice(&TILE.to_le_bytes());
+        let mut a = PlNpAction::default();
+        let code = unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) };
+        (code, a)
+    }
+
+    /// hello + track(1, art follows) + art wanted `TILE` square + art-begin(xfer 9).
     unsafe fn np_open_rx(ui: *mut PlUi) {
         unsafe {
             assert_eq!(np_put(ui, "put-hello.bin").0, 0);
             assert_eq!(np_put(ui, "put-track.bin").0, 0);
             let mut a = PlNpAction::default();
-            // The tick owns the wanted size now: make the active view want 160x160.
+            // The tick owns the wanted size now: make the active view want the tile.
             pl_ui_np_set_art_capable(ui, true);
             (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..pico_link_core::NowPlayingSettings::default() });
-            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
-            let (c, a) = np_put(ui, "put-art-begin.bin");
+            assert_eq!(pl_ui_np_set_art_wanted(ui, TILE, TILE, &mut a), 0);
+            let (c, a) = np_art_begin(ui);
             assert_eq!(c, 0);
-            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: 51_200 });
+            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: TILE_LEN_U32 });
         }
     }
 
@@ -8094,31 +8109,31 @@ mod tests {
         unsafe {
             np_open_rx(ui);
             // Rejects: out-of-range index, wrong length, undersized dest.
-            let mut dest = vec![0u8; 51_200];
+            let mut dest = vec![0u8; TILE_LEN];
             let chunk = vec![0xABu8; 2048];
-            assert_eq!(pl_ui_np_art_chunk(ui, 25, chunk.as_ptr(), 2048, dest.as_mut_ptr(), dest.len()), 2);
+            assert_eq!(pl_ui_np_art_chunk(ui, 19, chunk.as_ptr(), 2048, dest.as_mut_ptr(), dest.len()), 2);
             assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 100, dest.as_mut_ptr(), dest.len()), 2);
             assert_eq!(pl_ui_np_art_chunk(ui, 1, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 3000), 2, "dest too small");
             assert!(dest.iter().all(|&b| b == 0), "rejected chunks must not write");
             // Incomplete END is rejected before all chunks arrive.
             assert_eq!(np_put(ui, "put-art-end.bin").0, 9);
             // Open again (END reject may have closed it): reopen via begin.
-            let (c, _) = np_put(ui, "put-art-begin.bin");
+            let (c, _) = np_art_begin(ui);
             assert_eq!(c, 0);
-            for i in (0..25u16).rev() {
-                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+            for i in (0..19u16).rev() {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
                 assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
             }
             assert!(dest.iter().all(|&b| b == 0xAB));
             let (c, a) = np_put(ui, "put-art-end.bin");
             assert_eq!(c, 0);
-            assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, 160, 160, 51_200));
+            assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, TILE, TILE, TILE_LEN_U32));
             assert_eq!(a.format, PL_ART_FORMAT_RGB565);
             // Swap signal: C hands back the (now displayed) buffer.
-            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565), "wrong xfer");
+            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565), "wrong xfer");
             assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100, PL_ART_FORMAT_RGB565), "wrong length");
-            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
-            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(25_600));
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2));
             assert_eq!((*ui).np_art_view().unwrap()[0], 0xABAB);
             // Clear drops the art: the borrowed view must vanish with it.
             assert_eq!(np_put(ui, "put-clear.bin").0, 0);
@@ -8146,10 +8161,10 @@ mod tests {
         let ui = new_ui();
         unsafe {
             np_open_rx(ui);
-            let mut dest = vec![0u8; 51_200];
+            let mut dest = vec![0u8; TILE_LEN];
             let chunk = vec![0xABu8; 2048];
-            for i in 0..25u16 {
-                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
                 assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
             }
             assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
@@ -8158,7 +8173,7 @@ mod tests {
             let house = (*ui).app.backdrop().key();
             assert!(!pl_ui_dirty(ui));
 
-            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
             assert!(pl_ui_dirty(ui), "arrival");
             pl_ui_render_ex(ui, &mut out);
             assert_ne!((*ui).app.backdrop().key(), house);
@@ -8178,17 +8193,17 @@ mod tests {
         let ui = new_ui();
         unsafe {
             np_open_rx(ui);
-            let dest = vec![0u16; 25_601];
+            let dest = vec![0u16; TILE_LEN / 2 + 1];
             let chunk = vec![0u8; 2048];
-            let mut buf = vec![0u8; 51_200];
-            for i in 0..25u16 {
-                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+            let mut buf = vec![0u8; TILE_LEN];
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
                 assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
             }
             assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
             let odd = (dest.as_ptr() as *const u8).add(1);
-            assert!(!pl_ui_np_art_committed(ui, 9, odd, 51_200, PL_ART_FORMAT_RGB565));
-            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(!pl_ui_np_art_committed(ui, 9, odd, TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), TILE_LEN, PL_ART_FORMAT_RGB565));
             pl_ui_destroy(ui);
         }
     }
@@ -8274,22 +8289,22 @@ mod tests {
         let ui = new_ui();
         unsafe {
             let chunk = vec![0u8; 2048];
-            let mut buf = vec![0u8; 51_200];
+            let mut buf = vec![0u8; TILE_LEN];
             let commit = |ui: *mut PlUi, buf: &mut Vec<u8>| {
                 np_open_rx(ui);
-                for i in 0..25u16 {
-                    let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                for i in 0..19u16 {
+                    let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
                     assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
                 }
                 assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
             };
             commit(ui, &mut buf);
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
             assert!((*ui).np_art_view().is_some());
             assert_eq!(np_put(ui, "put-clear.bin").0, 0);
             commit(ui, &mut buf); // same xfer_id 9 again
             assert!((*ui).np_art_view().is_none(), "old pointer must not come back");
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
             assert!((*ui).np_art_view().is_some());
             pl_ui_destroy(ui);
         }
@@ -8683,31 +8698,31 @@ mod tests {
 
     const ART_PX: u16 = 0xABCD;
 
-    /// Split on a 240 panel: the 160x160 tile's top-left pixel (x40, y12).
+    /// Split on a 240 panel: a pixel in the middle of the tile.
     unsafe fn tile_pixel(ui: *mut PlUi) -> u16 {
         let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
-            *out.px.add(12 * 240 + 40)
+            *out.px.add(82 * 240 + 82)
         }
     }
 
-    /// Streams a 160x160 image (every pixel `ART_PX`) into `buf` and commits it.
+    /// Streams a tile-sized image (every pixel `ART_PX`) into `buf` and commits it.
     unsafe fn np_commit_art(ui: *mut PlUi, buf: &mut Vec<u8>) {
         unsafe {
             np_open_rx(ui);
             let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
-            for i in 0..25u16 {
-                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
                 assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
             }
             assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
         }
     }
 
     fn art_buf() -> Vec<u8> {
-        vec![0u8; 51_200]
+        vec![0u8; TILE_LEN]
     }
 
     /// Tick (keeps the lease alive) then force the idle view on, as the tier would.
@@ -8759,10 +8774,10 @@ mod tests {
             assert_eq!(np_put(ui, "put-art-none.bin").0, 0);
             tick_in_view(ui, 3);
             assert_ne!(tile_pixel(ui), ART_PX, "art none -> placeholder");
-            // Style change asks for a different size: the 160x160 image is dropped.
+            // Style change asks for a different size: the tile image is dropped.
             np_commit_art(ui, &mut buf);
             tick_in_view(ui, 4);
-            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 160, h: 160 }));
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: TILE, h: TILE }));
             (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
             tick_in_view(ui, 5);
             assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
@@ -8776,13 +8791,13 @@ mod tests {
     }
 
     #[test]
-    fn level_meter_toggle_in_split_asks_for_the_art_again_at_the_new_size() {
+    fn status_bar_toggle_in_split_asks_for_the_art_again_at_the_new_size() {
         let ui = new_ui_240();
         unsafe {
             let mut buf = art_buf();
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            let split = |level_meter| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, level_meter, ..Default::default() };
+            let split = |status_bar| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, status_bar, ..Default::default() };
             // (art_req_seq, art_w, art_h) as the helper reads them.
             let requested = |ui: *mut PlUi| {
                 let mut st = [0u8; STATUS_LEN];
@@ -8796,14 +8811,14 @@ mod tests {
             np_commit_art(ui, &mut buf);
             tick_in_view(ui, 2);
             let (seq, w, h) = requested(ui);
-            assert_eq!((w, h), (160, 160));
+            assert_eq!((w, h), (TILE, TILE));
             (*ui).app.set_now_playing_settings(split(true));
             tick_in_view(ui, 3);
-            assert_eq!(requested(ui), (seq.wrapping_add(1), 148, 148));
-            assert!((*ui).np_art_view().is_none(), "the 160 image does not fit the 148 tile");
+            assert_eq!(requested(ui), (seq.wrapping_add(1), 124, 124));
+            assert!((*ui).np_art_view().is_none(), "the 136 image does not fit the 124 tile");
             (*ui).app.set_now_playing_settings(split(false));
             tick_in_view(ui, 4);
-            assert_eq!(requested(ui), (seq.wrapping_add(2), 160, 160));
+            assert_eq!(requested(ui), (seq.wrapping_add(2), TILE, TILE));
             pl_ui_destroy(ui);
         }
     }
@@ -8827,7 +8842,7 @@ mod tests {
         out
     }
 
-    /// A 240x240 ui showing a committed Split tile (x40..200, y12..172).
+    /// A 240x240 ui showing a committed Split tile (x14..150, y14..150).
     unsafe fn ui_with_split_art(buf: &mut Vec<u8>, caps: Option<u32>) -> *mut PlUi {
         let ui = new_ui_240();
         unsafe {
@@ -8859,7 +8874,7 @@ mod tests {
             let out = render_out(ui);
             assert_eq!(out.rect_count, 2);
             let rows: Vec<_> = (0..2).map(|i| &*out.rects.add(i)).map(|r| (r.x, r.y, r.w, r.h)).collect();
-            assert_eq!(rows, [(0, 155, 240, 7), (0, 211, 240, 23)]);
+            assert_eq!(rows, [(0, 165, 240, 9), (0, 226, 240, 3)]);
             pl_ui_destroy(ui);
         }
     }
@@ -8873,8 +8888,8 @@ mod tests {
                 let ui = ui_with_split_art(&mut buf, caps);
                 let out = render_out(ui);
                 assert_eq!((out.version, out.art_y, out.art_h), (PL_RENDER_ABI_VERSION, 0, 0));
-                assert_eq!(*out.px.add(12 * 240 + 40), ART_PX);
-                assert_eq!(pl_ui_compose_rows666(ui, 12, 1, rows.as_mut_ptr(), rows.len()), 0);
+                assert_eq!(*out.px.add(82 * 240 + 82), ART_PX);
+                assert_eq!(pl_ui_compose_rows666(ui, 82, 1, rows.as_mut_ptr(), rows.len()), 0);
                 assert!(rows.iter().all(|&b| b == 0x55));
                 pl_ui_destroy(ui);
             }
@@ -8891,19 +8906,21 @@ mod tests {
             let out = render_out(ui);
             // Split's blurred field sends every row through the compositor.
             assert_eq!((out.art_y, out.art_h), (0, 240));
-            assert_eq!(*out.px.add(12 * 240 + 40), ART_KEY);
-            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), rows.len());
+            assert_eq!(*out.px.add(82 * 240 + 82), ART_KEY);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len());
             // ART_PX 0xABCD = (21, 30, 13), widened to six bits in D7..D2.
-            assert_eq!(rows[40 * 3..41 * 3], [43 << 2, 30 << 2, 26 << 2]);
-            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len() - 1), 0, "short cap");
+            assert_eq!(rows[82 * 3..83 * 3], [43 << 2, 30 << 2, 26 << 2]);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len() - 1), 0, "short cap");
             assert_eq!(pl_ui_compose_rows666(ui, 239, 2, rows.as_mut_ptr(), rows.len()), 0, "off the panel");
-            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, core::ptr::null_mut(), rows.len()), 0);
-            assert_eq!(pl_ui_compose_rows666(core::ptr::null(), 12, 2, rows.as_mut_ptr(), rows.len()), 0);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, core::ptr::null_mut(), rows.len()), 0);
+            assert_eq!(pl_ui_compose_rows666(core::ptr::null(), 82, 2, rows.as_mut_ptr(), rows.len()), 0);
             // Core drops the art: the borrowed buffer must not be read again.
             assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
-            assert_eq!(pl_ui_compose_rows666(ui, 12, 2, rows.as_mut_ptr(), rows.len()), 0);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), 0);
             tick_in_view(ui, 3);
-            assert_eq!(render_out(ui).art_h, 0, "placeholder is plain RGB565");
+            let out = render_out(ui);
+            assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
             pl_ui_destroy(ui);
         }
     }
@@ -8957,10 +8974,10 @@ mod tests {
         unsafe {
             let ui = ui_with_split_art(&mut buf, None);
             for format in [0, PL_ART_FORMAT_RGB888, 9] {
-                assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, format));
+                assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, format));
                 assert!((*ui).np_art_view().is_none());
             }
-            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
             pl_ui_destroy(ui);
         }
     }

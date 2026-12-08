@@ -1,60 +1,41 @@
-//! The idle now-playing view. Text layout (bead `pico-link-24wp.23`; design
-//! `.planning/design/2026-12-06-now-playing-ui.md` 2.4 "Without art", also the
-//! ALBUM ART Off layout of 2.5) lives here; the art layouts Cover and Split
-//! (bead `pico-link-24wp.24`, design 2.4/2.5/3.2) live in `idle_art.rs`.
-//! [`IdleViewContent::render`] picks the layout and the cheapest repaint.
+//! The idle now-playing view (bead `pico-link-isko.19`; design
+//! `.planning/design/2026-12-08-field-impl.md` section 7, "Album views").
+//! This module holds what the view draws, its paint keys and the repaint;
+//! the three layouts (Cover, Split, and Text when ALBUM ART is Off) are in
+//! `idle_art.rs`.
 //!
 //! Art reaches the renderer as a borrowed [`IdleArt`] slice (C owns the PSRAM
 //! buffer; the FFI hands a view valid only while core's own ready-art state
 //! still names it). The renderer never keeps the slice across frames.
 //!
-//! No title bar and no button rail: every input only wakes (D3). The art
-//! layouts can carry a stereo level meter, and every layout a status bar
-//! ([`IdleBar`]), each with a paint key of its own. Two paint
-//! keys, folding only what is drawn: the **static** key (title, artist, MUTED,
-//! playing colour, panel size) repaints the whole panel; the **progress** key
-//! (state glyph, bar pixel, displayed `m:ss` strings) repaints only the bottom
-//! band, which is opaque on all its rows.
+//! No title bar and no button rail: every input only wakes (D3).
+//!
+//! A repaint clears the damaged bands to key pixels, draws the whole layout
+//! clipped to them and, on a 565 panel, resolves the keys with the
+//! [`Compositor`]. Each paint key folds only what its region draws.
 
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::convert::Infallible;
 
-use embedded_graphics::prelude::{Point, Primitive, Size};
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle, Triangle};
-use embedded_graphics::Drawable;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 
-use super::canvas::Canvas;
-use super::art_field::ArtField;
 use super::art_layer::ArtPixels;
+use super::backdrop::{Backdrop, Compositor};
+use super::canvas::Canvas;
 use super::framebuffer::FrameBuffer565;
-use super::hero::truncate_to_width;
 use super::idle_bar::IdleBar;
-use crate::render::damage::Damage;
+use super::meter::MeterRow;
 use super::paint_key::PaintKey;
-use super::theme::{font, palette};
+use super::theme::palette;
+use crate::render::damage::Damage;
 
-pub(super) const MARGIN: i32 = 12;
-const LABEL_TOP: i32 = 12;
-const TITLE_TOP: i32 = 32;
-const TITLE_MAX_LINES: usize = 3;
-const ARTIST_MAX_LINES: usize = 2;
-/// Gap between the title block and the artist.
-const TITLE_TO_ARTIST: i32 = 8;
-/// Bottom band (glyph, bar, times) top row, measured from the panel bottom.
-const BAND_FROM_BOTTOM: i32 = 34;
-const BAND_HEIGHT: u32 = 28;
-pub(super) const BAR_X: i32 = 26;
-pub(super) const BAR_HEIGHT: u32 = 2;
-const BAR_TOP_IN_BAND: i32 = 4;
-const TIMES_TOP_IN_BAND: i32 = 14;
 const SEED_STATIC: u64 = 71;
-pub(super) const SEED_ART: u64 = 73;
-pub(super) const SEED_BAND: u64 = 74;
 const SEED_PROGRESS: u64 = 72;
+const SEED_ART: u64 = 73;
+const SEED_METER: u64 = 76;
 const SEED_NO_BAR: u64 = 79;
+const SEED_CODEC: u64 = 82;
 
 /// Which composition the view uses (VIEW STYLE, or Text when ALBUM ART is Off
 /// or the board cannot hold art).
@@ -77,38 +58,47 @@ pub struct IdleArt<'a> {
     pub generation: u32,
 }
 
-/// What one meter channel draws: lit segments (0..=32) and the segment the
-/// peak-hold cap sits on. Quantised, so a paint key folds only what shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MeterChannel {
-    pub lit: u8,
-    pub hold: Option<u8>,
-}
-
-/// The art layouts' level meter (bead `pico-link-3ij0`, design
-/// `.planning/design/2026-12-07-cover-visualizer-ux.md` option A).
+/// The art layouts' level meter (bead `pico-link-3ij0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LevelMeter {
-    /// LEVEL METER Off: no meter rows; Cover's band and Split's tile keep
-    /// their meterless positions.
+    /// LEVEL METER Off.
     #[default]
     Off,
-    /// On, but nothing to show (stale, paused, muted, volume 0): the layout
-    /// still makes room and the meter rows are plain background.
+    /// On, but nothing to show (stale, paused, muted, volume 0): the meter
+    /// rows are plain background.
     Hidden,
     /// Left and right.
-    Live([MeterChannel; 2]),
+    Live([MeterRow; 2]),
 }
 
-/// The paint keys (design 3.2): art (full repaint), band (text rows),
-/// progress (bar and times only), meter (its rows only), bar (the status
-/// bar's rows only). Each folds only what its region draws.
+/// The live codec, as Split draws it when there is no status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdleCodec {
+    pub word: String,
+    pub kbps: Option<u32>,
+}
+
+impl IdleCodec {
+    /// One line: `LDAC 990`, or the codec word alone (only LDAC's bitrate
+    /// tells anything the word does not).
+    #[must_use]
+    pub fn readout(&self) -> String {
+        match self.kbps {
+            Some(kbps) if self.word == "LDAC" => alloc::format!("LDAC {kbps}"),
+            _ => self.word.clone(),
+        }
+    }
+}
+
+/// The paint keys: art (full repaint), band (text; Cover repaints its text
+/// rows, the others everything), then one per partial region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleKeys {
     pub art: PaintKey,
     pub band: PaintKey,
     pub progress: PaintKey,
     pub meter: PaintKey,
+    pub codec: PaintKey,
     pub bar: PaintKey,
 }
 
@@ -125,29 +115,15 @@ pub struct IdleViewContent {
     pub muted: bool,
     /// `(position_ms, duration_ms)`; `None` omits bar and times.
     pub progress: Option<(u32, u32)>,
-    /// The panel takes 18-bit art: the art rect is filled with
-    /// [`ART_KEY`](super::art_layer::ART_KEY) and composed at blit time. Off:
-    /// the art is composed into the RGB565 framebuffer.
+    /// The panel takes 18-bit rows: key pixels are left for the blit-time
+    /// compositor. Off: they are resolved into the RGB565 framebuffer.
     pub art666: bool,
     /// Drawn by the Cover and Split layouts.
     pub meter: LevelMeter,
-    /// `None` with STATUS BAR Off. When present it is the only mute
+    /// `None` with STATUS BAR Off. When present it is the only mute and codec
     /// indicator.
     pub bar: Option<IdleBar>,
-}
-
-fn band_top(h: u32) -> i32 {
-    h as i32 - BAND_FROM_BOTTOM
-}
-
-/// The bottom band's rectangle (the progress key's damage sub-rect).
-#[must_use]
-pub fn progress_rect(w: u32, h: u32) -> Rectangle {
-    Rectangle::new(Point::new(0, band_top(h)), Size::new(w, BAND_HEIGHT))
-}
-
-pub(super) fn bar_width(w: u32) -> u32 {
-    (w as i32 - MARGIN - BAR_X).max(0) as u32
+    pub codec: Option<IdleCodec>,
 }
 
 pub(super) fn fmt_time(ms: u32, negative: bool) -> String {
@@ -161,14 +137,15 @@ pub(super) fn fmt_time(ms: u32, negative: bool) -> String {
 }
 
 impl IdleViewContent {
-    /// Bar fill in pixels, the displayed elapsed and remaining strings.
-    pub(super) fn progress_drawn(&self, w: u32) -> Option<(u32, String, String)> {
+    /// Fill of a `bar_w`-pixel progress bar, the displayed elapsed and
+    /// remaining strings.
+    pub(super) fn progress_drawn(&self, bar_w: u32) -> Option<(u32, String, String)> {
         let (pos, dur) = self.progress?;
         if dur == 0 {
             return None;
         }
         let pos = pos.min(dur);
-        let fill = (u64::from(pos) * u64::from(bar_width(w)) / u64::from(dur)) as u32;
+        let fill = (u64::from(pos) * u64::from(bar_w) / u64::from(dur)) as u32;
         // Remaining rounds UP so it flips on the same instant as elapsed.
         Some((fill, fmt_time(pos, false), fmt_time((dur - pos).div_ceil(1000) * 1000, true)))
     }
@@ -192,7 +169,7 @@ impl IdleViewContent {
     }
 
     /// Folds what the status bar draws; constant with no bar.
-    pub(super) fn bar_key(&self) -> PaintKey {
+    fn bar_key(&self) -> PaintKey {
         self.bar.as_ref().map_or(PaintKey::of(SEED_NO_BAR), IdleBar::key)
     }
 
@@ -207,251 +184,126 @@ impl IdleViewContent {
             .fold(u64::from(self.playing))
     }
 
+    /// Folds what the progress rows draw: the fill, and the glyph and times
+    /// where the layout has them.
     #[must_use]
     pub fn progress_key(&self, w: u32, h: u32) -> PaintKey {
-        let key = PaintKey::of(SEED_PROGRESS).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(self.playing));
-        match self.progress_drawn(w) {
+        let times = self.progress_has_times(w);
+        let key = PaintKey::of(SEED_PROGRESS).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(times && self.playing));
+        match self.progress_drawn(self.progress_track(w).size.width) {
             None => key.fold(0),
-            Some((fill, elapsed, remaining)) => key.fold(1).fold(u64::from(fill)).fold_str(&elapsed).fold_str(&remaining),
+            Some((fill, elapsed, remaining)) if times => key.fold(1).fold(u64::from(fill)).fold_str(&elapsed).fold_str(&remaining),
+            Some((fill, ..)) => key.fold(1).fold(u64::from(fill)),
         }
     }
 
-    /// The three paint keys for this frame. `art` must be the slice that
-    /// will be rendered; an image of the wrong size counts as no art. `field`
-    /// is that image's blurred backdrop; only Split draws it.
+    /// Folds what the meter rows draw; constant wherever there is no meter.
+    fn meter_key(&self) -> PaintKey {
+        let key = PaintKey::of(SEED_METER);
+        match self.meter {
+            LevelMeter::Live(rows) if self.layout != IdleLayout::Text => rows.iter().fold(key.fold(1), |k, row| row.fold_into(k)),
+            _ => key.fold(0),
+        }
+    }
+
+    /// Folds Split's own codec readout; constant where it draws none.
+    fn codec_key(&self) -> PaintKey {
+        let key = PaintKey::of(SEED_CODEC);
+        match &self.codec {
+            Some(c) if self.layout == IdleLayout::Split && self.bar.is_none() => key.fold_str(&c.word).fold(c.kbps.map_or(0, |k| u64::from(k) + 1)),
+            _ => key.fold(0),
+        }
+    }
+
+    /// The paint keys for this frame. `art` must be the slice that will be
+    /// rendered; an image of the wrong size counts as no art.
     #[must_use]
-    pub fn keys<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> IdleKeys {
-        match self.layout {
-            IdleLayout::Text => IdleKeys {
-                art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(self.bar.is_some())),
-                band: self.static_key(w, h),
-                progress: self.progress_key(w, h),
-                meter: self.meter_key(),
-                bar: self.bar_key(),
-            },
-            IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art, field),
+    pub fn keys(&self, w: u32, h: u32, art: Option<&IdleArt<'_>>) -> IdleKeys {
+        let generation = art.filter(|a| self.usable(Some(a), w, h).is_some()).map_or(0, |a| u64::from(a.generation) + 1);
+        let mut key = PaintKey::of(SEED_ART)
+            .fold(match self.layout {
+                IdleLayout::Text => 0,
+                IdleLayout::Cover => 1,
+                IdleLayout::Split => 2,
+            })
+            .fold(u64::from(w))
+            .fold(u64::from(h))
+            .fold(generation)
+            .fold(u64::from(self.art666))
+            // The bar moves Split's tile and darkens Cover's top rows.
+            .fold(u64::from(self.bar.is_some()));
+        if self.layout != IdleLayout::Text {
+            key = key.fold(u64::from(self.track_id));
         }
+        if self.layout == IdleLayout::Cover {
+            // Paused dims the whole cover; the meter raises the scrim.
+            key = key.fold(u64::from(self.playing)).fold(u64::from(self.meter != LevelMeter::Off));
+        }
+        IdleKeys { art: key, band: self.static_key(w, h), progress: self.progress_key(w, h), meter: self.meter_key(), codec: self.codec_key(), bar: self.bar_key() }
     }
 
-    /// [`Self::render_bands`] without a backdrop, reporting one rect over all
+    /// [`Self::render_bands`] over a flat ground, reporting one rect over all
     /// the damage (`Rectangle::zero()` when nothing changed).
     ///
     /// # Errors
     /// Never (`Infallible`).
     pub fn render(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Rectangle), Infallible> {
-        let (keys, damage) = self.render_bands(fb, art, None, prev)?;
+        let (keys, damage) = self.render_bands(fb, art, &Backdrop::flat(palette::BACKGROUND), prev)?;
         Ok((keys, damage.bounding()))
     }
 
-    /// Repaints whatever changed since `prev` (everything when `None`) and
-    /// returns the new keys plus the damaged bands.
+    /// Repaints whatever changed since `prev` (everything when `None`) over
+    /// `backdrop` and returns the new keys plus the damaged bands.
     ///
     /// # Errors
     /// Never (`Infallible`).
-    pub fn render_bands<'a>(
+    pub fn render_bands(
         &self,
         fb: &mut FrameBuffer565,
-        art: Option<&IdleArt<'a>>,
-        field: Option<&'a ArtField>,
+        art: Option<&IdleArt<'_>>,
+        backdrop: &Backdrop,
         prev: Option<IdleKeys>,
     ) -> Result<(IdleKeys, Damage), Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let keys = self.keys(w, h, art, field);
+        let mut keys = self.keys(w, h, art);
+        // A new field or accent repaints everything.
+        keys.art = keys.art.fold_key(backdrop.key());
         let full = Rectangle::new(Point::zero(), Size::new(w, h));
         let damage = match prev {
-            Some(p) if p == keys => Damage::none(),
-            Some(p) if p.art == keys.art && p.band == keys.band => {
+            Some(p) if p.art == keys.art && (p.band == keys.band || self.layout == IdleLayout::Cover) => {
                 let mut damage = Damage::none();
-                if p.progress != keys.progress {
-                    match self.layout {
-                        IdleLayout::Text => self.render_progress(fb)?,
-                        IdleLayout::Cover | IdleLayout::Split => self.render_art_progress(fb, art, field)?,
-                    }
-                    damage.push(self.progress_damage(w, h));
-                }
-                if p.meter != keys.meter {
-                    damage.push(self.render_meter_rows(fb, art, field)?);
-                }
-                if p.bar != keys.bar {
-                    damage.push(self.render_bar_rows(fb, art, field)?);
+                let regions = [
+                    (p.band != keys.band, Some(self.cover_text_rect(w, h))),
+                    (p.progress != keys.progress, Some(self.progress_rect(w))),
+                    (p.meter != keys.meter, self.meter_rect(w)),
+                    (p.codec != keys.codec, self.codec_rect(w)),
+                    (p.bar != keys.bar, self.bar.as_ref().map(|_| super::idle_bar::bar_rect(w))),
+                ];
+                for rect in regions.into_iter().filter_map(|(changed, rect)| rect.filter(|_| changed)) {
+                    damage.push(rect);
                 }
                 damage
             }
-            Some(p) if p.art == keys.art && self.layout == IdleLayout::Cover => {
-                let mut damage = Damage::from(self.render_cover_band(fb, art)?);
-                if p.bar != keys.bar {
-                    damage.push(self.render_bar_rows(fb, art, None)?);
-                }
-                damage
-            }
-            _ => {
-                match self.layout {
-                    IdleLayout::Text => self.render_full(fb)?,
-                    IdleLayout::Cover | IdleLayout::Split => self.render_art_full(fb, art, field)?,
-                }
-                full.into()
-            }
+            _ => full.into(),
         };
+        if damage.rects().is_empty() {
+            return Ok((keys, damage));
+        }
+        let layer = self.usable(art, w, h);
+        let compositor = Compositor { backdrop, art: layer };
+        let mut canvas = Canvas::banded(fb, &compositor, &damage);
+        for band in damage.rects() {
+            canvas.clear(*band);
+        }
+        self.draw(&mut canvas, w, layer.is_some());
+        if !self.art666 {
+            for band in damage.rects() {
+                let top = band.top_left.y.max(0) as u32;
+                compositor.compose_565(fb.as_raw_u16_mut(), w, top, top + band.size.height);
+            }
+        }
         Ok((keys, damage))
     }
-
-    /// The progress key's damage sub-rect for this layout.
-    #[must_use]
-    pub fn progress_damage(&self, w: u32, h: u32) -> Rectangle {
-        match self.layout {
-            IdleLayout::Text => progress_rect(w, h),
-            IdleLayout::Cover | IdleLayout::Split => self.art_progress_rect(w, h),
-        }
-    }
-
-    /// Full repaint: clears, draws label/title/artist, then the band.
-    ///
-    /// # Errors
-    /// Never (`Infallible`).
-    pub fn render_full(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let (w, h) = (fb.width(), fb.height());
-        Canvas::flat(fb, |c| c.clear(Rectangle::new(Point::zero(), Size::new(w, h))));
-        let budget = w.saturating_sub(2 * MARGIN as u32);
-        // The status bar replaces the label.
-        if self.bar.is_some() {
-            self.bar_body(fb, false)?;
-        } else {
-            let (label, label_color) = if self.muted { ("MUTED", palette::STATUS_WARNING) } else { ("NOW PLAYING", palette::TEXT_SECONDARY) };
-            let _ = font::label().render_aligned(
-                label,
-                Point::new(MARGIN, LABEL_TOP),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(label_color),
-                fb,
-            );
-        }
-        let title_font = font::name();
-        let title_color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
-        let pitch = line_pitch(&title_font);
-        let mut y = TITLE_TOP;
-        for line in wrap(&title_font, &self.title, budget, TITLE_MAX_LINES) {
-            let _ = title_font.render_aligned(
-                line.as_str(),
-                Point::new(MARGIN, y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(title_color),
-                fb,
-            );
-            y += pitch;
-        }
-        if let Some(artist) = &self.artist {
-            let artist_font = font::username();
-            y += TITLE_TO_ARTIST;
-            let apitch = line_pitch(&artist_font);
-            for line in wrap(&artist_font, artist, budget, ARTIST_MAX_LINES) {
-                let _ = artist_font.render_aligned(
-                    line.as_str(),
-                    Point::new(MARGIN, y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    fb,
-                );
-                y += apitch;
-            }
-        }
-        self.render_progress(fb)
-    }
-
-    /// Repaints only [`progress_rect`]: opaque background, state glyph, bar,
-    /// times.
-    ///
-    /// # Errors
-    /// Never (`Infallible`).
-    pub fn render_progress(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let (w, h) = (fb.width(), fb.height());
-        let band = progress_rect(w, h);
-        Canvas::flat(fb, |c| c.clear(band));
-        let top = band.top_left.y;
-        let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
-        let glyph = Point::new(MARGIN, top + BAR_TOP_IN_BAND - 3);
-        if self.playing {
-            Triangle::new(glyph, glyph + Point::new(0, 8), glyph + Point::new(7, 4)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
-        } else {
-            Rectangle::new(glyph, Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
-            Rectangle::new(glyph + Point::new(5, 0), Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
-        }
-        if let Some((fill, elapsed, remaining)) = self.progress_drawn(w) {
-            let bar = Rectangle::new(Point::new(BAR_X, top + BAR_TOP_IN_BAND), Size::new(bar_width(w), BAR_HEIGHT));
-            bar.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(fb)?;
-            if fill > 0 {
-                Rectangle::new(bar.top_left, Size::new(fill, BAR_HEIGHT)).into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY)).draw(fb)?;
-            }
-            let f = font::hint();
-            let _ = f.render_aligned(
-                elapsed.as_str(),
-                Point::new(BAR_X, top + TIMES_TOP_IN_BAND),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                fb,
-            );
-            let _ = f.render_aligned(
-                remaining.as_str(),
-                Point::new(w as i32 - MARGIN, top + TIMES_TOP_IN_BAND),
-                VerticalPosition::Top,
-                HorizontalAlignment::Right,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                fb,
-            );
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn line_pitch(f: &FontRenderer) -> i32 {
-    f.get_rendered_dimensions_aligned("Agjpqy", Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(16, |b| b.size.height as i32)
-}
-
-pub(super) fn width_of(f: &FontRenderer, s: &str) -> u32 {
-    f.get_rendered_dimensions_aligned(s, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left).unwrap_or(None).map_or(0, |b| b.size.width)
-}
-
-/// Greedy word wrap into at most `max_lines` lines of at most `budget` px; the
-/// last line ends in an ellipsis if text remains. A single over-long word is
-/// cut by [`truncate_to_width`].
-pub(super) fn wrap(f: &FontRenderer, text: &str, budget: u32, max_lines: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut words = text.split_whitespace().peekable();
-    while let Some(word) = words.next() {
-        let candidate = if current.is_empty() { String::from(word) } else { alloc::format!("{current} {word}") };
-        if width_of(f, &candidate) <= budget {
-            current = candidate;
-            continue;
-        }
-        if current.is_empty() {
-            // One word wider than a whole line.
-            let more = words.peek().is_some();
-            let cut = if more { alloc::format!("{word} ...") } else { String::from(word) };
-            lines.push(truncate_to_width(f, &cut, budget));
-            if more || lines.len() == max_lines {
-                return lines;
-            }
-            continue;
-        }
-        lines.push(core::mem::take(&mut current));
-        if lines.len() == max_lines {
-            // More text remains: ellipsise the final line.
-            let last = lines.pop().unwrap_or_default();
-            lines.push(truncate_to_width(f, &alloc::format!("{last} ..."), budget));
-            return lines;
-        }
-        current = if width_of(f, word) > budget { truncate_to_width(f, word, budget) } else { String::from(word) };
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    lines
 }
 
 #[cfg(test)]
@@ -459,7 +311,19 @@ mod tests {
     use super::*;
 
     fn content(playing: bool, pos: Option<(u32, u32)>) -> IdleViewContent {
-        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false, meter: LevelMeter::Off, bar: None }
+        IdleViewContent {
+            layout: IdleLayout::Text,
+            track_id: 1,
+            title: "Everything In Its Right Place".into(),
+            artist: Some("Radiohead".into()),
+            playing,
+            muted: false,
+            progress: pos,
+            art666: false,
+            meter: LevelMeter::Off,
+            bar: None,
+            codec: None,
+        }
     }
 
     #[test]
@@ -485,27 +349,18 @@ mod tests {
     }
 
     #[test]
-    fn wrap_caps_lines_and_ellipsises() {
-        let f = font::name();
-        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
-        let lines = wrap(&f, long, 216, 3);
-        assert_eq!(lines.len(), 3);
-        assert!(lines[2].ends_with("..."));
-        assert!(lines.iter().all(|l| width_of(&f, l) <= 216));
-    }
-
-    #[test]
     fn progress_repaint_stays_inside_its_rect() {
         let mut fb = FrameBuffer565::new(240, 240);
-        content(true, Some((83_000, 251_000))).render_full(&mut fb).unwrap();
-        let before: Vec<_> = fb.pixels().map(|p| p.1).collect();
-        content(true, Some((130_000, 251_000))).render_progress(&mut fb).unwrap();
-        let band = progress_rect(240, 240);
+        let (keys, _) = content(true, Some((83_000, 251_000))).render(&mut fb, None, None).unwrap();
+        let before = fb.as_raw_u16().to_vec();
+        let c = content(true, Some((130_000, 251_000)));
+        let (_, damage) = c.render(&mut fb, None, Some(keys)).unwrap();
+        assert_eq!(damage, c.progress_rect(240));
         let mut changed = 0;
-        for (i, p) in fb.pixels().enumerate() {
-            if before[i] != p.1 {
+        for (i, (was, now)) in before.iter().zip(fb.as_raw_u16()).enumerate() {
+            if was != now {
                 changed += 1;
-                assert!(band.contains(p.0), "pixel {:?} changed outside the band", p.0);
+                assert!(damage.contains(Point::new(i as i32 % 240, i as i32 / 240)), "pixel {i} changed outside the band");
             }
         }
         assert!(changed > 0);

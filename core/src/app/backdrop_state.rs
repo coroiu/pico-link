@@ -26,11 +26,10 @@ const RAIL_WIDTH: u32 = 34;
 enum Pending {
     /// The framebuffer is complete.
     Nothing,
-    /// A navigator frame over a field.
+    /// A navigator frame, or an idle frame without art, over a field.
     Field,
-    /// An idle frame with its art keyed; `field` when the ground shows around
-    /// it.
-    Art { placement: ArtPlacement, field: bool },
+    /// An idle frame with its art keyed, the ground around it.
+    Art { placement: ArtPlacement },
 }
 
 pub(super) struct BackdropState {
@@ -70,8 +69,19 @@ impl BackdropState {
         }
     }
 
-    pub(super) fn set_idle_frame(&mut self, placement: Option<ArtPlacement>, field: bool) {
-        self.pending = placement.map_or(Pending::Nothing, |placement| Pending::Art { placement, field });
+    pub(super) fn backdrop(&self) -> &Backdrop {
+        &self.current
+    }
+
+    /// What an idle frame leaves for the blit-time compositor: `keyed` says an
+    /// 18-bit panel takes it, `placement` where its art goes.
+    pub(super) fn set_idle_frame(&mut self, keyed: bool, placement: Option<ArtPlacement>) {
+        self.pending = match placement {
+            _ if !keyed => Pending::Nothing,
+            Some(placement) => Pending::Art { placement },
+            None if self.field().is_some() => Pending::Field,
+            None => Pending::Nothing,
+        };
     }
 }
 
@@ -160,9 +170,8 @@ impl App {
     /// `None` when that frame keyed no art.
     #[must_use]
     pub fn idle_art_layer<'a>(&'a self, art: Option<IdleArt<'a>>) -> Option<ArtLayer<'a>> {
-        let Pending::Art { placement, field } = self.backdrop.pending else { return None };
-        let layer = ArtLayer::new(placement, &art?)?;
-        Some(layer.with_backdrop(self.backdrop.field().filter(|_| field)))
+        let Pending::Art { placement } = self.backdrop.pending else { return None };
+        ArtLayer::new(placement, &art?)
     }
 
     /// First panel row and row count the last frame left for the blit-time
@@ -172,8 +181,7 @@ impl App {
     pub fn composed_rows(&self) -> Option<(u32, u32)> {
         match self.backdrop.pending {
             Pending::Nothing => None,
-            Pending::Field | Pending::Art { field: true, .. } => Some((0, self.framebuffer.height())),
-            Pending::Art { placement, field: false } => Some((placement.top(), placement.rows())),
+            Pending::Field | Pending::Art { .. } => Some((0, self.framebuffer.height())),
         }
     }
 
@@ -187,12 +195,8 @@ impl App {
         let layer = match self.backdrop.pending {
             Pending::Nothing => return 0,
             Pending::Field => None,
-            Pending::Art { field, .. } => {
+            Pending::Art { .. } => {
                 let Some(layer) = self.idle_art_layer(art) else { return 0 };
-                // Without a field, keys outside the art are not the ground's.
-                if !field && self.backdrop.field().is_none() {
-                    return layer.compose_rows666(fb, width, y0, rows, out);
-                }
                 Some(layer)
             }
         };

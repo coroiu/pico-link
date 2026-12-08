@@ -79,9 +79,27 @@ fn raw(c: Rgb565) -> u16 {
     RawU16::from(c).into_inner()
 }
 
-/// The L rule's first segment is drawn (any meter colour).
+/// Cover's meter rows and the first segment's column.
+const TOP: usize = 165;
+const X: usize = 16;
+
+fn green(v: u16) -> u16 {
+    (v >> 5) & 0x3F
+}
+
+/// A lit segment: near-white ink, far brighter than an unlit one or the dark
+/// ground of a black cover.
+fn lit(v: u16) -> bool {
+    green(v) >= 48
+}
+
+fn black() -> Vec<u16> {
+    vec![0; W * 240]
+}
+
+/// The L rule's first segment is lit.
 fn meter_drawn(app: &App) -> bool {
-    app.framebuffer_raw()[155 * W + 12] == raw(palette::METER_SAFE)
+    lit(app.framebuffer_raw()[TOP * W + X])
 }
 
 #[test]
@@ -101,8 +119,8 @@ fn off_ignores_levels_and_keeps_the_progress_cadence() {
 }
 
 #[test]
-fn a_live_meter_repaints_only_its_seven_rows_and_only_when_a_segment_moves() {
-    let px = art_px();
+fn a_live_meter_repaints_only_its_nine_rows_and_only_when_a_segment_moves() {
+    let px = black();
     let mut app = view(true, 2);
     levels(&mut app, 200);
     assert_eq!(rows(render(&mut app, &px)), (0, 240));
@@ -116,31 +134,32 @@ fn a_live_meter_repaints_only_its_seven_rows_and_only_when_a_segment_moves() {
 
     app.tick(2 * MS);
     levels(&mut app, 255);
-    assert_eq!(rows(render(&mut app, &px)), (155, 7));
-    assert_eq!(app.framebuffer_raw()[155 * W + W - 14], raw(palette::STATUS_ERROR), "clip cap");
-    assert_eq!(app.framebuffer_raw()[159 * W + 12], raw(palette::METER_SAFE), "R rule");
+    assert_eq!(rows(render(&mut app, &px)), (165, 9));
+    let cap = app.framebuffer_raw()[TOP * W + X + 30 * 9];
+    assert!(cap >> 11 >= 28 && green(cap) < 32, "clip cap is red: {cap:#06x}");
+    assert!(lit(app.framebuffer_raw()[(TOP + 6) * W + X]), "R rule");
 
     // Coinciding with the m:ss change: two bands, nothing in between.
     app.tick(1001 * MS);
     levels(&mut app, 40);
-    assert_eq!(bands(&mut app, &px), [(155, 7), (211, 23)]);
+    assert_eq!(bands(&mut app, &px), [(165, 9), (226, 3)]);
 }
 
 #[test]
 fn the_meter_is_absent_when_stale_paused_muted_or_at_volume_zero() {
-    let px = art_px();
+    let px = black();
     let mut stale = view(true, 2);
     levels(&mut stale, 200);
     render(&mut stale, &px);
     stale.tick(200 * MS);
     assert!(stale.dirty());
-    assert_eq!(rows(render(&mut stale, &px)), (155, 7), "hiding costs one meter repaint");
+    assert_eq!(rows(render(&mut stale, &px)), (165, 9), "hiding costs one meter repaint");
     assert!(!meter_drawn(&stale));
     // The vanished rows are plain band, identical to a view that never had a reading.
     let mut never = view(true, 2);
     never.tick(200 * MS);
     render(&mut never, &px);
-    assert!(never.framebuffer_raw()[155 * W..162 * W] == stale.framebuffer_raw()[155 * W..162 * W]);
+    assert!(never.framebuffer_raw()[165 * W..174 * W] == stale.framebuffer_raw()[165 * W..174 * W]);
 
     let mut paused = view(true, 3);
     levels(&mut paused, 200);
@@ -166,17 +185,18 @@ fn an_18_bit_panel_composes_the_art_under_the_meter_rows() {
     app.tick(MS);
     levels(&mut app, 255);
     let damage = render(&mut app, &px);
-    assert_eq!(rows(damage), (155, 7));
+    assert_eq!(rows(damage), (165, 9));
     let (top, art_rows) = app.composed_rows().expect("an art layer");
-    assert!(top <= 155 && top + art_rows >= 162, "meter rows go through the compositor");
+    assert!(top <= 165 && top + art_rows >= 174, "meter rows go through the compositor");
     let fb = app.framebuffer_raw();
-    assert_eq!(fb[155 * W], ART_KEY, "margin is art");
-    assert_eq!(fb[158 * W + 100], ART_KEY, "the gap row between L and R is art");
-    assert_eq!(fb[155 * W + 12], raw(palette::METER_SAFE));
+    assert_eq!(fb[TOP * W], ART_KEY, "margin is art");
+    assert_eq!(fb[(TOP + 4) * W + 100], ART_KEY, "the gap rows between L and R are art");
+    assert_ne!(fb[TOP * W + X], ART_KEY);
     let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: 320, h: 240, generation: 1 };
-    let mut out = vec![0u8; 7 * W * 3];
-    assert_eq!(app.compose_rows666(Some(art), 155, 7, &mut out), out.len());
-    assert!(out[..36].iter().all(|&b| b <= 36), "art under the meter is darkened to 1/8");
+    let mut out = vec![0u8; 9 * W * 3];
+    assert_eq!(app.compose_rows666(Some(art), 165, 9, &mut out), out.len());
+    let source = (px[TOP * W] >> 11) << 3;
+    assert!(u16::from(out[0]) < source * 3 / 4, "art under the meter is scrimmed: {} of {source}", out[0]);
 }
 
 /// What `main.c` puts on the glass for rows `y..y + h` of the last frame, as
@@ -233,7 +253,7 @@ fn partial_bands_compose_bit_identically_to_a_full_frame() {
 }
 
 /// `(panel width, tile side, tile x, meter top)` with LEVEL METER On.
-const SPLIT_FACES: [(u32, u16, usize, usize); 2] = [(240, 148, 46, 164), (320, 160, 12, 176)];
+const SPLIT_FACES: [(u32, u16, usize, usize); 2] = [(240, 136, 14, 158), (320, 164, 14, 186)];
 
 fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
     let n = usize::from(side) * usize::from(side);
@@ -253,13 +273,13 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             levels(&mut app, 200);
             assert_eq!(rows(split_render(&mut app, &px, side)), (0, 240));
             let at = |app: &App, x: usize, y: usize| app.framebuffer_raw()[y * width + x];
-            assert_eq!(at(&app, x, top), raw(palette::METER_SAFE), "{w}: L rule");
-            assert_eq!(at(&app, x, top + 4), raw(palette::METER_SAFE), "{w}: R rule");
+            assert!(lit(at(&app, x, top)), "{w}: L rule");
+            assert!(lit(at(&app, x, top + 6)), "{w}: R rule");
             // Outside the segments is the field: keyed for an 18-bit panel,
             // composed into the framebuffer otherwise.
-            for (px_x, px_y) in [(x - 1, top), (x + usize::from(side), top), (x, top + 3)] {
+            for (px_x, px_y) in [(x - 1, top), (x + usize::from(side), top), (x, top + 4)] {
                 assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
-                assert_ne!(at(&app, px_x, px_y), raw(palette::METER_SAFE), "{w}: no wider than the tile");
+                assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the tile");
             }
             assert_eq!(app.composed_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
 
@@ -267,35 +287,36 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             app.tick(2 * MS);
             levels(&mut app, 255);
             let damage = split_render(&mut app, &px, side);
-            assert_eq!((rows(damage), damage.size.width), ((i32::try_from(top).unwrap(), 7), w), "{w}");
+            assert_eq!((rows(damage), damage.size.width), ((i32::try_from(top).unwrap(), 9), w), "{w}");
             assert!(before != app.framebuffer_raw(), "{w}");
             for (i, (b, n)) in before.iter().zip(app.framebuffer_raw()).enumerate() {
-                assert!(b == n || (top..top + 7).contains(&(i / width)), "{w}: row {} changed outside the meter", i / width);
+                assert!(b == n || (top..top + 9).contains(&(i / width)), "{w}: row {} changed outside the meter", i / width);
             }
 
-            // Stale: the same seven rows go back to the bare field.
+            // Stale: the same nine rows go back to the bare field.
             app.tick(300 * MS);
-            assert_eq!(rows(split_render(&mut app, &px, side)), (i32::try_from(top).unwrap(), 7), "{w}");
+            assert_eq!(rows(split_render(&mut app, &px, side)), (i32::try_from(top).unwrap(), 9), "{w}");
             let stale = app.framebuffer_raw().to_vec();
             app.idle_view_keys = None;
             split_render(&mut app, &px, side);
             assert!(stale == app.framebuffer_raw(), "{w}: same as a view repainted without the meter");
-            let meter_rows = &stale[top * width..(top + 7) * width];
-            assert!(!meter_rows.contains(&raw(palette::METER_SAFE)), "{w}");
+            // Keys read as bright, so only the composed frame can say.
+            let meter_row = &stale[top * width + x..][..usize::from(side)];
+            assert!(art666 || !meter_row.iter().any(|&p| lit(p)), "{w}");
         }
     }
 }
 
 #[test]
-fn split_off_keeps_the_160_tile_and_ignores_levels() {
+fn split_off_keeps_the_tile_and_ignores_levels() {
     let px = art_px();
-    for (w, _, _, _) in SPLIT_FACES {
+    for (w, side, _, _) in SPLIT_FACES {
         let mut app = view_on(w, ViewStyle::Split, false, 2);
-        assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((160, 160)), "{w}");
-        split_render(&mut app, &px, 160);
+        assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((side, side)), "{w}");
+        split_render(&mut app, &px, side);
         app.tick(MS);
         levels(&mut app, 255);
-        assert_eq!(split_render(&mut app, &px, 160).size.height, 0, "{w}");
+        assert_eq!(split_render(&mut app, &px, side).size.height, 0, "{w}");
     }
 }
 
@@ -360,7 +381,7 @@ fn split_partial_bands_over_the_field_are_bit_identical_to_a_full_frame() {
 #[test]
 fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
     let px = art_px();
-    for (w, side, x, meter_top) in SPLIT_FACES {
+    for (w, side, _, _) in SPLIT_FACES {
         let width = w as usize;
         let mut app = view_on(w, ViewStyle::Split, true, 2);
         // Flat ground, so the only field there can be is Split's own.
@@ -371,15 +392,12 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
         app.render_with_art(None);
         assert_eq!((key(&app), app.framebuffer_raw()[100 * width + 2]), (None, raw(palette::BACKGROUND)), "{w}");
 
-        // Arrival repaints everything; the unlit colour is the field's.
+        // Arrival repaints everything.
         levels(&mut app, 40);
         let damage = app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding();
         assert_eq!(rows(damage), (0, 240), "{w}");
         let first = key(&app).expect("a field");
-        let unlit = raw(app.backdrop.field().unwrap().unlit());
         assert_ne!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
-        assert_eq!(app.framebuffer_raw()[meter_top * width + x + usize::from(side) - 2], unlit, "{w}: unlit segment");
-        assert!(!app.framebuffer_raw().contains(&raw(palette::DIVIDER)), "{w}: no flat tracks over a field");
 
         // Same image: kept, nothing repainted.
         assert_eq!(app.render_with_art(Some(tile_art(&px, side, 1))).damage.bounding().size.height, 0, "{w}");
@@ -394,7 +412,6 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
         let damage = app.render_with_art(None).damage.bounding();
         assert_eq!((rows(damage), key(&app)), ((0, 240), None), "{w}");
         assert_eq!(app.framebuffer_raw()[100 * width + 2], raw(palette::BACKGROUND), "{w}");
-        assert!(app.framebuffer_raw().contains(&raw(palette::DIVIDER)), "{w}: today's tracks");
 
         // Leaving the view and leaving Split drop it too.
         app.render_with_art(Some(tile_art(&px, side, 2)));

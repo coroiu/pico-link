@@ -33,7 +33,10 @@ fn both_outputs_show_the_same_picture_at_different_depths() {
             // The key colour never reaches the screen, and the two differ only
             // by quantisation (UI pixels by 565 widening).
             for (a, b) in low.pixels().zip(high.pixels()) {
-                assert!((0..3).all(|i| a[i].abs_diff(b[i]) <= 8), "{a:?} vs {b:?}");
+                // Art that lands on a compositor key moves one blue step in
+                // 565 (`unkey`).
+                let unkeyed = a[0] >= 248 && a[1] <= 16;
+                assert!((0..3).all(|i| a[i].abs_diff(b[i]) <= if i == 2 && unkeyed { 16 } else { 8 }), "{a:?} vs {b:?}");
             }
         }
     }

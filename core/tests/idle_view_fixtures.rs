@@ -68,6 +68,15 @@ fn art_app(w: u32, h: u32, style: ViewStyle, play: u8, muted: bool) -> App {
     app
 }
 
+/// Split's tile side with no status bar.
+fn split_side(w: u32) -> u16 {
+    if w > 240 {
+        164
+    } else {
+        136
+    }
+}
+
 fn art(px: &[u16], aw: u16, ah: u16) -> IdleArt<'_> {
     IdleArt { pixels: ArtPixels::Rgb565(px), w: aw, h: ah, generation: 1 }
 }
@@ -75,15 +84,16 @@ fn art(px: &[u16], aw: u16, ah: u16) -> IdleArt<'_> {
 fn generate_art(out_dir: &Path, w: u32, h: u32) {
     let cover = fixture_art(w, h, false);
     let light = fixture_art(w, h, true);
-    let split = fixture_art(160, 160, false);
+    let side = split_side(w);
+    let split = fixture_art(u32::from(side), u32::from(side), false);
     let (cw, ch) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
     let save = |app: &mut App, a: Option<IdleArt<'_>>, name: &str| home_fixtures::save_zoomed_png_with_art(app, a, out_dir, name);
     save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&cover, cw, ch)), ART_NAMES[0]);
     save(&mut art_app(w, h, ViewStyle::Cover, 3, false), Some(art(&cover, cw, ch)), ART_NAMES[1]);
     save(&mut art_app(w, h, ViewStyle::Cover, 2, false), None, ART_NAMES[2]);
     save(&mut art_app(w, h, ViewStyle::Cover, 2, true), Some(art(&cover, cw, ch)), ART_NAMES[3]);
-    save(&mut art_app(w, h, ViewStyle::Split, 2, false), Some(art(&split, 160, 160)), ART_NAMES[4]);
-    save(&mut art_app(w, h, ViewStyle::Split, 3, false), Some(art(&split, 160, 160)), ART_NAMES[5]);
+    save(&mut art_app(w, h, ViewStyle::Split, 2, false), Some(art(&split, side, side)), ART_NAMES[4]);
+    save(&mut art_app(w, h, ViewStyle::Split, 3, false), Some(art(&split, side, side)), ART_NAMES[5]);
     save(&mut art_app(w, h, ViewStyle::Split, 2, false), None, ART_NAMES[6]);
     save(&mut art_app(w, h, ViewStyle::Cover, 2, false), Some(art(&light, cw, ch)), ART_NAMES[7]);
 }
@@ -121,8 +131,7 @@ fn generate_meter(out_dir: &Path, w: u32, h: u32) {
 const SPLIT_METER_NAMES: [&str; 4] = ["split_meter", "split_meter_666", "split_meter_none", "split_meter_paused"];
 
 fn generate_split_meter(out_dir: &Path, w: u32, h: u32) {
-    // The tile gives up rows to the meter on the narrow face only.
-    let side: u16 = if w > 240 { 160 } else { 148 };
+    let side = split_side(w);
     let split = fixture_art(u32::from(side), u32::from(side), false);
     let view = |play: u8| {
         let mut app = meter_app(w, h, play, false, 170, 140);
@@ -262,7 +271,7 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
 
 /// The composed 18-bit panel output from 888 art.
 fn generate_art666(out_dir: &Path, w: u32, h: u32) {
-    for (name, style, (aw, ah)) in [(ART666_NAMES[0], ViewStyle::Cover, (w, h)), (ART666_NAMES[1], ViewStyle::Split, (160, 160))] {
+    for (name, style, (aw, ah)) in [(ART666_NAMES[0], ViewStyle::Cover, (w, h)), (ART666_NAMES[1], ViewStyle::Split, (u32::from(split_side(w)), u32::from(split_side(w))))] {
         let mut app = art_app(w, h, style, 2, false);
         app.set_panel_art666(true);
         save_666(&mut app, aw as u16, ah as u16, out_dir, name);

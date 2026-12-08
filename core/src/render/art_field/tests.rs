@@ -64,15 +64,16 @@ fn brightest_shown(field: &ArtField, side: u32, px: &[u8], w: u32) -> (f64, f64)
         ArtPlacement { x: 0, y: H, w: side, h: side, keep: crate::render::art_layer::KeepProfile::Full, frame: crate::render::art_layer::TileFrame::SQUARE },
         &art888(px, side),
     )
-    .unwrap()
-    .with_backdrop(Some(field));
+    .unwrap();
+    let backdrop = crate::render::backdrop::Backdrop::field(field.clone());
+    let comp = crate::render::backdrop::Compositor { backdrop: &backdrop, art: Some(layer) };
     let ui = vec![ART_KEY; (w * H) as usize];
     let mut out = vec![0u8; ui.len() * 3];
-    assert_eq!(layer.compose_rows666(&ui, w, 0, H, &mut out), out.len());
+    assert_eq!(comp.compose_rows666(&ui, w, 0, H, &mut out), out.len());
     let max666 = out.chunks_exact(3).map(|p| luminance_f([0, 1, 2].map(|c| f64::from(p[c] >> 2) / 63.0))).fold(0.0, f64::max);
 
     let mut fb = ui.clone();
-    layer.compose_565(&mut fb, w, 0, H);
+    comp.compose_565(&mut fb, w, 0, H);
     assert!(!fb.contains(&ART_KEY));
     let max565 = fb
         .iter()
@@ -215,8 +216,8 @@ fn the_key_follows_the_image_the_track_and_the_panel() {
 
 #[test]
 fn every_split_tile_size_builds_a_field() {
-    for (w, bar, meter) in [(240u32, false, false), (240, false, true), (240, true, true), (320, false, false), (320, true, true)] {
-        let side = SplitGeometry::of(w, H, bar, meter).tile.size.width;
+    for (w, bar) in [(240u32, false), (240, true), (320, false), (320, true)] {
+        let side = SplitGeometry::of(w, bar).tile.size.width;
         let px = cover(side as usize, |x, _| [x as u8; 3]);
         let field = ArtField::build(&art888(&px, side), 1, w, H);
         assert_eq!((field.cols, field.rows), (w as usize / 16 + 1, 16));

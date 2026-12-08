@@ -51,14 +51,25 @@ impl MeterRow {
         key.fold(u64::from(self.lit)).fold(u64::from(self.hold))
     }
 
-    fn ink_of(self, segment: i32) -> ink::Ink {
+    /// This row on a rule of `count` segments.
+    fn rescaled(self, count: i32) -> Self {
+        let scale = |v: i32| u8::try_from((v * count + SEGMENTS / 2) / SEGMENTS).unwrap_or(0);
+        let hold = match i32::from(self.hold) {
+            0 => 0,
+            h => scale(h - 1).min(u8::try_from(count - 1).unwrap_or(0)) + 1,
+        };
+        Self { lit: scale(i32::from(self.lit)), hold }
+    }
+
+    /// The ink of `segment` on a rule of `count` segments.
+    fn ink_of(self, segment: i32, count: i32) -> ink::Ink {
         if segment + 1 == i32::from(self.hold) {
             ink::of(ink::INK, ink::PRIMARY)
         } else if segment >= i32::from(self.lit) {
             ink::of(ink::INK, UNLIT_ALPHA)
-        } else if segment >= SEGMENTS - ERR_SEGMENTS {
+        } else if segment >= count - ERR_SEGMENTS {
             ink::of(ink::ERR, ink::PRIMARY)
-        } else if segment >= SEGMENTS - ERR_SEGMENTS - WARN_SEGMENTS {
+        } else if segment >= count - ERR_SEGMENTS - WARN_SEGMENTS {
             ink::of(ink::WARN, ink::PRIMARY)
         } else {
             ink::of(ink::INK, LIT_ALPHA)
@@ -70,15 +81,22 @@ impl MeterRow {
 /// column `content_width` wide (pitch 8 at 286, 5 at 206).
 pub fn draw_meter(c: &mut Canvas<'_>, top_left: Point, content_width: u32, rows: [MeterRow; 2]) {
     let pitch = content_width.saturating_sub(MARGINS) / SEGMENTS.unsigned_abs();
+    draw_rules(c, top_left, pitch, SEGMENTS, rows);
+}
+
+/// Both rules as `count` segments `pitch` apart, the levels scaled to fit
+/// (the album views, whose meter is as wide as the tile).
+pub fn draw_rules(c: &mut Canvas<'_>, top_left: Point, pitch: u32, count: i32, rows: [MeterRow; 2]) {
     let width = pitch.saturating_sub(if pitch > 5 { 2 } else { 1 });
     for (row, y) in rows.into_iter().zip([top_left.y, top_left.y + RULE_PITCH]) {
-        let rule = Rectangle::new(Point::new(top_left.x, y), Size::new(pitch * SEGMENTS.unsigned_abs(), RULE_HEIGHT));
+        let rule = Rectangle::new(Point::new(top_left.x, y), Size::new(pitch * count.unsigned_abs(), RULE_HEIGHT));
         if !c.needs(rule) {
             continue;
         }
-        for segment in 0..SEGMENTS {
+        let row = row.rescaled(count);
+        for segment in 0..count {
             let x = top_left.x + segment * i32::try_from(pitch).unwrap_or(0);
-            c.fill_rrect(Rectangle::new(Point::new(x, y), Size::new(width, RULE_HEIGHT)), 0, Paint::Ink(row.ink_of(segment)));
+            c.fill_rrect(Rectangle::new(Point::new(x, y), Size::new(width, RULE_HEIGHT)), 0, Paint::Ink(row.ink_of(segment, count)));
         }
     }
 }
@@ -91,20 +109,28 @@ mod tests {
     fn silence_lights_nothing_and_holds_nothing() {
         let row = MeterRow::from_levels(0, 0);
         assert_eq!(row, MeterRow::default());
-        assert!((0..SEGMENTS).all(|s| row.ink_of(s).alpha == UNLIT_ALPHA));
+        assert!((0..SEGMENTS).all(|s| row.ink_of(s, SEGMENTS).alpha == UNLIT_ALPHA));
     }
 
     #[test]
     fn full_scale_ends_in_three_red_and_six_amber_segments() {
         let row = MeterRow::from_levels(255, 0);
-        let count = |rgb| (0..SEGMENTS).filter(|&s| row.ink_of(s).rgb == rgb).count();
+        let count = |rgb| (0..SEGMENTS).filter(|&s| row.ink_of(s, SEGMENTS).rgb == rgb).count();
         assert_eq!((count(ink::ERR), count(ink::WARN)), (3, 6));
     }
 
     #[test]
     fn the_hold_segment_stays_lit_above_the_level() {
         let row = MeterRow::from_levels(0, 255);
-        assert_eq!(row.ink_of(SEGMENTS - 1), ink::of(ink::INK, ink::PRIMARY));
-        assert_eq!(row.ink_of(SEGMENTS - 2).alpha, UNLIT_ALPHA);
+        assert_eq!(row.ink_of(SEGMENTS - 1, SEGMENTS), ink::of(ink::INK, ink::PRIMARY));
+        assert_eq!(row.ink_of(SEGMENTS - 2, SEGMENTS).alpha, UNLIT_ALPHA);
+    }
+
+    #[test]
+    fn a_shorter_rule_scales_the_level_and_hold() {
+        let row = MeterRow { lit: 25, hold: 28 }.rescaled(27);
+        assert_eq!(row, MeterRow { lit: 21, hold: 24 });
+        assert_eq!(MeterRow { lit: 32, hold: 32 }.rescaled(24), MeterRow { lit: 24, hold: 24 });
+        assert_eq!(MeterRow::default().rescaled(24), MeterRow::default());
     }
 }

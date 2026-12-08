@@ -3,12 +3,9 @@
 //!
 //! The RGB565 framebuffer stays the UI layer. The art is a separate layer: a
 //! rectangle on the panel, borrowed pixels and a per-row keep (darkening)
-//! factor. One compositor produces both outputs:
-//!
-//! - [`ArtLayer::compose_565`] writes the darkened, dithered art into the
-//!   framebuffer's art rect (565-only panels, and the default);
-//! - [`ArtLayer::compose_rows666`] produces 3-byte panel rows, taking art
-//!   wherever the framebuffer holds [`ART_KEY`] and UI everywhere else.
+//! factor. The [`Compositor`](super::backdrop::Compositor) draws it where the
+//! framebuffer holds [`ART_KEY`] inside its rect, into the RGB565 framebuffer
+//! or into 3-byte panel rows.
 //!
 //! Darkening happens at source precision *before* quantising, and the dither
 //! is ordered: a pure function of (panel x, panel y, value), so a partial
@@ -18,10 +15,6 @@
 //! A placement may frame the art ([`TileFrame`]: rounded corners and a hairline
 //! ring). Framed pixels are mixed with the ground and quantised to 565 on both
 //! outputs, so they agree bit for bit. Without a ground the art stays square.
-//!
-//! A layer may carry a backdrop ([`ArtField`]). Both outputs then also fill
-//! every [`ART_KEY`] pixel *outside* the art rect with the field: the UI layer
-//! says "background shows here", the compositor decides what that is.
 
 // Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
 #![allow(clippy::many_single_char_names)]
@@ -30,9 +23,7 @@ use core::ops::Range;
 
 use embedded_graphics::prelude::Size;
 
-use super::art_field::ArtField;
 use super::backdrop::{is_key, unkey, GroundRef, Rgb8, KEY_FIELD};
-use super::idle_art::cover_keep;
 use super::idle_view::IdleArt;
 use super::paint::Shape;
 
@@ -112,52 +103,32 @@ impl ArtPixels<'_> {
     }
 }
 
-/// How much of the art's brightness a banded row keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Keep {
-    All,
-    Half,
-    Quarter,
-    Eighth,
-}
-
-impl Keep {
-    /// The factor is `1 / 2^shift`.
-    pub(super) const fn shift(self) -> u32 {
-        match self {
-            Self::All => 0,
-            Self::Half => 1,
-            Self::Quarter => 2,
-            Self::Eighth => 3,
-        }
-    }
-}
-
 /// The per-row keep factors of a layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeepProfile {
     /// Split: the tile is never darkened.
     Full,
-    /// Cover: text band with soft edge; `dim` halves the art above it
-    /// (paused). `top_band` darkens the status bar's rows the same way.
-    Cover { dim: bool, band_top: u32, top_band: bool },
     /// A smooth scrim: untouched above `top`, then fading linearly toward
-    /// `toward`, reaching `alpha` (of 256) on row `last` and below.
-    Ramp { top: u32, last: u32, alpha: u16, toward: Rgb8 },
+    /// `toward`, reaching `alpha` (of 256) on row `last` and below. `ceiling`
+    /// is the most of the art any row keeps (paused Cover). A head scrim holds
+    /// `head_alpha` on rows above `head_solid` and fades out by `head_end`
+    /// (under the status bar).
+    Scrim { top: u32, last: u32, alpha: u16, toward: Rgb8, ceiling: u16, head_solid: u32, head_end: u32, head_alpha: u16 },
 }
 
 impl KeepProfile {
     /// What panel row `panel_y` of the art is multiplied and offset by.
     fn shade(self, panel_y: u32) -> Shade {
-        let banded = |k: Keep| Shade::new(256 >> k.shift(), [0; 3]);
         match self {
-            Self::Full => banded(Keep::All),
-            Self::Cover { dim, band_top, top_band } => banded(cover_keep(panel_y, band_top, dim, top_band)),
-            Self::Ramp { top, last, alpha, toward } => {
+            Self::Full => Shade::new(256, [0; 3]),
+            Self::Scrim { top, last, alpha, toward, ceiling, head_solid, head_end, head_alpha } => {
                 let span = last.saturating_sub(top).max(1);
                 let into = panel_y.saturating_sub(top).min(span);
-                let a = (u32::from(alpha).min(256) * into + span / 2) / span;
-                Shade::new(256 - a, toward)
+                let foot = (u32::from(alpha) * into + span / 2) / span;
+                let fade = head_end.saturating_sub(head_solid).max(1);
+                let left = head_end.saturating_sub(panel_y).min(fade);
+                let head = (u32::from(head_alpha) * left + fade / 2) / fade;
+                Shade::new((256 - foot.max(head)).min(u32::from(ceiling)), toward)
             }
         }
     }
@@ -214,6 +185,11 @@ enum Framed {
     Edge(u16),
 }
 
+/// Permille as an alpha of 256.
+fn alpha256(permille: u32) -> u16 {
+    ((permille.min(1000) * 256 + 500) / 1000) as u16
+}
+
 /// Where the art sits on the panel and how its rows are darkened. Holds no
 /// pixels, so it can outlive the render call that decided it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,8 +215,28 @@ impl ArtPlacement {
     /// row of `rows`.
     #[must_use]
     pub fn with_scrim(mut self, rows: Range<u32>, permille: u32, toward: Rgb8) -> Self {
-        let alpha = ((permille.min(1000) * 256 + 500) / 1000) as u16;
-        self.keep = KeepProfile::Ramp { top: rows.start, last: rows.end.saturating_sub(1), alpha, toward };
+        let (top, last, alpha) = (rows.start, rows.end.saturating_sub(1), alpha256(permille));
+        self.keep = KeepProfile::Scrim { top, last, alpha, toward, ceiling: 256, head_solid: 0, head_end: 0, head_alpha: 0 };
+        self
+    }
+
+    /// A scrimmed placement that also keeps at most half of the art on any
+    /// row; rows the scrim already darkens further are unchanged.
+    #[must_use]
+    pub fn dimmed(mut self) -> Self {
+        if let KeepProfile::Scrim { ceiling, .. } = &mut self.keep {
+            *ceiling = 128;
+        }
+        self
+    }
+
+    /// A scrimmed placement whose top rows are darkened too: `permille` above
+    /// `rows.start`, fading to nothing at `rows.end`.
+    #[must_use]
+    pub fn with_head_scrim(mut self, rows: Range<u32>, permille: u32) -> Self {
+        if let KeepProfile::Scrim { head_solid, head_end, head_alpha, .. } = &mut self.keep {
+            (*head_solid, *head_end, *head_alpha) = (rows.start, rows.end, alpha256(permille));
+        }
         self
     }
 
@@ -262,7 +258,6 @@ impl ArtPlacement {
 pub struct ArtLayer<'a> {
     placement: ArtPlacement,
     pixels: ArtPixels<'a>,
-    backdrop: Option<&'a ArtField>,
 }
 
 /// Quantises one channel at 11-bit precision (8-bit value times 8) to `bits`
@@ -315,19 +310,7 @@ impl<'a> ArtLayer<'a> {
     #[must_use]
     pub fn new(placement: ArtPlacement, art: &IdleArt<'a>) -> Option<Self> {
         let fits = u32::from(art.w) == placement.w && u32::from(art.h) == placement.h && art.pixels.holds((placement.w * placement.h) as usize);
-        fits.then_some(Self { placement, pixels: art.pixels, backdrop: None })
-    }
-
-    /// The same layer with `field` behind everything outside the art rect.
-    #[must_use]
-    pub(crate) fn with_backdrop(mut self, field: Option<&'a ArtField>) -> Self {
-        self.backdrop = field;
-        self
-    }
-
-    #[must_use]
-    pub(super) const fn backdrop(&self) -> Option<&'a ArtField> {
-        self.backdrop
+        fits.then_some(Self { placement, pixels: art.pixels })
     }
 
     /// The panel columns of row `y` that the art rect covers on a `width`-wide
@@ -344,55 +327,6 @@ impl<'a> ArtLayer<'a> {
     #[must_use]
     pub const fn placement(&self) -> ArtPlacement {
         self.placement
-    }
-
-    /// Writes the darkened, dithered art into rows `y0..y1` of a 565
-    /// framebuffer `width` pixels wide. Outside the art rect, pixels are left
-    /// alone unless there is a backdrop, which replaces [`ART_KEY`] ones.
-    pub(super) fn compose_565(&self, fb: &mut [u16], width: u32, y0: u32, y1: u32) {
-        let p = self.placement;
-        if let Some(ground) = self.backdrop.map(GroundRef::Field) {
-            for y in y0..y1 {
-                let start = y as usize * width as usize;
-                let Some(row) = fb.get_mut(start..start + width as usize) else { break };
-                let (a, b) = self.tile_columns(y, width);
-                ground.resolve565(y, 0, a, row);
-                ground.resolve565(y, b, width, row);
-            }
-        }
-        let (w, aw) = (width as usize, p.w as usize);
-        for y in y0.max(p.y)..y1.min(p.y + p.h) {
-            let at = y as usize * w + p.x as usize;
-            let Some(out) = fb.get_mut(at..at + aw) else { return };
-            let src = (y - p.y) as usize * aw;
-            let shade = p.keep.shade(y);
-            let thresholds = dither_row(y);
-            let columns = out.iter_mut().zip(thresholds.iter().cycle().skip(p.x as usize % DITHER_SIDE));
-            match self.pixels {
-                // Undarkened 565 art is already on the output grid.
-                ArtPixels::Rgb565(px) if shade.keep == 256 => out.copy_from_slice(&px[src..src + aw]),
-                ArtPixels::Rgb565(px) => {
-                    for ((o, &t), &s) in columns.zip(&px[src..src + aw]) {
-                        let (r, g, b) = split565(s);
-                        *o = pack565(shade.apply([r << 3, g << 2, b << 3]), t);
-                    }
-                }
-                ArtPixels::Rgb888(px) => {
-                    for ((o, &t), s) in columns.zip(px[3 * src..3 * (src + aw)].chunks_exact(3)) {
-                        *o = pack565(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t);
-                    }
-                }
-            }
-            let Some(ground) = self.backdrop.map(GroundRef::Field) else { continue };
-            for lx in self.edge_columns(y - p.y) {
-                let x = p.x + lx;
-                match self.framed(ground, x, y) {
-                    Some(Framed::Edge(v)) => out[lx as usize] = v,
-                    Some(Framed::Outside) => out[lx as usize] = ground.sample565(x, y, KEY_FIELD),
-                    None => {}
-                }
-            }
-        }
     }
 
     /// Source pixel `i` on the 8-bit scale, as the 565 output reads it.
@@ -508,11 +442,12 @@ impl<'a> ArtLayer<'a> {
     /// Fills `rows` panel rows starting at `y0` as 3 bytes per pixel (R, G, B,
     /// six significant bits in D7..D2) from the framebuffer `fb` (`width`
     /// pixels per row): art where `fb` holds [`ART_KEY`] inside the art rect,
-    /// the backdrop (if any) where it holds it outside, the UI pixel
-    /// otherwise. Returns the bytes written, or 0 if `out` is too
+    /// the UI pixel otherwise. With no ground the art stays square; frames use
+    /// [`Compositor::compose_rows666`](super::backdrop::Compositor::compose_rows666).
+    /// Returns the bytes written, or 0 if `out` is too
     /// small or the rows are not inside `fb`.
     pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
-        rows666(self.backdrop.map(GroundRef::Field), Some(self), fb, width, y0, rows, out)
+        rows666(None, Some(self), fb, width, y0, rows, out)
     }
 
     /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
@@ -604,6 +539,7 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
 mod tests {
     use super::*;
     use alloc::collections::BTreeSet;
+    use crate::render::backdrop::{Backdrop, Compositor};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -611,8 +547,22 @@ mod tests {
     const H: u32 = 240;
     const N: usize = (W * H) as usize;
 
+    /// A full panel keeping 1/8 of the art below the top row.
     fn cover(dim: bool) -> ArtPlacement {
-        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP, top_band: false }, frame: TileFrame::SQUARE }
+        let p = ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Full, frame: TileFrame::SQUARE }.with_scrim(0..2, 875, [0; 3]);
+        if dim {
+            p.dimmed()
+        } else {
+            p
+        }
+    }
+
+    /// Rows `y0..y1` of the layer composed into an all-key 565 frame.
+    fn compose565(l: &ArtLayer<'_>, y0: u32, y1: u32) -> Vec<u16> {
+        let backdrop = Backdrop::flat(embedded_graphics::pixelcolor::Rgb565::new(0, 0, 0));
+        let mut fb = vec![ART_KEY; N];
+        Compositor { backdrop: &backdrop, art: Some(*l) }.compose_565(&mut fb, W, y0, y1);
+        fb
     }
 
     fn layer(placement: ArtPlacement, pixels: ArtPixels<'_>) -> ArtLayer<'_> {
@@ -683,25 +633,25 @@ mod tests {
             assert_eq!(l.compose_rows666(&ui, W, 207, 23, &mut part), part.len());
             assert_eq!(part, full[207 * W as usize * 3..230 * W as usize * 3]);
 
-            let mut whole = vec![0u16; N];
-            l.compose_565(&mut whole, W, 0, H);
-            let mut band = vec![0u16; N];
-            l.compose_565(&mut band, W, 207, 230);
+            let whole = compose565(&l, 0, H);
+            let band = compose565(&l, 207, 230);
             let rows = 207 * W as usize..230 * W as usize;
             assert_eq!(band[rows.clone()], whole[rows]);
-            assert!(band[..207 * W as usize].iter().all(|&p| p == 0));
+            assert!(band[..207 * W as usize].iter().all(|&p| p == ART_KEY));
         }
     }
 
     #[test]
-    fn keep_factors_follow_the_cover_rows() {
-        let l = |dim| cover(dim).keep;
-        let kept = |p: KeepProfile, y| p.shade(y).keep;
-        for (y, playing, paused) in [(0, Keep::All, Keep::Half), (155, Keep::All, Keep::Half), (156, Keep::Half, Keep::Half), (158, Keep::Half, Keep::Half), (159, Keep::Quarter, Keep::Quarter), (161, Keep::Quarter, Keep::Quarter), (162, Keep::Eighth, Keep::Eighth), (239, Keep::Eighth, Keep::Eighth)] {
-            let want = |k: Keep| 256 >> k.shift();
-            assert_eq!((kept(l(false), y), kept(l(true), y)), (want(playing), want(paused)), "row {y}");
+    fn a_dimmed_scrim_halves_only_what_it_left_brighter_and_a_head_scrim_darkens_the_top() {
+        let base = cover(false).with_scrim(118..240, 930, [6, 6, 8]);
+        let kept = |p: ArtPlacement, y: u32| p.keep.shade(y).keep;
+        for y in 0..H {
+            assert_eq!(kept(base.dimmed(), y), kept(base, y).min(128), "row {y}");
         }
-        assert_eq!(kept(KeepProfile::Full, 200), 256);
+        let headed = base.with_head_scrim(24..36, 750);
+        assert_eq!((kept(headed, 0), kept(headed, 24), kept(headed, 36), kept(headed, 100)), (64, 64, 256, 256));
+        assert!((24..36).all(|y| kept(headed, y) < kept(headed, y + 1)));
+        assert_eq!(kept(headed, 239), kept(base, 239));
     }
 
     #[test]
@@ -742,8 +692,7 @@ mod tests {
                 }
             }
 
-            let mut fb = vec![0u16; N];
-            l.compose_565(&mut fb, W, 0, H);
+            let fb = compose565(&l, 0, H);
             let sums = tile(|x, y| split565(fb[y * W as usize + x])).iter().fold((0, 0, 0), |s, p| (s.0 + p.0 * 8, s.1 + p.1 * 4, s.2 + p.2 * 8));
             // The tile mean is exactly v/8 in every channel.
             let want = u32::from(v) * 8;
@@ -762,8 +711,7 @@ mod tests {
             let l = layer(cover(true), ArtPixels::Rgb565(&px));
             let out = full666(&l, &ui);
             assert!(out.chunks_exact(3).all(|p| (0..3).all(|i| i == c || p[i] == 0)));
-            let mut fb = vec![0u16; N];
-            l.compose_565(&mut fb, W, 0, H);
+            let fb = compose565(&l, 0, H);
             assert!(fb.iter().all(|&p| p & !colour == 0));
         }
     }
