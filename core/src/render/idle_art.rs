@@ -5,7 +5,8 @@
 //! darkened band (soft edge, then keep 1/8) carrying the text. Paused dims the
 //! art above the band to keep 1/2. With LEVEL METER On the band starts at
 //! [`COVER_METER_BAND_TOP`] and carries a stereo meter in rows 155..162.
-//! **Split**: 160x160 art plus text.
+//! **Split**: a square art tile plus text; every position comes from
+//! [`SplitGeometry`].
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
@@ -16,7 +17,7 @@
 //!
 //! Repaint classes: art key -> whole panel (PSRAM copy, one pass per row);
 //! band key -> Cover rows 156.. only; progress key -> rows 211..234 (Cover) or
-//! the strip under the art (Split). There is no separate band *cache*: the
+//! [`SplitGeometry::progress`] (Split). There is no separate band *cache*: the
 //! darkened background of the 23 progress rows is re-derived from the art by
 //! reading only those rows (~11 KB), which measured PSRAM throughput
 //! (~24 MB/s idle, ~13 MB/s under LDAC) makes <1 ms, so no extra PSRAM buffer
@@ -30,6 +31,7 @@ use embedded_graphics::prelude::{Point, Primitive, RawData, Size};
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, Triangle};
 use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
+use u8g2_fonts::FontRenderer;
 
 use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
@@ -60,13 +62,23 @@ const COVER_PROGRESS_TOP: u32 = 211;
 const COVER_PROGRESS_ROWS: u32 = 23;
 const COVER_BAR_Y: i32 = 215;
 const COVER_TIMES_Y: i32 = 221;
-const SPLIT_ART: u32 = 160;
-const SPLIT_ART_Y: u32 = 12;
-const SPLIT_TITLE_Y: i32 = 180;
-const SPLIT_ARTIST_Y: i32 = 199;
-const SPLIT_WIDE_TEXT_X: i32 = 188;
+/// Rows of the idle status bar; its ink starts on row 4.
+const SPLIT_STATUS_BAR_ROWS: u32 = 20;
+const SPLIT_METER_ROWS: u32 = 7;
+/// Rows of the 240 face's one-row progress: glyph, elapsed, bar, remaining.
+const INLINE_PROGRESS_ROWS: u32 = 10;
+/// The inline bar, below the row's top. The times are drawn at the top itself:
+/// the font leaves one blank row above its digits.
+const INLINE_BAR_DY: i32 = 4;
+/// Gap between the inline bar and each time.
+const INLINE_GAP: i32 = 6;
+/// The wide face's progress strip: starts this far above the bar.
+const COLUMN_PROGRESS_ABOVE_BAR: i32 = 6;
+const COLUMN_PROGRESS_ROWS: u32 = 24;
+const COLUMN_TIMES_BELOW_BAR: i32 = 6;
 const SEED_PROGRESS_ART: u64 = 75;
 const SEED_METER: u64 = 76;
+const SEED_PROGRESS_INLINE: u64 = 77;
 
 /// Darkens the no-art field's packed RGB565 pixels (never art: that goes
 /// through the dithering compositor).
@@ -98,6 +110,90 @@ pub(super) fn cover_keep(y: u32, band_top: u32, dim_art: bool) -> Keep {
     } else {
         Keep::Eighth
     }
+}
+
+/// Where Split puts its title and artist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextBlock {
+    /// Narrow face: one centred line each, under the art.
+    Centred { title_y: i32, artist_y: i32 },
+    /// Wide face: a wrapped column beside the art.
+    Column { x: i32, y: i32 },
+}
+
+/// Every Split position for one panel size and the STATUS BAR / LEVEL METER
+/// settings (design `.planning/design/2026-12-08-split-meter-impl.md` section
+/// 3). Faces wider than 240 put the text beside the art.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SplitGeometry {
+    /// The art rect.
+    pub tile: Rectangle,
+    /// The meter rows, tile-wide.
+    pub meter: Option<Rectangle>,
+    pub text: TextBlock,
+    /// Damage rect of the progress row(s).
+    pub progress: Rectangle,
+    /// `> 1:23 ====---- -2:52` on one row, starting at `progress`'s top.
+    pub progress_inline: bool,
+    /// The status bar.
+    pub bar: Option<Rectangle>,
+}
+
+impl SplitGeometry {
+    #[must_use]
+    pub(crate) fn of(w: u32, h: u32, bar: bool, meter: bool) -> Self {
+        let wide = w > 240;
+        let tile_top: i32 = if bar { 26 } else { 12 };
+        let (side, text, progress_y): (u32, TextBlock, i32) = if wide {
+            let side = if bar { 164 } else { 160 };
+            let x = if bar { 192 } else { 188 };
+            // The bar's own row, not the strip's.
+            let bar_y = match (bar, meter) {
+                (false, _) => 200,
+                (true, false) => 206,
+                (true, true) => 214,
+            };
+            (side, TextBlock::Column { x, y: tile_top }, bar_y)
+        } else {
+            let (side, title_y, row_y) = match (bar, meter) {
+                (false, false) => (160, 180, 220),
+                (false, true) => (148, 178, 218),
+                (true, false) => (148, 182, 222),
+                (true, true) => (136, 180, 220),
+            };
+            (side, TextBlock::Centred { title_y, artist_y: title_y + 19 }, row_y)
+        };
+        let tile_x = if wide { MARGIN } else { (w.saturating_sub(side) / 2) as i32 };
+        let tile = Rectangle::new(Point::new(tile_x, tile_top), Size::new(side, side));
+        let progress = if wide {
+            Rectangle::new(Point::new(0, progress_y - COLUMN_PROGRESS_ABOVE_BAR), Size::new(w, COLUMN_PROGRESS_ROWS.min(h)))
+        } else {
+            Rectangle::new(Point::new(0, progress_y), Size::new(w, INLINE_PROGRESS_ROWS))
+        };
+        Self {
+            tile,
+            meter: meter.then(|| Rectangle::new(Point::new(tile_x, tile_top + side as i32 + 4), Size::new(side, SPLIT_METER_ROWS))),
+            text,
+            progress,
+            progress_inline: !wide,
+            bar: bar.then(|| Rectangle::new(Point::zero(), Size::new(w, SPLIT_STATUS_BAR_ROWS))),
+        }
+    }
+}
+
+/// What the inline progress row draws.
+struct InlineProgress {
+    bar_x: i32,
+    bar_w: u32,
+    fill: u32,
+    elapsed: String,
+    remaining: String,
+    remaining_x: i32,
+}
+
+/// The pen advance, so the inline bar does not move when a digit's ink does.
+fn advance_of(f: &FontRenderer, s: &str) -> i32 {
+    f.get_rendered_dimensions(s, Point::zero(), VerticalPosition::Top).map_or(0, |d| d.advance.x)
 }
 
 fn raw(c: Rgb565) -> u16 {
@@ -152,7 +248,10 @@ impl IdleViewContent {
     fn art_placement(&self, w: u32, h: u32) -> Option<ArtPlacement> {
         match self.layout {
             IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top() } }),
-            IdleLayout::Split => Some(ArtPlacement { x: Self::split_art_x(w), y: SPLIT_ART_Y, w: SPLIT_ART, h: SPLIT_ART, keep: KeepProfile::Full }),
+            IdleLayout::Split => {
+                let tile = Self::split_geometry(w, h).tile;
+                Some(ArtPlacement { x: tile.top_left.x as u32, y: tile.top_left.y as u32, w: tile.size.width, h: tile.size.height, keep: KeepProfile::Full })
+            }
             IdleLayout::Text => None,
         }
     }
@@ -185,7 +284,7 @@ impl IdleViewContent {
         IdleKeys {
             art: art_key,
             band: self.band_key(w, h),
-            progress: PaintKey::of(SEED_PROGRESS_ART).fold_key(self.progress_key(w, h)),
+            progress: PaintKey::of(SEED_PROGRESS_ART).fold_key(self.art_progress_key(w, h)),
             meter: self.meter_key(),
         }
     }
@@ -196,29 +295,38 @@ impl IdleViewContent {
 
     pub(super) fn art_progress_rect(&self, w: u32, h: u32) -> Rectangle {
         match self.layout {
-            IdleLayout::Split => Rectangle::new(Point::new(0, Self::split_bar_y(w) - 6), Size::new(w, 24.min(h))),
+            IdleLayout::Split => Self::split_geometry(w, h).progress,
             _ => Rectangle::new(Point::new(0, COVER_PROGRESS_TOP as i32), Size::new(w, COVER_PROGRESS_ROWS)),
         }
     }
 
-    fn split_wide(w: u32) -> bool {
-        w > 240
-    }
-
-    fn split_art_x(w: u32) -> u32 {
-        if Self::split_wide(w) {
-            MARGIN as u32
-        } else {
-            w.saturating_sub(SPLIT_ART) / 2
+    /// Folds what the progress rows draw. The inline bar is narrower than the
+    /// other layouts', so its fill moves at different instants.
+    fn art_progress_key(&self, w: u32, h: u32) -> PaintKey {
+        if self.layout != IdleLayout::Split || !Self::split_geometry(w, h).progress_inline {
+            return self.progress_key(w, h);
+        }
+        let key = PaintKey::of(SEED_PROGRESS_INLINE).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(self.playing));
+        match self.inline_progress(w) {
+            None => key.fold(0),
+            Some(p) => key.fold(1).fold(u64::from(p.bar_w)).fold(u64::from(p.fill)).fold_str(&p.elapsed).fold_str(&p.remaining),
         }
     }
 
-    fn split_bar_y(w: u32) -> i32 {
-        if Self::split_wide(w) {
-            200
-        } else {
-            222
-        }
+    /// The settings do not reach Split yet: no meter rows and no status bar.
+    fn split_geometry(w: u32, h: u32) -> SplitGeometry {
+        SplitGeometry::of(w, h, false, false)
+    }
+
+    fn inline_progress(&self, w: u32) -> Option<InlineProgress> {
+        let (_, elapsed, remaining) = self.progress_drawn(w)?;
+        let (pos, dur) = self.progress?;
+        let f = font::hint();
+        let bar_x = BAR_X + advance_of(&f, &elapsed) + INLINE_GAP;
+        let remaining_x = w as i32 - MARGIN - advance_of(&f, &remaining);
+        let bar_w = (remaining_x - INLINE_GAP - bar_x).max(0) as u32;
+        let fill = (u64::from(pos.min(dur)) * u64::from(bar_w) / u64::from(dur)) as u32;
+        Some(InlineProgress { bar_x, bar_w, fill, elapsed, remaining, remaining_x })
     }
 
     // ------------------------------------------------------------ full
@@ -304,9 +412,8 @@ impl IdleViewContent {
         Ok(())
     }
 
-    /// Glyph, bar and times over whatever background is already in place.
-    fn progress_foreground(&self, fb: &mut FrameBuffer565, glyph_y: i32, bar_y: i32, times_y: i32) -> Result<(), Infallible> {
-        let w = fb.width();
+    /// The play / pause mark at the left margin.
+    fn state_glyph(&self, fb: &mut FrameBuffer565, glyph_y: i32) -> Result<(), Infallible> {
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         let glyph = Point::new(MARGIN, glyph_y);
         if self.playing {
@@ -315,6 +422,14 @@ impl IdleViewContent {
             Rectangle::new(glyph, Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
             Rectangle::new(glyph + Point::new(5, 0), Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
         }
+        Ok(())
+    }
+
+    /// Glyph, bar and times over whatever background is already in place.
+    fn progress_foreground(&self, fb: &mut FrameBuffer565, glyph_y: i32, bar_y: i32, times_y: i32) -> Result<(), Infallible> {
+        let w = fb.width();
+        let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
+        self.state_glyph(fb, glyph_y)?;
         if let Some((fill, elapsed, remaining)) = self.progress_drawn(w) {
             let bar = Rectangle::new(Point::new(BAR_X, bar_y), Size::new(bar_width(w), BAR_HEIGHT));
             bar.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(fb)?;
@@ -335,6 +450,29 @@ impl IdleViewContent {
                 Point::new(w as i32 - MARGIN, times_y),
                 VerticalPosition::Top,
                 HorizontalAlignment::Right,
+                FontColor::Transparent(palette::TEXT_SECONDARY),
+                fb,
+            );
+        }
+        Ok(())
+    }
+
+    /// The one-row form of [`Self::progress_foreground`], `y` its top row.
+    fn inline_progress_foreground(&self, fb: &mut FrameBuffer565, y: i32) -> Result<(), Infallible> {
+        let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
+        self.state_glyph(fb, y)?;
+        let Some(p) = self.inline_progress(fb.width()) else { return Ok(()) };
+        let bar = Rectangle::new(Point::new(p.bar_x, y + INLINE_BAR_DY), Size::new(p.bar_w, BAR_HEIGHT));
+        bar.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(fb)?;
+        if p.fill > 0 {
+            Rectangle::new(bar.top_left, Size::new(p.fill, BAR_HEIGHT)).into_styled(PrimitiveStyle::with_fill(color)).draw(fb)?;
+        }
+        for (text, x) in [(&p.elapsed, BAR_X), (&p.remaining, p.remaining_x)] {
+            let _ = font::hint().render_aligned(
+                text.as_str(),
+                Point::new(x, y),
+                VerticalPosition::Top,
+                HorizontalAlignment::Left,
                 FontColor::Transparent(palette::TEXT_SECONDARY),
                 fb,
             );
@@ -363,14 +501,19 @@ impl IdleViewContent {
     pub(super) fn render_art_progress(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         let art = self.usable(art, w, h);
-        let rect = self.art_progress_rect(w, h);
         if self.layout == IdleLayout::Cover {
             self.cover_rows(fb, art.as_ref(), COVER_PROGRESS_TOP, COVER_PROGRESS_TOP + COVER_PROGRESS_ROWS);
             self.cover_progress_body(fb)
         } else {
-            rect.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
-            let bar_y = Self::split_bar_y(w);
-            self.progress_foreground(fb, bar_y - 3, bar_y, bar_y + 6)
+            let geometry = Self::split_geometry(w, h);
+            geometry.progress.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
+            let top = geometry.progress.top_left.y;
+            if geometry.progress_inline {
+                self.inline_progress_foreground(fb, top)
+            } else {
+                let bar_y = top + COLUMN_PROGRESS_ABOVE_BAR;
+                self.progress_foreground(fb, bar_y - 3, bar_y, bar_y + COLUMN_TIMES_BELOW_BAR)
+            }
         }
     }
 
@@ -379,72 +522,74 @@ impl IdleViewContent {
     fn split_full(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
-        let wide = Self::split_wide(w);
-        let art_x = Self::split_art_x(w) as i32;
-        let art_origin = Point::new(art_x, SPLIT_ART_Y as i32);
+        let geometry = Self::split_geometry(w, h);
+        let tile = geometry.tile;
+        let (art_x, art_y, side) = (tile.top_left.x as usize, tile.top_left.y as u32, tile.size.width);
         match art {
-            Some(a) if !self.art666 => a.compose_565(fb.as_raw_u16_mut(), w, SPLIT_ART_Y, SPLIT_ART_Y + SPLIT_ART),
+            Some(a) if !self.art666 => a.compose_565(fb.as_raw_u16_mut(), w, art_y, art_y + side),
             _ => {
                 let fill = if art.is_some() { ART_KEY } else { raw(palette::SURFACE) };
-                let s = SPLIT_ART as usize;
                 let px = fb.as_raw_u16_mut();
-                for r in 0..s {
-                    let at = (SPLIT_ART_Y as usize + r) * w as usize + art_x as usize;
-                    px[at..at + s].fill(fill);
+                for r in 0..side as usize {
+                    let at = (art_y as usize + r) * w as usize + art_x;
+                    px[at..at + side as usize].fill(fill);
                 }
             }
         }
         if art.is_none() {
-            draw_note(fb, art_origin + Point::new((SPLIT_ART as i32 - 64) / 2, (SPLIT_ART as i32 - 64) / 2), 64)?;
+            let inset = (side as i32 - 64) / 2;
+            draw_note(fb, tile.top_left + Point::new(inset, inset), 64)?;
         }
         let color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
-        if wide {
-            let budget = (w as i32 - SPLIT_WIDE_TEXT_X - MARGIN).max(0) as u32;
-            let tf = font::name();
-            let mut y = SPLIT_ART_Y as i32;
-            for line in wrap(&tf, &self.title, budget, 4) {
-                let _ = tf.render_aligned(line.as_str(), Point::new(SPLIT_WIDE_TEXT_X, y), VerticalPosition::Top, HorizontalAlignment::Left, FontColor::Transparent(color), fb);
-                y += line_pitch(&tf);
+        match geometry.text {
+            TextBlock::Column { x, mut y } => {
+                let budget = (w as i32 - x - MARGIN).max(0) as u32;
+                let tf = font::name();
+                for line in wrap(&tf, &self.title, budget, 4) {
+                    let _ = tf.render_aligned(line.as_str(), Point::new(x, y), VerticalPosition::Top, HorizontalAlignment::Left, FontColor::Transparent(color), fb);
+                    y += line_pitch(&tf);
+                }
+                if let Some(artist) = &self.artist {
+                    let af = font::username();
+                    y += 8;
+                    for line in wrap(&af, artist, budget, 2) {
+                        let _ = af.render_aligned(
+                            line.as_str(),
+                            Point::new(x, y),
+                            VerticalPosition::Top,
+                            HorizontalAlignment::Left,
+                            FontColor::Transparent(palette::TEXT_SECONDARY),
+                            fb,
+                        );
+                        y += line_pitch(&af);
+                    }
+                }
+                self.split_muted(fb, w as i32 - MARGIN, (art_y + side) as i32 - 10, HorizontalAlignment::Right)?;
             }
-            if let Some(artist) = &self.artist {
-                let af = font::username();
-                y += 8;
-                for line in wrap(&af, artist, budget, 2) {
-                    let _ = af.render_aligned(
-                        line.as_str(),
-                        Point::new(SPLIT_WIDE_TEXT_X, y),
+            TextBlock::Centred { title_y, artist_y } => {
+                let budget = w.saturating_sub(2 * MARGIN as u32);
+                let title: String = truncate_to_width(&font::name(), &self.title, budget);
+                let _ = font::name().render_aligned(
+                    title.as_str(),
+                    Point::new(w as i32 / 2, title_y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Center,
+                    FontColor::Transparent(color),
+                    fb,
+                );
+                if let Some(artist) = &self.artist {
+                    let artist = truncate_to_width(&font::username(), artist, budget);
+                    let _ = font::username().render_aligned(
+                        artist.as_str(),
+                        Point::new(w as i32 / 2, artist_y),
                         VerticalPosition::Top,
-                        HorizontalAlignment::Left,
+                        HorizontalAlignment::Center,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
                         fb,
                     );
-                    y += line_pitch(&af);
                 }
+                self.split_muted(fb, w as i32 - MARGIN, 4, HorizontalAlignment::Right)?;
             }
-            self.split_muted(fb, w as i32 - MARGIN, (SPLIT_ART_Y + SPLIT_ART) as i32 - 10, HorizontalAlignment::Right)?;
-        } else {
-            let budget = w.saturating_sub(2 * MARGIN as u32);
-            let title: String = truncate_to_width(&font::name(), &self.title, budget);
-            let _ = font::name().render_aligned(
-                title.as_str(),
-                Point::new(w as i32 / 2, SPLIT_TITLE_Y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Center,
-                FontColor::Transparent(color),
-                fb,
-            );
-            if let Some(artist) = &self.artist {
-                let artist = truncate_to_width(&font::username(), artist, budget);
-                let _ = font::username().render_aligned(
-                    artist.as_str(),
-                    Point::new(w as i32 / 2, SPLIT_ARTIST_Y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Center,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    fb,
-                );
-            }
-            self.split_muted(fb, w as i32 - MARGIN, 4, HorizontalAlignment::Right)?;
         }
         self.render_art_progress(fb, None)
     }
@@ -620,7 +765,7 @@ mod tests {
 
     #[test]
     fn split_places_the_tile_per_face_and_repaints_the_strip_under_it() {
-        for (w, tile_x, strip_top) in [(240u32, 40usize, 216i32), (320, 12, 194)] {
+        for (w, tile_x, strip_top, strip_rows) in [(240u32, 40usize, 220i32, 10u32), (320, 12, 194, 24)] {
             let px = art_px(160, 160);
             let a = art(&px, 160, 160, 1);
             let mut fb = FrameBuffer565::new(w, 240);
@@ -635,10 +780,97 @@ mod tests {
             let mut p = c.clone();
             p.progress = Some((130_000, 255_000));
             let (_, dmg) = p.render(&mut fb, Some(&a), Some(keys)).unwrap();
-            assert_eq!((dmg.top_left.y, dmg.size.height), (strip_top, 24), "{w}");
+            assert_eq!((dmg.top_left.y, dmg.size.height), (strip_top, strip_rows), "{w}");
             for (i, (b, n)) in before.iter().zip(fb.as_raw_u16()).enumerate() {
-                assert!(b == n || (i / w as usize) as i32 >= strip_top, "{w}: row {} changed above the strip", i / w as usize);
+                let row = (i / w as usize) as i32;
+                assert!(b == n || (strip_top..strip_top + strip_rows as i32).contains(&row), "{w}: row {row} changed outside the strip");
             }
+        }
+    }
+
+    #[test]
+    fn split_geometry_pins_every_row_of_the_design_table() {
+        // (w, bar, meter, tile side/x/y, meter top, title y or column x, progress top)
+        let table: [(u32, bool, bool, u32, i32, i32, Option<i32>, i32, i32); 8] = [
+            (240, false, false, 160, 40, 12, None, 180, 220),
+            (240, false, true, 148, 46, 12, Some(164), 178, 218),
+            (240, true, false, 148, 46, 26, None, 182, 222),
+            (240, true, true, 136, 52, 26, Some(166), 180, 220),
+            (320, false, false, 160, 12, 12, None, 188, 194),
+            (320, false, true, 160, 12, 12, Some(176), 188, 194),
+            (320, true, false, 164, 12, 26, None, 192, 200),
+            (320, true, true, 164, 12, 26, Some(194), 192, 208),
+        ];
+        for (w, bar, meter, side, x, y, meter_top, text, progress_top) in table {
+            let g = SplitGeometry::of(w, 240, bar, meter);
+            let row = (w, bar, meter);
+            assert_eq!(g.tile, Rectangle::new(Point::new(x, y), Size::new(side, side)), "{row:?}");
+            assert_eq!(g.meter, meter_top.map(|t| Rectangle::new(Point::new(x, t), Size::new(side, 7))), "{row:?}");
+            let wide = w > 240;
+            let want_text = if wide { TextBlock::Column { x: text, y } } else { TextBlock::Centred { title_y: text, artist_y: text + 19 } };
+            assert_eq!(g.text, want_text, "{row:?}");
+            let rows = if wide { 24 } else { 10 };
+            assert_eq!(g.progress, Rectangle::new(Point::new(0, progress_top), Size::new(w, rows)), "{row:?}");
+            assert_eq!(g.progress_inline, !wide, "{row:?}");
+            assert_eq!(g.bar, bar.then(|| Rectangle::new(Point::zero(), Size::new(w, 20))), "{row:?}");
+            // The blocks stack without touching and stay 8 rows off the edges.
+            let end = |r: Rectangle| r.top_left.y + r.size.height as i32;
+            assert!(g.tile.top_left.y >= g.bar.map_or(8, |b| end(b) + 6), "{row:?}");
+            assert!(g.meter.map_or(end(g.tile), end) < progress_top, "{row:?}");
+            // The wide strip's last rows are blank: its times end 15 rows in.
+            let ink_end = if wide { progress_top + 6 + 6 + 9 } else { end(g.progress) };
+            assert!(ink_end <= 232, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn split_ink_stays_eight_pixels_off_every_edge_on_both_faces() {
+        for w in [240u32, 320] {
+            for playing in [true, false] {
+                let mut c = content(IdleLayout::Split, playing);
+                c.title = "A very long title that cannot possibly fit on one line of this panel".into();
+                c.progress = Some((3_599_000, 7_200_000));
+                let mut fb = FrameBuffer565::new(w, 240);
+                c.render(&mut fb, None, None).unwrap();
+                let bg = raw(palette::BACKGROUND);
+                for (i, &p) in fb.as_raw_u16().iter().enumerate() {
+                    let (x, y) = (i as u32 % w, i as u32 / w);
+                    assert!(p == bg || ((8..w - 8).contains(&x) && (8..232).contains(&y)), "{w}: ink at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_240_progress_is_one_row_with_the_bar_between_the_times() {
+        let c = content(IdleLayout::Split, true);
+        let mut fb = FrameBuffer565::new(240, 240);
+        c.render(&mut fb, None, None).unwrap();
+        let bg = raw(palette::BACKGROUND);
+        let inked = |y: usize| fb.as_raw_u16()[y * 240..(y + 1) * 240].iter().any(|&p| p != bg);
+        assert!(inked(220) && inked(228), "glyph spans the row");
+        assert!((229..240).all(|y| !inked(y)), "11 clear rows at the bottom");
+        let p = c.inline_progress(240).unwrap();
+        assert!(p.bar_w >= 140, "bar {}", p.bar_w);
+        let at = |x: i32| fb.as_raw_u16()[224 * 240 + x as usize];
+        assert_eq!(at(p.bar_x), raw(palette::TEXT_PRIMARY), "filled start");
+        assert_eq!(at(p.bar_x + p.bar_w as i32 - 1), raw(palette::DIVIDER), "track end");
+        assert_eq!((at(p.bar_x - 1), at(p.bar_x + p.bar_w as i32)), (bg, bg));
+    }
+
+    #[test]
+    fn the_inline_progress_key_follows_the_inline_bar() {
+        let mut c = content(IdleLayout::Split, true);
+        let mut prev: Option<(IdleKeys, Vec<u16>)> = None;
+        // A long track, sampled finely: pixel steps fall inside one second.
+        for pos in (100_000..140_000).step_by(100) {
+            c.progress = Some((pos, 251_000));
+            let mut fb = FrameBuffer565::new(240, 240);
+            let (keys, _) = c.render(&mut fb, None, None).unwrap();
+            if let Some((k, px)) = &prev {
+                assert_eq!(k.progress == keys.progress, px[..] == *fb.as_raw_u16(), "at {pos}");
+            }
+            prev = Some((keys, fb.as_raw_u16().to_vec()));
         }
     }
 

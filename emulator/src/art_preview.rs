@@ -62,10 +62,8 @@ impl ArtPreview {
         app.set_np_art_capable(true);
         app.set_panel_art666(self.art666);
 
-        let (aw, ah) = match self.style {
-            ViewStyle::Cover => (width, height),
-            ViewStyle::Split => (160, 160),
-        };
+        let wanted = app.idle_art_wanted().expect("panel at least 240x240");
+        let (aw, ah) = (u32::from(wanted.w), u32::from(wanted.h));
         let pixels = synthetic_art(aw, ah);
         let art = IdleArt {
             pixels: ArtPixels::Rgb888(&pixels),

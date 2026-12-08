@@ -1503,7 +1503,7 @@ impl App {
     }
 
     /// The one art size the active view wants (Cover: the whole panel; Split:
-    /// 160x160), or `None` for no art (ALBUM ART Off, or not art-capable).
+    /// its tile), or `None` for no art (ALBUM ART Off, or not art-capable).
     /// The FFI feeds this to `NowPlaying::set_art_wanted` every tick.
     #[must_use]
     pub fn idle_art_wanted(&self) -> Option<crate::app::now_playing::ArtWanted> {
@@ -1513,7 +1513,10 @@ impl App {
         match self.idle_layout() {
             IdleLayout::Text => None,
             IdleLayout::Cover => Some(ArtWanted { w, h }),
-            IdleLayout::Split => Some(ArtWanted { w: 160, h: 160 }),
+            IdleLayout::Split => {
+                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), false, false).tile.size;
+                Some(ArtWanted { w: u16::try_from(tile.width).ok()?, h: u16::try_from(tile.height).ok()? })
+            }
         }
     }
 
