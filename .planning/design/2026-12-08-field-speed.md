@@ -184,3 +184,21 @@ Pimoroni, f2bea43, temporary DWT/XIP-counter instrumentation, LDAC 990 unless sa
 - **Found instead:** flash runs at 50 MHz (bootrom XIP setup, M0 CLKDIV 3).
   CLKDIV 2 gave ~20% on every frame type and cut interrupt load to ~42%.
   Follow-up: `pico-link-r1l6`.
+
+## 6. Flash at 75 MHz (`pico-link-r1l6`, 2026-12-08): shipped
+
+- **Parts.** Pimoroni Pico Plus 2 W: W25Q128JVPIQ (schematic; the board reads
+  JEDEC `EF 40 18`). `pico_link_hw`: W25Q128JVSIQ (pico-link-hw BOM). Quad I/O
+  is rated 133 MHz at 3.0-3.6 V, 104 MHz at 2.7-3.0 V.
+- **How.** `PICO_EMBED_XIP_SETUP=1` with `firmware/src/boot2_pl_xip.S`
+  (`-DPL_FLASH_FAST_XIP`, on for those two boards only). The SDK keeps a copy in
+  boot RAM and re-runs it after every erase/program, so nothing re-applies it by
+  hand. M0 timing `0x60007203` -> `0x60007202`: only CLKDIV changes; read format,
+  `RXDELAY` 2 and `MIN_DESELECT` 7 are the bootrom's. PSRAM (M1) is untouched.
+  The bootrom (BOOTSEL, web updater) sets up flash itself.
+- **Not the stock `boot2_w25q080`:** continuous read, a status register write,
+  and `MIN_DESELECT` 0 (6.7 ns /CS high against 10 ns tSHSL1). Continuous read
+  remains unmeasured.
+- **Measured (Pimoroni, LDAC 990, render median):** full frame 77 -> 62 ms,
+  focus move 33 -> 25 ms, 10-row meter band 12.4 -> 9.4 ms.
+- **Not verified:** `pico_link_hw` on hardware (build only).
