@@ -31,7 +31,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 
-use embedded_graphics::draw_target::DrawTargetExt;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
@@ -39,8 +38,8 @@ use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::menu::{MenuItem, MenuList};
 use super::theme::{font, palette};
 use super::widget::{Action, FocusEvent, Verb, Widget};
@@ -138,32 +137,33 @@ impl Widget for ConfirmView {
     /// Returns `Infallible`'s uninhabited variant in practice — see
     /// [`Widget::render`]'s doc comment for why the `Result` return exists
     /// at all.
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let mut clipped = target.clipped(&area);
-        let center_x = area.top_left.x + area.size.width as i32 / 2;
-        let mut y = area.top_left.y + HEADLINE_TOP_PADDING;
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| {
+            let center_x = area.top_left.x + area.size.width as i32 / 2;
+            let mut y = area.top_left.y + HEADLINE_TOP_PADDING;
 
-        let _ = font::name().render_aligned(
-            self.headline.as_str(),
-            Point::new(center_x, y),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(palette::TEXT_PRIMARY),
-            &mut clipped,
-        );
-        y += line_height(&font::name());
-
-        if let Some(subline) = &self.subline {
-            y += HEADLINE_LINE_GAP;
-            let _ = font::username().render_aligned(
-                subline.as_str(),
+            let _ = font::name().render_aligned(
+                self.headline.as_str(),
                 Point::new(center_x, y),
                 VerticalPosition::Top,
                 HorizontalAlignment::Center,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                &mut clipped,
+                FontColor::Transparent(palette::TEXT_PRIMARY),
+                clipped,
             );
-        }
+            y += line_height(&font::name());
+
+            if let Some(subline) = &self.subline {
+                y += HEADLINE_LINE_GAP;
+                let _ = font::username().render_aligned(
+                    subline.as_str(),
+                    Point::new(center_x, y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Center,
+                    FontColor::Transparent(palette::TEXT_SECONDARY),
+                    clipped,
+                );
+            }
+        });
 
         let rows_top = area.top_left.y + self.headline_height();
         let rows_height = (area.top_left.y + area.size.height as i32 - rows_top).max(0) as u32;
@@ -174,6 +174,7 @@ impl Widget for ConfirmView {
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
     use crate::render::theme::palette;
@@ -232,7 +233,7 @@ mod tests {
         // retired 320x170 panel's own 136.
         let mut fb = FrameBuffer565::new(240, 206);
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
-        view.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(area, &test_ctx(), c)).unwrap();
 
         let any_headline_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
         assert!(any_headline_ink, "the headline should have drawn something in the default text color");
@@ -246,7 +247,7 @@ mod tests {
         view.on_focus(FocusEvent::Gained);
         let mut fb = FrameBuffer565::new(240, 206);
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
-        view.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(area, &test_ctx(), c)).unwrap();
 
         let any_selection_ink = fb.pixels().any(|p| p.1 == palette::SURFACE_ELEVATED);
         assert!(any_selection_ink, "the single Back row must still render (and be selected)");

@@ -15,7 +15,7 @@ use core::cell::Cell;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    draw_target::{DrawTarget, DrawTargetExt},
+    draw_target::DrawTarget,
     pixelcolor::Rgb565,
     prelude::{Point, Primitive, Size},
     primitives::{PrimitiveStyle, Rectangle},
@@ -26,8 +26,8 @@ use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::theme::{self, font, icon, palette};
 use super::widget::{Action, FocusEvent, Verb, Widget};
@@ -468,7 +468,7 @@ pub(crate) enum RowSecondLine<'a> {
 ///
 /// Generic over `D: DrawTarget<Color = Rgb565, Error = Infallible>` for
 /// the same reason [`theme::draw_selection`] is — callers pass a
-/// `DrawTargetExt::clipped()` sub-region directly.
+/// `Canvas::with_clip` region directly.
 ///
 /// # Errors
 ///
@@ -912,6 +912,67 @@ impl VerticalList {
     }
 }
 
+impl VerticalList {
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
+        // Real clipping (`Canvas::with_clip`), not the retired
+        // character-skip marquee: anything a row draws outside `area` —
+        // an over-long label, a row scrolled partway off the top/bottom —
+        // is simply dropped by the clip, not manually truncated by the
+        // widget.
+
+        // "Only scroll at the viewport edges" -- see
+        // `reconcile_top_index`'s doc comment for the full rule and why
+        // this reconciliation happens here, in `render`, rather than in
+        // `on_intent`.
+        let visible_rows = (area.size.height / ROW_HEIGHT).max(1) as usize;
+        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.items.len());
+        self.top_index.set(top);
+        let scroll = top as u32 * ROW_HEIGHT;
+
+        for (index, item) in self.items.iter().enumerate() {
+            let row_top =
+                area.top_left.y + (index as u32 * ROW_HEIGHT) as i32 - scroll as i32;
+
+            // Skip rows fully outside the viewport — a cheap early-out;
+            // `clipped` would drop their pixels anyway, but there's no
+            // point building draw commands for off-screen rows.
+            if row_top + ROW_HEIGHT as i32 <= area.top_left.y
+                || row_top >= area.top_left.y + area.size.height as i32
+            {
+                continue;
+            }
+
+            let row_rect = Rectangle::new(
+                Point::new(area.top_left.x, row_top),
+                Size::new(area.size.width, ROW_HEIGHT),
+            );
+
+            let selected = self.focused && index == self.selected;
+            let chip = item.icon.map_or(RowChip::Letter, RowChip::Icon);
+            // `signal_bars` wins over plain sublabel text when both are
+            // set on one item — see `ListItem::signal_bars`'s doc
+            // comment for why a row has exactly one second-line slot.
+            let second_line = match (item.signal_bars, item.sublabel.as_deref()) {
+                (Some(level), _) => RowSecondLine::SignalBars(level),
+                (None, Some(text)) => RowSecondLine::Text(text),
+                (None, None) => RowSecondLine::None,
+            };
+            draw_row(
+                clipped,
+                row_rect,
+                item.label.as_str(),
+                second_line,
+                selected,
+                !selected,
+                chip,
+            )?;
+        }
+
+        Ok(())
+    }
+}
+
 impl Widget for VerticalList {
     fn measure(&self, constraints: Size, _ctx: &RenderCtx) -> Size {
         // A list fills whatever vertical space its screen gives it; it
@@ -1031,68 +1092,14 @@ impl Widget for VerticalList {
         Action::None
     }
 
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        // Real clipping (DrawTargetExt::clipped), not the retired
-        // character-skip marquee: anything a row draws outside `area` —
-        // an over-long label, a row scrolled partway off the top/bottom —
-        // is simply dropped by the clip, not manually truncated by the
-        // widget.
-        let mut clipped = target.clipped(&area);
-
-        // "Only scroll at the viewport edges" -- see
-        // `reconcile_top_index`'s doc comment for the full rule and why
-        // this reconciliation happens here, in `render`, rather than in
-        // `on_intent`.
-        let visible_rows = (area.size.height / ROW_HEIGHT).max(1) as usize;
-        let top = reconcile_top_index(self.top_index.get(), self.selected, visible_rows, self.items.len());
-        self.top_index.set(top);
-        let scroll = top as u32 * ROW_HEIGHT;
-
-        for (index, item) in self.items.iter().enumerate() {
-            let row_top =
-                area.top_left.y + (index as u32 * ROW_HEIGHT) as i32 - scroll as i32;
-
-            // Skip rows fully outside the viewport — a cheap early-out;
-            // `clipped` would drop their pixels anyway, but there's no
-            // point building draw commands for off-screen rows.
-            if row_top + ROW_HEIGHT as i32 <= area.top_left.y
-                || row_top >= area.top_left.y + area.size.height as i32
-            {
-                continue;
-            }
-
-            let row_rect = Rectangle::new(
-                Point::new(area.top_left.x, row_top),
-                Size::new(area.size.width, ROW_HEIGHT),
-            );
-
-            let selected = self.focused && index == self.selected;
-            let chip = item.icon.map_or(RowChip::Letter, RowChip::Icon);
-            // `signal_bars` wins over plain sublabel text when both are
-            // set on one item — see `ListItem::signal_bars`'s doc
-            // comment for why a row has exactly one second-line slot.
-            let second_line = match (item.signal_bars, item.sublabel.as_deref()) {
-                (Some(level), _) => RowSecondLine::SignalBars(level),
-                (None, Some(text)) => RowSecondLine::Text(text),
-                (None, None) => RowSecondLine::None,
-            };
-            draw_row(
-                &mut clipped,
-                row_rect,
-                item.label.as_str(),
-                second_line,
-                selected,
-                !selected,
-                chip,
-            )?;
-        }
-
-        Ok(())
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| self.render_clipped(area, clipped))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
 
@@ -1261,7 +1268,7 @@ mod tests {
         let mut fb = FrameBuffer565::new(240, viewport_height);
 
         // Selection within the first screenful: no scroll needed.
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
         assert_eq!(list.top_index.get(), 0);
 
         // Selecting row 4 (0-indexed) means rows 0-3 no longer all fit;
@@ -1271,7 +1278,7 @@ mod tests {
         for _ in 0..4 {
             list.on_intent(NavIntent::Down);
         }
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
         assert_eq!(list.top_index.get(), 2);
 
         // The selected row's own top and bottom must both land inside
@@ -1298,12 +1305,12 @@ mod tests {
         for _ in 0..4 {
             list.on_intent(NavIntent::Down);
         }
-        list.render(area, &test_ctx(), &mut fb).unwrap(); // selected=4, top settles at 2
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap(); // selected=4, top settles at 2
         let top_after_scrolling_down = list.top_index.get();
         assert_eq!(top_after_scrolling_down, 2);
 
         list.on_intent(NavIntent::Up); // selected=3, still within [2, 5)
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
         assert_eq!(
             list.top_index.get(),
             top_after_scrolling_down,
@@ -1404,7 +1411,7 @@ mod tests {
         let list = VerticalList::new(items(50));
         let mut fb = FrameBuffer565::new(64, 40);
         let area = Rectangle::new(Point::new(0, 0), Size::new(64, 40));
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
     }
 
     // --- pico-link-0r3: F10, the scan list's real 4-bar signal glyph ---
@@ -1428,7 +1435,7 @@ mod tests {
         let list = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(3)]);
         let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
 
         assert!(
             second_line_contains_color(&fb, area, theme::palette::BRAND_BRIGHT),
@@ -1448,7 +1455,7 @@ mod tests {
         let list = VerticalList::new(vec![ListItem::new("Cans").with_signal_bars(0)]);
         let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
 
         assert!(
             second_line_contains_color(&fb, area, theme::palette::DIVIDER),
@@ -1465,7 +1472,7 @@ mod tests {
         let list = VerticalList::new(vec![ListItem::new("Cans").with_sublabel("-40 dBm").with_signal_bars(4)]);
         let mut fb = FrameBuffer565::new(240, ROW_HEIGHT);
         let area = Rectangle::new(Point::new(0, 0), Size::new(240, ROW_HEIGHT));
-        list.render(area, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
 
         assert!(
             second_line_contains_color(&fb, area, theme::palette::BRAND_BRIGHT),

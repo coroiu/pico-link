@@ -21,8 +21,8 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::widget::Widget;
 
@@ -53,7 +53,7 @@ impl Widget for Spacer {
     }
 
     /// Draws nothing -- see the module doc comment for why that's safe.
-    fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, _area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
         Ok(())
     }
 
@@ -73,6 +73,7 @@ impl Widget for Spacer {
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
     use crate::render::chrome::compute_chrome;
@@ -100,7 +101,7 @@ mod tests {
             Size::new(constraints.width, self.height)
         }
 
-        fn render(&self, area: Rectangle, _ctx: &RenderCtx, _target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, area: Rectangle, _ctx: &RenderCtx, _target: &mut Canvas<'_>) -> Result<(), Infallible> {
             self.top_seen.set(Some(area.top_left.y));
             Ok(())
         }

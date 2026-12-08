@@ -17,8 +17,8 @@ use u8g2_fonts::FontRenderer;
 
 use crate::input::NavIntent;
 use crate::render::theme::{self, palette};
-use crate::render::{
-    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, PaintKey, RenderCtx, Screen, Spacer,
+use crate::render::{Canvas, 
+    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, RenderCtx, Screen, Spacer,
     Verb, Widget,
 };
 
@@ -536,7 +536,7 @@ impl Widget for DevicePageView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 

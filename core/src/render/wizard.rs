@@ -52,8 +52,8 @@ use crate::app::{
 };
 use crate::input::NavIntent;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::list::{name_top_offset, ListItem, ListItemKey, VerticalList};
 use super::message::MessageView;
 use super::rail::ButtonLabel;
@@ -161,7 +161,7 @@ pub(crate) const ELAPSED_REDRAW_INTERVAL: core::time::Duration = core::time::Dur
 /// names, replacing a step list that could otherwise sit static and
 /// indistinguishable from a wedge for the several real seconds a connect
 /// attempt can take.
-fn render_connecting_steps(area: Rectangle, current: ConnectStep, elapsed: core::time::Duration, target: &mut FrameBuffer565) {
+fn render_connecting_steps(area: Rectangle, current: ConnectStep, elapsed: core::time::Duration, target: &mut Canvas<'_>) {
     let center_x = area.top_left.x + area.size.width as i32 / 2;
     let steps = ConnectStep::all();
 
@@ -588,7 +588,7 @@ impl Widget for PairingWizardView {
         }
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         let phase = self.phase.borrow().clone();
         let repair = self.model.borrow().repair_attempt;
         match phase {

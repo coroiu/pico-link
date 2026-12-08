@@ -26,14 +26,12 @@
 //! current directory.
 
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::prelude::{Point, Primitive, RgbColor, Size};
-use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::Drawable;
+use embedded_graphics::prelude::{Point, RgbColor, Size};
 use pico_link_core::app::{FaultKey, FaultLog};
 use pico_link_core::platform::Instant;
 use pico_link_core::render::hero::{BitrateStatus, CodecStatus, HeroStatusView};
 use pico_link_core::render::theme::{font, palette};
-use pico_link_core::render::{compute_chrome, FrameBuffer565, RenderCtx, Widget};
+use pico_link_core::render::{compute_chrome, Canvas, FrameBuffer565, RenderCtx, Widget};
 use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
 
 const SCALE: u32 = 4;
@@ -55,13 +53,10 @@ fn dump_png_scaled(framebuffer: &FrameBuffer565, path: &str, scale: u32) {
 fn render_state(name: &str, view: &HeroStatusView, now_us: u64) {
     let mut fb = FrameBuffer565::new(240, 240);
     let chrome = compute_chrome(Size::new(240, 240));
-    Rectangle::new(Point::zero(), Size::new(240, 240))
-        .into_styled(PrimitiveStyleBuilder::new().fill_color(palette::BACKGROUND).build())
-        .draw(&mut fb)
-        .expect("core DrawTarget is Infallible");
+    Canvas::flat(&mut fb, |c| c.clear(embedded_graphics::primitives::Rectangle::new(embedded_graphics::prelude::Point::zero(), Size::new(240, 240))));
 
     let ctx = RenderCtx::at(Instant::from_micros(now_us));
-    view.render(chrome.content, &ctx, &mut fb).expect("core DrawTarget is Infallible");
+    Canvas::flat(&mut fb, |c| view.render(chrome.content, &ctx, c)).expect("core DrawTarget is Infallible");
 
     let path = format!("fault_strip_probe_{name}.png");
     dump_png_scaled(&fb, &path, SCALE);
@@ -113,10 +108,7 @@ fn measure_fonts() {
 
 fn render_dim_swatch() {
     let mut fb = FrameBuffer565::new(240, 80);
-    Rectangle::new(Point::zero(), Size::new(240, 80))
-        .into_styled(PrimitiveStyleBuilder::new().fill_color(palette::BACKGROUND).build())
-        .draw(&mut fb)
-        .expect("core DrawTarget is Infallible");
+    Canvas::flat(&mut fb, |c| c.clear(embedded_graphics::primitives::Rectangle::new(embedded_graphics::prelude::Point::zero(), Size::new(240, 80))));
 
     let label_font = font::label();
     let rows: [(&str, Rgb565); 5] = [

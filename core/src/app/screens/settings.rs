@@ -16,7 +16,7 @@ use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyl
 use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
 use crate::render::theme::palette;
-use crate::render::{Action, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
 use super::picker::{build_picker_view_screen, build_picker_view_screen_focused, PickerOption};
@@ -227,7 +227,7 @@ impl Widget for SettingsView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
@@ -884,7 +884,7 @@ impl Widget for NowPlayingView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 

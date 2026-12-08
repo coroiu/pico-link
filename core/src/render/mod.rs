@@ -74,6 +74,7 @@
 pub mod art_field;
 pub mod art_layer;
 pub mod backdrop;
+pub mod canvas;
 pub mod chrome;
 pub mod confirm;
 pub mod ctx;
@@ -103,6 +104,7 @@ pub mod wizard;
 pub use chrome::{compute_chrome, compute_chrome_for, ChromeLayout};
 pub use confirm::ConfirmView;
 pub use ctx::RenderCtx;
+pub use canvas::Canvas;
 pub use framebuffer::FrameBuffer565;
 pub use crate::platform::Instant;
 pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds, ValueFont};

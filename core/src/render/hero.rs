@@ -28,7 +28,6 @@ use alloc::string::String;
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::draw_target::DrawTargetExt;
 use embedded_graphics::prelude::{Point, Primitive, Size};
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::Drawable;
@@ -39,10 +38,10 @@ use crate::app::{FaultGlyphClass, FaultKey, FaultLog, FaultSeverity};
 use crate::panel::{Edge, PANEL};
 use crate::platform::Instant;
 
+use super::canvas::Canvas;
 use super::chrome::carve_edge;
 use super::ctx::RenderCtx;
 use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
-use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintKey;
 use super::theme::{self, font, palette};
 use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
@@ -1029,9 +1028,9 @@ fn text_width(font: &FontRenderer, text: &str) -> u32 {
 /// Truncates `text` with a trailing "..." so it fits within `max_width`
 /// pixels in `font` — the device name's "truncates with an ellipsis, never
 /// a marquee" rule (design section 6). A full-frame marquee redraw is
-/// retired (see `widget.rs`'s `Widget::render` doc comment: `clipped()` is
+/// retired (see `widget.rs`'s `Widget::render` doc comment: clipping is
 /// "the mechanism the old character-skip marquee code is retired in
-/// favor of"); this widget still calls `target.clipped()` around the
+/// favor of"); this widget still calls `with_clip` around the
 /// name line as a defensive backstop (belt-and-suspenders against any
 /// width this function's own math gets wrong), but the primary truncation
 /// behaviour — an actual visible "..." rather than a mid-glyph hard cut —
@@ -1061,22 +1060,13 @@ pub(crate) fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32)
     String::from(ELLIPSIS)
 }
 
-impl Widget for HeroStatusView {
-    fn measure(&self, constraints: Size, _ctx: &RenderCtx) -> Size {
-        constraints
-    }
-
-    /// # Errors
-    ///
-    /// Returns `Infallible`'s uninhabited variant in practice — see
-    /// [`Widget::render`]'s doc comment for why the `Result` return exists
-    /// at all.
+impl HeroStatusView {
+    /// [`Widget::render`], on a canvas already clipped to `area`.
     // `l_block`/`r_block`/`l_col`/`r_col` are the OUT meter's two channel
     // columns -- the L/R domain vocabulary, same false-positive
     // clippy::similar_names has on `App::on_levels_changed`.
     #[allow(clippy::too_many_lines, clippy::similar_names)]
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let mut clipped = target.clipped(&area);
+    fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) -> Result<(), Infallible> {
 
         // --- Geometry (`.planning/design/2026-09-03-vertical-out-meter.md`
         // section 4): a name band off `Edge::Top` (full content width, so
@@ -1155,15 +1145,16 @@ impl Widget for HeroStatusView {
                 Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
                 Size::new(name_max_width, name_line_h as u32),
             );
-            let mut name_target = clipped.clipped(&name_rect);
-            let _ = name_font.render_aligned(
-                name_text.as_str(),
-                Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_PRIMARY),
-                &mut name_target,
-            );
+            clipped.with_clip(name_rect, |name_target| {
+                let _ = name_font.render_aligned(
+                    name_text.as_str(),
+                    Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
+                    VerticalPosition::Top,
+                    HorizontalAlignment::Left,
+                    FontColor::Transparent(palette::TEXT_PRIMARY),
+                    name_target,
+                );
+            });
 
             // --- Hero codec word: the fixed 32px slot, regardless of
             // word. Left-aligned on `LEFT_MARGIN`, not centered — design
@@ -1190,7 +1181,7 @@ impl Widget for HeroStatusView {
                 VerticalPosition::Top,
                 HorizontalAlignment::Left,
                 FontColor::Transparent(hero_color),
-                &mut clipped,
+                clipped,
             );
 
             // --- Bitrate line: fixed slot, cleared to BACKGROUND, left-
@@ -1215,7 +1206,7 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Top,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(color),
-                    &mut clipped,
+                    clipped,
                 );
                 // The quality caveat, in the banner's rows; a banner wins.
                 if self.voice_on() && self.active_banner().is_none() {
@@ -1225,7 +1216,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Top,
                         HorizontalAlignment::Left,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
+                        clipped,
                     );
                 }
             } else if let CodecStatus::Connected { bitrate, .. } = &self.status {
@@ -1237,14 +1228,14 @@ impl Widget for HeroStatusView {
                     Point::new(hero_body.top_left.x + LEFT_MARGIN, bitrate_y),
                     Size::new(BITRATE_SLOT_WIDTH, value_line_h as u32),
                 );
-                slot_rect.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(&mut clipped)?;
+                clipped.clear(slot_rect);
                 let _ = value_font.render_aligned(
                     bitrate_text.as_str(),
                     Point::new(slot_rect.top_left.x, bitrate_y),
                     VerticalPosition::Top,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(palette::TEXT_PRIMARY),
-                    &mut clipped,
+                    clipped,
                 );
                 // Bead pico-link-7jol.5, design §6 amendment 4: a dim,
                 // uppercase `ADAPTIVE` tag ~8px after the number's ink,
@@ -1271,7 +1262,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Top,
                         HorizontalAlignment::Left,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
+                        clipped,
                     );
                 }
             }
@@ -1327,7 +1318,7 @@ impl Widget for HeroStatusView {
                     Point::new(hero_body.top_left.x, banner_y),
                     Size::new(hero_body.size.width, BANNER_HEIGHT as u32),
                 );
-                banner_rect.into_styled(PrimitiveStyle::with_fill(palette::SURFACE_ELEVATED)).draw(&mut clipped)?;
+                banner_rect.into_styled(PrimitiveStyle::with_fill(palette::SURFACE_ELEVATED)).draw(clipped)?;
                 let banner_text_max_width = (hero_body.size.width as i32 - 2 * BANNER_TEXT_INSET).max(0) as u32;
                 let label_font = font::label();
                 let banner_text = truncate_to_width(&label_font, &text, banner_text_max_width);
@@ -1338,7 +1329,7 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Center,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(color),
-                    &mut clipped,
+                    clipped,
                 );
             }
 
@@ -1377,7 +1368,7 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Top,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(palette::TEXT_SECONDARY),
-                    &mut clipped,
+                    clipped,
                 );
             }
 
@@ -1392,7 +1383,7 @@ impl Widget for HeroStatusView {
                 let budget = (text_right_rule(hero_body) - TRACK_TEXT_X).max(0) as u32;
                 let title_y = area.top_left.y + TRACK_TITLE_TOP;
                 draw_track_glyph(
-                    &mut clipped,
+                    clipped,
                     Point::new(hero_body.top_left.x + FAULT_GLYPH_X, title_y + 3),
                     track.playing,
                     hollow,
@@ -1406,7 +1397,7 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Top,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(title_color),
-                    &mut clipped,
+                    clipped,
                 );
                 if let Some(artist) = &track.artist {
                     let artist_font = font::label();
@@ -1417,7 +1408,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Top,
                         HorizontalAlignment::Left,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
+                        clipped,
                     );
                 }
             }
@@ -1443,7 +1434,7 @@ impl Widget for HeroStatusView {
                 let divider_y = area.top_left.y + FAULT_DIVIDER_Y;
                 Rectangle::new(Point::new(hero_body.top_left.x, divider_y), Size::new(hero_body.size.width, 1))
                     .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
-                    .draw(&mut clipped)?;
+                    .draw(clipped)?;
 
                 let label_font = font::label();
                 let shown = visible_count.min(FAULT_ROW_CAP);
@@ -1469,7 +1460,7 @@ impl Widget for HeroStatusView {
                         hero_body.top_left.x + FAULT_GLYPH_X,
                         row_top + (FAULT_ROW_HEIGHT - FAULT_GLYPH_SIZE as i32) / 2,
                     );
-                    draw_fault_glyph(&mut clipped, glyph_top, fault_glyph_shape(key.glyph()), tier == FaultTier::Live, color)?;
+                    draw_fault_glyph(clipped, glyph_top, fault_glyph_shape(key.glyph()), tier == FaultTier::Live, color)?;
 
                     let row_mid_y = row_top + FAULT_ROW_HEIGHT / 2;
                     let _ = label_font.render_aligned(
@@ -1478,7 +1469,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Center,
                         HorizontalAlignment::Left,
                         FontColor::Transparent(color),
-                        &mut clipped,
+                        clipped,
                     );
 
                     // Count: `x2`..`x99`, saturating at `x99+`; `x1`
@@ -1492,7 +1483,7 @@ impl Widget for HeroStatusView {
                             VerticalPosition::Center,
                             HorizontalAlignment::Right,
                             FontColor::Transparent(color),
-                            &mut clipped,
+                            clipped,
                         );
                     }
                 }
@@ -1508,7 +1499,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Center,
                         HorizontalAlignment::Left,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
+                        clipped,
                     );
                 }
             }
@@ -1520,12 +1511,12 @@ impl Widget for HeroStatusView {
         // damage clear. ---
         if let Some(step) = self.bar_step_drawn() {
             if ctx.needs(bar_rect) {
-                bar_rect.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(&mut clipped)?;
+                bar_rect.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(clipped)?;
                 let fill = (u64::from(step) * u64::from(bar_rect.size.width) / u64::from(TRACK_BAR_STEPS)) as u32;
                 if fill > 0 {
                     Rectangle::new(bar_rect.top_left, Size::new(fill, bar_rect.size.height))
                         .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
-                        .draw(&mut clipped)?;
+                        .draw(clipped)?;
                 }
             }
         }
@@ -1565,10 +1556,10 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Top,
                     HorizontalAlignment::Left,
                     FontColor::Transparent(palette::TEXT_SECONDARY),
-                    &mut clipped,
+                    clipped,
                 );
                 let (peak, hold) = mono_out(&level, ctx.now());
-                theme::draw_vertical_level_meter(&mut clipped, l_block, peak, hold)?;
+                theme::draw_vertical_level_meter(clipped, l_block, peak, hold)?;
             }
             if let Some(mic) = self.live_mic_level(ctx.now()) {
                 let _ = label_font.render_aligned(
@@ -1577,10 +1568,10 @@ impl Widget for HeroStatusView {
                     VerticalPosition::Top,
                     HorizontalAlignment::Right,
                     FontColor::Transparent(palette::STATUS_ERROR),
-                    &mut clipped,
+                    clipped,
                 );
                 let peak = crate::app::decay_peak(mic.attack_peak, ctx.now().saturating_duration_since(mic.attack_peak_at));
-                theme::draw_vertical_level_meter(&mut clipped, r_block, peak, 0)?;
+                theme::draw_vertical_level_meter(clipped, r_block, peak, 0)?;
             }
         } else if ctx.needs(meter_area) {
             if let Some(level) = &self.out_level {
@@ -1593,7 +1584,7 @@ impl Widget for HeroStatusView {
                         VerticalPosition::Top,
                         HorizontalAlignment::Center,
                         FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
+                        clipped,
                     );
                     // Release-ballistic decay (bead pico-link-ajj, design
                     // requirement C; anchored on peak rather than rms as of
@@ -1624,13 +1615,23 @@ impl Widget for HeroStatusView {
                     // at render time, rather than mutated on a schedule.
                     let displayed_peak_l = crate::app::decay_peak(level.attack_peak_l, ctx.now().saturating_duration_since(level.attack_peak_l_at));
                     let displayed_peak_r = crate::app::decay_peak(level.attack_peak_r, ctx.now().saturating_duration_since(level.attack_peak_r_at));
-                    theme::draw_vertical_level_meter(&mut clipped, l_block, displayed_peak_l, level.hold_l)?;
-                    theme::draw_vertical_level_meter(&mut clipped, r_block, displayed_peak_r, level.hold_r)?;
+                    theme::draw_vertical_level_meter(clipped, l_block, displayed_peak_l, level.hold_l)?;
+                    theme::draw_vertical_level_meter(clipped, r_block, displayed_peak_r, level.hold_r)?;
                 }
             }
         }
 
         Ok(())
+    }
+}
+
+impl Widget for HeroStatusView {
+    fn measure(&self, constraints: Size, _ctx: &RenderCtx) -> Size {
+        constraints
+    }
+
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| self.render_clipped(area, ctx, clipped))
     }
 
     /// Folds everything [`HeroStatusView::render`] actually reads: the
@@ -1865,6 +1866,7 @@ impl Widget for HeroStatusView {
 
 #[cfg(test)]
 mod tests {
+    use crate::render::FrameBuffer565;
     use super::*;
     use crate::platform::Instant;
     use crate::render::widget::FocusEvent;
@@ -1885,7 +1887,7 @@ mod tests {
 
     fn render(view: &HeroStatusView) -> FrameBuffer565 {
         let mut fb = FrameBuffer565::new(240, 224);
-        view.render(AREA, &test_ctx(), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(AREA, &test_ctx(), c)).unwrap();
         fb
     }
 
@@ -2388,7 +2390,7 @@ mod tests {
         // widget-level test matches what production actually hands
         // `render`, rather than a raw, un-filled `FrameBuffer565::new`.
         fn background_fill(fb: &mut FrameBuffer565, rect: Rectangle) {
-            rect.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb).unwrap();
+            Canvas::flat(fb, |c| c.clear(rect));
         }
 
         let received_at = Instant::from_micros(1_000_000);
@@ -2405,7 +2407,7 @@ mod tests {
         // on its first frame (`force_full_damage`).
         let mut fb = FrameBuffer565::new(240, 224);
         background_fill(&mut fb, AREA);
-        view.render(AREA, &t0, &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(AREA, &t0, c)).unwrap();
 
         // `Screen`'s diff, reproduced by hand: key changed, area did not
         // move -> consult `damage_hint`.
@@ -2414,12 +2416,12 @@ mod tests {
             .expect("a change driven purely by the OUT sample must narrow to the meter strip, not None");
         background_fill(&mut fb, hint);
         let ctx1 = t1.with_damage(hint);
-        view.render(AREA, &ctx1, &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(AREA, &ctx1, c)).unwrap();
 
         // Ground truth: an independent, fully undamaged render at t1.
         let mut fb_full = FrameBuffer565::new(240, 224);
         background_fill(&mut fb_full, AREA);
-        view.render(AREA, &t1, &mut fb_full).unwrap();
+        Canvas::flat(&mut fb_full, |c| view.render(AREA, &t1, c)).unwrap();
 
         let damaged_pixels: alloc::vec::Vec<_> = fb.pixels().collect();
         let full_pixels: alloc::vec::Vec<_> = fb_full.pixels().collect();
@@ -2458,7 +2460,7 @@ mod tests {
         fn measure(&self, constraints: Size, ctx: &RenderCtx) -> Size {
             self.0.borrow().measure(constraints, ctx)
         }
-        fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+        fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
             self.0.borrow().render(area, ctx, target)
         }
         fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
@@ -2648,7 +2650,7 @@ mod tests {
     fn render_at(view: &HeroStatusView, now_us: u64) -> FrameBuffer565 {
         let mut fb = FrameBuffer565::new(206, 224);
         let ctx = RenderCtx::at(Instant::from_micros(now_us));
-        view.render(FAULT_AREA, &ctx, &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(FAULT_AREA, &ctx, c)).unwrap();
         fb
     }
 
@@ -2750,7 +2752,7 @@ mod tests {
         let view = nominal().with_fault_log(log);
         let area = Rectangle::new(Point::new(0, 0), Size::new(width, 224));
         let mut fb = FrameBuffer565::new(width, 224);
-        view.render(area, &RenderCtx::at(Instant::from_micros(0)), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| view.render(area, &RenderCtx::at(Instant::from_micros(0)), c)).unwrap();
         fb.pixels()
             .filter(|p| p.1 == palette::STATUS_ERROR && p.0.y >= FAULT_ROW_TOP[0] && p.0.y < FAULT_ROW_TOP[0] + FAULT_ROW_HEIGHT && p.0.x > 60)
             .map(|p| p.0.x)
@@ -2773,7 +2775,7 @@ mod tests {
     fn a_panel_shorter_than_the_hero_needs_fails_loudly() {
         let area = Rectangle::new(Point::new(0, 0), Size::new(206, HERO_MIN_HEIGHT - 1));
         let mut fb = FrameBuffer565::new(206, HERO_MIN_HEIGHT - 1);
-        let _ = nominal().render(area, &test_ctx(), &mut fb);
+        let _ = Canvas::flat(&mut fb, |c| nominal().render(area, &test_ctx(), c));
     }
 
     #[test]
@@ -2938,7 +2940,7 @@ mod tests {
     fn the_glyph_is_filled_hollow_or_paused() {
         let glyph_ink = |view: &HeroStatusView, ctx: RenderCtx| {
             let mut fb = FrameBuffer565::new(240, 224);
-            view.render(AREA, &ctx, &mut fb).unwrap();
+            Canvas::flat(&mut fb, |c| view.render(AREA, &ctx, c)).unwrap();
             let body = hero_body_of(AREA);
             let (x0, y0) = (body.top_left.x + FAULT_GLYPH_X, TRACK_TITLE_TOP + 3);
             let count = |c: embedded_graphics::pixelcolor::Rgb565| {
@@ -3013,14 +3015,14 @@ mod tests {
         let a = nominal().with_track(Some(track(true, 10_000)));
         let b = nominal().with_track(Some(track(true, 120_000)));
         let mut fb = FrameBuffer565::new(240, 224);
-        a.render(AREA, &at(0), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| a.render(AREA, &at(0), c)).unwrap();
         // Poison one inked name pixel: a body re-raster would overwrite it.
         let probe = fb.pixels().find(|p| p.1 == palette::TEXT_PRIMARY && p.0.y < 40).expect("name ink").0;
         let sentinel = embedded_graphics::pixelcolor::Rgb565::new(31, 0, 31);
         Rectangle::new(probe, Size::new(1, 1)).into_styled(PrimitiveStyle::with_fill(sentinel)).draw(&mut fb).unwrap();
         let bar = track_bar_rect(AREA);
-        bar.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(&mut fb).unwrap();
-        b.render(AREA, &at(0).with_damage(bar), &mut fb).unwrap();
+        Canvas::flat(&mut fb, |c| c.clear(bar));
+        Canvas::flat(&mut fb, |c| b.render(AREA, &at(0).with_damage(bar), c)).unwrap();
         assert_eq!(fb.pixel(probe), sentinel, "body must not be re-rasterised");
         let filled = (0..bar.size.width as i32).filter(|dx| fb.pixel(bar.top_left + Point::new(*dx, 0)) == palette::TEXT_SECONDARY).count();
         assert_eq!(filled as u64, u64::from(b.bar_step_drawn().unwrap()) * u64::from(bar.size.width) / u64::from(TRACK_BAR_STEPS));

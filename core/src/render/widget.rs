@@ -10,15 +10,14 @@
 //!   shape; already formalized upstream in
 //!   `.planning/decisions/2026-01-21-focus-management-system.md`)
 //!
-//! `Widget::render` takes a concrete `&mut FrameBuffer565` rather than a
-//! generic `&mut impl DrawTarget`. This is deliberate, not a simplification
-//! we'd like to undo later: `embedded_graphics::draw_target::DrawTarget`
-//! has generic methods (`fill_contiguous`, `draw_iter`, ...), so it is not
-//! object-safe, and `Box<dyn Widget>` (needed for a heterogeneous screen
-//! stack) requires every trait method to be dyn-compatible. A widget that
-//! wants real clipping still gets it — it calls
-//! `target.clipped(&some_sub_area)` *inside* its own `render`, using the
-//! `area` it was handed, per `DrawTargetExt::clipped()`.
+//! `Widget::render` takes a concrete `&mut Canvas` rather than a generic
+//! `&mut impl DrawTarget`. This is deliberate:
+//! `embedded_graphics::draw_target::DrawTarget` has generic methods
+//! (`fill_contiguous`, `draw_iter`, ...), so it is not object-safe, and
+//! `Box<dyn Widget>` (needed for a heterogeneous screen stack) requires every
+//! trait method to be dyn-compatible. A widget that wants real clipping calls
+//! [`Canvas::with_clip`] *inside* its own `render`, using the `area` it was
+//! handed.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -31,8 +30,8 @@ use crate::input::NavIntent;
 use crate::panel::Button;
 use crate::platform::OutputRequest;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::list::ListItemKey;
 use super::paint_key::PaintKey;
 use super::rail::ButtonLabel;
@@ -353,15 +352,15 @@ pub trait Widget {
 
     /// Draws into `target`, constrained to `area`. Implementations that
     /// need to guard against overdraw (text overflow, an oversized row)
-    /// should call `target.clipped(&area)` (or a sub-rectangle of it) and
-    /// draw into that, per `DrawTargetExt::clipped()` — this is the *real*
+    /// should draw inside [`Canvas::with_clip`] over `area` (or a
+    /// sub-rectangle of it) — this is the *real*
     /// clipping mechanism the old character-skip marquee code is retired
     /// in favor of.
     ///
     /// # Errors
     ///
     /// Returns `Infallible`'s uninhabited variant in practice: the core's
-    /// `DrawTarget` (`FrameBuffer565`) can never fail to draw. The `Result`
+    /// `DrawTarget` ([`Canvas`]) can never fail to draw. The `Result`
     /// return exists only to match `Drawable`/`DrawTarget`'s signature so
     /// widget impls can use `?` freely when calling into embedded-graphics
     /// primitives.
@@ -369,7 +368,7 @@ pub trait Widget {
         &self,
         area: Rectangle,
         ctx: &RenderCtx,
-        target: &mut FrameBuffer565,
+        target: &mut Canvas<'_>,
     ) -> Result<(), Infallible>;
 
     /// A cheap, total summary of everything that affects this widget's

@@ -6,7 +6,6 @@ use alloc::string::String;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    draw_target::DrawTargetExt,
     pixelcolor::{IntoStorage, Rgb565},
     prelude::{Point, Primitive, Size},
     primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle},
@@ -15,7 +14,7 @@ use embedded_graphics::{
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
-use super::framebuffer::FrameBuffer565;
+use super::canvas::Canvas;
 use super::paint_key::PaintKey;
 use super::theme::{font, icon, palette};
 use super::widget::{BatteryChrome, BatteryTier, ChromeStatus, LinkGlyph, VolumeChrome};
@@ -89,7 +88,7 @@ fn text_width(font: &FontRenderer, text: &str) -> u32 {
 /// it (rather than inlined alongside those) purely to keep
 /// that function's line count in check; there is nothing else this helper
 /// needs to be independently reusable for.
-fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, ink_mid_y: i32, target: &mut FrameBuffer565) -> i32 {
+fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, ink_mid_y: i32, target: &mut Canvas<'_>) -> i32 {
     let link_color = match link_glyph {
         LinkGlyph::Live => palette::BRAND_BRIGHT,
         LinkGlyph::Busy => palette::STATUS_WARNING,
@@ -125,7 +124,7 @@ fn draw_link_glyph(link_glyph: LinkGlyph, right_cursor: i32, ink_mid_y: i32, tar
 
 /// Draws the red `MIC` chip (33x12, mic glyph in primitives) with its right
 /// edge at `right_cursor`; returns the cursor left of it.
-fn draw_mic_chip(right_cursor: i32, ink_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
+fn draw_mic_chip(right_cursor: i32, ink_mid_y: i32, target: &mut Canvas<'_>) -> Result<i32, Infallible> {
     let left = right_cursor - MIC_CHIP_WIDTH;
     let top = ink_mid_y - MIC_CHIP_HEIGHT / 2;
     let chip = Rectangle::new(Point::new(left, top), Size::new(MIC_CHIP_WIDTH as u32, MIC_CHIP_HEIGHT as u32));
@@ -150,7 +149,7 @@ fn draw_mic_chip(right_cursor: i32, ink_mid_y: i32, target: &mut FrameBuffer565)
 /// Draws the battery gauge (15x8, primitives) with its right edge at
 /// `right_cursor - gap`, vertically centred on `ink_mid_y`, and returns
 /// the next cursor (gauge width + [`TITLE_ELEMENT_GAP`] consumed).
-fn draw_battery_glyph(battery: BatteryChrome, right_cursor: i32, gap: i32, ink_mid_y: i32, target: &mut FrameBuffer565) -> Result<i32, Infallible> {
+fn draw_battery_glyph(battery: BatteryChrome, right_cursor: i32, gap: i32, ink_mid_y: i32, target: &mut Canvas<'_>) -> Result<i32, Infallible> {
     let color = match battery.tier {
         BatteryTier::Normal => palette::TEXT_SECONDARY,
         BatteryTier::Low => palette::STATUS_WARNING,
@@ -226,7 +225,7 @@ pub(crate) fn status_bar_key(content: &StatusBarContent) -> PaintKey {
 
 /// Draws the status bar's ink inside `rect`, with every element vertically
 /// centred on `ink_mid_y`. Draws no background and no divider.
-pub(crate) fn draw_status_bar(target: &mut FrameBuffer565, rect: Rectangle, ink_mid_y: i32, content: &StatusBarContent) -> Result<(), Infallible> {
+pub(crate) fn draw_status_bar(target: &mut Canvas<'_>, rect: Rectangle, ink_mid_y: i32, content: &StatusBarContent) -> Result<(), Infallible> {
     // Title text starts directly on the left rule -- no shield mark
     // (pico-link-d9y: the Bitwarden-era brand glyph is deleted, not
     // replaced; see the design doc's section 5 for why nothing takes
@@ -319,15 +318,16 @@ pub(crate) fn draw_status_bar(target: &mut FrameBuffer565, rect: Rectangle, ink_
         Size::new(title_clip_width, rect.size.height),
     );
     if let Some(left) = content.left {
-        let mut title_target = target.clipped(&title_rect);
-        let _ = font::title().render_aligned(
-            left,
-            Point::new(title_text_x, ink_mid_y),
-            VerticalPosition::Center,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(content.left_color),
-            &mut title_target,
-        );
+        target.with_clip(title_rect, |title_target| {
+            let _ = font::title().render_aligned(
+                left,
+                Point::new(title_text_x, ink_mid_y),
+                VerticalPosition::Center,
+                HorizontalAlignment::Left,
+                FontColor::Transparent(content.left_color),
+                title_target,
+            );
+        });
     }
     Ok(())
 }

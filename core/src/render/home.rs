@@ -77,8 +77,8 @@ use crate::dsp::{Preset, PresetStore};
 use crate::input::NavIntent;
 use crate::platform::Instant;
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
@@ -737,7 +737,7 @@ impl Widget for HomeView {
         }
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         match self.face() {
             HomeFace::Status => self.hero.render(area, ctx, target),
             HomeFace::Menu => self.menu.render(area, ctx, target),

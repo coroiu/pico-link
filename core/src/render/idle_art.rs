@@ -40,6 +40,7 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::canvas::Canvas;
 use super::art_field::ArtField;
 use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
@@ -610,7 +611,8 @@ impl IdleViewContent {
     /// else the flat BACKGROUND.
     fn split_background(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>, area: Rectangle) -> Result<(), Infallible> {
         let Some(layer) = art.filter(|a| a.backdrop().is_some()) else {
-            return area.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb);
+            Canvas::flat(fb, |c| c.clear(area));
+            return Ok(());
         };
         area.into_styled(PrimitiveStyle::with_fill(Rgb565::from(RawU16::new(ART_KEY)))).draw(fb)?;
         if !self.art666 {

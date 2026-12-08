@@ -6,7 +6,6 @@
 use alloc::string::String;
 use core::convert::Infallible;
 
-use embedded_graphics::draw_target::DrawTargetExt;
 use embedded_graphics::prelude::{Point, Primitive, Size};
 use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use embedded_graphics::Drawable;
@@ -15,7 +14,7 @@ use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 pub use crate::panel::Button;
 use crate::panel::PanelOrientation;
 
-use super::framebuffer::FrameBuffer565;
+use super::canvas::Canvas;
 use super::theme::{font, palette};
 
 /// A single button's label state for the rail.
@@ -108,7 +107,7 @@ pub fn draw_rail(
     rail: Rectangle,
     orientation: PanelOrientation,
     labels: &ButtonLabels,
-    target: &mut FrameBuffer565,
+    target: &mut Canvas<'_>,
 ) -> Result<(), Infallible> {
     if rail.size.width == 0 || rail.size.height == 0 {
         return Ok(());
@@ -163,27 +162,27 @@ pub fn draw_rail(
         // rect: the overflow-safety requirement from the design (a long
         // label must never bleed past the rail's own edge, let alone into
         // an adjacent slot or the content region).
-        let mut slot_target = target.clipped(&slot_rect);
-
-        let _ = letter_font.render_aligned(
-            letter(button),
-            Point::new(slot_mid_x, slot_mid_y - 7),
-            VerticalPosition::Center,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(letter_color),
-            &mut slot_target,
-        );
-
-        if let Some(text) = text {
-            let _ = text_font.render_aligned(
-                text,
-                Point::new(slot_mid_x, slot_mid_y + 7),
+        target.with_clip(slot_rect, |slot_target| {
+            let _ = letter_font.render_aligned(
+                letter(button),
+                Point::new(slot_mid_x, slot_mid_y - 7),
                 VerticalPosition::Center,
                 HorizontalAlignment::Center,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                &mut slot_target,
+                FontColor::Transparent(letter_color),
+                slot_target,
             );
-        }
+
+            if let Some(text) = text {
+                let _ = text_font.render_aligned(
+                    text,
+                    Point::new(slot_mid_x, slot_mid_y + 7),
+                    VerticalPosition::Center,
+                    HorizontalAlignment::Center,
+                    FontColor::Transparent(palette::TEXT_SECONDARY),
+                    slot_target,
+                );
+            }
+        });
     }
 
     Ok(())

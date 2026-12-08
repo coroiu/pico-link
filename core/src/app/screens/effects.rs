@@ -25,8 +25,8 @@ use crate::dsp::preset::{nearest_q_index, q_milli_from_index, Band, BandKind, Cr
 use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
 use crate::render::theme::{font, palette};
-use crate::render::{
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, MenuItem, PaintKey,
+use crate::render::{Canvas, 
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, MenuItem, PaintKey,
     RenderCtx, Screen, Step, StepBounds, Verb, Widget,
 };
 
@@ -1093,7 +1093,7 @@ impl Widget for EffectEditorView {
         self.list.selected_key()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         let list_height = area.size.height.saturating_sub(FOOTER_HEIGHT);
         let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
         self.list.render(list_area, ctx, target)?;
@@ -1369,7 +1369,7 @@ impl Widget for EffectsListView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
