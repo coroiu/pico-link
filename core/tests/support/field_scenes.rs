@@ -157,7 +157,7 @@ fn connecting(w: u32, h: u32) -> App {
 }
 
 /// The art a scene holds.
-struct Art {
+pub struct Art {
     pixels: Vec<u8>,
     w: u16,
     h: u16,
@@ -169,7 +169,7 @@ impl Art {
         Self { pixels: covers::square(cover, side), w: s, h: s }
     }
 
-    fn view(&self) -> IdleArt<'_> {
+    pub fn view(&self) -> IdleArt<'_> {
         IdleArt { pixels: ArtPixels::Rgb888(&self.pixels), w: self.w, h: self.h, generation: 1 }
     }
 }
@@ -194,7 +194,7 @@ fn idle(w: u32, h: u32, style: ViewStyle, cover: Cover, play: u8, level_meter: b
 
 /// The app in the state a mockup shows, and the art it holds.
 #[allow(clippy::too_many_lines)] // one arm per mockup.
-fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
+pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
     let dusk = || Some(Art::square(Cover::Dusk, 240));
     let plain = |app: App| (app, None);
     // Home's mocks show the LDAC quality set to Adaptive.
@@ -222,7 +222,12 @@ fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
     let home = |play: u8| {
         let mut app = adaptive();
         feed_track(&mut app, play);
-        levels(&mut app);
+        // A paused host sends no audio.
+        if play == 2 {
+            levels(&mut app);
+        } else {
+            app.tick(1);
+        }
         app
     };
     match name {

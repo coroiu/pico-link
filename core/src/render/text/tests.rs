@@ -7,8 +7,9 @@ use crate::render::backdrop::is_key;
 const WIDTHS: &str = include_str!("../../../assets/fonts/golden/widths.txt");
 const MASKS: &str = include_str!("../../../assets/fonts/golden/masks.txt");
 
-const ROLES: [Role; 17] = [
+const ROLES: [Role; 18] = [
     Role::Hero,
+    Role::Headline,
     Role::Display,
     Role::Title,
     Role::Heading,
@@ -110,6 +111,7 @@ fn drawn_masks_match_pillow_for_every_role() {
 fn atlases_fit_the_flash_budget() {
     let faces: usize = [
         include_bytes!("../../../assets/fonts/hero.a4f").len(),
+        include_bytes!("../../../assets/fonts/headline.a4f").len(),
         include_bytes!("../../../assets/fonts/display.a4f").len(),
         include_bytes!("../../../assets/fonts/title.a4f").len(),
         include_bytes!("../../../assets/fonts/heading.a4f").len(),
@@ -142,7 +144,7 @@ fn every_face_holds_its_charset() {
         // Geist has no soft hyphen.
         .filter(|&c| c != '\u{ad}');
     for c in full {
-        for r in ROLES.into_iter().filter(|&r| r != Role::Hero) {
+        for r in ROLES.into_iter().filter(|&r| r != Role::Hero && r != Role::Headline) {
             assert!(face(r).atlas.glyph(c).is_some(), "{r:?} lacks {c:?}");
         }
     }

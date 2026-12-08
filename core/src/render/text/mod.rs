@@ -80,6 +80,8 @@ pub fn blend565(dst: u16, src: Rgb8, alpha: u8) -> u16 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Hero,
+    /// The no-link headline on a wide face; holds only its own letters.
+    Headline,
     Display,
     Title,
     Heading,
@@ -130,6 +132,7 @@ macro_rules! face {
 pub fn face(role: Role) -> &'static Face {
     match role {
         Role::Hero => face!("hero", 0),
+        Role::Headline => face!("headline", 0),
         Role::Display => face!("display", 0),
         Role::Title => face!("title", 0),
         Role::Heading => face!("heading", 0),
