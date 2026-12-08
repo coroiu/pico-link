@@ -59,6 +59,7 @@
 // -- see that header's module doc for why the include graph stays
 // one-directional (main.c -> fault.c -> {a2dp,usb_audio,pcm_ring}).
 #include "fault.h"
+#include "flash_clk.h"
 // Bead pico-link-ycm2.7.1.1: independent host-clock-offset reference --
 // see host_clock_ref.h's module doc.
 #include "host_clock_ref.h"
@@ -193,6 +194,8 @@ int main(void) {
     // See psram.h / .planning/design/2026-12-06-psram-bringup.md D3.
     pl_psram_init();
     pl_psram_log_boot_result();
+    // After PSRAM: the JEDEC read also exercises the SDK's M1 save/restore.
+    pl_flash_clk_boot_log();
 
     // M3: this project now owns TinyUSB's init/task loop (see
     // CMakeLists.txt linking `tinyusb_device`, and tusb_config.h/
@@ -1121,6 +1124,7 @@ int main(void) {
         // streaming/settle/rate-limit gate).
         pl_persist_service();
 #endif
+        pl_flash_clk_poll();
         pl_wdt_mark(PL_WDT_CP_REPORT);
 
         // M3 acceptance evidence: a MEASURED byte rate, not just "it

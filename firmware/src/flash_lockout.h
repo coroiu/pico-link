@@ -54,6 +54,9 @@ void pl_flash_lockout_core1_init(void);
 // G3/G5's reporter, not wired into one here (out of this bead's scope).
 uint32_t pl_flash_lockout_timeout_count(void);
 
+// Flash erase/program operations entered since boot, BTstack's included.
+uint32_t pl_flash_lockout_write_count(void);
+
 // Diagnostics: how many times the REAL multicore-lockout handshake ran
 // (as opposed to the single-core interrupts-only fallback). Zero until G3
 // launches core1 and calls pl_flash_lockout_core1_init() -- exists so a

@@ -443,7 +443,26 @@ add_executable(pico_link
     # table, see psram.h. Compiled unconditionally on both boards (same part
     # on GPIO47). Init is called from main() before tusb_init.
     src/psram.c
+    # Bead pico-link-r1l6: logs the live flash window timing.
+    src/flash_clk.c
 )
+
+# Bead pico-link-r1l6: flash at 75 MHz instead of the bootrom's 50 MHz (an
+# RP2350 build embeds no XIP setup by default, so PICO_FLASH_SPI_CLKDIV alone
+# does nothing). Only for boards whose flash part is confirmed to be a
+# W25Q128JV; see src/boot2_pl_xip.S. -DPL_FLASH_FAST_XIP=OFF reverts.
+if(PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350" OR PICO_BOARD STREQUAL "pico_link_hw")
+    set(_pl_fast_xip_default ON)
+else()
+    set(_pl_fast_xip_default OFF)
+endif()
+option(PL_FLASH_FAST_XIP "Embed our XIP setup: flash at clk_sys / PICO_FLASH_SPI_CLKDIV" ${_pl_fast_xip_default})
+if(PL_FLASH_FAST_XIP)
+    pico_define_boot_stage2(pl_boot2 ${CMAKE_CURRENT_LIST_DIR}/src/boot2_pl_xip.S)
+    pico_set_boot_stage2(pico_link pl_boot2)
+    target_compile_definitions(pico_link PRIVATE PICO_EMBED_XIP_SETUP=1)
+endif()
+message(STATUS "pico-link: fast flash XIP: ${PL_FLASH_FAST_XIP}")
 
 if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)

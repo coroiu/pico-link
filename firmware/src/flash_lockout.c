@@ -116,6 +116,7 @@
 static uint32_t s_saved_irq;
 static uint32_t s_timeout_count;
 static uint32_t s_active_count;
+static uint32_t s_write_count;
 
 static bool pl_flash_helper_core_init_deinit(bool init) {
     if (get_core_num() == 1) {
@@ -158,6 +159,7 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
         }
     }
     s_saved_irq = save_and_disable_interrupts();
+    s_write_count++;
     return PICO_OK;
 }
 
@@ -204,6 +206,10 @@ void pl_flash_lockout_core1_init(void) {
 
 uint32_t pl_flash_lockout_timeout_count(void) {
     return s_timeout_count;
+}
+
+uint32_t pl_flash_lockout_write_count(void) {
+    return s_write_count;
 }
 
 uint32_t pl_flash_lockout_active_count(void) {
