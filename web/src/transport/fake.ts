@@ -1,6 +1,6 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
-import { encodeDeviceInfoForTest } from "../proto/info";
+import { encodeDeviceInfoForTest, INFO_FEATURE_VOICE } from "../proto/info";
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
@@ -38,6 +38,8 @@ export interface FakeTransportOptions {
   /** Called for each `SET_VOICE_MODE` op (needs `enableLibrary`, like every op). */
   onVoiceMode?: (on: boolean) => void;
   info?: DeviceInfoInput;
+  /** With `enableLibrary`: report `lib_proto` 2 and the voice feature, like the custom board. */
+  micBoost?: boolean;
   /**
    * DEMO: turns on the `GET_LIBRARY`/`HOST_OP`/`GET_OP_STATUS` (0x05-0x07)
    * emulation (design section 3-4 on pico-link-jyhk.17) for tests and the
@@ -173,7 +175,8 @@ export class FakeTransport implements Transport {
   private infoInput(): DeviceInfoInput {
     const info = this.options.info ?? DEFAULT_INFO;
     if (!this.options.enableLibrary || info.v2) return info;
-    return { ...info, v2: { libProto: 1, opProto: 1, mailboxLen: 1024, opMask: LIBRARY_OP_MASK, libraryMaxLen: 1536 } };
+    const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: LIBRARY_OP_MASK, libraryMaxLen: 1536 };
+    return { ...info, v2, ...(this.options.micBoost ? { features: INFO_FEATURE_VOICE } : {}) };
   }
 
   /** Emulates the device's `HOST_OP` handling (design section 4) -- bumps `libraryRev` on any mutation, publishes a `GET_OP_STATUS` result `lastStatus` polls immediately (this fake has no async ACK/BUSY window). */

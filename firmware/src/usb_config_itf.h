@@ -80,7 +80,7 @@
 //     it runs only while a GET_TELEMETRY SETUP has arrived within the last
 //     second, and at most once every 20ms -- see that function's own
 //     comment. A page that never attaches costs nothing.
-//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 2, see
+//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 4, see
 //     pl_cfg_info_wire_t): a static capability/version handshake -- no Rust
 //     call, no dynamic state. The host calls this once, first, to learn
 //     which proto versions, telemetry pages and HOST_OP ops this firmware
@@ -300,7 +300,7 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-#define PL_CFG_INFO_VERSION            3
+#define PL_CFG_INFO_VERSION            4
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -308,6 +308,10 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // boost); the web writes v3 only when it reads >= 2.
 #define PL_CFG_LIB_PROTO_VERSION 2
 #define PL_CFG_OP_PROTO_VERSION  1
+
+// GET_INFO `features` (info_ver 4). Voice: the board has the headset-mic
+// path (voice.c), i.e. no CYW43 radio.
+#define PL_CFG_FEATURE_VOICE (1u << 0)
 
 // Bitmask of supported telemetry pages, bit N == page N. Only Home (page
 // 0) exists today.
@@ -364,6 +368,8 @@ typedef struct __attribute__((packed)) {
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
     // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1090). ---
     uint16_t backup_max_len;
+    // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
+    uint8_t features;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -373,12 +379,13 @@ typedef struct __attribute__((packed)) {
 // telemetry_proto=1, telemetry_page_mask=1, version_len=3, version="dev"
 // then 29 zero bytes); fixtures/telemetry/info-v2.bin is the golden of the
 // full 51-byte v2 struct (lib_proto=1, op_proto=1, mailbox_len=1024,
-// op_mask=PL_CFG_OP_MASK, library_max_len=1022). 51 bytes total
-// (41 + 1+1+2+4+2, no padding: the struct is packed). A layout change here
+// op_mask=PL_CFG_OP_MASK, library_max_len=1022). Those are the first 51
+// bytes (41 + 1+1+2+4+2); info_ver 3 and 4 append 2 and 1 more (54 total,
+// no padding: the struct is packed). A layout change here
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 53, "pl_cfg_info_wire_t size changed -- info_ver 3 is 51 (v2) + u16 backup_max_len");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 54, "pl_cfg_info_wire_t size changed -- info_ver 4 is 53 (v3) + u8 features");
 
 // Returns the TinyUSB class driver for ITF_NUM_CONFIG, for
 // usb_reset.c's usbd_app_driver_get_cb to return alongside resetd.

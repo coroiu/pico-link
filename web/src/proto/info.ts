@@ -30,6 +30,10 @@
 // leaves them `undefined` on a payload shorter than `INFO_WIRE_LEN_V2`).
 export const INFO_WIRE_LEN = 41;
 export const INFO_WIRE_LEN_V2 = 51;
+// info_ver 3 appends backup_max_len (51..53, unread here); info_ver 4 appends:
+//   53..54 features       (u8, bit 0 = the board has a headset microphone)
+export const INFO_WIRE_LEN_V4 = 54;
+export const INFO_FEATURE_VOICE = 1 << 0;
 
 /** The v2 op_mask's bit-per-HOST_OP contract (design section 8: "bit N = op N"). */
 export function opMaskSupports(opMask: number, op: number): boolean {
@@ -53,6 +57,8 @@ export interface DeviceInfo {
   version: string;
   /** `undefined` on a pre-v2 (41-byte) reply -- design section 8: "info_ver 1 -> Home only". */
   v2: DeviceInfoV2Fields | undefined;
+  /** `undefined` before info_ver 4. */
+  features?: number;
 }
 
 const utf8Decoder = new TextDecoder("utf-8");
@@ -85,6 +91,7 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
     telemetryPageMask: view.getUint32(4, true),
     version,
     v2,
+    ...(u8.byteLength >= INFO_WIRE_LEN_V4 ? { features: view.getUint8(53) } : {}),
   };
 }
 
@@ -93,7 +100,7 @@ export type DeviceInfoInput = Omit<DeviceInfo, "v2"> & { v2?: DeviceInfoV2Fields
 
 /** Test helper: the inverse of `decodeDeviceInfo`, for `FakeTransport`. Omitting `v2` produces a v1-length (41-byte) reply. */
 export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
-  const wireLen = input.v2 ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN;
+  const wireLen = !input.v2 ? INFO_WIRE_LEN : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
   const u8 = new Uint8Array(wireLen);
   const view = new DataView(u8.buffer);
   view.setUint8(0, input.infoVer);
@@ -111,6 +118,7 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
     view.setUint16(43, input.v2.mailboxLen, true);
     view.setUint32(45, input.v2.opMask, true);
     view.setUint16(49, input.v2.libraryMaxLen, true);
+    if (input.features !== undefined) view.setUint8(53, input.features);
   }
 
   return u8;

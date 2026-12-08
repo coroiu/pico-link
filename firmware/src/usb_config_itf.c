@@ -24,6 +24,7 @@
 #include "hardware/sync.h"
 #include "pico/time.h"
 
+#include "board.h"
 #include "pico_link_ui.h"
 #include "usb_descriptors.h"
 #include "usb_pump.h"
@@ -620,6 +621,8 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             reply.library_max_len = PL_CFG_LIBRARY_MAX_LEN;
             // info_ver 3 append (bead pico-link-vu67.7).
             reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
+            // info_ver 4 append (bead pico-link-1q4u.19).
+            reply.features = PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_VOICE;
 
             memcpy(s_reply_buf, &reply, sizeof(reply));
             uint16_t xfer_len = (uint16_t)sizeof(reply);
