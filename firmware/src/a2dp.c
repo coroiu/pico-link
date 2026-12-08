@@ -88,6 +88,7 @@
 #include "a2dp.h"
 #include "a2dp_payload.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pico/time.h"
@@ -96,6 +97,8 @@
 
 
 #include "bt.h"
+#include "bt_wedge_logic.h"
+#include "panic_recorder.h"
 #include "board.h"
 #if !PL_BOARD_HAS_CYW43
 #include "bt_transport_esp32.h"
@@ -2109,6 +2112,9 @@ static void pl_a2dp_fill(void) {
 // touches it), so a plain static needs no volatile/lock, same as
 // s_starve_episode_start_us below.
 static uint64_t s_last_grant_us;
+// Bead pico-link-pvsy: 32-bit copy the thread-context report can read without
+// tearing, so grant age stays live when grants stop. 0 = none this stream.
+static volatile uint32_t s_last_grant_us32;
 
 static void pl_a2dp_send_media_packet(void) {
     // Bead pico-link-8pp1.1: measure the gap BEFORE any early return below,
@@ -2134,6 +2140,7 @@ static void pl_a2dp_send_media_packet(void) {
         }
     }
     s_last_grant_us = now_us;
+    s_last_grant_us32 = (uint32_t)now_us | 1u;
 
     s_ctx.grants++;
 
@@ -4522,6 +4529,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.fill_ema_peak_bytes = 0;
             s_ctx.max_trim_frames = 0;
             s_last_grant_us = 0;
+            s_last_grant_us32 = 0;
             s_soft_over_since_us = 0;
             pl_pcm_overflow_trim_reset(&s_overflow_trim, pl_pcm_overrun_frames());
 #ifndef PL_ENCODER_ON_CORE1
@@ -5184,6 +5192,50 @@ void pl_a2dp_debug_skip_media_ticks(uint32_t ticks) {
 #endif
 #endif
 
+// Bead pico-link-pvsy. Last wedge-poll sample, for the report line.
+static pl_bt_wedge_state_t s_wedge;
+static volatile bool s_wedge_acl, s_wedge_buf_reserved, s_wedge_can_send;
+static volatile uint32_t s_wedge_blocked_ms;
+static volatile uint32_t s_wedge_rx_at_start;
+
+void pl_a2dp_wedge_poll(uint64_t now_us) {
+    bool buf_reserved;
+    bool acl_can_send;
+    pl_bt_wedge_input_t in = {
+        .streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING,
+        .tx_queued = pl_a2dp_tx_count(),
+        .acl_present = pl_bt_acl_probe(&buf_reserved, &acl_can_send),
+        .grants = s_ctx.grants,
+        .supervision_slots = pl_bt_supervision_slots(),
+    };
+    in.buf_reserved = buf_reserved;
+    in.acl_can_send = acl_can_send;
+    bool wedged = pl_bt_wedge_step(&s_wedge, now_us, &in);
+    s_wedge_acl = in.acl_present;
+    s_wedge_buf_reserved = buf_reserved;
+    s_wedge_can_send = acl_can_send;
+    s_wedge_blocked_ms = pl_bt_wedge_blocked_ms(&s_wedge);
+    if (s_wedge.since_us == now_us) {
+        s_wedge_rx_at_start = pl_bt_rx_events();
+    }
+    if (!wedged) {
+        return;
+    }
+    char msg[160];
+    int n = snprintf(
+        msg, sizeof(msg), "buf_reserved=%d acl_can_send=%d send_req=%d tx=%lu grants=%lu rx_while_blocked=%lu sup_ms=%lu",
+        (int)buf_reserved, (int)acl_can_send, (int)s_ctx.send_requested, (unsigned long)in.tx_queued,
+        (unsigned long)in.grants, (unsigned long)(pl_bt_rx_events() - s_wedge_rx_at_start),
+        (unsigned long)pl_bt_supervision_ms(in.supervision_slots)
+    );
+    if (n < 0) {
+        n = 0;
+    } else if ((size_t)n >= sizeof(msg)) {
+        n = (int)sizeof(msg) - 1;
+    }
+    pl_panic_record_bt_wedge(s_wedge_blocked_ms, msg, (uintptr_t)n);
+}
+
 void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // Bead pico-link-pbv round 2 (C2-11): every rate the reader computes
     // from two report lines (enc_frames/s, tick rate, etc) MUST divide by
@@ -5501,13 +5553,33 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // every report window, same cumulative-since-STREAM_STARTED convention
     // as tx_depth_max/dwell_max_us above (all reset at STREAM_STARTED, see
     // that handler's comment).
+    // Bead pico-link-pvsy: the stored figures only move when a grant arrives.
+    // Fold in the still-open gap (while there is something to send) so they
+    // keep climbing through a stall. Printed values only.
+    uint32_t last_grant = s_last_grant_us32;
+    bool streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING;
+    // Read the clock after the stamp so a grant in between cannot underflow.
+    uint32_t grant_age_us = (streaming && last_grant != 0) ? time_us_32() - last_grant : 0u;
+    uint32_t open_gap_us = pl_a2dp_tx_count() > 0 ? grant_age_us : 0u;
+    uint32_t max_gap_us = s_ctx.max_grant_gap_us > open_gap_us ? s_ctx.max_grant_gap_us : open_gap_us;
     pl_log(
         "a2dp: stall_episodes=%lu max_grant_gap_us=%lu stall_gap_over_20ms=%lu stall_gap_over_50ms=%lu "
         "stall_gap_over_100ms=%lu fill_ema_peak_bytes=%lu max_trim_frames=%lu\r\n",
-        (unsigned long)s_ctx.stall_episodes, (unsigned long)s_ctx.max_grant_gap_us,
-        (unsigned long)s_ctx.stall_gap_over_20ms, (unsigned long)s_ctx.stall_gap_over_50ms,
-        (unsigned long)s_ctx.stall_gap_over_100ms, (unsigned long)s_ctx.fill_ema_peak_bytes,
-        (unsigned long)s_ctx.max_trim_frames
+        (unsigned long)(s_ctx.stall_episodes + (open_gap_us > 20000u)), (unsigned long)max_gap_us,
+        (unsigned long)(s_ctx.stall_gap_over_20ms + (open_gap_us > 20000u)),
+        (unsigned long)(s_ctx.stall_gap_over_50ms + (open_gap_us > 50000u)),
+        (unsigned long)(s_ctx.stall_gap_over_100ms + (open_gap_us > 100000u)),
+        (unsigned long)s_ctx.fill_ema_peak_bytes, (unsigned long)s_ctx.max_trim_frames
+    );
+    // grant_age_ms=-1: not streaming, or no grant yet this stream. buf/can_send/
+    // acl/blocked_ms are the last 100 ms wedge-poll sample.
+    pl_log(
+        "a2dp: path grant_age_ms=%ld buf_reserved=%d acl=%d acl_can_send=%d send_req=%d tx=%lu bt_rx=%lu "
+        "blocked_ms=%lu sup_ms=%lu\r\n",
+        (streaming && last_grant != 0) ? (long)(grant_age_us / 1000u) : -1L, (int)s_wedge_buf_reserved,
+        (int)s_wedge_acl, (int)s_wedge_can_send, (int)s_ctx.send_requested, (unsigned long)pl_a2dp_tx_count(),
+        (unsigned long)pl_bt_rx_events(), (unsigned long)s_wedge_blocked_ms,
+        (unsigned long)pl_bt_supervision_ms(pl_bt_supervision_slots())
     );
     // Bead pico-link-8pp1.1: the trim policy currently in effect (design
     // sec 5: arms need this in the log to know which one a given stretch

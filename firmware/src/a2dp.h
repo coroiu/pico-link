@@ -329,6 +329,10 @@ void pl_a2dp_set_cushion_policy(uint8_t policy_wire);
 bool pl_a2dp_voice_hold(bool hold);
 #endif
 
+// Bead pico-link-pvsy: samples the outbound path and reboots the board if it
+// is wedged (bt_wedge_logic.h). Run-loop context only; call every heartbeat.
+void pl_a2dp_wedge_poll(uint64_t now_us);
+
 #ifdef PL_DEBUG_REMOTE
 // Bead pico-link-fhf, test A (injection). One-shot: the NEXT `ticks` calls
 // to the media timer handler skip pl_a2dp_fill()'s drain entirely, so the

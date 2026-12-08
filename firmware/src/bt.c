@@ -863,6 +863,39 @@ static bool pl_bt_any_acl_up(void) {
     return false;
 }
 
+// Bead pico-link-pvsy: see bt.h.
+static volatile uint32_t s_rx_events;
+static uint16_t s_supervision_slots = HCI_LINK_SUPERVISION_TIMEOUT_DEFAULT;
+
+uint32_t pl_bt_rx_events(void) {
+    return s_rx_events;
+}
+
+uint16_t pl_bt_supervision_slots(void) {
+    return s_supervision_slots;
+}
+
+bool pl_bt_acl_probe(bool *buf_reserved, bool *acl_can_send) {
+    *buf_reserved = false;
+    *acl_can_send = false;
+#ifdef PL_DIAG_SKIP_BT
+    return false; // see pl_bt_any_acl_up
+#endif
+    *buf_reserved = hci_is_packet_buffer_reserved();
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if ((connection->state == OPEN || connection->state == SEND_DISCONNECT ||
+             connection->state == SENT_DISCONNECT) &&
+            gap_get_connection_type(connection->con_handle) == GAP_CONNECTION_ACL) {
+            *acl_can_send = hci_can_send_acl_packet_now(connection->con_handle);
+            return true;
+        }
+    }
+    return false;
+}
+
 // Bead pico-link-sfw6, design sec 2 + sec 6: the full-ACL teardown the
 // switch needs. pl_a2dp_disconnect (a2dp.c) is AVDTP-only -- it closes the
 // AVDTP signaling channel but leaves AVRCP's channel up, which keeps the
@@ -1071,7 +1104,16 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
     }
 
     uint8_t event = hci_event_packet_get_type(packet);
+    // 0x60..0xFE are BTstack's own synthesized events, not controller RX.
+    if (event < 0x60u || event == 0xFFu) {
+        s_rx_events++;
+    }
     switch (event) {
+        case HCI_EVENT_LINK_SUPERVISION_TIMEOUT_CHANGED:
+            s_supervision_slots = hci_event_link_supervision_timeout_changed_get_link_supervision_timeout(packet);
+            pl_log("BT: link supervision timeout now %u slots\r\n", (unsigned)s_supervision_slots);
+            break;
+
         case BTSTACK_EVENT_STATE:
             if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
                 pl_log("BT: HCI_STATE_WORKING -- radio up\r\n");
@@ -1198,6 +1240,10 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             bd_addr_t addr;
             reverse_bd_addr(&packet[5], addr);
             uint16_t handle = little_endian_read_16(packet, 3);
+            if (status == ERROR_CODE_SUCCESS && packet[11] == 1u) {
+                // A new ACL starts at the default until told otherwise.
+                s_supervision_slots = HCI_LINK_SUPERVISION_TIMEOUT_DEFAULT;
+            }
             pl_log(
                 "BT: HCI_EVENT_CONNECTION_COMPLETE status=0x%02x addr=%02x:%02x:%02x:%02x:%02x:%02x handle=0x%04x "
                 "link_type=%u encryption=%u\r\n",
@@ -1850,6 +1896,8 @@ static void pl_bt_wdt_heartbeat_handler(btstack_timer_source_t *ts) {
     // pl_bt_pending_service above, so it's safe to call a2dp.c's AVRCP API
     // from right here.
     pl_a2dp_avrcp_volume_service(time_us_64());
+    // Bead pico-link-pvsy: may reboot and not return.
+    pl_a2dp_wedge_poll(time_us_64());
 }
 
 void pl_bt_init(struct PlUi *ui) {
