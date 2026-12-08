@@ -26,13 +26,12 @@ use crate::dsp::store::NO_PRESET_ID;
 
 use crate::app::{VoiceCodec, VoiceState, VoiceUnavailable};
 
-use super::devices::{build_forget_confirm_screen, paired_device_label, push_repair_prompt};
+use super::devices::{build_forget_confirm_screen, paired_device_label, push_connect_wizard, push_repair_prompt};
 use super::effects::resolve_effect_name;
 use super::ldac_quality::{build_ldac_quality_picker_screen, ldac_quality_fixed_kbps, LDAC_QUALITY_ADAPTIVE};
 use super::picker::{build_picker_view_screen, PickerOption};
 use super::super::{
-    connect, disconnect, truncate_device_name, BtModel, Command, ConnectInitiator, DeviceAddr, ModelHandle, PairedDevice, PickerKind, ScreenId,
-    WizardPhase,
+    disconnect, BtModel, Command, DeviceAddr, ModelHandle, PairedDevice, PickerKind, ScreenId, WizardPhase,
 };
 
 /// A placeholder for a live value this page cannot honestly report yet --
@@ -348,8 +347,8 @@ fn build_effect_picker_screen(
 }
 
 /// Wraps [`FieldList`] to add the device page's `X` action (`drop` when
-/// connected, `link` when not, `pair` for a keyless device, which goes
-/// through the same pairing-mode prompt as the Devices list -- no confirm
+/// connected, `link` when not, `pair` for a keyless device; the last two go
+/// through the same wizard screens as the Devices list -- no confirm
 /// needed since none is destructive/irreversible) -- the same "small
 /// wrapper widget intercepts one `NavIntent` variant, delegates the rest"
 /// shape [`DevicesListView`] already uses for its own `ShortcutX`
@@ -470,7 +469,8 @@ impl Widget for DevicePageView {
                 if !device.bonded {
                     return push_repair_prompt(&device, &self.model, &self.commands, &self.wizard_phase);
                 }
-                connect(&self.model, &self.commands, self.addr, truncate_device_name(&device.name), ConnectInitiator::Device);
+                let title = paired_device_label(&device);
+                return push_connect_wizard(title, &device, &self.model, &self.commands, &self.wizard_phase);
             }
             return Action::None;
         }
@@ -533,7 +533,7 @@ mod tests {
     use embedded_graphics::prelude::RgbColor;
 
     use crate::app::test_support::{open_devices, upsert, upsert_with_quality};
-    use crate::app::{App, ConnectedCodec, Event, LinkState};
+    use crate::app::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, StoreStatus};
     use crate::input::NavIntent;
     use crate::render::FieldList;
 
@@ -648,6 +648,93 @@ mod tests {
 
         app.handle_input(vec![NavIntent::ShortcutX]);
         app.expect_connect_command_for_test(addr, "Cans");
+    }
+
+    /// X "link" pressed on a saved, disconnected device's page.
+    fn linking(width: u32) -> (App, DeviceAddr) {
+        let mut app = App::new(width, 240);
+        let addr = [11; 6];
+        app.handle_event(upsert(addr, "Cans", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        (app, addr)
+    }
+
+    fn attempt_seq(app: &App) -> u16 {
+        app.model().attempt.expect("an attempt must be in flight").seq
+    }
+
+    #[test]
+    fn x_link_shows_the_connecting_wizard_and_a_second_x_is_inert() {
+        for width in [240, 320] {
+            let (mut app, addr) = linking(width);
+            app.expect_connect_command_for_test(addr, "Cans");
+            assert_eq!(app.current_screen_title(), "Cans");
+            assert!(matches!(app.wizard_phase_for_test(), WizardPhase::Connecting { addr: a, .. } if a == addr));
+            let seq = attempt_seq(&app);
+            app.handle_input(vec![NavIntent::ShortcutX]);
+            assert_eq!(app.poll_command(), None);
+            assert_eq!(attempt_seq(&app), seq);
+        }
+    }
+
+    #[test]
+    fn x_link_failure_is_shown_retries_with_x_and_b_returns_to_the_page() {
+        let (mut app, addr) = linking(240);
+        app.poll_command();
+        let seq = attempt_seq(&app);
+        app.handle_event(Event::ConnectRetrying { attempt: 1, seq });
+        assert_eq!(app.wizard_phase_for_test(), WizardPhase::NotResponding { addr, attempt: 1 });
+        app.handle_event(Event::ConnectFailed { addr, reason: ConnectFailureReason::Timeout, seq });
+        assert_eq!(app.wizard_phase_for_test(), WizardPhase::Failed { addr, reason: ConnectFailureReason::Timeout });
+
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        assert!(matches!(app.wizard_phase_for_test(), WizardPhase::Connecting { .. }));
+        app.expect_connect_command_for_test(addr, "");
+
+        app.handle_event(Event::ConnectFailed { addr, reason: ConnectFailureReason::Timeout, seq: attempt_seq(&app) });
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.navigator.id_at(app.navigator_depth() - 1), Some(ScreenId::DevicePage(addr)));
+        assert_eq!(app.poll_command(), None, "nothing left to cancel after a failure");
+    }
+
+    #[test]
+    fn b_mid_connect_cancels_and_returns_to_the_page() {
+        let (mut app, addr) = linking(320);
+        app.poll_command();
+        let seq = attempt_seq(&app);
+        app.handle_input(vec![NavIntent::Back]);
+        assert_eq!(app.poll_command(), Some(Command::CancelConnect { addr, seq }));
+        assert!(app.model().attempt.is_none());
+        assert_eq!(app.navigator.id_at(app.navigator_depth() - 1), Some(ScreenId::DevicePage(addr)));
+    }
+
+    #[test]
+    fn x_link_success_shows_connected_then_auto_dismisses_home() {
+        let (mut app, addr) = linking(240);
+        let seq = attempt_seq(&app);
+        app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq });
+        assert_eq!(app.wizard_phase_for_test(), WizardPhase::Succeeded { degraded: false });
+        app.handle_event(Event::WizardAutoDismiss);
+        assert!(app.is_at_home_root());
+    }
+
+    #[test]
+    fn x_link_takes_over_from_an_auto_reconnect_to_another_device() {
+        let mut app = App::new(240, 240);
+        let (wanted, other) = ([12; 6], [13; 6]);
+        app.handle_event(upsert(wanted, "Cans", 1));
+        app.handle_event(upsert(other, "Buds", 2));
+        app.handle_event(Event::StoreLoaded { status: StoreStatus::Loaded });
+        app.poll_command();
+        let stale = attempt_seq(&app);
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::Down, NavIntent::ShortcutY]);
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        app.expect_connect_command_for_test(wanted, "Cans");
+        app.handle_event(Event::ConnectFailed { addr: other, reason: ConnectFailureReason::Timeout, seq: stale });
+        assert!(matches!(app.wizard_phase_for_test(), WizardPhase::Connecting { addr: a, .. } if a == wanted));
     }
 
     #[test]

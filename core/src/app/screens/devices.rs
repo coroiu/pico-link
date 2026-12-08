@@ -13,7 +13,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::render::theme::palette;
-use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled};
+use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled, WIZARD_TITLE};
 use crate::render::{
     Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, FrameBuffer565, ListItem, ListItemKey, MenuItem, PaintKey, RenderCtx, Screen,
     Verb, VerticalList, Widget,
@@ -157,15 +157,8 @@ pub(crate) fn build_devices_screen(
                 // Keyless: no connect yet -- ask for pairing mode first.
                 return push_repair_prompt(&device, &model_for_activate, &commands_for_activate, &wizard_phase_for_activate);
             }
-            // A on any other paired row: switch to it, reusing the
-            // wizard -- `Command::Connect` + pushing straight into
-            // `Connecting`, no new phase.
-            connect(&model_for_activate, &commands_for_activate, device.addr, truncate_device_name(&device.name), ConnectInitiator::Device);
-            *wizard_phase_for_activate.borrow_mut() = WizardPhase::connecting_pending(device.addr, ConnectStep::Connecting);
-            let phase = Rc::clone(&wizard_phase_for_activate);
-            let model = Rc::clone(&model_for_activate);
-            let commands = Rc::clone(&commands_for_activate);
-            Action::PushView(Box::new(move || build_wizard_screen(phase, model, commands)))
+            // A on any other paired row: switch to it.
+            push_connect_wizard(WIZARD_TITLE, &device, &model_for_activate, &commands_for_activate, &wizard_phase_for_activate)
         })
         .with_selected_identity(prev_key, prev_index);
     let list = if let Some(top) = prev_scroll_top { list.with_scroll_top(top) } else { list };
@@ -202,6 +195,25 @@ fn push_device_page(
         // harmless fallback rather than a panic if it ever is.
         build_device_page_screen(&model, addr, &presets, &commands, &wizard_phase).unwrap_or_else(|| Screen::new(fallback_title, vec![]))
     }))
+}
+
+/// Connects to a bonded saved device and pushes the wizard straight into
+/// `Connecting`, which owns progress, failure, retry and B-cancel. Shared by
+/// A on a Devices row and X on a device page.
+pub(in crate::app) fn push_connect_wizard(
+    title: impl Into<String>,
+    device: &PairedDevice,
+    model: &ModelHandle,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: &Rc<RefCell<WizardPhase>>,
+) -> Action {
+    connect(model, commands, device.addr, truncate_device_name(&device.name), ConnectInitiator::Device);
+    *wizard_phase.borrow_mut() = WizardPhase::connecting_pending(device.addr, ConnectStep::Connecting);
+    let title = title.into();
+    let phase = Rc::clone(wizard_phase);
+    let model = Rc::clone(model);
+    let commands = Rc::clone(commands);
+    Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)))
 }
 
 /// Pushes the "put in pairing mode" prompt for a keyless device (see
