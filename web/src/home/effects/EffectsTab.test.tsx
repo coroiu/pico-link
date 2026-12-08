@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Session } from "../../session/session";
 import { LibraryController } from "../../session/library";
@@ -346,6 +346,15 @@ describe("EffectsTab initial selection", () => {
     fireEvent.change(screen.getByTestId("effect-name-input"), { target: { value: "Cozy" } });
     update(cans(2));
     expect(name()).toBe("Cozy");
+  });
+
+  it("moves off a deleted effect even before the library is refreshed", async () => {
+    const { controller } = await open(cans(2));
+    const deleted = vi.spyOn(controller, "deleteEffect");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(name()).toBe("Warm"));
+    expect(deleted).toHaveBeenCalledWith(2, 1);
   });
 
   it("stays on the open effect when the user reassigns the headphone", async () => {

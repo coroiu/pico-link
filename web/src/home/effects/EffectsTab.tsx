@@ -106,9 +106,12 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   const [pasteText, setPasteText] = React.useState("");
 
   const connectedDevice = devices.find((d) => d.addr === connectedAddr) ?? devices.find((d) => d.connected) ?? null;
+  // A delete does not refresh the library, so the snapshot may still list it.
+  const [deletedId, setDeletedId] = React.useState<number | null>(null);
+  const selectable = effects.filter((e) => e.id !== deletedId);
   // The connected headphone's effect, unless it is Off or no longer exists.
-  const activeEffectId = effects.find((e) => e.id === connectedDevice?.presetId)?.id;
-  const firstEffectId = effects[0]?.id;
+  const activeEffectId = selectable.find((e) => e.id === connectedDevice?.presetId)?.id;
+  const firstEffectId = selectable[0]?.id;
 
   // Auto-select: the active effect, else the first. Until the user touches the
   // tab the selection is provisional and follows the active effect, which may
@@ -334,6 +337,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
     const effect = effects.find((e) => e.id === selectedId);
     const outcome = await library.deleteEffect(selectedId, effect?.persistedSeq ?? 0);
     if (outcome.kind === "done") {
+      setDeletedId(selectedId);
       setSelectedId(null);
       setIsNew(false);
       setDraft(null);
