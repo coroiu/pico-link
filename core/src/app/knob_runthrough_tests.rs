@@ -232,8 +232,9 @@ fn every_settings_row_changes() {
     move_to(&mut app, 5);
     press(&mut app, &[Select]);
     assert_eq!(app.current_screen_title(), "Now playing");
-    // HOME ROW, IDLE VIEW, VIEW STYLE, ALBUM ART, LEVEL METER cycle on a press.
-    for row in [0, 1, 2, 4, 5] {
+    // HOME ROW, IDLE VIEW, VIEW STYLE, ALBUM ART, LEVEL METER, STATUS BAR
+    // cycle on a press.
+    for row in [0, 1, 2, 4, 5, 6] {
         move_to(&mut app, row);
         let before = observe(&mut app).0;
         press(&mut app, &[Select]);

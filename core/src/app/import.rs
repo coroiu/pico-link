@@ -364,7 +364,7 @@ mod tests {
     }
 
     fn np(home_block: bool) -> NowPlayingSettings {
-        NowPlayingSettings { home_block, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P50, album_art: false, level_meter: false }
+        NowPlayingSettings { home_block, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P50, album_art: false, level_meter: false, status_bar: false }
     }
 
     fn settings_a() -> ImportSettingsState {

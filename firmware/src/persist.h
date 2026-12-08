@@ -375,15 +375,15 @@ void pl_persist_execute_pending_abr_floor_write(void);
 
 // Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group as one
 // packed byte (pico_link_core::NowPlayingSettings::to_wire), plus PL:S:6,
-// the view brightness percent, and PL:S:7, the level meter flag (0 = never
-// written, for both) -- same
+// the view brightness percent, PL:S:7, the level meter flag, and PL:S:8, the
+// status bar flag (0 = never written, for all three) -- same
 // contract as pl_persist_boot_abr_floor / _request_ / _execute_pending_
 // above. Returns false (leaving *packed untouched) if never written or
 // invalid; main.c then leaves core on its defaults. The write is
 // user-initiated and deliberately NOT gated on streaming: it may stall audio
 // briefly and that is accepted, never deferred.
-bool pl_persist_boot_np_settings(uint8_t *packed, uint8_t *view_percent, uint8_t *level_meter);
-void pl_persist_request_np_settings(uint8_t packed, uint8_t view_percent, uint8_t level_meter);
+bool pl_persist_boot_np_settings(uint8_t *packed, uint8_t *view_percent, uint8_t *level_meter, uint8_t *status_bar);
+void pl_persist_request_np_settings(uint8_t packed, uint8_t view_percent, uint8_t level_meter, uint8_t status_bar);
 void pl_persist_execute_pending_np_settings_write(void);
 
 // Bead pico-link-3eic: same three-call shape for PL:S:5, the global screen
@@ -574,6 +574,9 @@ typedef enum {
 // has no room for. Written together with PL:S:4. A new record: no schema
 // bump, absent means core's default (Off).
 #define PL_PERSIST_INDEX_NP_LEVEL_METER 7u
+// Bead pico-link-24wp.26.6: PL:S:8, the idle views' status bar flag, stored
+// opaque like PL:S:7.
+#define PL_PERSIST_INDEX_NP_STATUS_BAR 8u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

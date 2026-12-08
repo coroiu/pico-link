@@ -547,11 +547,17 @@ impl HomeView {
     /// as it did before the scan started (design section 1.1: the whole
     /// point is that the glyph must never demote on a scan).
     fn resolved_link_glyph(&self) -> LinkGlyph {
-        match (self.link_state, self.connecting, self.discovering) {
-            (LinkState::Connected, _, _) => LinkGlyph::Live,
-            (_, true, _) | (_, _, true) => LinkGlyph::Busy,
-            (LinkState::Idle, false, false) => LinkGlyph::Idle,
-        }
+        resolve_link_glyph(self.link_state, self.connecting, self.discovering)
+    }
+}
+
+/// The one glyph the status bar draws for these three axes (the idle views'
+/// bar resolves it the same way).
+pub(crate) fn resolve_link_glyph(link: LinkState, connecting: bool, discovering: bool) -> LinkGlyph {
+    match (link, connecting, discovering) {
+        (LinkState::Connected, _, _) => LinkGlyph::Live,
+        (_, true, _) | (_, _, true) => LinkGlyph::Busy,
+        (LinkState::Idle, false, false) => LinkGlyph::Idle,
     }
 }
 

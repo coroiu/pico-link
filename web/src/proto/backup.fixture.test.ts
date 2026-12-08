@@ -52,8 +52,8 @@ function toGolden(img: BackupImage): Golden {
 }
 
 describe("fixtures/backup vs proto/backup.ts", () => {
-  it("found all seven fixtures", () => {
-    expect(names).toHaveLength(7);
+  it("found all eight fixtures", () => {
+    expect(names).toHaveLength(8);
   });
 
   for (const name of names) {

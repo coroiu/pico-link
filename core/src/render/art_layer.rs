@@ -128,15 +128,16 @@ impl Keep {
 pub(crate) enum KeepProfile {
     /// Split: the tile is never darkened.
     Full,
-    /// Cover: text band with soft edge; `dim` halves the art above it (paused).
-    Cover { dim: bool, band_top: u32 },
+    /// Cover: text band with soft edge; `dim` halves the art above it
+    /// (paused). `top_band` darkens the status bar's rows the same way.
+    Cover { dim: bool, band_top: u32, top_band: bool },
 }
 
 impl KeepProfile {
     fn keep(self, panel_y: u32) -> Keep {
         match self {
             Self::Full => Keep::All,
-            Self::Cover { dim, band_top } => cover_keep(panel_y, band_top, dim),
+            Self::Cover { dim, band_top, top_band } => cover_keep(panel_y, band_top, dim, top_band),
         }
     }
 }
@@ -401,7 +402,7 @@ mod tests {
     const N: usize = (W * H) as usize;
 
     fn cover(dim: bool) -> ArtPlacement {
-        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP } }
+        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP, top_band: false } }
     }
 
     fn layer(placement: ArtPlacement, pixels: ArtPixels<'_>) -> ArtLayer<'_> {

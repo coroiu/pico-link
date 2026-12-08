@@ -126,7 +126,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 },
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
-        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false },
+        np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false, status_bar: false },
         brightness: ScreenBrightness::P50,
         presets,
         paired,
@@ -340,6 +340,31 @@ fn the_level_meter_travels_as_a_third_np_byte_only_when_on() {
     let on = encode_backup(&src);
     assert_eq!(on.len(), off.len() + 1);
     assert_eq!(decode_backup(&on).unwrap().np, Some(src.np));
+}
+
+#[test]
+fn the_status_bar_travels_as_a_fourth_np_byte_only_when_on() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    let off = encode_backup(&src);
+    assert!(!decode_backup(&off).unwrap().np.unwrap().status_bar);
+    for (level_meter, longer) in [(false, 2), (true, 2)] {
+        src.np.level_meter = level_meter;
+        src.np.status_bar = true;
+        let on = encode_backup(&src);
+        assert_eq!(on.len(), off.len() + longer, "meter {level_meter}");
+        assert_eq!(decode_backup(&on).unwrap().np, Some(src.np), "meter {level_meter}");
+    }
+}
+
+/// Both flags beside the packed byte, for decoders that read only the byte.
+#[test]
+fn emit_backup_np_flags() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    src.np.level_meter = true;
+    src.np.status_bar = true;
+    emit("backup-np-flags", &encode_backup(&src));
 }
 
 #[test]

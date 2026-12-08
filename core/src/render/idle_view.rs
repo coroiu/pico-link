@@ -9,7 +9,8 @@
 //! still names it). The renderer never keeps the slice across frames.
 //!
 //! No title bar and no button rail: every input only wakes (D3). The art
-//! layouts can carry a stereo level meter with a paint key of its own. Two paint
+//! layouts can carry a stereo level meter, and every layout a status bar
+//! ([`IdleBar`]), each with a paint key of its own. Two paint
 //! keys, folding only what is drawn: the **static** key (title, artist, MUTED,
 //! playing colour, panel size) repaints the whole panel; the **progress** key
 //! (state glyph, bar pixel, displayed `m:ss` strings) repaints only the bottom
@@ -29,6 +30,7 @@ use super::art_field::ArtField;
 use super::art_layer::ArtPixels;
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
+use super::idle_bar::IdleBar;
 use crate::render::damage::Damage;
 use super::paint_key::PaintKey;
 use super::theme::{font, palette};
@@ -51,6 +53,7 @@ const SEED_STATIC: u64 = 71;
 pub(super) const SEED_ART: u64 = 73;
 pub(super) const SEED_BAND: u64 = 74;
 const SEED_PROGRESS: u64 = 72;
+const SEED_NO_BAR: u64 = 79;
 
 /// Which composition the view uses (VIEW STYLE, or Text when ALBUM ART is Off
 /// or the board cannot hold art).
@@ -97,14 +100,15 @@ pub enum LevelMeter {
 }
 
 /// The paint keys (design 3.2): art (full repaint), band (text rows),
-/// progress (bar and times only), meter (its rows only). Each folds only what
-/// its region draws.
+/// progress (bar and times only), meter (its rows only), bar (the status
+/// bar's rows only). Each folds only what its region draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleKeys {
     pub art: PaintKey,
     pub band: PaintKey,
     pub progress: PaintKey,
     pub meter: PaintKey,
+    pub bar: PaintKey,
 }
 
 /// Everything the view draws, already sanitised by the now-playing model.
@@ -126,6 +130,9 @@ pub struct IdleViewContent {
     pub art666: bool,
     /// Drawn by the Cover and Split layouts.
     pub meter: LevelMeter,
+    /// `None` with STATUS BAR Off. When present it is the only mute
+    /// indicator.
+    pub bar: Option<IdleBar>,
 }
 
 fn band_top(h: u32) -> i32 {
@@ -178,6 +185,16 @@ impl IdleViewContent {
         Some(1000 - pos % 1000)
     }
 
+    /// Whether the layout draws its own MUTED label.
+    pub(super) fn shows_muted_label(&self) -> bool {
+        self.muted && self.bar.is_none()
+    }
+
+    /// Folds what the status bar draws; constant with no bar.
+    pub(super) fn bar_key(&self) -> PaintKey {
+        self.bar.as_ref().map_or(PaintKey::of(SEED_NO_BAR), IdleBar::key)
+    }
+
     #[must_use]
     pub fn static_key(&self, w: u32, h: u32) -> PaintKey {
         PaintKey::of(SEED_STATIC)
@@ -185,7 +202,7 @@ impl IdleViewContent {
             .fold(u64::from(h))
             .fold_str(&self.title)
             .fold_opt_str(self.artist.as_deref())
-            .fold(u64::from(self.muted))
+            .fold(u64::from(self.shows_muted_label()))
             .fold(u64::from(self.playing))
     }
 
@@ -205,10 +222,11 @@ impl IdleViewContent {
     pub fn keys<'a>(&self, w: u32, h: u32, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> IdleKeys {
         match self.layout {
             IdleLayout::Text => IdleKeys {
-                art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)),
+                art: PaintKey::of(SEED_ART).fold(0).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(self.bar.is_some())),
                 band: self.static_key(w, h),
                 progress: self.progress_key(w, h),
                 meter: self.meter_key(),
+                bar: self.bar_key(),
             },
             IdleLayout::Cover | IdleLayout::Split => self.art_keys(w, h, art, field),
         }
@@ -253,10 +271,17 @@ impl IdleViewContent {
                 if p.meter != keys.meter {
                     damage.push(self.render_meter_rows(fb, art, field)?);
                 }
+                if p.bar != keys.bar {
+                    damage.push(self.render_bar_rows(fb, art, field)?);
+                }
                 damage
             }
             Some(p) if p.art == keys.art && self.layout == IdleLayout::Cover => {
-                self.render_cover_band(fb, art)?.into()
+                let mut damage = Damage::from(self.render_cover_band(fb, art)?);
+                if p.bar != keys.bar {
+                    damage.push(self.render_bar_rows(fb, art, None)?);
+                }
+                damage
             }
             _ => {
                 match self.layout {
@@ -286,15 +311,20 @@ impl IdleViewContent {
         let (w, h) = (fb.width(), fb.height());
         Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
         let budget = w.saturating_sub(2 * MARGIN as u32);
-        let (label, label_color) = if self.muted { ("MUTED", palette::STATUS_WARNING) } else { ("NOW PLAYING", palette::TEXT_SECONDARY) };
-        let _ = font::label().render_aligned(
-            label,
-            Point::new(MARGIN, LABEL_TOP),
-            VerticalPosition::Top,
-            HorizontalAlignment::Left,
-            FontColor::Transparent(label_color),
-            fb,
-        );
+        // The status bar replaces the label.
+        if self.bar.is_some() {
+            self.bar_body(fb, false)?;
+        } else {
+            let (label, label_color) = if self.muted { ("MUTED", palette::STATUS_WARNING) } else { ("NOW PLAYING", palette::TEXT_SECONDARY) };
+            let _ = font::label().render_aligned(
+                label,
+                Point::new(MARGIN, LABEL_TOP),
+                VerticalPosition::Top,
+                HorizontalAlignment::Left,
+                FontColor::Transparent(label_color),
+                fb,
+            );
+        }
         let title_font = font::name();
         let title_color = if self.playing { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
         let pitch = line_pitch(&title_font);
@@ -428,7 +458,7 @@ mod tests {
     use super::*;
 
     fn content(playing: bool, pos: Option<(u32, u32)>) -> IdleViewContent {
-        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false, meter: LevelMeter::Off }
+        IdleViewContent { layout: IdleLayout::Text, track_id: 1, title: "Everything In Its Right Place".into(), artist: Some("Radiohead".into()), playing, muted: false, progress: pos, art666: false, meter: LevelMeter::Off, bar: None }
     }
 
     #[test]

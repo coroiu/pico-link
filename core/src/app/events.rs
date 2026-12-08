@@ -549,7 +549,7 @@ pub enum Event {
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].
-    NowPlayingSettingsLoaded { packed: u8, view_percent: u8, level_meter: u8 },
+    NowPlayingSettingsLoaded { packed: u8, view_percent: u8, level_meter: u8, status_bar: u8 },
     /// The persisted global screen brightness (percent byte), decoded by
     /// [`crate::power::ScreenBrightness::from_wire`].
     ScreenBrightnessLoaded { percent: u8 },

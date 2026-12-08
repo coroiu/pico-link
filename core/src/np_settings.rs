@@ -1,10 +1,10 @@
 //! The NOW PLAYING settings (bead `pico-link-24wp.23`, design
 //! `.planning/design/2026-12-06-now-playing-ui.md` section 4): HOME BLOCK,
-//! IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT, ALBUM ART and LEVEL METER.
+//! IDLE VIEW delay, VIEW STYLE, VIEW BRIGHT, ALBUM ART, LEVEL METER and STATUS BAR.
 //!
 //! Persisted as one packed byte (`to_wire`/`from_wire`) plus the view
-//! brightness percent and the level meter flag beside it (the byte has no
-//! spare bits); C never parses any of them. Every field falls back to its own default for a value
+//! brightness percent, the level meter flag and the status bar flag beside it
+//! (the byte has no spare bits); C never parses any of them. Every field falls back to its own default for a value
 //! it does not recognise, independently of the others.
 
 use core::time::Duration;
@@ -205,11 +205,14 @@ pub struct NowPlayingSettings {
     /// The Cover view's stereo level meter (bead `pico-link-3ij0`). Not in
     /// the packed byte: see [`Self::with_level_meter`].
     pub level_meter: bool,
+    /// The idle views' 20-row status bar (bead `pico-link-24wp.26.6`). Not
+    /// in the packed byte: see [`Self::with_status_bar`].
+    pub status_bar: bool,
 }
 
 impl Default for NowPlayingSettings {
     fn default() -> Self {
-        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true, level_meter: false }
+        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true, level_meter: false, status_bar: false }
     }
 }
 
@@ -237,6 +240,7 @@ impl NowPlayingSettings {
             bright: ViewBright::from_bits(byte >> 3),
             idle_view: IdleViewDelay::from_bits(byte >> 5),
             level_meter: false,
+            status_bar: false,
         }
     }
 
@@ -245,6 +249,14 @@ impl NowPlayingSettings {
     #[must_use]
     pub const fn with_level_meter(mut self, flag: u8) -> Self {
         self.level_meter = flag == 1;
+        self
+    }
+
+    /// The status bar flag stored beside the packed byte, read like
+    /// [`Self::with_level_meter`].
+    #[must_use]
+    pub const fn with_status_bar(mut self, flag: u8) -> Self {
+        self.status_bar = flag == 1;
         self
     }
 
@@ -270,7 +282,7 @@ mod tests {
     #[test]
     fn defaults_match_the_design() {
         let d = NowPlayingSettings::default();
-        assert!(d.home_block && d.album_art && !d.level_meter);
+        assert!(d.home_block && d.album_art && !d.level_meter && !d.status_bar);
         assert_eq!(d.idle_view, IdleViewDelay::Sec30);
         assert_eq!(d.style, ViewStyle::Cover);
         assert_eq!(d.bright.permille(), 300);
@@ -284,9 +296,11 @@ mod tests {
                     for home_block in [false, true] {
                         for album_art in [false, true] {
                             for level_meter in [false, true] {
-                                let s = NowPlayingSettings { home_block, idle_view, style, bright, album_art, level_meter };
+                                // The two flags beside the byte are independent.
+                                let status_bar = !level_meter ^ home_block;
+                                let s = NowPlayingSettings { home_block, idle_view, style, bright, album_art, level_meter, status_bar };
                                 let loaded = NowPlayingSettings::from_wire(s.to_wire()).with_view_percent(s.bright.percent());
-                                assert_eq!(loaded.with_level_meter(u8::from(level_meter)), s);
+                                assert_eq!(loaded.with_level_meter(u8::from(level_meter)).with_status_bar(u8::from(status_bar)), s);
                             }
                         }
                     }

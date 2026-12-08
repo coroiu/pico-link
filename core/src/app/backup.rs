@@ -163,10 +163,13 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     push_setting(&mut settings, KEY_DISPLAY, &d);
     push_setting(&mut settings, KEY_CUSHION, &[src.cushion.to_wire()]);
     push_setting(&mut settings, KEY_ABR_FLOOR, &[src.abr_floor.to_wire()]);
-    // The level meter byte is only written when On, so a default image is
-    // unchanged and absent reads back as Off.
-    let np = [src.np.to_wire(), src.np.bright.percent(), 1];
-    push_setting(&mut settings, KEY_NP_SETTINGS, &np[..if src.np.level_meter { 3 } else { 2 }]);
+    // The flag bytes (level meter, then status bar) are only written as far
+    // as the last one that is On, so a default image is unchanged and absent
+    // reads back as Off. One byte each: firmware that predates a flag still
+    // reads the ones it knows.
+    let np = [src.np.to_wire(), src.np.bright.percent(), u8::from(src.np.level_meter), u8::from(src.np.status_bar)];
+    let np_len = if src.np.status_bar { 4 } else if src.np.level_meter { 3 } else { 2 };
+    push_setting(&mut settings, KEY_NP_SETTINGS, &np[..np_len]);
     push_setting(&mut settings, KEY_BRIGHTNESS, &[src.brightness.to_wire()]);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
@@ -383,9 +386,11 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 if n.to_wire() != v {
                     return Err(BackupError::InvalidSetting(key));
                 }
-                // The second byte (exact view brightness) is absent from older
-                // images, the third (level meter) from older and Off ones.
-                img.np = Some(n.with_view_percent(value.get(1).copied().unwrap_or(0)).with_level_meter(value.get(2).copied().unwrap_or(0)));
+                // Beside the packed byte: exact view brightness, level meter,
+                // status bar. Each is absent from older images, the flags
+                // from Off ones too.
+                let beside = |i: usize| value.get(i).copied().unwrap_or(0);
+                img.np = Some(n.with_view_percent(beside(1)).with_level_meter(beside(2)).with_status_bar(beside(3)));
             }
             KEY_BRIGHTNESS => {
                 let v = *value.first().ok_or(BackupError::Malformed)?;

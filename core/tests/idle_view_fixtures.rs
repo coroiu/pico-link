@@ -17,7 +17,8 @@ use std::path::Path;
 use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
 use pico_link_core::render::art_layer::{ArtPixels, ART_KEY};
 use pico_link_core::render::idle_view::IdleArt;
-use pico_link_core::{App, Event, NavIntent, NowPlayingSettings, ViewStyle};
+use pico_link_core::{App, ConnectedCodec, Event, LinkState, NavIntent, NowPlayingSettings, ViewStyle};
+use pico_link_core::app::{VoiceCodec, VoiceState};
 
 /// A synthetic album: a diagonal colour wash, concentric rings, and (when
 /// `light`) a pale lower third with dark bars standing in for cover lettering,
@@ -137,6 +138,55 @@ fn generate_split_meter(out_dir: &Path, w: u32, h: u32) {
     save(&mut view(3), Some(art(&split, side, side)), SPLIT_METER_NAMES[3]);
 }
 
+/// STATUS BAR On (bead pico-link-24wp.26.6): every layout, with and without
+/// art, the meter, 18-bit, muted with the MIC chip live.
+const BAR_NAMES: [&str; 8] =
+    ["bar_cover", "bar_cover_666", "bar_cover_none", "bar_split", "bar_split_meter_666", "bar_split_none", "bar_text", "bar_cover_muted_mic"];
+
+/// `app` with a connected LDAC link, a volume, a battery and STATUS BAR On.
+fn with_bar(mut app: App, style: ViewStyle, level_meter: bool) -> App {
+    let addr = [7; 6];
+    app.handle_event(Event::LinkStateChanged(LinkState::Connected));
+    app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: 0 });
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: "LDAC".into(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
+    app.handle_event(Event::BatteryChanged { percent: Some(70) });
+    app.on_volume_changed(79, false, pico_link_core::VolumeSource::Host);
+    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, status_bar: true, ..NowPlayingSettings::default() });
+    if level_meter {
+        app.handle_event(Event::LevelsChanged { peak_l: 170, peak_r: 140, rms_l: 170, rms_r: 140 });
+    }
+    app
+}
+
+fn generate_bar(out_dir: &Path, w: u32, h: u32) {
+    let (cw, ch) = (u16::try_from(w).unwrap(), u16::try_from(h).unwrap());
+    let cover = fixture_art(w, h, true);
+    let view = |style, meter| with_bar(art_app(w, h, style, 2, false), style, meter);
+    let save = |app: &mut App, a: Option<IdleArt<'_>>, name: &str| home_fixtures::save_zoomed_png_with_art(app, a, out_dir, name);
+    save(&mut view(ViewStyle::Cover, false), Some(art(&cover, cw, ch)), BAR_NAMES[0]);
+    let mut app = view(ViewStyle::Cover, false);
+    app.set_panel_art666(true);
+    save_666(&mut app, cw, ch, out_dir, BAR_NAMES[1]);
+    save(&mut view(ViewStyle::Cover, false), None, BAR_NAMES[2]);
+    let side = |app: &App| app.idle_art_wanted().unwrap().w;
+    let mut app = view(ViewStyle::Split, false);
+    let s = side(&app);
+    let split = fixture_art(u32::from(s), u32::from(s), false);
+    save(&mut app, Some(art(&split, s, s)), BAR_NAMES[3]);
+    let mut app = view(ViewStyle::Split, true);
+    app.set_panel_art666(true);
+    let s = side(&app);
+    save_666(&mut app, s, s, out_dir, BAR_NAMES[4]);
+    save(&mut view(ViewStyle::Split, false), None, BAR_NAMES[5]);
+    let mut app = view(ViewStyle::Cover, false);
+    app.set_np_art_capable(false);
+    save(&mut app, None, BAR_NAMES[6]);
+    let mut app = view(ViewStyle::Cover, false);
+    app.on_volume_changed(79, true, pico_link_core::VolumeSource::Host);
+    app.handle_event(Event::VoiceStateChanged(VoiceState::On(VoiceCodec::Msbc)));
+    save(&mut app, Some(art(&cover, cw, ch)), BAR_NAMES[7]);
+}
+
 const ART666_NAMES: [&str; 2] = ["cover_art_666", "split_art_666"];
 const NAMES: [&str; 5] = ["idle_playing", "idle_paused", "idle_no_title", "idle_muted", "settings_now_playing"];
 /// Art goldens (bead pico-link-24wp.24). Fixture art is synthetic and
@@ -207,6 +257,7 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     generate_art666(out_dir, w, h);
     generate_meter(out_dir, w, h);
     generate_split_meter(out_dir, w, h);
+    generate_bar(out_dir, w, h);
 }
 
 /// The composed 18-bit panel output from 888 art.
@@ -245,7 +296,7 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     for (w, h, sub) in home_fixtures::PANELS {
         let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
         generate(&fresh_dir, w, h);
-        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).chain(&METER_NAMES).chain(&SPLIT_METER_NAMES).copied() {
+        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).chain(&METER_NAMES).chain(&SPLIT_METER_NAMES).chain(&BAR_NAMES).copied() {
             let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
             let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
             if committed.ok().as_deref() != Some(fresh.as_slice()) {

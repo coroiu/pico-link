@@ -1526,8 +1526,8 @@ impl App {
             IdleLayout::Text => None,
             IdleLayout::Cover => Some(ArtWanted { w, h }),
             IdleLayout::Split => {
-                let meter = self.now_playing_settings().level_meter;
-                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), false, meter).tile.size;
+                let np = self.now_playing_settings();
+                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), np.status_bar, np.level_meter).tile.size;
                 Some(ArtWanted { w: u16::try_from(tile.width).ok()?, h: u16::try_from(tile.height).ok()? })
             }
         }
@@ -1580,6 +1580,7 @@ impl App {
             progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
             art666: self.panel_art666,
             meter: self.idle_level_meter(now, playing).0,
+            bar: self.now_playing_settings().status_bar.then(|| idle_bar_of(&model)),
         })
     }
 
@@ -1636,6 +1637,30 @@ impl App {
     }
 }
 
+/// The idle views' status bar as the model stands: Home's elements, with the
+/// codec readout where Home has its title.
+fn idle_bar_of(model: &model::BtModel) -> crate::render::idle_bar::IdleBar {
+    use crate::render::widget::{BatteryChrome, VolumeChrome};
+    // In voice mode the link is mSBC/CVSD whatever A2DP last negotiated.
+    let readout = match model.voice {
+        VoiceState::On(codec) => Some(alloc::string::String::from(codec.word())),
+        _ => model.connected_codec.as_ref().map(|c| {
+            if c.word == "LDAC" {
+                alloc::format!("LDAC {}", model.ldac_live_kbps.unwrap_or(c.nominal_bitrate_bps / 1000))
+            } else {
+                c.word.clone()
+            }
+        }),
+    };
+    crate::render::idle_bar::IdleBar {
+        readout,
+        volume: model.volume.map(|v| VolumeChrome { percent: v.percent(), muted: v.muted }),
+        battery: model.battery.map(BatteryChrome::from_percent),
+        link: Some(crate::render::home::resolve_link_glyph(model.link_state, model.connecting, model.discovering)),
+        mic_live: model.voice.mic_live(),
+    }
+}
+
 /// The result of one [`App::render`] call: the framebuffer that was drawn
 /// into, plus what the damage pass actually painted this frame -- empty on a
 /// frame that changed nothing on screen.
@@ -1666,6 +1691,9 @@ mod invariants;
 
 #[cfg(test)]
 mod idle_meter_tests;
+
+#[cfg(test)]
+mod idle_bar_tests;
 
 #[cfg(test)]
 mod tests;

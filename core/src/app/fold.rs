@@ -59,9 +59,9 @@ impl App {
             Event::ScreenBrightnessLoaded { percent } => {
                 self.set_screen_brightness(crate::power::ScreenBrightness::from_wire(percent));
             }
-            Event::NowPlayingSettingsLoaded { packed, view_percent, level_meter } => {
+            Event::NowPlayingSettingsLoaded { packed, view_percent, level_meter, status_bar } => {
                 let settings = crate::np_settings::NowPlayingSettings::from_wire(packed).with_view_percent(view_percent);
-                self.set_now_playing_settings(settings.with_level_meter(level_meter));
+                self.set_now_playing_settings(settings.with_level_meter(level_meter).with_status_bar(status_bar));
             }
             Event::PresetLoaded { id, blob } => self.on_preset_loaded(id, &blob),
             Event::PresetDeleted { id } => self.on_preset_deleted(id),

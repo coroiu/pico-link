@@ -2159,9 +2159,10 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             uint8_t packed = command.payload.now_playing_settings.packed;
             uint8_t view_percent = command.payload.now_playing_settings.view_percent;
             uint8_t level_meter = command.payload.now_playing_settings.level_meter;
-            pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x view=%u meter=%u\r\n", (unsigned)packed,
-                   (unsigned)view_percent, (unsigned)level_meter);
-            pl_persist_request_np_settings(packed, view_percent, level_meter);
+            uint8_t status_bar = command.payload.now_playing_settings.status_bar;
+            pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x view=%u meter=%u bar=%u\r\n", (unsigned)packed,
+                   (unsigned)view_percent, (unsigned)level_meter, (unsigned)status_bar);
+            pl_persist_request_np_settings(packed, view_percent, level_meter, status_bar);
             pl_np_itf_note_settings(packed); // iface-7 wants_metadata flag; applied in the superloop
             break;
         }

@@ -10,6 +10,9 @@
 //! as wide as it. Behind it all, while the tile shows an image, is that
 //! image's blurred field ([`ArtField`]), whose unlit colour the meter and
 //! progress track take.
+//! With STATUS BAR On an [`IdleBar`](super::idle_bar::IdleBar) sits on rows
+//! 0..20: Cover darkens those rows with a soft edge like its band's, Split
+//! shows them as plain field.
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
@@ -41,6 +44,7 @@ use super::art_field::ArtField;
 use super::art_layer::{ArtLayer, ArtPlacement, Keep, KeepProfile, ART_KEY};
 use super::framebuffer::FrameBuffer565;
 use super::hero::truncate_to_width;
+use super::idle_bar::{bar_rect, plain_background, IDLE_BAR_ROWS};
 use super::idle_view::{
     bar_width, line_pitch, width_of, wrap, IdleArt, IdleKeys, IdleLayout, IdleViewContent, LevelMeter, BAR_HEIGHT, BAR_X, MARGIN, SEED_ART,
     SEED_BAND,
@@ -68,8 +72,9 @@ const COVER_PROGRESS_TOP: u32 = 211;
 const COVER_PROGRESS_ROWS: u32 = 23;
 const COVER_BAR_Y: i32 = 215;
 const COVER_TIMES_Y: i32 = 221;
-/// Rows of the idle status bar; its ink starts on row 4.
-const SPLIT_STATUS_BAR_ROWS: u32 = 20;
+/// Cover's soft edge under the status bar: rows of 1/4 keep, then of 1/2.
+const TOP_EDGE_QUARTER_ROWS: u32 = 3;
+const TOP_EDGE_HALF_ROWS: u32 = 3;
 /// Rows of the 240 face's one-row progress: glyph, elapsed, bar, remaining.
 const INLINE_PROGRESS_ROWS: u32 = 10;
 /// The inline bar, below the row's top. The times are drawn at the top itself:
@@ -101,8 +106,16 @@ fn darken(row: &mut [u16], keep: Keep) {
     }
 }
 
-pub(super) fn cover_keep(y: u32, band_top: u32, dim_art: bool) -> Keep {
-    if y < band_top {
+pub(super) fn cover_keep(y: u32, band_top: u32, dim_art: bool, top_band: bool) -> Keep {
+    if top_band && y < IDLE_BAR_ROWS + TOP_EDGE_QUARTER_ROWS + TOP_EDGE_HALF_ROWS {
+        if y < IDLE_BAR_ROWS {
+            Keep::Eighth
+        } else if y < IDLE_BAR_ROWS + TOP_EDGE_QUARTER_ROWS {
+            Keep::Quarter
+        } else {
+            Keep::Half
+        }
+    } else if y < band_top {
         if dim_art {
             Keep::Half
         } else {
@@ -181,7 +194,7 @@ impl SplitGeometry {
             text,
             progress,
             progress_inline: !wide,
-            bar: bar.then(|| Rectangle::new(Point::zero(), Size::new(w, SPLIT_STATUS_BAR_ROWS))),
+            bar: bar.then(|| bar_rect(w)),
         }
     }
 }
@@ -271,7 +284,7 @@ impl IdleViewContent {
     /// Where this layout puts art on a `w`x`h` panel.
     fn art_placement(&self, w: u32, h: u32) -> Option<ArtPlacement> {
         match self.layout {
-            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top() } }),
+            IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top(), top_band: self.bar.is_some() } }),
             IdleLayout::Split => {
                 let tile = self.split_geometry(w, h).tile;
                 Some(ArtPlacement { x: tile.top_left.x as u32, y: tile.top_left.y as u32, w: tile.size.width, h: tile.size.height, keep: KeepProfile::Full })
@@ -308,6 +321,8 @@ impl IdleViewContent {
         let layout = u64::from(self.layout == IdleLayout::Cover);
         let mut art_key = PaintKey::of(SEED_ART).fold(1 + layout).fold(u64::from(w)).fold(u64::from(h)).fold(generation).fold(u64::from(self.track_id));
         art_key = art_key.fold(u64::from(usable && self.art666));
+        // The bar moves Split's tile and darkens Cover's top rows.
+        art_key = art_key.fold(u64::from(self.bar.is_some()));
         if self.layout == IdleLayout::Cover {
             // Paused dims the whole cover; Split's art never changes with state.
             art_key = art_key.fold(u64::from(self.playing)).fold(u64::from(self.cover_band_top()));
@@ -324,6 +339,7 @@ impl IdleViewContent {
             band: self.band_key(w, h),
             progress: PaintKey::of(SEED_PROGRESS_ART).fold_key(self.art_progress_key(w, h)),
             meter: self.meter_key(),
+            bar: self.bar_key(),
         }
     }
 
@@ -351,9 +367,36 @@ impl IdleViewContent {
         }
     }
 
-    /// There is no status bar yet.
     fn split_geometry(&self, w: u32, h: u32) -> SplitGeometry {
-        SplitGeometry::of(w, h, false, self.meter != LevelMeter::Off)
+        SplitGeometry::of(w, h, self.bar.is_some(), self.meter != LevelMeter::Off)
+    }
+
+    /// The status bar's ink, over its own plain fill where there is no art.
+    pub(super) fn bar_body(&self, fb: &mut FrameBuffer565, has_art: bool) -> Result<(), Infallible> {
+        let Some(bar) = &self.bar else { return Ok(()) };
+        if !has_art {
+            plain_background(fb)?;
+        }
+        bar.draw(fb)
+    }
+
+    /// Bar key changed: its rows only. Returns the damaged rows.
+    pub(super) fn render_bar_rows<'a>(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'a>>, field: Option<&'a ArtField>) -> Result<Rectangle, Infallible> {
+        if self.bar.is_none() {
+            return Ok(Rectangle::zero());
+        }
+        let (w, h) = (fb.width(), fb.height());
+        let area = bar_rect(w);
+        let art = self.usable(art, w, h, field);
+        if art.is_some() {
+            if self.layout == IdleLayout::Cover {
+                self.cover_rows(fb, art.as_ref(), 0, IDLE_BAR_ROWS);
+            } else {
+                self.split_background(fb, art.as_ref(), area)?;
+            }
+        }
+        self.bar_body(fb, art.is_some())?;
+        Ok(area)
     }
 
     fn inline_progress(&self, w: u32) -> Option<InlineProgress> {
@@ -382,6 +425,7 @@ impl IdleViewContent {
                 self.meter_body(fb, palette::DIVIDER)?;
                 self.cover_text(fb)?;
                 self.cover_progress_body(fb)?;
+                self.bar_body(fb, art.is_some())?;
             }
             _ => self.split_full(fb, art.as_ref())?,
         }
@@ -403,7 +447,7 @@ impl IdleViewContent {
                 for y in y0..y1 {
                     let row = &mut px[y as usize * w..(y as usize + 1) * w];
                     row.fill(field);
-                    darken(row, cover_keep(y, self.cover_band_top(), dim));
+                    darken(row, cover_keep(y, self.cover_band_top(), dim, false));
                 }
             }
         }
@@ -423,7 +467,7 @@ impl IdleViewContent {
             fb,
         );
         let mut artist_budget = budget;
-        if self.muted {
+        if self.shows_muted_label() {
             let label = font::label();
             let lw = width_of(&label, "MUTED");
             artist_budget = budget.saturating_sub(lw + 8);
@@ -654,12 +698,13 @@ impl IdleViewContent {
             }
         }
         let unlit = unlit_of(art);
+        self.bar_body(fb, art.is_some())?;
         self.meter_body(fb, unlit)?;
         self.split_progress_body(fb, &geometry, unlit)
     }
 
     fn split_muted(&self, fb: &mut FrameBuffer565, x: i32, y: i32, align: HorizontalAlignment) -> Result<(), Infallible> {
-        if self.muted {
+        if self.shows_muted_label() {
             let _ = font::label().render_aligned("MUTED", Point::new(x, y), VerticalPosition::Top, align, FontColor::Transparent(palette::STATUS_WARNING), fb);
         }
         Ok(())
@@ -723,6 +768,7 @@ mod tests {
             progress: Some((83_000, 255_000)),
             art666: false,
             meter: LevelMeter::Off,
+            bar: None,
         }
     }
 

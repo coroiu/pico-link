@@ -610,13 +610,15 @@ int main(void) {
         uint8_t boot_np_settings;
         uint8_t boot_np_view_percent;
         uint8_t boot_np_level_meter;
-        if (pl_persist_boot_np_settings(&boot_np_settings, &boot_np_view_percent, &boot_np_level_meter)) {
+        uint8_t boot_np_status_bar;
+        if (pl_persist_boot_np_settings(&boot_np_settings, &boot_np_view_percent, &boot_np_level_meter, &boot_np_status_bar)) {
             struct PlEvent event = {
                 .version = PL_EVENT_ABI_VERSION,
                 .tag = PL_EVENT_TAG_NOW_PLAYING_SETTINGS_LOADED,
                 .payload = {.now_playing_settings = {.packed = boot_np_settings,
                                                      .view_percent = boot_np_view_percent,
-                                                     .level_meter = boot_np_level_meter}},
+                                                     .level_meter = boot_np_level_meter,
+                                                     .status_bar = boot_np_status_bar}},
             };
             pl_ui_push_event(ui, event);
             pl_np_itf_note_settings(boot_np_settings);
