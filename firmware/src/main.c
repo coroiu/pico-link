@@ -65,6 +65,9 @@
 #include "input.h"
 #include "media_keys.h"
 #include "ldac_bench.h"
+#ifdef PL_DIAG_AAC_BENCH
+#include "aac_bench.h"
+#endif
 #ifdef PL_DIAG_APTX_BENCH
 #include "aptx_bench.h"
 #endif
@@ -470,6 +473,9 @@ int main(void) {
     static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
     _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
                    "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
+#ifdef PL_DIAG_AAC_BENCH
+    pl_aac_bench_run(s_ui_heap, sizeof s_ui_heap);
+#endif
     struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT, s_ui_heap, sizeof s_ui_heap);
     if (ui == NULL) {
         // The panic record was already cleared above (pl_panic_report_and_clear),
@@ -1260,6 +1266,9 @@ int main(void) {
         // close to empty between report bursts.
 #ifdef PL_DIAG_APTX_BENCH
         pl_aptx_bench_report();
+#endif
+#ifdef PL_DIAG_AAC_BENCH
+        pl_aac_bench_report();
 #endif
         pl_wdt_mark(PL_WDT_CP_LOG_DRAIN);
         uint64_t log_drain_start_us = time_us_64();

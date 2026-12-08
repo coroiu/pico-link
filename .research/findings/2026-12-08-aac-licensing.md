@@ -252,6 +252,39 @@ The copyright licence of an encoder has no bearing on AAC patents.
   publishes neither, and we did not run an FTO.
 - Whether Via LA would charge for an LC-only product today. No public statement
   exists.
-- FDK's heap and cycles on our M33 at 150 MHz. Both need a board bench.
+- ~~FDK's heap and cycles on our M33 at 150 MHz.~~ Measured, see below.
 - Fedora license-data's current entry for FDK-AAC (the gitlab path 404'd). The
   bug thread and README.fedora are the primary record used instead.
+
+## Board bench (2026-12-08, bead pico-link-2tc2.12)
+
+Pimoroni, 150 MHz, core1, fdk-aac-free 2.0.3 (SHA512 `d5dcb11d...524f1`,
+matches Fedora's `sources`), -O3, all encoder code in XIP flash, AAC-LC 48 kHz
+stereo to LATM, 400 frames per case, DSP debug program 2 (10 bands +
+crossfeed). Block = 21.33 ms. Times are encode only, avg / max in ms.
+"Loaded" is core0 walking 64 KB of flash continuously, a worst case.
+
+| bitrate | afterburner | core0 idle | core0 loaded |
+|---|---|---|---|
+| 256k | on | 19.8 / 24.5 | 89.7 / 116.4 |
+| 320k | on | 20.0 / 25.9 | 89.7 / 122.8 |
+| 256k | off | 11.7 / 14.2 | 44.2 / 54.3 |
+| 320k | off | 11.4 / 13.5 | 43.6 / 52.5 |
+
+- DSP adds 3.9 ms per block. Best case (afterburner off, idle) is 73 % mean and
+  85 % worst of a block. Loaded is over 200 %.
+- Heap: 121.7 KB, all at `aacEncOpen` (AAC module only, 2 channels). Free heap
+  below core0's stack reservation: 95 KB at boot, 72 KB with a headset
+  connected.
+- Stack: 7.8 KB during encode. Live core1 stack is 4 KB.
+- Flash: encoder 275 KB (text 201, rodata 71); image +314 KB with the bench.
+  Static RAM +3 KB.
+- No errors and no core1 hang over 3200 frames.
+- XM3 AAC capability: 320000 bit/s max, VBR supported.
+- Not measured: encoder hot code in SRAM (no room for it beside the heap), and
+  load from the real core0 (expected between the two columns).
+- Build: `-DPL_DIAG_AAC_BENCH=ON`, see `firmware/cmake/aac_bench.cmake`. No
+  encoder source is committed.
+
+**Reading: do not ship** on this memory layout. A codec row would also need the
+quiesce bound reworked: it assumes one encode call under 2 ms.

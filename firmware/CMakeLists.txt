@@ -216,6 +216,8 @@ option(PL_DIAG_MADCTL_TEST "Halt-forever MADCTL rotation/mirroring test (pico-li
 option(PL_DIAG_LDAC_BENCH "Run the LDAC encoder CPU/heap benchmark at boot, then continue (pico-link-cz0.5.4)" OFF)
 option(PL_DIAG_APTX_BENCH "Run the aptX / aptX HD encoder benchmark on core1 at boot (pico-link-2tc2.4)" OFF)
 set(PL_DIAG_FORCE_CODEC_ID "" CACHE STRING "Diagnostic: try this PL_CODEC_ID_* first during codec negotiation (empty = off)")
+option(PL_DIAG_AAC_BENCH "Run the AAC-LC encoder benchmark on core1 at boot; needs PL_FDK_AAC_DIR, never for release (pico-link-2tc2.12)" OFF)
+set(PL_FDK_AAC_DIR "" CACHE PATH "Extracted Fedora fdk-aac-free tree, outside this repository")
 option(PL_DIAG_SKIP_BT "Skip cyw43_arch_init/pl_bt_init at boot (BT-free diagnostic builds)" OFF)
 option(PL_DIAG_WINDOW_TEST "Halt-forever CASET/RASET window transform test (pico-link-7h5.1, M-1)" OFF)
 
@@ -780,6 +782,11 @@ target_compile_definitions(pico_link PRIVATE PL_FORCED_REPAINT_MS=${PL_FORCED_RE
 # instead of appending to them.
 set(PL_FW_VERSION_STRING "dev" CACHE STRING "Firmware version string reported over the config interface (GET_INFO)")
 target_compile_definitions(pico_link PRIVATE PL_FW_VERSION_STRING="${PL_FW_VERSION_STRING}")
+
+# After PL_FW_VERSION_STRING: the file refuses release versions.
+if(PL_DIAG_AAC_BENCH)
+    include(cmake/aac_bench.cmake)
+endif()
 
 target_link_libraries(pico_link
     pico_stdlib
