@@ -379,11 +379,22 @@ impl HomeView {
         // `resolve_effect_name` already collapses "never assigned" and
         // "assigned to a since-deleted preset" to the same `"Off"` word,
         // so this only needs one check, not two.
-        let fx_line = model.connected_addr.and_then(|addr| model.paired.iter().find(|d| d.addr == addr)).and_then(|device| {
+        // In voice mode a boost above Off is appended, because it is doing
+        // something only then.
+        let device = model.connected_addr.and_then(|addr| model.paired.iter().find(|d| d.addr == addr));
+        let fx_line = device.and_then(|device| {
             let name = crate::app::resolve_effect_name(presets, device.preset_id);
             (name != "Off").then(|| alloc::format!("FX {name}"))
         });
-        let hero = if let Some(line) = fx_line { hero.with_stat_line(line) } else { hero };
+        let boost_db = device
+            .filter(|_| matches!(model.voice, VoiceState::On(_)))
+            .and_then(|device| presets.resolve(device.preset_id))
+            .map_or(0, |preset| u32::from(preset.mic_boost.to_wire()) * 3);
+        let hero = match fx_line {
+            Some(line) if boost_db > 0 => hero.with_stat_line(line).with_stat_suffix(alloc::format!(" \u{b7} mic +{boost_db}")),
+            Some(line) => hero.with_stat_line(line),
+            None => hero,
+        };
         // Track block (bead `pico-link-24wp.4`): projected from the helper's
         // now-playing model; `None` (no helper, no track, grace expired) is
         // the pixel-identical-to-before state.

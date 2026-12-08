@@ -482,6 +482,8 @@ pub struct HeroStatusView {
     status: CodecStatus,
     volume: Option<HeroVolume>,
     stat_line: Option<String>,
+    /// Follows `stat_line` and survives its truncation.
+    stat_suffix: Option<String>,
     out_level: Option<OutLevelDisplay>,
     /// The Home fault strip's data source (design
     /// `.planning/design/2026-09-07-home-fault-strip.md`, bead
@@ -506,7 +508,7 @@ pub struct HeroStatusView {
 impl HeroStatusView {
     #[must_use]
     pub fn new(device_name: impl Into<String>, status: CodecStatus) -> Self {
-        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default(), track: None, battery: None, voice: None, mic_level: None }
+        Self { device_name: device_name.into(), status, volume: None, stat_line: None, stat_suffix: None, out_level: None, fault_log: FaultLog::default(), track: None, battery: None, voice: None, mic_level: None }
     }
 
     /// The live volume reading (design
@@ -545,6 +547,13 @@ impl HeroStatusView {
     #[must_use]
     pub fn with_stat_line(mut self, line: impl Into<String>) -> Self {
         self.stat_line = Some(line.into());
+        self
+    }
+
+    /// Appended to the stat line; the line is ellipsised to make room.
+    #[must_use]
+    pub fn with_stat_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.stat_suffix = Some(suffix.into());
         self
     }
 
@@ -729,7 +738,7 @@ impl HeroStatusView {
                     HeroVolumeSource::Other => 1,
                 }),
         };
-        let key = key.fold_opt_str(self.stat_line.as_deref());
+        let key = key.fold_opt_str(self.stat_line.as_deref()).fold_opt_str(self.stat_suffix.as_deref());
         let key = match self.voice {
             None => key.fold(0),
             Some(HeroVoice::Starting) => key.fold(1),
@@ -1359,7 +1368,9 @@ impl Widget for HeroStatusView {
                 // deliberately mixed-case. This field is only ever set by
                 // that one live caller today; a future caller that wants
                 // caps can pass already-uppercased text.
-                let stat_text = truncate_to_width(&label_font, stat_line, stat_max_width);
+                let suffix = self.stat_suffix.as_deref().unwrap_or_default();
+                let mut stat_text = truncate_to_width(&label_font, stat_line, stat_max_width.saturating_sub(text_width(&label_font, suffix)));
+                stat_text.push_str(suffix);
                 let _ = label_font.render_aligned(
                     stat_text.as_str(),
                     Point::new(hero_body.top_left.x + LEFT_MARGIN, stat_y),

@@ -20,6 +20,16 @@ static bool s_connected;
 static bool s_resend = true;
 static pl_voice_ui_state_t s_sent;
 static uint64_t s_level_us;
+static bool s_announced;
+
+static void send_state(struct PlUi *ui, pl_voice_ui_state_t state) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_VOICE_STATE_CHANGED,
+        .payload = {.voice_state = {.state = state.state, .detail = state.detail}},
+    };
+    pl_ui_push_event(ui, event);
+}
 
 void pl_voice_ui_command(bool on) {
     if (on) {
@@ -39,17 +49,21 @@ void pl_voice_ui_link_state(bool connected) {
 }
 
 void pl_voice_ui_poll(struct PlUi *ui, uint64_t now_us) {
-    if (!s_connected) return;
+    if (!s_connected) {
+        // Tell the UI once that this board has voice, so the mic boost row is
+        // there before any headset connects.
+        if (!s_announced) {
+            s_announced = true;
+            send_state(ui, (pl_voice_ui_state_t){.state = PL_VUI_UNAVAILABLE, .detail = PL_VUI_NO_HEADSET});
+        }
+        return;
+    }
+    s_announced = true;
     pl_voice_ui_state_t now = pl_voice_ui_map(pl_voice_status(), pl_hfp_batt_headset_lacks_hfp());
     if (s_resend || now.state != s_sent.state || now.detail != s_sent.detail) {
         s_resend = false;
         s_sent = now;
-        struct PlEvent event = {
-            .version = PL_EVENT_ABI_VERSION,
-            .tag = PL_EVENT_TAG_VOICE_STATE_CHANGED,
-            .payload = {.voice_state = {.state = now.state, .detail = now.detail}},
-        };
-        pl_ui_push_event(ui, event);
+        send_state(ui, now);
     }
     uint8_t peak;
     bool limiting;
