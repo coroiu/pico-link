@@ -2,9 +2,10 @@
 //! rendered (bead `pico-link-isko.7`; design
 //! `.planning/design/2026-12-08-field-impl.md` sections 4.3 to 4.6).
 //!
-//! The ground is flat unless the field ground is switched on; the idle Split
-//! view takes its image's field either way. A 565 panel gets its keys resolved
-//! in the framebuffer, an 18-bit panel at blit time.
+//! The ground is the held art's field, or the house field without art. With
+//! the field ground switched off (tests) it is flat, and only the idle Split
+//! view takes its image's field. A 565 panel gets its keys resolved in the
+//! framebuffer, an 18-bit panel at blit time.
 
 use embedded_graphics::prelude::{OriginDimensions, Size};
 
@@ -43,7 +44,7 @@ pub(super) struct BackdropState {
 
 impl BackdropState {
     pub(super) fn new() -> Self {
-        Self { current: flat(), house: None, field_ground: false, pending: Pending::Nothing }
+        Self { current: flat(), house: None, field_ground: true, pending: Pending::Nothing }
     }
 
     pub(super) fn current(&self) -> &Backdrop {
@@ -79,8 +80,9 @@ fn flat() -> Backdrop {
 }
 
 impl App {
-    /// Puts the house field, or the field of the held art, behind every
-    /// screen. Off (flat ground) by default.
+    /// Whether the house field, or the field of the held art, is behind
+    /// every screen. On by default; tests switch it off to sample a flat
+    /// ground.
     #[doc(hidden)]
     pub fn set_field_ground(&mut self, on: bool) {
         if on != self.backdrop.field_ground {
@@ -91,6 +93,13 @@ impl App {
             self.navigator.force_full_damage();
             self.dirty = true;
         }
+    }
+
+    /// The displayed art arrived, was swapped or was dropped without the
+    /// model changing: the next render must look at it again. The repaint
+    /// itself follows from the backdrop's key.
+    pub fn art_changed(&mut self) {
+        self.dirty = true;
     }
 
     /// The backdrop of the last frame.

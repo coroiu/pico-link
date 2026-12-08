@@ -4535,6 +4535,7 @@ impl PlUi {
         if let Some(view) = self.np_view {
             if self.np.ready_art().map(|r| r.xfer_id) != Some(view.xfer_id) {
                 self.np_view = None;
+                self.app.art_changed();
             }
         }
     }
@@ -4720,6 +4721,8 @@ pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr
     ui.np_view = NpView::new(xfer_id, ptr, len_bytes, format).filter(|view| {
         ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.format == view.format && r.len as usize == len_bytes && view.holds(r.w, r.h))
     });
+    // The model went ready before C's buffer did, so nothing else repaints.
+    ui.app.art_changed();
     ui.np_view.is_some()
 }
 
@@ -8132,6 +8135,40 @@ mod tests {
             let chunk = [1u8; 2048];
             assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 4096), 8);
             assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, core::ptr::null_mut(), 4096), 2);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// C hands the buffer over after core has already gone ready, and may
+    /// drop it with no other model change: both must reach the field ground.
+    #[test]
+    fn np_art_arrival_and_drop_repaint_the_ground() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let mut dest = vec![0u8; 51_200];
+            let chunk = vec![0xABu8; 2048];
+            for i in 0..25u16 {
+                let len = if i == 24 { 51_200 - 24 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
+            let mut out = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_ex(ui, &mut out);
+            let house = (*ui).app.backdrop().key();
+            assert!(!pl_ui_dirty(ui));
+
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 51_200, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_dirty(ui), "arrival");
+            pl_ui_render_ex(ui, &mut out);
+            assert_ne!((*ui).app.backdrop().key(), house);
+            assert!(!pl_ui_dirty(ui));
+
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            pl_ui_tick(ui, 1_000);
+            assert!(pl_ui_dirty(ui), "drop");
+            pl_ui_render_ex(ui, &mut out);
+            assert_eq!((*ui).app.backdrop().key(), house);
             pl_ui_destroy(ui);
         }
     }

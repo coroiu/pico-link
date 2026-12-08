@@ -107,6 +107,8 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, RecordingPowerControl::new());
 
     let mut app = App::new(WIDTH, HEIGHT);
+    // Samples the ground as one colour.
+    app.set_field_ground(false);
     // Bead pico-link-4vb.4 (T5): the Devices screen renders `BtModel::paired`
     // now, not scan results -- with nothing remembered, its only row is
     // "Pair new headphones" and Down has nowhere to move the selection to.

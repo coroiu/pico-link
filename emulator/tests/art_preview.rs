@@ -1,6 +1,6 @@
-//! The desktop's view of the idle art frame, with and without 18-bit art.
+//! The desktop's view of a frame with art, with and without 18-bit art.
 
-use emulator::art_preview::{ArtPreview, PreviewFrame};
+use emulator::art_preview::{ArtPreview, PreviewFrame, PreviewScreen};
 use emulator::platform::HeadlessSurface;
 use pico_link_core::platform::DisplaySurface;
 use pico_link_core::ViewStyle;
@@ -24,9 +24,11 @@ fn png(preview: ArtPreview, width: u32, height: u32) -> image::RgbImage {
 #[test]
 fn both_outputs_show_the_same_picture_at_different_depths() {
     for (width, height) in [(240, 240), (320, 240)] {
-        for style in [ViewStyle::Cover, ViewStyle::Split] {
-            let low = png(ArtPreview { style, art666: false }, width, height);
-            let high = png(ArtPreview { style, art666: true }, width, height);
+        let idle = [PreviewScreen::Idle(ViewStyle::Cover), PreviewScreen::Idle(ViewStyle::Split)];
+        let menus = [PreviewScreen::Home, PreviewScreen::Menu, PreviewScreen::Devices, PreviewScreen::Settings];
+        for screen in idle.into_iter().chain(menus) {
+            let low = png(ArtPreview { screen, art666: false }, width, height);
+            let high = png(ArtPreview { screen, art666: true }, width, height);
             assert_ne!(low, high);
             // The key colour never reaches the screen, and the two differ only
             // by quantisation (UI pixels by 565 widening).
@@ -41,7 +43,7 @@ fn both_outputs_show_the_same_picture_at_different_depths() {
 fn the_flags_parse() {
     let args = |a: &[&str]| ArtPreview::from_args(&a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
     assert_eq!(args(&["d"]), Ok(None));
-    assert_eq!(args(&["d", "--art-preview", "split", "--art666"]), Ok(Some(ArtPreview { style: ViewStyle::Split, art666: true })));
+    assert_eq!(args(&["d", "--art-preview", "split", "--art666"]), Ok(Some(ArtPreview { screen: PreviewScreen::Idle(ViewStyle::Split), art666: true })));
     assert!(args(&["d", "--art-preview"]).is_err());
     assert!(args(&["d", "--art666"]).is_err());
 }

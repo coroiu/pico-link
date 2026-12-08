@@ -1581,6 +1581,8 @@ mod tests {
         // dropped, NOT reach `app.handle_input`.
         let RecordingSetup { mut platform, clock, power_calls, flush_count: _, .. } = recording_platform(vec![Vec::new(), Vec::new(), vec![NavIntent::JumpBy(1)]]);
         let mut app = App::new(240, 240);
+        // Samples the ground as one colour.
+        app.set_field_ground(false);
         // Home's status face takes `Up`/`Down` as volume, even on a wake, so
         // this test drives `JumpBy`. Its proof only needs *some* focusable
         // content whose selection visibly moves, decoupled from

@@ -12,9 +12,10 @@
 //! [--dump-png PATH] [--frames N]`. All modes take `--panel WxH` (`240x240`
 //! default, or `320x240`). `--battery N` (0..=100) injects a headphone
 //! battery reading at startup (bead `pico-link-6cd0.4`), for screenshots.
-//! `--art-preview cover|split [--art666]` shows one idle now-playing frame with
-//! synthetic album art instead of running the app (window until closed, or
-//! `--headless --dump-png PATH`); `--art666` composes it as an 18-bit panel
+//! `--art-preview cover|split|home|menu|devices|settings [--art666]` shows one
+//! frame with synthetic album art instead of running the app (window until
+//! closed, or `--headless --dump-png PATH`): the idle now-playing view, or a
+//! screen over the art's field. `--art666` composes it as an 18-bit panel
 //! would (see `emulator::art_preview`).
 //! `--dump-png` writes the framebuffer as
 //! a PNG after `N` frames (default 1) and exits — the fast path for

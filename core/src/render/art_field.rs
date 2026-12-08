@@ -285,7 +285,8 @@ impl ArtField {
         tent(&mut grid);
 
         let side = panel_w.max(panel_h).max(1);
-        let (cols, rows) = ((panel_w / CELL) as usize + 1, (panel_h / CELL) as usize + 1);
+        // At least one cell each way, however small the panel.
+        let (cols, rows) = ((panel_w / CELL).max(1) as usize + 1, (panel_h / CELL).max(1) as usize + 1);
         let mut nodes = Vec::with_capacity(cols * rows);
         for ny in 0..rows as u32 {
             let (y, fy) = block_at(ny * CELL, panel_h, side);

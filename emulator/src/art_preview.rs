@@ -1,21 +1,57 @@
-//! `--art-preview`: one frame of the idle now-playing view with synthetic album
-//! art, presented the way the panel would show it. The shared run loop never
-//! enters the idle view (the firmware drives it), so this is how the desktop
-//! sees art, with and without the 18-bit capability, for comparison.
+//! `--art-preview`: one frame with synthetic album art, presented the way the
+//! panel would show it: the idle now-playing view, or a menu screen over the
+//! art's field. The shared run loop neither enters the idle view nor holds art
+//! (the firmware does both), so this is how the desktop sees art, with and
+//! without the 18-bit capability, for comparison.
 
 use pico_link_core::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
 use pico_link_core::render::art_layer::ArtPixels;
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::platform::FrameBuffer565;
-use pico_link_core::{App, NowPlayingSettings, ViewStyle};
+use pico_link_core::{App, NavIntent, NowPlayingSettings, ViewStyle};
 
 /// Rows composed per call, as the firmware's strips.
 const STRIP_ROWS: u32 = 8;
 
+/// The screen the art is shown on or behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewScreen {
+    /// The idle now-playing view in this style.
+    Idle(ViewStyle),
+    Home,
+    Menu,
+    Devices,
+    Settings,
+}
+
+impl PreviewScreen {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "cover" => Self::Idle(ViewStyle::Cover),
+            "split" => Self::Idle(ViewStyle::Split),
+            "home" => Self::Home,
+            "menu" => Self::Menu,
+            "devices" => Self::Devices,
+            "settings" => Self::Settings,
+            _ => return None,
+        })
+    }
+
+    /// The input that reaches this screen from boot.
+    fn path(self) -> Vec<NavIntent> {
+        match self {
+            Self::Idle(_) | Self::Home => Vec::new(),
+            Self::Menu => vec![NavIntent::ShortcutY],
+            Self::Devices => vec![NavIntent::Select],
+            Self::Settings => vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select],
+        }
+    }
+}
+
 /// What to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArtPreview {
-    pub style: ViewStyle,
+    pub screen: PreviewScreen,
     /// The panel takes 18-bit art (`PL_PANEL_CAP_ART666` on the device).
     pub art666: bool,
 }
@@ -29,22 +65,21 @@ pub enum PreviewFrame {
 }
 
 impl ArtPreview {
-    /// `--art-preview cover|split`, plus `--art666`. `None` without the first.
+    /// `--art-preview cover|split|home|menu|devices|settings`, plus `--art666`. `None` without the first.
     ///
     /// # Errors
     ///
-    /// Returns a message for a missing or unknown style, or `--art666` alone.
+    /// Returns a message for a missing or unknown screen, or `--art666` alone.
     pub fn from_args(args: &[String]) -> Result<Option<Self>, String> {
         let art666 = args.iter().any(|a| a == "--art666");
         let Some(i) = args.iter().position(|a| a == "--art-preview") else {
             return if art666 { Err("--art666 needs --art-preview".to_string()) } else { Ok(None) };
         };
-        let style = match args.get(i + 1).map(String::as_str) {
-            Some("cover") => ViewStyle::Cover,
-            Some("split") => ViewStyle::Split,
-            other => return Err(format!("--art-preview takes cover or split, got {other:?}")),
-        };
-        Ok(Some(Self { style, art666 }))
+        let name = args.get(i + 1).map(String::as_str);
+        let screen = name
+            .and_then(PreviewScreen::from_name)
+            .ok_or_else(|| format!("--art-preview takes cover, split, home, menu, devices or settings, got {name:?}"))?;
+        Ok(Some(Self { screen, art666 }))
     }
 
     /// Renders the preview on a `width`x`height` panel.
@@ -57,8 +92,14 @@ impl ArtPreview {
     pub fn render(self, width: u32, height: u32) -> PreviewFrame {
         let mut app = App::new(width, height);
         feed_track(&mut app);
-        app.set_idle_view(true);
-        app.set_now_playing_settings(NowPlayingSettings { style: self.style, ..NowPlayingSettings::default() });
+        app.handle_input(self.screen.path());
+        let style = if let PreviewScreen::Idle(style) = self.screen {
+            app.set_idle_view(true);
+            style
+        } else {
+            ViewStyle::Cover
+        };
+        app.set_now_playing_settings(NowPlayingSettings { style, ..NowPlayingSettings::default() });
         app.set_np_art_capable(true);
         app.set_panel_art666(self.art666);
 

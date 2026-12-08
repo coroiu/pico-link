@@ -330,5 +330,8 @@ fn the_18_bit_art_capability_is_off_by_default() {
 
     app.set_idle_view(false);
     assert!(app.idle_art_layer(Some(a)).is_none());
-    assert!(!app.render_with_art(Some(a)).as_raw_u16().contains(&ART_KEY), "Home repaints over the key");
+    // Home keys the whole panel for the field behind it, with no art layer.
+    assert_eq!(app.render_with_art(Some(a)).damage.bounding().size.height, 240);
+    assert!(app.idle_art_layer(Some(a)).is_none());
+    assert_eq!(app.composed_rows(), Some((0, 240)));
 }

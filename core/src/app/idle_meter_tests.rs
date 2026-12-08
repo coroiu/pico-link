@@ -363,6 +363,8 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
     for (w, side, x, meter_top) in SPLIT_FACES {
         let width = w as usize;
         let mut app = view_on(w, ViewStyle::Split, true, 2);
+        // Flat ground, so the only field there can be is Split's own.
+        app.set_field_ground(false);
         let key = |app: &App| app.backdrop().field_key();
 
         // Loading: flat background, no field.

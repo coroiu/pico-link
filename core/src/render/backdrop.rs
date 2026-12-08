@@ -313,7 +313,9 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
     let (left, top) = ((w - side) / 2, (h - side) / 2);
     // The source columns or rows behind output `i`, at least one.
     let span = |i: usize| (i * side / out_side, ((i + 1) * side / out_side).max(i * side / out_side + 1));
-    let mut out = Vec::with_capacity(out_side * out_side);
+    // Optional, so a full heap costs the thumbnail rather than the device.
+    let mut out = Vec::new();
+    out.try_reserve_exact(out_side * out_side).ok()?;
     for ty in 0..out_side {
         let (y0, y1) = span(ty);
         let thresholds = dither_row(ty as u32);

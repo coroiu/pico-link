@@ -70,6 +70,8 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
     use embedded_graphics::prelude::Point;
 
     let mut app = App::new(240, 240);
+    // Samples the ground as one colour.
+    app.set_field_ground(false);
     // Home's status face has no focusable list of its own (Up/Down
     // is unbound there in Tier 1 -- see `render::home`'s module doc),
     // so this proof needs the Devices screen's list underneath it.
