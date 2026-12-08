@@ -25,30 +25,6 @@
 // never called from encode()).
 extern pl_codec_t pl_codec_ldac;
 
-// a2dp.c decodes A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_OTHER_CONFIGURATION's
-// raw media_codec_information bytes (offsets 6/7 of the same 8-byte vendor
-// blob shape the capability bytes use -- see codec_ldac.c's
-// s_ldac_capabilities) into one of these and passes a pointer to it as
-// pl_codec_ldac's init()'s `configuration` argument -- this row's own
-// private negotiated-config shape, not raw AVDTP wire bytes (same pattern
-// as codec_sbc.h's pl_codec_sbc_negotiated_t; see codec_table.h's doc
-// comment on pl_codec::init for why that's fine).
-typedef struct {
-    uint8_t sampling_frequency; // single LDACBT_SAMPLING_FREQ_* bit (ldacBT.h)
-    uint8_t channel_mode;       // single LDACBT_CHANNEL_MODE_* bit (ldacBT.h)
-} pl_codec_ldac_negotiated_t;
-
-// The ONE configuration this project ever offers or accepts for LDAC
-// (48kHz/stereo -- see codec_ldac.c's doc comment on
-// s_ldac_negotiated_info), exposed so a2dp.c's CAPABILITIES_COMPLETE
-// handler (the AVDTP_CODEC_NON_A2DP arm of its preference-ordered table
-// walk) can pass it straight to a2dp_source_set_config_other once it has
-// checked the remote's discovered capability bitmaps accept it. STATIC
-// LIFETIME -- a2dp_source_set_config_other stores this pointer, does not
-// copy it (design doc trap #1); this buffer must outlive the connection,
-// which a file-scope array in codec_ldac.c does by construction.
-extern const uint8_t pl_codec_ldac_negotiated_info[8];
-
 // The ladder's rung count -- the PHYSICAL ladder libldac's own EQMID table
 // offers at 48kHz (design sec 0.1, bead pico-link-d42g's Q5 rail): HQ(0)
 // 990, SQ(1) 660, Q0(2) 492, Q1(3) 396, MQ(4) 330, Q2(5) 282, Q3(6) 246,
