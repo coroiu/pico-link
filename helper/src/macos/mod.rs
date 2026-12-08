@@ -197,6 +197,10 @@ impl ArtState {
     fn wants_try(&self, now: Duration) -> bool {
         self.art.is_none() && self.tries < ART_MAX_TRIES && self.last_try.is_none_or(|t| now.saturating_sub(t) >= ART_RETRY_EVERY)
     }
+    /// Nothing yet and tries remain.
+    fn pending(&self) -> bool {
+        self.art.is_none() && self.tries < ART_MAX_TRIES
+    }
     fn tried(&mut self, now: Duration) {
         self.tries += 1;
         self.last_try = Some(now);
@@ -282,6 +286,7 @@ impl MacSource {
             }
         }
         snap.track.art = self.art.art.clone();
+        snap.track.art_pending = self.art.pending();
         Ok(Some(snap))
     }
 
@@ -324,7 +329,7 @@ impl MacSource {
             self.art.art = self.fetch_osa_art(&s);
         }
         Some(Snapshot {
-            track: TrackInfo { key, title: s.title, artist: s.artist, duration_ms: s.duration_ms, art: self.art.art.clone() },
+            track: TrackInfo { key, title: s.title, artist: s.artist, duration_ms: s.duration_ms, art: self.art.art.clone(), art_pending: self.art.pending() },
             playback: s.playback,
             position_ms: s.position_ms,
             rate_permille: if s.playback == Playback::Playing { 1000 } else { 0 },

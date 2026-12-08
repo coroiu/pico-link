@@ -194,7 +194,7 @@ no image codec and no decoder attack surface lives on the device.
 **Sequence** (single-threaded helper, EP0 serialises everything):
 
 ```
-TRACK(id) ... wait 1 s on this track (UI 3.5: skipping must not send ten images)
+TRACK(id) ... no settle wait (removed in helper 0.2.1, user decision 2026-12-08)
 ART_BEGIN(id, xfer, w, h, fmt)
 poll NP_GET_STATUS until rx_xfer_id == xfer && rx_state in {receiving, rejected}
 NP_ART_CHUNK x N  (index 0..N-1, any order, re-sending one is harmless)

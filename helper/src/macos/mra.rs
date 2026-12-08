@@ -61,7 +61,7 @@ pub fn parse_get(json: &str, now_epoch_micros: u64) -> Result<Option<Parsed>, St
     Ok(Some(Parsed {
         bundle,
         snapshot: Snapshot {
-            track: TrackInfo { key, title: title.to_owned(), artist, duration_ms, art: None },
+            track: TrackInfo { key, title: title.to_owned(), artist, duration_ms, art: None, art_pending: false },
             playback: if playing { Playback::Playing } else { Playback::Paused },
             position_ms,
             rate_permille,

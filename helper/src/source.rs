@@ -15,6 +15,9 @@ pub struct TrackInfo {
     /// Encoded artwork (PNG/JPEG) if the source has any yet. May arrive later
     /// than the track itself.
     pub art: Option<Vec<u8>>,
+    /// No artwork yet, but the adapter is still trying to get it. While set
+    /// the engine does not tell the device the track has no art.
+    pub art_pending: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +79,7 @@ impl FakeSource {
     #[must_use]
     pub fn demo(each: Duration) -> Self {
         let mk = |k: &str, t: &str, a: &str, secs: u32| ScriptedTrack {
-            info: TrackInfo { key: k.into(), title: t.into(), artist: a.into(), duration_ms: Some(secs * 1000), art: None },
+            info: TrackInfo { key: k.into(), title: t.into(), artist: a.into(), duration_ms: Some(secs * 1000), art: None, art_pending: false },
             length: each,
         };
         Self::new(vec![
