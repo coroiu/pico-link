@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Button } from "../../components/ui/button";
-import type { Band, CrossfeedLevel, Preamp, Preset } from "../../proto/library";
+import type { Band, CrossfeedLevel, MicBoost, Preamp, Preset } from "../../proto/library";
 import { MAX_BANDS } from "../../proto/library";
 import { decodeParseApoResult } from "../../proto/ops";
 import type { OpOutcome, SaveOutcome } from "../../session/library";
@@ -24,6 +24,14 @@ const XFEED_OPTIONS: { level: CrossfeedLevel; label: string }[] = [
   { level: "weak", label: "Light" },
   { level: "medium", label: "Medium" },
   { level: "strong", label: "Strong" },
+];
+
+const MIC_BOOST_OPTIONS: { step: MicBoost; label: string }[] = [
+  { step: 0, label: "Off" },
+  { step: 1, label: "+3" },
+  { step: 2, label: "+6" },
+  { step: 3, label: "+9" },
+  { step: 4, label: "+12" },
 ];
 
 const DEFAULT_BANDS: Band[] = [
@@ -72,6 +80,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   React.useEffect(() => library.store.subscribe(() => setLibraryState(library.store.getSnapshot())), [library]);
 
   const opsOk = library.opsAvailable();
+  const micBoostOk = library.micBoostAvailable();
   const snapshot = libraryState.snapshot;
   const effects = snapshot?.effects ?? [];
   const devices = snapshot?.devices ?? [];
@@ -360,7 +369,11 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   async function commitImportedBlob(blob: Uint8Array, overrideName: string | null, replaceId: number | null) {
     const decoded = decodePresetBlob(blob);
-    const preset: Preset = { ...decoded, name: overrideName ?? decoded.name, eqLocked: true };
+    // Replace keeps what an import never carries (core's import::place does
+    // the same for the device's own import path).
+    const replaced = effects.find((e) => e.id === replaceId)?.preset;
+    const kept = replaced ? { crossfeed: replaced.crossfeed, micBoost: replaced.micBoost } : {};
+    const preset: Preset = { ...decoded, ...kept, name: overrideName ?? decoded.name, eqLocked: true };
     const existing = replaceId !== null ? { id: replaceId, baseSeq: effects.find((e) => e.id === replaceId)?.persistedSeq ?? 0 } : undefined;
     const outcome = await library.saveEffect(preset, existing);
     if (outcome.kind === "queued") {
@@ -525,7 +538,22 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
           <PreampLine draft={draft} />
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <BandTable bands={draft.bands} selected={selectedBand} onSelect={setSelectedBand} onChange={patchBand} onRemove={removeBand} onAdd={() => addBand(1000, 0)} />
+            <div className="flex flex-col gap-3">
+              <BandTable bands={draft.bands} selected={selectedBand} onSelect={setSelectedBand} onChange={patchBand} onRemove={removeBand} onAdd={() => addBand(1000, 0)} />
+              {micBoostOk ? (
+                <div className="rounded-md border border-border bg-card p-3" data-testid="mic-boost">
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Mic boost</h3>
+                  <div className="flex gap-1" role="group" aria-label="Mic boost">
+                    {MIC_BOOST_OPTIONS.map((opt) => (
+                      <Button key={opt.step} type="button" size="sm" variant={(draft.micBoost ?? 0) === opt.step ? "default" : "outline"} aria-pressed={(draft.micBoost ?? 0) === opt.step} onClick={() => patchDraft({ micBoost: opt.step })}>
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">Raises a quiet headset mic in voice mode. A limiter prevents clipping.</p>
+                </div>
+              ) : null}
+            </div>
             <div className="flex flex-col gap-3">
               <div className="rounded-md border border-border bg-card p-3">
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Crossfeed</h3>
@@ -577,6 +605,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
         <ConfirmModals
           modal={modal}
           draft={draft}
+          micBoost={micBoostOk}
           onClose={() => setModal(null)}
           onDiscardAndSwitch={(target) => {
             setModal(null);
@@ -679,6 +708,7 @@ function PreampControl({ draft, onChange }: { draft: Preset; onChange: (p: Pream
 interface ConfirmModalsProps {
   modal: Modal;
   draft: Preset | null;
+  micBoost: boolean;
   onClose: () => void;
   onDiscardAndSwitch: (target: number | "new") => void;
   onSaveAndSwitch: (target: number | "new") => Promise<void>;
@@ -690,7 +720,7 @@ interface ConfirmModalsProps {
   setPasteText: (v: string) => void;
 }
 
-function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwitch, onConfirmDelete, onImportCopy, onImportReplace, onSubmitPaste, pasteText, setPasteText }: ConfirmModalsProps) {
+function ConfirmModals({ modal, draft, micBoost, onClose, onDiscardAndSwitch, onSaveAndSwitch, onConfirmDelete, onImportCopy, onImportReplace, onSubmitPaste, pasteText, setPasteText }: ConfirmModalsProps) {
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-scrim" role="dialog" aria-modal>
       <div className="w-full max-w-md rounded-md border border-border bg-popover p-4">
@@ -726,7 +756,7 @@ function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwi
         {modal.kind === "importReplace" ? (
           <>
             <h2 className="mb-2 text-lg font-semibold">Replace this effect?</h2>
-            <p className="mb-4 text-sm text-muted-foreground">An imported effect with this name exists. Replacing keeps its place, its crossfeed and every headphone that uses it.</p>
+            <p className="mb-4 text-sm text-muted-foreground">An imported effect with this name exists. Replacing keeps its place, its crossfeed{micBoost ? ", its mic boost" : ""} and every headphone that uses it.</p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => void onImportCopy(modal.collidesWithId, modal.copyName, modal.blob)}>
                 Import as copy

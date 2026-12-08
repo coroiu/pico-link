@@ -17,7 +17,7 @@ import { createStore } from "./store";
 import type { Store } from "./store";
 import { decodeLibrarySnapshot, encodePresetBlob } from "../proto/library";
 import type { LibrarySnapshot, Preset } from "../proto/library";
-import { opMaskSupports } from "../proto/info";
+import { INFO_FEATURE_VOICE, opMaskSupports } from "../proto/info";
 import {
   decodeOpStatus,
   encodeAssignRequest,
@@ -189,6 +189,21 @@ export class LibraryController {
     return !!v2 && opMaskSupports(v2.opMask, op);
   }
 
+  /** `true` when the firmware reads v3 effect blobs (`lib_proto` 2). */
+  private micBoostStorable(): boolean {
+    return (this.session.statusStore.getSnapshot().info?.v2?.libProto ?? 0) >= 2;
+  }
+
+  /** `true` when the boost can be stored AND this board has a headset mic: only then is the control shown. */
+  micBoostAvailable(): boolean {
+    return this.micBoostStorable() && ((this.session.statusStore.getSnapshot().info?.features ?? 0) & INFO_FEATURE_VOICE) !== 0;
+  }
+
+  /** The blob this firmware accepts: older firmware never sees v3. A board without a mic still keeps the stored boost. */
+  private encodeForDevice(preset: Preset): Uint8Array {
+    return encodePresetBlob(this.micBoostStorable() ? preset : { ...preset, micBoost: 0 });
+  }
+
   /** `true` when the firmware implements the screen-brightness setting. */
   brightnessAvailable(): boolean {
     return this.opAvailable(HOST_OP_SET_BRIGHTNESS);
@@ -265,7 +280,7 @@ export class LibraryController {
    * not as a failure -- the save may still land.
    */
   async saveEffect(preset: Preset, existing?: { id: number; baseSeq: number }): Promise<SaveOutcome> {
-    const blob = encodePresetBlob(preset);
+    const blob = this.encodeForDevice(preset);
     const id = existing?.id ?? 0;
     const baseSeq = existing?.baseSeq ?? 0;
     const outcome = await this.runOp(HOST_OP_SAVE_EFFECT, (seq) => encodeSaveEffectRequest(seq, id, baseSeq, blob));
@@ -342,7 +357,7 @@ export class LibraryController {
   private async sendActivePreview(): Promise<OpOutcome> {
     const preview = this.activePreview;
     if (!preview) return { kind: "unavailable" };
-    const blob = encodePresetBlob(preview.preset);
+    const blob = this.encodeForDevice(preview.preset);
     return this.runOp(HOST_OP_PREVIEW, (seq) => encodePreviewRequest(seq, preview.effectId, blob, preview.bypass));
   }
 

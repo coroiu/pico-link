@@ -1,4 +1,4 @@
-// GET_LIBRARY (0x05) snapshot decoder + the shared effect-blob (v1/v2)
+// GET_LIBRARY (0x05) snapshot decoder + the shared effect-blob (v1/v2/v3)
 // codec, per ADA DESIGN on pico-link-jyhk.17 (`.planning/design/
 // 2026-09-27-iface6-eq-management-protocol.md` section 3) and its core
 // implementation, `core/src/app/library.rs` + `core/src/dsp/preset.rs`
@@ -43,6 +43,10 @@ export const MAX_NAME_BYTES = 16;
 
 const BLOB_VERSION_V1 = 1;
 const BLOB_VERSION_V2 = 2;
+// v2 with bytes 18-19 as `preamp_mic`: 13-bit signed preamp cdB (bits 0-12)
+// plus the mic boost step (bits 13-15). Written only when the boost is on.
+const BLOB_VERSION_V3 = 3;
+const MIC_BOOST_MAX_STEP = 4;
 
 const V1_BAND_RECORD_LEN = 5;
 const V2_BAND_RECORD_LEN = 6;
@@ -137,12 +141,17 @@ function crossfeedFromWire(value: number): CrossfeedLevel {
 
 export type Preamp = { kind: "auto" } | { kind: "explicit"; cdb: number };
 
+/** Headset mic boost step: Off, +3, +6, +9, +12 dB. */
+export type MicBoost = 0 | 1 | 2 | 3 | 4;
+
 export interface Preset {
   name: string;
   crossfeed: CrossfeedLevel;
   bands: Band[];
   preamp: Preamp;
   eqLocked: boolean;
+  /** Absent means Off (every v1/v2 blob). */
+  micBoost?: MicBoost;
 }
 
 const utf8Decoder = new TextDecoder("utf-8");
@@ -200,8 +209,8 @@ function readName(u8: Uint8Array, nameOff: number): string {
 
 /**
  * Decodes an 80-byte effect blob (`Preset::from_wire`): dispatches on the
- * version byte -- `1` widens through `bandFromWireV1`, `2` reads v2
- * directly, anything else decodes to an empty, LOCKED preset (keeping only
+ * version byte -- `1` widens through `bandFromWireV1`, `2` and `3` read
+ * the v2 layout (`3` also carries the mic boost), anything else decodes to an empty, LOCKED preset (keeping only
  * the name bytes at v2's name offset), same per-field-fallback discipline
  * as core's `from_wire_unknown`. Never throws on a short/malformed buffer:
  * out-of-range reads are treated as `0` the way `raw.get(i).unwrap_or(0)`
@@ -223,18 +232,24 @@ export function decodePresetBlob(bytes: Uint8Array): Preset {
     return { name, crossfeed, bands, preamp: { kind: "auto" }, eqLocked: false };
   }
 
-  if (version === BLOB_VERSION_V2) {
+  if (version === BLOB_VERSION_V2 || version === BLOB_VERSION_V3) {
     const name = readName(padded, V2_NAME_OFF);
     const flags = padded[V2_FLAGS_OFF];
     const crossfeed = crossfeedFromWire(flags);
     const preampExplicit = (flags & FLAGS_PREAMP_EXPLICIT_BIT) !== 0;
     const eqLocked = (flags & FLAGS_EQ_LOCKED_BIT) !== 0;
     const bandCount = Math.min((flags >> FLAGS_BAND_COUNT_SHIFT) & 0xf, MAX_BANDS);
-    const preampCdb = view.getInt16(V2_PREAMP_OFF, true);
+    let preampCdb = view.getInt16(V2_PREAMP_OFF, true);
+    let step = 0;
+    if (version === BLOB_VERSION_V3) {
+      const field = view.getUint16(V2_PREAMP_OFF, true);
+      preampCdb = unpackKindGain(field).gainCdb;
+      step = Math.min(field >> KIND_GAIN_GAIN_BITS, MIC_BOOST_MAX_STEP);
+    }
     const preamp: Preamp = preampExplicit ? { kind: "explicit", cdb: preampCdb } : { kind: "auto" };
     const bands: Band[] = [];
     for (let i = 0; i < bandCount; i++) bands.push(bandFromWireV2(view, V2_BANDS_OFF + i * V2_BAND_RECORD_LEN));
-    return { name, crossfeed, bands, preamp, eqLocked };
+    return { name, crossfeed, bands, preamp, eqLocked, ...(step ? { micBoost: step as MicBoost } : {}) };
   }
 
   // Unknown version: empty, locked, name kept at v2's offset.
@@ -243,14 +258,16 @@ export function decodePresetBlob(bytes: Uint8Array): Preset {
 }
 
 /**
- * Encodes a preset into the exact `BLOB_LEN`-byte v2 wire format (mirrors
- * `Preset::to_wire` -- writes always emit v2, never v1). Used by `ops.ts`
+ * Encodes a preset into the exact `BLOB_LEN`-byte wire format (mirrors
+ * `Preset::to_wire`): v2 while the mic boost is Off, v3 otherwise, so a
+ * preset without a boost stays readable by older firmware. Used by `ops.ts`
  * to build `SAVE_EFFECT`/`PREVIEW` HOST_OP request bodies.
  */
 export function encodePresetBlob(preset: Preset): Uint8Array {
   const out = new Uint8Array(BLOB_LEN);
   const view = new DataView(out.buffer);
-  out[0] = BLOB_VERSION_V2;
+  const step = preset.micBoost ?? 0;
+  out[0] = step ? BLOB_VERSION_V3 : BLOB_VERSION_V2;
 
   const nameBytes = utf8Encoder.encode(preset.name).slice(0, MAX_NAME_BYTES);
   out.set(nameBytes, V2_NAME_OFF);
@@ -263,7 +280,9 @@ export function encodePresetBlob(preset: Preset): Uint8Array {
   out[V2_FLAGS_OFF] = flags;
 
   const preampCdb = preset.preamp.kind === "explicit" ? preset.preamp.cdb : 0;
-  view.setInt16(V2_PREAMP_OFF, preampCdb, true);
+  const clampedCdb = Math.max(KIND_GAIN_GAIN_MIN, Math.min(KIND_GAIN_GAIN_MAX, preampCdb));
+  if (step) view.setUint16(V2_PREAMP_OFF, (step << KIND_GAIN_GAIN_BITS) | (clampedCdb & KIND_GAIN_GAIN_MASK), true);
+  else view.setInt16(V2_PREAMP_OFF, clampedCdb, true);
 
   for (let i = 0; i < bandCount; i++) bandToWireV2(view, V2_BANDS_OFF + i * V2_BAND_RECORD_LEN, preset.bands[i]);
 

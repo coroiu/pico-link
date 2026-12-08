@@ -107,6 +107,7 @@ function goldenLibrary(): LibrarySnapshot {
           crossfeed: "weak",
           preamp: { kind: "auto" },
           eqLocked: true,
+          micBoost: 2,
           bands: [
             { kind: "lowShelf", freqHalfHz: 200, gainCdb: 200, qMilli: 700 },
             { kind: "peak", freqHalfHz: 6000, gainCdb: -150, qMilli: 1000 },
@@ -227,6 +228,8 @@ export function HomeApp() {
           snapshot: () => goldenSnapshot(performance.now(), false, voice),
           enableLibrary: !noLib,
           library: goldenLibrary(),
+          // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
+          micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
           onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
         }),
       );
