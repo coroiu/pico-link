@@ -481,8 +481,9 @@ repaint (the 4ny full-hero-repaint class of bug).
 
 Art size from the handshake, per active style (3.1), with a "resend at new size"
 request on VIEW STYLE change; art tied to a track id so a late image for the
-previous track is dropped; chunked transfer at low priority after the track has
-been current for ~1 s (skipping through a playlist must not send ten images);
+previous track is dropped; chunked transfer at low priority, sent as soon as the
+art is available (the ~1 s settle was removed in helper 0.2.1, user decision
+2026-12-08);
 a "no art for this track" signal; ALBUM ART Off tells the helper not to send art
 at all; 320x240 Cover composition (pillarbox + ambient fill) done on the host;
 helper-side title normalisation is welcome but optional.
@@ -518,8 +519,7 @@ across a desk, not read up close. A cover is recognised before a title is read,
 and Cover shows it at 240px instead of 160px (2.25x the area) on the square face.
 The text stays legible at keep 1/8 over any art (2.5). Split remains for users who
 want the art unobstructed and the title bigger and wrapped. Costs of Cover, all
-acceptable: 2.25-3x the transfer per track (still at low priority, after the 1 s
-settle), ~270-360 KB PSRAM instead of 102 KB, and dependence on art (without it,
+acceptable: 2.25-3x the transfer per track (still at low priority), ~270-360 KB PSRAM instead of 102 KB, and dependence on art (without it,
 Cover is a field and a caption, which is why the no-art layout is the same in both
 styles).
 

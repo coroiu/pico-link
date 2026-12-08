@@ -12,8 +12,6 @@ use crate::text::prepare_title;
 use crate::transport::{Transport, TransportError};
 
 pub const HEARTBEAT: Duration = Duration::from_millis(1000);
-/// Wait on a track before sending art (skipping must not send ten images).
-pub const ART_SETTLE: Duration = Duration::from_millis(1000);
 /// How often to re-read status while art is outstanding.
 const ART_POLL: Duration = Duration::from_millis(250);
 /// At most this many transfers per (track_id, art_req_seq).
@@ -25,8 +23,11 @@ const POLL_PAUSE: Duration = Duration::from_millis(5);
 struct Current {
     key: String,
     id: u32,
-    started: Duration,
     art: Option<Vec<u8>>,
+    /// The source is still looking for the artwork.
+    art_pending: bool,
+    /// The artwork would not render; do not take it from the source again.
+    art_bad: bool,
     art_none_sent: bool,
     last_sent_seq: Option<u16>,
     rendered: HashMap<(u16, u16, ArtFormat), Vec<u8>>,
@@ -113,12 +114,15 @@ impl<T: Transport> Engine<T> {
             (None, None) => false,
         };
         let play_changed = snap.as_ref().is_some_and(|s| self.last_play != Some(play_state(s.playback)));
-        let art_due = self.cur.as_mut().is_some_and(|c| {
-            let wait_done = now.saturating_sub(c.started) >= ART_SETTLE;
+        let art_due = self.cur.as_ref().is_some_and(|c| {
             let polled = c.last_art_poll.is_some_and(|t| now.saturating_sub(t) < ART_POLL);
-            wait_done && !polled && (c.art.is_some() || !c.art_none_sent)
+            !polled && (c.art.is_some() || (!c.art_none_sent && !c.art_pending))
         });
-        if !(hb_due || key_changed || play_changed || art_due || !self.announced) {
+        // Late artwork, or the source giving up on it: act now, not at the next heartbeat.
+        let art_news = matches!((&snap, &self.cur), (Some(s), Some(c))
+            if s.track.key == c.key && c.art.is_none() && !c.art_bad
+                && (s.track.art.is_some() || s.track.art_pending != c.art_pending));
+        if !(hb_due || key_changed || play_changed || art_due || art_news || !self.announced) {
             return Ok(());
         }
 
@@ -146,10 +150,11 @@ impl<T: Transport> Engine<T> {
         };
 
         if self.cur.as_ref().is_none_or(|c| c.key != s.track.key) {
-            self.begin_track(&s.track, &st, now)?;
+            self.begin_track(&s.track, &st)?;
         } else if let Some(c) = self.cur.as_mut() {
             // Art may arrive after the track did.
-            if c.art.is_none() && s.track.art.is_some() {
+            c.art_pending = s.track.art_pending;
+            if c.art.is_none() && !c.art_bad && s.track.art.is_some() {
                 c.art = s.track.art.clone();
                 c.art_none_sent = false;
             }
@@ -168,26 +173,25 @@ impl<T: Transport> Engine<T> {
         self.reconcile_art(&st, now)
     }
 
-    fn begin_track(&mut self, t: &TrackInfo, st: &Status, now: Duration) -> Result<(), TransportError> {
+    fn begin_track(&mut self, t: &TrackInfo, st: &Status) -> Result<(), TransportError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let title = prepare_title(&t.title);
         let artist = prepare_title(&t.artist);
-        let m = proto::track(id, st.wants_art && t.art.is_some(), &title, &artist).map_err(|e| TransportError::Io(format!("{e:?}")))?;
+        let m = proto::track(id, st.wants_art && (t.art.is_some() || t.art_pending), &title, &artist).map_err(|e| TransportError::Io(format!("{e:?}")))?;
         self.put(&m)?;
-        self.cur = Some(Current { key: t.key.clone(), id, started: now, art: t.art.clone(), art_none_sent: false, last_sent_seq: None, rendered: HashMap::new(), last_art_poll: None });
+        self.cur = Some(Current { key: t.key.clone(), id, art: t.art.clone(), art_pending: t.art_pending, art_bad: false, art_none_sent: false, last_sent_seq: None, rendered: HashMap::new(), last_art_poll: None });
         Ok(())
     }
 
+    /// Runs in the same pass that sent TRACK: PUTs are processed in order by
+    /// the device, and nothing in `st` used here is changed by a TRACK.
     fn reconcile_art(&mut self, st: &Status, now: Duration) -> Result<(), TransportError> {
         let Some(c) = self.cur.as_mut() else { return Ok(()) };
-        if now.saturating_sub(c.started) < ART_SETTLE {
-            return Ok(());
-        }
         c.last_art_poll = Some(now);
         let id = c.id;
         if c.art.is_none() {
-            if !c.art_none_sent {
+            if !c.art_none_sent && !c.art_pending {
                 c.art_none_sent = true;
                 let m = proto::art_none(id);
                 self.put(&m)?;
@@ -218,6 +222,7 @@ impl<T: Transport> Engine<T> {
                 _ => {
                     // Undecodable or oversize: the placeholder, and stop expecting art.
                     c.art = None;
+                    c.art_bad = true;
                     c.art_none_sent = true;
                     let m = proto::art_none(id);
                     return self.put(&m);
@@ -303,7 +308,7 @@ mod tests {
     }
     fn one_track(art: bool) -> FakeSource {
         FakeSource::new(vec![ScriptedTrack {
-            info: TrackInfo { key: "a".into(), title: "T\u{65e5}".into(), artist: "A".into(), duration_ms: Some(100_000), art: art.then(art_png) },
+            info: TrackInfo { key: "a".into(), title: "T\u{65e5}".into(), artist: "A".into(), duration_ms: Some(100_000), art: art.then(art_png), art_pending: false },
             length: Duration::from_secs(1000),
         }])
     }
@@ -360,7 +365,7 @@ mod tests {
         let mut e = engine(device_mock(false));
         let mut s = one_track(false);
         e.step(&mut s, secs(0)).unwrap();
-        assert_eq!(msgs(&e), vec![proto::MSG_HELLO, proto::MSG_TRACK, proto::MSG_STATE]);
+        assert_eq!(msgs(&e), vec![proto::MSG_HELLO, proto::MSG_TRACK, proto::MSG_STATE, proto::MSG_ART_NONE]);
         let t = e.transport.puts()[1].clone();
         assert!(String::from_utf8_lossy(&t).contains("TRi"), "{t:?}");
         // round trip through the real device decoder
@@ -391,8 +396,8 @@ mod tests {
         s.advance(Duration::from_secs(10));
         e.step(&mut s, secs(100)).unwrap();
         assert_eq!(e.transport.puts_of(proto::MSG_TRACK), 2);
-        let last_two = &msgs(&e)[msgs(&e).len() - 2..];
-        assert_eq!(last_two, &[proto::MSG_TRACK, proto::MSG_STATE]);
+        let last_three = &msgs(&e)[msgs(&e).len() - 3..];
+        assert_eq!(last_three, &[proto::MSG_TRACK, proto::MSG_STATE, proto::MSG_ART_NONE]);
     }
 
     #[test]
@@ -407,14 +412,12 @@ mod tests {
     }
 
     #[test]
-    fn art_waits_one_second_then_transfers_all_chunks_and_commits() {
+    fn art_goes_in_the_first_pass_with_all_chunks_and_commits() {
         let mut e = engine(device_mock(false));
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(500)).unwrap();
-        assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 0, "settle window");
-        e.step(&mut s, secs(1000)).unwrap();
-        assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 1);
+        // No wait; four PUTs before the first status poll fit the device's 4-slot ring.
+        assert_eq!(msgs(&e)[..4], [proto::MSG_HELLO, proto::MSG_TRACK, proto::MSG_STATE, proto::MSG_ART_BEGIN]);
         assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 1);
         let chunks: Vec<(u16, usize)> = e.transport.calls.iter().filter_map(|c| if let Call::Chunk(i, n) = c { Some((*i, *n)) } else { None }).collect();
         assert_eq!(chunks.len(), 25, "160x160 = 51200 B / 2048");
@@ -436,7 +439,6 @@ mod tests {
         let mut e = engine(device_mock(false));
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
         let mut m = np::NowPlaying::new();
         m.set_art_wanted(Some(np::ArtWanted { w: 160, h: 160 })).unwrap();
         let t = |ms: u64| pico_link_core::render::Instant::from_micros(ms * 1000);
@@ -467,7 +469,6 @@ mod tests {
         let mut e = engine(m);
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
         e
     }
 
@@ -522,7 +523,6 @@ mod tests {
         let mut e = engine(mock_with("status-v2.bin", false));
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
         let st = &mut e.transport.last_status;
         st[58] = proto::ART_FORMAT_RGB565;
         patch(st, 32, &9u16.to_le_bytes());
@@ -540,9 +540,8 @@ mod tests {
         let mut e = engine(m);
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
         assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 0, "torn: no END");
-        e.step(&mut s, secs(1300)).unwrap();
+        e.step(&mut s, secs(300)).unwrap();
         assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 2);
         assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 1, "second attempt completes");
     }
@@ -552,7 +551,7 @@ mod tests {
         let mut e = engine(device_mock(true));
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        for ms in (1000..=5000).step_by(250) {
+        for ms in (250..=5000).step_by(250) {
             e.step(&mut s, secs(ms)).unwrap();
         }
         assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 2);
@@ -564,7 +563,6 @@ mod tests {
         let mut e = engine(device_mock(false));
         let mut s = one_track(true);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
         // User changed style: device now wants 240x240, seq bumped, art dropped.
         let st = &mut e.transport.last_status;
         patch(st, 20, &240u16.to_le_bytes());
@@ -592,13 +590,74 @@ mod tests {
     fn undecodable_art_becomes_art_none() {
         let mut e = engine(device_mock(false));
         let mut s = FakeSource::new(vec![ScriptedTrack {
-            info: TrackInfo { key: "a".into(), title: "T".into(), artist: "A".into(), duration_ms: None, art: Some(b"garbage".to_vec()) },
+            info: TrackInfo { key: "a".into(), title: "T".into(), artist: "A".into(), duration_ms: None, art: Some(b"garbage".to_vec()), art_pending: false },
             length: Duration::from_secs(100),
         }]);
         e.step(&mut s, secs(0)).unwrap();
-        e.step(&mut s, secs(1000)).unwrap();
+        // The source keeps offering the same bytes; they are not taken again.
+        for ms in (100..=3000).step_by(100) {
+            e.step(&mut s, secs(ms)).unwrap();
+        }
         assert_eq!(e.transport.puts_of(proto::MSG_ART_NONE), 1);
         assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 0);
+    }
+
+    /// A source whose snapshot the test sets directly.
+    struct Live(crate::source::Snapshot);
+    impl Source for Live {
+        fn poll(&mut self) -> Option<crate::source::Snapshot> {
+            Some(self.0.clone())
+        }
+    }
+    fn live(art: Option<Vec<u8>>, art_pending: bool) -> Live {
+        let mut s = one_track(false).poll().unwrap();
+        s.track.art = art;
+        s.track.art_pending = art_pending;
+        Live(s)
+    }
+
+    #[test]
+    fn pending_art_is_not_declared_none_and_is_sent_as_soon_as_it_arrives() {
+        let mut e = engine(device_mock(false));
+        let mut s = live(None, true);
+        for ms in (0..=2000).step_by(100) {
+            e.step(&mut s, secs(ms)).unwrap();
+        }
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_NONE), 0);
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_BEGIN), 0);
+        assert_eq!(e.transport.puts()[1][8], 1, "art_will_follow while pending");
+        s.0.track.art = Some(art_png());
+        s.0.track.art_pending = false;
+        e.step(&mut s, secs(2100)).unwrap(); // between heartbeats
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 1);
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_NONE), 0);
+    }
+
+    #[test]
+    fn art_none_follows_when_the_source_gives_up() {
+        let mut e = engine(device_mock(false));
+        let mut s = live(None, true);
+        e.step(&mut s, secs(0)).unwrap();
+        s.0.track.art_pending = false;
+        e.step(&mut s, secs(100)).unwrap();
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_NONE), 1);
+        for ms in (200..=3000).step_by(100) {
+            e.step(&mut s, secs(ms)).unwrap();
+        }
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_NONE), 1);
+    }
+
+    #[test]
+    fn each_skip_gets_its_own_cover_and_attempt_budget() {
+        let mut e = engine(device_mock(false));
+        let mut s = live(Some(art_png()), false);
+        for (i, key) in ["a", "b", "c"].into_iter().enumerate() {
+            s.0.track.key = key.into();
+            e.step(&mut s, secs(i as u64 * 100)).unwrap();
+        }
+        let ids: Vec<u8> = e.transport.puts().iter().filter(|p| p[1] == proto::MSG_ART_BEGIN).map(|p| p[4]).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
+        assert_eq!(e.transport.puts_of(proto::MSG_ART_END), 3);
     }
 
     #[test]

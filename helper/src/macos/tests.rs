@@ -104,7 +104,8 @@ fn perl_artwork_is_requested_only_until_found_then_per_track() {
     let calls: Calls = Rc::default();
     // 1st: no-art get, then full get without art (art late); next poll: full get has it.
     let (mut s, t) = perl_source(vec![NOART.into(), NOART.into(), NOART.into(), NOART.into(), WITHART.into(), NOART.into()], &calls);
-    assert!(s.poll().unwrap().track.art.is_none());
+    let first = s.poll().unwrap().track;
+    assert!(first.art.is_none() && first.art_pending);
     *t.borrow_mut() = Duration::from_millis(1000);
     assert!(s.poll().unwrap().track.art.is_none(), "retry spacing: 2 s not elapsed");
     *t.borrow_mut() = Duration::from_millis(2100);
@@ -178,7 +179,9 @@ fn failed_art_fetch_retries_a_bounded_number_of_times() {
     let (mut s, t) = osa_source(osa_reply("playing", "id1", "Song", "https://x/y"), b"notrunning\n".to_vec(), Err("offline".into()), &calls);
     for i in 0..12u64 {
         *t.borrow_mut() = Duration::from_secs(i * 3);
-        assert!(s.poll().unwrap().track.art.is_none());
+        let tr = s.poll().unwrap().track;
+        assert!(tr.art.is_none());
+        assert_eq!(tr.art_pending, i + 1 < u64::from(ART_MAX_TRIES), "pending until the last try, poll {i}");
     }
     assert_eq!(calls.borrow().iter().filter(|(p, _)| p == "/usr/bin/curl").count(), usize::from(ART_MAX_TRIES));
 }

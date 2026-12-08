@@ -117,7 +117,7 @@ mod tests {
         let mut png = Vec::new();
         image::RgbImage::from_pixel(32, 32, image::Rgb([9, 9, 200])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let mut src = FakeSource::new(vec![ScriptedTrack {
-            info: TrackInfo { key: "k".into(), title: "T".into(), artist: "A".into(), duration_ms: Some(1000), art: Some(png) },
+            info: TrackInfo { key: "k".into(), title: "T".into(), artist: "A".into(), duration_ms: Some(1000), art: Some(png), art_pending: false },
             length: Duration::from_secs(100),
         }]);
         let mut e = Engine::new(DryRunTransport { quiet: true, ..Default::default() }, "Mac", 1);
