@@ -330,7 +330,7 @@ impl CrossfeedLevel {
 }
 
 /// Gain applied to the headset microphone while this preset is active. Wire
-/// (v3 only): the step `0..=4`, `5..=7` reserved. The step is stored, not dB.
+/// (v3 only): the step `0..=6`, `7` reserved. The step is stored, not dB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MicBoost {
     #[default]
@@ -339,10 +339,12 @@ pub enum MicBoost {
     Db6,
     Db9,
     Db12,
+    Db15,
+    Db18,
 }
 
 /// The highest defined [`MicBoost`] wire step.
-const MIC_BOOST_MAX_STEP: u8 = 4;
+const MIC_BOOST_MAX_STEP: u8 = 6;
 
 impl MicBoost {
     #[must_use]
@@ -353,10 +355,12 @@ impl MicBoost {
             Self::Db6 => 2,
             Self::Db9 => 3,
             Self::Db12 => 4,
+            Self::Db15 => 5,
+            Self::Db18 => 6,
         }
     }
 
-    /// A reserved step clamps to the top rung, [`Self::Db12`].
+    /// A reserved step clamps to the top rung, [`Self::Db18`].
     #[must_use]
     pub const fn from_wire(value: u8) -> Self {
         match value {
@@ -364,7 +368,9 @@ impl MicBoost {
             1 => Self::Db3,
             2 => Self::Db6,
             3 => Self::Db9,
-            _ => Self::Db12,
+            4 => Self::Db12,
+            5 => Self::Db15,
+            _ => Self::Db18,
         }
     }
 
@@ -372,7 +378,7 @@ impl MicBoost {
     /// treats as "leave the samples untouched".
     #[must_use]
     pub const fn linear(self) -> f32 {
-        const GAIN: [f32; 5] = [1.0, 1.412_537_5, 1.995_262_3, 2.818_383, 3.981_071_7];
+        const GAIN: [f32; 7] = [1.0, 1.412_537_5, 1.995_262_3, 2.818_383, 3.981_071_7, 5.623_413, 7.943_282];
         GAIN[self.to_wire() as usize]
     }
 }
@@ -658,7 +664,7 @@ pub enum PresetBlobError {
     /// rejecting; strict host input treats a non-UTF-8 name as invalid
     /// input (design section 4: "`NAME_INVALID` (empty / not UTF-8)").
     InvalidNameUtf8,
-    /// A v3 mic boost step in the reserved range (`5`-`7`).
+    /// A v3 mic boost step that is reserved (`7`).
     MicBoostOutOfRange { step: u8 },
     /// An explicit preamp that does not fit v3's symmetric 13-bit field --
     /// accepting it would silently truncate it on a later re-write.

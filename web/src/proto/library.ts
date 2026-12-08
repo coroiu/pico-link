@@ -46,7 +46,7 @@ const BLOB_VERSION_V2 = 2;
 // v2 with bytes 18-19 as `preamp_mic`: 13-bit signed preamp cdB (bits 0-12)
 // plus the mic boost step (bits 13-15). Written only when the boost is on.
 const BLOB_VERSION_V3 = 3;
-const MIC_BOOST_MAX_STEP = 4;
+const MIC_BOOST_MAX_STEP = 6;
 
 const V1_BAND_RECORD_LEN = 5;
 const V2_BAND_RECORD_LEN = 6;
@@ -141,8 +141,8 @@ function crossfeedFromWire(value: number): CrossfeedLevel {
 
 export type Preamp = { kind: "auto" } | { kind: "explicit"; cdb: number };
 
-/** Headset mic boost step: Off, +3, +6, +9, +12 dB. */
-export type MicBoost = 0 | 1 | 2 | 3 | 4;
+/** Headset mic boost step: Off, +3, +6, +9, +12, +15, +18 dB. */
+export type MicBoost = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface Preset {
   name: string;

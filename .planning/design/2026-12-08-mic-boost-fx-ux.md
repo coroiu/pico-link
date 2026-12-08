@@ -12,7 +12,7 @@ already at max. The fix has to be gain on the device, before the USB mic.
 
 ## 0. Recommendation
 
-**Mic boost is a field of the effect, called MIC BOOST.** It has five steps, Off / +3 / +6 / +9 / +12 dB. It defaults
+**Mic boost is a field of the effect, called MIC BOOST.** It has seven steps, Off / +3 / +6 / +9 / +12 / +15 / +18 dB. It defaults
 to Off, and a peak limiter always sits behind it. It applies only to the uplink (headset mic -> USB mic) and only in
 voice mode.
 
@@ -39,7 +39,7 @@ note and the voice-mode hint (sec 5) point users to this.
 
 ## 1. Values
 
-- Ladder: **Off, +3 dB, +6 dB, +9 dB, +12 dB**, stored as u8 0..4 (or as dB; Ada decides). Every edit takes 4 presses
+- Ladder: **Off, +3 dB, +6 dB, +9 dB, +12 dB, +15 dB, +18 dB**, stored as u8 0..6 (or as dB; Ada decides). Every edit takes 6 presses
   or fewer, and there is no key repeat.
 - Off means unity gain. The display reads "Off", not "0 dB", which matches CROSSFEED's words.
 - **Default Off** for a new effect and for every existing or imported effect. The per-field fallback for a missing
@@ -47,8 +47,8 @@ note and the voice-mode hint (sec 5) point users to this.
 - Arithmetic for the measured headset: -13 dBFS peaks become about -7 dBFS at +6 and about -1 dBFS at +12, where the
   limiter catches the loudest syllables. A +6 recommendation is a starting point, not a default.
 - No negative values. "Too loud" is fixed by the host slider; the problem we measured is the opposite one.
-- Cap at +12. Beyond that, the mSBC noise floor and headset hiss rise as much as the speech does, and the limiter would
-  be working all the time. Revisit only with a measured headset that needs more.
+- Cap at +18. The original cap was +12; Andreas tested +12 on hardware (2026-12-08, no distortion) and asked for
+  more. The higher steps raise the noise floor with the speech and keep the limiter busier.
 
 ## 2. Clipping protection (behaviour spec; Ada/Ruby own the DSP)
 
@@ -131,7 +131,7 @@ says nothing true about the mic:
 
 ## 5. Web companion
 
-- In the Effects tab editor, a **Mic boost** segmented control (Off / +3 / +6 / +9 / +12) sits in its own section
+- In the Effects tab editor, a **Mic boost** segmented control (Off / +3 / +6 / +9 / +12 / +15 / +18) sits in its own section
   below the bands. It uses the same control pattern as Crossfeed and the same save path, because it is part of the
   preset.
 - Caption: `Raises a quiet headset mic in voice mode. A limiter prevents clipping.` When voice is on: a small live mic

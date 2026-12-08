@@ -34,7 +34,7 @@ describe("effect blob v3", () => {
   });
 
   it("round-trips every step with preamp extremes", () => {
-    for (const micBoost of [1, 2, 3, 4] as const) {
+    for (const micBoost of [1, 2, 3, 4, 5, 6] as const) {
       for (const cdb of [-4095, -3000, 0, 600, 4095]) {
         const preset: Preset = { ...golden, micBoost, preamp: { kind: "explicit", cdb } };
         expect(decodePresetBlob(encodePresetBlob(preset))).toEqual(preset);
@@ -43,7 +43,7 @@ describe("effect blob v3", () => {
   });
 
   it("clamps a reserved step to the top rung", () => {
-    expect(decodePresetBlob(goldenBytes(3, [0x76, 0xfd])).micBoost).toBe(4);
+    expect(decodePresetBlob(goldenBytes(3, [0x76, 0xfd])).micBoost).toBe(6);
   });
 });
 
@@ -105,9 +105,9 @@ describe("mic boost control", () => {
     const { library } = await renderTab(2, 1);
     const group = screen.getByRole("group", { name: "Mic boost" });
     expect(within(group).getByText("+6").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(group).getByText("+12"));
+    fireEvent.click(within(group).getByText("+18"));
     fireEvent.click(screen.getByTestId("save-button"));
-    await waitFor(() => expect(stored(library)?.micBoost).toBe(4));
+    await waitFor(() => expect(stored(library)?.micBoost).toBe(6));
   });
 
   it.each([
