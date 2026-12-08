@@ -60,6 +60,15 @@
 // (pico-link-fhf).
 #define PL_PCM_TARGET_FILL_BYTES 5760u
 
+// The priming cushion / runtime target for a stream whose media packet holds
+// `one_packet_bytes` of PCM: one packet plus one ISO packet (192B), floored
+// at PL_PCM_TARGET_FILL_BYTES (which already budgets a 20ms media tick) and
+// capped at a quarter of the ring so PRIMING can always complete
+// (pico-link-r44). Deliberately takes no measured tick jitter: the only
+// measurement available at STREAM_ESTABLISHED is the previous stream's worst
+// tick (pico-link-f7np).
+uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes);
+
 // Hysteresis-banded discrete resync (pico-link-fhf). Half-width 2880B
 // (720 frames, 15ms): trip when the EMA (never raw fill) exceeds
 // target + this band. Sized to ~11x the worst-case EMA ripple from the tick
