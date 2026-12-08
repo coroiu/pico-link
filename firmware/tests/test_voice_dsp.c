@@ -182,6 +182,10 @@ static void test_verdict(void) {
     pl_voice_window_t w = good;
     w.plc_frames = 3;
     CHECK(pl_voice_window_verdict(&w) == PL_VOICE_FAIL_PLC);
+    // Bead pico-link-1q4u.10: 30% is the measured healthy load, not a fault.
+    w = good;
+    w.cpu_permille = 300;
+    CHECK(pl_voice_window_verdict(&w) == 0);
     w = good;
     w.rx_bytes = 7000;
     CHECK(pl_voice_window_verdict(&w) == PL_VOICE_FAIL_RX_STALL);
@@ -195,7 +199,7 @@ static void test_verdict(void) {
     w.dn_trims = 1;
     w.tx_errors = 1;
     w.uart_errors = 1;
-    w.cpu_permille = 300;
+    w.cpu_permille = 450;
     CHECK(pl_voice_window_verdict(&w) == (PL_VOICE_FAIL_DN_UNDERRUN | PL_VOICE_FAIL_DN_OVERRUN | PL_VOICE_FAIL_TX |
                                           PL_VOICE_FAIL_UART | PL_VOICE_FAIL_CPU));
 }

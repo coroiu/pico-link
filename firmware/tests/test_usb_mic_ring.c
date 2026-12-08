@@ -68,10 +68,14 @@ static void run_drift(int ppm, int seconds) {
     CHECK(r.trimmed == 0);
     CHECK(r.dropped == 0);
     uint32_t fill = atomic_load(&r.head) - atomic_load(&r.tail);
-    CHECK(fill > 60 && fill < 480);
+    CHECK(fill > PL_MIC_BURST_SAMPLES / 2u);
+    CHECK(fill < PL_MIC_TARGET_SAMPLES + 2u * PL_MIC_BURST_SAMPLES);
 }
 
-static void test_underrun_pads_and_reprimes(void) {
+// Bead pico-link-1q4u.10: a dry frame is padded and the ring keeps consuming.
+// It must NOT fall back to priming on the first shortfall -- that is what
+// turned a few missing samples into a 4-17 ms hole in Tess's recordings.
+static void test_underrun_pads_without_reprime(void) {
     pl_mic_ring_init(&r);
     int16_t out[PL_MIC_FRAME_MAX];
     uint32_t next = 0;
@@ -79,12 +83,125 @@ static void test_underrun_pads_and_reprimes(void) {
     int frames = 0;
     while (r.underruns == 0) {
         CHECK(pl_mic_ring_pull_frame(&r, out) >= 15);
-        CHECK(++frames < 100);
+        CHECK(++frames < 200);
+    }
+    CHECK(r.primed);
+    CHECK(r.underruns == 1);
+    // One sample arrives: the very next frame carries it, no re-priming wait.
+    feed_ramp(&next, 1);
+    size_t n = pl_mic_ring_pull_frame(&r, out);
+    CHECK(n == 16 && out[0] != 0);
+}
+
+// ... but a producer that has really stopped must go back to priming, or the
+// counter would run away and the next session would start on an empty ring.
+static void test_long_dry_spell_reprimes(void) {
+    pl_mic_ring_init(&r);
+    int16_t out[PL_MIC_FRAME_MAX];
+    uint32_t next = 0;
+    feed_ramp(&next, PL_MIC_PRIME_SAMPLES);
+    for (uint32_t i = 0; i < PL_MIC_PRIME_SAMPLES + PL_MIC_DRY_REPRIME_FRAMES + 8u; i++) {
+        (void)pl_mic_ring_pull_frame(&r, out);
     }
     CHECK(!r.primed);
-    size_t n = pl_mic_ring_pull_frame(&r, out);
-    CHECK(n == 16 && out[0] == 0 && out[15] == 0);
-    CHECK(r.underruns == 1);
+    CHECK(r.underruns >= PL_MIC_DRY_REPRIME_FRAMES);
+}
+
+// --- The measured SCO timing (soak 2026-12-08, bead pico-link-1q4u.10) -----
+// mSBC packets every 7.5 ms. A concealed frame delivers NO pcm in its own
+// slot; btstack's decoder emits it together with the next good frame, and
+// that on_rx takes 5.6 ms instead of 0.69 ms (rxmax, measured over 43 windows
+// with plc > 0 vs 35 with plc == 0). Everything here is in microseconds.
+#define SCO_PERIOD_US 7500
+#define DECODE_GOOD_US 685
+#define DECODE_PLC_US 5600
+
+static long g_zero_samples;
+
+static void run_sco_loss(int seconds, int bad_every, int burst_len) {
+    pl_mic_ring_init(&r);
+    g_zero_samples = 0;
+    uint32_t next = 0;
+    int16_t out[PL_MIC_FRAME_MAX];
+    long deliver_at[64];
+    int deliver_frames[64];
+    int dq = 0;
+    long next_pkt_us = 0;
+    long pkt = 0;
+    int owed = 0;
+    bool primed_seen = false;
+    for (long t = 0; t < seconds * 1000L * 1000L; t += 1000) {
+        while (next_pkt_us < t + 1000) {
+            bool bad = bad_every > 0 && (pkt % bad_every) < burst_len;
+            if (bad) {
+                owed++;
+            } else {
+                CHECK(dq < 64);
+                deliver_at[dq] = next_pkt_us + (owed ? DECODE_PLC_US : DECODE_GOOD_US);
+                deliver_frames[dq] = owed + 1;
+                dq++;
+                owed = 0;
+            }
+            pkt++;
+            next_pkt_us += SCO_PERIOD_US;
+        }
+        int keep = 0;
+        for (int i = 0; i < dq; i++) {
+            if (deliver_at[i] <= t + 1000) {
+                for (int f = 0; f < deliver_frames[i]; f++) feed_ramp(&next, PL_MIC_BURST_SAMPLES);
+            } else {
+                deliver_at[keep] = deliver_at[i];
+                deliver_frames[keep] = deliver_frames[i];
+                keep++;
+            }
+        }
+        dq = keep;
+        size_t n = pl_mic_ring_pull_frame(&r, out);
+        if (r.primed) primed_seen = true;
+        if (!primed_seen) continue;
+        for (size_t k = 0; k < n; k++) {
+            if (out[k] == 0) g_zero_samples++;
+        }
+    }
+}
+
+// The failure Tess measured, in the model. One concealed frame per second is
+// well inside what the soak saw (plc 1-7 per second over 30 s cycles).
+static void test_isolated_concealed_frame_is_silent_free(void) {
+    run_sco_loss(30, 135, 1);
+    printf("  1 concealed frame/s, 30 s: underruns %lu, zero samples %ld\n",
+           (unsigned long)r.underruns, g_zero_samples);
+    CHECK(r.underruns == 0);
+    CHECK(g_zero_samples == 0);
+    CHECK(r.trimmed == 0);
+}
+
+static void test_two_consecutive_concealed_frames(void) {
+    run_sco_loss(30, 135, 2);
+    printf("  2 consecutive concealed frames/s, 30 s: underruns %lu, zero samples %ld\n",
+           (unsigned long)r.underruns, g_zero_samples);
+    CHECK(r.underruns == 0);
+    CHECK(g_zero_samples == 0);
+}
+
+// Three in a row is past what the buffer covers; it must degrade to a few
+// milliseconds, not to the 500 ms the re-priming recovery used to produce.
+static void test_three_consecutive_degrade_gracefully(void) {
+    run_sco_loss(30, 135, 3);
+    printf("  3 consecutive concealed frames/s, 30 s: underruns %lu, zero samples %ld (%.1f ms)\n",
+           (unsigned long)r.underruns, g_zero_samples, g_zero_samples / 16.0);
+    CHECK(g_zero_samples < 16 * 50); // under 50 ms of fill in 30 s
+    CHECK(r.trimmed == 0);
+}
+
+// Discriminates: without any loss the same harness must be perfectly clean,
+// or the three tests above would pass on a model that never feeds anything.
+static void test_sco_without_loss_is_clean(void) {
+    run_sco_loss(30, 0, 0);
+    CHECK(r.underruns == 0);
+    CHECK(g_zero_samples == 0);
+    CHECK(r.dropped == 0);
+    CHECK(r.trimmed == 0);
 }
 
 static void test_trim_and_overflow(void) {
@@ -156,7 +273,12 @@ int main(void) {
     run_drift(-500, 600);
     run_drift(5000, 120);
     run_drift(-5000, 120);
-    test_underrun_pads_and_reprimes();
+    test_sco_without_loss_is_clean();
+    test_isolated_concealed_frame_is_silent_free();
+    test_two_consecutive_concealed_frames();
+    test_three_consecutive_degrade_gracefully();
+    test_underrun_pads_without_reprime();
+    test_long_dry_spell_reprimes();
     test_trim_and_overflow();
     test_flush();
     test_gain();

@@ -87,7 +87,17 @@ typedef struct {
 #define PL_VOICE_FAIL_PLC (1u << 4)      // more than 2% concealed
 #define PL_VOICE_FAIL_MIC (1u << 5)
 #define PL_VOICE_FAIL_UART (1u << 6)
-#define PL_VOICE_FAIL_CPU (1u << 7) // over 25% of core 0
+// Bead pico-link-1q4u.10. The 25% this started at was picked before anything
+// was measured, and it fired in 9 of 10 soak cycles on a system that was
+// otherwise healthy. Measured on hardware (n=89 one-second windows, custom
+// board, mSBC): mean 25.8%, max 29.9%, of which the downlink encode is
+// 1.57 ms x 135/s = 21% and the uplink decode 0.69 ms x 135/s = 9%. Core 1 is
+// idle in voice mode (A2DP is suspended, so the LDAC encoder is not running),
+// so core 0 keeps ~70% of its time. What actually broke the audio was not the
+// average but a single 5.6 ms callback on a concealed frame, and that is
+// measured separately as rxmax. 40% leaves room for the measured spread and
+// still catches a real runaway.
+#define PL_VOICE_FAIL_CPU (1u << 7) // over 40% of core 0
 
 uint32_t pl_voice_window_verdict(const pl_voice_window_t *w);
 

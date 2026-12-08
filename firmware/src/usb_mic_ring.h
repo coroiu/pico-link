@@ -14,8 +14,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PL_MIC_RING_SAMPLES 1024u  // 64 ms, power of two
-#define PL_MIC_TARGET_SAMPLES 240u // 15 ms: the MEAN fill the servo holds
+#define PL_MIC_RING_SAMPLES 2048u  // 128 ms, power of two
+// Bead pico-link-1q4u.10. 15 ms was not enough to survive ONE concealed mSBC
+// frame, and the soak proved it: over 78 mic-open 1 s windows, every window
+// with plc > 0 had mic underruns (40/43) and every window with plc == 0 had
+// none (35/35). A bad SCO packet costs the producer twice -- btstack's
+// bluedroid decoder delivers no PCM for it (btstack_sbc_bluedroid.c:
+// insert_missing_frames only runs at the top of the next packet's loop) and
+// the next on_rx then takes 5.6 ms instead of 0.69 ms (measured rxmax, n=43
+// windows) before it delivers the catch-up. That is a 120-sample hole plus
+// ~90 samples of late delivery, against a trough margin of 240 - 60 = 180.
+// The host model in tests/test_usb_mic_ring.c reproduces it: 29 underruns in
+// 30 s for one isolated bad frame per second. 30 ms covers an isolated AND a
+// doubled bad frame with 117 samples to spare, and costs 15 ms of uplink
+// latency that nobody monitors locally.
+#define PL_MIC_TARGET_SAMPLES 480u // 30 ms: the MEAN fill the servo holds
 #define PL_MIC_BURST_SAMPLES 120u  // producer granularity: one 7.5 ms mSBC frame
 // Bead pico-link-1q4u.11. The producer writes a whole PL_MIC_BURST_SAMPLES
 // burst at once while the consumer takes ~16 per 1 ms frame, so the fill is a
@@ -27,8 +40,12 @@
 // instead: the mean lands on the target and the servo has nothing to correct.
 // A short packet is not free -- see this constant's commit message.
 #define PL_MIC_PRIME_SAMPLES (PL_MIC_TARGET_SAMPLES + PL_MIC_BURST_SAMPLES / 2u)
-#define PL_MIC_TRIM_SAMPLES 640u   // above this, drop OLDEST back to the prime fill
+// Above this, drop OLDEST back to the prime fill. It must clear a catch-up
+// burst (the decoder can deliver 5 frames at once after a loss run) above the
+// target, or a loss run would be punished with a trim on top of the loss.
+#define PL_MIC_TRIM_SAMPLES 1200u
 #define PL_MIC_BAND_SAMPLES 32u    // servo deadband around the target
+#define PL_MIC_DRY_REPRIME_FRAMES 64u // dry this long -> the producer is gone
 #define PL_MIC_FRAME_NOMINAL 16u   // samples per 1 ms USB frame
 #define PL_MIC_FRAME_MAX 17u
 #define PL_MIC_GAIN_UNITY 32768
@@ -39,7 +56,8 @@ typedef struct {
     _Atomic uint32_t tail; // free-running, consumer
     bool primed;
     int32_t fill_ema_q8;
-    uint32_t underruns; // consumer: ran dry while primed
+    uint32_t dry_frames; // consumer: consecutive frames that ran dry
+    uint32_t underruns;  // consumer: frames padded because the ring ran dry
     uint32_t trimmed;   // consumer: stale samples discarded
     uint32_t dropped;   // producer: samples refused, ring full
 } pl_mic_ring_t;

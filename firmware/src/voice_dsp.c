@@ -154,6 +154,6 @@ uint32_t pl_voice_window_verdict(const pl_voice_window_t *w) {
         fail |= PL_VOICE_FAIL_MIC;
     }
     if (w->uart_errors != 0) fail |= PL_VOICE_FAIL_UART;
-    if (w->cpu_permille > 250u) fail |= PL_VOICE_FAIL_CPU;
+    if (w->cpu_permille > 400u) fail |= PL_VOICE_FAIL_CPU;
     return fail;
 }
