@@ -35,6 +35,7 @@
 #ifndef PICO_LINK_PCM_RING_H
 #define PICO_LINK_PCM_RING_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define PL_PCM_FRAME_BYTES 4u // 16-bit stereo: 2 channels x 2 bytes
@@ -83,6 +84,34 @@ uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes);
 // PL_WDT_MEDIA -- this lockout is not overflow protection. See the bead's
 // design comment sec 3.
 #define PL_PCM_TRIM_MIN_INTERVAL_US 2000000u
+
+// Overflow resync (pico-link-1015). A full ring drops the NEWEST audio and
+// keeps ~170ms of old audio queued, so an overflow asks for a trim to target
+// without waiting out PL_PCM_TRIM_MIN_INTERVAL_US or the cushion policy's
+// hold time. This shorter lockout is what stops a sustained radio stall (ring
+// refills in ~140ms) from cutting on every refill: at most two cuts a second.
+#define PL_PCM_OVERFLOW_TRIM_MIN_INTERVAL_US 500000u
+
+// Owned by the trim's decider. `seen_overrun_frames` is the
+// pl_pcm_overrun_frames() value already noticed; `active` means an overflow
+// happened and the ring has not yet been seen back at target.
+typedef struct {
+    uint32_t seen_overrun_frames;
+    bool active;
+} pl_pcm_overflow_trim_t;
+
+// Forget past overflows: at stream start (the ring overflows freely while
+// nothing drains it) and while the host is silent.
+void pl_pcm_overflow_trim_reset(pl_pcm_overflow_trim_t *t, uint32_t overrun_frames);
+
+// True when a trim to target should be requested now. An overflow opens an
+// episode; each time the lockout since `last_trim_us` (any trim, either path)
+// has run out, the episode trims again if the fill is above target +
+// PL_PCM_TRIM_BAND_BYTES and closes otherwise. So audio that piled up again
+// after a cut made mid-stall (without reaching a second overflow) is removed
+// too.
+bool pl_pcm_overflow_trim_due(pl_pcm_overflow_trim_t *t, uint32_t overrun_frames, uint32_t fill_bytes,
+                              uint32_t target_bytes, uint64_t now_us, uint64_t last_trim_us);
 
 // Appends whole frames only, producer side. `len` MUST be a multiple of
 // PL_PCM_FRAME_BYTES -- a misaligned length is rejected WHOLESALE and
