@@ -328,6 +328,33 @@ add_custom_command(
 )
 add_custom_target(pl_ldac_enc_sram ALL DEPENDS ${PL_LDAC_SRAM_STAMP})
 
+# Bead pico-link-2tc2.3: AOSP aptX / aptX HD encoders, vendored under
+# firmware/vendor/aptx. Moved to SRAM the same way as libldac above, for the
+# same reason. No codec row references them yet, so the linker pulls in
+# nothing; the check therefore inspects the archives, not the .elf.
+add_subdirectory(vendor/aptx)
+foreach(pl_lib pl_aptx_enc pl_aptxhd_enc)
+    set(pl_stamp ${CMAKE_CURRENT_BINARY_DIR}/${pl_lib}_sram.stamp)
+    add_custom_command(
+        OUTPUT ${pl_stamp}
+        COMMAND ${CMAKE_OBJCOPY}
+            --rename-section .text=.time_critical.${pl_lib}_text
+            --rename-section .rodata=.time_critical.${pl_lib}_rodata
+            # The swversion string lands in its own mergeable section.
+            --rename-section .rodata.str1.4=.time_critical.${pl_lib}_str
+            $<TARGET_FILE:${pl_lib}>
+        COMMAND ${CMAKE_COMMAND}
+            -DARCHIVE=$<TARGET_FILE:${pl_lib}>
+            -DOBJDUMP=${CMAKE_OBJDUMP}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_archive_in_sram.cmake
+        COMMAND ${CMAKE_COMMAND} -E touch ${pl_stamp}
+        DEPENDS ${pl_lib} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_archive_in_sram.cmake
+        COMMENT "pico-link-2tc2.3: renaming ${pl_lib} .text/.rodata into .time_critical"
+        VERBATIM
+    )
+    add_custom_target(${pl_lib}_sram ALL DEPENDS ${pl_stamp})
+endforeach()
+
 if(PL_BOARD_HAS_CYW43)
     set(PL_BT_TRANSPORT_SRC src/bt_transport_cyw43.c)
 else()
@@ -791,6 +818,9 @@ target_link_libraries(pico_link
     # pico-link-cz0.5.6 (LDAC L3) adds the real A2DP codec row
     # (src/codec_ldac.c) on top of the same library.
     pl_ldac_enc
+    # Bead pico-link-2tc2.3: AOSP aptX / aptX HD encoders (no codec row yet).
+    pl_aptx_enc
+    pl_aptxhd_enc
     # Empty on a board without CYW43 -- see "Board capabilities" above.
     ${PL_LIB_CYW43_ARCH}
     # M3: link the MARKED tinyusb_device target (not just the
@@ -809,7 +839,7 @@ target_link_libraries(pico_link
 # Bead pico-link-nli.9 (P2): pico_link must not link pl_ldac_enc's archive
 # before the objcopy rename above has run on it -- target_link_libraries
 # above only orders against pl_ldac_enc's own build, not this extra step.
-add_dependencies(pico_link pl_ldac_enc_sram)
+add_dependencies(pico_link pl_ldac_enc_sram pl_aptx_enc_sram pl_aptxhd_enc_sram)
 
 pico_add_extra_outputs(pico_link)
 
