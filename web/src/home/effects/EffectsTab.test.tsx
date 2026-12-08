@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Session } from "../../session/session";
 import { LibraryController } from "../../session/library";
@@ -276,5 +276,82 @@ describe("EffectsTab import", () => {
     fireEvent.change(await screen.findByTestId("paste-textarea"), { target: { value: "not a valid apo file" } });
     fireEvent.click(screen.getByTestId("paste-submit"));
     await waitFor(() => expect(screen.getByTestId("effects-empty")).toBeTruthy());
+  });
+});
+
+describe("EffectsTab initial selection", () => {
+  const ADDR = "AA:BB:CC:DD:EE:FF";
+  const THREE: LibrarySnapshot["effects"] = [
+    { id: 1, persistedSeq: 1, preset: WARM },
+    { id: 2, persistedSeq: 1, preset: { ...WARM, name: "Bright" } },
+    { id: 3, persistedSeq: 1, preset: { ...WARM, name: "Flat" } },
+  ];
+  const cans = (presetId: number, connected = true) => ({ addr: ADDR, presetId, connected, name: "Cans" });
+  const name = () => (screen.getByTestId("effect-name-input") as HTMLInputElement).value;
+
+  async function open(device: LibrarySnapshot["devices"][number]) {
+    const { controller } = await setup({ library: libraryWith(THREE, [device]) });
+    const view = render(<EffectsTab library={controller} connectedAddr={device.connected ? ADDR : null} />);
+    await screen.findByTestId("effect-name-input");
+    // A later library snapshot, as after a connect or an assignment change.
+    const update = (next: LibrarySnapshot["devices"][number]) =>
+      act(() => controller.store.set({ phase: "ready", snapshot: libraryWith(THREE, [next]) }));
+    return { controller, view, update };
+  }
+
+  it("opens the connected device's active effect, also after a remount", async () => {
+    const { controller, view } = await open(cans(2));
+    expect(name()).toBe("Bright");
+    view.unmount();
+    render(<EffectsTab library={controller} connectedAddr={ADDR} />);
+    expect(name()).toBe("Bright");
+  });
+
+  it.each([
+    ["no connected device", cans(2, false)],
+    ["the effect Off", cans(0)],
+    ["a deleted effect", cans(9)],
+  ])("falls back to the first effect with %s", async (_label, device) => {
+    await open(device);
+    expect(name()).toBe("Warm");
+  });
+
+  it("corrects the automatic pick when the connection arrives late, and keeps it on disconnect", async () => {
+    const { update } = await open(cans(2, false));
+    expect(name()).toBe("Warm");
+    update(cans(2));
+    expect(name()).toBe("Bright");
+    update(cans(2, false));
+    expect(name()).toBe("Bright");
+    update(cans(3));
+    expect(name()).toBe("Flat");
+  });
+
+  it("never overrides the user's own pick", async () => {
+    const { update } = await open(cans(2, false));
+    fireEvent.click(screen.getByTestId("effect-item-3"));
+    update(cans(2));
+    expect(name()).toBe("Flat");
+  });
+
+  it("never overrides a new draft", async () => {
+    const { update } = await open(cans(2, false));
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    update(cans(2));
+    expect(name()).toBe("Effect 1");
+  });
+
+  it("never overrides unsaved edits", async () => {
+    const { update } = await open(cans(2, false));
+    fireEvent.change(screen.getByTestId("effect-name-input"), { target: { value: "Cozy" } });
+    update(cans(2));
+    expect(name()).toBe("Cozy");
+  });
+
+  it("stays on the open effect when the user reassigns the headphone", async () => {
+    const { update } = await open(cans(2));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use on Cans" }));
+    update(cans(3));
+    expect(name()).toBe("Bright");
   });
 });

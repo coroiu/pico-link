@@ -105,14 +105,27 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [pasteText, setPasteText] = React.useState("");
 
-  // Auto-select the first effect once the library loads, if nothing is open.
-  // Depends on `effects[0]?.id`/`effects.length`, not `effects` itself --
-  // `effects` is a fresh array on every snapshot even when its first id is
-  // unchanged, which was tripping exhaustive-deps for no behavioural reason.
+  const connectedDevice = devices.find((d) => d.addr === connectedAddr) ?? devices.find((d) => d.connected) ?? null;
+  // The connected headphone's effect, unless it is Off or no longer exists.
+  const activeEffectId = effects.find((e) => e.id === connectedDevice?.presetId)?.id;
   const firstEffectId = effects[0]?.id;
+
+  // Auto-select: the active effect, else the first. Until the user touches the
+  // tab the selection is provisional and follows the active effect, which may
+  // arrive after the library. Losing it never moves an existing selection.
+  const touchedRef = React.useRef(false);
+  const markTouched = () => {
+    touchedRef.current = true;
+  };
   React.useEffect(() => {
-    if (selectedId === null && !isNew && firstEffectId !== undefined) setSelectedId(firstEffectId);
-  }, [firstEffectId, selectedId, isNew]);
+    if (isNew || dirty) return;
+    if (selectedId === null) {
+      const target = activeEffectId ?? firstEffectId;
+      if (target !== undefined) setSelectedId(target);
+    } else if (!touchedRef.current && activeEffectId !== undefined && activeEffectId !== selectedId) {
+      setSelectedId(activeEffectId);
+    }
+  }, [activeEffectId, firstEffectId, selectedId, isNew, dirty]);
 
   // Load/refresh the draft when the selection changes, without clobbering in-progress edits.
   React.useEffect(() => {
@@ -148,7 +161,6 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   // thing that decides whether a send happens while the tab is hidden --
   // this component must never run its own send loop that could bypass that
   // gate (see `LibraryController.previewStart`/`armKeepalive`/`isHidden`).
-  const connectedDevice = devices.find((d) => d.addr === connectedAddr) ?? devices.find((d) => d.connected) ?? null;
   const previewActiveRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -296,7 +308,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   function handleRevert() {
     if (isNew) {
-      setSelectedId(effects[0]?.id ?? null);
+      setSelectedId(null); // auto-select picks again
       setIsNew(false);
       setDraft(null);
       return;
@@ -437,6 +449,11 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
       }}
       onDragLeave={() => setDropActive(false)}
       onDrop={onDrop}
+      onPointerDownCapture={markTouched}
+      onKeyDownCapture={markTouched}
+      onClickCapture={markTouched}
+      onChangeCapture={markTouched}
+      onDropCapture={markTouched}
       data-testid="effects-tab"
     >
       {dropActive ? (
