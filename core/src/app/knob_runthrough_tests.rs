@@ -294,6 +294,9 @@ fn disconnected_device_page_from_the_devices_list() {
     press(&mut app, &[ShortcutX]);
     let sent = format!("{:?}", drain(&mut app));
     assert!(sent.contains("Connect {"), "X links: {sent}");
+    press(&mut app, &[Back]); // cancels, leaving the wizard
+    assert_eq!(app.current_screen_title(), "Buds");
+    drain(&mut app);
 
     move_to(&mut app, 8); // last row: Forget this device
     press(&mut app, &[Select]);

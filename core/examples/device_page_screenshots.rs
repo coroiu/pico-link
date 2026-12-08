@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use embedded_graphics::prelude::RgbColor;
 use pico_link_core::input::NavIntent;
-use pico_link_core::{App, ConnectedCodec, Event, LinkState, PairedDevice};
+use pico_link_core::{App, ConnectFailureReason, ConnectedCodec, Event, LinkState, PairedDevice};
 
 const ZOOM: u32 = 3;
 
@@ -143,5 +143,22 @@ fn main() {
         save_zoomed_png(&mut app, &out_dir, &format!("{tag}_10_keyless_x_prompt"));
         app.handle_input(vec![NavIntent::Back, NavIntent::Back, NavIntent::Down]);
         save_zoomed_png(&mut app, &out_dir, &format!("{tag}_11_pair_new_row_inert"));
+
+        // --- pico-link-zl75.2: X "link" -> progress, failure, retry. ---
+        let mut app = App::new(width, 240);
+        app.handle_event(upsert(addr, "Sony WH-1000XM5", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutY]);
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_12_link_connecting"));
+        let seq = app.model().attempt.expect("attempt").seq;
+        app.handle_event(Event::ConnectRetrying { attempt: 1, seq });
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_13_link_not_responding"));
+        app.handle_event(Event::ConnectFailed { addr, reason: ConnectFailureReason::Timeout, seq });
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_14_link_failed"));
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        let seq = app.model().attempt.expect("attempt").seq;
+        app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq });
+        save_zoomed_png(&mut app, &out_dir, &format!("{tag}_15_link_retry_succeeded"));
     }
 }
