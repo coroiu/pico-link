@@ -11,6 +11,10 @@ artifact. Locally:
     docker run --rm -v "$PWD:/repo:ro" -v "$PWD/out:/out" <image from firmware.yml> \
       /repo/firmware/esp32-controller/build.sh /tmp/work /out
 
+Builds are identical for one host architecture. An arm64 host differs from CI
+(amd64) in `esp32-controller.bin` only by the ELF hash in the app description and
+the image digest over it, so take approved hashes from the CI artifact.
+
 ## Publishing
 
 A release includes the ESP32 files and the manifest `esp32` entry only when the
