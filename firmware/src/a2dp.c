@@ -130,6 +130,10 @@
 // build/boot (flash_lockout.h's own doc comment).
 #include "flash_lockout.h"
 
+#ifdef PL_DIAG_AAC_BENCH
+#include "aac_bench.h"
+#endif
+
 #ifdef PL_ENCODER_ON_CORE1
 // Bead pico-link-nli.4 (G3, epic pico-link-nli): the LDAC encoder moves to
 // core1. pico/multicore.h for multicore_launch_core1() -- see this file's
@@ -3876,6 +3880,17 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
             break;
         }
+
+#ifdef PL_DIAG_AAC_BENCH
+        case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_MPEG_AAC_CAPABILITY:
+            pl_aac_bench_note_sink_cap(
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_object_type_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_sampling_frequency_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_channels_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_bit_rate(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_vbr(packet));
+            break;
+#endif
 
         case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_OTHER_CAPABILITY: {
             // Bead pico-link-cz0.5.6 (LDAC L3): BTstack's generic
