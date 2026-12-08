@@ -2937,7 +2937,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 name,
                 mru_seq: payload.mru_seq,
                 codec_id: payload.codec_id,
-                codecs: 0,
+                codecs: payload.codecs,
                 ldac_quality: payload.ldac_quality,
                 preset_id: payload.preset_id,
                 bonded: payload.keyless == 0,
@@ -6274,7 +6274,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 4, codecs: 0b1_1110 } },
         };
         let forget = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -6295,6 +6295,7 @@ mod tests {
                 assert_eq!(paired[0].addr, addr);
                 assert_eq!(paired[0].name, "XM");
                 assert_eq!(paired[0].mru_seq, 7);
+                assert_eq!((paired[0].codec_id, paired[0].codecs), (4, 0b1_1110));
             }
 
             pl_ui_push_event(ui, forget);
