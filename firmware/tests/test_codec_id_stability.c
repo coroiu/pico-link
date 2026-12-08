@@ -23,6 +23,7 @@
 // Both header-only (no BTstack/libldac deps) -- see stub_codec_rows.c's doc
 // comment. Needed only for the `extern pl_codec_t pl_codec_sbc/pl_codec_ldac`
 // declarations so this TU can name the two rows by address.
+#include "codec_aptx.h"
 #include "codec_ldac.h"
 #include "codec_sbc.h"
 
@@ -40,12 +41,23 @@ static int g_failures = 0;
 
 int main(void) {
     // --- Sanity: the real PL_CODECS table (codec_table.c's own
-    // { &pl_codec_ldac, &pl_codec_sbc } order) resolves both real ids
+    // order) resolves real ids
     // through the shipped public API. ---
     pl_codec_t *ldac = pl_codec_table_find_by_id(PL_CODEC_ID_LDAC);
     pl_codec_t *sbc = pl_codec_table_find_by_id(PL_CODEC_ID_SBC);
     CHECK(ldac == &pl_codec_ldac, "find_by_id(LDAC) resolves the LDAC row in the shipped table order");
     CHECK(sbc == &pl_codec_sbc, "find_by_id(SBC) resolves the SBC row in the shipped table order");
+    // Persisted ids are flash ABI: these numbers never change.
+    CHECK(PL_CODEC_ID_SBC == 1 && PL_CODEC_ID_LDAC == 2 && PL_CODEC_ID_APTX == 3, "pinned id values are unchanged");
+#if defined(PL_BT_LINK_MAX_KBPS) && PL_BT_LINK_MAX_KBPS != 0 && PL_BT_LINK_MAX_KBPS < 384
+    CHECK(pl_codec_table_find_by_id(PL_CODEC_ID_APTX) == NULL, "link cap below 384 leaves aptX out");
+    CHECK(PL_CODEC_COUNT == 2, "capped table is LDAC, SBC");
+#else
+    CHECK(pl_codec_table_find_by_id(PL_CODEC_ID_APTX) == &pl_codec_aptx, "find_by_id(APTX) resolves the aptX row");
+    CHECK(PL_CODEC_COUNT == 3 && PL_CODECS[0] == &pl_codec_ldac && PL_CODECS[1] == &pl_codec_aptx &&
+              PL_CODECS[2] == &pl_codec_sbc,
+          "shipped order is LDAC, aptX, SBC");
+#endif
     CHECK(pl_codec_table_find_by_id(PL_CODEC_ID_AUTOMATIC) == NULL, "find_by_id(AUTOMATIC) is always NULL (0 is never a row)");
     CHECK(pl_codec_table_find_by_id(99) == NULL, "find_by_id(unassigned id) is NULL, not a garbage row");
 

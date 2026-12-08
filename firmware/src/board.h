@@ -158,4 +158,10 @@
 #define PL_BOARD_UI_HEAP_BYTES \
     ((uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_BYTES)
 
+// What the Bluetooth link can carry, for every codec (0 = unlimited). The
+// LDAC name above is the build override and stays as its alias.
+#ifndef PL_BT_LINK_MAX_KBPS
+#define PL_BT_LINK_MAX_KBPS PL_BT_LDAC_MAX_KBPS
+#endif
+
 #endif // PICO_LINK_BOARD_H
