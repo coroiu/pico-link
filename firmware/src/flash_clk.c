@@ -29,8 +29,9 @@ void pl_flash_clk_boot_log(void) {
     s_seen_timing = s_boot_timing;
     log_m0("boot", 0);
 #ifdef PL_DEBUG_REMOTE
-    // JEDEC ID of the fitted part (W25Q128JV: EF 40 18 or EF 70 18). This
-    // also runs the SDK's exit-XIP / re-enter-XIP path once.
+    // JEDEC ID of the fitted part. boot2_pl_xip.S expects EF 40 18 (-IQ, QE
+    // set); EF 70 18 ships with QE clear and is not supported. This also runs
+    // the SDK's exit-XIP / re-enter-XIP path once.
     const uint8_t tx[4] = {0x9f, 0, 0, 0};
     uint8_t rx[4] = {0};
     const uint32_t irq = save_and_disable_interrupts();

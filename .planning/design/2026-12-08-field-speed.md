@@ -191,7 +191,7 @@ Pimoroni, f2bea43, temporary DWT/XIP-counter instrumentation, LDAC 990 unless sa
   JEDEC `EF 40 18`). `pico_link_hw`: W25Q128JVSIQ (pico-link-hw BOM). Quad I/O
   is rated 133 MHz at 3.0-3.6 V, 104 MHz at 2.7-3.0 V.
 - **How.** `PICO_EMBED_XIP_SETUP=1` with `firmware/src/boot2_pl_xip.S`
-  (`-DPL_FLASH_FAST_XIP`, on for those two boards only). The SDK keeps a copy in
+  (`-DPL_FLASH_FAST_XIP`, on by default for the Pimoroni only). The SDK keeps a copy in
   boot RAM and re-runs it after every erase/program, so nothing re-applies it by
   hand. M0 timing `0x60007203` -> `0x60007202`: only CLKDIV changes; read format,
   `RXDELAY` 2 and `MIN_DESELECT` 7 are the bootrom's. PSRAM (M1) is untouched.
@@ -201,4 +201,5 @@ Pimoroni, f2bea43, temporary DWT/XIP-counter instrumentation, LDAC 990 unless sa
   remains unmeasured.
 - **Measured (Pimoroni, LDAC 990, render median):** full frame 77 -> 62 ms,
   focus move 33 -> 25 ms, 10-row meter band 12.4 -> 9.4 ms.
-- **Not verified:** `pico_link_hw` on hardware (build only).
+- **`pico_link_hw`: off.** Never booted with it, and boot2 runs before the
+  knob-to-BOOTSEL hook. Needs a boot plus settings-write check before enabling.

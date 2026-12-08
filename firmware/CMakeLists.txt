@@ -449,9 +449,11 @@ add_executable(pico_link
 
 # Bead pico-link-r1l6: flash at 75 MHz instead of the bootrom's 50 MHz (an
 # RP2350 build embeds no XIP setup by default, so PICO_FLASH_SPI_CLKDIV alone
-# does nothing). Only for boards whose flash part is confirmed to be a
-# W25Q128JV; see src/boot2_pl_xip.S. -DPL_FLASH_FAST_XIP=OFF reverts.
-if(PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350" OR PICO_BOARD STREQUAL "pico_link_hw")
+# does nothing). On by default only where it has booted on hardware; see
+# src/boot2_pl_xip.S. -DPL_FLASH_FAST_XIP=OFF reverts.
+# pico_link_hw stays OFF until a boot plus settings-write check: boot2 runs
+# before its knob-to-BOOTSEL hook and its BOOTSEL button faces into the PCB.
+if(PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     set(_pl_fast_xip_default ON)
 else()
     set(_pl_fast_xip_default OFF)

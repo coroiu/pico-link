@@ -14,7 +14,7 @@
 //
 // Only for W25Q128JV (Pimoroni Pico Plus 2 W: -JVPIQ; pico_link_hw:
 // -JVSIQ): quad I/O rated 133 MHz at 3.0-3.6 V, 104 MHz at 2.7-3.0 V. Both
-// ship with QE set. Touches only QMI window 0, not the pads or the PSRAM
+// are -IQ parts, which ship with QE set (JEDEC EF 40 18). Touches only QMI window 0, not the pads or the PSRAM
 // window. Must stay position independent and fit 252 bytes.
 
 #include "pico/asm_helper.S"
