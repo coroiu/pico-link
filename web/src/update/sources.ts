@@ -4,6 +4,7 @@
 // the browser cannot fetch them directly). tools/make-firmware-manifest.py
 // writes the manifest.
 import type { BoardId } from "./binaryInfo";
+import { parseEsp32Entry, type Esp32Entry } from "./esp/manifest";
 
 export const BOARD_LABELS: Record<BoardId, string> = {
   pimoroni_plus2w: "Pimoroni Pico Plus 2 W",
@@ -17,6 +18,10 @@ export interface HostedImage {
   sha256: string;
   size: number;
   version: string;
+  /** HCI baud this RP image is built for (boards with an ESP32 only). */
+  hciBaud?: number;
+  /** ESP32 controller images of the same release. */
+  esp32?: Esp32Entry;
 }
 
 export interface FirmwareManifest {
@@ -40,7 +45,9 @@ function parseImage(v: unknown): HostedImage | null {
   if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) return null;
   if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) return null;
   if (typeof version !== "string" || version === "") return null;
-  return { file, sha256: sha256.toLowerCase(), size, version };
+  const hciBaud = typeof v.hci_baud === "number" ? v.hci_baud : undefined;
+  const esp32 = parseEsp32Entry(v.esp32);
+  return { file, sha256: sha256.toLowerCase(), size, version, ...(hciBaud ? { hciBaud } : {}), ...(esp32 ? { esp32 } : {}) };
 }
 
 /** Null if it is not a manifest; a malformed board entry is dropped. */
