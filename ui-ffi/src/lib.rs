@@ -8603,6 +8603,39 @@ mod tests {
     }
 
     #[test]
+    fn level_meter_toggle_in_split_asks_for_the_art_again_at_the_new_size() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            let split = |level_meter| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, level_meter, ..Default::default() };
+            // (art_req_seq, art_w, art_h) as the helper reads them.
+            let requested = |ui: *mut PlUi| {
+                let mut st = [0u8; STATUS_LEN];
+                let inputs = StatusInputs { boot_id: 0, status_rev: 0, face_w: 240, face_h: 240, wants_metadata: true, helper_present: true, paused_dim: false, art666: false };
+                (*ui).np.encode_status(&inputs, &mut st);
+                let le = |at: usize| u16::from_le_bytes([st[at], st[at + 1]]);
+                (le(32), le(20), le(22))
+            };
+            (*ui).app.set_now_playing_settings(split(false));
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            let (seq, w, h) = requested(ui);
+            assert_eq!((w, h), (160, 160));
+            (*ui).app.set_now_playing_settings(split(true));
+            tick_in_view(ui, 3);
+            assert_eq!(requested(ui), (seq.wrapping_add(1), 148, 148));
+            assert!((*ui).np_art_view().is_none(), "the 160 image does not fit the 148 tile");
+            (*ui).app.set_now_playing_settings(split(false));
+            tick_in_view(ui, 4);
+            assert_eq!(requested(ui), (seq.wrapping_add(2), 160, 160));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
     fn a_board_without_art_capability_never_wants_art() {
         let ui = new_ui_240();
         unsafe {

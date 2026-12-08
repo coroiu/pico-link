@@ -1,5 +1,6 @@
-//! The Cover view's level meter (bead `pico-link-3ij0`): when it is drawn,
-//! what repaints it, and that LEVEL METER Off changes nothing.
+//! The idle view's level meter in Cover (bead `pico-link-3ij0`) and Split
+//! (bead `pico-link-24wp.26.5`): when it is drawn, what repaints it, and that
+//! LEVEL METER Off changes nothing.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -10,7 +11,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use super::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
 use super::{App, Event, VolumeSource};
-use crate::np_settings::NowPlayingSettings;
+use crate::np_settings::{NowPlayingSettings, ViewStyle};
 use crate::render::art_layer::{ArtPixels, ART_KEY};
 use crate::render::idle_view::IdleArt;
 use crate::render::theme::palette;
@@ -27,6 +28,10 @@ fn put(msg: u8, body: &[u8]) -> Vec<u8> {
 
 /// `play`: 2 Playing, 3 Paused.
 fn view(level_meter: bool, play: u8) -> App {
+    view_on(320, ViewStyle::Cover, level_meter, play)
+}
+
+fn view_on(width: u32, style: ViewStyle, level_meter: bool, play: u8) -> App {
     let mut hello = 7u32.to_le_bytes().to_vec();
     hello.extend([3, b'M', b'a', b'c']);
     let mut track = 1u32.to_le_bytes().to_vec();
@@ -36,8 +41,8 @@ fn view(level_meter: bool, play: u8) -> App {
     state.extend(1000u16.to_le_bytes());
     state.extend(1000u32.to_le_bytes());
     state.extend(200_000u32.to_le_bytes());
-    let mut app = App::new(320, 240);
-    app.set_now_playing_settings(NowPlayingSettings { level_meter, ..NowPlayingSettings::default() });
+    let mut app = App::new(width, 240);
+    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, ..NowPlayingSettings::default() });
     app.set_np_art_capable(true);
     app.with_now_playing(|np, now| {
         np.put(&put(MSG_HELLO, &hello), now).unwrap();
@@ -185,5 +190,88 @@ fn damage_only_blits_never_leave_stale_meter_rows_on_the_glass() {
         let at = usize::try_from(top).unwrap() * W..(usize::try_from(top).unwrap() + height as usize) * W;
         glass[at.clone()].copy_from_slice(&app.framebuffer_raw()[at]);
         assert!(glass == app.framebuffer_raw(), "step {step}");
+    }
+}
+
+/// `(panel width, tile side, tile x, meter top)` with LEVEL METER On.
+const SPLIT_FACES: [(u32, u16, usize, usize); 2] = [(240, 148, 46, 164), (320, 160, 12, 176)];
+
+fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
+    let n = usize::from(side) * usize::from(side);
+    let art = IdleArt { pixels: ArtPixels::Rgb565(&px[..n]), w: side, h: side, generation: 1 };
+    app.render_with_art(Some(art)).damage
+}
+
+#[test]
+fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
+    let px = art_px();
+    for (w, side, x, top) in SPLIT_FACES {
+        for art666 in [false, true] {
+            let width = w as usize;
+            let mut app = view_on(w, ViewStyle::Split, true, 2);
+            app.set_panel_art666(art666);
+            assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((side, side)), "{w}");
+            levels(&mut app, 200);
+            assert_eq!(rows(split_render(&mut app, &px, side)), (0, 240));
+            let at = |app: &App, x: usize, y: usize| app.framebuffer_raw()[y * width + x];
+            assert_eq!(at(&app, x, top), raw(palette::METER_SAFE), "{w}: L rule");
+            assert_eq!(at(&app, x, top + 4), raw(palette::METER_SAFE), "{w}: R rule");
+            assert_eq!(at(&app, x - 1, top), raw(palette::BACKGROUND), "{w}: no wider than the tile");
+            assert_eq!(at(&app, x + usize::from(side), top), raw(palette::BACKGROUND), "{w}");
+            assert_eq!(at(&app, x, top + 3), raw(palette::BACKGROUND), "{w}: gap row");
+            if let Some((art_top, art_rows)) = app.idle_art_rows() {
+                assert!(art666 && (art_top + art_rows) as usize <= top, "{w}: the art ends above the meter");
+            }
+
+            let before = app.framebuffer_raw().to_vec();
+            app.tick(2 * MS);
+            levels(&mut app, 255);
+            let damage = split_render(&mut app, &px, side);
+            assert_eq!((rows(damage), damage.size.width), ((i32::try_from(top).unwrap(), 7), w), "{w}");
+            assert!(before != app.framebuffer_raw(), "{w}");
+            for (i, (b, n)) in before.iter().zip(app.framebuffer_raw()).enumerate() {
+                assert!(b == n || (top..top + 7).contains(&(i / width)), "{w}: row {} changed outside the meter", i / width);
+            }
+
+            // Stale: the same seven rows go back to plain background.
+            app.tick(300 * MS);
+            assert_eq!(rows(split_render(&mut app, &px, side)), (i32::try_from(top).unwrap(), 7), "{w}");
+            let meter_rows = &app.framebuffer_raw()[top * width..(top + 7) * width];
+            assert!(meter_rows[x..x + usize::from(side)].iter().all(|&p| p == raw(palette::BACKGROUND)), "{w}");
+        }
+    }
+}
+
+#[test]
+fn split_off_keeps_the_160_tile_and_ignores_levels() {
+    let px = art_px();
+    for (w, _, _, _) in SPLIT_FACES {
+        let mut app = view_on(w, ViewStyle::Split, false, 2);
+        assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((160, 160)), "{w}");
+        split_render(&mut app, &px, 160);
+        app.tick(MS);
+        levels(&mut app, 255);
+        assert_eq!(split_render(&mut app, &px, 160).size.height, 0, "{w}");
+    }
+}
+
+#[test]
+fn damage_only_blits_keep_the_split_glass_current() {
+    let px = art_px();
+    for (w, side, _, _) in SPLIT_FACES {
+        let width = w as usize;
+        let mut app = view_on(w, ViewStyle::Split, true, 2);
+        let mut glass = vec![0u16; width * 240];
+        for step in 0..600u64 {
+            app.tick(step * 50 * MS);
+            if (step / 37) % 3 != 2 {
+                levels(&mut app, u8::try_from(step * 97 % 256).unwrap());
+            }
+            let (top, height) = rows(split_render(&mut app, &px, side));
+            let top = usize::try_from(top).unwrap();
+            let at = top * width..(top + height as usize) * width;
+            glass[at.clone()].copy_from_slice(&app.framebuffer_raw()[at]);
+            assert!(glass == app.framebuffer_raw(), "{w}: step {step}");
+        }
     }
 }

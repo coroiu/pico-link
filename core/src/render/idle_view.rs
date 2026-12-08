@@ -8,8 +8,8 @@
 //! buffer; the FFI hands a view valid only while core's own ready-art state
 //! still names it). The renderer never keeps the slice across frames.
 //!
-//! No title bar and no button rail: every input only wakes (D3). The Cover
-//! layout can carry a stereo level meter with a paint key of its own. Two paint
+//! No title bar and no button rail: every input only wakes (D3). The art
+//! layouts can carry a stereo level meter with a paint key of its own. Two paint
 //! keys, folding only what is drawn: the **static** key (title, artist, MUTED,
 //! playing colour, panel size) repaints the whole panel; the **progress** key
 //! (state glyph, bar pixel, displayed `m:ss` strings) repaints only the bottom
@@ -79,15 +79,16 @@ pub struct MeterChannel {
     pub hold: Option<u8>,
 }
 
-/// The Cover view's level meter (bead `pico-link-3ij0`, design
+/// The art layouts' level meter (bead `pico-link-3ij0`, design
 /// `.planning/design/2026-12-07-cover-visualizer-ux.md` option A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LevelMeter {
-    /// LEVEL METER Off: the band keeps its usual top and no meter rows.
+    /// LEVEL METER Off: no meter rows; Cover's band and Split's tile keep
+    /// their meterless positions.
     #[default]
     Off,
-    /// On, but nothing to show (stale, paused, muted, volume 0): the band is
-    /// raised and the meter rows are plain band.
+    /// On, but nothing to show (stale, paused, muted, volume 0): the layout
+    /// still makes room and the meter rows are plain background.
     Hidden,
     /// Left and right.
     Live([MeterChannel; 2]),
@@ -121,7 +122,7 @@ pub struct IdleViewContent {
     /// [`ART_KEY`](super::art_layer::ART_KEY) and composed at blit time. Off:
     /// the art is composed into the RGB565 framebuffer.
     pub art666: bool,
-    /// Drawn by the Cover layout only.
+    /// Drawn by the Cover and Split layouts.
     pub meter: LevelMeter,
 }
 

@@ -1514,13 +1514,14 @@ impl App {
             IdleLayout::Text => None,
             IdleLayout::Cover => Some(ArtWanted { w, h }),
             IdleLayout::Split => {
-                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), false, false).tile.size;
+                let meter = self.now_playing_settings().level_meter;
+                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), u32::from(h), false, meter).tile.size;
                 Some(ArtWanted { w: u16::try_from(tile.width).ok()?, h: u16::try_from(tile.height).ok()? })
             }
         }
     }
 
-    /// The Cover view's level meter right now and, while it is drawn, when it
+    /// The art layouts' level meter right now and, while it is drawn, when it
     /// next needs a look without a new sample (the release ballistic, and
     /// going stale). Absent, never frozen: stale, paused, muted and volume 0
     /// draw nothing.
@@ -1528,7 +1529,7 @@ impl App {
         use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
         use crate::render::idle_view::{IdleLayout, LevelMeter, MeterChannel};
         use crate::render::theme::{vertical_level_dbfs_segment_count, vertical_level_hold_index};
-        if !self.now_playing_settings().level_meter || self.idle_layout() != IdleLayout::Cover {
+        if !self.now_playing_settings().level_meter || self.idle_layout() == IdleLayout::Text {
             return (LevelMeter::Off, None);
         }
         let model = self.model.borrow();

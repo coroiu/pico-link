@@ -6,7 +6,8 @@
 //! art above the band to keep 1/2. With LEVEL METER On the band starts at
 //! [`COVER_METER_BAND_TOP`] and carries a stereo meter in rows 155..162.
 //! **Split**: a square art tile plus text; every position comes from
-//! [`SplitGeometry`].
+//! [`SplitGeometry`]. With LEVEL METER On the same meter sits under the tile,
+//! as wide as it.
 //! No/loading/declined art draws a SURFACE field with a dim note glyph in the
 //! art slot; the layout never jumps.
 //!
@@ -16,7 +17,8 @@
 //! The no-art field is plain UI and is darkened in place.
 //!
 //! Repaint classes: art key -> whole panel (PSRAM copy, one pass per row);
-//! band key -> Cover rows 156.. only; progress key -> rows 211..234 (Cover) or
+//! band key -> Cover rows 156.. only; meter key -> the seven meter rows;
+//! progress key -> rows 211..234 (Cover) or
 //! [`SplitGeometry::progress`] (Split). There is no separate band *cache*: the
 //! darkened background of the 23 progress rows is re-derived from the art by
 //! reading only those rows (~11 KB), which measured PSRAM throughput
@@ -49,9 +51,10 @@ pub const COVER_BAND_TOP: u32 = 156;
 pub const COVER_METER_BAND_TOP: u32 = 146;
 /// Meter rows: L then R, 3px each with a 1px gap.
 const COVER_METER_TOP: u32 = 155;
-const COVER_METER_ROWS: u32 = 7;
-const COVER_METER_ROW_HEIGHT: u32 = 3;
-const COVER_METER_ROW_PITCH: i32 = 4;
+/// L rule, gap row, R rule: the same in Cover and Split.
+const METER_ROWS: u32 = 7;
+const METER_ROW_HEIGHT: u32 = 3;
+const METER_ROW_PITCH: i32 = 4;
 const COVER_EDGE_HALF_ROWS: u32 = 3;
 const COVER_EDGE_QUARTER_ROWS: u32 = 3;
 const COVER_TITLE_Y: i32 = 168;
@@ -64,7 +67,6 @@ const COVER_BAR_Y: i32 = 215;
 const COVER_TIMES_Y: i32 = 221;
 /// Rows of the idle status bar; its ink starts on row 4.
 const SPLIT_STATUS_BAR_ROWS: u32 = 20;
-const SPLIT_METER_ROWS: u32 = 7;
 /// Rows of the 240 face's one-row progress: glyph, elapsed, bar, remaining.
 const INLINE_PROGRESS_ROWS: u32 = 10;
 /// The inline bar, below the row's top. The times are drawn at the top itself:
@@ -172,7 +174,7 @@ impl SplitGeometry {
         };
         Self {
             tile,
-            meter: meter.then(|| Rectangle::new(Point::new(tile_x, tile_top + side as i32 + 4), Size::new(side, SPLIT_METER_ROWS))),
+            meter: meter.then(|| Rectangle::new(Point::new(tile_x, tile_top + side as i32 + 4), Size::new(side, METER_ROWS))),
             text,
             progress,
             progress_inline: !wide,
@@ -214,34 +216,53 @@ impl IdleViewContent {
     pub(super) fn meter_key(&self) -> PaintKey {
         let key = PaintKey::of(SEED_METER);
         match self.meter {
-            LevelMeter::Live(channels) if self.layout == IdleLayout::Cover => channels
+            LevelMeter::Live(channels) if self.layout != IdleLayout::Text => channels
                 .iter()
                 .fold(key.fold(1), |k, c| k.fold(u64::from(c.lit)).fold(c.hold.map_or(0, |h| u64::from(h) + 1))),
             _ => key.fold(0),
         }
     }
 
+    /// This layout's meter rows on a `w`x`h` panel; `None` with LEVEL METER
+    /// Off.
+    fn meter_rect(&self, w: u32, h: u32) -> Option<Rectangle> {
+        if self.meter == LevelMeter::Off {
+            return None;
+        }
+        match self.layout {
+            IdleLayout::Cover => Some(Rectangle::new(Point::new(MARGIN, COVER_METER_TOP as i32), Size::new(w.saturating_sub(2 * MARGIN as u32), METER_ROWS))),
+            IdleLayout::Split => self.split_geometry(w, h).meter,
+            IdleLayout::Text => None,
+        }
+    }
+
     /// The two meter rules over whatever background is already in place.
-    fn cover_meter_body(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn meter_body(&self, fb: &mut FrameBuffer565) -> Result<(), Infallible> {
         let LevelMeter::Live(channels) = self.meter else { return Ok(()) };
-        let width = fb.width().saturating_sub(2 * MARGIN as u32);
-        let mut y = COVER_METER_TOP as i32;
+        let Some(area) = self.meter_rect(fb.width(), fb.height()) else { return Ok(()) };
+        let mut at = area.top_left;
         for c in channels {
-            let rect = Rectangle::new(Point::new(MARGIN, y), Size::new(width, COVER_METER_ROW_HEIGHT));
+            let rect = Rectangle::new(at, Size::new(area.size.width, METER_ROW_HEIGHT));
             draw_horizontal_dbfs_meter(fb, rect, i32::from(c.lit), c.hold.map(i32::from))?;
-            y += COVER_METER_ROW_PITCH;
+            at.y += METER_ROW_PITCH;
         }
         Ok(())
     }
 
     /// Meter key changed: its rows only, background first so a vanished meter
-    /// leaves plain band. Returns the damaged rectangle.
+    /// leaves what was under it. Returns the damaged rows, full width.
     pub(super) fn render_meter_rows(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>) -> Result<Rectangle, Infallible> {
         let (w, h) = (fb.width(), fb.height());
-        let art = self.usable(art, w, h);
-        self.cover_rows(fb, art.as_ref(), COVER_METER_TOP, COVER_METER_TOP + COVER_METER_ROWS);
-        self.cover_meter_body(fb)?;
-        Ok(Rectangle::new(Point::new(0, COVER_METER_TOP as i32), Size::new(w, COVER_METER_ROWS)))
+        let Some(area) = self.meter_rect(w, h) else { return Ok(Rectangle::zero()) };
+        let top = area.top_left.y as u32;
+        if self.layout == IdleLayout::Cover {
+            let art = self.usable(art, w, h);
+            self.cover_rows(fb, art.as_ref(), top, top + area.size.height);
+        } else {
+            area.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
+        }
+        self.meter_body(fb)?;
+        Ok(Rectangle::new(Point::new(0, area.top_left.y), Size::new(w, area.size.height)))
     }
 
     /// Where this layout puts art on a `w`x`h` panel.
@@ -249,7 +270,7 @@ impl IdleViewContent {
         match self.layout {
             IdleLayout::Cover => Some(ArtPlacement { x: 0, y: 0, w, h, keep: KeepProfile::Cover { dim: !self.playing, band_top: self.cover_band_top() } }),
             IdleLayout::Split => {
-                let tile = Self::split_geometry(w, h).tile;
+                let tile = self.split_geometry(w, h).tile;
                 Some(ArtPlacement { x: tile.top_left.x as u32, y: tile.top_left.y as u32, w: tile.size.width, h: tile.size.height, keep: KeepProfile::Full })
             }
             IdleLayout::Text => None,
@@ -278,8 +299,9 @@ impl IdleViewContent {
             // Paused dims the whole cover; Split's art never changes with state.
             art_key = art_key.fold(u64::from(self.playing)).fold(u64::from(self.cover_band_top()));
         } else {
-            // Split paints text and art in one pass; fold the text into the art key.
-            art_key = art_key.fold_key(self.band_key(w, h));
+            // Split paints text and art in one pass; fold the text into the art
+            // key. LEVEL METER moves the tile and the text.
+            art_key = art_key.fold_key(self.band_key(w, h)).fold(u64::from(self.meter != LevelMeter::Off));
         }
         IdleKeys {
             art: art_key,
@@ -295,7 +317,7 @@ impl IdleViewContent {
 
     pub(super) fn art_progress_rect(&self, w: u32, h: u32) -> Rectangle {
         match self.layout {
-            IdleLayout::Split => Self::split_geometry(w, h).progress,
+            IdleLayout::Split => self.split_geometry(w, h).progress,
             _ => Rectangle::new(Point::new(0, COVER_PROGRESS_TOP as i32), Size::new(w, COVER_PROGRESS_ROWS)),
         }
     }
@@ -303,7 +325,7 @@ impl IdleViewContent {
     /// Folds what the progress rows draw. The inline bar is narrower than the
     /// other layouts', so its fill moves at different instants.
     fn art_progress_key(&self, w: u32, h: u32) -> PaintKey {
-        if self.layout != IdleLayout::Split || !Self::split_geometry(w, h).progress_inline {
+        if self.layout != IdleLayout::Split || !self.split_geometry(w, h).progress_inline {
             return self.progress_key(w, h);
         }
         let key = PaintKey::of(SEED_PROGRESS_INLINE).fold(u64::from(w)).fold(u64::from(h)).fold(u64::from(self.playing));
@@ -313,9 +335,9 @@ impl IdleViewContent {
         }
     }
 
-    /// The settings do not reach Split yet: no meter rows and no status bar.
-    fn split_geometry(w: u32, h: u32) -> SplitGeometry {
-        SplitGeometry::of(w, h, false, false)
+    /// There is no status bar yet.
+    fn split_geometry(&self, w: u32, h: u32) -> SplitGeometry {
+        SplitGeometry::of(w, h, false, self.meter != LevelMeter::Off)
     }
 
     fn inline_progress(&self, w: u32) -> Option<InlineProgress> {
@@ -341,7 +363,7 @@ impl IdleViewContent {
                     let s = 80i32;
                     draw_note(fb, Point::new((w as i32 - s) / 2, (self.cover_band_top() as i32 - s) / 2), s)?;
                 }
-                self.cover_meter_body(fb)?;
+                self.meter_body(fb)?;
                 self.cover_text(fb)?;
                 self.cover_progress_body(fb)?;
             }
@@ -490,7 +512,7 @@ impl IdleViewContent {
         let art = self.usable(art, w, h);
         let top = self.cover_band_top();
         self.cover_rows(fb, art.as_ref(), top, h);
-        self.cover_meter_body(fb)?;
+        self.meter_body(fb)?;
         self.cover_text(fb)?;
         self.cover_progress_body(fb)?;
         Ok(Rectangle::new(Point::new(0, top as i32), Size::new(w, h - top)))
@@ -505,7 +527,7 @@ impl IdleViewContent {
             self.cover_rows(fb, art.as_ref(), COVER_PROGRESS_TOP, COVER_PROGRESS_TOP + COVER_PROGRESS_ROWS);
             self.cover_progress_body(fb)
         } else {
-            let geometry = Self::split_geometry(w, h);
+            let geometry = self.split_geometry(w, h);
             geometry.progress.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
             let top = geometry.progress.top_left.y;
             if geometry.progress_inline {
@@ -522,7 +544,7 @@ impl IdleViewContent {
     fn split_full(&self, fb: &mut FrameBuffer565, art: Option<&ArtLayer<'_>>) -> Result<(), Infallible> {
         let (w, h) = (fb.width(), fb.height());
         Rectangle::new(Point::zero(), Size::new(w, h)).into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb)?;
-        let geometry = Self::split_geometry(w, h);
+        let geometry = self.split_geometry(w, h);
         let tile = geometry.tile;
         let (art_x, art_y, side) = (tile.top_left.x as usize, tile.top_left.y as u32, tile.size.width);
         match art {
@@ -591,6 +613,7 @@ impl IdleViewContent {
                 self.split_muted(fb, w as i32 - MARGIN, 4, HorizontalAlignment::Right)?;
             }
         }
+        self.meter_body(fb)?;
         self.render_art_progress(fb, None)
     }
 
@@ -627,6 +650,7 @@ fn draw_note(fb: &mut FrameBuffer565, origin: Point, s: i32) -> Result<(), Infal
 mod tests {
     use super::*;
     use crate::render::art_layer::ArtPixels;
+    use crate::render::idle_view::MeterChannel;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -825,9 +849,11 @@ mod tests {
 
     #[test]
     fn split_ink_stays_eight_pixels_off_every_edge_on_both_faces() {
+        let live = LevelMeter::Live([MeterChannel { lit: 32, hold: Some(31) }; 2]);
         for w in [240u32, 320] {
-            for playing in [true, false] {
+            for (playing, meter) in [(true, LevelMeter::Off), (false, LevelMeter::Off), (true, live)] {
                 let mut c = content(IdleLayout::Split, playing);
+                c.meter = meter;
                 c.title = "A very long title that cannot possibly fit on one line of this panel".into();
                 c.progress = Some((3_599_000, 7_200_000));
                 let mut fb = FrameBuffer565::new(w, 240);
@@ -839,6 +865,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn switching_the_meter_repaints_a_split_frame_even_without_art() {
+        let mut c = content(IdleLayout::Split, true);
+        let mut fb = FrameBuffer565::new(240, 240);
+        let (keys, _) = c.render(&mut fb, None, None).unwrap();
+        c.meter = LevelMeter::Hidden;
+        let (_, dmg) = c.render(&mut fb, None, Some(keys)).unwrap();
+        assert_eq!(dmg.size, Size::new(240, 240));
     }
 
     #[test]
