@@ -264,6 +264,21 @@ static void markerless_presets_are_recovered(void) {
     assert(fake_find(TAG(PL_PERSIST_KIND_PRESET, 2)));
 }
 
+// pico-link-24wp.26.6: the NOW PLAYING group, STATUS BAR (PL:S:8) included.
+static void np_settings_survive_reboot(void) {
+    pl_persist_init();
+    uint8_t packed = 0, percent = 0, meter = 9, bar = 9;
+    pl_persist_request_np_settings(0x2b, 30, 0, 1);
+    pl_persist_execute_pending_np_settings_write();
+
+    // Reboot: drop the RAM state, keep flash.
+    s_np_settings_loaded = false;
+    s_np_settings = s_np_view_percent = s_np_level_meter = s_np_status_bar = 0;
+    pl_persist_init();
+    assert(pl_persist_boot_np_settings(&packed, &percent, &meter, &bar));
+    assert(packed == 0x2b && percent == 30 && meter == 0 && bar == 1);
+}
+
 static void run(const char *name, void (*scenario)(void)) {
     fflush(stdout);
     pid_t pid = fork(); // fresh persist.c statics per scenario
@@ -288,5 +303,6 @@ int main(void) {
     run("unknown preset version is kept", unknown_preset_version_is_kept);
     run("preset saved before any device survives reboot", preset_saved_before_any_device_survives_reboot);
     run("marker-less presets are recovered", markerless_presets_are_recovered);
+    run("now playing settings survive reboot", np_settings_survive_reboot);
     return 0;
 }
