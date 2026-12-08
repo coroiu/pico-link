@@ -36,47 +36,25 @@
 //!
 //! Home has no focusable list on the status face, so "move focus" and
 //! "activate the focused thing" are vacuous there. On Home *only*, centre
-//! (and physical button A -- see the module doc on why those two are
-//! indistinguishable at the `NavIntent` level) toggles the face. Up/Down
-//! is Tier 2 volume (`E16`, gated on an AVRCP capability flag not built
-//! yet) -- **left unbound** in Tier 1, per design section 13's "absent
-//! together, not inert" rule: no gauge is drawn, so no binding exists
-//! either, rather than a binding that visibly does nothing.
+//! and physical button A push Devices straight from the status face
+//! (rail word `devs`), and Y flips to the menu face (rail word `menu`).
+//! Up/Down on the status face is volume, taken by `App::handle_input`
+//! before it reaches this widget.
 //!
-//! # A and centre are the same signal -- this is spec-compliant, not a gap
+//! # A and centre are the same signal
 //!
 //! Design section 4's global input contract states "Centre: identical to
-//! A" as an unconditional rule, and `firmware/src/input.c`'s `PINS` table
-//! maps both the joystick's centre press and the physical A button to the
-//! same `PL_INTENT_TAG_SELECT` accordingly ("Center joystick press and
-//! button A both mean Select"). So on Home's status face, pressing
-//! physical A does exactly what centre does -- opens the menu face,
-//! landing on its pre-selected "Bluetooth" row (which is where "devs"
-//! ultimately leads, one more `Select` away) -- rather than jumping to
-//! Devices directly. [`HomeView::activation`] still labels the A slot
-//! "devs" (the design's literal text, `Verb::Exception("devs")`), which
-//! now overpromises by one hop; that label mismatch is real but is a
-//! separate, low-priority, already-filed follow-up, not this bead's to
-//! fix -- the toggle-first behavior itself is exactly what the design's
-//! own global rule requires.
+//! A", and `firmware/src/input.c`'s `PINS` table maps the joystick centre,
+//! the encoder knob push and physical A to the same
+//! `PL_INTENT_TAG_SELECT`. So a knob push on the status face also opens
+//! Devices; the menu face is reached with Y only.
 //!
-//! # X is left inert on both faces (pico-link-hr30 superseding ruling)
+//! # X and Y (`pico-link-rt4x`, superseding `pico-link-hr30`'s Y binding)
 //!
-//! ANDREAS RULING 2026-09-07 (`pico-link-hr30`), superseding the older
-//! split-by-face ruling this doc comment used to describe: **X opens the
-//! fault strip detail, Y opens the device page, both on both faces** --
-//! same destination regardless of which face is showing. Y is wired below
-//! (device page when connected, an explicit "no device" message
-//! otherwise -- see [`HomeView::on_intent`]'s `ShortcutY` arm). X is NOT
-//! wired yet: the fault strip detail screen it targets does not exist
-//! (`pico-link-9eq2.3`), and design section 4 rule 2 ("an unlabelled X or Y
-//! does nothing" -- implying a *labelled* one must do something) means
-//! labelling X without a real destination would be worse than leaving it
-//! unlabelled -- a pressable-looking button that silently does nothing is
-//! exactly the "mispress that isn't free" the rule exists to prevent. So X
-//! stays `Action::None` and unlabelled (rail defaults it to
-//! [`ButtonLabel::Inert`]) on both faces until `pico-link-9eq2.3` lands and
-//! gives it a screen to push.
+//! X opens the fault strip's `why?` page on both faces, and is live only
+//! while the strip is non-empty. Y opens the menu face from the status
+//! face and is inert and unlabelled on the menu face. The connected
+//! device's page is one hop from Devices.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -91,7 +69,7 @@ use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
 use crate::app::{
-    build_device_page_screen, build_devices_screen, build_effects_list_screen, build_settings_screen, build_why_page_screen, press_voice_button, AbrFloorState,
+    build_devices_screen, build_effects_list_screen, build_settings_screen, build_why_page_screen, press_voice_button, AbrFloorState,
     BtModel, Command, CushionPolicyState, DeviceAddr, DisplaySettingsState, FaultKey, FaultLog, HomeFace, LinkState, ModelHandle, OutLevelSample, ScreenId,
     VoiceState, VolumeSource, WizardPhase, LDAC_QUALITY_ADAPTIVE,
 };
@@ -104,16 +82,10 @@ use super::framebuffer::FrameBuffer565;
 use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
-use super::message::MessageView;
 use super::paint_key::PaintKey;
 use super::rail::ButtonLabel;
 use super::screen::Screen;
 use super::widget::{Action, ChromeContribution, FocusEvent, LinkGlyph, Verb, Widget};
-
-/// Home's title for the explicit "no device connected" screen `ShortcutY`
-/// pushes when there's nothing to open a device page for (bead
-/// `pico-link-hr30`: "do not leave it a silent no-op, and do not crash").
-const NO_DEVICE_TITLE: &str = "Device";
 
 /// Seed for [`HomeView::paint_key`] -- only needs to differ from other
 /// widgets' own seeds.
@@ -196,6 +168,20 @@ fn out_level_display(level: OutLevelSample) -> OutLevelDisplay {
     }
 }
 
+/// The Devices push, from the status face's A and the menu's Bluetooth row.
+fn push_devices(
+    model: &ModelHandle,
+    presets: &Rc<RefCell<PresetStore>>,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    wizard_phase: &Rc<RefCell<WizardPhase>>,
+) -> Action {
+    let model = Rc::clone(model);
+    let presets = Rc::clone(presets);
+    let commands = Rc::clone(commands);
+    let wizard_phase = Rc::clone(wizard_phase);
+    Action::PushView(Box::new(move || build_devices_screen(&model, None, 0, None, &presets, &commands, &wizard_phase)))
+}
+
 /// Home's sole top-level content widget -- one composite `Widget` owning
 /// both faces' rendering and input handling, per the `HeroStatusView`/
 /// `ConfirmView` "composite widget with its own internal vertical rhythm"
@@ -237,23 +223,18 @@ struct HomeView {
     /// than a scan does -- same "`Connected` always wins" rule as
     /// `discovering`).
     connecting: bool,
-    /// The connected device's address, if any -- read by `ShortcutY` to
-    /// decide whether to push the device page or the explicit "no device"
-    /// message (bead `pico-link-hr30`).
+    /// The connected device's address, if any -- gates B's voice label.
     connected_addr: Option<DeviceAddr>,
-    /// The live model handle -- borrowed fresh inside `ShortcutY`/
-    /// `ShortcutX`'s `Action::PushView` closures and the menu's own
-    /// activation closures at the moment they actually run (press time,
-    /// not construction time), so a device forgotten/upserted between
+    /// The live model handle -- borrowed fresh inside the `Action::
+    /// PushView` closures at the moment they actually run (press time, not
+    /// construction time), so a device forgotten/upserted between
     /// `HomeView::new` and a much later press is never read stale. See
     /// `crate::app::ModelHandle`'s doc comment for the shared-handle
     /// shape and its borrow rule.
     model: ModelHandle,
-    /// For `ShortcutY`'s device-page push -- forwarded straight through to
-    /// [`crate::app::build_device_page_screen`], same as every other
-    /// `Command`-emitting `PushView` closure in this crate.
+    /// For the voice toggle and the Devices push.
     commands: Rc<RefCell<VecDeque<Command>>>,
-    /// Also for that page: its X on a keyless device opens the wizard.
+    /// Also for the Devices push: pairing starts the wizard.
     wizard_phase: Rc<RefCell<WizardPhase>>,
     /// Re-read from `model.fault_log` every sync, for `ShortcutX`'s "is the
     /// strip non-empty" gate (both `on_intent` and `chrome_contribution`) --
@@ -453,8 +434,8 @@ impl HomeView {
             )
         };
 
-        let model_for_shortcut_y = Rc::clone(model);
-        let commands_for_shortcut_y = Rc::clone(commands);
+        let model_for_view = Rc::clone(model);
+        let commands_for_view = Rc::clone(commands);
         let model_for_bluetooth = Rc::clone(model);
         let commands_for_bluetooth = Rc::clone(commands);
         let wizard_phase_for_bluetooth = Rc::clone(wizard_phase);
@@ -478,18 +459,7 @@ impl HomeView {
             // back).
             Verb::Open,
             move |index| match index {
-                MENU_ROW_BLUETOOTH => {
-                    // Borrowed fresh at press time, not captured as a
-                    // snapshot at `HomeView::new` time -- this menu is
-                    // built exactly once for the app's lifetime (bead
-                    // `pico-link-bgnd` M1), so a value snapshot captured
-                    // here would go stale forever after the first press.
-                    let model = Rc::clone(&model_for_bluetooth);
-                    let presets = Rc::clone(&presets_for_bluetooth);
-                    let commands = Rc::clone(&commands_for_bluetooth);
-                    let wizard_phase = Rc::clone(&wizard_phase_for_bluetooth);
-                    Action::PushView(Box::new(move || build_devices_screen(&model, None, 0, None, &presets, &commands, &wizard_phase)))
-                }
+                MENU_ROW_BLUETOOTH => push_devices(&model_for_bluetooth, &presets_for_bluetooth, &commands_for_bluetooth, &wizard_phase_for_bluetooth),
                 MENU_ROW_EFFECTS => {
                     let model = Rc::clone(&model_for_effects);
                     let presets = Rc::clone(&presets_for_effects);
@@ -527,8 +497,8 @@ impl HomeView {
             discovering,
             connecting,
             connected_addr,
-            model: model_for_shortcut_y,
-            commands: commands_for_shortcut_y,
+            model: model_for_view,
+            commands: commands_for_view,
             wizard_phase: Rc::clone(wizard_phase),
             fault_log,
             now,
@@ -606,13 +576,8 @@ impl Widget for HomeView {
                 self.menu.on_focus(event)
             }
             FocusEvent::Activated => match self.face() {
-                // Status face: centre/A toggles to the menu face -- see
-                // the module doc for why physical A does this too, rather
-                // than jumping straight to Devices.
-                HomeFace::Status => {
-                    *self.home_face.borrow_mut() = HomeFace::Menu;
-                    self.menu.on_focus(FocusEvent::Gained)
-                }
+                // Status face: centre/A/knob push opens Devices.
+                HomeFace::Status => push_devices(&self.model, &self.presets, &self.commands, &self.wizard_phase),
                 // Menu face: centre/A activates whichever row is
                 // selected (Bluetooth/Settings) -- ordinary menu
                 // activation, delegated to the wrapped `MenuList`.
@@ -654,41 +619,14 @@ impl Widget for HomeView {
                 HomeFace::Status => Action::None,
                 HomeFace::Menu => self.menu.on_intent(intent),
             },
-            // Y: the device page, on BOTH faces -- `pico-link-hr30`,
-            // Andreas's ruling superseding the old "Y: Settings on the
-            // status face only" binding (Settings stays reachable via A ->
-            // menu face -> Settings row; that shortcut is deliberately
-            // dropped so the same physical button does the same thing on
-            // either face, per the ruling's "no face-dependent behaviour
-            // to learn"). Connected: push the real device page, same
-            // `build_device_page_screen` call `build_devices_screen`'s own
-            // connected-row activation uses (`core/src/app/screens/
-            // devices.rs`). Not connected: an explicit "no device
-            // connected" message, not a silent no-op -- the bead is
-            // explicit that Y must never look like a dead button when
-            // there's nothing to open.
+            // Y: status face -> menu face. Inert on the menu face (B
+            // folds it back).
             NavIntent::ShortcutY => {
-                if let Some(addr) = self.connected_addr {
-                    let model = Rc::clone(&self.model);
-                    let presets = Rc::clone(&self.presets);
-                    let commands = Rc::clone(&self.commands);
-                    let wizard_phase = Rc::clone(&self.wizard_phase);
-                    Action::PushView(Box::new(move || {
-                        // The device we just read `connected_addr` for
-                        // cannot have vanished between that read and this
-                        // closure running on the very same input event --
-                        // structurally unreachable, but a same-titled
-                        // empty screen is a harmless fallback rather than
-                        // a panic if it ever is (same shape as
-                        // `build_devices_screen`'s own `fallback_title`
-                        // handling).
-                        build_device_page_screen(&model, addr, &presets, &commands, &wizard_phase).unwrap_or_else(|| Screen::new(NO_DEVICE_TITLE, vec![]))
-                    }))
-                } else {
-                    Action::PushView(Box::new(|| {
-                        Screen::new(NO_DEVICE_TITLE, vec![Box::new(MessageView::new("No device connected"))])
-                    }))
+                if self.face() == HomeFace::Menu {
+                    return Action::None;
                 }
+                *self.home_face.borrow_mut() = HomeFace::Menu;
+                self.menu.on_focus(FocusEvent::Gained)
             }
             // X: the fault strip's `why?` page, live only while the strip
             // is non-empty (design `.planning/design/2026-09-07-home-
@@ -733,7 +671,7 @@ impl Widget for HomeView {
     fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
         // X: "why?", live only while the fault strip is non-empty (design
         // `.planning/design/2026-09-07-home-fault-strip.md` §8.1) -- on
-        // BOTH faces, same as Y, per `on_intent`'s `ShortcutX` arm having
+        // BOTH faces, per `on_intent`'s `ShortcutX` arm having
         // no face-dependent behaviour either. Computed against `ctx.now()`
         // (not `self.now`) so the label demotes to inert at exactly the
         // instant `render::hero`'s strip itself retires the last row --
@@ -744,10 +682,7 @@ impl Widget for HomeView {
         match self.face() {
             HomeFace::Status => {
                 let mut contribution = self.hero.chrome_contribution(ctx).unwrap_or_default();
-                // "link": the device page, per `pico-link-hr30`'s ruling --
-                // was "set" (Settings) before that ruling repurposed Y; see
-                // `on_intent`'s `ShortcutY` arm and this bead's doc comment.
-                contribution.y = Some(ButtonLabel::Live(String::from("link")));
+                contribution.y = Some(ButtonLabel::Live(String::from("menu")));
                 contribution.link = Some(self.resolved_link_glyph());
                 contribution.x = why_label;
                 // B names the mode it goes to; blank while switching.
@@ -760,26 +695,18 @@ impl Widget for HomeView {
                     .map(|on| ButtonLabel::Live(String::from(if on { "voice" } else { "music" })));
                 Some(contribution)
             }
-            // A's word is entirely `activation()`'s job now (design rule
-            // 4), and there's no title-bar Bluetooth glyph on this face --
-            // but Y still needs a label here too (`pico-link-hr30`: both
-            // faces bind and label the same way), so this can no longer be
-            // a flat `None`.
-            HomeFace::Menu => {
-                Some(ChromeContribution { x: why_label, y: Some(ButtonLabel::Live(String::from("link"))), ..ChromeContribution::default() })
-            }
+            // A's word is entirely `activation()`'s job (design rule 4),
+            // there's no title-bar Bluetooth glyph on this face, and Y is
+            // inert here.
+            HomeFace::Menu => Some(ChromeContribution { x: why_label, ..ChromeContribution::default() }),
         }
     }
 
     /// A's liveness and label, per design rule 4 -- see
     /// `.planning/design/2026-09-02-a-button-label-rule.md` §4's
     /// assignment table. The status face keeps the one named exception
-    /// (`devs`, design section 4's rail table); the menu face reports
-    /// `open` since both rows push a deeper screen and draw a caret
-    /// (`HomeView::on_focus`'s `Activated` arm delegates straight to
-    /// `self.menu`, which pushes Devices/Settings on the selected row --
-    /// A is never dim here, unlike X/Y, whose "unlabelled means inert"
-    /// exemption A does not share).
+    /// (`devs`: A pushes Devices); the menu face reports `open` since
+    /// every row pushes a deeper screen and draws a caret.
     fn activation(&self) -> Option<Verb> {
         Some(match self.face() {
             HomeFace::Status => Verb::Exception("devs"),
@@ -938,7 +865,7 @@ mod tests {
     }
 
     /// A [`HomeView`] whose model has a connected, paired device at
-    /// `addr` -- for `pico-link-hr30`'s `ShortcutY` -> device-page tests.
+    /// `addr` -- for tests that need a connected device.
     fn connected_home_view(addr: crate::app::DeviceAddr) -> HomeView {
         let mut model = BtModel { connected_addr: Some(addr), ..BtModel::default() };
         model.paired.push(crate::app::PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
@@ -961,56 +888,33 @@ mod tests {
     }
 
     /// Runs an [`Action::PushView`]'s builder and returns the resulting
-    /// [`Screen`], panicking if `action` isn't `PushView` -- shared shape
-    /// for the `ShortcutY` tests below, which only care about the pushed
-    /// screen's identity, not the raw `Action`.
+    /// [`Screen`], panicking if `action` isn't `PushView`.
     fn pushed_screen(action: Action) -> Screen {
         match action {
             Action::PushView(build) => build(),
             // `Action` isn't `Debug` (it carries a boxed `FnOnce`), so this
-            // can't print what it actually got -- the assertion still
-            // fails loudly, just without an interpolated value.
+            // can't print what it actually got.
             _ => panic!("expected Action::PushView"),
         }
     }
 
-    // --- pico-link-hr30: ShortcutY -> the device page (or an explicit
-    // "no device" message), on both faces ---
+    // --- pico-link-rt4x: A -> Devices, Y -> the menu face ---
 
     #[test]
-    fn shortcut_y_pushes_the_device_page_when_connected_on_the_status_face() {
-        let addr = [9; 6];
-        let mut view = connected_home_view(addr);
+    fn a_on_the_status_face_pushes_devices_and_leaves_the_face_alone() {
+        let mut view = connected_home_view([9; 6]);
+        let screen = pushed_screen(view.on_focus(FocusEvent::Activated));
+        assert_eq!(screen.id(), Some(ScreenId::Devices));
         assert_eq!(view.face(), HomeFace::Status);
-        let screen = pushed_screen(view.on_intent(NavIntent::ShortcutY));
-        assert_eq!(screen.id(), Some(ScreenId::DevicePage(addr)), "status-face Y must open the connected device's device page");
     }
 
     #[test]
-    fn shortcut_y_pushes_the_device_page_when_connected_on_the_menu_face() {
-        let addr = [9; 6];
-        let mut view = connected_home_view(addr);
-        view.on_focus(FocusEvent::Activated); // status -> menu
+    fn y_opens_the_menu_face_and_is_inert_there() {
+        let mut view = connected_home_view([9; 6]);
+        assert!(!matches!(view.on_intent(NavIntent::ShortcutY), Action::PushView(_)));
         assert_eq!(view.face(), HomeFace::Menu);
-        let screen = pushed_screen(view.on_intent(NavIntent::ShortcutY));
-        assert_eq!(screen.id(), Some(ScreenId::DevicePage(addr)), "menu-face Y must open the same device page as the status face");
-    }
-
-    #[test]
-    fn shortcut_y_is_not_a_silent_no_op_when_nothing_is_connected_on_the_status_face() {
-        let mut view = fresh_home_view();
-        assert_eq!(view.face(), HomeFace::Status);
-        let screen = pushed_screen(view.on_intent(NavIntent::ShortcutY));
-        assert_eq!(screen.id(), None, "the 'no device connected' screen must not be mistaken for a real device page");
-    }
-
-    #[test]
-    fn shortcut_y_is_not_a_silent_no_op_when_nothing_is_connected_on_the_menu_face() {
-        let mut view = fresh_home_view();
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        assert!(matches!(view.on_intent(NavIntent::ShortcutY), Action::None));
         assert_eq!(view.face(), HomeFace::Menu);
-        let screen = pushed_screen(view.on_intent(NavIntent::ShortcutY));
-        assert_eq!(screen.id(), None, "the disconnected case must push the same 'no device' screen on the menu face too");
     }
 
     /// Bead `pico-link-0cq2`, test T2: a connect ATTEMPT while already
@@ -1038,19 +942,11 @@ mod tests {
     }
 
     #[test]
-    fn y_is_labelled_link_on_both_faces() {
+    fn y_is_labelled_menu_on_the_status_face_only() {
         let mut view = fresh_home_view();
-        assert_eq!(
-            view.chrome_contribution(&test_ctx()).and_then(|c| c.y),
-            Some(ButtonLabel::Live(String::from("link"))),
-            "status face Y must be labelled -- an unlabelled Y binding breaks design rule 2"
-        );
-        view.on_focus(FocusEvent::Activated); // status -> menu
-        assert_eq!(
-            view.chrome_contribution(&test_ctx()).and_then(|c| c.y),
-            Some(ButtonLabel::Live(String::from("link"))),
-            "menu face Y must be labelled the same way -- same destination, same label"
-        );
+        assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.y), Some(ButtonLabel::Live(String::from("menu"))));
+        view.on_intent(NavIntent::ShortcutY);
+        assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.y), None);
     }
 
     /// `pico-link-9eq2.3.3` (superseding the old `pico-link-hr30`-era "X is
@@ -1068,7 +964,7 @@ mod tests {
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), None);
         assert!(matches!(view.on_intent(NavIntent::ShortcutX), Action::None));
 
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), None);
         assert!(matches!(view.on_intent(NavIntent::ShortcutX), Action::None));
     }
@@ -1101,7 +997,7 @@ mod tests {
     fn x_is_labelled_why_on_both_faces_once_the_strip_is_non_empty() {
         let mut view = home_view_with_one_fault();
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
     }
 
@@ -1122,7 +1018,7 @@ mod tests {
     #[test]
     fn a_is_live_on_the_menu_face_since_it_actually_activates_the_selected_row() {
         let mut view = fresh_home_view();
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.face(), HomeFace::Menu);
 
         assert_eq!(
@@ -1140,7 +1036,7 @@ mod tests {
         assert_eq!(
             view.activation(),
             Some(Verb::Exception("devs")),
-            "A must render live on the status face too (it toggles the face)"
+            "A must render live on the status face too (it opens Devices)"
         );
     }
 
@@ -1156,7 +1052,7 @@ mod tests {
     fn paint_key_changes_when_toggling_faces() {
         let mut view = fresh_home_view();
         let status_key = view.paint_key(&test_ctx());
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.face(), HomeFace::Menu);
         let menu_key = view.paint_key(&test_ctx());
         assert_ne!(status_key, menu_key, "toggling faces must change the paint key even if a child's own state happens to match");
@@ -1165,7 +1061,7 @@ mod tests {
     #[test]
     fn paint_key_on_the_menu_face_changes_when_the_menus_selection_moves() {
         let mut view = fresh_home_view();
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         let before = view.paint_key(&test_ctx());
         view.on_intent(NavIntent::Down);
         let after = view.paint_key(&test_ctx());
@@ -1180,7 +1076,7 @@ mod tests {
         assert_eq!(view.face(), HomeFace::Status);
         assert!(!view.handles_back(), "B must be inert on the status face -- there is nothing to back out of");
 
-        view.on_focus(FocusEvent::Activated); // status -> menu
+        view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.face(), HomeFace::Menu);
         assert!(view.handles_back(), "B must be live on the menu face -- it folds back to the status face");
     }
@@ -1190,7 +1086,7 @@ mod tests {
     #[test]
     fn menu_face_has_three_rows_bluetooth_effects_settings_in_order() {
         let mut app = crate::app::App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select]); // status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu face
         assert_eq!(app.current_screen_title(), HOME_TITLE);
         app.handle_input(vec![NavIntent::Down]); // Effects
         app.handle_input(vec![NavIntent::Select]); // open it
@@ -1250,7 +1146,7 @@ mod tests {
 
         // Menu face, Effects row visible.
         let mut app = crate::app::App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select]);
+        app.handle_input(vec![NavIntent::ShortcutY]);
         save_zoomed_png(&mut app, &out_dir.join("01_menu_face_effects_row.png"));
 
         // Status face, connected device with an assigned effect -- the FX

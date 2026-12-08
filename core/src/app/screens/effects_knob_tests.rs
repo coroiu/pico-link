@@ -197,7 +197,7 @@ fn locked_read_only_rows_stay_inert() {
     crate::app::test_support::ready_presets(&mut app);
     let stored = Preset { eq_locked: true, ..new_effect_preset("Imported") };
     app.handle_event(Event::PresetLoaded { id: 1, blob: stored.to_wire().to_vec() });
-    press(&mut app, &[Select, KnobCw, Select, Select]);
+    press(&mut app, &[ShortcutY, KnobCw, Select, Select]);
     assert_eq!(app.current_screen_title(), "Imported");
     assert_eq!(a_verb(&app), Some(Verb::Open), "CROSSFEED");
     press(&mut app, &[KnobCw]);

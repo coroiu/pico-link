@@ -195,14 +195,13 @@ fn idle_past_the_timeout_never_blanks_the_display_while_inside_the_pairing_wizar
 
     let mut app = App::new(WIDTH, HEIGHT);
 
-    // Home status -> menu face (Bluetooth pre-selected) -> pushes Devices
+    // Home status -> pushes Devices
     // -> "Scan for headphones" row pushes the wizard. Queued before `run`
-    // starts, so iteration 1's single `poll()` drains all three and lands
+    // starts, so iteration 1's single `poll()` drains both and lands
     // on the wizard's Instructions phase before `CHECKPOINT_INITIAL`
     // captures its screenshot.
     {
         let mut queue = input_queue.lock().unwrap();
-        queue.push_back(NavIntent::Select);
         queue.push_back(NavIntent::Select);
         queue.push_back(NavIntent::Select);
     }

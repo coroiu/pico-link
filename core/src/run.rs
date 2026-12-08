@@ -1864,7 +1864,7 @@ mod tests {
     #[test]
     fn picking_a_screensaver_mode_on_the_settings_screen_persists_it_exactly_once() {
         // Drives the real Settings picker through ordinary input, end to
-        // end: Home status -> menu face, Down to Settings, Select opens
+        // end: Y to Home's menu face, Down to Settings, Select opens
         // it (landing on row 0, "BUFFER" -- bead `pico-link-8pp1.2` S4),
         // Down three times to row 3 ("IDLE SCREEN", below "LDAC MIN" and
         // "BRIGHTNESS"), Select opens the ScreensaverMode
@@ -1872,7 +1872,7 @@ mod tests {
         // actually persists a real user pick, not just a hand-built
         // `DisplaySettings` value.
         let RecordingSetup { mut platform, storage_sets, .. } = recording_platform(vec![
-            vec![NavIntent::Select],
+            vec![NavIntent::ShortcutY],
             vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Select],

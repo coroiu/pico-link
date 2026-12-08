@@ -8,12 +8,9 @@ use crate::input::NavIntent;
 
 use super::{App, ConnectedCodec, DeviceAddr, Event, LinkState, PairedDevice, StoreStatus};
 
-/// Home(1) -> Devices(2): reaching the Devices screen takes two
-/// `Select`s -- centre toggles Home to its menu face (Bluetooth
-/// pre-selected), centre again activates that row.
+/// Home(1) -> Devices(2): one `Select` (A / centre) on the status face.
 pub(in crate::app) fn open_devices(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
 }
 
 /// Home(1) -> Devices(2) -> Wizard(3) -- see `open_devices` above; one
@@ -45,14 +42,14 @@ pub(in crate::app) fn ready_presets(app: &mut App) {
 }
 
 /// Home(1) -> Effects list(2): `MENU_ROW_EFFECTS` (`render::home`) is index
-/// 1, one `Down` past the menu face's default Bluetooth selection -- see
-/// [`open_devices`]'s doc comment for the first `Select`. Also readies the
+/// 1, one `Down` past the menu face's default Bluetooth selection; Y opens
+/// the menu face. Also readies the
 /// preset store (see [`ready_presets`]) -- every caller of this helper goes
 /// on to either read the effects list or create/import a preset, both of
 /// which need it.
 pub(in crate::app) fn open_effects_list(app: &mut App) {
     ready_presets(app);
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
+    app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face (Bluetooth selected)
     app.handle_input(vec![NavIntent::Down]); // move selection onto the Effects row
     app.handle_input(vec![NavIntent::Select]); // Effects row -> pushes the effects list
 }

@@ -512,7 +512,7 @@ mod tests {
     }
 
     fn open_brightness_picker(app: &mut App) {
-        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         assert_eq!(app.current_screen_title(), "Brightness");
     }
@@ -559,7 +559,7 @@ mod tests {
         std::fs::create_dir_all(&out_dir).expect("failed to create output dir");
         for (w, h) in [(240, 240), (320, 240)] {
             let mut app = App::new(w, h);
-            app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+            app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
             app.handle_input(vec![NavIntent::Down, NavIntent::Down]);
             let mut shots = vec![("settings", dump(&mut app))];
             app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down]);
@@ -621,7 +621,7 @@ mod tests {
         let mut app = App::new(240, 240);
         assert_eq!(app.cushion_policy(), CushionPolicy::Low, "default must be Low");
 
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // Effects row, then Settings row
         app.handle_input(vec![NavIntent::Select]); // open Settings (BUFFER row focused, row 0)
         app.handle_input(vec![NavIntent::Select]); // open the Buffer picker
@@ -643,7 +643,7 @@ mod tests {
         let mut app = App::new(240, 240);
         app.handle_event(crate::app::Event::CushionPolicyLoaded { policy: 2 }); // Stable
 
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // Effects row, then Settings row
         app.handle_input(vec![NavIntent::Select]); // open Settings
 
@@ -665,7 +665,7 @@ mod tests {
         let mut app = App::new(240, 240);
         assert_eq!(app.abr_floor(), AbrFloor::Kbps330, "default must be 330 kbps");
 
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // Effects row, then Settings row
         app.handle_input(vec![NavIntent::Select]); // open Settings (BUFFER row focused, row 0)
         app.handle_input(vec![NavIntent::Down]); // focus LDAC MIN (row 1)
@@ -689,7 +689,7 @@ mod tests {
         let mut app = App::new(240, 240);
         app.handle_event(crate::app::Event::AbrFloorLoaded { floor: 2 }); // 246 kbps
 
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // Effects row, then Settings row
         app.handle_input(vec![NavIntent::Select]); // open Settings
 
@@ -728,7 +728,7 @@ mod tests {
         }
 
         let mut app = App::new(240, 240);
-        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]); // open Settings
+        app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]); // open Settings
         dump(&mut app, "settings.png", &out_dir);
 
         app.handle_input(vec![NavIntent::Select]); // open the Buffer picker (row 0, BUFFER)
@@ -904,7 +904,7 @@ mod now_playing_page_tests {
     use crate::{App, Event};
 
     fn open_np_page(app: &mut App) {
-        app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         assert_eq!(app.current_screen_title(), "Now playing");
     }

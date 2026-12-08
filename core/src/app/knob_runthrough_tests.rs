@@ -188,7 +188,7 @@ fn every_reachable_screen_is_fully_operable_with_a_knob() {
 
 /// Home status -> menu face -> `row` (0 Bluetooth, 1 Effects, 2 Settings).
 fn open_menu(app: &mut App, row: usize) {
-    press(app, &[Select]);
+    press(app, &[ShortcutY]);
     press(app, &vec![KnobCw; row]);
     press(app, &[Select]);
 }
@@ -246,7 +246,7 @@ fn every_settings_row_changes() {
 #[test]
 fn device_page_quality_effect_link_and_forget() {
     let mut app = fixture(true);
-    press(&mut app, &[ShortcutY]); // Home -> the connected device's page
+    press(&mut app, &[Select, Select]); // Home -> Devices -> the connected (pinned-first) row's page
     assert_eq!(app.current_screen_title(), "Cans");
 
     for (row, title, wanted) in [(1, "Quality", "SetDeviceLdacQuality"), (2, "Effect", "AssignPreset")] {
@@ -265,7 +265,7 @@ fn device_page_quality_effect_link_and_forget() {
 
     move_to(&mut app, 8); // last row: Forget this device
     press(&mut app, &[Select]);
-    assert_eq!(app.navigator.depth(), 3, "forget asks first");
+    assert_eq!(app.navigator.depth(), 4, "forget asks first");
     drain(&mut app);
     press(&mut app, &[KnobCw, Select]);
     let sent = format!("{:?}", drain(&mut app));

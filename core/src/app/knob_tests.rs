@@ -28,7 +28,7 @@ fn joystick_up_is_louder_and_down_quieter_on_the_status_face() {
 #[test]
 fn joystick_up_down_only_navigate_on_the_menu_face_and_never_repeat_there() {
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Select, NavIntent::Down]);
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down]);
     app.set_vertical_held(false, true);
     assert_eq!(steps(&mut app, 0, 3_000_000), (0, 0));
 }
@@ -88,7 +88,7 @@ fn any_other_input_ends_the_repeat() {
     let mut app = App::new(240, 240);
     press_and_hold_up(&mut app);
     // To the menu and back while still holding Up.
-    app.handle_input(vec![NavIntent::Select, NavIntent::Back]);
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Back]);
     assert_eq!(steps(&mut app, 0, 3_000_000), (0, 0));
 }
 
@@ -105,8 +105,8 @@ fn a_press_that_wakes_the_display_steps_and_can_be_held() {
 fn knob_navigates_like_up_down_away_from_the_status_face() {
     let mut knob = App::new(320, 240);
     let mut dpad = App::new(320, 240);
-    knob.handle_input(vec![NavIntent::Select, NavIntent::KnobCw]);
-    dpad.handle_input(vec![NavIntent::Select, NavIntent::Down]);
+    knob.handle_input(vec![NavIntent::ShortcutY, NavIntent::KnobCw]);
+    dpad.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down]);
     knob.render();
     dpad.render();
     assert_eq!(knob.framebuffer_raw(), dpad.framebuffer_raw());
@@ -131,7 +131,7 @@ fn wake_batch_keeps_only_the_home_knob() {
 #[test]
 fn wake_batch_over_the_menu_face_is_swallowed_whole() {
     let mut app = App::new(320, 240);
-    app.handle_input(vec![NavIntent::Select]);
+    app.handle_input(vec![NavIntent::ShortcutY]);
     app.handle_wake_input(&[NavIntent::KnobCw]);
     assert_eq!(app.take_volume_step(), None);
 }

@@ -145,17 +145,11 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     // to the Devices screen, entirely over HTTP: Home's status face has
     // no focusable list of its own (Up/Down is unbound there in Tier 1 --
     // see `pico_link_core::render::home`'s module doc), so the row-
-    // selection proof below needs Devices' list underneath it. Centre
-    // toggles Home to its menu face (Bluetooth pre-selected), centre
-    // again activates that row, pushing Devices with its own row 0 (the
-    // one paired device seeded above) pre-selected. ---
+    // selection proof below needs Devices' list underneath it. Centre on
+    // the status face pushes Devices, with its own row 0 (the one paired
+    // device seeded above) pre-selected. ---
     let (status, body) = post(addr, "/api/input", b"\"Select\"");
-    assert_eq!(status, 200, "POST /api/input (Select, Home -> menu face) did not succeed: {}", String::from_utf8_lossy(&body));
-    let mut iterations = 0;
-    run_frames(&mut platform, &mut app, &mut iterations, 1);
-
-    let (status, body) = post(addr, "/api/input", b"\"Select\"");
-    assert_eq!(status, 200, "POST /api/input (Select, Bluetooth row -> Devices) did not succeed: {}", String::from_utf8_lossy(&body));
+    assert_eq!(status, 200, "POST /api/input (Select, Home -> Devices) did not succeed: {}", String::from_utf8_lossy(&body));
     let mut iterations = 0;
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
