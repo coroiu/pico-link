@@ -497,6 +497,58 @@ vendored AOSP code; that loses the verbatim-vendoring property.
   crossfeed) active: `enc_max_us` < 1600, `stop_core1_budget`/s about 0 in steady
   state, `ovr_frames` 0, `resync_drops` within the LDAC baseline, `pkt_sent`
   non-zero. Failing this, not the bench, is the do-not-ship trigger.
+  **Superseded by 2.5b** (two of these criteria were miscalibrated).
+
+### 2.5b Ruling after the step 6 live round (2026-12-08, bead pico-link-2tc2.7)
+
+**Measured live** (Pimoroni, forced aptX, XM3 preset / DSPPROG 2, 190 s): enc mean
+1343 / max 1636-1640 µs (also 1640 with no effects), DSP mean 423, win max 497, one
+841 µs block at a program change (crossfade runs both programs).
+`stop_core1_budget` about 1/s with effects, 0 without. ovr 0, resync_drops 0, und 0,
+pkt_fail 0, quiesce_timeouts 0, tx_depth_max 1. LDAC 990 with the same preset:
+258 budget hits in 120 s, also with ovr 0 and resync 0.
+
+**Two 2.5a criteria were wrong, not the codec.**
+- `stop_core1_budget` is a deferral counter, not a fault. On a hit, `pl_a2dp_fill`
+  breaks out of its loop between units. `samples_owed` is kept and the next core1
+  iteration carries on (`a2dp.c` stop_core1_budget site). Nothing is dropped. The
+  check only trips after two units totalling 2000 µs or more with a third still
+  owed, i.e. while catching up after a gap. aptX with DSP costs ~1766 µs per unit,
+  so any catch-up of 3+ units trips it. It costs audio only if catch-up can never
+  finish, and that shows up as `ovr_frames`/`resync_drops`, which were both 0. The
+  same goes for LDAC's bursty hits. Not a pre-existing defect and not worth raising
+  in priority.
+- Under core1, `worst_case_encode_us` drives no runtime logic. The dwell budget
+  that reads it is compiled out, and B_tick only sizes the queue (a larger value
+  gives fewer slots). Its one real role is the hand-mirrored
+  `PL_A2DP_WORST_CASE_ENCODE_US_MAX` (2000, LDAC). aptX at 1640 is under that.
+  `enc_max_us < 1600` was a check of the declaration's honesty, and live
+  contention adds ~290 µs over the bench. The declaration is the thing to fix.
+
+**Real-time duty** is the constraint that matters: aptX mean (1343 + 423) / 2333 is
+76 %, and worst (1640 + 497) = 2137 µs is still under the 2333 µs block. That is
+about 1.3x catch-up headroom, enough with the freshness-first ring.
+
+**Ruling: ship aptX with corrected declarations.**
+- `codec_aptx.c` (and the step 7 HD row): `worst_case_encode_us` 1600 -> 1700.
+  Step 7 must re-measure HD live against 1700.
+- pico-link-7max (separate, not gating this bead): `PL_DSP_WORST_CASE_US` 300 ->
+  1000. That covers the 841 µs crossfade block, which runs inside
+  `pl_dsp_rt_process` and so counts toward the quiesce bound. Then 2000 + 2000 +
+  1000 = 5000 fails the strict `<`, so also raise `PL_A2DP_QUIESCE_TIMEOUT_US`
+  5000 -> 6000. That is a core0 spin bound on a rare stop/swap path, and the only
+  cost is up to 1 ms longer before a wedged core1 is declared. Real worst-case
+  today (two aptX units with a crossfade, ~4960 µs) is just under 5 ms, so this is
+  margin, not a live bug.
+- Optional, low priority: print the stop_core1_budget WARNING only when
+  `ovr_frames` or `resync_drops` also rose in the same window. As it stands it
+  costs console bandwidth for a benign event.
+
+**Replacement live pass criteria (steps 6/7):** heaviest preset active;
+(enc_mean + dsp_mean) / block < 85 %; enc_max + dsp win max < block;
+`ovr_frames` 0; `resync_drops` within the LDAC baseline; `quiesce_timeouts` 0;
+`pkt_sent` non-zero; enc_max below the row's declared `worst_case_encode_us`.
+`stop_core1_budget` is reported, but it is not a criterion.
 
 ### 2.6 Volume and effects
 
