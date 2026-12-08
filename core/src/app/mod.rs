@@ -10,6 +10,8 @@
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 #[cfg(test)]
+mod knob_tests;
+#[cfg(test)]
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -180,6 +182,8 @@ pub struct App {
     /// stack, with no path back to `App` itself -- this is the shared
     /// mailbox between them.
     commands: Rc<RefCell<VecDeque<Command>>>,
+    /// Accumulated knob volume change, drained by [`App::take_volume_step`].
+    volume_step_percent: i16,
     /// The pairing wizard's phase -- shared with whatever
     /// `PairingWizardView` widget instance is currently on the navigator's
     /// stack, the same `Rc<RefCell<_>>`-mailbox shape `commands` uses
@@ -473,6 +477,7 @@ impl App {
             auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
             commands,
+            volume_step_percent: 0,
             wizard_phase,
             home_face,
             display_settings,
@@ -1225,6 +1230,15 @@ impl App {
             // doc comment.
             self.navigator.sync_top(&ctx);
             let was_on_status = self.on_home_status_face();
+            let intent = match intent {
+                NavIntent::KnobCw | NavIntent::KnobCcw if was_on_status => {
+                    self.turn_volume_knob(intent);
+                    continue;
+                }
+                NavIntent::KnobCw => NavIntent::Down,
+                NavIntent::KnobCcw => NavIntent::Up,
+                other => other,
+            };
             self.navigator.dispatch(intent);
             // Arms the voice button's back-mash guard (`VOICE_BACK_GUARD`).
             if intent == NavIntent::Back && !was_on_status && self.on_home_status_face() {
@@ -1238,6 +1252,37 @@ impl App {
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
         self.dirty = true;
+    }
+
+    /// The input path for a batch that woke the display. Everything in it is
+    /// dropped (the wake contract), except knob detents over Home's status
+    /// face, which change the volume at once: the first detent is never lost.
+    pub fn handle_wake_input(&mut self, intents: &[NavIntent]) {
+        if self.on_home_status_face() {
+            for &intent in intents {
+                self.turn_volume_knob(intent);
+            }
+        }
+        self.mark_dirty();
+    }
+
+    fn turn_volume_knob(&mut self, intent: NavIntent) {
+        let step = match intent {
+            NavIntent::KnobCw => 1,
+            NavIntent::KnobCcw => -1,
+            _ => return,
+        };
+        self.volume_step_percent = self.volume_step_percent.saturating_add(step);
+    }
+
+    /// The knob's volume change since the last call, in percent points
+    /// (positive is louder), or `None` if there is none. The platform owns the
+    /// canonical volume, so it applies the step and reports the result back as
+    /// [`Event::VolumeChanged`]. A latch rather than a queued [`Command`] so a
+    /// fast spin collapses into one step.
+    pub fn take_volume_step(&mut self) -> Option<i16> {
+        let step = core::mem::take(&mut self.volume_step_percent);
+        (step != 0).then_some(step)
     }
 
     fn on_home_status_face(&self) -> bool {

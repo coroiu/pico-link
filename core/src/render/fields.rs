@@ -603,7 +603,7 @@ impl Widget for FieldList {
             // treating an unconsumed Left as Back.
             NavIntent::Left => return self.step(Step::Prev),
             NavIntent::Right => return self.step(Step::Next),
-            NavIntent::Select | NavIntent::Back | NavIntent::ShortcutX | NavIntent::ShortcutY => {}
+            NavIntent::Select | NavIntent::Back | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {}
         }
         Action::None
     }

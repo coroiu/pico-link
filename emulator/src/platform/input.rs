@@ -13,7 +13,8 @@
 //! button B -> `Back` (a real dedicated back key, not a long-press timer);
 //! the `X`/`Y` keys stand in for buttons X/Y -> `ShortcutX`/`ShortcutY`
 //! (unbound today, same as the buttons themselves — see
-//! `pico_link_core::input::NavIntent`).
+//! `pico_link_core::input::NavIntent`). `[`/`]` turn the custom board's
+//! volume knob one detent counter-clockwise/clockwise.
 //!
 //! [`WindowedInput::poll`] also calls `minifb::Window::update()` before
 //! reading any input state. `pico_link_core::run`'s loop calls `input.poll()`
@@ -57,6 +58,8 @@ const KEY_INTENTS: &[(Key, NavIntent)] = &[
     (Key::B, NavIntent::Back),
     (Key::X, NavIntent::ShortcutX),
     (Key::Y, NavIntent::ShortcutY),
+    (Key::LeftBracket, NavIntent::KnobCcw),
+    (Key::RightBracket, NavIntent::KnobCw),
 ];
 
 /// Pure edge-detection: given the current down/up state of each mapped
@@ -228,6 +231,8 @@ mod tests {
             NavIntent::Back,   // B
             NavIntent::ShortcutX,
             NavIntent::ShortcutY,
+            NavIntent::KnobCcw,
+            NavIntent::KnobCw,
         ];
         expected.sort_by_key(|intent| format!("{intent:?}"));
 

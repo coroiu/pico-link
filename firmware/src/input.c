@@ -43,7 +43,7 @@ static const pl_input_pin_t PINS[] = {
 #else
     // Custom board: the encoder push takes the joystick press's role
     // (Select). Encoder rotation (GPIO22/23) is decoded separately by
-    // quadrature.c into Up/Down intents (see sample_encoder below).
+    // quadrature.c into knob intents (see sample_encoder below).
     {PL_INPUT_PIN_ENC_SW, PL_INTENT_TAG_SELECT},
 #endif
     {PL_INPUT_PIN_A, PL_INTENT_TAG_SELECT},
@@ -117,10 +117,11 @@ static void ring_push(PlIntentTag tag) {
 
 #if !PL_BOARD_HAS_DPAD
 // Rotation direction: positive quadrature steps (A leading B in the table in
-// quadrature.c) map to Down, i.e. clockwise = scroll forward. UNVERIFIED on
-// hardware against the knob's physical sense; flip PL_ENC_CW_IS_DOWN to swap.
-#ifndef PL_ENC_CW_IS_DOWN
-#define PL_ENC_CW_IS_DOWN 1
+// quadrature.c) are clockwise, verified on hardware; flip
+// PL_ENC_POSITIVE_IS_CW to swap. Core decides what a detent means (volume on
+// Home, Down/Up elsewhere).
+#ifndef PL_ENC_POSITIVE_IS_CW
+#define PL_ENC_POSITIVE_IS_CW 1
 #endif
 static pl_quad_t s_quad;
 
@@ -130,8 +131,8 @@ static void sample_encoder(void) {
     uint8_t ab = (uint8_t)((gpio_get(PL_INPUT_PIN_ENC_A) ? 2 : 0) | (gpio_get(PL_INPUT_PIN_ENC_B) ? 1 : 0));
     int d = pl_quad_feed(&s_quad, ab);
     if (d != 0) {
-        bool down = (d > 0) == (PL_ENC_CW_IS_DOWN != 0);
-        ring_push(down ? PL_INTENT_TAG_DOWN : PL_INTENT_TAG_UP);
+        bool cw = (d > 0) == (PL_ENC_POSITIVE_IS_CW != 0);
+        ring_push(cw ? PL_INTENT_TAG_KNOB_CW : PL_INTENT_TAG_KNOB_CCW);
     }
 }
 #endif
@@ -210,7 +211,7 @@ static void log_drained(const PlIntent *ev, size_t n) {
     if (n == 0) {
         return;
     }
-    unsigned up = 0, down = 0, left = 0, right = 0, sel = 0, back = 0, x = 0, y = 0, other = 0;
+    unsigned up = 0, down = 0, left = 0, right = 0, sel = 0, back = 0, x = 0, y = 0, cw = 0, ccw = 0, other = 0;
     for (size_t i = 0; i < n; i++) {
         switch (ev[i].tag) {
         case PL_INTENT_TAG_UP: up++; break;
@@ -221,11 +222,13 @@ static void log_drained(const PlIntent *ev, size_t n) {
         case PL_INTENT_TAG_BACK: back++; break;
         case PL_INTENT_TAG_SHORTCUT_X: x++; break;
         case PL_INTENT_TAG_SHORTCUT_Y: y++; break;
+        case PL_INTENT_TAG_KNOB_CW: cw++; break;
+        case PL_INTENT_TAG_KNOB_CCW: ccw++; break;
         default: other++; break;
         }
     }
-    pl_log("INPUT n=%u up=%u down=%u left=%u right=%u select=%u back=%u x=%u y=%u other=%u\n", (unsigned)n, up, down,
-           left, right, sel, back, x, y, other);
+    pl_log("INPUT n=%u up=%u down=%u left=%u right=%u select=%u back=%u x=%u y=%u cw=%u ccw=%u other=%u\n",
+           (unsigned)n, up, down, left, right, sel, back, x, y, cw, ccw, other);
 }
 
 // Drains debounced press-edge events already queued by the timer IRQ --

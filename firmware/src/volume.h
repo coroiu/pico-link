@@ -102,6 +102,18 @@ void pl_volume_notify_sink(uint8_t level);
 // `now_us` parameter.
 void pl_volume_service(uint64_t now_us);
 
+// --- The volume knob (thread context) ---
+
+// Moves the canonical volume by `delta_percent` displayed percent points and
+// propagates it like any peer change (AVRCP or HFP gain, USB feature unit,
+// UI). Exempt from the circuit breaker: a spinning knob is a human, not a
+// peer echo loop.
+void pl_volume_device_step(int delta_percent, uint64_t now_us);
+
+// Marks the last feature-unit report pending again, after a send that the USB
+// stack could not take. IRQ-safe.
+void pl_volume_retry_fu_report(void);
+
 // --- Debug-only entry point (T2's console surface) ---
 
 // debug_remote.c's "VOL SET n" command: applies the SAME loop rule as the

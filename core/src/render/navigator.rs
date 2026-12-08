@@ -360,7 +360,7 @@ impl Navigator {
                 let _ = self.current_mut().forward_to_focused(intent);
                 self.pop();
             }
-            NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY => {
+            NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {
                 let action = self.current_mut().forward_to_focused(intent);
                 self.apply_action(action);
             }

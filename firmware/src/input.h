@@ -29,7 +29,7 @@
 #define PL_INPUT_PIN_PRESS PL_BOARD_INPUT_PIN_PRESS
 #else
 // Rotary encoder push switch and quadrature channels (rotation emits
-// Up/Down intents, one per detent).
+// knob intents, one per detent).
 #define PL_INPUT_PIN_ENC_SW PL_BOARD_INPUT_PIN_ENC_SW
 #define PL_INPUT_PIN_ENC_A PL_BOARD_INPUT_PIN_ENC_A
 #define PL_INPUT_PIN_ENC_B PL_BOARD_INPUT_PIN_ENC_B

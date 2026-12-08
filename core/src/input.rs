@@ -50,4 +50,12 @@ pub enum NavIntent {
     ShortcutX,
     /// Button Y: unbound today. See [`NavIntent::ShortcutX`].
     ShortcutY,
+    /// One detent of a rotary knob, clockwise. Kept apart from
+    /// [`NavIntent::Down`] so a d-pad is unaffected by what the knob does:
+    /// on Home's status face it raises the volume by one percent, everywhere
+    /// else `App::handle_input` turns it into `Down` before any widget sees
+    /// it.
+    KnobCw,
+    /// One detent counter-clockwise: volume down on Home, `Up` elsewhere.
+    KnobCcw,
 }

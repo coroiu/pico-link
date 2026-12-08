@@ -607,6 +607,9 @@ pub enum PlIntentTag {
     Back = 6,
     ShortcutX = 7,
     ShortcutY = 8,
+    /// One knob detent clockwise; see `NavIntent::KnobCw`.
+    KnobCw = 9,
+    KnobCcw = 10,
 }
 
 impl core::convert::TryFrom<u32> for PlIntentTag {
@@ -628,6 +631,8 @@ impl core::convert::TryFrom<u32> for PlIntentTag {
             6 => Ok(PlIntentTag::Back),
             7 => Ok(PlIntentTag::ShortcutX),
             8 => Ok(PlIntentTag::ShortcutY),
+            9 => Ok(PlIntentTag::KnobCw),
+            10 => Ok(PlIntentTag::KnobCcw),
             _ => Err(()),
         }
     }
@@ -666,6 +671,8 @@ impl core::convert::TryFrom<PlIntent> for NavIntent {
             PlIntentTag::Back => NavIntent::Back,
             PlIntentTag::ShortcutX => NavIntent::ShortcutX,
             PlIntentTag::ShortcutY => NavIntent::ShortcutY,
+            PlIntentTag::KnobCw => NavIntent::KnobCw,
+            PlIntentTag::KnobCcw => NavIntent::KnobCcw,
         })
     }
 }
@@ -676,7 +683,8 @@ impl core::convert::TryFrom<PlIntent> for NavIntent {
 ///
 /// **Idle/wake:** if the display is currently blanked (see
 /// [`pl_ui_display_power`]), this call only wakes it -- the batch is
-/// swallowed, never forwarded to `app.handle_input`, matching
+/// swallowed, never forwarded to `app.handle_input` (except knob detents over
+/// Home, which change the volume at once), matching
 /// `pico_link_core::run::Runner::step`'s wake contract exactly (see
 /// [`IdlePolicy::on_input`]'s doc comment: the wake-triggering input must
 /// never itself navigate). Otherwise forwarded normally. Either way, this
@@ -716,11 +724,10 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
     }
 
     if ui.idle.on_input() {
-        // Was Asleep, now woken: drop this batch entirely (even any
-        // successfully-mapped intents) and mark the app dirty instead, so
-        // the just-woken display gets a fresh flush -- see the doc comment
-        // above.
-        ui.app.mark_dirty();
+        // Was Asleep, now woken: the batch is dropped apart from the Home
+        // volume knob, and the app marked dirty so the just-woken display
+        // gets a fresh flush -- see the doc comment above.
+        ui.app.handle_wake_input(&mapped);
         return;
     }
 
@@ -3306,6 +3313,8 @@ pub enum PlCommandTag {
     /// Bead `pico-link-1q4u.9`: enter or leave HD voice. Purely additive. See
     /// [`PlSetVoiceModePayload`].
     SetVoiceMode = 18,
+    /// The volume knob turned: [`PlAdjustVolumePayload`].
+    AdjustVolume = 19,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -3467,6 +3476,14 @@ pub struct PlSetVoiceModePayload {
     pub on: u8,
 }
 
+/// `PlCommandTag::AdjustVolume`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlAdjustVolumePayload {
+    /// Percent points, positive is louder.
+    pub percent_delta: i16,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union PlCommandPayload {
@@ -3497,6 +3514,7 @@ pub union PlCommandPayload {
     /// See [`PlImportDevicePayload`]. Bead pico-link-vu67.6.
     pub import_device: PlImportDevicePayload,
     pub set_voice_mode: PlSetVoiceModePayload,
+    pub adjust_volume: PlAdjustVolumePayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -3751,6 +3769,14 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetScreenBrightness,
             payload: PlCommandPayload { screen_brightness: PlScreenBrightnessPayload { percent: brightness.to_wire() } },
+        };
+    }
+    // The knob's volume step, a latch of its own so a spin coalesces.
+    if let Some(percent_delta) = ui.app.take_volume_step() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::AdjustVolume,
+            payload: PlCommandPayload { adjust_volume: PlAdjustVolumePayload { percent_delta } },
         };
     }
     match ui.app.poll_command() {
@@ -5251,11 +5277,11 @@ mod tests {
     #[test]
     fn pl_ui_input_rejects_out_of_range_tag_without_panicking() {
         let ui = new_ui();
-        // 9 is one past PlIntentTag's highest legal discriminant (ShortcutY
-        // = 8); 0xDEAD_BEEF stands in for fully garbage memory (e.g. an
+        // 11 is one past PlIntentTag's highest legal discriminant (KnobCcw
+        // = 10); 0xDEAD_BEEF stands in for fully garbage memory (e.g. an
         // uninitialized or corrupted ring-buffer slot per pico-link-6o2).
         let bad_intents = [
-            PlIntent { tag: 9, jump_by: 0 },
+            PlIntent { tag: 11, jump_by: 0 },
             PlIntent { tag: 0xDEAD_BEEF, jump_by: 0 },
         ];
         unsafe {
@@ -5378,6 +5404,49 @@ mod tests {
         assert!(unsafe { (*ui).app.dirty() }, "waking must mark the app dirty so the just-woken display gets a fresh flush");
 
         unsafe { pl_ui_destroy(ui) };
+    }
+
+    /// Drains one command and returns the volume step it carries, if it is one.
+    fn poll_volume_step(ui: *mut PlUi) -> Option<i16> {
+        let command = unsafe { pl_ui_poll_command(ui) };
+        // SAFETY: the tag says which union member Rust wrote.
+        matches!(command.tag, PlCommandTag::AdjustVolume).then(|| unsafe { command.payload.adjust_volume.percent_delta })
+    }
+
+    #[test]
+    fn the_first_knob_detent_while_blanked_changes_volume_and_wakes() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe { pl_ui_tick(ui, 0) };
+        unsafe { pl_ui_tick(ui, idle_timeout_us) };
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Off, "sanity: asleep");
+
+        let cw = [PlIntent { tag: PlIntentTag::KnobCw as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, cw.as_ptr(), cw.len()) };
+
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+        assert_eq!(poll_volume_step(ui), Some(1));
+        assert_eq!(poll_volume_step(ui), None);
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn the_first_knob_detent_over_the_idle_view_changes_volume_and_wakes() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            let ccw = [PlIntent { tag: PlIntentTag::KnobCcw as u32, jump_by: 0 }];
+            pl_ui_input(ui, ccw.as_ptr(), ccw.len());
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert!(!(*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            pl_ui_destroy(ui);
+        }
     }
 
     #[test]
@@ -6067,11 +6136,13 @@ mod tests {
             PlIntentTag::Back,
             PlIntentTag::ShortcutX,
             PlIntentTag::ShortcutY,
+            PlIntentTag::KnobCw,
+            PlIntentTag::KnobCcw,
         ];
         for tag in legal {
             assert!(PlIntentTag::try_from(tag as u32).is_ok());
         }
-        assert!(PlIntentTag::try_from(9u32).is_err());
+        assert!(PlIntentTag::try_from(11u32).is_err());
         assert!(PlIntentTag::try_from(u32::MAX).is_err());
     }
 

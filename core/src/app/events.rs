@@ -237,6 +237,18 @@ impl VolumeState {
         ((u32::from(self.level) * 100 + 63) / 127) as u8
     }
 
+    /// The 0..127 level `delta` percent points away from this reading,
+    /// clamped to 0..=100%. Works in percent so every step moves the
+    /// displayed number by exactly that much: 0..127 is finer than percent,
+    /// so each percent has a level that displays as it. `firmware/src/
+    /// volume_logic.h` is the same arithmetic.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn stepped_level(&self, delta: i16) -> u8 {
+        let percent = (i32::from(self.percent()) + i32::from(delta)).clamp(0, 100) as u32;
+        ((percent * 127 + 50) / 100) as u8
+    }
+
     /// Whether this reading, on its own, should wake the display to full
     /// and extend the idle timer -- true only for a non-host source that
     /// isn't itself muted or at 0%. A sink-originated mute/zero must NOT

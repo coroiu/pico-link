@@ -35,7 +35,8 @@
 //! intents = input.poll()                 // every iteration, asleep or not
 //! if intents non-empty:
 //!     last_input = now
-//!     if Asleep: set_power(On); Active; app.mark_dirty(); DROP intents
+//!     if Asleep: set_power(On); Active; app.handle_wake_input(intents)
+//!                (drops all but the Home volume knob)
 //!     else:      app.handle_input(intents)
 //! else if Active && app.is_at_home_root() && now - last_input >= idle_timeout:
 //!     set_power(Off); Asleep
@@ -54,6 +55,7 @@
 //! Two decisions worth calling out because they are easy to get backwards:
 //!
 //! - The wake-triggering input is **never** forwarded to `app.handle_input`
+//!   (except knob detents over Home, which `App::handle_wake_input` applies)
 //!   — the first input after `Asleep` only wakes the display; navigation
 //!   resumes on the *next* poll. This is why waking still calls
 //!   `app.mark_dirty()` directly: the framebuffer's content never changed
@@ -894,7 +896,7 @@ impl Runner {
                     Err(error) => self.power_errors.on_err(&error),
                 }
                 self.applied_power = DisplayPower::On;
-                app.mark_dirty();
+                app.handle_wake_input(&intents);
             } else {
                 app.handle_input(intents);
                 outcome = StepOutcome::InputHandled;

@@ -102,6 +102,11 @@ static bool parse_line(const char *line, PlIntent *out) {
         out->jump_by = 0;
         return true;
     }
+    if (strcmp(line, "NAV CW") == 0 || strcmp(line, "NAV CCW") == 0) {
+        out->tag = line[5] == 'W' ? PL_INTENT_TAG_KNOB_CW : PL_INTENT_TAG_KNOB_CCW;
+        out->jump_by = 0;
+        return true;
+    }
     if (strncmp(line, "NAV JUMP ", 9) == 0) {
         long v = strtol(line + 9, NULL, 10);
         out->tag = PL_INTENT_TAG_JUMP_BY;

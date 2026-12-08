@@ -46,6 +46,8 @@ use pico_link_core::{run::Runner, App, DisplaySettings, ScreenBrightness};
 use emulator::art_preview::{ArtPreview, PreviewFrame};
 use emulator::desktop::HttpServer;
 use emulator::fake_voice::{FakeVoice, FAKE_VOICE_STATES};
+use emulator::fake_volume::FakeVolume;
+use pico_link_core::input::NavIntent;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
 use emulator::panel_arg::panel_from_args;
 use minifb::{Window, WindowOptions};
@@ -66,6 +68,10 @@ struct Args {
     art_preview: Option<ArtPreview>,
     /// `--voice STATE`: fake a connected headset with HD voice.
     voice: Option<String>,
+    /// `--volume PERCENT`: the starting volume (default 50).
+    volume: u8,
+    /// `--knob DETENTS`: turn the knob at startup, positive is clockwise.
+    knob: i16,
 }
 
 fn parse_args() -> Args {
@@ -106,7 +112,17 @@ fn parse_args() -> Args {
         eprintln!("--voice takes {FAKE_VOICE_STATES}");
         std::process::exit(2);
     }
-    Args { headless, dump_png, frames, width, height, battery, art_preview, voice }
+    let number = |flag: &str, default: i16| {
+        raw.iter().position(|a| a == flag).map_or(default, |i| {
+            raw.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or_else(|| {
+                eprintln!("{flag} takes a number");
+                std::process::exit(2);
+            })
+        })
+    };
+    let volume = u8::try_from(number("--volume", 50).clamp(0, 100)).unwrap_or(50);
+    let knob = number("--knob", 0);
+    Args { headless, dump_png, frames, width, height, battery, art_preview, voice, volume, knob }
 }
 
 fn main() {
@@ -183,6 +199,10 @@ fn main() {
         fake.seed(&mut app);
     }
 
+    let volume = FakeVolume::seed(&mut app, args.volume);
+    let detent = if args.knob < 0 { NavIntent::KnobCcw } else { NavIntent::KnobCw };
+    app.handle_input(vec![detent; usize::from(args.knob.unsigned_abs())]);
+
     // The `PowerControl` capability, shared by both run modes the same way
     // any other capability field would be (only one branch below actually
     // moves it into a `HostPlatform`).
@@ -196,9 +216,9 @@ fn main() {
         // the loop stops.
         let surface_handle = surface.handle();
         let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, power);
-        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout, fake_voice);
+        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout, (fake_voice, volume));
     } else {
-        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout, fake_voice);
+        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout, (fake_voice, volume));
     }
 
     println!("Emulator closed.");
@@ -243,13 +263,16 @@ fn open_window(width: u32, height: u32) -> Rc<RefCell<Window>> {
     Rc::new(RefCell::new(window))
 }
 
-/// `pico_link_core::run`, plus the fake voice firmware between frames.
+/// The fake firmware sides that run between frames.
+type Fakes = (Option<FakeVoice>, FakeVolume);
+
+/// `pico_link_core::run`, plus the fake firmware between frames.
 fn run_with_fake<P: Platform>(
     platform: &mut P,
     app: &mut App,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
-    mut fake: Option<FakeVoice>,
+    (mut fake, mut volume): Fakes,
     mut should_continue: impl FnMut() -> bool,
 ) where
     <P::Display as DisplaySurface>::Error: std::fmt::Debug,
@@ -260,6 +283,7 @@ fn run_with_fake<P: Platform>(
         if let Some(fake) = &mut fake {
             fake.step(app, frame_start);
         }
+        volume.step(app);
         runner.step(platform, app, frame_start);
         let elapsed = platform.clock().now().saturating_duration_since(frame_start);
         if let Some(remaining) = FRAME_BUDGET.checked_sub(elapsed) {
@@ -277,13 +301,13 @@ fn run_headless(
     args: &Args,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
-    fake: Option<FakeVoice>,
+    fakes: Fakes,
 ) {
     if let Some(path) = &args.dump_png {
         // Bounded run for automated/agent verification: N frames, then dump
         // and exit.
         let mut frame = 0u32;
-        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fake, || {
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fakes, || {
             frame += 1;
             frame <= args.frames
         });
@@ -291,7 +315,7 @@ fn run_headless(
         println!("Wrote headless screenshot to {path} ({}x{}, {} frame(s))", args.width, args.height, args.frames);
     } else {
         println!("Headless mode running. Drive it over HTTP: POST /api/input (NavIntent JSON), GET /api/screenshot (PNG).");
-        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fake, || !shutdown_signal.load(Ordering::Relaxed));
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fakes, || !shutdown_signal.load(Ordering::Relaxed));
     }
 }
 
@@ -303,9 +327,9 @@ fn run_windowed(
     power: RecordingPowerControl,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
-    fake: Option<FakeVoice>,
+    fakes: Fakes,
 ) {
-    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back)");
+    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back), [ ] (Volume knob)");
     println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
 
     let window = open_window(width, height);
@@ -317,7 +341,7 @@ fn run_windowed(
     println!("Emulator started!");
 
     let window_for_should_continue = Rc::clone(&window);
-    run_with_fake(&mut platform, app, idle_timeout, deep_sleep_timeout, fake, || {
+    run_with_fake(&mut platform, app, idle_timeout, deep_sleep_timeout, fakes, || {
         window_for_should_continue.borrow().is_open() && !shutdown_signal.load(Ordering::Relaxed)
     });
 }
