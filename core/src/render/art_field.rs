@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 
 use super::art_layer::ArtPixels;
+use super::backdrop::{Rgb8, HOUSE_ACCENT};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 use super::theme::palette;
@@ -29,6 +30,17 @@ use super::theme::palette;
 /// The only brightness knob: the most linear luminance (0.0..=1.0 as
 /// `0..=65535`) a node may have. Low is 0.035.
 pub const FIELD_L_MAX: u16 = 2294;
+
+/// [`FIELD_L_MAX`] of the house field (no art): 0.02.
+pub const FIELD_L_MAX_HOUSE: u16 = 1311;
+
+/// The house field's corner colours: TL, TR, BL, BR.
+const HOUSE_CORNERS: [[u32; 3]; 4] = [[70, 64, 120], [40, 64, 104], [92, 58, 92], [128, 92, 72]];
+
+/// The least linear luminance an accent may have: 4.5:1 against the field cap.
+const ACCENT_L_MIN: u32 = 21791;
+/// Saturation histogram bins; one covers four steps of `max - min`.
+const SAT_BINS: usize = 64;
 
 /// Panel pixels between nodes.
 const CELL: u32 = 16;
@@ -38,6 +50,7 @@ const BLOCKS: usize = 10;
 /// `TEXT_SECONDARY`, in percent.
 const UNLIT_PERCENT: u32 = 22;
 const SEED_FIELD: u64 = 78;
+const SEED_HOUSE: u64 = 79;
 
 /// A colour on the 8-bit scale with 8 fraction bits.
 type Node = [u16; 3];
@@ -85,9 +98,9 @@ fn luminance(node: Node, k: u32) -> u32 {
 }
 
 /// Scales every node by the largest common factor that keeps all of them at or
-/// below [`FIELD_L_MAX`]; a field already dark enough is untouched.
-fn cap(nodes: &mut [Node]) {
-    let max = u32::from(FIELD_L_MAX);
+/// below `l_max`; a field already dark enough is untouched.
+fn cap(nodes: &mut [Node], l_max: u16) {
+    let max = u32::from(l_max);
     let fits = |k: u32| nodes.iter().all(|&n| luminance(n, k) <= max);
     let (mut lo, mut hi) = (0u32, 1 << 16);
     if fits(hi) {
@@ -107,8 +120,16 @@ fn cap(nodes: &mut [Node]) {
     }
 }
 
-/// Mean colour of each of the 10x10 blocks of a `w`x`h` image.
-fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize) -> Vec<Node> {
+/// Pixel count and RGB sums of the pixels in one saturation bin.
+#[derive(Debug, Clone, Copy, Default)]
+struct SatBin {
+    count: u32,
+    sum: [u32; 3],
+}
+
+/// Mean colour of each of the 10x10 blocks of a `w`x`h` image, filling the
+/// accent's saturation histogram in the same pass.
+fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize, hist: &mut [SatBin]) -> Vec<Node> {
     let edge = |i: usize, len: usize| i * len / BLOCKS;
     let mut means = vec![Node::default(); BLOCKS * BLOCKS];
     for (i, mean) in means.iter_mut().enumerate() {
@@ -116,6 +137,15 @@ fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize) -> Vec<Node> {
         let (x0, x1) = (edge(bx, w), edge(bx + 1, w));
         let (y0, y1) = (edge(by, h), edge(by + 1, h));
         let mut sum = [0u32; 3];
+        let mut add = |c: [u32; 3]| {
+            let sat = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+            let bin = &mut hist[(sat >> 2) as usize];
+            bin.count += 1;
+            for ((s, b), v) in sum.iter_mut().zip(&mut bin.sum).zip(c) {
+                *s += v;
+                *b += v;
+            }
+        };
         for y in y0..y1 {
             let row = y * w + x0..y * w + x1;
             match pixels {
@@ -123,16 +153,12 @@ fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize) -> Vec<Node> {
                     for &p in &px[row] {
                         let p = u32::from(p);
                         let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
-                        sum[0] += (r << 3) | (r >> 2);
-                        sum[1] += (g << 2) | (g >> 4);
-                        sum[2] += (b << 3) | (b >> 2);
+                        add([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
                     }
                 }
                 ArtPixels::Rgb888(px) => {
                     for p in px[3 * row.start..3 * row.end].chunks_exact(3) {
-                        for (s, &c) in sum.iter_mut().zip(p) {
-                            *s += u32::from(c);
-                        }
+                        add([p[0].into(), p[1].into(), p[2].into()]);
                     }
                 }
             }
@@ -141,6 +167,41 @@ fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize) -> Vec<Node> {
         *mean = sum.map(|s| ((s << 8) / count) as u16);
     }
     means
+}
+
+/// The accent of an image: the mean of its most saturated 30% of pixels, at
+/// full value and a bounded saturation, desaturated until it reads on the
+/// field. Grey, black and white images get [`HOUSE_ACCENT`].
+#[allow(clippy::cast_precision_loss)] // channel sums to a mean
+fn accent_of(hist: &[SatBin]) -> Rgb8 {
+    let total: u64 = hist.iter().map(|b| u64::from(b.count)).sum();
+    let mut taken = 0u64;
+    let mut sum = [0u64; 3];
+    for bin in hist.iter().rev() {
+        if taken * 10 >= total * 3 {
+            break;
+        }
+        taken += u64::from(bin.count);
+        for (s, &c) in sum.iter_mut().zip(&bin.sum) {
+            *s += u64::from(c);
+        }
+    }
+    let mean = sum.map(|s| s as f32 / taken.max(1) as f32);
+    let max = mean[0].max(mean[1]).max(mean[2]);
+    let min = mean[0].min(mean[1]).min(mean[2]);
+    if max < 0.08 * 255.0 || max - min < 0.10 * max {
+        return HOUSE_ACCENT;
+    }
+    // At a fixed hue and V = 1, each channel is `1 - s * t`.
+    let t = mean.map(|c| (max - c) / (max - min));
+    let mut s = ((max - min) / max).clamp(0.35, 0.58);
+    loop {
+        let rgb = t.map(|t| ((1.0 - s * t) * 255.0 + 0.5) as u8);
+        if s <= 0.0 || luminance(rgb.map(|c| u16::from(c) << 8), 1 << 16) >= ACCENT_L_MIN {
+            return rgb;
+        }
+        s = (s - 0.02).max(0.0);
+    }
 }
 
 /// One `[1,2,1]` pass along each axis, edges clamped.
@@ -168,7 +229,8 @@ fn block_at(p: u32, len: u32, side: u32) -> (usize, u32) {
     (i as usize, q8 - i * 256)
 }
 
-/// The blurred field of one image on one panel size. About 2 KB.
+/// A blurred field (of one image, or the house one) on one panel size. About
+/// 2 KB.
 #[derive(Debug, Clone)]
 pub struct ArtField {
     nodes: Vec<Node>,
@@ -177,6 +239,7 @@ pub struct ArtField {
     key: PaintKey,
     /// Meter-unlit and progress-track colour over this field.
     unlit: Rgb565,
+    accent: Rgb8,
 }
 
 impl ArtField {
@@ -192,7 +255,32 @@ impl ArtField {
     /// pixels.
     #[must_use]
     pub fn build(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> Self {
-        let mut grid = block_means(art.pixels, usize::from(art.w), usize::from(art.h));
+        let mut hist = vec![SatBin::default(); SAT_BINS];
+        let grid = block_means(art.pixels, usize::from(art.w), usize::from(art.h), &mut hist);
+        Self::from_grid(grid, panel_w, panel_h, FIELD_L_MAX, Self::key_of(art, track_id, panel_w, panel_h), accent_of(&hist))
+    }
+
+    /// The field shown without art: a bilinear blend of four fixed corner
+    /// colours, blurred and capped like a cover.
+    #[must_use]
+    pub fn house(panel_w: u32, panel_h: u32) -> Self {
+        // Block centres, in twentieths of the side.
+        let grid = (0..BLOCKS * BLOCKS)
+            .map(|i| {
+                let (u, v) = ((i % BLOCKS) as u32 * 2 + 1, (i / BLOCKS) as u32 * 2 + 1);
+                let [tl, tr, bl, br] = HOUSE_CORNERS;
+                core::array::from_fn(|c| {
+                    let top = tl[c] * (20 - u) + tr[c] * u;
+                    let bottom = bl[c] * (20 - u) + br[c] * u;
+                    ((top * (20 - v) + bottom * v) * 256 / 400) as u16
+                })
+            })
+            .collect();
+        let key = [panel_w, panel_h, u32::from(FIELD_L_MAX_HOUSE)].into_iter().fold(PaintKey::of(SEED_HOUSE), |k, v| k.fold(u64::from(v)));
+        Self::from_grid(grid, panel_w, panel_h, FIELD_L_MAX_HOUSE, key, HOUSE_ACCENT)
+    }
+
+    fn from_grid(mut grid: Vec<Node>, panel_w: u32, panel_h: u32, l_max: u16, key: PaintKey, accent: Rgb8) -> Self {
         tent(&mut grid);
         tent(&mut grid);
 
@@ -215,15 +303,21 @@ impl ArtField {
                 nodes.push(node);
             }
         }
-        cap(&mut nodes);
+        cap(&mut nodes, l_max);
 
         let unlit = unlit_over(&nodes, cols, rows);
-        Self { nodes, cols, rows, key: Self::key_of(art, track_id, panel_w, panel_h), unlit }
+        Self { nodes, cols, rows, key, unlit, accent }
     }
 
     #[must_use]
     pub const fn key(&self) -> PaintKey {
         self.key
+    }
+
+    /// The accent that goes with this field.
+    #[must_use]
+    pub const fn accent(&self) -> Rgb8 {
+        self.accent
     }
 
     /// Meter-unlit and progress-track colour while this field is shown.

@@ -73,6 +73,7 @@
 
 pub mod art_field;
 pub mod art_layer;
+pub mod backdrop;
 pub mod chrome;
 pub mod confirm;
 pub mod ctx;
