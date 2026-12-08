@@ -21,6 +21,7 @@
 #include "pl_log_ring.h"
 #include "usb_audio.h"
 #include "usb_mic.h"
+#include "usb_np_itf.h"
 #include "watchdog_sup.h"
 
 // The USB address of the isochronous OUT audio endpoint (EP1 OUT, direction
@@ -296,19 +297,76 @@ void tud_mount_cb(void) {
 // the drain servo's 1 ms cadence) must not see extra ticks.
 static volatile bool s_tick_due;
 
-#if PL_USB_MIC
-// Bead pico-link-1q4u.5: the mic's ISO IN endpoint is re-armed from
-// tud_task(). Waiting for the next 1 ms tick would arm it after the host's IN
-// token roughly half the time (the pico-link-2ap failure, in the other
-// direction), so while the mic is open, run the worker as soon as a transfer
-// completion is queued.
+// Bead pico-link-24wp.28: extra worker runs per 1 ms tick allowed for an
+// iface-7 art receive. 16 x 64 B is ~1 MB/s; the cap bounds what a busy EP0 can
+// take from core0 (the thread and BTstack both sit below this priority).
+#define PL_USB_EP0_FAST_PER_MS 16u
+static volatile uint32_t s_ep0_fast_budget;
+static volatile uint32_t s_ep0_fast_runs;   // pended for an art receive
+static volatile uint32_t s_ep0_fast_capped; // events left to the 1 ms tick
+static volatile uint32_t s_setup_isr_count; // every SETUP packet, any interface
+
+// Runs in the USB ISR for every queued TinyUSB event. Two reasons to run the
+// worker now instead of at the next 1 ms tick; both only ADD tud_task() calls:
+//   - mic (bead pico-link-1q4u.5): its ISO IN endpoint is re-armed from
+//     tud_task(), and waiting for the tick would arm it after the host's IN
+//     token roughly half the time (pico-link-2ap, other direction).
+//   - now-playing art (bead pico-link-24wp.28): each 64 B EP0 OUT packet is
+//     re-armed from tud_task(), so the tick alone limits EP0 to 64 B/ms. The
+//     hook does not say which endpoint completed, so any completion or SETUP
+//     counts while a receive is open, within the budget above.
 void tud_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
     (void)rhport;
-    if (in_isr && eventid == DCD_EVENT_XFER_COMPLETE && s_pump_irq_num >= 0 && pl_usb_mic_open()) {
+    if (!in_isr) {
+        return;
+    }
+    if (eventid == DCD_EVENT_SETUP_RECEIVED) {
+        s_setup_isr_count++;
+    } else if (eventid != DCD_EVENT_XFER_COMPLETE) {
+        return;
+    }
+    if (s_pump_irq_num < 0) {
+        return;
+    }
+#if PL_USB_MIC
+    if (eventid == DCD_EVENT_XFER_COMPLETE && pl_usb_mic_open()) {
+        irq_set_pending((uint)s_pump_irq_num);
+        return;
+    }
+#endif
+    if (pl_np_itf_rx_open()) {
+        if (s_ep0_fast_budget > 0) {
+            s_ep0_fast_budget--;
+            s_ep0_fast_runs++;
+            irq_set_pending((uint)s_pump_irq_num);
+        } else {
+            s_ep0_fast_capped++;
+        }
+    }
+}
+
+uint32_t pl_usb_pump_setup_count(void) {
+    return s_setup_isr_count;
+}
+
+void pl_usb_pump_kick(void) {
+    if (s_pump_irq_num >= 0) {
         irq_set_pending((uint)s_pump_irq_num);
     }
 }
+
+void pl_usb_pump_ep0_fast_stats(uint32_t *runs_out, uint32_t *capped_out) {
+    *runs_out = s_ep0_fast_runs;
+    *capped_out = s_ep0_fast_capped;
+}
+
+static inline bool pl_usb_mic_open_for_skip_count(void) {
+#if PL_USB_MIC
+    return pl_usb_mic_open();
+#else
+    return false;
 #endif
+}
 
 // Runs at PL_USB_PUMP_IRQ_PRIORITY (0xC0) as a claimed user IRQ, pended by
 // the 1ms timer callback below -- never invoked directly from the timer
@@ -317,11 +375,12 @@ static void pl_usb_pump_worker_irq(void) {
     if (!s_tick_due) {
         if (mutex_try_enter(&pl_usb_mutex, NULL)) {
             tud_task();
+            pl_np_itf_usb_service();
             mutex_exit(&pl_usb_mutex);
-        } else {
+        } else if (pl_usb_mic_open_for_skip_count()) {
             // Bead pico-link-1q4u.11: THE prime suspect for late mic frames.
             // This run was pended by tud_event_hook_cb for a transfer
-            // completion; dropping it defers the ISO IN re-arm to the next
+            // completion (counted only while the mic is open); dropping it defers the ISO IN re-arm to the next
             // 1 ms tick, i.e. past the host's next IN token. No retry is
             // possible here -- this IRQ (0xC0) preempts every thread-context
             // pl_usb_mutex holder, so re-pending would spin forever. Counted
@@ -331,6 +390,7 @@ static void pl_usb_pump_worker_irq(void) {
         return;
     }
     s_tick_due = false;
+    s_ep0_fast_budget = PL_USB_EP0_FAST_PER_MS;
 
     uint64_t now_us = time_us_64();
     if (s_last_worker_us != 0) {
@@ -419,6 +479,7 @@ static void pl_usb_pump_worker_irq(void) {
     bool busy_before = usbd_edpt_busy(0, PL_EP_AUDIO_OUT);
     tud_task();
     bool busy_after = usbd_edpt_busy(0, PL_EP_AUDIO_OUT);
+    pl_np_itf_usb_service(); // held iface-7 data stage, same context as tud_task()
     if (busy_before != busy_after) {
         s_ep_out_state_flipped_in_task++;
     }

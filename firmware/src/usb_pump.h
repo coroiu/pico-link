@@ -165,6 +165,14 @@ void pl_log_locked(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // superloop.
 void pl_usb_pump_report(uint32_t report_dt_us);
 
+// Bead pico-link-24wp.28. SETUP packets seen by the USB ISR (any interface):
+// usb_np_itf.c uses it to drop a held data stage the host has given up on.
+uint32_t pl_usb_pump_setup_count(void);
+// Run the worker now. Any context; it only pends the IRQ.
+void pl_usb_pump_kick(void);
+// Cumulative extra worker runs for art receive, and events over the per-ms cap.
+void pl_usb_pump_ep0_fast_stats(uint32_t *runs_out, uint32_t *capped_out);
+
 // Bead pico-link-wbq (E2, fix 1): called from the vendored usbd.c SDK patch
 // (firmware/sdk-patches/03-tinyusb-usbd-sof-isr-sample.patch) from INSIDE
 // dcd_event_handler's DCD_EVENT_SOF case, in TRUE ISR context, before that

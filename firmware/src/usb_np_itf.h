@@ -7,6 +7,10 @@
 // own reply buffer. Nothing here stamps or reads iface 6's 2 s EQ-preview
 // lease.
 //
+// FLOW CONTROL (bead pico-link-24wp.28): with the ring full, an OUT request is
+// not refused; its data stage is left unarmed (EP0 NAKs) until a slot frees.
+// The host needs no change.
+//
 // WIRE (CLASS request, recipient INTERFACE, wIndex == ITF_NUM_NOWPLAYING; NOT
 // VENDOR -- TinyUSB routes VENDOR-type requests to tud_vendor_control_xfer_cb,
 // never to a class driver, same as iface 6):
@@ -71,6 +75,19 @@ usbd_class_driver_t const *pl_npd_driver(void);
 // Order inside: configure (once), link-lost, pl_ui_np_take_action, ring drain,
 // status publish.
 void pl_np_itf_poll(struct PlUi *ui);
+
+// Superloop pacing sleep (bead pico-link-24wp.28): sleeps until deadline_us,
+// draining art chunks meanwhile so the ring is not limited to one drain per
+// frame. Same thread context as pl_np_itf_poll().
+void pl_np_itf_idle_wait(struct PlUi *ui, uint64_t deadline_us);
+
+// USB context only (usb_pump.c's worker, pl_usb_mutex held, after tud_task()):
+// arms, or after 300 ms STALLs, a data stage held because the ring was full.
+void pl_np_itf_usb_service(void);
+
+// True while an art receive is open; usb_pump.c then services EP0 without
+// waiting for the 1 ms tick. Any context.
+bool pl_np_itf_rx_open(void);
 
 // Persisted/changed NOW PLAYING settings byte (NowPlayingSettings::to_wire).
 // Safe from any context; the poll applies it via pl_ui_np_configure.
