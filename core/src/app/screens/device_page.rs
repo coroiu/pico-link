@@ -599,13 +599,13 @@ mod tests {
     }
 
     #[test]
-    fn device_page_rows_dashes_the_three_unimplemented_live_fields() {
+    fn device_page_rows_dashes_the_live_fields_when_not_connected() {
         let model = BtModel::default();
         let addr = [3; 6];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         for label in ["SAMPLE RATE", "USB IN", "A2DP"] {
             let row = rows.iter().find(|r| r.label == label).unwrap_or_else(|| panic!("missing row {label}"));
-            assert_eq!(row.value(), Some(DASH), "{label} has no seam yet and must dash honestly, not fake a value");
+            assert_eq!(row.value(), Some(DASH), "{label} must dash when not connected");
         }
     }
 
