@@ -4,10 +4,12 @@ use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
 use super::Paint;
-use crate::render::backdrop::{is_key, Backdrop, Compositor, Lift, KEY_FIELD};
+use crate::render::art_layer::ArtPixels;
+use crate::render::backdrop::{is_key, Backdrop, Compositor, Lift, KEY_FIELD, THUMB_SIDE};
 use crate::render::canvas::Canvas;
 use crate::render::damage::Damage;
 use crate::render::framebuffer::FrameBuffer565;
+use crate::render::idle_view::IdleArt;
 use crate::render::text::{face, Anchor, Icon, Ink, Role};
 
 const W: u32 = 96;
@@ -171,4 +173,18 @@ fn corners_are_symmetric_and_a_stroke_leaves_its_inside() {
     assert_eq!(at(30, 6), 0xFFFF);
     assert_eq!(at(31, 6), 0, "stroke is one pixel wide");
     assert_eq!(at(40, 6), 0);
+}
+
+#[test]
+fn the_backdrops_thumbnail_can_be_drawn_on_the_same_canvas() {
+    let px = alloc::vec![0x07E0u16; 80 * 80];
+    let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: 80, h: 80, generation: 1 };
+    let backdrop = Backdrop::cover(&art, 1, W, THUMB_SIDE).with_thumbnail(&art);
+    let comp = Compositor { backdrop: &backdrop, art: None };
+    let mut fb = FrameBuffer565::new(W, THUMB_SIDE);
+    let c = &mut Canvas::new(&mut fb, &comp);
+    let thumbnail = c.thumbnail().expect("built with one");
+    c.image565(rect(2, 0, THUMB_SIDE, THUMB_SIDE), thumbnail, 0);
+    assert_eq!(fb.as_raw_u16()[2], 0x07E0);
+    assert_eq!(fb.as_raw_u16()[1], 0);
 }

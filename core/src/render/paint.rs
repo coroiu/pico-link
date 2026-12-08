@@ -120,18 +120,21 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
     }
 }
 
+impl<'a> Canvas<'a> {
+    /// The cover thumbnail of the backdrop, if it carries one: row-major,
+    /// [`THUMB_SIDE`](super::backdrop::THUMB_SIDE) square. Borrowed from the
+    /// backdrop, not the canvas, so it can be passed to [`Self::image565`].
+    #[must_use]
+    pub fn thumbnail(&self) -> Option<&'a [u16]> {
+        self.comp.backdrop.thumbnail()
+    }
+}
+
 impl Canvas<'_> {
     /// The accent of the backdrop under this canvas.
     #[must_use]
     pub fn accent(&self) -> Rgb8 {
         self.comp.backdrop.accent()
-    }
-
-    /// The cover thumbnail of the backdrop, if it carries one: row-major,
-    /// [`THUMB_SIDE`](super::backdrop::THUMB_SIDE) square.
-    #[must_use]
-    pub fn thumbnail(&self) -> Option<&[u16]> {
-        self.comp.backdrop.thumbnail()
     }
 
     /// Calls `f` for every clipped pixel of `r` with its slot and its position
