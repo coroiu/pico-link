@@ -21,6 +21,7 @@
 //! | 6 | `PARSE_APO` | `name_len` (`u8`), `name`, APO text (rest of the transfer) |
 //! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 10 to 100 in steps of 10) |
 //! | 22 | `SET_VOICE_MODE` | `on` (`u8`: `0` or `1`) |
+//! | 23 | `SET_DEVICE_CODEC` | `addr[6], u8 codec_id` (0 = Automatic) |
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -181,6 +182,8 @@ pub(crate) enum HostOpCode {
     SetBrightness = 21,
     /// Headset microphone on/off (bead `pico-link-1q4u.14`): body `on` (`u8`).
     SetVoiceMode = 22,
+    /// Op 23.
+    SetDeviceCodec = 23,
 }
 
 impl HostOpCode {
@@ -208,6 +211,7 @@ impl HostOpCode {
             20 => Some(Self::RestoreStatus),
             21 => Some(Self::SetBrightness),
             22 => Some(Self::SetVoiceMode),
+            23 => Some(Self::SetDeviceCodec),
             _ => None,
         }
     }
@@ -496,7 +500,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetBrightness) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -523,6 +527,7 @@ impl App {
             HostOpCode::RestoreStatus => self.host_op_restore_status(seq, op_byte),
             HostOpCode::SetBrightness => self.host_op_set_brightness(seq, op_byte, body),
             HostOpCode::SetVoiceMode => self.host_op_set_voice_mode(seq, op_byte, body),
+            HostOpCode::SetDeviceCodec => self.host_op_set_device_codec(seq, op_byte, body),
         }
     }
 
@@ -1163,7 +1168,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
         let id = app.presets_create_for_test(Preset::new("Warm"));
 
         app.host_op(&assign_request(1, addr, id));
@@ -1185,7 +1190,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
         app.host_op(&assign_request(1, addr, 999));
         let mut buf = [0u8; 200];
         let n = app.host_op_status(&mut buf);

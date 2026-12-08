@@ -49,7 +49,7 @@ fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
 }
 
 fn upsert(addr: [u8; 6], name: &str, mru_seq: u32) -> Event {
-    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality: 0, preset_id: 0, bonded: true })
+    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true })
 }
 
 /// Home(1) -> Devices(2), same shape as `devices_screenshots.rs`'s own
@@ -152,7 +152,7 @@ fn main() {
         let mut app = App::new(width, 240);
         app.handle_event(upsert(addr, "Sony WH-1000XM5", 2));
         app.handle_event(Event::LdacSeen { addr });
-        let keyless = PairedDevice { addr: [7; 6], name: String::from("Old Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: false };
+        let keyless = PairedDevice { addr: [7; 6], name: String::from("Old Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: false };
         app.handle_event(Event::PairedDeviceUpserted(keyless));
         open_devices(&mut app);
         save_zoomed_png(&mut app, &out_dir, &format!("{tag}_07_devices_y_info"));

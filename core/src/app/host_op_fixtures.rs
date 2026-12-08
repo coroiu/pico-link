@@ -312,7 +312,7 @@ fn emit_request_assign() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
     let device_addr = addr(0xF2);
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0, bonded: true }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
 
     let req = assign_request(4, device_addr, id);
@@ -470,7 +470,7 @@ fn emit_status_assign_success() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
     let device_addr = addr(0xF2);
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0, bonded: true }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
     app.host_op(&assign_request(1, device_addr, id));
     let mut buf = [0u8; 200];

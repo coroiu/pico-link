@@ -31,7 +31,7 @@ fn booted() -> App {
 }
 
 fn dev(b: u8, name: &str, mru: u32, q: u8, preset: u16, bonded: bool) -> Event {
-    Event::PairedDeviceUpserted(PairedDevice { addr: addr(b), name: name.to_string(), mru_seq: mru, ldac_quality: q, preset_id: preset, bonded })
+    Event::PairedDeviceUpserted(PairedDevice { addr: addr(b), name: name.to_string(), mru_seq: mru, codec_id: 0, codecs: 0, ldac_quality: q, preset_id: preset, bonded })
 }
 
 fn effect(app: &mut App, id: u16, name: &str, gain_preamp: bool) {
@@ -140,13 +140,13 @@ fn fake_c(app: &mut App, mru: &mut u32) -> usize {
         n += 1;
         match cmd {
             Command::SavePreset { preset_id, blob } => app.handle_event(Event::PresetLoaded { id: preset_id, blob }),
-            Command::ImportDevice { addr, name, ldac_quality, preset_id } => {
+            Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
                 let existing = app.model.borrow().paired.iter().find(|d| d.addr == addr).map(|d| (d.mru_seq, d.bonded));
                 let (m, bonded) = existing.unwrap_or_else(|| {
                     *mru += 1;
                     (*mru, false)
                 });
-                app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: m, ldac_quality, preset_id, bonded }));
+                app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: m, codec_id, codecs: 0, ldac_quality, preset_id, bonded }));
             }
             _ => {}
         }

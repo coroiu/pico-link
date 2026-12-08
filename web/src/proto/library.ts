@@ -304,6 +304,10 @@ export interface LibraryDevice {
   presetId: number;
   connected: boolean;
   name: string;
+  /** Pinned codec id, `0`/absent = Automatic. */
+  codecPin?: number;
+  /** Bit `id` set for each codec the headphones and this board support; `0`/absent = not known. */
+  codecs?: number;
 }
 
 export interface LibrarySnapshot {
@@ -375,7 +379,8 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
     const presetId = view.getUint16(off + 6, true);
     const deviceFlags = view.getUint8(off + 8);
     const name = readFixedDeviceName(u8, off + 9, off + 10);
-    devices.push({ addr, presetId, connected: (deviceFlags & DEVICE_FLAG_CONNECTED) !== 0, name });
+    // Bits1-3: pin. Bits4-7: offered set, bit4 = codec id 1.
+    devices.push({ addr, presetId, connected: (deviceFlags & DEVICE_FLAG_CONNECTED) !== 0, name, codecPin: (deviceFlags >> 1) & 0b111, codecs: (deviceFlags >> 3) & 0b11110 });
     off += deviceRecLen;
   }
 
@@ -417,7 +422,7 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
   for (const device of input.devices) {
     u8.set(parseAddr(device.addr), off);
     view.setUint16(off + 6, device.presetId, true);
-    view.setUint8(off + 8, device.connected ? DEVICE_FLAG_CONNECTED : 0);
+    view.setUint8(off + 8, (device.connected ? DEVICE_FLAG_CONNECTED : 0) | ((device.codecPin ?? 0) << 1) | (((device.codecs ?? 0) & 0b11110) << 3));
     const nameBytes = utf8Encoder.encode(device.name).slice(0, DEVICE_NAME_CAP);
     u8[off + 9] = nameBytes.length;
     u8.set(nameBytes, off + 10);

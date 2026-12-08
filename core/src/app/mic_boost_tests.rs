@@ -22,7 +22,7 @@ fn load(app: &mut App, id: u16, preset: &Preset) {
 
 fn assign(app: &mut App, preset_id: u16) {
     app.model.borrow_mut().connected_addr = Some(ADDR);
-    app.model.borrow_mut().paired.push(PairedDevice { addr: ADDR, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id, bonded: true });
+    app.model.borrow_mut().paired.push(PairedDevice { addr: ADDR, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id, bonded: true });
 }
 
 #[test]

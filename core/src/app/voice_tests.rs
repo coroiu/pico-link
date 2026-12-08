@@ -18,6 +18,8 @@ fn connected(width: u32) -> App {
         addr: ADDR,
         name: String::from("Cans"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: 0,
         bonded: true,

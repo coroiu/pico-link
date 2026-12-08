@@ -25,8 +25,10 @@ use crate::render::{Canvas,
 use crate::dsp::PresetStore;
 use crate::dsp::store::NO_PRESET_ID;
 
+use crate::app::codec_pref::codec_name;
 use crate::app::{VoiceCodec, VoiceState, VoiceUnavailable};
 
+use super::codec::build_codec_picker_screen;
 use super::devices::{build_forget_confirm_screen, paired_device_label, push_connect_wizard, push_repair_prompt};
 use super::effects::resolve_effect_name;
 use super::ldac_quality::{build_ldac_quality_picker_screen, ldac_quality_fixed_kbps, LDAC_QUALITY_ADAPTIVE};
@@ -126,28 +128,32 @@ fn device_page_quality_row_value(model: &BtModel, device: &PairedDevice, connect
     }
 }
 
+/// The `CODEC` row: the live word while connected (`Auto \u{b7} <word>`
+/// when nothing is pinned), else the stored choice. Opens the picker once
+/// the headphone's codecs are known, or while a pin exists to clear.
+fn codec_row(model: &BtModel, addr: DeviceAddr) -> FieldRow {
+    let device = model.paired.iter().find(|d| d.addr == addr);
+    let (pin, codecs) = device.map_or((0, 0), |d| (d.codec_id, d.codecs));
+    let live = model.connected_codec.as_ref().filter(|_| model.connected_addr == Some(addr));
+    let value = match (live, codec_name(pin)) {
+        (Some(codec), None) if codecs != 0 => format!("Auto \u{b7} {}", codec.word),
+        (Some(codec), _) => codec.word.clone(),
+        (None, Some(name)) => String::from(name),
+        (None, None) => String::from("Automatic"),
+    };
+    let row = if codecs != 0 || pin != 0 { FieldRow::action("CODEC") } else { FieldRow::readonly("CODEC") };
+    row.with_value(value, Tone::Primary).with_key(CODEC_ROW_KEY)
+}
+
 /// The device page's rows, in order: `CODEC`, `QUALITY` (present only
 /// when LDAC is effective-or-pinned), `SAMPLE RATE`, `USB IN`, `A2DP`,
 /// `ADDRESS`, `Forget this device`.
 ///
 /// **PURE.** Model in, rows out -- no `Screen`, no `Navigator`, no
-/// framebuffer, testable directly. `CODEC` is [`FieldKind::Readonly`], not
-/// `Action`: there is no codec picker to open yet (Ada's
-/// `CodecAvailability` seam doesn't exist), and a bright, caret-growing row
-/// that does nothing on `A` would be exactly the "an unlabelled/live A
-/// lies" defect. Wiring `CODEC` back to `Action` is the device-page
-/// follow-up that lands alongside the codec picker. `QUALITY`, by
-/// contrast, IS `Action` -- it builds the picker it opens.
+/// framebuffer, testable directly.
 fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) -> Vec<FieldRow> {
     let connected = model.connected_addr == Some(addr);
-    // A *stored* setting: never dashes, even disconnected. Today that's
-    // only ever "the live codec, or Automatic" -- there is no real
-    // pin to read yet (`PairedDevice` carries no `codec_id` field), so a
-    // disconnected device always reads `Automatic`, honestly.
-    let codec_value =
-        if connected { model.connected_codec.as_ref().map_or_else(|| String::from("Automatic"), |c| c.word.clone()) } else { String::from("Automatic") };
-
-    let mut rows = vec![FieldRow::readonly("CODEC").with_value(codec_value, Tone::Primary).with_key(CODEC_ROW_KEY)];
+    let mut rows = vec![codec_row(model, addr)];
 
     if device_page_quality_present(model, addr) {
         // `unwrap_or` fallback below only matters for the pathological
@@ -155,7 +161,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
         // via `build_device_page_screen`, which bails to `None` first) --
         // kept defensive since this function is pure and called directly
         // by tests with hand-built models.
-        let default_device = PairedDevice { addr, name: String::new(), mru_seq: 0, ldac_quality: 0, preset_id: 0, bonded: true };
+        let default_device = PairedDevice { addr, name: String::new(), mru_seq: 0, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true };
         let device = model.paired.iter().find(|d| d.addr == addr).unwrap_or(&default_device);
         rows.push(
             FieldRow::action("QUALITY")
@@ -271,7 +277,14 @@ pub(crate) fn build_device_page_screen(
     let model_for_activate = Rc::clone(model);
     let presets_for_activate = Rc::clone(presets);
     let commands_for_activate = Rc::clone(commands);
+    let wizard_for_activate = Rc::clone(wizard_phase);
     let list = FieldList::new(rows).on_activate_key(move |key| {
+        if key == CODEC_ROW_KEY {
+            let model = Rc::clone(&model_for_activate);
+            let commands = Rc::clone(&commands_for_activate);
+            let wizard_phase = Rc::clone(&wizard_for_activate);
+            return Action::PushView(Box::new(move || build_codec_picker_screen(&model, addr, &commands, &wizard_phase)));
+        }
         if key == QUALITY_ROW_KEY {
             let quality_present = device_page_quality_present(&model_for_activate.borrow(), addr);
             if !quality_present {
@@ -577,7 +590,7 @@ mod tests {
     fn device_page_rows_shows_the_live_codec_when_connected() {
         let mut model = BtModel::default();
         let addr = [1; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
 
@@ -590,7 +603,7 @@ mod tests {
     fn device_page_rows_shows_automatic_when_disconnected_and_never_dashes_the_codec() {
         let mut model = BtModel::default();
         let addr = [2; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         // Not connected: `connected_addr` stays `None`.
 
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -793,7 +806,7 @@ mod tests {
     fn device_page_quality_row_absent_for_a_never_touched_device() {
         let mut model = BtModel::default();
         let addr = [20; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         // Not connected, ldac_quality == 0 -- no first-run prompt, the
         // row simply doesn't exist yet.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -835,7 +848,7 @@ mod tests {
     fn device_page_quality_row_present_when_connected_and_ldac() {
         let mut model = BtModel::default();
         let addr = [21; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -847,7 +860,7 @@ mod tests {
     fn device_page_quality_row_absent_when_connected_but_not_ldac() {
         let mut model = BtModel::default();
         let addr = [22; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -858,7 +871,7 @@ mod tests {
     fn device_page_quality_row_present_while_disconnected_if_previously_chosen() {
         let mut model = BtModel::default();
         let addr = [23; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 2, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 2, preset_id: 0, bonded: true });
         // Not connected -- "picking a quality while disconnected is
         // allowed", and a previously pinned device stays visible.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -870,7 +883,7 @@ mod tests {
     fn device_page_quality_row_adaptive_streaming_shows_the_live_number_with_the_middle_dot_form() {
         let mut model = BtModel::default();
         let addr = [24; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(660);
@@ -883,7 +896,7 @@ mod tests {
     fn device_page_quality_row_adaptive_but_no_live_reading_yet_is_plain() {
         let mut model = BtModel::default();
         let addr = [25; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         // No `ldac_live_kbps` yet -- fresh connect, before the first
@@ -897,7 +910,7 @@ mod tests {
     fn device_page_quality_row_adaptive_disconnected_is_plain() {
         let mut model = BtModel::default();
         let addr = [26; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: LDAC_QUALITY_ADAPTIVE, preset_id: 0, bonded: true });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let row = rows.iter().find(|r| r.label == "QUALITY").unwrap();
         assert_eq!(row.value(), Some("Adaptive"));
@@ -907,7 +920,7 @@ mod tests {
     fn device_page_forget_row_stays_last_and_pressable_when_quality_is_present() {
         let mut model = BtModel::default();
         let addr = [27; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         model.connected_addr = Some(addr);
         model.connected_codec = Some(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
@@ -953,7 +966,7 @@ mod tests {
     fn picking_while_disconnected_is_allowed_and_the_note_reads_varies_not_a_live_number() {
         let mut model = BtModel::default();
         let addr = [30; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 1, preset_id: 0, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: true });
         // Not connected.
         let commands = Rc::new(RefCell::new(VecDeque::new()));
         let handle: ModelHandle = Rc::new(RefCell::new(model));
@@ -983,7 +996,7 @@ mod tests {
     fn effect_row_resolves_the_assigned_effects_name() {
         let mut model = BtModel::default();
         let addr = [41; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 5, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 5, bonded: true });
         let mut presets = PresetStore::new();
         presets.load(5, crate::dsp::Preset::new("Relaxed"));
         let rows = device_page_rows(&model, &presets, addr);
@@ -995,7 +1008,7 @@ mod tests {
     fn effect_row_reads_off_for_a_dangling_preset_id() {
         let mut model = BtModel::default();
         let addr = [42; 6];
-        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 99, bonded: true });
+        model.paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 99, bonded: true });
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let row = rows.iter().find(|r| r.label == "EFFECT").unwrap();
         assert_eq!(row.value(), Some("Off"), "a since-deleted preset id must never render a dangling name");

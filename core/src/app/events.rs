@@ -85,6 +85,10 @@ pub enum Command {
     /// the [`Event::PairedDeviceUpserted`] echo this write produces, never
     /// the press itself.
     SetDeviceLdacQuality { addr: DeviceAddr, ldac_quality: u8 },
+    /// Store `addr`'s codec pin (`0` = Automatic). A non-zero `seq` means
+    /// `addr` is connected and the pin changes its codec: C reconnects it as
+    /// the connect attempt `seq`. `0` only stores.
+    SetDeviceCodec { addr: DeviceAddr, codec_id: u8, seq: u16 },
     /// User-initiated: create (`preset_id == 0`) or overwrite (`preset_id`
     /// nonzero) a DSP effects preset with `blob`'s contents -- bead
     /// `pico-link-ryw.5`, design sec 3.2. Andreas's ruling: "every value
@@ -132,7 +136,7 @@ pub enum Command {
     SetVoiceMode {
         on: bool,
     },
-    ImportDevice { addr: DeviceAddr, name: String, ldac_quality: u8, preset_id: u16 },
+    ImportDevice { addr: DeviceAddr, name: String, codec_id: u8, ldac_quality: u8, preset_id: u16 },
 }
 
 /// Why a connect attempt failed, as reported by C over

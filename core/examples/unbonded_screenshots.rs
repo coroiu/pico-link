@@ -36,7 +36,7 @@ fn save(app: &mut App, out_dir: &Path, face: &str, name: &str) {
 }
 
 fn dev(addr: [u8; 6], name: &str, mru_seq: u32, bonded: bool) -> Event {
-    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality: 3, preset_id: 5, bonded })
+    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, codec_id: 0, codecs: 0, ldac_quality: 3, preset_id: 5, bonded })
 }
 
 fn open_devices(app: &mut App) {

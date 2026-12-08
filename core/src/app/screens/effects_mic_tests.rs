@@ -175,7 +175,7 @@ fn connected(width: u32, name: &str) -> App {
     let seq = app.seed_connect_attempt_for_test(ADDR);
     app.handle_event(Event::ConnectSucceeded { addr: ADDR, degraded: false, seq });
     let _ = app.poll_command();
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: ADDR, name: String::from("WH-1000XM4"), mru_seq: 1, ldac_quality: 0, preset_id: 1, bonded: true }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: ADDR, name: String::from("WH-1000XM4"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 1, bonded: true }));
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr: ADDR, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     let preset = Preset { mic_boost: MicBoost::Db6, ..new_effect_preset(name) };
     app.handle_event(Event::PresetLoaded { id: 1, blob: preset.to_wire().to_vec() });

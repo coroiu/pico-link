@@ -181,7 +181,7 @@ static void unknown_schema(uint8_t schema) {
     (void)pl_persist_execute_pending_write();
     pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_PRESET_ID, 0, 0, 3);
     pl_persist_execute_pending_device_settings_write();
-    pl_persist_request_import_device(addr, blob, 3, 1, 0);
+    pl_persist_request_import_device(addr, blob, 3, 0, 1, 0);
     pl_persist_execute_pending_import_write();
     pl_persist_request_save_preset(5, 3, blob);
     pl_persist_execute_pending_save_preset_write();
@@ -279,6 +279,25 @@ static void np_settings_survive_reboot(void) {
     assert(packed == 0x2b && percent == 30 && meter == 0 && bar == 1);
 }
 
+// pico-link-2tc2.13: the codec pin and the supported set outlive a reboot,
+// including a set noted before the device had a record.
+static void codec_choice_survives_reboot(void) {
+    pl_persist_init();
+    uint8_t addr[6] = {1, 2, 3, 4, 5, 6};
+    pl_persist_note_codecs(addr, 0x1e);
+    (void)pl_persist_save_device_now(addr, true);
+    pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_CODEC_ID, 4, 0, 0);
+    pl_persist_execute_pending_device_settings_write();
+
+    // Reboot: drop the RAM state, keep flash.
+    memset(s_slots, 0, sizeof(s_slots));
+    s_noted_codecs = 0;
+    pl_persist_init();
+    uint8_t pin = 0, codecs = 0;
+    pl_persist_get_codec_prefs(addr, &pin, &codecs);
+    assert(pin == 4 && codecs == 0x1e);
+}
+
 static void run(const char *name, void (*scenario)(void)) {
     fflush(stdout);
     pid_t pid = fork(); // fresh persist.c statics per scenario
@@ -304,5 +323,6 @@ int main(void) {
     run("preset saved before any device survives reboot", preset_saved_before_any_device_survives_reboot);
     run("marker-less presets are recovered", markerless_presets_are_recovered);
     run("now playing settings survive reboot", np_settings_survive_reboot);
+    run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     return 0;
 }

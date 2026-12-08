@@ -114,6 +114,9 @@ _Static_assert(sizeof(pl_persist_device_record_t) == 51u, "on-flash device recor
 // pairing/reconnect write, never cleared (Forget deletes the whole record).
 // Every record written before it existed has flags == 0, so no schema bump.
 #define PL_PERSIST_DEVICE_FLAG_LDAC_SEEN 0x01u
+// flags bits 1-7: the codecs this device offered that this board supports,
+// bit n = PL_CODEC_ID n. 0 on older records: not known yet.
+#define PL_PERSIST_DEVICE_FLAG_CODECS 0xFEu
 
 // Bead pico-link-qivj.5 (S11): PL:S:0, the global display-settings record.
 // Self-versioned SEPARATELY from PL_PERSIST_SCHEMA_VERSION (the device/
@@ -376,8 +379,13 @@ typedef struct {
     // above.
     uint16_t preset_id;
     bool ldac_seen; // PL_PERSIST_DEVICE_FLAG_LDAC_SEEN
+    uint8_t codecs; // PL_PERSIST_DEVICE_FLAG_CODECS
 } pl_persist_slot_t;
 static pl_persist_slot_t s_slots[PL_PERSIST_DEVICE_SLOTS];
+
+// The last pl_persist_note_codecs(), held until that device has a record.
+static uint8_t s_noted_addr[6];
+static uint8_t s_noted_codecs;
 
 // Next mru_seq to stamp on a save -- seeded from whatever was loaded at
 // boot (if anything) so a fresh save's mru_seq is monotonic across a
@@ -481,6 +489,7 @@ typedef struct {
     uint8_t addr[6];
     uint8_t name[32];
     uint8_t name_len;
+    uint8_t codec_id;
     uint8_t ldac_quality;
     uint16_t preset_id;
 } pl_persist_import_entry_t;
@@ -910,6 +919,7 @@ void pl_persist_init(void) {
         sl->ldac_quality = rec.ldac_quality;
         sl->preset_id = rec.preset_id;
         sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+        sl->codecs = rec.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
         any_loaded = true;
         if (rec.mru_seq > max_mru_seq) {
             max_mru_seq = rec.mru_seq;
@@ -1250,6 +1260,9 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     if (fields->ldac_seen) {
         rec.flags |= PL_PERSIST_DEVICE_FLAG_LDAC_SEEN;
     }
+    if (s_noted_codecs != 0 && memcmp(s_noted_addr, addr, 6) == 0) {
+        rec.flags = (uint8_t)((rec.flags & ~PL_PERSIST_DEVICE_FLAG_CODECS) | s_noted_codecs);
+    }
     // volume: untouched -- no caller populates it yet (Tier 2, design
     // section 2 point 5). Rides through RMW unchanged.
     rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_device_record_t, crc16));
@@ -1271,6 +1284,7 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     sl->ldac_quality = rec.ldac_quality;
     sl->preset_id = rec.preset_id;
     sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+    sl->codecs = rec.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
 
     s_last_write_us = time_us_64();
     s_have_last_write = true;
@@ -1356,6 +1370,22 @@ static bool pl_persist_write_device_settings(const uint8_t addr[6], uint8_t fiel
     // treat it as failure anyway rather than asserting, in case that
     // invariant is ever weakened.
     return result == PL_PERSIST_WRITE_OK;
+}
+
+void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs) {
+    memcpy(s_noted_addr, addr, 6);
+    s_noted_codecs = codecs & PL_PERSIST_DEVICE_FLAG_CODECS;
+    int slot = pl_persist_find_slot_for_addr(addr);
+    if (slot >= 0 && s_noted_codecs != 0 && s_slots[(uint8_t)slot].codecs != s_noted_codecs) {
+        s_slots[(uint8_t)slot].codecs = s_noted_codecs;
+        (void)pl_persist_repush_device(addr);
+    }
+}
+
+void pl_persist_get_codec_prefs(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_codecs) {
+    int slot = pl_persist_find_slot_for_addr(addr);
+    *out_codec_id = slot < 0 ? 0 : s_slots[(uint8_t)slot].codec_id;
+    *out_codecs = slot < 0 ? 0 : s_slots[(uint8_t)slot].codecs;
 }
 
 bool pl_persist_get_device_settings(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_ldac_quality) {
@@ -1754,7 +1784,7 @@ void pl_persist_execute_pending_device_settings_write(void) {
 }
 
 // Bead pico-link-vu67.7. See persist.h's doc comment.
-void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t ldac_quality, uint16_t preset_id) {
+void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t codec_id, uint8_t ldac_quality, uint16_t preset_id) {
     uint32_t irq_state = save_and_disable_interrupts();
     uint8_t head = s_import_head;
     uint8_t next = (uint8_t)((head + 1u) % PL_PERSIST_IMPORT_FIFO_LEN);
@@ -1770,6 +1800,7 @@ void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name
         e->name_len = name_len > (uint8_t)sizeof(e->name) ? (uint8_t)sizeof(e->name) : name_len;
         memcpy(e->name, name, e->name_len);
     }
+    e->codec_id = codec_id;
     e->ldac_quality = ldac_quality;
     e->preset_id = preset_id;
     s_import_head = next;
@@ -1799,8 +1830,8 @@ void pl_persist_execute_pending_import_write(void) {
     pl_persist_rmw_fields_t fields = {
         .name = e.name,
         .name_len = e.name_len,
-        .field_mask = PL_PERSIST_DEVICE_FIELD_LDAC_QUALITY | PL_PERSIST_DEVICE_FIELD_PRESET_ID,
-        .codec_id = 0,
+        .field_mask = PL_PERSIST_DEVICE_FIELD_CODEC_ID | PL_PERSIST_DEVICE_FIELD_LDAC_QUALITY | PL_PERSIST_DEVICE_FIELD_PRESET_ID,
+        .codec_id = e.codec_id,
         .ldac_quality = e.ldac_quality,
         .preset_id = e.preset_id,
         .bump_mru = is_new,

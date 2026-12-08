@@ -29,6 +29,14 @@ export const HOST_OP_RESTORE_STATUS = 20;
 export const HOST_OP_SET_BRIGHTNESS = 21;
 /** Headset microphone on/off (bead pico-link-1q4u.14). */
 export const HOST_OP_SET_VOICE_MODE = 22;
+export const HOST_OP_SET_DEVICE_CODEC = 23;
+/** Codec ids in the automatic preference order, with the dongle's own names. */
+export const CODECS = [
+  { id: 2, name: "LDAC" },
+  { id: 4, name: "aptX HD" },
+  { id: 3, name: "aptX" },
+  { id: 1, name: "SBC" },
+] as const;
 export const BRIGHTNESS_PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10] as const;
 
 /** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
@@ -104,6 +112,15 @@ export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8A
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_BRIGHTNESS, seq, 0);
   out[REQ_HEADER_LEN] = percent;
+  return out;
+}
+
+/** `codecId: 0` means Automatic. */
+export function encodeSetDeviceCodecRequest(seq: number, addr: string, codecId: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 7);
+  writeReqHeader(out, HOST_OP_SET_DEVICE_CODEC, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  out[REQ_HEADER_LEN + 6] = codecId;
   return out;
 }
 

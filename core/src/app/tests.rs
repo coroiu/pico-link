@@ -79,17 +79,15 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
     app.handle_event(upsert([1, 2, 3, 4, 5, 6], "Test Headphones", 1));
     open_devices(&mut app);
 
-    // x=200: past the chip/accent area and these short labels' text,
-    // so it samples the row's plain elevated fill rather than a glyph
-    // pixel, and still inside the 240px-wide (Epic B2) panel.
-    let frame_0 = app.render().pixel(Point::new(200, 26));
-    assert_eq!(frame_0, palette::SURFACE_ELEVATED, "row 0 should start selected");
+    // Inside row 0's selection lift, clear of its text and chevron.
+    let frame_0 = app.render().pixel(Point::new(195, 32));
+    assert_ne!(frame_0, palette::BACKGROUND, "row 0 should start selected");
 
     app.handle_input(vec![NavIntent::Down]);
     assert!(app.dirty(), "moving selection should mark the app dirty");
 
-    let frame_1_row_0 = app.render().pixel(Point::new(200, 26));
-    assert_ne!(frame_1_row_0, palette::SURFACE_ELEVATED, "row 0 should no longer be selected");
+    let frame_1_row_0 = app.render().pixel(Point::new(195, 32));
+    assert_eq!(frame_1_row_0, palette::BACKGROUND, "row 0 should no longer be selected");
 }
 
 #[test]
@@ -1260,7 +1258,7 @@ fn leaving_the_editor_reverts_dsp_program_to_the_connected_devices_assignment() 
     app.handle_event(Event::PresetLoaded { id: assigned_id, blob: assigned_preset.to_wire().to_vec() });
     let addr: DeviceAddr = [1, 2, 3, 4, 5, 6];
     app.model.borrow_mut().connected_addr = Some(addr);
-    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: assigned_id, bonded: true });
+    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: assigned_id, bonded: true });
 
     let assigned_program = Program::from_preset(&assigned_preset, TEST_DSP_FS_HZ);
     assert_eq!(app.dsp_program(TEST_DSP_FS_HZ), assigned_program, "before any editor opens, rule 3 must resolve the connected device's assignment");
@@ -1320,6 +1318,8 @@ fn debug_eq_override_wins_over_an_assigned_preset_and_an_open_editor() {
         addr,
         name: alloc::string::String::from("Cans"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: assigned_id,
         bonded: true,
@@ -1509,6 +1509,8 @@ fn a_refused_saves_truth_echo_drops_the_preset_and_its_id_is_never_reused() {
         addr,
         name: alloc::string::String::from("Cans"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: n_id,
         bonded: true,

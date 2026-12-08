@@ -191,7 +191,10 @@ pub(crate) fn draw_status_bar(c: &mut Canvas<'_>, rect: Rectangle, content: &Sta
         }
 
         let mut x = left + LEFT;
-        if let Some(crumb) = content.crumb {
+        // The chevron goes before it would cut a title that fits without it.
+        let title_width = face(Role::MetaStrong).width(content.title);
+        let crumb = content.crumb.filter(|_| title_width <= room(x + 10) || title_width > room(x));
+        if let Some(crumb) = crumb {
             // The mock points it left from x+4; the icon's origin is its left edge.
             c.icon(Icon::ChevronLeft9, Point::new(x - 1, top + 8), Anchor::LeftBaseline, ink::text(ink::HALF));
             x += 10;

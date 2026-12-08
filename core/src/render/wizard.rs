@@ -56,6 +56,7 @@ use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::list::{name_top_offset, ListItem, ListItemKey, VerticalList};
 use super::message::MessageView;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::rail::ButtonLabel;
 use super::screen::Screen;
 use super::theme::{font, palette};
@@ -273,6 +274,20 @@ impl PairingWizardView {
     }
 }
 
+/// A scan row's sub-line, from the Class-of-Device's Audio/Video minor
+/// class. `None` where it says nothing the user would recognise.
+fn device_kind(class_of_device: u32) -> Option<&'static str> {
+    if (class_of_device >> 8) & 0x1F != 0x04 {
+        return None;
+    }
+    match (class_of_device >> 2) & 0x3F {
+        0x01 | 0x02 => Some("Headset"),
+        0x05 => Some("Speaker"),
+        0x06 => Some("Headphones"),
+        _ => None,
+    }
+}
+
 /// Builds phase 2's device-row list. A free function (not a method) so
 /// [`PairingWizardView::new`] and [`PairingWizardView::sync_list`] share
 /// the exact same construction, mirroring `crate::app::build_devices_screen`'s
@@ -315,7 +330,11 @@ fn build_scan_list(
         .iter()
         .map(|d| {
             let label = if d.name.is_empty() { String::from("(unknown device)") } else { d.name.clone() };
-            ListItem::new(label).with_signal_bars(signal_bar_level(d.rssi)).with_key(ListItemKey::from(d.addr))
+            let item = ListItem::new(label).with_signal_bars(signal_bar_level(d.rssi)).with_key(ListItemKey::from(d.addr));
+            match device_kind(d.class_of_device) {
+                Some(kind) => item.with_sublabel(kind),
+                None => item,
+            }
         })
         .collect();
 
@@ -343,8 +362,14 @@ fn build_scan_list(
     let phase_for_activate = Rc::clone(phase);
     let model_for_activate = Rc::clone(model);
     let commands_for_activate = Rc::clone(commands);
-    VerticalList::new(items)
-        .on_activate_index(Verb::Pair, move |index| {
+    let list = VerticalList::new(items);
+    let list = if total_audio == 0 {
+        list
+    } else {
+        let found = format!("{total_audio} found");
+        list.with_footer(format!("{found}  \u{b7}  hold pairing button if yours is missing"), found)
+    };
+    list.on_activate_index(Verb::Pair, move |index| {
             if let Some(device) = devices_snapshot.get(index) {
                 connect(&model_for_activate, &commands_for_activate, device.addr, truncate_device_name(&device.name), ConnectInitiator::Device);
                 *phase_for_activate.borrow_mut() = WizardPhase::connecting_pending(device.addr, ConnectStep::Connecting);
@@ -508,6 +533,9 @@ impl Widget for PairingWizardView {
             | WizardPhase::Connecting { .. }
             | WizardPhase::RepairPrompt { .. } => {
                 contribution.x = Some(ButtonLabel::Inert);
+                if matches!(phase, WizardPhase::Scanning { .. }) {
+                    contribution.readout = Some(String::from("Scanning\u{2026}"));
+                }
             }
             WizardPhase::NotResponding { .. } => {
                 contribution.x = Some(ButtonLabel::Live(String::from("keep")));
@@ -585,6 +613,16 @@ impl Widget for PairingWizardView {
             self.list.borrow().selected_key()
         } else {
             None
+        }
+    }
+
+    /// The scan list plans row by row; every other phase repaints whole.
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        if matches!(*self.phase.borrow(), WizardPhase::Scanning { .. }) {
+            self.sync_list();
+            self.list.borrow().paint_plan(area, ctx).with_identity(1)
+        } else {
+            PaintPlan::whole(area, PaintKey::ALWAYS)
         }
     }
 
@@ -1389,6 +1427,8 @@ mod tests {
             addr,
             name: String::from("Restored"),
             mru_seq: 1,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 0,
             bonded: false,
@@ -1421,6 +1461,8 @@ mod tests {
             addr,
             name: String::from("Restored"),
             mru_seq: 2,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 0,
             bonded: true,

@@ -65,4 +65,26 @@ static inline size_t pl_codec_first_offered_row(
     return 0;
 }
 
+// Bit `codec_id` set for every row both sides support: the remote offered it
+// and, for a vendor codec, the row accepts what was offered.
+static inline uint8_t pl_codec_offered_mask(
+    pl_codec_t *const *table, size_t count, const pl_codec_remote_sep_t *seps, uint8_t sbc_codec_type, bool sbc_offered
+) {
+    uint8_t mask = 0;
+    for (size_t i = 0; i < count; i++) {
+        bool usable;
+        if (table[i]->avdtp_codec_type == sbc_codec_type) {
+            usable = sbc_offered;
+        } else {
+            const uint8_t *config = NULL;
+            usable = seps[i].offered && table[i]->select_config != NULL &&
+                     table[i]->select_config(seps[i].info, seps[i].info_len, &config) != 0;
+        }
+        if (usable) {
+            mask |= (uint8_t)(1u << table[i]->codec_id);
+        }
+    }
+    return mask;
+}
+
 #endif // PICO_LINK_CODEC_NEGOTIATE_H

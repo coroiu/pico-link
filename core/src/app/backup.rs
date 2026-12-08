@@ -34,7 +34,8 @@
 //!   `{u16 source_id, blob[80]}`.
 //! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (47)`, records
 //!   `{addr[6], u8 name_len, name[32], u32 mru_seq, u8 ldac_quality,
-//!   u16 preset_source_id (0 = Off), u8 flags (bit0 bonded_on_source)}`.
+//!   u16 preset_source_id (0 = Off), u8 flags (bit0 bonded_on_source,
+//!   bits1-3 pinned codec id, 0 = Automatic)}`.
 //!
 //! A record longer than the known length has its tail skipped (and counted);
 //! a shorter one is malformed.
@@ -46,6 +47,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::codec_pref::CODEC_ID_MAX;
 use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
@@ -77,6 +79,9 @@ pub(crate) const EFFECT_REC_LEN: usize = 2 + BLOB_LEN;
 pub(crate) const DEVICE_REC_LEN: usize = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
 /// Device record flag bit0: a link key for this device existed on the source board.
 pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
+/// Device record flag bits1-3: the pinned codec id (older images carry 0).
+const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
+const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
 /// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
 /// + effects + devices. 1090 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
@@ -201,7 +206,8 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
         devices.push(dev.ldac_quality);
         let preset_ref = if src.presets.get(dev.preset_id).is_some() { dev.preset_id } else { 0 };
         devices.extend_from_slice(&preset_ref.to_le_bytes());
-        devices.push(if dev.bonded { DEVICE_FLAG_BONDED } else { 0 });
+        let codec = if dev.codec_id <= CODEC_ID_MAX { dev.codec_id << DEVICE_FLAG_CODEC_SHIFT } else { 0 };
+        devices.push(codec | if dev.bonded { DEVICE_FLAG_BONDED } else { 0 });
     }
     push_section(&mut out, SECTION_DEVICES, &devices);
 
@@ -245,6 +251,8 @@ pub(crate) struct BackupDevice {
     pub name: String,
     pub mru_seq: u32,
     pub ldac_quality: u8,
+    /// `0` = Automatic, also for an id this build does not know.
+    pub codec_id: u8,
     /// `0` = Off, else a `source_id` in [`BackupImage::effects`].
     pub preset_source_id: u16,
     pub bonded_on_source: bool,
@@ -445,6 +453,7 @@ fn decode_devices(p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
             ldac_quality: rec[o + 4],
             preset_source_id: u16_at(rec, o + 5),
             bonded_on_source: rec[o + 7] & DEVICE_FLAG_BONDED != 0,
+            codec_id: Some((rec[o + 7] >> DEVICE_FLAG_CODEC_SHIFT) & DEVICE_FLAG_CODEC_MASK).filter(|id| *id <= CODEC_ID_MAX).unwrap_or(0),
         });
     }
     Ok(())
