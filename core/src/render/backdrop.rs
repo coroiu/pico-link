@@ -122,18 +122,24 @@ impl Lift {
         unkey(((near(mix[0], 31) << 11) | (near(mix[1], 63) << 5) | near(mix[2], 31)) as u16)
     }
 
-    /// The lift of a field value at 11-bit precision.
+    /// The lift of a field value at 11-bit precision. Written out per
+    /// channel: it runs per pixel.
     #[inline]
-    fn over11(self, q: [u32; 3]) -> [u32; 3] {
-        let (tint, permille) = self.tint();
+    fn over11(self, [r, g, b]: [u32; 3]) -> [u32; 3] {
+        let ([tr, tg, tb], permille) = self.tint();
         let alpha = (permille << 16) / 1000;
-        core::array::from_fn(|c| (q[c] * ((1 << 16) - alpha) + (u32::from(tint[c]) << 3) * alpha + (1 << 15)) >> 16)
+        let mix = |q: u32, t: u8| (q * ((1 << 16) - alpha) + (u32::from(t) << 3) * alpha + (1 << 15)) >> 16;
+        [mix(r, tr), mix(g, tg), mix(b, tb)]
     }
 }
 
 /// What a field value `q` (11-bit) becomes under `key`.
 #[inline]
 fn keyed(q: [u32; 3], key: u16) -> [u32; 3] {
+    // Bare field is nearly every key pixel: answer it first.
+    if key == KEY_FIELD {
+        return q;
+    }
     Lift::from_key(key).map_or(q, |l| l.over11(q))
 }
 
@@ -401,11 +407,7 @@ impl Compositor<'_> {
         }
         match self.backdrop.ground_ref() {
             GroundRef::Flat(flat) => flat565(flat, dst),
-            GroundRef::Field(field) => {
-                let mut out = dst;
-                field.for_row(y, x, x + 1, |_, q| out = field565(q, dst, dither_row(y)[x as usize % DITHER_SIDE]));
-                out
-            }
+            GroundRef::Field(field) => field565(field.at(x, y), dst, dither_row(y)[x as usize % DITHER_SIDE]),
         }
     }
 }

@@ -327,6 +327,26 @@ impl ArtField {
         self.unlit
     }
 
+    /// The value [`Self::for_row`] puts at (`x`, `y`), without setting up a
+    /// run: text edges sample single pixels.
+    #[inline]
+    #[must_use]
+    pub fn at(&self, x: u32, y: u32) -> [u32; 3] {
+        let cy = ((y / CELL) as usize).min(self.rows - 2);
+        let fy = y.saturating_sub(cy as u32 * CELL).min(CELL);
+        let cx = ((x / CELL) as usize).min(self.cols - 2);
+        let dx = (x - cx as u32 * CELL) as i32;
+        let top = cy * self.cols + cx;
+        let bottom = top + self.cols;
+        let (tl, tr, bl, br) = (self.nodes[top], self.nodes[top + 1], self.nodes[bottom], self.nodes[bottom + 1]);
+        let channel = |c: usize| {
+            let a = (u32::from(tl[c]) * (CELL - fy) + u32::from(bl[c]) * fy) as i32;
+            let b = (u32::from(tr[c]) * (CELL - fy) + u32::from(br[c]) * fy) as i32;
+            ((a * CELL as i32 + (b - a) * dx) >> 13) as u32
+        };
+        [channel(0), channel(1), channel(2)]
+    }
+
     /// Calls `put(x, value)` for panel row `y`, columns `x0..x1`, with each
     /// channel at 11-bit precision (8-bit value times 8). Needs no row buffer.
     #[inline]
@@ -357,11 +377,15 @@ impl ArtField {
                 step[c] = b[c] as i32 - a[c] as i32;
                 acc[c] = (a[c] * CELL) as i32 + step[c] * dx as i32;
             }
+            // Channels in scalars, not arrays: this is the per-pixel loop of
+            // every field repaint, and at `opt-level = "s"` arrays stay on
+            // the stack.
+            let ([mut r, mut g, mut bl], [dr, dg, db]) = (acc, step);
             while x < end {
-                put(x, acc.map(|v| (v >> 13) as u32));
-                for c in 0..3 {
-                    acc[c] += step[c];
-                }
+                put(x, [(r >> 13) as u32, (g >> 13) as u32, (bl >> 13) as u32]);
+                r += dr;
+                g += dg;
+                bl += db;
                 x += 1;
             }
         }
