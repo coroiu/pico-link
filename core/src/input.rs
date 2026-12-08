@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 /// split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NavIntent {
-    /// Joystick up: move focus/selection up one step.
+    /// Joystick up: move focus/selection up one step. On Home's status face it
+    /// raises the volume by one percent instead, repeating while held (see
+    /// `App::set_vertical_held`).
     Up,
-    /// Joystick down: move focus/selection down one step.
+    /// Joystick down: as [`NavIntent::Up`], downward (volume down on Home).
     Down,
     /// Joystick left: move along the secondary (horizontal) axis. No
     /// widget in this crate consumes this yet (every content widget today
@@ -51,8 +53,8 @@ pub enum NavIntent {
     /// Button Y: unbound today. See [`NavIntent::ShortcutX`].
     ShortcutY,
     /// One detent of a rotary knob, clockwise. Kept apart from
-    /// [`NavIntent::Down`] so a d-pad is unaffected by what the knob does:
-    /// on Home's status face it raises the volume by one percent, everywhere
+    /// [`NavIntent::Down`] because the two disagree on direction: on Home's
+    /// status face clockwise raises the volume by one percent, everywhere
     /// else `App::handle_input` turns it into `Down` before any widget sees
     /// it.
     KnobCw,

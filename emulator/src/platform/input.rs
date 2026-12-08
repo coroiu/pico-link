@@ -97,6 +97,11 @@ impl WindowedInput {
 }
 
 impl InputSource for WindowedInput {
+    fn vertical_held(&self) -> (bool, bool) {
+        let window = self.window.borrow();
+        (window.is_key_down(Key::Up), window.is_key_down(Key::Down))
+    }
+
     fn poll(&mut self) -> Vec<NavIntent> {
         // minifb requires `update()` once per frame both to pump the native
         // event loop (so the window paints/composites and stays responsive

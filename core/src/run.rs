@@ -36,7 +36,7 @@
 //! if intents non-empty:
 //!     last_input = now
 //!     if Asleep: set_power(On); Active; app.handle_wake_input(intents)
-//!                (drops all but the Home volume knob)
+//!                (drops all but Home volume input)
 //!     else:      app.handle_input(intents)
 //! else if Active && app.is_at_home_root() && now - last_input >= idle_timeout:
 //!     set_power(Off); Asleep
@@ -55,7 +55,7 @@
 //! Two decisions worth calling out because they are easy to get backwards:
 //!
 //! - The wake-triggering input is **never** forwarded to `app.handle_input`
-//!   (except knob detents over Home, which `App::handle_wake_input` applies)
+//!   (except volume input over Home, which `App::handle_wake_input` applies)
 //!   — the first input after `Asleep` only wakes the display; navigation
 //!   resumes on the *next* poll. This is why waking still calls
 //!   `app.mark_dirty()` directly: the framebuffer's content never changed
@@ -903,6 +903,9 @@ impl Runner {
             }
         }
 
+        let (up, down) = platform.input().vertical_held();
+        app.set_vertical_held(up, down);
+
         // A settings change picked on the Settings screen this step: apply
         // it to the live `IdlePolicy` (so the very next arm decision uses
         // it) and, separately, persist it if the save latch is set. Two
@@ -1540,15 +1543,13 @@ mod tests {
 
         // Iteration 1: no input (fresh render). Iteration 2: no input, but
         // the clock jumps past the timeout first -> Off. Iteration 3: a
-        // `Next` intent arrives while Asleep -> should wake (On) and be
+        // jump intent arrives while Asleep -> should wake (On) and be
         // dropped, NOT reach `app.handle_input`.
-        let RecordingSetup { mut platform, clock, power_calls, flush_count: _, .. } = recording_platform(vec![Vec::new(), Vec::new(), vec![NavIntent::Down]]);
+        let RecordingSetup { mut platform, clock, power_calls, flush_count: _, .. } = recording_platform(vec![Vec::new(), Vec::new(), vec![NavIntent::JumpBy(1)]]);
         let mut app = App::new(240, 240);
-        // Home (the root screen since `pico-link-znb.8`/E7) has no
-        // focusable list on its default status face -- `Down` is
-        // deliberately unbound there (Tier 1 scope boundary: volume is
-        // Tier 2/E16). This test's proof only needs *some* focusable
-        // content whose selection visibly moves on `Down`, decoupled from
+        // Home's status face takes `Up`/`Down` as volume, even on a wake, so
+        // this test drives `JumpBy`. Its proof only needs *some* focusable
+        // content whose selection visibly moves, decoupled from
         // whatever Home's own content happens to be -- a plain
         // `VerticalList` screen, the same shape `navigator.rs`'s own
         // tests use, serves that purpose without coupling this run-loop
@@ -1576,7 +1577,7 @@ mod tests {
         assert_eq!(*power_calls.borrow(), vec![crate::platform::DisplayPower::Off, crate::platform::DisplayPower::On], "the waking input must trigger exactly one On, after the earlier Off");
 
         // Row 0's selection-highlight pixel: still selected proves the
-        // `Next` that woke the display was NOT forwarded to the
+        // jump that woke the display was NOT forwarded to the
         // navigator -- if it had been, row 0 would no longer be selected.
         let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(200, 18));
         assert_eq!(
@@ -1586,10 +1587,10 @@ mod tests {
         );
 
         // A second `run` call (fresh Active/Asleep state, which is exactly
-        // where the first call left off) with one more `Next` proves input
+        // where the first call left off) with one more jump proves input
         // delivery still works normally once Active: this time the intent
         // reaches `app.handle_input` and moves the selection.
-        let RecordingSetup { mut platform, clock: _, power_calls: power_calls2, flush_count: _, .. } = recording_platform(vec![vec![NavIntent::Down]]);
+        let RecordingSetup { mut platform, clock: _, power_calls: power_calls2, flush_count: _, .. } = recording_platform(vec![vec![NavIntent::JumpBy(1)]]);
         let mut iterations2 = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), Some(idle_timeout), None, || {
             iterations2 += 1;
@@ -1601,7 +1602,7 @@ mod tests {
         assert_ne!(
             row0_after_second_next,
             crate::render::theme::palette::SURFACE_ELEVATED,
-            "a Next while Active must reach the app and move the selection"
+            "a jump while Active must reach the app and move the selection"
         );
     }
 

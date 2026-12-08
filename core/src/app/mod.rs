@@ -9,6 +9,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+mod volume_hold;
 #[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
@@ -182,8 +183,10 @@ pub struct App {
     /// stack, with no path back to `App` itself -- this is the shared
     /// mailbox between them.
     commands: Rc<RefCell<VecDeque<Command>>>,
-    /// Accumulated knob volume change, drained by [`App::take_volume_step`].
+    /// Accumulated knob and d-pad volume change, drained by
+    /// [`App::take_volume_step`].
     volume_step_percent: i16,
+    volume_hold: volume_hold::VolumeHold,
     /// The pairing wizard's phase -- shared with whatever
     /// `PairingWizardView` widget instance is currently on the navigator's
     /// stack, the same `Rc<RefCell<_>>`-mailbox shape `commands` uses
@@ -478,6 +481,7 @@ impl App {
             next_redraw_at: None,
             commands,
             volume_step_percent: 0,
+            volume_hold: volume_hold::VolumeHold::default(),
             wizard_phase,
             home_face,
             display_settings,
@@ -1207,6 +1211,7 @@ impl App {
     /// same frame.
     pub fn tick(&mut self, now_us: u64) {
         self.now_us = now_us;
+        self.repeat_held_volume();
         self.poll_auto_reconnect();
         self.restore_tick(now_us);
         if let Some(due) = self.next_redraw_at {
@@ -1230,11 +1235,11 @@ impl App {
             // doc comment.
             self.navigator.sync_top(&ctx);
             let was_on_status = self.on_home_status_face();
+            if was_on_status && self.apply_volume_intent(intent) {
+                continue;
+            }
+            self.volume_hold.cancel();
             let intent = match intent {
-                NavIntent::KnobCw | NavIntent::KnobCcw if was_on_status => {
-                    self.turn_volume_knob(intent);
-                    continue;
-                }
                 NavIntent::KnobCw => NavIntent::Down,
                 NavIntent::KnobCcw => NavIntent::Up,
                 other => other,
@@ -1255,31 +1260,53 @@ impl App {
     }
 
     /// The input path for a batch that woke the display. Everything in it is
-    /// dropped (the wake contract), except knob detents over Home's status
-    /// face, which change the volume at once: the first detent is never lost.
+    /// dropped (the wake contract), except knob detents and d-pad Up/Down over
+    /// Home's status face, which change the volume at once: the first detent
+    /// or press is never lost.
     pub fn handle_wake_input(&mut self, intents: &[NavIntent]) {
         if self.on_home_status_face() {
             for &intent in intents {
-                self.turn_volume_knob(intent);
+                self.apply_volume_intent(intent);
             }
         }
         self.mark_dirty();
     }
 
-    fn turn_volume_knob(&mut self, intent: NavIntent) {
+    /// Applies `intent` as a volume step if it is one on Home's status face
+    /// (the caller checks the face). A d-pad press also arms hold-to-repeat.
+    fn apply_volume_intent(&mut self, intent: NavIntent) -> bool {
         let step = match intent {
-            NavIntent::KnobCw => 1,
-            NavIntent::KnobCcw => -1,
-            _ => return,
+            NavIntent::KnobCw | NavIntent::Up => 1,
+            NavIntent::KnobCcw | NavIntent::Down => -1,
+            _ => return false,
         };
+        if matches!(intent, NavIntent::Up | NavIntent::Down) {
+            self.volume_hold.press(step);
+        }
         self.volume_step_percent = self.volume_step_percent.saturating_add(step);
+        true
     }
 
-    /// The knob's volume change since the last call, in percent points
-    /// (positive is louder), or `None` if there is none. The platform owns the
-    /// canonical volume, so it applies the step and reports the result back as
-    /// [`Event::VolumeChanged`]. A latch rather than a queued [`Command`] so a
-    /// fast spin collapses into one step.
+    /// Which d-pad directions are physically held right now. Call every
+    /// iteration, after [`App::handle_input`] and before [`App::tick`]. A
+    /// platform that never calls it gets single steps only.
+    pub fn set_vertical_held(&mut self, up: bool, down: bool) {
+        self.volume_hold.set_held(up, down);
+    }
+
+    fn repeat_held_volume(&mut self) {
+        if !self.on_home_status_face() {
+            self.volume_hold.cancel();
+        } else if let Some(step) = self.volume_hold.tick(self.now_us) {
+            self.volume_step_percent = self.volume_step_percent.saturating_add(step);
+        }
+    }
+
+    /// The knob's and d-pad's volume change since the last call, in percent
+    /// points (positive is louder), or `None` if there is none. The platform
+    /// owns the canonical volume, so it applies the step and reports the result
+    /// back as [`Event::VolumeChanged`]. A latch rather than a queued
+    /// [`Command`] so a fast spin collapses into one step.
     pub fn take_volume_step(&mut self) -> Option<i16> {
         let step = core::mem::take(&mut self.volume_step_percent);
         (step != 0).then_some(step)

@@ -743,6 +743,9 @@ int main(void) {
         if (n > 0) {
             pl_ui_input(ui, intents, n);
         }
+        bool up_held, down_held;
+        pl_link_input_vertical_held(&up_held, &down_held);
+        pl_ui_set_vertical_held(ui, up_held, down_held);
         // Bead pico-link-p1r: attribute the input-poll phase. Does not
         // include the X+Y BOOTSEL-hold GPIO reads above -- two gpio_get()
         // calls, cheap enough to not need separate attribution.
