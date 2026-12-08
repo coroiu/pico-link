@@ -181,6 +181,9 @@ build-time override (`-DPL_BT_LDAC_MAX_KBPS=990`). The ESP32 must match the RP23
 
 ## 9. SCO-over-HCI image (bead pico-link-1q4u.3, built 2026-12-07, NOT flashed)
 
+**Source of truth since bead pico-link-zj1c.13:** `firmware/esp32-controller/` (built by CI).
+The SCO patch named below was replaced by those files.
+
 **Version correction:** the images in sections 8 and 9 were built with ESP-IDF **v5.4**
 (`~/esp/esp-idf`, 67c1de1e), not the v5.4.5 that section 1 recommends. Stay on v5.4 so the
 only difference between the two images is SCO.

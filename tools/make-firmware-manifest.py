@@ -4,11 +4,22 @@
 Read by web/src/update/sources.ts and tools/fetch-firmware-release.py.
 Usage: make-firmware-manifest.py --release v1.2.3 DIR
 DIR holds the release UF2s and the licence bundle; the manifest is written into it.
+
+       make-firmware-manifest.py --add-esp32 SRC DIR
+SRC is the CI `esp32-controller` artifact. If its images are listed in
+firmware/esp32-controller/approved.sha256, copies them into DIR, swaps in the
+licence bundle with the ESP32 section and adds the `esp32` manifest entry.
+Writes nothing unless every check passes.
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import pathlib
+import re
+import shutil
+import struct
 
 # Board id (web/src/update/binaryInfo.ts BoardId) -> release asset name.
 # Release builds only: the debug UF2 is never offered by the web.
@@ -19,12 +30,95 @@ BOARDS = {
 # Made by tools/make-license-bundle.py; the web must serve it beside the UF2s.
 LICENSES = "pico-link-licenses.txt"
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+APPROVED = ROOT / "firmware/esp32-controller/approved.sha256"
+RP_BAUD_HEADER = ROOT / "firmware/src/bt_transport_esp32.h"
+# Flash offset -> asset, as in ESP-IDF's flash_args for this project.
+ESP32_SEGMENTS = (
+    (0x1000, "esp32-bootloader.bin"),
+    (0x8000, "esp32-partition-table.bin"),
+    (0x10000, "esp32-controller.bin"),
+)
+ESP32_EXTRAS = ("esp32-flash_args", "esp32-sdkconfig", "esp32-SHA256SUMS", "esp32-MD5SUMS")
+ESP32_LICENSES = "licenses-with-esp32.txt"
+
+
+def rp_hci_baud() -> int | None:
+    """The HCI baud the released pico_link_hw UF2 uses (built with no override)."""
+    m = re.search(r"^#define PL_ESP32_HCI_BAUD (\d+)$", RP_BAUD_HEADER.read_text(), re.M)
+    return int(m.group(1)) if m else None
+
+
+def esp32_entry(src: pathlib.Path, rp_baud: int) -> dict:
+    segments = []
+    for offset, name in ESP32_SEGMENTS:
+        data = (src / name).read_bytes()
+        if not data:
+            raise SystemExit(f"{name} is empty")
+        segments.append({
+            "offset": offset,
+            "file": name,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "md5": hashlib.md5(data).hexdigest(),
+        })
+    # esp_app_desc_t follows the image and first segment headers (offset 0x20).
+    app = (src / "esp32-controller.bin").read_bytes()
+    if len(app) < 0x120 or app[0] != 0xE9 or struct.unpack_from("<I", app, 0x20)[0] != 0xABCD5432:
+        raise SystemExit("esp32-controller.bin has no ESP32 app description")
+
+    def text(offset: int) -> str:
+        return app[offset:offset + 32].split(b"\0")[0].decode("ascii")
+
+    version, project, idf = text(0x30), text(0x50), text(0x90)
+    if project != "controller_hci_uart":
+        raise SystemExit(f"unexpected ESP32 project {project!r}")
+    m = re.fullmatch(r"pl-ctrl \d+\.\d+\.\d+ b(\d+) sco(\d+)", version)
+    if not m:
+        raise SystemExit(f"unparseable ESP32 version {version!r}")
+    baud = int(m.group(1))
+    if baud != rp_baud:
+        raise SystemExit(f"ESP32 baud {baud} does not match the RP2350 build's {rp_baud}")
+    return {"version": version, "hci_baud": baud, "sco": int(m.group(2)), "idf": idf, "segments": segments}
+
+
+def approved(entry: dict, listing: str) -> bool:
+    pairs = {tuple(line.split()) for line in listing.splitlines() if line.strip() and not line.startswith("#")}
+    return all((s["sha256"], s["file"]) in pairs for s in entry["segments"])
+
+
+def add_esp32(src: pathlib.Path, dest: pathlib.Path) -> None:
+    baud = rp_hci_baud()
+    if baud is None:
+        raise SystemExit(f"no PL_ESP32_HCI_BAUD in {RP_BAUD_HEADER}")
+    entry = esp32_entry(src, baud)
+    if not approved(entry, APPROVED.read_text()):
+        hashes = ", ".join(f"{s['file']} {s['sha256']}" for s in entry["segments"])
+        print(f"::warning::ESP32 image not in approved.sha256, not published: {hashes}")
+        return
+    for name in (*ESP32_EXTRAS, ESP32_LICENSES):
+        if not (src / name).read_bytes():
+            raise SystemExit(f"{name} is empty")
+    manifest_path = dest / "firmware-manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["boards"]["pico_link_hw"]["esp32"] = entry
+    for name in (*(s["file"] for s in entry["segments"]), *ESP32_EXTRAS):
+        shutil.copyfile(src / name, dest / name)
+    shutil.copyfile(src / ESP32_LICENSES, dest / LICENSES)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(manifest_path.read_text(), end="")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", required=True, help="release tag; also the embedded firmware version")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--release", help="release tag; also the embedded firmware version")
+    mode.add_argument("--add-esp32", type=pathlib.Path, metavar="SRC")
     parser.add_argument("dir", type=pathlib.Path)
     args = parser.parse_args()
+    if args.add_esp32:
+        add_esp32(args.add_esp32, args.dir)
+        return
     if not args.release:
         parser.error("--release must not be empty")
 
@@ -39,6 +133,12 @@ def main() -> None:
             "size": len(data),
             "version": args.release,
         }
+    # The web refuses an ESP32 image whose baud differs from this.
+    baud = rp_hci_baud()
+    if baud is None:
+        print(f"::warning::no PL_ESP32_HCI_BAUD in {RP_BAUD_HEADER}; manifest has no hci_baud")
+    else:
+        boards["pico_link_hw"]["hci_baud"] = baud
     if not (args.dir / LICENSES).read_bytes():  # no binaries without their licences
         parser.error(f"{LICENSES} is empty")
     out = args.dir / "firmware-manifest.json"

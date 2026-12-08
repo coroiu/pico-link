@@ -48,6 +48,8 @@ env:
   ARM_TOOLCHAIN_VERSION: "15.2.rel1"
   ARM_TOOLCHAIN_TRIPLE: "arm-none-eabi"
   CBINDGEN_VERSION: "0.29.4"
+  # espressif/idf:v5.4, multi-arch index digest. build.sh checks the commit.
+  ESP_IDF_IMAGE: espressif/idf@sha256:f1e9f69dc052b9afc7801ca884e0ef40c17e014bb05ce73d9c09d29290bd17fb
 
 concurrency:
   group: firmware-${{ github.ref }}
@@ -217,9 +219,54 @@ jobs:
           path: dist/pico-link-licenses.txt
           if-no-files-found: error
 
-  release:
+  # ESP32 HCI controller image for the custom board. Optional to the release:
+  # nothing here can fail or block the RP2350 firmware being published.
+  esp32:
     needs: build
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pico-link-licenses.txt
+          path: bundle
+
+      - name: Build twice and compare
+        run: |
+          build() {
+            docker run --rm -v "$PWD:/repo:ro" -v "$PWD/$2:/out" "$ESP_IDF_IMAGE" \
+              /repo/firmware/esp32-controller/build.sh "$1" /out
+          }
+          build /tmp/a/controller esp32-out
+          build /tmp/elsewhere/b/controller esp32-again
+          for f in esp32-bootloader.bin esp32-partition-table.bin esp32-controller.bin esp32-sdkconfig; do
+            cmp "esp32-out/$f" "esp32-again/$f"
+          done
+          cat esp32-out/esp32-SHA256SUMS
+
+      - name: Licence bundle with the ESP32 section
+        run: |
+          mkdir licences
+          cp bundle/pico-link-licenses.txt licences/licenses-with-esp32.txt
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/licences:/licences" "$ESP_IDF_IMAGE" \
+            python3 /repo/tools/make-license-bundle.py --append-esp32 /licences/licenses-with-esp32.txt
+          sudo cp licences/licenses-with-esp32.txt esp32-out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-controller
+          path: esp32-out/
+          if-no-files-found: error
+
+  release:
+    needs: [build, esp32]
+    # Only `build` gates: a failed `esp32` job must not stop the release.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -248,19 +295,34 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: pico*
           path: dist
           merge-multiple: true
-
-      - name: Checksums
-        working-directory: dist
-        run: |
-          ls -la
-          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 pico-link-licenses.txt > SHA256SUMS
 
       - name: Firmware manifest
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: python3 tools/make-firmware-manifest.py --release "$TAG" dist
+
+      - name: Fetch ESP32 controller
+        id: esp32
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: esp32-controller
+          path: dist-esp32
+
+      - name: Add ESP32 controller (approved images only)
+        if: steps.esp32.outcome == 'success'
+        continue-on-error: true
+        run: python3 tools/make-firmware-manifest.py --add-esp32 dist-esp32 dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -la
+          shopt -s nullglob
+          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 pico-link-licenses.txt esp32-* > SHA256SUMS
 
       - name: Release notes
         id: notes
@@ -274,6 +336,9 @@ jobs:
             echo "- \`firmware-manifest.json\` - read by the web installer"
             echo
             echo "- \`pico-link-licenses.txt\` - licences and notices for these binaries (includes Sony's \`libldac\` NOTICE)"
+            if [[ -f dist/esp32-controller.bin ]]; then
+              echo "- \`esp32-*\` - ESP32 Bluetooth controller for the Pico Link board (bootloader 0x1000, partition table 0x8000, app 0x10000)"
+            fi
           } > /tmp/release-notes.md
 
       - uses: softprops/action-gh-release@v2
@@ -290,13 +355,15 @@ jobs:
             dist/firmware-manifest.json
             dist/pico-link-licenses.txt
             dist/SHA256SUMS
+            dist/esp32-*
 
   # The web installer serves the release from its own origin, so the site must
   # be redeployed. A release made with GITHUB_TOKEN fires no `release` event,
   # but workflow_dispatch is exempt from that rule.
   redeploy-web:
     needs: release
-    if: ${{ !contains(needs.release.outputs.tag, '-') }}
+    # Explicit status check: the implicit success() would also look at `esp32`.
+    if: ${{ !cancelled() && needs.release.result == 'success' && !contains(needs.release.outputs.tag, '-') }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -2,7 +2,10 @@
 """Writes the third-party licence bundle shipped with firmware releases (bead pico-link-2tc2.11).
 
 Usage: make-license-bundle.py OUT
-Needs PICO_SDK_PATH and cargo (crates already fetched, e.g. after a firmware build).
+       make-license-bundle.py --append-esp32 BUNDLE
+The second form adds the ESP32 controller section to an existing bundle; it needs
+only IDF_PATH (the ESP-IDF checkout the controller was built from).
+The first form needs PICO_SDK_PATH and cargo (crates already fetched, e.g. after a firmware build).
 One bundle covers every released board. Any missing input is an error.
 
 The C component list below is hand-kept: update it when firmware/CMakeLists.txt
@@ -81,7 +84,59 @@ def check_fonts() -> None:
         sys.exit(f"fonts without a licence text in the bundle: {', '.join(unknown)}")
 
 
+ESP32_TITLE = "ESP32 Bluetooth controller firmware (custom board only)"
+
+
+def append_esp32(bundle: pathlib.Path) -> None:
+    idf_env = os.environ.get("IDF_PATH")
+    if not idf_env:
+        sys.exit("IDF_PATH is not set")
+    idf = pathlib.Path(idf_env)
+    text = bundle.read_text()
+    if ESP32_TITLE in text:
+        sys.exit(f"{bundle}: already has the ESP32 section")
+    numbers = re.findall(r"^={78}\n(\d+)\. ", text, re.M)
+    if not numbers:
+        sys.exit(f"{bundle}: not a licence bundle")
+    number = int(numbers[-1]) + 1
+    note = (
+        "Built from ESP-IDF v5.4 (Espressif Systems), example controller_hci_uart_esp32\n"
+        "with Pico Link patches. Apache-2.0. Includes Espressif binary libraries\n"
+        "(esp32-bt-lib, esp-phy-lib, esp-coex-lib), Copyright 2015-2023 Espressif Systems,\n"
+        "under Apache-2.0. Also: FreeRTOS (MIT), TLSF (BSD-3-Clause), newlib, Xtensa HAL (MIT).\n"
+        "libgcc and libstdc++ are linked under the GCC Runtime Library Exception."
+    )
+    items = [
+        ("ESP-IDF LICENSE", (idf / "LICENSE").read_text(errors="replace")),
+        ("FreeRTOS LICENSE.md",
+         (idf / "components/freertos/FreeRTOS-Kernel/LICENSE.md").read_text(errors="replace")),
+        ("tlsf.c", header_comment(idf / "components/heap/tlsf/tlsf.c")),
+        # The ESP-IDF copy names the licence but does not carry its text.
+        ("TLSF licence", (ROOT / "licenses/tlsf.txt").read_text()),
+        ("COPYING.NEWLIB", (idf / "components/newlib/COPYING.NEWLIB").read_text(errors="replace")),
+        ("xtensa/hal.h", header_comment(idf / "components/xtensa/include/xtensa/hal.h")),
+    ]
+    section = [f"\n{'=' * 78}\n{number}. {ESP32_TITLE}\n{'=' * 78}\n{note}\n"]
+    for label, item in items:
+        item = item.strip("\n")
+        if not item:
+            sys.exit(f"{label}: empty licence text")
+        at = text.find(item)
+        if at >= 0:
+            owner = re.findall(r"^={78}\n(\d+)\. ", text[:at], re.M)[-1]
+            section.append(f"\n--- {label} ---\n(Identical to the text in section {owner}.)\n")
+        else:
+            section.append(f"\n--- {label} ---\n{item}\n")
+    # The contents list ends at the blank line before the first section rule.
+    head, sep, body = text.partition(f"\n\n{'=' * 78}\n")
+    bundle.write_text(f"{head}\n  {number}. {ESP32_TITLE}{sep}{body}{''.join(section)}")
+    print(f"{bundle}: added section {number}, {bundle.stat().st_size} bytes")
+
+
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--append-esp32":
+        append_esp32(pathlib.Path(sys.argv[2]))
+        return
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sdk_env = os.environ.get("PICO_SDK_PATH")

@@ -1,0 +1,3 @@
+# Images that passed a hardware check (LDAC 990 by ear, HD voice) on the custom
+# board. A release publishes the ESP32 image only if all three of its sha256
+# values are listed here (sha256sum format). See README.md.
