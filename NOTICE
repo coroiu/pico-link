@@ -12,6 +12,8 @@ Third-party components keep their own licences:
     see firmware/vendor/aptx/LICENSE and PROVENANCE.md.
     aptX and aptX HD are trademarks of Qualcomm Technologies, Inc.; the
     encoders are AOSP's Apache-2.0 implementations.
+  - Geist and Geist Mono (The Geist Project Authors): SIL OFL 1.1; baked
+    bitmaps in core/assets/fonts; see core/assets/fonts/LICENSES.
   - TinyUSB patches: MIT, per the original file headers.
   - pico-sdk, BTstack and cyw43-driver are fetched at build time, not
     vendored here, and are governed by their own licences.

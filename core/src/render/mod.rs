@@ -95,6 +95,7 @@ pub mod rail;
 pub mod screen;
 pub mod spacer;
 pub(crate) mod status_bar;
+pub mod text;
 pub mod theme;
 pub mod widget;
 pub mod wizard;

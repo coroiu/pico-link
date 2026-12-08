@@ -1,0 +1,281 @@
+Hero	96	990
+Hero	96	328
+Hero	63	62
+Hero	34	0
+Hero	130	100%
+Hero	100	1:23
+Hero	97	-2.5
+Hero	30	–
+Hero	305	0123456789
+Display	150	WH-1000XM5
+Display	156	Pixel Buds Pro
+Display	61	QC45
+Display	114	Desk Cans
+Display	301	Everything In Its Right Place
+Display	114	Radiohead
+Display	114	Scanning…
+Display	205	94:DB:56:54:7C:F2
+Display	134	0123456789
+Display	135	Björk – Jóga
+Display	206	“Quoted” ‘n’ ×14 −3 ·
+Display	219	Rock ‘n’ Roll — Live…
+Display	61	LDAC
+Display	88	aptX HD
+Display	189	NOT CONNECTED
+Display	221	AVATAR To fjord, y/j
+Display	5	 
+Title	137	WH-1000XM5
+Title	141	Pixel Buds Pro
+Title	55	QC45
+Title	104	Desk Cans
+Title	276	Everything In Its Right Place
+Title	103	Radiohead
+Title	103	Scanning…
+Title	184	94:DB:56:54:7C:F2
+Title	123	0123456789
+Title	123	Björk – Jóga
+Title	194	“Quoted” ‘n’ ×14 −3 ·
+Title	203	Rock ‘n’ Roll — Live…
+Title	54	LDAC
+Title	79	aptX HD
+Title	170	NOT CONNECTED
+Title	200	AVATAR To fjord, y/j
+Title	5	 
+Heading	111	WH-1000XM5
+Heading	115	Pixel Buds Pro
+Heading	45	QC45
+Heading	83	Desk Cans
+Heading	222	Everything In Its Right Place
+Heading	82	Radiohead
+Heading	83	Scanning…
+Heading	150	94:DB:56:54:7C:F2
+Heading	98	0123456789
+Heading	100	Björk – Jóga
+Heading	154	“Quoted” ‘n’ ×14 −3 ·
+Heading	161	Rock ‘n’ Roll — Live…
+Heading	43	LDAC
+Heading	64	aptX HD
+Heading	137	NOT CONNECTED
+Heading	160	AVATAR To fjord, y/j
+Heading	4	 
+Row	102	WH-1000XM5
+Row	105	Pixel Buds Pro
+Row	42	QC45
+Row	78	Desk Cans
+Row	205	Everything In Its Right Place
+Row	77	Radiohead
+Row	78	Scanning…
+Row	142	94:DB:56:54:7C:F2
+Row	92	0123456789
+Row	92	Björk – Jóga
+Row	141	“Quoted” ‘n’ ×14 −3 ·
+Row	150	Rock ‘n’ Roll — Live…
+Row	42	LDAC
+Row	60	aptX HD
+Row	128	NOT CONNECTED
+Row	153	AVATAR To fjord, y/j
+Row	4	 
+RowLight	101	WH-1000XM5
+RowLight	105	Pixel Buds Pro
+RowLight	41	QC45
+RowLight	77	Desk Cans
+RowLight	201	Everything In Its Right Place
+RowLight	75	Radiohead
+RowLight	75	Scanning…
+RowLight	139	94:DB:56:54:7C:F2
+RowLight	88	0123456789
+RowLight	90	Björk – Jóga
+RowLight	139	“Quoted” ‘n’ ×14 −3 ·
+RowLight	147	Rock ‘n’ Roll — Live…
+RowLight	41	LDAC
+RowLight	59	aptX HD
+RowLight	128	NOT CONNECTED
+RowLight	145	AVATAR To fjord, y/j
+RowLight	4	 
+Body	93	WH-1000XM5
+Body	98	Pixel Buds Pro
+Body	38	QC45
+Body	72	Desk Cans
+Body	190	Everything In Its Right Place
+Body	72	Radiohead
+Body	71	Scanning…
+Body	126	94:DB:56:54:7C:F2
+Body	83	0123456789
+Body	85	Björk – Jóga
+Body	128	“Quoted” ‘n’ ×14 −3 ·
+Body	137	Rock ‘n’ Roll — Live…
+Body	38	LDAC
+Body	55	aptX HD
+Body	119	NOT CONNECTED
+Body	138	AVATAR To fjord, y/j
+Body	3	 
+Meta	87	WH-1000XM5
+Meta	91	Pixel Buds Pro
+Meta	35	QC45
+Meta	65	Desk Cans
+Meta	173	Everything In Its Right Place
+Meta	65	Radiohead
+Meta	66	Scanning…
+Meta	118	94:DB:56:54:7C:F2
+Meta	77	0123456789
+Meta	79	Björk – Jóga
+Meta	120	“Quoted” ‘n’ ×14 −3 ·
+Meta	128	Rock ‘n’ Roll — Live…
+Meta	35	LDAC
+Meta	49	aptX HD
+Meta	110	NOT CONNECTED
+Meta	126	AVATAR To fjord, y/j
+Meta	3	 
+MetaStrong	90	WH-1000XM5
+MetaStrong	93	Pixel Buds Pro
+MetaStrong	36	QC45
+MetaStrong	67	Desk Cans
+MetaStrong	183	Everything In Its Right Place
+MetaStrong	69	Radiohead
+MetaStrong	70	Scanning…
+MetaStrong	120	94:DB:56:54:7C:F2
+MetaStrong	79	0123456789
+MetaStrong	80	Björk – Jóga
+MetaStrong	125	“Quoted” ‘n’ ×14 −3 ·
+MetaStrong	133	Rock ‘n’ Roll — Live…
+MetaStrong	35	LDAC
+MetaStrong	52	aptX HD
+MetaStrong	112	NOT CONNECTED
+MetaStrong	130	AVATAR To fjord, y/j
+MetaStrong	3	 
+Small	82	WH-1000XM5
+Small	82	Pixel Buds Pro
+Small	34	QC45
+Small	60	Desk Cans
+Small	160	Everything In Its Right Place
+Small	60	Radiohead
+Small	60	Scanning…
+Small	112	94:DB:56:54:7C:F2
+Small	72	0123456789
+Small	71	Björk – Jóga
+Small	113	“Quoted” ‘n’ ×14 −3 ·
+Small	117	Rock ‘n’ Roll — Live…
+Small	32	LDAC
+Small	47	aptX HD
+Small	102	NOT CONNECTED
+Small	116	AVATAR To fjord, y/j
+Small	3	 
+Caption	73	WH-1000XM5
+Caption	76	Pixel Buds Pro
+Caption	30	QC45
+Caption	57	Desk Cans
+Caption	151	Everything In Its Right Place
+Caption	55	Radiohead
+Caption	57	Scanning…
+Caption	101	94:DB:56:54:7C:F2
+Caption	66	0123456789
+Caption	67	Björk – Jóga
+Caption	101	“Quoted” ‘n’ ×14 −3 ·
+Caption	106	Rock ‘n’ Roll — Live…
+Caption	30	LDAC
+Caption	44	aptX HD
+Caption	93	NOT CONNECTED
+Caption	107	AVATAR To fjord, y/j
+Caption	3	 
+Label	88	WH-1000XM5
+Label	95	Pixel Buds Pro
+Label	34	QC45
+Label	68	Desk Cans
+Label	188	Everything In Its Right Place
+Label	68	Radiohead
+Label	67	Scanning…
+Label	120	94:DB:56:54:7C:F2
+Label	79	0123456789
+Label	83	Björk – Jóga
+Label	133	“Quoted” ‘n’ ×14 −3 ·
+Label	137	Rock ‘n’ Roll — Live…
+Label	34	LDAC
+Label	51	aptX HD
+Label	107	NOT CONNECTED
+Label	135	AVATAR To fjord, y/j
+Label	3	 
+Rail	67	WH-1000XM5
+Rail	70	Pixel Buds Pro
+Rail	26	QC45
+Rail	50	Desk Cans
+Rail	136	Everything In Its Right Place
+Rail	52	Radiohead
+Rail	52	Scanning…
+Rail	89	94:DB:56:54:7C:F2
+Rail	58	0123456789
+Rail	60	Björk – Jóga
+Rail	89	“Quoted” ‘n’ ×14 −3 ·
+Rail	98	Rock ‘n’ Roll — Live…
+Rail	27	LDAC
+Rail	38	aptX HD
+Rail	84	NOT CONNECTED
+Rail	98	AVATAR To fjord, y/j
+Rail	2	 
+Tag	72	WH-1000XM5
+Tag	76	Pixel Buds Pro
+Tag	29	QC45
+Tag	55	Desk Cans
+Tag	148	Everything In Its Right Place
+Tag	55	Radiohead
+Tag	56	Scanning…
+Tag	97	94:DB:56:54:7C:F2
+Tag	62	0123456789
+Tag	64	Björk – Jóga
+Tag	98	“Quoted” ‘n’ ×14 −3 ·
+Tag	107	Rock ‘n’ Roll — Live…
+Tag	28	LDAC
+Tag	41	aptX HD
+Tag	89	NOT CONNECTED
+Tag	105	AVATAR To fjord, y/j
+Tag	2	 
+Micro	68	WH-1000XM5
+Micro	74	Pixel Buds Pro
+Micro	28	QC45
+Micro	53	Desk Cans
+Micro	145	Everything In Its Right Place
+Micro	52	Radiohead
+Micro	52	Scanning…
+Micro	99	94:DB:56:54:7C:F2
+Micro	64	0123456789
+Micro	64	Björk – Jóga
+Micro	101	“Quoted” ‘n’ ×14 −3 ·
+Micro	103	Rock ‘n’ Roll — Live…
+Micro	26	LDAC
+Micro	40	aptX HD
+Micro	89	NOT CONNECTED
+Micro	103	AVATAR To fjord, y/j
+Micro	2	 
+Mono	60	WH-1000XM5
+Mono	84	Pixel Buds Pro
+Mono	24	QC45
+Mono	54	Desk Cans
+Mono	174	Everything In Its Right Place
+Mono	54	Radiohead
+Mono	54	Scanning…
+Mono	102	94:DB:56:54:7C:F2
+Mono	60	0123456789
+Mono	72	Björk – Jóga
+Mono	126	“Quoted” ‘n’ ×14 −3 ·
+Mono	126	Rock ‘n’ Roll — Live…
+Mono	24	LDAC
+Mono	42	aptX HD
+Mono	78	NOT CONNECTED
+Mono	120	AVATAR To fjord, y/j
+Mono	6	 
+MonoL	70	WH-1000XM5
+MonoL	98	Pixel Buds Pro
+MonoL	28	QC45
+MonoL	63	Desk Cans
+MonoL	203	Everything In Its Right Place
+MonoL	63	Radiohead
+MonoL	63	Scanning…
+MonoL	119	94:DB:56:54:7C:F2
+MonoL	70	0123456789
+MonoL	84	Björk – Jóga
+MonoL	147	“Quoted” ‘n’ ×14 −3 ·
+MonoL	147	Rock ‘n’ Roll — Live…
+MonoL	28	LDAC
+MonoL	49	aptX HD
+MonoL	91	NOT CONNECTED
+MonoL	140	AVATAR To fjord, y/j
+MonoL	7	 
