@@ -85,6 +85,7 @@ pub mod idle_view;
 pub mod list;
 pub mod menu;
 pub mod message;
+pub mod meter;
 pub mod navigator;
 pub mod paint;
 pub mod paint_key;

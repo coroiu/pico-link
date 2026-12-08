@@ -503,7 +503,14 @@ impl App {
     /// fold, so a future screen can rely on that convention rather than
     /// each one deciding for itself whether a redraw is warranted.
     pub fn on_volume_changed(&mut self, level: u8, muted: bool, source: VolumeSource) {
-        self.model.borrow_mut().volume = Some(VolumeState { level, muted, source });
+        {
+            let mut model = self.model.borrow_mut();
+            let volume = VolumeState { level, muted, source };
+            if model.volume.is_some_and(|old| old.percent() != volume.percent()) {
+                model.volume_stepped_at = Some(Instant::from_micros(self.now_us));
+            }
+            model.volume = Some(volume);
+        }
         self.mark_model_changed();
     }
 

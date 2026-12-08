@@ -337,6 +337,9 @@ pub struct BtModel {
     /// volume this most commonly reflects is a USB-side concept, not an
     /// A2DP-link-lifetime one. Populated by [`App::on_volume_changed`].
     pub volume: Option<VolumeState>,
+    /// When the displayed percentage last moved; Home shows the volume in
+    /// the number's place for a moment after it. Not set by the first reading.
+    pub volume_stepped_at: Option<Instant>,
     /// The connected headphones' battery level, 0..=100, or `None` when
     /// unknown (bead `pico-link-6cd0.4`, design `.planning/design/2026-12-07-
     /// headphone-battery.md`). One value: the lowest-earbud rule, if any, is

@@ -97,7 +97,7 @@ pub const FIXTURE_NAMES: [&str; 17] = [
     "15_track_playing",
     "16_track_paused",
     "17_track_hollow_no_pcm",
-    "18_track_hidden_by_muted_banner",
+    "18_track_while_muted",
     "19_track_with_fault_strip",
 ];
 

@@ -79,7 +79,7 @@ use crate::platform::Instant;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock};
+use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock, VOLUME_STEP_SHOWN_FOR};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
 use super::paint_key::PaintPlan;
@@ -392,6 +392,7 @@ impl HomeView {
         hero
         .with_track(track)
         .with_volume(hero_volume)
+        .with_volume_step(model.volume_stepped_at.map(|at| at + VOLUME_STEP_SHOWN_FOR))
         .with_battery(model.battery)
         // The Home fault strip (design `.planning/design/2026-09-07-home-
         // fault-strip.md`, bead `pico-link-9eq2.3.3`) -- a straight field
