@@ -10,7 +10,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 
 use super::*;
 use crate::render::art_field::{FIELD_L_MAX, FIELD_L_MAX_HOUSE};
-use crate::render::art_layer::{ArtPixels, ArtPlacement, KeepProfile};
+use crate::render::art_layer::{ArtPixels, ArtPlacement, KeepProfile, TileFrame};
 
 const H: u32 = 240;
 const SIDE: usize = 160;
@@ -170,7 +170,7 @@ fn with_art_the_compositor_matches_the_art_layer_and_keeps_ui_on_top() {
     let px = covers()[0].clone();
     let backdrop = Backdrop::cover(&art(&px), 1, w, H);
     let Ground::Field(field) = backdrop.ground() else { panic!("a field") };
-    let placement = ArtPlacement { x: 12, y: 12, w: SIDE as u32, h: SIDE as u32, keep: KeepProfile::Full };
+    let placement = ArtPlacement { x: 12, y: 12, w: SIDE as u32, h: SIDE as u32, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
     let layer = ArtLayer::new(placement, &art(&px)).unwrap();
     let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
 
@@ -280,4 +280,109 @@ fn the_backdrop_key_follows_the_ground_and_the_image() {
     assert_ne!(Backdrop::cover(&art(&px[0]), 1, 320, H).key(), Backdrop::cover(&art(&px[0]), 2, 320, H).key());
     assert_ne!(Backdrop::flat(Rgb565::new(1, 2, 2)).key(), Backdrop::flat(Rgb565::new(1, 2, 3)).key());
     assert_eq!(house.accent(), HOUSE_ACCENT);
+}
+
+/// Cover (banded and smooth scrim, full panel) and Split (square and framed
+/// tile), each with its image.
+fn art_scenes(w: u32) -> Vec<(&'static str, ArtPlacement, Vec<u8>)> {
+    let sized = |pw: u32, ph: u32| (0..pw * ph).flat_map(|i| [(i % pw) as u8, (i / pw) as u8, (i % 251) as u8]).collect::<Vec<u8>>();
+    let place = |x, y, pw, ph, keep| ArtPlacement { x, y, w: pw, h: ph, keep, frame: TileFrame::SQUARE };
+    let banded = place(0, 0, w, H, KeepProfile::Cover { dim: true, band_top: 156, top_band: true });
+    let smooth = place(0, 0, w, H, KeepProfile::Full).with_scrim(118..H, 930, [6, 6, 8]);
+    let tile = place(14, 14, 164, 164, KeepProfile::Full);
+    let mut magenta = sized(164, 164);
+    magenta.chunks_exact_mut(3).skip(500).take(2000).for_each(|p| p.copy_from_slice(&[255, 0, 255]));
+    vec![("banded cover", banded, sized(w, H)), ("smooth cover", smooth, sized(w, H)), ("square split", tile, magenta), ("framed split", tile.framed(TileFrame::SPLIT), sized(164, 164))]
+}
+
+fn sized_art(px: &[u8], p: ArtPlacement) -> IdleArt<'_> {
+    IdleArt { pixels: ArtPixels::Rgb888(px), w: p.w as u16, h: p.h as u16, generation: 1 }
+}
+
+fn pack(p: &[u8]) -> u16 {
+    (u16::from(p[0] >> 3) << 11) | (u16::from(p[1] >> 2) << 5) | u16::from(p[2] >> 3)
+}
+
+/// Whether (`x`, `y`) is a pixel the frame mixes: neither plain art nor ground.
+fn mixed(p: ArtPlacement, x: u32, y: u32) -> bool {
+    if p.frame == TileFrame::SQUARE || x < p.x || y < p.y || x >= p.x + p.w || y >= p.y + p.h {
+        return false;
+    }
+    let (lx, ly) = ((x - p.x) as i32, (y - p.y) as i32);
+    let outer = crate::render::paint::Shape::new(embedded_graphics::prelude::Size::new(p.w, p.h), p.frame.radius_16);
+    let covered = outer.coverage(lx, ly, None);
+    covered != 0 && (covered != 16 || outer.coverage(lx, ly, Some(&outer.inset(16))) != 0)
+}
+
+#[test]
+fn with_art_the_sampler_equals_compose_on_both_paths() {
+    for w in [240u32, 320] {
+        let backdrops = [Backdrop::cover(&art(&covers()[0]), 1, w, H), Backdrop::flat(Rgb565::new(3, 6, 4))];
+        for backdrop in &backdrops {
+            for (name, placement, px) in art_scenes(w) {
+                let layer = ArtLayer::new(placement, &sized_art(&px, placement)).unwrap();
+                let comp = Compositor { backdrop, art: Some(layer) };
+                // Mostly art keys, with lifts and UI pixels sprinkled in.
+                let before: Vec<u16> = ui(w).iter().enumerate().map(|(i, &v)| if i % 7 < 5 { KEY_FIELD } else { v }).collect();
+                for before in [vec![KEY_FIELD; before.len()], before] {
+                    let mut after = before.clone();
+                    comp.compose_565(&mut after, w, 0, H);
+                    let mut out = vec![0u8; before.len() * 3];
+                    assert_eq!(comp.compose_rows666(&before, w, 0, H, &mut out), out.len());
+                    for (n, ((&was, &now), p)) in before.iter().zip(&after).zip(out.chunks_exact(3)).enumerate() {
+                        let (x, y) = (n as u32 % w, n as u32 / w);
+                        assert_eq!(comp.sample565(x, y, was), now, "{name} {w} at {x},{y} key {was:#06x}");
+                        assert!(!is_key(now), "{name} {w} at {x},{y}");
+                        // 666 is the same picture, one 565 step of dither off
+                        // at most; a framed pixel is the very same value.
+                        let q = pack(p);
+                        if was == KEY_FIELD && mixed(placement, x, y) {
+                            assert_eq!(q, now, "{name} {w} framed at {x},{y}");
+                        }
+                        let step = |s: u16, m: u16| i32::from((q >> s) & m) - i32::from((now >> s) & m);
+                        // Blue's low bit moves when a value is unkeyed.
+                        assert!(step(11, 31).abs() <= 1 && step(5, 63).abs() <= 1 && step(0, 31).abs() <= 2, "{name} {w} at {x},{y}: {q:#06x} {now:#06x}");
+                    }
+                    // A partial repaint is the same rows of a full one.
+                    let mut band = before.clone();
+                    comp.compose_565(&mut band, w, 13, 19);
+                    let rows = (13 * w) as usize..(19 * w) as usize;
+                    assert_eq!(band[rows.clone()], after[rows.clone()], "{name}");
+                    let mut part = vec![0u8; rows.len() * 3];
+                    assert_eq!(comp.compose_rows666(&before, w, 13, 6, &mut part), part.len());
+                    assert_eq!(part, out[rows.start * 3..rows.end * 3], "{name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_framed_tile_rounds_its_corners_and_draws_its_ring() {
+    let w = 320;
+    let backdrop = Backdrop::house(w, H);
+    let Ground::Field(field) = backdrop.ground() else { panic!("a field") };
+    let white = vec![0x40u8; 164 * 164 * 3];
+    let square = ArtPlacement { x: 14, y: 14, w: 164, h: 164, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
+    let compose = |placement| {
+        let layer = ArtLayer::new(placement, &sized_art(&white, placement)).unwrap();
+        let mut fb = vec![KEY_FIELD; (w * H) as usize];
+        Compositor { backdrop: &backdrop, art: Some(layer) }.compose_565(&mut fb, w, 0, H);
+        // The layer's own overwrite path draws the same frame.
+        let mut direct = vec![KEY_FIELD; fb.len()];
+        layer.with_backdrop(Some(field)).compose_565(&mut direct, w, 0, H);
+        assert_eq!(direct, fb);
+        fb
+    };
+    let (plain, framed) = (compose(square), compose(square.framed(TileFrame::SPLIT)));
+    let ground = Compositor { backdrop: &backdrop, art: None };
+    let green = |v: u16| (v >> 5) & 0x3F;
+    for (x, y) in [(14, 14), (177, 14), (14, 177), (177, 177)] {
+        assert_eq!(framed[(y * w + x) as usize], ground.sample565(x, y, KEY_FIELD), "corner {x},{y}");
+    }
+    for x in 30..160 {
+        assert!(green(framed[(14 * w + x) as usize]) > green(plain[(14 * w + x) as usize]), "ring at {x}");
+        assert_eq!(framed[(15 * w + x) as usize], plain[(15 * w + x) as usize], "inside the ring at {x}");
+    }
+    assert_eq!(framed[(100 * w + 100) as usize], plain[(100 * w + 100) as usize]);
 }

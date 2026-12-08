@@ -15,6 +15,10 @@
 //! repaint reproduces the full-frame pixels bit for bit. Platform-free: the
 //! caller owns the output buffer and everything below it.
 //!
+//! A placement may frame the art ([`TileFrame`]: rounded corners and a hairline
+//! ring). Framed pixels are mixed with the ground and quantised to 565 on both
+//! outputs, so they agree bit for bit. Without a ground the art stays square.
+//!
 //! A layer may carry a backdrop ([`ArtField`]). Both outputs then also fill
 //! every [`ART_KEY`] pixel *outside* the art rect with the field: the UI layer
 //! says "background shows here", the compositor decides what that is.
@@ -22,10 +26,15 @@
 // Coordinates and colour channels: x, y, w, h, r, g, b are the clear names.
 #![allow(clippy::many_single_char_names)]
 
+use core::ops::Range;
+
+use embedded_graphics::prelude::Size;
+
 use super::art_field::ArtField;
-use super::backdrop::{is_key, unkey, GroundRef, KEY_FIELD};
+use super::backdrop::{is_key, unkey, GroundRef, Rgb8, KEY_FIELD};
 use super::idle_art::cover_keep;
 use super::idle_view::IdleArt;
+use super::paint::Shape;
 
 /// Framebuffer value meaning "the art layer shows here". Meaningful inside the
 /// art rect, and outside it when the layer has a backdrop. No theme colour may
@@ -103,7 +112,7 @@ impl ArtPixels<'_> {
     }
 }
 
-/// How much of the art's brightness a row keeps.
+/// How much of the art's brightness a banded row keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Keep {
     All,
@@ -132,15 +141,77 @@ pub(crate) enum KeepProfile {
     /// Cover: text band with soft edge; `dim` halves the art above it
     /// (paused). `top_band` darkens the status bar's rows the same way.
     Cover { dim: bool, band_top: u32, top_band: bool },
+    /// A smooth scrim: untouched above `top`, then fading linearly toward
+    /// `toward`, reaching `alpha` (of 256) on row `last` and below.
+    Ramp { top: u32, last: u32, alpha: u16, toward: Rgb8 },
 }
 
 impl KeepProfile {
-    fn keep(self, panel_y: u32) -> Keep {
+    /// What panel row `panel_y` of the art is multiplied and offset by.
+    fn shade(self, panel_y: u32) -> Shade {
+        let banded = |k: Keep| Shade::new(256 >> k.shift(), [0; 3]);
         match self {
-            Self::Full => Keep::All,
-            Self::Cover { dim, band_top, top_band } => cover_keep(panel_y, band_top, dim, top_band),
+            Self::Full => banded(Keep::All),
+            Self::Cover { dim, band_top, top_band } => banded(cover_keep(panel_y, band_top, dim, top_band)),
+            Self::Ramp { top, last, alpha, toward } => {
+                let span = last.saturating_sub(top).max(1);
+                let into = panel_y.saturating_sub(top).min(span);
+                let a = (u32::from(alpha).min(256) * into + span / 2) / span;
+                Shade::new(256 - a, toward)
+            }
         }
     }
+}
+
+/// One row's darkening: `keep` (0..=256) of the art, the rest a colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shade {
+    keep: u32,
+    add_r: u32,
+    add_g: u32,
+    add_b: u32,
+}
+
+impl Shade {
+    fn new(keep: u32, [r, g, b]: Rgb8) -> Self {
+        let rest = 256 - keep;
+        Self { keep, add_r: u32::from(r) * rest, add_g: u32::from(g) * rest, add_b: u32::from(b) * rest }
+    }
+
+    /// An 8-bit scale colour, shaded, at 11-bit precision. Exact for the
+    /// banded factors.
+    #[inline]
+    fn apply(self, [r, g, b]: [u32; 3]) -> [u32; 3] {
+        [(r * self.keep + self.add_r) >> 5, (g * self.keep + self.add_g) >> 5, (b * self.keep + self.add_b) >> 5]
+    }
+}
+
+/// How the art's rectangle is finished: corner radius (1/16 px) and a one-pixel
+/// white ring inside its edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileFrame {
+    pub radius_16: u16,
+    pub ring_alpha: u8,
+}
+
+impl TileFrame {
+    /// Plain square art.
+    pub const SQUARE: Self = Self { radius_16: 0, ring_alpha: 0 };
+    /// The Split tile: radius 6, white ring at 10%.
+    pub const SPLIT: Self = Self { radius_16: 6 * 16, ring_alpha: 26 };
+}
+
+/// Coverage samples of a fully covered pixel ([`Shape::coverage`]).
+const COVERED: u32 = 16;
+/// The ring's width in 1/16 px.
+const RING_16: i32 = 16;
+
+/// What a [`TileFrame`] does to one pixel of the art rect.
+enum Framed {
+    /// Outside the rounded corner: the ground shows.
+    Outside,
+    /// The 565 value of a partly covered or ringed pixel.
+    Edge(u16),
 }
 
 /// Where the art sits on the panel and how its rows are darkened. Holds no
@@ -152,9 +223,27 @@ pub struct ArtPlacement {
     pub(super) w: u32,
     pub(super) h: u32,
     pub(super) keep: KeepProfile,
+    pub(super) frame: TileFrame,
 }
 
 impl ArtPlacement {
+    /// The same placement finished with `frame`.
+    #[must_use]
+    pub const fn framed(mut self, frame: TileFrame) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    /// The same placement with its rows darkened by a smooth scrim instead:
+    /// from nothing at row `rows.start` to `permille` of `toward` on the last
+    /// row of `rows`.
+    #[must_use]
+    pub fn with_scrim(mut self, rows: Range<u32>, permille: u32, toward: Rgb8) -> Self {
+        let alpha = ((permille.min(1000) * 256 + 500) / 1000) as u16;
+        self.keep = KeepProfile::Ramp { top: rows.start, last: rows.end.saturating_sub(1), alpha, toward };
+        self
+    }
+
     /// First panel row of the art.
     #[must_use]
     pub const fn top(&self) -> u32 {
@@ -176,16 +265,9 @@ pub struct ArtLayer<'a> {
     backdrop: Option<&'a ArtField>,
 }
 
-/// Quantises one channel to `bits` bits after keeping `1 / 2^shift` of it. `q`
-/// is the channel on the 8-bit scale; the three extra fraction bits make the
-/// darkening exact for every `shift <= 3`. A value already on the output grid
-/// at `shift == 0` passes through unchanged for any threshold.
-#[inline]
-fn quantise(q: u32, shift: u32, bits: u32, threshold: u8) -> u32 {
-    quantise11(q << (3 - shift), bits, threshold)
-}
-
-/// [`quantise`] for a value already at 11-bit precision.
+/// Quantises one channel at 11-bit precision (8-bit value times 8) to `bits`
+/// bits. A value already on the output grid passes through unchanged for any
+/// threshold.
 #[inline]
 pub(super) fn quantise11(q: u32, bits: u32, threshold: u8) -> u32 {
     let frac = 11 - bits;
@@ -205,18 +287,17 @@ const fn widen5(v: u32) -> u32 {
     (v << 1) | (v >> 4)
 }
 
+/// An 11-bit colour dithered to 565. May equal a key: [`unkey`] it wherever the
+/// result can be read back as UI.
 #[inline]
-fn pack565(q: [u32; 3], shift: u32, threshold: u8) -> u16 {
-    let r = quantise(q[0], shift, 5, threshold);
-    let g = quantise(q[1], shift, 6, threshold);
-    let b = quantise(q[2], shift, 5, threshold);
-    ((r << 11) | (g << 5) | b) as u16
+fn pack565([r, g, b]: [u32; 3], threshold: u8) -> u16 {
+    ((quantise11(r, 5, threshold) << 11) | (quantise11(g, 6, threshold) << 5) | quantise11(b, 5, threshold)) as u16
 }
 
 #[inline]
-fn pack666(q: [u32; 3], shift: u32, threshold: u8, out: &mut [u8]) {
+fn pack666(q: [u32; 3], threshold: u8, out: &mut [u8]) {
     for (o, c) in out.iter_mut().zip(q) {
-        *o = (quantise(c, shift, 6, threshold) << 2) as u8;
+        *o = (quantise11(c, 6, threshold) << 2) as u8;
     }
 }
 
@@ -284,50 +365,143 @@ impl<'a> ArtLayer<'a> {
             let at = y as usize * w + p.x as usize;
             let Some(out) = fb.get_mut(at..at + aw) else { return };
             let src = (y - p.y) as usize * aw;
-            let shift = p.keep.keep(y).shift();
+            let shade = p.keep.shade(y);
             let thresholds = dither_row(y);
             let columns = out.iter_mut().zip(thresholds.iter().cycle().skip(p.x as usize % DITHER_SIDE));
             match self.pixels {
                 // Undarkened 565 art is already on the output grid.
-                ArtPixels::Rgb565(px) if shift == 0 => out.copy_from_slice(&px[src..src + aw]),
+                ArtPixels::Rgb565(px) if shade.keep == 256 => out.copy_from_slice(&px[src..src + aw]),
                 ArtPixels::Rgb565(px) => {
                     for ((o, &t), &s) in columns.zip(&px[src..src + aw]) {
                         let (r, g, b) = split565(s);
-                        *o = pack565([r << 3, g << 2, b << 3], shift, t);
+                        *o = pack565(shade.apply([r << 3, g << 2, b << 3]), t);
                     }
                 }
                 ArtPixels::Rgb888(px) => {
                     for ((o, &t), s) in columns.zip(px[3 * src..3 * (src + aw)].chunks_exact(3)) {
-                        *o = pack565([s[0].into(), s[1].into(), s[2].into()], shift, t);
+                        *o = pack565(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t);
                     }
                 }
+            }
+            let Some(ground) = self.backdrop.map(GroundRef::Field) else { continue };
+            for lx in self.edge_columns(y - p.y) {
+                let x = p.x + lx;
+                match self.framed(ground, x, y) {
+                    Some(Framed::Edge(v)) => out[lx as usize] = v,
+                    Some(Framed::Outside) => out[lx as usize] = ground.sample565(x, y, KEY_FIELD),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// Source pixel `i` on the 8-bit scale, as the 565 output reads it.
+    #[inline]
+    fn source(&self, i: usize) -> [u32; 3] {
+        match self.pixels {
+            ArtPixels::Rgb565(px) => {
+                let (r, g, b) = split565(px[i]);
+                [r << 3, g << 2, b << 3]
+            }
+            ArtPixels::Rgb888(px) => [px[3 * i].into(), px[3 * i + 1].into(), px[3 * i + 2].into()],
+        }
+    }
+
+    /// The columns (from the art's left edge) of art row `ly` that the frame
+    /// may touch.
+    fn edge_columns(&self, ly: u32) -> impl Iterator<Item = u32> {
+        let p = self.placement;
+        let corner = u32::from(p.frame.radius_16).div_ceil(16).clamp(1, (p.w / 2).max(1));
+        let (left, right) = if p.frame == TileFrame::SQUARE {
+            (0..0, 0..0)
+        } else if ly == 0 || ly + 1 == p.h {
+            (0..p.w, 0..0)
+        } else if ly < corner || ly + corner >= p.h {
+            (0..corner, p.w - corner..p.w)
+        } else {
+            (0..1, p.w - 1..p.w)
+        };
+        left.chain(right)
+    }
+
+    /// What the frame makes of panel pixel (`x`, `y`) inside the art rect;
+    /// `None` where it is plain art.
+    fn framed(&self, ground: GroundRef<'_>, x: u32, y: u32) -> Option<Framed> {
+        let p = self.placement;
+        if p.frame == TileFrame::SQUARE {
+            return None;
+        }
+        let (lx, ly) = (x - p.x, y - p.y);
+        let corner = u32::from(p.frame.radius_16).div_ceil(16);
+        let in_corner = (lx < corner || lx + corner >= p.w) && (ly < corner || ly + corner >= p.h);
+        if !(in_corner || lx == 0 || ly == 0 || lx + 1 == p.w || ly + 1 == p.h) {
+            return None;
+        }
+        let outer = Shape::new(Size::new(p.w, p.h), p.frame.radius_16);
+        let covered = outer.coverage(lx as i32, ly as i32, None);
+        if covered == 0 {
+            return Some(Framed::Outside);
+        }
+        let ring = if p.frame.ring_alpha == 0 { 0 } else { outer.coverage(lx as i32, ly as i32, Some(&outer.inset(RING_16))) };
+        if covered == COVERED && ring == 0 {
+            return None;
+        }
+        let art = p.keep.shade(y).apply(self.source((ly * p.w + lx) as usize));
+        let behind = ground.q11_at(x, y);
+        let (full, white) = (u32::from(u8::MAX) * COVERED, u32::from(u8::MAX) << 3);
+        let lit = u32::from(p.frame.ring_alpha) * ring;
+        let mixed = core::array::from_fn(|c| {
+            let base = (behind[c] * (COVERED - covered) + art[c] * covered + COVERED / 2) / COVERED;
+            (base * (full - lit) + white * lit + full / 2) / full
+        });
+        Some(Framed::Edge(unkey(pack565(mixed, dither_row(y)[x as usize % DITHER_SIDE]))))
+    }
+
+    /// The 565 value [`Self::compose_keys565`] writes for an [`ART_KEY`] pixel
+    /// at (`x`, `y`); `None` where the ground shows instead.
+    #[inline]
+    pub(super) fn sample565(&self, ground: GroundRef<'_>, x: u32, y: u32) -> Option<u16> {
+        let p = self.placement;
+        if x < p.x || x >= p.x + p.w || y < p.y || y >= p.y + p.h {
+            return None;
+        }
+        match self.framed(ground, x, y) {
+            Some(Framed::Outside) => None,
+            Some(Framed::Edge(v)) => Some(v),
+            None => {
+                let i = ((y - p.y) * p.w + (x - p.x)) as usize;
+                Some(unkey(pack565(p.keep.shade(y).apply(self.source(i)), dither_row(y)[x as usize % DITHER_SIDE])))
             }
         }
     }
 
     /// Writes the art into the [`ART_KEY`] pixels of `row` (the whole panel
     /// row `y`) that lie inside the art rect.
-    pub(super) fn compose_keys565(&self, y: u32, row: &mut [u16]) {
+    pub(super) fn compose_keys565(&self, ground: GroundRef<'_>, y: u32, row: &mut [u16]) {
         let (a, b) = self.tile_columns(y, row.len() as u32);
         if a == b {
             return;
         }
         let p = self.placement;
         let src = (y - p.y) as usize * p.w as usize;
-        let shift = p.keep.keep(y).shift();
-        let thresholds = dither_row(y);
-        for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
-            if *o != ART_KEY {
+        // The frame first: what it writes is no longer a key.
+        for lx in self.edge_columns(y - p.y) {
+            let x = p.x + lx;
+            if row[x as usize] != ART_KEY {
                 continue;
             }
-            let q = match self.pixels {
-                ArtPixels::Rgb565(px) => {
-                    let (r, g, b) = split565(px[src + i]);
-                    [r << 3, g << 2, b << 3]
-                }
-                ArtPixels::Rgb888(px) => core::array::from_fn(|c| u32::from(px[3 * (src + i) + c])),
-            };
-            *o = unkey(pack565(q, shift, thresholds[(a as usize + i) % DITHER_SIDE]));
+            match self.framed(ground, x, y) {
+                Some(Framed::Edge(v)) => row[x as usize] = v,
+                Some(Framed::Outside) => row[x as usize] = ground.sample565(x, y, ART_KEY),
+                None => {}
+            }
+        }
+        let shade = p.keep.shade(y);
+        let thresholds = dither_row(y);
+        for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
+            if *o == ART_KEY {
+                *o = unkey(pack565(shade.apply(self.source(src + i)), thresholds[(a as usize + i) % DITHER_SIDE]));
+            }
         }
     }
 
@@ -343,7 +517,7 @@ impl<'a> ArtLayer<'a> {
 
     /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
     /// the art rect.
-    fn keys_to_art666(&self, y: u32, ui: &[u16], out: &mut [u8]) {
+    fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
         let p = self.placement;
         let (a, b) = self.tile_columns(y, ui.len() as u32);
         if a == b {
@@ -351,7 +525,7 @@ impl<'a> ArtLayer<'a> {
         }
         let (x, aw) = (p.x as usize, p.w as usize);
         let art_at = (y - p.y) as usize * aw;
-        let shift = p.keep.keep(y).shift();
+        let shade = p.keep.shade(y);
         let thresholds = dither_row(y);
         let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
         match self.pixels {
@@ -359,16 +533,30 @@ impl<'a> ArtLayer<'a> {
                 for (((&u, o), &t), &s) in columns.zip(&px[art_at..art_at + aw]) {
                     if u == ART_KEY {
                         let (r, g, b) = split565(s);
-                        pack666([widen5(r) << 2, g << 2, widen5(b) << 2], shift, t, o);
+                        pack666(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), t, o);
                     }
                 }
             }
             ArtPixels::Rgb888(px) => {
                 for (((&u, o), &t), s) in columns.zip(px[3 * art_at..3 * (art_at + aw)].chunks_exact(3)) {
                     if u == ART_KEY {
-                        pack666([s[0].into(), s[1].into(), s[2].into()], shift, t, o);
+                        pack666(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t, o);
                     }
                 }
+            }
+        }
+        // The frame overwrites its pixels, at 565 precision where mixed.
+        let Some(ground) = ground else { return };
+        for lx in self.edge_columns(y - p.y) {
+            let col = p.x + lx;
+            let at = col as usize;
+            if ui[at] != ART_KEY {
+                continue;
+            }
+            match self.framed(ground, col, y) {
+                Some(Framed::Edge(v)) => expand666(v, &mut out[3 * at..3 * at + 3]),
+                Some(Framed::Outside) => ground.resolve666(y, col, col + 1, ui, out),
+                None => {}
             }
         }
     }
@@ -406,7 +594,7 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
             }
         }
         if let Some(art) = art {
-            art.keys_to_art666(y, ui, out);
+            art.keys_to_art666(ground, y, ui, out);
         }
     }
     len * 3
@@ -424,7 +612,7 @@ mod tests {
     const N: usize = (W * H) as usize;
 
     fn cover(dim: bool) -> ArtPlacement {
-        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP, top_band: false } }
+        ArtPlacement { x: 0, y: 0, w: W, h: H, keep: KeepProfile::Cover { dim, band_top: super::super::idle_art::COVER_BAND_TOP, top_band: false }, frame: TileFrame::SQUARE }
     }
 
     fn layer(placement: ArtPlacement, pixels: ArtPixels<'_>) -> ArtLayer<'_> {
@@ -475,10 +663,10 @@ mod tests {
     fn a_value_on_the_output_grid_is_untouched_when_not_darkened() {
         for &t in &DITHER {
             for v in 0..32 {
-                assert_eq!(quantise(v << 3, 0, 5, t), v);
+                assert_eq!(quantise11((v << 3) << 3, 5, t), v);
             }
             for v in 0..64 {
-                assert_eq!(quantise(v << 2, 0, 6, t), v, "888 pre-dithered to 6 bits passes through");
+                assert_eq!(quantise11((v << 2) << 3, 6, t), v, "888 pre-dithered to 6 bits passes through");
             }
         }
     }
@@ -508,10 +696,24 @@ mod tests {
     #[test]
     fn keep_factors_follow_the_cover_rows() {
         let l = |dim| cover(dim).keep;
+        let kept = |p: KeepProfile, y| p.shade(y).keep;
         for (y, playing, paused) in [(0, Keep::All, Keep::Half), (155, Keep::All, Keep::Half), (156, Keep::Half, Keep::Half), (158, Keep::Half, Keep::Half), (159, Keep::Quarter, Keep::Quarter), (161, Keep::Quarter, Keep::Quarter), (162, Keep::Eighth, Keep::Eighth), (239, Keep::Eighth, Keep::Eighth)] {
-            assert_eq!((l(false).keep(y), l(true).keep(y)), (playing, paused), "row {y}");
+            let want = |k: Keep| 256 >> k.shift();
+            assert_eq!((kept(l(false), y), kept(l(true), y)), (want(playing), want(paused)), "row {y}");
         }
-        assert_eq!(KeepProfile::Full.keep(200), Keep::All);
+        assert_eq!(kept(KeepProfile::Full, 200), 256);
+    }
+
+    #[test]
+    fn the_scrim_falls_smoothly_from_nothing_to_its_target() {
+        let scrim = cover(false).with_scrim(118..240, 930, [6, 6, 8]).keep;
+        let keeps: Vec<u32> = (0..H).map(|y| scrim.shade(y).keep).collect();
+        assert!(keeps[..=118].iter().all(|&k| k == 256));
+        assert_eq!(keeps[239], 256 - 238);
+        assert!(keeps.windows(2).all(|w| w[0] >= w[1] && w[0] - w[1] <= 3), "{keeps:?}");
+        // Fully scrimmed white lands near the target colour, not black.
+        let q = Shade::new(0, [6, 6, 8]).apply([255; 3]);
+        assert_eq!(q, [6 << 3, 6 << 3, 8 << 3]);
     }
 
     /// Per-channel sums over one dither tile at the top-left of row 200.
@@ -568,7 +770,7 @@ mod tests {
 
     #[test]
     fn rows666_takes_art_at_the_key_and_ui_elsewhere() {
-        let placement = ArtPlacement { x: 12, y: 12, w: 160, h: 160, keep: KeepProfile::Full };
+        let placement = ArtPlacement { x: 12, y: 12, w: 160, h: 160, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
         let px5 = vec![0xFFFFu16; 160 * 160];
         let px8: Vec<u8> = [0x40u8, 0x80, 0xC0].repeat(160 * 160);
         let mut ui = vec![0x0841u16; N];

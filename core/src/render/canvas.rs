@@ -62,12 +62,12 @@ impl<'a> Canvas<'a> {
         f(&mut Canvas::new(fb, &comp))
     }
 
-    /// Fills `r` with the ground: the flat colour, or [`KEY_FIELD`] over a
-    /// field for the compositor to resolve.
+    /// Fills `r` with what lies behind the UI: the flat colour, or
+    /// [`KEY_FIELD`] over a field or art for the compositor to resolve.
     pub fn clear(&mut self, r: Rectangle) {
         let colour = match self.comp.backdrop.ground() {
-            Ground::Flat(c) => unkey(RawU16::from(*c).into_inner()),
-            Ground::Field(_) => KEY_FIELD,
+            Ground::Flat(c) if self.comp.art.is_none() => unkey(RawU16::from(*c).into_inner()),
+            _ => KEY_FIELD,
         };
         let Ok(()) = self.fill_solid(&r, Rgb565::from(RawU16::new(colour)));
     }

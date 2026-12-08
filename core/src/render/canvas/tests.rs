@@ -64,3 +64,36 @@ fn clear_writes_the_ground_inside_the_clip() {
     Canvas::new(&mut fb, &comp).with_clip(rect(0, 0, 4, 4), |c| c.clear(rect(0, 0, 16, 16)));
     assert_eq!(fb.as_raw_u16().iter().filter(|&&v| v == KEY_FIELD).count(), 16);
 }
+
+#[test]
+fn text_over_art_blends_as_it_would_over_the_composed_art() {
+    use crate::render::art_layer::{ArtLayer, ArtPixels, ArtPlacement, KeepProfile, TileFrame};
+    use crate::render::idle_view::IdleArt;
+    use crate::render::text::BlendTarget;
+
+    let px: Vec<u16> = (0..64 * 64u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 7) as u16).collect();
+    let placement = ArtPlacement { x: 0, y: 0, w: 64, h: 64, keep: KeepProfile::Full, frame: TileFrame::SQUARE }.with_scrim(20..64, 930, [6, 6, 8]);
+    let layer = ArtLayer::new(placement, &IdleArt { pixels: ArtPixels::Rgb565(&px), w: 64, h: 64, generation: 1 }).unwrap();
+    for backdrop in [Backdrop::house(64, 64), Backdrop::flat(palette::BACKGROUND)] {
+        let comp = Compositor { backdrop: &backdrop, art: Some(layer) };
+        let blend = |c: &mut Canvas<'_>| {
+            for y in 0..64 {
+                for x in 0..64 {
+                    c.blend(x, y, [0xF4, 0xF1, 0xEA], ((x + y) * 2) as u8);
+                }
+            }
+        };
+        let mut keyed = FrameBuffer565::new(64, 64);
+        let mut canvas = Canvas::new(&mut keyed, &comp);
+        canvas.clear(rect(0, 0, 64, 64));
+        assert!(canvas.fb.as_raw_u16().iter().all(|&v| v == KEY_FIELD), "clear keys the art");
+        blend(&mut canvas);
+        comp.compose_565(keyed.as_raw_u16_mut(), 64, 0, 64);
+
+        let mut composed = FrameBuffer565::new(64, 64);
+        composed.as_raw_u16_mut().fill(KEY_FIELD);
+        comp.compose_565(composed.as_raw_u16_mut(), 64, 0, 64);
+        blend(&mut Canvas::new(&mut composed, &comp));
+        assert_eq!(keyed.as_raw_u16(), composed.as_raw_u16());
+    }
+}

@@ -61,7 +61,7 @@ fn contrast(a: f64, b: f64) -> f64 {
 fn brightest_shown(field: &ArtField, side: u32, px: &[u8], w: u32) -> (f64, f64) {
     // A tile placed below the panel: every pixel on it is field.
     let layer = ArtLayer::new(
-        ArtPlacement { x: 0, y: H, w: side, h: side, keep: crate::render::art_layer::KeepProfile::Full },
+        ArtPlacement { x: 0, y: H, w: side, h: side, keep: crate::render::art_layer::KeepProfile::Full, frame: crate::render::art_layer::TileFrame::SQUARE },
         &art888(px, side),
     )
     .unwrap()
