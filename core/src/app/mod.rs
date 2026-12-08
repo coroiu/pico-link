@@ -22,7 +22,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::audio::{AbrFloor, CushionPolicy};
-use crate::dsp::{import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
+use crate::dsp::{MicBoost, import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
 use crate::render::ListItemKey;
 
 /// What can go wrong dispatching one `EQ BEGIN`/`EQ <line>`/`EQ END`
@@ -85,6 +85,8 @@ mod radio_fixtures;
 mod telemetry_fixtures;
 mod ui_state;
 mod voice;
+#[cfg(test)]
+mod mic_boost_tests;
 #[cfg(test)]
 mod voice_tests;
 
@@ -804,6 +806,30 @@ impl App {
             Some(preset) => Program::from_preset(preset, fs_hz),
             None => Program::off(fs_hz),
         }
+    }
+
+    /// The mic boost in force, resolved in [`Self::dsp_program`]'s order
+    /// (editor preview, host preview, the connected device's assignment)
+    /// except that bypass is ignored: X-bypass compares playback only. The
+    /// debug override yields Off.
+    #[must_use]
+    pub fn mic_boost(&self) -> MicBoost {
+        if self.debug_dsp_override.is_some() {
+            return MicBoost::Off;
+        }
+        if let Some((_id, draft, _bypassed)) = self.editor_preview.borrow().as_ref() {
+            return draft.mic_boost;
+        }
+        if let Some((_id, draft, _bypassed)) = self.host_preview.as_ref() {
+            return draft.mic_boost;
+        }
+        let model = self.model.borrow();
+        let presets = self.presets.borrow();
+        model
+            .connected_addr
+            .and_then(|addr| model.paired.iter().find(|d| d.addr == addr))
+            .and_then(|device| presets.resolve(device.preset_id))
+            .map_or(MicBoost::Off, |preset| preset.mic_boost)
     }
 
     /// Encodes the page-0 Home telemetry snapshot for the web companion's

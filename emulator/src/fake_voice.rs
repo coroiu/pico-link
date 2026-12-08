@@ -84,6 +84,6 @@ impl FakeVoice {
         self.ticks = self.ticks.wrapping_add(1);
         let wobble = u8::try_from(self.ticks % 12).unwrap_or(0) * 8;
         app.handle_event(Event::LevelsChanged { peak_l: 90 + wobble, peak_r: 70 + wobble, rms_l: 40, rms_r: 40 });
-        app.handle_event(Event::MicLevelChanged { peak: 20 + wobble });
+        app.handle_event(Event::MicLevelChanged { peak: 20 + wobble, limiting: false });
     }
 }

@@ -514,9 +514,13 @@ fn format_band_value(band: &Band, degrade: BandRowDegrade) -> String {
 /// NAME row -- design sec 4: "the canned cycle would destroy a
 /// computer-chosen name; rename = re-import."
 fn locked_editor_rows(state: &EditorState) -> Vec<FieldRow> {
-    let mut rows = vec![
-        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
-    ];
+    // A foreign preset (a blob this build cannot represent) is read-only
+    // throughout.
+    let mut rows = vec![if state.draft.foreign {
+        FieldRow::readonly("CROSSFEED").with_value(crossfeed_word(state.draft.crossfeed), palette::TEXT_SECONDARY).with_key(ROW_CROSSFEED)
+    } else {
+        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED)
+    }];
 
     let preamp_cdb = match state.draft.preamp {
         Preamp::Explicit(v) => v,
@@ -559,6 +563,9 @@ fn editor_rows(state: &EditorState) -> Vec<FieldRow> {
 /// value change -- it only changes which band's FREQ/GAIN/Q are on
 /// screen (design sec 4.2: "Changing BAND does not move focus").
 fn apply_step(state: &mut EditorState, key: ListItemKey, dir: Step, other_names: &[String]) -> bool {
+    if state.draft.foreign {
+        return false;
+    }
     if key == ROW_CROSSFEED {
         let new = step_crossfeed(state.draft.crossfeed, dir);
         if new == state.draft.crossfeed {

@@ -131,6 +131,8 @@ fn status_from_import_error(seq: u8, op: u8, err: ImportError) -> HostOpStatus {
                 PresetBlobError::TooManyBands { .. } => OpError::BandCount,
                 PresetBlobError::ReservedBandKind { .. } => OpError::ReservedBandKind,
                 PresetBlobError::InvalidNameUtf8 => OpError::NameInvalid,
+                PresetBlobError::MicBoostOutOfRange { .. } => OpError::GainRange,
+                PresetBlobError::PreampOutOfRange { .. } => OpError::PreampRange,
             };
             rejected_at(seq, op, e, SECTION_EFFECTS, index, 0, 0.0)
         }
