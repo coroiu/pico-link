@@ -440,6 +440,10 @@ pub enum Event {
     /// [`Command::ForgetDevice`]'s doc comment). The other of the two
     /// events allowed to mutate [`BtModel::paired`].
     PairedDeviceForgotten { addr: DeviceAddr },
+    /// `addr`'s flash record says it has negotiated LDAC at least once.
+    /// Follows that device's [`Event::PairedDeviceUpserted`]; see
+    /// [`BtModel::ldac_seen`].
+    LdacSeen { addr: DeviceAddr },
     /// The flash store refused a save because every slot already held a
     /// *different* address ("must never silently evict"). Carries no
     /// payload -- there is nothing more specific to report than "full".

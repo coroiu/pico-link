@@ -155,7 +155,7 @@ uint8_t pl_persist_boot_device_count(void);
 // pico-link-ryw.6, same reasoning: 0 or an id the preset store no longer
 // holds both mean Off, resolved by `core`, never by this module (design
 // `.planning/design/2026-09-25-dsp-effects-stage.md` sec 2.3).
-void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id);
+void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id, bool *out_ldac_seen);
 
 // Stages `addr` (and, optionally, `name`/`name_len`) to be persisted as the
 // last-used device -- called from bt.c's PL_COMMAND_TAG_PERSIST_DEVICE
@@ -423,7 +423,10 @@ void pl_persist_execute_pending_brightness_write(void);
 // PlEventTag::PairedDeviceUpserted; on STORE_FULL, pushes
 // PlEventTag::PairedStoreFull -- see pl_persist_do_write's doc comment in
 // persist.c.
-pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6]);
+//
+// `ldac_negotiated` sets the record's persisted seen-LDAC bit; false leaves
+// the bit as it was.
+pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6], bool ldac_negotiated);
 
 // Forgets a remembered device (bead pico-link-4vb.6 / T1, design section 6's
 // "Forget" bullet): deletes its PL:D:<slot> tag AND its BTstack link key

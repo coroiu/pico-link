@@ -36,6 +36,7 @@ impl App {
             Event::StoreLoaded { status } => self.on_store_loaded(status),
             Event::PairedDeviceUpserted(device) => self.on_paired_device_upserted(device),
             Event::PairedDeviceForgotten { addr } => self.on_paired_device_forgotten(addr),
+            Event::LdacSeen { addr } => self.on_ldac_seen(addr),
             Event::PairedStoreFull => self.on_paired_store_full(),
             Event::LevelsChanged { peak_l, peak_r, rms_l, rms_r } => self.on_levels_changed(peak_l, peak_r, rms_l, rms_r),
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
@@ -307,7 +308,20 @@ impl App {
     /// the other of the two writers. A no-op if `addr` isn't currently
     /// known (e.g. a stray/duplicate echo).
     fn on_paired_device_forgotten(&mut self, addr: DeviceAddr) {
-        self.model.borrow_mut().paired.retain(|d| d.addr != addr);
+        {
+            let mut model = self.model.borrow_mut();
+            model.paired.retain(|d| d.addr != addr);
+            model.ldac_seen.retain(|a| *a != addr);
+        }
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::LdacSeen`] into [`BtModel::ldac_seen`].
+    fn on_ldac_seen(&mut self, addr: DeviceAddr) {
+        if self.model.borrow().ldac_seen.contains(&addr) {
+            return;
+        }
+        self.model.borrow_mut().ldac_seen.push(addr);
         self.mark_model_changed();
     }
 

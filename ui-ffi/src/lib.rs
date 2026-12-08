@@ -2077,6 +2077,12 @@ pub struct PlPairedDeviceUpsertedPayload {
     /// A `bonded` field would read zero as "keyless" and silently turn every
     /// existing device into `Needs pairing` until the C side learns to set it.
     pub keyless: u8,
+    /// Non-zero = this device has negotiated LDAC at least once
+    /// (`pl_persist_device_record_t::flags` bit 0). Becomes
+    /// [`Event::LdacSeen`] after the upsert. Appended, purely additive, no
+    /// [`PL_EVENT_ABI_VERSION`] bump: zero means "not seen". Never clears
+    /// the bit; only Forget does.
+    pub ldac_seen: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PairedDeviceForgotten`
@@ -3156,7 +3162,20 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             Event::PresetStoreLoaded { count: payload.count, status: status.into(), next_id: payload.next_id }
         }
     };
+    // One C event, two core events: the seen-LDAC bit rides on the upsert
+    // rather than taking a second slot per device in C's boot-replay ring.
+    let ldac_seen_addr = match &core_event {
+        // SAFETY: a `PairedDeviceUpserted` core event is only built from the
+        // `paired_device_upserted` arm of the union.
+        Event::PairedDeviceUpserted(device) if unsafe { event.payload.paired_device_upserted.ldac_seen } != 0 => {
+            Some(device.addr)
+        }
+        _ => None,
+    };
     ui.app.handle_event(core_event);
+    if let Some(addr) = ldac_seen_addr {
+        ui.app.handle_event(Event::LdacSeen { addr });
+    }
 }
 
 /// Static wake-eligibility table (design §7.5: "Only `Audible` keys with
@@ -5996,14 +6015,14 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 },
             },
         };
         let upsert_new = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 },
             },
         };
         let store_loaded = PlEvent {
@@ -6074,7 +6093,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 } },
         };
         let forget = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -6116,7 +6135,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless, ldac_seen: 0 },
             },
         };
         unsafe {
@@ -6128,6 +6147,26 @@ mod tests {
                 assert!(model.paired.iter().find(|d| d.addr == [1; 6]).unwrap().bonded);
                 assert!(!model.paired.iter().find(|d| d.addr == [2; 6]).unwrap().bonded);
             }
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_push_event_folds_the_ldac_seen_byte_and_a_later_zero_does_not_clear_it() {
+        let ui = new_ui();
+        let mk = |ldac_seen: u8| PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload {
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: [1; 6], name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, mk(0));
+            assert!((*ui).app.model().ldac_seen.is_empty());
+            pl_ui_push_event(ui, mk(1));
+            pl_ui_push_event(ui, mk(0));
+            assert_eq!((*ui).app.model().ldac_seen, [[1u8; 6]]);
             pl_ui_destroy(ui);
         }
     }
@@ -6343,7 +6382,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0 } },
         };
         let up = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -7210,7 +7249,7 @@ mod tests {
                             mru_seq: 1,
                             ldac_quality: 0,
                             preset_id: 7,
-                            keyless: 0,
+                            keyless: 0, ldac_seen: 0,
                         },
                     },
                 },

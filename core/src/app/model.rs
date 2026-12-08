@@ -276,6 +276,11 @@ pub struct BtModel {
     /// yet, and their flash bytes are already reserved; adding model
     /// fields nobody reads would be gold-plating.
     pub paired: Vec<PairedDevice>,
+    /// Paired devices that have negotiated LDAC at least once (persisted by
+    /// C, cleared only by Forget). A capability observation that gates the
+    /// disconnected device page's `QUALITY` row and is **never rendered**.
+    /// Written by [`Event::LdacSeen`]/[`Event::PairedDeviceForgotten`].
+    pub ldac_seen: Vec<DeviceAddr>,
     /// Which [`PairedDevice::addr`] (if any) the live A2DP link is
     /// currently connected to -- lets the Devices screen pin that device
     /// at the top. Set by [`App::on_connect_succeeded`] and cleared by

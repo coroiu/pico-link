@@ -99,11 +99,16 @@ typedef struct __attribute__((packed)) {
     uint8_t codec_id;
     uint8_t ldac_quality;
     uint8_t volume;
-    uint8_t flags;
+    uint8_t flags; // PL_PERSIST_DEVICE_FLAG_*
     uint32_t mru_seq;
     uint16_t preset_id;
     uint16_t crc16;
 } pl_persist_device_record_t;
+
+// flags bit 0: this device has negotiated LDAC at least once. Set by a
+// pairing/reconnect write, never cleared (Forget deletes the whole record).
+// Every record written before it existed has flags == 0, so no schema bump.
+#define PL_PERSIST_DEVICE_FLAG_LDAC_SEEN 0x01u
 
 // Bead pico-link-qivj.5 (S11): PL:S:0, the global display-settings record.
 // Self-versioned SEPARATELY from PL_PERSIST_SCHEMA_VERSION (the device/
@@ -358,6 +363,7 @@ typedef struct {
     // never just a boot-time snapshot" discipline as codec_id/ldac_quality
     // above.
     uint16_t preset_id;
+    bool ldac_seen; // PL_PERSIST_DEVICE_FLAG_LDAC_SEEN
 } pl_persist_slot_t;
 static pl_persist_slot_t s_slots[PL_PERSIST_DEVICE_SLOTS];
 
@@ -402,6 +408,9 @@ static uint8_t s_pending_addr[6];
 // uses for its own name/name_len parameters.
 static uint8_t s_pending_name[32];
 static uint8_t s_pending_name_len;
+// Sticky for the staged address: a later request for the same device (core's
+// PersistDevice, which knows nothing about codecs) must not drop it.
+static bool s_pending_ldac_seen;
 static uint64_t s_pending_since_us;
 static uint64_t s_last_write_us;
 static bool s_have_last_write;
@@ -797,6 +806,7 @@ void pl_persist_init(void) {
         sl->codec_id = rec.codec_id;
         sl->ldac_quality = rec.ldac_quality;
         sl->preset_id = rec.preset_id;
+        sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
         any_loaded = true;
         if (rec.mru_seq > max_mru_seq) {
             max_mru_seq = rec.mru_seq;
@@ -910,7 +920,7 @@ uint8_t pl_persist_boot_device_count(void) {
     return count;
 }
 
-void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id) {
+void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id, bool *out_ldac_seen) {
     uint8_t seen = 0;
     for (uint8_t i = 0; i < PL_PERSIST_DEVICE_SLOTS; i++) {
         if (!s_slots[i].occupied) {
@@ -923,6 +933,7 @@ void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_n
             *out_mru_seq = s_slots[i].mru_seq;
             *out_ldac_quality = s_slots[i].ldac_quality;
             *out_preset_id = s_slots[i].preset_id;
+            *out_ldac_seen = s_slots[i].ldac_seen;
             return;
         }
         seen++;
@@ -933,6 +944,7 @@ void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_n
     *out_mru_seq = 0;
     *out_ldac_quality = 0;
     *out_preset_id = 0;
+    *out_ldac_seen = false;
 }
 
 // Bead pico-link-ryw.6, design sec 2.2: same "computed live from the slot
@@ -989,6 +1001,9 @@ pl_persist_status_t pl_persist_preset_boot_status(void) {
 // tiny (plain memory writes only, no flash access) per that idiom.
 void pl_persist_request_save_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len) {
     uint32_t irq_state = save_and_disable_interrupts();
+    if (!s_pending || memcmp(s_pending_addr, addr, 6) != 0) {
+        s_pending_ldac_seen = false;
+    }
     memcpy(s_pending_addr, addr, 6);
     if (name != NULL && name_len > 0) {
         uint8_t copy_len = name_len > (uint8_t)sizeof(s_pending_name) ? (uint8_t)sizeof(s_pending_name) : name_len;
@@ -1094,6 +1109,8 @@ typedef struct {
     // pinned-but-unconnected device the boot auto-reconnect target
     // (core::paired.iter().max_by_key(|d| d.mru_seq)).
     bool bump_mru;
+    // true sets PL_PERSIST_DEVICE_FLAG_LDAC_SEEN; false leaves it as read.
+    bool ldac_seen;
     // true (pl_persist_do_write): the original find-existing-slot else
     // first-free-slot else refuse policy (design section 6, NO eviction).
     // false (the field-masked device-settings write): never claim a fresh
@@ -1196,8 +1213,11 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     // else: leave rec.mru_seq exactly as read -- design finding 1.3, a
     // settings write is not a use.
 
-    // volume/flags: untouched -- no caller populates them yet (Tier 2,
-    // design section 2 point 5). Rides through RMW unchanged.
+    if (fields->ldac_seen) {
+        rec.flags |= PL_PERSIST_DEVICE_FLAG_LDAC_SEEN;
+    }
+    // volume: untouched -- no caller populates it yet (Tier 2, design
+    // section 2 point 5). Rides through RMW unchanged.
     rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_device_record_t, crc16));
 
     s_tlv_impl->store_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, (uint8_t)slot), (const uint8_t *)&rec, sizeof(rec));
@@ -1216,14 +1236,15 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     sl->codec_id = rec.codec_id;
     sl->ldac_quality = rec.ldac_quality;
     sl->preset_id = rec.preset_id;
+    sl->ldac_seen = (rec.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
 
     s_last_write_us = time_us_64();
     s_have_last_write = true;
     pl_log(
         "persist: wrote device record slot=%d %02x:%02x:%02x:%02x:%02x:%02x (mru_seq=%lu, name_len=%u, codec_id=%u, "
-        "ldac_quality=%u, preset_id=%u)\r\n",
+        "ldac_quality=%u, preset_id=%u, flags=0x%02x)\r\n",
         slot, rec.addr[0], rec.addr[1], rec.addr[2], rec.addr[3], rec.addr[4], rec.addr[5], (unsigned long)rec.mru_seq, rec.name_len,
-        rec.codec_id, rec.ldac_quality, rec.preset_id
+        rec.codec_id, rec.ldac_quality, rec.preset_id, rec.flags
     );
     // Bead pico-link-4vb.7 (T3), widened by pico-link-ryw.6: echo the write
     // that actually landed -- design section 3's single-writer rule ("no
@@ -1231,7 +1252,7 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     // PlEventTag::PairedDeviceUpserted is pushed for a save
     // (pl_persist_do_write and the field-masked device-settings write both
     // funnel through this one function).
-    pl_bt_push_paired_device_upserted(rec.addr, rec.name, rec.name_len, rec.mru_seq, rec.ldac_quality, rec.preset_id);
+    pl_bt_push_paired_device_upserted(rec.addr, rec.name, rec.name_len, rec.mru_seq, rec.ldac_quality, rec.preset_id, sl->ldac_seen);
     *out_result = PL_PERSIST_WRITE_OK;
     return true;
 }
@@ -1248,7 +1269,7 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
 // means "this caller has no name to contribute, leave whatever is already
 // stored" (pl_persist_save_device_now supplies a real name from bt.c's
 // in-flight connect-target cache).
-static pl_persist_write_result_t pl_persist_do_write(const uint8_t addr[6], const uint8_t *name, uint8_t name_len) {
+static pl_persist_write_result_t pl_persist_do_write(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, bool ldac_seen) {
     pl_persist_rmw_fields_t fields = {
         .name = name,
         .name_len = name_len,
@@ -1257,6 +1278,7 @@ static pl_persist_write_result_t pl_persist_do_write(const uint8_t addr[6], cons
         .ldac_quality = 0,
         .preset_id = 0,
         .bump_mru = true,
+        .ldac_seen = ldac_seen,
         .allow_create_slot = true,
     };
     pl_persist_write_result_t result = PL_PERSIST_WRITE_OK;
@@ -1282,6 +1304,7 @@ static bool pl_persist_write_device_settings(const uint8_t addr[6], uint8_t fiel
         .ldac_quality = ldac_quality,
         .preset_id = preset_id,
         .bump_mru = false,
+        .ldac_seen = false,
         .allow_create_slot = false,
     };
     pl_persist_write_result_t result = PL_PERSIST_WRITE_OK;
@@ -1342,7 +1365,9 @@ pl_persist_write_result_t pl_persist_execute_pending_write(void) {
         return PL_PERSIST_WRITE_OK;
     }
 
-    pl_persist_write_result_t result = pl_persist_do_write(s_pending_addr, s_pending_name_len > 0 ? s_pending_name : NULL, s_pending_name_len);
+    pl_persist_write_result_t result = pl_persist_do_write(
+        s_pending_addr, s_pending_name_len > 0 ? s_pending_name : NULL, s_pending_name_len, s_pending_ldac_seen
+    );
 
     s_pending = false;
     s_urgent = false;
@@ -1391,7 +1416,7 @@ pl_persist_write_result_t pl_persist_execute_pending_write(void) {
 // today that means exclusively from a2dp.c's A2DP_SUBEVENT_STREAM_ESTABLISHED
 // case. Calling this from thread context reintroduces the exact race
 // code-review finding 1 closed.
-pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6]) {
+pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6], bool ldac_negotiated) {
     // Bead pico-link-4vb.7 (T3): read the in-flight connect target's name
     // from bt.c's cache -- this is the whole reason a record could never
     // have a name before this bead: at the moment this function runs, C has
@@ -1410,6 +1435,7 @@ pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6]) {
             addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
         );
         pl_persist_request_save_device(addr, name_len > 0 ? name : NULL, name_len);
+        s_pending_ldac_seen = s_pending_ldac_seen || ldac_negotiated;
         // Not a real result -- deferred to the staged path, which does not
         // yet know whether the store will turn out to be full when it
         // finally writes. Bead pico-link-4vb.6 (T1) widens the store to 8
@@ -1422,7 +1448,7 @@ pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6]) {
         "persist: writing device record synchronously at pairing time for %02x:%02x:%02x:%02x:%02x:%02x\r\n", addr[0],
         addr[1], addr[2], addr[3], addr[4], addr[5]
     );
-    pl_persist_write_result_t result = pl_persist_do_write(addr, name_len > 0 ? name : NULL, name_len);
+    pl_persist_write_result_t result = pl_persist_do_write(addr, name_len > 0 ? name : NULL, name_len, ldac_negotiated);
 
     // The write attempt is now resolved (written, or refused as store-full)
     // -- clear any stale staged request for the same (or a different, e.g.
@@ -1744,6 +1770,9 @@ void pl_persist_execute_pending_import_write(void) {
         .ldac_quality = e.ldac_quality,
         .preset_id = e.preset_id,
         .bump_mru = is_new,
+        // Not carried by a backup: the pairing a restored device needs
+        // negotiates the codec again. An existing slot keeps its bit.
+        .ldac_seen = false,
         .allow_create_slot = true,
     };
     pl_persist_write_result_t result;
@@ -1758,7 +1787,7 @@ bool pl_persist_repush_device(const uint8_t addr[6]) {
         return false;
     }
     const pl_persist_slot_t *sl = &s_slots[(uint8_t)slot];
-    pl_bt_push_paired_device_upserted(sl->addr, sl->name, sl->name_len, sl->mru_seq, sl->ldac_quality, sl->preset_id);
+    pl_bt_push_paired_device_upserted(sl->addr, sl->name, sl->name_len, sl->mru_seq, sl->ldac_quality, sl->preset_id, sl->ldac_seen);
     return true;
 }
 

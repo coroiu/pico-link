@@ -4300,7 +4300,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // below, or pl_a2dp_streaming() would already read true and
             // the write would be no different from the deferred path this
             // ruling exists to bypass.
-            pl_persist_save_device_now(s_ctx.connect_addr);
+            // The codec is already negotiated here, and this write happens
+            // anyway, so the seen-LDAC bit costs no extra flash write.
+            pl_persist_save_device_now(s_ctx.connect_addr, s_ctx.codec != NULL && s_ctx.codec->codec_id == PL_CODEC_ID_LDAC);
 
             // Bead pico-link-4vb.2 (bug 2): the link is fully up here --
             // codec configured, AVDTP media channel open -- so this, not

@@ -177,7 +177,7 @@ void pl_bt_get_connect_target_name(const uint8_t addr[6], uint8_t out_name[32], 
 // meaning Off -- resolved by `core`, never by this module. Safe from IRQ or
 // thread context -- routes through pl_bt_ring_push, same as every other
 // push helper in this header.
-void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id);
+void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id, bool ldac_seen);
 
 // Bead pico-link-4vb.7 (T3), design section 5.1: pushes
 // PlEventTag::PairedDeviceForgotten. Called from persist.c's

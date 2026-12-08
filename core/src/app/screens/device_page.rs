@@ -71,15 +71,15 @@ const EFFECT_ROW_KEY: ListItemKey = ListItemKey::from_u64(7);
 /// effective-or-pinned. Connected: keyed off the *live* codec (the only
 /// truth available -- there is no real codec pin seam yet, same honesty
 /// rule [`device_page_rows`]'s `CODEC` value already follows).
-/// Disconnected: keyed off `ldac_quality != 0` -- a device that was
-/// manually put in Adaptive or pinned to a rate at some point is "LDAC in
-/// play" even while off; a device nobody ever touched has no such
-/// evidence and stays hidden (no first-run prompt).
+/// Disconnected: [`BtModel::ldac_seen`] (LDAC negotiated at least once), or
+/// `ldac_quality != 0`, which covers devices configured before that bit
+/// existed. A device with neither has no evidence it does LDAC.
 fn device_page_quality_present(model: &BtModel, addr: DeviceAddr) -> bool {
     if model.connected_addr == Some(addr) {
         model.connected_codec.as_ref().is_some_and(|c| c.word == "LDAC")
     } else {
-        model.paired.iter().find(|d| d.addr == addr).is_some_and(|d| d.ldac_quality != 0)
+        let seen = model.ldac_seen.contains(&addr);
+        model.paired.iter().find(|d| d.addr == addr).is_some_and(|d| seen || d.ldac_quality != 0)
     }
 }
 
@@ -385,7 +385,8 @@ const DEVICE_PAGE_PROJECTION_SEED: u64 = 16;
 impl DevicePageView {
     /// A cheap, total summary of every field [`device_page_rows`] reads for
     /// `addr` -- connectedness, the live codec word while connected, the
-    /// paired device's name/`ldac_quality`, and the live LDAC kbps reading.
+    /// paired device's name/`ldac_quality`/seen-LDAC bit, and the live LDAC
+    /// kbps reading.
     /// Reused `PaintKey` purely as an allocation-free hash accumulator, same
     /// shape as `DevicesListView::projection_key` (see that method's own
     /// doc comment for the full "projection key, never a paint key" rule
@@ -397,6 +398,7 @@ impl DevicePageView {
         let device_preset_id = model.paired.iter().find(|d| d.addr == addr).map(|device| {
             key = key.fold_str(&device.name);
             key = key.fold(u64::from(device.ldac_quality));
+            key = key.fold(u64::from(model.ldac_seen.contains(&addr)));
             device.preset_id
         });
         key = key.fold(u64::from(model.ldac_live_kbps.unwrap_or(0)));
@@ -656,6 +658,37 @@ mod tests {
         // row simply doesn't exist yet.
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         assert!(!rows.iter().any(|r| r.label == "QUALITY"), "a never-touched, disconnected device must not show QUALITY");
+    }
+
+    #[test]
+    fn device_page_quality_row_present_once_ldac_has_been_seen_and_gone_after_forget() {
+        let mut app = App::new(240, 240);
+        let addr = [22; 6];
+        app.handle_event(upsert(addr, "Cans", 1));
+        app.handle_event(Event::LdacSeen { addr });
+        let rows = device_page_rows(&app.model.borrow(), &PresetStore::new(), addr);
+        let row = rows.iter().find(|r| r.label == "QUALITY").expect("seen-LDAC must show QUALITY while disconnected");
+        assert_eq!(row.value(), Some("990 kbps"), "design §7.1: the effective default, no new string");
+        assert_eq!(rows[0].value(), Some("Automatic"), "the seen bit must not feed CODEC");
+
+        // A later upsert (rename, settings echo) never clears the bit.
+        app.handle_event(upsert(addr, "Cans", 2));
+        assert!(device_page_quality_present(&app.model.borrow(), addr));
+
+        app.handle_event(Event::PairedDeviceForgotten { addr });
+        app.handle_event(upsert(addr, "Cans", 3));
+        assert!(!device_page_quality_present(&app.model.borrow(), addr), "Forget clears the bit");
+    }
+
+    #[test]
+    fn device_page_quality_row_appears_live_when_the_seen_bit_arrives() {
+        let mut app = App::new(240, 240);
+        let addr = [23; 6];
+        app.handle_event(upsert(addr, "Cans", 1));
+        let before = DevicePageView::projection_key(&app.model.borrow(), &PresetStore::new(), addr);
+        app.handle_event(Event::LdacSeen { addr });
+        let after = DevicePageView::projection_key(&app.model.borrow(), &PresetStore::new(), addr);
+        assert!(before != after);
     }
 
     #[test]

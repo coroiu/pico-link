@@ -96,9 +96,8 @@ fn main() {
     // --- X (drop): queues Command::Disconnect, then the link actually
     // drops -- refresh_stack must flip CODEC back to Automatic and the
     // rail from `drop` to `link`, live, without leaving this screen.
-    // QUALITY disappears too (design §2/§8: absent, not dim, once the
-    // stored ldac_quality is 0/never-chosen and the device is
-    // disconnected). ---
+    // QUALITY disappears too (design §7.1: absent, not dim, for a
+    // disconnected device with no seen-LDAC bit and ldac_quality 0). ---
     app.handle_input(vec![NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Up, NavIntent::Up]); // back to CODEC (row 0)
     app.handle_input(vec![NavIntent::ShortcutX]);
     app.poll_command(); // drain the queued Disconnect
@@ -112,4 +111,22 @@ fn main() {
     app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down]); // -> Forget row
     app.handle_input(vec![NavIntent::Select]);
     save_zoomed_png(&mut app, &out_dir, "05_forget_confirm_from_device_page");
+
+    // --- pico-link-zl75.1: disconnected, LDAC seen, never configured ->
+    // QUALITY stays, reading 990 kbps. Reached by dropping the link with the
+    // page open: Devices has no route to a disconnected device's page. ---
+    let mut app = App::new(240, 240);
+    let seq = app.seed_connect_attempt_for_test(addr);
+    app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq });
+    app.poll_command(); // drain PersistDevice
+    app.handle_event(upsert(addr, "Sony WH-1000XM5", 1));
+    app.handle_event(Event::LdacSeen { addr });
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    open_devices(&mut app);
+    app.handle_input(vec![NavIntent::Select]); // connected row -> device page
+    app.handle_input(vec![NavIntent::ShortcutX]);
+    app.poll_command(); // drain the queued Disconnect
+    app.handle_event(Event::LinkStateChanged(LinkState::Idle));
+    app.handle_input(vec![NavIntent::Down]); // focus QUALITY
+    save_zoomed_png(&mut app, &out_dir, "06_disconnected_ldac_seen_never_configured");
 }
