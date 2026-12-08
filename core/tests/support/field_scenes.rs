@@ -291,8 +291,9 @@ pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
         "a_home_nolink" => plain(App::new(w, h)),
         "a_home_fault" => {
             let mut app = connected(w, h);
-            app.tick(1_000_000);
-            for (key, count) in [(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9)] {
+            // Raised apart: the panel lists them in the order first seen.
+            for (at, (key, count)) in (1_000_000..).zip([(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9)]) {
+                app.tick(at);
                 app.handle_event(Event::FaultRaised { key, value: None, count });
             }
             plain(app)

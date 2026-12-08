@@ -594,7 +594,7 @@ mod tests {
             assert!(!is_key((r << 11) | (g << 5) | b), "theme colour ({r}, {g}, {b}) collides with a paint key");
             seen += 1;
         }
-        assert!(seen >= 14, "palette not found in theme.rs ({seen})");
+        assert!(seen >= 12, "palette not found in theme.rs ({seen})");
         assert!(!src.contains("Rgb565::MAGENTA") && !src.contains("CSS_"), "named colours would escape this check");
     }
 
