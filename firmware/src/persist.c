@@ -330,6 +330,12 @@ static void pl_persist_store_preset_next_id(uint16_t next_id) {
 
 static pl_persist_status_t s_boot_status = PL_PERSIST_STATUS_FIRST_BOOT;
 
+// Every path that writes a PL:D or PL:P record calls this first.
+static void pl_persist_store_marker(void) {
+    pl_persist_marker_t marker = {.schema_version = PL_PERSIST_SCHEMA_VERSION};
+    s_tlv_impl->store_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_MARKER, 0), (const uint8_t *)&marker, sizeof(marker));
+}
+
 // Design finding 1.4 (.planning/design/2026-09-02-device-page-seam.md sec
 // 1.4, bead pico-link-ay0.1): the LIVE in-RAM mirror of every occupied slot
 // -- supersedes two things that used to be separate and, critically, went
@@ -604,6 +610,87 @@ static void pl_persist_check_no_firmware_collision(void) {
     }
 }
 
+// Loads every PL:P record and the PL:S:3 high-water mark, with the same
+// per-record isolation as the device loop. Runs when the PL:M:0 schema is
+// ours or the marker is absent, never for a schema we don't know.
+static void pl_persist_load_presets(void) {
+    bool any_preset_loaded = false;
+    bool any_preset_corrupt = false;
+    bool any_preset_foreign = false;
+    uint16_t max_preset_id = 0;
+    for (uint8_t slot = 0; slot < PL_PERSIST_PRESET_SLOTS; slot++) {
+        pl_persist_preset_record_t rec;
+        int rec_len = s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot), (uint8_t *)&rec, sizeof(rec));
+        if (rec_len <= 0) {
+            // Slot never written -- not an error, just unoccupied.
+            continue;
+        }
+        // Version before length: another version may well be another size.
+        if (rec.version != PL_PERSIST_PRESET_VERSION) {
+            pl_log(
+                "persist: preset record version mismatch in slot %u (got %u, expected %u) -- keeping it, slot "
+                "reserved\r\n",
+                slot, rec.version, PL_PERSIST_PRESET_VERSION
+            );
+            s_preset_slots[slot].reserved = true;
+            any_preset_foreign = true;
+            continue;
+        }
+        if (rec_len != (int)sizeof(rec)) {
+            continue;
+        }
+        uint16_t crc = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_preset_record_t, crc16));
+        if (crc != rec.crc16) {
+            pl_log(
+                "persist: preset record CRC mismatch in slot %u (got 0x%04x, computed 0x%04x) -- dropping this "
+                "record only\r\n",
+                slot, rec.crc16, crc
+            );
+            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot));
+            any_preset_corrupt = true;
+            continue;
+        }
+        if (rec.preset_id == PL_PERSIST_PRESET_ID_NONE) {
+            // Should never happen (only pl_persist_execute_pending_save_
+            // preset_write ever writes this tag, and it never allocates
+            // id 0) -- treat as corrupt rather than trusting a sentinel
+            // value as a real id.
+            pl_log("persist: preset record in slot %u has id=0 (reserved) -- dropping this record only\r\n", slot);
+            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot));
+            any_preset_corrupt = true;
+            continue;
+        }
+
+        pl_persist_preset_slot_t *psl = &s_preset_slots[slot];
+        psl->occupied = true;
+        psl->id = rec.preset_id;
+        psl->blob_len = rec.blob_len > (uint8_t)sizeof(psl->blob) ? (uint8_t)sizeof(psl->blob) : rec.blob_len;
+        memcpy(psl->blob, rec.blob, sizeof(psl->blob));
+        any_preset_loaded = true;
+        if (rec.preset_id > max_preset_id) {
+            max_preset_id = rec.preset_id;
+        }
+        pl_log("persist: loaded preset slot=%u id=%u blob_len=%u\r\n", slot, rec.preset_id, rec.blob_len);
+    }
+    s_next_preset_id = (uint16_t)(max_preset_id + 1);
+    // Bead pico-link-ryw.15: take the max of the slot-derived value above
+    // and PL:S:3's durable high-water mark. The durable mark can exceed
+    // the slot-derived one whenever the highest-id preset was since
+    // deleted -- without this, its id would be handed out again. An
+    // absent/corrupt PL:S:3 record (e.g. a pre-ryw.15 flash image) simply
+    // leaves the slot-derived value in place, same as before this bead.
+    uint16_t persisted_next_id;
+    if (pl_persist_load_preset_next_id(&persisted_next_id) && persisted_next_id > s_next_preset_id) {
+        s_next_preset_id = persisted_next_id;
+    }
+    s_preset_boot_status = any_preset_foreign   ? PL_PERSIST_STATUS_VERSION_MISMATCH
+                           : any_preset_corrupt ? PL_PERSIST_STATUS_RECORD_CORRUPT
+                                                : PL_PERSIST_STATUS_LOADED;
+    if (!any_preset_loaded) {
+        pl_log("persist: no preset records\r\n");
+    }
+}
+
 // Calls s_tlv_impl's get_tag/delete_tag directly (thread context -- called
 // from pl_bt_init, itself called synchronously from main() before the
 // superloop even starts) -- the ONE place in this file that's exempt from
@@ -751,8 +838,15 @@ void pl_persist_init(void) {
     pl_persist_marker_t marker;
     int marker_len = s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_MARKER, 0), (uint8_t *)&marker, sizeof(marker));
     if (marker_len <= 0) {
-        pl_log("persist: no PL:M:0 marker -- first boot, empty store\r\n");
+        // No device records without a marker, but firmware before
+        // pico-link-ujgd saved presets without writing one: load those, or
+        // the next save overwrites them. Only schema 1 ever did that.
+        pl_log("persist: no PL:M:0 marker -- no devices saved yet\r\n");
         s_boot_status = PL_PERSIST_STATUS_FIRST_BOOT;
+        pl_persist_load_presets();
+        if (s_preset_boot_status == PL_PERSIST_STATUS_LOADED && pl_persist_boot_preset_count() == 0) {
+            s_preset_boot_status = PL_PERSIST_STATUS_FIRST_BOOT;
+        }
         return;
     }
     if (marker_len != (int)sizeof(marker) || marker.schema_version != PL_PERSIST_SCHEMA_VERSION) {
@@ -827,86 +921,7 @@ void pl_persist_init(void) {
         pl_log("persist: marker present but no device records -- valid store, no device yet\r\n");
     }
 
-    // --- Preset records: same per-record-isolation loop shape as the
-    // device loop above (design sec 2.2's "load every valid PL:P record
-    // before the marker check" is satisfied trivially here -- this runs
-    // AFTER the marker check has already confirmed PL_PERSIST_SCHEMA_VERSION
-    // matches, same as the device loop it mirrors).
-    bool any_preset_loaded = false;
-    bool any_preset_corrupt = false;
-    bool any_preset_foreign = false;
-    uint16_t max_preset_id = 0;
-    for (uint8_t slot = 0; slot < PL_PERSIST_PRESET_SLOTS; slot++) {
-        pl_persist_preset_record_t rec;
-        int rec_len = s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot), (uint8_t *)&rec, sizeof(rec));
-        if (rec_len <= 0) {
-            // Slot never written -- not an error, just unoccupied.
-            continue;
-        }
-        // Version before length: another version may well be another size.
-        if (rec.version != PL_PERSIST_PRESET_VERSION) {
-            pl_log(
-                "persist: preset record version mismatch in slot %u (got %u, expected %u) -- keeping it, slot "
-                "reserved\r\n",
-                slot, rec.version, PL_PERSIST_PRESET_VERSION
-            );
-            s_preset_slots[slot].reserved = true;
-            any_preset_foreign = true;
-            continue;
-        }
-        if (rec_len != (int)sizeof(rec)) {
-            continue;
-        }
-        uint16_t crc = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_preset_record_t, crc16));
-        if (crc != rec.crc16) {
-            pl_log(
-                "persist: preset record CRC mismatch in slot %u (got 0x%04x, computed 0x%04x) -- dropping this "
-                "record only\r\n",
-                slot, rec.crc16, crc
-            );
-            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot));
-            any_preset_corrupt = true;
-            continue;
-        }
-        if (rec.preset_id == PL_PERSIST_PRESET_ID_NONE) {
-            // Should never happen (only pl_persist_execute_pending_save_
-            // preset_write ever writes this tag, and it never allocates
-            // id 0) -- treat as corrupt rather than trusting a sentinel
-            // value as a real id.
-            pl_log("persist: preset record in slot %u has id=0 (reserved) -- dropping this record only\r\n", slot);
-            s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_PRESET, slot));
-            any_preset_corrupt = true;
-            continue;
-        }
-
-        pl_persist_preset_slot_t *psl = &s_preset_slots[slot];
-        psl->occupied = true;
-        psl->id = rec.preset_id;
-        psl->blob_len = rec.blob_len > (uint8_t)sizeof(psl->blob) ? (uint8_t)sizeof(psl->blob) : rec.blob_len;
-        memcpy(psl->blob, rec.blob, sizeof(psl->blob));
-        any_preset_loaded = true;
-        if (rec.preset_id > max_preset_id) {
-            max_preset_id = rec.preset_id;
-        }
-        pl_log("persist: loaded preset slot=%u id=%u blob_len=%u\r\n", slot, rec.preset_id, rec.blob_len);
-    }
-    s_next_preset_id = (uint16_t)(max_preset_id + 1);
-    // Bead pico-link-ryw.15: take the max of the slot-derived value above
-    // and PL:S:3's durable high-water mark. The durable mark can exceed
-    // the slot-derived one whenever the highest-id preset was since
-    // deleted -- without this, its id would be handed out again. An
-    // absent/corrupt PL:S:3 record (e.g. a pre-ryw.15 flash image) simply
-    // leaves the slot-derived value in place, same as before this bead.
-    uint16_t persisted_next_id;
-    if (pl_persist_load_preset_next_id(&persisted_next_id) && persisted_next_id > s_next_preset_id) {
-        s_next_preset_id = persisted_next_id;
-    }
-    s_preset_boot_status = any_preset_foreign   ? PL_PERSIST_STATUS_VERSION_MISMATCH
-                           : any_preset_corrupt ? PL_PERSIST_STATUS_RECORD_CORRUPT
-                                                : PL_PERSIST_STATUS_LOADED;
-    if (!any_preset_loaded) {
-        pl_log("persist: marker present but no preset records -- valid store, no presets yet\r\n");
-    }
+    pl_persist_load_presets();
 }
 
 pl_persist_status_t pl_persist_boot_status(void) {
@@ -1174,8 +1189,7 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
         return true;
     }
 
-    pl_persist_marker_t marker = {.schema_version = PL_PERSIST_SCHEMA_VERSION};
-    s_tlv_impl->store_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_MARKER, 0), (const uint8_t *)&marker, sizeof(marker));
+    pl_persist_store_marker();
 
     // Read-modify-write: start from the slot's existing record if it has
     // one and it's valid; otherwise (brand new slot, or a corrupt existing
@@ -1992,6 +2006,7 @@ static void pl_persist_drain_preset_stage_head(void) {
     // Rule (a) (an existing slot already held `entry.id`) falls straight
     // through to the same write below -- an upsert writes identically
     // either way, only which slot differs.
+    pl_persist_store_marker();
 
     pl_persist_preset_record_t rec = {
         .version = PL_PERSIST_PRESET_VERSION,
