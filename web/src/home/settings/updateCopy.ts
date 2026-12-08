@@ -16,6 +16,7 @@ export const UPDATE_COPY = {
   intro: "Installs new firmware on this board over USB, with no buttons to press.",
   kept: "Your saved pairings, presets and settings are kept. They live in a part of the board's memory that the update never touches.",
   safe: "If the update is interrupted (cable pulled, tab closed), the board stays in update mode and nothing is lost. Reconnect it and press Resume. Update mode cannot be broken by a failed update.",
+  licenses: "Licences for the firmware offered here",
   chooseFile: "Choose firmware file (.uf2)...",
   boardLabel: "Board",
   boardChoose: "Choose your board...",

@@ -3,7 +3,7 @@ import { Button } from "../../components/ui/button";
 import type { UpdateController } from "../../session/updateController";
 import { useStore } from "../../session/store";
 import type { BoardId } from "../../update/binaryInfo";
-import { BOARD_LABELS } from "../../update/sources";
+import { BOARD_LABELS, FIRMWARE_DIR } from "../../update/sources";
 import { UPDATE_COPY as C } from "./updateCopy";
 
 /**
@@ -49,6 +49,13 @@ export function UpdateCard({
         {installedVersion !== undefined ? <p data-testid="update-installed">{C.installed(installedVersion)}</p> : null}
         <p data-testid="update-kept">{C.kept}</p>
         <p className="text-[13px] text-(--text-3)">{C.safe}</p>
+        {manifest?.licenses ? (
+          <p className="text-[13px]">
+            <a className="underline" href={FIRMWARE_DIR + manifest.licenses} target="_blank" rel="noreferrer" data-testid="update-licenses">
+              {C.licenses}
+            </a>
+          </p>
+        ) : null}
       </div>
       {standalone ? (
         <div className="mt-3 text-sm leading-[1.55]" data-testid="update-bootsel-help">

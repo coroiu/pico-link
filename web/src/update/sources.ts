@@ -22,6 +22,8 @@ export interface HostedImage {
 export interface FirmwareManifest {
   release: string;
   boards: Partial<Record<BoardId, HostedImage>>;
+  /** Licence bundle beside the manifest; absent in older releases. */
+  licenses?: string;
 }
 
 /** Relative to the site base path, so it works from any subpath. */
@@ -49,7 +51,9 @@ export function parseManifest(json: unknown): FirmwareManifest | null {
     const img = parseImage(json.boards[id]);
     if (img) boards[id] = img;
   }
-  return { release: json.release, boards };
+  const { licenses } = json;
+  const named = typeof licenses === "string" && /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.txt$/.test(licenses);
+  return { release: json.release, boards, ...(named ? { licenses } : {}) };
 }
 
 // "no-cache" = revalidate: file names repeat across releases.

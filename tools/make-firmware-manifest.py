@@ -3,7 +3,7 @@
 
 Read by web/src/update/sources.ts and tools/fetch-firmware-release.py.
 Usage: make-firmware-manifest.py --release v1.2.3 DIR
-DIR holds the release UF2s; the manifest is written into it.
+DIR holds the release UF2s and the licence bundle; the manifest is written into it.
 """
 import argparse
 import hashlib
@@ -16,6 +16,8 @@ BOARDS = {
     "pimoroni_plus2w": "pico_link.uf2",
     "pico_link_hw": "pico_link-hw.uf2",
 }
+# Made by tools/make-license-bundle.py; the web must serve it beside the UF2s.
+LICENSES = "pico-link-licenses.txt"
 
 
 def main() -> None:
@@ -37,8 +39,10 @@ def main() -> None:
             "size": len(data),
             "version": args.release,
         }
+    if not (args.dir / LICENSES).read_bytes():  # no binaries without their licences
+        parser.error(f"{LICENSES} is empty")
     out = args.dir / "firmware-manifest.json"
-    out.write_text(json.dumps({"release": args.release, "boards": boards}, indent=2) + "\n")
+    out.write_text(json.dumps({"release": args.release, "boards": boards, "licenses": LICENSES}, indent=2) + "\n")
     print(out.read_text(), end="")
 
 
