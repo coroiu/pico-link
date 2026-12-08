@@ -94,6 +94,49 @@ void pl_voice_up_run(pl_voice_up_t *u, const int16_t *in, size_t n, int16_t *out
     }
 }
 
+void pl_voice_limiter_init(pl_voice_limiter_t *l) {
+    *l = (pl_voice_limiter_t){.gain = 1.0f};
+}
+
+bool pl_voice_limiter_run(pl_voice_limiter_t *l, float target, const int16_t *in, size_t n, int16_t *out) {
+    bool off = target == 1.0f;
+    if ((off && l->gain == 1.0f) || n == 0) {
+        if (off) {
+            l->held = 0;
+            l->limiting = l->at_ceiling = false;
+        }
+        return false;
+    }
+    int32_t peak = 0;
+    for (size_t i = 0; i < n; i++) {
+        int32_t mag = in[i] < 0 ? -(int32_t)in[i] : in[i];
+        if (mag > peak) peak = mag;
+    }
+    float max = peak > 0 ? (float)PL_VOICE_LIM_CEILING / (float)peak : INFINITY;
+    // Off never attenuates below unity, but what is left of the boost on its
+    // way out is still limited.
+    if (off && max < 1.0f) max = 1.0f;
+    if (n != l->release_n) {
+        l->release_n = n;
+        l->release = exp2f(PL_VOICE_LIM_RELEASE_DB_PER_S * (float)n / ((float)PL_VOICE_MIC_FS * 6.0206f));
+    }
+    float g0 = fminf(l->gain, max); // instant attack
+    float g1 = fminf(fminf(l->gain * l->release, target), max);
+    float step = (g1 - g0) / (float)n;
+    for (size_t i = 0; i < n; i++) {
+        out[i] = sat16((int32_t)lrintf((float)in[i] * (g0 + step * (float)i)));
+    }
+    l->gain = off && g1 <= 1.0f ? 1.0f : g1;
+    l->at_ceiling = !off && max < target;
+    if (!off && g1 <= 0.5f * target) {
+        if (l->held < PL_VOICE_LIM_FLAG_SAMPLES) l->held += (uint32_t)n;
+    } else {
+        l->held = 0;
+    }
+    l->limiting = l->held >= PL_VOICE_LIM_FLAG_SAMPLES;
+    return true;
+}
+
 // Fill falls by 0.048 frames/s per ppm, so these give a ~10 s critically damped
 // loop; the EMA (~0.5 s) hides the 7.5 ms read sawtooth.
 #define KP_PPM_PER_FRAME 2.0f

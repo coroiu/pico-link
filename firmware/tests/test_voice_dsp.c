@@ -204,7 +204,139 @@ static void test_verdict(void) {
                                           PL_VOICE_FAIL_UART | PL_VOICE_FAIL_CPU));
 }
 
+static int32_t peak_abs(const int16_t *x, size_t n) {
+    int32_t peak = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (abs(x[i]) > peak) peak = abs(x[i]);
+    }
+    return peak;
+}
+
+static void fill(int16_t *x, size_t n, int16_t v) {
+    for (size_t i = 0; i < n; i++) x[i] = v;
+}
+
+static const float BOOSTS[] = {1.0f, 1.4125375f, 1.9952623f, 2.8183829f, 3.9810717f};
+
+static void test_limiter_off_is_bit_exact(void) {
+    pl_voice_limiter_t l;
+    pl_voice_limiter_init(&l);
+    int16_t in[120], out[120];
+    // Fresh and Off: the input is used as it is, full scale included.
+    for (int f = 0; f < 200; f++) {
+        for (int i = 0; i < 120; i++) in[i] = (int16_t)(rand() % 65536 - 32768);
+        in[0] = INT16_MIN;
+        fill(out, 120, 0x1234);
+        CHECK(!pl_voice_limiter_run(&l, 1.0f, in, 120, out));
+        for (int i = 0; i < 120; i++) CHECK(out[i] == 0x1234);
+    }
+    // After a boost, Off gets back to bit-exact, from above and below unity.
+    for (int loud = 0; loud < 2; loud++) {
+        fill(in, 120, loud ? 32767 : 100);
+        for (int f = 0; f < 100; f++) CHECK(pl_voice_limiter_run(&l, BOOSTS[4], in, 120, out));
+        CHECK(loud ? l.gain < 1.0f : l.gain > 3.9f);
+        CHECK(pl_voice_limiter_run(&l, 1.0f, in, 120, out)); // one ramp frame
+        CHECK(!pl_voice_limiter_run(&l, 1.0f, in, 120, out));
+        CHECK(l.gain == 1.0f && !l.limiting && !l.at_ceiling);
+    }
+}
+
+static void test_limiter_ceiling(void) {
+    pl_voice_limiter_t l;
+    pl_voice_limiter_init(&l);
+    int16_t in[120], out[120];
+    float target = 1.0f;
+    int32_t worst = 0;
+    srand(1);
+    for (int f = 0; f < 200000; f++) {
+        if (rand() % 20 == 0) target = BOOSTS[rand() % 5];
+        size_t n = rand() % 4 == 0 ? (size_t)(rand() % 120) + 1u : 120u;
+        int32_t amp = rand() % 3 == 0 ? 32767 : rand() % 3000;
+        for (size_t i = 0; i < n; i++) in[i] = (int16_t)(rand() % (2 * amp + 1) - amp);
+        if (rand() % 10 == 0) in[rand() % n] = INT16_MIN;
+        if (!pl_voice_limiter_run(&l, target, in, n, out)) {
+            CHECK(target == 1.0f);
+            continue;
+        }
+        int32_t got = peak_abs(out, n);
+        if (target > 1.0f) {
+            if (got > worst) worst = got;
+            CHECK(got <= PL_VOICE_LIM_CEILING);
+        } else {
+            int32_t in_peak = peak_abs(in, n);
+            CHECK(got <= (in_peak > PL_VOICE_LIM_CEILING ? in_peak : PL_VOICE_LIM_CEILING));
+        }
+    }
+    printf("limiter: worst boosted peak %d (ceiling %d)\n", (int)worst, PL_VOICE_LIM_CEILING);
+}
+
+// The attack is a gain step at a frame boundary; the release is continuous.
+static void test_limiter_steps_and_release(void) {
+    pl_voice_limiter_t l;
+    pl_voice_limiter_init(&l);
+    int16_t in[120], out[120];
+    float t = BOOSTS[4];
+    fill(in, 120, 1000);
+    for (int f = 0; f < 100; f++) CHECK(pl_voice_limiter_run(&l, t, in, 120, out));
+    CHECK(out[119] == 3981); // settled at +12 dB
+    double before = out[119] / 1000.0;
+    fill(in, 120, 14656); // 6 dB over what fits at +12
+    CHECK(pl_voice_limiter_run(&l, t, in, 120, out));
+    double after = out[0] / 14656.0;
+    double step_db = 20.0 * log10(after / before);
+    printf("limiter: attack step %.2f dB at the frame boundary\n", step_db);
+    CHECK(step_db < -5.9 && step_db > -6.1);
+    for (int i = 0; i < 120; i++) CHECK(abs(out[i] - PL_VOICE_LIM_CEILING) <= 1); // flat: no ramp, no clip
+
+    // Release: monotonic, no jump at any boundary, ~30 dB/s.
+    fill(in, 120, 1000);
+    int prev = (int)lrint(1000 * after), max_jump = 0, frames = 0;
+    do {
+        CHECK(pl_voice_limiter_run(&l, t, in, 120, out));
+        for (int i = 0; i < 120; i++) {
+            int jump = out[i] - prev;
+            CHECK(jump >= 0);
+            if (jump > max_jump) max_jump = jump;
+            prev = out[i];
+        }
+        frames++;
+    } while (l.gain < t && frames < 1000);
+    printf("limiter: released 6 dB in %.0f ms, largest sample step %d/1000\n", frames * 7.5, max_jump);
+    CHECK(frames * 7.5 > 185 && frames * 7.5 < 225);
+    CHECK(max_jump <= 2);
+
+    // Lowering the boost ramps across the frame rather than stepping.
+    CHECK(pl_voice_limiter_run(&l, BOOSTS[1], in, 120, out));
+    CHECK(out[0] == 3981 && out[119] < 1450 && l.gain == BOOSTS[1]);
+}
+
+static void test_limiter_flag(void) {
+    pl_voice_limiter_t l;
+    pl_voice_limiter_init(&l);
+    int16_t in[120], out[120];
+    fill(in, 120, 20000); // needs ~8.7 dB of reduction at +12
+    int first = -1;
+    for (int f = 0; f < 200; f++) {
+        CHECK(pl_voice_limiter_run(&l, BOOSTS[4], in, 120, out));
+        CHECK(l.at_ceiling);
+        if (l.limiting && first < 0) first = f;
+    }
+    CHECK(first >= 132 && first <= 134 && l.limiting); // 1 s of 7.5 ms frames
+    fill(in, 120, 100);
+    int frames = 0;
+    while (l.limiting && frames < 100) {
+        CHECK(pl_voice_limiter_run(&l, BOOSTS[4], in, 120, out));
+        CHECK(!l.at_ceiling);
+        frames++;
+    }
+    CHECK(frames > 1 && frames < 20); // clears once back within 6 dB
+}
+
 int main(void) {
+    test_limiter_off_is_bit_exact();
+    test_limiter_ceiling();
+    test_limiter_steps_and_release();
+    test_limiter_flag();
     test_down_response();
     test_down_downmix();
     test_down_ppm();

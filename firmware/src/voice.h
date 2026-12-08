@@ -28,6 +28,9 @@ static inline pl_voice_status_t pl_voice_status(void) {
 static inline bool pl_voice_active(void) {
     return false;
 }
+static inline void pl_voice_set_mic_gain(float gain) {
+    (void)gain;
+}
 
 #else
 
@@ -37,6 +40,10 @@ void pl_voice_stop(void);
 pl_voice_status_t pl_voice_status(void);
 // True from STARTING to STOPPING: voice owns the PCM ring and the volume.
 bool pl_voice_active(void);
+// Microphone boost, linear; exactly 1.0f is Off. From pl_ui_take_mic_gain.
+void pl_voice_set_mic_gain(float gain);
+// Debug remote: a non-zero gain (>= 1) replaces the UI's until 0 releases it.
+void pl_voice_debug_force_mic_gain(float gain);
 
 // --- plumbing; BTstack run-loop context ---
 void pl_voice_init(void); // before HCI power-on
@@ -53,8 +60,9 @@ void pl_voice_set_link(bool connected);
 bool pl_voice_call_button(void);
 // Any AT line from the headset.
 void pl_voice_hfp_at_line(const char *line);
-// Headset mic peak since the last call, 0..255. False if no audio arrived.
-bool pl_voice_take_mic_peak(uint8_t *peak);
+// Headset mic peak since the last call (after boost), 0..255, and whether the
+// limiter is holding the boost well down. False if no audio arrived.
+bool pl_voice_take_mic_peak(uint8_t *peak, bool *limiting);
 
 #endif
 

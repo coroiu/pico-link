@@ -41,6 +41,31 @@ void pl_voice_up_init(pl_voice_up_t *u);
 // Writes 2*n samples to `out`.
 void pl_voice_up_run(pl_voice_up_t *u, const int16_t *in, size_t n, int16_t *out);
 
+// --- Microphone boost with a peak limiter (design
+// .planning/design/2026-12-08-mic-boost-fx-arch.md sec 3), 16 kHz mono ---
+// Per frame, no added latency: the frame peak is known before any sample is
+// written, so the gain drops at the frame boundary and releases slowly.
+#define PL_VOICE_MIC_FS 16000u
+#define PL_VOICE_LIM_CEILING 29205 // -1 dBFS
+#define PL_VOICE_LIM_RELEASE_DB_PER_S 30.0f
+#define PL_VOICE_LIM_FLAG_SAMPLES PL_VOICE_MIC_FS // 6 dB of reduction held 1 s
+
+typedef struct {
+    float gain;          // applied at the end of the last frame
+    float release;       // per-frame release factor for `release_n` samples
+    size_t release_n;
+    uint32_t held;       // consecutive samples at 6 dB or more below target
+    bool limiting;       // the UI flag
+    bool at_ceiling;     // the last frame could not take the target gain
+} pl_voice_limiter_t;
+
+void pl_voice_limiter_init(pl_voice_limiter_t *l);
+// `target` is the linear boost, exactly 1.0f for Off. False: Off and settled,
+// `out` is untouched and `in` must be used as it is (bit-exact). True: `out`
+// holds `n` samples, none above the ceiling (with Off still releasing, none
+// above the larger of the ceiling and the input).
+bool pl_voice_limiter_run(pl_voice_limiter_t *l, float target, const int16_t *in, size_t n, int16_t *out);
+
 // --- Playback pacing: the host's clock against the SCO clock ---
 // The plant is the PCM ring fill, in 48 kHz frames, sampled before each read.
 #define PL_VOICE_FILL_TARGET 1440u // 30 ms

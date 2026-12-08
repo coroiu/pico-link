@@ -52,12 +52,13 @@ void pl_voice_ui_poll(struct PlUi *ui, uint64_t now_us) {
         pl_ui_push_event(ui, event);
     }
     uint8_t peak;
-    if (now.state == PL_VUI_ON && now_us - s_level_us >= MIC_LEVEL_INTERVAL_US && pl_voice_take_mic_peak(&peak)) {
+    bool limiting;
+    if (now.state == PL_VUI_ON && now_us - s_level_us >= MIC_LEVEL_INTERVAL_US && pl_voice_take_mic_peak(&peak, &limiting)) {
         s_level_us = now_us;
         struct PlEvent event = {
             .version = PL_EVENT_ABI_VERSION,
             .tag = PL_EVENT_TAG_MIC_LEVEL_CHANGED,
-            .payload = {.mic_level = {.peak = peak}},
+            .payload = {.mic_level = {.peak = peak, .limiting = limiting}},
         };
         pl_ui_push_event(ui, event);
     }

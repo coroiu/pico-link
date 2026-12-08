@@ -49,8 +49,15 @@ static volatile pl_hfp_audio_codec_t s_codec;
 static volatile pl_voice_error_t s_error;
 static volatile bool s_live; // this session reached ON
 static volatile bool s_link_up;
-static volatile uint32_t s_ui_peak;
+static volatile uint32_t s_ui_peak; // after boost and limiter
 static volatile bool s_ui_peak_fresh;
+static volatile bool s_ui_limiting;
+
+// Mic boost, linear; aligned 32-bit stores. The forced value (debug remote)
+// wins over the UI's while non-zero.
+static volatile float s_mic_gain = 1.0f;
+static volatile float s_mic_gain_forced;
+static pl_voice_limiter_t s_limiter;
 
 static uint64_t s_phase_since_us, s_on_us, s_resume_since_us;
 static const pl_hfp_audio_client_t *s_previous_client;
@@ -74,6 +81,7 @@ static struct counters {
     uint64_t busy_us;
 } s_c;
 static uint32_t s_rx_max_us, s_tx_max_us, s_pcm_peak; // per window
+static uint32_t s_post_peak, s_limited_frames; // per window
 
 // Values of everything cumulative at the start of the current window.
 typedef struct {
@@ -155,9 +163,10 @@ static void report_window(void) {
            (unsigned long)v.dn_underruns, (unsigned long)v.dn_overruns, (unsigned long)v.dn_trims,
            (unsigned long)(pl_pcm_fill_bytes() / (48u * PL_PCM_FRAME_BYTES)), (long)s_pace.ppm,
            (unsigned long)(now.tx_packets - w->tx_packets), (unsigned long)v.tx_errors);
-    pl_log("voice: up frames=%lu plc=%lu rx=%luB badstat=%lu peak=%lu mic=%d und=%lu trim=%lu drop=%lu\r\n",
+    pl_log("voice: up frames=%lu plc=%lu rx=%luB badstat=%lu peak=%lu/%lu lim=%lu mic=%d und=%lu trim=%lu drop=%lu\r\n",
            (unsigned long)v.frames, (unsigned long)v.plc_frames, (unsigned long)v.rx_bytes,
-           (unsigned long)s_c.rx_bad_status, (unsigned long)s_pcm_peak, (int)now.mic.open,
+           (unsigned long)s_c.rx_bad_status, (unsigned long)s_pcm_peak, (unsigned long)s_post_peak,
+           (unsigned long)s_limited_frames, (int)now.mic.open,
            (unsigned long)v.mic_underruns, (unsigned long)v.mic_trimmed, (unsigned long)v.mic_dropped);
     pl_log("voice: sys cpu=%lu.%lu%% rxmax=%luus txmax=%luus uarterr=%lu drift sco=%ldppm host=%ldppm\r\n",
            (unsigned long)(v.cpu_permille / 10u), (unsigned long)(v.cpu_permille % 10u), (unsigned long)s_rx_max_us,
@@ -165,6 +174,7 @@ static void report_window(void) {
            rate_ppm(now.rx_bytes - b->rx_bytes, v.rx_nominal_bytes_per_s, span),
            rate_ppm(now.host_bytes - b->host_bytes, 192000u, span));
     s_rx_max_us = s_tx_max_us = s_pcm_peak = 0;
+    s_post_peak = s_limited_frames = 0;
     s_window = now;
     if (!s_base_valid && now.us - s_on_us >= WARMUP_US) {
         s_base = now;
@@ -194,14 +204,37 @@ static void report_result(void) {
 
 // --- uplink: headset mic -> USB mic ---
 
-static void mic_out(const int16_t *pcm, size_t n) {
+static uint32_t peak_of(const int16_t *pcm, size_t n) {
+    uint32_t peak = 0;
     for (size_t i = 0; i < n; i++) {
         uint32_t mag = (uint32_t)abs(pcm[i]);
-        if (mag > s_pcm_peak) s_pcm_peak = mag;
-        if (mag > s_ui_peak) s_ui_peak = mag;
+        if (mag > peak) peak = mag;
     }
-    s_ui_peak_fresh = true;
-    (void)pl_usb_mic_write(pcm, n); // 0 when no app is recording
+    return peak;
+}
+
+#define MIC_BLOCK MSBC_SAMPLES // one mSBC frame, or one upsampled CVSD frame
+
+static void mic_out(const int16_t *pcm, size_t n) {
+    float forced = s_mic_gain_forced;
+    float gain = forced > 0.0f ? forced : s_mic_gain;
+    while (n > 0) {
+        size_t m = n < MIC_BLOCK ? n : MIC_BLOCK;
+        int16_t boosted[MIC_BLOCK];
+        const int16_t *out = pcm; // Off: untouched, bit-exact
+        if (pl_voice_limiter_run(&s_limiter, gain, pcm, m, boosted)) out = boosted;
+        uint32_t pre = peak_of(pcm, m);
+        uint32_t post = out == pcm ? pre : peak_of(out, m);
+        if (pre > s_pcm_peak) s_pcm_peak = pre;
+        if (post > s_post_peak) s_post_peak = post;
+        if (post > s_ui_peak) s_ui_peak = post;
+        if (s_limiter.at_ceiling) s_limited_frames++;
+        s_ui_limiting = s_limiter.limiting;
+        s_ui_peak_fresh = true;
+        (void)pl_usb_mic_write(out, m); // 0 when no app is recording
+        pcm += m;
+        n -= m;
+    }
 }
 
 static void on_msbc_pcm(int16_t *data, int num_samples, int num_channels, int sample_rate, void *context) {
@@ -326,6 +359,7 @@ static void audio_start(pl_hfp_audio_codec_t codec) {
     (void)pl_pcm_reset();
     memset(&s_c, 0, sizeof(s_c));
     s_rx_max_us = s_tx_max_us = s_pcm_peak = 0;
+    s_post_peak = s_limited_frames = 0;
     s_windows = s_bad_windows = s_fail_bits = 0;
     s_base_valid = false;
     uart_get_hw(uart1)->icr = UART_ERR_MASK;
@@ -334,6 +368,8 @@ static void audio_start(pl_hfp_audio_codec_t codec) {
     s_live = true;
     s_ui_peak = 0;
     s_ui_peak_fresh = false;
+    s_ui_limiting = false;
+    pl_voice_limiter_init(&s_limiter);
 }
 
 static void set_hfp_gain(void) {
@@ -553,12 +589,23 @@ void pl_voice_hfp_at_line(const char *line) {
     }
 }
 
-bool pl_voice_take_mic_peak(uint8_t *peak) {
+void pl_voice_set_mic_gain(float gain) {
+    s_mic_gain = gain;
+    pl_log("voice: mic gain %lu/1000%s\r\n", (unsigned long)(gain * 1000.0f + 0.5f),
+           s_mic_gain_forced > 0.0f ? " (overridden by MIC BOOST)" : "");
+}
+
+void pl_voice_debug_force_mic_gain(float gain) {
+    s_mic_gain_forced = gain;
+}
+
+bool pl_voice_take_mic_peak(uint8_t *peak, bool *limiting) {
     uint32_t irq = save_and_disable_interrupts();
     bool fresh = s_ui_peak_fresh;
     uint32_t mag = s_ui_peak;
     s_ui_peak = 0;
     s_ui_peak_fresh = false;
+    *limiting = s_ui_limiting;
     restore_interrupts(irq);
     mag >>= 7; // 0..32768 -> 0..256
     *peak = (uint8_t)(mag > 255u ? 255u : mag);
