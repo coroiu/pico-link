@@ -11,11 +11,10 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
-use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::wizard::{build_wizard_screen, build_wizard_screen_titled, WIZARD_TITLE};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, MenuItem, PaintKey, PaintPlan, RenderCtx, Screen,
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FocusEvent, ListItem, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen,
     Verb, VerticalList, Widget,
 };
 
@@ -418,7 +417,7 @@ impl Widget for DevicesListView {
                     let addr = device.addr;
                     let label = paired_device_label(&device);
                     let commands = Rc::clone(&self.commands);
-                    Action::PushView(Box::new(move || build_forget_confirm_screen(addr, &label, commands)))
+                    Action::PushView(Box::new(move || build_forget_confirm_from_list(addr, &label, commands)))
                 }
                 // Either the fixed "Pair new headphones" row (nothing to
                 // forget) or a vanished-between-frames key (see
@@ -477,7 +476,7 @@ impl Widget for DevicesListView {
 /// The pick-one-to-forget screen: reached only when `Pair new headphones`
 /// is activated while `paired.len() == MAX_PAIRED_DEVICES` -- fullness
 /// discovered and resolved entirely before any radio work. Every row
-/// pushes the same [`build_forget_confirm_screen`] a device row's X
+/// pushes the same confirmation a device row's X
 /// action does.
 const FORGET_PICKER_TITLE: &str = "Pick one to forget";
 
@@ -504,32 +503,39 @@ fn build_forget_picker_screen(paired: Vec<PairedDevice>, commands: Rc<RefCell<Ve
             let addr = device.addr;
             let label = paired_device_label(device);
             let commands = Rc::clone(&commands);
-            return Action::PushView(Box::new(move || build_forget_confirm_screen(addr, &label, commands)));
+            return Action::PushView(Box::new(move || build_forget_confirm_from_list(addr, &label, commands)));
         }
         Action::None
     });
     Screen::new(FORGET_PICKER_TITLE, vec![Box::new(list)])
 }
 
-/// The forget-confirmation screen -- destructive-action confirm, per
-/// [`ConfirmView`]'s own precedent (the Devices X action, and the
-/// pick-one-to-forget flow above). Cancel is row 0 (the safe default);
-/// Forget is row 1, styled in [`palette::STATUS_ERROR`], and is the only
-/// row that queues [`Command::ForgetDevice`] -- `core` does not remove
-/// `addr` from [`BtModel::paired`] itself (see that command's doc comment
-/// for the single-writer rule this preserves).
+/// The forget-confirmation screen (the Devices X action, the
+/// pick-one-to-forget flow above and the device page's Forget row). A queues
+/// [`Command::ForgetDevice`], B keeps. `core` does not remove `addr` from
+/// [`BtModel::paired`] itself (see that command's doc comment for the
+/// single-writer rule this preserves).
 const FORGET_CONFIRM_TITLE: &str = "Forget device?";
+/// Effects are global presets and survive; the device's own record, with its
+/// assignment and settings, does not.
+const FORGET_CONFIRM_BODY: &str = "Its pairing and settings are removed. Your effects are kept.";
 
 pub(in crate::app) fn build_forget_confirm_screen(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
-    let headline = format!("Forget {label}?");
-    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Forget").with_label_tone(Tone::Err)];
-    let view = ConfirmView::new(headline, rows).on_activate_index(Verb::Select, move |index| {
-        if index == 1 {
-            forget(&commands, addr);
-        }
-        Action::PopView
-    });
+    Screen::new(FORGET_CONFIRM_TITLE, vec![Box::new(forget_confirm_view(addr, label, commands))])
+}
+
+/// The same, naming the device in the status line: for the routes where the
+/// crumb does not already.
+fn build_forget_confirm_from_list(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+    let view = forget_confirm_view(addr, label, commands).with_status_title(label);
     Screen::new(FORGET_CONFIRM_TITLE, vec![Box::new(view)])
+}
+
+fn forget_confirm_view(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDeque<Command>>>) -> ConfirmView {
+    ConfirmView::new(format!("Forget {label}?"), FORGET_CONFIRM_BODY, Verb::Forget, move || {
+        forget(&commands, addr);
+        Action::PopView
+    })
 }
 
 #[cfg(test)]
@@ -708,12 +714,20 @@ mod tests {
         app.handle_input(vec![NavIntent::ShortcutX]);
         assert_eq!(app.navigator_depth(), 3, "X on a paired row must push the forget-confirm screen");
 
-        // Cancel is the default selection (row 0, the safe default per
-        // `ConfirmView`'s own precedent) -- Forget is row 1.
-        app.handle_input(vec![NavIntent::Down]);
+        assert_eq!(app.poll_command(), None, "opening the confirmation forgets nothing");
         app.handle_input(vec![NavIntent::Select]);
         assert_eq!(app.poll_command(), Some(Command::ForgetDevice { addr }));
         assert_eq!(app.navigator_depth(), 2, "confirming must pop back to Devices");
+    }
+
+    #[test]
+    fn b_on_the_forget_confirm_keeps_the_device() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([6; 6], "Cans", 1));
+        open_devices(&mut app);
+        app.handle_input(vec![NavIntent::ShortcutX, NavIntent::Back]);
+        assert_eq!(app.navigator_depth(), 2);
+        assert_eq!(app.poll_command(), None);
     }
 
     #[test]

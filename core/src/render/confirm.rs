@@ -1,110 +1,91 @@
-//! `ConfirmView`: a single, self-contained pushed-`Screen` widget for a
-//! destructive-action confirmation — a centered headline (+ optional
-//! subline) above a [`MenuList`] of rows.
+//! [`ConfirmView`]: the destructive-action confirmation -- a lifted card with a
+//! headline, a short body and two buttons, drawn as the Field mock `a_confirm`
+//! (design `.planning/design/2026-12-08-field-impl.md` section 7).
 //!
-//! Deliberately **one widget**, not a `Screen` composed of a
-//! [`super::message::MessageView`] stacked above a [`MenuList`]: a
-//! `Screen`'s widget list stacks vertically via `Widget::measure`, which
-//! works fine for two *independent* widgets, but per-screen focus memory
-//! and button-B-Back-cancels are simplest to reason about with exactly
-//! one focusable widget per pushed screen (see `Navigator::dispatch`'s
-//! "known simplification" doc comment for the general hazard of more than
-//! one). `ConfirmView` instead *wraps* a [`MenuList`] internally (the same
-//! "adapter over a reused content widget" shape a store-backed menu
-//! screen can use over `VerticalList`), drawing its own headline into the
-//! top slice of its assigned area and delegating everything else
-//! (selection, activation, the row drawing itself) to the wrapped list.
-//!
-//! Back "cancels" for free: `Navigator::dispatch(NavIntent::
-//! Back)` (button B) always pops the current screen unconditionally (see
-//! that module's doc comment) — popping a pushed `ConfirmView` back to
-//! Settings is exactly what "Cancel" does too, so no special-cased Back handling is
-//! needed here.
+//! The two buttons are not a focus list. They mirror the hardware: A (and the
+//! centre/knob press) does the destructive verb, B keeps. B needs no handling
+//! here, because `Navigator` pops on `Back` and popping is what keeping means.
+//! The confirmation is therefore the second deliberate press after the one
+//! that opened it, and no movement intent does anything.
 
-#![allow(
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
+#![allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
+use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::convert::Infallible;
 
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
-use crate::input::NavIntent;
-
+use super::backdrop::Lift;
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::menu::{MenuItem, MenuList};
-use super::theme::{font, palette};
-use super::widget::{Action, FocusEvent, Verb, Widget};
+use super::paint::Paint;
+use super::paint_key::PaintKey;
+use super::rail::ButtonLabel;
+use super::text::{face, Anchor, Role};
+use super::theme::ink;
+use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
-/// Top padding (px) before the headline's first line. A local constant,
-/// not a reuse of `message.rs`'s private `MESSAGE_TOP_PADDING` — see
-/// `menu.rs`'s `line_height` doc comment for the established "duplicated
-/// rather than shared, this module has no other reason to depend on that
-/// one" rationale, applied here a third time.
-const HEADLINE_TOP_PADDING: i32 = 10;
-/// Gap (px) between the headline's main line and its subline, if any.
-const HEADLINE_LINE_GAP: i32 = 4;
-/// Gap (px) between the headline block and the first row.
-const HEADLINE_BOTTOM_GAP: i32 = 10;
+/// Seed for [`ConfirmView::paint_key`].
+const CONFIRM_PAINT_KEY_SEED: u64 = 11;
 
-/// Same "Agjpqy" worst-case single-line probe `menu.rs`'s `line_height`
-/// uses — duplicated for the same reason (see that fn's doc comment).
-fn line_height(font: &FontRenderer) -> i32 {
-    font.get_rendered_dimensions_aligned("Agjpqy", Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(16, |bbox| bbox.size.height as i32)
+/// What B reads on the rail, and the safe button on the card.
+const KEEP_RAIL: &str = "keep";
+const KEEP_BUTTON: &str = "Keep";
+
+// The mock's coordinates, with `y` measured from the content's top (screen row
+// 24 in the mock).
+const CARD_X: i32 = 18;
+const CARD_TOP: i32 = 28;
+const CARD_HEIGHT: u32 = 140;
+const HEADLINE_BASELINE: i32 = 62;
+const BODY_BASELINE: i32 = 84;
+const BODY_PITCH: i32 = 16;
+// A headline too wide for one line takes two, and the body closes up under it.
+const TALL_HEADLINE_BASELINE: i32 = 52;
+const TALL_HEADLINE_PITCH: i32 = 18;
+const TALL_BODY_BASELINE: i32 = 90;
+const TALL_BODY_PITCH: i32 = 14;
+const BODY_LINES: usize = 3;
+const BUTTON_X: i32 = 34;
+const BUTTON_TOP: i32 = 124;
+const BUTTON_HEIGHT: u32 = 30;
+const BUTTON_GAP: i32 = 8;
+const BUTTON_BASELINE: i32 = 144;
+
+/// Text width available inside the card on a content area `width` wide.
+pub(crate) const fn text_width(width: u32) -> u32 {
+    width.saturating_sub(2 * CARD_X as u32 + 12)
 }
 
-/// A destructive-confirmation screen: a headline (+ optional subline)
-/// above a menu of rows. See the module doc for why this wraps a
-/// [`MenuList`] rather than composing a `Screen` of two widgets.
+/// A destructive confirmation. See the module doc.
 pub struct ConfirmView {
     headline: String,
-    subline: Option<String>,
-    list: MenuList,
+    body: String,
+    status_title: Option<String>,
+    verb: Verb,
+    confirm: Box<dyn Fn() -> Action>,
 }
 
 impl ConfirmView {
-    /// `rows` becomes the wrapped [`MenuList`]'s items verbatim — build
-    /// them with [`MenuItem::with_label_tone`]/[`MenuItem::
-    /// with_trailing_label`] as needed (e.g. a destructive row in
-    /// [`super::theme::Tone::Err`]).
+    /// `verb` names the destructive action on the rail and, capitalised, on
+    /// the card's button; `confirm` runs when it is pressed.
     #[must_use]
-    pub fn new(headline: impl Into<String>, rows: Vec<MenuItem>) -> Self {
-        Self { headline: headline.into(), subline: None, list: MenuList::new(rows) }
+    pub fn new(headline: impl Into<String>, body: impl Into<String>, verb: Verb, confirm: impl Fn() -> Action + 'static) -> Self {
+        Self { headline: headline.into(), body: body.into(), status_title: None, verb, confirm: Box::new(confirm) }
     }
 
+    /// Shows `title` in the status line in place of the screen's own title.
     #[must_use]
-    pub fn with_subline(mut self, subline: impl Into<String>) -> Self {
-        self.subline = Some(subline.into());
+    pub fn with_status_title(mut self, title: impl Into<String>) -> Self {
+        self.status_title = Some(title.into());
         self
     }
 
-    /// Registers the wrapped [`MenuList`]'s activation callback and A-rail
-    /// verb — see [`MenuList::on_activate_index`].
-    #[must_use]
-    pub fn on_activate_index(mut self, verb: Verb, callback: impl Fn(usize) -> Action + 'static) -> Self {
-        self.list = self.list.on_activate_index(verb, callback);
-        self
-    }
-
-    /// The vertical footprint (px) the headline block occupies before the
-    /// first row starts — top padding, the headline's own line, the
-    /// subline's line (if present), and the bottom gap.
-    fn headline_height(&self) -> i32 {
-        let mut height = HEADLINE_TOP_PADDING + line_height(&font::name());
-        if self.subline.is_some() {
-            height += HEADLINE_LINE_GAP + line_height(&font::username());
-        }
-        height + HEADLINE_BOTTOM_GAP
+    fn button_word(&self) -> String {
+        let mut chars = self.verb.as_str().chars();
+        chars.next().map(|first| first.to_ascii_uppercase()).into_iter().chain(chars).collect()
     }
 }
 
@@ -114,144 +95,120 @@ impl Widget for ConfirmView {
     }
 
     fn is_focusable(&self) -> bool {
-        self.list.is_focusable()
+        true
     }
 
-    /// Forwards the wrapped `MenuList`'s answer -- see `Widget::
-    /// activation`'s doc comment on why a wrapper must forward this
-    /// rather than let the default `None` silently swallow it.
     fn activation(&self) -> Option<Verb> {
-        self.list.activation()
+        Some(self.verb)
     }
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
-        self.list.on_focus(event)
+        match event {
+            FocusEvent::Activated => (self.confirm)(),
+            _ => Action::None,
+        }
     }
 
-    fn on_intent(&mut self, intent: NavIntent) -> Action {
-        self.list.on_intent(intent)
+    fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+        Some(ChromeContribution {
+            title: self.status_title.clone(),
+            b: Some(ButtonLabel::Live(String::from(KEEP_RAIL))),
+            x: Some(ButtonLabel::Inert),
+            y: Some(ButtonLabel::Inert),
+            ..ChromeContribution::default()
+        })
     }
 
-    /// # Errors
-    ///
-    /// Returns `Infallible`'s uninhabited variant in practice — see
-    /// [`Widget::render`]'s doc comment for why the `Result` return exists
-    /// at all.
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        target.with_clip(area, |clipped| {
-            let center_x = area.top_left.x + area.size.width as i32 / 2;
-            let mut y = area.top_left.y + HEADLINE_TOP_PADDING;
+    fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
+        PaintKey::of(CONFIRM_PAINT_KEY_SEED).fold_str(&self.headline).fold_str(&self.body).fold_str(self.verb.as_str())
+    }
 
-            let _ = font::name().render_aligned(
-                self.headline.as_str(),
-                Point::new(center_x, y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Center,
-                FontColor::Transparent(palette::TEXT_PRIMARY),
-                clipped,
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |c| {
+            let Point { x: left, y: top } = area.top_left;
+            let width = area.size.width as i32;
+            let center_x = left + width / 2;
+
+            let card = Rectangle::new(
+                Point::new(left + CARD_X, top + CARD_TOP),
+                Size::new((width - 2 * CARD_X).max(0) as u32, CARD_HEIGHT),
             );
-            y += line_height(&font::name());
+            c.fill_rrect(card, 12 * 16, Paint::Lift(Lift::Dialog));
+            c.stroke_rrect(card, 12 * 16, 16, ink::text(ink::HAIRLINE));
 
-            if let Some(subline) = &self.subline {
-                y += HEADLINE_LINE_GAP;
-                let _ = font::username().render_aligned(
-                    subline.as_str(),
-                    Point::new(center_x, y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Center,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    clipped,
-                );
+            let fits = text_width(area.size.width);
+            let heading = face(Role::Heading);
+            let headline = heading.wrap(&self.headline, fits, 2);
+            let (first, pitch, body_first, body_pitch) = if headline.len() > 1 {
+                (TALL_HEADLINE_BASELINE, TALL_HEADLINE_PITCH, TALL_BODY_BASELINE, TALL_BODY_PITCH)
+            } else {
+                (HEADLINE_BASELINE, 0, BODY_BASELINE, BODY_PITCH)
+            };
+            for (i, line) in headline.iter().enumerate() {
+                let at = Point::new(center_x, top + first + i as i32 * pitch);
+                heading.draw(c, line, at, Anchor::CenterBaseline, ink::text(ink::PRIMARY));
             }
-        });
 
-        let rows_top = area.top_left.y + self.headline_height();
-        let rows_height = (area.top_left.y + area.size.height as i32 - rows_top).max(0) as u32;
-        let rows_area = Rectangle::new(Point::new(area.top_left.x, rows_top), Size::new(area.size.width, rows_height));
-        self.list.render(rows_area, ctx, target)
+            let small = face(Role::Small);
+            for (i, line) in small.wrap(&self.body, fits, BODY_LINES).iter().enumerate() {
+                let at = Point::new(center_x, top + body_first + i as i32 * body_pitch);
+                small.draw(c, line, at, Anchor::CenterBaseline, ink::text(ink::SECONDARY));
+            }
+
+            let button_width = ((width - 2 * BUTTON_X - BUTTON_GAP) / 2).max(0);
+            let button = |x: i32| Rectangle::new(Point::new(x, top + BUTTON_TOP), Size::new(button_width as u32, BUTTON_HEIGHT));
+            let keep_x = left + BUTTON_X;
+            let confirm_x = keep_x + button_width + BUTTON_GAP;
+            c.fill_rrect(button(keep_x), 8 * 16, Paint::Lift(Lift::Selected));
+            c.fill_rrect(button(confirm_x), 8 * 16, Paint::Ink(ink::of(ink::ERR, ink::percent(90))));
+
+            let strong = face(Role::MetaStrong);
+            let label_at = |x: i32| Point::new(x + button_width / 2, top + BUTTON_BASELINE);
+            strong.draw(c, KEEP_BUTTON, label_at(keep_x), Anchor::CenterBaseline, ink::text(ink::VOLUME));
+            let word = self.button_word();
+            strong.draw(c, &word, label_at(confirm_x), Anchor::CenterBaseline, ink::of(ink::ON_ERR, ink::PRIMARY));
+        });
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::render::FrameBuffer565;
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
     use super::*;
+    use crate::input::NavIntent;
     use crate::platform::Instant;
-    use embedded_graphics::prelude::RgbColor;
-    use crate::render::theme::palette;
 
-    fn test_ctx() -> RenderCtx {
-        RenderCtx::at(Instant::from_micros(0))
-    }
-
-    fn rows() -> Vec<MenuItem> {
-        vec![MenuItem::new("Cancel"), MenuItem::new("Clear everything").with_label_tone(crate::render::theme::Tone::Err)]
-    }
-
-    #[test]
-    fn is_focusable_when_it_has_rows() {
-        let view = ConfirmView::new("Clear all 3 items?", rows());
-        assert!(view.is_focusable());
-    }
-
-    #[test]
-    fn a_single_row_variant_is_still_focusable() {
-        let view = ConfirmView::new("Nothing here yet", vec![MenuItem::new("Back")]);
-        assert!(view.is_focusable());
-    }
-
-    #[test]
-    fn activation_routes_to_the_wrapped_lists_callback_with_the_selected_index() {
-        let mut view = ConfirmView::new("Clear all 3 items?", rows()).on_activate_index(Verb::Select, |index| {
-            assert_eq!(index, 1, "activation must report the selected row's index");
+    fn view(count: &Rc<Cell<u32>>) -> ConfirmView {
+        let count = Rc::clone(count);
+        ConfirmView::new("Forget Cans?", "Gone.", Verb::Forget, move || {
+            count.set(count.get() + 1);
             Action::PopView
-        });
-        view.on_intent(NavIntent::Down); // Cancel -> Clear everything
-        let action = view.on_focus(FocusEvent::Activated);
-        assert!(matches!(action, Action::PopView));
+        })
     }
 
     #[test]
-    fn cancel_is_index_zero_the_default_selection() {
-        // Uma's design: Cancel must be default-focused (the safe row) —
-        // proven the same way `MenuList`'s own tests prove default
-        // selection: activating with no prior `Down`/`Up` reports index 0.
-        let mut view = ConfirmView::new("Clear all 3 items?", rows()).on_activate_index(Verb::Select, |index| {
-            assert_eq!(index, 0, "Cancel (row 0) must be selected by default, with no navigation");
-            Action::PopView
-        });
-        let action = view.on_focus(FocusEvent::Activated);
-        assert!(matches!(action, Action::PopView));
-    }
-
-    #[test]
-    fn render_draws_the_headline_above_the_rows_without_panicking() {
-        let mut view = ConfirmView::new("Clear all 3 items?", rows()).with_subline("This can't be undone.");
+    fn only_activation_confirms() {
+        let count = Rc::new(Cell::new(0));
+        let mut view = view(&count);
         view.on_focus(FocusEvent::Gained);
-        // 206: content-area height on the 240x240 Pico Plus 2 W panel
-        // (Epic B2) -- screen height minus TITLE_BAR_HEIGHT (16) and
-        // HINT_BAR_HEIGHT (18), recomputed rather than scaled from the
-        // retired 320x170 panel's own 136.
-        let mut fb = FrameBuffer565::new(240, 206);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
-        Canvas::flat(&mut fb, |c| view.render(area, &test_ctx(), c)).unwrap();
-
-        let any_headline_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
-        assert!(any_headline_ink, "the headline should have drawn something in the default text color");
-        let any_destructive_ink = fb.pixels().any(|p| p.1.r() > p.1.g() * 2 / 3 + 4);
-        assert!(any_destructive_ink, "the destructive row's custom label color should be visible");
+        for intent in [NavIntent::Up, NavIntent::Down, NavIntent::Left, NavIntent::Right, NavIntent::Back, NavIntent::ShortcutX, NavIntent::ShortcutY] {
+            assert!(matches!(view.on_intent(intent), Action::None));
+        }
+        view.on_focus(FocusEvent::Lost);
+        assert_eq!(count.get(), 0);
+        assert!(matches!(view.on_focus(FocusEvent::Activated), Action::PopView));
+        assert_eq!(count.get(), 1);
     }
 
     #[test]
-    fn render_with_no_subline_still_fits_the_rows_below_the_headline() {
-        let mut view = ConfirmView::new("Nothing here yet", vec![MenuItem::new("Back")]);
-        view.on_focus(FocusEvent::Gained);
-        let mut fb = FrameBuffer565::new(240, 206);
-        let area = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
-        Canvas::flat(&mut fb, |c| view.render(area, &test_ctx(), c)).unwrap();
-
-        let ground = fb.pixel(Point::zero());
-        let any_selection_ink = (0..206).any(|y| fb.pixel(Point::new(12, y)) != ground);
-        assert!(any_selection_ink, "the single Back row must still render (and be selected)");
+    fn the_rail_names_the_verb_and_keep() {
+        let view = view(&Rc::new(Cell::new(0)));
+        let contribution = view.chrome_contribution(&RenderCtx::at(Instant::from_micros(0))).unwrap();
+        assert_eq!(view.activation().map(Verb::as_str), Some("forget"));
+        assert_eq!(contribution.b, Some(ButtonLabel::Live(String::from("keep"))));
+        assert_eq!(view.button_word(), "Forget");
     }
 }

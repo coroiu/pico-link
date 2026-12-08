@@ -266,8 +266,9 @@ fn device_page_quality_effect_link_and_forget() {
     move_to(&mut app, 8); // last row: Forget this device
     press(&mut app, &[Select]);
     assert_eq!(app.navigator.depth(), 4, "forget asks first");
+    assert!(!format!("{:?}", drain(&mut app)).contains("ForgetDevice"), "one press must not forget");
     drain(&mut app);
-    press(&mut app, &[KnobCw, Select]);
+    press(&mut app, &[Select]);
     let sent = format!("{:?}", drain(&mut app));
     assert!(sent.contains("Forget"), "{sent}");
 }
@@ -302,7 +303,7 @@ fn disconnected_device_page_from_the_devices_list() {
     move_to(&mut app, 8); // last row: Forget this device
     press(&mut app, &[Select]);
     drain(&mut app);
-    press(&mut app, &[KnobCw, Select]);
+    press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("ForgetDevice"));
     press(&mut app, &[Back]);
     assert_eq!(app.current_screen_title(), "Headphones");
@@ -315,7 +316,7 @@ fn devices_forget_by_x_and_pairing_wizard() {
     press(&mut app, &[ShortcutX]);
     assert_eq!(app.navigator.depth(), 3, "forget confirm");
     drain(&mut app);
-    press(&mut app, &[KnobCw, Select]);
+    press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("Forget"));
 
     move_to(&mut app, 8); // last row: Pair new headphones
@@ -342,7 +343,7 @@ fn effects_list_new_assign_and_delete() {
     press(&mut app, &[ShortcutX]);
     assert_eq!(app.navigator.depth(), 3, "delete asks first");
     drain(&mut app);
-    press(&mut app, &[KnobCw, Select]);
+    press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("DeletePreset"));
 
     move_to(&mut app, 8); // last row: New effect
@@ -381,7 +382,7 @@ fn forget_picker_when_the_list_is_full() {
     press(&mut app, &[KnobCw, Select]);
     assert_eq!(app.navigator.depth(), 4, "then confirm");
     drain(&mut app);
-    press(&mut app, &[KnobCw, Select]);
+    press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("Forget"));
 }
 

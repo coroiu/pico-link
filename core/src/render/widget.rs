@@ -219,10 +219,9 @@ pub struct ChromeContribution {
     /// inboard (left) of the volume with a 10 px gap. `None` draws nothing
     /// and reserves no width.
     pub battery: Option<BatteryChrome>,
-    /// Overrides the screen's static B-button rail label, if set. **B's
-    /// text is always the constant "back"** — only `Navigator` (via
-    /// `Screen::render`'s `can_go_back` parameter) decides B's
-    /// *liveness*; nothing here or on `Screen` should author B's text.
+    /// B's rail word. Only `Navigator` decides whether B pops; where it does,
+    /// B reads "back" unless a live label here names what popping means
+    /// (a confirmation's "keep"). At the root it labels B's own action.
     pub b: Option<ButtonLabel>,
     /// Overrides the screen's static X-button rail label, if set.
     pub x: Option<ButtonLabel>,
@@ -304,6 +303,10 @@ pub enum Verb {
     Edit,
     /// Leaves edit mode.
     Done,
+    /// Confirms removing a remembered device (a [`super::ConfirmView`]).
+    Forget,
+    /// Confirms deleting an effect (a [`super::ConfirmView`]).
+    Delete,
     /// The one sanctioned escape hatch, with exactly one use today: Home's
     /// status face shows `devs` (design section 4's rail table, inside
     /// the already-declared Home exception — this adds zero new Home
@@ -326,6 +329,8 @@ impl Verb {
             Verb::Scan => "scan",
             Verb::Edit => "edit",
             Verb::Done => "done",
+            Verb::Forget => "forget",
+            Verb::Delete => "delete",
             Verb::Exception(word) => word,
         }
     }
@@ -337,6 +342,8 @@ const _: () = assert!(Verb::Pair.as_str().len() <= 6);
 const _: () = assert!(Verb::Scan.as_str().len() <= 6);
 const _: () = assert!(Verb::Edit.as_str().len() <= 6);
 const _: () = assert!(Verb::Done.as_str().len() <= 6);
+const _: () = assert!(Verb::Forget.as_str().len() <= 6);
+const _: () = assert!(Verb::Delete.as_str().len() <= 6);
 
 /// A retained-mode UI element. Implementors own their own state (selection
 /// index, scroll offset, ...) and are told their assigned screen-space

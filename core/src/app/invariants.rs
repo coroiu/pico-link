@@ -615,7 +615,7 @@ fn a_rail_liveness_matches_activation_for_every_screen() {
                 // `open` case with an actual device row focused.
                 "devices list" => Some(Verb::Pair),
                 "forget picker" => Some(Verb::Select),
-                "forget confirm" => Some(Verb::Select),
+                "forget confirm" => Some(Verb::Forget),
                 "device detail" => None,
                 // Settings' first row ("BUFFER", bead `pico-link-8pp1.2`
                 // S4) is a focusable `Action` row that pushes a picker, so

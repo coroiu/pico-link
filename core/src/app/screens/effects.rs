@@ -27,7 +27,7 @@ use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
 use crate::render::theme::{font, palette};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, MenuItem, PaintKey, PaintPlan,
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan,
     RenderCtx, Screen, Step, StepBounds, Verb, Widget,
 };
 
@@ -1376,22 +1376,17 @@ impl Widget for EffectsListView {
 const EFFECTS_LIST_TITLE: &str = "Effects";
 const DELETE_CONFIRM_TITLE: &str = "Delete effect";
 
-fn build_delete_confirm_screen(id: u16, name: &str, usage: usize, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
-    let headline = format!("Delete \"{name}\"?");
-    // `ConfirmView::with_subline` renders one clipped, centered line (no
-    // wrap) -- design sec 6's two-line body is the aspiration, but the
-    // shared widget doesn't wrap, so these stay short enough to fit at
-    // `font::username()` on a 240px panel (measured below).
-    let subline = match usage {
+fn delete_confirm_body(usage: usize) -> String {
+    match usage {
         0 => String::from("No device uses it."),
         1 => String::from("1 device will lose this effect."),
         n => format!("{n} devices will lose this effect."),
-    };
-    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Delete").with_label_tone(Tone::Err)];
-    let view = ConfirmView::new(headline, rows).with_subline(subline).on_activate_index(Verb::Select, move |index| {
-        if index == 1 {
-            commands.borrow_mut().push_back(Command::DeletePreset { preset_id: id });
-        }
+    }
+}
+
+fn build_delete_confirm_screen(id: u16, name: &str, usage: usize, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+    let view = ConfirmView::new(format!("Delete \"{name}\"?"), delete_confirm_body(usage), Verb::Delete, move || {
+        commands.borrow_mut().push_back(Command::DeletePreset { preset_id: id });
         Action::PopView
     });
     Screen::new(DELETE_CONFIRM_TITLE, vec![Box::new(view)])
@@ -1824,29 +1819,19 @@ mod tests {
 
         app.handle_input(vec![NavIntent::ShortcutX]); // delete confirm
         assert_eq!(app.current_screen_title(), DELETE_CONFIRM_TITLE);
-        app.handle_input(vec![NavIntent::Down]); // focus "Delete"
+        assert_eq!(app.poll_command(), None);
         app.handle_input(vec![NavIntent::Select]);
         assert_eq!(app.poll_command(), Some(Command::DeletePreset { preset_id: 1 }));
         assert_eq!(app.current_screen_title(), EFFECTS_LIST_TITLE, "confirming must pop back to the list");
     }
 
     #[test]
-    fn delete_confirm_subline_fits_the_content_width_at_the_worst_case_count() {
-        // The widest body string this module ever builds -- `MAX_EFFECTS`
-        // (8) devices, the largest usage count possible.
-        let worst = format!("{MAX_EFFECTS} devices will lose this effect.");
-        let width = crate::render::theme::font::username()
-            .get_rendered_dimensions_aligned(worst.as_str(), Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-            .unwrap()
-            .unwrap()
-            .size
-            .width;
+    fn delete_confirm_body_fits_the_card_at_the_worst_case_count() {
         let chrome = crate::render::compute_chrome(Size::new(240, 240));
-        assert!(
-            width <= chrome.content.size.width,
-            "the delete-confirm subline ({width}px) must fit ConfirmView's unwrapped content width ({}px) even at 8 devices",
-            chrome.content.size.width
-        );
+        let fits = crate::render::confirm::text_width(chrome.content.size.width);
+        let worst = delete_confirm_body(MAX_EFFECTS);
+        let lines = face(Role::Small).wrap(&worst, fits, 3);
+        assert_eq!(lines.join(" "), worst, "nothing may be cut off");
     }
 
     // --- Bead pico-link-ryw.12.4: imported presets, focus-follow, locked

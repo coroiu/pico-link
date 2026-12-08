@@ -381,14 +381,18 @@ impl Screen {
     /// [`ChromeContribution`] wins when it has an opinion (`Some(_)`,
     /// including `Some(Inert)`), otherwise this screen's static
     /// [`Screen::buttons`] label is used. **Never called for A** — see
-    /// [`Screen::resolve_a`]. B is further special-cased: its text is
-    /// always [`BACK_LABEL`] and its liveness is `can_go_back` OR'd with
-    /// [`Screen::widget_handles_back`] rather than anything either the
-    /// widget or the screen authored for it.
+    /// [`Screen::resolve_a`]. B is further special-cased: its liveness is
+    /// `can_go_back` OR'd with [`Screen::widget_handles_back`], and its text
+    /// is [`BACK_LABEL`] unless the widget renames a popping B.
     fn resolve_button(&self, button: Button, contribution: Option<&ChromeContribution>, can_go_back: bool) -> ButtonLabel {
         if button == Button::B {
             // "back" wherever there is somewhere to go back to; otherwise B
             // is free and a widget may name it (Home's voice toggle).
+            if can_go_back && !self.widget_handles_back() {
+                if let Some(label @ ButtonLabel::Live(_)) = contribution.and_then(|c| c.b.as_ref()) {
+                    return label.clone();
+                }
+            }
             if can_go_back || self.widget_handles_back() {
                 return ButtonLabel::Live(String::from(BACK_LABEL));
             }
