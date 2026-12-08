@@ -339,7 +339,7 @@ fn damage_rendered_frame_matches_a_full_frame_render_of_the_same_state_for_every
             if !damage.contains(point) {
                 assert_eq!(
                     pixel_n.1, pixel_n_plus_1.1,
-                    "{name}: pixel {point:?} outside the reported damage rect {damage:?} changed anyway"
+                    "{name}: pixel {point:?} outside the reported damage {damage:?} changed anyway"
                 );
             }
         }

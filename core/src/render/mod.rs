@@ -75,6 +75,7 @@ pub mod art_layer;
 pub mod chrome;
 pub mod confirm;
 pub mod ctx;
+pub mod damage;
 pub mod fault_glyph;
 pub mod fields;
 pub mod framebuffer;

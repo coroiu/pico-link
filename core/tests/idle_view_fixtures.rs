@@ -269,7 +269,7 @@ fn the_18_bit_art_capability_is_off_by_default() {
 
     app.set_panel_art666(true);
     let frame = app.render_with_art(Some(a));
-    assert_eq!(frame.damage.size.height, 240);
+    assert_eq!(frame.damage.bounding().size.height, 240);
     let fb = frame.as_raw_u16().to_vec();
     assert!(fb.contains(&ART_KEY));
     let layer = app.idle_art_layer(Some(a)).expect("layer for the keyed frame");
