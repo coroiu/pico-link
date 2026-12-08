@@ -166,7 +166,7 @@ Firmware: `pico_link-hw.uf2`. Things only this board does:
   headset mode: their microphone appears on the computer as a USB mic (mSBC
   wideband, or CVSD), with an optional mic boost in the effect settings. Music
   plays at call quality while it is on. Needs the ESP32 controller built with
-  SCO support (`.planning/design/2026-12-07-esp32-hci-3mbaud-sco.patch`).
+  SCO support (`firmware/esp32-controller/`).
 - **Album art in 18-bit colour**, against 16-bit on the Pimoroni panel.
 
 **This board is not for sale.** The design files are public under the
