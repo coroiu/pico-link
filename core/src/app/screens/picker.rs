@@ -78,7 +78,7 @@ fn options_to_rows(options: &[PickerOption], checked: Option<ListItemKey>) -> Ve
         .iter()
         .map(|option| {
             let checked_here = Some(option.key) == checked;
-            let mut row = if option.selectable { FieldRow::action(option.label.clone()) } else { FieldRow::readonly(option.label.clone()) };
+            let mut row = if option.selectable { FieldRow::action(option.label.clone()) } else { FieldRow::disabled(option.label.clone()) };
             if option.selectable {
                 row = row.with_verb(Verb::Select);
             }

@@ -208,7 +208,7 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     });
     rows.push(live_row("A2DP", a2dp).with_key(A2DP_ROW_KEY));
     rows.push(
-        FieldRow::readonly("ADDRESS")
+        FieldRow::readonly("Address")
             .with_value(format_device_address(addr), Tone::Primary)
             .with_key(ADDRESS_ROW_KEY),
     );
@@ -626,7 +626,7 @@ mod tests {
         let model = BtModel::default();
         let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
-        let address_row = rows.iter().find(|r| r.label == "ADDRESS").expect("ADDRESS row must exist");
+        let address_row = rows.iter().find(|r| r.label == "Address").expect("Address row must exist");
         assert_eq!(address_row.value(), Some("94:DB:56:54:7C:F2"));
     }
 

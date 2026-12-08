@@ -17,6 +17,7 @@
     clippy::cast_sign_loss
 )]
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -92,8 +93,11 @@ pub(crate) struct Row<'a> {
     /// Starts the value at the smaller face.
     pub compact_value: bool,
     pub end: RowEnd,
-    /// A disabled or purely informational row.
+    /// A disabled row: faint.
     pub dim: bool,
+    /// A read-only fact: secondary ink, and a lone line steps down faces
+    /// rather than ellipsise.
+    pub info: bool,
     pub selected: bool,
     /// The list reserves the check gutter (for every row).
     pub gutter: bool,
@@ -104,13 +108,14 @@ pub(crate) struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub(crate) fn new(label: &'a str) -> Self {
-        Self { label, label_tone: None, value: None, compact_value: false, end: RowEnd::Plain, dim: false, selected: false, gutter: false, leading: None, locked: false }
+        Self { label, label_tone: None, value: None, compact_value: false, end: RowEnd::Plain, dim: false, info: false, selected: false, gutter: false, leading: None, locked: false }
     }
 
     fn label_ink(&self) -> ink::Ink {
         match self.label_tone {
             Some(tone) => tone.ink([0; 3]),
             None if self.dim => ink::text(ink::OFF),
+            None if self.info => ink::text(ink::SECONDARY),
             None if self.selected => ink::text(ink::PRIMARY),
             None => ink::text(ink::ROW_VALUE),
         }
@@ -121,6 +126,7 @@ impl<'a> Row<'a> {
     fn value_ink(&self, tone: Tone, accent: [u8; 3]) -> ink::Ink {
         match tone {
             Tone::Primary | Tone::Secondary if self.dim => ink::text(ink::SEPARATOR),
+            Tone::Primary | Tone::Secondary if self.info => ink::text(ink::SECONDARY),
             Tone::Primary if self.selected && self.end != RowEnd::Nav => ink::text(ink::LETTER),
             Tone::Primary | Tone::Secondary => ink::text(ink::NAV_VALUE),
             _ => tone.ink(accent),
@@ -128,9 +134,69 @@ impl<'a> Row<'a> {
     }
 }
 
+/// A row's text as it will be drawn in a given width.
+struct Fit<'a> {
+    label: Cow<'a, str>,
+    label_role: Role,
+    value: Option<(Cow<'a, str>, Tone, Role)>,
+}
+
+impl<'a> Row<'a> {
+    /// Label x, from the row's left edge.
+    fn label_offset(&self) -> i32 {
+        LABEL_X + if self.gutter { CHECK_GUTTER_WIDTH } else { 0 }
+    }
+
+    /// The chevrons of an edit value, only drawn on the selected row.
+    fn edit(&self) -> Option<(bool, bool, bool)> {
+        match self.end {
+            RowEnd::Edit { prev, next, editing } if self.selected => Some((prev, next, editing)),
+            _ => None,
+        }
+    }
+
+    /// Fits the text into a row `width` wide. The value steps down faces to
+    /// leave the label whole; if none is small enough and the label is the
+    /// shorter half, the value is ellipsised, else the label is.
+    fn fit(&self, width: i32) -> Fit<'a> {
+        let furniture = match (self.edit(), self.end) {
+            (Some(_), _) => theme::EDIT_VALUE_FURNITURE,
+            (None, RowEnd::Nav) => 12,
+            _ => 0,
+        };
+        let lock_room = if self.locked { LOCK_GLYPH_RESERVE } else { 0 };
+        // From the label's left edge to the value's right edge.
+        let span = width - VALUE_INSET - self.label_offset() - lock_room;
+        let room_beside = |trailing: i32| span - trailing - if trailing > 0 { LABEL_VALUE_GAP } else { 0 };
+        let body = face(Role::Body);
+        let label_width = body.width(self.label) as i32;
+        let value = self.value.map(|(text, tone)| {
+            let roles = &VALUE_ROLES[usize::from(self.compact_value)..];
+            let fits = |role: &&Role| label_width <= room_beside(furniture + face(**role).width(text) as i32);
+            match roles.iter().find(fits) {
+                Some(&role) => (Cow::Borrowed(text), tone, role),
+                None if label_width <= span / 2 => {
+                    let max = (room_beside(label_width) - furniture).max(0) as u32;
+                    (face(Role::Body).ellipsize(text, max), tone, Role::Body)
+                }
+                None => (Cow::Borrowed(text), tone, Role::Rail),
+            }
+        });
+        let trailing = furniture + value.as_ref().map_or(0, |(text, _, role)| face(*role).width(text) as i32);
+        let room = room_beside(trailing).max(0) as u32;
+        let lone_line = self.info && self.value.is_none();
+        let label_role = VALUE_ROLES[..if lone_line { 3 } else { 1 }]
+            .iter()
+            .copied()
+            .find(|&role| face(role).width(self.label) <= room)
+            .unwrap_or(if lone_line { Role::Caption } else { Role::Body });
+        Fit { label: face(label_role).ellipsize(self.label, room), label_role, value }
+    }
+}
+
 /// Draws one single-line row in `rect`, its whole slot (the list's width by
-/// the pitch): the selection lift, the check gutter, the label (ellipsised
-/// before anything trailing it), the value and the chevrons.
+/// the pitch): the selection lift, the check gutter, the label, the value and
+/// the chevrons, with the text fitted by [`Row::fit`].
 pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
     let top = rect.top_left.y;
     let right = rect.top_left.x + rect.size.width as i32;
@@ -138,49 +204,23 @@ pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
         theme::draw_row_selection(c, rect);
     }
 
-    let mut label_x = rect.top_left.x + LABEL_X;
-    if row.gutter {
-        if let Some(glyph) = row.leading {
-            draw_glyph(c, glyph, Point::new(label_x, top + BASELINE - 5), CHECK_COLOR);
-        }
-        label_x += CHECK_GUTTER_WIDTH;
+    let label_x = rect.top_left.x + row.label_offset();
+    if let (true, Some(glyph)) = (row.gutter, row.leading) {
+        draw_glyph(c, glyph, Point::new(rect.top_left.x + LABEL_X, top + BASELINE - 5), CHECK_COLOR);
     }
 
-    // An edit value is only drawn between chevrons on the selected row.
-    let edit = match row.end {
-        RowEnd::Edit { prev, next, editing } if row.selected => Some((prev, next, editing)),
-        _ => None,
-    };
-    let value_right = right - VALUE_INSET;
-    // What trails the label besides the value's own width, and how far in the
-    // trailing block ends.
-    let furniture = match (edit, row.end) {
-        (Some(_), _) => theme::EDIT_VALUE_FURNITURE,
-        (None, RowEnd::Nav) => 12,
-        _ => 0,
-    };
-
-    let body = face(Role::Body);
-    let lock_room = if row.locked { LOCK_GLYPH_RESERVE } else { 0 };
-    let room_beside = |trailing: i32| value_right - trailing - label_x - lock_room - if trailing > 0 { LABEL_VALUE_GAP } else { 0 };
-    let value = row.value.map(|(text, tone)| {
-        let roles = &VALUE_ROLES[usize::from(row.compact_value)..];
-        let fits = |role: &&Role| body.width(row.label) as i32 <= room_beside(furniture + face(**role).width(text) as i32);
-        let role = roles.iter().find(fits).copied().unwrap_or(Role::Rail);
-        (text, tone, role)
-    });
-    let trailing = furniture + value.map_or(0, |(text, _, role)| face(role).width(text) as i32);
-
-    let label = body.ellipsize(row.label, room_beside(trailing).max(0) as u32);
-    let width = body.draw(c, &label, Point::new(label_x, top + BASELINE), Anchor::LeftBaseline, row.label_ink());
+    let Fit { label, label_role, value } = row.fit(rect.size.width as i32);
+    let width = face(label_role).draw(c, &label, Point::new(label_x, top + BASELINE), Anchor::LeftBaseline, row.label_ink());
     if row.locked {
         draw_glyph(c, icon::LOCK, Point::new(label_x + width as i32 + 4, top + BASELINE - 5), LOCK_COLOR);
     }
 
+    let value_right = right - VALUE_INSET;
+    let edit = row.edit();
     if let Some((prev, next, editing)) = edit {
-        let (text, _, role) = value.unwrap_or(("", Tone::Primary, Role::Body));
+        let (text, _, role) = value.unwrap_or((Cow::Borrowed(""), Tone::Primary, Role::Body));
         let ink = if editing { Tone::Accent.ink(c.accent()) } else { ink::text(ink::PRIMARY) };
-        theme::draw_edit_value(c, &EditValue { text, role, ink, prev, next }, value_right, top);
+        theme::draw_edit_value(c, &EditValue { text: &text, role, ink, prev, next }, value_right, top);
         return;
     }
     let mut x = value_right;
@@ -190,7 +230,7 @@ pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
     }
     if let Some((text, tone, role)) = value {
         let ink = row.value_ink(tone, c.accent());
-        face(role).draw(c, text, Point::new(x, top + BASELINE), Anchor::RightBaseline, ink);
+        face(role).draw(c, &text, Point::new(x, top + BASELINE), Anchor::RightBaseline, ink);
     }
 }
 
@@ -539,6 +579,44 @@ mod tests {
         assert!(!has_ink(&none, 0, value_column.clone()));
         assert!(!has_ink(&danger, 0, value_column), "a destructive row draws no chevron");
         assert!(danger.pixels().any(|p| p.1.r() > p.1.g() * 2 / 3 + 4), "a destructive label is red");
+    }
+
+    // --- fitting ---
+
+    /// The content width of the 240 px panel.
+    const NARROW: i32 = 206;
+
+    #[test]
+    fn the_address_row_fits_whole_on_the_narrow_panel() {
+        // The widest address there is.
+        for address in ["DD:DD:DD:DD:DD:DD", "94:DB:56:54:7C:F2"] {
+            let label = "Address";
+            let row = Row { value: Some((address, Tone::Primary)), info: true, ..Row::new(label) };
+            let fit = row.fit(NARROW);
+            assert_eq!(fit.label, label);
+            let (value, _, role) = fit.value.unwrap();
+            assert_eq!(value, address);
+            let used = LABEL_X + face(Role::Body).width(label) as i32 + LABEL_VALUE_GAP + face(role).width(address) as i32;
+            assert!(used <= NARROW - VALUE_INSET, "{used}");
+        }
+    }
+
+    #[test]
+    fn a_long_value_is_ellipsised_before_a_short_label() {
+        let name = "A very long imported headphone effect name";
+        let row = Row { value: Some((name, Tone::Primary)), end: RowEnd::Nav, ..Row::new("EFFECT") };
+        let fit = row.fit(NARROW);
+        assert_eq!(fit.label, "EFFECT");
+        let (value, _, role) = fit.value.unwrap();
+        assert!(value.len() > 6 && value.len() < name.len() && role == Role::Body, "{value}");
+    }
+
+    #[test]
+    fn a_lone_informational_line_steps_down_faces_rather_than_ellipsise() {
+        for line in ["last 12s ago . first 45s ago", "ring full, 123456 dropped", "last 59m ago . first 59m ago"] {
+            let fit = Row { info: true, ..Row::new(line) }.fit(NARROW);
+            assert_eq!(fit.label, line);
+        }
     }
 
     // --- paint plan ---

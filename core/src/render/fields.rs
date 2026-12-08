@@ -65,7 +65,7 @@ const FIELD_PAINT_KEY_SEED: u64 = 13;
 pub enum FieldKind {
     /// Bright label, caret while focused, `A` fires the list's callback.
     Action,
-    /// Dim label, NEVER a caret, `A` is a no-op — but fully focusable,
+    /// Secondary ink (faint if [`FieldRow::disabled`]), NEVER a caret, `A` is a no-op — but fully focusable,
     /// and its value is drawn regardless of focus.
     Readonly,
     /// Bright label like `Action`, but `A` is a no-op (like `Readonly`)
@@ -117,6 +117,8 @@ pub struct FieldRow {
     /// its (ellipsis-truncated-if-needed) label -- see
     /// [`Self::with_lock`].
     locked: bool,
+    /// A `Readonly` row that is unavailable rather than informational.
+    disabled: bool,
     /// The A-rail verb for this row when it's a [`FieldKind::Action`]
     /// row and focused (e.g. `Verb::Pair`, or an exception word for
     /// "forget"). `None` defaults to [`Verb::Open`] -- see
@@ -136,6 +138,7 @@ impl FieldRow {
             compact_value: false,
             leading: None,
             locked: false,
+            disabled: false,
             verb: None,
             key: None,
         }
@@ -148,13 +151,20 @@ impl FieldRow {
         Self::new(label, FieldKind::Action)
     }
 
-    /// An inert-but-focusable row: dim label, never a caret, `A` is a
+    /// An inert-but-focusable fact: secondary ink, never a caret, `A` is a
     /// no-op. See [`FieldKind::Readonly`]'s doc comment for why this one
     /// variant serves both an informational row and a disabled picker
     /// entry.
     #[must_use]
     pub fn readonly(label: impl Into<String>) -> Self {
         Self::new(label, FieldKind::Readonly)
+    }
+
+    /// A choice that cannot be taken right now: a `Readonly` row drawn
+    /// faint.
+    #[must_use]
+    pub fn disabled(label: impl Into<String>) -> Self {
+        Self { disabled: true, ..Self::readonly(label) }
     }
 
     /// A steppable row: bright label, chevrons flank the value while
@@ -563,6 +573,7 @@ impl FieldList {
                 None => 0,
             })
             .fold(u64::from(row.locked))
+            .fold(u64::from(row.disabled))
     }
 
     fn row_to_draw<'a>(&self, index: usize, row: &'a FieldRow) -> Row<'a> {
@@ -576,7 +587,8 @@ impl FieldList {
             value: row.value.as_deref().map(|text| (text, row.value_tone)),
             compact_value: row.compact_value,
             end,
-            dim: row.kind == FieldKind::Readonly,
+            dim: row.disabled,
+            info: row.kind == FieldKind::Readonly && !row.disabled,
             selected: self.focused && index == self.selected,
             gutter: self.gutter,
             leading: row.leading,
@@ -795,6 +807,20 @@ mod tests {
         damaged.sort_unstable();
         damaged.dedup();
         assert_eq!(damaged, [(30, 29), (146, 29)]);
+    }
+
+    #[test]
+    fn only_a_disabled_row_is_faint() {
+        let brightest = |row: FieldRow| {
+            let mut fb = FrameBuffer565::new(206, 40);
+            let list = FieldList::new(vec![row.with_value("48 kHz", Tone::Primary)]);
+            let area = Rectangle::new(Point::zero(), Size::new(206, 40));
+            Canvas::flat(&mut fb, |c| list.render(area, &test_ctx(), c)).unwrap();
+            fb.pixels().map(|p| p.1.g()).max().unwrap_or(0)
+        };
+        let informational = brightest(FieldRow::readonly("Rate"));
+        assert!(informational > 30, "secondary ink: {informational}");
+        assert!(brightest(FieldRow::disabled("Rate")) < informational);
     }
 
     #[test]

@@ -1222,7 +1222,7 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
     if presets.len() < MAX_EFFECTS {
         rows.push(FieldRow::action("New effect").with_key(NEW_EFFECT_ROW_KEY));
     } else {
-        rows.push(FieldRow::readonly("New effect").with_value("full", Tone::Secondary).with_key(NEW_EFFECT_ROW_KEY));
+        rows.push(FieldRow::disabled("New effect").with_value("full", Tone::Secondary).with_key(NEW_EFFECT_ROW_KEY));
     }
     rows
 }

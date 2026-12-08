@@ -48,13 +48,8 @@ fn relative_time(now: Instant, at: Instant) -> String {
 /// line 3 at all, never a guessed number.
 fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<String> {
     let value = value?;
-    // Every arm below is measured against the why? page's real row budget
-    // (`font::value()`, ~194px -- `core/examples/fault_strip_probe.rs`'s
-    // `measure_why_page_consequence_texts`) and kept under it: `FieldList`
-    // CLIPS an overlong label rather than ellipsising it, which for a full
-    // sentence reads as a confusing mid-word cut rather than the name
-    // truncation this render core uses everywhere else -- so these stay
-    // short by construction, not by luck.
+    // Kept short: on the narrow panel a lone line has 168px and steps down
+    // to a smaller face to fit before `FieldList` ellipsises it.
     Some(match (key, value) {
         (FaultKey::BufStarved, FaultValue::Millis(ms)) => format!("ring dry, min fill {ms}ms"),
         (FaultKey::BufOverflow, FaultValue::Count(frames)) => format!("ring full, {frames} dropped"),
@@ -79,7 +74,7 @@ fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<St
 }
 
 /// The HD voice keys carry no number, only an explanation, broken by hand
-/// because `FieldList` clips an overlong row.
+/// to fit a `FieldList` row.
 fn voice_fault_explanation(key: FaultKey) -> &'static [&'static str] {
     match key {
         FaultKey::MicStartFailed => &[
@@ -132,11 +127,9 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
-        // Line 2: relative times only, in secondary ink (a readonly row's
-        // default would be too faint to read).
+        // Line 2: relative times only, a readonly row's secondary ink.
         rows.push(
             FieldRow::readonly(format!("last {} . first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
-                .with_label_tone(Tone::Secondary)
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
@@ -146,11 +139,11 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         // (`None`) until `pl_usb_supply_q8()` exists") -- absent, never
         // faked.
         for &line in voice_fault_explanation(key) {
-            rows.push(FieldRow::readonly(line).with_label_tone(Tone::Secondary).with_key(ListItemKey::from_u64(next_key)));
+            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
         }
         if let Some(text) = fault_consequence_text(key, entry.value) {
-            rows.push(FieldRow::readonly(text).with_label_tone(Tone::Secondary).with_key(ListItemKey::from_u64(next_key)));
+            rows.push(FieldRow::readonly(text).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
         }
     }
