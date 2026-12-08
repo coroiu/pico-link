@@ -426,7 +426,6 @@ dependencies = [
  "libm",
  "log",
  "serde",
- "u8g2-fonts",
 ]
 
 [[package]]
@@ -583,16 +582,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "pin-project-lite",
-]
-
-[[package]]
-name = "u8g2-fonts"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "132e15484caa39440cc9d6317c1f1980a13259234e630db2270ea2a2b1e5c4a2"
-dependencies = [
- "embedded-graphics",
- "embedded-graphics-core",
 ]
 
 [[package]]

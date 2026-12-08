@@ -32,6 +32,7 @@ fn lit_segments(level: u8) -> i32 {
 fn hold_segment(hold: u8) -> Option<i32> {
     (hold != 0).then(|| (lit_segments(hold) - 1).clamp(0, SEGMENTS - 1))
 }
+
 /// Rows from the top of the first rule to the bottom of the second.
 pub const HEIGHT: u32 = 9;
 /// The last segments that read as clipping, and the ones below them as hot.
@@ -127,6 +128,28 @@ mod tests {
         let row = MeterRow::from_levels(0, 0);
         assert_eq!(row, MeterRow::default());
         assert!((0..SEGMENTS).all(|s| row.ink_of(s, SEGMENTS).alpha == UNLIT_ALPHA));
+    }
+
+    #[test]
+    fn levels_read_on_the_dbfs_scale() {
+        let lit = |level| MeterRow::from_levels(level, 0).lit;
+        assert_eq!(lit(0), 0, "silence");
+        assert_eq!(lit(255), 32, "full scale");
+        assert_eq!(lit(26), 18, "-20 dBFS");
+        assert_eq!(lit(128), 28, "half linear is -6 dBFS, not half the rule");
+    }
+
+    #[test]
+    fn the_hold_cap_sits_where_the_level_would_end() {
+        assert_eq!(MeterRow::from_levels(128, 0).hold, 0, "no peak, no cap");
+        // 1-based: the cap is the last segment a level of the same size lights.
+        for peak in [1, 26, 128, 255] {
+            let row = MeterRow::from_levels(peak, peak);
+            assert_eq!(row.hold, row.lit, "{peak}");
+        }
+        let row = MeterRow::from_levels(0, 128);
+        assert_eq!(row.hold, 28);
+        assert_eq!(row.ink_of(27, SEGMENTS), ink::of(ink::INK, ink::PRIMARY));
     }
 
     #[test]
