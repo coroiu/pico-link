@@ -4,6 +4,7 @@ upstream https://github.com/vercel/geist-font/releases/download/v1.9.2/geist-fon
 sha256 b34955a09f71d9ac4b67e54cedb1825d3d5264c7992dbbafa0802080d617e241 Geist[wght].ttf
 sha256 41d86e19407b1cb271be5d916fed8bb14051402270fb61cc28daf802e1a8ca63 GeistMono[wght].ttf
    6259 hero.a4f
+   1413 headline.a4f
   20920 display.a4f
   18117 title.a4f
   12879 heading.a4f
@@ -21,7 +22,7 @@ sha256 41d86e19407b1cb271be5d916fed8bb14051402270fb61cc28daf802e1a8ca63 GeistMon
    6626 mono.a4f
    7475 monol.a4f
     687 icons.a4f
- 169449 total
+ 170862 total
 missing Display: U+00AD
 missing Title: U+00AD
 missing Heading: U+00AD

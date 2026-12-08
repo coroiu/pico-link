@@ -36,6 +36,7 @@ FONTS = {"geist": "Geist[wght].ttf", "gmono": "GeistMono[wght].ttf"}
 # `Role` in core/src/render/text/mod.rs.
 ROLES = {
     "Hero": ("geist", 50, 600, 0),
+    "Headline": ("geist", 26, 600, 0),
     "Display": ("geist", 22, 600, 0),
     "Title": ("geist", 20, 600, 0),
     "Heading": ("geist", 16, 600, 0),
@@ -58,6 +59,9 @@ CHARSET = sorted(
     set(map(chr, range(32, 127))) | set(map(chr, range(160, 256))) | set("…×−‘’“”–—·")
 )
 HERO_CHARSET = sorted(set("0123456789%.:-–"))
+# The one string set at this size: core/src/render/hero.rs NO_LINK_HEADLINE.
+HEADLINE = "Pair headphones"
+SUBSETS = {"Hero": HERO_CHARSET, "Headline": sorted(set(HEADLINE))}
 
 
 def font(family, size, weight):
@@ -127,7 +131,7 @@ def has_glyph(f, ch):
 def bake_face(role):
     family, size, weight, _ = ROLES[role]
     f = font(family, size, weight)
-    charset = HERO_CHARSET if role == "Hero" else CHARSET
+    charset = SUBSETS.get(role, CHARSET)
     missing = [c for c in charset if not has_glyph(f, c)]
     ascent, descent = f.getmetrics()
     data = atlas(size, ascent, descent, f.font.height, [glyph(f, c) for c in charset if c not in missing])
@@ -276,10 +280,10 @@ def goldens():
     widths, masks = [], []
     for role, (family, size, weight, track) in ROLES.items():
         f = font(family, size, weight)
-        hero = role == "Hero"
-        for t in HERO_CORPUS if hero else CORPUS:
+        corpus, mask_set = {"Hero": (HERO_CORPUS, HERO_MASKS), "Headline": ([HEADLINE], [(a, HEADLINE) for a in ("ls", "ms", "rs", "mm")])}.get(role, (CORPUS, MASKS))
+        for t in corpus:
             widths.append(f"{role}\t{width(f, t, track)}\t{t}\n")
-        for anchor, t in HERO_MASKS if hero else MASKS:
+        for anchor, t in mask_set:
             x, y, m = golden_mask(f, t, track, anchor)
             masks.append(f"{role}\t{anchor}\t{m.width}\t{m.height}\t{x}\t{y}\t{t}\n")
             px = m.load()

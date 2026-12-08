@@ -3,7 +3,8 @@
 //!
 //! The top block is a label row, the hero number and a horizontal level
 //! meter; muted, volume, voice and no-link states take the same places.
-//! Below it sit the track block, the FX line and the fault strip.
+//! Below it sit the FX line and the track card, whose place the fault strip
+//! takes while any fault shows.
 //!
 //! What the top block shows is resolved once into a [`Top`] value, which both
 //! the painter and the paint plan read, so a damage key can only fold what is
@@ -29,23 +30,25 @@ use u8g2_fonts::FontRenderer;
 use crate::app::{FaultGlyphClass, FaultKey, FaultLog, FaultSeverity};
 use crate::platform::Instant;
 
+use super::backdrop::{Lift, THUMB_SIDE};
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
 use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
 use super::meter::{self, draw_meter, MeterRow};
 use super::paint::Paint;
 use super::paint_key::{PaintKey, PaintPlan};
-use super::text::{face, Anchor, Role};
+use super::text::{face, Anchor, Icon, Role};
 use super::theme::{font, ink, palette};
 use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
 
 const FRAME_KEY_SEED: u64 = 14;
 const LOWER_KEY_SEED: u64 = 15;
-const BAR_PAINT_KEY_SEED: u64 = 16;
+const PROGRESS_KEY_SEED: u64 = 16;
 const METER_PAINT_KEY_SEED: u64 = 17;
 const LABEL_KEY_SEED: u64 = 18;
 const MAIN_KEY_SEED: u64 = 19;
 const SLOT_KEY_SEED: u64 = 20;
+const STAT_KEY_SEED: u64 = 21;
 
 /// The panel row the content area starts on: the mockups' y are panel rows.
 const CONTENT_TOP: i32 = 24;
@@ -67,6 +70,8 @@ const VOLUME_BAR_HEIGHT: u32 = 6;
 const HELP_BASELINE: i32 = row(120);
 const NO_LINK_HELP_BASELINE: i32 = row(110);
 const NO_LINK_HELP_PITCH: i32 = 18;
+/// The narrowest face that takes the large no-link headline.
+const LARGE_HEADLINE_MIN_WIDTH: u32 = THUMB_MIN_WIDTH;
 const UNIT_GAP: i32 = 6;
 const PERCENT_GAP: i32 = 4;
 const QUALIFIER_GAP: i32 = 9;
@@ -78,7 +83,32 @@ const MAIN_ROWS: (i32, u32) = (row(56), 50);
 /// The volume bar or the muted help line, in the meter's place.
 const SLOT_ROWS: (i32, u32) = (row(104), 26);
 const METER_ROWS: (i32, u32) = (METER_TOP, meter::HEIGHT + 1);
-const LOWER_TOP: i32 = row(130);
+/// The FX line, between the meter and the card.
+const STAT_ROWS: (i32, u32) = (row(124), 16);
+const STAT_BASELINE: i32 = row(135);
+/// The card and everything under it.
+const LOWER_TOP: i32 = row(140);
+/// The card's progress bar, state glyph and times.
+const PROGRESS_ROWS: (i32, u32) = (row(199), 23);
+
+// The track card, from the mock generator.
+const CARD_X: i32 = 8;
+const CARD_HEIGHT: u32 = 90;
+const CARD_RADIUS_16: u16 = 10 * 16;
+const CARD_PAD: i32 = 20;
+const THUMB_TOP: i32 = row(152);
+const THUMB_RADIUS_16: u16 = 5 * 16;
+const THUMB_GAP: i32 = 14;
+/// The narrowest face that has room for the thumbnail.
+const THUMB_MIN_WIDTH: u32 = 260;
+const TITLE_BASELINE: i32 = row(171);
+const ARTIST_BASELINE: i32 = row(189);
+const BAR_TOP: i32 = row(201);
+const BAR_HEIGHT: u32 = 3;
+const GLYPH_TOP: i32 = row(211);
+const TIME_BASELINE: i32 = row(219);
+/// From the state glyph's left edge to the elapsed time.
+const ELAPSED_X: i32 = 13;
 
 const NO_LINK_LABEL: &str = "NOT CONNECTED";
 const NO_LINK_HEADLINE: &str = "Pair headphones";
@@ -94,26 +124,12 @@ const VOICE_HINT_TEXT: &str = "Music is mono, lower quality";
 /// How long a volume step takes over the number.
 pub(crate) const VOLUME_STEP_SHOWN_FOR: Duration = Duration::from_millis(1500);
 
-/// Side margin of the text below the top block.
+/// Side margin of the fault strip.
 const LEFT_MARGIN: i32 = 12;
 const RIGHT_MARGIN: i32 = 12;
-/// Track block (title, artist, 2px progress bar) and the FX line under it.
-const TRACK_TITLE_TOP: i32 = 112;
-const TRACK_ARTIST_TOP: i32 = 128;
-const TRACK_BAR_TOP: i32 = 142;
-const TRACK_BAR_HEIGHT: u32 = 2;
-/// Text column for the track block: the fault strip's own name column.
-const TRACK_TEXT_X: i32 = FAULT_NAME_X;
-/// The progress bar has this many discrete steps, independent of the face
-/// width. Both the paint key and the draw quantise to it, so the key folds
-/// only what is drawn: at most one repaint per step (~1 per px at 240).
-const TRACK_BAR_STEPS: u32 = 120;
 /// Host says Playing but no PCM has reached the OUT meter for this long:
 /// the state glyph goes hollow ("the host thinks it plays; nothing arrives").
 pub(crate) const TRACK_NO_PCM_AFTER: Duration = Duration::from_secs(2);
-/// FX line position without and with a track.
-const STAT_TOP: i32 = 118;
-const STAT_TOP_WITH_TRACK: i32 = 149;
 /// How long a stale OUT-meter reading is still drawn before this widget
 /// treats it as "no PCM" and blanks the meter: **never frozen**, since a
 /// still meter reads as silence when it means no data. A small multiple of
@@ -269,10 +285,9 @@ pub struct HeroVolume {
     pub source: HeroVolumeSource,
 }
 
-/// One Home track block's content -- already text-sanitised by
+/// The Home track card's content -- already text-sanitised by
 /// [`crate::app::now_playing::NowPlaying`]; `None` on the view means no
-/// helper / no track / HOME BLOCK off, and Home is then pixel-identical to a
-/// build without the feature (bar the shared spacing change).
+/// helper / no track / HOME BLOCK off, and Home then draws no card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackBlock {
     pub title: String,
@@ -280,34 +295,31 @@ pub struct TrackBlock {
     /// `true` Playing, `false` Paused (or Stopped inside its grace window).
     pub playing: bool,
     /// `(position_ms, duration_ms)` as of the projection instant; `None`
-    /// omits the bar (streams, unknown position).
+    /// omits the bar and the times (streams, unknown position).
     pub progress: Option<(u32, u32)>,
 }
 
 impl TrackBlock {
-    /// The bar's discrete step, `0..=TRACK_BAR_STEPS`.
-    fn bar_step(&self) -> Option<u32> {
-        let (pos, dur) = self.progress?;
-        if dur == 0 {
-            return None;
-        }
-        let step = u64::from(pos.min(dur)) * u64::from(TRACK_BAR_STEPS) / u64::from(dur);
-        Some(u32::try_from(step).unwrap_or(TRACK_BAR_STEPS))
+    /// `(elapsed, total)` whole seconds: all that the bar and times draw.
+    fn seconds(&self) -> Option<(u32, u32)> {
+        let (pos, dur) = self.progress.filter(|&(_, dur)| dur >= 1000)?;
+        Some((pos.min(dur) / 1000, dur / 1000))
     }
 
-    /// Time until `bar_step` next increments, while Playing at rate 1.
-    fn until_next_step(&self) -> Option<Duration> {
-        if !self.playing {
-            return None;
-        }
-        let (pos, dur) = self.progress?;
-        let step = u64::from(self.bar_step()?);
-        if step >= u64::from(TRACK_BAR_STEPS) {
-            return None;
-        }
-        let next_at_ms = ((step + 1) * u64::from(dur)).div_ceil(u64::from(TRACK_BAR_STEPS));
-        let remaining = next_at_ms.saturating_sub(u64::from(pos)).max(20);
-        Some(Duration::from_millis(remaining))
+    /// Time until the elapsed second next changes, while Playing at rate 1.
+    fn until_next_second(&self) -> Option<Duration> {
+        let (pos, dur) = self.progress.filter(|_| self.playing && self.seconds().is_some())?;
+        (pos < dur).then(|| Duration::from_millis(u64::from((1000 - pos % 1000).max(20))))
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour up.
+fn clock(seconds: u32) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
 }
 
@@ -407,7 +419,7 @@ pub struct HeroStatusView {
     /// `.planning/design/2026-09-07-home-fault-strip.md`). Freshness tiers
     /// and retirement are derived at render time.
     fault_log: FaultLog,
-    /// The Home track block, `None` = absent.
+    /// The Home track card, `None` = absent.
     track: Option<TrackBlock>,
     /// Status-line battery gauge; the body never draws it.
     battery: Option<BatteryChrome>,
@@ -486,7 +498,7 @@ impl HeroStatusView {
         self
     }
 
-    /// The Home track block. `None` draws nothing.
+    /// The Home track card. `None` draws nothing.
     #[must_use]
     pub fn with_track(mut self, track: Option<TrackBlock>) -> Self {
         self.track = track;
@@ -518,7 +530,7 @@ impl HeroStatusView {
         self.mic_level.filter(|level| self.voice_on() && now.saturating_duration_since(level.received_at) < OUT_LEVEL_STALE_AFTER)
     }
 
-    /// The track block needs a link: without one the no-link help has its rows.
+    /// A track needs a link: without one the no-link help has its rows.
     fn track_shown(&self) -> Option<&TrackBlock> {
         self.track.as_ref().filter(|_| !self.no_link())
     }
@@ -534,9 +546,25 @@ impl HeroStatusView {
             && self.out_level.as_ref().map_or(true, |level| now.saturating_duration_since(level.received_at) >= TRACK_NO_PCM_AFTER)
     }
 
-    /// Drawn bar step (`None` when no bar is drawn this frame).
-    fn bar_step_drawn(&self) -> Option<u32> {
-        self.track_shown().and_then(TrackBlock::bar_step)
+    /// The track the card shows at `now`: the fault strip takes its place.
+    fn card(&self, now: Instant) -> Option<&TrackBlock> {
+        self.track_shown().filter(|_| visible_fault_keys(&self.fault_log, now).1 == 0)
+    }
+
+    /// The card's state glyph at `now`.
+    fn track_glyph(&self, track: &TrackBlock, now: Instant) -> Icon {
+        if !track.playing {
+            Icon::Pause
+        } else if self.track_hollow(track, now) {
+            Icon::PlayOutline
+        } else {
+            Icon::Play
+        }
+    }
+
+    /// The FX line needs a link too.
+    fn stat_shown(&self) -> Option<&str> {
+        self.stat_line.as_deref().filter(|_| !self.no_link())
     }
 
     fn silenced(&self) -> Option<Silenced> {
@@ -643,32 +671,24 @@ impl HeroStatusView {
         Top { label: word.clone(), tone, qualifier, main, slot }
     }
 
-    /// Folds the track block, the FX line and the fault strip: everything
-    /// below the top block except the progress bar's step.
+    /// Folds the card and the fault strip: everything under `LOWER_TOP`
+    /// except the card's progress.
     ///
     /// Takes `now` only to derive the fault strip's tier/visibility and the
     /// track glyph's state.
     fn lower_paint_key(&self, now: Instant) -> PaintKey {
-        let key = PaintKey::of(LOWER_KEY_SEED)
-            .fold(u64::from(self.no_link()))
-            .fold_opt_str(self.stat_line.as_deref())
-            .fold_opt_str(self.stat_suffix.as_deref())
-            .fold(u64::from(self.track.is_some()));
+        let key = PaintKey::of(LOWER_KEY_SEED);
 
-        // The bar STEP is its own region, and time enters only as the
-        // quantised glyph state, never a timestamp.
-        let key = match self.track_shown() {
+        // Progress is its own region, and time enters only as the quantised
+        // glyph state, never a timestamp.
+        let key = match self.card(now) {
             None => key.fold(0),
-            Some(track) => {
-                let glyph = if !track.playing {
-                    1
-                } else if self.track_hollow(track, now) {
-                    2
-                } else {
-                    0
-                };
-                key.fold(1).fold_str(&track.title).fold_opt_str(track.artist.as_deref()).fold(glyph).fold(u64::from(track.bar_step().is_some()))
-            }
+            Some(track) => key
+                .fold(1)
+                .fold_str(&track.title)
+                .fold_opt_str(track.artist.as_deref())
+                .fold(self.track_glyph(track, now) as u64)
+                .fold(u64::from(track.seconds().is_some())),
         };
 
         // --- The Home fault strip's fold (design §6.5's rule, bead
@@ -706,19 +726,18 @@ impl HeroStatusView {
         }
     }
 
-    /// The track block's repaint schedule: the next bar step while Playing,
-    /// and the instant the glyph goes hollow (no PCM for
-    /// [`TRACK_NO_PCM_AFTER`]). Nothing scheduled when absent, paused or
-    /// hidden by a banner.
+    /// The card's repaint schedule: the next second while Playing, and the
+    /// instant the glyph goes hollow (no PCM for [`TRACK_NO_PCM_AFTER`]).
+    /// Nothing scheduled when there is no card or it is paused.
     fn track_redraw_after(&self, now: Instant) -> Option<Duration> {
-        let track = self.track_shown()?;
-        let step = track.until_next_step();
+        let track = self.card(now)?;
+        let second = track.until_next_second();
         let hollow = if track.playing && !self.track_hollow(track, now) {
             self.out_level.as_ref().map(|level| (level.received_at + TRACK_NO_PCM_AFTER).saturating_duration_since(now))
         } else {
             None
         };
-        [step, hollow].into_iter().flatten().min()
+        [second, hollow].into_iter().flatten().min()
     }
 
     /// The Home fault strip's own repaint schedule (design §6.5):
@@ -768,13 +787,6 @@ fn mono_out(level: &OutLevelDisplay, now: Instant) -> (u8, u8) {
 /// `top..top + height` rows of `area`.
 fn rows_of(area: Rectangle, (top, height): (i32, u32)) -> Rectangle {
     Rectangle::new(area.top_left + Point::new(0, top), Size::new(area.size.width, height))
-}
-
-/// The track progress bar's own rectangle (track + fill), and its paint
-/// region.
-fn track_bar_rect(area: Rectangle) -> Rectangle {
-    let width = (text_right_rule(area) - TRACK_TEXT_X).max(0) as u32;
-    Rectangle::new(area.top_left + Point::new(TRACK_TEXT_X, TRACK_BAR_TOP), Size::new(width, TRACK_BAR_HEIGHT))
 }
 
 fn draw_label_row(c: &mut Canvas<'_>, area: Rectangle, top: &Top) {
@@ -838,7 +850,8 @@ fn draw_main(c: &mut Canvas<'_>, area: Rectangle, main: &Main) {
             }
         }
         Main::NoLink => {
-            face(Role::Display).draw(c, NO_LINK_HEADLINE, at(HEADLINE_X, HEADLINE_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::PRIMARY));
+            let role = if area.size.width >= LARGE_HEADLINE_MIN_WIDTH { Role::Headline } else { Role::Display };
+            face(role).draw(c, NO_LINK_HEADLINE, at(HEADLINE_X, HEADLINE_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::PRIMARY));
             let meta = face(Role::Meta);
             let width = (area.size.width as i32 - 40).max(0) as u32;
             for (line, text) in meta.wrap(NO_LINK_HELP, width, 3).iter().enumerate() {
@@ -874,28 +887,51 @@ fn draw_slot(c: &mut Canvas<'_>, area: Rectangle, slot: Slot) {
     }
 }
 
-/// Draws the 8px state glyph at `top_left`: filled triangle (playing),
-/// outline triangle (hollow: the host plays but no PCM arrives), two bars
-/// (paused).
-fn draw_track_glyph(
-    target: &mut impl embedded_graphics::draw_target::DrawTarget<Color = embedded_graphics::pixelcolor::Rgb565, Error = Infallible>,
-    top_left: Point,
-    playing: bool,
-    hollow: bool,
-    color: embedded_graphics::pixelcolor::Rgb565,
-) -> Result<(), Infallible> {
-    use embedded_graphics::primitives::Triangle;
-    if playing {
-        let tri = Triangle::new(top_left, top_left + Point::new(0, 8), top_left + Point::new(7, 4));
-        if hollow {
-            tri.into_styled(PrimitiveStyle::with_stroke(color, 1)).draw(target)
-        } else {
-            tri.into_styled(PrimitiveStyle::with_fill(color)).draw(target)
-        }
-    } else {
-        Rectangle::new(top_left, Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)?;
-        Rectangle::new(top_left + Point::new(5, 0), Size::new(3, 9)).into_styled(PrimitiveStyle::with_fill(color)).draw(target)
+/// The card's lift, hairline, thumbnail and two text lines, and its progress
+/// when the track has one.
+fn draw_card(c: &mut Canvas<'_>, area: Rectangle, track: &TrackBlock, glyph: Icon) {
+    let at = |x, y| area.top_left + Point::new(x, y);
+    let card = Rectangle::new(at(CARD_X, LOWER_TOP), Size::new((area.size.width as i32 - 2 * CARD_X).max(0) as u32, CARD_HEIGHT));
+    if !c.needs(card) {
+        return;
     }
+    c.fill_rrect(card, CARD_RADIUS_16, Paint::Lift(Lift::Panel));
+    c.stroke_rrect(card, CARD_RADIUS_16, 16, ink::of(ink::INK, ink::HAIRLINE));
+
+    // No cover (art off, or none held) gives the text the whole card.
+    let thumbnail = c.thumbnail().filter(|_| area.size.width >= THUMB_MIN_WIDTH);
+    let x = match thumbnail {
+        Some(pixels) => {
+            c.image565(Rectangle::new(at(CARD_PAD, THUMB_TOP), Size::new_equal(THUMB_SIDE)), pixels, THUMB_RADIUS_16);
+            CARD_PAD + THUMB_SIDE as i32 + THUMB_GAP
+        }
+        None => CARD_PAD,
+    };
+    let width = (area.size.width as i32 - CARD_PAD - x).max(0) as u32;
+
+    let line = |c: &mut Canvas<'_>, role, text: &str, baseline, alpha| {
+        let f = face(role);
+        f.draw(c, &f.ellipsize(text, width), at(x, baseline), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
+    };
+    line(c, Role::Row, &track.title, TITLE_BASELINE, ink::PRIMARY);
+    if let Some(artist) = &track.artist {
+        line(c, Role::Meta, artist, ARTIST_BASELINE, ink::percent(62));
+    }
+
+    c.icon(glyph, at(x, GLYPH_TOP), Anchor::LeftBaseline, ink::of(ink::INK, ink::ROW_VALUE));
+    let Some((elapsed, total)) = track.seconds() else {
+        return;
+    };
+    let bar = Rectangle::new(at(x, BAR_TOP), Size::new(width, BAR_HEIGHT));
+    c.fill_rrect(bar, 24, Paint::Ink(ink::of(ink::INK, ink::TRACK)));
+    let fill = ((u64::from(elapsed) * u64::from(width) + u64::from(total) / 2) / u64::from(total)) as u32;
+    if fill > 0 {
+        c.fill_rrect(Rectangle::new(bar.top_left, Size::new(fill, BAR_HEIGHT)), 24, Paint::Ink(ink::of(ink::INK, ink::PRIMARY)));
+    }
+    let mono = face(Role::Mono);
+    mono.draw(c, &clock(elapsed), at(x + ELAPSED_X, TIME_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+    let remaining = format!("-{}", clock(total - elapsed));
+    mono.draw(c, &remaining, at(x + width as i32, TIME_BASELINE), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
 }
 
 /// The Home fault strip's freshness tier (design §6.3's table), derived at
@@ -1037,63 +1073,21 @@ impl HeroStatusView {
         draw_main(clipped, area, &top.main);
         draw_slot(clipped, area, top.slot);
 
+        if let Some(stat_line) = self.stat_shown().filter(|_| clipped.needs(rows_of(area, STAT_ROWS))) {
+            let caption = face(Role::Caption);
+            let width = (area.size.width as i32 - 2 * TEXT_X).max(0) as u32;
+            let suffix = self.stat_suffix.as_deref().unwrap_or_default();
+            let mut text = caption.ellipsize(stat_line, width.saturating_sub(caption.width(suffix))).into_owned();
+            text.push_str(suffix);
+            caption.draw(clipped, &text, area.top_left + Point::new(TEXT_X, STAT_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
+        }
+
         // Below the top block. Skipped when no damaged row crosses it.
         let hero_body = area;
         let lower = rows_of(area, (LOWER_TOP, area.size.height.saturating_sub(LOWER_TOP as u32)));
-        // The FX line without a track starts above `LOWER_TOP`.
-        if let Some(stat_line) = &self.stat_line {
-            let stat_y = area.top_left.y + if self.track.is_some() { STAT_TOP_WITH_TRACK } else { STAT_TOP };
-            let label_font = font::label();
-            let stat_max_width = (hero_body.size.width as i32 - LEFT_MARGIN - RIGHT_MARGIN).max(0) as u32;
-            let suffix = self.stat_suffix.as_deref().unwrap_or_default();
-            let mut stat_text = truncate_to_width(&label_font, stat_line, stat_max_width.saturating_sub(text_width(&label_font, suffix)));
-            stat_text.push_str(suffix);
-            let _ = label_font.render_aligned(
-                stat_text.as_str(),
-                Point::new(hero_body.top_left.x + LEFT_MARGIN, stat_y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_SECONDARY),
-                clipped,
-            );
-        }
         if clipped.needs(lower) {
-            // Track block text and state glyph: ellipsised, never scrolled.
-            // The bar is its own block below.
-            if let Some(track) = self.track_shown() {
-                let hollow = self.track_hollow(track, ctx.now());
-                let title_color = if track.playing && !hollow { palette::TEXT_PRIMARY } else { palette::TEXT_SECONDARY };
-                let budget = (text_right_rule(hero_body) - TRACK_TEXT_X).max(0) as u32;
-                let title_y = area.top_left.y + TRACK_TITLE_TOP;
-                draw_track_glyph(
-                    clipped,
-                    Point::new(hero_body.top_left.x + FAULT_GLYPH_X, title_y + 3),
-                    track.playing,
-                    hollow,
-                    title_color,
-                )?;
-                let title_font = font::title();
-                let title_text = truncate_to_width(&title_font, &track.title, budget);
-                let _ = title_font.render_aligned(
-                    title_text.as_str(),
-                    Point::new(hero_body.top_left.x + TRACK_TEXT_X, title_y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(title_color),
-                    clipped,
-                );
-                if let Some(artist) = &track.artist {
-                    let artist_font = font::label();
-                    let artist_text = truncate_to_width(&artist_font, artist, budget);
-                    let _ = artist_font.render_aligned(
-                        artist_text.as_str(),
-                        Point::new(hero_body.top_left.x + TRACK_TEXT_X, area.top_left.y + TRACK_ARTIST_TOP),
-                        VerticalPosition::Top,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(palette::TEXT_SECONDARY),
-                        clipped,
-                    );
-                }
+            if let Some(track) = self.card(ctx.now()) {
+                draw_card(clipped, area, track, self.track_glyph(track, ctx.now()));
             }
 
             // --- The Home fault strip (design `.planning/design/2026-09-
@@ -1182,20 +1176,6 @@ impl HeroStatusView {
             }
         } // end of the lower block
 
-        // --- Track progress bar: its own paint region. ---
-        let bar_rect = track_bar_rect(area);
-        if let Some(step) = self.bar_step_drawn() {
-            if clipped.needs(bar_rect) {
-                bar_rect.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(clipped)?;
-                let fill = (u64::from(step) * u64::from(bar_rect.size.width) / u64::from(TRACK_BAR_STEPS)) as u32;
-                if fill > 0 {
-                    Rectangle::new(bar_rect.top_left, Size::new(fill, bar_rect.size.height))
-                        .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
-                        .draw(clipped)?;
-                }
-            }
-        }
-
         Ok(())
     }
 }
@@ -1247,12 +1227,18 @@ impl Widget for HeroStatusView {
         };
         plan.push(rows_of(area, METER_ROWS), meter);
 
-        let lower_top = if self.track.is_some() { LOWER_TOP } else { LOWER_TOP.min(STAT_TOP) };
-        let lower = (lower_top, area.size.height.saturating_sub(lower_top as u32));
+        let mut stat = PaintKey::of(STAT_KEY_SEED).fold_opt_str(self.stat_shown());
+        if self.stat_shown().is_some() {
+            stat = stat.fold_opt_str(self.stat_suffix.as_deref());
+        }
+        plan.push(rows_of(area, STAT_ROWS), stat);
+
+        let lower = (LOWER_TOP, area.size.height.saturating_sub(LOWER_TOP as u32));
         plan.push(rows_of(area, lower), self.lower_paint_key(ctx.now()));
-        // The bar's drawn step only (never seconds).
-        let step = self.bar_step_drawn().map_or(0, |step| u64::from(step) + 1);
-        plan.push(track_bar_rect(area), PaintKey::of(BAR_PAINT_KEY_SEED).fold(step));
+        // The drawn seconds only, never the position in ms.
+        let seconds = self.card(ctx.now()).and_then(TrackBlock::seconds);
+        let progress = seconds.map_or(0, |(elapsed, total)| (u64::from(total) << 32 | u64::from(elapsed)) + 1);
+        plan.push(rows_of(area, PROGRESS_ROWS), PaintKey::of(PROGRESS_KEY_SEED).fold(progress));
         plan
     }
     /// The status line: the device's name, the volume (hidden while the
@@ -1720,6 +1706,8 @@ mod tests {
             nominal().with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" })),
             nominal().with_voice(Some(HeroVoice::Starting)),
             nominal().with_track(Some(track(true, 10_000))),
+            nominal().with_track(Some(track(false, 200_000))),
+            connected(BitrateStatus::Idle { adaptive: false }).with_track(Some(track(true, 10_000))),
         ];
         for old in &states {
             for new in &states {
@@ -1976,7 +1964,7 @@ mod tests {
         assert!(scheduled <= Duration::from_millis(500), "must schedule at (or before) the imminent tier boundary, got {scheduled:?}");
     }
 
-    // --- Home track block (bead pico-link-24wp.4) -----------------------
+    // --- The track card -------------------------------------------------
 
     fn track(playing: bool, pos_ms: u32) -> TrackBlock {
         TrackBlock {
@@ -1993,95 +1981,114 @@ mod tests {
         use embedded_graphics::prelude::RgbColor;
         c != embedded_graphics::pixelcolor::Rgb565::BLACK && c != palette::BACKGROUND
     }
-    fn ink_rows(fb: &FrameBuffer565, x0: i32, x1: i32) -> alloc::vec::Vec<i32> {
-        let mut rows: alloc::vec::Vec<i32> =
-            fb.pixels().filter(|p| is_ink(p.1) && p.0.x >= x0 && p.0.x < x1).map(|p| p.0.y).collect();
-        rows.sort_unstable();
+    /// The view drawn as `Screen` does it: ground cleared first.
+    fn on_ground(view: &HeroStatusView, ctx: &RenderCtx) -> FrameBuffer565 {
+        let mut fb = FrameBuffer565::new(240, 224);
+        Canvas::flat(&mut fb, |c| {
+            c.clear(AREA);
+            view.render(AREA, ctx, c)
+        })
+        .unwrap();
+        fb
+    }
+    /// The rows on which `a` and `b` differ.
+    fn differing_rows(a: &HeroStatusView, b: &HeroStatusView, ctx: &RenderCtx) -> alloc::vec::Vec<i32> {
+        let (a, b) = (on_ground(a, ctx), on_ground(b, ctx));
+        let mut rows: alloc::vec::Vec<i32> = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).map(|(x, _)| x.0.y).collect();
         rows.dedup();
         rows
     }
 
     #[test]
-    fn an_absent_track_renders_pixel_identical_to_a_view_without_the_field() {
-        let a = render(&nominal());
-        let b = render(&nominal().with_track(None));
-        assert!(a.pixels().zip(b.pixels()).all(|(x, y)| x == y));
+    fn no_track_draws_no_card() {
+        let fb = on_ground(&nominal(), &test_ctx());
+        assert!(fb.pixels().filter(|p| p.0.y >= LOWER_TOP).all(|p| !is_ink(p.1)));
     }
 
     #[test]
-    fn a_track_draws_title_artist_and_bar_inside_the_reserved_rows() {
-        let fb = render(&nominal().with_track(Some(track(true, 83_000))));
-        let rows = ink_rows(&fb, 12, 150);
-        assert!(rows.iter().any(|&y| (TRACK_TITLE_TOP..TRACK_TITLE_TOP + 14).contains(&y)), "title ink");
-        assert!(rows.iter().any(|&y| (TRACK_ARTIST_TOP..TRACK_ARTIST_TOP + 10).contains(&y)), "artist ink");
-        assert!(rows.contains(&TRACK_BAR_TOP) && rows.contains(&(TRACK_BAR_TOP + 1)), "bar rows");
-        assert!(rows.iter().all(|&y| !(TRACK_BAR_TOP + 2..STAT_TOP_WITH_TRACK).contains(&y)), "nothing between bar and FX row");
+    fn the_card_stands_on_panel_rows_140_to_230() {
+        let rows = differing_rows(&nominal(), &nominal().with_track(Some(track(true, 83_000))), &test_ctx());
+        assert_eq!((rows.first().copied(), rows.last().copied()), (Some(row(140)), Some(row(229))));
     }
 
     #[test]
-    fn the_stat_line_moves_to_the_with_track_row_only_while_a_track_is_present() {
-        let none = render(&nominal());
-        let some = render(&nominal().with_track(Some(track(true, 0))));
-        let first_stat = |fb: &FrameBuffer565, from: i32| ink_rows(fb, 12, 150).into_iter().find(|&y| y >= from).unwrap();
-        assert!((STAT_TOP..STAT_TOP + 10).contains(&first_stat(&none, STAT_TOP - 2)));
-        assert!((STAT_TOP_WITH_TRACK..STAT_TOP_WITH_TRACK + 10).contains(&first_stat(&some, TRACK_BAR_TOP + 2)));
+    fn the_fx_line_stays_put_above_the_card_and_never_shows_without_a_link() {
+        let plain = connected(BitrateStatus::Kbps { kbps: 909, adaptive: false });
+        let rows = differing_rows(&plain, &nominal(), &test_ctx());
+        assert!(!rows.is_empty() && rows.iter().all(|&y| (row(124)..row(140)).contains(&y)), "{rows:?}");
+
+        let unlinked = HeroStatusView::new("", CodecStatus::NoLink);
+        let with_fx = HeroStatusView::new("", CodecStatus::NoLink).with_stat_line("FX Meetings");
+        assert!(differing_rows(&unlinked, &with_fx, &test_ctx()).is_empty());
+        assert_eq!(unlinked.paint_plan(AREA, &test_ctx()), with_fx.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
-    fn muted_keeps_the_track_and_no_link_hides_it() {
+    fn muted_keeps_the_card_and_no_link_or_a_fault_takes_it() {
+        let now = Instant::from_micros(0);
         let muted = volume(0, true, HeroVolumeSource::Other);
-        assert!(nominal().with_volume(muted).with_track(Some(track(true, 0))).track_shown().is_some());
-        assert!(HeroStatusView::new("", CodecStatus::NoLink).with_track(Some(track(true, 0))).track_shown().is_none());
+        assert!(nominal().with_volume(muted).with_track(Some(track(true, 0))).card(now).is_some());
+        assert!(HeroStatusView::new("", CodecStatus::NoLink).with_track(Some(track(true, 0))).card(now).is_none());
+        let mut log = FaultLog::default();
+        log.record(FaultKey::BufStarved, now, None, 1);
+        let faulted = nominal().with_track(Some(track(true, 0))).with_fault_log(log);
+        assert!(faulted.card(now).is_none());
+        assert_eq!(faulted.track_redraw_after(now), None);
     }
 
     #[test]
-    fn a_long_title_truncates_with_an_ellipsis_inside_its_budget() {
-        let mut t = track(true, 0);
-        t.title = String::from("An Extremely Long Track Title That Cannot Possibly Fit In The Column");
-        let fb = render(&nominal().with_track(Some(t)));
-        let body = AREA;
-        let right = body.top_left.x + text_right_rule(body);
-        assert!(fb.pixels().filter(|p| is_ink(p.1) && (TRACK_TITLE_TOP..TRACK_ARTIST_TOP).contains(&p.0.y) && p.0.x < 190).all(|p| p.0.x < right));
+    fn a_long_title_stays_inside_the_card() {
+        let mut long = track(true, 0);
+        long.title = String::from("An Extremely Long Track Title That Cannot Possibly Fit In The Column");
+        let mut short = long.clone();
+        short.title = String::new();
+        let (a, b) = (on_ground(&nominal().with_track(Some(long)), &test_ctx()), on_ground(&nominal().with_track(Some(short)), &test_ctx()));
+        let right = AREA.size.width as i32 - CARD_PAD;
+        assert!(a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).all(|(x, _)| x.0.x < right));
+    }
+
+    #[test]
+    fn a_track_without_a_position_has_no_bar_or_times() {
+        let mut stream = track(true, 0);
+        stream.progress = None;
+        let fb = on_ground(&nominal().with_track(Some(stream)), &test_ctx());
+        // Only the state glyph is left on the progress rows, inside the card.
+        let bar = |y| (BAR_TOP..BAR_TOP + BAR_HEIGHT as i32).contains(&y);
+        let lift = fb.pixels().find(|p| p.0 == Point::new(120, BAR_TOP - 2)).unwrap().1;
+        assert!(fb.pixels().filter(|p| bar(p.0.y) && (CARD_PAD..220).contains(&p.0.x)).all(|p| p.1 == lift));
+    }
+
+    #[test]
+    fn clock_formats_minutes_and_hours() {
+        assert_eq!([clock(0), clock(83), clock(172), clock(3_725)], ["0:00", "1:23", "2:52", "1:02:05"]);
     }
 
     #[test]
     fn the_glyph_is_filled_hollow_or_paused() {
-        let glyph_ink = |view: &HeroStatusView, ctx: RenderCtx| {
-            let mut fb = FrameBuffer565::new(240, 224);
-            Canvas::flat(&mut fb, |c| view.render(AREA, &ctx, c)).unwrap();
-            let body = AREA;
-            let (x0, y0) = (body.top_left.x + FAULT_GLYPH_X, TRACK_TITLE_TOP + 3);
-            let count = |c: embedded_graphics::pixelcolor::Rgb565| {
-                fb.pixels().filter(|p| p.1 == c && p.0.x >= x0 && p.0.x < x0 + 8 && p.0.y >= y0 && p.0.y < y0 + 9).count()
-            };
-            (count(palette::TEXT_PRIMARY), count(palette::TEXT_SECONDARY))
-        };
-        let live = nominal().with_track(Some(track(true, 0))).with_out_level(Some(out_level_at(Instant::from_micros(0))));
-        let (solid, _) = glyph_ink(&live, at(0));
-        let (hollow, hollow_dim) = glyph_ink(&live, at(3_000_000));
-        let (paused_p, paused_s) = glyph_ink(&nominal().with_track(Some(track(false, 0))), at(0));
-        assert!(solid >= 20, "filled triangle, got {solid}");
-        assert_eq!(hollow, 0, "hollow state dims to TEXT_SECONDARY");
-        assert!((8..solid).contains(&hollow_dim), "outline has fewer pixels than the fill, got {hollow_dim}");
-        assert_eq!((paused_p, paused_s), (0, 54), "two 3x9 bars, dimmed");
+        let playing = track(true, 0);
+        let live = nominal().with_track(Some(playing.clone())).with_out_level(Some(out_level_at(Instant::from_micros(0))));
+        let glyph = |view: &HeroStatusView, t: &TrackBlock, us| view.track_glyph(t, Instant::from_micros(us));
+        assert_eq!(glyph(&live, &playing, 0), Icon::Play);
+        assert_eq!(glyph(&live, &playing, 3_000_000), Icon::PlayOutline);
+        assert_eq!(glyph(&live, &track(false, 0), 0), Icon::Pause);
     }
 
     #[test]
-    fn a_bar_step_changes_only_the_bar_region_with_or_without_a_live_meter() {
+    fn a_progress_tick_damages_only_the_progress_rows_with_or_without_a_live_meter() {
         let ctx = at(100_000);
         for level in [None, Some(out_level_at(Instant::from_micros(100_000)))] {
             let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(level);
-            let b = nominal().with_track(Some(track(true, 60_000))).with_out_level(level);
-            assert_eq!(changed(&a, &ctx, &b, &ctx), [track_bar_rect(AREA)]);
+            let b = nominal().with_track(Some(track(true, 11_000))).with_out_level(level);
+            assert_eq!(changed(&a, &ctx, &b, &ctx), [rows_of(AREA, PROGRESS_ROWS)]);
             assert_partial_equals_full(&a, &ctx, &b, &ctx);
-            // A change within one bar step moves nothing.
-            let same_step = nominal().with_track(Some(track(true, 10_500))).with_out_level(level);
-            assert!(changed(&a, &ctx, &same_step, &ctx).is_empty());
+            // A change within one second moves nothing.
+            let same_second = nominal().with_track(Some(track(true, 10_900))).with_out_level(level);
+            assert!(changed(&a, &ctx, &same_second, &ctx).is_empty());
         }
     }
 
     #[test]
-    fn paint_key_ignores_the_clock_while_a_track_plays_within_one_step_and_one_glyph_state() {
+    fn paint_key_ignores_the_clock_while_a_track_plays_in_one_glyph_state() {
         let v = nominal().with_track(Some(track(true, 10_000)));
         assert_eq!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(1_900_000)));
     }
@@ -2091,13 +2098,15 @@ mod tests {
         let t0 = Instant::from_micros(0);
         let v = nominal().with_track(Some(track(true, 10_000))).with_out_level(Some(out_level_at(t0)));
         assert_ne!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(2_500_000)));
-        let due = v.track_redraw_after(Instant::from_micros(500_000)).unwrap();
-        assert!(due <= Duration::from_millis(1500), "must wake at the 2s hollow boundary, got {due:?}");
+        let due = v.track_redraw_after(Instant::from_micros(1_500_000)).unwrap();
+        assert!(due <= Duration::from_millis(500), "must wake at the 2s hollow boundary, got {due:?}");
     }
 
     #[test]
-    fn a_paused_or_absent_track_schedules_nothing() {
-        assert_eq!(nominal().track_redraw_after(Instant::from_micros(0)), None);
-        assert_eq!(nominal().with_track(Some(track(false, 10_000))).track_redraw_after(Instant::from_micros(0)), None);
+    fn a_playing_track_wakes_at_the_next_second_and_a_paused_one_never() {
+        let now = Instant::from_micros(0);
+        assert_eq!(nominal().with_track(Some(track(true, 10_400))).track_redraw_after(now), Some(Duration::from_millis(600)));
+        assert_eq!(nominal().track_redraw_after(now), None);
+        assert_eq!(nominal().with_track(Some(track(false, 10_000))).track_redraw_after(now), None);
     }
 }
