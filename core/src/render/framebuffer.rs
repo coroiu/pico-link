@@ -259,8 +259,7 @@ impl DrawTarget for FrameBuffer565 {
     /// consumed in row-major order over the *unclipped* `area` (so an
     /// `area` that runs off-canvas still consumes the right number of
     /// items from `colors` to stay aligned with whatever the caller pairs
-    /// this with -- `u8g2-fonts`' glyph background fill is exactly such a
-    /// caller, see `render_as_box_fill` in the vendored crate), and stops
+    /// this with), and stops
     /// early without erroring if `colors` yields fewer than
     /// `area.size.width * area.size.height` items (`Iterator::by_ref` +
     /// `take` below leaves the loop the moment a row's iterator would
@@ -314,8 +313,7 @@ impl DrawTarget for FrameBuffer565 {
 
             // Row partially or fully off-canvas: still must consume
             // exactly `area_width` items from `colors` to stay
-            // row-major-aligned with whatever rows follow (a caller like
-            // `u8g2-fonts`' glyph box-fill relies on that ordering), but
+            // row-major-aligned with whatever rows follow, but
             // only writes the columns that land on-canvas.
             for col in 0..area_width {
                 let Some(color) = colors.next() else {

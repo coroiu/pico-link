@@ -8,7 +8,7 @@ use crate::render::framebuffer::FrameBuffer565;
 use crate::render::idle_bar::IdleBar;
 use crate::render::idle_view::{IdleCodec, IdleKeys};
 use crate::render::meter::MeterRow;
-use crate::render::theme::palette;
+use crate::render::theme;
 
 const H: u32 = 240;
 
@@ -126,7 +126,7 @@ fn partial_repaints_equal_a_full_render_for_every_layout_and_region() {
                 }
                 let (mut fb, keys) = full(&before, w, a);
                 let first = fb.as_raw_u16().to_vec();
-                let backdrop = Backdrop::flat(palette::BACKGROUND);
+                let backdrop = Backdrop::flat(theme::BACKGROUND);
                 // `render` and the App both fold the backdrop, so reuse it.
                 let (_, damage) = after.render_bands(&mut fb, a, &backdrop, Some(keys)).unwrap();
                 let row = (w, layout, with_bar);
@@ -187,7 +187,7 @@ fn the_split_tile_is_rounded_ringed_art_per_face() {
         let (fb, _) = full(&c, w, Some(&a));
         let at = |x: u32, y: u32| fb.as_raw_u16()[(y * w + x) as usize];
         assert_eq!(at(x + side / 2, y + side / 2), px[(side / 2 * side + side / 2) as usize], "{w} {bar}: art");
-        assert_eq!(at(x, y), raw(palette::BACKGROUND), "{w} {bar}: rounded corner");
+        assert_eq!(at(x, y), raw(theme::BACKGROUND), "{w} {bar}: rounded corner");
         assert_ne!(at(x + side / 2, y), px[(side / 2) as usize], "{w} {bar}: ring");
         assert_eq!(c.split_geometry(w).tile, Rectangle::new(Point::new(x as i32, y as i32), Size::new(side, side)));
     }
@@ -225,7 +225,7 @@ fn split_ink_stays_eight_pixels_off_every_edge_on_both_faces() {
                 c.codec = Some(IdleCodec { word: "aptX Adaptive".into(), kbps: Some(420) });
                 c.progress = Some((3_599_000, 7_200_000));
                 let (fb, _) = full(&c, w, None);
-                let bg = raw(palette::BACKGROUND);
+                let bg = raw(theme::BACKGROUND);
                 for (i, &p) in fb.as_raw_u16().iter().enumerate() {
                     let (x, y) = (i as u32 % w, i as u32 / w);
                     assert!(p == bg || ((8..w - 8).contains(&x) && (8..234).contains(&y)), "{w} {layout:?}: ink at {x},{y}");
@@ -261,7 +261,7 @@ fn switching_the_meter_off_leaves_plain_rows() {
     let (_, damage) = c.render(&mut fb, None, Some(keys)).unwrap();
     assert_eq!(damage.size.height, meter::HEIGHT);
     let g = c.split_geometry(320);
-    assert_eq!(fb.as_raw_u16()[(g.meter.top_left.y * 320 + g.meter.top_left.x) as usize], raw(palette::BACKGROUND));
+    assert_eq!(fb.as_raw_u16()[(g.meter.top_left.y * 320 + g.meter.top_left.x) as usize], raw(theme::BACKGROUND));
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn an_18_bit_panel_keeps_keys_that_compose_to_the_565_frame() {
             let (_, dmg) = c.render(&mut keyed, Some(&a), Some(plain_keys)).unwrap();
             assert_eq!(dmg.size, Size::new(w, H), "switching the capability repaints everything");
             assert!(keyed.as_raw_u16().contains(&ART_KEY));
-            let backdrop = Backdrop::flat(palette::BACKGROUND);
+            let backdrop = Backdrop::flat(theme::BACKGROUND);
             let layer = c.art_layer(w, H, Some(&a)).expect("layer");
             Compositor { backdrop: &backdrop, art: Some(layer) }.compose_565(keyed.as_raw_u16_mut(), w, 0, H);
             assert_eq!(keyed.as_raw_u16(), plain.as_raw_u16(), "{layout:?} {w}");
@@ -293,8 +293,8 @@ fn an_18_bit_panel_keeps_keys_that_compose_to_the_565_frame() {
 #[test]
 fn missing_or_wrong_size_art_is_the_ground_with_a_note() {
     let (fb, _) = full(&content(IdleLayout::Cover, true), 240, None);
-    assert_eq!(fb.as_raw_u16()[5 * 240 + 5], raw(palette::BACKGROUND));
-    let note = |fb: &FrameBuffer565| fb.as_raw_u16()[(55 + 20) * 240 + 88 + 32] != raw(palette::BACKGROUND);
+    assert_eq!(fb.as_raw_u16()[5 * 240 + 5], raw(theme::BACKGROUND));
+    let note = |fb: &FrameBuffer565| fb.as_raw_u16()[(55 + 20) * 240 + 88 + 32] != raw(theme::BACKGROUND);
     assert!(note(&fb), "note glyph drawn");
     let px = art_px(160, 160);
     let (wrong, _) = full(&content(IdleLayout::Cover, true), 240, Some(&art(&px, 160, 160, 3)));

@@ -1107,7 +1107,7 @@ mod tests {
         // yanked the user back to Home ~2s later from wherever they were.
         let mut app = App::new(240, 240);
         app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+        app.handle_input(vec![NavIntent::Select]); // Headphones row -> pushes Devices
         assert_eq!(app.navigator_depth(), 2, "sitting on Devices, not the wizard");
 
         let addr = [10; 6];

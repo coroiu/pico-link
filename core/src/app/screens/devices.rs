@@ -60,7 +60,7 @@ const DEVICES_PROJECTION_SEED: u64 = 41;
 
 /// Builds the devices screen exactly once per push -- `App::new` never
 /// calls this (Devices isn't the root), but once pushed (from Home's
-/// Bluetooth row, `render::home`'s menu closure) the resulting
+/// Headphones row, `render::home`'s menu closure) the resulting
 /// [`DevicesListView`] is long-lived for as long as Devices stays on the
 /// navigator's stack (bead `pico-link-bgnd` M2): a Bluetooth event no
 /// longer rebuilds this screen -- `DevicesListView::sync` re-reads the live
@@ -849,7 +849,7 @@ mod tests {
     /// updates on screen without the screen having been popped/re-pushed.
     #[test]
     fn a_paired_device_rename_is_reflected_in_the_rendered_label() {
-        use crate::render::theme::palette;
+        use crate::render::theme;
 
         let mut app = App::new(240, 240);
         let addr = [12, 12, 12, 12, 12, 12];
@@ -865,7 +865,7 @@ mod tests {
         // `TEXT_PRIMARY` -- confirm some non-background ink is present in
         // the damaged region rather than asserting a specific glyph.
         assert!(
-            output.pixels().any(|p| p.0.y >= output.damage.bounding().top_left.y && p.1 != palette::BACKGROUND),
+            output.pixels().any(|p| p.0.y >= output.damage.bounding().top_left.y && p.1 != theme::BACKGROUND),
             "the renamed row must actually repaint something inside the damaged region"
         );
     }

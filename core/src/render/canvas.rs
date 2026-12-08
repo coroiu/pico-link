@@ -21,7 +21,7 @@ use embedded_graphics::Pixel;
 use super::backdrop::{unkey, Backdrop, Compositor, Ground, KEY_FIELD};
 use super::damage::Damage;
 use super::framebuffer::FrameBuffer565;
-use super::theme::palette;
+use super::theme;
 
 /// A clipped view of the framebuffer, plus the compositor behind it.
 pub struct Canvas<'a> {
@@ -57,7 +57,7 @@ impl<'a> Canvas<'a> {
     /// Runs `f` on a canvas over the whole of `fb` whose ground is the flat
     /// theme background, for callers that hold no compositor.
     pub fn flat<R>(fb: &mut FrameBuffer565, f: impl FnOnce(&mut Canvas<'_>) -> R) -> R {
-        let backdrop = Backdrop::flat(palette::BACKGROUND);
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
         let comp = Compositor { backdrop: &backdrop, art: None };
         f(&mut Canvas::new(fb, &comp))
     }

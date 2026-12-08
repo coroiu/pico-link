@@ -9,14 +9,12 @@ use core::cell::RefCell;
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
 use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme;
+use crate::render::text::{face, Role};
 use crate::render::{Canvas, 
     Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen,
     Verb, Widget,
@@ -40,13 +38,7 @@ use super::super::{
 /// A *live* field with no value. A *stored* setting (`CODEC`/`ADDRESS`)
 /// never dashes, because it is still true when nothing is connected.
 ///
-/// Plain ASCII hyphen-minus, not a typographic em dash (`\u{2014}`):
-/// `theme::font`'s `u8g2_font_helv*_tf` faces are built with
-/// `with_ignore_unknown_chars(true)` and cover only the Latin-1 range, so
-/// U+2014 silently draws NOTHING rather than a placeholder box -- found by
-/// screenshotting this exact row (`core/examples/
-/// device_page_screenshots.rs`) and seeing an empty value where the dash
-/// should be. `-` is in range and renders.
+/// ASCII hyphen-minus: the baked faces carry no em dash.
 const DASH: &str = "-";
 
 /// [`ListItemKey`]s for each of [`device_page_rows`]'s fixed rows --
@@ -89,23 +81,13 @@ fn device_page_quality_present(model: &BtModel, addr: DeviceAddr) -> bool {
 /// to the no-separator form if it disagrees.
 const DEVICE_PAGE_ADAPTIVE_VALUE_BUDGET_PX: u32 = 182;
 
-/// The horizontal pixel footprint `text` would render at in `font` --
-/// duplicated from `hero.rs`'s private `text_width` for the same "no
-/// shared home for a helper this small, used by only one module" reason
-/// that helper's own doc comment gives.
-fn text_width(font: &FontRenderer, text: &str) -> u32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width)
-}
-
 /// The `QUALITY` row's value under Adaptive while a live figure exists --
 /// `Adaptive · <n>`, no `kbps` unit (it's stated everywhere else already),
 /// falling back to the no-separator `Adaptive <n>` form if the middle
 /// dot's measured width overruns the row's value budget.
 fn format_adaptive_row_value(kbps: u32) -> String {
     let preferred = format!("Adaptive \u{b7} {kbps}");
-    if text_width(&theme::font::value(), &preferred) <= DEVICE_PAGE_ADAPTIVE_VALUE_BUDGET_PX {
+    if face(Role::Body).width(&preferred) <= DEVICE_PAGE_ADAPTIVE_VALUE_BUDGET_PX {
         preferred
     } else {
         format!("Adaptive {kbps}")

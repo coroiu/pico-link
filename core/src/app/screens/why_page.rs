@@ -56,7 +56,7 @@ fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<St
         (FaultKey::UsbSupplyLow, FaultValue::Ratio(q8)) => {
             // q8: 256 == 1.00x nominal -- rendered to 2 decimal places
             // without a float format dependency, matching this codebase's
-            // "no_std + alloc" discipline (u8g2-fonts/core::fmt integer
+            // "no_std + alloc" discipline (core::fmt integer
             // formatting only).
             let whole = u32::from(q8) / 256;
             let frac = (u32::from(q8) % 256) * 100 / 256;
@@ -332,7 +332,7 @@ mod tests {
     use core::time::Duration;
 
     use super::*;
-    use crate::render::theme::palette;
+    use crate::render::theme;
 
     // --- `why?` page ---
 
@@ -448,7 +448,7 @@ mod tests {
 
         model.borrow_mut().fault_log.record(FaultKey::BufOverflow, Instant::from_micros(1_000_000), Some(FaultValue::Count(140)), 140);
         let output = app.render();
-        assert!(output.pixels().any(|p| p.1 != palette::BACKGROUND), "the live model change must actually repaint something");
+        assert!(output.pixels().any(|p| p.1 != theme::BACKGROUND), "the live model change must actually repaint something");
         assert_eq!(app.navigator_depth(), depth_before, "the row must update in place, with no push/pop of the screen itself");
     }
 }

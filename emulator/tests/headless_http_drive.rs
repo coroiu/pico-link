@@ -20,7 +20,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use pico_link_core::render::chrome::TITLE_BAR_HEIGHT;
-use pico_link_core::render::theme::palette;
+use pico_link_core::render::theme;
 use pico_link_core::render::{LIST_TOP_PAD, ROW_HEIGHT};
 use pico_link_core::{App, Event, PairedDevice};
 use embedded_graphics::prelude::RgbColor;
@@ -142,7 +142,7 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     let row0_y = TITLE_BAR_HEIGHT + LIST_TOP_PAD + 2;
     let row1_y = row0_y + ROW_HEIGHT;
     let sample_x = 195;
-    let ground = palette::BACKGROUND;
+    let ground = theme::BACKGROUND;
     let ground_rgb8 = image::Rgb([ground.r() << 3, ground.g() << 2, ground.b() << 3]);
 
     // --- Navigate from Home (the root screen since `pico-link-znb.8`/E7)

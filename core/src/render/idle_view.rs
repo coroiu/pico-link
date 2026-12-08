@@ -27,7 +27,7 @@ use super::framebuffer::FrameBuffer565;
 use super::idle_bar::IdleBar;
 use super::meter::MeterRow;
 use super::paint_key::PaintKey;
-use super::theme::palette;
+use super::theme;
 use crate::render::damage::Damage;
 
 const SEED_STATIC: u64 = 71;
@@ -83,10 +83,16 @@ impl IdleCodec {
     /// tells anything the word does not).
     #[must_use]
     pub fn readout(&self) -> String {
-        match self.kbps {
-            Some(kbps) if self.word == "LDAC" => alloc::format!("LDAC {kbps}"),
-            _ => self.word.clone(),
+        match self.telling_kbps() {
+            Some(kbps) => alloc::format!("{} {kbps}", self.word),
+            None => self.word.clone(),
         }
+    }
+
+    /// The bitrate, only where it tells something the word does not (LDAC).
+    #[must_use]
+    pub fn telling_kbps(&self) -> Option<u32> {
+        self.kbps.filter(|_| self.word == "LDAC")
     }
 }
 
@@ -248,7 +254,7 @@ impl IdleViewContent {
     /// # Errors
     /// Never (`Infallible`).
     pub fn render(&self, fb: &mut FrameBuffer565, art: Option<&IdleArt<'_>>, prev: Option<IdleKeys>) -> Result<(IdleKeys, Rectangle), Infallible> {
-        let (keys, damage) = self.render_bands(fb, art, &Backdrop::flat(palette::BACKGROUND), prev)?;
+        let (keys, damage) = self.render_bands(fb, art, &Backdrop::flat(theme::BACKGROUND), prev)?;
         Ok((keys, damage.bounding()))
     }
 

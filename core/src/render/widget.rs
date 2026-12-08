@@ -87,17 +87,17 @@ pub enum Action {
 
 /// A status-dot color a [`ChromeContribution`] can ask the chrome to paint
 /// in the title bar — semantic (what the status *means*), not a raw
-/// `Rgb565`, so the mapping to an actual palette color lives in one place
+/// `Rgb565`, so the mapping to an actual colour lives in one place
 /// ([`super::screen::Screen::render`]) instead of every widget picking its
 /// own shade of green/red.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeStatus {
     /// Everything's fine (e.g. a store-backed widget's last background
     /// operation succeeded) — rendered in
-    /// [`super::theme::palette::STATUS_SUCCESS`].
+    /// [`super::theme::Tone::Ok`].
     Success,
     /// Something's wrong (e.g. the last sync failed) — rendered in
-    /// [`super::theme::palette::STATUS_ERROR`].
+    /// [`super::theme::Tone::Err`].
     Error,
     /// Neither good nor bad news yet (e.g. no sync has run, or it
     /// succeeded with no data) — rendered in a muted neutral color,
@@ -293,7 +293,7 @@ impl ChromeContribution {
 /// The fixed vocabulary for the A button's rail word — see
 /// `.planning/design/2026-09-02-a-button-label-rule.md` §4. Every word is
 /// <= 6 chars, the measured budget for a 34px rail slot in
-/// `font::hint()`. Returned by [`Widget::activation`], which is also what
+/// the rail's `Rail` face. Returned by [`Widget::activation`], which is also what
 /// gates whether A does anything at all — see that method's doc comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {

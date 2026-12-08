@@ -46,7 +46,7 @@ fn ink(c: &mut Canvas<'_>) {
 }
 
 fn backdrops() -> [Backdrop; 2] {
-    [Backdrop::house(W, H), Backdrop::flat(crate::render::theme::palette::BACKGROUND)]
+    [Backdrop::house(W, H), Backdrop::flat(crate::render::theme::BACKGROUND)]
 }
 
 /// One frame over `bands`: clear, paint, then the 565 compose.

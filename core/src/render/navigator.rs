@@ -22,7 +22,7 @@ use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
 use super::screen::{Screen, Trail};
-use super::theme::palette;
+use super::theme;
 use super::widget::Action;
 use crate::app::ScreenId;
 use crate::input::NavIntent;
@@ -386,7 +386,7 @@ impl Navigator {
     /// `Infallible`. The `Result` return exists so this can use `?`
     /// against embedded-graphics `Drawable::draw` calls internally.
     pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
-        self.render_over(ctx, &Backdrop::flat(palette::BACKGROUND), target)
+        self.render_over(ctx, &Backdrop::flat(theme::BACKGROUND), target)
     }
 
     /// [`Self::render`] over `backdrop`. With a field ground the framebuffer
@@ -560,13 +560,13 @@ mod tests {
         nav.render(&test_ctx(), &mut fb).unwrap();
         // Inside row 0's selection lift, left of its text.
         let row0_highlighted = fb.pixel(Point::new(12, 40));
-        assert_ne!(row0_highlighted, palette::BACKGROUND, "row 0 starts selected");
+        assert_ne!(row0_highlighted, theme::BACKGROUND, "row 0 starts selected");
 
         nav.dispatch(NavIntent::Down);
         nav.render(&test_ctx(), &mut fb).unwrap();
         let row0_after_move = fb.pixel(Point::new(12, 40));
         assert_eq!(
-            row0_after_move, palette::BACKGROUND,
+            row0_after_move, theme::BACKGROUND,
             "row 0's stale highlight from the first render must not survive into the second"
         );
     }
@@ -580,7 +580,7 @@ mod tests {
         // Sanity: the status line drew its title, i.e. rendering did
         // something beyond the background clear.
         let title = compute_chrome(fb.size()).title;
-        assert!(title.points().any(|p| fb.pixel(p) != palette::BACKGROUND));
+        assert!(title.points().any(|p| fb.pixel(p) != theme::BACKGROUND));
     }
 
     // --- B liveness (pico-link-znb.5 / E2): a navigator fact, not a screen fact ---
@@ -597,7 +597,7 @@ mod tests {
     }
 
     fn ink_count(fb: &FrameBuffer565, rect: embedded_graphics::primitives::Rectangle) -> usize {
-        rect.points().filter(|&p| fb.pixel(p) != palette::BACKGROUND).count()
+        rect.points().filter(|&p| fb.pixel(p) != theme::BACKGROUND).count()
     }
 
     #[test]

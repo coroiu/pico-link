@@ -312,6 +312,10 @@ pub enum Icon {
     FaultDown,
     RailDot,
     Battery,
+    /// A picker's current choice.
+    Check,
+    /// An imported, locked effect.
+    Lock,
 }
 
 static ICONS: Atlas = Atlas::new(include_bytes!("../../../assets/fonts/icons.a4f"));

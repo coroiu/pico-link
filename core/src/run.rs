@@ -1618,7 +1618,7 @@ mod tests {
         let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(195, 32));
         assert_ne!(
             row0_still_selected,
-            crate::render::theme::palette::BACKGROUND,
+            crate::render::theme::BACKGROUND,
             "the wake-triggering intent must be dropped, not delivered to the app"
         );
 
@@ -1637,7 +1637,7 @@ mod tests {
         let row0_after_second_next = app.render().pixel(embedded_graphics::prelude::Point::new(195, 32));
         assert_eq!(
             row0_after_second_next,
-            crate::render::theme::palette::BACKGROUND,
+            crate::render::theme::BACKGROUND,
             "a jump while Active must reach the app and move the selection"
         );
     }

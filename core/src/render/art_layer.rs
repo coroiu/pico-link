@@ -538,6 +538,8 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::theme::ink;
+    use embedded_graphics::prelude::IntoStorage;
     use alloc::collections::BTreeSet;
     use crate::render::backdrop::{Backdrop, Compositor};
     use alloc::vec;
@@ -585,17 +587,11 @@ mod tests {
 
     #[test]
     fn no_theme_colour_is_a_key_colour() {
-        // Read the palette from the source so a newly added colour is covered.
-        let src = include_str!("theme.rs");
-        let mut seen = 0;
-        for tail in src.split("Rgb565::new(").skip(1) {
-            let mut n = tail.split(')').next().unwrap().split(',').map(|v| v.trim().parse::<u16>().expect("literal channel"));
-            let (r, g, b) = (n.next().unwrap(), n.next().unwrap(), n.next().unwrap());
-            assert!(!is_key((r << 11) | (g << 5) | b), "theme colour ({r}, {g}, {b}) collides with a paint key");
-            seen += 1;
+        let pack = |[r, g, b]: [u8; 3]| (u16::from(r >> 3) << 11) | (u16::from(g >> 2) << 5) | u16::from(b >> 3);
+        let background = crate::render::theme::BACKGROUND.into_storage();
+        for v in [background, pack(ink::INK), pack(ink::WARN), pack(ink::ERR), pack(ink::OK), pack(ink::ON_ERR)] {
+            assert!(!is_key(v), "theme colour {v:#06x} collides with a paint key");
         }
-        assert!(seen >= 12, "palette not found in theme.rs ({seen})");
-        assert!(!src.contains("Rgb565::MAGENTA") && !src.contains("CSS_"), "named colours would escape this check");
     }
 
     #[test]

@@ -4,11 +4,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 
 use super::*;
 use crate::render::art_layer::{ArtLayer, ArtPlacement, ART_KEY};
 use crate::render::idle_art::SplitGeometry;
+use crate::render::theme::ink;
 
 const H: u32 = 240;
 
@@ -48,8 +48,11 @@ fn luminance_f(c: [f64; 3]) -> f64 {
     0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
 }
 
-fn lum565(c: Rgb565) -> f64 {
-    luminance_f([f64::from(c.r()) / 31.0, f64::from(c.g()) / 63.0, f64::from(c.b()) / 31.0])
+/// The luminance of the ink at `alpha` over a grey of luminance `under`.
+fn ink_over(alpha: u8, under: f64) -> f64 {
+    let grey = if under <= 0.003_130_8 { under * 12.92 } else { 1.055 * under.powf(1.0 / 2.4) - 0.055 };
+    let a = f64::from(alpha) / 255.0;
+    luminance_f(ink::INK.map(|c| grey + (f64::from(c) / 255.0 - grey) * a))
 }
 
 fn contrast(a: f64, b: f64) -> f64 {
@@ -84,7 +87,7 @@ fn brightest_shown(field: &ArtField, side: u32, px: &[u8], w: u32) -> (f64, f64)
 
 #[test]
 fn text_stays_readable_over_the_field_of_any_cover() {
-    let (ts, tp) = (lum565(palette::TEXT_SECONDARY), lum565(palette::TEXT_PRIMARY));
+    let ts = |l| contrast(ink_over(ink::SECONDARY, l), l);
     let cap = f64::from(FIELD_L_MAX) / 65535.0;
     let (mut worst666, mut worst565) = (0.0f64, 0.0f64);
     for w in [240u32, 320] {
@@ -98,16 +101,16 @@ fn text_stays_readable_over_the_field_of_any_cover() {
                 let (l666, l565) = brightest_shown(&field, side, &px, w);
                 (worst666, worst565) = (worst666.max(l666), worst565.max(l565));
                 for l in [l666, l565] {
-                    assert!(contrast(ts, l) >= 4.5, "{w} {side} {name}: secondary text {:.2}:1 on L {l}", contrast(ts, l));
-                    assert!(contrast(tp, l) >= 10.0, "{w} {side} {name}: primary text on L {l}");
+                    assert!(ts(l) >= 4.5, "{w} {side} {name}: secondary text {:.2}:1 on L {l}", ts(l));
+                    assert!(contrast(ink_over(ink::PRIMARY, l), l) >= 10.0, "{w} {side} {name}: primary text on L {l}");
                 }
             }
         }
     }
     std::println!(
         "brightest field pixel: 666 L {worst666:.4} (TS {:.2}:1), 565 L {worst565:.4} (TS {:.2}:1)",
-        contrast(ts, worst666),
-        contrast(ts, worst565)
+        ts(worst666),
+        ts(worst565)
     );
 }
 
@@ -126,26 +129,6 @@ fn the_cap_scales_bright_covers_to_the_limit_and_leaves_dark_ones_alone() {
     let black = cover(160, |_, _| [0; 3]);
     let field = ArtField::build(&art888(&black, 160), 1, 320, H);
     assert!(field.nodes.iter().all(|&n| n == [0; 3]));
-}
-
-#[test]
-fn the_unlit_colour_is_visible_on_its_field_and_quieter_than_text() {
-    for (name, px) in covers(160) {
-        let field = ArtField::build(&art888(&px, 160), 1, 320, H);
-        let (mut sum, mut n) = (0.0, 0.0);
-        for y in 0..H {
-            field.for_row(y, 0, 320, |_, q| {
-                sum += luminance_f(q.map(|c| f64::from(c) / 8.0 / 255.0));
-                n += 1.0;
-            });
-        }
-        let (unlit, mean) = (lum565(field.unlit()), sum / n);
-        // A pure blue field is the weakest case: its mix toward the text
-        // colour gains little luminance (it differs mostly in hue).
-        assert!(contrast(unlit, mean) >= 1.15, "{name}: {:.2}", contrast(unlit, mean));
-        assert!(unlit < lum565(palette::TEXT_SECONDARY) / 2.0, "{name}");
-        assert_ne!(field.unlit(), palette::DIVIDER, "{name}");
-    }
 }
 
 #[test]

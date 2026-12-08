@@ -28,7 +28,7 @@ const ROLES: [Role; 18] = [
     Role::MonoL,
 ];
 
-const ICON_LIST: [Icon; 13] = [
+const ICON_LIST: [Icon; 15] = [
     Icon::ChevronRight8,
     Icon::ChevronLeft8,
     Icon::ChevronRight9,
@@ -42,6 +42,8 @@ const ICON_LIST: [Icon; 13] = [
     Icon::FaultDown,
     Icon::RailDot,
     Icon::Battery,
+    Icon::Check,
+    Icon::Lock,
 ];
 
 const WHITE: Ink = Ink { rgb: [255, 255, 255], alpha: 255 };
