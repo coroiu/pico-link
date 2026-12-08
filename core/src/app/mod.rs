@@ -1304,8 +1304,41 @@ impl App {
         self.mark_dirty();
     }
 
-    /// Applies `intent` as a volume step if it is one on Home's status face
-    /// (the caller checks the face). A d-pad press also arms hold-to-repeat.
+    /// In the idle view with STATUS BAR On, a batch made only of volume
+    /// intents (knob, Up/Down) is applied in place and returns `true`: the
+    /// caller must not wake the display. Anything else returns `false`,
+    /// applies nothing, and the caller wakes as usual. Call before
+    /// [`crate::run::IdlePolicy::on_input`], only while the policy is in view.
+    pub fn view_volume_input(&mut self, intents: &[NavIntent]) -> bool {
+        let volume_only = !intents.is_empty()
+            && intents.iter().all(|i| matches!(i, NavIntent::KnobCw | NavIntent::KnobCcw | NavIntent::Up | NavIntent::Down));
+        if !(volume_only && self.volume_in_view()) {
+            // Whatever else arrived ends a hold, as on Home.
+            self.volume_hold.cancel();
+            return false;
+        }
+        for &intent in intents {
+            self.apply_volume_intent(intent);
+        }
+        true
+    }
+
+    /// Whether a reported volume change must leave the idle view up: the echo
+    /// of this device's own in-place step. Without this the report that follows
+    /// a knob step would wake the display.
+    #[must_use]
+    pub fn volume_keeps_idle_view(&self, source: VolumeSource) -> bool {
+        source == VolumeSource::Device && self.volume_in_view()
+    }
+
+    /// The idle view is up and its status bar is the volume readout.
+    fn volume_in_view(&self) -> bool {
+        self.idle_view_active && self.now_playing_settings().status_bar
+    }
+
+    /// Applies `intent` as a volume step if it is one; the caller checks that
+    /// volume input is live (Home's status face, or the idle view with its
+    /// bar). A d-pad press also arms hold-to-repeat.
     fn apply_volume_intent(&mut self, intent: NavIntent) -> bool {
         let step = match intent {
             NavIntent::KnobCw | NavIntent::Up => 1,
@@ -1334,7 +1367,7 @@ impl App {
     }
 
     fn repeat_held_volume(&mut self) {
-        if !self.on_home_status_face() {
+        if !(self.on_home_status_face() || self.volume_in_view()) {
             self.volume_hold.cancel();
         } else if let Some(step) = self.volume_hold.tick(self.now_us) {
             self.volume_step_percent = self.volume_step_percent.saturating_add(step);

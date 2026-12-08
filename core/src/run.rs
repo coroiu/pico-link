@@ -884,7 +884,10 @@ impl Runner {
         let had_input = !intents.is_empty();
 
         if had_input {
-            if self.idle.on_input() {
+            if self.idle.in_view() && app.view_volume_input(&intents) {
+                // Volume in place, as in `ui-ffi`'s `pl_ui_input`: no wake.
+                outcome = StepOutcome::InputHandled;
+            } else if self.idle.on_input() {
                 // The wake-triggering input only wakes the display — it is
                 // deliberately never forwarded to `app.handle_input` (see
                 // the module doc). `App` never learns it was asleep;
@@ -1285,6 +1288,37 @@ mod tests {
         });
 
         assert_eq!(iterations, ITERATIONS + 1, "should_continue is checked once more after the last real iteration");
+    }
+
+    #[test]
+    fn volume_input_in_the_view_with_a_status_bar_does_not_wake_the_runner() {
+        let mut platform = StubPlatform {
+            display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+            input: QueuedInput(Vec::new()),
+            clock: StubClock,
+            storage: StubStorage,
+            power: RecordingPower::new(false),
+        };
+        let mut app = App::new(240, 240);
+        app.set_now_playing_settings(crate::np_settings::NowPlayingSettings { status_bar: true, ..Default::default() });
+        let t0 = Instant::from_micros(0);
+        let mut runner = Runner::new(t0, None, None);
+        runner.idle.configure_view(Some(Duration::from_secs(30)), 250);
+        runner.idle.set_playback(t0, ViewPlayback::Playing);
+        runner.step(&mut platform, &mut app, t0);
+        let later = t0 + Duration::from_secs(30);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        app.set_idle_view(true);
+
+        platform.input.0.push(vec![NavIntent::KnobCw]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        assert_eq!(app.take_volume_step(), Some(1));
+
+        platform.input.0.push(vec![NavIntent::Select]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(!runner.idle.in_view());
     }
 
     #[test]

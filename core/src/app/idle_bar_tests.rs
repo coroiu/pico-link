@@ -11,6 +11,7 @@ use embedded_graphics::prelude::RawData;
 use super::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
 use super::test_support::{connect_link, upsert, DGX_ADDR};
 use super::{App, ConnectedCodec, Event, VolumeSource};
+use crate::input::NavIntent;
 use crate::np_settings::{NowPlayingSettings, ViewStyle};
 use crate::render::art_layer::{ArtPixels, ART_KEY};
 use crate::render::idle_view::IdleArt;
@@ -259,4 +260,43 @@ fn switching_the_bar_repaints_every_layout() {
         app.set_now_playing_settings(np);
         assert_eq!(render(&mut app, None), [(0, 240)], "{look:?}");
     }
+}
+
+#[test]
+fn view_volume_input_takes_only_volume_batches_with_the_bar_on() {
+    use NavIntent::{Back, Down, KnobCcw, KnobCw, Left, Right, Select, ShortcutX, ShortcutY, Up};
+    for look in LOOKS {
+        let mut on = view(240, look, true, false);
+        assert!(on.view_volume_input(&[KnobCw, KnobCw, Up]));
+        assert_eq!(on.take_volume_step(), Some(3));
+        assert!(on.view_volume_input(&[KnobCcw, Down]));
+        assert_eq!(on.take_volume_step(), Some(-2));
+        for other in [Select, Back, Left, Right, ShortcutX, ShortcutY, NavIntent::JumpBy(1)] {
+            assert!(!on.view_volume_input(&[other]), "{other:?}");
+            assert!(!on.view_volume_input(&[KnobCw, other]), "{other:?}");
+        }
+        assert!(!on.view_volume_input(&[]));
+        assert_eq!(on.take_volume_step(), None);
+
+        let mut off = view(240, look, false, false);
+        assert!(!off.view_volume_input(&[KnobCw]));
+        assert_eq!(off.take_volume_step(), None);
+
+        on.set_idle_view(false);
+        assert!(!on.view_volume_input(&[KnobCw]), "outside the view");
+    }
+}
+
+#[test]
+fn a_hold_repeats_in_the_view_until_another_input() {
+    let mut app = view(240, Look::Cover, true, false);
+    assert!(app.view_volume_input(&[NavIntent::Down]));
+    app.set_vertical_held(false, true);
+    assert_eq!(app.take_volume_step(), Some(-1));
+    app.tick(1_000 * MS);
+    app.tick(1_500 * MS);
+    assert_eq!(app.take_volume_step(), Some(-1));
+    assert!(!app.view_volume_input(&[NavIntent::Select]));
+    app.tick(2_500 * MS);
+    assert_eq!(app.take_volume_step(), None);
 }

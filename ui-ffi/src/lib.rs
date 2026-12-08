@@ -724,6 +724,11 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
         }
     }
 
+    // Volume in place: the idle view stays up and the batch is consumed.
+    if ui.idle.in_view() && ui.app.view_volume_input(&mapped) {
+        return;
+    }
+
     if ui.idle.on_input() {
         // Was Asleep, now woken: the batch is dropped apart from Home volume
         // input, and the app marked dirty so the just-woken display
@@ -2996,7 +3001,9 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // that half is deferred. A host-sourced or muted/zero reading
             // does neither: section 5.4 outranks 5.3, and a host event is
             // never evidence of a human at the device (section 5.2).
-            if volume.wakes_idle() {
+            if ui.idle.in_view() && ui.app.volume_keeps_idle_view(volume.source) {
+                // The report of an in-view step: the view's bar shows it.
+            } else if volume.wakes_idle() {
                 ui.idle.on_input();
                 ui.volume_wake_since_last_tick = true;
             } else if volume.muted || volume.level == 0 {
@@ -5565,6 +5572,102 @@ mod tests {
             pl_ui_tick(ui, 31 * SEC + 1);
             assert!(!(*ui).app.idle_view_active());
             assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    fn np_view_with_status_bar() -> *mut PlUi {
+        let ui = new_ui();
+        unsafe {
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar: true, ..Default::default() });
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+        }
+        ui
+    }
+
+    fn input(ui: *mut PlUi, tags: &[PlIntentTag]) {
+        let intents: Vec<PlIntent> = tags.iter().map(|&tag| PlIntent { tag: tag as u32, jump_by: 0 }).collect();
+        unsafe { pl_ui_input(ui, intents.as_ptr(), intents.len()) };
+    }
+
+    fn report_volume(ui: *mut PlUi, level: u8, source: PlVolumeSource) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: 0, source: source as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    #[test]
+    fn with_the_status_bar_volume_input_and_its_report_keep_the_idle_view() {
+        let ui = np_view_with_status_bar();
+        let backlight = unsafe { pl_ui_backlight_permille(ui) };
+        unsafe {
+            for (n, (tag, step)) in
+                [(PlIntentTag::KnobCw, 1), (PlIntentTag::KnobCcw, -1), (PlIntentTag::Up, 1), (PlIntentTag::Down, -1)].into_iter().enumerate()
+            {
+                input(ui, &[tag]);
+                assert_eq!(poll_volume_step(ui), Some(step));
+                report_volume(ui, 80, PlVolumeSource::Device);
+                pl_ui_tick(ui, 31 * SEC + n as u64 + 1);
+                assert!((*ui).app.idle_view_active() && (*ui).idle.in_view());
+            }
+            // Down to silence: the bar shows it, the view stays.
+            input(ui, &[PlIntentTag::KnobCcw]);
+            report_volume(ui, 0, PlVolumeSource::Device);
+            pl_ui_tick(ui, 32 * SEC);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), backlight);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn with_the_status_bar_every_other_input_still_wakes() {
+        use PlIntentTag::{Back, KnobCw, Left, Right, Select, ShortcutX, ShortcutY};
+        for batch in [&[Select][..], &[Back], &[Left], &[Right], &[ShortcutX], &[ShortcutY], &[KnobCw, Select]] {
+            let ui = np_view_with_status_bar();
+            input(ui, batch);
+            unsafe {
+                pl_ui_tick(ui, 31 * SEC + 1);
+                assert!(!(*ui).app.idle_view_active(), "batch of {}", batch.len());
+                assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+                assert!((*ui).app.is_at_home_root(), "the waking press never navigates");
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_status_bar_a_headphone_volume_change_still_wakes() {
+        let ui = np_view_with_status_bar();
+        report_volume(ui, 80, PlVolumeSource::Sink);
+        unsafe {
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert!(!(*ui).app.idle_view_active());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_held_press_repeats_inside_the_idle_view() {
+        let ui = np_view_with_status_bar();
+        input(ui, &[PlIntentTag::Up]);
+        unsafe {
+            pl_ui_set_vertical_held(ui, true, false);
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            pl_ui_tick(ui, 31 * SEC + SEC / 2);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            assert!((*ui).app.idle_view_active());
+            pl_ui_set_vertical_held(ui, false, false);
+            pl_ui_tick(ui, 32 * SEC);
+            assert_eq!(poll_volume_step(ui), None);
             pl_ui_destroy(ui);
         }
     }
