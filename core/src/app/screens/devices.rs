@@ -518,7 +518,7 @@ fn build_forget_picker_screen(paired: Vec<PairedDevice>, commands: Rc<RefCell<Ve
 const FORGET_CONFIRM_TITLE: &str = "Forget device?";
 /// Effects are global presets and survive; the device's own record, with its
 /// assignment and settings, does not.
-const FORGET_CONFIRM_BODY: &str = "Its pairing and settings are removed. Your effects are kept.";
+const FORGET_CONFIRM_BODY: &str = "Its pairing and settings are removed. Effects stay.";
 
 pub(in crate::app) fn build_forget_confirm_screen(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
     Screen::new(FORGET_CONFIRM_TITLE, vec![Box::new(forget_confirm_view(addr, label, commands))])
@@ -540,7 +540,7 @@ fn forget_confirm_view(addr: DeviceAddr, label: &str, commands: Rc<RefCell<VecDe
 
 #[cfg(test)]
 mod tests {
-    use crate::app::test_support::{open_devices, upsert};
+    use crate::app::test_support::{open_devices, show_confirm, upsert};
     use crate::app::{App, Event, LinkState};
     use crate::input::NavIntent;
 
@@ -715,6 +715,7 @@ mod tests {
         assert_eq!(app.navigator_depth(), 3, "X on a paired row must push the forget-confirm screen");
 
         assert_eq!(app.poll_command(), None, "opening the confirmation forgets nothing");
+        show_confirm(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         assert_eq!(app.poll_command(), Some(Command::ForgetDevice { addr }));
         assert_eq!(app.navigator_depth(), 2, "confirming must pop back to Devices");
@@ -731,12 +732,48 @@ mod tests {
     }
 
     #[test]
+    fn a_double_press_cannot_forget_a_device_before_the_card_has_been_seen() {
+        let mut app = App::new(240, 240);
+        app.handle_event(upsert([6; 6], "Cans", 1));
+        open_devices(&mut app);
+        // One batch, as `pl_ui_input` delivers it: nothing is drawn between.
+        app.handle_input(vec![NavIntent::ShortcutX, NavIntent::Select, NavIntent::Select]);
+        // The firmware loop's order from here: input, tick, render.
+        app.tick(1_000_000);
+        app.render();
+        app.handle_input(vec![NavIntent::Select]);
+        app.tick(1_200_000);
+        app.render();
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.poll_command(), None);
+        assert_eq!(app.navigator_depth(), 3, "the card is still up");
+
+        // A device event while it waits must not rebuild the card and restart it.
+        app.handle_event(upsert([7; 6], "Buds", 2));
+        app.tick(1_300_000);
+        app.render();
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.poll_command(), Some(Command::ForgetDevice { addr: [6; 6] }));
+    }
+
+    #[test]
     fn x_on_the_pair_new_row_does_nothing() {
         let mut app = App::new(240, 240);
         open_devices(&mut app); // no paired devices -- the sole row is "Pair new headphones"
 
         app.handle_input(vec![NavIntent::ShortcutX]);
         assert_eq!(app.navigator_depth(), 2, "X on the fixed Pair-new row must be a no-op");
+    }
+
+    #[test]
+    fn the_forget_body_is_two_lines_with_no_lone_word_on_either_panel() {
+        for width in [240, 320] {
+            let chrome = crate::render::compute_chrome(embedded_graphics::prelude::Size::new(width, 240));
+            let fits = crate::render::confirm::text_width(chrome.content.size.width);
+            let lines = crate::render::text::face(crate::render::text::Role::Small).wrap(FORGET_CONFIRM_BODY, fits, 3);
+            assert_eq!(lines.len(), 2, "{width}: {lines:?}");
+            assert!(lines[1].contains(' '), "{width}: {lines:?}");
+        }
     }
 
     #[test]

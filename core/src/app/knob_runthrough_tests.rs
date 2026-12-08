@@ -17,7 +17,7 @@ use crate::input::NavIntent::{self, Back, KnobCcw, KnobCw, Left, Right, Select, 
 use crate::platform::Instant;
 use crate::render::Verb;
 
-use super::test_support::{connect_link, ready_presets, upsert, DGX_ADDR};
+use super::test_support::{connect_link, ready_presets, show_confirm, upsert, DGX_ADDR};
 use super::model::MAX_PAIRED_DEVICES;
 use super::{App, Command, ConnectFailureReason, DeviceEntry, Event, FaultKey, VoiceState};
 
@@ -267,7 +267,7 @@ fn device_page_quality_effect_link_and_forget() {
     press(&mut app, &[Select]);
     assert_eq!(app.navigator.depth(), 4, "forget asks first");
     assert!(!format!("{:?}", drain(&mut app)).contains("ForgetDevice"), "one press must not forget");
-    drain(&mut app);
+    show_confirm(&mut app);
     press(&mut app, &[Select]);
     let sent = format!("{:?}", drain(&mut app));
     assert!(sent.contains("Forget"), "{sent}");
@@ -303,6 +303,7 @@ fn disconnected_device_page_from_the_devices_list() {
     move_to(&mut app, 8); // last row: Forget this device
     press(&mut app, &[Select]);
     drain(&mut app);
+    show_confirm(&mut app);
     press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("ForgetDevice"));
     press(&mut app, &[Back]);
@@ -316,6 +317,7 @@ fn devices_forget_by_x_and_pairing_wizard() {
     press(&mut app, &[ShortcutX]);
     assert_eq!(app.navigator.depth(), 3, "forget confirm");
     drain(&mut app);
+    show_confirm(&mut app);
     press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("Forget"));
 
@@ -343,6 +345,7 @@ fn effects_list_new_assign_and_delete() {
     press(&mut app, &[ShortcutX]);
     assert_eq!(app.navigator.depth(), 3, "delete asks first");
     drain(&mut app);
+    show_confirm(&mut app);
     press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("DeletePreset"));
 
@@ -382,6 +385,7 @@ fn forget_picker_when_the_list_is_full() {
     press(&mut app, &[KnobCw, Select]);
     assert_eq!(app.navigator.depth(), 4, "then confirm");
     drain(&mut app);
+    show_confirm(&mut app);
     press(&mut app, &[Select]);
     assert!(format!("{:?}", drain(&mut app)).contains("Forget"));
 }

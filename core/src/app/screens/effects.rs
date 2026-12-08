@@ -1820,6 +1820,7 @@ mod tests {
         app.handle_input(vec![NavIntent::ShortcutX]); // delete confirm
         assert_eq!(app.current_screen_title(), DELETE_CONFIRM_TITLE);
         assert_eq!(app.poll_command(), None);
+        crate::app::test_support::show_confirm(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         assert_eq!(app.poll_command(), Some(Command::DeletePreset { preset_id: 1 }));
         assert_eq!(app.current_screen_title(), EFFECTS_LIST_TITLE, "confirming must pop back to the list");

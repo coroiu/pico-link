@@ -7,15 +7,24 @@
 //! here, because `Navigator` pops on `Back` and popping is what keeping means.
 //! The confirmation is therefore the second deliberate press after the one
 //! that opened it, and no movement intent does anything.
+//!
+//! A is armed only once the card has been drawn and has then been up for
+//! [`ARM_DWELL`], so a double press, or two buttons in one input batch, cannot
+//! confirm something nobody has seen. The clock is `App::tick`'s, which both
+//! the firmware loop and `run.rs` drive.
 
 #![allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use core::cell::Cell;
 use core::convert::Infallible;
+use core::time::Duration;
 
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
+
+use crate::platform::Instant;
 
 use super::backdrop::Lift;
 use super::canvas::Canvas;
@@ -29,6 +38,9 @@ use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
 /// Seed for [`ConfirmView::paint_key`].
 const CONFIRM_PAINT_KEY_SEED: u64 = 11;
+
+/// How long the card must have been on screen before A confirms.
+pub(crate) const ARM_DWELL: Duration = Duration::from_millis(300);
 
 /// What B reads on the rail, and the safe button on the card.
 const KEEP_RAIL: &str = "keep";
@@ -66,6 +78,10 @@ pub struct ConfirmView {
     status_title: Option<String>,
     verb: Verb,
     confirm: Box<dyn Fn() -> Action>,
+    /// When the card was first drawn.
+    shown_at: Cell<Option<Instant>>,
+    /// The time of the latest [`Widget::sync`], which precedes every dispatch.
+    now: Instant,
 }
 
 impl ConfirmView {
@@ -73,7 +89,7 @@ impl ConfirmView {
     /// the card's button; `confirm` runs when it is pressed.
     #[must_use]
     pub fn new(headline: impl Into<String>, body: impl Into<String>, verb: Verb, confirm: impl Fn() -> Action + 'static) -> Self {
-        Self { headline: headline.into(), body: body.into(), status_title: None, verb, confirm: Box::new(confirm) }
+        Self { headline: headline.into(), body: body.into(), status_title: None, verb, confirm: Box::new(confirm), shown_at: Cell::new(None), now: Instant::from_micros(0) }
     }
 
     /// Shows `title` in the status line in place of the screen's own title.
@@ -81,6 +97,10 @@ impl ConfirmView {
     pub fn with_status_title(mut self, title: impl Into<String>) -> Self {
         self.status_title = Some(title.into());
         self
+    }
+
+    fn armed(&self) -> bool {
+        self.shown_at.get().is_some_and(|shown| self.now.saturating_duration_since(shown) >= ARM_DWELL)
     }
 
     fn button_word(&self) -> String {
@@ -104,9 +124,13 @@ impl Widget for ConfirmView {
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
         match event {
-            FocusEvent::Activated => (self.confirm)(),
+            FocusEvent::Activated if self.armed() => (self.confirm)(),
             _ => Action::None,
         }
+    }
+
+    fn sync(&mut self, ctx: &RenderCtx) {
+        self.now = ctx.now();
     }
 
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
@@ -123,7 +147,10 @@ impl Widget for ConfirmView {
         PaintKey::of(CONFIRM_PAINT_KEY_SEED).fold_str(&self.headline).fold_str(&self.body).fold_str(self.verb.as_str())
     }
 
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        if self.shown_at.get().is_none() {
+            self.shown_at.set(Some(ctx.now()));
+        }
         target.with_clip(area, |c| {
             let Point { x: left, y: top } = area.top_left;
             let width = area.size.width as i32;
@@ -179,7 +206,7 @@ mod tests {
 
     use super::*;
     use crate::input::NavIntent;
-    use crate::platform::Instant;
+    use crate::render::FrameBuffer565;
 
     fn view(count: &Rc<Cell<u32>>) -> ConfirmView {
         let count = Rc::clone(count);
@@ -189,11 +216,42 @@ mod tests {
         })
     }
 
+    fn at(micros: u64) -> RenderCtx {
+        RenderCtx::at(Instant::from_micros(micros))
+    }
+
+    fn draw(view: &ConfirmView, micros: u64) {
+        let mut fb = FrameBuffer565::new(206, 216);
+        let area = Rectangle::new(Point::zero(), Size::new(206, 216));
+        Canvas::flat(&mut fb, |c| view.render(area, &at(micros), c)).unwrap();
+    }
+
+    #[test]
+    fn activation_is_ignored_until_the_card_has_been_up_for_the_dwell() {
+        let count = Rc::new(Cell::new(0));
+        let mut view = view(&count);
+        let press = |view: &mut ConfirmView, micros| {
+            view.sync(&at(micros));
+            view.on_focus(FocusEvent::Activated)
+        };
+        // Never drawn: no amount of waiting arms it.
+        press(&mut view, 10_000_000);
+        draw(&view, 10_000_000);
+        press(&mut view, 10_299_999);
+        // A later repaint does not restart the dwell.
+        draw(&view, 10_299_999);
+        assert_eq!(count.get(), 0);
+        assert!(matches!(press(&mut view, 10_300_000), Action::PopView));
+        assert_eq!(count.get(), 1);
+    }
+
     #[test]
     fn only_activation_confirms() {
         let count = Rc::new(Cell::new(0));
         let mut view = view(&count);
         view.on_focus(FocusEvent::Gained);
+        draw(&view, 0);
+        view.sync(&at(1_000_000));
         for intent in [NavIntent::Up, NavIntent::Down, NavIntent::Left, NavIntent::Right, NavIntent::Back, NavIntent::ShortcutX, NavIntent::ShortcutY] {
             assert!(matches!(view.on_intent(intent), Action::None));
         }
@@ -206,7 +264,7 @@ mod tests {
     #[test]
     fn the_rail_names_the_verb_and_keep() {
         let view = view(&Rc::new(Cell::new(0)));
-        let contribution = view.chrome_contribution(&RenderCtx::at(Instant::from_micros(0))).unwrap();
+        let contribution = view.chrome_contribution(&at(0)).unwrap();
         assert_eq!(view.activation().map(Verb::as_str), Some("forget"));
         assert_eq!(contribution.b, Some(ButtonLabel::Live(String::from("keep"))));
         assert_eq!(view.button_word(), "Forget");

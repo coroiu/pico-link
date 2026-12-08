@@ -41,6 +41,13 @@ pub(in crate::app) fn ready_presets(app: &mut App) {
     app.handle_event(Event::PresetStoreLoaded { count: 0, status: StoreStatus::FirstBoot, next_id: 1 });
 }
 
+/// Draws the confirmation on top and lets its dwell pass, so A is armed.
+pub(in crate::app) fn show_confirm(app: &mut App) {
+    app.render();
+    let dwell = u64::try_from(crate::render::confirm::ARM_DWELL.as_micros()).expect("a short dwell");
+    app.tick(app.now_us + dwell);
+}
+
 /// Home(1) -> Effects list(2): `MENU_ROW_EFFECTS` (`render::home`) is index
 /// 1, one `Down` past the menu face's default Bluetooth selection; Y opens
 /// the menu face. Also readies the
