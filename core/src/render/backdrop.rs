@@ -194,6 +194,21 @@ pub(super) enum GroundRef<'a> {
     Field(&'a ArtField),
 }
 
+/// The bare field into one cell's run of pixels, starting at column `x`. Not
+/// inlined, and not unrolled (that is what the `black_box` is for): either
+/// way thumbv8m runs out of registers and spills, at about 28 instructions a
+/// pixel instead of 21.
+#[inline(never)]
+fn fill_run(run: &mut [u16], x: u32, thresholds: &[[u32; 2]; DITHER_SIDE], [mut r, mut g, mut b]: [u32; 3], [dr, dg, db]: [u32; 3]) {
+    for (phase, o) in (x as usize..).zip(run) {
+        *o = pack13(r, g, b, thresholds[phase % DITHER_SIDE]);
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
+        core::hint::black_box(());
+    }
+}
+
 impl GroundRef<'_> {
     /// What [`Self::resolve565`] writes at (`x`, `y`) for the key `key`.
     #[inline]
@@ -246,14 +261,7 @@ impl GroundRef<'_> {
             Self::Flat(flat) => row[x0 as usize..x1 as usize].fill(flat565(flat, KEY_FIELD)),
             Self::Field(field) => {
                 let thresholds = thresholds13(y);
-                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
-                    for (phase, o) in (x as usize..).zip(&mut row[x as usize..(x + len) as usize]) {
-                        *o = pack13(r, g, b, thresholds[phase % DITHER_SIDE]);
-                        r = r.wrapping_add(dr);
-                        g = g.wrapping_add(dg);
-                        b = b.wrapping_add(db);
-                    }
-                });
+                field.for_cells(y, x0, x1, |x, len, value, step| fill_run(&mut row[x as usize..(x + len) as usize], x, &thresholds, value, step));
             }
         }
     }
