@@ -23,17 +23,17 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::panel::{Edge, PanelOrientation, PANEL};
 
-/// Height of the title bar, in pixels.
-pub const TITLE_BAR_HEIGHT: u32 = 16;
-/// Width of the button rail, in pixels — the design's `RAIL_WIDTH`. Chosen
-/// so 224px of usable vertical band (240 - `TITLE_BAR_HEIGHT`) splits into
-/// four 56px slots with no remainder; see
-/// `render::rail::tests::slot_rects_have_no_remainder`.
+/// Height of the status line, in pixels.
+pub const TITLE_BAR_HEIGHT: u32 = 24;
+/// Width of the button rail, in pixels — the design's `RAIL_WIDTH`.
 pub const RAIL_WIDTH: u32 = 34;
+/// First row of the rail's four slots. Its 224 rows split into four 56 px
+/// slots centred on rows 44/100/156/212, beside the physical buttons.
+pub const RAIL_TOP: u32 = 16;
 
-/// The chrome regions a screen renders into: a full-width title bar, a
-/// button rail along one edge (see [`PanelOrientation`]), and the content
-/// area occupying the remainder.
+/// The chrome regions a screen renders into: a button rail along one edge
+/// (see [`PanelOrientation`]), a status line over the other columns, and the
+/// content area below that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChromeLayout {
     pub title: Rectangle,
@@ -119,16 +119,10 @@ pub fn compute_chrome(screen_size: Size) -> ChromeLayout {
 /// depending on which one [`PANEL`] currently holds.
 #[must_use]
 pub fn compute_chrome_for(screen_size: Size, orientation: PanelOrientation) -> ChromeLayout {
-    let width = screen_size.width;
-    let height = screen_size.height;
-
-    let title_height = TITLE_BAR_HEIGHT.min(height);
-    let remaining = height.saturating_sub(title_height);
-
-    let title = Rectangle::new(Point::new(0, 0), Size::new(width, title_height));
-    let band = Rectangle::new(Point::new(0, title_height as i32), Size::new(width, remaining));
-
-    let (rail, content) = carve_edge(band, orientation.button_edge(), RAIL_WIDTH);
+    let screen = Rectangle::new(Point::zero(), screen_size);
+    let (column, rest) = carve_edge(screen, orientation.button_edge(), RAIL_WIDTH);
+    let (title, content) = carve_edge(rest, Edge::Top, TITLE_BAR_HEIGHT);
+    let (_above, rail) = carve_edge(column, Edge::Top, RAIL_TOP);
 
     ChromeLayout {
         title,
@@ -142,71 +136,49 @@ pub fn compute_chrome_for(screen_size: Size, orientation: PanelOrientation) -> C
 mod tests {
     use super::*;
 
+    fn rect(x: i32, y: i32, w: u32, h: u32) -> Rectangle {
+        Rectangle::new(Point::new(x, y), Size::new(w, h))
+    }
+
     #[test]
     fn regions_240x240_buttons_right_match_the_design_exactly() {
         let chrome = compute_chrome_for(Size::new(240, 240), PanelOrientation::ButtonsRight);
-        assert_eq!(chrome.title, Rectangle::new(Point::new(0, 0), Size::new(240, 16)));
-        assert_eq!(chrome.rail, Rectangle::new(Point::new(206, 16), Size::new(34, 224)));
-        assert_eq!(chrome.content, Rectangle::new(Point::new(0, 16), Size::new(206, 224)));
+        assert_eq!(chrome.title, rect(0, 0, 206, 24));
+        assert_eq!(chrome.rail, rect(206, 16, 34, 224));
+        assert_eq!(chrome.content, rect(0, 24, 206, 216));
     }
 
     #[test]
     fn regions_240x240_buttons_left_match_the_design_exactly() {
         let chrome = compute_chrome_for(Size::new(240, 240), PanelOrientation::ButtonsLeft);
-        assert_eq!(chrome.title, Rectangle::new(Point::new(0, 0), Size::new(240, 16)));
-        assert_eq!(chrome.rail, Rectangle::new(Point::new(0, 16), Size::new(34, 224)));
-        assert_eq!(chrome.content, Rectangle::new(Point::new(34, 16), Size::new(206, 224)));
-    }
-
-    #[test]
-    fn title_full_width_is_preserved_the_rail_and_content_split_the_remainder() {
-        let chrome = compute_chrome(Size::new(240, 240));
-        // Title bar spans the full width, untouched by the rail carve —
-        // deliberate per the design (`carve order: title off the top ...
-        // rail off one side of the remaining band`), so the shield/
-        // readout/link-glyph/status-dot arithmetic in `Screen::render`
-        // (all relative to the title bar) is byte-for-byte unaffected by
-        // this bead.
-        assert_eq!(chrome.title.size.width, 240);
-        assert_eq!(chrome.title.size.height, chrome.title.size.height.min(240));
-
-        // Invariants replacing the old three-region full-width test: the
-        // rail and content no longer share the title's full width (that
-        // was the whole point), but together they still exactly fill the
-        // band beneath the title.
-        assert_eq!(chrome.title.size.height + chrome.content.size.height, 240);
-        assert_eq!(chrome.rail.top_left.y, chrome.content.top_left.y);
-        assert_eq!(chrome.rail.size.height, chrome.content.size.height);
-        assert_eq!(chrome.rail.size.width + chrome.content.size.width, chrome.title.size.width);
+        assert_eq!(chrome.title, rect(34, 0, 206, 24));
+        assert_eq!(chrome.rail, rect(0, 16, 34, 224));
+        assert_eq!(chrome.content, rect(34, 24, 206, 216));
     }
 
     #[test]
     fn rail_and_content_never_overlap() {
         for orientation in [PanelOrientation::ButtonsRight, PanelOrientation::ButtonsLeft] {
-            let chrome = compute_chrome_for(Size::new(240, 240), orientation);
-            let rail_right = chrome.rail.top_left.x + chrome.rail.size.width as i32;
-            let content_right = chrome.content.top_left.x + chrome.content.size.width as i32;
-            // Either the rail is entirely left of the content, or entirely
-            // right of it -- never interleaved.
-            let disjoint = rail_right <= chrome.content.top_left.x || content_right <= chrome.rail.top_left.x;
-            assert!(disjoint, "rail {:?} and content {:?} overlap under {orientation:?}", chrome.rail, chrome.content);
+            let chrome = compute_chrome_for(Size::new(320, 240), orientation);
+            assert!(chrome.rail.intersection(&chrome.content).is_zero_sized(), "{orientation:?}");
+            assert!(chrome.rail.intersection(&chrome.title).is_zero_sized(), "{orientation:?}");
+            assert_eq!(chrome.rail.size.width + chrome.content.size.width, 320);
         }
     }
 
     #[test]
     fn no_literal_resolution_is_baked_in_128x32_also_lays_out_cleanly() {
-        let chrome = compute_chrome(Size::new(128, 32));
-        assert_eq!(chrome.title, Rectangle::new(Point::new(0, 0), Size::new(128, 16)));
-        assert_eq!(chrome.rail, Rectangle::new(Point::new(94, 16), Size::new(34, 16)));
-        assert_eq!(chrome.content, Rectangle::new(Point::new(0, 16), Size::new(94, 16)));
+        let chrome = compute_chrome_for(Size::new(128, 32), PanelOrientation::ButtonsRight);
+        assert_eq!(chrome.title, rect(0, 0, 94, 24));
+        assert_eq!(chrome.rail, rect(94, 16, 34, 16));
+        assert_eq!(chrome.content, rect(0, 24, 94, 8));
     }
 
     #[test]
     fn tiny_screen_does_not_panic_or_underflow() {
-        let chrome = compute_chrome(Size::new(10, 5));
-        assert_eq!(chrome.title, Rectangle::new(Point::new(0, 0), Size::new(10, 5)));
-        assert_eq!(chrome.rail, Rectangle::new(Point::new(0, 5), Size::new(10, 0)));
-        assert_eq!(chrome.content, Rectangle::new(Point::new(0, 5), Size::new(0, 0)));
+        let chrome = compute_chrome_for(Size::new(10, 5), PanelOrientation::ButtonsRight);
+        assert_eq!(chrome.rail.size.height, 0);
+        assert_eq!(chrome.content.size.height, 0);
     }
 
     // --- carve_edge: all four edges, not just the two PanelOrientation ships today ---

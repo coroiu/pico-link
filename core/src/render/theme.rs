@@ -34,11 +34,155 @@ use embedded_graphics::Drawable;
 use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 use u8g2_fonts::FontRenderer;
 
+use super::backdrop::{Lift, Rgb8};
+use super::canvas::Canvas;
+use super::paint::Paint;
+use super::text::{face, Anchor, Icon, Role};
+
 /// The semantic color palette. Every color used by the render core should
 /// come from here, by role, rather than an ad-hoc `embedded_graphics`
 /// `WebColors` constant — that's what "centralizing the theme" means: a
 /// future palette tweak (or a light-mode variant, if one is ever wanted)
 /// is a one-file change instead of a codebase-wide grep.
+/// The Field colour tokens (design `.planning/design/2026-12-08-field-impl.md`
+/// section 3.1): one warm white at a few opacities, three state colours, and
+/// the backdrop's accent. [`palette`] is the old look, kept until it is gone;
+/// new code uses these.
+pub mod ink {
+    use crate::render::backdrop::Rgb8;
+    pub use crate::render::text::Ink;
+
+    /// The text colour. Everything neutral is this at an opacity.
+    pub const INK: Rgb8 = [0xF4, 0xF1, 0xEA];
+    /// State only, never decoration.
+    pub const WARN: Rgb8 = [0xFF, 0xBA, 0x40];
+    pub const ERR: Rgb8 = [0xFF, 0x60, 0x54];
+    pub const OK: Rgb8 = [0x6E, 0xDE, 0x96];
+    /// Dark text on an [`ERR`] fill.
+    pub const ON_ERR: Rgb8 = [30, 8, 8];
+
+    /// An opacity in percent as an alpha.
+    #[must_use]
+    pub const fn percent(p: u8) -> u8 {
+        #[allow(clippy::cast_possible_truncation)] // at most 255 for p <= 100.
+        let alpha = ((p as u16 * 255 + 50) / 100) as u8;
+        alpha
+    }
+
+    // The scale.
+    pub const PRIMARY: u8 = percent(100);
+    pub const STRONG: u8 = percent(82);
+    pub const SECONDARY: u8 = percent(60);
+    pub const TERTIARY: u8 = percent(40);
+    // The mocks' in-between uses.
+    /// The rail's letters.
+    pub const LETTER: u8 = percent(95);
+    /// The status line's volume.
+    pub const VOLUME: u8 = percent(90);
+    /// An unselected two-line row's label.
+    pub const ROW: u8 = percent(86);
+    /// An unselected single-line row's label.
+    pub const ROW_VALUE: u8 = percent(80);
+    /// A nav row's value.
+    pub const NAV_VALUE: u8 = percent(55);
+    /// Crumbs, readouts and row sub-lines.
+    pub const HALF: u8 = percent(50);
+    /// Footers, small labels and the scroll thumb.
+    pub const HINT: u8 = percent(45);
+    /// The rail's rings.
+    pub const RING: u8 = percent(42);
+    /// A disabled row.
+    pub const OFF: u8 = percent(35);
+    /// The crumb's separator and an unselected nav chevron.
+    pub const SEPARATOR: u8 = percent(30);
+    /// An inert button's dot.
+    pub const DOT: u8 = percent(20);
+    /// An unfilled track.
+    pub const TRACK: u8 = percent(16);
+    /// A scroll track.
+    pub const SCROLL_TRACK: u8 = percent(10);
+    /// A card's edge.
+    pub const HAIRLINE: u8 = percent(9);
+    /// The art tile's white ring.
+    pub const TILE_RING: Ink = Ink { rgb: [255, 255, 255], alpha: percent(10) };
+
+    /// `rgb` at `alpha`.
+    #[must_use]
+    pub const fn of(rgb: Rgb8, alpha: u8) -> Ink {
+        Ink { rgb, alpha }
+    }
+
+    /// [`INK`] at `alpha`.
+    #[must_use]
+    pub const fn text(alpha: u8) -> Ink {
+        of(INK, alpha)
+    }
+}
+
+/// A colour by meaning, resolved when drawn, so row data holds no colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Primary,
+    Strong,
+    Secondary,
+    Tertiary,
+    Accent,
+    Warn,
+    Err,
+    Ok,
+}
+
+impl Tone {
+    /// The ink for this tone over a backdrop with `accent`
+    /// ([`Canvas::accent`]).
+    #[must_use]
+    pub const fn ink(self, accent: Rgb8) -> ink::Ink {
+        match self {
+            Self::Primary => ink::text(ink::PRIMARY),
+            Self::Strong => ink::text(ink::STRONG),
+            Self::Secondary => ink::text(ink::SECONDARY),
+            Self::Tertiary => ink::text(ink::TERTIARY),
+            Self::Accent => ink::of(accent, ink::PRIMARY),
+            Self::Warn => ink::of(ink::WARN, ink::PRIMARY),
+            Self::Err => ink::of(ink::ERR, ink::PRIMARY),
+            Self::Ok => ink::of(ink::OK, ink::PRIMARY),
+        }
+    }
+}
+
+// --- Shared row furniture (design section 7). Coordinates are the mock's. ---
+
+/// The selected row's lift. `row` is the row's whole slot: the content's
+/// width by the row pitch.
+pub fn draw_row_selection(c: &mut Canvas<'_>, row: Rectangle) {
+    let size = Size::new(row.size.width.saturating_sub(16), row.size.height.saturating_sub(2));
+    c.fill_rrect(Rectangle::new(row.top_left + Point::new(8, 0), size), 8 * 16, Paint::Lift(Lift::Selected));
+}
+
+/// A navigation chevron (8 px) with its box's top left at `at`.
+pub fn draw_nav_chevron(c: &mut Canvas<'_>, at: Point, selected: bool) {
+    let alpha = if selected { ink::SECONDARY } else { ink::SEPARATOR };
+    c.icon(Icon::ChevronRight8, at, Anchor::LeftBaseline, ink::text(alpha));
+}
+
+/// The value of the row being edited, between two accent chevrons. `right` is
+/// where an unedited value would end; `row_top` the row's first row.
+pub fn draw_edit_value(c: &mut Canvas<'_>, value: &str, right: i32, row_top: i32) {
+    let accent = ink::of(c.accent(), ink::PRIMARY);
+    c.icon(Icon::ChevronRight8, Point::new(right - 3, row_top + 10), Anchor::LeftBaseline, accent);
+    let right = right - 11;
+    let width = face(Role::Body).draw(c, value, Point::new(right, row_top + 19), Anchor::RightBaseline, ink::text(ink::PRIMARY));
+    c.icon(Icon::ChevronLeft8, Point::new(right - width as i32 - 9, row_top + 10), Anchor::LeftBaseline, accent);
+}
+
+/// A list's scroll indicator: a 2 px `track` with the thumb `thumb_len` rows
+/// long, `thumb_top` rows down it.
+pub fn draw_scroll_indicator(c: &mut Canvas<'_>, track: Rectangle, thumb_top: u32, thumb_len: u32) {
+    c.fill_rrect(track, 16, Paint::Ink(ink::text(ink::SCROLL_TRACK)));
+    let top = track.top_left + Point::new(0, thumb_top as i32);
+    c.fill_rrect(Rectangle::new(top, Size::new(track.size.width, thumb_len)), 16, Paint::Ink(ink::text(ink::HINT)));
+}
+
 pub mod palette {
     use embedded_graphics::pixelcolor::Rgb565;
 
@@ -949,6 +1093,24 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn row_furniture_stays_inside_its_row() {
+        use crate::render::framebuffer::FrameBuffer565;
+        let mut fb = FrameBuffer565::new(206, 80);
+        Canvas::flat(&mut fb, |c| {
+            draw_row_selection(c, Rectangle::new(Point::new(0, 29), Size::new(206, 29)));
+            draw_nav_chevron(c, Point::new(184, 39), true);
+            draw_edit_value(c, "30 sec", 150, 29);
+        });
+        let lit = |y: i32| (0..206).any(|x| fb.pixel(Point::new(x, y)) != Rgb565::new(0, 0, 0));
+        assert!(!(0..29).any(lit) && !(56..80).any(lit), "nothing outside the row's 27 rows");
+        assert!((29..56).any(lit));
+        let mut fb = FrameBuffer565::new(8, 80);
+        Canvas::flat(&mut fb, |c| draw_scroll_indicator(c, Rectangle::new(Point::new(3, 10), Size::new(2, 60)), 5, 20));
+        let at = |y: i32| fb.pixel(Point::new(3, y));
+        assert_ne!(at(20), at(60), "the thumb is brighter than the track");
+    }
+
     use super::*;
     use crate::render::FrameBuffer565;
 

@@ -1613,7 +1613,7 @@ mod tests {
         // Row 0's selection-highlight pixel: still selected proves the
         // jump that woke the display was NOT forwarded to the
         // navigator -- if it had been, row 0 would no longer be selected.
-        let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(200, 18));
+        let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(200, 26));
         assert_eq!(
             row0_still_selected,
             crate::render::theme::palette::SURFACE_ELEVATED,
@@ -1632,7 +1632,7 @@ mod tests {
         });
 
         assert!(power_calls2.borrow().is_empty(), "already-Active state must not call set_power again just because a fresh `run` call started");
-        let row0_after_second_next = app.render().pixel(embedded_graphics::prelude::Point::new(200, 18));
+        let row0_after_second_next = app.render().pixel(embedded_graphics::prelude::Point::new(200, 26));
         assert_ne!(
             row0_after_second_next,
             crate::render::theme::palette::SURFACE_ELEVATED,

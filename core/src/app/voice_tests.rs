@@ -1,3 +1,6 @@
+use embedded_graphics::pixelcolor::raw::RawU16;
+use crate::render::text::blend565;
+use crate::render::theme::ink;
 use alloc::string::String;
 use alloc::vec;
 
@@ -5,7 +8,6 @@ use super::*;
 use crate::input::NavIntent;
 use crate::platform::Instant;
 use crate::run::IdlePolicy;
-use crate::render::theme::palette;
 use core::time::Duration;
 
 const ADDR: [u8; 6] = [7; 6];
@@ -130,7 +132,8 @@ fn failures_raise_their_own_fault_rows_once_each() {
 fn title_has_red(app: &mut App) -> bool {
     let frame = app.render();
     let width = i32::try_from(frame.width()).expect("small");
-    (0..16).any(|y| (0..width).any(|x| frame.pixel(embedded_graphics::prelude::Point::new(x, y)) == palette::STATUS_ERROR))
+    let red = embedded_graphics::pixelcolor::Rgb565::from(RawU16::new(blend565(0, ink::ERR, 255)));
+    (0..24).any(|y| (0..width).any(|x| frame.pixel(embedded_graphics::prelude::Point::new(x, y)) == red))
 }
 
 #[test]

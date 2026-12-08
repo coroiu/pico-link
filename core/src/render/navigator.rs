@@ -21,7 +21,7 @@ use super::damage::Damage;
 use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
-use super::screen::Screen;
+use super::screen::{Screen, Trail};
 use super::theme::palette;
 use super::widget::Action;
 use crate::app::ScreenId;
@@ -396,6 +396,10 @@ impl Navigator {
     /// # Errors
     ///
     /// As [`Self::render`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the stack always holds the root.
     pub fn render_over(&mut self, ctx: &RenderCtx, backdrop: &Backdrop, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
@@ -404,7 +408,10 @@ impl Navigator {
 
         let chrome = compute_chrome(size);
         let can_go_back = self.depth() > 1;
-        self.current_mut().render_over(&chrome, can_go_back, ctx, force_full_damage, backdrop, target)
+        let (top, below) = self.stack.split_last_mut().expect("navigator stack must never be empty");
+        // The root is Home, which is never a crumb.
+        let parent_title = below.get(1..).and_then(<[Screen]>::last).map(|s| s.title.as_str());
+        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, backdrop, target)
     }
 
     /// Delegates to the currently visible screen's
@@ -436,6 +443,7 @@ impl Navigator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::prelude::PointsIter;
     use super::super::widget::Verb;
     use crate::platform::Instant;
     use crate::render::list::{ListItem, VerticalList};
@@ -547,12 +555,12 @@ mod tests {
         nav.render(&test_ctx(), &mut fb).unwrap();
         // x=20: past the 4px selection accent bar, so this samples the
         // row's plain elevated fill rather than the accent stripe.
-        let row0_highlighted = fb.pixel(Point::new(20, 18));
+        let row0_highlighted = fb.pixel(Point::new(20, 26));
         assert_eq!(row0_highlighted, palette::SURFACE_ELEVATED, "row 0 starts selected");
 
         nav.dispatch(NavIntent::Down);
         nav.render(&test_ctx(), &mut fb).unwrap();
-        let row0_after_move = fb.pixel(Point::new(20, 18));
+        let row0_after_move = fb.pixel(Point::new(20, 26));
         assert_ne!(
             row0_after_move, palette::SURFACE_ELEVATED,
             "row 0's stale highlight from the first render must not survive into the second"
@@ -565,10 +573,10 @@ mod tests {
         let mut nav = Navigator::new(list_screen("List", 3));
         nav.render(&test_ctx(), &mut fb).unwrap();
         assert_eq!(fb.size(), Size::new(240, 240));
-        // Sanity: the title bar's surface fill was drawn somewhere, i.e.
-        // rendering actually did something (not just the background clear).
-        let any_title_bar_surface = fb.pixels().any(|p| p.1 == palette::SURFACE);
-        assert!(any_title_bar_surface);
+        // Sanity: the status line drew its title, i.e. rendering did
+        // something beyond the background clear.
+        let title = compute_chrome(fb.size()).title;
+        assert!(title.points().any(|p| fb.pixel(p) != palette::BACKGROUND));
     }
 
     // --- B liveness (pico-link-znb.5 / E2): a navigator fact, not a screen fact ---
@@ -584,13 +592,8 @@ mod tests {
         )
     }
 
-    fn any_pixel_of_color_in_rect(
-        fb: &FrameBuffer565,
-        rect: embedded_graphics::primitives::Rectangle,
-        color: embedded_graphics::pixelcolor::Rgb565,
-    ) -> bool {
-        (rect.top_left.y..rect.top_left.y + rect.size.height as i32)
-            .any(|y| (rect.top_left.x..rect.top_left.x + rect.size.width as i32).any(|x| fb.pixel(Point::new(x, y)) == color))
+    fn ink_count(fb: &FrameBuffer565, rect: embedded_graphics::primitives::Rectangle) -> usize {
+        rect.points().filter(|&p| fb.pixel(p) != palette::BACKGROUND).count()
     }
 
     #[test]
@@ -598,26 +601,34 @@ mod tests {
         let mut nav = Navigator::new(list_screen("root", 3));
         let mut fb = FrameBuffer565::new(240, 240);
         nav.render(&test_ctx(), &mut fb).unwrap();
-        let chrome = compute_chrome(fb.size());
-        let b_rect = b_slot_rect(&chrome);
+        let b_rect = b_slot_rect(&compute_chrome(fb.size()));
         assert!(
-            any_pixel_of_color_in_rect(&fb, b_rect, palette::DIVIDER),
-            "at depth 1 (root, un-poppable) B must render dim"
-        );
-        assert!(
-            !any_pixel_of_color_in_rect(&fb, b_rect, palette::TEXT_SECONDARY),
-            "at depth 1 B must not render live -- there is nothing behind the root to pop back to"
+            ink_count(&fb, b_rect) <= 16,
+            "at depth 1 B is a dot: there is nothing behind the root to pop back to"
         );
 
         nav.push(list_screen("detail", 1));
         let mut fb2 = FrameBuffer565::new(240, 240);
         nav.render(&test_ctx(), &mut fb2).unwrap();
-        let chrome2 = compute_chrome(fb2.size());
-        let b_rect2 = b_slot_rect(&chrome2);
-        assert!(
-            any_pixel_of_color_in_rect(&fb2, b_rect2, palette::TEXT_SECONDARY),
-            "after a push, depth > 1, B must render live"
-        );
+        assert!(ink_count(&fb2, b_rect) > 40, "after a push B must render live");
+    }
+
+    /// The crumb is the screen below's title, unless that screen is Home.
+    #[test]
+    fn the_crumb_appears_only_from_the_third_screen_down() {
+        let title_rows = |nav: &mut Navigator| {
+            let mut fb = FrameBuffer565::new(240, 240);
+            nav.render(&test_ctx(), &mut fb).unwrap();
+            compute_chrome(fb.size()).title.points().map(|p| fb.pixel(p)).collect::<alloc::vec::Vec<_>>()
+        };
+        let mut shallow = Navigator::new(list_screen("root", 1));
+        shallow.push(list_screen("Leaf", 1));
+        let mut deep = Navigator::new(list_screen("root", 1));
+        deep.push(list_screen("Mid", 1));
+        deep.push(list_screen("Leaf", 1));
+        let mut alone = Navigator::new(list_screen("Leaf", 1));
+        assert!(title_rows(&mut shallow) == title_rows(&mut alone), "Home is never a crumb");
+        assert_ne!(title_rows(&mut deep), title_rows(&mut alone));
     }
 
     // --- pico-link-7jol.4: ScreenId / id_at / truncate_to ---

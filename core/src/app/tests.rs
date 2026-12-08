@@ -82,13 +82,13 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
     // x=200: past the chip/accent area and these short labels' text,
     // so it samples the row's plain elevated fill rather than a glyph
     // pixel, and still inside the 240px-wide (Epic B2) panel.
-    let frame_0 = app.render().pixel(Point::new(200, 18));
+    let frame_0 = app.render().pixel(Point::new(200, 26));
     assert_eq!(frame_0, palette::SURFACE_ELEVATED, "row 0 should start selected");
 
     app.handle_input(vec![NavIntent::Down]);
     assert!(app.dirty(), "moving selection should mark the app dirty");
 
-    let frame_1_row_0 = app.render().pixel(Point::new(200, 18));
+    let frame_1_row_0 = app.render().pixel(Point::new(200, 26));
     assert_ne!(frame_1_row_0, palette::SURFACE_ELEVATED, "row 0 should no longer be selected");
 }
 
@@ -539,7 +539,7 @@ fn disconnect_command_round_trips_through_poll_command() {
 /// `emulator` HTTP/idle-wake e2e tests all use.
 fn menu_face_row0_pixel(app: &mut App) -> embedded_graphics::pixelcolor::Rgb565 {
     use embedded_graphics::prelude::Point;
-    app.render().pixel(Point::new(200, 18))
+    app.render().pixel(Point::new(200, 26))
 }
 
 #[test]

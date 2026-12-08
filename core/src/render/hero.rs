@@ -52,23 +52,14 @@ const HERO_PAINT_KEY_SEED: u64 = 14;
 const BAR_PAINT_KEY_SEED: u64 = 16;
 const METER_PAINT_KEY_SEED: u64 = 17;
 
-/// Left rule `L` (px, area-relative) — shared by the device-name line, the
-/// hero codec word, the banner text and the stat strip. Design
-/// `.planning/design/2026-09-01-home-alignment-grid.md` section 3: the
-/// single left rule every left-aligned element on Home now shares with
-/// the title bar's `TITLE_SIDE_MARGIN` (`screen.rs`).
+/// Left rule `L` (px, area-relative), shared by the hero codec word, the
+/// banner text and the stat strip.
 const LEFT_MARGIN: i32 = 12;
-/// Right rule `R` (px, area-relative) — the device-name truncation budget
-/// ends here. Same design doc, section 3: symmetric with `LEFT_MARGIN` on
-/// the 206px content measure. The bitrate slot no longer anchors to this
-/// rule — see `BITRATE_SLOT_WIDTH`'s doc comment: Andreas overruled the
-/// right-aligned bitrate on 2026-09-02.
+/// Right rule `R` (px, area-relative). The bitrate slot does not anchor to
+/// it: see `BITRATE_SLOT_WIDTH`.
 const RIGHT_MARGIN: i32 = 12;
-/// Top padding (px) before the device-name line's first pixel — part of
-/// the uniform 12px frame (design doc section 4).
-const TOP_PADDING: i32 = 12;
-/// Gap (px) between the device-name line and the hero codec word.
-const GAP_NAME_TO_HERO: i32 = 12;
+/// Row (px, area-relative) of the meter's legend, in the top band.
+const TOP_PADDING: i32 = 4;
 /// Fixed vertical slot every hero codec word gets, regardless of its own
 /// ink height. Measured off `core/examples/hero_font_probe.rs` against
 /// the real `font::hero()` face (`cargo run -p pico-link-core --example
@@ -82,6 +73,8 @@ const GAP_NAME_TO_HERO: i32 = 12;
 /// codec is showing. Unchanged by the alignment-grid rework — this
 /// rationale still holds.
 const HERO_SLOT_HEIGHT: i32 = 32;
+/// The status line's name when there is no link.
+const NO_DEVICE_TITLE: &str = "No headphones";
 /// Gap (px) between the hero slot's bottom and the bitrate line —
 /// deliberately tight: hero + bitrate read as one unit (design doc
 /// section 4).
@@ -113,14 +106,14 @@ const BANNER_TEXT_INSET: i32 = 12;
 /// Banner slot's fixed top y (px, relative to `area.top_left.y`) — design
 /// doc section 4/7: absolute panel y 116. Fixed, not cursor-derived, so
 /// the banner's presence never moves the stat strip below it.
-const BANNER_TOP: i32 = 100;
+const BANNER_TOP: i32 = 92;
 /// Track block geometry (design `2026-12-06-now-playing-ui.md` section 1.2). Same grid rule as the
 /// design: 6px ink inside a group, 12 between groups. The title shares the
 /// banner's rows (`BANNER_TOP`) -- the banner wins outright and hides the
 /// block.
 const TRACK_TITLE_TOP: i32 = BANNER_TOP;
-const TRACK_ARTIST_TOP: i32 = 116;
-const TRACK_BAR_TOP: i32 = 130;
+const TRACK_ARTIST_TOP: i32 = 108;
+const TRACK_BAR_TOP: i32 = 122;
 const TRACK_BAR_HEIGHT: u32 = 2;
 /// Text column for the track block: the fault strip's own name column.
 const TRACK_TEXT_X: i32 = FAULT_NAME_X;
@@ -137,18 +130,14 @@ pub(crate) const TRACK_NO_PCM_AFTER: Duration = Duration::from_secs(2);
 /// (`.planning/design/2026-09-03-vertical-out-meter.md`), this slot is no
 /// longer shared with the OUT meter — see [`HeroStatusView::render`]'s
 /// stat-strip comment for how that collision is resolved.
-const STAT_TOP: i32 = 128;
+const STAT_TOP: i32 = 120;
 /// FX line position while a track is present (even while a banner hides the
 /// track text, so dismissing the banner never moves it -- design 1.3/1.4).
-const STAT_TOP_WITH_TRACK: i32 = 144;
-/// Height (px) of the name row's own band, carved off `Edge::Top` before
-/// anything else (design section 3/4): `TOP_PADDING 12 + line_height(name)
-/// 16 + GAP_NAME_TO_HERO 12`. Derived, not a magic number — carving the
-/// meter strip off the *whole* content instead of below this band would
-/// narrow the device-name budget from 206px to 158px, and "Sony
-/// WH-1000XM5" measures 144px: it would truncate to "Sony WH-1000X...",
-/// losing the model digit that disambiguates two paired Sonys.
-const NAME_BAND_HEIGHT: u32 = (TOP_PADDING + 16 + GAP_NAME_TO_HERO) as u32;
+const STAT_TOP_WITH_TRACK: i32 = 136;
+/// Height (px) of the top band, carved off `Edge::Top` before the meter
+/// strip: it holds only the meter's legend. The device name is the status
+/// line's (see [`HeroStatusView::chrome_contribution`]).
+const NAME_BAND_HEIGHT: u32 = 32;
 /// Width (px) of the vertical OUT-meter strip, carved off
 /// `PANEL.button_edge()` immediately inboard of the button rail (design
 /// section 4): `LEAD_GAP 12 + CHANNEL_WIDTH 12 + CHANNEL_GAP 4 +
@@ -195,17 +184,13 @@ pub(crate) const OUT_LEVEL_REFRESH_INTERVAL: Duration = Duration::from_millis(25
 
 // --- Home fault strip geometry (design `.planning/design/2026-09-07-home-
 // fault-strip.md` §4's fixed absolute-y table, bead `pico-link-9eq2.3.3`).
-// Every constant below is `area`-relative, matching `BANNER_TOP`/`STAT_TOP`
-// above (their own doc comments establish `area.top_left.y` == panel abs
-// y16, the content origin below the title bar) -- so an abs-y from the
-// design table becomes `abs_y - 16` here, exactly the conversion those two
-// constants already use. ---
+// Every constant below is `area`-relative, and the content area starts at
+// panel y24, so an abs-y from the design table becomes `abs_y - 24` here. ---
 
-/// The strip's 1px divider rule -- design table abs y174 -> area-relative
-/// `174 - 16`. Drawn (like every row) only while the strip is non-empty
-/// (`has_visible_entry`) -- an empty Home must be pixel-identical to
-/// today's (design §9: "the healthy state occupies zero pixels").
-const FAULT_DIVIDER_Y: i32 = 158;
+/// The strip's 1px divider rule, design table abs y174. Drawn (like every
+/// row) only while the strip is non-empty (`has_visible_entry`): an empty
+/// Home occupies zero pixels with it (design §9).
+const FAULT_DIVIDER_Y: i32 = 150;
 /// Height (px) of one fault row's slot -- design's own "unmeasured
 /// assumption" (§4), confirmed here against `font::label()`'s real
 /// `line_height` (`core/examples/fault_strip_probe.rs`, bead
@@ -219,7 +204,7 @@ const FAULT_ROW_HEIGHT: i32 = 12;
 /// abs y180**, the design table's fixed slots. `visible_fault_keys`
 /// (below) hands rows out bottom-up in first-seen order, so index 0 always
 /// gets the oldest surviving key.
-const FAULT_ROW_TOP: [i32; 4] = [200, 188, 176, 164];
+const FAULT_ROW_TOP: [i32; 4] = [192, 180, 168, 156];
 /// Glyph column left rule -- design §4: abs x12, same as `LEFT_MARGIN`
 /// (the two coincide by construction; kept as its own named constant so a
 /// future re-tuning of one doesn't silently move the other).
@@ -239,8 +224,8 @@ fn fault_count_right_x(body: Rectangle) -> i32 {
     text_right_rule(body) - 1
 }
 /// Minimum content height the hero's absolute-y grid needs: name band plus
-/// the meter block plus its bottom inset (224, i.e. the 240px panel less the
-/// 16px title bar). A shorter panel clips silently in release; in debug and
+/// the meter block plus its bottom inset (216, i.e. the 240px panel less the
+/// 24px status line). A shorter panel clips silently in release; in debug and
 /// tests `render` asserts instead (two-face layout design, rule 5).
 const HERO_MIN_HEIGHT: u32 = NAME_BAND_HEIGHT + super::theme::VERTICAL_METER_GLYPH_HEIGHT + METER_BLOCK_BOTTOM_INSET;
 /// The row cap (design §6.4): at most 4 rows ever, the 4th becoming an
@@ -680,7 +665,7 @@ impl HeroStatusView {
     /// Takes `now` only to derive the fault strip's tier/visibility and the
     /// track glyph's state.
     fn body_paint_key(&self, now: Instant) -> PaintKey {
-        let key = PaintKey::of(HERO_PAINT_KEY_SEED).fold_str(&self.device_name);
+        let key = PaintKey::of(HERO_PAINT_KEY_SEED);
         let key = match &self.status {
             CodecStatus::NoLink => key.fold(0),
             CodecStatus::Connected { word, fallback, bitrate } => {
@@ -1121,42 +1106,16 @@ impl HeroStatusView {
         let (_l_bottom_pad, l_block) = carve_edge(l_col, Edge::Bottom, METER_BLOCK_BOTTOM_INSET);
         let (_r_bottom_pad, r_block) = carve_edge(r_col, Edge::Bottom, METER_BLOCK_BOTTOM_INSET);
         let meter_area = meter_footprint(area);
-        // Shared between the `hero_body`-gated block below and the OUT
-        // meter's own "OUT" legend, which renders at this same row (see
-        // `meter_footprint`'s doc comment) -- hoisted out of the gated
-        // block so both can read it whichever of them is needed this frame.
+        // The row of the meter's legend (see `meter_footprint`).
         let name_y = name_band.top_left.y + TOP_PADDING;
 
-        // --- Everything below is the widget's "body" -- device name,
+        // --- Everything below is the widget's "body" --
         // hero codec word, bitrate, banner, stat strip: what
         // `Self::body_paint_key` folds. Skipped when no damaged row crosses
         // it. The damaged rows span the full width, so whatever is drawn in
         // them is redrawn even when only the meter or the bar changed. ---
         let bar_rect = track_bar_rect(area);
         if clipped.needs(name_band) || clipped.needs(hero_body) {
-            // --- Device name: truncates with an ellipsis, never a
-            // marquee. Uses `name_band`'s full width -- protected
-            // alongside the hero word by the same "if it crowds, it
-            // loses" ruling, per section 3. ---
-            let name_font = font::name();
-            let name_line_h = line_height(&name_font);
-            let name_max_width = (name_band.size.width as i32 - LEFT_MARGIN - RIGHT_MARGIN).max(0) as u32;
-            let name_text = truncate_to_width(&name_font, &self.device_name, name_max_width);
-            let name_rect = Rectangle::new(
-                Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
-                Size::new(name_max_width, name_line_h as u32),
-            );
-            clipped.with_clip(name_rect, |name_target| {
-                let _ = name_font.render_aligned(
-                    name_text.as_str(),
-                    Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(palette::TEXT_PRIMARY),
-                    name_target,
-                );
-            });
-
             // --- Hero codec word: the fixed 32px slot, regardless of
             // word. Left-aligned on `LEFT_MARGIN`, not centered — design
             // doc section 3.1: a centred hero moves both its edges the
@@ -1164,7 +1123,7 @@ impl HeroStatusView {
             // needs to be noticed. Narrowed to `hero_body`'s width now
             // that the meter strip sits beside it, not under it. ---
             let hero_font = font::hero();
-            let hero_y = name_y + name_line_h + GAP_NAME_TO_HERO;
+            let hero_y = name_band.top_left.y + NAME_BAND_HEIGHT as i32;
             let (hero_text, hero_color) = match &self.status {
                 CodecStatus::NoLink => (String::from("NO LINK"), palette::STATUS_ERROR),
                 CodecStatus::Connected { word, fallback, .. } => {
@@ -1647,7 +1606,15 @@ impl Widget for HeroStatusView {
     /// `Screen::render` treats as "draw nothing, reserve no width" per
     /// that design's section 6.
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+        // The status line's name. With no link and nothing to name it
+        // says so; otherwise the screen's own title stands.
+        let title = match (self.device_name.is_empty(), &self.status) {
+            (false, _) => Some(self.device_name.clone()),
+            (true, CodecStatus::NoLink) => Some(String::from(NO_DEVICE_TITLE)),
+            (true, CodecStatus::Connected { .. }) => None,
+        };
         Some(ChromeContribution {
+            title,
             fallback: self.is_fallback(),
             volume: self.volume.map(|volume| VolumeChrome { percent: volume.percent, muted: volume.muted }),
             battery: self.battery,
@@ -1933,21 +1900,16 @@ mod tests {
     }
 
     #[test]
-    fn rendering_a_long_device_name_does_not_panic_and_stays_left_of_the_right_margin() {
-        let view = HeroStatusView::new(
-            "Sennheiser Momentum 4 Wireless Over-Ear Headphones With An Extremely Long Marketing Name",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
-        );
-        let fb = render(&view);
-        // No ink at all in the rightmost margin column of the name's row
-        // -- if truncation failed, the name would run into (or past) this
-        // column instead of stopping short of it.
-        let name_row_y = TOP_PADDING;
-        let right_edge_x = AREA.size.width as i32 - 2;
-        let overflowed = (0..line_height(&font::name())).any(|dy| {
-            fb.pixel(Point::new(right_edge_x, name_row_y + dy)) == palette::TEXT_PRIMARY
-        });
-        assert!(!overflowed, "a long device name must not paint ink into the right-edge margin column");
+    fn the_device_name_goes_to_the_status_line_not_the_body() {
+        let connected = || CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Idle { adaptive: false } };
+        let ctx = RenderCtx::at(Instant::from_micros(0));
+        let title = |view: &HeroStatusView| view.chrome_contribution(&ctx).and_then(|c| c.title);
+        let named = HeroStatusView::new("Sony WH-1000XM5", connected());
+        assert_eq!(title(&named).as_deref(), Some("Sony WH-1000XM5"));
+        assert_eq!(title(&HeroStatusView::new("", CodecStatus::NoLink)).as_deref(), Some(NO_DEVICE_TITLE));
+        assert_eq!(title(&HeroStatusView::new("", connected())), None);
+        let other = HeroStatusView::new("Other", connected());
+        assert!(render(&named).pixels().eq(render(&other).pixels()), "the body must not draw the name");
     }
 
     // --- aptX HD: the descender case that motivated HERO_SLOT_HEIGHT ---

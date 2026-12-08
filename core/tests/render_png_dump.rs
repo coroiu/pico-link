@@ -49,9 +49,9 @@ fn scene_renders_expected_chrome_colors() {
     let mut framebuffer = FrameBuffer565::new(240, 240);
     navigator.render(&test_ctx(), &mut framebuffer).expect("core DrawTarget is Infallible");
 
-    // Title bar background, per Screen::render.
-    assert_eq!(framebuffer.pixel(Point::new(0, 0)), palette::SURFACE);
-    assert_eq!(framebuffer.pixel(Point::new(239, 0)), palette::SURFACE);
+    // The status line has no fill: it sits on the ground.
+    assert_eq!(framebuffer.pixel(Point::new(0, 0)), palette::BACKGROUND);
+    assert_eq!(framebuffer.pixel(Point::new(239, 0)), palette::BACKGROUND);
 
     // First row is selected by default (initialize_focus + selected == 0):
     // its background should be the selected-row elevated fill, not the
@@ -193,11 +193,11 @@ fn framebuffer_round_trips_through_a_real_png_encoder() {
     image.save(&path).expect("failed to encode/write PNG");
 
     // Round-trip: decode what we just wrote and check the title bar pixel
-    // survived encoding intact (the theme's `palette::SURFACE`, downsampled
+    // survived encoding intact (the theme's `palette::BACKGROUND`, downsampled
     // to 565 and back up to 8-bit-per-channel space).
     let decoded = image::open(&path).expect("failed to decode PNG we just wrote").to_rgb8();
     let title_pixel = decoded.get_pixel(0, 0);
-    let expected = palette::SURFACE;
+    let expected = palette::BACKGROUND;
     assert_eq!(
         *title_pixel,
         image::Rgb([expected.r() << 3, expected.g() << 2, expected.b() << 3])

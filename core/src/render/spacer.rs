@@ -132,10 +132,10 @@ mod tests {
 
     /// The test §3.3's fix exists for: a `Spacer(12)` placed above another
     /// widget in a real, rendered `Screen` puts that widget's area top at
-    /// `y = 28` (16px title bar + 12px gutter), matching `fields.rs`'s own
-    /// budget tests' assumption that row 1 starts at `y = 28`.
+    /// `y = 36` (24px status line + 12px gutter), matching `fields.rs`'s own
+    /// budget tests' assumption.
     #[test]
-    fn spacer_above_a_widget_pushes_its_top_to_16_plus_the_spacer_height() {
+    fn spacer_above_a_widget_pushes_its_top_to_24_plus_the_spacer_height() {
         let top_seen = Rc::new(Cell::new(None));
         let probe = ProbeWidget { height: 100, top_seen: Rc::clone(&top_seen) };
         let mut screen = Screen::new("Device", vec![Box::new(Spacer::new(12)), Box::new(probe)]);
@@ -143,6 +143,6 @@ mod tests {
         let chrome = compute_chrome(Size::new(240, 240));
         let mut fb = FrameBuffer565::new(240, 240);
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
-        assert_eq!(top_seen.get(), Some(28), "row content must start at y=28 (16px title bar + 12px spacer)");
+        assert_eq!(top_seen.get(), Some(36), "row content must start at y=36 (24px status line + 12px spacer)");
     }
 }

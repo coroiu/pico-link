@@ -4,19 +4,17 @@
 //! — the only place slot geometry exists.
 
 use alloc::string::String;
-use core::convert::Infallible;
 
-use embedded_graphics::prelude::{Point, Primitive, Size};
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::Drawable;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 
 pub use crate::panel::Button;
 use crate::panel::PanelOrientation;
 
 use super::canvas::Canvas;
 use super::paint_key::{PaintKey, PaintPlan};
-use super::theme::{font, palette};
+use super::text::{face, Anchor, Icon, Role};
+use super::theme::ink;
 
 /// A single button's label state for the rail.
 ///
@@ -28,8 +26,8 @@ use super::theme::{font, palette};
 /// three-row table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ButtonLabel {
-    /// This button does nothing on this screen right now. Dim letter, no
-    /// text — per design rule 2, an inert X/Y is how the four-button
+    /// This button does nothing on this screen right now. A dot, no letter,
+    /// no text — per design rule 2, an inert X/Y is how the four-button
     /// contract stays honest (a mispress on a dim button is always free).
     Inert,
     /// Live and labelled. Budget at most 5 characters — see
@@ -74,10 +72,8 @@ impl Default for ButtonLabels {
     }
 }
 
-/// Letter glyph for a logical button, drawn at the top of its slot
-/// regardless of live/inert state (an inert button still teaches the user
-/// which letter it is; only its color and the text line beneath it
-/// change).
+/// Letter glyph for a logical button, drawn in its ring while the
+/// button is live.
 const fn letter(button: Button) -> &'static str {
     match button {
         Button::A => "A",
@@ -114,105 +110,44 @@ pub fn rail_paint_plan(rail: Rectangle, orientation: PanelOrientation, labels: &
 }
 
 /// Draws the button rail into `rail` (a
-/// [`super::chrome::ChromeLayout::rail`] rect), one 56px-tall slot per
-/// button in `orientation`'s physical top-to-bottom
+/// [`super::chrome::ChromeLayout::rail`] rect, already cleared to the
+/// ground), one slot per button in `orientation`'s physical top-to-bottom
 /// [`PanelOrientation::slot_order`], each looked up in `labels` by logical
-/// identity.
+/// identity. A live button is a ringed letter over its verb; an inert one is
+/// a dot. No boxes, no dividers.
 ///
-/// Draws nothing if `rail` is zero-size (the saturated-layout case on a
-/// screen too small for a rail) or has fewer than 4 rows to split among
-/// slots — callers should guard on `rail.size.width > 0` per the design's
-/// migration plan, but this function is safe to call unconditionally
-/// either way.
-///
-/// # Errors
-///
-/// Returns `Infallible`'s uninhabited variant in practice — see
-/// `Widget::render`'s doc comment for why the `Result` return exists at
-/// all.
-pub fn draw_rail(
-    rail: Rectangle,
-    orientation: PanelOrientation,
-    labels: &ButtonLabels,
-    target: &mut Canvas<'_>,
-) -> Result<(), Infallible> {
-    if rail.size.width == 0 || rail.size.height == 0 {
-        return Ok(());
-    }
-
+/// Draws nothing if `rail` is zero-size or too short for four slots.
+pub fn draw_rail(rail: Rectangle, orientation: PanelOrientation, labels: &ButtonLabels, target: &mut Canvas<'_>) {
     let slot_order = orientation.slot_order();
-    let slot_count = slot_order.len() as u32;
-    let slot_height = rail.size.height / slot_count;
-    if slot_height == 0 {
-        // Too short to give every slot at least one row; drawing would
-        // just produce overlapping/zero-height garbage. Saturate to
-        // nothing rather than guess.
-        return Ok(());
+    let slot_height = rail.size.height / slot_order.len() as u32;
+    if rail.size.width == 0 || slot_height == 0 {
+        return;
     }
-
-    // Inner-edge hairline, running the rail's full height, one pixel wide
-    // on whichever side borders the content region.
-    let hairline_x = match orientation.button_edge() {
-        crate::panel::Edge::Left => rail.top_left.x + rail.size.width as i32 - 1,
-        // `Right`'s hairline sits at the rail's own left column, same as
-        // the `Top`/`Bottom` defensive fallback below (the rail is only
-        // ever carved along Left/Right today -- see `carve_edge`'s
-        // all-four-edges doc comment).
-        crate::panel::Edge::Right | crate::panel::Edge::Top | crate::panel::Edge::Bottom => rail.top_left.x,
-    };
-    let hairline = Rectangle::new(Point::new(hairline_x, rail.top_left.y), Size::new(1, rail.size.height));
-    hairline.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
-
-    let letter_font = font::label();
-    let text_font = font::hint();
+    let mid_x = rail.top_left.x + rail.size.width as i32 / 2;
 
     for (i, &button) in slot_order.iter().enumerate() {
         let slot_top = rail.top_left.y + (i as u32 * slot_height) as i32;
-        let slot_rect = Rectangle::new(Point::new(rail.top_left.x, slot_top), Size::new(rail.size.width, slot_height));
+        let slot = Rectangle::new(Point::new(rail.top_left.x, slot_top), Size::new(rail.size.width, slot_height));
+        let mid_y = slot_top + slot_height as i32 / 2;
 
-        // Horizontal hairline between slots (not before the first).
-        if i > 0 {
-            let divider = Rectangle::new(Point::new(rail.top_left.x, slot_top), Size::new(rail.size.width, 1));
-            divider.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
-        }
-
-        let label = labels.get(button);
-        let (letter_color, text) = match label {
-            ButtonLabel::Inert => (palette::DIVIDER, None),
-            ButtonLabel::Live(s) => (palette::TEXT_SECONDARY, Some(s.as_str())),
-        };
-
-        let slot_mid_x = slot_rect.top_left.x + slot_rect.size.width as i32 / 2;
-        let slot_mid_y = slot_rect.top_left.y + slot_rect.size.height as i32 / 2;
-
-        // All drawing for this slot goes through a clip on the slot's own
-        // rect: the overflow-safety requirement from the design (a long
-        // label must never bleed past the rail's own edge, let alone into
-        // an adjacent slot or the content region).
-        target.with_clip(slot_rect, |slot_target| {
-            let _ = letter_font.render_aligned(
-                letter(button),
-                Point::new(slot_mid_x, slot_mid_y - 7),
-                VerticalPosition::Center,
-                HorizontalAlignment::Center,
-                FontColor::Transparent(letter_color),
-                slot_target,
-            );
-
-            if let Some(text) = text {
-                let _ = text_font.render_aligned(
-                    text,
-                    Point::new(slot_mid_x, slot_mid_y + 7),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Center,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    slot_target,
+        // Clipped to the slot: a long verb never bleeds into the content.
+        target.with_clip(slot, |c| match labels.get(button) {
+            ButtonLabel::Inert => c.icon(Icon::RailDot, Point::new(mid_x, mid_y - 6), Anchor::LeftBaseline, ink::text(ink::DOT)),
+            ButtonLabel::Live(verb) => {
+                let ring = Rectangle::new(Point::new(mid_x - 9, mid_y - 15), Size::new(18, 18));
+                c.stroke_rrect(ring, 6 * 16, 16, ink::text(ink::RING));
+                // Pillow's `mm` anchor: the odd half pixel goes left.
+                let letter_face = face(Role::Label);
+                let letter = letter(button);
+                let at = Point::new(
+                    mid_x - (letter_face.width(letter) as i32 + 1) / 2,
+                    mid_y - 6 + (letter_face.ascent() - letter_face.descent() + 1).div_euclid(2),
                 );
+                letter_face.draw(c, letter, at, Anchor::LeftBaseline, ink::text(ink::LETTER));
+                face(Role::Rail).draw(c, verb, Point::new(mid_x, mid_y + 16), Anchor::CenterBaseline, ink::text(ink::SECONDARY));
             }
         });
     }
-
-    Ok(())
 }
 
 #[cfg(test)]

@@ -124,7 +124,7 @@ fn known_chrome_colors_match_between_surfaces_at_scale_one() {
     let mut minifb_buffer = vec![0u32; (240 * 240) as usize];
     rasterize_scaled(&framebuffer, 1, &mut minifb_buffer);
 
-    let title_bar = palette::SURFACE;
+    let title_bar = palette::BACKGROUND;
     let expected_title = (title_bar.r() << 3, title_bar.g() << 2, title_bar.b() << 3);
 
     let png_title = decoded.get_pixel(0, 0);

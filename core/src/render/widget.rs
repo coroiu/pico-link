@@ -118,13 +118,13 @@ pub enum ChromeStatus {
 /// glyph, the chrome should receive the resolved answer, not both inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkGlyph {
-    /// Rendered in [`super::theme::palette::TEXT_SECONDARY`].
+    /// A dim rune.
     Idle,
-    /// Rendered in [`super::theme::palette::STATUS_WARNING`] -- either the
+    /// A warning-coloured rune: either the
     /// link is mid-connect, or a GAP inquiry is currently running
     /// (regardless of link state).
     Busy,
-    /// Rendered in [`super::theme::palette::BRAND_BRIGHT`] -- the A2DP
+    /// An accent rune: the A2DP
     /// link is up, whether or not a scan happens to be running
     /// concurrently (design section 1.1: a scan must never demote this).
     Live,

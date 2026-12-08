@@ -11,9 +11,8 @@ use core::convert::Infallible;
 
 use embedded_graphics::{
     geometry::OriginDimensions,
-    prelude::{Point, Primitive, Size},
-    primitives::{PrimitiveStyle, Rectangle},
-    Drawable,
+    prelude::{Point, Size},
+    primitives::Rectangle,
 };
 
 use crate::app::ScreenId;
@@ -29,6 +28,7 @@ use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintPlan;
 use super::rail::{draw_rail, rail_paint_plan, ButtonLabel, ButtonLabels};
 use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
+#[cfg(test)]
 use super::theme::palette;
 use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
@@ -37,6 +37,17 @@ use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 /// parameter); its text does not, because a per-screen B label is exactly
 /// how B stops meaning Back. See design section 4/rule 3.
 const BACK_LABEL: &str = "back";
+
+/// Where a screen sits in the navigator's stack, as far as its chrome cares.
+#[derive(Clone, Copy)]
+pub(super) struct Trail<'a> {
+    /// Whether there is a screen below (`Navigator::depth() > 1`): B's
+    /// liveness.
+    pub can_go_back: bool,
+    /// The status line's crumb: the title of the screen below, when that is
+    /// not Home.
+    pub parent_title: Option<&'a str>,
+}
 
 pub struct Screen {
     pub title: String,
@@ -398,7 +409,7 @@ impl Screen {
     /// intersects one -- changed or not. Returns the bands, empty if
     /// nothing needed repainting.
     ///
-    /// Draws the title bar and button rail from the focused widget's
+    /// Draws the status line and button rail from the focused widget's
     /// [`ChromeContribution`] over this screen's static labels.
     ///
     /// `force_full_damage` skips the diff and damages the whole framebuffer
@@ -406,13 +417,12 @@ impl Screen {
     /// push/pop/replace, resize and wake; an empty or mismatched
     /// [`Self::paint_cache`] forces it independently.
     ///
-    /// `can_go_back` is a navigator fact (`Navigator::depth() > 1`), not a
-    /// screen fact — see [`Screen::resolve_button`] and [`BACK_LABEL`].
+    /// `trail` holds navigator facts, not screen facts — see [`Screen::resolve_button`] and [`BACK_LABEL`].
     #[allow(clippy::too_many_lines)] // the damage pass is one linear sequence of numbered steps (section 3.3) -- splitting it up would scatter, not shrink, the logic
     pub(super) fn render_over(
         &mut self,
         chrome: &ChromeLayout,
-        can_go_back: bool,
+        trail: Trail<'_>,
         ctx: &RenderCtx,
         force_full_damage: bool,
         backdrop: &Backdrop,
@@ -424,8 +434,8 @@ impl Screen {
         let status = contribution.as_ref().and_then(|c| c.status);
         let link = contribution.as_ref().and_then(|c| c.link);
         let bar = StatusBarContent {
-            left: Some(title_text),
-            left_color: palette::TEXT_PRIMARY,
+            title: title_text,
+            crumb: trail.parent_title,
             readout: readout_text,
             volume: contribution.as_ref().and_then(|c| c.volume),
             battery: contribution.as_ref().and_then(|c| c.battery),
@@ -435,9 +445,9 @@ impl Screen {
         };
         let labels = ButtonLabels {
             a: self.resolve_a(),
-            b: self.resolve_button(Button::B, contribution.as_ref(), can_go_back),
-            x: self.resolve_button(Button::X, contribution.as_ref(), can_go_back),
-            y: self.resolve_button(Button::Y, contribution.as_ref(), can_go_back),
+            b: self.resolve_button(Button::B, contribution.as_ref(), trail.can_go_back),
+            x: self.resolve_button(Button::X, contribution.as_ref(), trail.can_go_back),
+            y: self.resolve_button(Button::Y, contribution.as_ref(), trail.can_go_back),
         };
 
         // --- Step 1: layout. One area per widget -- `Rectangle::zero()`
@@ -507,24 +517,7 @@ impl Screen {
         // --- Step 7: redraw every chrome region/widget that intersects a
         // band (a SKIP when it doesn't). Title bar first. ---
         if target.needs(chrome.title) {
-            chrome.title.into_styled(PrimitiveStyle::with_fill(palette::SURFACE)).draw(target)?;
-
-            // Hairline divider along the title bar's bottom edge — the same
-            // `palette::DIVIDER` hairline the list rows use between unfocused
-            // rows, so chrome and content read as one consistent visual
-            // language rather than content borrowing a rule chrome doesn't
-            // also follow. The rail draws its own hairlines (inner edge +
-            // between slots) in `draw_rail`.
-            if chrome.title.size.height > 0 {
-                let divider = Rectangle::new(
-                    Point::new(chrome.title.top_left.x, chrome.title.top_left.y + chrome.title.size.height as i32 - 1),
-                    Size::new(chrome.title.size.width, 1),
-                );
-                divider.into_styled(PrimitiveStyle::with_fill(palette::DIVIDER)).draw(target)?;
-            }
-
-            let title_mid_y = chrome.title.top_left.y + chrome.title.size.height as i32 / 2;
-            draw_status_bar(target, chrome.title, title_mid_y, &bar)?;
+            draw_status_bar(target, chrome.title, &bar);
         }
 
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
@@ -534,7 +527,7 @@ impl Screen {
         }
 
         if chrome.rail.size.width > 0 && target.needs(chrome.rail) {
-            draw_rail(chrome.rail, chrome.orientation, &labels, target)?;
+            draw_rail(chrome.rail, chrome.orientation, &labels, target);
         }
 
         Ok(damage)
@@ -550,7 +543,7 @@ impl Screen {
         force_full_damage: bool,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
-        self.render_over(chrome, can_go_back, ctx, force_full_damage, &Backdrop::flat(palette::BACKGROUND), target)
+        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &Backdrop::flat(palette::BACKGROUND), target)
     }
 }
 
@@ -559,6 +552,8 @@ mod tests {
     use super::*;
     use super::super::widget::{BatteryChrome, BatteryTier, LinkGlyph, Verb, VolumeChrome};
     use crate::platform::Instant;
+    use crate::render::theme::ink;
+    use embedded_graphics::prelude::PointsIter;
     use crate::render::fields::{FieldList, FieldRow, StepBounds};
     use crate::render::list::{ListItem, VerticalList};
     use crate::render::menu::{row_height, RowStyle};
@@ -604,8 +599,9 @@ mod tests {
         let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
         let mut fb = FrameBuffer565::new(240, 240);
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
-        // Title bar was filled with its background color.
-        assert_eq!(fb.pixel(Point::new(0, 0)), palette::SURFACE);
+        // The status line sits on the ground and carries the title.
+        assert_eq!(fb.pixel(Point::new(0, 0)), palette::BACKGROUND);
+        assert!(ink_count(&fb, chrome.title) > 20);
     }
 
     // --- Link glyph ---
@@ -639,66 +635,37 @@ mod tests {
         screen
     }
 
-    /// Renders `screen` into a fresh 240x240 framebuffer (the Pico Plus 2
-    /// W panel, Epic B2) and reports whether `color` appears anywhere in
-    /// the rightmost 20 columns of the title bar -- the glyph's drawing
-    /// region when (per `link_screen`) there is no status dot/readout
-    /// ahead of it, so it lands flush against the title bar's right
-    /// margin. Narrow and right-aligned enough to never collide with the
-    /// "T" title text, drawn from the left edge.
-    fn any_pixel_near_the_right_title_edge(screen: &mut Screen, color: embedded_graphics::pixelcolor::Rgb565) -> bool {
-        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
-        let mut fb = FrameBuffer565::new(240, 240);
-        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
-        (220..240).any(|x| (0..super::super::chrome::TITLE_BAR_HEIGHT as i32).any(|y| fb.pixel(Point::new(x, y)) == color))
+    /// `ink`'s colour at full coverage and opacity.
+    fn solid(rgb: [u8; 3]) -> embedded_graphics::pixelcolor::Rgb565 {
+        use embedded_graphics::pixelcolor::raw::RawU16;
+        RawU16::new(crate::render::text::blend565(0, rgb, 255)).into()
+    }
+
+    /// How many pixels of `rect` are not the bare ground.
+    fn ink_count(fb: &FrameBuffer565, rect: Rectangle) -> usize {
+        rect.points().filter(|&p| fb.pixel(p) != palette::BACKGROUND).count()
+    }
+
+    /// The pixels of the rune's box in Home's status line.
+    fn rune_pixels(state: Option<LinkGlyph>) -> alloc::vec::Vec<embedded_graphics::pixelcolor::Rgb565> {
+        let fb = render_screen(&mut link_screen(state));
+        Rectangle::new(Point::new(13, 5), Size::new(11, 15)).points().map(|p| fb.pixel(p)).collect()
     }
 
     #[test]
-    fn live_link_glyph_paints_in_the_brand_bright_color() {
-        let mut screen = link_screen(Some(LinkGlyph::Live));
-        assert!(
-            any_pixel_near_the_right_title_edge(&mut screen, palette::BRAND_BRIGHT),
-            "a Live link glyph should paint in BRAND_BRIGHT near the title bar's right edge"
-        );
-    }
-
-    /// Bead pico-link-88xs: was `scanning_link_state_paints_the_glyph_in_
-    /// the_warning_color`, retargeted at `LinkGlyph::Busy` -- `Busy` is
-    /// what a scan (or a mid-connect link) now resolves to, since
-    /// `LinkState` no longer has a `Scanning` variant of its own.
-    #[test]
-    fn busy_link_glyph_paints_in_the_warning_color() {
-        let mut screen = link_screen(Some(LinkGlyph::Busy));
-        assert!(
-            any_pixel_near_the_right_title_edge(&mut screen, palette::STATUS_WARNING),
-            "a Busy link glyph should paint in STATUS_WARNING (shared by 'scanning' and 'connecting' -- both are 'in progress')"
-        );
+    fn each_link_glyph_paints_a_rune_of_its_own_colour() {
+        let [live, busy, idle] = [LinkGlyph::Live, LinkGlyph::Busy, LinkGlyph::Idle].map(|g| rune_pixels(Some(g)));
+        for rune in [&live, &busy, &idle] {
+            assert!(rune.iter().any(|&p| p != palette::BACKGROUND));
+        }
+        assert!(live != busy && busy != idle && live != idle);
     }
 
     #[test]
-    fn idle_link_glyph_paints_in_the_muted_secondary_color() {
-        let mut screen = link_screen(Some(LinkGlyph::Idle));
-        assert!(
-            any_pixel_near_the_right_title_edge(&mut screen, palette::TEXT_SECONDARY),
-            "an Idle link glyph should paint in TEXT_SECONDARY"
-        );
-    }
-
-    #[test]
-    fn no_link_glyph_omits_the_glyph_entirely() {
-        let mut connected = link_screen(Some(LinkGlyph::Live));
-        let mut none = link_screen(None);
-
-        assert!(
-            any_pixel_near_the_right_title_edge(&mut connected, palette::BRAND_BRIGHT),
-            "sanity check: Connected does paint something to compare against"
-        );
-        assert!(
-            !any_pixel_near_the_right_title_edge(&mut none, palette::BRAND_BRIGHT)
-                && !any_pixel_near_the_right_title_edge(&mut none, palette::STATUS_WARNING)
-                && !any_pixel_near_the_right_title_edge(&mut none, palette::TEXT_SECONDARY),
-            "link: None must omit the glyph -- no link-glyph color anywhere near the right edge"
-        );
+    fn no_link_glyph_omits_the_rune() {
+        // The screen form: a one-letter title starting at x14, no rune.
+        let none = rune_pixels(None);
+        assert_ne!(none, rune_pixels(Some(LinkGlyph::Live)));
     }
 
     // --- Volume title-bar element (design
@@ -742,8 +709,11 @@ mod tests {
     }
 
     fn any_pixel_in_the_title_bar(fb: &FrameBuffer565, color: embedded_graphics::pixelcolor::Rgb565) -> bool {
-        (0..240).any(|x| (0..super::super::chrome::TITLE_BAR_HEIGHT as i32).any(|y| fb.pixel(Point::new(x, y)) == color))
+        any_pixel_in_the_title_bar_w(fb, color, 240)
     }
+
+    /// The status line's right-hand half on a 240 px panel.
+    const RIGHT_HALF: Rectangle = Rectangle::new(Point::new(103, 0), Size::new(103, 24));
 
     // --- Battery gauge (bead pico-link-6cd0.5) ---
 
@@ -828,17 +798,16 @@ mod tests {
             let (mut some, _) = battery_screen(Some(80), vol);
             let (fb_none, _) = render_damage(&mut none, width);
             let (fb_some, _) = render_damage(&mut some, width);
-            // The volume/BT cluster sits right of the gauge and the gauge
-            // sits >= 10px left of the volume: the rightmost 40 px (the volume text) must be
-            // byte-identical with and without a battery.
-            let w = width as i32;
+            // The gauge sits left of the volume, so the line's last 20 px
+            // (the volume text) are identical with and without a battery.
+            let w = width as i32 - super::super::chrome::RAIL_WIDTH as i32 - 12;
             let right = |fb: &FrameBuffer565| -> alloc::vec::Vec<_> {
                 let h = super::super::chrome::TITLE_BAR_HEIGHT as i32;
-                (0..h).flat_map(|y| (w - 40..w).map(move |x| (x, y))).map(|(x, y)| fb.pixel(Point::new(x, y))).collect()
+                (0..h).flat_map(|y| (w - 20..w).map(move |x| (x, y))).map(|(x, y)| fb.pixel(Point::new(x, y))).collect()
             };
             assert_eq!(right(&fb_none), right(&fb_some), "volume cluster moved at width {width}");
             assert_ne!(title_pixels(&fb_none, w), title_pixels(&fb_some, w), "battery must draw something");
-            assert!(!any_pixel_in_the_title_bar_w(&fb_none, palette::STATUS_ERROR, width));
+            assert!(!any_pixel_in_the_title_bar_w(&fb_none, solid(ink::ERR), width));
         }
     }
 
@@ -848,32 +817,37 @@ mod tests {
 
     #[test]
     fn battery_tier_colours_and_empty_outline() {
-        for (pct, color) in [(80, palette::TEXT_SECONDARY), (15, palette::STATUS_WARNING), (5, palette::STATUS_ERROR), (0, palette::STATUS_ERROR)] {
+        for (pct, color) in [(15, ink::WARN), (5, ink::ERR), (0, ink::ERR)] {
             let (mut screen, _) = battery_screen(Some(pct), None);
             let (fb, _) = render_damage(&mut screen, 240);
-            assert!(any_pixel_in_the_title_bar_w(&fb, color, 240), "{pct}% must paint its tier colour");
+            assert!(any_pixel_in_the_title_bar_w(&fb, solid(color), 240), "{pct}% must paint its tier colour");
         }
+        let (mut screen, _) = battery_screen(Some(80), None);
+        let (fb, _) = render_damage(&mut screen, 240);
+        assert!(ink_count(&fb, RIGHT_HALF) > 20, "a healthy battery draws its outline and fill");
+        assert!(!any_pixel_in_the_title_bar(&fb, solid(ink::WARN)) && !any_pixel_in_the_title_bar(&fb, solid(ink::ERR)));
     }
 
     #[test]
-    fn some_volume_paints_primary_ink_in_the_title_bar_when_unmuted_and_nonzero() {
+    fn some_volume_paints_neutral_ink_when_unmuted_and_nonzero() {
         let mut screen = volume_screen(Some(VolumeChrome { percent: 62, muted: false }), None);
         let fb = render_screen(&mut screen);
-        assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_PRIMARY), "a normal volume reading must paint TEXT_PRIMARY");
+        assert!(ink_count(&fb, RIGHT_HALF) > 10, "a volume reading must draw");
+        assert!(!any_pixel_in_the_title_bar(&fb, solid(ink::WARN)), "and not as a warning");
     }
 
     #[test]
     fn muted_volume_paints_warning_ink_not_primary() {
         let mut screen = volume_screen(Some(VolumeChrome { percent: 62, muted: true }), None);
         let fb = render_screen(&mut screen);
-        assert!(any_pixel_in_the_title_bar(&fb, palette::STATUS_WARNING), "a muted volume reading must paint STATUS_WARNING");
+        assert!(any_pixel_in_the_title_bar(&fb, solid(ink::WARN)), "a muted volume reading must paint WARN");
     }
 
     #[test]
     fn zero_percent_unmuted_also_paints_warning_ink() {
         let mut screen = volume_screen(Some(VolumeChrome { percent: 0, muted: false }), None);
         let fb = render_screen(&mut screen);
-        assert!(any_pixel_in_the_title_bar(&fb, palette::STATUS_WARNING), "0% must paint STATUS_WARNING, matching the design's states table");
+        assert!(any_pixel_in_the_title_bar(&fb, solid(ink::WARN)), "0% must paint WARN");
     }
 
     #[test]
@@ -887,7 +861,7 @@ mod tests {
         // "draws nothing visible by coincidence").
         let mut with_readout_no_volume = volume_screen(None, Some("2 / 5"));
         let fb = render_screen(&mut with_readout_no_volume);
-        assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_SECONDARY), "the readout itself must still render");
+        assert!(ink_count(&fb, RIGHT_HALF) > 10, "the readout itself must still render");
     }
 
     #[test]
@@ -921,9 +895,10 @@ mod tests {
         let mut screen = Screen::new("T", vec![Box::new(VolumeReadoutLinkWidget)]);
         screen.initialize_focus();
         let fb = render_screen(&mut screen);
-        assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_PRIMARY), "the volume element must render");
-        assert!(any_pixel_in_the_title_bar(&fb, palette::TEXT_SECONDARY), "the readout must still render");
-        assert!(any_pixel_in_the_title_bar(&fb, palette::BRAND_BRIGHT), "the link glyph must still render");
+        let columns = |x0: i32, w: u32| ink_count(&fb, Rectangle::new(Point::new(x0, 0), Size::new(w, 24)));
+        assert!(columns(13, 11) > 0, "the rune must render");
+        assert!(columns(176, 20) > 0, "the volume element must render");
+        assert!(columns(140, 30) > 0, "the readout must still render");
     }
 
     // --- Button rail (pico-link-znb.5 / E2) ---
@@ -982,10 +957,9 @@ mod tests {
         )
     }
 
-    fn any_pixel_of_color_in_rect(fb: &FrameBuffer565, rect: Rectangle, color: embedded_graphics::pixelcolor::Rgb565) -> bool {
-        (rect.top_left.y..rect.top_left.y + rect.size.height as i32)
-            .any(|y| (rect.top_left.x..rect.top_left.x + rect.size.width as i32).any(|x| fb.pixel(Point::new(x, y)) == color))
-    }
+    /// A live slot (ring, letter, verb) inks far more than an inert dot.
+    const LIVE_INK: usize = 40;
+    const DOT_INK: core::ops::RangeInclusive<usize> = 1..=16;
 
     fn render_buttons_screen(orientation: PanelOrientation, widget: ButtonsOnlyWidget) -> (ChromeLayout, FrameBuffer565) {
         let mut screen = Screen::new("T", vec![Box::new(widget)]);
@@ -997,9 +971,8 @@ mod tests {
     }
 
     /// The proof that the rail's parameterisation is real, not claimed:
-    /// under both orientations, a live A label's `TEXT_SECONDARY` pixels
-    /// land inside A's own slot rect and in **none** of the other three
-    /// slot rects. The negative half is what makes this a proof rather
+    /// under both orientations, a live A label's ink lands inside A's own
+    /// slot rect and the other three slots hold only their inert dot. The negative half is what makes this a proof rather
     /// than a "some pixel exists somewhere" smoke test.
     #[test]
     fn mirroring_the_orientation_moves_both_the_edge_and_the_slot_order() {
@@ -1013,16 +986,12 @@ mod tests {
             let (chrome, fb) = render_buttons_screen(orientation, widget);
 
             let a_rect = slot_rect(&chrome, Button::A);
-            assert!(
-                any_pixel_of_color_in_rect(&fb, a_rect, palette::TEXT_SECONDARY),
-                "A's own slot must contain TEXT_SECONDARY pixels under {orientation:?}"
-            );
+            assert!(ink_count(&fb, a_rect) > LIVE_INK, "A's own slot must be live under {orientation:?}");
             for other in [Button::B, Button::X, Button::Y] {
                 let other_rect = slot_rect(&chrome, other);
                 assert!(
-                    !any_pixel_of_color_in_rect(&fb, other_rect, palette::TEXT_SECONDARY),
-                    "slot for {other:?} must contain no TEXT_SECONDARY pixels under {orientation:?} -- \
-                     a mirror bug would leak A's label into the wrong slot"
+                    DOT_INK.contains(&ink_count(&fb, other_rect)),
+                    "slot for {other:?} must be inert under {orientation:?}: a mirror bug would leak A's label"
                 );
             }
         }
@@ -1040,26 +1009,19 @@ mod tests {
     }
 
     #[test]
-    fn a_live_button_paints_text_secondary_inside_its_own_slot() {
+    fn a_live_button_paints_inside_its_own_slot() {
         let widget = ButtonsOnlyWidget { a: None, b: Some(ButtonLabel::Inert), x: Some(ButtonLabel::Live(String::from("link"))), y: Some(ButtonLabel::Inert) };
         let (chrome, fb) = render_buttons_screen(PanelOrientation::ButtonsRight, widget);
         let x_rect = slot_rect(&chrome, Button::X);
-        assert!(any_pixel_of_color_in_rect(&fb, x_rect, palette::TEXT_SECONDARY));
+        assert!(ink_count(&fb, x_rect) > LIVE_INK);
     }
 
     #[test]
-    fn an_inert_button_paints_divider_and_never_text_secondary_in_its_own_slot() {
+    fn an_inert_button_paints_only_a_dot() {
         let widget = ButtonsOnlyWidget { a: None, b: Some(ButtonLabel::Inert), x: Some(ButtonLabel::Inert), y: Some(ButtonLabel::Inert) };
         let (chrome, fb) = render_buttons_screen(PanelOrientation::ButtonsRight, widget);
         let x_rect = slot_rect(&chrome, Button::X);
-        assert!(
-            any_pixel_of_color_in_rect(&fb, x_rect, palette::DIVIDER),
-            "an inert slot still draws its dim letter in DIVIDER"
-        );
-        assert!(
-            !any_pixel_of_color_in_rect(&fb, x_rect, palette::TEXT_SECONDARY),
-            "an inert slot must never contain TEXT_SECONDARY -- that would be indistinguishable from live"
-        );
+        assert!(DOT_INK.contains(&ink_count(&fb, x_rect)));
     }
 
     #[test]
@@ -1077,10 +1039,7 @@ mod tests {
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
 
         let x_rect = slot_rect(&chrome, Button::X);
-        assert!(
-            any_pixel_of_color_in_rect(&fb, x_rect, palette::TEXT_SECONDARY),
-            "widget x: None must defer to the screen's static Live(\"link\") label"
-        );
+        assert!(ink_count(&fb, x_rect) > LIVE_INK, "widget x: None must defer to the screen's static label");
     }
 
     #[test]
@@ -1100,14 +1059,7 @@ mod tests {
         screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
 
         let x_rect = slot_rect(&chrome, Button::X);
-        assert!(
-            !any_pixel_of_color_in_rect(&fb, x_rect, palette::TEXT_SECONDARY),
-            "widget x: Some(Inert) must override the screen's static Live label -- its text must not paint"
-        );
-        assert!(
-            any_pixel_of_color_in_rect(&fb, x_rect, palette::DIVIDER),
-            "the overridden slot renders as inert (dim letter)"
-        );
+        assert!(DOT_INK.contains(&ink_count(&fb, x_rect)), "widget x: Some(Inert) must override the static label");
     }
 
     #[test]
@@ -1120,15 +1072,9 @@ mod tests {
         };
         let (chrome, fb) = render_buttons_screen(PanelOrientation::ButtonsRight, widget);
 
-        // `palette::BACKGROUND`, not `Rgb565::default()` (pure black): as
-        // of this bead, `Screen::render` fills its own damage rect with
-        // the real background color (design section 3.3 step 6), which
-        // replaces the whole-framebuffer `Navigator::render` clear this
-        // test used to rely on implicitly by calling `Screen::render`
-        // directly on a freshly black `FrameBuffer565`.
         let background = palette::BACKGROUND;
         let rail_left = chrome.rail.top_left.x;
-        for y in chrome.rail.top_left.y..(chrome.rail.top_left.y + chrome.rail.size.height as i32) {
+        for y in chrome.content.top_left.y..240 {
             for x in 0..rail_left {
                 assert_eq!(
                     fb.pixel(Point::new(x, y)),
