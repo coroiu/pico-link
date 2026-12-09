@@ -40,6 +40,9 @@ interface Case {
     closable?: boolean;
     note?: boolean;
     hint?: boolean;
+    phaseText?: string | null;
+    /** exactly these action ids are disabled */
+    disabled?: WizardActionId[];
   };
 }
 
@@ -73,6 +76,10 @@ const CASES: Case[] = [
   { name: "plan after stale resume carries a note", entry: "E5", input: { intent: { open: true, staleResume: true } }, expect: { screen: "plan", variant: "update", note: true } },
   // ---- Start / E8
   { name: "E6 start without session", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION }, expect: { screen: "start", rows: "", primary: null, actions: ["chooseBootsel", "chooseRunning", "chooseFile", "close"], board: "muted" } },
+  { name: "start while the release list loads: choosers disabled, reason shown", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION, release: "loading", manifest: null }, expect: { screen: "start", actions: ["chooseBootsel", "chooseRunning", "chooseFile", "close"], phaseText: "Checking for the latest release...", disabled: ["chooseBootsel", "chooseRunning"] } },
+  { name: "start with the release list unavailable: choosers disabled, Retry offered", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION, release: "unavailable", manifest: null }, expect: { screen: "start", actions: ["chooseBootsel", "chooseRunning", "refreshRelease", "chooseFile", "close"], phaseText: "Could not reach the release list. Check your connection.", disabled: ["chooseBootsel", "chooseRunning"] } },
+  { name: "start with release ready but no manifest is unavailable", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION, manifest: null }, expect: { screen: "start", disabled: ["chooseBootsel", "chooseRunning"] } },
+  { name: "start with the release list ready: choosers enabled, no reason", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION }, expect: { screen: "start", disabled: [], phaseText: null } },
   { name: "E7 start, running without session", entry: "E7", input: { intent: OPEN, ctx: { ...NO_SESSION, runningWithoutSession: true } }, expect: { screen: "start", primary: null, actions: ["chooseBootsel", "chooseRunning", "chooseFile", "close"] } },
   { name: "E8 unsupported", entry: "E8", input: { intent: OPEN, webUsb: false }, expect: { screen: "unsupported", primary: "close" } },
   { name: "E8 unsupported but closed is hidden", entry: "E8", input: { webUsb: false }, expect: { screen: "hidden" } },
@@ -209,6 +216,8 @@ describe("wizardView table", () => {
     if (e.writing !== undefined) expect(v.writing).toBe(e.writing);
     if (e.closable !== undefined) expect(v.closable).toBe(e.closable);
     if (e.note !== undefined) expect(v.screen.kind === "plan" && v.screen.note !== undefined).toBe(e.note);
+    if (e.phaseText !== undefined) expect(v.phase?.text ?? null).toBe(e.phaseText);
+    if (e.disabled !== undefined) expect(v.actions.filter((a) => a.disabled).map((a) => a.id)).toEqual(e.disabled);
     if (e.hint !== undefined) expect(v.phase?.hint !== undefined).toBe(e.hint);
   });
 

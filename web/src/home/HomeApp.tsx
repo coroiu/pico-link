@@ -371,7 +371,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
             </>
           ) : tab === "home" ? (
             <>
-              {text.extras?.controllerUnresponsive ? <ControllerDownBanner onGoSettings={() => setTab("settings")} /> : null}
+              {controllerDown ? <ControllerDownBanner onRepair={() => wizard.open("banner")} /> : null}
               <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
             </>
           ) : tab === "settings" ? (

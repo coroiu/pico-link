@@ -134,25 +134,102 @@ describe("E5: a reload found an unfinished update", () => {
   });
 });
 
+const writesOf = (f: Awaited<ReturnType<typeof buildFakePackage>>) => f.picoboot.ops.filter((o) => o.op === "write");
+
 describe("E7: start from a running board without a session", () => {
-  it("asks where the board is, then runs the main firmware under the package", async () => {
-    at("pkg=idle&nosession=1&wizard=1");
-    render(<HomeApp />);
+  it("asks where the board is (running chooser, never the BOOTSEL one), then writes the main firmware under the package", async () => {
+    const { f, fc } = await withFake("idle", { ctx: null });
+    const fromRunning = vi.spyOn(f.rp, "startFromRunning");
+    const fromBootsel = vi.spyOn(f.rp, "startFromBootsel");
+    at("nosession=1&wizard=1");
+    render(<HomeApp fakeControllers={fc} />);
     await waitScreen("start");
+    expect(writesOf(f)).toHaveLength(0);
     click("chooseRunning");
     await waitScreen("run");
     await waitFor(() => expect(rowStatus("firmware")).toBe("done"), { timeout: 3000 });
     // the board is restarting before the Bluetooth chip step (G3)
     expect(wizard()).toHaveTextContent("The board is restarting, then the Bluetooth chip is next");
     expect(screen.getByTestId("tab-settings")).toBeDisabled();
+    expect(f.chooserCalls).toMatchObject({ running: 1, bootrom: 0 });
+    expect(fromRunning).toHaveBeenCalledWith(true);
+    expect(fromBootsel).not.toHaveBeenCalled();
+    expect(writesOf(f).length).toBeGreaterThan(0);
   });
 
-  it("E6 in update mode runs the same package", async () => {
-    at("pkg=idle&nosession=1&wizard=1");
-    render(<HomeApp />);
+  it("E6 in update mode asks for the BOOTSEL device (never the running one) and runs the same package", async () => {
+    const { f, fc } = await withFake("idle", { ctx: null });
+    const fromRunning = vi.spyOn(f.rp, "startFromRunning");
+    const fromBootsel = vi.spyOn(f.rp, "startFromBootsel");
+    at("nosession=1&wizard=1");
+    render(<HomeApp fakeControllers={fc} />);
     await waitScreen("start");
     click("chooseBootsel");
     await waitFor(() => expect(rowStatus("firmware")).toBe("done"), { timeout: 3000 });
+    expect(f.chooserCalls.running).toBe(0);
+    expect(fromBootsel).toHaveBeenCalledWith(true);
+    expect(fromRunning).not.toHaveBeenCalled();
+    expect(writesOf(f).length).toBeGreaterThan(0);
+  });
+
+  it("E7 keeps the approval gate: an unapproved controller list writes the main firmware only, never enters the chip updater", async () => {
+    const { f, fc } = await withFake("unapproved", { ctx: null });
+    at("nosession=1&wizard=1");
+    render(<HomeApp fakeControllers={fc} />);
+    await waitScreen("start");
+    click("chooseRunning");
+    await waitFor(() => expect(rowStatus("firmware")).toBe("done"), { timeout: 3000 });
+    expect(f.chooserCalls).toMatchObject({ running: 1, bootrom: 0, updater: 0 });
+    expect(writesOf(f).length).toBeGreaterThan(0);
+    expect(f.esp.state.getSnapshot().kind).not.toBe("updating");
+  });
+
+  it("a failed board choice (no device picked) writes nothing", async () => {
+    const { f, fc } = await withFake("idle", { ctx: null });
+    vi.spyOn(f.rp, "startFromRunning").mockResolvedValue(undefined);
+    at("nosession=1&wizard=1");
+    render(<HomeApp fakeControllers={fc} />);
+    await waitScreen("start");
+    click("chooseRunning");
+    expect(writesOf(f)).toHaveLength(0);
+  });
+});
+
+describe("start screen: choosers wait for the release list (review follow-up 4)", () => {
+  it("loading: both choosers are disabled and never reach requestDevice; unavailable: Retry re-prefetches and enables them", async () => {
+    const { f, fc } = await withFake("idle", { ctx: null });
+    const manifest = f.rp.latest.getSnapshot();
+    f.rp.latest.set(null);
+    let finish: () => void = () => {};
+    const refresh = vi
+      .spyOn(f.rp, "refreshLatest")
+      .mockImplementationOnce(() => new Promise<void>((r) => (finish = r))) // slow: still loading
+      .mockImplementation(async () => {
+        if (online) f.rp.latest.set(manifest); // offline until Retry
+      });
+    let online = false;
+    at("nosession=1&wizard=1");
+    render(<HomeApp fakeControllers={fc} />);
+    await waitScreen("start");
+    expect(screen.getByTestId("wizard-start-reason")).toHaveTextContent("Checking for the latest release...");
+    expect(screen.getByTestId("wizard-action-chooseRunning")).toBeDisabled();
+    expect(screen.getByTestId("wizard-action-chooseBootsel")).toBeDisabled();
+    click("chooseRunning");
+    click("chooseBootsel");
+    expect(f.chooserCalls).toMatchObject({ running: 0, bootrom: 0 });
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByTestId("wizard-start-reason")).toHaveTextContent("Could not reach the release list. Check your connection."));
+    expect(screen.getByTestId("wizard-action-chooseRunning")).toBeDisabled();
+    click("chooseRunning");
+    expect(f.chooserCalls.running).toBe(0);
+    const before = refresh.mock.calls.length;
+    online = true;
+    click("refreshRelease");
+    await waitFor(() => expect(screen.getByTestId("wizard-action-chooseRunning")).toBeEnabled());
+    expect(refresh.mock.calls.length).toBe(before + 1);
+    expect(screen.queryByTestId("wizard-start-reason")).not.toBeInTheDocument();
+    click("chooseRunning");
+    await waitFor(() => expect(f.chooserCalls.running).toBe(1));
   });
 });
 
@@ -254,6 +331,16 @@ describe("gap scenarios render their gap (W2 review carry-over 4)", () => {
     render(<HomeApp />);
     await waitFor(() => expect(screen.getByTestId("update-wizard")).toHaveTextContent(text), { timeout: 3000 });
     expect(within(wizard()).queryAllByRole("alert")).toHaveLength(0);
+  });
+});
+
+describe("controller-down banner", () => {
+  it("opens the wizard on the repair plan", async () => {
+    at("pkg=repair");
+    render(<HomeApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "Repair Bluetooth" }));
+    await waitScreen("plan");
+    expect(screen.getByTestId("wizard-action-start")).toHaveTextContent("Repair Bluetooth");
   });
 });
 

@@ -348,10 +348,19 @@ function planView(i: Pre): WizardView {
 }
 
 function startView(i: Pre): WizardView {
-  return build(i, {
-    screen: { kind: "start" }, rows: [],
-    actions: [act("chooseBootsel", "secondary"), act("chooseRunning", "secondary"), act("chooseFile", "tertiary"), act("close", "tertiary")],
-  });
+  // Both choosers open a browser prompt that needs a fresh click. They stay disabled until the release list is in
+  // hand (the model prefetches it), so a slow or offline manifest can never put an await between the click and
+  // `requestDevice`. "Choose a file" needs no network and stays usable.
+  const ready = i.release === "ready" && i.manifest !== null;
+  const off = !ready;
+  const actions: WizardAction[] = [act("chooseBootsel", "secondary", undefined, off), act("chooseRunning", "secondary", undefined, off), act("chooseFile", "tertiary"), act("close", "tertiary")];
+  let phase: WizardView["phase"] = null;
+  if (i.release === "loading") phase = { text: C.START_REASON.loading };
+  else if (off) {
+    phase = { text: C.START_REASON.unavailable };
+    actions.splice(2, 0, act("refreshRelease", "secondary", C.START_REASON.retry));
+  }
+  return build(i, { screen: { kind: "start" }, rows: [], actions, phase });
 }
 
 function finishView(i: Pre): WizardView {

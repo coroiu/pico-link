@@ -215,6 +215,7 @@ function ScreenHead({ view }: { view: WizardView }) {
           <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.start}</h2>
           <p className="text-sm text-muted-foreground"><strong className="font-medium text-foreground">{C.ACTION_LABEL.chooseBootsel}.</strong> {C.BODY.start.bootsel}</p>
           <p className="text-sm text-muted-foreground"><strong className="font-medium text-foreground">{C.ACTION_LABEL.chooseRunning}.</strong> {C.BODY.start.running}</p>
+          {view.phase ? <p className="text-sm" data-testid="wizard-start-reason">{view.phase.text}</p> : null}
         </>
       );
     case "finish":

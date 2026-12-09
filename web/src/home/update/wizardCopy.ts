@@ -54,6 +54,13 @@ export const PLAN = {
   chipUnknown: "If this board has one",
 };
 
+/** Start screen (E6/E7): why the two board choosers are disabled. */
+export const START_REASON = {
+  loading: "Checking for the latest release...",
+  unavailable: "Could not reach the release list. Check your connection.",
+  retry: "Retry",
+} as const;
+
 export const PHASE = {
   preparing: "Checking the release before the board is touched...",
   starting: "Starting...",
