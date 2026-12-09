@@ -1,0 +1,229 @@
+//! The volume toast's state, eligibility and scheduling through `App`. T1 is
+//! invisible: nothing here looks at pixels (the existing fixture and golden
+//! tests, unchanged, prove that).
+
+use alloc::vec;
+
+use super::idle_bar_tests::{view, Look};
+use super::now_playing::{MSG_STATE, NP_PROTO};
+use super::test_support::open_devices;
+use super::{App, Event, VolumeSource};
+use crate::input::NavIntent;
+use crate::render::volume_toast::{ToastBody, ToastPhase, VolumeToast};
+use crate::render::Instant;
+
+const MS: u64 = 1000;
+
+fn at(ms: u64) -> Instant {
+    Instant::from_micros(ms * MS)
+}
+
+fn rest(body: ToastBody) -> Option<VolumeToast> {
+    Some(VolumeToast { phase: ToastPhase::Rest, body })
+}
+
+/// An app with a known first volume reading (which never toasts).
+fn app_at_62() -> App {
+    let mut app = App::new(320, 240);
+    app.on_volume_changed(79, false, VolumeSource::Host); // 62 %
+    app
+}
+
+fn step(app: &mut App, now_ms: u64, level: u8) {
+    app.tick(now_ms * MS);
+    app.on_volume_changed(level, false, VolumeSource::Host);
+}
+
+#[test]
+fn first_reading_and_unchanged_readings_never_toast() {
+    let mut app = App::new(320, 240);
+    open_devices(&mut app);
+    app.on_volume_changed(79, false, VolumeSource::Host);
+    assert_eq!(app.volume_toast(at(0)), None, "first reading");
+    app.on_volume_changed(79, false, VolumeSource::Host);
+    app.on_volume_changed(79, false, VolumeSource::Device);
+    assert_eq!(app.volume_toast(at(0)), None, "same drawn body, even from another source");
+}
+
+#[test]
+fn eligibility_by_screen() {
+    // Home status face: volume already on screen.
+    let mut app = app_at_62();
+    step(&mut app, 0, 90);
+    assert!(app.volume_on_screen());
+    assert_eq!(app.volume_toast(at(0)), None, "Home status face");
+
+    // Home menu face and Devices: in.
+    let mut app = app_at_62();
+    app.handle_input(vec![NavIntent::ShortcutY]);
+    step(&mut app, 0, 90);
+    assert!(!app.volume_on_screen());
+    assert!(app.volume_toast(at(0)).is_some(), "Home menu face");
+
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    step(&mut app, 0, 90);
+    assert_eq!(app.volume_toast(at(0)), rest(ToastBody::Level { percent: 71 }), "Devices");
+}
+
+#[test]
+fn eligibility_in_the_album_view_follows_the_status_bar() {
+    for look in [Look::Cover, Look::Split, Look::Text] {
+        for (bar, want) in [(true, false), (false, true)] {
+            let mut app = view(320, look, bar, false);
+            step(&mut app, 0, 90);
+            assert_eq!(app.volume_toast(at(0)).is_some(), want, "{look:?} bar {bar}");
+            assert_eq!(app.volume_on_screen(), bar, "{look:?} bar {bar}");
+            // The content the idle view will draw carries the same answer.
+            let content = app.idle_view_content(at(0)).unwrap();
+            assert_eq!(content.toast.is_some(), want, "{look:?} bar {bar}");
+            assert_eq!(content.bar.is_some(), bar);
+        }
+    }
+}
+
+#[test]
+fn host_device_and_headphone_dial_sources_all_stamp() {
+    for source in [VolumeSource::Host, VolumeSource::Device, VolumeSource::Sink] {
+        let mut app = app_at_62();
+        open_devices(&mut app);
+        app.tick(10 * MS);
+        app.on_volume_changed(100, false, source);
+        assert!(app.volume_toast(at(10)).is_some(), "{source:?}");
+    }
+}
+
+#[test]
+fn repeat_steps_reset_the_hold_without_a_phase_change() {
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    step(&mut app, 0, 90);
+    assert_eq!(app.volume_toast(at(0)), rest(ToastBody::Level { percent: 71 }));
+    step(&mut app, 1400, 100);
+    // Still Rest (no Enter phase restarts), body follows the latest reading.
+    assert_eq!(app.volume_toast(at(1400)), rest(ToastBody::Level { percent: 79 }));
+    assert_eq!(app.volume_toast(at(2899)), rest(ToastBody::Level { percent: 79 }));
+    assert_eq!(app.volume_toast(at(2900)), None);
+}
+
+#[test]
+fn a_change_that_draws_the_same_words_does_not_extend_the_hold() {
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    app.tick(0);
+    app.on_volume_changed(79, true, VolumeSource::Host);
+    app.tick(1000 * MS);
+    app.on_volume_changed(40, true, VolumeSource::Host); // muted: percent is not drawn
+    assert_eq!(app.volume_toast(at(1499)).map(|t| t.body), Some(ToastBody::Words("MUTED ON THE COMPUTER")));
+    assert_eq!(app.volume_toast(at(1500)), None, "hold ran from the mute, not the muted slider move");
+    // A source change while muted draws different words: it does stamp.
+    app.tick(2000 * MS);
+    app.on_volume_changed(40, true, VolumeSource::Sink);
+    assert_eq!(app.volume_toast(at(2000)).map(|t| t.body), Some(ToastBody::Words("MUTED ON THE HEADPHONES")));
+}
+
+#[test]
+fn mute_and_zero_use_the_silenced_words() {
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    for (now, level, muted, source, words) in [
+        (0, 79, true, VolumeSource::Host, "MUTED ON THE COMPUTER"),
+        (2000, 79, true, VolumeSource::Device, "MUTED ON THE HEADPHONES"),
+        (4000, 79, true, VolumeSource::Sink, "MUTED ON THE HEADPHONES"),
+        (6000, 0, false, VolumeSource::Device, "VOLUME AT 0"),
+    ] {
+        // Unmute to a distinct level first so each case is a real change.
+        app.tick((now + 1) * MS);
+        app.on_volume_changed(if level == 0 { 50 } else { 50 + (now / 2000) as u8 }, false, VolumeSource::Host);
+        app.tick((now + 2) * MS);
+        app.on_volume_changed(level, muted, source);
+        assert_eq!(app.volume_toast(at(now + 2)).map(|t| t.body), Some(ToastBody::Words(words)), "{words}");
+    }
+}
+
+#[test]
+fn the_timer_fires_exactly_once_at_hold_end_through_next_redraw_at() {
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    app.tick(0);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "baseline: Devices schedules nothing on its own");
+    app.tick(100 * MS);
+    app.on_volume_changed(100, false, VolumeSource::Host);
+    app.render();
+    assert!(!app.dirty());
+    assert_eq!(app.next_redraw_at, Some(at(1600)), "hold end");
+    app.tick(1599 * MS);
+    assert!(!app.dirty(), "not before");
+    app.tick(1600 * MS);
+    assert!(app.dirty(), "at the hold end");
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "once: the toast asks for nothing after");
+    app.tick(60_000 * MS);
+    assert!(!app.dirty());
+}
+
+
+/// A paused Text view: no progress tick and no meter, so the only deadline the
+/// app can have is the toast's.
+fn paused_text_view(bar: bool) -> App {
+    let mut app = view(320, Look::Text, bar, false);
+    let mut state = 1u32.to_le_bytes().to_vec();
+    state.push(1); // paused
+    state.extend(1000u16.to_le_bytes());
+    state.extend(1000u32.to_le_bytes());
+    state.extend(200_000u32.to_le_bytes());
+    let mut msg = vec![NP_PROTO, MSG_STATE];
+    msg.extend_from_slice(&u16::try_from(state.len()).unwrap().to_le_bytes());
+    msg.extend(state);
+    app.with_now_playing(|np, now| np.put(&msg, now).unwrap());
+    app
+}
+
+#[test]
+fn the_timer_is_scheduled_in_the_album_view_and_not_with_the_bar_on() {
+    let mut app = paused_text_view(false);
+    app.tick(0);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "fixture: no other deadline");
+    app.tick(100 * MS);
+    app.on_volume_changed(100, false, VolumeSource::Host);
+    app.render();
+    assert_eq!(app.next_redraw_at, Some(at(1600)), "hold end, exactly");
+
+    let mut app = paused_text_view(true);
+    app.tick(0);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "fixture: no other deadline");
+    app.tick(100 * MS);
+    app.on_volume_changed(100, false, VolumeSource::Host);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "bar on: the toast schedules nothing");
+}
+
+fn damage_rows(app: &mut App) -> u32 {
+    app.render().damage.rects().iter().map(|r| r.size.height).sum()
+}
+
+#[test]
+fn toast_start_and_end_damage_no_rows_in_t1() {
+    for album in [false, true] {
+        let mut app = if album {
+            paused_text_view(false)
+        } else {
+            let mut a = app_at_62();
+            open_devices(&mut a);
+            a
+        };
+        app.tick(0);
+        app.render();
+        assert_eq!(damage_rows(&mut app), 0, "settled, album {album}");
+        app.tick(100 * MS);
+        app.on_volume_changed(100, false, VolumeSource::Host);
+        assert!(app.volume_toast(at(100)).is_some(), "album {album}");
+        assert_eq!(damage_rows(&mut app), 0, "toast start, album {album}");
+        app.tick(1600 * MS);
+        assert!(app.dirty(), "hold end renders, album {album}");
+        assert_eq!(damage_rows(&mut app), 0, "hold end, album {album}");
+    }
+}

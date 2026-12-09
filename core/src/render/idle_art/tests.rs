@@ -44,6 +44,7 @@ fn content(layout: IdleLayout, playing: bool) -> IdleViewContent {
         meter: LevelMeter::Off,
         bar: None,
         codec: Some(IdleCodec { word: "LDAC".into(), kbps: Some(990) }),
+        toast: None,
     }
 }
 

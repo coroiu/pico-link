@@ -2,6 +2,7 @@ use alloc::string::String;
 
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::power::DisplaySettings;
+use crate::render::volume_toast::ToastBody;
 use crate::render::Instant;
 
 use super::events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
@@ -509,6 +510,11 @@ impl App {
             let volume = VolumeState { level, muted, source };
             if model.volume.is_some_and(|old| old.percent() != volume.percent()) {
                 model.volume_stepped_at = Some(Instant::from_micros(self.now_us));
+            }
+            // The toast starts when the drawn body changes (percent, mute, or
+            // the words' source), eligible or not; a first reading never does.
+            if model.volume.is_some_and(|old| ToastBody::of(&old) != ToastBody::of(&volume)) {
+                self.volume_toast_clock.note_change(Instant::from_micros(self.now_us));
             }
             model.volume = Some(volume);
         }

@@ -21,7 +21,7 @@ const MS: u64 = 1000;
 const FACES: [u32; 2] = [240, 320];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Look {
+pub(super) enum Look {
     Cover,
     Split,
     Text,
@@ -40,7 +40,7 @@ fn raw(c: Rgb565) -> u16 {
 }
 
 /// A playing idle view on a connected LDAC link, battery and volume known.
-fn view(w: u32, look: Look, status_bar: bool, level_meter: bool) -> App {
+pub(super) fn view(w: u32, look: Look, status_bar: bool, level_meter: bool) -> App {
     let mut app = App::new(w, 240);
     app.handle_event(upsert(DGX_ADDR, "Cans", 2));
     connect_link(&mut app);
