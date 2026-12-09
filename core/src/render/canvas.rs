@@ -34,6 +34,9 @@ pub struct Canvas<'a> {
     sink: Option<&'a mut dyn RowSink>,
     /// Rows above this are final: outside the clip whatever `with_clip` does.
     floor: i32,
+    /// False: no release counts (the app closes the frame itself), for
+    /// frames whose consumer reads rows only when the frame is done.
+    early: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -41,7 +44,7 @@ impl<'a> Canvas<'a> {
     #[must_use]
     pub fn new(fb: &'a mut FrameBuffer565, comp: &'a Compositor<'a>) -> Self {
         let clip = Rectangle::new(Point::zero(), Size::new(fb.width(), fb.height())).into();
-        Self { fb, clip, comp, sink: None, floor: 0 }
+        Self { fb, clip, comp, sink: None, floor: 0, early: true }
     }
 
     /// A canvas clipped to `bands`.
@@ -59,6 +62,13 @@ impl<'a> Canvas<'a> {
         self
     }
 
+    /// Whether releases take effect (default true).
+    #[must_use]
+    pub fn with_early_release(mut self, early: bool) -> Self {
+        self.early = early;
+        self
+    }
+
     /// Declares rows `0..y` final: publishes the watermark to the sink and
     /// raises a floor so no later write can land above `y`. Clamped to
     /// `[floor, height]`, so it is monotone by construction; a call that
@@ -67,7 +77,7 @@ impl<'a> Canvas<'a> {
     pub fn release(&mut self, y: i32) {
         let height = self.fb.height() as i32;
         let y = y.clamp(self.floor, height);
-        if y == self.floor {
+        if y == self.floor || !self.early {
             return;
         }
         #[cfg(test)]
@@ -83,8 +93,12 @@ impl<'a> Canvas<'a> {
             let w = self.fb.width() as usize;
             super::finality::probe::watch_release(self.fb.as_raw_u16(), w, y as usize);
         }
-        if let Some(sink) = self.sink.as_deref_mut() {
-            sink.release(y as u16);
+        // The closing release to the panel height is the app's (R3): a widget
+        // whose area ends at the bottom must not publish it twice.
+        if y < height {
+            if let Some(sink) = self.sink.as_deref_mut() {
+                sink.release(y as u16);
+            }
         }
     }
 

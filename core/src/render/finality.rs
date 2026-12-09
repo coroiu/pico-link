@@ -92,6 +92,7 @@ pub(crate) mod probe {
     thread_local! {
         pub static ORDER: Cell<Order> = const { Cell::new(Order::New) };
         /// When false, `release` publishes but does not raise the floor.
+        pub static SLOT_RELEASE: Cell<bool> = const { Cell::new(true) };
         pub static ENFORCE: Cell<bool> = const { Cell::new(true) };
         static WATCH: RefCell<Watch> = const { RefCell::new(Watch { snap: Vec::new(), floor: 0, width: 0, violations: Vec::new() }) };
     }
@@ -109,6 +110,11 @@ pub(crate) mod probe {
     pub fn order() -> Order {
         ORDER.with(Cell::get)
     }
+    /// False: lists and field lists paint as before F4a (no per-slot
+    /// release, track after the rows), the reference for pixel identity.
+    pub fn slot_release() -> bool {
+        SLOT_RELEASE.with(Cell::get)
+    }
     pub fn enforce() -> bool {
         ENFORCE.with(Cell::get)
     }
@@ -124,6 +130,9 @@ pub(crate) mod probe {
     pub fn watch_release(px: &[u16], width: usize, y: usize) {
         WATCH.with(|w| {
             let mut w = w.borrow_mut();
+            if w.width != width {
+                w.floor = 0;
+            }
             w.width = width;
             watch_check(&mut w, px);
             w.snap = px[..y * width].to_vec();
@@ -137,10 +146,11 @@ pub(crate) mod probe {
     }
 
     fn watch_check(w: &mut Watch, px: &[u16]) {
-        if w.floor == 0 || w.width == 0 {
+        let n = w.floor * w.width;
+        // A watch left over from another panel size on this thread: nothing to check.
+        if w.floor == 0 || w.width == 0 || n > px.len() {
             return;
         }
-        let n = w.floor * w.width;
         if let Some(i) = px[..n].iter().zip(&w.snap).position(|(a, b)| a != b) {
             let (floor, row) = (w.floor, i / w.width);
             w.violations.push((floor, row));

@@ -480,7 +480,12 @@ impl Widget for MenuList {
                 if clipped.needs(slot) {
                     clipped.with_clip(slot, |c| draw_row(c, slot, &item.row(self.is_selected(index))));
                 }
+                // The slot is final whether or not it was drawn: a culled
+                // slot is outside the damage.
+                clipped.release(slot.top_left.y + slot.size.height as i32);
             }
+            // Nothing is drawn below the last slot.
+            clipped.release(area.top_left.y + area.size.height as i32);
         });
         Ok(())
     }

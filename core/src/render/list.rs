@@ -653,8 +653,48 @@ impl VerticalList {
         Layout { area, top, visible }
     }
 
-    /// [`Widget::render`], on a canvas already clipped to `area`.
+    /// [`Widget::render`], on a canvas already clipped to `area`. Each slot
+    /// is final once its row and its piece of the scroll track are drawn, so
+    /// it is released there; the footer is below the last slot.
     fn render_clipped(&self, area: Rectangle, c: &mut Canvas<'_>) {
+        #[cfg(test)]
+        if !super::finality::probe::slot_release() {
+            return self.render_clipped_legacy(area, c);
+        }
+        let layout = self.layout(area);
+        let scroll = (self.items.len() > layout.visible).then(|| {
+            let track = layout.track();
+            let length = track.size.height;
+            let thumb = (length * layout.visible as u32 / self.items.len() as u32).max(8).min(length);
+            let hidden = (self.items.len() - layout.visible) as u32;
+            (track, (length - thumb) * layout.top as u32 / hidden, thumb)
+        });
+        for (n, (index, item)) in self.items.iter().enumerate().skip(layout.top).take(layout.visible).enumerate() {
+            let slot = layout.slot(n);
+            if c.needs(slot) {
+                c.with_clip(slot, |c| {
+                    draw_row(c, slot, item, self.focused && index == self.selected);
+                    if let Some((track, thumb_top, thumb)) = scroll {
+                        theme::draw_scroll_indicator(c, track, thumb_top, thumb);
+                    }
+                });
+            }
+            c.release(slot.top_left.y + slot.size.height as i32);
+        }
+
+        if let Some(text) = self.footer_text(area) {
+            let at = Point::new(area.top_left.x + TEXT_X, area.top_left.y + area.size.height as i32 - FOOTER_LIFT);
+            face(Role::Caption).draw(c, text, at, Anchor::LeftBaseline, ink::text(ink::HINT));
+        } else {
+            // Nothing is drawn below the last slot.
+            c.release(area.top_left.y + area.size.height as i32);
+        }
+    }
+
+    /// The paint order before per-slot release, kept to prove the new one
+    /// changes no pixel.
+    #[cfg(test)]
+    fn render_clipped_legacy(&self, area: Rectangle, c: &mut Canvas<'_>) {
         let layout = self.layout(area);
         for (n, (index, item)) in self.items.iter().enumerate().skip(layout.top).take(layout.visible).enumerate() {
             let slot = layout.slot(n);

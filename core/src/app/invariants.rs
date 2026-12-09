@@ -1260,7 +1260,10 @@ mod finality {
             let mut out = Vec::new();
             app.tick(1_000);
             frame(&mut out, case.into(), &mut app, true);
-            assert_eq!(out[0].events, [Ev::Open(1), Ev::Release(24), Ev::Release(240)], "{case}");
+            // Home's hero is one release (F4b); the menu and the list release per slot.
+            let releases: Vec<u16> = out[0].events.iter().filter_map(|e| if let Ev::Release(y) = e { Some(*y) } else { None }).collect();
+            let want = match case { "home" => 2, "list" => 3, _ => 5 };
+            assert!(releases.len() >= want && releases[0] == 24 && releases.last() == Some(&240), "{case}: {releases:?}");
         }
     }
 
@@ -1364,5 +1367,138 @@ mod finality {
             }
         }
         assert!(frames > 40 && checked > 5_000 && early > 500, "frames {frames} rows {checked} early {early}: the test proved nothing");
+    }
+    // ---- F4a (bead pico-link-y8tf): per-slot release. ----
+
+    /// An app on `page` with seven paired devices whose names are long enough
+    /// to need the ellipsis, so the Devices list scrolls.
+    fn slot_app(page: Page, width: u32, field: bool, art666: bool) -> App {
+        let mut app = App::new(width, 240);
+        app.set_field_ground(field);
+        app.set_panel_art666(art666);
+        for i in 0..7u8 {
+            app.handle_event(upsert([i + 1; 6], &format!("Headphones with a very long name number {i}"), u32::from(i) + 1));
+        }
+        match page {
+            Page::Devices => open_devices(&mut app),
+            Page::Menu => app.handle_input(vec![NavIntent::ShortcutY]),
+            Page::Settings => app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]),
+        }
+        app
+    }
+
+    fn releases_of(f: &Frame) -> Vec<u16> {
+        f.events.iter().filter_map(|e| if let Ev::Release(y) = e { Some(*y) } else { None }).collect()
+    }
+
+    // Test F (F4a): the watermark steps per slot on a full frame of the menu,
+    // Settings and Devices, at both widths, on both grounds.
+    #[test]
+    fn menu_settings_and_devices_release_per_slot() {
+        for page in [Page::Menu, Page::Settings, Page::Devices] {
+            for width in [240, 320] {
+                for field in [true, false] {
+                    let mut app = slot_app(page, width, field, true);
+                    app.tick(1_000);
+                    let mut out = Vec::new();
+                    frame(&mut out, String::new(), &mut app, true);
+                    let r = releases_of(&out[0]);
+                    let name = format!("{page:?} {width} field {field}: {r:?}");
+                    assert!(r.windows(2).all(|w| w[0] <= w[1]) && r.last() == Some(&240), "{name}");
+                    if field {
+                        assert_eq!(r[0], 24, "{name}");
+                        assert!(r.len() >= 5, "{name}: the watermark passes {} values", r.len());
+                        // Every slot but the last 40 rows is released early: the rest is the one wait.
+                        assert!(r.iter().filter(|&&y| y < 240).count() >= 4, "{name}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Frames of one app per configuration, in lockstep with the same input.
+    #[derive(Clone, Copy)]
+    struct Mode {
+        order: probe::Order,
+        slot: bool,
+        enforce: bool,
+    }
+
+    fn render_in(app: &mut App, mode: Mode) -> (Vec<u16>, Vec<(usize, usize)>) {
+        probe::set_order(mode.order);
+        probe::ENFORCE.with(|c| c.set(mode.enforce));
+        probe::SLOT_RELEASE.with(|c| c.set(mode.slot));
+        probe::watch_reset();
+        app.render();
+        let out = (app.framebuffer_raw().to_vec(), probe::violations());
+        probe::set_order(probe::Order::New);
+        probe::ENFORCE.with(|c| c.set(true));
+        probe::SLOT_RELEASE.with(|c| c.set(true));
+        out
+    }
+
+    /// Seeded random walk: every frame of the main-equivalent order (old
+    /// paint order, no per-slot release), the new one honoured, and the new
+    /// one with the floor ignored must be byte-identical; with the floor
+    /// ignored no write may land below a watermark.
+    #[test]
+    fn per_slot_release_is_byte_identical_to_main_on_a_random_walk() {
+        let reference = Mode { order: probe::Order::Old, slot: false, enforce: true };
+        let honoured = Mode { order: probe::Order::New, slot: true, enforce: true };
+        let ignored = Mode { order: probe::Order::New, slot: true, enforce: false };
+        let (mut frames, mut early_frames) = (0usize, 0usize);
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        for page in [Page::Menu, Page::Settings, Page::Devices] {
+            for width in [240, 320] {
+                for field in [true, false] {
+                    for art666 in [true, false] {
+                        let build = || slot_app(page, width, field, art666);
+                        let (mut r, mut h, mut i) = (build(), build(), build());
+                        let mut now = 1_000u64;
+                        for step in 0..60 {
+                            let intent = match next(9) {
+                                0 | 1 => Some(NavIntent::Down),
+                                2 => Some(NavIntent::Up),
+                                3 => Some(NavIntent::JumpBy(next(9) as i16 - 4)),
+                                4 => Some(NavIntent::KnobCw),
+                                5 => Some(NavIntent::KnobCcw),
+                                _ => None,
+                            };
+                            let volume = (next(7) == 0).then(|| (next(101) as u8, next(4) == 0));
+                            let full = next(10) == 0;
+                            now += 30_000 + next(250) * 1000;
+                            for app in [&mut r, &mut h, &mut i] {
+                                if let Some(intent) = intent {
+                                    app.handle_input(vec![intent]);
+                                }
+                                if let Some((level, muted)) = volume {
+                                    app.on_volume_changed(level, muted, VolumeSource::Host);
+                                }
+                                app.tick(now);
+                                if full {
+                                    app.mark_dirty();
+                                }
+                            }
+                            let (fr, _) = render_in(&mut r, reference);
+                            let (fh, _) = render_in(&mut h, honoured);
+                            let (fi, bad) = render_in(&mut i, ignored);
+                            let name = format!("{page:?} {width} field {field} art666 {art666} step {step}");
+                            assert!(fr == fh, "{name}: honoured differs from main");
+                            assert!(fr == fi, "{name}: ignored floor differs from main");
+                            assert!(bad.is_empty(), "{name}: a write below a watermark: {bad:?}");
+                            frames += 1;
+                            if art666 && field {
+                                early_frames += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(frames == 3 * 2 * 2 * 2 * 60 && early_frames > 200, "{frames} frames");
     }
 }

@@ -598,8 +598,48 @@ impl FieldList {
         }
     }
 
-    /// [`Widget::render`], on a canvas already clipped to `area`.
+    /// [`Widget::render`], on a canvas already clipped to `area`. Each slot
+    /// is final once its row and its piece of the scroll track are drawn, so
+    /// it is released there (rows above it are never written again).
     fn render_clipped(&self, area: Rectangle, clipped: &mut Canvas<'_>) {
+        #[cfg(test)]
+        if !super::finality::probe::slot_release() {
+            return self.render_clipped_legacy(area, clipped);
+        }
+        let (visible, top) = self.viewport(area);
+        self.top_index.set(top);
+
+        let len = self.rows.len();
+        let scroll = (len > visible).then(|| {
+            let track = Self::scroll_track(area, visible);
+            let thumb = track.size.height * visible as u32 / len as u32;
+            (track, track.size.height * top as u32 / len as u32, thumb)
+        });
+
+        for (slot, (index, row)) in self.rows.iter().enumerate().skip(top).take(visible).enumerate() {
+            let rect = row_slot(area, FIELD_PITCH, slot);
+            // A row neither draws outside its slot (its paint region) nor
+            // at all when no damaged row crosses it.
+            if clipped.needs(rect) {
+                clipped.with_clip(rect, |c| {
+                    draw_row(c, rect, &self.row_to_draw(index, row));
+                    // The track is clipped to this slot: drawn after the row,
+                    // as it was when it spanned every slot after all rows.
+                    if let Some((track, thumb_top, thumb)) = scroll {
+                        theme::draw_scroll_indicator(c, track, thumb_top, thumb);
+                    }
+                });
+            }
+            clipped.release(rect.top_left.y + rect.size.height as i32);
+        }
+        // Nothing is drawn below the last slot.
+        clipped.release(area.top_left.y + area.size.height as i32);
+    }
+
+    /// The paint order before per-slot release, kept to prove the new one
+    /// changes no pixel.
+    #[cfg(test)]
+    fn render_clipped_legacy(&self, area: Rectangle, clipped: &mut Canvas<'_>) {
         let (visible, top) = self.viewport(area);
         self.top_index.set(top);
 

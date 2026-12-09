@@ -538,7 +538,9 @@ impl Screen {
         // Early release only where the compositor reads released rows (666);
         // elsewhere the frame is final only at its end (the caller releases).
         let early = compositor.resolve == Resolve::Keys;
-        let target = &mut Canvas::banded(target, compositor, &damage).with_sink(sink);
+        #[cfg(test)]
+        let early = early && super::finality::probe::order() != super::finality::probe::Order::Old;
+        let target = &mut Canvas::banded(target, compositor, &damage).with_sink(sink).with_early_release(early);
         for &band in damage.rects() {
             target.clear(band);
         }
