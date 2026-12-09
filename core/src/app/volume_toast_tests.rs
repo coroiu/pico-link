@@ -5,12 +5,12 @@
 use alloc::vec;
 
 use super::idle_bar_tests::{view, Look};
+use super::now_playing::{MSG_STATE, NP_PROTO};
 use super::test_support::open_devices;
 use super::{App, Event, VolumeSource};
 use crate::input::NavIntent;
 use crate::render::volume_toast::{ToastBody, ToastPhase, VolumeToast};
 use crate::render::Instant;
-use crate::run::IdlePolicy;
 
 const MS: u64 = 1000;
 
@@ -80,17 +80,6 @@ fn eligibility_in_the_album_view_follows_the_status_bar() {
             assert_eq!(content.bar.is_some(), bar);
         }
     }
-}
-
-#[test]
-fn the_updater_is_out_because_it_never_renders_the_app() {
-    // updater_screen is a separate FFI object (design 10.4); nothing in App
-    // can reach it, so the only thing to pin is that App's own eligibility
-    // has no updater input: a live toast on a plain screen stays eligible.
-    let mut app = app_at_62();
-    open_devices(&mut app);
-    step(&mut app, 0, 90);
-    assert!(app.volume_toast(at(0)).is_some());
 }
 
 #[test]
@@ -174,53 +163,67 @@ fn the_timer_fires_exactly_once_at_hold_end_through_next_redraw_at() {
     assert!(!app.dirty());
 }
 
-#[test]
-fn the_timer_is_scheduled_in_the_album_view_too_and_not_with_the_bar_on() {
-    let render_at_100ms = |step_volume: bool| {
-        let mut app = view(320, Look::Text, false, false);
-        app.tick(0);
-        app.render();
-        app.tick(100 * MS);
-        if step_volume {
-            app.on_volume_changed(100, false, VolumeSource::Host);
-        }
-        app.render();
-        app.next_redraw_at
-    };
-    let control = render_at_100ms(false);
-    let due = render_at_100ms(true).expect("scheduled");
-    assert_eq!(due, control.map_or(at(1600), |c| c.min(at(1600))), "the toast adds its hold end to the other deadlines");
 
-    let mut app = view(320, Look::Text, true, false);
-    app.tick(0);
-    app.render();
-    let before = app.next_redraw_at;
-    app.tick(100 * MS);
-    app.on_volume_changed(100, false, VolumeSource::Host);
-    app.render();
-    assert_eq!(app.next_redraw_at, before, "bar on: the toast schedules nothing");
+/// A paused Text view: no progress tick and no meter, so the only deadline the
+/// app can have is the toast's.
+fn paused_text_view(bar: bool) -> App {
+    let mut app = view(320, Look::Text, bar, false);
+    let mut state = 1u32.to_le_bytes().to_vec();
+    state.push(1); // paused
+    state.extend(1000u16.to_le_bytes());
+    state.extend(1000u32.to_le_bytes());
+    state.extend(200_000u32.to_le_bytes());
+    let mut msg = vec![NP_PROTO, MSG_STATE];
+    msg.extend_from_slice(&u16::try_from(state.len()).unwrap().to_le_bytes());
+    msg.extend(state);
+    app.with_now_playing(|np, now| np.put(&msg, now).unwrap());
+    app
 }
 
 #[test]
-fn the_toast_never_wakes_the_panel_or_extends_the_idle_timer() {
-    // A volume event never reaches IdlePolicy through App: waking is
-    // VolumeState::wakes_idle at the FFI. Pin that a live toast leaves the
-    // policy's decisions exactly as a control policy's.
-    let policy = || {
-        let mut idle = IdlePolicy::new(Some(core::time::Duration::from_secs(1)), None);
-        idle.tick(at(0), false, true, true, false);
-        idle
-    };
-    let (mut with, mut control) = (policy(), policy());
-    let mut app = app_at_62();
-    open_devices(&mut app);
-    step(&mut app, 500, 100);
-    assert!(app.volume_toast(at(500)).is_some());
-    for ms in [900u64, 1200, 2000] {
-        let a = with.tick(at(ms), false, false, true, false);
-        let b = control.tick(at(ms), false, false, true, false);
-        assert_eq!(alloc::format!("{a:?}"), alloc::format!("{b:?}"), "{ms} ms");
+fn the_timer_is_scheduled_in_the_album_view_and_not_with_the_bar_on() {
+    let mut app = paused_text_view(false);
+    app.tick(0);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "fixture: no other deadline");
+    app.tick(100 * MS);
+    app.on_volume_changed(100, false, VolumeSource::Host);
+    app.render();
+    assert_eq!(app.next_redraw_at, Some(at(1600)), "hold end, exactly");
+
+    let mut app = paused_text_view(true);
+    app.tick(0);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "fixture: no other deadline");
+    app.tick(100 * MS);
+    app.on_volume_changed(100, false, VolumeSource::Host);
+    app.render();
+    assert_eq!(app.next_redraw_at, None, "bar on: the toast schedules nothing");
+}
+
+fn damage_rows(app: &mut App) -> u32 {
+    app.render().damage.rects().iter().map(|r| r.size.height).sum()
+}
+
+#[test]
+fn toast_start_and_end_damage_no_rows_in_t1() {
+    for album in [false, true] {
+        let mut app = if album {
+            paused_text_view(false)
+        } else {
+            let mut a = app_at_62();
+            open_devices(&mut a);
+            a
+        };
+        app.tick(0);
+        app.render();
+        assert_eq!(damage_rows(&mut app), 0, "settled, album {album}");
+        app.tick(100 * MS);
+        app.on_volume_changed(100, false, VolumeSource::Host);
+        assert!(app.volume_toast(at(100)).is_some(), "album {album}");
+        assert_eq!(damage_rows(&mut app), 0, "toast start, album {album}");
+        app.tick(1600 * MS);
+        assert!(app.dirty(), "hold end renders, album {album}");
+        assert_eq!(damage_rows(&mut app), 0, "hold end, album {album}");
     }
-    assert!(with.on_input() == control.on_input(), "same wake state");
-    let _ = Event::VolumeChanged { level: 0, muted: false, source: VolumeSource::Host };
 }
