@@ -4516,12 +4516,18 @@ pub struct PlNpAction {
     pub w: u16,
     pub h: u16,
     pub total_len: u32,
+    /// Content hash of the committed pixels (kinds 3 and 4), else 0.
+    pub hash: u32,
 }
 
 pub const PL_NP_ACTION_NONE: u8 = 0;
 pub const PL_NP_ACTION_OPEN_RX: u8 = 1;
 pub const PL_NP_ACTION_ABORT_RX: u8 = 2;
 pub const PL_NP_ACTION_ART_COMMITTED: u8 = 3;
+/// Kind 4: ART_END carried the pixels already displayed for this track. C must
+/// NOT swap buffers or call [`pl_ui_np_art_committed`]; the displayed view
+/// stays valid and the receive buffer is simply reused (`xfer_id`, `hash`).
+pub const PL_NP_ACTION_ART_UNCHANGED: u8 = 4;
 
 fn np_action_to_c(a: NpAction) -> PlNpAction {
     let mut o = PlNpAction::default();
@@ -4533,7 +4539,13 @@ fn np_action_to_c(a: NpAction) -> PlNpAction {
             o.total_len = total_len;
         }
         NpAction::AbortRx => o.kind = PL_NP_ACTION_ABORT_RX,
-        NpAction::ArtCommitted { xfer_id, w, h, format, len } => {
+        NpAction::ArtUnchanged { xfer_id, hash } => {
+            o.kind = PL_NP_ACTION_ART_UNCHANGED;
+            o.xfer_id = xfer_id;
+            o.hash = hash;
+        }
+        NpAction::ArtCommitted { xfer_id, w, h, format, len, hash } => {
+            o.hash = hash;
             o.kind = PL_NP_ACTION_ART_COMMITTED;
             o.format = format as u8;
             o.xfer_id = xfer_id;
@@ -4634,7 +4646,7 @@ fn np_idle_art(np: &NowPlaying, view: Option<NpView>) -> Option<IdleArt<'_>> {
     // turning `None`/changing, checked above). The slice is borrowed from `np`
     // so it cannot outlive the next mutation of the model.
     let pixels = unsafe { view.pixels() };
-    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: u32::from(ready.xfer_id) })
+    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: ready.hash })
 }
 
 /// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0
@@ -4711,7 +4723,10 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
         Some(end) if end <= dest_cap => {}
         _ => return NpError::BadLen.code(),
     }
-    if let Err(e) = ui.np.art_chunk(index, len) {
+    // SAFETY: caller contract: `data` has `len` readable bytes.
+    let src = unsafe { core::slice::from_raw_parts(data, len) };
+    // Hashed as it streams in (bead ytto): no extra buffer, order independent.
+    if let Err(e) = ui.np.art_chunk_data(index, src) {
         return e.code();
     }
     // SAFETY: bounds checked above against `dest_cap`; `data` has `len`
@@ -8166,7 +8181,58 @@ mod tests {
             assert_eq!(pl_ui_np_set_art_wanted(ui, TILE, TILE, &mut a), 0);
             let (c, a) = np_art_begin(ui);
             assert_eq!(c, 0);
-            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: TILE_LEN_U32 });
+            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: TILE_LEN_U32, hash: 0 });
+        }
+    }
+
+    /// bead ytto: a second transfer of byte-identical pixels for the same
+    /// track neither swaps the buffer nor marks the app dirty, so nothing
+    /// repaints; changed pixels commit normally with a new generation.
+    #[test]
+    fn np_duplicate_art_commit_is_skipped_without_repaint() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let mut dest = vec![0u8; TILE_LEN];
+            let send = |ui: *mut PlUi, dest: &mut Vec<u8>, byte: u8| {
+                let chunk = vec![byte; 2048];
+                for i in 0..19u16 {
+                    let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                    assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+                }
+            };
+            send(ui, &mut dest, 0xAB);
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!((c, a.kind), (0, PL_NP_ACTION_ART_COMMITTED));
+            let hash = a.hash;
+            assert_ne!(hash, 0);
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            (*ui).app.render(); // clears dirty
+            assert!(!(*ui).app.dirty());
+
+            // Duplicate: xfer 10, same pixels.
+            let mut b = np_fx("put-art-begin.bin");
+            b[8..10].copy_from_slice(&10u16.to_le_bytes());
+            b[10..12].copy_from_slice(&TILE.to_le_bytes());
+            b[12..14].copy_from_slice(&TILE.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut act), 0);
+            let mut other = vec![0u8; TILE_LEN];
+            send(ui, &mut other, 0xAB);
+            let mut e = np_fx("put-art-end.bin");
+            e[4..6].copy_from_slice(&10u16.to_le_bytes());
+            assert_eq!(pl_ui_np_put(ui, e.as_ptr(), e.len(), &mut act), 0);
+            assert_eq!((act.kind, act.xfer_id, act.hash), (PL_NP_ACTION_ART_UNCHANGED, 10, hash));
+            assert!(!(*ui).app.dirty(), "duplicate art must not repaint");
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2), "shown view intact");
+
+            // Real change: different pixels commit and repaint.
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut act), 0);
+            send(ui, &mut other, 0xCD);
+            assert_eq!(pl_ui_np_put(ui, e.as_ptr(), e.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert_ne!(act.hash, hash);
+            pl_ui_destroy(ui);
         }
     }
 

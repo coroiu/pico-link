@@ -472,7 +472,7 @@ fn art_happy_path_any_order_with_resends() {
         m.art_chunk(i, len).unwrap(); // resend harmless
     }
     assert_eq!(m.rx_progress(), Some((25, 25)));
-    assert_eq!(m.put(&art_end(5), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 5, w: 160, h: 160, format: ArtFormat::Rgb565, len: 51_200 }));
+    assert!(matches!(m.put(&art_end(5), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 5, w: 160, h: 160, format: ArtFormat::Rgb565, len: 51_200, .. })));
     assert_eq!(m.art_state(), ArtState::Ready);
     assert_eq!(m.ready_art().unwrap().len, 51_200);
 }
@@ -504,7 +504,7 @@ fn art_rgb888_max_size_uses_113_chunks_and_needs_every_one() {
     m.put(&art_begin(1, 2, 320, 240, 2), t(0)).unwrap();
     full_art(&mut m, 2, 230_400);
     assert_eq!(m.rx_progress(), Some((113, 113)));
-    assert_eq!(m.put(&art_end(2), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 2, w: 320, h: 240, format: ArtFormat::Rgb888, len: 230_400 }));
+    assert!(matches!(m.put(&art_end(2), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 2, w: 320, h: 240, format: ArtFormat::Rgb888, len: 230_400, .. })));
     assert_eq!(m.ready_art().map(|a| (a.format, a.len)), Some((ArtFormat::Rgb888, 230_400)));
 }
 
@@ -703,4 +703,89 @@ fn status_tracks_art_transfer_and_errors() {
     np.set_art_wanted(Some(ArtWanted { w: 240, h: 240 })).unwrap();
     np.encode_status(&status_inputs(), &mut b);
     assert_eq!(u16::from_le_bytes([b[32], b[33]]), before + 1);
+}
+
+// ---- bead ytto: content hash identity and duplicate-commit dedupe ----
+
+/// Send a whole 160x160 RGB565 image whose byte at offset i is `f(i)`,
+/// chunks in `order`, as transfer `xfer` for track 1; returns the END result.
+fn send_img(m: &mut NowPlaying, xfer: u16, order: &[u16], f: impl Fn(usize) -> u8) -> Result<NpAction, NpError> {
+    m.put(&art_begin(1, xfer, 160, 160, 1), t(0)).unwrap();
+    for &i in order {
+        let start = usize::from(i) * 2048;
+        let end = (start + 2048).min(51_200);
+        let data: Vec<u8> = (start..end).map(&f).collect();
+        m.art_chunk_data(i, &data).unwrap();
+    }
+    m.put(&art_end(xfer), t(0))
+}
+
+fn fwd() -> Vec<u16> {
+    (0..25).collect()
+}
+
+fn art_model() -> NowPlaying {
+    let mut m = with_track();
+    m.set_art_wanted(Some(W160)).unwrap();
+    m
+}
+
+#[test]
+fn same_pixels_same_track_commit_is_unchanged_and_keeps_the_shown_art() {
+    let mut m = art_model();
+    let first = send_img(&mut m, 5, &fwd(), |i| (i % 251) as u8).unwrap();
+    let NpAction::ArtCommitted { hash, .. } = first else { panic!("{first:?}") };
+    let shown = m.ready_art().unwrap();
+    let second = send_img(&mut m, 6, &fwd(), |i| (i % 251) as u8).unwrap();
+    assert_eq!(second, NpAction::ArtUnchanged { xfer_id: 6, hash });
+    assert_eq!(m.ready_art(), Some(shown), "ready (xfer id, hash) untouched so the view stays valid");
+    assert_eq!(m.art_state(), ArtState::Ready);
+    let mut b = [0u8; STATUS_LEN];
+    m.encode_status(&status_inputs(), &mut b);
+    assert_eq!((u16::from_le_bytes([b[38], b[39]]), b[40]), (6, RX_COMMITTED), "helper sees the ack for the new xfer");
+    assert_eq!(u32::from_le_bytes([b[34], b[35], b[36], b[37]]), 1, "art_have_track_id still the shown art");
+}
+
+#[test]
+fn hash_is_independent_of_chunk_arrival_order() {
+    let mut a = art_model();
+    let mut b = art_model();
+    let rev: Vec<u16> = (0..25).rev().collect();
+    let ha = send_img(&mut a, 1, &fwd(), |i| (i * 7 % 256) as u8).unwrap();
+    let hb = send_img(&mut b, 1, &rev, |i| (i * 7 % 256) as u8).unwrap();
+    let (NpAction::ArtCommitted { hash: x, .. }, NpAction::ArtCommitted { hash: y, .. }) = (ha, hb) else { panic!() };
+    assert_eq!(x, y);
+}
+
+#[test]
+fn real_art_change_on_the_same_track_commits_with_a_new_hash() {
+    let mut m = art_model();
+    let NpAction::ArtCommitted { hash: h1, .. } = send_img(&mut m, 5, &fwd(), |i| (i % 251) as u8).unwrap() else { panic!() };
+    let r = send_img(&mut m, 6, &fwd(), |i| (i % 241) as u8).unwrap();
+    let NpAction::ArtCommitted { xfer_id: 6, hash: h2, .. } = r else { panic!("{r:?}") };
+    assert_ne!(h1, h2);
+    assert_eq!(m.ready_art().map(|r| (r.xfer_id, r.hash)), Some((6, h2)));
+}
+
+#[test]
+fn one_changed_byte_changes_the_hash() {
+    let mut m = art_model();
+    let NpAction::ArtCommitted { hash: h1, .. } = send_img(&mut m, 5, &fwd(), |_| 9).unwrap() else { panic!() };
+    let r = send_img(&mut m, 6, &fwd(), |i| if i == 51_199 { 8 } else { 9 }).unwrap();
+    assert!(matches!(r, NpAction::ArtCommitted { hash, .. } if hash != h1), "{r:?}");
+}
+
+#[test]
+fn a_new_track_never_dedupes_against_the_old_tracks_art() {
+    let mut m = art_model();
+    send_img(&mut m, 5, &fwd(), |i| (i % 251) as u8).unwrap();
+    m.put(&track(2, 1, b"B", b"B"), t(0)).unwrap();
+    assert!(m.ready_art().is_none(), "TRACK drops the art");
+    m.put(&art_begin(2, 6, 160, 160, 1), t(0)).unwrap();
+    for i in 0..25u16 {
+        let start = usize::from(i) * 2048;
+        let data: Vec<u8> = (start..(start + 2048).min(51_200)).map(|i| (i % 251) as u8).collect();
+        m.art_chunk_data(i, &data).unwrap();
+    }
+    assert!(matches!(m.put(&art_end(6), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 6, .. })));
 }

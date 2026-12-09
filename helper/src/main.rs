@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pico_link_helper::autostart;
+use pico_link_helper::bg::BackgroundSource;
 use pico_link_helper::dryrun::DryRunTransport;
 use pico_link_helper::lock;
 use pico_link_helper::macos::{self, MacSource, SystemRunner};
@@ -166,8 +167,25 @@ fn run_macos(dry: bool) {
     let _lock = (!dry).then(take_lock);
     let nonce = nonce();
     let start = Instant::now();
-    let mac = MacSource::from_env();
-    let reason = mac.reason().to_owned();
+    // The source (perl/osascript/curl, up to 8 s per call) runs on its own
+    // thread so a slow art fetch never stalls the heartbeat (bead ytto).
+    // `MacSource` is built on the worker (it is not `Send`); the layer reason comes back by channel.
+    let (reason_tx, reason_rx) = std::sync::mpsc::channel();
+    let mac = BackgroundSource::spawn(
+        move || {
+            let m = MacSource::from_env();
+            let _ = reason_tx.send(m.reason().to_owned());
+            m
+        },
+        Duration::from_millis(250),
+    );
+    let reason = match pico_link_helper::bg::startup_reason(reason_rx.recv_timeout(Duration::from_secs(30))) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("helper: {e}");
+            std::process::exit(1);
+        }
+    };
     if dry {
         let mut src = Logging(mac, None, None);
         let mut e = Engine::new(DryRunTransport::default(), "Mac", nonce);

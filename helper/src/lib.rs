@@ -3,6 +3,7 @@
 //! device never needs it (ADR 2026-12-06).
 
 pub mod autostart;
+pub mod bg;
 pub mod dryrun;
 pub mod imaging;
 pub mod lock;
