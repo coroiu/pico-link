@@ -1326,7 +1326,7 @@ impl App {
         }
     }
 
-    /// In the idle view with STATUS BAR On, a batch made only of volume
+    /// In the idle view (bar On or Off, D3), a batch made only of volume
     /// intents (knob, Up/Down) is applied in place and returns `true`: the
     /// caller must not wake the display. Anything else returns `false`,
     /// applies nothing, and the caller wakes as usual. Call before
@@ -1345,17 +1345,21 @@ impl App {
         true
     }
 
-    /// Whether a reported volume change must leave the idle view up: the echo
-    /// of this device's own in-place step. Without this the report that follows
-    /// a knob step would wake the display.
+    /// Whether a reported volume change must leave the idle view up: any
+    /// reading from any source (D4, D4b). The view is lit at its own level,
+    /// so the mute/zero floor has nothing to raise, and a headphone dial turn
+    /// is shown by the bar or the toast in place. Without this the report
+    /// that follows a knob step, or a mute, would wake the display to Home.
     #[must_use]
-    pub fn volume_keeps_idle_view(&self, source: VolumeSource) -> bool {
-        source == VolumeSource::Device && self.volume_in_view()
+    pub fn volume_keeps_idle_view(&self) -> bool {
+        self.volume_in_view()
     }
 
-    /// The idle view is up and its status bar is the volume readout.
+    /// The idle view is up: volume input is live in it whether or not its
+    /// STATUS BAR is on (D3). Eligibility for the toast is a different
+    /// question, see [`App::volume_on_screen`].
     fn volume_in_view(&self) -> bool {
-        self.idle_view_active && self.now_playing_settings().status_bar
+        self.idle_view_active
     }
 
     /// Applies `intent` as a volume step if it is one; the caller checks that
