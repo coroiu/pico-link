@@ -298,6 +298,50 @@ static void codec_choice_survives_reboot(void) {
     assert(pin == 4 && codecs == 0x1e);
 }
 
+// pico-link-7n79: two slots holding one address merge into the earlier slot on
+// load; the newer record's fields win, the older fills unset ones.
+static void put_dev(uint8_t slot, const uint8_t addr[6], uint8_t codec, uint8_t q, uint16_t preset, uint8_t flags, uint32_t mru, const char *name) {
+    pl_persist_device_record_t r;
+    memset(&r, 0, sizeof(r));
+    memcpy(r.addr, addr, 6);
+    r.name_len = (uint8_t)strlen(name);
+    memcpy(r.name, name, r.name_len);
+    r.codec_id = codec;
+    r.ldac_quality = q;
+    r.preset_id = preset;
+    r.flags = flags;
+    r.mru_seq = mru;
+    r.crc16 = pl_persist_crc16((const uint8_t *)&r, offsetof(pl_persist_device_record_t, crc16));
+    fake_store(NULL, TAG(PL_PERSIST_KIND_DEVICE, slot), (const uint8_t *)&r, sizeof(r));
+}
+
+static void duplicate_slots_merge_on_load(void) {
+    uint8_t a[6] = {0x94, 0xdb, 0x56, 0x54, 0x7c, 0xf2};
+    uint8_t b[6] = {9, 9, 9, 9, 9, 9};
+    put_marker(1);
+    put_dev(0, a, 4, 0, 0, 0x01, 5, "");            // older: pin + ldac_seen
+    put_dev(1, b, 0, 0, 0, 0, 6, "Other");
+    put_dev(2, a, 0, 2, 7, 0x1e, 9, "Buds");        // newer: quality, preset, codecs
+    pl_persist_init();
+    assert(pl_persist_boot_device_count() == 2);
+    assert(fake_find(TAG(PL_PERSIST_KIND_DEVICE, 2)) == NULL);
+    assert(fake_find(TAG(PL_PERSIST_KIND_DEVICE, 0)) != NULL);
+    uint8_t pin = 0, codecs = 0, codec_id = 0, q = 0;
+    pl_persist_get_codec_prefs(a, &pin, &codecs);
+    assert(pin == 4 && codecs == 0x1e);
+    assert(pl_persist_get_device_settings(a, &codec_id, &q) && q == 2);
+    assert(s_slots[0].preset_id == 7 && s_slots[0].mru_seq == 9 && s_slots[0].ldac_seen);
+    assert(s_slots[0].name_len == 4 && memcmp(s_slots[0].name, "Buds", 4) == 0);
+    assert(s_next_mru_seq == 10);
+    assert(s_link_keys_dropped == 0); // link key untouched
+    // Merged record persisted: a second boot sees one slot and no more merging.
+    memset(s_slots, 0, sizeof(s_slots));
+    pl_persist_init();
+    assert(pl_persist_boot_device_count() == 2);
+    pl_persist_get_codec_prefs(a, &pin, &codecs);
+    assert(pin == 4 && codecs == 0x1e);
+}
+
 static void run(const char *name, void (*scenario)(void)) {
     fflush(stdout);
     pid_t pid = fork(); // fresh persist.c statics per scenario
@@ -324,5 +368,6 @@ int main(void) {
     run("marker-less presets are recovered", markerless_presets_are_recovered);
     run("now playing settings survive reboot", np_settings_survive_reboot);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
+    run("duplicate slots merge on load", duplicate_slots_merge_on_load);
     return 0;
 }
