@@ -1,7 +1,7 @@
 // Dumb components for the update wizard (bead pico-link-hzhp.4, W2). Everything here is driven by a
 // `WizardView` prop; the only way a click reaches a controller is `dispatch(actionId, arg?)`, which the
 // WizardModel's table maps to exactly one controller method. No safety logic, no controller imports.
-// Styling is the existing web styling; Field tokens are W6.
+// Styling is Field for web (W6): the `field-*` classes in index.css, scoped by `.field` on the wizard root.
 import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { BoardId } from "../../update/binaryInfo";
@@ -10,27 +10,12 @@ import type { BoardLine, RowStatus, WizardAction, WizardActionArg, WizardActionI
 
 const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W" };
 
-const BOARD_TONE: Record<BoardLine["tone"], string> = {
-  ink: "text-foreground",
-  accent: "text-accent",
-  muted: "text-muted-foreground",
-  warn: "text-warning",
-};
-
 const ROW_MARK: Record<RowStatus, string> = { pending: "○", active: "●", done: "✓", skipped: "–", needsYou: "!", failed: "×" };
 const ROW_STATUS_TEXT: Record<RowStatus, string> = { pending: "not started", active: "in progress", done: "done", skipped: "skipped", needsYou: "needs you", failed: "failed" };
-const ROW_TONE: Record<RowStatus, string> = {
-  pending: "text-muted-foreground",
-  active: "text-foreground",
-  done: "text-success",
-  skipped: "text-muted-foreground",
-  needsYou: "text-warning",
-  failed: "text-destructive",
-};
 
 export function BoardLineView({ line }: { line: BoardLine }) {
   return (
-    <p className={`text-[13px] ${BOARD_TONE[line.tone]}`} data-testid="wizard-board-line" data-tone={line.tone}>
+    <p className="field-board" data-testid="wizard-board-line" data-tone={line.tone}>
       {line.text}
     </p>
   );
@@ -46,12 +31,12 @@ export function ProgressBar({ progress }: { progress: WizardProgress }) {
       aria-valuemin={det ? 0 : undefined}
       aria-valuemax={det ? 100 : undefined}
       aria-valuenow={det ? progress.percent : undefined}
-      className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+      className="field-track"
       data-testid="wizard-progress"
       data-kind={progress.kind}
     >
       <div
-        className={`h-full rounded-full bg-accent ${det ? "" : "w-1/3 animate-pulse"}`}
+        className={det ? "field-fill" : "field-fill field-fill--indeterminate"}
         style={det ? { width: `${progress.percent}%` } : undefined}
       />
     </div>
@@ -63,7 +48,7 @@ export function Stepper({ view }: { view: WizardView }) {
   if (view.rows.length === 0) return null;
   const expanded = view.rows.find((r) => r.status === "active" || r.status === "needsYou" || r.status === "failed");
   return (
-    <ol className="flex flex-col gap-2" aria-label="Update steps" data-testid="wizard-stepper">
+    <ol className="field-panel" aria-label="Update steps" data-testid="wizard-stepper">
       {view.rows.map((r) => (
         <StepRow key={r.id} row={r} expanded={r === expanded} view={view} />
       ))}
@@ -74,21 +59,21 @@ export function Stepper({ view }: { view: WizardView }) {
 function StepRow({ row, expanded, view }: { row: WizardRow; expanded: boolean; view: WizardView }) {
   return (
     <li
-      className="rounded-md border border-border px-3 py-2"
+      className="field-step"
       aria-current={row.status === "active" || row.status === "needsYou" ? "step" : undefined}
       data-testid={`wizard-row-${row.id}`}
       data-status={row.status}
     >
-      <div className="flex items-baseline gap-2 text-sm">
-        <span aria-hidden="true" className={`w-4 text-center ${ROW_TONE[row.status]}`}>
+      <div className="field-step-head">
+        <span aria-hidden="true" className="field-step-mark">
           {ROW_MARK[row.status]}
         </span>
-        <span className="font-medium">{row.label}</span>
+        <span className="field-step-label">{row.label}</span>
         <span className="sr-only">{ROW_STATUS_TEXT[row.status]}</span>
-        {row.note ? <span className={`text-[13px] ${row.tone === "warn" ? "text-warning" : "text-muted-foreground"}`}>{row.note}</span> : null}
+        {row.note ? <span className={row.tone === "warn" ? "field-step-note field-step-note--warn" : "field-step-note"}>{row.note}</span> : null}
       </div>
       {expanded ? (
-        <div className="mt-2 flex flex-col gap-2 pl-6">
+        <div className="field-step-body">
           {view.failure ? <FailureBlock failure={view.failure} /> : null}
           {view.phase ? <Phase phase={view.phase} /> : null}
           <ProgressBar progress={view.progress} />
@@ -102,17 +87,17 @@ function StepRow({ row, expanded, view }: { row: WizardRow; expanded: boolean; v
 function Phase({ phase }: { phase: { text: string; hint?: string } }) {
   return (
     <div data-testid="wizard-phase">
-      <p className="text-sm">{phase.text}</p>
-      {phase.hint ? <p className="text-[13px] text-muted-foreground">{phase.hint}</p> : null}
+      <p className="field-text">{phase.text}</p>
+      {phase.hint ? <p className="field-hint">{phase.hint}</p> : null}
     </div>
   );
 }
 
 export function FailureBlock({ failure }: { failure: { message: string; boardState: string } }) {
   return (
-    <div role="alert" className="flex flex-col gap-1 text-destructive" data-testid="wizard-failure">
-      <p className="break-words text-sm">{failure.message}</p>
-      <p className="text-[13px] text-muted-foreground" data-testid="wizard-board-state">
+    <div role="alert" className="field-alert" data-testid="wizard-failure">
+      <p className="field-alert-message">{failure.message}</p>
+      <p className="field-hint" data-testid="wizard-board-state">
         {failure.boardState}
       </p>
     </div>
@@ -125,10 +110,10 @@ const ConfirmContext = React.createContext<{ picked: BoardId | null; pick: (b: B
 export function ConfirmBlock({ confirm }: { confirm: { why: "board" | "file"; boards: BoardId[] } }) {
   const { picked, pick } = React.useContext(ConfirmContext);
   return (
-    <fieldset className="flex flex-col gap-1" data-testid="wizard-confirm" data-why={confirm.why}>
+    <fieldset className="field-options" data-testid="wizard-confirm" data-why={confirm.why}>
       <legend className="sr-only">Which board is this?</legend>
       {confirm.boards.map((b) => (
-        <label key={b} className="flex items-center gap-2 text-sm">
+        <label key={b} className="field-option">
           <input type="radio" name="wizard-board" checked={picked === b} onChange={() => pick(b)} />
           {BOARD_NAME[b]}
         </label>
@@ -155,7 +140,7 @@ export function Actions({ actions, dispatch, picked, onFile }: { actions: Wizard
     void dispatch(id, arg);
   };
   return (
-    <div className="flex flex-wrap items-center gap-3" data-testid="wizard-actions">
+    <div className="field-actions" data-testid="wizard-actions">
       <input
         ref={fileRef}
         type="file"
@@ -173,6 +158,7 @@ export function Actions({ actions, dispatch, picked, onFile }: { actions: Wizard
           key={a.id + a.role}
           ref={a.role === "primary" ? primaryRef : undefined}
           variant={ROLE_VARIANT[a.role]}
+          className={`field-btn field-btn--${a.role}`}
           disabled={a.disabled || (a.id === "confirmBoard" && picked === null)}
           onClick={() => go(a.id)}
           data-testid={`wizard-action-${a.id}`}
@@ -191,18 +177,18 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "plan":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{s.title}</h2>
-          <p className="text-sm leading-[1.55] text-muted-foreground">{s.body}</p>
-          {s.note ? <p className="text-[13px] text-warning" data-testid="wizard-note">{s.note}</p> : null}
+          <h2 id="wizard-title" className="field-title">{s.title}</h2>
+          <p className="field-body">{s.body}</p>
+          {s.note ? <p className="field-note" data-testid="wizard-note">{s.note}</p> : null}
         </>
       );
     case "run":
-      return <h2 id="wizard-title" className="text-lg font-semibold">{s.title}</h2>;
+      return <h2 id="wizard-title" className="field-title">{s.title}</h2>;
     case "result":
       return (
         <>
-          <h2 id="wizard-title" className={`text-lg font-semibold ${s.tone === "warn" ? "text-warning" : ""}`}>{s.title}</h2>
-          <div className="flex flex-col gap-1 text-sm text-muted-foreground" data-testid="wizard-result-lines">
+          <h2 id="wizard-title" className={s.tone === "warn" ? "field-title field-title--warn" : "field-title"}>{s.title}</h2>
+          <div className="field-result" data-testid="wizard-result-lines">
             {s.lines.map((l) => (
               <p key={l}>{l}</p>
             ))}
@@ -212,41 +198,41 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "start":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.start}</h2>
-          <p className="text-sm text-muted-foreground"><strong className="font-medium text-foreground">{C.ACTION_LABEL.chooseBootsel}.</strong> {C.BODY.start.bootsel}</p>
-          <p className="text-sm text-muted-foreground"><strong className="font-medium text-foreground">{C.ACTION_LABEL.chooseRunning}.</strong> {C.BODY.start.running}</p>
-          {view.phase ? <p className="text-sm" data-testid="wizard-start-reason">{view.phase.text}</p> : null}
+          <h2 id="wizard-title" className="field-title">{C.TITLE.start}</h2>
+          <p className="field-body"><strong>{C.ACTION_LABEL.chooseBootsel}.</strong> {C.BODY.start.bootsel}</p>
+          <p className="field-body"><strong>{C.ACTION_LABEL.chooseRunning}.</strong> {C.BODY.start.running}</p>
+          {view.phase ? <p className="field-text" data-testid="wizard-start-reason">{view.phase.text}</p> : null}
         </>
       );
     case "finish":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.finish}</h2>
-          <p className="text-sm text-muted-foreground">{C.BODY.finish}</p>
+          <h2 id="wizard-title" className="field-title">{C.TITLE.finish}</h2>
+          <p className="field-body">{C.BODY.finish}</p>
         </>
       );
     case "unfinished":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.unfinished}</h2>
-          <p className="text-sm text-muted-foreground">{C.BODY.unfinished[s.stage]}</p>
+          <h2 id="wizard-title" className="field-title">{C.TITLE.unfinished}</h2>
+          <p className="field-body">{C.BODY.unfinished[s.stage]}</p>
         </>
       );
     case "fileReady":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.fileReady}</h2>
-          <p className="text-sm text-muted-foreground" data-testid="wizard-file-line">
+          <h2 id="wizard-title" className="field-title">{C.TITLE.fileReady}</h2>
+          <p className="field-body" data-testid="wizard-file-line">
             {s.name !== undefined && s.kb !== undefined ? (view.actions.some((a) => a.id === "fileStart") ? C.FILE.readyConnected(s.name, s.kb) : C.FILE.ready(s.name, s.kb)) : C.FILE.choose}
           </p>
-          {s.error ? <p role="alert" className="text-sm text-destructive" data-testid="wizard-file-error">{s.error}</p> : null}
+          {s.error ? <p role="alert" className="field-error" data-testid="wizard-file-error">{s.error}</p> : null}
         </>
       );
     case "unsupported":
       return (
         <>
-          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.unsupported}</h2>
-          <p className="text-sm text-muted-foreground">{C.BODY.unsupported}</p>
+          <h2 id="wizard-title" className="field-title">{C.TITLE.unsupported}</h2>
+          <p className="field-body">{C.BODY.unsupported}</p>
         </>
       );
     case "hidden":
@@ -261,8 +247,10 @@ export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dis
   if (view.screen.kind === "hidden") return null;
   return (
     <ConfirmContext.Provider value={ctx}>
+      {/* The house field: a fixed layer behind the wizard, so the page shell is untouched (W6). */}
+      <div className="field field-ground" aria-hidden="true" />
       <section
-        className="mx-auto flex max-w-[640px] flex-col gap-4 rounded-md border border-border bg-card p-4"
+        className="field field-wizard"
         aria-labelledby="wizard-title"
         aria-busy={view.busy}
         data-testid="update-wizard"

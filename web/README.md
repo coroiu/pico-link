@@ -19,6 +19,16 @@ npm run lint     # oxlint
 `vite.config.ts` sets `base: "./"` so the built `dist/` works from any static
 host path (a GitHub Pages project subpath, a plain file server, etc).
 
+## Fonts
+
+The update wizard (the `.field` scope in `src/index.css`) uses Geist and Geist
+Mono, self-hosted from `src/assets/fonts/` -- the variable woff2 files from the
+npm package `geist` 1.9.2, copied in rather than depended on. They are SIL Open
+Font License 1.1 (Copyright (c) 2023 Vercel, in collaboration with
+basement.studio): the licence text is `src/assets/fonts/OFL.txt`, shipped with
+the site as `public/LICENSE.geist`, and credited in the repo's `NOTICE`. The
+page loads nothing from a font host or any other third-party origin.
+
 ## No hardware needed
 
 The `Transport` interface (`src/transport/types.ts`) is the seam that makes
