@@ -7,6 +7,7 @@
 import type { EspRomLink } from "./client";
 
 export const REQ_STATUS = 0x01;
+export const REQ_SET_UI = 0x02;
 export const REQ_EXIT = 0x03;
 export const REQ_STRAPS = 0x10;
 export const REQ_ROM_CMD = 0x11;
@@ -20,6 +21,9 @@ export const STATUS_FLAG_HAS_ESP32 = 1 << 0;
 /** ROM_RESP: 4-byte header (state, err, len le16) and up to 160 bytes of decoded ROM packet. */
 export const ROM_RESP_MAX = 4 + 160;
 export const PRECHECK_MAX = 1024;
+
+/** SET_UI phase byte (firmware/src/esp_updater_logic.h PL_ESP_UPD_PHASE_*). WRITING suspends the idle timeout. */
+export const UI_PHASE = { ready: 0, checking: 1, writing: 2, verifying: 3, done: 4, failed: 5 } as const;
 
 export type StrapMode = "normal" | "download";
 
@@ -150,6 +154,15 @@ export class UpdaterLink implements EspRomLink {
       if (state === STATE_DONE) return body;
       if (err === ERR_ROM_STATUS && body.length > 0) return body; // parseReply turns it into the ROM's own error
       throw new UpdaterError(`The board refused ${what}: ${proxyName(err)}.`, err);
+    }
+  }
+
+  /** Drives the device's screen. Never throws: the screen is cosmetic. */
+  async setUi(phase: number, pct: number, text = 0): Promise<void> {
+    try {
+      await this.pipe.out(REQ_SET_UI, 0, new Uint8Array([phase, Math.max(0, Math.min(100, Math.round(pct))), text]));
+    } catch {
+      // cosmetic
     }
   }
 

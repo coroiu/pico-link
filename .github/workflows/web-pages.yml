@@ -3,7 +3,7 @@ name: web companion
 on:
   push:
     branches: [main]
-    paths: ["web/**", "fixtures/telemetry/**", "tools/fetch-firmware-release.py", ".github/workflows/web-pages.yml"]
+    paths: ["web/**", "fixtures/telemetry/**", "tools/fetch-firmware-release.py", "firmware/esp32-controller/approved.sha256", ".github/workflows/web-pages.yml"]
   pull_request:
     paths: ["web/**", "fixtures/telemetry/**"]
   workflow_dispatch:

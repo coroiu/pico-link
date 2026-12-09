@@ -17,8 +17,14 @@ import pathlib
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 
 MANIFEST = "firmware-manifest.json"
+# Hardware-checked ESP32 controller images (sha256sum format). The web page reads
+# the copy written beside the manifest as its own second gate (bead pico-link-zj1c.18).
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+APPROVED = ROOT / "firmware/esp32-controller/approved.sha256"
+APPROVED_COPY = "esp32-approved.sha256"
 # Firmware tags only: helper-v* releases share the repo (and hold "Latest").
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
@@ -40,6 +46,45 @@ def release_tags() -> list[str]:
 
 def has_manifest(tag: str) -> bool:
     return any(a["name"] == MANIFEST for a in json.loads(gh("view", tag, "--json", "assets"))["assets"])
+
+
+def approved_pairs(listing: str) -> set[tuple[str, str]]:
+    pairs = set()
+    for line in listing.splitlines():
+        parts = line.split()
+        if parts and not line.lstrip().startswith("#") and len(parts) == 2:
+            pairs.add((parts[0].lower(), parts[1].lstrip("*")))
+    return pairs
+
+
+def publish_esp32(manifest: dict, dest: pathlib.Path, download: Callable[[str], pathlib.Path], listing: str) -> bool:
+    """Keeps an `esp32` manifest entry, and copies its files into the site, only if
+    EVERY segment's (sha256, file) is in the approved list. Otherwise the entry is
+    removed from `manifest` and no ESP32 file is downloaded. Returns whether it was published.
+    The caller writes `manifest` back."""
+    pairs = approved_pairs(listing)
+    keep = True
+    for board in manifest["boards"].values():
+        entry = board.get("esp32")
+        if entry is None:
+            continue
+        segments = entry.get("segments") or []
+        ok = bool(segments) and all((str(s.get("sha256", "")).lower(), s.get("file")) in pairs for s in segments)
+        for s in segments:
+            if pathlib.Path(str(s.get("file"))).name != s.get("file"):
+                sys.exit(f"Bad file name in manifest: {s.get('file')!r}")
+        if not ok:
+            del board["esp32"]
+            print("ESP32 controller is not in approved.sha256; not published")
+            keep = False
+            continue
+        for s in segments:
+            data = download(s["file"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != s["sha256"].lower() or len(data) != s["size"]:
+                sys.exit(f"{s['file']} does not match the manifest")
+            print(f"ESP32 {s['file']} ({len(data)} bytes)")
+        (dest / APPROVED_COPY).write_text(listing)
+    return keep
 
 
 def main() -> None:
@@ -73,6 +118,9 @@ def main() -> None:
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             sys.exit(f"{name} does not match the manifest sha256")
         print(f"{tag}: {name} ({len(data)} bytes)")
+    # Unapproved ESP32 entries are stripped from the served manifest and their files never copied.
+    publish_esp32(manifest, dest, download, APPROVED.read_text())
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 if __name__ == "__main__":

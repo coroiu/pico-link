@@ -1,12 +1,14 @@
 // "Check controller" flow owner (bead pico-link-zj1c.17, design sec 4 and 8).
 // Pure of WebUSB: every hardware touch goes through `EspEnv`, so tests drive it
 // with `FakeUpdaterPipe` over `FakeEspRom`. Nothing here writes the ESP32.
+import { type ApprovedList, assertApproved } from "../update/esp/approved";
 import { EspRomClient } from "../update/esp/client";
+import { type EspProgress, flashController } from "../update/esp/flashController";
 import { type ControllerReport, compareController, identifyController } from "../update/esp/identify";
 import { EspImageError } from "../update/esp/image";
-import type { Esp32Entry } from "../update/esp/manifest";
+import { type Esp32Entry, type EspSegment, checkBaudPair } from "../update/esp/manifest";
 import { EspRomError } from "../update/esp/protocol";
-import { UpdaterError, type UpdaterLink } from "../update/esp/updaterLink";
+import { UI_PHASE, UpdaterError, type UpdaterLink } from "../update/esp/updaterLink";
 import { createStore } from "./store";
 import type { Store } from "./store";
 
@@ -26,6 +28,10 @@ export interface EspEnv {
   chooseUpdater(): Promise<USBDevice>;
   isUpdater(device: USBDevice): boolean;
   openUpdater(device: USBDevice): Promise<EspUpdaterSession>;
+  /** Downloads and checks the bundled segments (sha256 against the manifest). */
+  loadRelease(entry: Esp32Entry): Promise<EspSegment[]>;
+  /** The deployed approved-controller list (esp32-approved.sha256). Rejects if there is none. */
+  loadApproved(): Promise<ApprovedList>;
 }
 
 /** What the release offers for the board: the ESP32 entry and the board firmware's HCI baud. */
@@ -44,12 +50,16 @@ export type EspCheckState =
   /** `rebooting`: the board was told to leave updater mode and has not come back yet. */
   | { kind: "result"; report: ControllerReport; rebooting: boolean }
   
-  | { kind: "failed"; message: string; rebooting: boolean };
+  | { kind: "failed"; message: string; rebooting: boolean; retry?: boolean }
+  /** Write flow (bead pico-link-zj1c.18). `progress` is null until the board is open. */
+  | { kind: "updating"; progress: EspProgress | null }
+  | { kind: "updated"; written: string[]; skipped: string[]; rebooting: boolean };
 
 /** True while the board dropping off the bus is part of the flow: the "unplugged" overlay must stay out of the way. */
 export function expectsEspDisconnect(s: EspCheckState): boolean {
-  if (s.kind === "entering" || s.kind === "needAllow" || s.kind === "identifying") return true;
+  if (s.kind === "entering" || s.kind === "needAllow" || s.kind === "identifying" || s.kind === "updating") return true;
   if (s.kind === "result") return s.rebooting;
+  if (s.kind === "updated") return s.rebooting;
   if (s.kind === "failed") return s.rebooting;
   return false;
 }
@@ -58,6 +68,20 @@ export interface EspCheckOptions {
   /** Polls for the updater after ENTER. Tests use tiny values. */
   pollMs?: number;
   pollTries?: number;
+}
+
+/** What the write flow needs, loaded and checked BEFORE the board is restarted. */
+interface UpdatePlan {
+  entry: Esp32Entry;
+  segments: EspSegment[];
+  approved: ApprovedList;
+  rpHciBaud: number | undefined;
+}
+
+function screenPhase(p: EspProgress["phase"]): number {
+  if (p === "verifying") return UI_PHASE.verifying;
+  if (p === "erasing" || p === "writing") return UI_PHASE.writing;
+  return UI_PHASE.checking;
 }
 
 function describe(e: unknown): string {
@@ -70,6 +94,8 @@ export class EspController {
   private readonly env: EspEnv;
   private readonly bundled: () => BundledController;
   private readonly opts: EspCheckOptions;
+  /** Set while an update waits for the browser's permission click. */
+  private plan: UpdatePlan | null = null;
 
   constructor(env: EspEnv, bundled: () => BundledController, opts: EspCheckOptions = {}) {
     this.env = env;
@@ -78,6 +104,7 @@ export class EspController {
   }
 
   reset(): void {
+    this.plan = null;
     this.state.set({ kind: "idle" });
   }
 
@@ -86,8 +113,13 @@ export class EspController {
     const s = this.state.getSnapshot();
     if (s.kind === "result" && s.rebooting) this.state.set({ ...s, rebooting: false });
     else if (s.kind === "failed" && s.rebooting) this.state.set({ ...s, rebooting: false });
+    else if (s.kind === "updated" && s.rebooting) this.state.set({ ...s, rebooting: false });
     else if (s.kind === "entering" || s.kind === "needAllow" || s.kind === "identifying") {
+      this.plan = null;
       this.state.set({ kind: "failed", message: "The board restarted before the check finished.", rebooting: false });
+    } else if (s.kind === "updating") {
+      this.plan = null;
+      this.state.set({ kind: "failed", message: "The board restarted during the update. Check the controller again; the update can be repeated.", rebooting: false });
     }
   }
 
@@ -96,18 +128,66 @@ export class EspController {
     const dev = this.env.runningDevice();
     if (!dev) return this.state.set({ kind: "failed", message: "No board is connected.", rebooting: false });
     this.state.set({ kind: "entering" });
+    const found = await this.enterAndFind(dev);
+    if (found === "failed") return;
+    if (found) return this.run(found);
+    this.state.set({ kind: "needAllow" });
+  }
+
+  /** ENTER, then poll for the updater. "failed" = state already set; null = it needs a click. */
+  private async enterAndFind(dev: USBDevice): Promise<USBDevice | "failed" | null> {
     try {
       await this.env.enterUpdater(dev);
     } catch (e) {
-      return this.state.set({ kind: "failed", message: `The board did not enter the updater: ${describe(e)}`, rebooting: false });
+      this.plan = null;
+      this.state.set({ kind: "failed", message: `The board did not enter the updater: ${describe(e)}`, rebooting: false });
+      return "failed";
     }
     const tries = this.opts.pollTries ?? 40;
     const ms = this.opts.pollMs ?? 250;
     for (let i = 0; i < tries; i++) {
       const found = await this.env.findUpdater();
-      if (found) return this.run(found);
+      if (found) return found;
       await new Promise((r) => setTimeout(r, ms));
     }
+    return null;
+  }
+
+  /** True when this report offers an update: a bundled, baud-matching controller that differs from what is installed. */
+  canUpdate(report: ControllerReport, bundled: BundledController = this.bundled()): boolean {
+    return bundled.entry !== undefined && report.bundledProblem === undefined && report.verdict !== "current";
+  }
+
+  /**
+   * Writes the bundled controller. Everything that can fail without the board
+   * (download, sha256, the approved list, the baud pair) is done first, while the
+   * board is still running normally. If the board is already in updater mode (an
+   * earlier update was interrupted) it resumes there.
+   */
+  async update(): Promise<void> {
+    const { entry, rpHciBaud } = this.bundled();
+    if (!entry) return this.state.set({ kind: "failed", message: "This release has no controller update.", rebooting: false });
+    this.state.set({ kind: "entering" });
+    let plan: UpdatePlan;
+    try {
+      checkBaudPair(rpHciBaud, entry);
+      const [segments, approved] = await Promise.all([this.env.loadRelease(entry), this.env.loadApproved()]);
+      await assertApproved(segments, approved);
+      plan = { entry, segments, approved, rpHciBaud };
+    } catch (e) {
+      return this.state.set({ kind: "failed", message: `The controller update cannot be installed: ${describe(e)}`, rebooting: false });
+    }
+    this.plan = plan;
+    const waiting = await this.env.findUpdater();
+    if (waiting) return this.runUpdate(waiting, plan);
+    const dev = this.env.runningDevice();
+    if (!dev) {
+      this.plan = null;
+      return this.state.set({ kind: "failed", message: "No board is connected.", rebooting: false });
+    }
+    const found = await this.enterAndFind(dev);
+    if (found === "failed") return;
+    if (found) return this.runUpdate(found, plan);
     this.state.set({ kind: "needAllow" });
   }
 
@@ -122,7 +202,73 @@ export class EspController {
       }
     }
     if (!this.env.isUpdater(dev)) return this.state.set({ kind: "needAllow", error: "That is the running board, not the updater. Choose the entry named Pico Link ESP Updater." });
-    await this.run(dev);
+    if (this.plan) await this.runUpdate(dev, this.plan);
+    else await this.run(dev);
+  }
+
+  private async runUpdate(device: USBDevice, plan: UpdatePlan): Promise<void> {
+    this.plan = null;
+    this.state.set({ kind: "updating", progress: null });
+    let session: EspUpdaterSession | null = null;
+    let result: { written: string[]; skipped: string[] } | null = null;
+    let failure: string | null = null;
+    let strapsDownload = false;
+    // True once the first erase was issued: from then on the chip may hold a partial image.
+    let touched = false;
+    let lastPct = -1;
+    try {
+      session = await this.env.openUpdater(device);
+      const { link } = session;
+      const status = await link.status();
+      if (!status.hasEsp32) throw new UpdaterError("This board has no ESP32 controller to update.", 23);
+      strapsDownload = true;
+      await link.straps("download");
+      await link.setUi(UI_PHASE.checking, 0);
+      const onProgress = (p: EspProgress): void => {
+        if (p.phase === "erasing") touched = true;
+        this.state.set({ kind: "updating", progress: p });
+        const pct = p.total > 0 ? Math.floor((p.done / p.total) * 100) : 0;
+        // One SET_UI per percent (and per phase change) keeps the transfers well below the block rate.
+        const key = pct * 8 + screenPhase(p.phase);
+        if (key !== lastPct) {
+          lastPct = key;
+          void link.setUi(screenPhase(p.phase), pct);
+        }
+      };
+      const r = await flashController(new EspRomClient(link), plan.entry, plan.segments, { approved: plan.approved, rpHciBaud: plan.rpHciBaud, onProgress });
+      result = { written: r.written, skipped: r.skipped };
+      await link.setUi(UI_PHASE.done, 100);
+    } catch (e) {
+      failure = `The controller update failed: ${describe(e)}`;
+      if (session) await session.link.setUi(UI_PHASE.failed, Math.max(lastPct, 0) >> 3).catch(() => {});
+    }
+    if (!session) {
+      return this.state.set({ kind: "failed", message: `${failure ?? "The controller update failed."} The board stays in updater mode and returns to normal by itself after about two minutes.`, rebooting: true });
+    }
+    // A failure after the erase leaves the board in updater mode so the same page (or a reload) can finish the job.
+    if (failure && touched) {
+      try {
+        if (strapsDownload) await session.link.straps("normal");
+      } catch {
+        // the link may be gone; the board's own timeout handles the rest
+      }
+      await session.close().catch(() => {});
+      return this.state.set({ kind: "failed", message: `${failure} The controller may be half-written, so Bluetooth is down until an update completes. Keep the board connected and try again.`, rebooting: false, retry: true });
+    }
+    let stuck = false;
+    try {
+      if (strapsDownload) await session.link.straps("normal");
+    } catch (e) {
+      failure ??= `The controller update failed: ${describe(e)}`;
+    }
+    try {
+      await session.link.exit();
+    } catch {
+      stuck = true;
+    }
+    await session.close().catch(() => {});
+    if (result && !failure) this.state.set({ kind: "updated", written: result.written, skipped: result.skipped, rebooting: !stuck });
+    else this.state.set({ kind: "failed", message: `${failure ?? "The controller update failed."}${stuck ? " The board stays in updater mode and returns to normal by itself after about two minutes." : ""}`, rebooting: true });
   }
 
   private async run(device: USBDevice): Promise<void> {

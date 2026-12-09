@@ -2,13 +2,14 @@
 // and sec 5): a region whose MD5 already matches is skipped (which is also what
 // makes a resume cheap), the RP prechecks the app before ANY erase, and each
 // written region is verified by MD5 and retried twice.
+import { type ApprovedList, assertApproved } from "./approved";
 import { type EspRomClient, flashBlock } from "./client";
 import { APP_OFFSET, REGIONS, type SegmentKind } from "./image";
-import type { EspSegment } from "./manifest";
+import { type Esp32Entry, type EspSegment, checkBaudPair } from "./manifest";
 
 const SEGMENT_ATTEMPTS = 3;
 
-export type EspPhase = "connecting" | "comparing" | "writing" | "verifying";
+export type EspPhase = "connecting" | "comparing" | "erasing" | "writing" | "verifying";
 export interface EspProgress {
   phase: EspPhase;
   /** Bytes, over the segments that need writing (0/0 before that is known). */
@@ -26,6 +27,10 @@ export class EspVerifyError extends Error {
 }
 
 export interface FlashControllerOptions {
+  /** The approved list; without a listed image nothing is written. Required. */
+  approved: ApprovedList | undefined;
+  /** HCI baud of the board firmware this controller goes with (checkBaudPair). */
+  rpHciBaud: number | undefined;
   /** Write even when the MD5 already matches (first bench write, design sec 7). */
   force?: boolean;
   onProgress?: (p: EspProgress) => void;
@@ -36,9 +41,15 @@ export interface FlashControllerResult {
   skipped: SegmentKind[];
 }
 
-/** `segments` must come from `checkRelease`. Does not reset the ESP32. */
-export async function flashController(client: EspRomClient, segments: readonly EspSegment[], options: FlashControllerOptions = {}): Promise<FlashControllerResult> {
+/**
+ * `segments` must come from `checkRelease(entry, ...)`. Refuses, before the
+ * link is touched, an unapproved image or a baud pair that does not match the
+ * board firmware. Does not reset the ESP32.
+ */
+export async function flashController(client: EspRomClient, entry: Esp32Entry, segments: readonly EspSegment[], options: FlashControllerOptions): Promise<FlashControllerResult> {
   const progress = options.onProgress ?? (() => {});
+  await assertApproved(segments, options.approved);
+  checkBaudPair(options.rpHciBaud, entry);
   progress({ phase: "connecting", done: 0, total: 0 });
   await client.connect();
 
@@ -61,6 +72,7 @@ export async function flashController(client: EspRomClient, segments: readonly E
   for (const { seg, kind } of todo) {
     for (let attempt = 1; ; attempt++) {
       if (seg.offset === APP_OFFSET) await client.precheck(flashBlock(seg.data, 0));
+      progress({ phase: "erasing", done: before, total, segment: kind });
       const blocks = await client.flashBegin(seg.offset, seg.size);
       for (let seq = 0; seq < blocks; seq++) {
         const block = flashBlock(seg.data, seq);

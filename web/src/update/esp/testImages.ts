@@ -56,3 +56,8 @@ export async function makeRelease(app?: Uint8Array) {
   const json = { version: "pl-ctrl 1.1.0 b3000000 sco1", hci_baud: 3_000_000, sco: 1, idf: "v5.4", segments };
   return { files, json };
 }
+
+/** An approved list (sha256sum format) naming these segments, as the deployed esp32-approved.sha256 would. */
+export async function approvedText(segments: readonly { data: Uint8Array; file: string }[]): Promise<string> {
+  return (await Promise.all(segments.map(async (s) => `${await sha256Hex(s.data)}  ${s.file}`))).join("\n") + "\n";
+}
