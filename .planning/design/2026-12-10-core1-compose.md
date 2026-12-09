@@ -167,7 +167,7 @@ build keeps the literal `coverage` call).
 
 Same-session A/B, B0 protocol, medians of 15 frames (ms), board flashed in order
 main, OFF, ON-before-fix (merge commit a0d01715), ON-after-fix. Captures
-`/tmp` scratch, summarised here.
+`tools/compose-bench/device/captures/naq0fix-*-1.log` (main_rem, off_rem, on_old, on = fixed, stall, on_crc).
 
 | Scene | render main / OFF / ON-old / ON-fixed | compose main / OFF / ON-old / ON-fixed | blit main / OFF / ON-old / ON-fixed |
 |---|---|---|---|
