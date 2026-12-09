@@ -730,6 +730,12 @@ target_compile_definitions(pico_link PRIVATE
 # 565 path on a board that composes 18-bit. Debug builds only, because the
 # per-frame "rb:" line and RBENCH it is read with exist only under
 # PL_DEBUG_REMOTE.
+# ST7789 SPI mode 3 (CPOL=1, CPHA=1) instead of mode 0: removes the PL022's
+# inter-frame dead time. OFF until proven on a real panel (pico-link-dv01).
+option(PL_SPI_MODE3 "ST7789 blit in SPI mode 3 (pico-link-dv01; unproven on a panel)" OFF)
+if(PL_SPI_MODE3)
+    target_compile_definitions(pico_link PRIVATE PL_SPI_MODE3=1)
+endif()
 option(PL_DEBUG_FORCE_565 "Debug: force PL_BOARD_LCD_ART666 to 0 (needs PL_DEBUG_REMOTE=ON)" OFF)
 if(PL_DEBUG_FORCE_565)
     if(NOT PL_DEBUG_REMOTE)
