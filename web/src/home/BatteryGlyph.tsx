@@ -18,9 +18,9 @@ export function batteryLabel(pct: number): string {
 }
 
 const TIER_CLASS: Record<BatteryTier, string> = {
-  normal: "text-muted-foreground",
-  low: "text-warning",
-  critical: "text-destructive",
+  normal: "text-muted-foreground field-c-ink2",
+  low: "text-warning field-c-warn",
+  critical: "field-c-err",
 };
 
 /**

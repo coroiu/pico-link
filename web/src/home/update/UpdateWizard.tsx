@@ -247,8 +247,6 @@ export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dis
   if (view.screen.kind === "hidden") return null;
   return (
     <ConfirmContext.Provider value={ctx}>
-      {/* The house field: a fixed layer behind the wizard, so the page shell is untouched (W6). */}
-      <div className="field field-ground" aria-hidden="true" />
       <section
         className="field field-wizard"
         aria-labelledby="wizard-title"

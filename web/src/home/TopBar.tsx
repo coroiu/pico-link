@@ -44,12 +44,12 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
 
   return (
     <header
-      className="sticky top-0 z-10 flex h-13 items-center border-b border-border bg-card"
+      className="field field-bar sticky top-0 z-10 flex h-13 items-center"
       style={{ gap: tight ? 4 : compact ? 10 : 20, padding: tight ? "0 8px" : compact ? "0 12px" : "0 20px" }}
       data-testid="topbar"
     >
       {mic && narrow ? null : (
-        <div className="whitespace-nowrap font-bold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
+        <div className="whitespace-nowrap font-semibold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
           Pico Link
         </div>
       )}
@@ -61,7 +61,7 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
           onClick={() => onTabChange("home")}
           data-testid="tab-home"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
-          className={`h-full border-b-[3px] font-semibold disabled:cursor-default disabled:opacity-35 ${tab === "home" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
+          className={`h-full field-tab font-semibold disabled:cursor-default disabled:opacity-35`}
         >
           Home
         </button>
@@ -72,7 +72,7 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
           onClick={() => onTabChange("fx")}
           data-testid="tab-fx"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
-          className={`h-full border-b-[3px] font-semibold disabled:cursor-default disabled:opacity-35 ${tab === "fx" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
+          className={`h-full field-tab font-semibold disabled:cursor-default disabled:opacity-35`}
         >
           Effects
         </button>
@@ -84,14 +84,14 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
           onClick={() => onTabChange("settings")}
           data-testid="tab-settings"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px" }}
-          className={`flex h-full items-center border-b-[3px] disabled:cursor-default disabled:opacity-35 ${tab === "settings" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
+          className={`field-tab flex h-full items-center disabled:cursor-default disabled:opacity-35`}
         >
           <span className="relative inline-flex">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
           </svg>
-          {updateDot ? <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-accent" data-testid="settings-update-dot" aria-label="Update available" /> : null}
+          {updateDot ? <span className="field-update-dot absolute -right-1 -top-1 h-2 w-2 rounded-full" data-testid="settings-update-dot" aria-label="Update available" /> : null}
           </span>
         </button>
       </nav>
@@ -99,38 +99,38 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
       {tab !== "home" && connected && roomForMini ? mini : null}
       {!compact && !crowded ? (
         <span
-          className={`whitespace-nowrap rounded-full border border-border px-2.5 py-0.5 text-xs font-semibold ${connected ? "text-foreground" : "text-muted-foreground"}`}
+          className={`field-chip whitespace-nowrap font-semibold ${connected ? "" : "field-chip--off"}`}
           data-testid="usb-chip"
         >
           {usbLabel}
         </span>
       ) : null}
-      <div className="flex shrink-0 items-center font-bold" style={{ gap: tight ? 6 : compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
+      <div className="flex shrink-0 items-center font-semibold" style={{ gap: tight ? 6 : compact ? 8 : 14, fontSize: compact ? 13 : 15 }}>
         {mic ? (
           <span
             role="status"
             aria-label="Microphone live"
             data-testid="chrome-mic"
-            className="flex items-center gap-1 whitespace-nowrap rounded-full bg-destructive px-1.5 py-0.5 sm:px-2 text-xs font-bold text-destructive-foreground"
+            className="field-mic flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 sm:px-2 text-xs font-bold"
           >
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
             MIC
           </span>
         ) : null}
         <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />
-        <span className={`tabular-nums ${vol.warn ? "text-warning" : ""}`} data-testid="chrome-volume">
+        <span className={`tabular-nums ${vol.warn ? "field-c-warn" : ""}`} data-testid="chrome-volume">
           {vol.text}
         </span>
         <svg
           width={compact ? 11 : 14}
           height={compact ? 14 : 18}
           viewBox="0 0 14 18"
-          className={link ? "text-accent" : "text-muted-foreground"}
+          className={link ? "field-c-accent" : "field-c-ink4"}
           data-testid="chrome-bt"
         >
           <path d="M3 5l8 8-4 4V1l4 4-8 8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
         </svg>
-        <span className={`inline-block h-2.5 w-2.5 rounded-full ${link ? "bg-success" : "bg-muted-foreground"}`} data-testid="chrome-dot" />
+        <span className={`field-dot ${link ? "field-dot--on" : ""}`} data-testid="chrome-dot" />
       </div>
     </header>
   );
