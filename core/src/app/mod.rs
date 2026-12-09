@@ -1441,6 +1441,13 @@ impl App {
         self.volume_toast_clock.next_boundary(now)
     }
 
+    /// The reading to show in a navigator screen's status line: only while
+    /// the output is silenced (muted, or exactly 0%).
+    fn silenced_chrome(&self) -> Option<crate::render::VolumeChrome> {
+        let v = self.model.borrow().volume?;
+        (v.muted || v.percent() == 0).then_some(crate::render::VolumeChrome { percent: v.percent(), muted: v.muted })
+    }
+
     fn on_home_status_face(&self) -> bool {
         self.navigator.depth() == 1 && *self.home_face.borrow() == HomeFace::Status
     }
@@ -1496,7 +1503,7 @@ impl App {
     fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         self.update_backdrop(art.as_ref(), false);
         let now = Instant::from_micros(self.now_us);
-        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now));
+        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now)).with_silenced(self.silenced_chrome());
         self.navigator.sync_top(&ctx);
         let resolve = self.navigator_resolve();
         let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };

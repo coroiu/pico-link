@@ -449,7 +449,8 @@ impl Screen {
             title: title_text,
             crumb: trail.parent_title,
             readout: readout_text,
-            volume: contribution.as_ref().and_then(|c| c.volume),
+            // Home's forms carry their own volume (or none); the rest show it only while silenced.
+            volume: contribution.as_ref().and_then(|c| c.volume).or_else(|| ctx.silenced().filter(|_| link.is_none())),
             battery: contribution.as_ref().and_then(|c| c.battery),
             status,
             link,
