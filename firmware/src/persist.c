@@ -1638,6 +1638,13 @@ bool pl_persist_forget_device(const uint8_t addr[6]) {
     // for a slot that no longer represents any device.
     memset(&s_slots[(uint8_t)slot], 0, sizeof(s_slots[(uint8_t)slot]));
 
+    // pico-link-1ohg: drop the noted codec set too, or a re-pair before a
+    // fresh note_codecs would inherit the forgotten device's stale set.
+    pl_persist_noted_codecs_t *noted = (pl_persist_noted_codecs_t *)pl_persist_noted_find(addr);
+    if (noted != NULL) {
+        memset(noted, 0, sizeof(*noted));
+    }
+
     // S18: forgetting removes the link key too -- a PL:D record without its
     // key is a row that says "Paired" but can't connect without re-pairing.
     // Shares the same btstack_tlv_flash_bank instance as our own PL:* tags
