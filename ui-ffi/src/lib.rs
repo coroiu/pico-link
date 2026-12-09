@@ -3066,8 +3066,9 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // that half is deferred. A host-sourced or muted/zero reading
             // does neither: section 5.4 outranks 5.3, and a host event is
             // never evidence of a human at the device (section 5.2).
-            if ui.idle.in_view() && ui.app.volume_keeps_idle_view(volume.source) {
-                // The report of an in-view step: the view's bar shows it.
+            if ui.idle.in_view() && ui.app.volume_keeps_idle_view() {
+                // Any reading in the view (D4, D4b): the bar or the toast
+                // shows it in place; the view is lit, so no floor is needed.
             } else if volume.wakes_idle() {
                 ui.idle.on_input();
                 ui.volume_wake_since_last_tick = true;
@@ -5770,20 +5771,21 @@ mod tests {
     }
 
     #[test]
-    fn the_first_knob_detent_over_the_idle_view_changes_volume_and_wakes() {
+    fn d3_a_knob_detent_over_the_bar_off_idle_view_changes_volume_in_place() {
         let ui = new_ui();
         unsafe {
             pl_ui_tick(ui, 0);
             np_start_playing(ui);
             run_until(ui, 0, 31);
-            assert!((*ui).app.idle_view_active());
+            assert!((*ui).app.idle_view_active() && !(*ui).app.now_playing_settings().status_bar);
             while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            let backlight = pl_ui_backlight_permille(ui);
             let ccw = [PlIntent { tag: PlIntentTag::KnobCcw as u32, jump_by: 0 }];
             pl_ui_input(ui, ccw.as_ptr(), ccw.len());
             assert_eq!(poll_volume_step(ui), Some(-1));
             pl_ui_tick(ui, 31 * SEC + 1);
-            assert!(!(*ui).app.idle_view_active());
-            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "the view stays");
+            assert_eq!(pl_ui_backlight_permille(ui), backlight);
             pl_ui_destroy(ui);
         }
     }
@@ -5855,14 +5857,106 @@ mod tests {
         }
     }
 
-    #[test]
-    fn with_the_status_bar_a_headphone_volume_change_still_wakes() {
-        let ui = np_view_with_status_bar();
-        report_volume(ui, 80, PlVolumeSource::Sink);
+    /// A playing idle view with the STATUS BAR off or on, one volume reading
+    /// already known (so the next change can toast) and the first frame drawn.
+    fn np_view_settled(status_bar: bool) -> *mut PlUi {
+        let ui = new_ui();
         unsafe {
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar, ..Default::default() });
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view());
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            report_volume(ui, 64, PlVolumeSource::Host); // the first reading never toasts
             pl_ui_tick(ui, 31 * SEC + 1);
-            assert!(!(*ui).app.idle_view_active());
+            let _ = render_rows(ui);
+            let _ = render_rows(ui);
+        }
+        ui
+    }
+
+    fn report_silenced(ui: *mut PlUi, level: u8, muted: bool, source: PlVolumeSource) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: u8::from(muted), source: source as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    #[test]
+    fn d3_a_knob_step_in_the_bar_off_view_is_applied_reported_and_toasted_in_place() {
+        let ui = np_view_settled(false);
+        unsafe {
+            input(ui, &[PlIntentTag::KnobCw]);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            report_volume(ui, 66, PlVolumeSource::Device); // the platform's echo
+            pl_ui_tick(ui, 31 * SEC + 2);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "the view stays");
+            assert_eq!(render_rows(ui), 24, "the toast strip, and only the strip");
             pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn d4_a_headphone_dial_change_stays_in_the_view_bar_on_or_off() {
+        for bar in [false, true] {
+            let ui = np_view_settled(bar);
+            unsafe {
+                let backlight = pl_ui_backlight_permille(ui);
+                report_volume(ui, 80, PlVolumeSource::Sink);
+                assert!((*ui).idle.in_view(), "bar {bar}: the event itself must not leave the view");
+                pl_ui_tick(ui, 31 * SEC + 2);
+                assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "bar {bar}");
+                assert_eq!(pl_ui_backlight_permille(ui), backlight, "bar {bar}");
+                if !bar {
+                    assert_eq!(render_rows(ui), 24, "the toast strip");
+                }
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn d4b_a_mute_or_zero_reading_from_any_source_stays_in_the_view() {
+        for bar in [false, true] {
+            for source in [PlVolumeSource::Host, PlVolumeSource::Sink, PlVolumeSource::Device] {
+                for (level, muted) in [(64, true), (0, false), (0, true)] {
+                    let ui = np_view_settled(bar);
+                    unsafe {
+                        let backlight = pl_ui_backlight_permille(ui);
+                        report_silenced(ui, level, muted, source);
+                        let what = format!("bar {bar} level {level} muted {muted}");
+                        // Before any tick: the next tick would re-enter the view on its own and hide a wake.
+                        assert!((*ui).idle.in_view(), "{what}: the event itself must not leave the view");
+                        pl_ui_tick(ui, 31 * SEC + 2);
+                        assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "{what}");
+                        if !bar {
+                            let (rows, inside) = toast_rows(ui);
+                            assert!(rows > 0 && inside, "{what}: the amber toast strip draws, rows {rows}");
+                        }
+                        pl_ui_tick(ui, 33 * SEC);
+                        assert!((*ui).idle.in_view(), "{what}: still in the view after the floor tick");
+                        assert_eq!(pl_ui_backlight_permille(ui), backlight, "{what}");
+                        pl_ui_destroy(ui);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_screensaver_dim_or_off_panel_still_wakes_on_a_knob_detent_and_applies_it() {
+        use pico_link_core::power::ScreensaverMode;
+        for (mode, power) in [(ScreensaverMode::Dim, PlDisplayPower::Dim), (ScreensaverMode::Off, PlDisplayPower::Off)] {
+            let ui = asleep_ui(mode);
+            assert!(unsafe { pl_ui_display_power(ui) } == power, "sanity");
+            assert!(!unsafe { (*ui).idle.in_view() });
+            input(ui, &[PlIntentTag::KnobCw]);
+            assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+            assert_eq!(poll_volume_step(ui), Some(1), "the first detent is never lost");
+            unsafe { pl_ui_destroy(ui) };
         }
     }
 

@@ -1336,6 +1336,90 @@ mod tests {
         assert!(!runner.idle.in_view());
     }
 
+    /// A Runner already in the playing idle view, bar as given.
+    fn runner_in_view(status_bar: bool) -> (StubPlatform, App, Runner, Instant) {
+        let platform = StubPlatform {
+            display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+            input: QueuedInput(Vec::new()),
+            clock: StubClock,
+            storage: StubStorage,
+            power: RecordingPower::new(false),
+        };
+        let mut app = App::new(240, 240);
+        app.set_now_playing_settings(crate::np_settings::NowPlayingSettings { status_bar, ..Default::default() });
+        app.on_volume_changed(64, false, crate::app::VolumeSource::Host);
+        let t0 = Instant::from_micros(0);
+        let mut runner = Runner::new(t0, None, None);
+        runner.idle.configure_view(Some(Duration::from_secs(30)), 250);
+        runner.idle.set_playback(t0, ViewPlayback::Playing);
+        let mut platform = platform;
+        runner.step(&mut platform, &mut app, t0);
+        let later = t0 + Duration::from_secs(30);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        app.set_idle_view(true);
+        (platform, app, runner, later)
+    }
+
+    #[test]
+    fn d3_a_knob_detent_in_the_bar_off_view_does_not_wake_the_runner() {
+        let (mut platform, mut app, mut runner, later) = runner_in_view(false);
+        platform.input.0.push(vec![NavIntent::KnobCw]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view(), "the view stays");
+        assert_eq!(app.take_volume_step(), Some(1), "the step is applied, not dropped");
+        assert_eq!(runner.idle.display_power(), DisplayPower::Dim, "still the view's level");
+
+        platform.input.0.push(vec![NavIntent::Select]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(!runner.idle.in_view(), "any other input still wakes");
+    }
+
+    /// The emulator loop has no volume-event idle handling at all: an event
+    /// goes to `App` and never touches `IdlePolicy` (the firmware's
+    /// `pl_ui_event` does, and D4/D4b are tested there). Pin that the view
+    /// survives every reading, so the two paths agree.
+    #[test]
+    fn d4_d4b_every_volume_reading_leaves_the_runner_in_the_view() {
+        use crate::app::VolumeSource::{Device, Host, Sink};
+        for bar in [false, true] {
+            for source in [Host, Sink, Device] {
+                for (level, muted) in [(80, false), (64, true), (0, false)] {
+                    let (mut platform, mut app, mut runner, later) = runner_in_view(bar);
+                    app.on_volume_changed(level, muted, source);
+                    runner.step(&mut platform, &mut app, later + Duration::from_secs(1));
+                    assert!(runner.idle.in_view(), "bar {bar} {source:?} {level} {muted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dimmed_or_blanked_screensaver_still_wakes_on_a_knob_detent_in_the_runner() {
+        for mode in [crate::power::ScreensaverMode::Dim, crate::power::ScreensaverMode::Off] {
+            let mut platform = StubPlatform {
+                display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+                input: QueuedInput(Vec::new()),
+                clock: StubClock,
+                storage: StubStorage,
+                power: RecordingPower::new(false),
+            };
+            let mut app = App::new(240, 240);
+            let t0 = Instant::from_micros(0);
+            let mut runner = Runner::new(t0, Some(Duration::from_secs(10)), None);
+            runner.idle.configure(Some(Duration::from_secs(10)), None, mode);
+            runner.step(&mut platform, &mut app, t0);
+            let asleep = t0 + Duration::from_secs(11);
+            runner.step(&mut platform, &mut app, asleep);
+            assert!(!runner.idle.in_view());
+            assert_ne!(runner.idle.display_power(), DisplayPower::On, "sanity: {mode:?} asleep");
+            platform.input.0.push(vec![NavIntent::KnobCw]);
+            runner.step(&mut platform, &mut app, asleep);
+            assert_eq!(runner.idle.display_power(), DisplayPower::On, "{mode:?}");
+            assert_eq!(app.take_volume_step(), Some(1), "{mode:?}: the first detent is never lost");
+        }
+    }
+
     #[test]
     fn run_stops_when_should_continue_returns_false() {
         let flush_count = Rc::new(RefCell::new(0));

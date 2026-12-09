@@ -263,7 +263,7 @@ fn switching_the_bar_repaints_every_layout() {
 }
 
 #[test]
-fn view_volume_input_takes_only_volume_batches_with_the_bar_on() {
+fn view_volume_input_takes_only_volume_batches() {
     use NavIntent::{Back, Down, KnobCcw, KnobCw, Left, Right, Select, ShortcutX, ShortcutY, Up};
     for look in LOOKS {
         let mut on = view(240, look, true, false);
@@ -278,9 +278,11 @@ fn view_volume_input_takes_only_volume_batches_with_the_bar_on() {
         assert!(!on.view_volume_input(&[]));
         assert_eq!(on.take_volume_step(), None);
 
+        // D3: the bar being Off no longer matters; the knob steps in place.
         let mut off = view(240, look, false, false);
-        assert!(!off.view_volume_input(&[KnobCw]));
-        assert_eq!(off.take_volume_step(), None);
+        assert!(off.view_volume_input(&[KnobCw]));
+        assert_eq!(off.take_volume_step(), Some(1));
+        assert!(!off.view_volume_input(&[Select]), "{look:?}: other input still wakes");
 
         on.set_idle_view(false);
         assert!(!on.view_volume_input(&[KnobCw]), "outside the view");

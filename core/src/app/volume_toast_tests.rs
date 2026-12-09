@@ -265,3 +265,17 @@ fn a_same_percent_step_in_the_album_view_damages_nothing() {
         assert_eq!(damage_rows(&mut app), 0, "{look:?}: a raw step that draws the same thing");
     }
 }
+
+#[test]
+fn d3_d4b_in_the_bar_off_view_a_knob_step_and_a_mute_both_toast_and_the_knob_is_consumed() {
+    for look in [Look::Cover, Look::Split, Look::Text] {
+        let mut app = view(240, look, false, false);
+        app.tick(10 * MS);
+        assert!(app.view_volume_input(&[NavIntent::KnobCw]), "{look:?}");
+        app.on_volume_changed(80, false, VolumeSource::Device); // 63 %: the platform's echo
+        assert!(matches!(app.volume_toast(at(10)).map(|t| t.body), Some(ToastBody::Level { .. })), "{look:?}");
+        app.tick(5_000 * MS);
+        app.on_volume_changed(80, true, VolumeSource::Sink);
+        assert_eq!(app.volume_toast(at(5_000)).map(|t| t.body), Some(ToastBody::Words("MUTED ON THE HEADPHONES")), "{look:?}");
+    }
+}
