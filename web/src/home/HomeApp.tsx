@@ -23,7 +23,7 @@ import { selectEnvScreen } from "./envState";
 import { expectsDisconnect, UpdateController } from "../session/updateController";
 import { EspController, expectsEspDisconnect } from "../session/espController";
 import { webUsbEspEnv } from "../update/webusbEsp";
-import { INFO_FEATURE_ESP_UPDATER } from "../proto/info";
+import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER } from "../proto/info";
 import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
 import { ControllerCard } from "./settings/ControllerCard";
@@ -330,6 +330,7 @@ export function HomeApp() {
   const boardCtx: BoardContext = {
     connected: status.phase === "ready",
     espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
+    board: boardKindFromFeatures(status.info?.features),
     version: status.info?.version,
   };
   const boardCtxRef = React.useRef(boardCtx);

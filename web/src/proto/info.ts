@@ -37,6 +37,18 @@ export const INFO_FEATURE_VOICE = 1 << 0;
 /** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
 
+/**
+ * What GET_INFO says about the board's identity. There is no board id on the wire; the only evidence is
+ * `features` (info_ver 4, firmware v0.8.0+). Every firmware since then sets VOICE on the custom board only
+ * (`PL_BOARD_HAS_CYW43 ? 0 : VOICE`), and ESP_UPDATER (v0.10.0+) likewise. So VOICE or ESP_UPDATER = custom;
+ * a features word with neither = a CYW43 board (Pimoroni); no features word (firmware before v0.8.0) = unknown.
+ */
+export type BoardKind = "custom" | "other" | "unknown";
+export function boardKindFromFeatures(features: number | undefined): BoardKind {
+  if (features === undefined) return "unknown";
+  return (features & (INFO_FEATURE_VOICE | INFO_FEATURE_ESP_UPDATER)) !== 0 ? "custom" : "other";
+}
+
 /** The v2 op_mask's bit-per-HOST_OP contract (design section 8: "bit N = op N"). */
 export function opMaskSupports(opMask: number, op: number): boolean {
   return (opMask & (1 << op)) !== 0;

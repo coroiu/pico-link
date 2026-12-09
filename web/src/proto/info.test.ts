@@ -18,3 +18,13 @@ describe("decodeDeviceInfo / encodeDeviceInfoForTest round-trip", () => {
     expect(decodeDeviceInfo(encoded)!.version.length).toBe(32);
   });
 });
+
+describe("boardKindFromFeatures", () => {
+  it("classifies by the features word", async () => {
+    const m = await import("./info");
+    expect(m.boardKindFromFeatures(undefined)).toBe("unknown");
+    expect(m.boardKindFromFeatures(0)).toBe("other");
+    expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE)).toBe("custom");
+    expect(m.boardKindFromFeatures(m.INFO_FEATURE_ESP_UPDATER | m.INFO_FEATURE_VOICE)).toBe("custom");
+  });
+});

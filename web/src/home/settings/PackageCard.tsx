@@ -19,7 +19,7 @@ export function PackageCard({ controller, ctx, release, supported }: { controlle
       </h3>
       <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
         <p>{C.intro}</p>
-        <p data-testid="package-plan">{ctx.espSupported ? C.plan.two : C.plan.one}</p>
+        <p data-testid="package-plan">{ctx.espSupported ? C.plan.two : ctx.board === "other" ? C.plan.one : ctx.board === "custom" ? C.plan.oldCustom : C.plan.unknown}</p>
         <p className="text-[13px] text-(--text-3)">{C.kept}</p>
       </div>
       <div className="mt-3 flex flex-col gap-3 text-sm">

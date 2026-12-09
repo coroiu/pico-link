@@ -7,6 +7,8 @@ export const PACKAGE_COPY = {
   plan: {
     two: "Step 1: the main firmware (the board restarts). Step 2: the Bluetooth controller chip (skipped if it is already up to date). Audio and Bluetooth are down while this runs, about two minutes in all.",
     one: "This board has no separate Bluetooth chip, so only the main firmware is updated.",
+    oldCustom: "This board has a separate Bluetooth chip, but the firmware on it is too old to update it. Step 1: the main firmware (the board restarts). Then the Bluetooth controller chip is updated as step 2 automatically, if this release offers one.",
+    unknown: "This firmware cannot update the Bluetooth chip. If your board has one, update the main firmware first, then run this again. If it has none, only the main firmware is updated.",
   },
   kept: "Your pairings, presets and settings are kept.",
   keep: "Keep the board plugged in and this page open until it says it is finished.",
