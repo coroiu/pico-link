@@ -989,3 +989,53 @@ fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
         assert!(seen.contains(&phase), "the script never painted {phase:?}");
     }
 }
+
+// ---- Test N / R for D5 (T7): the amber MUTE / 0 in a navigator status line.
+
+#[test]
+fn a_silenced_status_line_damages_only_the_strip_and_restores_exactly() {
+    for page in [Page::Devices, Page::Menu, Page::Settings] {
+        for width in [240, 320] {
+            for art666 in [false, true] {
+                for (level, muted) in [(0u8, true), (0, false)] {
+                    let name = format!("{page:?} {width} art666 {art666} level {level} muted {muted}");
+                    let mut app = toast_app_on(page, width, true, art666);
+                    app.on_volume_changed(64, false, VolumeSource::Host);
+                    app.tick(1_000);
+                    app.render();
+                    let audible = app.framebuffer_raw().to_vec();
+                    let mut changed = false;
+                    // Silence it, ride out the toast, then restore the level.
+                    for (ms, vol) in [(100u64, Some((level, muted))), (140, None), (180, None), (800, None), (4_000, None), (4_040, None), (4_100, None), (4_200, Some((64, false))), (4_240, None), (8_000, None), (8_040, None), (8_100, None)] {
+                        app.tick(ms * 1000);
+                        if let Some((l, m)) = vol {
+                            app.on_volume_changed(l, m, VolumeSource::Host);
+                        }
+                        let damage = app.render().damage;
+                        assert!(damage.rects().iter().all(|r| r.top_left.y + r.size.height as i32 <= 24), "{name} at {ms}: below the strip");
+                        let partial = app.framebuffer_raw().to_vec();
+                        app.mark_dirty();
+                        app.render();
+                        assert!(partial == app.framebuffer_raw(), "{name} at {ms}: incremental differs from a full repaint");
+                        if ms == 4_100 {
+                            // The toast is gone; the line shows the indicator.
+                            assert!(app.volume_toast(Instant::from_micros(ms * 1000)).is_none(), "{name}: toast still live");
+                            assert!(partial != audible, "{name}: nothing marks the silenced line");
+                            changed = true;
+                            // Restore equals an app that was silenced from the start.
+                            let mut never = toast_app_on(page, width, true, art666);
+                            never.on_volume_changed(level, muted, VolumeSource::Host);
+                            never.tick(ms * 1000);
+                            never.render();
+                            assert!(never.framebuffer_raw() == &partial[..], "{name}: restore differs from a never-toasted silenced app");
+                        }
+                        if ms == 8_100 {
+                            assert!(partial == audible, "{name}: unmuting leaves a trace");
+                        }
+                    }
+                    assert!(changed);
+                }
+            }
+        }
+    }
+}
