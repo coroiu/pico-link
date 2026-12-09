@@ -752,12 +752,29 @@ fn toast_script() -> Vec<(u64, Beat)> {
     ]
 }
 
-fn toast_app(width: u32, field: bool, art666: bool) -> App {
+/// Where a navigator toast test stands: the Devices list, Home's menu face,
+/// or a Settings page (the same strip over different content).
+#[derive(Clone, Copy, Debug)]
+enum Page {
+    Devices,
+    Menu,
+    Settings,
+}
+
+fn toast_app_on(page: Page, width: u32, field: bool, art666: bool) -> App {
     let mut app = App::new(width, 240);
     app.set_field_ground(field);
     app.set_panel_art666(art666);
-    open_devices(&mut app);
+    match page {
+        Page::Devices => open_devices(&mut app),
+        Page::Menu => app.handle_input(vec![NavIntent::ShortcutY]),
+        Page::Settings => app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]),
+    }
     app
+}
+
+fn toast_app(width: u32, field: bool, art666: bool) -> App {
+    toast_app_on(Page::Devices, width, field, art666)
 }
 
 fn apply_beat(app: &mut App, beat: Beat, with_volume: bool) {
@@ -772,13 +789,14 @@ fn apply_beat(app: &mut App, beat: Beat, with_volume: bool) {
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates
 #[test]
 fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
+  for page in [Page::Devices, Page::Menu, Page::Settings] {
     let script = toast_script();
     let mut toast_frames = 0;
     for width in [240, 320] {
         for field in [true, false] {
             for art666 in [false, true] {
-                let name = format!("{width} field {field} art666 {art666}");
-                let mut app = toast_app(width, field, art666);
+                let name = format!("{page:?} {width} field {field} art666 {art666}");
+                let mut app = toast_app_on(page, width, field, art666);
                 // The first reading, before the script: it never toasts.
                 app.on_volume_changed(64, false, VolumeSource::Host);
                 let size = (app.framebuffer.width() * app.framebuffer.height()) as usize;
@@ -814,7 +832,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                 assert!(!app.volume_toast(Instant::from_micros(3_200_000)).is_some(), "{name}: the toast is over");
 
                 // C never had a toast: the final volume was its first reading.
-                let mut never = toast_app(width, field, art666);
+                let mut never = toast_app_on(page, width, field, art666);
                 never.on_volume_changed(115, false, VolumeSource::Host);
                 never.tick(1_000);
                 never.render();
@@ -832,4 +850,123 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
     }
     // 2 widths x 2 grounds x 2 paths x the beats with a live toast.
     assert!(toast_frames >= 8 * 7, "only {toast_frames} toast frames ran");
+  }
+}
+
+// ---- Test R on the album surfaces (T3): Cover over bright and dark art,
+// Split with and without art, Text. The strip is the toast's own region and the
+// art under it must come back exactly.
+
+use super::idle_bar_tests::{view, Look};
+
+/// A banded image of the size the view wants (a lit top edge, so the strip
+/// area holds real art), bright or dark.
+#[allow(clippy::cast_possible_truncation)] // 8-bit colour from small coordinates
+fn album_art_of(app: &App, dark: bool) -> Option<(Vec<u8>, u16, u16)> {
+    let want = app.idle_art_wanted()?;
+    let (w, h) = (usize::from(want.w), usize::from(want.h));
+    let base: u8 = if dark { 18 } else { 200 };
+    let px = (0..w * h).flat_map(|i| [base + ((i % w) * 40 / w) as u8, base + ((i / w) * 40 / h) as u8, base + (((i % w) / 8 + (i / w) / 8) % 2 * 12) as u8]).collect();
+    Some((px, want.w, want.h))
+}
+
+fn render_album<'a>(app: &'a mut App, art: Option<&(Vec<u8>, u16, u16)>) -> crate::app::RenderOutput<'a> {
+    let art = art.map(|(px, w, h)| IdleArt { pixels: ArtPixels::Rgb888(px), w: *w, h: *h, generation: 1 });
+    app.render_with_art(art)
+}
+
+fn album_app(width: u32, look: Look, with_art: bool, field: bool, art666: bool) -> App {
+    let mut app = view(width, look, false, false);
+    if look != Look::Text && !with_art {
+        app.set_np_art_capable(false);
+    }
+    app.set_field_ground(field);
+    app.set_panel_art666(art666);
+    app
+}
+
+/// [`blit`] for an idle frame that was rendered with `art`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates and test colours
+fn blit_art(app: &App, art: Option<&(Vec<u8>, u16, u16)>, glass: &mut [u8], top: usize, rows: usize) {
+    let width = app.framebuffer.width() as usize;
+    let out = &mut glass[top * width * 3..(top + rows) * width * 3];
+    if let Some((first, count)) = app.composed_rows() {
+        assert!(first as usize <= top && top + rows <= (first + count) as usize);
+        let art = art.map(|(px, w, h)| IdleArt { pixels: ArtPixels::Rgb888(px), w: *w, h: *h, generation: 1 });
+        assert_eq!(app.compose_rows666(art, top as u32, rows as u32, out), out.len());
+    } else {
+        blit(app, glass, top, rows);
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates
+#[test]
+fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
+    let script = toast_script();
+    let mut toast_frames = 0;
+    // (name, look, art supplied, dark art)
+    let surfaces = [
+        ("cover bright", Look::Cover, true, false),
+        ("cover dark", Look::Cover, true, true),
+        ("split art", Look::Split, true, false),
+        ("split no art", Look::Split, false, false),
+        ("text", Look::Text, false, false),
+    ];
+    for width in [240, 320] {
+        for field in [true, false] {
+            for art666 in [false, true] {
+                for (surface, look, with_art, dark) in surfaces {
+                    let name = format!("{surface} {width} field {field} art666 {art666}");
+                    let mut app = album_app(width, look, with_art, field, art666);
+                    let art = if with_art { album_art_of(&app, dark) } else { None };
+                    assert_eq!(art.is_some(), with_art, "{name}: fixture");
+                    let size = (app.framebuffer.width() * app.framebuffer.height()) as usize;
+                    let rows = app.framebuffer.height() as usize;
+                    let mut glass = vec![0u8; size * 3];
+                    app.tick(1_000);
+                    for band in render_album(&mut app, art.as_ref()).damage.rects() {
+                        blit_art(&app, art.as_ref(), &mut glass, band.top_left.y as usize, band.size.height as usize);
+                    }
+                    for (index, &(ms, beat)) in script.iter().enumerate() {
+                        app.tick(ms * 1000);
+                        apply_beat(&mut app, beat, true);
+                        let live = app.volume_toast(Instant::from_micros(ms * 1000)).is_some();
+                        toast_frames += usize::from(live);
+                        let damage = render_album(&mut app, art.as_ref()).damage;
+                        for band in damage.rects() {
+                            blit_art(&app, art.as_ref(), &mut glass, band.top_left.y as usize, band.size.height as usize);
+                        }
+                        let partial = app.framebuffer_raw().to_vec();
+                        if art666 && (field || with_art) {
+                            check_keys(&app, &name);
+                        } else {
+                            assert!(!partial.iter().any(|&v| is_key(v)), "{name}, beat {index}: a key in a frame that is not composed");
+                        }
+                        app.mark_dirty();
+                        render_album(&mut app, art.as_ref());
+                        assert!(partial == app.framebuffer_raw(), "{name}, beat {index}: framebuffer differs from a full repaint");
+                        let mut full = vec![0u8; size * 3];
+                        blit_art(&app, art.as_ref(), &mut full, 0, rows);
+                        assert!(glass == full, "{name}, beat {index}: glass differs from a full repaint");
+                    }
+                    assert!(app.volume_toast(Instant::from_micros(3_200_000)).is_none(), "{name}: the toast is over");
+
+                    // C never had a toast: the final volume was its first reading.
+                    let mut never = album_app(width, look, with_art, field, art666);
+                    never.on_volume_changed(90, false, VolumeSource::Host);
+                    never.tick(1_000);
+                    render_album(&mut never, art.as_ref());
+                    for &(ms, beat) in &script {
+                        never.tick(ms * 1000);
+                        apply_beat(&mut never, beat, false);
+                        render_album(&mut never, art.as_ref());
+                    }
+                    let mut want = vec![0u8; size * 3];
+                    blit_art(&never, art.as_ref(), &mut want, 0, rows);
+                    assert!(glass == want, "{name}: the restore frame differs from an app that never had a toast");
+                }
+            }
+        }
+    }
+    assert!(toast_frames >= 5 * 8 * 7, "only {toast_frames} toast frames ran");
 }

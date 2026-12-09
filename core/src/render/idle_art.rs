@@ -263,6 +263,13 @@ impl IdleViewContent {
         if let Some(bar) = &self.bar {
             bar.draw(c, w);
         }
+        // Last: the pill is opaque over whatever the layout drew under it.
+        if let Some(toast) = &self.toast {
+            let strip = super::idle_bar::bar_rect(w);
+            if self.bar.is_none() && c.needs(strip) {
+                super::volume_toast::draw_toast(c, strip, toast, self.mic_live);
+            }
+        }
     }
 
     fn draw_cover(&self, c: &mut Canvas<'_>, w: u32, has_art: bool) {
