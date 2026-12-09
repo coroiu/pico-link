@@ -334,7 +334,10 @@ pub enum NpAction {
     None,
     OpenRx { xfer_id: u16, total_len: u32 },
     AbortRx,
-    ArtCommitted { xfer_id: u16, w: u16, h: u16, format: ArtFormat, len: u32 },
+    ArtCommitted { xfer_id: u16, w: u16, h: u16, format: ArtFormat, len: u32, hash: u32 },
+    /// ART_END carried exactly the pixels already shown for this track: the
+    /// receive buffer is NOT swapped in and nothing repaints (bead ytto).
+    ArtUnchanged { xfer_id: u16, hash: u32 },
 }
 
 /// The one art size the active style wants (protocol sec 4, `art_w`/`art_h`).
@@ -370,6 +373,29 @@ struct Rx {
     total_len: u32,
     chunks_total: u16,
     bitmap: [u32; ART_BITMAP_WORDS],
+    /// FNV-1a of each accepted chunk's bytes, by index (a re-sent chunk
+    /// overwrites), folded by [`fold_chunk_hashes`] at ART_END.
+    chunk_hash: [u32; MAX_ART_CHUNKS],
+}
+
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
+
+fn fnv1a(mut h: u32, bytes: &[u8]) -> u32 {
+    for &b in bytes {
+        h = (h ^ u32::from(b)).wrapping_mul(FNV_PRIME);
+    }
+    h
+}
+
+/// Content hash of a whole image from its per-chunk hashes, independent of
+/// the order the chunks arrived in, and of the total length.
+fn fold_chunk_hashes(hashes: &[u32], total_len: u32) -> u32 {
+    let mut h = fnv1a(FNV_OFFSET, &total_len.to_le_bytes());
+    for c in hashes {
+        h = fnv1a(h, &c.to_le_bytes());
+    }
+    h
 }
 
 impl Rx {
@@ -385,6 +411,8 @@ pub struct ReadyArt {
     pub h: u16,
     pub format: ArtFormat,
     pub len: u32,
+    /// Content hash of the committed pixels (see [`fold_chunk_hashes`]).
+    pub hash: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -846,7 +874,7 @@ impl NowPlaying {
         if usize::from(chunks_total) > MAX_ART_CHUNKS {
             return Err(NpError::ArtSizeMismatch);
         }
-        self.rx = Some(Rx { xfer_id, w, h, format, total_len, chunks_total, bitmap: [0; ART_BITMAP_WORDS] });
+        self.rx = Some(Rx { xfer_id, w, h, format, total_len, chunks_total, bitmap: [0; ART_BITMAP_WORDS], chunk_hash: [0; MAX_ART_CHUNKS] });
         self.rx_state = RX_RECEIVING;
         self.last_chunks = (0, chunks_total);
         if let Some(t) = &mut self.track {
@@ -867,8 +895,27 @@ impl NowPlaying {
         }
         self.rx = None;
         self.rx_state = RX_COMMITTED;
-        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len });
-        Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len })
+        let hash = fold_chunk_hashes(&rx.chunk_hash[..usize::from(rx.chunks_total)], rx.total_len);
+        // `ready` is dropped on every track change, clear, ART_NONE and size
+        // change, so a match here is the same track showing the same pixels.
+        if self.ready.is_some_and(|r| r.hash == hash && (r.w, r.h, r.format, r.len) == (rx.w, rx.h, rx.format, rx.total_len)) {
+            return Ok(NpAction::ArtUnchanged { xfer_id, hash });
+        }
+        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len, hash });
+        Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len, hash })
+    }
+
+    /// [`Self::art_chunk`] plus the streaming content hash of `data`: the
+    /// pixels are hashed as they arrive, so no extra buffer is needed.
+    ///
+    /// # Errors
+    /// As [`Self::art_chunk`].
+    pub fn art_chunk_data(&mut self, index: u16, data: &[u8]) -> Result<(), NpError> {
+        self.art_chunk(index, data.len())?;
+        if let Some(rx) = self.rx.as_mut() {
+            rx.chunk_hash[usize::from(index)] = fnv1a(FNV_OFFSET, data);
+        }
+        Ok(())
     }
 
     /// Account one `NP_ART_CHUNK` (the pixels live in C's buffer). Same

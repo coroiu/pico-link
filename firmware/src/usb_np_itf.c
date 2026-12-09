@@ -328,8 +328,8 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_c_commits++;
         uint32_t ms = (uint32_t)((now - s_rx_start_us) / 1000u);
         uint32_t kbps = ms ? (uint32_t)(((uint64_t)a->total_len * 1000u / ms) / 1024u) : 0;
-        pl_log("usb-np: art committed xfer=%u %ux%u fmt=%u %lu B in %lu ms = %lu KB/s view=%d\r\n",
-               (unsigned)a->xfer_id, (unsigned)a->w, (unsigned)a->h, (unsigned)a->format,
+        pl_log("usb-np: art committed xfer=%u hash=%08lx %ux%u fmt=%u %lu B in %lu ms = %lu KB/s view=%d\r\n",
+               (unsigned)a->xfer_id, (unsigned long)a->hash, (unsigned)a->w, (unsigned)a->h, (unsigned)a->format,
                (unsigned long)a->total_len, (unsigned long)ms,
                (unsigned long)kbps, (int)ok);
         uint32_t fast, capped;
@@ -340,6 +340,14 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
                (unsigned long)(capped - s_rx_capped0));
         break;
     }
+    case PL_NP_ACTION_ART_UNCHANGED:
+        // Same track, same pixels as the displayed art: keep the displayed
+        // buffer and the roles as they are (the receive buffer is reused), and
+        // let nothing repaint. Core already reports the receive as committed.
+        s_rx_open = false;
+        pl_log("usb-np: art unchanged, skipped xfer=%u hash=%08lx\r\n", (unsigned)a->xfer_id,
+               (unsigned long)a->hash);
+        break;
     default:
         break;
     }
