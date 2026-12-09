@@ -105,6 +105,12 @@
 //   GPIO40/41  USB-C CC1/CC2 sense through 10k (ADC0/ADC1)
 //   GPIO2/3, 8-19, 35-39, 42-46: not connected
 
+// MEASUREMENT ONLY (bead pico-link-ey4q): time the 565 in-place path at 320x240.
+#ifdef PL_MEASURE_FORCE_565
+#undef PL_BOARD_LCD_ART666
+#define PL_BOARD_LCD_ART666 0
+#endif
+
 #else // default: Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3
 
 #define PL_BOARD_NAME "pimoroni_pico_plus2_w_rp2350"

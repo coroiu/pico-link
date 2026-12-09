@@ -725,6 +725,12 @@ target_compile_definitions(pico_link PRIVATE
     PL_ESP_RECORD_FLASH_OFFSET=${PL_ESP_RECORD_FLASH_OFFSET}u
 )
 
+# MEASUREMENT ONLY (bead pico-link-ey4q, scratch branch).
+option(PL_MEASURE_FORCE_565 "Measurement: force PL_BOARD_LCD_ART666 to 0" OFF)
+if(PL_MEASURE_FORCE_565)
+    target_compile_definitions(pico_link PRIVATE PL_MEASURE_FORCE_565=1)
+endif()
+
 if(PL_DEBUG_REMOTE)
     # Gates main.c's call into debug_remote.c (only compiled in above when
     # PL_DEBUG_REMOTE is ON) -- see src/debug_remote.h's module doc.

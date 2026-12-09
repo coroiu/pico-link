@@ -169,4 +169,9 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max);
 struct PlRenderOut;
 void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier);
 
+// MEASUREMENT ONLY (bead pico-link-ey4q, scratch branch): "RBENCH <n>" asks
+// for the next n loop iterations to repaint the whole frame. Returns true
+// (and counts one down) while any remain.
+bool pl_debug_rbench_take(void);
+
 #endif // PICO_LINK_DEBUG_REMOTE_H

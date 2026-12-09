@@ -306,6 +306,16 @@ static struct {
 } s_ui_ring[UI_DUMP_N];
 static uint32_t s_ui_ring_seq;
 
+static uint32_t s_rbench_remaining;
+
+bool pl_debug_rbench_take(void) {
+    if (s_rbench_remaining == 0) {
+        return false;
+    }
+    s_rbench_remaining--;
+    return true;
+}
+
 void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier) {
     uint32_t i = s_ui_ring_seq % UI_DUMP_N;
     s_ui_ring[i].seq = ++s_ui_ring_seq;
@@ -779,6 +789,10 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "EQ OFF") == 0) {
                     log_eq_result("EQ OFF", pl_ui_debug_eq_command(ui, "OFF", 3));
+                } else if (strncmp(s_line, "RBENCH ", 7) == 0) {
+                    long n = strtol(s_line + 7, NULL, 10);
+                    s_rbench_remaining = (n > 0 && n <= 1000) ? (uint32_t)n : 0;
+                    pl_log("debug-remote: RBENCH %lu\r\n", (unsigned long)s_rbench_remaining);
                 } else if (strcmp(s_line, "UI DUMP") == 0) {
                     log_ui_dump(ui);
                 } else if (strcmp(s_line, "EQ STATUS") == 0) {
