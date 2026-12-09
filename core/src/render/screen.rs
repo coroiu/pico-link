@@ -724,7 +724,7 @@ mod tests {
     }
 
     /// The status line's right-hand half on a 240 px panel.
-    const RIGHT_HALF: Rectangle = Rectangle::new(Point::new(103, 0), Size::new(103, 24));
+    const RIGHT_HALF: Rectangle = Rectangle::new(Point::new(137, 0), Size::new(103, 24));
 
     // --- Battery gauge (bead pico-link-6cd0.5) ---
 
@@ -811,7 +811,8 @@ mod tests {
             let (fb_some, _) = render_damage(&mut some, width);
             // The gauge sits left of the volume, so the line's last 20 px
             // (the volume text) are identical with and without a battery.
-            let w = width as i32 - super::super::chrome::RAIL_WIDTH as i32 - 12;
+            // The title spans the full width, so the cluster ends 12 px from the edge.
+            let w = width as i32 - 12;
             let right = |fb: &FrameBuffer565| -> alloc::vec::Vec<_> {
                 let h = super::super::chrome::TITLE_BAR_HEIGHT as i32;
                 (0..h).flat_map(|y| (w - 20..w).map(move |x| (x, y))).map(|(x, y)| fb.pixel(Point::new(x, y))).collect()
@@ -908,8 +909,8 @@ mod tests {
         let fb = render_screen(&mut screen);
         let columns = |x0: i32, w: u32| ink_count(&fb, Rectangle::new(Point::new(x0, 0), Size::new(w, 24)));
         assert!(columns(13, 11) > 0, "the rune must render");
-        assert!(columns(176, 20) > 0, "the volume element must render");
-        assert!(columns(140, 30) > 0, "the readout must still render");
+        assert!(columns(210, 20) > 0, "the volume element must render");
+        assert!(columns(174, 30) > 0, "the readout must still render");
     }
 
     // --- Button rail (pico-link-znb.5 / E2) ---
