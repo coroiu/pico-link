@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type BoardContext, type PackageRecord, type PackageState, PackageController, type PackageStorage, expectsPackageDisconnect } from "./packageController";
 import { EspController, type EspEnv } from "./espController";
 import { UpdateController, type UpdateEnv } from "./updateController";
@@ -381,5 +381,66 @@ describe("PackageController", () => {
     t.pkg.reset();
     await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0" });
     expect(t.romWrites()).toBe(0);
+  });
+
+  it("E7: a running board with no session is picked and restarted via startFromRunning, same steps after", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    const fromRunning = vi.spyOn(t.rp, "startFromRunning");
+    const fromBootsel = vi.spyOn(t.rp, "startFromBootsel");
+    const start = vi.spyOn(t.rp, "start");
+    await t.pkg.start({ connected: false, espSupported: true, version: "v0.1.0", runningWithoutSession: true });
+    expect(fromRunning).toHaveBeenCalledWith(true);
+    expect(fromBootsel).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "update" });
+    expect(t.fake.rebooted).toBe(true);
+    expect(t.storage.rec).toMatchObject({ stage: "controller" });
+    expect(t.romWrites()).toBe(0);
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "updated" });
+  });
+
+  it("E7 keeps the approved gate: unapproved controller is never written, main firmware only", async () => {
+    const t = await setup({ approved: false, controllerOnBoard: "blank" });
+    const fromRunning = vi.spyOn(t.rp, "startFromRunning");
+    await t.pkg.start({ connected: false, espSupported: true, version: "v0.1.0", runningWithoutSession: true });
+    expect(fromRunning).toHaveBeenCalledWith(true);
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "not-offered" });
+    expect(t.romWrites()).toBe(0);
+    expect(t.events).not.toContain("esp:enter");
+  });
+
+  it("existing routing: connected uses start, no session without the flag uses startFromBootsel", async () => {
+    const a = await setup({ controllerOnBoard: "blank" });
+    const aStart = vi.spyOn(a.rp, "start");
+    const aRun = vi.spyOn(a.rp, "startFromRunning");
+    await a.pkg.start(CUSTOM);
+    expect(aStart).toHaveBeenCalledWith(true);
+    expect(aRun).not.toHaveBeenCalled();
+    const b = await setup({ controllerOnBoard: "blank" });
+    const bBoot = vi.spyOn(b.rp, "startFromBootsel");
+    const bRun = vi.spyOn(b.rp, "startFromRunning");
+    await b.pkg.start({ connected: false, espSupported: true });
+    expect(bBoot).toHaveBeenCalledWith(true);
+    expect(bRun).not.toHaveBeenCalled();
+  });
+
+  it("delta 3: a recovery finish that reaches updated discards a stale package resume record", async () => {
+    const t = await setup({ storage: memStorage({ release: "v0.2.0", stage: "controller" }), controllerOnBoard: "blank" });
+    expect(snap(t.pkg)).toEqual({ kind: "resume", stage: "controller" });
+    t.env.entered = true; // the board came up in updater mode by itself
+    await t.esp.detectUpdaterMode();
+    expect(t.esp.state.getSnapshot().kind).toBe("recovery");
+    await t.esp.update();
+    expect(t.esp.state.getSnapshot().kind).toBe("updated");
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("delta 3 does not fire for the package flow's own controller step", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start(CUSTOM);
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
   });
 });
