@@ -367,6 +367,7 @@ endif()
 
 add_executable(pico_link
     src/main.c
+    src/esp_updater.c
     src/st7789.c
     src/input.c
     src/quadrature.c

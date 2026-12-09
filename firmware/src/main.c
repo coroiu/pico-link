@@ -84,6 +84,7 @@
 #include "voice.h"
 #include "voice_ui.h"
 #include "volume.h"
+#include "esp_updater.h"
 #include "watchdog_sup.h"
 
 // The one call in the Rust -> C direction (see pico_link_ui.h's doc comment
@@ -156,6 +157,12 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
     }
 }
 
+// C-owned arena for the Rust allocator, sized per board in board.h. File scope
+// so the ESP32 updater personality (esp_updater.c) can use the same memory.
+static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
+_Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
+               "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
+
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
@@ -170,6 +177,15 @@ int main(void) {
     // function's own doc comment in pl_log_ring.h. A warm reset now KEEPS
     // whatever backlog didn't get drained before the reset happened.
     pl_log_ring_init();
+
+    // Bead pico-link-zj1c.14: ESP32 updater mode is a separate boot
+    // personality, chosen before PSRAM, audio, BTstack and the ESP32 EN pulse
+    // (pl_bt_transport_early below) so none of them touch the coprocessor. The
+    // flag is consumed here: the next boot is normal firmware unless the web
+    // asks again. See esp_updater.h.
+    if (pl_esp_updater_take_entry_flag()) {
+        pl_esp_updater_main(s_ui_heap, sizeof s_ui_heap); // never returns
+    }
 
     // Bead pico-link-okx (F3b): note the recovery explicitly, as the VERY
     // FIRST thing pushed into the ring this boot -- pl_log() is safe to call
@@ -472,10 +488,6 @@ int main(void) {
 #endif
 
     // --- The Rust UI ---
-    // C-owned arena for the Rust allocator, sized per board in board.h.
-    static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
-    _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
-                   "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
 #ifdef PL_DIAG_AAC_BENCH
     pl_aac_bench_run(s_ui_heap, sizeof s_ui_heap);
 #endif
@@ -812,6 +824,7 @@ int main(void) {
         // cost into.
         uint64_t eq_mgmt_start_us = time_us_64();
         pl_config_itf_poll_host_op(ui);
+        pl_config_itf_poll_esp_updater_entry();
         pl_config_itf_poll_preview_lease(ui);
         pl_loop_prof_record(PL_LOOP_PHASE_EQ_MGMT, time_us_64() - eq_mgmt_start_us);
         // T2 of the media-keys epic (pico-link-47z.2): drains

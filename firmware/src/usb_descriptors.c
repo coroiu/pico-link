@@ -23,6 +23,8 @@
 #include "pico/stdio_usb/reset_interface.h"
 #include "pico/unique_id.h"
 
+#include "esp_updater.h"
+#include "esp_updater_logic.h"
 #include "usb_descriptors.h"
 
 //--------------------------------------------------------------------+
@@ -101,7 +103,32 @@ static const tusb_desc_device_t usbd_desc_device = {
     .bNumConfigurations = 1,
 };
 
+// ESP32 updater mode (bead pico-link-zj1c.14): same VID/PID/serial so the
+// browser's existing permission still names this device, but a different
+// bcdDevice (Windows caches descriptors per VID/PID/bcdDevice) and ONE vendor
+// interface: no CDC, audio or HID, so macOS attaches no kext and there is no
+// tty. The web tells the modes apart by the interface list.
+static const tusb_desc_device_t usbd_desc_device_updater = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0210,
+    .bDeviceClass = TUSB_CLASS_UNSPECIFIED,
+    .bDeviceSubClass = 0,
+    .bDeviceProtocol = 0,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = USBD_VID,
+    .idProduct = USBD_PID,
+    .bcdDevice = 0x0200,
+    .iManufacturer = STRID_MANUFACTURER,
+    .iProduct = STRID_PRODUCT,
+    .iSerialNumber = STRID_SERIAL,
+    .bNumConfigurations = 1,
+};
+
 const uint8_t *tud_descriptor_device_cb(void) {
+    if (pl_esp_updater_active()) {
+        return (const uint8_t *)&usbd_desc_device_updater;
+    }
     return (const uint8_t *)&usbd_desc_device;
 }
 
@@ -192,8 +219,20 @@ static const uint8_t usbd_desc_cfg[] = {
 _Static_assert(sizeof(usbd_desc_cfg) == USBD_DESC_LEN,
     "usbd_desc_cfg's actual byte count does not match USBD_DESC_LEN's macro arithmetic");
 
+// Updater mode's one-interface configuration (see usbd_desc_device_updater).
+#define PL_UPD_DESC_LEN (TUD_CONFIG_DESC_LEN + 9)
+static const uint8_t usbd_desc_cfg_updater[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, STRID_LANGID, PL_UPD_DESC_LEN, 0x00, 100),
+    9, TUSB_DESC_INTERFACE, PL_ESP_UPD_ITF, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC,
+    PL_ESP_UPD_INTERFACE_SUBCLASS, PL_ESP_UPD_INTERFACE_PROTOCOL, 0,
+};
+_Static_assert(sizeof(usbd_desc_cfg_updater) == PL_UPD_DESC_LEN, "updater configuration length");
+
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index;
+    if (pl_esp_updater_active()) {
+        return usbd_desc_cfg_updater;
+    }
     return usbd_desc_cfg;
 }
 
@@ -331,8 +370,46 @@ static const uint8_t desc_bos[] = {
 _Static_assert(sizeof(desc_bos) == USBD_BOS_TOTAL_LEN,
     "desc_bos's actual byte count does not match USBD_BOS_TOTAL_LEN's macro arithmetic");
 
+// Updater mode: the same BOS shape, whose MS OS 2.0 set binds WinUSB to the one
+// interface (its own fresh GUID).
+#define PL_MS_OS_20_UPD_CONFIG_SUBSET_LEN (0x0008 + PL_MS_OS_20_FUNC_SUBSET_LEN)
+#define PL_MS_OS_20_UPD_DESC_LEN          (0x000A + PL_MS_OS_20_UPD_CONFIG_SUBSET_LEN)
+
+static const uint8_t desc_ms_os_20_updater[] = {
+    U16_TO_U8S_LE(0x000A), U16_TO_U8S_LE(MS_OS_20_SET_HEADER_DESCRIPTOR),
+    U32_TO_U8S_LE(0x06030000), U16_TO_U8S_LE(PL_MS_OS_20_UPD_DESC_LEN),
+    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_CONFIGURATION),
+    0x00, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_UPD_CONFIG_SUBSET_LEN),
+
+    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION),
+    PL_ESP_UPD_ITF, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_FUNC_SUBSET_LEN),
+    U16_TO_U8S_LE(PL_MS_OS_20_COMPATID_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID),
+    'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    U16_TO_U8S_LE(PL_MS_OS_20_REGPROP_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_REG_PROPERTY),
+    U16_TO_U8S_LE(0x0007), U16_TO_U8S_LE(0x002A),
+    'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00, 'n', 0x00, 't', 0x00, 'e', 0x00,
+    'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00, 'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00, 0x00,
+    U16_TO_U8S_LE(0x0050),
+    // {7D1E5B02-4C3A-4F8E-9A61-C0B2D8E3F5A7}: distinct from every GUID above.
+    '{', 0x00, '7', 0x00, 'D', 0x00, '1', 0x00, 'E', 0x00, '5', 0x00, 'B', 0x00, '0', 0x00, '2', 0x00, '-', 0x00,
+    '4', 0x00, 'C', 0x00, '3', 0x00, 'A', 0x00, '-', 0x00, '4', 0x00, 'F', 0x00, '8', 0x00, 'E', 0x00, '-', 0x00,
+    '9', 0x00, 'A', 0x00, '6', 0x00, '1', 0x00, '-', 0x00, 'C', 0x00, '0', 0x00, 'B', 0x00, '2', 0x00, 'D', 0x00,
+    '8', 0x00, 'E', 0x00, '3', 0x00, 'F', 0x00, '5', 0x00, 'A', 0x00, '7', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+_Static_assert(sizeof(desc_ms_os_20_updater) == PL_MS_OS_20_UPD_DESC_LEN,
+    "desc_ms_os_20_updater's actual byte count does not match its macro arithmetic");
+
+#define PL_BOS_UPD_TOTAL_LEN (TUD_BOS_DESC_LEN + PL_BOS_USB2_EXT_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
+static const uint8_t desc_bos_updater[] = {
+    TUD_BOS_DESCRIPTOR(PL_BOS_UPD_TOTAL_LEN, 2),
+    PL_BOS_USB2_EXT_LEN, TUSB_DESC_DEVICE_CAPABILITY, DEVICE_CAPABILITY_USB20_EXTENSION, 0x00, 0x00, 0x00, 0x00,
+    TUD_BOS_MS_OS_20_DESCRIPTOR(PL_MS_OS_20_UPD_DESC_LEN, PL_MS_VENDOR_CODE),
+};
+_Static_assert(sizeof(desc_bos_updater) == PL_BOS_UPD_TOTAL_LEN, "updater BOS length");
+
 const uint8_t *tud_descriptor_bos_cb(void) {
-    return desc_bos;
+    return pl_esp_updater_active() ? desc_bos_updater : desc_bos;
 }
 
 // Strong tud_vendor_control_xfer_cb -- CFG_TUD_VENDOR stays 0 (tusb_config.h);
@@ -355,6 +432,9 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
     }
 
     if (request->bRequest == PL_MS_VENDOR_CODE && request->wIndex == 0x0007) {
+        if (pl_esp_updater_active()) {
+            return tud_control_xfer(rhport, request, (void *)(uintptr_t)desc_ms_os_20_updater, PL_MS_OS_20_UPD_DESC_LEN);
+        }
         return tud_control_xfer(rhport, request, (void *)(uintptr_t)desc_ms_os_20, PL_MS_OS_20_DESC_LEN);
     }
 
@@ -398,6 +478,9 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
             return NULL;
         }
         const char *str = usbd_desc_str[index];
+        if (index == STRID_PRODUCT && pl_esp_updater_active()) {
+            str = "Pico Link ESP Updater";
+        }
         for (len = 0; len < USBD_DESC_STR_MAX - 1 && str[len]; ++len) {
             desc_str[1 + len] = (uint16_t)str[len];
         }

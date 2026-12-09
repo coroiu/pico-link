@@ -89,6 +89,7 @@ pub mod screen;
 pub(crate) mod status_bar;
 pub mod text;
 pub mod theme;
+pub mod updater_screen;
 pub mod widget;
 pub mod wizard;
 

@@ -15,6 +15,7 @@
 #include "hardware/watchdog.h"
 #include "device/usbd_pvt.h"
 
+#include "esp_updater.h"
 #include "usb_config_itf.h"
 #include "usb_np_itf.h"
 #include "usb_pump.h"
@@ -122,10 +123,14 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
     // `_app_driver[drvid]`), not an array of pointers -- so this copies
     // both driver tables into one static array rather than returning
     // pointers to them.
-    static usbd_class_driver_t drivers[3];
+    static usbd_class_driver_t drivers[4];
     drivers[0] = _resetd_driver;
     drivers[1] = *pl_configd_driver();
     drivers[2] = *pl_npd_driver(); // bead pico-link-24wp.19, iface 7
-    *driver_count = 3;
+    // Bead pico-link-zj1c.14: ESP32 updater mode's interface. Only its own
+    // configuration descriptor carries a matching interface, so it never binds
+    // in normal firmware.
+    drivers[3] = *pl_esp_upd_driver();
+    *driver_count = 4;
     return drivers;
 }
