@@ -715,6 +715,9 @@ static void pl_persist_load_presets(void) {
 // to race with. Every write after this point (pl_persist_execute_pending_write)
 // goes through the deferred queue; this function does not, because at the
 // moment it runs there is no concurrent writer to serialize against.
+static int pl_persist_find_slot_for_addr(const uint8_t addr[6]);
+static void pl_persist_merge_duplicate_slot(uint8_t keep, uint8_t dup_slot, const pl_persist_device_record_t *dup);
+
 void pl_persist_init(void) {
     pl_persist_check_no_firmware_collision();
 
@@ -904,6 +907,20 @@ void pl_persist_init(void) {
             );
             s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, slot));
             any_corrupt = true;
+            continue;
+        }
+
+        // Bead pico-link-7n79: a second slot holding an address an earlier
+        // slot already holds (seen on hardware 2026-12-08) is merged into the
+        // earlier slot and deleted. The link key is keyed by address in
+        // BTstack's DB, so it is untouched.
+        int keep = pl_persist_find_slot_for_addr(rec.addr);
+        if (keep >= 0) {
+            pl_persist_merge_duplicate_slot((uint8_t)keep, slot, &rec);
+            any_loaded = true;
+            if (s_slots[keep].mru_seq > max_mru_seq) {
+                max_mru_seq = s_slots[keep].mru_seq;
+            }
             continue;
         }
 
@@ -1102,6 +1119,57 @@ static int pl_persist_find_slot_for_addr(const uint8_t addr[6]) {
         }
     }
     return -1;
+}
+
+// Bead pico-link-7n79: boot-time merge of a duplicate device record `dup`
+// (flash slot `dup_slot`) into the earlier slot `keep` that already holds the
+// same address. The record with the higher mru_seq wins each field, falling
+// back to the other's value when the winner's is unset (zero / empty name);
+// flags are OR-ed. The merged record is rewritten to `keep` and the duplicate
+// tag deleted. Only called from pl_persist_init, after the schema check.
+static void pl_persist_merge_duplicate_slot(uint8_t keep, uint8_t dup_slot, const pl_persist_device_record_t *dup) {
+    pl_persist_device_record_t a; // the kept slot's current flash record
+    memset(&a, 0, sizeof(a));
+    (void)s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, keep), (uint8_t *)&a, sizeof(a));
+    const pl_persist_device_record_t *win = dup->mru_seq > a.mru_seq ? dup : &a;
+    const pl_persist_device_record_t *lose = win == dup ? &a : dup;
+
+    pl_persist_device_record_t m = *win;
+    if (m.name_len == 0) {
+        memcpy(m.name, lose->name, sizeof(m.name));
+        m.name_len = lose->name_len;
+    }
+    if (m.codec_id == 0) {
+        m.codec_id = lose->codec_id;
+    }
+    if (m.ldac_quality == 0) {
+        m.ldac_quality = lose->ldac_quality;
+    }
+    if (m.volume == 0) {
+        m.volume = lose->volume;
+    }
+    if (m.preset_id == 0) {
+        m.preset_id = lose->preset_id;
+    }
+    m.flags = (uint8_t)(a.flags | dup->flags);
+    m.crc16 = pl_persist_crc16((const uint8_t *)&m, offsetof(pl_persist_device_record_t, crc16));
+
+    s_tlv_impl->store_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, keep), (const uint8_t *)&m, sizeof(m));
+    s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, dup_slot));
+
+    pl_persist_slot_t *sl = &s_slots[keep];
+    memcpy(sl->name, m.name, sizeof(sl->name));
+    sl->name_len = m.name_len;
+    sl->mru_seq = m.mru_seq;
+    sl->codec_id = m.codec_id;
+    sl->ldac_quality = m.ldac_quality;
+    sl->preset_id = m.preset_id;
+    sl->ldac_seen = (m.flags & PL_PERSIST_DEVICE_FLAG_LDAC_SEEN) != 0;
+    sl->codecs = m.flags & PL_PERSIST_DEVICE_FLAG_CODECS;
+    pl_log(
+        "persist: merged duplicate slot %u into slot %u for %02x:%02x:%02x:%02x:%02x:%02x\r\n", dup_slot, keep, m.addr[0], m.addr[1],
+        m.addr[2], m.addr[3], m.addr[4], m.addr[5]
+    );
 }
 
 // Finds the first unoccupied slot, or -1 if every slot is in use. Bead
