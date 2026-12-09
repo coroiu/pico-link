@@ -5,6 +5,7 @@ import { FakeEspRom, FAKE_ESP_FLASH_SIZE } from "./fakeEspRom";
 import { FakeUpdaterPipe } from "./fakeUpdaterPipe";
 import { compareController, identifyController } from "./identify";
 import { EspRomError } from "./protocol";
+import { parseControllerVersion } from "./image";
 import { checkRelease, parseEsp32Entry } from "./manifest";
 import type { EspSegment } from "./manifest";
 import { makeApp, makeRelease } from "./testImages";
@@ -39,22 +40,23 @@ function expectUntouched(rom: FakeEspRom, before: Uint8Array): void {
 }
 
 describe("identifyController", () => {
-  it("reads the installed version and says current for the bundled one", async () => {
+  it("says current when the app region matches the bundle (version from the bundle)", async () => {
     const { entry, segments } = await bundled();
     const { rom, link, client } = stack();
     install(rom, segments);
     const before = rom.flash.slice();
     await link.straps("download");
     const id = await identifyController(client, entry);
-    expect(id).toMatchObject({ source: "app_desc", chipMagic: 0x00f01d83, bootloaderPresent: true, partitionTablePresent: true, appPresent: true });
+    expect(id).toMatchObject({ source: "md5", chipMagic: 0x00f01d83, bootloaderPresent: true, partitionTablePresent: true, appPresent: true });
     expect(id.installed).toMatchObject({ version: "pl-ctrl 1.1.0 b3000000 sco1", projectName: "controller_hci_uart", parsed: { semver: "1.1.0", hciBaud: 3_000_000, sco: 1 } });
+    expect(id.md5MatchesBundled).toBe(true);
     const r = compareController(id, entry, RP_BAUD);
     expect(r).toMatchObject({ verdict: "current", installedVersion: "pl-ctrl 1.1.0 b3000000 sco1", bundledVersion: "pl-ctrl 1.1.0 b3000000 sco1" });
     expect(r.bundledProblem).toBeUndefined();
     expectUntouched(rom, before);
   });
 
-  it("is read-only on the wire: only SYNC, READ_REG, SPI setup, READ_FLASH_SLOW and MD5 ops", async () => {
+  it("is read-only on the wire: only SYNC, READ_REG, SPI setup and MD5 ops (never READ_FLASH_SLOW)", async () => {
     const { entry, segments } = await bundled();
     const { rom, link, client, pipe } = stack();
     install(rom, segments);
@@ -62,34 +64,25 @@ describe("identifyController", () => {
     await identifyController(client, entry);
     const ops = pipe.log.filter((l) => l.request === 0x11).length;
     expect(ops).toBeGreaterThan(5);
-    expect(rom.ops.map((o) => o.op)).toEqual([]); // no md5 either: the version came from app_desc
+    expect(rom.ops.map((o) => o.op)).toEqual(["md5", "md5", "md5"]);
   });
 
-  it("reports a different Pico Link version", async () => {
+  it("compareController: different and baud-mismatch need a known version (synthetic identities)", async () => {
     const { entry } = await bundled();
-    const old = await bundled(await makeApp("pl-ctrl 1.0.0 b3000000 sco0"), "pl-ctrl 1.0.0 b3000000 sco0");
-    const { rom, link, client } = stack();
-    install(rom, old.segments);
-    await link.straps("download");
-    const r = compareController(await identifyController(client, entry), entry, RP_BAUD);
-    expect(r).toMatchObject({ verdict: "different", installedVersion: "pl-ctrl 1.0.0 b3000000 sco0" });
+    const mk = (version: string) => ({
+      chipMagic: 0x00f01d83, bootloaderPresent: true, partitionTablePresent: true, appPresent: true, source: "md5" as const,
+      installed: { version, projectName: "controller_hci_uart", idfVersion: "v5.4", parsed: parseControllerVersion(version) },
+    });
+    expect(compareController(mk("pl-ctrl 1.0.0 b3000000 sco0"), entry, RP_BAUD).verdict).toBe("different");
+    expect(compareController(mk("pl-ctrl 1.1.0 b921600 sco1"), entry, RP_BAUD).verdict).toBe("baud-mismatch");
   });
 
-  it("flags an installed controller whose baud is not the board firmware's", async () => {
-    const { entry } = await bundled();
-    const slow = await bundled(await makeApp("pl-ctrl 1.1.0 b921600 sco1"), "pl-ctrl 1.1.0 b921600 sco1");
-    const { rom, link, client } = stack();
-    install(rom, slow.segments);
-    await link.straps("download");
-    expect(compareController(await identifyController(client, entry), entry, RP_BAUD).verdict).toBe("baud-mismatch");
-  });
-
-  it("calls an app of another project foreign, and an erased one empty", async () => {
+  it("calls an app that is not the bundled one unknown (MD5 cannot say more), and an erased one empty", async () => {
     const { entry } = await bundled();
     const a = stack();
     a.rom.flash.set(await makeApp("pl-ctrl 1.1.0 b3000000 sco1", "something_else"), 0x10000);
     await a.link.straps("download");
-    expect(compareController(await identifyController(a.client, entry), entry, RP_BAUD).verdict).toBe("foreign");
+    expect(compareController(await identifyController(a.client, entry), entry, RP_BAUD).verdict).toBe("unknown");
 
     const b = stack();
     await b.link.straps("download");
@@ -108,25 +101,24 @@ describe("identifyController", () => {
     expect(r.verdict).toBe("baud-mismatch"); // the installed controller is 3 Mbaud too
   });
 
-  it("falls back to MD5 against the bundle when the ROM has no READ_FLASH_SLOW", async () => {
-    const { entry, segments } = await bundled();
-    const same = stack();
-    same.rom.noReadSlow = true;
-    install(same.rom, segments);
-    await same.link.straps("download");
-    const id = await identifyController(same.client, entry);
-    expect(id).toMatchObject({ source: "md5", md5MatchesBundled: true });
-    expect(compareController(id, entry, RP_BAUD).verdict).toBe("current");
-
+  it("reports unknown for another version and never reads the version text", async () => {
+    const { entry } = await bundled();
     const other = stack();
-    other.rom.noReadSlow = true;
     const old = await bundled(await makeApp("pl-ctrl 1.0.0 b3000000 sco0"), "pl-ctrl 1.0.0 b3000000 sco0");
     install(other.rom, old.segments);
     await other.link.straps("download");
-    const id2 = await identifyController(other.client, entry);
-    expect(id2).toMatchObject({ source: "none", installed: null, md5MatchesBundled: false });
-    expect(compareController(id2, entry, RP_BAUD).verdict).toBe("unknown");
+    const id = await identifyController(other.client, entry);
+    expect(id).toMatchObject({ source: "none", installed: null, md5MatchesBundled: false, appPresent: true });
+    expect(compareController(id, entry, RP_BAUD).verdict).toBe("unknown");
     expect(other.rom.ops.every((o) => o.op === "md5")).toBe(true);
+  });
+
+  it("surfaces a proxy refusal as an error instead of hiding it", async () => {
+    const { entry } = await bundled();
+    const { rom, link, client } = stack();
+    await link.straps("download");
+    rom.chipMagic = 0x6921506f;
+    await expect(identifyController(client, entry)).rejects.toThrow();
   });
 
   it("refuses a chip that is not an ESP32", async () => {

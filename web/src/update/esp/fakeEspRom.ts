@@ -13,7 +13,8 @@ export type FakeEspOp =
   | { op: "precheck" }
   | { op: "begin"; offset: number; size: number }
   | { op: "data"; seq: number }
-  | { op: "md5"; offset: number; size: number };
+  | { op: "md5"; offset: number; size: number }
+  | { op: "read_slow" };
 
 /** The proxy would not forward the request. */
 export class FakeProxyRefusal extends Error {}
@@ -46,8 +47,6 @@ export class FakeEspRom implements EspRomLink {
   rejectData = 0;
   /** Cable pulled: fail at the FLASH_DATA covering this address. */
   pullAt: number | null = null;
-  /** The ESP32 ROM lacks READ_FLASH_SLOW (design risk). */
-  noReadSlow = false;
 
   private synced = false;
   private attached = false;
@@ -73,6 +72,8 @@ export class FakeEspRom implements EspRomLink {
     if (request[0] !== 0 || v.getUint16(2, true) !== request.length - 8) throw new Error("fake: bad command packet");
     if (!ALLOWED.has(op)) throw new FakeProxyRefusal(`op 0x${op.toString(16)} is not allowed`);
     const body = request.subarray(8);
+    // The proxy (esp_rom_proxy_logic.h) takes READ_FLASH_SLOW as exactly 8 bytes of data, else bad_length.
+    if (op === P.OP_READ_FLASH_SLOW && body.length !== 8) throw new FakeProxyRefusal("bad_length");
     const word = (i: number) => v.getUint32(8 + i * 4, true);
     const need = (n: number) => body.length === n;
 
@@ -105,12 +106,9 @@ export class FakeEspRom implements EspRomLink {
         const hex = md5Hex(this.flash.subarray(word(0), word(0) + word(1)));
         return reply(op, new TextEncoder().encode(hex));
       }
-      case P.OP_READ_FLASH_SLOW: {
-        if (this.noReadSlow || word(1) > P.READ_SLOW_MAX) return fail(op, P.ROM_INVALID_MESSAGE);
-        const out = new Uint8Array(P.READ_SLOW_MAX);
-        out.set(this.flash.subarray(word(0), word(0) + word(1)));
-        return reply(op, out);
-      }
+      case P.OP_READ_FLASH_SLOW: // the real ESP32 ROM has no such command
+        this.ops.push({ op: "read_slow" });
+        return fail(op, P.ROM_INVALID_MESSAGE);
       case P.OP_FLASH_BEGIN: {
         if (!need(16)) return fail(op, P.ROM_INVALID_MESSAGE);
         const [size, blocks, blockSize, offset] = [word(0), word(1), word(2), word(3)];

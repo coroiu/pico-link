@@ -6,7 +6,7 @@ import { assertApproved, parseApproved } from "./approved";
 import { EspRomClient, flashBlock } from "./client";
 import { FakeEspRom, FakeProxyRefusal } from "./fakeEspRom";
 import { EspVerifyError, flashController, type EspProgress } from "./flashController";
-import { APP_DESC_OFFSET, EspImageError, checkImage, parseAppDesc, parseControllerVersion } from "./image";
+import { EspImageError, checkImage, parseControllerVersion } from "./image";
 import { checkBaudPair, checkRelease, fetchRelease, parseEsp32Entry } from "./manifest";
 import { md5Hex } from "./md5";
 import * as P from "./protocol";
@@ -63,15 +63,12 @@ describe("client", () => {
     fake.deafSyncs = 100;
     await expect(client.connect()).rejects.toThrow(/timeout/);
   });
-  it("reads the app description with READ_FLASH_SLOW", async () => {
+  it("models the real ROM: no READ_FLASH_SLOW, and the proxy refuses a 16-byte form with bad_length", async () => {
     const { fake, client } = setup();
-    const app = await makeApp();
-    fake.flash.set(app, 0x10000);
     await client.connect();
-    const desc = parseAppDesc(await client.readFlash(0x10000 + APP_DESC_OFFSET, 256));
-    expect(desc).toMatchObject({ version: "pl-ctrl 1.1.0 b3000000 sco1", projectName: "controller_hci_uart", idfVersion: "v5.4" });
-    fake.noReadSlow = true;
-    await expect(client.readFlash(0x10000, 4)).rejects.toMatchObject({ code: P.ROM_INVALID_MESSAGE });
+    await expect(fake.transfer(P.encodeCommand(P.OP_READ_FLASH_SLOW, P.words(0x10000, 64, P.FLASH_SECTOR, 64)))).rejects.toBeInstanceOf(FakeProxyRefusal);
+    const r = await fake.transfer(P.encodeCommand(P.OP_READ_FLASH_SLOW, P.words(0x10000, 64)));
+    expect(r[r.length - 4]).toBe(1); // ROM status byte: failed
   });
   it("is refused ops and regions the proxy does not allow", async () => {
     const { fake, client } = setup();

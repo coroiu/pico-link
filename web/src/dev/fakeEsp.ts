@@ -27,7 +27,6 @@ export async function buildFakeEspController(scenario: EspScenario): Promise<Esp
   if (scenario === "different") await app("pl-ctrl 1.0.0 b3000000 sco0");
   if (scenario === "baud") await app("pl-ctrl 1.1.0 b921600 sco1");
   if (scenario === "foreign") await app("pl-ctrl 1.1.0 b3000000 sco1", "bt_example");
-  if (scenario === "nosco") rom.noReadSlow = true;
   if (scenario === "failed") rom.deafSyncs = 1000;
   if (scenario === "nochip") rom.chipMagic = 0x6921506f;
   const pipe = new FakeUpdaterPipe(rom);
