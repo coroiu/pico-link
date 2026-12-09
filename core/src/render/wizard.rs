@@ -285,7 +285,8 @@ impl PairingWizardView {
         }
         let prev_key = self.list.borrow().selected_key();
         let prev_index = self.list.borrow().selected_index();
-        let new_list = build_scan_list(&current, &self.phase, &self.model, &self.commands, prev_key, prev_index);
+        let prev_top = self.list.borrow().scroll_top().unwrap_or(0);
+        let new_list = build_scan_list(&current, &self.phase, &self.model, &self.commands, prev_key, prev_index).with_scroll_top(prev_top);
         *self.list.borrow_mut() = new_list;
         *self.list_devices.borrow_mut() = current;
     }
@@ -636,6 +637,14 @@ impl Widget for PairingWizardView {
     fn selected_index(&self) -> Option<usize> {
         if matches!(*self.phase.borrow(), WizardPhase::Scanning { .. }) {
             Some(self.list.borrow().selected_index())
+        } else {
+            None
+        }
+    }
+
+    fn scroll_top(&self) -> Option<usize> {
+        if matches!(*self.phase.borrow(), WizardPhase::Scanning { .. }) {
+            self.list.borrow().scroll_top()
         } else {
             None
         }
@@ -1435,11 +1444,45 @@ mod tests {
     }
 
     #[test]
+    fn a_device_update_mid_scan_keeps_the_scroll_position() {
+        let mut app = App::new(240, 240);
+        open_wizard(&mut app);
+        for i in 1..=13u8 {
+            app.handle_event(Event::DeviceDiscovered(DeviceEntry { addr: [i; 6], name: format!("Device {i}"), rssi: -40, class_of_device: 0x24_04_04 }));
+        }
+        // Scroll to the bottom, then step back up inside the viewport: the
+        // top stays where it was, so only carrying it forward preserves it
+        // (a fresh list would re-derive a different top from the selection).
+        app.handle_input(vec![NavIntent::Down; 12]);
+        app.render();
+        app.handle_input(vec![NavIntent::Up; 3]);
+        app.render();
+        let before = app.wizard_scroll_top_for_test();
+        assert!(before.is_some_and(|t| t > 0), "the list must be scrolled for this test to mean anything: {before:?}");
+
+        // A late name for an already-shown device rebuilds the list.
+        app.handle_event(Event::DeviceDiscovered(DeviceEntry { addr: [1; 6], name: String::from("Renamed"), rssi: -40, class_of_device: 0x24_04_04 }));
+        app.render();
+        assert_eq!(app.wizard_scroll_top_for_test(), before, "a device update must not snap the list back to the top");
+    }
+
+    #[test]
+    fn device_kind_maps_the_audio_minor_classes() {
+        // Major class 0x04 (Audio/Video) is bits 8..13; minor is bits 2..8.
+        let cod = |major: u32, minor: u32| (major << 8) | (minor << 2);
+        assert_eq!(device_kind(cod(0x04, 0x01)), Some("Headset"));
+        assert_eq!(device_kind(cod(0x04, 0x02)), Some("Headset"));
+        assert_eq!(device_kind(cod(0x04, 0x05)), Some("Speaker"));
+        assert_eq!(device_kind(cod(0x04, 0x06)), Some("Headphones"));
+        assert_eq!(device_kind(cod(0x04, 0x07)), None, "an unlisted minor class says nothing");
+        assert_eq!(device_kind(cod(0x02, 0x06)), None, "a phone's minor class is not audio");
+        assert_eq!(device_kind(0), None);
+    }
+
+    #[test]
     fn a_device_arriving_mid_scan_keeps_the_selection_on_the_last_row_past_the_default_viewport() {
-        // `PairingWizardView` doesn't forward `Widget::scroll_top` (a
-        // pre-existing gap, not this bead's to fix), so this proves the
-        // same "no cursor jump" guarantee at a selection index deep enough
-        // that a naive rebuild-from-scratch would have reset it to row 0.
+        // Proves the "no cursor jump" guarantee at a selection index deep
+        // enough that a naive rebuild-from-scratch would reset it to row 0.
         let mut app = App::new(240, 240);
         open_wizard(&mut app);
         for i in 1..=13u8 {

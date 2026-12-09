@@ -164,6 +164,13 @@ fn draw_right(c: &mut Canvas<'_>, rect: Rectangle, content: &StatusBarContent) -
     x
 }
 
+/// Whether the chevron (and the crumb after it) stays. It goes only when it
+/// alone would cut a title that fits without it: `room_bare` is the room
+/// without the chevron, `room_with` the room with its 10 px.
+fn chevron_kept(title_width: u32, room_bare: u32, room_with: u32) -> bool {
+    title_width <= room_with || title_width > room_bare
+}
+
 /// Draws the status line into `rect`.
 pub(crate) fn draw_status_bar(c: &mut Canvas<'_>, rect: Rectangle, content: &StatusBarContent) {
     let limit = draw_right(c, rect, content);
@@ -193,7 +200,7 @@ pub(crate) fn draw_status_bar(c: &mut Canvas<'_>, rect: Rectangle, content: &Sta
         let mut x = left + LEFT;
         // The chevron goes before it would cut a title that fits without it.
         let title_width = face(Role::MetaStrong).width(content.title);
-        let crumb = content.crumb.filter(|_| title_width <= room(x + 10) || title_width > room(x));
+        let crumb = content.crumb.filter(|_| chevron_kept(title_width, room(x), room(x + 10)));
         if let Some(crumb) = crumb {
             // The mock points it left from x+4; the icon's origin is its left edge.
             c.icon(Icon::ChevronLeft9, Point::new(x - 1, top + 8), Anchor::LeftBaseline, ink::text(ink::HALF));
@@ -247,6 +254,19 @@ mod tests {
         // Home's form draws no crumb, so it folds none.
         let home = |crumb| status_bar_key(&StatusBarContent { crumb, link: Some(LinkGlyph::Live), ..content() });
         assert_eq!(home(None), home(Some("Settings")));
+    }
+
+    #[test]
+    fn chevron_drops_only_when_it_alone_would_cut_the_title() {
+        // Fits with the chevron's 10 px: kept.
+        assert!(chevron_kept(80, 100, 90));
+        // Fits bare but not with the chevron: dropped.
+        assert!(!chevron_kept(95, 100, 90));
+        // Exactly fits bare: dropped; exactly fits with the chevron: kept.
+        assert!(!chevron_kept(100, 100, 90));
+        assert!(chevron_kept(90, 100, 90));
+        // Too wide either way: the title is cut regardless, so keep it.
+        assert!(chevron_kept(120, 100, 90));
     }
 
     #[test]
