@@ -16,6 +16,7 @@
 #include "pico/time.h"
 
 #include "pico_link_ui.h"
+#include "esp_updater.h"
 #include "psram.h"
 #include "usb_descriptors.h"
 #include "usb_pump.h"
@@ -125,8 +126,16 @@ static uint16_t npd_open(uint8_t __unused rhport, tusb_desc_interface_t const *i
     return drv_len;
 }
 
-void tud_umount_cb(void) { host_gone(); }
-void tud_suspend_cb(bool __unused remote_wakeup_en) { host_gone(); }
+// Also tells the ESP32 updater personality (esp_updater.c) the host went away,
+// so a write in progress is abandoned instead of waiting forever (zj1c.19).
+void tud_umount_cb(void) {
+    host_gone();
+    pl_esp_updater_on_bus_gone();
+}
+void tud_suspend_cb(bool __unused remote_wakeup_en) {
+    host_gone();
+    pl_esp_updater_on_bus_gone();
+}
 
 // IRQ context. Integer checks and byte copies only; never calls Rust and
 // never touches PSRAM.

@@ -294,6 +294,145 @@ describe("EspController", () => {
       expect(c.canUpdate(report("different"), {})).toBe(false);
     });
 
+    describe("interruption and recovery (ESP-7)", () => {
+      it("a verified write asks the board to clear its in-progress record (EXIT kind 1)", async () => {
+        const { c, pipe, rom } = await setup();
+        rom.flash.fill(0xff);
+        await c.update();
+        expect(c.state.getSnapshot().kind).toBe("updated");
+        expect(pipe.exitKind).toBe(1);
+        expect(pipe.recordSet).toBe(false); // set by the first FLASH_BEGIN, cleared by the verified EXIT
+      });
+
+      it("the last SET_UI is done and no progress tick lands after it", async () => {
+        const { c, pipe, rom } = await setup();
+        rom.flash.fill(0xff);
+        await c.update();
+        const doneAt = pipe.ui.findIndex((u) => u.phase === 4);
+        expect(doneAt).toBe(pipe.ui.length - 1);
+      });
+
+      it("an interrupted write leaves the record set and never sends a verified EXIT", async () => {
+        const { c, pipe, rom } = await setup();
+        rom.flash.fill(0xff);
+        rom.pullAt = 0x10000 + 2048;
+        await c.update();
+        expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", retry: true });
+        expect(pipe.recordSet).toBe(true);
+        expect(pipe.exitKind).toBeNull();
+        const s = c.state.getSnapshot();
+        if (s.kind === "failed") {
+          expect(s.message).toMatch(/Update controller to try again/);
+          expect(s.message).toMatch(/starts in updater mode by itself/);
+          expect(s.message).toMatch(/holding B/);
+        }
+      });
+
+      it("a failure before any erase never sets the record and exits with kind 0", async () => {
+        const { c, rom, pipe } = await setup();
+        rom.flash.fill(0xff);
+        rom.rpBaud = 921_600;
+        await c.update();
+        expect(pipe.recordSet).toBe(false);
+        expect(pipe.exitKind).toBe(0);
+      });
+
+      it("a verified EXIT that never reaches the board leaves the record set", async () => {
+        const { c, pipe, rom } = await setup();
+        rom.flash.fill(0xff);
+        // After the last ROM job the link dies: the board never hears EXIT and keeps its record.
+        const realOut = pipe.out.bind(pipe);
+        pipe.out = async (request: number, value: number, data?: Uint8Array<ArrayBuffer>) => {
+          if (request === 0x03) {
+            pipe.dieAfterOuts = 0;
+          }
+          return realOut(request, value, data);
+        };
+        await c.update();
+        expect(pipe.exitKind).toBeNull();
+        expect(pipe.recordSet).toBe(true);
+      });
+
+      it("retry from normal firmware with a dead, half-written ESP32: ENTER, rewrite, verified EXIT", async () => {
+        const { c, rom, pipe, calls, env, segments } = await setup();
+        rom.flash.fill(0xff);
+        rom.pullAt = 0x10000 + 2048;
+        await c.update();
+        expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", retry: true });
+        // The user left: the board dropped out of updater mode and (escape button) runs normal firmware
+        // without Bluetooth. The page sees updater mode gone and a running board.
+        env.entered = false;
+        pipe.exited = false;
+        rom.pullAt = null;
+        calls.length = 0;
+        c.boardReturned(); // a no-op here: the failed state is not rebooting
+        await c.update();
+        expect(calls).toEqual(["enter"]);
+        expect(c.state.getSnapshot()).toMatchObject({ kind: "updated" });
+        expect(pipe.exitKind).toBe(1);
+        expect(pipe.recordSet).toBe(false);
+        for (const seg of segments) expect(Buffer.from(rom.flash.subarray(seg.offset, seg.offset + seg.size)).equals(Buffer.from(seg.data))).toBe(true);
+      });
+
+      it("a board that restarted mid-update (normal firmware back) offers the retry button", async () => {
+        const { c } = await setup();
+        c.state.set({ kind: "updating", progress: null });
+        c.boardReturned();
+        expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", retry: true, rebooting: false });
+      });
+
+      it("finds a board already in updater mode and finishes without ENTER", async () => {
+        const { c, env, rom, pipe, calls } = await setup();
+        rom.flash.fill(0xff);
+        pipe.recordSet = true;
+        pipe.recoveryBoot = true;
+        env.entered = true; // the board came up in updater mode by itself
+        await c.detectUpdaterMode();
+        expect(c.state.getSnapshot()).toEqual({ kind: "recovery" });
+        expect(expectsEspDisconnect(c.state.getSnapshot())).toBe(false);
+        await c.update();
+        expect(calls).toEqual([]);
+        expect(c.state.getSnapshot()).toMatchObject({ kind: "updated" });
+        expect(pipe.recordSet).toBe(false);
+      });
+
+      it("recovery clears when the updater goes away and never overrides a running flow", async () => {
+        const { c, env } = await setup();
+        env.entered = true;
+        await c.detectUpdaterMode();
+        expect(c.state.getSnapshot().kind).toBe("recovery");
+        env.entered = false;
+        await c.detectUpdaterMode();
+        expect(c.state.getSnapshot().kind).toBe("idle");
+        c.state.set({ kind: "updating", progress: null });
+        env.entered = true;
+        await c.detectUpdaterMode();
+        expect(c.state.getSnapshot().kind).toBe("updating");
+      });
+
+      it("a recovery offer disappears when normal firmware comes back", async () => {
+        const { c, env } = await setup();
+        env.entered = true;
+        await c.detectUpdaterMode();
+        c.boardReturned();
+        expect(c.state.getSnapshot().kind).toBe("idle");
+      });
+
+      it("UpdaterLink reads the recovery and record flags and reports a SET_UI that did not arrive", async () => {
+        const { pipe } = await setup();
+        const link = new UpdaterLink(pipe, { sleep: async () => {} });
+        pipe.recoveryBoot = true;
+        pipe.recordSet = true;
+        expect(await link.status()).toMatchObject({ hasEsp32: true, recoveryBoot: true, writeRecord: true });
+        pipe.recoveryBoot = false;
+        pipe.recordSet = false;
+        expect(await link.status()).toMatchObject({ recoveryBoot: false, writeRecord: false });
+        expect(await link.setUi(2, 10)).toBe(true);
+        pipe.dieAfterOuts = 0;
+        expect(await link.setUi(2, 10)).toBe(false); // does not throw, says so
+      });
+    });
+
     it("an unplug during the write is reported", async () => {
       const { c } = await setup();
       c.state.set({ kind: "updating", progress: null });

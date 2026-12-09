@@ -24,6 +24,11 @@ export class FakeUpdaterPipe implements ControlPipe {
   private outs = 0;
   private dead = false;
   hasEsp32 = true;
+  /** The firmware's in-progress record: set by the first FLASH_BEGIN, cleared by EXIT kind 1. */
+  recordSet = false;
+  recoveryBoot = false;
+  /** The kind byte of the last EXIT, or null. */
+  exitKind: number | null = null;
   /** ROM_RESP answers BUSY this many times per job. */
   busyPolls = 1;
   /** A STATUS version other than 1 makes the link refuse the board. */
@@ -48,7 +53,7 @@ export class FakeUpdaterPipe implements ControlPipe {
     if (request === REQ_STATUS) {
       const out = new Uint8Array(STATUS_LEN);
       out[0] = this.statusVer;
-      out[3] = this.hasEsp32 ? 1 : 0;
+      out[3] = (this.hasEsp32 ? 1 : 0) | (this.recoveryBoot ? 4 : 0) | (this.recordSet ? 8 : 0);
       return out;
     }
     if (request === REQ_ROM_RESP) {
@@ -77,6 +82,7 @@ export class FakeUpdaterPipe implements ControlPipe {
         return;
       case REQ_ROM_CMD: {
         if (this.straps !== "download") return this.start(3, ERR_BAD_STRAPS);
+        if (data[1] === 0x02) this.recordSet = true; // the proxy writes the record before the first FLASH_BEGIN reaches the ROM
         try {
           const reply = await this.rom.transfer(data);
           // A failed ROM status is returned with the packet (err 22), as the proxy does.
@@ -99,6 +105,8 @@ export class FakeUpdaterPipe implements ControlPipe {
         return;
       case REQ_EXIT:
         this.exited = true;
+        this.exitKind = data[0];
+        if (data[0] === 1) this.recordSet = false;
         return;
       default:
         throw new Error(`fake updater: OUT 0x${request.toString(16)} stalls`);

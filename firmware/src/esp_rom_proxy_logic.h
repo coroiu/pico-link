@@ -81,6 +81,7 @@ typedef enum {
     PL_PX_NO_COPROCESSOR = 23,
     PL_PX_BUSY = 24,
     PL_PX_BAD_STRAPS = 25,
+    PL_PX_RECORD = 26, // the in-progress record could not be written; FLASH_BEGIN not forwarded
 } pl_px_err_t;
 
 static inline uint16_t pl_rom_rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }

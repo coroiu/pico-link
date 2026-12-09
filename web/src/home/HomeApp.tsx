@@ -25,6 +25,7 @@ import { webUsbEspEnv } from "../update/webusbEsp";
 import { INFO_FEATURE_ESP_UPDATER } from "../proto/info";
 import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
+import { ControllerCard } from "./settings/ControllerCard";
 import { BackupController, createFlowStore } from "../session/backupController";
 import type { ScenarioSetup } from "../dev/backupScenarios";
 
@@ -184,6 +185,19 @@ export function HomeApp() {
   }, [useFake]);
   const shownEsp = fakeEsp ?? espController;
   const espState = useStore(shownEsp.state);
+  // A board already in updater mode (an interrupted controller update brings it back there by itself) has no
+  // normal session to hang the Settings card on, so look for it on load and on every USB connect/disconnect.
+  React.useEffect(() => {
+    if (!isWebUsbSupported() || typeof navigator.usb.addEventListener !== "function") return;
+    const look = () => void shownEsp.detectUpdaterMode();
+    look();
+    navigator.usb.addEventListener("connect", look);
+    navigator.usb.addEventListener("disconnect", look);
+    return () => {
+      navigator.usb.removeEventListener("connect", look);
+      navigator.usb.removeEventListener("disconnect", look);
+    };
+  }, [shownEsp]);
   const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => null)), []);
   const updateState = useStore(updateController.state);
   const installerState = useStore(installer.state);
@@ -347,7 +361,14 @@ export function HomeApp() {
         {installing ? (
           <InstallScreen controller={installer} supported={isWebUsbSupported()} onBack={() => setInstalling(false)} />
         ) : screen.kind !== "home" || !session ? (
-          <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={onInstall} />
+          <>
+            {!session && espState.kind !== "idle" ? (
+              <div className="mx-auto mb-6 max-w-[640px]">
+                <ControllerCard controller={shownEsp} supported />
+              </div>
+            ) : null}
+            <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={onInstall} />
+          </>
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
         ) : tab === "settings" ? (

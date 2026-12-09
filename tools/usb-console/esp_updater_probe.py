@@ -9,7 +9,7 @@ read-only bench sequence with pass/fail; with --app the app-region MD5 is compar
 
 Normal firmware: `info` (GET_INFO features), `enter` (iface-6 ENTER_ESP_UPDATER).
 Updater mode (single vendor interface 0, bcdDevice 0x0200): `desc`, `status`,
-`set-ui PHASE PCT [TEXT]`, `exit`, `poll SECONDS`. All control transfers; no tty,
+`set-ui PHASE PCT [TEXT]`, `exit [KIND]`, `busreset`, `poll SECONDS`. All control transfers; no tty,
 no CDC, no interface claim. Wire layout: firmware/src/esp_updater_logic.h.
 
 One USB tool on the bus at a time.
@@ -86,6 +86,8 @@ def status(dev):
     names = "ver phase last_error flags ui_pct ui_text reserved uptime_ms idle_ms timeout_ms requests chip_magic".split()
     d = dict(zip(names, f))
     d["phase"] = f"{d['phase']}({PHASES[d['phase']] if d['phase'] < len(PHASES) else '?'})"
+    fl = d["flags"]
+    d["flags"] = f"{fl:#x}[" + ",".join(n for b, n in ((1, "has_esp32"), (2, "exit_pending"), (4, "RECOVERY_BOOT"), (8, "WRITE_RECORD")) if fl & b) + "]"
     print(len(raw), "bytes", d)
     return d
 
@@ -264,10 +266,23 @@ def main():
             print("SET_UI phase 9 transfer error:", e)
         status(dev)
     elif cmd == "exit":
-        dev.ctrl_transfer(OUT, REQ_EXIT, 0, 0, bytes([0]))
-        print("EXIT accepted")
-        d = wait_for(lambda x: x.bcdDevice != 0x0200, 20, "normal firmware enumeration")
-        desc(d)
+        # exit [KIND]: 0 = leave the in-progress record alone, 1 = verified (clears it)
+        kind = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+        record = bool(status(dev)["flags"].count("WRITE_RECORD"))
+        dev.ctrl_transfer(OUT, REQ_EXIT, 0, 0, bytes([kind]))
+        print(f"EXIT kind {kind} accepted")
+        if record and kind == 0:
+            print("record is set: the board reboots straight back into updater mode (recovery); not waiting for normal firmware")
+        else:
+            d = wait_for(lambda x: x.bcdDevice != 0x0200, 20, "normal firmware enumeration")
+            desc(d)
+    elif cmd == "busreset":
+        # USB bus reset of the updater: the firmware treats it like an unmount and abandons WRITING at once.
+        dev.reset()
+        print("bus reset sent; re-finding the device")
+        time.sleep(1.5)
+        dev = find()
+        status(dev)
     elif cmd == "straps":
         straps(dev, int(sys.argv[2]))
     elif cmd == "rom":

@@ -90,6 +90,18 @@ describe("ControllerCard", () => {
     expect(screen.queryByTestId("controller-update")).toBeNull();
   });
 
+  it("offers Finish update for a board found in updater mode, hides Check, and finishes", async () => {
+    const c = await controllerFor(null);
+    c.state.set({ kind: "recovery" });
+    render(<ControllerCard controller={c} supported />);
+    expect(screen.getByTestId("controller-recovery")).toHaveTextContent("Bluetooth is not running");
+    expect(screen.getByTestId("controller-recovery")).toHaveTextContent("hold B");
+    expect(screen.queryByTestId("controller-check")).toBeNull();
+    fireEvent.click(screen.getByTestId("controller-finish"));
+    await waitFor(() => expect(screen.getByTestId("controller-updated")).toBeInTheDocument());
+    expect(screen.queryByTestId("controller-recovery")).toBeNull();
+  });
+
   it("offers no check without WebUSB, and links the esptool-js licence that ships in dist", () => {
     return controllerFor(null).then((c) => {
       render(<ControllerCard controller={c} supported={false} />);
