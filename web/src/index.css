@@ -811,3 +811,89 @@ body {
 .field .pl-btn.text-destructive:not(.field-btn) {
   color: var(--field-err-text);
 }
+
+/*
+ * FIELD FOR WEB, rollout R1 (bead pico-link-e5td.4): the shell. The page ground is one fixed layer owned by
+ * the app root (`field-page`), the top bar is `field field-bar`, the mini strip and the unplugged overlay are
+ * Field. `field` is deliberately NOT on the app root: type and the `.pl-btn` rules move screen by screen.
+ * The ground is `100vw x 100lvh` so it lines up with the bar's own copy of it to the pixel.
+ */
+.field-page {
+  position: relative;
+  isolation: isolate;
+}
+.field-page::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100lvh;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(farthest-corner at 0 0, var(--field-tl), transparent 75%),
+    radial-gradient(farthest-corner at 100% 0, var(--field-tr), transparent 75%),
+    radial-gradient(farthest-corner at 0 100%, var(--field-bl), transparent 75%),
+    radial-gradient(farthest-corner at 100% 100%, var(--field-br), transparent 75%),
+    var(--field-ground-base);
+}
+[data-theme="light"] .field-page::before {
+  background: #f6f6f9;
+}
+.field-tab {
+  color: var(--field-ink-3);
+  border-bottom: 2px solid transparent;
+}
+.field-tab[aria-selected="true"] {
+  color: var(--field-ink-1);
+  border-bottom-color: var(--field-accent);
+}
+.field-update-dot,
+.field-mini-bar {
+  background: var(--field-accent);
+}
+.field-chip--off {
+  color: var(--field-ink-3);
+}
+.field-mic {
+  background: var(--field-err);
+  color: var(--field-on-state);
+}
+.field-dot--on {
+  background: var(--field-ok);
+}
+.field-c-ink2 {
+  color: var(--field-ink-2);
+}
+.field-c-ink4 {
+  color: var(--field-ink-4);
+}
+.field-c-warn {
+  color: var(--field-warn);
+}
+.field-c-err {
+  color: var(--field-err-text);
+}
+.field-c-accent {
+  color: var(--field-accent);
+}
+.field-mini {
+  font-family: var(--field-font);
+  font-size: 12px;
+}
+.field-mini .field-mini-kbps {
+  font-family: var(--field-mono);
+  color: var(--field-ink-3);
+}
+.field-mini-track {
+  background: var(--field-lift-hair);
+}
+@media (forced-colors: active) {
+  .field-bar {
+    border-bottom-color: CanvasText;
+  }
+  .field-tab[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+}

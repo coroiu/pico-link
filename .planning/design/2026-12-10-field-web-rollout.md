@@ -590,3 +590,14 @@ Dependencies: R1-R6 each depend on R0. R7 depends on R1-R6. R5 after R4 only by 
 Copy, layout structure, breakpoints, any new feature, the device UI, the board line on screens
 other than the wizard (it needs model data the screens do not have), splitting result lines into
 label and mono value where the copy model does not carry them apart (W6 sec 8.1 item 8 stands).
+
+## As built: R1 shell (pico-link-e5td.4)
+
+- Ground: `.field-page::before` (fixed, `100vw x 100lvh`, z-index -1) on the app root, which has `isolation: isolate`; the wizard's own ground `div` is gone. `field` is NOT on the app root (it would turn the whole page Geist and apply the `.pl-btn` rules to unreviewed screens); it is on the top bar and on the unplugged overlay only. Light ground is flat `#f6f6f9`, as before.
+- Bar: `field field-bar` (opaque, sec 8.1 recipe, unchanged CSS from R0). Tabs: `.field-tab` (ink-3, selected ink-1 + 2 px accent underline). Mini strip: `field-chip field-mini` (codec Geist 12/600, kbps mono ink-3, tracks hairline, bars accent). Overlay: `field-scrim` + `field-dialog`.
+- D2 edits used: `TopBar.test.tsx:60` (`text-destructive` -> `field-c-err`) and the Geist preload in `index.html` (Vite rewrites it to the hashed asset, verified in `dist/index.html`). `text-muted-foreground` / `text-warning` stay on the battery glyph's normal / low tiers because two other TopBar tests assert them; `field-c-*` is appended so the Field colour wins. R7 removes both.
+- Deviation: the link dot is `.field-dot` (8 px) instead of 10 px.
+- Tests: 908 passed / 57 files, before and after (`vitest run`); `tsc -b` and `npm run build` clean.
+- Pixel diff vs `rollout-before` (light, below the bar): max channel delta 2 (settings, connect) to 9 (fx-light, canvas edges), i.e. antialiasing only; dark differs everywhere by design (the ground replaces the flat `#080810`).
+- Contrast: `field-contrast.mjs` reproduces sec 7.1 exactly; R1 uses these stacks. Bar surface at the top corners is TL `#27243c` / TR `#1c2536` (rendered pixels (39,37,59) / (28,37,54), match). Worst cases on the bar (dark, panel column): ink-3 tabs and USB chip 5.09 (rendered 5.68 TL, 5.80 TR); ink-1 11.08; accent update dot / BT glyph 5.45; err-text on the mini strip NO LINK 5.47; WARN muted volume 7.35 and low battery 7.35; OK dot 7.47; ink-4 off BT glyph and off dot 3.13 (non-text, bar 3); MIC label on ERR 6.61 dark / 5.99 light; unplugged dialog ink-2 8.79, ink-1 12.30. Light: ink-3 5.47, accent 6.63, ERR / err-text 5.03, WARN 5.01 on the panel lift.
+- Shots: `web/screenshots/rollout-r1/` (27 screens + 13 wizard + `topbar/` 18 at 390/500/640/760/840/1200 on all tabs with `voice=on&battery=15`: nothing collides). Dark JPEGs are the recipe's q82. Not covered: unplugged overlay has no fake (D4), perf trace per 8.2, forced-colors / reduced-motion emulation (rules added, not emulated).

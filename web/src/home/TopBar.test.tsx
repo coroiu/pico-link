@@ -57,7 +57,7 @@ describe("TopBar battery", () => {
     expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("text-warning");
     unmount();
     bar(snap(5));
-    expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("text-destructive");
+    expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("field-c-err");
   });
   it("0% draws an outline with no fill", () => {
     bar(snap(0));

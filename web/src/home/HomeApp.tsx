@@ -379,7 +379,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
 
   return (
     <UpdateWizardContext.Provider value={wizard}>
-      <div className="min-h-svh bg-background text-foreground">
+      <div className="field-page min-h-svh text-foreground">
         <TopBar connected={connected} locked={wizard.busy && wizardVisible} usbLabel={usbLabel} tab={tab} onTabChange={onTabChange} snapshot={connected ? text : null} mini={mini} updateDot={updateAvailable(wizardCtx, manifest)} />
         <main className="mx-auto max-w-[1180px] px-3.5 pt-4.5 pb-30 sm:px-6 sm:pt-7">
           {wizardVisible ? (
