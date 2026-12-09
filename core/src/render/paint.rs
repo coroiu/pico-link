@@ -14,7 +14,8 @@ use embedded_graphics::primitives::Rectangle;
 
 use super::backdrop::{unkey, Compositor, Ground, Lift, Resolve, Rgb8, KEY_FIELD};
 use super::canvas::Canvas;
-use super::text::{blend565, Anchor, BlendTarget, Icon, Ink};
+use super::text::atlas::Glyph;
+use super::text::{blend565, coverage_alpha, Anchor, BlendTarget, Icon, Ink};
 
 /// What a shape is filled with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -396,6 +397,29 @@ impl BlendTarget for Canvas<'_> {
 
     fn needs(&self, r: Rectangle) -> bool {
         Canvas::needs(self, r)
+    }
+
+    /// Row by row over the clipped part of the box: uncovered pixels cost a
+    /// nibble test, fully opaque ones a store.
+    fn glyph(&mut self, glyph: &Glyph, top_left: Point, ink: Ink) {
+        let alphas: [u8; 16] = core::array::from_fn(|coverage| coverage_alpha(coverage as u8, ink.alpha));
+        // Full opacity does not depend on what is behind it.
+        let solid = blend565(0, ink.rgb, u8::MAX);
+        let bounds = Rectangle::new(top_left, Size::new(glyph.width.into(), glyph.height.into()));
+        let comp = self.comp;
+        self.for_rows(bounds, |y, x0, x1, row| {
+            let bits = glyph.row((y as i32 - top_left.y) as usize);
+            let first = (x0 as i32 - top_left.x) as usize;
+            for ((col, x), slot) in (first..).zip(x0..x1).zip(&mut row[x0 as usize..x1 as usize]) {
+                let Some(&byte) = bits.get(col / 2) else { break };
+                let alpha = alphas[usize::from(if col % 2 == 0 { byte >> 4 } else { byte & 0x0F })];
+                if alpha == u8::MAX {
+                    *slot = solid;
+                } else if alpha != 0 {
+                    blend_over(comp, slot, x, y, ink.rgb, alpha);
+                }
+            }
+        });
     }
 }
 

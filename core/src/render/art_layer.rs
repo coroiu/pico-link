@@ -40,7 +40,7 @@ pub(super) const DITHER_SIDE: usize = 8;
 /// 16x16 blue-noise tile) replace both, keeping the thresholds uniform in
 /// `0..=255`. This one is 8x8 Bayer times 4.
 #[rustfmt::skip]
-const DITHER: [u8; DITHER_SIDE * DITHER_SIDE] = [
+pub(super) const DITHER: [u8; DITHER_SIDE * DITHER_SIDE] = [
       0, 128,  32, 160,   8, 136,  40, 168,
     192,  64, 224,  96, 200,  72, 232, 104,
      48, 176,  16, 144,  56, 184,  24, 152,

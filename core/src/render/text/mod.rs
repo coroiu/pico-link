@@ -45,6 +45,29 @@ pub trait BlendTarget {
     fn needs(&self, _r: Rectangle) -> bool {
         true
     }
+
+    /// Blends `glyph`, its box's top left at `top_left`, in `ink`. A target
+    /// may override this to clip the box once instead of every pixel; the
+    /// result must be the same.
+    fn glyph(&mut self, glyph: &Glyph, top_left: Point, ink: Ink) {
+        for row in 0..glyph.height {
+            for col in 0..glyph.width {
+                let alpha = coverage_alpha(glyph.coverage(col, row), ink.alpha);
+                if alpha != 0 {
+                    self.blend(top_left.x + i32::from(col), top_left.y + i32::from(row), ink.rgb, alpha);
+                }
+            }
+        }
+    }
+}
+
+/// The opacity of a pixel covered `coverage` (of 15) by an ink at `alpha`.
+#[must_use]
+#[inline]
+pub(super) fn coverage_alpha(coverage: u8, alpha: u8) -> u8 {
+    #[allow(clippy::cast_possible_truncation)] // `coverage <= 15`, so at most 255.
+    let out = ((u16::from(coverage) * u16::from(alpha) + 7) / 15) as u8;
+    out
 }
 
 impl BlendTarget for FrameBuffer565 {
@@ -65,13 +88,17 @@ impl BlendTarget for FrameBuffer565 {
 #[must_use]
 pub fn blend565(dst: u16, src: Rgb8, alpha: u8) -> u16 {
     let [src_r, src_g, src_b] = src;
-    let (r5, g6, b5) = (i32::from(dst >> 11), i32::from((dst >> 5) & 0x3F), i32::from(dst & 0x1F));
-    // Floor division, so that full alpha lands exactly on `src` when darkening.
-    let mix = |d: i32, s: u8| d + ((i32::from(s) - d) * i32::from(alpha) + 127).div_euclid(255);
+    let dst = u32::from(dst);
+    let (r5, g6, b5) = (dst >> 11, (dst >> 5) & 0x3F, dst & 0x1F);
+    let (alpha, keep) = (u32::from(alpha), 255 - u32::from(alpha));
+    // `d + floor(((s - d) * alpha + 127) / 255)` with the `d` taken inside the
+    // division, so nothing is negative: full alpha still lands exactly on
+    // `src`.
+    let mix = |d: u32, s: u8| (d * keep + u32::from(s) * alpha + 127) / 255;
     let r = (mix((r5 << 3) | (r5 >> 2), src_r) * 31 + 127) / 255;
     let g = (mix((g6 << 2) | (g6 >> 4), src_g) * 63 + 127) / 255;
     let b = (mix((b5 << 3) | (b5 >> 2), src_b) * 31 + 127) / 255;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // each channel is within its field.
+    #[allow(clippy::cast_possible_truncation)] // each channel is within its field.
     let out = ((r << 11) | (g << 5) | b) as u16;
     unkey(out)
 }
@@ -162,18 +189,7 @@ fn draw_glyph<T: BlendTarget + ?Sized>(target: &mut T, glyph: &Glyph, pen: Point
     if !target.needs(Rectangle::new(top_left, Size::new(glyph.width.into(), glyph.height.into()))) {
         return;
     }
-    for row in 0..glyph.height {
-        for col in 0..glyph.width {
-            let coverage = u16::from(glyph.coverage(col, row));
-            #[allow(clippy::cast_possible_truncation)] // `coverage <= 15`, so at most 255.
-            let alpha = ((coverage * u16::from(ink.alpha) + 7) / 15) as u8;
-            if alpha != 0 {
-                let x = pen.x + i32::from(glyph.x_off) + i32::from(col);
-                let y = pen.y + i32::from(glyph.y_off) + i32::from(row);
-                target.blend(x, y, ink.rgb, alpha);
-            }
-        }
-    }
+    target.glyph(glyph, top_left, ink);
 }
 
 impl Face {

@@ -235,3 +235,29 @@ fn every_icon_draws_and_text_clips_at_the_edges() {
     face(Role::Hero).draw(&mut fb, "990", Point::new(-20, 4), Anchor::LeftBaseline, WHITE);
     face(Role::Hero).draw(&mut fb, "990", Point::new(4, 40), Anchor::LeftBaseline, WHITE);
 }
+
+/// The signed arithmetic `blend565` was first written with.
+fn blend565_reference(dst: u16, src: Rgb8, alpha: u8) -> u16 {
+    let [src_r, src_g, src_b] = src;
+    let (r5, g6, b5) = (i32::from(dst >> 11), i32::from((dst >> 5) & 0x3F), i32::from(dst & 0x1F));
+    let mix = |d: i32, s: u8| d + ((i32::from(s) - d) * i32::from(alpha) + 127).div_euclid(255);
+    let r = (mix((r5 << 3) | (r5 >> 2), src_r) * 31 + 127) / 255;
+    let g = (mix((g6 << 2) | (g6 >> 4), src_g) * 63 + 127) / 255;
+    let b = (mix((b5 << 3) | (b5 >> 2), src_b) * 31 + 127) / 255;
+    unkey(((r << 11) | (g << 5) | b) as u16)
+}
+
+/// Every destination level, source level and alpha of each channel: the
+/// channels are independent, so this covers every input.
+#[test]
+fn blend565_matches_its_reference_for_every_channel_input() {
+    for alpha in 0..=u8::MAX {
+        for s in 0..=u8::MAX {
+            for level in 0..64u16 {
+                // Red and blue hold the level's low five bits, green all six.
+                let dst = ((level & 0x1F) << 11) | (level << 5) | (level & 0x1F);
+                assert_eq!(blend565(dst, [s, s, s], alpha), blend565_reference(dst, [s, s, s], alpha), "{dst:#06x} {s} {alpha}");
+            }
+        }
+    }
+}

@@ -25,7 +25,7 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
-use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, ArtPixels, DITHER_SIDE};
+use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, ArtPixels, DITHER, DITHER_SIDE};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 
@@ -159,10 +159,11 @@ fn thresholds13(y: u32) -> [[u32; 2]; DITHER_SIDE] {
 }
 
 /// [`quantise11`] to 565 straight from the accumulators, without the clamp:
-/// the field's cap keeps every channel inside its range.
+/// the field's cap keeps every channel inside its range, so a sum never
+/// reaches bit 24 and the shifts alone leave each channel in its place.
 #[inline]
 fn pack13(r: u32, g: u32, b: u32, [t5, t6]: [u32; 2]) -> u16 {
-    ((((r + t5) >> 8) & 0xF800) | (((g + t6) >> 13) & 0x07E0) | ((b + t5) >> 19)) as u16
+    (((((r + t5) >> 19) << 6 | ((g + t6) >> 18)) << 5) | ((b + t5) >> 19)) as u16
 }
 
 /// What a field value `q` (11-bit) becomes under `key`.
@@ -194,18 +195,60 @@ pub(super) enum GroundRef<'a> {
     Field(&'a ArtField),
 }
 
-/// The bare field into one cell's run of pixels, starting at column `x`. Not
-/// inlined, and not unrolled (that is what the `black_box` is for): either
-/// way thumbv8m runs out of registers and spills, at about 28 instructions a
-/// pixel instead of 21.
+/// The longest run [`fill_run`] takes.
+const RUN_MAX: usize = 16;
+
+/// [`thresholds13`] of every dither row, repeated so that a run of up to
+/// [`RUN_MAX`] pixels starting at any phase reads its thresholds in order.
+static THRESHOLDS_RUN: [[[u32; 2]; DITHER_SIDE + RUN_MAX]; DITHER_SIDE] = {
+    let mut table = [[[0; 2]; DITHER_SIDE + RUN_MAX]; DITHER_SIDE];
+    let mut y = 0;
+    while y < DITHER_SIDE {
+        let mut i = 0;
+        while i < DITHER_SIDE + RUN_MAX {
+            let t = DITHER[y * DITHER_SIDE + i % DITHER_SIDE] as u32;
+            table[y][i] = [(t >> 2) << 13, (t >> 3) << 13];
+            i += 1;
+        }
+        y += 1;
+    }
+    table
+};
+
+/// The bare field into a run of pixels, one threshold pair each. Not inlined:
+/// inside its caller thumbv8m runs out of registers and spills.
 #[inline(never)]
-fn fill_run(run: &mut [u16], x: u32, thresholds: &[[u32; 2]; DITHER_SIDE], [mut r, mut g, mut b]: [u32; 3], [dr, dg, db]: [u32; 3]) {
-    for (phase, o) in (x as usize..).zip(run) {
-        *o = pack13(r, g, b, thresholds[phase % DITHER_SIDE]);
+fn fill_run(run: &mut [u16], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], [dr, dg, db]: [u32; 3]) {
+    for (o, &t) in run.iter_mut().zip(thresholds) {
+        *o = pack13(r, g, b, t);
         r = r.wrapping_add(dr);
         g = g.wrapping_add(dg);
         b = b.wrapping_add(db);
+        // Keeps the loop from being unrolled, which spills as well.
         core::hint::black_box(());
+    }
+}
+
+/// [`GroundRef::resolve666`] over a run of pixels, one threshold pair each
+/// (only the 6-bit one is used). Not inlined, for the registers.
+#[inline(never)]
+fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3]) {
+    let [dr, dg, db] = *step;
+    for ((&key, o), &[_, t]) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds) {
+        // Bare field is nearly every key pixel.
+        if key == KEY_FIELD {
+            o[0] = (((r + t) >> 16) & 0xFC) as u8;
+            o[1] = (((g + t) >> 16) & 0xFC) as u8;
+            o[2] = (((b + t) >> 16) & 0xFC) as u8;
+        } else if is_key(key) {
+            let [vr, vg, vb] = keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13);
+            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
+            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
+            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
+        }
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
     }
 }
 
@@ -260,8 +303,17 @@ impl GroundRef<'_> {
         match self {
             Self::Flat(flat) => row[x0 as usize..x1 as usize].fill(flat565(flat, KEY_FIELD)),
             Self::Field(field) => {
-                let thresholds = thresholds13(y);
-                field.for_cells(y, x0, x1, |x, len, value, step| fill_run(&mut row[x as usize..(x + len) as usize], x, &thresholds, value, step));
+                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+                field.for_cells(y, x0, x1, |x, len, value, step| {
+                    let (mut at, end) = (x as usize, (x + len) as usize);
+                    let mut value = value;
+                    while at < end {
+                        let n = (end - at).min(RUN_MAX);
+                        fill_run(&mut row[at..at + n], &thresholds[at % DITHER_SIDE..], value, step);
+                        value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
+                        at += n;
+                    }
+                });
             }
         }
     }
@@ -314,25 +366,15 @@ impl GroundRef<'_> {
                 }
             }
             Self::Field(field) => {
-                let thresholds = thresholds13(y);
-                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
-                    let (from, to) = (x as usize, (x + len) as usize);
-                    for (phase, (&key, o)) in (from..).zip(ui[from..to].iter().zip(out[3 * from..3 * to].chunks_exact_mut(3))) {
-                        if is_key(key) {
-                            let [_, t] = thresholds[phase % DITHER_SIDE];
-                            // Bare field is nearly every key pixel.
-                            let [vr, vg, vb] = if key == KEY_FIELD {
-                                [r, g, b]
-                            } else {
-                                keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13)
-                            };
-                            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
-                            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
-                            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
-                        }
-                        r = r.wrapping_add(dr);
-                        g = g.wrapping_add(dg);
-                        b = b.wrapping_add(db);
+                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+                field.for_cells(y, x0, x1, |x, len, value, step| {
+                    let (mut at, end) = (x as usize, (x + len) as usize);
+                    let mut value = value;
+                    while at < end {
+                        let n = (end - at).min(RUN_MAX);
+                        resolve_run666(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, &step);
+                        value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
+                        at += n;
                     }
                 });
             }

@@ -353,24 +353,30 @@ impl ArtField {
     /// column right. This is what the per-pixel loops are written over.
     #[inline]
     pub(super) fn for_cells(&self, y: u32, x0: u32, x1: u32, mut run: impl FnMut(u32, u32, [u32; 3], [u32; 3])) {
+        let cols = self.cols;
         let cy = ((y / CELL) as usize).min(self.rows - 2);
         let fy = y.saturating_sub(cy as u32 * CELL).min(CELL);
-        // The left or right edge of a cell, interpolated down to this row
-        // (8.8 times 16).
-        let column = |i: usize| {
-            let (a, b) = (self.nodes[cy * self.cols + i], self.nodes[(cy + 1) * self.cols + i]);
+        // The node rows above and below, one node per cell edge.
+        let Some((top, bottom)) = self.nodes.get(cy * cols..(cy + 2) * cols).map(|rows| rows.split_at(cols)) else { return };
+        // A cell edge interpolated down to this row (8.8 times 16).
+        let column = |(a, b): (&Node, &Node)| {
             let mut v = [0u32; 3];
             for c in 0..3 {
                 v[c] = u32::from(a[c]) * (CELL - fy) + u32::from(b[c]) * fy;
             }
             v
         };
+        let first = ((x0 / CELL) as usize).min(cols - 2);
+        let mut a = column((&top[first], &bottom[first]));
         let mut x = x0;
-        while x < x1 {
-            let cx = ((x / CELL) as usize).min(self.cols - 2);
+        for cx in first..cols - 1 {
+            if x >= x1 {
+                break;
+            }
+            let b = column((&top[cx + 1], &bottom[cx + 1]));
             let left = cx as u32 * CELL;
-            let end = if cx == self.cols - 2 { x1 } else { x1.min(left + CELL) };
-            let (a, b) = (column(cx), column(cx + 1));
+            // The last cell takes whatever lies beyond it too.
+            let end = if cx == cols - 2 { x1 } else { x1.min(left + CELL) };
             let dx = x - left;
             // 8.8 times 256; the steps may be negative, the sums never are.
             let mut acc = [0u32; 3];
@@ -380,7 +386,7 @@ impl ArtField {
                 acc[c] = (a[c] * CELL).wrapping_add(step[c].wrapping_mul(dx));
             }
             run(x, end - x, acc, step);
-            x = end;
+            (x, a) = (end, b);
         }
     }
 }
