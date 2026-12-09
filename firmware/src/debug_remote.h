@@ -173,5 +173,6 @@ void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier);
 // for the next n loop iterations to repaint the whole frame. Returns true
 // (and counts one down) while any remain.
 bool pl_debug_rbench_take(void);
+bool pl_debug_rblog_enabled(void);
 
 #endif // PICO_LINK_DEBUG_REMOTE_H

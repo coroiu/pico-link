@@ -1014,9 +1014,12 @@ int main(void) {
         // ffi-seam.md §5); 0 disables it.
 #ifdef PL_DEBUG_REMOTE
         // RBENCH (bead pico-link-737a): force the next n frames to repaint whole.
-        const bool m_bench = pl_debug_rbench_take();
+        const bool m_force = pl_debug_rbench_take();
+        // Bead pico-link-h8zz: RBLOG logs the rb: line of REAL frames without
+        // forcing a repaint (b=2), so partial frames can be measured.
+        const bool m_bench = m_force || pl_debug_rblog_enabled();
         s_m_bench_frame = m_bench;
-        if (m_bench) {
+        if (m_force) {
             pl_ui_debug_mark_dirty(ui);
         }
 #endif
@@ -1166,7 +1169,7 @@ int main(void) {
                     }
                 }
                 pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s\r\n",
-                       (unsigned long)++s_m_seq, (unsigned)m_bench, (unsigned long)(render_end_us - render_start_us),
+                       (unsigned long)++s_m_seq, m_force ? 1u : 2u, (unsigned long)(render_end_us - render_start_us),
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
