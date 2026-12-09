@@ -243,11 +243,24 @@ set(UI_FFI_DIR ${PICO_LINK_WORKSPACE_ROOT}/ui-ffi)
 # two link cleanly. Mixing eabihf Rust objects with this softfp C build
 # fails link with "uses VFP register arguments, pico_link.elf does not".
 set(UI_FFI_TARGET_TRIPLE thumbv8m.main-none-eabi)
-set(UI_FFI_LIB ${PICO_LINK_WORKSPACE_ROOT}/target/${UI_FFI_TARGET_TRIPLE}/release/libui_ffi.a)
+set(UI_FFI_CARGO_TARGET_DIR ${PICO_LINK_WORKSPACE_ROOT}/target)
+if(PL_CORE1_COMPOSE)
+    # Its own cargo target dir: the feature changes the library, and every
+    # build dir shares the default path, so an OFF build dir would otherwise
+    # link a library an ON dir built (or the reverse).
+    set(UI_FFI_CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/ui_ffi_target)
+endif()
+set(UI_FFI_LIB ${UI_FFI_CARGO_TARGET_DIR}/${UI_FFI_TARGET_TRIPLE}/release/libui_ffi.a)
 set(PICO_LINK_UI_HEADER_DIR ${CMAKE_SOURCE_DIR}/include)
 set(PICO_LINK_UI_HEADER ${PICO_LINK_UI_HEADER_DIR}/pico_link_ui.h)
 
 file(MAKE_DIRECTORY ${PICO_LINK_UI_HEADER_DIR})
+
+# PL_CORE1_COMPOSE (declared further down) also moves the Rust compose kernels
+# into SRAM: a cargo feature, so the OFF build's Rust is untouched.
+if(PL_CORE1_COMPOSE)
+    set(PL_UI_FFI_CARGO_FEATURES --features core1-compose)
+endif()
 
 file(GLOB_RECURSE UI_FFI_RUST_SOURCES CONFIGURE_DEPENDS
     ${UI_FFI_DIR}/src/*.rs
@@ -261,7 +274,7 @@ file(GLOB_RECURSE UI_FFI_RUST_SOURCES CONFIGURE_DEPENDS
 add_custom_command(
     OUTPUT ${UI_FFI_LIB}
     COMMAND rustup target add ${UI_FFI_TARGET_TRIPLE}
-    COMMAND cargo build -p ui-ffi --release --target ${UI_FFI_TARGET_TRIPLE}
+    COMMAND cargo build -p ui-ffi --release --target ${UI_FFI_TARGET_TRIPLE} --target-dir ${UI_FFI_CARGO_TARGET_DIR} ${PL_UI_FFI_CARGO_FEATURES}
     WORKING_DIRECTORY ${PICO_LINK_WORKSPACE_ROOT}
     DEPENDS ${UI_FFI_RUST_SOURCES} ${UI_FFI_DIR}/Cargo.toml ${PICO_LINK_WORKSPACE_ROOT}/core/Cargo.toml ${PICO_LINK_WORKSPACE_ROOT}/Cargo.toml
     COMMENT "cargo build -p ui-ffi --release --target ${UI_FFI_TARGET_TRIPLE}"
@@ -736,6 +749,35 @@ option(PL_SPI_MODE3 "ST7789 blit in SPI mode 3 (pico-link-dv01; unproven on a pa
 if(PL_SPI_MODE3)
     target_compile_definitions(pico_link PRIVATE PL_SPI_MODE3=1)
 endif()
+# Bead pico-link-naq0 (P1 of the core-1 compose chase, design
+# .planning/design/2026-12-10-fps-next-lever.md 14.3): compose the 666 strips on
+# core 1 and feed the SPI DMA from there, core 0 waiting. OFF by default; OFF is
+# byte-identical to a build without it. Needs core 1 running (PL_ENCODER_ON_CORE1,
+# Bluetooth not skipped); otherwise the blit falls back to core 0.
+option(PL_CORE1_COMPOSE "Compose the 18-bit strips on core 1 (pico-link-naq0; experimental)" OFF)
+# Debug: CRC-32 of every strip as sent, a per-frame "c1:" line; with
+# PL_CORE1_COMPOSE also the core-0 reference CRC for the same strips.
+option(PL_BLIT_CRC "Debug: CRC-32 audit of the 666 strips (needs PL_DEBUG_REMOTE=ON)" OFF)
+# Debug: C1SYN console command, a synthetic encoder load on core 1.
+option(PL_CORE1_COMPOSE_SYNTH "Debug: synthetic encoder load on core 1 (needs PL_CORE1_COMPOSE and PL_DEBUG_REMOTE)" OFF)
+if(PL_CORE1_COMPOSE)
+    if(NOT PL_ENCODER_ON_CORE1)
+        message(FATAL_ERROR "PL_CORE1_COMPOSE=ON requires PL_ENCODER_ON_CORE1=ON (core 1 is launched with it)")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_CORE1_COMPOSE=1)
+endif()
+if(PL_BLIT_CRC)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_BLIT_CRC=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_BLIT_CRC=1)
+endif()
+if(PL_CORE1_COMPOSE_SYNTH)
+    if(NOT PL_CORE1_COMPOSE OR NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_CORE1_COMPOSE_SYNTH=ON requires PL_CORE1_COMPOSE=ON and PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_CORE1_COMPOSE_SYNTH=1)
+endif()
 option(PL_DEBUG_FORCE_565 "Debug: force PL_BOARD_LCD_ART666 to 0 (needs PL_DEBUG_REMOTE=ON)" OFF)
 if(PL_DEBUG_FORCE_565)
     if(NOT PL_DEBUG_REMOTE)
@@ -951,6 +993,21 @@ add_custom_command(TARGET pico_link POST_BUILD
     COMMENT "pico-link-24wp.9: verifying PSRAM direct-mode code is not resident in flash"
     VERBATIM
 )
+
+if(PL_CORE1_COMPOSE)
+add_custom_command(TARGET pico_link POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        -DELF_FILE=$<TARGET_FILE:pico_link>
+        -DNM=${CMAKE_NM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_c1c_not_in_flash.cmake
+    # The transitive check: every function core 1 can reach from its entry points
+    # (call graph from the ELF disassembly), not a list of names.
+    COMMAND python3 ${PICO_LINK_WORKSPACE_ROOT}/tools/compose-bench/device/c1c_callgraph.py
+        $<TARGET_FILE:pico_link> ${CMAKE_OBJDUMP} --quiet
+    COMMENT "pico-link-naq0: verifying the core-1 compose kernel (and everything it calls) is not resident in flash"
+    VERBATIM
+)
+endif()
 
 # Bead pico-link-ryw.1, design sec 1.2: sibling check for the DSP realtime
 # kernel -- see cmake/check_dsp_not_in_flash.cmake's own header comment

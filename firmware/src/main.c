@@ -117,6 +117,13 @@ static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out
     return pl_ui_compose_rows666((const struct PlUi *)ctx, y, rows, out, cap);
 }
 
+#ifdef PL_CORE1_COMPOSE
+// Runs on CORE 1 (bead pico-link-naq0): the free function, no PlUi, no allocator.
+static size_t __not_in_flash_func(ui_fill_rows666_c1)(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_compose_rows666((const struct PlComposeFrame *)ctx, y, rows, out, cap);
+}
+#endif
+
 // Sends the damaged band `y..y+h` of the frame just rendered: rows inside
 // out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
 // 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
@@ -124,6 +131,12 @@ static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out
 // Debug builds only (bead pico-link-737a): per-frame sums over the bands, read
 // by the "rb:" line below.
 static uint32_t s_m_c666_us, s_m_b666_us, s_m_rows666;
+#ifdef PL_BLIT_CRC
+// Per-frame fold of the CRC of what was sent, and (core-1 compose builds) of
+// what core 0's own compose path produces for the same strips.
+static uint32_t s_m_crc, s_m_ref_crc, s_m_wake_us;
+static uint32_t s_a_jobs, s_a_mism, s_a_first_mism_y;
+#endif
 static bool s_m_bench_frame; // true only while an RBENCH frame is being rendered
 #endif
 
@@ -142,7 +155,39 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
         return;
     }
     st7789_blit666_stats_t stats;
+#ifdef PL_CORE1_COMPOSE
+    struct PlComposeFrame compose_frame;
+    const bool ok = pl_ui_compose_frame(ui, &compose_frame)
+                        ? st7789_blit_rows666_core1(band.art.y, band.art.h, ui_fill_rows666_c1, &compose_frame, &stats)
+                        : st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+#else
     const bool ok = st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+#endif
+#ifdef PL_BLIT_CRC
+    s_m_crc = (s_m_crc * 16777619u) ^ stats.crc;
+#ifdef PL_CORE1_COMPOSE
+    {
+        // Audit: the same strips through core 0's own path (pl_ui_compose_rows666,
+        // whole-framebuffer slice), CRC'd the same way.
+        static uint8_t s_ref_strip[ST7789_STRIP666_BYTES] __attribute__((aligned(4)));
+        uint32_t ref = 0;
+        for (uint16_t at = band.art.y; at < band.art.y + band.art.h; at = (uint16_t)(at + ST7789_STRIP666_ROWS)) {
+            uint16_t n = (uint16_t)(band.art.y + band.art.h - at);
+            n = n < ST7789_STRIP666_ROWS ? n : ST7789_STRIP666_ROWS;
+            const size_t got = ui_fill_rows666((void *)ui, at, n, s_ref_strip, sizeof s_ref_strip);
+            ref = st7789_crc32_update(ref, s_ref_strip, got);
+        }
+        s_m_ref_crc = (s_m_ref_crc * 16777619u) ^ ref;
+        s_m_wake_us = stats.wake_us;
+        s_a_jobs++;
+        if (ref != stats.crc) {
+            if (s_a_mism++ == 0) {
+                s_a_first_mism_y = band.art.y;
+            }
+        }
+    }
+#endif
+#endif
     if (band.below.h != 0) {
         st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
     }
@@ -1062,6 +1107,10 @@ int main(void) {
             s_m_c666_us = 0;
             s_m_b666_us = 0;
             s_m_rows666 = 0;
+#ifdef PL_BLIT_CRC
+            s_m_crc = 0;
+            s_m_ref_crc = 0;
+#endif
 #endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
@@ -1173,6 +1222,27 @@ int main(void) {
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+#if defined(PL_CORE1_COMPOSE_SYNTH) && !defined(PL_BLIT_CRC)
+                {
+                    uint32_t syn_blocks, syn_late_max, syn_late_sum;
+                    st7789_c1_synth_stats(&syn_blocks, &syn_late_max, &syn_late_sum);
+                    pl_log("syn: n=%lu blocks=%lu late_max=%lu late_sum=%lu\r\n", (unsigned long)s_m_seq,
+                           (unsigned long)syn_blocks, (unsigned long)syn_late_max, (unsigned long)syn_late_sum);
+                }
+#endif
+#ifdef PL_BLIT_CRC
+                {
+                    uint32_t syn_blocks = 0, syn_late_max = 0, syn_late_sum = 0;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                    st7789_c1_synth_stats(&syn_blocks, &syn_late_max, &syn_late_sum);
+#endif
+                    pl_log("c1: n=%lu wake=%lu crc=%08lx ref=%08lx jobs=%lu mism=%lu first_y=%lu syn=%lu/%lu/%lu\r\n",
+                           (unsigned long)s_m_seq, (unsigned long)s_m_wake_us, (unsigned long)s_m_crc,
+                           (unsigned long)s_m_ref_crc, (unsigned long)s_a_jobs, (unsigned long)s_a_mism,
+                           (unsigned long)s_a_first_mism_y, (unsigned long)syn_blocks, (unsigned long)syn_late_max,
+                           (unsigned long)syn_late_sum);
+                }
+#endif
                 }
             }
 #endif

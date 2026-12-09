@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""usage: measure.py <out.log>
+"""usage: measure.py <out.log> [console command ...]
+
+Extra arguments are console commands sent once before the first scene
+(e.g. "C1SYN 1500 4500" for the synthetic core-1 load, bead pico-link-naq0).
 
 Drives the section 5 protocol of .planning/design/2026-12-10-compose-speed.md
 over the CDC bulk endpoints (pyusb; never a tty): Home after boot (discarded),
@@ -42,6 +45,9 @@ try:
         ep_out.write((cmd + "\n").encode())
         out.write(f"\n@@ {cmd}\n".encode())
 
+    for cmd in sys.argv[2:]:
+        send(cmd)
+        pump(0.5)
     for settle, scene, navs in SCHED:
         for cmd in navs:
             pump(0.6)

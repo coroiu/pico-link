@@ -54,6 +54,7 @@ impl Shape {
         Self { x0: self.x0 + by, y0: self.y0 + by, x1: self.x1 - by, y1: self.y1 - by, r: (self.r - by).max(0) }
     }
 
+    #[cfg_attr(feature = "sram-compose", inline(always))]
     fn holds(&self, x: i32, y: i32) -> bool {
         if x < self.x0 || x >= self.x1 || y < self.y0 || y >= self.y1 {
             return false;
@@ -66,6 +67,24 @@ impl Shape {
     /// How many of pixel (`px`, `py`)'s samples are inside this shape and
     /// outside `hole`.
     pub(super) fn coverage(&self, px: i32, py: i32, hole: Option<&Shape>) -> u32 {
+        let mut n = 0;
+        for j in 0..4 {
+            for i in 0..4 {
+                let (x, y) = (px * 16 + 4 * i + 2, py * 16 + 4 * j + 2);
+                n += u32::from(self.holds(x, y) && !hole.is_some_and(|h| h.holds(x, y)));
+            }
+        }
+        n
+    }
+
+    /// [`Self::coverage`] for core 1's compose kernels: its own copy in SRAM under
+    /// its own symbol, so core 0's painter keeps calling the flash one and nothing
+    /// core 0 runs moves (bead `pico-link-naq0`: placing `coverage` itself in SRAM
+    /// moved a core-0 hot function and cost render time).
+    #[cfg(feature = "sram-compose")]
+    #[inline(never)]
+    #[link_section = ".time_critical.pl_c1c_k"]
+    pub(super) fn coverage_c1(&self, px: i32, py: i32, hole: Option<&Shape>) -> u32 {
         let mut n = 0;
         for j in 0..4 {
             for i in 0..4 {

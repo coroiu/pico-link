@@ -1280,6 +1280,95 @@ pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u
     ui.app.compose_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
 }
 
+/// What core 1 needs to compose the frame just rendered (bead `pico-link-naq0`,
+/// design `.planning/design/2026-12-10-fps-next-lever.md` 14.3): the compositor
+/// (ground, art layer) and where the framebuffer rows are. Filled on core 0 by
+/// [`pl_ui_compose_frame`]; [`pl_compose_rows666`] then needs nothing else, so
+/// core 1 never sees [`PlUi`], the allocator or the app. C treats it as opaque
+/// bytes and only provides the storage.
+///
+/// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
+#[cfg(any(test, feature = "core1-compose"))]
+#[repr(C)]
+pub struct PlComposeFrame {
+    raw: [u64; 32],
+}
+
+#[cfg(any(test, feature = "core1-compose"))]
+struct ComposeInner {
+    compositor: pico_link_core::render::backdrop::Compositor<'static>,
+    fb: *const u16,
+    fb_len: usize,
+    width: u32,
+}
+
+#[cfg(any(test, feature = "core1-compose"))]
+const _: () = assert!(
+    core::mem::size_of::<ComposeInner>() <= core::mem::size_of::<PlComposeFrame>()
+        && core::mem::align_of::<ComposeInner>() <= core::mem::align_of::<PlComposeFrame>()
+);
+
+/// Fills `out` for composing the frame just rendered. Returns 1 if there is
+/// something to compose (the same condition under which
+/// [`pl_ui_compose_rows666`] writes anything), else 0 and `out` is untouched.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable for one [`PlComposeFrame`].
+#[cfg(any(test, feature = "core1-compose"))]
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_compose_frame(ui: *const PlUi, out: *mut PlComposeFrame) -> u8 {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    let Some((compositor, fb, width)) = ui.app.compose_frame(np_idle_art(&ui.np, ui.np_view)) else { return 0 };
+    let inner = ComposeInner {
+        // SAFETY: the borrow ends at the next mutation of `ui`, which the
+        // contract above forbids while `out` is in use.
+        compositor: unsafe { core::mem::transmute::<pico_link_core::render::backdrop::Compositor<'_>, pico_link_core::render::backdrop::Compositor<'static>>(compositor) },
+        fb: fb.as_ptr(),
+        fb_len: fb.len(),
+        width,
+    };
+    // SAFETY: `out` is writable, aligned for `PlComposeFrame` (>= `ComposeInner`'s alignment, asserted above) and big enough.
+    unsafe { out.cast::<ComposeInner>().write(inner) };
+    1
+}
+
+/// [`pl_ui_compose_rows666`] from a [`PlComposeFrame`] alone: the same bytes,
+/// the same 0-on-failure contract. Allocation-free and the only Rust that runs
+/// on core 1; it reads only the `rows` framebuffer rows it is asked for, so
+/// it is sound while core 0 draws in other rows.
+///
+/// # Safety
+///
+/// `frame` null or filled by [`pl_ui_compose_frame`] and still valid; `out`
+/// null or `cap` writable bytes that overlap neither the framebuffer nor the
+/// art buffer; the requested rows not written by anyone meanwhile.
+#[cfg(any(test, feature = "core1-compose"))]
+#[no_mangle]
+#[cfg_attr(feature = "core1-compose", link_section = ".time_critical.pl_c1c_entry")]
+pub unsafe extern "C" fn pl_compose_rows666(frame: *const PlComposeFrame, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if frame.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let f = unsafe { &*frame.cast::<ComposeInner>() };
+    let w = f.width as usize;
+    let (start, len) = (usize::from(y0) * w, usize::from(rows) * w);
+    if start + len > f.fb_len {
+        return 0;
+    }
+    // SAFETY: in bounds of the framebuffer slice `pl_ui_compose_frame` saw;
+    // caller contract that nobody writes these rows meanwhile.
+    let src = unsafe { core::slice::from_raw_parts(f.fb.add(start), len) };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    f.compositor.compose_rows666_src(src, f.width, u32::from(y0), u32::from(rows), out)
+}
+
 // --- The Bluetooth link surface: one PlEvent union in, one PlCommand union out ---
 //
 // Restructured in pico-link-a67 from three per-field setters
@@ -9267,6 +9356,34 @@ mod tests {
             let out = render_out(ui);
             assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
             assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn the_free_compose_function_matches_the_ui_one_strip_by_strip() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            let _ = render_out(ui);
+            let mut frame = core::mem::MaybeUninit::<PlComposeFrame>::uninit();
+            assert_eq!(pl_ui_compose_frame(core::ptr::null(), frame.as_mut_ptr()), 0);
+            assert_eq!(pl_ui_compose_frame(ui, frame.as_mut_ptr()), 1);
+            let (mut a, mut b) = (vec![0u8; 8 * 240 * 3], vec![0u8; 8 * 240 * 3]);
+            let mut strips = 0;
+            for y in (0..240u16).step_by(8) {
+                assert_eq!(pl_ui_compose_rows666(ui, y, 8, a.as_mut_ptr(), a.len()), a.len());
+                assert_eq!(pl_compose_rows666(frame.as_ptr(), y, 8, b.as_mut_ptr(), b.len()), b.len());
+                assert_eq!(a, b, "strip at {y}");
+                strips += 1;
+            }
+            assert_eq!(strips, 30);
+            assert_eq!(pl_compose_rows666(frame.as_ptr(), 236, 8, b.as_mut_ptr(), b.len()), 0, "off the panel");
+            assert_eq!(pl_compose_rows666(frame.as_ptr(), 0, 8, b.as_mut_ptr(), b.len() - 1), 0, "short cap");
+            assert_eq!(pl_compose_rows666(core::ptr::null(), 0, 8, b.as_mut_ptr(), b.len()), 0);
+            // A frame with nothing to compose fills nothing.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert_eq!(pl_ui_compose_frame(ui, frame.as_mut_ptr()), 0);
             pl_ui_destroy(ui);
         }
     }

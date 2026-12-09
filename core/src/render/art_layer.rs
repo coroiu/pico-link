@@ -305,6 +305,21 @@ pub(super) fn expand666(p: u16, out: &mut [u8]) {
     out[2] = (widen5(b) << 2) as u8;
 }
 
+/// `Shape::coverage`, or with `sram-compose` core 1's own SRAM copy of it. A macro
+/// so the build without the feature keeps the call it always had.
+#[cfg(feature = "sram-compose")]
+macro_rules! shape_coverage {
+    ($s:expr, $x:expr, $y:expr, $hole:expr) => {
+        $s.coverage_c1($x, $y, $hole)
+    };
+}
+#[cfg(not(feature = "sram-compose"))]
+macro_rules! shape_coverage {
+    ($s:expr, $x:expr, $y:expr, $hole:expr) => {
+        $s.coverage($x, $y, $hole)
+    };
+}
+
 impl<'a> ArtLayer<'a> {
     /// `None` when the image does not match the placement's size.
     #[must_use]
@@ -360,6 +375,7 @@ impl<'a> ArtLayer<'a> {
 
     /// What the frame makes of panel pixel (`x`, `y`) inside the art rect;
     /// `None` where it is plain art.
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     fn framed(&self, ground: GroundRef<'_>, x: u32, y: u32) -> Option<Framed> {
         let p = self.placement;
         if p.frame == TileFrame::SQUARE {
@@ -372,11 +388,11 @@ impl<'a> ArtLayer<'a> {
             return None;
         }
         let outer = Shape::new(Size::new(p.w, p.h), p.frame.radius_16);
-        let covered = outer.coverage(lx as i32, ly as i32, None);
+        let covered = shape_coverage!(outer, lx as i32, ly as i32, None);
         if covered == 0 {
             return Some(Framed::Outside);
         }
-        let ring = if p.frame.ring_alpha == 0 { 0 } else { outer.coverage(lx as i32, ly as i32, Some(&outer.inset(RING_16))) };
+        let ring = if p.frame.ring_alpha == 0 { 0 } else { shape_coverage!(outer, lx as i32, ly as i32, Some(&outer.inset(RING_16))) };
         if covered == COVERED && ring == 0 {
             return None;
         }
@@ -452,6 +468,7 @@ impl<'a> ArtLayer<'a> {
 
     /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
     /// the art rect.
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
         let p = self.placement;
         let (a, b) = self.tile_columns(y, ui.len() as u32);
@@ -521,6 +538,45 @@ impl<'a> ArtLayer<'a> {
     }
 }
 
+#[cfg(any(test, feature = "compose-src"))]
+/// The line loop of [`rows666_src`]. [`rows666`] keeps its own literal copy of
+/// this loop: sharing one macro instance changed its register allocation, and the
+/// production (knob OFF) path must stay byte-identical to what shipped.
+macro_rules! rows666_loop {
+    ($ground:expr, $art:expr, $src:expr, $out:expr, $w:expr, $width:expr, $y0:expr, $len:expr) => {{
+        let (ground, art, src, out, w, width, y0, len) = ($ground, $art, $src, $out, $w, $width, $y0, $len);
+        for (row, (ui, out)) in src.chunks_exact(w).zip(out.chunks_exact_mut(3 * w)).enumerate() {
+            let y = y0 + row as u32;
+            let (a, b) = art.map_or((width, width), |l| l.tile_columns(y, width));
+            if let Some(ground) = ground {
+                // Ground-owned columns are written by the resolve (bare runs skip
+                // the expand pass); only the art rect is expanded up front.
+                let (ai, bi) = (a as usize, b as usize);
+                for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                    expand666(s, o);
+                }
+                ground.resolve666_fresh(y, 0, a, ui, out);
+                ground.resolve666_fresh(y, b, width, ui, out);
+                // Inside the art rect, lift keys are still the ground's. One walk
+                // over their span; the art then overwrites its own keys.
+                let inside = &ui[a as usize..b as usize];
+                let lift = |&u: &u16| u != ART_KEY && is_key(u);
+                if let (Some(first), Some(last)) = (inside.iter().position(lift), inside.iter().rposition(lift)) {
+                    ground.resolve666(y, a + first as u32, a + last as u32 + 1, ui, out);
+                }
+            } else {
+                for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
+                    expand666(s, o);
+                }
+            }
+            if let Some(art) = art {
+                art.keys_to_art666(ground, y, ui, out);
+            }
+        }
+        len * 3
+    }};
+}
+
 /// The 666 line compositor behind [`ArtLayer::compose_rows666`] and
 /// [`Compositor::compose_rows666`](super::backdrop::Compositor::compose_rows666):
 /// UI pixels expanded, key pixels resolved from `art` inside its rect and from
@@ -564,6 +620,26 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
         }
     }
     len * 3
+}
+
+/// [`rows666`] given only the source rows: `src` holds exactly the `rows`
+/// panel rows from `y0` (`rows * width` pixels), nothing else of the
+/// framebuffer. Core 1 composes from a slice of just the rows core 0 has
+/// released (bead `pico-link-naq0`), so no reference to the rest of the
+/// framebuffer exists while core 0 draws there. Returns 0 if `src` is not
+/// exactly that long or `out` is too small. Same loop as [`rows666`]'s (a
+/// test checks the two byte-equal), kept as a separate copy so that function's
+/// code stays unchanged.
+#[cfg(any(test, feature = "compose-src"))]
+#[cfg_attr(feature = "sram-compose", inline(never), link_section = ".time_critical.pl_c1c_rows666")]
+pub(super) fn rows666_src(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>, src: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+    let w = width as usize;
+    let len = (rows as usize).saturating_mul(w);
+    let Some(out) = out.get_mut(..len.saturating_mul(3)) else { return 0 };
+    if src.len() != len || len == 0 {
+        return 0;
+    }
+    rows666_loop!(ground, art, src, out, w, width, y0, len)
 }
 
 #[cfg(test)]

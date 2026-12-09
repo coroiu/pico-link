@@ -55,3 +55,15 @@ frame-timing = []
 # The frozen pre-single-pass 666 compositor, kept as a test oracle (bead
 # pico-link-737a; design 2026-12-10-compose-speed.md 2.4). Never in firmware.
 compose-oracle = []
+
+# Places the 666 compositor kernels in SRAM (`.time_critical.*`) so core 1 can
+# run them without competing with core 0 for the flash XIP cache (bead
+# pico-link-naq0). Firmware only, with PL_CORE1_COMPOSE; off, the code is
+# byte-identical to before.
+sram-compose = ["compose-src"]
+
+# The slice-only compositor entry (`rows666_src`, `Compositor::compose_rows666_src`,
+# `App::compose_frame`) core 1 calls. Not compiled without it (tests excepted), so a
+# build without core-1 compose contains none of this code and its other
+# functions compile exactly as before it existed (pico-link-naq0).
+compose-src = []

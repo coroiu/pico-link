@@ -30,6 +30,9 @@
 #include "media_keys.h"
 #include "pl_prio.h"
 #include "board.h"
+#ifdef PL_CORE1_COMPOSE_SYNTH
+#include "st7789.h"
+#endif
 #if !PL_BOARD_HAS_CYW43
 #include "hfp_loopback.h"
 #include "voice.h"
@@ -809,6 +812,20 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "EQ OFF") == 0) {
                     log_eq_result("EQ OFF", pl_ui_debug_eq_command(ui, "OFF", 3));
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                } else if (strncmp(s_line, "C1SYN ", 6) == 0) {
+                    // "C1SYN <block_us> <period_us>": synthetic encoder stand-in on
+                    // core 1 (bead pico-link-naq0). "C1SYN 0 0" turns it off.
+                    char *end = NULL;
+                    const unsigned long b = strtoul(s_line + 6, &end, 10);
+                    const unsigned long p = strtoul(end, NULL, 10);
+                    st7789_c1_synth_set((uint32_t)b, (uint32_t)p);
+                    pl_log("debug-remote: C1SYN block=%lu period=%lu\r\n", b, p);
+                } else if (strncmp(s_line, "C1STALL ", 8) == 0) {
+                    const unsigned long ms = strtoul(s_line + 8, NULL, 10);
+                    st7789_c1_debug_stall((uint32_t)ms);
+                    pl_log("debug-remote: C1STALL %lu ms armed\r\n", ms);
+#endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
