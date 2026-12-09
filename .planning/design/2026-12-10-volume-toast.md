@@ -89,8 +89,8 @@ Inside it, one pill.
 | | 240x240 | 320x240 |
 |---|---|---|
 | Strip | 240x24 at (0,0) | 320x24 at (0,0) |
-| Pill, at rest | 140x20 at (50,2) | 180x20 at (70,2) |
-| Pill radius | 10 px | 10 px |
+| Pill, at rest | 140x18 at (50,4) | 180x18 at (70,4) |
+| Pill radius | 6 px | 6 px |
 | Left pad | 10 | 10 |
 | `VOL` label slot | 22 wide | 22 wide |
 | Gap | 5 | 5 |
@@ -99,6 +99,14 @@ Inside it, one pill.
 | Bar track | 60x3, rows 11..14 of the strip | 100x3, rows 11..14 |
 | Right pad | 10 | 10 |
 | Text baseline | strip row 17 (the status line's `BASELINE`) | same |
+
+**Amended 2026-12-09 (T2, Andreas' review of the prototype renders):** the pill
+has a 4 px top margin and is 18 rows tall (rows 4..22), so the strip stays
+24 rows (a 28-row strip would overlap the first content row and cost more per
+frame). Radius 6 px, rendered at 2x beside the Home card's 10 px: 5 looked
+tight on 18 rows, 6 reads as the same family. On the 240 panel the two long
+muted phrases do not fit the pill (usable 120 px), so it shows `MUTED`; the
+320 panel shows the full phrases. No widening step: `MUTED` replaces it.
 
 - The number slot is fixed width and right-aligned so the bar never shifts
   between `9`, `62` and `100`.
@@ -926,3 +934,7 @@ is by constant, not by layout. Test R on Text and Split-240 is what holds it.
   under it (A5).
 - **Unmeasured, unchanged from section 8:** album strip frame cost on either
   board; every text width; loop iteration time under LDAC.
+
+## 11. T2 as built (2026-12-09)
+
+`Paint::Surface`, `render/volume_toast.rs` (`resolve`, `toast_key`, `draw_toast`), the navigator strip picks line or toast, the MIC chip draw is shared from `status_bar.rs` (right margin during a toast). Strip stays 24 rows; Test N bound stays 24 (exact table in `ui-ffi/src/lib.rs`). Goldens: `field-screenshots/toast/` via `core/tests/volume_toast_goldens.rs` (a separate set, so the compose666 hashes are untouched).

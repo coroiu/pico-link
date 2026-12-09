@@ -9183,4 +9183,59 @@ mod tests {
             pl_ui_destroy(ui);
         }
     }
+
+    // ---- Volume toast, Test N (design 10.3): the consumer narrows. The real
+    // app through the seam C consumes; the summed height of `rects` per step.
+
+    unsafe fn toast_rows(ui: *mut PlUi) -> (u32, bool) {
+        let out = unsafe { render_out(ui) };
+        let rects: Vec<&PlDamageRect> = (0..usize::from(out.rect_count)).map(|i| unsafe { &*out.rects.add(i) }).collect();
+        let rows = rects.iter().map(|r| u32::from(r.h)).sum();
+        (rows, rects.iter().all(|r| r.y + r.h <= 24))
+    }
+
+    #[test]
+    fn a_volume_toast_on_devices_costs_the_strip_and_nothing_else() {
+        for (w, caps) in [(320u32, PL_PANEL_CAP_ART666), (240, 0)] {
+            unsafe {
+                let ui = pl_ui_create(w, 240, test_arena(), (w * 240 * 2) as usize + PL_UI_HEAP_NONFB_MIN);
+                assert!(!ui.is_null());
+                pl_ui_set_panel_caps(ui, caps);
+                pl_ui_tick(ui, 0);
+                input(ui, &[PlIntentTag::Select]); // Home status face -> Devices
+                // The first reading never toasts.
+                report_volume(ui, 64, PlVolumeSource::Host);
+                pl_ui_tick(ui, 1_000);
+                // Settle: the first frame is the whole panel, then nothing.
+                assert_eq!(toast_rows(ui).0, 240, "{w}: first frame");
+                assert_eq!(toast_rows(ui).0, 0, "{w}: settled");
+
+                let mut frames = vec![];
+                // Host 50 -> 56: the toast appears.
+                let t0 = 100 * 1000;
+                pl_ui_tick(ui, t0);
+                report_volume(ui, 71, PlVolumeSource::Host);
+                frames.push(("first", toast_rows(ui), 24));
+                // Ticks during the hold repaint nothing.
+                pl_ui_tick(ui, t0 + 500 * 1000);
+                frames.push(("hold", toast_rows(ui), 0));
+                // A second step during the hold.
+                report_volume(ui, 77, PlVolumeSource::Host);
+                frames.push(("second step", toast_rows(ui), 24));
+                // A battery change under the toast costs nothing.
+                (*ui).app.handle_event(pico_link_core::Event::BatteryChanged { percent: Some(40) });
+                frames.push(("battery", toast_rows(ui), 0));
+                // Past the hold: the status line comes back.
+                pl_ui_tick(ui, t0 + 500 * 1000 + 1_600 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: the hold end asks for a frame");
+                frames.push(("restore", toast_rows(ui), 24));
+                frames.push(("after", toast_rows(ui), 0));
+                for (name, (rows, inside), want) in frames {
+                    assert_eq!(rows, want, "{w}: {name}");
+                    assert!(inside || want == 0, "{w}: {name}: a rect below the strip");
+                }
+                pl_ui_destroy(ui);
+            }
+        }
+    }
 }
