@@ -603,39 +603,48 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-12-06.** `main` is at `68ef652`, pushed. Design docs of record are indexed
-in `.planning/design/INDEX.md`; history is in `.planning/progress.md`.
+**2026-12-09.** `main` is at `4c5ffc3` (tag `v0.10.0`), pushed. Design docs of
+record are indexed in `.planning/design/INDEX.md`; history is in
+`.planning/progress.md`.
 
 **Two boards, one firmware tree** (`-DPICO_BOARD=...`, pin map in `firmware/src/board.h`):
 - **Pimoroni Pico Plus 2 W** — reference board, CYW43 radio.
 - **`pico_link_hw` (custom)** — RP2350B + ESP32 Bluetooth coprocessor, HCI over
   UART1 at 3 Mbaud, 320x240 ST7789V, rotary encoder + A/B/X/Y.
-  - Hardware-verified: boot, USB audio + iface 7, 8 MB PSRAM, encoder (CW=Down),
-    A/B/X/Y, Bluetooth pair + persist + auto-reconnect, LDAC 990 at 3 Mbaud
-    (clean by ear).
-  - **Display is build-only/unverified: no panel fitted yet.** Orientation
-    `0xA0`, MADCTL and 75 MHz SPI are unknown until one is.
-  - Defaults: `PL_ESP32_HCI_BAUD=3000000`, `PL_BT_LDAC_MAX_KBPS=990`. Build with
-    921600 / 330 for a stock-baud ESP32 image.
-  - ESP32 runs a 3 Mbaud BR/EDR-only controller: patch
-    `.planning/design/2026-12-06-esp32-hci-3mbaud.patch`, recipe
-    `.planning/design/2026-12-06-esp32-hci-controller-recipe.md`.
-  - A fake keyless device `TessFakeBuds` is still on it; forget it on the device screen.
+  - Hardware-verified: boot, USB audio, 8 MB PSRAM, encoder, A/B/X/Y,
+    Bluetooth pair + persist + auto-reconnect, LDAC 990 at 3 Mbaud, ESP32
+    controller write from the web companion.
+  - **Display is still unverified on hardware: no panel fitted yet.** Field
+    redesign proof on the custom board with a screen is pending (`isko.21`).
+  - 75 MHz flash (`PL_FLASH_FAST_XIP`) is now default ON for all boards; the
+    custom board has a boot2 knob safe mode (hold the knob at power-up).
+  - ESP32 runs the `pl-ctrl 1.1.0 b3000000 sco1` controller image (3 Mbaud,
+    BR/EDR only). A dead controller shows "Bluetooth chip not responding" on
+    the device.
 
 **Shipped recently**
-- Spotify now-playing helper: `helper-v0.1.0` (GitHub release), Homebrew tap
-  `coroiu/homebrew-pico-link`; recent Homebrew needs
-  `brew trust --formula coroiu/pico-link/pico-link-helper`. CI release path proven
-  (macos-15). Developer ID signing deferred (`pico-link-ew0g`).
-- `pico-link-sqht`: reconnect retry/backoff + inbound page-back (retry path unit-tested only).
-- Backup/restore epic `pico-link-vu67`: S1-S7 merged (export image, import
-  plan/apply, keyless devices, host ops 14-20 + GET_BACKUP, C side, web protocol,
-  Settings UI). Hardware-proven on the custom board only.
+- `v0.10.0`: ESP32 controller update from the web companion (updater mode,
+  guarded ROM proxy, identify + write + recovery flows). `approved.sha256`
+  holds the approved image hashes; write proven on the custom board over the
+  cable. **Untested:** the radio on its antenna after an update, and
+  cable-pull recovery mid-write. Update-everything proven on the live site.
+- Field UI redesign (design language A) merged; Home fallback, why-page fault
+  icons, wizard fixes.
+- aptX / aptX HD with an on-device codec picker and per-device noted codecs.
+  AAC-LC is benched (diag only, default off), not shipping.
+- BT media-path wedge recovery (reboots out of a stuck send path); the root cause
+  is still unproven (`pvsy`).
+- Spotify now-playing helper `helper-v0.2.1` (Homebrew tap
+  `coroiu/homebrew-pico-link`; Developer ID signing deferred, `ew0g`).
+- Backup/restore epic `vu67` S1-S7, hardware-proven on the custom board only.
 
 **Open**
-- `vu67` S8: Pimoroni -> custom migration acceptance (needs both boards + Andreas).
-- Keyless Connect pairing proof (needs headphones in pairing mode).
-- `3col` remote forget op; `0tek` GET_LIBRARY slow after boot.
-- `zj1c` whole-package firmware update: needs an Ada design; check the ESP-IDF
-  controller blob licence for redistribution first.
-- `2rte` resync_drops 0.7% at LDAC 990.
+- `isko.21` Field hardware proof (needs a panel); `vu67.9` Pimoroni -> custom
+  migration acceptance (both boards + Andreas).
+- `hzhp` single guided Update wizard; `zj1c` whole-package follow-ups
+  (`zj1c.23` ESP-5b GET_INFO ESP fields); `e4dy` persist collision guard for
+  the ESP record sector 0xFFC000.
+- `2tc2.9` aptX UI/web proof; keyless Connect pairing proof (needs headphones
+  in pairing mode).
+- `2rte` resync_drops 0.7% at LDAC 990; `0tek` GET_LIBRARY slow after boot;
+  `3col` remote forget op.
