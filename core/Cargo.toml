@@ -37,6 +37,9 @@ log = { version = "0.4", default-features = false }
 libm = { version = "0.2", default-features = false }
 
 [dev-dependencies]
+# Turns the frozen 666 reference compositor on for the integration tests
+# (`tests/compose_oracle.rs`); plain `cargo build` never sees it.
+pico-link-core = { path = ".", features = ["compose-oracle"] }
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 
 [features]
@@ -48,3 +51,7 @@ image = { version = "0.25.6", default-features = false, features = ["png"] }
 # points. Not meant to be a permanent feature -- revisit once the
 # refresh-rate investigation concludes.
 frame-timing = []
+
+# The frozen pre-single-pass 666 compositor, kept as a test oracle (bead
+# pico-link-737a; design 2026-12-10-compose-speed.md 2.4). Never in firmware.
+compose-oracle = []

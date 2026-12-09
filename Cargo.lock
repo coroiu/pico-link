@@ -549,6 +549,7 @@ dependencies = [
  "image",
  "libm",
  "log",
+ "pico-link-core",
  "serde",
 ]
 

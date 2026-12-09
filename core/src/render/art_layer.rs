@@ -452,7 +452,7 @@ impl<'a> ArtLayer<'a> {
 
     /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
     /// the art rect.
-    fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
+    pub(super) fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
         let p = self.placement;
         let (a, b) = self.tile_columns(y, ui.len() as u32);
         if a == b {
@@ -491,6 +491,30 @@ impl<'a> ArtLayer<'a> {
             match self.framed(ground, col, y) {
                 Some(Framed::Edge(v)) => expand666(v, &mut out[3 * at..3 * at + 3]),
                 Some(Framed::Outside) => ground.resolve666(y, col, col + 1, ui, out),
+                None => {}
+            }
+        }
+    }
+
+    /// Test-only copy of the frame section of [`Self::keys_to_art666`] with the
+    /// `Outside` corner resolve injected, so the frozen oracle checks it against
+    /// its own copy (bead pico-link-737a).
+    #[cfg(any(test, feature = "compose-oracle"))]
+    pub(super) fn frame_to_art666(&self, ground: GroundRef<'_>, y: u32, ui: &[u16], out: &mut [u8], outside: impl Fn(u32, &mut [u8])) {
+        let p = self.placement;
+        let (a, b) = self.tile_columns(y, ui.len() as u32);
+        if a == b {
+            return;
+        }
+        for lx in self.edge_columns(y - p.y) {
+            let col = p.x + lx;
+            let at = col as usize;
+            if ui[at] != ART_KEY {
+                continue;
+            }
+            match self.framed(ground, col, y) {
+                Some(Framed::Edge(v)) => expand666(v, &mut out[3 * at..3 * at + 3]),
+                Some(Framed::Outside) => outside(col, out),
                 None => {}
             }
         }

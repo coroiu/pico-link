@@ -201,4 +201,20 @@ impl App {
         };
         Compositor { backdrop: &self.backdrop.current, art: layer, resolve: Resolve::Keys }.compose_rows666(fb, width, y0, rows, out)
     }
+
+    /// [`Self::compose_rows666`] through the frozen reference compositor
+    /// (bead `pico-link-737a`). Test and `compose-oracle` builds only.
+    #[cfg(any(test, feature = "compose-oracle"))]
+    pub fn compose_rows666_reference<'a>(&'a self, art: Option<IdleArt<'a>>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        let (fb, width) = (self.framebuffer.as_raw_u16(), self.framebuffer.width());
+        let layer = match self.backdrop.pending {
+            Pending::Nothing => return 0,
+            Pending::Field => None,
+            Pending::Art { .. } => {
+                let Some(layer) = self.idle_art_layer(art) else { return 0 };
+                Some(layer)
+            }
+        };
+        Compositor { backdrop: &self.backdrop.current, art: layer, resolve: Resolve::Keys }.compose_rows666_reference(fb, width, y0, rows, out)
+    }
 }

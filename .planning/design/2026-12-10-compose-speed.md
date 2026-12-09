@@ -459,3 +459,81 @@ rate.
   otherwise it is first measured in B5.
 - A merged instrument must compile out of release builds; B0's acceptance
   checks the image.
+
+## 9. Ledger
+
+### 9.1 B0 baseline (bead `pico-link-737a`, 2026-12-10)
+
+Build: `main` at `b081337b` plus the B0 instrument (`PL_DEBUG_REMOTE=ON`,
+Release, `pico_link_hw`). Board: sacrificial `pico_link_hw`, Bluetooth idle, no
+stream. Protocol of section 5 via `tools/compose-bench/device/` (`flash.sh`,
+`measure.py`, `analyze.py`); captures are in `captures/main-b0-1.log` and
+`main-b0-2.log` there. Each scene is 15 forced repaints; a frame counts only at
+rows=240, r666=240, tier=0; frames are grouped by scene marker and
+de-duplicated by sequence number. Home after boot is run and discarded.
+Median [min..max], ms, 666 path:
+
+| Scene | Frames (run 1 / 2) | Render | Compose | Blit |
+|---|---|---|---|---|
+| menu | 15 / 15 | 14.90 [14.76..15.04] / 14.87 | **34.42 [34.30..34.70]** / 34.37 | 35.52 / 35.48 |
+| Settings | 14 / 15 | 22.27 [22.08..22.56] / 22.30 | **33.68 [33.51..34.00]** / 33.66 | 34.80 / 34.77 |
+| Headphones | 15 / 15 | 14.61 [14.49..14.83] / 14.74 | **34.99 [34.83..35.26]** / 34.98 | 36.11 / 36.09 |
+| Home (no link) | 15 / 15 | 17.74 [17.25..18.08] / 17.55 | **31.37 [31.29..31.50]** / 31.49 | 32.49 / 32.59 |
+
+- A/A: two flashes of the same image agree on compose within 0.12 ms on every
+  scene (limit 0.2).
+- Against the ey4q tip (31.65 / 34.6 / 33.9 / 35.1): Home -0.28, menu -0.18,
+  Settings -0.22, Headphones -0.11 ms. All within 0.3.
+- Beat these in B1 to B3. The numbers B2 and B3 are judged against are the
+  compose column of run 1 (run 2 differs by <= 0.12).
+
+### 9.2 B0 thumb instruction counts (replaces est. in 1.2 and 1.3)
+
+Counted from the `pico_link_hw` Release disassembly (`PL_DEBUG_REMOTE=OFF`, the
+shipping image) of `resolve_run666` (`backdrop.rs:235`) and `rows666`
+(`art_layer.rs:504`). `for_cells` is not re-counted: 116 per 16-px cell =
+7.25/px from ledger H2, code unchanged.
+
+| Pixel class | expand pre-pass | `resolve_run666` | for_cells | Total | Byte stores | Stack accesses in the resolve loop |
+|---|---|---|---|---|---|---|
+| Bare field | 11.75 | **31** | 7.25 | **50.0** (est. was 55) | 6 | 3 loads |
+| UI (not a key) | 11.75 | **20** | 7.25 | **39.0** (est. 36) | 3 | 3 loads |
+| Lift key | 11.75 | **76** | 7.25 | **95.0** (est. ~105) | 6 | about 20 |
+
+- Expand loop is unrolled by 4 by the compiler: 47 instructions per 4 px, 12
+  byte stores, one stack access per 4 px.
+- Bare path: 7 instructions of key test and load, 24 of body and loop control.
+- **Finding for B1 (risk 1 of section 8 is partly true).** The lift terms are
+  NOT built per pixel in this build: `Lift::terms` is constant-folded into
+  four-entry tables in flash (`movw/movt/ldr` from `0x100c5448..0x100c5478`, no
+  division, no multiply to form constants). The 45 extra instructions of a lift
+  pixel over a bare one are a table fetch for the key, three multiply-adds per
+  pixel (`mla`), and about 20 stack spills and reloads from register pressure
+  (the loop holds the run state, the three accumulators and the three steps).
+  Hoisting the terms out of the loop as B1 describes would remove only the
+  table fetch and key decode; the spills are the larger part. B1's prediction
+  (-1.5 to -3 ms on the list scenes) is therefore uncertain and should be
+  re-derived (for example: lift cells as their own non-spilling kernel) before
+  B1 is built.
+
+### 9.3 B0 proofs
+
+- Oracle: `core/src/render/compose_oracle.rs` (frozen copy of the pre-change
+  compose; only `ArtField::for_cells`, the dither table, `expand666`, the
+  art-rect path and the `Lift` tints are shared). Scene sweep and goldens:
+  `core/tests/compose_oracle.rs`, `core/tests/goldens/compose666.txt` (28
+  scenes at 320x240 and 240x240, full call, 8-row strips, single rows, odd
+  bands). Adversarial sweep: `adversarial_noise_matches_the_reference` in the
+  oracle module (five keys, near-key values, runs 1 to 40, flat and field
+  grounds, framed and square art rects at non-multiple-of-16 columns).
+- Mutation checks, both caught by both sweeps: `+4` on the bare-field green
+  byte in `resolve_run666`; `+1` on the blue lift term in `Lift::over11`.
+- Release proof: `pico_link_hw` and Pimoroni Release builds with
+  `PL_DEBUG_REMOTE=OFF` on this branch against `b081337b`: `.text`, `.data`,
+  `.bss` equal to the byte (1081980 / 0 / 399788 and 1229176 / 0 / 326984);
+  symbol tables equal after stripping rustc hash suffixes; none of
+  `pl_ui_debug_mark_dirty`, `pl_ui_debug_title`, `pl_debug_rbench_take` nor the
+  `rb:` and `RBENCH` strings present. The `.bin` files are NOT byte-identical
+  (122 bytes differ in 13 pages): rustc symbol hashes and `Location` line
+  numbers in `ui-ffi` moved. With the flag on the images are +16260 and +12892
+  bytes of `.text`.
