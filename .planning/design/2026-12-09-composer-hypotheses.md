@@ -85,4 +85,53 @@ status bar 1.4.
 
 ## 2. Hypotheses, ranked by predicted gain
 
-(Filled in as the experiments run.)
+Ranking before any experiment, by the device time each path owns and the share
+the disassembly says is avoidable: H1 ground kernel (15 ms path, 7 of 22
+instructions avoidable), H2 ground cell set-up (same path, ~100 of 137 per cell
+avoidable), H6 glyph blit (9 ms path, most of the per-pixel overhead is clip and
+fetch), H5 blend arithmetic (inside H6's path and every translucent fill), then
+the lift row, compile flags, and the 666 path.
+
+### H1. Ground fill kernel: register spills and reloads (seed H1, H5)
+
+- **Statement.** `fill_run` reloads two mask constants and two step values from
+  the stack every pixel and spends four instructions finding the dither
+  threshold. Packing by shifts alone (no masks: a sum never reaches bit 24, see
+  `no_field_value_needs_clamping`) and walking a threshold table by pointer
+  frees the registers.
+- **Prediction.** 22 -> 15 instr/px in the loop; ground fill 30.6 -> ~23.6
+  instr/px (-23%); device ground fill 15 -> ~11.5 ms est.
+- **Experiment.** `pack13` as `((r+t5)>>19 << 6 | (g+t6)>>18) << 5 | (b+t5)>>19`;
+  `THRESHOLDS_RUN`, a const table of the 8 dither rows repeated to 24 entries so
+  a run of up to 16 pixels reads its thresholds in order; `fill_run` zips the run
+  with the thresholds. One `black_box(())` still stops LLVM unrolling by four
+  (unrolled: 97 instructions per 4 px, with 20 stack accesses).
+- **Measurement.** Thumb: loop 22 -> **15** instr/px, no stack access in the
+  loop; per cell 137 -> 132. Total 30.6 -> **23.3 instr/px (-24%)**.
+  Host: `kernel/clear/inplace` 68.5 -> 75.9 us (**+10.9%**, worse), full frames
+  +5..8%. A per-row stack copy of the thresholds instead of the const table
+  measured the same on the host (76.9 us).
+- **Verdict.** Proven on the instruction count, contradicted by host timing.
+  Kept as a device candidate (commit fcf427b); the device decides. Pixel
+  identical.
+
+### H2. Ground fill cell set-up: bounds checks and repeated edges (seed H2)
+
+- **Statement.** `ArtField::for_cells` interpolates both edges of every cell
+  from the nodes behind four bounds checks; the right edge of one cell is the
+  left edge of the next.
+- **Prediction.** Per cell 132 -> ~70 instructions; ground fill 23.3 -> ~19.4
+  instr/px.
+- **Experiment.** `for_cells` takes the two node rows as slices once, carries
+  the right edge to the next cell, and loops over the cells by index. (An
+  iterator-chain version measured 115 per cell: its state spills.)
+- **Measurement.** Thumb: per cell 132 -> **~102** (85 in the caller's loop plus
+  17 entering and leaving `fill_run`); ground fill 23.3 -> **21.4 instr/px**.
+  Host against H1: `kernel/clear/inplace` 75.9 -> 69.6 us (**-8.4%**), full
+  frames -3.4..-6.0%, `lift216x160` -4.8% (the lift and 666 loops share
+  `for_cells`).
+- **Verdict.** Proven, smaller than predicted (the cell loop still spills around
+  the call). Kept. Pixel identical.
+
+H1 + H2 together: ground fill 30.6 -> 21.4 instr/px (**-30%**); device ground fill
+15 -> ~10.5 ms est.
