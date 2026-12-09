@@ -459,3 +459,234 @@ rate.
   otherwise it is first measured in B5.
 - A merged instrument must compile out of release builds; B0's acceptance
   checks the image.
+
+## 10. B1 re-derived after B0, and a shorter ladder (bead `pico-link-92pw`)
+
+Ada, 2026-12-09. Desk pass: no hardware. Inputs: section 9 on branch
+`bd-pico-link-737a` (`db16ab7e`, in review when this was written; merging it
+conflicts with this section at the end of the file, keep both), the thumb
+listing of `resolve_run666` in the B0 Release `pico_link_hw` image
+(`PL_DEBUG_REMOTE=OFF`, function at `0x1006bb88`, 0x160 bytes), and a host
+pixel census of the fixture scenes at 320x240 (one-off example over
+`field_scenes::scene`, not committed). Tags as in the header: **measured**,
+**counted**, **read**, **est.**
+
+### 10.1 The model is now calibrated (counted + measured)
+
+Census, pixels per class at 320x240 (76,800 px), and 16-px cells:
+
+| Scene (fixture) | Bare | UI | Lift | Lift px in runs >= 8 | Bare cells | Mixed cells | Cells with any lift |
+|---|---|---|---|---|---|---|---|
+| Home, no link (`a_home_nolink`) | 71,171 | 5,629 | 0 | 0 | 4,014 | 786 | 0 |
+| menu (`a_menu`) | 66,216 | 3,099 | 7,485 | 6,924 | 3,902 | 898 | 573 |
+| Settings (`a_settings`) | 64,308 | 5,895 | 6,597 | 6,289 | 3,420 | 1,380 | 484 |
+| Headphones (`a_devices`) | 61,997 | 5,126 | 9,677 | 9,200 | 3,479 | 1,321 | 718 |
+| Home with link (`a_home`) | 47,031 | 12,694 | 17,075 | 16,238 | 2,444 | 2,356 | 1,350 |
+| Confirm (`a_confirm`) | 40,259 | 11,417 | 25,124 | 23,852 | 2,302 | 2,498 | 1,908 |
+
+`instr = 50 x bare + 39 x UI + 95 x lift`, one constant fitted on Home
+(31.37 ms): **1.2455 cycles per instruction**. It then predicts menu 34.40
+(measured 34.42), Settings 33.81 (33.68), Headphones 35.03 (34.99). The model
+holds to 0.13 ms, so the class counts of 9.2 can be designed against. The
+fixtures are not byte-for-byte the device scenes; the fit says they are close.
+
+Two scenes nobody has measured are the worst: the model puts Home with a link
+at **37.1 ms** and Confirm at **40.2 ms** (est.).
+
+### 10.2 Where the 76 lift instructions go (counted from the listing)
+
+| Part | Instr | Note |
+|---|---|---|
+| Loop head: threshold pointer reload, pixel pointer, key load, `KEY_FIELD` test | 7 | shared with every class |
+| `is_key` test (`bic`, `cmp`, `and`, `cmp`, 2 branches) | 6 | |
+| Key to table offset (`addw`, `uxth`, `cmp`, `bhi`, `movw`, `ands`, `lsrs`) | 7 | per pixel, same answer for the whole run |
+| Four table addresses (`movw`/`movt` x 4) and four flash loads | 12 | the terms are four separate tables (keep, add r, add g, add b), so four bases |
+| `>> 13` of the three accumulators | 3 | |
+| `mla` x 3, `>> 16` x 3 | 6 | the real work |
+| Stack traffic | 12 | 5 stores, 7 loads, see below |
+| Pack and store (`add` with `lsl 13`, mask, `strb`) x 3, `0xFC` constant, pointer recompute | 13 | |
+| Step and loop | 10 | includes 3 loads of the steps from the stack |
+
+Register pressure. thumbv8m has 13 allocatable registers here (`r7` is the
+frame pointer). The loop keeps, in registers: `ui` base (r6), `out` base (r2),
+index (r4), a second induction `3i+2` (r5), count (r1), the three accumulators
+(sl, r9, r3), the threshold (ip), the pixel pointer (lr), the key (fp), one
+constant or scratch (r8), scratch (r0). That is 13 before any lift value.
+Permanently on the stack, loaded on **every** pixel of every class: the three
+steps and the threshold pointer (4 loads; 9.2 says 3). Added for a lift pixel:
+
+- `ui` base and count are evicted and reloaded (`ldrd` from `sp+8`);
+- the three `>> 13` values are parked at `sp+0`, `sp+4`, `sp+16` and reloaded;
+- the first add term is stored to `sp+4` and reloaded three instructions later;
+- the blue result is parked at `sp+16` across the first two stores.
+
+So the lift path is 5 stores and 11 loads of stack (16 instructions, 17 words)
+plus 4 loads from flash. The implementer's reading is right: hoisting the terms
+within this loop removes the 19 instructions of decode and fetch but adds four
+live values to a loop that already has none to spare. A hoist-only B1 is worth
+about 15 instructions per lift pixel, 0.9 ms on the menu (est.).
+
+### 10.3 B1 redesigned: a lift-aware run kernel with one hand-off per run
+
+Shape (all inside `backdrop.rs`, no seam moves, `Flat` and the art rect
+untouched):
+
+1. `resolve_run666` loses its lift branch. On the first lift key it stops and
+   returns the number of pixels it consumed. Its loop then holds only what the
+   bare and UI classes need.
+2. The caller (`GroundRef::resolve666`, the `while at < end` loop that already
+   advances `value` by `step * n`) sees a short count, takes the one table
+   entry for that key, and calls `lift_run666` for the rest of the run (at most
+   16 px).
+3. `lift_run666` (`#[inline(never)]`) handles **every** class to the end of the
+   run: its own lift key by the fast path, `KEY_FIELD` as today, UI by
+   stepping only. A different lift key is rare (two lifts in one 16-px run):
+   return the count and let the caller call again with the other entry. No
+   ping-pong on text over the selected row, which is where the short runs are
+   (median lift run 3 px; 93-95% of lift pixels are in runs >= 8).
+4. The table becomes one array of four `[keep, add_r, add_g, add_b]` rows, so
+   one base and one fetch per hand-off (573 per menu frame) instead of four
+   bases and four fetches per lift pixel (7,485 x 4).
+
+What lives where in `lift_run666`:
+
+- Registers (11 of 13): `ui` pointer, `out` pointer, threshold pointer, end;
+  r, g, b; `keep`; the threshold; two scratch. Walk pointers, not an index plus
+  `3i+2`: the present loop spends two registers and two instructions on that.
+- Read from memory, never written: the three steps and the three add terms
+  (the function's by-value arguments on its own stack frame). Six loads per
+  lift pixel, zero stores.
+- Not in the loop at all: key decode, table address, the `0xFC` mask as a
+  register (use `lsrs` then `and` with an immediate if that frees one).
+
+Predicted lift pixel, resolve stage: key load and compare 3, three channels of
+(`lsr`, load add, `mla`, `lsr`, `add` with `lsl 13`, shift-mask, `strb`) 21,
+threshold load 1, steps 6, loop 2 = **33, range 28-40** (76 now). Total lift
+pixel 52 (95 now). Hand-off: about 50 instructions per run that contains a lift
+(return, three multiplies, slice, call, one table fetch).
+
+**SRAM placement: no.** The four entries stay in flash and are read once per
+hand-off; the kernel works on a copy in its own stack frame, which is SRAM
+already. A `.data` table would need a link-section attribute in `core/`, which
+is a platform detail in the platform-free crate, to save nothing. The code
+stays in flash as in 2.5 (isko.26 found no idle gain from SRAM kernels).
+Nothing here adds SRAM traffic beyond the stack, so the core 1 and DMA bank
+questions do not arise.
+
+Predicted gain at 1.2455 cycles per instruction, hand-off cost subtracted:
+
+| Scene | Lift px | B1 gain, ms | Range |
+|---|---|---|---|
+| menu | 7,485 | **-2.4** | -1.7 to -2.7 |
+| Settings | 6,597 | **-2.1** | -1.5 to -2.4 |
+| Headphones | 9,677 | **-3.1** | -2.2 to -3.6 |
+| Home, no link | 0 | 0 | +-0.2 |
+| Home with link (model 37.1) | 17,075 | -5.4 | -3.9 to -6.2 |
+| Confirm (model 40.2) | 25,124 | -8.0 | -5.8 to -9.2 |
+
+The low end is the case where LLVM spills anyway (45 instructions). The old
+range (-1.5 to -3) survives, for a different reason than the one I gave: the
+gain is the spills and the per-pixel decode, not term construction. Possible
+bonus, not predicted: with the lift body gone, the bare path of
+`resolve_run666` may lose its `r6` save and restore (3 of 31 instructions);
+that would be 1.8 ms on Home. Count it, do not plan on it.
+
+Quick path against sustainable path: the hoist-only B1 is one small diff and
+0.9 ms; the lift-aware kernel is one new function and one changed return type
+for 2-3 ms on lists and 5-8 ms on the two worst scenes, and it is the kernel
+any later single-pass step would call anyway. Build the kernel.
+
+### 10.4 B2 and B3 re-evaluated: one step replaces both
+
+With 50 / 39 / 95 and the census, 81-93% of all pixels sit in 16-px cells that
+are entirely bare. The old ladder built the risky kernel first (B2, mixed
+single-pass with inline expand, three classes, the most register pressure) and
+the simple one second (B3).
+
+**New step B2' (replaces B2 and B3): classify the run, bare runs skip both
+passes.** In `rows666` the row-wide expand goes, for ground-owned columns of a
+`Field` ground only. Per run of at most 16 px: test whether every pixel is
+`KEY_FIELD` (2-3 instr/px, pairs or words); if so the bare kernel writes it
+(18 instr/px est., the shape of `fill_run`, no framebuffer load, no branch in
+the body); if not, expand that run and call today's `resolve_run666`
+unchanged. Art-rect columns keep the row expand.
+
+| Pixel | Now | After B2' |
+|---|---|---|
+| In a bare run | 50 | 27.75 (18 + 2.5 + 7.25) |
+| In a mixed run | 50 / 39 / 95 | +3 (classify, per-run expand) |
+
+| Scene | Bare-run px | B2' gain at 1.2455 | Stated range |
+|---|---|---|---|
+| Home, no link | 64,224 | -11.5 ms | -7.4 to -11.5 |
+| menu | 62,432 | -11.2 | -7.2 to -11.2 |
+| Settings | 54,720 | -9.6 | -6.1 to -9.6 |
+| Headphones | 55,664 | -9.8 | -6.3 to -9.8 |
+| Home with link | 39,104 | -6.3 | -4.1 to -6.3 |
+| Confirm | 36,832 | -5.8 | -3.7 to -5.8 |
+
+The top of each range is the calibrated constant; the bottom assumes the
+removed instructions are cheaper than average (0.8 cycles each), because H9
+removed 9 instructions per pixel and gained only 2.8-3.3 ms, about 0.65. I do
+not know which holds; the device decides.
+
+What the dropped mixed single-pass kernel would still add after B2': 11.75
+instructions on the bare and lift pixels of mixed runs only. Under 1 ms on the
+list scenes, 2-3 ms on Home with link and Confirm (est.). It is now optional
+step B4, and the old optional word-store step is dropped.
+
+Ms per risk:
+
+| Step | List scenes | Lift-heavy scenes | New code | Risk |
+|---|---|---|---|---|
+| B2' bare runs | -6 to -11 | -4 to -6 | one branch-free kernel of a shape already proven twice, one classify | low |
+| B1 lift-aware kernel | -1.5 to -3.6 | -4 to -9 | one three-class kernel, a return-type change | medium (register allocation) |
+| B4 mixed single-pass | under -1 | -2 to -3 | the riskiest kernel | high |
+
+A single big rewrite of bare and mixed kernels together is **not** better: it
+puts the low-value, high-risk kernel in the same diff as the high-value one
+and makes a refuted step impossible to revert alone.
+
+Recommended order: **B2' first, then B1.** They touch different functions and
+either order works; B2' is larger and safer. If B1 is already under way it may
+go first, its gain does not depend on B2'.
+
+After both (est.): menu 20.8-25.3, Settings 22.0-26.1, Headphones 22.1-26.5,
+Home 19.9-24.0, Home with link 25-29, Confirm 26-31. The wire is 24.6 ms.
+
+### 10.5 Acceptance and stopping rule (replaces 2.6 rows M1-M4)
+
+Proof duties of 2.4 apply to each step unchanged (oracle, both sweeps,
+goldens, named `cargo test` count).
+
+| Step | Disassembly gate (before any device round) | Keep if (device, section 5 protocol) |
+|---|---|---|
+| B2' | bare kernel loop: zero stack accesses, <= 20 instr/px; classify <= 3 instr/px | >= -5 ms on all four list scenes |
+| B1 | lift loop <= 40 instr/px, zero stack stores, <= 7 loads; bare path of `resolve_run666` not above 31 instr and 4 loads | Headphones >= -1.5 ms, menu and Settings >= -1.0 ms, Home not slower by more than 0.2 ms |
+| B4 | only if a measured lift-heavy scene is above 27 ms after B1 and B2' | >= -1.5 ms on that scene |
+
+- A step that fails its disassembly gate is reshaped at the desk, not flashed.
+- **Add a lift-heavy scene to the protocol before B1 is judged.** A confirm
+  dialog needs no link and should be reachable on the sacrificial board (to be
+  checked by the implementer). Without it B1's main benefit is unmeasured.
+  Re-baseline that one scene on the B0 image.
+- **Stop** when compose is at or below 25 ms on the four list scenes (the wire
+  is the floor; idle gains below it are invisible), or when a step gains less
+  than 0.5 ms. The 20 ms target of 2.6 is withdrawn: its only purpose was
+  headroom under LDAC, which the sacrificial board cannot measure.
+- At most three device rounds for B2', B1 and the extra baseline, each inside
+  the 10-minute cap. A refuted step is reverted and recorded, not tuned.
+
+### 10.6 Is the remaining gain small?
+
+No. About 9-14 ms of 31-35 ms on the list scenes is still available, nearly
+all of it in B2'. What is small is everything after B2' and B1: the mixed
+single-pass kernel and word stores together are worth about 1 ms on the list
+scenes and land below the wire. End the mbmm chain after B2' and B1.
+
+### 10.7 Bead changes this implies
+
+- `pico-link-92pw` (B1): retitle to "lift-aware run kernel"; spec is 10.3.
+- `pico-link-pmnd` (B2): becomes B2', spec 10.4; remove its dependency on
+  `92pw` (independent), keep the one on `737a`.
+- The B3 bead folds into `pmnd`; B4 becomes optional and conditional (10.5).
