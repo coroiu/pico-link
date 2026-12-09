@@ -4,7 +4,7 @@
 // straps. Errors the real proxy reports come back as FAIL states, not throws.
 import type { FakeEspRom } from "./fakeEspRom";
 import { FakeProxyRefusal } from "./fakeEspRom";
-import { REQ_EXIT, REQ_PRECHECK, REQ_ROM_CMD, REQ_ROM_RESP, REQ_STATUS, REQ_STRAPS, STATUS_LEN } from "./updaterLink";
+import { REQ_EXIT, REQ_PRECHECK, REQ_SET_UI, REQ_ROM_CMD, REQ_ROM_RESP, REQ_STATUS, REQ_STRAPS, STATUS_LEN } from "./updaterLink";
 import type { ControlPipe } from "./updaterLink";
 
 const ERR_OP_NOT_ALLOWED = 2;
@@ -17,6 +17,12 @@ export class FakeUpdaterPipe implements ControlPipe {
   readonly log: { request: number; value: number; length: number }[] = [];
   straps: "normal" | "download" = "normal";
   exited = false;
+  /** SET_UI calls: phase, pct, text. */
+  readonly ui: { phase: number; pct: number; text: number }[] = [];
+  /** The pipe dies (USB error on every request) after this many OUT requests; null = never. */
+  dieAfterOuts: number | null = null;
+  private outs = 0;
+  private dead = false;
   hasEsp32 = true;
   /** ROM_RESP answers BUSY this many times per job. */
   busyPolls = 1;
@@ -38,6 +44,7 @@ export class FakeUpdaterPipe implements ControlPipe {
 
   async in(request: number, value: number, length: number): Promise<Uint8Array> {
     this.log.push({ request, value, length });
+    if (this.dead) throw new Error("fake updater: device gone");
     if (request === REQ_STATUS) {
       const out = new Uint8Array(STATUS_LEN);
       out[0] = this.statusVer;
@@ -61,6 +68,8 @@ export class FakeUpdaterPipe implements ControlPipe {
 
   async out(request: number, value: number, data = new Uint8Array(0)): Promise<void> {
     this.log.push({ request, value, length: data.length });
+    if (this.dieAfterOuts !== null && this.outs++ >= this.dieAfterOuts) this.dead = true;
+    if (this.dead) throw new Error("fake updater: device gone");
     switch (request) {
       case REQ_STRAPS:
         this.straps = value === 1 ? "download" : "normal";
@@ -85,6 +94,9 @@ export class FakeUpdaterPipe implements ControlPipe {
         } catch {
           return this.start(3, ERR_PRECHECK);
         }
+      case REQ_SET_UI:
+        this.ui.push({ phase: data[0], pct: data[1], text: data[2] });
+        return;
       case REQ_EXIT:
         this.exited = true;
         return;

@@ -1,6 +1,8 @@
 // DEMO: `?fake=1&esp=<scenario>` shows the Bluetooth controller card against a
 // fake ESP32 behind the fake updater wire (bead pico-link-zj1c.17). No hardware.
 import { EspController } from "../session/espController";
+import { parseApproved } from "../update/esp/approved";
+import { sha256Hex } from "../update/sources";
 import { FakeEspRom } from "../update/esp/fakeEspRom";
 import { FakeUpdaterPipe } from "../update/esp/fakeUpdaterPipe";
 import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
@@ -39,6 +41,8 @@ export async function buildFakeEspController(scenario: EspScenario): Promise<Esp
       chooseUpdater: async () => dev,
       isUpdater: () => true,
       openUpdater: async () => ({ link: new UpdaterLink(pipe, { pollMs: 1 }), close: async () => {} }),
+      loadRelease: async () => segments,
+      loadApproved: async () => parseApproved((await Promise.all(segments.map(async (s) => `${await sha256Hex(s.data)}  ${s.file}`))).join("\n")),
     },
     () => ({ entry, rpHciBaud: 3_000_000 }),
     { pollMs: 10 },

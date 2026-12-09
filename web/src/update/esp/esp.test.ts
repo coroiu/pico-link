@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { parseManifest } from "../sources";
+import { assertApproved, parseApproved } from "./approved";
 import { EspRomClient, flashBlock } from "./client";
 import { FakeEspRom, FakeProxyRefusal } from "./fakeEspRom";
 import { EspVerifyError, flashController, type EspProgress } from "./flashController";
@@ -9,12 +10,14 @@ import { APP_DESC_OFFSET, EspImageError, checkImage, parseAppDesc, parseControll
 import { checkBaudPair, checkRelease, fetchRelease, parseEsp32Entry } from "./manifest";
 import { md5Hex } from "./md5";
 import * as P from "./protocol";
-import { makeApp, makeImage, makeRelease, makeTable } from "./testImages";
+import { approvedText, makeApp, makeImage, makeRelease, makeTable } from "./testImages";
 
 async function release(app?: Uint8Array) {
   const { files, json } = await makeRelease(app);
   const entry = parseEsp32Entry(json)!;
-  return { files, json, entry, segments: await checkRelease(entry, files) };
+  const segments = await checkRelease(entry, files);
+  const approved = parseApproved(await approvedText(segments));
+  return { files, json, entry, segments, approved, opts: { approved, rpHciBaud: 3_000_000 } };
 }
 
 const setup = () => {
@@ -149,10 +152,10 @@ describe("images and manifest", () => {
 
 describe("flashController", () => {
   it("writes a blank chip, prechecking before the first erase", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const { fake, client } = setup();
     const progress: EspProgress[] = [];
-    const result = await flashController(client, segments, { onProgress: (p) => progress.push(p) });
+    const result = await flashController(client, entry, segments, { ...opts, onProgress: (p: EspProgress) => progress.push(p) });
     expect(result).toEqual({ written: ["bootloader", "partition table", "app"], skipped: [] });
     expect(begins(fake)).toEqual([0x1000, 0x8000, 0x10000]);
     expect(fake.ops.findIndex((o) => o.op === "precheck")).toBeLessThan(fake.ops.findIndex((o) => o.op === "begin"));
@@ -161,49 +164,109 @@ describe("flashController", () => {
     expect(last.done).toBe(last.total);
   });
   it("skips regions that already match, unless forced", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const { fake, client } = setup();
     for (const s of segments) fake.flash.set(s.data, s.offset);
-    expect((await flashController(client, segments)).written).toEqual([]);
+    expect((await flashController(client, entry, segments, opts)).written).toEqual([]);
     expect(begins(fake)).toEqual([]);
-    expect((await flashController(client, segments, { force: true })).written).toHaveLength(3);
+    expect((await flashController(client, entry, segments, { ...opts, force: true })).written).toHaveLength(3);
   });
   it("resumes after a pulled cable by writing only what is wrong", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const { fake, client } = setup();
     fake.pullAt = 0x10000 + 2048;
-    await expect(flashController(client, segments)).rejects.toThrow(/cable/);
+    await expect(flashController(client, entry, segments, opts)).rejects.toThrow(/cable/);
     fake.pullAt = null;
-    expect(await flashController(client, segments)).toEqual({ written: ["app"], skipped: ["bootloader", "partition table"] });
+    expect(await flashController(client, entry, segments, opts)).toEqual({ written: ["app"], skipped: ["bootloader", "partition table"] });
   });
   it("leaves the chip untouched when the RP refuses the app", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const { fake, client } = setup();
     fake.rpBaud = 921_600;
-    await expect(flashController(client, segments)).rejects.toBeInstanceOf(FakeProxyRefusal);
+    await expect(flashController(client, entry, segments, opts)).rejects.toBeInstanceOf(FakeProxyRefusal);
     expect(begins(fake)).toEqual([]);
   });
   it("retries a rejected block", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const { fake, client } = setup();
     fake.rejectData = 2;
-    await expect(flashController(client, segments)).resolves.toBeDefined();
+    await expect(flashController(client, entry, segments, opts)).resolves.toBeDefined();
   });
   it("retries a segment twice on MD5 mismatch, then fails", async () => {
-    const { segments } = await release();
+    const { entry, segments, opts } = await release();
     const ok = setup();
     ok.fake.corruptAt = 0x10010;
     ok.fake.corruptWrites = 2;
-    await flashController(ok.client, segments);
+    await flashController(ok.client, entry, segments, opts);
     expect(begins(ok.fake).filter((o) => o === 0x10000)).toHaveLength(3);
 
     const bad = setup();
     bad.fake.corruptAt = 0x1010;
     bad.fake.corruptWrites = 3;
-    await expect(flashController(bad.client, segments)).rejects.toBeInstanceOf(EspVerifyError);
+    await expect(flashController(bad.client, entry, segments, opts)).rejects.toBeInstanceOf(EspVerifyError);
     expect(begins(bad.fake)).toEqual([0x1000, 0x1000, 0x1000]);
   });
   it("pads the last block with erased bytes", () => {
     expect([...flashBlock(new Uint8Array([1, 2]), 0).slice(0, 4)]).toEqual([1, 2, 0xff, 0xff]);
+  });
+  it("refuses an unapproved bundle before the link is touched", async () => {
+    const { entry, segments } = await release();
+    const { fake, client } = setup();
+    let touched = 0;
+    const spy = new EspRomClient({ transfer: (r) => (touched++, fake.transfer(r)), precheck: (b) => (touched++, fake.precheck(b)) });
+    void client;
+    for (const approved of [undefined, new Set<string>(), parseApproved(""), parseApproved(await approvedText(segments.slice(0, 2)))]) {
+      await expect(flashController(spy, entry, segments, { approved, rpHciBaud: 3_000_000 })).rejects.toBeInstanceOf(EspImageError);
+    }
+    expect(touched).toBe(0);
+    expect(fake.ops).toEqual([]);
+  });
+  it("refuses a segment whose bytes differ from the approved hash even if the file name matches", async () => {
+    const { entry, segments, approved } = await release();
+    const other = await release(await makeApp("pl-ctrl 1.1.0 b3000000 sco1", undefined, 6000));
+    const tampered = [segments[0], segments[1], { ...segments[2], data: other.segments[2].data }];
+    await expect(assertApproved(tampered, approved)).rejects.toThrow(/s2\.bin/);
+    const { client, fake } = setup();
+    await expect(flashController(client, entry, tampered, { approved, rpHciBaud: 3_000_000 })).rejects.toBeInstanceOf(EspImageError);
+    expect(fake.ops).toEqual([]);
+  });
+  it("calls checkBaudPair first: a mismatched board firmware writes nothing and does not connect", async () => {
+    const { entry, segments, approved } = await release();
+    const { fake, client } = setup();
+    await expect(flashController(client, entry, segments, { approved, rpHciBaud: 921_600 })).rejects.toBeInstanceOf(EspImageError);
+    await expect(flashController(client, entry, segments, { approved, rpHciBaud: undefined })).rejects.toBeInstanceOf(EspImageError);
+    expect(fake.ops).toEqual([]);
+  });
+  it("writes the three regions in 1024-byte sequential blocks and verifies each by MD5", async () => {
+    const { entry, segments, opts } = await release();
+    const { fake, client } = setup();
+    await flashController(client, entry, segments, opts);
+    const seqs: Record<number, number[]> = {};
+    let cur = 0;
+    for (const o of fake.ops) {
+      if (o.op === "begin") cur = o.offset;
+      if (o.op === "data") (seqs[cur] ??= []).push(o.seq);
+    }
+    for (const s of segments) expect(seqs[s.offset]).toEqual(Array.from({ length: Math.ceil(s.size / 1024) }, (_, i) => i));
+    const md5s = fake.ops.flatMap((o) => (o.op === "md5" ? [o.offset] : []));
+    for (const s of segments) expect(md5s).toContain(s.offset);
+  });
+  it("a checksum the ROM keeps rejecting fails the write after bounded retries", async () => {
+    const { entry, segments, opts } = await release();
+    const { fake, client } = setup();
+    fake.rejectData = 1000;
+    await expect(flashController(client, entry, segments, opts)).rejects.toBeInstanceOf(P.EspRomError);
+    expect(fake.ops.filter((o) => o.op === "data")).toEqual([]);
+  });
+  it("the proxy refuses a WRITE_REG or an out-of-region erase sent through the client", async () => {
+    const { fake, client } = setup();
+    await client.connect();
+    await expect(fake.transfer(P.encodeCommand(0x09, P.words(0x3ff5a000, 1, 0, 0)))).rejects.toBeInstanceOf(FakeProxyRefusal);
+    await expect(client.flashBegin(0x300000, 4096)).rejects.toBeInstanceOf(FakeProxyRefusal);
+    expect(begins(fake)).toEqual([]);
+  });
+  it("parses sha256sum lists", () => {
+    const h = "a".repeat(64);
+    expect([...parseApproved(`# c\n\n${h}  x.bin\n${h.toUpperCase()} *y.bin\nbad line\n`)]).toEqual([`${h} x.bin`, `${h} y.bin`]);
   });
 });

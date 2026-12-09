@@ -3,7 +3,7 @@ import type { ControllerReport } from "../../update/esp/identify";
 
 export const CONTROLLER_COPY = {
   title: "Bluetooth controller",
-  intro: "This board has a separate ESP32 chip that does the Bluetooth. This checks which controller firmware is on it. Nothing is changed on the chip.",
+  intro: "This board has a separate ESP32 chip that does the Bluetooth. This checks which controller firmware is on it. Nothing is changed on the chip by the check.",
   timing: "The board restarts for a few seconds while it checks, so audio and Bluetooth drop briefly.",
   check: "Check controller",
   checkAgain: "Check again",
@@ -32,6 +32,17 @@ export const CONTROLLER_COPY = {
         return `The controller version could not be read${b ? ` and it is not the bundled ${b}` : ""}.`;
     }
   },
+  update: "Update controller",
+  updateConfirmTitle: "Install the bundled controller firmware?",
+  updateConfirmBody: "This erases and rewrites the Bluetooth chip's firmware and takes about a minute. Keep the board plugged in and this page open until it finishes. Audio and Bluetooth are down meanwhile.",
+  updateConfirm: "Yes, update",
+  updateCancel: "Cancel",
+  updating: "Updating the controller. Do not unplug the board.",
+  updatingPhase: (phase: string, pct: number) => `${phase} ${pct}%`,
+  phases: { connecting: "Connecting", comparing: "Comparing", erasing: "Erasing", writing: "Writing", verifying: "Verifying" } as const,
+  updated: "The controller was updated. The board is restarting; Bluetooth comes back in a moment.",
+  updatedSkipped: "It already matched; nothing needed writing.",
+  retryHint: "Use Update controller again to resume.",
   bundledProblem: (why: string) => `The bundled controller cannot be offered: ${why}`,
   fromMd5: "Identified by comparing its contents with the bundled version.",
 } as const;

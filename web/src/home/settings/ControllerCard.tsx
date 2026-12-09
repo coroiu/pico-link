@@ -1,3 +1,4 @@
+import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { EspController } from "../../session/espController";
 import { useStore } from "../../session/store";
@@ -5,12 +6,14 @@ import { CONTROLLER_COPY as C } from "./controllerCopy";
 
 /**
  * Bluetooth controller card (bead pico-link-zj1c.17, design sec 4): a read-only
- * "Check controller". Shown only on a board whose GET_INFO says it has an
- * updatable ESP32. No write is offered here (that is ESP-6).
+ * "Check controller" and "Update controller". Shown only on a board whose GET_INFO says it has an
+ * updatable ESP32. The write is offered after a check (bead pico-link-zj1c.18).
  */
 export function ControllerCard({ controller, supported }: { controller: EspController; supported: boolean }) {
   const st = useStore(controller.state);
-  const busy = st.kind === "entering" || st.kind === "identifying";
+  const busy = st.kind === "entering" || st.kind === "identifying" || st.kind === "updating";
+  const [confirming, setConfirming] = React.useState(false);
+  const offerUpdate = supported && !busy && ((st.kind === "result" && controller.canUpdate(st.report)) || (st.kind === "failed" && st.retry === true));
   return (
     <section className="rounded-md border border-border bg-card p-4" data-testid="controller-card" aria-labelledby="controller-card-title">
       <h3 id="controller-card-title" className="mb-2 text-base font-semibold">
@@ -52,12 +55,56 @@ export function ControllerCard({ controller, supported }: { controller: EspContr
             {st.rebooting ? <p className="text-[13px] text-muted-foreground">{C.rebooting}</p> : null}
           </div>
         ) : null}
+        {st.kind === "updating" ? (
+          <div role="status" className="flex flex-col gap-1" data-testid="controller-updating">
+            <p>{C.updating}</p>
+            {st.progress ? (
+              <>
+                <progress className="w-full" max={100} value={st.progress.total > 0 ? Math.floor((st.progress.done / st.progress.total) * 100) : 0} data-testid="controller-progress" />
+                <p className="text-[13px]">{C.updatingPhase(C.phases[st.progress.phase], st.progress.total > 0 ? Math.floor((st.progress.done / st.progress.total) * 100) : 0)}</p>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+        {st.kind === "updated" ? (
+          <div role="status" className="flex flex-col gap-1" data-testid="controller-updated">
+            <p>{C.updated}</p>
+            {st.written.length === 0 ? <p className="text-[13px] text-muted-foreground">{C.updatedSkipped}</p> : null}
+          </div>
+        ) : null}
         {st.kind === "failed" ? (
           <p role="alert" className="break-words text-destructive" data-testid="controller-failed">
             {st.message}
           </p>
         ) : null}
-        {supported && !busy && st.kind !== "needAllow" ? (
+        {offerUpdate && !confirming ? (
+          <div>
+            <Button onClick={() => setConfirming(true)} data-testid="controller-update">
+              {C.update}
+            </Button>
+          </div>
+        ) : null}
+        {offerUpdate && confirming ? (
+          <div className="flex flex-col gap-2 rounded-md border border-border p-3" role="alertdialog" aria-label={C.updateConfirmTitle} data-testid="controller-update-confirm">
+            <p className="font-medium">{C.updateConfirmTitle}</p>
+            <p className="text-muted-foreground">{C.updateConfirmBody}</p>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => {
+                  setConfirming(false);
+                  void controller.update();
+                }}
+                data-testid="controller-update-go"
+              >
+                {C.updateConfirm}
+              </Button>
+              <Button variant="outline" onClick={() => setConfirming(false)}>
+                {C.updateCancel}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {supported && !busy && st.kind !== "needAllow" && !confirming ? (
           <div>
             <Button variant="outline" onClick={() => void (st.kind === "idle" ? controller.start() : (controller.reset(), controller.start()))} data-testid="controller-check">
               {st.kind === "result" || st.kind === "failed" ? C.checkAgain : C.check}

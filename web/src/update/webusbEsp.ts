@@ -2,7 +2,10 @@
 // (needs hardware); the logic above it is, through `EspEnv` and `ControlPipe`.
 import type { EspEnv, EspUpdaterSession } from "../session/espController";
 import { PL_CONFIG_INTERFACE_NUMBER, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, isUpdaterModeDevice } from "../transport/webusb";
+import { APPROVED_NAME, parseApproved } from "./esp/approved";
+import { fetchRelease } from "./esp/manifest";
 import { type ControlPipe, UpdaterLink } from "./esp/updaterLink";
+import { FIRMWARE_DIR } from "./sources";
 
 /** iface-6 bRequest ENTER_ESP_UPDATER, wValue "ES" (firmware/src/esp_updater_logic.h). */
 const REQ_ENTER_ESP_UPDATER = 0x0a;
@@ -71,5 +74,11 @@ export function webUsbEspEnv(running: () => USBDevice | null): EspEnv {
     chooseUpdater: () => navigator.usb.requestDevice({ filters: [filter] }),
     isUpdater: isUpdaterModeDevice,
     openUpdater,
+    loadRelease: (entry) => fetchRelease(entry),
+    async loadApproved() {
+      const res = await fetch(FIRMWARE_DIR + APPROVED_NAME, { cache: "no-cache" });
+      if (!res.ok) throw new Error(`The approved controller list is not published (${res.status}).`);
+      return parseApproved(await res.text());
+    },
   };
 }
