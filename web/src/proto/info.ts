@@ -34,6 +34,8 @@ export const INFO_WIRE_LEN_V2 = 51;
 //   53..54 features       (u8, bit 0 = the board has a headset microphone)
 export const INFO_WIRE_LEN_V4 = 54;
 export const INFO_FEATURE_VOICE = 1 << 0;
+/** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
+export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
 
 /** The v2 op_mask's bit-per-HOST_OP contract (design section 8: "bit N = op N"). */
 export function opMaskSupports(opMask: number, op: number): boolean {

@@ -3,7 +3,7 @@ import { Session } from "../session/session";
 import type { SessionState } from "../session/session";
 import { createStore, useStore } from "../session/store";
 import { FakeTransport } from "../transport/fake";
-import { isWebUsbSupported } from "../transport/webusb";
+import { isWebUsbSupported, WebUsbTransport } from "../transport/webusb";
 import { WebUsbSessionManager } from "../session/webusbSession";
 import { emptyHomeSnapshot } from "../proto/telemetry";
 import type { HomeSnapshot, VoiceStatus } from "../proto/telemetry";
@@ -20,6 +20,9 @@ import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect, UpdateController } from "../session/updateController";
+import { EspController, expectsEspDisconnect } from "../session/espController";
+import { webUsbEspEnv } from "../update/webusbEsp";
+import { INFO_FEATURE_ESP_UPDATER } from "../proto/info";
 import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
 import { BackupController, createFlowStore } from "../session/backupController";
@@ -34,6 +37,11 @@ function fakeBatteryPercent(): number | null {
   const v = new URLSearchParams(window.location.search).get("battery");
   const n = v === null ? NaN : Number(v);
   return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+}
+
+/** DEMO: `?fake=1&esp=current|different|baud|foreign|empty|nosco|failed|nochip` shows the Bluetooth controller card on a fake ESP32; absent by default. */
+function fakeEspScenario() {
+  return typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("esp");
 }
 
 /** DEMO: `?fake=1&voice=off|starting|on|cvsd|stopping|failed|dropped` shows the microphone row; absent by default. */
@@ -159,6 +167,23 @@ export function HomeApp() {
   sessionRef.current = session;
   const updateController = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => sessionRef.current?.transport ?? null)), []);
   const scenarioRef = React.useRef<ScenarioSetup | null>(null);
+  // Read-only ESP32 controller check (bead pico-link-zj1c.17); also outlives sessions.
+  const espController = React.useMemo(
+    () =>
+      new EspController(webUsbEspEnv(() => (sessionRef.current?.transport instanceof WebUsbTransport ? sessionRef.current.transport.underlyingDevice : null)), () => {
+        const board = updateController.latest.getSnapshot()?.boards.pico_link_hw;
+        return { entry: board?.esp32, rpHciBaud: board?.hciBaud };
+      }),
+    [updateController],
+  );
+  const [fakeEsp, setFakeEsp] = React.useState<EspController | null>(null);
+  React.useEffect(() => {
+    const scenario = fakeEspScenario();
+    // Dynamic: the fake ESP32 and its images are test code and stay out of the main bundle.
+    if (useFake && scenario) void import("../dev/fakeEsp").then(async (m) => { const sc = m.parseEspScenario(scenario); if (!sc) return; const c = await m.buildFakeEspController(sc); setFakeEsp(c); if (new URLSearchParams(window.location.search).get("espRun") === "1") void c.start(); });
+  }, [useFake]);
+  const shownEsp = fakeEsp ?? espController;
+  const espState = useStore(shownEsp.state);
   const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => null)), []);
   const updateState = useStore(updateController.state);
   const installerState = useStore(installer.state);
@@ -265,8 +290,9 @@ export function HomeApp() {
       setChooserCancelled(false);
       updateController.boardReturned();
       installer.boardReturned();
+      espController.boardReturned();
     }
-  }, [status.phase, updateController, installer]);
+  }, [status.phase, updateController, installer, espController]);
 
   React.useEffect(() => {
     if (!session) return;
@@ -325,12 +351,12 @@ export function HomeApp() {
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
         ) : tab === "settings" ? (
-          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController} firmwareVersion={status.info?.version} /> : null
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController} firmwareVersion={status.info?.version} esp={fakeEsp !== null || ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0 ? shownEsp : undefined} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}
       </main>
-      {connected && screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsDisconnect(installerState) ? <UnpluggedOverlay /> : null}
+      {connected && screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsDisconnect(installerState) && !expectsEspDisconnect(espState) ? <UnpluggedOverlay /> : null}
     </div>
   );
 }

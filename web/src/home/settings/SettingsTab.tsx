@@ -9,6 +9,8 @@ import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
 import type { UpdateController } from "../../session/updateController";
 import { UpdateCard } from "./UpdateCard";
+import { ControllerCard } from "./ControllerCard";
+import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
 
 interface SettingsTabProps {
@@ -21,10 +23,12 @@ interface SettingsTabProps {
   update?: UpdateController;
   /** GET_INFO version of the connected board. */
   firmwareVersion?: string;
+  /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown only when the board offers it. */
+  esp?: EspController;
 }
 
 /** The Settings view (UX spec sec 1-3): the dongle's screen, then Backup and restore. */
-export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion }: SettingsTabProps) {
+export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion, esp }: SettingsTabProps) {
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -88,6 +92,11 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
       {update ? (
         <div className="mt-4">
           <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} />
+        </div>
+      ) : null}
+      {esp ? (
+        <div className="mt-4">
+          <ControllerCard controller={esp} supported={isWebUsbSupported()} />
         </div>
       ) : null}
     </div>

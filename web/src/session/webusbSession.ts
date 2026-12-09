@@ -7,7 +7,7 @@
 // `navigator.usb`.
 import { Session } from "./session";
 import type { SessionOptions } from "./session";
-import { isWebUsbSupported, listAuthorizedDevices, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, watchUsbConnectionEvents, WebUsbTransport } from "../transport/webusb";
+import { isUpdaterModeDevice, isWebUsbSupported, listAuthorizedDevices, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, watchUsbConnectionEvents, WebUsbTransport } from "../transport/webusb";
 import type { Unsubscribe } from "../transport/types";
 
 export interface WebUsbSessionManagerOptions extends SessionOptions {
@@ -56,7 +56,7 @@ export class WebUsbSessionManager {
 
     this.unwatch = watchUsbConnectionEvents(
       (device) => {
-        if (device.vendorId === PL_USB_VENDOR_ID && device.productId === PL_USB_PRODUCT_ID) {
+        if (device.vendorId === PL_USB_VENDOR_ID && device.productId === PL_USB_PRODUCT_ID && !isUpdaterModeDevice(device)) {
           void this.openDevice(device);
         }
       },
@@ -76,7 +76,7 @@ export class WebUsbSessionManager {
     );
 
     const authorized = await listAuthorizedDevices();
-    const ours = authorized.find((d) => d.vendorId === PL_USB_VENDOR_ID && d.productId === PL_USB_PRODUCT_ID);
+    const ours = authorized.find((d) => d.vendorId === PL_USB_VENDOR_ID && d.productId === PL_USB_PRODUCT_ID && !isUpdaterModeDevice(d));
     if (ours) {
       await this.openDevice(ours);
     }
