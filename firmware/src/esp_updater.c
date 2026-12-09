@@ -8,11 +8,17 @@
 #include "tusb.h"
 
 #include "hardware/spi.h"
+#if !PL_BOARD_HAS_CYW43
+#include "hardware/gpio.h"
+#include "hardware/uart.h"
+#include "bt_transport_esp32.h"
+#endif
 #include "hardware/watchdog.h"
 #include "pico/platform.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
 
+#include "esp_rom_proxy_logic.h"
 #include "esp_updater_logic.h"
 #include "pico_link_ui.h"
 #include "st7789.h"
@@ -21,6 +27,12 @@
 // Survives a watchdog reboot (same mechanism as the panic recorder's message
 // buffer); is random after a power cycle, hence the value+complement pair.
 static uint32_t __uninitialized_ram(s_entry_flag)[2];
+
+#if PL_BOARD_HAS_CYW43
+#define PL_ESP32_HCI_BAUD_FOR_PRECHECK 0u // proxy requests stall on this board
+#else
+#define PL_ESP32_HCI_BAUD_FOR_PRECHECK ((uint32_t)PL_ESP32_HCI_BAUD)
+#endif
 
 static bool s_active;
 
@@ -77,6 +89,221 @@ static uint8_t board_flags(void) {
     return PL_BOARD_HAS_CYW43 ? 0 : PL_ESP_UPD_FLAG_BOARD_HAS_ESP32;
 }
 
+// --- Guarded ROM proxy (ESP-3). Jobs are accepted in IRQ context and run here in
+// thread context, one at a time. Every wait is bounded: the hardware watchdog is
+// not armed in updater mode, so a loop without a deadline would hang the board.
+typedef enum { JOB_IDLE = 0, JOB_PENDING, JOB_RUNNING, JOB_FINISHED } job_state_t;
+typedef enum { JK_NONE = 0, JK_STRAPS, JK_ROM_CMD, JK_PRECHECK } job_kind_t;
+typedef enum { STRAPS_UNTOUCHED = 0, STRAPS_DOWNLOAD, STRAPS_NORMAL } straps_state_t;
+
+static volatile job_state_t s_job_state = JOB_IDLE;
+static volatile job_kind_t s_job_kind = JK_NONE;     // set at SETUP, consumed by the worker
+static job_kind_t s_staged_kind = JK_NONE;            // OUT data stage in flight
+static uint16_t s_job_arg;
+static volatile uint16_t s_job_len;
+static uint8_t s_job_buf[PL_ROM_CMD_MAX];
+static uint8_t s_res_state = PL_PX_RESP_NONE;
+static uint8_t s_res_err;
+static uint16_t s_res_len;
+static uint8_t s_res_buf[PL_ROM_RESP_MAX];
+static uint8_t s_resp_wire[PL_PX_RESP_HDR + PL_ROM_RESP_MAX];
+static volatile uint32_t s_chip_magic;
+static straps_state_t s_straps = STRAPS_UNTOUCHED;
+static pl_px_guard_t s_guard;
+
+static bool job_busy(void) {
+    const job_state_t st = s_job_state;
+    return st == JOB_PENDING || st == JOB_RUNNING;
+}
+
+static void job_finish(uint8_t state, uint8_t err, const uint8_t *payload, size_t len) {
+    if (len > sizeof s_res_buf) {
+        len = 0;
+    }
+    if (len) {
+        memcpy(s_res_buf, payload, len);
+    }
+    s_res_len = (uint16_t)len;
+    s_res_err = err;
+    s_res_state = state;
+    if (state == PL_PX_RESP_FAIL) {
+        s_last_error = PL_ESP_UPD_ERR_PROXY;
+    }
+    s_last_host_ms = now_ms(); // the job counted as host activity
+    __dmb();
+    s_job_state = JOB_FINISHED;
+}
+
+#if !PL_BOARD_HAS_CYW43
+#define PX_UART uart0
+#define PX_UART_BAUD 115200u
+#define PX_UART_TX_PIN 0
+#define PX_UART_RX_PIN 1
+
+// Open-drain only (R201/R202 pull the lines up): output-low asserts, input with
+// pulls off releases.
+static void pin_assert(uint pin) {
+    gpio_put(pin, 0);
+    gpio_set_dir(pin, GPIO_OUT);
+}
+static void pin_release(uint pin) {
+    gpio_set_dir(pin, GPIO_IN);
+    gpio_disable_pulls(pin);
+}
+
+static bool s_uart_up;
+static void px_uart_up(void) {
+    if (s_uart_up) {
+        return;
+    }
+    uart_init(PX_UART, PX_UART_BAUD);
+    gpio_set_function(PX_UART_TX_PIN, GPIO_FUNC_UART);
+    gpio_set_function(PX_UART_RX_PIN, GPIO_FUNC_UART);
+    uart_set_hw_flow(PX_UART, false, false);
+    uart_set_format(PX_UART, 8, 1, UART_PARITY_NONE);
+    uart_set_fifo_enabled(PX_UART, true);
+    s_uart_up = true;
+}
+
+static void px_drain_rx(void) {
+    // Bounded: at most a few FIFO-fulls per call, the ESP32 cannot refill faster
+    // than 115200 baud.
+    for (int i = 0; i < 4096 && uart_is_readable(PX_UART); i++) {
+        (void)uart_get_hw(PX_UART)->dr;
+    }
+    uart_get_hw(PX_UART)->rsr = 0xFF; // clear overrun/framing flags
+}
+
+static void straps_apply(uint mode) {
+    if (mode == PL_PX_STRAPS_DOWNLOAD) {
+        pin_assert(PL_BOARD_PIN_ESP_BOOT0);
+        pin_assert(PL_BOARD_PIN_ESP_EN);
+        sleep_ms(100);
+        pin_release(PL_BOARD_PIN_ESP_EN);
+        sleep_ms(100); // the ROM samples IO0 at EN rising
+        pin_release(PL_BOARD_PIN_ESP_BOOT0);
+        px_uart_up();
+        sleep_ms(50);
+        px_drain_rx(); // the "waiting for download" banner
+        s_straps = STRAPS_DOWNLOAD;
+    } else {
+        pin_release(PL_BOARD_PIN_ESP_BOOT0);
+        pin_assert(PL_BOARD_PIN_ESP_EN);
+        sleep_ms(100);
+        pin_release(PL_BOARD_PIN_ESP_EN);
+        sleep_ms(50);
+        s_straps = STRAPS_NORMAL;
+    }
+}
+
+// Waits for one SLIP frame answering `op`, until `deadline_us`. Returns
+// PL_PX_OK with the decoded frame in `frame`/`*flen`.
+static pl_px_err_t px_wait_response(uint8_t op, uint64_t deadline_us, uint8_t *frame, size_t cap, size_t *flen) {
+    pl_slip_dec_t dec;
+    pl_slip_dec_init(&dec, frame, cap);
+    bool saw_bad = false;
+    while (time_us_64() < deadline_us) {
+        if (!uart_is_readable(PX_UART)) {
+            busy_wait_us_32(50);
+            continue;
+        }
+        const pl_slip_dec_result_t r = pl_slip_dec_feed(&dec, (uint8_t)uart_get_hw(PX_UART)->dr);
+        if (r == PL_SLIP_DEC_ERROR) {
+            saw_bad = true;
+        } else if (r == PL_SLIP_DEC_FRAME) {
+            const pl_rom_resp_t rr = pl_rom_parse_response(frame, dec.len);
+            if (rr.valid && rr.op == op) {
+                *flen = dec.len;
+                return PL_PX_OK;
+            }
+            saw_bad = true; // stale response of another op (e.g. extra SYNC replies)
+        }
+    }
+    return saw_bad ? PL_PX_ROM_BAD_FRAME : PL_PX_ROM_TIMEOUT;
+}
+
+static void run_rom_cmd(void) {
+    if (s_straps != STRAPS_DOWNLOAD) {
+        job_finish(PL_PX_RESP_FAIL, PL_PX_BAD_STRAPS, NULL, 0); // UART0 is not talking to the ROM
+        return;
+    }
+    const pl_px_err_t g = pl_px_check_command(&s_guard, s_job_buf, s_job_len);
+    if (g != PL_PX_OK) {
+        job_finish(PL_PX_RESP_FAIL, (uint8_t)g, NULL, 0);
+        return;
+    }
+    const uint8_t op = s_job_buf[1];
+    static uint8_t tx[PL_SLIP_MAX_ENCODED(PL_ROM_CMD_MAX)];
+    const size_t txn = pl_slip_encode(s_job_buf, s_job_len, tx, sizeof tx);
+    if (txn == 0) {
+        pl_px_guard_on_response(&s_guard, op, false);
+        job_finish(PL_PX_RESP_FAIL, PL_PX_BAD_LENGTH, NULL, 0);
+        return;
+    }
+    px_drain_rx();
+    uart_write_blocking(PX_UART, tx, txn); // bounded by the baud rate
+    uart_tx_wait_blocking(PX_UART);
+
+    const uint32_t tmo = pl_rom_timeout_ms(op, s_job_buf + PL_ROM_HDR_LEN, s_job_len - PL_ROM_HDR_LEN);
+    uint8_t frame[PL_ROM_RESP_MAX];
+    size_t flen = 0;
+    const pl_px_err_t w = px_wait_response(op, time_us_64() + (uint64_t)tmo * 1000u, frame, sizeof frame, &flen);
+    if (w != PL_PX_OK) {
+        pl_px_guard_on_response(&s_guard, op, false);
+        job_finish(PL_PX_RESP_FAIL, (uint8_t)w, NULL, 0);
+        return;
+    }
+    const pl_rom_resp_t rr = pl_rom_parse_response(frame, flen);
+    pl_px_guard_on_response(&s_guard, op, rr.status_ok);
+    if (rr.status_ok && op == PL_ROM_OP_READ_REG &&
+        pl_rom_rd32(s_job_buf + PL_ROM_HDR_LEN) == PL_ROM_CHIP_MAGIC_REG) {
+        s_chip_magic = rr.value;
+    }
+    job_finish(rr.status_ok ? PL_PX_RESP_DONE : PL_PX_RESP_FAIL, rr.status_ok ? PL_PX_OK : PL_PX_ROM_STATUS, frame,
+               flen);
+}
+
+// Leaves the ESP32 running normally if the proxy ever touched its straps.
+static void px_release_esp32(void) {
+    if (s_straps == STRAPS_UNTOUCHED || s_straps == STRAPS_NORMAL) {
+        return;
+    }
+    straps_apply(PL_PX_STRAPS_NORMAL);
+}
+#else
+static void straps_apply(uint mode) { (void)mode; }
+static void run_rom_cmd(void) { job_finish(PL_PX_RESP_FAIL, PL_PX_NO_COPROCESSOR, NULL, 0); }
+static void px_release_esp32(void) {}
+#endif
+
+static void run_job(void) {
+    if (s_job_state != JOB_PENDING) {
+        return;
+    }
+    s_job_state = JOB_RUNNING;
+    switch (s_job_kind) {
+    case JK_STRAPS:
+        if (s_job_arg > PL_PX_STRAPS_DOWNLOAD) {
+            job_finish(PL_PX_RESP_FAIL, PL_PX_BAD_ARG, NULL, 0);
+        } else {
+            straps_apply(s_job_arg);
+            job_finish(PL_PX_RESP_DONE, PL_PX_OK, NULL, 0);
+        }
+        break;
+    case JK_ROM_CMD:
+        run_rom_cmd();
+        break;
+    case JK_PRECHECK: {
+        const pl_px_err_t e = pl_px_precheck(&s_guard, s_job_buf, s_job_len, PL_ESP32_HCI_BAUD_FOR_PRECHECK);
+        job_finish(e == PL_PX_OK ? PL_PX_RESP_DONE : PL_PX_RESP_FAIL, (uint8_t)e, NULL, 0);
+        break;
+    }
+    default:
+        job_finish(PL_PX_RESP_FAIL, PL_PX_BAD_ARG, NULL, 0);
+        break;
+    }
+}
+
 // --- USB class driver for the single vendor interface ---
 
 static void upd_init(void) {}
@@ -126,7 +353,7 @@ static bool upd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             s_status_buf.idle_ms = 0; // this request is itself host activity
             s_status_buf.timeout_ms = PL_ESP_UPD_TIMEOUT_MS;
             s_status_buf.requests = s_requests;
-            s_status_buf.chip_magic = 0; // ESP-3
+            s_status_buf.chip_magic = s_chip_magic;
             uint16_t len = (uint16_t)sizeof s_status_buf;
             if (len > request->wLength) {
                 len = request->wLength;
@@ -144,16 +371,78 @@ static bool upd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             }
             return tud_control_xfer(rhport, request, s_exit_buf, 1);
         case PL_ESP_UPD_REQ_STRAPS:
+            if (in || request->wLength != 0) {
+                return upd_fail(PL_ESP_UPD_ERR_BAD_ARG);
+            }
+            if (PL_BOARD_HAS_CYW43) {
+                return upd_fail(PL_ESP_UPD_ERR_NO_COPROCESSOR);
+            }
+            if (request->wValue > PL_PX_STRAPS_DOWNLOAD) {
+                return upd_fail(PL_ESP_UPD_ERR_BAD_ARG);
+            }
+            if (job_busy()) {
+                return upd_fail(PL_ESP_UPD_ERR_BUSY);
+            }
+            s_job_arg = request->wValue;
+            s_job_kind = JK_STRAPS;
+            __dmb();
+            s_job_state = JOB_PENDING; // no data stage: hand over now
+            return tud_control_status(rhport, request);
         case PL_ESP_UPD_REQ_ROM_CMD:
-        case PL_ESP_UPD_REQ_ROM_RESP:
-        case PL_ESP_UPD_REQ_PRECHECK:
-            return upd_fail(PL_ESP_UPD_ERR_NOT_IMPLEMENTED); // ESP-3
+        case PL_ESP_UPD_REQ_PRECHECK: {
+            const bool pre = request->bRequest == PL_ESP_UPD_REQ_PRECHECK;
+            if (in) {
+                return upd_fail(PL_ESP_UPD_ERR_BAD_REQUEST);
+            }
+            if (PL_BOARD_HAS_CYW43) {
+                return upd_fail(PL_ESP_UPD_ERR_NO_COPROCESSOR);
+            }
+            if (request->wLength == 0 || request->wLength > (pre ? PL_PRECHECK_LEN : PL_ROM_CMD_MAX)) {
+                return upd_fail(PL_ESP_UPD_ERR_BAD_ARG);
+            }
+            if (job_busy()) {
+                return upd_fail(PL_ESP_UPD_ERR_BUSY);
+            }
+            s_staged_kind = pre ? JK_PRECHECK : JK_ROM_CMD;
+            return tud_control_xfer(rhport, request, s_job_buf, request->wLength);
+        }
+        case PL_ESP_UPD_REQ_ROM_RESP: {
+            if (!in) {
+                return upd_fail(PL_ESP_UPD_ERR_BAD_REQUEST);
+            }
+            const job_state_t st = s_job_state;
+            uint16_t plen = 0;
+            uint8_t rstate = PL_PX_RESP_NONE, rerr = 0;
+            if (st == JOB_PENDING || st == JOB_RUNNING) {
+                rstate = PL_PX_RESP_BUSY;
+            } else if (st == JOB_FINISHED) {
+                rstate = s_res_state;
+                rerr = s_res_err;
+                plen = s_res_len;
+                memcpy(s_resp_wire + PL_PX_RESP_HDR, s_res_buf, plen);
+            }
+            s_resp_wire[0] = rstate;
+            s_resp_wire[1] = rerr;
+            s_resp_wire[2] = (uint8_t)plen;
+            s_resp_wire[3] = (uint8_t)(plen >> 8);
+            uint16_t len = (uint16_t)(PL_PX_RESP_HDR + plen);
+            if (len > request->wLength) {
+                len = request->wLength;
+            }
+            return tud_control_xfer(rhport, request, s_resp_wire, len);
+        }
         default:
             return upd_fail(PL_ESP_UPD_ERR_BAD_REQUEST);
         }
     }
 
     if (stage == CONTROL_STAGE_ACK) {
+        if (request->bRequest == PL_ESP_UPD_REQ_ROM_CMD || request->bRequest == PL_ESP_UPD_REQ_PRECHECK) {
+            s_job_len = request->wLength;
+            s_job_kind = s_staged_kind;
+            __dmb();
+            s_job_state = JOB_PENDING;
+        }
         if (request->bRequest == PL_ESP_UPD_REQ_SET_UI) {
             if (pl_esp_upd_set_ui_valid(s_set_ui_buf[0], s_set_ui_buf[1])) {
                 s_pct = s_set_ui_buf[1];
@@ -196,6 +485,9 @@ usbd_class_driver_t const *pl_esp_upd_driver(void) {
 // --- The updater personality ---
 
 static void reboot_to_normal(void) {
+    // Leave the ESP32 booted normally if the proxy put it in download mode, so
+    // the normal firmware's own EN pulse finds it in a known state.
+    px_release_esp32();
     // The entry flag was consumed at boot, so this lands in normal firmware.
     watchdog_reboot(0, 0, 10);
     while (true) {
@@ -223,11 +515,12 @@ void pl_esp_updater_main(uint8_t *heap, size_t heap_len) {
 
     uint8_t shown_phase = 0xFF, shown_pct = 0xFF, shown_text = 0xFF;
     while (true) {
+        run_job(); // may block (bounded); `now` must be read after it
         const uint32_t now = now_ms();
         if (s_exit_pending && (int32_t)(now - s_exit_at_ms) >= 0) {
             reboot_to_normal();
         }
-        if (pl_esp_upd_timed_out(s_phase, now - s_last_host_ms, PL_ESP_UPD_TIMEOUT_MS)) {
+        if (!job_busy() && pl_esp_upd_timed_out(s_phase, now - s_last_host_ms, PL_ESP_UPD_TIMEOUT_MS)) {
             s_last_error = PL_ESP_UPD_ERR_TIMEOUT;
             reboot_to_normal();
         }
@@ -242,6 +535,6 @@ void pl_esp_updater_main(uint8_t *heap, size_t heap_len) {
             shown_pct = pct;
             shown_text = text;
         }
-        sleep_ms(20);
+        sleep_ms(2);
     }
 }
