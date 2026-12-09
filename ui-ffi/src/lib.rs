@@ -5906,6 +5906,7 @@ mod tests {
             unsafe {
                 let backlight = pl_ui_backlight_permille(ui);
                 report_volume(ui, 80, PlVolumeSource::Sink);
+                assert!((*ui).idle.in_view(), "bar {bar}: the event itself must not leave the view");
                 pl_ui_tick(ui, 31 * SEC + 2);
                 assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "bar {bar}");
                 assert_eq!(pl_ui_backlight_permille(ui), backlight, "bar {bar}");
@@ -5926,8 +5927,10 @@ mod tests {
                     unsafe {
                         let backlight = pl_ui_backlight_permille(ui);
                         report_silenced(ui, level, muted, source);
-                        pl_ui_tick(ui, 31 * SEC + 2);
                         let what = format!("bar {bar} level {level} muted {muted}");
+                        // Before any tick: the next tick would re-enter the view on its own and hide a wake.
+                        assert!((*ui).idle.in_view(), "{what}: the event itself must not leave the view");
+                        pl_ui_tick(ui, 31 * SEC + 2);
                         assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "{what}");
                         if !bar {
                             let (rows, inside) = toast_rows(ui);
