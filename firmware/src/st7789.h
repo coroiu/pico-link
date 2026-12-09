@@ -53,6 +53,20 @@
 // peripheral clock configuration ever changes.
 #define ST7789_INIT_BAUDRATE_HZ (75 * 1000 * 1000)
 
+// SPI mode (pico-link-dv01). Mode 0 (default) makes the PL022 pulse its frame
+// signal between back-to-back words, ~1.5 SCK of dead time per 8- or 16-bit
+// frame (blit = 1.19x the bit time at 8 bits). Mode 3 (CPOL=1, CPHA=1) streams
+// words back to back. The ST7789 samples SDA on the rising SCL edge in both.
+// Default OFF until a real panel has shown mode 3 renders correctly
+// (CMake option PL_SPI_MODE3).
+#ifdef PL_SPI_MODE3
+#define ST7789_SPI_CPOL SPI_CPOL_1
+#define ST7789_SPI_CPHA SPI_CPHA_1
+#else
+#define ST7789_SPI_CPOL SPI_CPOL_0
+#define ST7789_SPI_CPHA SPI_CPHA_0
+#endif
+
 void st7789_init(spi_inst_t *spi);
 
 // Hardware reset, register init, and a full-screen solid-colour fill

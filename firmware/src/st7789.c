@@ -159,7 +159,7 @@ void st7789_init(spi_inst_t *spi) {
 
     uint actual_baud = spi_init(s_spi, ST7789_INIT_BAUDRATE_HZ);
     pl_log("st7789: requested %d Hz, actual %u Hz\r\n", ST7789_INIT_BAUDRATE_HZ, actual_baud);
-    spi_set_format(s_spi, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    spi_set_format(s_spi, 8, ST7789_SPI_CPOL, ST7789_SPI_CPHA, SPI_MSB_FIRST);
 
     s_dma_chan = dma_claim_unused_channel(true);
 }
@@ -345,7 +345,7 @@ void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t 
     // background/header RGB565 constants in core/src/render/theme.rs).
     // Removing the unneeded swap converges this path back to the
     // already-proven-correct blocking-path behaviour.
-    spi_set_format(s_spi, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    spi_set_format(s_spi, 16, ST7789_SPI_CPOL, ST7789_SPI_CPHA, SPI_MSB_FIRST);
 
     dma_channel_config c = dma_channel_get_default_config(s_dma_chan);
     channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
@@ -373,7 +373,7 @@ void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t 
     // Switch back to 8-bit framing so the next command write (this
     // function's own next RAMWR, or any other register command) doesn't
     // silently get sent as a 16-bit frame.
-    spi_set_format(s_spi, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+    spi_set_format(s_spi, 8, ST7789_SPI_CPOL, ST7789_SPI_CPHA, SPI_MSB_FIRST);
     pl_wdt_mark(PL_WDT_CP_BLIT_EXIT);
 }
 
