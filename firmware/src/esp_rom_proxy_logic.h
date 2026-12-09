@@ -521,8 +521,10 @@ static inline pl_px_err_t pl_px_precheck(pl_px_guard_t *g, const uint8_t *blk, s
 }
 
 // ---- ROM response ----
-// Decoded response: dir=0x01, op, size(le16), value(le32), data[size]; the last
-// two data bytes are status, error (ESP32 ROM).
+// Decoded response: dir=0x01, op, size(le16), value(le32), data[size]. The ESP32
+// ROM ends the data with FOUR status bytes [fail, err, junk, junk] (only the first
+// two are initialised; after an SPI_FLASH_MD5 the junk holds stale digest ASCII);
+// a stub ends with two [fail, err]. So with >=4 data bytes status is at len-4.
 typedef struct {
     bool valid;
     uint8_t op;
@@ -542,7 +544,7 @@ static inline pl_rom_resp_t pl_rom_parse_response(const uint8_t *f, size_t len) 
     r.valid = true;
     r.op = f[1];
     r.value = pl_rom_rd32(f + 4);
-    r.status_ok = f[len - 2] == 0;
+    r.status_ok = (dlen >= 4u ? f[len - 4] : f[len - 2]) == 0;
     return r;
 }
 

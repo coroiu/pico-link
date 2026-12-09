@@ -274,6 +274,20 @@ describe("EspController", () => {
       expect(pipe.exited).toBe(true);
     });
 
+    it("FLASH_BEGIN rejected by the ROM: no half-written claim, no retry, chip reported unchanged", async () => {
+      const { c, rom } = await setup();
+      rom.flash.fill(0xff);
+      rom.failBegin = true;
+      await c.update();
+      const s = c.state.getSnapshot();
+      expect(s).toMatchObject({ kind: "failed", rebooting: true });
+      expect(s.kind === "failed" && s.retry).toBeFalsy();
+      if (s.kind === "failed") {
+        expect(s.message).not.toMatch(/half-written/);
+        expect(s.message).toMatch(/No firmware was written/);
+      }
+    });
+
     it("asks for a click when the browser has not granted the updater, then writes", async () => {
       const { c, env, rom } = await setup();
       rom.flash.fill(0xff);

@@ -45,6 +45,8 @@ export class FakeEspRom implements EspRomLink {
   corruptWrites = 0;
   /** Reject this many FLASH_DATA commands with a checksum error. */
   rejectData = 0;
+  /** The ROM rejects every FLASH_BEGIN (nothing erased). */
+  failBegin = false;
   /** Cable pulled: fail at the FLASH_DATA covering this address. */
   pullAt: number | null = null;
 
@@ -111,6 +113,7 @@ export class FakeEspRom implements EspRomLink {
         return fail(op, P.ROM_INVALID_MESSAGE);
       case P.OP_FLASH_BEGIN: {
         if (!need(16)) return fail(op, P.ROM_INVALID_MESSAGE);
+        if (this.failBegin) return fail(op, 0x05);
         const [size, blocks, blockSize, offset] = [word(0), word(1), word(2), word(3)];
         const region = REGIONS.find((r) => r.offset === offset);
         if (!region || size > region.maxSize) throw new FakeProxyRefusal("FLASH_BEGIN outside the allowed regions");
@@ -160,6 +163,10 @@ function packet(op: number, payload: Uint8Array, value: number): Uint8Array {
 function reply(op: number, data = new Uint8Array(0), value = 0): Uint8Array {
   const payload = new Uint8Array(data.length + 4);
   payload.set(data);
+  // The real ESP32 ROM only initialises [fail, err]; the last two status bytes are stale (after an MD5 they
+  // hold digest ASCII). Mimic that so a client or proxy reading the wrong offset fails here.
+  payload[data.length + 2] = 0x38;
+  payload[data.length + 3] = 0x61;
   return packet(op, payload, value);
 }
 

@@ -279,7 +279,7 @@ export class EspController {
     let result: { written: string[]; skipped: string[] } | null = null;
     let failure: string | null = null;
     let strapsDownload = false;
-    // True once the first erase was issued: from then on the chip may hold a partial image.
+    // True once the ROM confirmed a FLASH_BEGIN (reported as the first "writing" progress): from then on the chip may hold a partial image.
     let touched = false;
     let lastPct = -1;
     // SET_UI calls run strictly one after another and are awaited before the final done/failed: a tick that
@@ -294,7 +294,7 @@ export class EspController {
       await link.straps("download");
       await link.setUi(UI_PHASE.checking, 0);
       const onProgress = (p: EspProgress): void => {
-        if (p.phase === "erasing") touched = true;
+        if (p.phase === "writing") touched = true;
         this.state.set({ kind: "updating", progress: p });
         const pct = p.total > 0 ? Math.floor((p.done / p.total) * 100) : 0;
         // One SET_UI per percent (and per phase change) keeps the transfers well below the block rate.
@@ -345,7 +345,7 @@ export class EspController {
     }
     await session.close().catch(() => {});
     if (result && !failure) this.state.set({ kind: "updated", written: result.written, skipped: result.skipped, rebooting: !stuck });
-    else this.state.set({ kind: "failed", message: `${failure ?? "The controller update failed."}${stuck ? " The board stays in updater mode and returns to normal by itself after about two minutes." : ""}`, rebooting: true });
+    else this.state.set({ kind: "failed", message: `${failure ?? "The controller update failed."}${stuck ? " The board stays in updater mode and returns to normal by itself after about two minutes." : " No firmware was written to the controller."}`, rebooting: true });
   }
 
   private async run(device: USBDevice): Promise<void> {
