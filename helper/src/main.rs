@@ -179,7 +179,7 @@ fn run_macos(dry: bool) {
         },
         Duration::from_millis(250),
     );
-    let reason = match pico_link_helper::bg::startup_reason(reason_rx.recv_timeout(Duration::from_secs(20))) {
+    let reason = match pico_link_helper::bg::startup_reason(reason_rx.recv_timeout(Duration::from_secs(30))) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("helper: {e}");
