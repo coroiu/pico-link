@@ -13,6 +13,7 @@ use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
+use super::super::codec_pref::{fallback_reason, FallbackWhy};
 use super::super::{BtModel, FaultGlyphClass, FaultKey, FaultSeverity, FaultValue, ModelHandle, ScreenId};
 
 /// The `why?` page's fixed title.
@@ -98,6 +99,21 @@ fn voice_fault_explanation(key: FaultKey) -> &'static [&'static str] {
 fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow> {
     let mut rows = Vec::new();
     let mut next_key = 0_u64;
+    // The codec fallback, when there is one, leads: it is what the Home
+    // label said, and the one thing here that is a state, not a count.
+    if let (Some(reason), Some(codec)) = (fallback_reason(model), model.connected_codec.as_ref()) {
+        rows.push(
+            FieldRow::readonly("# Codec fallback")
+                .with_label_tone(Tone::Warn)
+                .with_value(codec.word.clone(), Tone::Warn)
+                .with_key(ListItemKey::from_u64(next_key)),
+        );
+        next_key += 1;
+        for line in reason.detail() {
+            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
+            next_key += 1;
+        }
+    }
     for &key in order {
         let Some(entry) = model.fault_log.entry(key) else {
             // Structurally unreachable: every key in `order` was inserted
@@ -165,6 +181,8 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
 /// this view reads.
 fn projection_key_of(model: &BtModel, now: Instant, order: &[FaultKey]) -> PaintKey {
     let mut key = PaintKey::of(WHY_PAGE_PROJECTION_SEED).fold(order.len() as u64);
+    key = key.fold_opt_str(fallback_reason(model).map(FallbackWhy::short));
+    key = key.fold_opt_str(model.connected_codec.as_ref().map(|c| c.word.as_str()));
     for &fault_key in order {
         let Some(entry) = model.fault_log.entry(fault_key) else { continue };
         key = key.fold(fault_key as u64);

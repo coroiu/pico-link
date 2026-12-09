@@ -94,6 +94,8 @@ mod voice;
 mod mic_boost_tests;
 #[cfg(test)]
 mod voice_tests;
+#[cfg(test)]
+mod fallback_tests;
 
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;

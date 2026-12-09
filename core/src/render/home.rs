@@ -264,11 +264,9 @@ impl HomeView {
         // Scanning/Connecting alike, not just a bare disconnect),
         // otherwise the connected device's name plus the codec word and
         // nominal bitrate `BtModel::connected_codec` carries (bead
-        // pico-link-1v5). `fallback` stays `None` -- the data needed to
-        // say *why* a codec fell back to a lesser one (design section
-        // 6.2's amber banner) doesn't exist in `BtModel` yet; that's a
-        // separate, later bead, and `None` here is the honest "no reason
-        // recorded" value, not a guess.
+        // pico-link-1v5). `fallback` is `codec_pref::fallback_reason`'s
+        // inference (pico-link-isko.22): `BtModel` records no firmware-
+        // reported reason, so core derives it from the pin and the offered set.
         //
         // Volume (design `.planning/design/2026-09-07-volume-on-display.md`
         // section 10, bead pico-link-4v2.6/VT6): built from `model.volume`
@@ -333,7 +331,7 @@ impl HomeView {
                 let out_level = model.out_level.map(out_level_display);
                 HeroStatusView::new(
                     device_name,
-                    CodecStatus::Connected { word: codec.word.clone(), fallback: None, bitrate },
+                    CodecStatus::Connected { word: codec.word.clone(), fallback: crate::app::codec_pref::fallback_reason(model).map(|why| String::from(why.short())), bitrate },
                 )
                 .with_out_level(out_level)
             }
@@ -649,7 +647,7 @@ impl Widget for HomeView {
             // WhyPageView::sync`], never re-sorts (see that struct's own
             // doc comment).
             NavIntent::ShortcutX => {
-                if !self.fault_log.has_visible_entry(self.now) {
+                if !self.fault_log.has_visible_entry(self.now) && !self.hero.is_fallback() {
                     return Action::None;
                 }
                 let mut fresh_order: Vec<FaultKey> = FaultKey::ALL.into_iter().filter(|key| self.fault_log.entry(*key).is_some()).collect();
@@ -682,7 +680,7 @@ impl Widget for HomeView {
         // `on_intent` has no `RenderCtx` and falls back to `self.now`
         // there (see that field's doc comment), but this method does, so
         // it uses the fresher clock.
-        let why_label = self.fault_log.has_visible_entry(ctx.now()).then(|| ButtonLabel::Live(String::from("why?")));
+        let why_label = (self.fault_log.has_visible_entry(ctx.now()) || self.hero.is_fallback()).then(|| ButtonLabel::Live(String::from("why?")));
         match self.face() {
             HomeFace::Status => {
                 let mut contribution = self.hero.chrome_contribution(ctx).unwrap_or_default();
@@ -929,6 +927,23 @@ mod tests {
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
         view.on_intent(NavIntent::ShortcutY); // status -> menu
         assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
+    }
+
+    /// Bead `pico-link-isko.22`: a codec fallback alone (no fault) makes X
+    /// live, on both faces, and opens the why page.
+    #[test]
+    fn x_is_live_while_the_codec_is_falling_back_even_with_no_fault() {
+        let mut view = fresh_home_view();
+        view.hero = HeroStatusView::new(
+            "Cans",
+            CodecStatus::Connected { word: String::from("SBC"), fallback: Some(String::from("Headphones don't support LDAC")), bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false } },
+        );
+        assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
+        view.on_intent(NavIntent::ShortcutY);
+        assert_eq!(view.chrome_contribution(&test_ctx()).and_then(|c| c.x), Some(ButtonLabel::Live(String::from("why?"))));
+        view.on_intent(NavIntent::Back);
+        let screen = pushed_screen(view.on_intent(NavIntent::ShortcutX));
+        assert_eq!(screen.id(), Some(ScreenId::WhyPage));
     }
 
     #[test]

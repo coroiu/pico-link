@@ -41,6 +41,64 @@ pub(crate) fn effective_codec(pin: u8, mask: u8) -> Option<u8> {
     CODEC_PREFERENCE.into_iter().find(|&id| codec_offered(mask, id))
 }
 
+/// Why the live link is on a lesser codec than the one wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FallbackWhy {
+    /// The headphones do not offer the wanted codec.
+    NotOffered(&'static str),
+    /// Offered, but the link did not use it, for a reason core cannot see.
+    NotNegotiated(&'static str),
+}
+
+impl FallbackWhy {
+    /// The Home qualifier: short enough to sit beside the codec word.
+    pub(crate) fn short(self) -> &'static str {
+        match self {
+            Self::NotOffered(_) => "Not offered",
+            Self::NotNegotiated(_) => "Not negotiated",
+        }
+    }
+
+    /// The why page's sentence, broken by hand to fit a row.
+    pub(crate) fn detail(self) -> alloc::vec::Vec<alloc::string::String> {
+        use alloc::format;
+        match self {
+            Self::NotOffered(name) => alloc::vec![format!("The headphones don't"), format!("support {name}.")],
+            Self::NotNegotiated(name) => alloc::vec![format!("{name} is supported but"), format!("this link did not use it.")],
+        }
+    }
+}
+
+/// The fallback state of the live link, or `None` when it is on the wanted
+/// codec, in voice mode (an A2DP fallback says nothing about the voice
+/// link), or when there is not enough to say.
+///
+/// Inferred in core: the wanted codec is the device's pin, else LDAC (top
+/// of the automatic order, flagged only when offered but unused); the offered set is `PairedDevice::codecs`.
+/// Firmware reports no reason yet (`codec_fallback_reason` ships 0). An
+/// unknown offered set (`0`) says nothing: never a guess.
+pub(crate) fn fallback_reason(model: &super::BtModel) -> Option<FallbackWhy> {
+    if matches!(model.voice, super::VoiceState::On(_)) {
+        return None;
+    }
+    let codec = model.connected_codec.as_ref()?;
+    let device = model.paired.iter().find(|d| d.addr == codec.addr)?;
+    if device.codecs == 0 {
+        return None;
+    }
+    let wanted = if device.codec_id == CODEC_AUTOMATIC { CODEC_LDAC } else { device.codec_id };
+    let wanted_name = codec_name(wanted)?;
+    if codec.word == wanted_name {
+        return None;
+    }
+    if codec_offered(device.codecs, wanted) {
+        return Some(FallbackWhy::NotNegotiated(wanted_name));
+    }
+    // Automatic takes the best the headphones offer: an SBC-only pair on
+    // SBC is not degraded, so never nag it. Only a pin can be "not offered".
+    (device.codec_id != CODEC_AUTOMATIC).then_some(FallbackWhy::NotOffered(wanted_name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
