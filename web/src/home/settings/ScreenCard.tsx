@@ -28,11 +28,11 @@ export function ScreenCard({ library, brightness }: ScreenCardProps) {
   };
 
   return (
-    <section className="rounded-md border border-border bg-card p-4" data-testid="screen-card" aria-labelledby="screen-card-title">
-      <h3 id="screen-card-title" className="mb-2 text-base font-semibold">
+    <section className="field field-card field-sc" data-testid="screen-card" aria-labelledby="screen-card-title">
+      <h3 id="screen-card-title" className="field-card-title mb-2">
         {COPY.screenTitle}
       </h3>
-      <p className="mb-3 text-sm text-muted-foreground">{COPY.brightnessHelp}</p>
+      <p className="field-text mb-3">{COPY.brightnessHelp}</p>
       <div className="grid grid-cols-5 gap-2 sm:flex sm:flex-wrap" role="group" aria-label={COPY.brightnessLabel}>
         {BRIGHTNESS_PERCENTS.map((p) => (
           <Button key={p} size="sm" variant={p === brightness ? "default" : "outline"} aria-pressed={p === brightness} disabled={pending !== null} onClick={() => void pick(p)}>
@@ -41,7 +41,7 @@ export function ScreenCard({ library, brightness }: ScreenCardProps) {
         ))}
       </div>
       {failed ? (
-        <p className="mt-2 text-sm text-destructive" role="alert">
+        <p className="field-error mt-2" role="alert">
           {COPY.brightnessFailed}
         </p>
       ) : null}

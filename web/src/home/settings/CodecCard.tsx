@@ -28,11 +28,11 @@ export function CodecCard({ library, devices }: CodecCardProps) {
   };
 
   return (
-    <section className="rounded-md border border-border bg-card p-4" data-testid="codec-card" aria-labelledby="codec-card-title">
-      <h3 id="codec-card-title" className="mb-2 text-base font-semibold">
+    <section className="field field-card field-sc" data-testid="codec-card" aria-labelledby="codec-card-title">
+      <h3 id="codec-card-title" className="field-card-title mb-2">
         {COPY.codecTitle}
       </h3>
-      <p className="mb-3 text-sm text-muted-foreground">{COPY.codecHelp}</p>
+      <p className="field-text mb-3">{COPY.codecHelp}</p>
       {devices
         .filter((d) => d.codecs || d.codecPin)
         .map((d) => {
@@ -42,7 +42,7 @@ export function CodecCard({ library, devices }: CodecCardProps) {
           const options = [{ id: 0, name: COPY.codecAutomatic as string }, ...CODECS.filter((c) => offered(c.id) || c.id === pin)];
           return (
             <div key={d.addr} className="mt-3">
-              <p className="mb-1 text-sm">{d.name || d.addr}</p>
+              <p className="field-text field-sc-name mb-1">{d.name || d.addr}</p>
               <div className="flex flex-wrap gap-2" role="group" aria-label={`Codec for ${d.name || d.addr}`}>
                 {options.map((o) => (
                   <Button
@@ -61,7 +61,7 @@ export function CodecCard({ library, devices }: CodecCardProps) {
           );
         })}
       {failed ? (
-        <p className="mt-2 text-sm text-destructive" role="alert">
+        <p className="field-error mt-2" role="alert">
           {COPY.codecFailed}
         </p>
       ) : null}

@@ -1084,3 +1084,139 @@ body {
   }
 }
 /* end R3 */
+
+/* R4 Settings (bead pico-link-e5td.7): SettingsTab, ScreenCard, CodecCard, SoftwareCard, ControllerCard, Advanced.
+   Backup and restore stay Iris until R5. `field` sits on each card, not on the Settings root. `field-sc` scopes the
+   in-panel button rules to these cards. No card inside a card: Advanced is the one panel, its sections are groups. */
+.field-sc .pl-btn:not(.pl-btn--sm) {
+  min-height: 40px;
+}
+/* In a panel the shared button is the in-panel lift (ink-1 label 8.45 worst; hover stacks one more lift, ink-1 only). */
+.field-sc .pl-btn--outline:not(.field-btn) {
+  background: var(--field-lift-active-in-panel);
+}
+.field-sc .pl-btn--outline:not(.field-btn):hover {
+  background:
+    linear-gradient(var(--field-lift-active-in-panel), var(--field-lift-active-in-panel)),
+    var(--field-lift-active-in-panel);
+}
+.field-sc .pl-btn[aria-pressed="true"]:not(.field-btn):hover {
+  background: var(--field-accent);
+}
+.field-sc-name {
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+/* Software card: labels ink-3, values mono ink-1. */
+.field-kv dt {
+  font-size: 13px;
+  color: var(--field-ink-3);
+}
+.field-kv dd {
+  font-family: var(--field-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--field-ink-1);
+}
+.field-kv .field-kv-status {
+  color: var(--field-ink-3);
+}
+.field-kv .field-kv-update {
+  color: var(--field-accent);
+}
+.field-kv dd.field-kv-warn {
+  color: var(--field-warn);
+}
+/* Advanced: one panel; the summary is a 44 px hit; inner sections are groups (hairline rule, no fill). */
+.field-adv {
+  padding: 4px 16px;
+}
+.field-adv > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.field-adv > div > .field-group:first-child {
+  margin-block-start: 4px;
+}
+/* The Controller card is a panel on its own, and a group inside Advanced. */
+.field-controller {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  padding: 16px;
+}
+.field-adv .field-controller {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--field-lift-hair);
+  border-radius: 0;
+  padding: 16px 0;
+}
+.field-adv .field-group:last-child,
+.field-adv .field-controller:last-child {
+  padding-block-end: 12px;
+}
+.field-confirm {
+  position: relative;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--field-r-control);
+  background: var(--field-lift-active-in-panel);
+}
+.field-confirm::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--field-accent);
+}
+.field-confirm-title {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-progress {
+  appearance: none;
+  height: 4px;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--field-lift-hair);
+  accent-color: var(--field-accent);
+}
+.field-progress::-webkit-progress-bar {
+  background: var(--field-lift-hair);
+}
+.field-progress::-webkit-progress-value {
+  background: var(--field-accent);
+}
+.field-progress::-moz-progress-bar {
+  background: var(--field-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .pl-btn {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-controller,
+  .field-adv,
+  .field-confirm {
+    border: 1px solid CanvasText;
+  }
+  .field-adv .field-controller {
+    border-width: 1px 0 0;
+  }
+  .field-confirm::before {
+    background: Highlight;
+  }
+  .field-group {
+    border-top-color: GrayText;
+  }
+  .field-progress {
+    appearance: auto;
+    accent-color: Highlight;
+  }
+}
+/* end R4 */
