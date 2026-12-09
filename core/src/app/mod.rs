@@ -236,6 +236,8 @@ pub struct App {
     /// The last painted `(static, progress)` keys of the idle view; `None`
     /// forces a full repaint.
     idle_view_keys: Option<crate::render::idle_view::IdleKeys>,
+    /// Where a frame's row-finality events go (`None`: nowhere).
+    row_sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>,
     /// Whether the board can hold album art (C: PSRAM up). Off keeps the
     /// idle view on the text layout and the wanted art size at none.
     np_art_capable: bool,
@@ -500,6 +502,7 @@ impl App {
             display_settings,
             idle_view_active: false,
             idle_view_keys: None,
+            row_sink: None,
             np_art_capable: false,
             panel_art666: false,
             backdrop: backdrop_state::BackdropState::new(),
@@ -1326,7 +1329,7 @@ impl App {
         }
     }
 
-    /// In the idle view with STATUS BAR On, a batch made only of volume
+    /// In the idle view (bar On or Off, D3), a batch made only of volume
     /// intents (knob, Up/Down) is applied in place and returns `true`: the
     /// caller must not wake the display. Anything else returns `false`,
     /// applies nothing, and the caller wakes as usual. Call before
@@ -1345,17 +1348,21 @@ impl App {
         true
     }
 
-    /// Whether a reported volume change must leave the idle view up: the echo
-    /// of this device's own in-place step. Without this the report that follows
-    /// a knob step would wake the display.
+    /// Whether a reported volume change must leave the idle view up: any
+    /// reading from any source (D4, D4b). The view is lit at its own level,
+    /// so the mute/zero floor has nothing to raise, and a headphone dial turn
+    /// is shown by the bar or the toast in place. Without this the report
+    /// that follows a knob step, or a mute, would wake the display to Home.
     #[must_use]
-    pub fn volume_keeps_idle_view(&self, source: VolumeSource) -> bool {
-        source == VolumeSource::Device && self.volume_in_view()
+    pub fn volume_keeps_idle_view(&self) -> bool {
+        self.volume_in_view()
     }
 
-    /// The idle view is up and its status bar is the volume readout.
+    /// The idle view is up: volume input is live in it whether or not its
+    /// STATUS BAR is on (D3). Eligibility for the toast is a different
+    /// question, see [`App::volume_on_screen`].
     fn volume_in_view(&self) -> bool {
-        self.idle_view_active && self.now_playing_settings().status_bar
+        self.idle_view_active
     }
 
     /// Applies `intent` as a volume step if it is one; the caller checks that
@@ -1437,6 +1444,13 @@ impl App {
         self.volume_toast_clock.next_boundary(now)
     }
 
+    /// The reading to show in a navigator screen's status line: only while
+    /// the output is silenced (muted, or exactly 0%).
+    fn silenced_chrome(&self) -> Option<crate::render::VolumeChrome> {
+        let v = self.model.borrow().volume?;
+        (v.muted || v.percent() == 0).then_some(crate::render::VolumeChrome { percent: v.percent(), muted: v.muted })
+    }
+
     fn on_home_status_face(&self) -> bool {
         self.navigator.depth() == 1 && *self.home_face.borrow() == HomeFace::Status
     }
@@ -1489,14 +1503,38 @@ impl App {
         self.render_with_art(None)
     }
 
+    /// Installs the consumer of row-finality events (`None`: the default,
+    /// nobody listens and every frame renders exactly as before).
+    pub fn set_row_sink(&mut self, sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>) {
+        self.row_sink = sink;
+    }
+
+    /// The closing `release(height)` of a frame that painted something.
+    fn close_frame(&self, sink: &mut Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>, damage: &Damage) {
+        if damage.rects().is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        crate::render::finality::probe::watch_close(self.framebuffer.as_raw_u16());
+        if let Some(sink) = sink.as_mut() {
+            sink.release(u16::try_from(self.framebuffer.height()).unwrap_or(u16::MAX));
+        }
+    }
+
     fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         self.update_backdrop(art.as_ref(), false);
         let now = Instant::from_micros(self.now_us);
-        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now));
+        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now)).with_silenced(self.silenced_chrome());
         self.navigator.sync_top(&ctx);
         let resolve = self.navigator_resolve();
         let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
-        let damage = self.navigator.render_over(&ctx, &compositor, &mut self.framebuffer).expect("core DrawTarget is Infallible");
+        let mut sink = self.row_sink.take();
+        let damage = self
+            .navigator
+            .render_over_sink(&ctx, &compositor, sink.as_deref_mut().unwrap_or(&mut crate::render::finality::NullSink), &mut self.framebuffer)
+            .expect("core DrawTarget is Infallible");
+        self.close_frame(&mut sink, &damage);
+        self.row_sink = sink;
         self.finish_navigator_frame();
         let toast_due = self.volume_toast_due(now);
         self.next_redraw_at = [self.navigator.redraw_after(&ctx), toast_due]
@@ -1671,6 +1709,15 @@ impl App {
                 .render_bands(&mut self.framebuffer, art.as_ref(), self.backdrop.backdrop(), self.idle_view_keys)
                 .expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
+            // Album frames paint the bar and toast last: nothing is final early.
+            if !damage.rects().is_empty() {
+                let mut sink = self.row_sink.take();
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.open(&crate::render::finality::FrameOpen { damage: &damage });
+                }
+                self.close_frame(&mut sink, &damage);
+                self.row_sink = sink;
+            }
             damage
         } else {
             Damage::none()

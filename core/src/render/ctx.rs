@@ -18,6 +18,7 @@ use core::time::Duration;
 use crate::platform::Instant;
 
 use super::volume_toast::VolumeToast;
+use super::widget::VolumeChrome;
 
 /// Frame-scoped facts every widget may read while drawing.
 ///
@@ -31,13 +32,14 @@ pub struct RenderCtx {
     now: Instant,
     mic_live: bool,
     volume_toast: Option<VolumeToast>,
+    silenced: Option<VolumeChrome>,
 }
 
 impl RenderCtx {
     /// Builds a `RenderCtx` for a frame rendered at `now`.
     #[must_use]
     pub const fn at(now: Instant) -> Self {
-        Self { now, mic_live: false, volume_toast: None }
+        Self { now, mic_live: false, volume_toast: None, silenced: None }
     }
 
     /// An app-wide chrome fact: the title bar of every screen draws the MIC
@@ -59,6 +61,20 @@ impl RenderCtx {
     #[allow(dead_code)]
     pub(in crate::render) const fn volume_toast(&self) -> Option<VolumeToast> {
         self.volume_toast
+    }
+
+    /// An app-wide chrome fact: the output is silenced (muted, or volume 0), so
+    /// a navigator screen's status line shows the amber `MUTE` / `0` (D5).
+    /// `None` while the volume is audible or unknown.
+    #[must_use]
+    pub const fn with_silenced(self, silenced: Option<VolumeChrome>) -> Self {
+        Self { silenced, ..self }
+    }
+
+    /// Chrome only: no widget may read this.
+    #[must_use]
+    pub(in crate::render) const fn silenced(&self) -> Option<VolumeChrome> {
+        self.silenced
     }
 
     #[must_use]

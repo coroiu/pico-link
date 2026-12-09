@@ -311,6 +311,10 @@ static uint32_t s_ui_ring_seq;
 
 static uint32_t s_rbench_remaining;
 
+static bool s_rblog;
+bool pl_debug_rblog_enabled(void) {
+    return s_rblog;
+}
 bool pl_debug_rbench_take(void) {
     if (s_rbench_remaining == 0) {
         return false;
@@ -678,6 +682,22 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     for (long i = 0; i < n; i++) {
                         pl_media_keys_push_tap(usage);
                     }
+                } else if (strncmp(s_line, "VOLEV ", 6) == 0) {
+                    // Bead pico-link-h8zz (T6 measurement): pushes one
+                    // Event::VolumeChanged{level, muted, source} straight onto
+                    // the UI ring -- the exact event the real sources emit --
+                    // without touching canonical volume state or the peers.
+                    // usage: VOLEV <level 0..127> <muted 0|1> <source 0|1|2>
+                    char *end = NULL;
+                    long lvl = strtol(s_line + 6, &end, 10);
+                    long mut = strtol(end, &end, 10);
+                    long src = strtol(end, &end, 10);
+                    if (lvl < 0 || lvl > 127 || src < 0 || src > 2) {
+                        pl_log("debug-remote: VOLEV usage: <0..127> <0|1> <0..2>\r\n");
+                    } else {
+                        pl_bt_push_volume_changed((uint8_t)lvl, mut != 0, (uint8_t)src);
+                        pl_log("debug-remote: VOLEV %ld %ld %ld\r\n", lvl, mut, src);
+                    }
                 } else if (strcmp(s_line, "TRIM POLICY GET") == 0) {
                     // Bead pico-link-8pp1.1, design sec 5: the round needs
                     // to confirm which policy is live before/after a
@@ -802,6 +822,9 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     st7789_c1_synth_set((uint32_t)b, (uint32_t)p);
                     pl_log("debug-remote: C1SYN block=%lu period=%lu\r\n", b, p);
 #endif
+                } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
+                    s_rblog = strtol(s_line + 6, NULL, 10) != 0;
+                    pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
                 } else if (strncmp(s_line, "RBENCH ", 7) == 0) {
                     long n = strtol(s_line + 7, NULL, 10);
                     s_rbench_remaining = (n > 0 && n <= 1000) ? (uint32_t)n : 0;
