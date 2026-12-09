@@ -115,7 +115,8 @@ pub(super) fn rows666_reference(ground: GroundRef<'_>, art: Option<&ArtLayer<'_>
             resolve666(ground, y, a + first as u32, a + last as u32 + 1, ui, out);
         }
         if let Some(art) = art {
-            art.keys_to_art666(Some(ground), y, ui, out);
+            art.keys_to_art666(None, y, ui, out);
+            art.frame_to_art666(ground, y, ui, out, |col, out| resolve666(ground, y, col, col + 1, ui, out));
         }
     }
     len * 3

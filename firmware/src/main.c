@@ -124,6 +124,7 @@ static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out
 // Debug builds only (bead pico-link-737a): per-frame sums over the bands, read
 // by the "rb:" line below.
 static uint32_t s_m_c666_us, s_m_b666_us, s_m_rows666;
+static bool s_m_bench_frame; // true only while an RBENCH frame is being rendered
 #endif
 
 static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, uint16_t y, uint16_t h) {
@@ -150,8 +151,8 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
     s_m_c666_us += stats.compose_us;
     s_m_b666_us += stats.total_us;
     s_m_rows666 += band.art.h;
-    if (ok) {
-        return; // debug build: the per-frame "rb:" line replaces this log
+    if (ok && s_m_bench_frame) {
+        return; // bench frames only: the "rb:" line replaces this log
     }
 #endif
 
@@ -1014,6 +1015,7 @@ int main(void) {
 #ifdef PL_DEBUG_REMOTE
         // RBENCH (bead pico-link-737a): force the next n frames to repaint whole.
         const bool m_bench = pl_debug_rbench_take();
+        s_m_bench_frame = m_bench;
         if (m_bench) {
             pl_ui_debug_mark_dirty(ui);
         }
@@ -1145,8 +1147,10 @@ int main(void) {
             }
 #ifdef PL_DEBUG_REMOTE
             {
-                // Debug builds only (bead pico-link-737a): one line per rendered frame.
+                // Debug builds only (bead pico-link-737a): one line per RBENCH frame,
+                // nothing otherwise (the console ring is small).
                 static uint32_t s_m_seq;
+                if (m_bench) {
                 uint32_t m_rows = 0;
                 if (render_out.rects != NULL) {
                     for (uint16_t i = 0; i < render_out.rect_count; i++) {
@@ -1166,6 +1170,7 @@ int main(void) {
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+                }
             }
 #endif
         }
