@@ -130,6 +130,8 @@ pub struct IdleViewContent {
     /// indicator.
     pub bar: Option<IdleBar>,
     pub codec: Option<IdleCodec>,
+    /// The volume toast, carried for the strip; not drawn or keyed yet.
+    pub toast: Option<super::volume_toast::VolumeToast>,
 }
 
 pub(super) fn fmt_time(ms: u32, negative: bool) -> String {
@@ -329,6 +331,7 @@ mod tests {
             meter: LevelMeter::Off,
             bar: None,
             codec: None,
+            toast: None,
         }
     }
 

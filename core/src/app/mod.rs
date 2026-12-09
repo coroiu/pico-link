@@ -10,6 +10,7 @@
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 mod volume_hold;
+mod volume_toast;
 mod backdrop_state;
 #[cfg(test)]
 mod knob_tests;
@@ -27,6 +28,7 @@ use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{MicBoost, import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
 use crate::render::backdrop::Compositor;
 use crate::render::damage::Damage;
+use crate::render::volume_toast::{ToastBody, VolumeToast};
 use crate::render::ListItemKey;
 
 /// What can go wrong dispatching one `EQ BEGIN`/`EQ <line>`/`EQ END`
@@ -195,6 +197,8 @@ pub struct App {
     /// [`App::take_volume_step`].
     volume_step_percent: i16,
     volume_hold: volume_hold::VolumeHold,
+    /// The volume toast's clock (invisible until the consumers land).
+    volume_toast_clock: volume_toast::VolumeToastClock,
     /// The pairing wizard's phase -- shared with whatever
     /// `PairingWizardView` widget instance is currently on the navigator's
     /// stack, the same `Rc<RefCell<_>>`-mailbox shape `commands` uses
@@ -490,6 +494,7 @@ impl App {
             commands,
             volume_step_percent: 0,
             volume_hold: volume_hold::VolumeHold::default(),
+            volume_toast_clock: volume_toast::VolumeToastClock::default(),
             wizard_phase,
             home_face,
             display_settings,
@@ -1385,6 +1390,37 @@ impl App {
         (step != 0).then_some(step)
     }
 
+    /// The volume number is already on screen at rest: Home's status face, or
+    /// the idle view with its STATUS BAR on. Deliberately not
+    /// [`App::volume_in_view`], whose meaning is the input policy's.
+    fn volume_on_screen(&self) -> bool {
+        // In the idle view the navigator's Home face underneath is not what is
+        // drawn, so the view's own bar decides.
+        if self.idle_view_active {
+            self.now_playing_settings().status_bar
+        } else {
+            self.on_home_status_face()
+        }
+    }
+
+    /// The toast to draw at `now`, if one is live and the volume is not
+    /// already on screen. The updater is a separate FFI object that never
+    /// renders the `App`, so it needs no case here.
+    fn volume_toast(&self, now: Instant) -> Option<VolumeToast> {
+        if self.volume_on_screen() {
+            return None;
+        }
+        let volume = self.model.borrow().volume?;
+        let phase = self.volume_toast_clock.phase(now)?;
+        Some(VolumeToast { phase, body: ToastBody::of(&volume) })
+    }
+
+    /// When the live toast next changes phase; folded into `next_redraw_at`.
+    fn volume_toast_due(&self, now: Instant) -> Option<Duration> {
+        self.volume_toast(now)?;
+        self.volume_toast_clock.next_boundary(now)
+    }
+
     fn on_home_status_face(&self) -> bool {
         self.navigator.depth() == 1 && *self.home_face.borrow() == HomeFace::Status
     }
@@ -1439,13 +1475,19 @@ impl App {
 
     fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         self.update_backdrop(art.as_ref(), false);
-        let ctx = RenderCtx::at(Instant::from_micros(self.now_us)).with_mic_live(self.mic_live());
+        let now = Instant::from_micros(self.now_us);
+        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now));
         self.navigator.sync_top(&ctx);
         let resolve = self.navigator_resolve();
         let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
         let damage = self.navigator.render_over(&ctx, &compositor, &mut self.framebuffer).expect("core DrawTarget is Infallible");
         self.finish_navigator_frame();
-        self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
+        let toast_due = self.volume_toast_due(now);
+        self.next_redraw_at = [self.navigator.redraw_after(&ctx), toast_due]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }
@@ -1583,6 +1625,7 @@ impl App {
             meter: self.idle_level_meter(now, playing).0,
             bar: self.now_playing_settings().status_bar.then(|| idle_bar_of(&model)),
             codec: idle_codec_of(&model),
+            toast: self.volume_toast(now),
         })
     }
 
@@ -1616,8 +1659,9 @@ impl App {
             Damage::none()
         };
         let meter_due = content.as_ref().and_then(|c| self.idle_level_meter(now, c.playing).1);
+        let toast_due = self.volume_toast_due(now);
         let progress_due = content.and_then(|c| c.next_change_in_ms()).map(|ms| Duration::from_millis(u64::from(ms)));
-        self.next_redraw_at = [progress_due, meter_due].into_iter().flatten().min().map(|due| now + due.max(MIN_REDRAW_DELAY));
+        self.next_redraw_at = [progress_due, meter_due, toast_due].into_iter().flatten().min().map(|due| now + due.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }
@@ -1683,6 +1727,8 @@ mod idle_meter_tests;
 
 #[cfg(test)]
 mod idle_bar_tests;
+#[cfg(test)]
+mod volume_toast_tests;
 
 #[cfg(test)]
 mod tests;

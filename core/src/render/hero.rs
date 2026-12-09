@@ -308,14 +308,25 @@ pub struct MicLevelDisplay {
 /// Why nothing can be heard. Muted outranks volume zero, which outranks the
 /// volume step and a codec fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Silenced {
+pub(crate) enum Silenced {
     Muted(HeroVolumeSource),
     /// 0% and not muted: in practice only the headphones' own dial.
     VolumeZero,
 }
 
 impl Silenced {
-    fn label(self) -> &'static str {
+    /// Why this reading is silent, if it is: muted outranks volume zero.
+    pub(crate) fn of(volume: HeroVolume) -> Option<Self> {
+        if volume.muted {
+            Some(Self::Muted(volume.source))
+        } else if volume.percent == 0 {
+            Some(Self::VolumeZero)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Muted(HeroVolumeSource::Host) => "MUTED ON THE COMPUTER",
             Self::Muted(HeroVolumeSource::Other) => "MUTED ON THE HEADPHONES",
@@ -557,14 +568,7 @@ impl HeroStatusView {
     }
 
     fn silenced(&self) -> Option<Silenced> {
-        let volume = self.volume?;
-        if volume.muted {
-            Some(Silenced::Muted(volume.source))
-        } else if volume.percent == 0 {
-            Some(Silenced::VolumeZero)
-        } else {
-            None
-        }
+        Silenced::of(self.volume?)
     }
 
     /// The volume shown in the number's place at `now`.

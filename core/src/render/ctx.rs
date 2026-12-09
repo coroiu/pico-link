@@ -17,6 +17,8 @@ use core::time::Duration;
 
 use crate::platform::Instant;
 
+use super::volume_toast::VolumeToast;
+
 /// Frame-scoped facts every widget may read while drawing.
 ///
 /// `Copy`, a few bytes, no heap — cheap enough to pass by value everywhere.
@@ -28,13 +30,14 @@ use crate::platform::Instant;
 pub struct RenderCtx {
     now: Instant,
     mic_live: bool,
+    volume_toast: Option<VolumeToast>,
 }
 
 impl RenderCtx {
     /// Builds a `RenderCtx` for a frame rendered at `now`.
     #[must_use]
     pub const fn at(now: Instant) -> Self {
-        Self { now, mic_live: false }
+        Self { now, mic_live: false, volume_toast: None }
     }
 
     /// An app-wide chrome fact: the title bar of every screen draws the MIC
@@ -42,6 +45,20 @@ impl RenderCtx {
     #[must_use]
     pub const fn with_mic_live(self, mic_live: bool) -> Self {
         Self { mic_live, ..self }
+    }
+
+    /// An app-wide chrome fact: the volume toast to draw in the status strip,
+    /// if one is live. Carried only; nothing draws or keys on it yet.
+    #[must_use]
+    pub const fn with_volume_toast(self, volume_toast: Option<VolumeToast>) -> Self {
+        Self { volume_toast, ..self }
+    }
+
+    /// Chrome only: no widget may read this.
+    #[must_use]
+    #[allow(dead_code)]
+    pub(in crate::render) const fn volume_toast(&self) -> Option<VolumeToast> {
+        self.volume_toast
     }
 
     #[must_use]
