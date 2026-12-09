@@ -36,8 +36,16 @@ static inline bool pl_esp_upd_flag_take(uint32_t w[2]) {
 #define PL_ESP_UPD_REQ_STATUS 0x01u // IN, <= sizeof(pl_esp_upd_status_wire_t)
 #define PL_ESP_UPD_REQ_SET_UI 0x02u // OUT, 3 bytes: phase, pct, text_id
 #define PL_ESP_UPD_REQ_EXIT   0x03u // OUT, 1 byte: kind (0 = normal firmware)
-// Reserved for ESP-3 (guarded ROM proxy); ESP-2 stalls them and records
-// PL_ESP_UPD_ERR_NOT_IMPLEMENTED.
+// Guarded ROM proxy (ESP-3, esp_rom_proxy_logic.h has the rules and the
+// ROM_RESP header). Every job (STRAPS / ROM_CMD / PRECHECK) is accepted by an
+// OUT transfer and executed in thread context; the host polls ROM_RESP (IN),
+// which answers BUSY until the job finished. One job at a time (a second one
+// while BUSY stalls with PL_ESP_UPD_ERR_BUSY).
+//   STRAPS    OUT wValue = mode (0 normal boot, 1 download), no data
+//   ROM_CMD   OUT data = one unframed ESP ROM packet (8..1048 bytes)
+//   ROM_RESP  IN  4-byte header (state, err, len le16) + decoded ROM packet
+//   PRECHECK  OUT data = the first 1024 bytes of the ESP32 app image
+// Custom board only; the Pimoroni stalls them with PL_ESP_UPD_ERR_NO_COPROCESSOR.
 #define PL_ESP_UPD_REQ_STRAPS   0x10u
 #define PL_ESP_UPD_REQ_ROM_CMD  0x11u
 #define PL_ESP_UPD_REQ_ROM_RESP 0x12u
@@ -76,6 +84,9 @@ typedef enum {
     PL_ESP_UPD_ERR_NOT_IMPLEMENTED = 2,
     PL_ESP_UPD_ERR_BAD_ARG = 3,
     PL_ESP_UPD_ERR_TIMEOUT = 4,        // recorded just before the timeout reboot
+    PL_ESP_UPD_ERR_NO_COPROCESSOR = 5, // proxy request on a board without the ESP32
+    PL_ESP_UPD_ERR_BUSY = 6,           // proxy job already pending or running
+    PL_ESP_UPD_ERR_PROXY = 7,          // a proxy job failed; the exact reason is the ROM_RESP err byte
 } pl_esp_upd_err_t;
 
 // STATUS flags.
@@ -94,7 +105,7 @@ typedef struct __attribute__((packed)) {
     uint32_t idle_ms;    // since the last host request on the updater interface
     uint32_t timeout_ms; // PL_ESP_UPD_TIMEOUT_MS
     uint32_t requests;   // host requests seen
-    uint32_t chip_magic; // ESP chip magic seen by the proxy; 0 until ESP-3
+    uint32_t chip_magic; // value of the last successful READ_REG 0x40001000 (ESP32 = 0x00f01d83); 0 until seen
 } pl_esp_upd_status_wire_t;
 _Static_assert(sizeof(pl_esp_upd_status_wire_t) == 28, "status wire layout is part of the host contract");
 
