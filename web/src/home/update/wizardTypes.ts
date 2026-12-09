@@ -51,6 +51,7 @@ export type WizardScreen =
   | { kind: "unfinished"; stage: "firmware" | "controller" }
   | { kind: "run"; title: string; gap: GapId | null }
   | { kind: "result"; result: ResultKind; title: string; lines: string[]; tone: "ok" | "warn" }
+  | { kind: "fileReady"; name?: string; kb?: number; error?: string }  // a .uf2 was chosen (or refused), waiting for the start click
   | { kind: "unsupported" };
 
 export interface BoardLine { text: string; tone: "ink" | "accent" | "muted" | "warn" }
@@ -59,7 +60,7 @@ export type WizardActionId =
   | "start" | "chooseBootsel" | "chooseRunning" | "allowBootrom" | "confirmBoard"
   | "restartWithoutUpdating" | "rpResume" | "rpDismiss" | "allowUpdater" | "finish"
   | "continueResume" | "discard" | "retryStart" | "retryController" | "connect"
-  | "fileStart" | "refreshRelease" | "done" | "close";
+  | "fileStart" | "chooseFile" | "refreshRelease" | "done" | "close";
 
 export interface WizardAction {
   id: WizardActionId;
@@ -70,7 +71,8 @@ export interface WizardAction {
 
 export interface WizardView {
   screen: WizardScreen;
-  boardLine: BoardLine;
+  /** null on the unsupported screen: no board is meaningful there. */
+  boardLine: BoardLine | null;
   rows: WizardRow[];
   phase: { text: string; hint?: string } | null;
   progress: WizardProgress;
@@ -97,5 +99,5 @@ export const WIZARD_ACTION_IDS: readonly WizardActionId[] = [
   "start", "chooseBootsel", "chooseRunning", "allowBootrom", "confirmBoard",
   "restartWithoutUpdating", "rpResume", "rpDismiss", "allowUpdater", "finish",
   "continueResume", "discard", "retryStart", "retryController", "connect",
-  "fileStart", "refreshRelease", "done", "close",
+  "fileStart", "chooseFile", "refreshRelease", "done", "close",
 ];

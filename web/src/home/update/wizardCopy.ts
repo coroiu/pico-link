@@ -23,7 +23,8 @@ export const ACTION_LABEL: Record<WizardActionId, string> = {
   retryStart: "Try again",
   retryController: "Try again",
   connect: "Connect",
-  fileStart: "Install from a file instead",
+  fileStart: "Install this file",
+  chooseFile: "Install from a file instead",
   refreshRelease: "Try again",
   done: "Done",
   close: "Close",
@@ -52,6 +53,13 @@ export const PLAN = {
   chipPreview: "checked, written only if it differs",
   chipUnknown: "If this board has one",
 };
+
+/** Start screen (E6/E7): why the two board choosers are disabled. */
+export const START_REASON = {
+  loading: "Checking for the latest release...",
+  unavailable: "Could not reach the release list. Check your connection.",
+  retry: "Retry",
+} as const;
 
 export const PHASE = {
   preparing: "Checking the release before the board is touched...",
@@ -94,6 +102,7 @@ export const TITLE = {
   finish: "Finish the Bluetooth update",
   unfinished: "An update was not finished",
   unsupported: "Updating needs WebUSB",
+  fileReady: "Install a firmware file",
   start: "Where is the board right now?",
   result: { both: (v: string) => `Pico Link is up to date · ${v}`, notOffered: (v: string) => `Main firmware updated to ${v}`, noUpdater: (v: string) => `Up to date · ${v}`, recovery: "Bluetooth is back", file: "Firmware installed" },
 };
@@ -103,6 +112,14 @@ export const BODY = {
   unfinished: { firmware: "The main firmware step was interrupted. Continuing starts it again; that is safe to repeat.", controller: "The main firmware is installed. The Bluetooth chip step did not finish." },
   start: { bootsel: "Blank or new board, or you held BOOTSEL (Pimoroni) / the knob (Pico Link board) while plugging in.", running: "It shows its normal screen, but this page is not connected to it." },
   unsupported: "Alternative without WebUSB: hold BOOTSEL while plugging the board in and drag the .uf2 onto the RP2350 drive. Your pairings are kept that way too.",
+};
+
+export const FILE = {
+  ready: (name: string, kb: number) => `${name} (${kb} KB). Pick where the board is, then it is checked and installed.`,
+  readyConnected: (name: string, kb: number) => `${name} (${kb} KB). The board is restarted into update mode, then the file is installed.`,
+  choose: "Choose a .uf2 firmware file for your board.",
+  cancel: "Cancel",
+  another: "Choose another file",
 };
 
 export const RESULT = {

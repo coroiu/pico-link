@@ -12,11 +12,12 @@ describe("controller down", () => {
     expect(up.extras?.controllerUnresponsive).toBe(false);
   });
 
-  it("links to Settings", () => {
+  it("offers the repair, not a Settings path", () => {
     const go = vi.fn();
-    render(<ControllerDownBanner onGoSettings={go} />);
+    render(<ControllerDownBanner onRepair={go} />);
     expect(screen.getByRole("alert").textContent).toContain("Bluetooth chip not responding");
-    fireEvent.click(screen.getByRole("button", { name: /Settings > Bluetooth controller/ }));
+    expect(screen.getByRole("alert").textContent).not.toContain("Settings");
+    fireEvent.click(screen.getByRole("button", { name: "Repair Bluetooth" }));
     expect(go).toHaveBeenCalledTimes(1);
   });
 });

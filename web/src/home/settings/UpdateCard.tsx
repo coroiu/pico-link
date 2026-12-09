@@ -8,20 +8,17 @@ import { UPDATE_COPY as C } from "./updateCopy";
 
 /**
  * "Update firmware" card (design sec 8). Sits beside the Backup card in Settings.
- * `standalone` is the installer on the connect screens: no session, so the user
- * says whether the board is already in update mode or running. When a release
- * is hosted, one click downloads and installs it; a .uf2 file is the fallback.
+ * The connect-screen installer (no session) is now the update wizard; this card
+ * keeps the connected-board paths until W5 reduces it to the file picker.
  */
 export function UpdateCard({
   controller,
   supported,
-  standalone = false,
   installedVersion,
   packaged = false,
 }: {
   controller: UpdateController;
   supported: boolean;
-  standalone?: boolean;
   /** GET_INFO's version string of the connected board, if there is one. */
   installedVersion?: string;
   /** "Update everything" is offered above, so the one-click latest button is not repeated here. */
@@ -45,10 +42,10 @@ export function UpdateCard({
   return (
     <section className="rounded-md border border-border bg-card p-4" data-testid="update-card" aria-labelledby="update-card-title">
       <h3 id="update-card-title" className="mb-2 text-base font-semibold">
-        {standalone ? C.installTitle : C.title}
+        {C.title}
       </h3>
       <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
-        <p>{standalone ? C.installIntro : C.intro}</p>
+        <p>{C.intro}</p>
         {installedVersion !== undefined ? <p data-testid="update-installed">{C.installed(installedVersion)}</p> : null}
         <p data-testid="update-kept">{C.kept}</p>
         <p className="text-[13px] text-(--text-3)">{C.safe}</p>
@@ -60,16 +57,6 @@ export function UpdateCard({
           </p>
         ) : null}
       </div>
-      {standalone ? (
-        <div className="mt-3 text-sm leading-[1.55]" data-testid="update-bootsel-help">
-          <p className="font-semibold">{C.bootselHead}</p>
-          <ul className="list-disc pl-5 text-muted-foreground">
-            <li>{C.bootselBlank}</li>
-            <li>{C.bootselPimoroni}</li>
-            <li>{C.bootselCustom}</li>
-          </ul>
-        </div>
-      ) : null}
       {!supported ? (
         <p className="mt-3 text-sm" data-testid="update-unsupported">
           {C.unsupported} {C.fallback}
@@ -79,16 +66,7 @@ export function UpdateCard({
           {st.kind === "idle" || st.kind === "ready" ? (
             <div className="flex flex-wrap items-center gap-3">
               {st.kind === "idle" && latest ? (
-                standalone ? (
-                  <>
-                    <Button onClick={() => void controller.startFromBootsel(true)} data-testid="update-latest-bootsel">
-                      {C.installLatest(latest)}
-                    </Button>
-                    <Button variant="outline" onClick={() => void controller.startFromRunning(true)} data-testid="update-latest-running">
-                      {C.updateRunningLatest(latest)}
-                    </Button>
-                  </>
-                ) : packaged ? null : (
+                packaged ? null : (
                   <Button onClick={() => void controller.start(true)} data-testid="update-latest">
                     {C.updateLatest(latest)}
                   </Button>
@@ -124,20 +102,9 @@ export function UpdateCard({
           {st.kind === "ready" ? (
             <div className="flex flex-wrap items-center gap-3">
               <span data-testid="update-file-line">{C.fileLine(st.name, Math.round(st.image.data.length / 1024))}</span>
-              {standalone ? (
-                <>
-                  <Button onClick={() => void controller.startFromBootsel()} data-testid="update-from-bootsel">
-                    {C.fromBootsel}
-                  </Button>
-                  <Button variant="outline" onClick={() => void controller.startFromRunning()} data-testid="update-from-running">
-                    {C.fromRunning}
-                  </Button>
-                </>
-              ) : (
-                <Button onClick={() => void controller.start()} data-testid="update-start">
-                  {C.start}
-                </Button>
-              )}
+              <Button onClick={() => void controller.start()} data-testid="update-start">
+                {C.start}
+              </Button>
               <span className="text-[13px] text-muted-foreground">{C.audioNote}</span>
             </div>
           ) : null}
@@ -172,7 +139,7 @@ export function UpdateCard({
           ) : null}
           {st.kind === "done" ? (
             <p role="status" data-testid="update-done">
-              {standalone ? C.installDone : C.done}
+              {C.done}
             </p>
           ) : null}
           {st.kind === "failed" ? (
