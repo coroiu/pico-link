@@ -11,7 +11,7 @@ import { UpdaterLink } from "../update/esp/updaterLink";
 const running = { id: "running" } as unknown as USBDevice;
 const updater = { id: "updater" } as unknown as USBDevice;
 
-async function setup() {
+async function setup(opts: { late?: boolean; ensure?: () => Promise<void> } = {}) {
   const { files, json } = await makeRelease();
   const entry = parseEsp32Entry(json)!;
   const segments = await checkRelease(entry, files);
@@ -54,8 +54,9 @@ async function setup() {
     },
     loadApproved: async () => parseApproved(env.approvedText ?? (await approvedText(segments))),
   };
-  const bundled: BundledController = { entry, rpHciBaud: 3_000_000 };
-  const c = new EspController(espEnv, () => bundled, { pollMs: 0, pollTries: 3 });
+  const bundled: BundledController = opts.late ? {} : { entry, rpHciBaud: 3_000_000 };
+  const ensureBundled = opts.late ? async () => { await opts.ensure?.(); bundled.entry = entry; bundled.rpHciBaud = 3_000_000; } : opts.ensure;
+  const c = new EspController(espEnv, () => bundled, { pollMs: 0, pollTries: 3, ensureBundled });
   const states: EspCheckState["kind"][] = [];
   c.state.subscribe(() => states.push(c.state.getSnapshot().kind));
   return { c, rom, pipe, env, calls, states, segments, entry, bundled };
@@ -452,6 +453,34 @@ describe("EspController", () => {
       c.state.set({ kind: "updating", progress: null });
       c.boardReturned();
       expect(c.state.getSnapshot()).toMatchObject({ kind: "failed" });
+    });
+  });
+
+  describe("manifest not loaded yet (board in updater mode, no session)", () => {
+    it("Finish update loads the manifest, then proceeds", async () => {
+      let loads = 0;
+      const { c, env, calls } = await setup({ late: true, ensure: async () => void loads++ });
+      env.entered = true; // already in updater mode
+      await c.update();
+      expect(loads).toBe(1);
+      expect(c.state.getSnapshot()).toMatchObject({ kind: "updated" });
+      expect(calls).not.toContain("enter");
+    });
+    it("a manifest fetch failure is retryable, never 'no controller update'", async () => {
+      const { c, env } = await setup({ late: true, ensure: async () => { throw new Error("offline"); } });
+      env.entered = true;
+      await c.update();
+      const s = c.state.getSnapshot();
+      expect(s).toMatchObject({ kind: "failed", retry: true });
+      if (s.kind === "failed") expect(s.message).not.toMatch(/no controller update/);
+      expect(await c.preflight()).toMatchObject({ kind: "blocked" });
+    });
+    it("preflight and check load the manifest first", async () => {
+      const { c } = await setup({ late: true, ensure: async () => {} });
+      expect(await c.preflight()).toEqual({ kind: "ok" });
+      const d = await setup({ late: true, ensure: async () => {} });
+      await d.c.start();
+      expect(d.c.state.getSnapshot()).toMatchObject({ kind: "result" });
     });
   });
 });

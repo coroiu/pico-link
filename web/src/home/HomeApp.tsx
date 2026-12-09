@@ -179,6 +179,13 @@ export function HomeApp() {
       new EspController(webUsbEspEnv(() => (sessionRef.current?.transport instanceof WebUsbTransport ? sessionRef.current.transport.underlyingDevice : null)), () => {
         const board = updateController.latest.getSnapshot()?.boards.pico_link_hw;
         return { entry: board?.esp32, rpHciBaud: board?.hciBaud };
+      }, {
+        // A board in updater mode has no session, so nothing else has loaded the release manifest.
+        ensureBundled: async () => {
+          if (updateController.latest.getSnapshot()) return;
+          await updateController.refreshLatest();
+          if (!updateController.latest.getSnapshot()) throw new Error("manifest unavailable");
+        },
       }),
     [updateController],
   );
