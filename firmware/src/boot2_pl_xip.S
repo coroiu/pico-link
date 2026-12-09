@@ -33,7 +33,7 @@
 // run and enter BOOTSEL. One sample only; the hook does the debounced check.
 // Peripherals are not out of reset at this point, so release IO_BANK0 and
 // PADS_BANK0 first (safe to repeat; hardware_flash re-runs this copy after
-// every flash write, and each run costs ~50 us at 150 MHz).
+// every flash write, and each run costs ~82 us at 150 MHz, 1-2 ms on the ROSC at boot).
 #if defined(PICO_LINK_HW)
 #define PL_BOOT2_KNOB 1
 #define PL_KNOB_PAD (PADS_BANK0_BASE + PADS_BANK0_GPIO0_OFFSET + 4 * PL_BOARD_INPUT_PIN_ENC_SW)
@@ -87,10 +87,16 @@ regular_func _stage2_boot
     ldr r0, =PL_KNOB_RESETS
     ldr r1, =(RESETS_BASE + REG_ALIAS_CLR_BITS)
     str r0, [r1]
+    ldr r1, =0x10000            // bound the wait; on timeout take the safe branch
 1:  ldr r2, [r3, #RESETS_RESET_DONE_OFFSET]
     mvns r2, r2
     tst r0, r2
+    beq 4f
+    subs r1, #1
     bne 1b
+    ldr r2, =INIT_M0_TIMING_SAFE
+    b 3f
+4:
     // Knob pad: input, pull-up, no isolation; then let it settle.
     ldr r1, =PL_KNOB_PAD
     movs r2, #PL_KNOB_PAD_CFG
