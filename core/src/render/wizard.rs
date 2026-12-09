@@ -55,7 +55,7 @@ use super::canvas::Canvas;
 use super::chrome;
 use super::ctx::RenderCtx;
 use super::list::{ListItem, ListItemKey, VerticalList};
-use super::message::MessageView;
+use super::message::{controller_down_message, MessageView};
 use super::paint_key::{PaintKey, PaintPlan};
 use super::rail::ButtonLabel;
 use super::paint::Paint;
@@ -269,6 +269,12 @@ struct PairingWizardView {
 }
 
 impl PairingWizardView {
+    /// Bead `pico-link-ltvh`: while the controller chip is not responding, a scan can never
+    /// find anything, so the scanning phases show why instead.
+    fn controller_down_notice(&self) -> bool {
+        self.model.borrow().controller_unresponsive && matches!(*self.phase.borrow(), WizardPhase::Scanning { .. } | WizardPhase::NothingFound)
+    }
+
     fn new(phase: Rc<RefCell<WizardPhase>>, model: ModelHandle, commands: Rc<RefCell<VecDeque<Command>>>) -> Self {
         let list_devices = model.borrow().discovered.clone();
         let list = build_scan_list(&list_devices, &phase, &model, &commands, None, 0);
@@ -660,6 +666,9 @@ impl Widget for PairingWizardView {
 
     /// The scan list plans row by row; every other phase repaints whole.
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        if self.controller_down_notice() {
+            return PaintPlan::whole(area, PaintKey::ALWAYS);
+        }
         if matches!(*self.phase.borrow(), WizardPhase::Scanning { .. }) {
             self.sync_list();
             self.list.borrow().paint_plan(area, ctx).with_identity(1)
@@ -669,6 +678,9 @@ impl Widget for PairingWizardView {
     }
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        if self.controller_down_notice() {
+            return controller_down_message().render(area, ctx, target);
+        }
         let phase = self.phase.borrow().clone();
         match phase {
             WizardPhase::NothingFound => {

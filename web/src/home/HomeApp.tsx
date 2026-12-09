@@ -15,6 +15,7 @@ import { HomeStack } from "./HomeStack";
 import { ConnectScreens } from "./ConnectScreens";
 import { InstallScreen } from "./InstallScreen";
 import { UnpluggedOverlay } from "./UnpluggedOverlay";
+import { ControllerDownBanner } from "./ControllerDownBanner";
 import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
@@ -406,7 +407,10 @@ export function HomeApp() {
             <ConnectScreens screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={onInstall} />
           </>
         ) : tab === "home" ? (
-          <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
+          <>
+            {text.extras?.controllerUnresponsive ? <ControllerDownBanner onGoSettings={() => setTab("settings")} /> : null}
+            <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
+          </>
         ) : tab === "settings" ? (
           backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={fakePkg?.rp ?? updateController} pkg={fakePkg?.pkg ?? pkgController} pkgContext={fakePkg?.ctx ?? boardCtx} firmwareVersion={status.info?.version} esp={fakeEsp !== null || fakePkg !== null || ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0 ? shownEsp : undefined} /> : null
         ) : library ? (

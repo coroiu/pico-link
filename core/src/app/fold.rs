@@ -34,6 +34,7 @@ impl App {
             Event::WizardAutoDismiss => self.on_wizard_auto_dismiss(),
             Event::CodecChanged(codec) => self.set_connected_codec(codec),
             Event::StreamStatusChanged(status) => self.on_stream_status_changed(status),
+            Event::ControllerState { unresponsive } => self.model.borrow_mut().controller_unresponsive = unresponsive,
             Event::StoreLoaded { status } => self.on_store_loaded(status),
             Event::PairedDeviceUpserted(device) => self.on_paired_device_upserted(device),
             Event::PairedDeviceForgotten { addr } => self.on_paired_device_forgotten(addr),

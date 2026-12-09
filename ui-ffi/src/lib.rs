@@ -1854,6 +1854,15 @@ pub struct PlStreamStatusPayload {
     pub a2dp_streaming: u8,
 }
 
+/// `PlEventTag::ControllerState` (bead `pico-link-ltvh`): `unresponsive` is 1
+/// while the Bluetooth controller chip is silent or has not finished HCI
+/// init, 0 once it is up.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlControllerStatePayload {
+    pub unresponsive: u8,
+}
+
 /// [`PlEvent`]'s payload when `tag == PlEventTag::LevelsChanged`. Bead
 /// pico-link-du0, design section 21 E17/C8: one ~4Hz stereo OUT-meter
 /// reading, sampled cheaply off the real-time encode path in
@@ -2490,6 +2499,9 @@ pub enum PlEventTag {
     /// USB input format and A2DP media state. Purely additive. See
     /// [`PlStreamStatusPayload`].
     StreamStatusChanged = 31,
+    /// The Bluetooth controller chip is unresponsive, or came up. Purely
+    /// additive. See [`PlControllerStatePayload`].
+    ControllerState = 32,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2532,6 +2544,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
+            32 => Ok(PlEventTag::ControllerState),
             _ => Err(()),
         }
     }
@@ -2629,6 +2642,8 @@ pub union PlEventPayload {
     pub connect_succeeded: PlConnectSucceededPayload,
     pub codec_changed: PlCodecChangedPayload,
     pub stream_status: PlStreamStatusPayload,
+    /// Bead `pico-link-ltvh`. See [`PlControllerStatePayload`].
+    pub controller_state: PlControllerStatePayload,
     pub store_loaded: PlStoreLoadedPayload,
     /// Bead pico-link-4vb.6 (T2). See [`PlPairedDeviceUpsertedPayload`]'s
     /// doc comment.
@@ -2892,6 +2907,11 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 }),
                 a2dp_streaming: payload.a2dp_streaming != 0,
             })
+        }
+        PlEventTag::ControllerState => {
+            // SAFETY: `tag` says this union holds `controller_state`, a plain integer.
+            let payload = unsafe { event.payload.controller_state };
+            Event::ControllerState { unresponsive: payload.unresponsive != 0 }
         }
         PlEventTag::StoreLoaded => {
             // SAFETY: `tag` says this union currently holds `store_loaded`.
@@ -5792,10 +5812,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (StreamStatusChanged = 31).
+            // One past the highest legal PlEventTag (ControllerState = 32).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::StreamStatusChanged as u32 + 1,
+            tag: PlEventTag::ControllerState as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -6539,12 +6559,13 @@ mod tests {
             PlEventTag::VoiceStateChanged,
             PlEventTag::MicLevelChanged,
             PlEventTag::StreamStatusChanged,
+            PlEventTag::ControllerState,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(32u32).is_err());
+        assert!(PlEventTag::try_from(33u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 
@@ -6595,6 +6616,24 @@ mod tests {
         push(101);
         assert_eq!(battery(), Some(64), "malformed value must not change the model");
         assert_eq!(unsafe { pl_ui_malformed_tag_count(ui) }, 1);
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_controller_state() {
+        // Bead pico-link-ltvh: tag 32 is well formed for both values.
+        let ui = new_ui();
+        for unresponsive in [1u8, 0u8] {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::ControllerState as u32,
+                payload: PlEventPayload { controller_state: PlControllerStatePayload { unresponsive } },
+            };
+            unsafe {
+                pl_ui_push_event(ui, ev);
+                assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            }
+        }
         unsafe { pl_ui_destroy(ui) };
     }
 

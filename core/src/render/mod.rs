@@ -104,7 +104,7 @@ pub use hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolum
 pub use home::HOME_TITLE;
 pub use list::{ListItem, ListItemKey, VerticalList, LIST_TOP_PAD, ROW_HEIGHT};
 pub use menu::{MenuItem, MenuList};
-pub use message::MessageView;
+pub use message::{controller_down_message, MessageView, CONTROLLER_DOWN_HEADLINE, CONTROLLER_DOWN_HINT};
 pub use navigator::Navigator;
 pub use paint::Paint;
 pub use paint_key::{PaintKey, PaintPlan, PaintRegion};

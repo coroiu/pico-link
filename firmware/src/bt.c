@@ -30,6 +30,7 @@
 #include "codec_ldac.h"
 #include "bt.h"
 #include "board.h"
+#include "bt_ctrl_watch_logic.h"
 #if !PL_BOARD_HAS_CYW43
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
@@ -1877,6 +1878,30 @@ bool pl_bt_enqueue_np_settings_write(void) {
 // pico-link-ouw: also the sole consumer of the deferred-action queue above --
 // this is "the run loop" that pl_bt_poll_commands's BTstack calls are
 // deferred onto, at up to PL_WDT_BTSTACK_HEARTBEAT_MS (100ms) latency.
+#if !PL_BOARD_HAS_CYW43
+// Bead pico-link-ltvh: a separate controller chip (the custom board's ESP32)
+// can be blank or dead; BTstack then resends HCI Reset forever and never
+// reaches HCI_STATE_WORKING. Boards with a CYW43 never compile this in.
+static pl_bt_ctrl_watch_t s_ctrl_watch;
+
+static void pl_bt_push_controller_state(bool unresponsive) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_CONTROLLER_STATE,
+        .payload = {.controller_state = {.unresponsive = unresponsive ? 1 : 0}},
+    };
+    pl_bt_ring_push(event, NULL, 0);
+}
+
+static void pl_bt_ctrl_watch_poll(void) {
+    uint64_t now_us = time_us_64();
+    if (pl_bt_ctrl_watch_step(&s_ctrl_watch, now_us, hci_get_state() == HCI_STATE_WORKING, s_rx_events)) {
+        pl_log("BT: controller %s\r\n", s_ctrl_watch.flagged ? "NOT RESPONDING (HCI init never completed)" : "responding again");
+        pl_bt_push_controller_state(s_ctrl_watch.flagged);
+    }
+}
+#endif
+
 static void pl_bt_wdt_heartbeat_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_WDT_BTSTACK_HEARTBEAT_MS);
     btstack_run_loop_add_timer(ts);
@@ -1898,6 +1923,9 @@ static void pl_bt_wdt_heartbeat_handler(btstack_timer_source_t *ts) {
     pl_a2dp_avrcp_volume_service(time_us_64());
     // Bead pico-link-pvsy: may reboot and not return.
     pl_a2dp_wedge_poll(time_us_64());
+#if !PL_BOARD_HAS_CYW43
+    pl_bt_ctrl_watch_poll();
+#endif
 }
 
 void pl_bt_init(struct PlUi *ui) {
@@ -1984,6 +2012,9 @@ void pl_bt_init(struct PlUi *ui) {
     gap_register_classic_connection_filter(&pl_bt_connection_filter);
 
     pl_log("BT: powering on HCI (async -- BTSTACK_EVENT_STATE/HCI_STATE_WORKING follows)\r\n");
+#if !PL_BOARD_HAS_CYW43
+    pl_bt_ctrl_watch_arm(&s_ctrl_watch, time_us_64());
+#endif
     hci_power_control(HCI_POWER_ON);
 }
 

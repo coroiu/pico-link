@@ -306,6 +306,10 @@ pub struct BtModel {
     /// `None` until C first reports. NOT cleared on disconnect: C pushes only
     /// on change, so a cleared value would stay lost.
     pub stream_status: Option<StreamStatus>,
+    /// Bead `pico-link-ltvh`: the Bluetooth controller chip is silent or
+    /// never finished HCI init ([`Event::ControllerState`]). Cleared when C
+    /// reports it up. `false` on boards with no separate controller chip.
+    pub controller_unresponsive: bool,
     /// What C's flash-backed store looked like at boot -- `None` until
     /// [`Event::StoreLoaded`] has arrived (i.e. before the radio has
     /// finished powering on).

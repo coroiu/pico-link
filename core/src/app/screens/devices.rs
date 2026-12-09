@@ -318,7 +318,9 @@ impl DevicesListView {
         // `Verb::Pair`: begins pairing -- including at the 8-device cap,
         // where the forget-picker is the app making room, not a different
         // intent.
-        items.push(ListItem::new("Pair new headphones").with_key(PAIR_NEW_ROW_KEY).with_verb(Verb::Pair));
+        let pair_new = ListItem::new("Pair new headphones").with_key(PAIR_NEW_ROW_KEY).with_verb(Verb::Pair);
+        // Bead `pico-link-ltvh`: say why pairing cannot work.
+        items.push(if model.controller_unresponsive { pair_new.with_sublabel("Bluetooth chip not responding") } else { pair_new });
         items
     }
 
@@ -342,6 +344,7 @@ impl DevicesListView {
                 key = key.fold(u64::from(byte));
             }
         }
+        key = key.fold(u64::from(model.controller_unresponsive));
         key = key.fold(model.paired.len() as u64);
         for device in &model.paired {
             for byte in device.addr {

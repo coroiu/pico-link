@@ -46,6 +46,19 @@ const SUBLINE_PITCH: i32 = 16;
 /// Blank columns kept on each side.
 const SIDE_MARGIN: u32 = 12;
 
+/// Headline of the "Bluetooth controller chip is dead or empty" notice (bead
+/// `pico-link-ltvh`), shared by Home, the Headphones list and the pairing
+/// wizard so the wording cannot drift.
+pub const CONTROLLER_DOWN_HEADLINE: &str = "Bluetooth chip not responding";
+/// What to do about it.
+pub const CONTROLLER_DOWN_HINT: &str = "Update it from the web companion: Settings > Bluetooth controller";
+
+/// The shared controller-down notice.
+#[must_use]
+pub fn controller_down_message() -> MessageView {
+    MessageView::new(CONTROLLER_DOWN_HEADLINE).with_headline_tone(Tone::Warn).with_subline(CONTROLLER_DOWN_HINT)
+}
+
 /// A centred message: a headline and an optional muted subline, each wrapped
 /// to the area.
 pub struct MessageView {

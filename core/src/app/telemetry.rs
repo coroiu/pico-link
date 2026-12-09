@@ -64,7 +64,7 @@
 //! | 81..85 | `received_ms` (`u32`) | Same clock domain as `uptime_ms` |
 //! | 85..163 | 6x fault slot, [`FaultKey::TELEMETRY`] order | 13 bytes each, see below |
 //! | 163..165 | `library_rev` (`u16`) | Bead `pico-link-jyhk.18`, design section 8's append |
-//! | 165..166 | `flags2` (`u8`) | bit0 `host_preview_active`, bit1 `device_editor_open`, bit2 `presets_ready` |
+//! | 165..166 | `flags2` (`u8`) | bit0 `host_preview_active`, bit1 `device_editor_open`, bit2 `presets_ready`, bit3 `controller_unresponsive` (bead `pico-link-ltvh`, a bit in the existing byte: no length change) |
 //! | 166..168 | `device_editor_effect_id` (`u16`) | `0` when no device editor is open |
 //! | 168..169 | `codec_fallback_reason` (`u8`) | `0` = none; ships `0` until `BtModel` grows a fallback concept |
 //! | 169..171 | `radio_rev` (`u16`) | Bead `pico-link-jyhk.27`, design section 13.4's append |
@@ -250,6 +250,8 @@ const FLAG_LEVEL_PRESENT: u8 = 1 << 4;
 const FLAG2_HOST_PREVIEW_ACTIVE: u8 = 1 << 0;
 const FLAG2_DEVICE_EDITOR_OPEN: u8 = 1 << 1;
 const FLAG2_PRESETS_READY: u8 = 1 << 2;
+/// Bead `pico-link-ltvh`: the Bluetooth controller chip is not responding. Read straight from `BtModel`.
+const FLAG2_CONTROLLER_UNRESPONSIVE: u8 = 1 << 3;
 
 /// `value_kind` ordinals -- see this module's doc comment for why `3`
 /// (millis) exists even though the design comment's payload section only
@@ -418,6 +420,8 @@ pub(crate) struct HomeSnapshot {
     pub(crate) device_editor_open: bool,
     pub(crate) device_editor_effect_id: u16,
     pub(crate) presets_ready: bool,
+    /// `flags2` bit3 (bead `pico-link-ltvh`).
+    pub(crate) controller_unresponsive: bool,
     pub(crate) codec_fallback_reason: u8,
     /// The `169..171` append (bead `pico-link-jyhk.27`) -- see
     /// [`HomeSnapshotExtras::radio_rev`]'s doc comment.
@@ -599,6 +603,9 @@ pub(crate) fn encode_home_snapshot(model: &BtModel, presets: &PresetStore, now: 
     if extras.presets_ready {
         flags2 |= FLAG2_PRESETS_READY;
     }
+    if model.controller_unresponsive {
+        flags2 |= FLAG2_CONTROLLER_UNRESPONSIVE;
+    }
     buf[OFF_FLAGS2] = flags2;
     buf[OFF_DEVICE_EDITOR_EFFECT_ID..OFF_DEVICE_EDITOR_EFFECT_ID + 2].copy_from_slice(&extras.device_editor_effect_id.to_le_bytes());
     buf[OFF_CODEC_FALLBACK_REASON] = extras.codec_fallback_reason;
@@ -699,6 +706,7 @@ pub(crate) fn decode_home_snapshot(bytes: &[u8]) -> Option<HomeSnapshot> {
         device_editor_open: flags2 & FLAG2_DEVICE_EDITOR_OPEN != 0,
         device_editor_effect_id,
         presets_ready: flags2 & FLAG2_PRESETS_READY != 0,
+        controller_unresponsive: flags2 & FLAG2_CONTROLLER_UNRESPONSIVE != 0,
         codec_fallback_reason,
         radio_rev,
         battery_percent,
@@ -746,6 +754,25 @@ mod tests {
     /// under the same name, for the fixture side.
     fn no_extras() -> HomeSnapshotExtras {
         HomeSnapshotExtras { library_rev: 0, host_preview_active: false, device_editor_open: false, device_editor_effect_id: 0, presets_ready: false, codec_fallback_reason: 0, radio_rev: 0 }
+    }
+
+    /// Bead `pico-link-ltvh`: `flags2` bit3 follows `BtModel::controller_unresponsive`
+    /// and nothing else moves.
+    #[test]
+    fn controller_unresponsive_rides_flags2_bit3_only() {
+        let presets = PresetStore::new();
+        let now = Instant::from_micros(1_000_000);
+        let mut model = BtModel::default();
+        let up = encode_home_snapshot(&model, &presets, now, 1, &no_extras());
+        model.controller_unresponsive = true;
+        let down = encode_home_snapshot(&model, &presets, now, 1, &no_extras());
+        assert_eq!(up.len(), down.len());
+        assert_eq!(up[OFF_FLAGS2] ^ down[OFF_FLAGS2], 0b1000);
+        for (i, (a, b)) in up.iter().zip(&down).enumerate() {
+            assert!(a == b || i == OFF_FLAGS2, "byte {i} moved");
+        }
+        assert!(decode_home_snapshot(&down).unwrap().controller_unresponsive);
+        assert!(!decode_home_snapshot(&up).unwrap().controller_unresponsive);
     }
 
     // --- Empty model: absent, not faked -------------------------------

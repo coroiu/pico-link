@@ -32,6 +32,7 @@
   "device_editor_open": true,
   "device_editor_effect_id": 7,
   "presets_ready": true,
+  "controller_unresponsive": false,
   "codec_fallback_reason": 1,
   "radio_rev": 51966,
   "battery_percent": 255,
