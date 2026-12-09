@@ -2,7 +2,7 @@
 // (needs hardware); the logic above it is, through `EspEnv` and `ControlPipe`.
 import type { EspEnv, EspUpdaterSession } from "../session/espController";
 import { PL_CONFIG_INTERFACE_NUMBER, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, isUpdaterModeDevice } from "../transport/webusb";
-import { APPROVED_NAME, parseApproved } from "./esp/approved";
+import { APPROVED_NAME, ApprovedMissingError, parseApproved } from "./esp/approved";
 import { fetchRelease } from "./esp/manifest";
 import { type ControlPipe, UpdaterLink } from "./esp/updaterLink";
 import { FIRMWARE_DIR } from "./sources";
@@ -77,7 +77,8 @@ export function webUsbEspEnv(running: () => USBDevice | null): EspEnv {
     loadRelease: (entry) => fetchRelease(entry),
     async loadApproved() {
       const res = await fetch(FIRMWARE_DIR + APPROVED_NAME, { cache: "no-cache" });
-      if (!res.ok) throw new Error(`The approved controller list is not published (${res.status}).`);
+      if (res.status === 404) throw new ApprovedMissingError("The approved controller list is not published.");
+      if (!res.ok) throw new Error(`The approved controller list could not be fetched (${res.status}).`);
       return parseApproved(await res.text());
     },
   };

@@ -47,7 +47,7 @@ export type PackageState =
   /** A reload found an unfinished package update; needs a click. */
   | { kind: "resume"; stage: "firmware" | "controller" }
   | { kind: "done"; firmware: "updated" | "current"; controller: ControllerOutcome; release: string }
-  | { kind: "failed"; stage: PackageStage; message: string; /** The main firmware was already replaced. */ changed: boolean; retry: boolean };
+  | { kind: "failed"; stage: PackageStage; message: string; /** The main firmware was already replaced. */ changed: boolean; retry: boolean; /** The controller may be half-written (an erase was issued). */ halfWritten?: boolean };
 
 /** True while the board dropping off the bus is part of the flow. */
 export function expectsPackageDisconnect(s: PackageState): boolean {
@@ -127,9 +127,9 @@ export class PackageController {
     return this.rp.latest.getSnapshot()?.release ?? "";
   }
 
-  private fail(stage: PackageStage, message: string, changed: boolean, retry: boolean): void {
+  private fail(stage: PackageStage, message: string, changed: boolean, retry: boolean, halfWritten = false): void {
     this.running = false;
-    this.state.set({ kind: "failed", stage, message, changed, retry });
+    this.state.set({ kind: "failed", stage, message, changed, retry, halfWritten });
   }
 
   /** Drop any outcome and go back to the start. */
@@ -239,12 +239,22 @@ export class PackageController {
     const s = this.state.getSnapshot();
     if (s.kind === "failed" && s.stage === "controller" && s.retry) return this.runController();
     if (s.kind !== "resume") return;
+    // The record outlives the page, so it is checked against what is true NOW before anything is written.
+    const rec = this.storage.load();
     if (!this.rp.latest.getSnapshot()) await this.rp.refreshLatest();
-    const hw = this.rp.latest.getSnapshot()?.boards.pico_link_hw;
-    const firmwareDone = ctx.connected && ctx.espSupported && hw !== undefined && knownVersion(ctx.version) && ctx.version.trim() === hw.version;
-    if (s.stage === "controller" || firmwareDone) {
-      // Without a normal session the updater may be unplugged; runController reports that.
-      this.firmware = firmwareDone ? "current" : "updated";
+    const manifest = this.rp.latest.getSnapshot();
+    const hw = manifest?.boards.pico_link_hw;
+    const sameRelease = rec !== null && manifest !== null && rec.release === manifest.release;
+    if (rec === null) return this.reset();
+    const runningIsRelease = ctx.connected && ctx.espSupported && hw !== undefined && knownVersion(ctx.version) && ctx.version.trim() === hw.version;
+    if (!sameRelease || (rec.stage === "controller" && !runningIsRelease)) {
+      // A different release, or main firmware that is not the one this controller goes with (the baud could
+      // differ): never write the controller from a stale record. Start over from a click instead.
+      this.reset();
+      return;
+    }
+    if (rec.stage === "controller" || runningIsRelease) {
+      this.firmware = runningIsRelease ? "current" : "updated";
       return this.runController();
     }
     this.state.set({ kind: "idle" });
@@ -265,7 +275,7 @@ export class PackageController {
     if (s.kind === "updated") {
       this.finish(this.firmware, s.written.length > 0 ? "updated" : "current");
     } else if (s.kind === "failed") {
-      this.fail("controller", s.message, true, true);
+      this.fail("controller", s.message, true, true, s.retry === true);
     }
   }
 

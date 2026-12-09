@@ -8,7 +8,8 @@ afterEach(cleanup);
 
 async function shown(scenario: PkgScenario) {
   const f = await buildFakePackage(scenario);
-  render(<PackageCard controller={f.pkg} ctx={{ ...f.ctx, version: "v0.1.0" }} release="v0.2.0" supported />);
+  const ctx = scenario === "resume" ? f.ctx : { ...f.ctx, version: "v0.1.0" };
+  render(<PackageCard controller={f.pkg} ctx={ctx} release="v0.2.0" supported />);
   return f;
 }
 

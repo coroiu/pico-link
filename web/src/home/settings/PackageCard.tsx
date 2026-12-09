@@ -81,7 +81,11 @@ export function PackageCard({ controller, ctx, release, supported }: { controlle
             <p className="font-medium">{C.failedTitle(st.stage)}</p>
             <p className="break-words">{st.message}</p>
             {!st.changed && st.stage !== "firmware" ? <p className="text-[13px] text-muted-foreground">{C.notChanged}</p> : null}
-            {st.stage === "controller" ? <p className="text-[13px] text-muted-foreground">{C.controllerFailedHint}</p> : null}
+            {st.stage === "controller" ? (
+              <p className="text-[13px] text-muted-foreground" data-testid="package-failed-hint">
+                {st.halfWritten ? C.controllerFailedHint : C.controllerUntouchedHint}
+              </p>
+            ) : null}
             <div className="flex gap-3">
               {st.retry ? (
                 <Button

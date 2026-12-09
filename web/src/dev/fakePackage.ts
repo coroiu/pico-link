@@ -4,7 +4,7 @@ import { EspController, type EspEnv } from "../session/espController";
 import { PackageController, type BoardContext, type PackageRecord, type PackageStorage } from "../session/packageController";
 import { UpdateController, type UpdateEnv } from "../session/updateController";
 import { FakePicoboot } from "../update/fakePicoboot";
-import { parseApproved } from "../update/esp/approved";
+import { ApprovedMissingError, parseApproved } from "../update/esp/approved";
 import { FakeEspRom } from "../update/esp/fakeEspRom";
 import { FakeUpdaterPipe } from "../update/esp/fakeUpdaterPipe";
 import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
@@ -66,7 +66,7 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
     openUpdater: () => (scenario === "controller" ? never() : Promise.resolve({ link: new UpdaterLink(pipe, { pollMs: 1 }), close: async () => {} })),
     loadRelease: async () => segments,
     async loadApproved() {
-      if (scenario === "unapproved") throw new Error("No approved controller list is deployed.");
+      if (scenario === "unapproved") throw new ApprovedMissingError("No approved controller list is deployed.");
       return parseApproved(await approvedText(segments));
     },
   };
@@ -80,7 +80,7 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
     pkg,
     rp,
     esp,
-    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" ? fresh : old,
+    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" || scenario === "resume" ? fresh : old,
     async run() {
       if (scenario === "idle" || scenario === "resume") return;
       void pkg.start(old).then(async () => {

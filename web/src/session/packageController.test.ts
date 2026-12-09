@@ -6,7 +6,7 @@ import { UpdateController, type UpdateEnv } from "./updateController";
 import { FakePicoboot } from "../update/fakePicoboot";
 import { patternUf2 } from "../update/testUf2";
 import { fakeRelease } from "../update/testRelease";
-import { parseApproved } from "../update/esp/approved";
+import { ApprovedMissingError, parseApproved } from "../update/esp/approved";
 import { FakeEspRom } from "../update/esp/fakeEspRom";
 import { FakeUpdaterPipe } from "../update/esp/fakeUpdaterPipe";
 import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
@@ -66,7 +66,7 @@ async function setup(o: Opts = {}) {
   const rom = new FakeEspRom();
   if (o.controllerOnBoard === "current") for (const s of segments) rom.flash.set(s.data, s.offset);
   const pipe = new FakeUpdaterPipe(rom);
-  const env = { entered: false, approvedText: null as string | null, approvedMissing: o.approved === false };
+  const env = { entered: false, approvedText: null as string | null, approvedMissing: o.approved === false, approvedFetchFails: false };
   const espEnv: EspEnv = {
     runningDevice: () => running,
     async enterUpdater() {
@@ -79,7 +79,8 @@ async function setup(o: Opts = {}) {
     openUpdater: async () => ({ link: new UpdaterLink(pipe, { sleep: async () => {} }), close: async () => {} }),
     loadRelease: async () => segments,
     async loadApproved() {
-      if (env.approvedMissing) throw new Error("No approved controller list is deployed.");
+      if (env.approvedFetchFails) throw new Error("Failed to fetch");
+      if (env.approvedMissing) throw new ApprovedMissingError("No approved controller list is deployed.");
       return parseApproved(env.approvedText ?? (await approvedText(segments)));
     },
   };
@@ -235,7 +236,7 @@ describe("PackageController", () => {
     await t.pkg.start(CUSTOM);
     await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
     const f = snap(t.pkg);
-    expect(f).toMatchObject({ kind: "failed", stage: "controller", changed: true, retry: true });
+    expect(f).toMatchObject({ kind: "failed", stage: "controller", changed: true, retry: true, halfWritten: false });
     expect(t.storage.rec).toMatchObject({ stage: "controller" });
     t.rom.deafSyncs = 0;
     await t.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
@@ -272,6 +273,67 @@ describe("PackageController", () => {
     expect(snap(t.pkg)).toMatchObject({ kind: "switching" });
     await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
     expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
+  it("a stale record (different release) never writes the controller", async () => {
+    const t = await setup({ controllerOnBoard: "blank", storage: memStorage({ release: "v0.1.9", stage: "controller" }) });
+    await t.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.romWrites()).toBe(0);
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it.each([
+    ["running firmware is a different version", { connected: true, espSupported: true, version: "v0.1.0" }],
+    ["version unknown", { connected: true, espSupported: true, version: "dev" }],
+    ["no connected board", { connected: false, espSupported: false }],
+    ["board without updater", { connected: true, espSupported: false, version: "v0.2.0" }],
+  ] as Array<[string, BoardContext]>)("a controller-stage record is not resumed when %s", async (_n, ctx) => {
+    const t = await setup({ controllerOnBoard: "blank", storage: memStorage({ release: "v0.2.0", stage: "controller" }) });
+    await t.pkg.resume(ctx);
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.romWrites()).toBe(0);
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("a firmware-stage record of a different release does not skip step 1 or write the controller", async () => {
+    const t = await setup({ controllerOnBoard: "blank", storage: memStorage({ release: "v0.1.9", stage: "firmware" }) });
+    await t.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.romWrites()).toBe(0);
+    expect(t.fake.rebooted).toBe(false);
+  });
+
+  it("a failing approved-list fetch is transient: blocked, nothing changed (not 'not offered')", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    t.env.approvedFetchFails = true;
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "failed", stage: "prepare", changed: false, retry: true, message: expect.stringContaining("could not be fetched") });
+    expect(t.fake.rebooted).toBe(false);
+    expect(t.events).toEqual([]);
+    expect(t.storage.rec).toBeNull();
+    // a retry once the network is back works
+    t.env.approvedFetchFails = false;
+    t.pkg.reset();
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "update" });
+  });
+
+  it("preflight: 404 / unapproved list -> not-offered, fetch failure -> blocked", async () => {
+    const t = await setup();
+    expect((await t.esp.preflight()).kind).toBe("ok");
+    t.env.approvedFetchFails = true;
+    expect((await t.esp.preflight()).kind).toBe("blocked");
+    t.env.approvedFetchFails = false;
+    t.env.approvedMissing = true;
+    expect((await t.esp.preflight()).kind).toBe("not-offered");
+    t.env.approvedMissing = false;
+    t.env.approvedText = `${"0".repeat(64)}  esp32-controller.bin`;
+    expect((await t.esp.preflight()).kind).toBe("not-offered");
+    t.env.approvedText = "# empty";
+    expect((await t.esp.preflight()).kind).toBe("not-offered");
   });
 
   it("discarding a resume prompt clears the record", async () => {

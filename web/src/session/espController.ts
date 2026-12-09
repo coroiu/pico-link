@@ -1,7 +1,7 @@
 // "Check controller" flow owner (bead pico-link-zj1c.17, design sec 4 and 8).
 // Pure of WebUSB: every hardware touch goes through `EspEnv`, so tests drive it
 // with `FakeUpdaterPipe` over `FakeEspRom`. Nothing here writes the ESP32.
-import { type ApprovedList, assertApproved } from "../update/esp/approved";
+import { type ApprovedList, ApprovedMissingError, assertApproved } from "../update/esp/approved";
 import { EspRomClient } from "../update/esp/client";
 import { type EspProgress, flashController } from "../update/esp/flashController";
 import { type ControllerReport, compareController, identifyController } from "../update/esp/identify";
@@ -205,7 +205,9 @@ export class EspController {
     try {
       approved = await this.env.loadApproved();
     } catch (e) {
-      return { kind: "not-offered", why: describe(e) };
+      // Only "not published" (404) means the release offers no controller; a network or 5xx failure is transient.
+      if (e instanceof ApprovedMissingError) return { kind: "not-offered", why: describe(e) };
+      return { kind: "blocked", why: `The approved controller list could not be fetched (${describe(e)}). Check your connection and try again.` };
     }
     if (approved.size === 0) return { kind: "not-offered", why: "No approved controller list is available." };
     let segments: EspSegment[];
