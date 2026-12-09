@@ -5930,7 +5930,8 @@ mod tests {
                         let what = format!("bar {bar} level {level} muted {muted}");
                         assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "{what}");
                         if !bar {
-                            assert!(render_rows(ui) >= 24, "{what}: the amber toast draws");
+                            let (rows, inside) = toast_rows(ui);
+                            assert!(rows > 0 && inside, "{what}: the amber toast strip draws, rows {rows}");
                         }
                         pl_ui_tick(ui, 33 * SEC);
                         assert!((*ui).idle.in_view(), "{what}: still in the view after the floor tick");
