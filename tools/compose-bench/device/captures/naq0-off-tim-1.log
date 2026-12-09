@@ -1,0 +1,1795 @@
+ctr s=0000000001 u=0000001958 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+psram: OK id 0D 5D 53 8MB 75MHz timing=0x60247202 smoke=pass init=2814us
+flash-clk: boot writes=0 M0 timing=0x60007202 rfmt=0x0atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+00492A8 rcmd=0x000000EB sck=75MHz
+flash-clk: jedec EF 40 18
+flash-clk: after-jedec writes=0 M0 timing=0x60007202 rfmt=0x000492drn c=00000563 s=00000000 z=00000000 bd=0000000128 bp=0000008314 dr=0000022382                                                
+A8 rcmd=0x000000EB sck=75MHz
+usb-reset: itf bound itf=4
+usb-config: itf bound itf=6
+usb-np: itf bound itf=7
+
+=== pico_link lpf ph=shr p50=0000050 p95=0000050 p99=0002000 mx=00001248 n=0000000562                                                       
+firmware boot ===
+board: pico_link_hw
+pico-sdk owns main(); ui-ffi (Rust core) linked in over FFI.
+wdt: boot_seq=1
+wdt: bootvol emit src=0 lvl=127 host_cur=0 avrcp=127                                                                                   
+ reason = deliberate reset (watchdog_reboot -- panic recorder or a flash/BOOTSEL request)
+wdt: loop-trace = none (cold boot or ctr s=0000000010 u=0000011037 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+SRAM not preserved)
+st7789: backlight PWM slice=9 chan=0 hz=200 div=12 period=62500
+st7789: requested 75000000 Hz, actual 75000000 Hz
+st7789_init OK (SPI1, DC=32 CS=29 SCK=30 MOSI=31 RST=33 BL=34, 75000000 Hz)
+st7789_init_and_fill OK -- panel out of reset, backlight on
+pl_ui_create OK (heap arena 235008 bytes)
+ui: panel art666=1
+pl_link_input_init OK
+pl_media_keys_init OK
+pl_volume_init OK
+ESP32 HCI transport init OK (uart1 3000000 baud, H4, boot wait 250 ms)
+persist: no PL:S:0 display-settings record -- using core defaults
+persist: no PL:S:1 cushion-policy record -- using default (Low)
+persist: no PL:S:2 abr floor record -- using default
+persist: no PL:S:4 np settings record -- using default
+persist: no PL:S:6 np view percent record -- using default
+persist: no PL:S:7 np level meter record -- using default
+persist: no PL:S:8 np status bar record -- using default
+persist: no PL:S:5 brightness record -- using default
+persist: marker present but no device records -- valid store, no device yet
+persist: loaded PL:S:3 preset_next_id=4
+persist: no preset records
+BTSTACK: l2cap.c.4996: L2CAP_REGISTER_SERVICE psm 0x19 mtu 1017
+BTSTACK: l2cap.c.4996: L2CAP_REGISTER_SERVICE psm 0x17 mtu 65535
+BTSTACK: l2cap.c.4996: L2CAP_REGISTER_SERVICE psm 0x1 mtu 65535
+BTSTACK: rfcomm.c.2548: register channel #1 mtu 65535 flow_control 0 credits 10
+BTSTACK: l2cap.c.4996: L2CAP_REGISTER_SERVICE psm 0x3 mtu 65535
+sdp: registered HFP AG status=0x00 len=92/200
+sdp: registered A2DP source status=0x00 len=147/150
+sdp: registered AVRCP target status=0x00 len=107/200
+sdp: registered AVRCP controller status=0x00 len=114/200
+sdp: registered Device ID status=0x00 len=64/100
+a2dp: init OK, 4 codec row(s) registered
+BT: scan mode connectable=1 discoverable=0
+BT: powering on HCI (async -- BTSTACK_EVENT_STATE/HCI_STATE_WORKING follows)
+BTSTACK: hci.c.5546: hci_power_control: 1, current mode 0
+BTSTACK: hci.c.8159: BTSTACK_EVENT_STATE 1
+pl_a2dp_launch_core1 OK -- LDAC encoder running on core1
+wdt: arming hardware watchdog timeout_ms=2000 pause_on_debug=1 observe_only=1
+usb-np: ready boot_id=8390f621
+BTSTACK: hci.c.2984: Manufacturer: 0x0060
+BT: HCI Read Local Version Information, raw bytes: 00 08 0e 03 08 60 00 0e 03
+BT: decoded -- status=0x00 hci_version=0x08 hci_revision=0x030e lmp_version=0x08 manufacturer=0x0060 lmp_subversion=0x030e
+voice: mic gain 1000/1000
+ui: tier=Active np=none lease=0
+ui: backlight=1000
+BTSTACK: hci.c.2832: local name: UNNAMED_BLUETOOTH_DEVICE
+BTSTACK: hci.c.2794: Command 0x00 supported 2/6
+BTSTACK: hci.c.2794: Command 0x01 supported 10/4
+BTSTACK: hci.c.2794: Command 0x02 supported 14/7
+BTSTACK: hci.c.2794: Command 0x03 supported 18/3
+BTSTACK: hci.c.2794: Command 0x04 supported 20/4
+BTSTACK: hci.c.2794: Command 0x05 supported 22/2
+BTSTACK: hci.c.2794: Command 0x06 supported 24/6
+BTSTACK: hci.c.2794: Command 0x07 supported 27/5
+BTSTACK: hci.c.2794: Command 0x08 supported 32/1
+BTSTACK: hci.c.2794: Command 0x09 supported 32/3
+BTSTACK: hci.c.2794: Command 0x0a supported 32/6
+BTSTACK: hci.c.2794: Command 0x0b supported 34/0
+BTSTACK: hci.c.2794: Command 0x0c supported 35/1
+BTSTACK: hci.c.2794: Command 0x0d supported 35/3
+BTSTACK: hci.c.2799: Local supported commands summary 00003fff
+BTSTACK: hci.c.2928: Local Address, Status: 0x00: Addr: 7C:D5:44:B7:2A:DE
+BTSTACK: hci.c.2847: hci_read_buffer_size: ACL size module 1021 -> used 1021, count 8 / SCO size 255, count 3
+BT: ACL buffer size 1021 bytes x 9 packets (SCO 255 x 4)
+BTSTACK: hci.c.2961: ACL Packet types ff1e
+BTSTACK: hci.c.1412: Features bit 12 is not set, removing packet types 0x0002
+BTSTACK: hci.c.2965: SCO Packet types 03fd - eSCO 1
+BTSTACK: hci.c.2968: BR/EDR support 1, LE support 0
+BT: page timeout 0x2000 written, status=0x00
+BTSTACK: hci.c.1866: hci_init_done -> HCI_STATE_WORKING
+BTSTACK: hci.c.8159: BTSTACK_EVENT_STATE 2
+BT: HCI_STATE_WORKING -- radio up
+BT: local BD_ADDR 7C:D5:44:B7:2A:DE
+BT: starting GAP inquiry (10.24s)
+BTSTACK: hci.c.2984: Manufacturer: 0x0060
+BT: HCI Read Local Version Information, raw bytes: 00 08 0e 03 08 60 00 0e 03
+BT: decoded -- status=0x00 hci_version=0x08 hci_revision=0x030e lmp_version=0x08 manufacturer=0x0060 lmp_subversion=0x030e
+ui: blit1 y=0 h=240 bytes=230400
+ui: art666 y=0 h=240 compose=23008us blit=30407us frame=30417us rows=240 skipped=0
+frame 1: render=25039us blit=30626us total=57323us
+usb-pump: packets=0 log_drops=0 report_dt_us=0
+usb-pump-race: pump_ticks_run=1903 pump_ticks_skipped=0 sof_isr=634
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=0
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=0
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=-2147483648
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=72 uart_tx_bytes=627 uart_rx_bytes=518 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 maxdrn c=00000626 s=00000000 z=00000000 bd=0000006656 bp=0000010536 dr=0000022770                                                
+_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dplpf ph=log p50=0000050 p95=0000100 p99=0000200 mx=00000180 n=0000000625                                                       
+: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=24 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_mctr s=0000000011 u=0000012047 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+s=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=58 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+avrcp: volume SET dropped, no AVRCP connection, level=127
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+heap: arena=235008 used=164532 peak=166644 nonfb_peak=13044 fails=0
+frame 61: render=0us blit=0us total=0us
+usb-pump: packets=0 log_drops=0 report_dt_us=1010517
+usb-pump-race: pump_ticks_run=2910 pump_ticks_skipped=4 sof_isr=1645
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=7546
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010517
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+usb-pump-logring: backlog_hwm=8150
+frame 601: render=876us blit=44us total=1358us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-pump: packets=0 log_drops=22770 report_dt_us=1010124
+usb-pump-race: pump_ticks_run=11959 pump_ticks_skipped=34 sof_isr=10724
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010124
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=776 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=97 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+BT: inquiry complete
+ui: art666 y=0 h=24 compose=2565us blit=3837us frame=3848us rows=24 skipped=0
+usb-np: put ok/rej=7/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=135
+frame 661: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1007339
+usb-pump-race: pump_ticks_run=12964 pump_ticks_skipped=36 sof_isr=1173drn c=00000689 s=00000000 z=00000000 bd=0000011123 bp=0000013241 dr=0000022770                                                
+1
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000267 n=0000000688                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000012 u=0000013055 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1007339
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 721: render=891us blit=41us total=1392us
+usb-np: put ok/rej=8/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=140
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1010230
+usb-pump-race: pump_ticks_run=13971 pump_ticks_skipped=40 sof_isr=1274drn c=00000752 s=00000000 z=00000000 bd=0000013733 bp=0000015851 dr=0000022770                                                
+1
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tel p50=0000200 p95=0000500 p99=0000500 mx=00000412 n=0000000752                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000013 u=0000014065 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010230
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=95 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 781: render=871us blit=46us total=1399us
+usb-np: put ok/rej=9/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=144
+
+@@ scene home_boot
+
+@@ RBENCH 15
+debug-remote: RBENCH 15
+rb: n=1 b=1 r=18235 rows=240 rc=1 c666=23386 b666=30395 r666=240 blit=30468 tier=0 a666=1 t=Pico_Link
+rb: n=2 b=1 r=18426 rows=240 rc=1 c666=23274 b666=30225 r666=240 blit=30297 tier=0 a666=1 t=Pico_Link
+rb: n=3 b=1 r=18200 rows=240 rc=1 c666=23036 b666=30466 r666=240 blit=30536 tier=0 a666=1 t=Pico_Link
+rb: n=4 b=1 r=18219 rows=240 rc=1 c666=23048 b666=30362 r666=240 blit=30429 tier=0 a666=1 t=Pico_Link
+rb: n=5 b=1 r=18257 rows=240 rc=1 c666=22744 b666=30532 r666=240 blit=30601 tier=0 a666=1 t=Pico_Link
+rb: n=6 b=1 r=18325 rows=240 rc=1 c666=22985 b666=30380 r666=240 blit=30451 tier=0 a666=1 t=Pico_Link
+rb: n=7 b=1 r=18509 rows=240 rc=1 c666=22967 b666=30364 r666=240 blit=30435 tier=0 a666=1 t=Pico_Link
+rb: n=8 b=1 r=18463 rows=240 rc=1 c666=22979 b666=30344 r666=240 blit=30415 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+rb: n=9 b=1 r=18476 rows=240 rc=1 c666=22878 b666=30349 r666=240 blit=30420 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_ddrn c=00000796 s=00000000 z=00000000 bd=0000017192 bp=0000019413 dr=0000022770                                                
+rops=22770 report_dt_us=1024124
+usb-pump-race: pump_ticks_run=14993 pump_ticks_skipped=42 sof_isr=13765
+usb-sof-2ap: sof_strealpf ph=eqm p50=0000050 p95=0000050 p99=0000100 mx=00000209 n=0000001592                                                       
+ming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-lctr s=0000000014 u=0000015089 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+oss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1024124
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=10 b=1 r=18575 rows=240 rc=1 c666=23225 b666=30415 r666=240 blit=30497 tier=0 a666=1 t=Pico_Link
+rb: n=11 b=1 r=18534 rows=240 rc=1 c666=23306 b666=30209 r666=240 blit=30292 tier=0 a666=1 t=Pico_Link
+rb: n=12 b=1 r=18393 rows=240 rc=1 c666=23104 b666=30207 r666=240 blit=30344 tier=0 a666=1 t=Pico_Link
+rb: n=13 b=1 r=18519 rows=240 rc=1 c666=23354 b666=30348 r666=240 blit=30419 tier=0 a666=1 t=Pico_Link
+rb: n=14 b=1 r=18393 rows=240 rc=1 c666=23265 b666=30307 r666=240 blit=30377 tier=0 a666=1 t=Pico_Link
+rb: n=15 b=1 r=18477 rows=240 rc=1 c666=22980 b666=30206 r666=240 blit=30277 tier=0 a666=1 t=Pico_Link
+usb-np: put ok/rej=10/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=149
+frame 841: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1006407
+usb-pump-race: pump_ticks_run=15998 pump_ticks_skipped=43 sof_isr=1477drn c=00000847 s=00000000 z=00000000 bd=0000020524 bp=0000022642 dr=0000022770                                                
+2
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=slp p50=0020000 p95=0020000 p99=0020000 mx=00015690 n=0000000846                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000015 u=0000016095 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1006407
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=95 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=11/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=154
+frame 901: render=855us blit=42us total=1580us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009783
+usb-pump-race: pump_ticks_run=17006 pump_ticks_skipped=45 sof_isr=1578drn c=00000910 s=00000000 z=00000000 bd=0000023135 bp=0000025253 dr=0000022770                                                
+2
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tot p50=0020000 p95=0020000 p99=0050000 mx=00110285 n=0000000909                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000016 u=0000017105 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009783
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=12/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=159
+frame 961: render=812us blit=43us total=1556us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008984
+usb-pump-race: pump_ticks_run=18012 pump_ticks_skipped=48 sof_isr=1679drn c=00000973 s=00000000 z=00000000 bd=0000025746 bp=0000027864 dr=0000022770                                                
+1
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=in p50=0000050 p95=0000050 p99=0000050 mx=00000038 n=0000000973                                                        
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000017 u=0000018114 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008984
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_conn
+@@ NAV Y
+ectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+debug-remote: NAV Y -> injected
+ui: art666 y=0 h=240 compose=26398us blit=33832us frame=33842us rows=240 skipped=0
+usb-np: put ok/rej=13/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=163
+frame 1021: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009566
+usb-pump-race: pump_ticks_run=19019 pump_ticks_skipped=50 sof_isr=1780drn c=00001034 s=00000000 z=00000000 bd=0000028469 bp=0000030587 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=dbg p50=0000050 p95=0000050 p99=0000050 mx=00000403 n=0000001034                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000018 u=0000019124 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009566
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=14/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=167
+frame 1081: render=694us blit=41us total=1170us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009609
+usb-pump-race: pump_ticks_run=20025 pump_ticks_skipped=54 sof_isr=1881drn c=00001097 s=00000000 z=00000000 bd=0000031081 bp=0000033199 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=btd p50=0000050 p95=0000050 p99=0000050 mx=00000072 n=0000001097                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000019 u=0000020133 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009609
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=15/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=171
+frame 1141: render=738us blit=58us total=1268us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009202
+usb-pump-race: pump_ticks_run=21031 pump_ticks_skipped=57 sof_isr=1981drn c=00001160 s=00000000 z=00000000 bd=0000033693 bp=0000035811 dr=0000022770                                                
+9
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tick p50=0000200 p95=0000500 p99=0000500 mx=00000418 n=0000001160                                                      
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000020 u=0000021142 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009202
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=16/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=176
+frame 1201: render=654us blit=41us total=1268us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008810
+usb-pump-race: pump_ticks_run=22038 pump_ticks_skipped=59 sof_isr=2082drn c=00001223 s=00000000 z=00000000 bd=0000036305 bp=0000038423 dr=0000022770                                                
+8
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=rend p50=0001000 p95=0002000 p99=0020000 mx=00079026 n=0000000889                                                      
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000021 u=0000022151 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008810
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active
+@@ scene menu
+
+@@ RBENCH 15
+_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+debug-remote: RBENCH 15
+rb: n=16 b=1 r=14767 rows=240 rc=1 c666=26558 b666=34029 r666=240 blit=34101 tier=0 a666=1 t=Pico_Link
+rb: n=17 b=1 r=14891 rows=240 rc=1 c666=26333 b666=33648 r666=240 blit=33717 tier=0 a666=1 t=Pico_Link
+rb: n=18 b=1 r=15054 rows=240 rc=1 c666=26590 b666=33926 r666=240 blit=33996 tier=0 a666=1 t=Pico_Link
+rb: n=19 b=1 r=14699 rows=240 rc=1 c666=26468 b666=33727 r666=240 blit=33796 tier=0 a666=1 t=Pico_Link
+rb: n=20 b=1 r=15040 rows=240 rc=1 c666=26169 b666=33729 r666=240 blit=33799 tier=0 a666=1 t=Pico_Link
+rb: n=21 b=1 r=14816 rows=240 rc=1 c666=26225 b666=33772 r666=240 blit=33843 tier=0 a666=1 t=Pico_Link
+rb: n=22 b=1 r=14799 rows=240 rc=1 c666=26457 b666=33866 r666=240 blit=33951 tier=0 a666=1 t=Pico_Link
+rb: n=23 b=1 r=14888 rows=240 rc=1 c666=26328 b666=33656 r666=240 blit=33727 tier=0 a666=1 t=Pico_Link
+rb: n=24 b=1 r=14552 rows=240 rc=1 c666=26269 b666=33904 r666=240 blit=33986 tier=0 a666=1 t=Pico_Link
+usb-np: put ok/rej=17/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=181
+rb: n=25 b=1 r=14835 rows=240 rc=1 c666=25912 b666=33745 r666=240 blit=33816 tier=0 a666=1 t=Pico_Link
+rb: n=26 b=1 r=14783 rows=240 rc=1 c666=26387 b666=33993 r666=240 blit=34101 tier=0 a666=1 t=Pico_Link
+rb: n=27 b=1 r=14709 rows=240 rc=1 c666=25948 b666=33980 r666=240 blit=34050 tier=0 a666=1 t=Pico_Link
+rb: n=28 b=1 r=14895 rows=240 rc=1 c666=26188 b666=33865 r666=240 blit=33935 tier=0 a666=1 t=Pico_Link
+rb: n=29 b=1 r=14944 rows=240 rc=1 c666=26204 b666=33789 r666=240 blit=33868 tier=0 a666=1 t=Pico_Link
+rb: n=30 b=1 r=14594 rows=240 rc=1 c666=26428 b666=33922 r666=240 blit=33990 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1002860
+usb-pump-race: pump_ticks_run=23040 pump_ticks_skipped=60 sof_isr=2183drn c=00001254 s=00000000 z=00000000 bd=0000040453 bp=0000042571 dr=0000022770                                                
+1
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=blit p50=0050000 p95=0050000 p99=0050000 mx=00034101 n=0000000036                                                      
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000022 u=0000023154 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1002860
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=95 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1261: render=0us blit=0us total=0us
+usb-np: put ok/rej=18/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=186
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009370
+usb-pump-race: pump_ticks_run=24046 pump_ticks_skipped=63 sof_isr=2284drn c=00001317 s=00000000 z=00000000 bd=0000043059 bp=0000045177 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=btp p50=0000050 p95=0000100 p99=0000100 mx=00000407 n=0000001317                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000023 u=0000024164 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009370
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1321: render=694us blit=41us total=1186us
+usb-np: put ok/rej=19/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=191
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008959
+usb-pump-race: pump_ticks_run=25049 pump_ticks_skipped=69 sof_isr=2384drn c=00001380 s=00000000 z=00000000 bd=0000045671 bp=0000047789 dr=0000022770                                                
+9
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=aud p50=0000050 p95=0000050 p99=0000100 mx=00000151 n=0000001380                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000024 u=0000025172 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008959
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1381: render=731us blit=39us total=1215us
+usb-np: put ok/rej=20/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=195
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+ui: art666 y=30 h=68 compose=11377us blit=12719us frame=12729us rows=68 skipped=0
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+frame 1441: render=0us blit=0us total=0us
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1001578
+usb-pump-race: pump_ticks_run=26050 pump_ticks_skipped=70 sof_isr=2485drn c=00001442 s=00000000 z=00000000 bd=0000048445 bp=0000050563 dr=0000022770                                                
+1
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=frm p50=0000050 p95=0000050 p99=0000200 mx=00000159 n=0000001442                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000025 u=0000026174 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1001578
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+ui: art666 y=64 h=68 compose=11468us blit=12705us frame=12715us rows=68 skipped=0
+usb-np: put ok/rej=21/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=200
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+frame 1501: render=0us blit=0us total=0us
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1001183
+usb-pump-race: pump_ticks_run=27049 pump_ticks_skipped=72 sof_isr=2585
+@@ NAV SELECT
+drn c=00001504 s=00000000 z=00000000 bd=0000051170 bp=0000053288 dr=0000022770                                                
+2
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=shr p50=0000050 p95=0000050 p99=0002000 mx=00001382 n=0000001503                                                       
+ctr s=0000000026 u=0000027175 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1001183
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+debug-remote: NAV SELECT -> injected
+ui: art666 y=0 h=240 compose=26794us blit=33082us frame=33092us rows=240 skipped=0
+usb-np: put ok/rej=22/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=205
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+heap: arena=235008 used=176332 peak=176508 nonfb_peak=22908 fails=0
+frame 1561: render=0us blit=0us total=0us
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1001351
+usb-pump-race: pump_ticks_run=28046 pump_ticks_skipped=76 sof_isr=2685drn c=00001564 s=00000000 z=00000001 bd=0000053967 bp=0000056085 dr=0000022770                                                
+3
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=log p50=0000050 p95=0000200 p99=0000200 mx=00000246 n=0000001563                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000027 u=0000028177 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1001351
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=23/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=210
+frame 1621: render=808us blit=44us total=1286us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+heap: arena=235008 used=176332 peak=178404 nonfb_peak=24804 fails=0
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009624
+usb-pump-race: pump_ticks_run=29054 pump_ticks_skipped=78 sof_isr=2786drn c=00001627 s=00000000 z=00000001 bd=0000056648 bp=0000058766 dr=0000022770                                                
+3
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000267 n=0000001626                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000028 u=0000029186 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009624
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=24/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=215
+frame 1681: render=628us blit=42us total=1122us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008977
+usb-pump-race: pump_ticks_run=30063 pump_ticks_skipped=78 sof_isr=2887drn c=00001690 s=00000000 z=00000001 bd=0000059260 bp=0000061378 dr=0000022770                                                
+2
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tel p50=0000200 p95=0000500 p99=0000500 mx=00000412 n=0000001690                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000029 u=0000030195 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008977
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1741: render=609us blit=36us total=1115us
+usb-np: put ok/rej=25/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=220
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008594
+usb-pump-race: pump_ticks_run=31071 pump_ticks_skipped=79 sof_isr=2988
+@@ scene settings
+
+@@ RBENCH 15
+drn c=00001753 s=00000000 z=00000001 bd=0000061872 bp=0000063990 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=eqm p50=0000050 p95=0000050 p99=0000100 mx=00000209 n=0000003506                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000030 u=0000031204 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008594
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+debug-remote: RBENCH 15
+rb: n=31 b=1 r=22094 rows=240 rc=1 c666=26410 b666=33136 r666=240 blit=33210 tier=0 a666=1 t=Settings
+rb: n=32 b=1 r=22511 rows=240 rc=1 c666=26777 b666=32928 r666=240 blit=32997 tier=0 a666=1 t=Settings
+rb: n=33 b=1 r=22346 rows=240 rc=1 c666=26301 b666=33052 r666=240 blit=33123 tier=0 a666=1 t=Settings
+rb: n=34 b=1 r=22444 rows=240 rc=1 c666=26394 b666=33115 r666=240 blit=33187 tier=0 a666=1 t=Settings
+rb: n=35 b=1 r=22479 rows=240 rc=1 c666=26661 b666=32895 r666=240 blit=32968 tier=0 a666=1 t=Settings
+rb: n=36 b=1 r=22383 rows=240 rc=1 c666=26549 b666=33055 r666=240 blit=33137 tier=0 a666=1 t=Settings
+rb: n=37 b=1 r=22224 rows=240 rc=1 c666=26675 b666=33274 r666=240 blit=33345 tier=0 a666=1 t=Settings
+rb: n=38 b=1 r=22301 rows=240 rc=1 c666=26339 b666=32883 r666=240 blit=32984 tier=0 a666=1 t=Settings
+rb: n=39 b=1 r=22469 rows=240 rc=1 c666=26680 b666=33241 r666=240 blit=33312 tier=0 a666=1 t=Settings
+rb: n=40 b=1 r=22215 rows=240 rc=1 c666=26580 b666=33096 r666=240 blit=33188 tier=0 a666=1 t=Settings
+rb: n=41 b=1 r=22557 rows=240 rc=1 c666=26476 b666=32901 r666=240 blit=32970 tier=0 a666=1 t=Settings
+rb: n=42 b=1 r=22456 rows=240 rc=1 c666=26763 b666=32893 r666=240 blit=32966 tier=0 a666=1 t=Settings
+rb: n=43 b=1 r=22349 rows=240 rc=1 c666=26560 b666=33213 r666=240 blit=33298 tier=0 a666=1 t=Settings
+rb: n=44 b=1 r=22260 rows=240 rc=1 c666=26944 b666=32977 r666=240 blit=33048 tier=0 a666=1 t=Settings
+rb: n=45 b=1 r=22367 rows=240 rc=1 c666=26302 b666=32940 r666=240 blit=33010 tier=0 a666=1 t=Settings
+usb-np: put ok/rej=26/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=224
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1007854
+usb-pump-race: pump_ticks_run=32078 pump_ticks_skipped=79 sof_isr=3088drn c=00001778 s=00000000 z=00000001 bd=0000066005 bp=0000068123 dr=0000022770                                                
+8
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=slp p50=0020000 p95=0020000 p99=0020000 mx=00015690 n=0000001777                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000031 u=0000032212 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1007854
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=89 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1801: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-np: put ok/rej=27/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=229
+usb-pump: packetsdrn c=00001841 s=00000000 z=00000001 bd=0000068500 bp=0000070729 dr=0000022770                                                
+=0 log_drops=22770 report_dt_us=1009765
+usb-pump-race: pump_ticks_run=33085 pump_ticks_skipped=82 sof_isr=31898
+usb-sof-2ap: slpf ph=tot p50=0020000 p95=0020000 p99=0100000 mx=00110285 n=0000001840                                                       
+of_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usctr s=0000000032 u=0000033221 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+b-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009765
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1861: render=655us blit=40us total=1323us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-np: put ok/rej=28/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=233
+usb-pump: packetsdrn c=00001904 s=00000000 z=00000001 bd=0000071112 bp=0000073341 dr=0000022770                                                
+=0 log_drops=22770 report_dt_us=1008739
+usb-pump-race: pump_ticks_run=34094 pump_ticks_skipped=82 sof_isr=32907
+usb-sof-2ap: slpf ph=in p50=0000050 p95=0000050 p99=0000050 mx=00000049 n=0000001904                                                        
+of_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usctr s=0000000033 u=0000034230 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+b-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008739
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 1921: render=637us blit=40us total=1308us
+
+@@ NAV BACK
+debug-remote: NAV BACK -> injected
+ui: art666 y=0 h=240 compose=26114us blit=33748us frame=33759us rows=240 skipped=0
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009751
+usb-pump-race: pump_ticks_run=35103 pump_ticks_skipped=83 sof_isr=3391drn c=00001965 s=00000000 z=00000001 bd=0000073844 bp=0000075962 dr=0000022770                                                
+7
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=dbg p50=0000050 p95=0000050 p99=0000050 mx=00000603 n=0000001965                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000034 u=0000035240 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009751
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=29/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=238
+frame 1981: render=0us blit=0us total=0us
+
+@@ NAV BACK
+debug-remote: NAV BACK -> injected
+ui: art666 y=0 h=240 compose=23063us blit=30484us frame=30495us rows=240 skipped=0
+
+@@ NAV SELECT
+debug-remote: NAV SELECT -> injected
+ui: art666 y=0 h=240 compose=27028us blit=34907us frame=34916us rows=240 skipped=0
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1013572
+usb-pump-race: pump_ticks_run=36115 pump_ticks_skipped=84 sof_isr=3493drn c=00002024 s=00000000 z=00000001 bd=0000076692 bp=0000078810 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=btd p50=0000050 p95=0000050 p99=0000050 mx=00000136 n=0000002024                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000035 u=0000036253 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1013572
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=30/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=243
+frame 2041: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009527
+usb-pump-race: pump_ticks_run=37124 pump_ticks_skipped=85 sof_isr=3594drn c=00002087 s=00000000 z=00000001 bd=0000079298 bp=0000081416 dr=0000022770                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tick p50=0000200 p95=0000500 p99=0000500 mx=00000418 n=0000002087                                                      
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000036 u=0000037263 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009527
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=31/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=248
+frame 2101: render=694us blit=36us total=1335us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: drn c=00002150 s=00000000 z=00000001 bd=0000081910 bp=0000084028 dr=0000022770                                                
+packets=0 log_drops=22770 report_dt_us=1008480
+usb-pump-race: pump_ticks_run=38127 pump_ticks_skipped=90 sof_isr=36948
+usb-soflpf ph=rend p50=0001000 p95=0002000 p99=0050000 mx=00079026 n=0000001418                                                      
+-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packetctr s=0000000037 u=0000038271 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+s=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008480
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2161: render=542us blit=33us total=1226us
+usb-np: put ok/rej=32/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=253
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008897
+usb-pump-race: pump_ticks_run=39130 pump_ticks_skipped=96 sof_isr=3795drn c=00002213 s=00000000 z=00000001 bd=0000084522 bp=0000086640 dr=0000022770                                                
+7
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=blit p50=0050000 p95=0050000 p99=0050000 mx=00035082 n=0000000057                                                      
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrctr s=0000000038 u=0000039280 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008897
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2221: render=584us blit=34us total=1220us
+usb-np: put ok/rej=33/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=258
+
+@@ scene headphones
+
+@@ RBENCH 15
+debug-remote: RBENCH 15
+rb: n=46 b=1 r=14897 rows=240 rc=1 c666=26662 b666=34486 r666=240 blit=34558 tier=0 a666=1 t=Headphones
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+rb: n=47 b=1 r=14886 rows=240 rc=1 c666=26821 b666=34858 r666=240 blit=34928 tier=0 a666=1 t=Headphones
+usb-pump: packets=0 logdrn c=00002273 s=00000000 z=00000001 bd=0000087264 bp=0000089488 dr=0000022770                                                
+_drops=22770 report_dt_us=1044763
+usb-pump-race: pump_ticks_run=40170 pump_ticks_skipped=101 sof_isr=39002
+usb-sof-2ap: sof_stlpf ph=btp p50=0000050 p95=0000100 p99=0000100 mx=00000407 n=0000002273                                                       
+reaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pumctr s=0000000039 u=0000040325 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+p-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1044763
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=48 b=1 r=14941 rows=240 rc=1 c666=26750 b666=34474 r666=240 blit=34546 tier=0 a666=1 t=Headphones
+rb: n=49 b=1 r=15138 rows=240 rc=1 c666=27292 b666=34859 r666=240 blit=34928 tier=0 a666=1 t=Headphones
+rb: n=50 b=1 r=14730 rows=240 rc=1 c666=26762 b666=34663 r666=240 blit=34729 tier=0 a666=1 t=Headphones
+rb: n=51 b=1 r=14965 rows=240 rc=1 c666=26791 b666=34741 r666=240 blit=34811 tier=0 a666=1 t=Headphones
+rb: n=52 b=1 r=14958 rows=240 rc=1 c666=27239 b666=34613 r666=240 blit=34682 tier=0 a666=1 t=Headphones
+rb: n=53 b=1 r=14995 rows=240 rc=1 c666=27013 b666=34763 r666=240 blit=34831 tier=0 a666=1 t=Headphones
+rb: n=54 b=1 r=14907 rows=240 rc=1 c666=26809 b666=34663 r666=240 blit=34739 tier=0 a666=1 t=Headphones
+rb: n=55 b=1 r=14832 rows=240 rc=1 c666=26950 b666=34757 r666=240 blit=34861 tier=0 a666=1 t=Headphones
+frame 2281: render=14832us blit=34861us total=50478us
+usb-np: put ok/rej=34/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=263
+rb: n=56 b=1 r=14847 rows=240 rc=1 c666=27047 b666=34424 r666=240 blit=34532 tier=0 a666=1 t=Headphones
+rb: n=57 b=1 r=14926 rows=240 rc=1 c666=27355 b666=34824 r666=240 blit=34894 tier=0 a666=1 t=Headphones
+rb: n=58 b=1 r=14893 rows=240 rc=1 c666=26642 b666=34515 r666=240 blit=34584 tier=0 a666=1 t=Headphones
+rb: n=59 b=1 r=15026 rows=240 rc=1 c666=26880 b666=34835 r666=240 blit=34946 tier=0 a666=1 t=Headphones
+rb: n=60 b=1 r=14996 rows=240 rc=1 c666=27093 b666=34413 r666=240 blit=34515 tier=0 a666=1 t=Headphones
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1014225
+usb-pump-race: pump_ticks_run=41181 pump_ticks_skipped=104 sof_isr=400drn c=00002309 s=00000000 z=00000001 bd=0000091353 bp=0000093472 dr=0000022770                                                
+16
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=aud p50=0000050 p95=0000050 p99=0000100 mx=00000151 n=0000002309                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000040 u=0000041339 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1014225
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=35/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=268
+frame 2341: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009271
+usb-pump-race: pump_ticks_run=42189 pump_ticks_skipped=105 sof_isr=410drn c=00002372 s=00000000 z=00000001 bd=0000093960 bp=0000096079 dr=0000022770                                                
+25
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=frm p50=0000050 p95=0000050 p99=0000200 mx=00000212 n=0000002372                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000041 u=0000042349 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009271
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2401: render=611us blit=32us total=1213us
+usb-np: put ok/rej=36/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=273
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008973
+usb-pump-race: pump_ticks_run=43193 pump_ticks_skipped=110 sof_isr=420drn c=00002435 s=00000000 z=00000001 bd=0000096573 bp=0000098692 dr=0000022770                                                
+34
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=shr p50=0000050 p95=0000050 p99=0002000 mx=00001455 n=0000002434                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000042 u=0000043358 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008973
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2461: render=537us blit=36us total=1176us
+
+@@ NAV BACK
+debug-remote: NAV BACK -> injected
+ui: art666 y=0 h=240 compose=23694us blit=30236us frame=30247us rows=240 skipped=0
+usb-np: put ok/rej=37/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=277
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009609
+usb-pump-race: pump_ticks_run=44198 pump_ticks_skipped=115 sof_isr=430drn c=00002496 s=00000000 z=00000001 bd=0000099306 bp=0000101425 dr=0000022770                                                
+44
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=log p50=0000050 p95=0000200 p99=0000200 mx=00000248 n=0000002495                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000043 u=0000044367 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009609
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2521: render=0us blit=0us total=0us
+usb-np: put ok/rej=38/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=282
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1010044
+usb-pump-race: pump_ticks_run=45206 pump_ticks_skipped=117 sof_isr=440drn c=00002559 s=00000000 z=00000001 bd=0000101913 bp=0000104032 dr=0000022770                                                
+54
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000283 n=0000002558                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000044 u=0000045377 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010044
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2581: render=880us blit=43us total=1532us
+usb-np: put ok/rej=39/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=287
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008682
+usb-pump-race: pump_ticks_run=46213 pump_ticks_skipped=119 sof_isr=450drn c=00002622 s=00000000 z=00000001 bd=0000104526 bp=0000106645 dr=0000022770                                                
+63
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=tel p50=0000200 p95=0000500 p99=0000500 mx=00000412 n=0000002622                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000045 u=0000046386 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008682
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2641: render=879us blit=45us total=1561us
+usb-np: put ok/rej=40/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=292
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009252
+usb-pump-race: pump_ticks_run=47220 pump_ticks_skipped=121 sof_isr=460drn c=00002685 s=00000000 z=00000001 bd=0000107139 bp=0000109258 dr=0000022770                                                
+72
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=eqm p50=0000050 p95=0000050 p99=0000050 mx=00000209 n=0000005370                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000046 u=0000047395 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009252
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2701: render=886us blit=46us total=1581us
+
+@@ scene home
+
+@@ RBENCH 15
+debug-remote: RBENCH 15
+rb: n=61 b=1 r=18293 rows=240 rc=1 c666=22709 b666=30463 r666=240 blit=30534 tier=0 a666=1 t=Pico_Link
+rb: n=62 b=1 r=18811 rows=240 rc=1 c666=22742 b666=30381 r666=240 blit=30450 tier=0 a666=1 t=Pico_Link
+rb: n=63 b=1 r=18051 rows=240 rc=1 c666=22744 b666=30500 r666=240 blit=30572 tier=0 a666=1 t=Pico_Link
+rb: n=64 b=1 r=18647 rows=240 rc=1 c666=22805 b666=30390 r666=240 blit=30518 tier=0 a666=1 t=Pico_Link
+rb: n=65 b=1 r=18271 rows=240 rc=1 c666=22804 b666=30358 r666=240 blit=30428 tier=0 a666=1 t=Pico_Link
+rb: n=66 b=1 r=18476 rows=240 rc=1 c666=22906 b666=30260 r666=240 blit=30472 tier=0 a666=1 t=Pico_Link
+usb-np: put ok/rej=41/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=296
+rb: n=67 b=1 r=18278 rows=240 rc=1 c666=22789 b666=30262 r666=240 blit=30334 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+total=0 bytes
+rb: n=68 b=1 r=18510 rows=240 rc=1 c666=23264 b666=30540 r666=240 blit=30611 tier=0 a666=1 t=Pico_Link
+usb-pump:drn c=00002730 s=00000000 z=00000001 bd=0000110490 bp=0000112728 dr=0000022770                                                
+ packets=0 log_drops=22770 report_dt_us=1006992
+usb-pump-race: pump_ticks_run=48225 pump_ticks_skipped=123 sof_isr=47079
+usb-slpf ph=slp p50=0020000 p95=0020000 p99=0020000 mx=00015690 n=0000002729                                                       
+of-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packctr s=0000000047 u=0000048402 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1006992
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=95 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=69 b=1 r=18510 rows=240 rc=1 c666=22837 b666=30487 r666=240 blit=30560 tier=0 a666=1 t=Pico_Link
+rb: n=70 b=1 r=18541 rows=240 rc=1 c666=23010 b666=30478 r666=240 blit=30548 tier=0 a666=1 t=Pico_Link
+rb: n=71 b=1 r=18463 rows=240 rc=1 c666=22635 b666=30224 r666=240 blit=30295 tier=0 a666=1 t=Pico_Link
+rb: n=72 b=1 r=18468 rows=240 rc=1 c666=23092 b666=30531 r666=240 blit=30607 tier=0 a666=1 t=Pico_Link
+rb: n=73 b=1 r=18458 rows=240 rc=1 c666=22713 b666=30230 r666=240 blit=30301 tier=0 a666=1 t=Pico_Link
+rb: n=74 b=1 r=18436 rows=240 rc=1 c666=23096 b666=30259 r666=240 blit=30329 tier=0 a666=1 t=Pico_Link
+rb: n=75 b=1 r=18847 rows=240 rc=1 c666=22794 b666=30338 r666=240 blit=30408 tier=0 a666=1 t=Pico_Link
+frame 2761: render=0us blit=0us total=0us
+usb-np: put ok/rej=42/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=300
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008933
+usb-pump-race: pump_ticks_run=49233 pump_ticks_skipped=124 sof_isr=480drn c=00002779 s=00000000 z=00000001 bd=0000113944 bp=0000116063 dr=0000022770                                                
+88
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=tot p50=0020000 p95=0020000 p99=0100000 mx=00110285 n=0000002778                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000048 u=0000049411 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008933
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2821: render=851us blit=42us total=1375us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-np: put ok/rej=43/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=305
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1010041
+usb-pump-race: pump_ticks_run=50241 pump_ticks_skipped=126 sof_isr=490drn c=00002842 s=00000000 z=00000001 bd=0000116557 bp=0000118676 dr=0000022770                                                
+98
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=in p50=0000050 p95=0000050 p99=0000050 mx=00000083 n=0000002842                                                        
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000049 u=0000050421 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010041
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2881: render=878us blit=44us total=1352us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-np: put ok/rej=44/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=309
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1008629
+usb-pump-race: pump_ticks_run=51248 pump_ticks_skipped=128 sof_isr=501drn c=00002905 s=00000000 z=00000001 bd=0000119170 bp=0000121289 dr=0000022770                                                
+07
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=dbg p50=0000050 p95=0000050 p99=0000050 mx=00000603 n=0000002905                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000050 u=0000051430 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008629
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=5
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 2941: render=893us blit=44us total=1389us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=100038b9 b0=00001869 pc1=1000eeaf b1=00000342 pc2=1000e625 b2=00000100                                                
+usb-pump: packets=0 log_drops=22770 report_dt_us=1009018
+usb-pump-race: pump_ticks_run=52254 pump_ticks_skipped=131 sof_isr=511drn c=00002968 s=00000000 z=00000001 bd=0000121672 bp=0000123791 dr=0000022770                                                
+16
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_slpf ph=btd p50=0000050 p95=0000050 p99=0000050 mx=00000136 n=0000002968                                                       
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8186
+a2dp: codec=none bitctr s=0000000051 u=0000052439 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009018
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=4
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=78 uart_tx_bytes=627 uart_rx_bytes=780 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=26 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-np: put ok/rej=45/0 chunk ok/rej/drop=113/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=314
+frame 3001: render=903us blit=41us total=1417us

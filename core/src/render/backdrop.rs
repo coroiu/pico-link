@@ -182,9 +182,27 @@ fn field565(q: [u32; 3], key: u16, threshold: u8) -> u16 {
     unkey(((quantise11(r, 5, threshold) << 11) | (quantise11(g, 6, threshold) << 5) | quantise11(b, 5, threshold)) as u16)
 }
 
+/// The 565 bits of `c`. With `sram-compose` written out by hand: the library's
+/// `RawU16::from` is a generic instance that lands in flash, and this runs on
+/// core 1 (bead `pico-link-naq0`). A macro so the other build keeps its exact code.
+macro_rules! raw565 {
+    ($c:expr) => {{
+        #[cfg(feature = "sram-compose")]
+        let raw = {
+            use embedded_graphics::pixelcolor::RgbColor;
+            let c: Rgb565 = $c;
+            (u16::from(c.r()) << 11) | (u16::from(c.g()) << 5) | u16::from(c.b())
+        };
+        #[cfg(not(feature = "sram-compose"))]
+        let raw = RawU16::from($c).into_inner();
+        raw
+    }};
+}
+
 #[inline]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
 pub(super) fn flat565(flat: Rgb565, key: u16) -> u16 {
-    let raw = RawU16::from(flat).into_inner();
+    let raw = raw565!(flat);
     Lift::from_key(key).map_or(unkey(raw), |l| l.over(raw))
 }
 
@@ -232,6 +250,7 @@ fn fill_run(run: &mut [u16], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u3
 /// [`GroundRef::resolve666`] over a run of pixels, one threshold pair each
 /// (only the 6-bit one is used). Not inlined, for the registers.
 #[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
 fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3]) {
     let [dr, dg, db] = *step;
     for ((&key, o), &[_, t]) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds) {
@@ -256,6 +275,7 @@ fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, m
 /// makes of a run that is all [`KEY_FIELD`], without reading the UI layer.
 /// Not inlined, for the registers; the body has no branch.
 #[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
 fn bare_run666(out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], [dr, dg, db]: [u32; 3]) {
     for (o, &[_, t]) in out.chunks_exact_mut(3).zip(thresholds) {
         o[0] = (((r + t) >> 16) & 0xFC) as u8;
@@ -279,6 +299,7 @@ impl GroundRef<'_> {
     /// [`Self::resolve666`] for columns whose `out` has NOT been expanded
     /// from `ui` yet: every pixel of `x0..x1` is written. Runs that are all
     /// bare field skip the expand pass; the others expand the run first.
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn resolve666_fresh(self, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
         match self {
             Self::Flat(_) => {
@@ -323,10 +344,11 @@ impl GroundRef<'_> {
 
     /// The bare ground at (`x`, `y`) at 11-bit precision. A flat colour sits
     /// on the 565 grid, so quantising it back changes nothing.
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn q11_at(self, x: u32, y: u32) -> [u32; 3] {
         match self {
             Self::Flat(flat) => {
-                let p = u32::from(RawU16::from(flat).into_inner());
+                let p = u32::from(raw565!(flat));
                 [(p >> 11) << 6, ((p >> 5) & 0x3F) << 5, (p & 0x1F) << 6]
             }
             Self::Field(field) => field.at(x, y),
@@ -415,6 +437,7 @@ impl GroundRef<'_> {
     /// [`Self::resolve565`] into 3-byte panel pixels; `ui` and `out` are the
     /// whole row.
     #[inline]
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn resolve666(self, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
         match self {
             Self::Flat(flat) => {
@@ -632,6 +655,14 @@ impl Compositor<'_> {
     /// are not inside `fb`.
     pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
         rows666(Some(self.backdrop.ground_ref()), self.art.as_ref(), fb, width, y0, rows, out)
+    }
+
+    /// [`Self::compose_rows666`] given only the source rows: `src` holds exactly
+    /// the `rows` panel rows from `y0` and nothing else of the framebuffer
+    /// (see `rows666_src`). The form core 1 uses (bead `pico-link-naq0`).
+    #[cfg_attr(feature = "sram-compose", inline(always))]
+    pub fn compose_rows666_src(&self, src: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        super::art_layer::rows666_src(Some(self.backdrop.ground_ref()), self.art.as_ref(), src, width, y0, rows, out)
     }
 
     /// The frozen reference for [`Self::compose_rows666`] (bead

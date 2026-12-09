@@ -15,6 +15,7 @@
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
+#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 #include "usb_pump.h"
@@ -390,6 +391,9 @@ static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, ui
         memset(strip, 0, want);
         return false;
     }
+#ifdef PL_BLIT_CRC
+    stats->crc = st7789_crc32_update(stats->crc, strip, want);
+#endif
     return true;
 }
 
@@ -449,6 +453,272 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     stats->total_us = time_us_32() - start_us;
     return ok;
 }
+
+
+#ifdef PL_BLIT_CRC
+uint32_t st7789_crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
+    static uint32_t table[256];
+    static bool built;
+    if (!built) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) {
+                c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            }
+            table[i] = c;
+        }
+        built = true;
+    }
+    crc = ~crc;
+    for (size_t i = 0; i < n; i++) {
+        crc = table[(crc ^ p[i]) & 0xffu] ^ (crc >> 8);
+    }
+    return ~crc;
+}
+#endif
+
+#ifdef PL_CORE1_COMPOSE
+// ---- Core-1 compose job (bead pico-link-naq0) -----------------------------
+//
+// Ownership: core 0 writes the job fields, then publishes `posted` (dmb, sev).
+// From then until it sees `done`, core 1 owns the job fields, the two strips
+// and the DMA channel + SPI data register; core 0 touches only the SPI command
+// path BEFORE it sets `go` (window, RAMWR) and CS after `done`. Core 1 never
+// logs, never marks the watchdog, never touches flash; `fill` is contractually
+// allocation-free. Everything core 1 runs here is __not_in_flash_func.
+typedef enum { C1_IDLE, C1_COMPOSE0, C1_WAIT_GO, C1_COMPOSE_NEXT, C1_WAIT_DMA, C1_FINISH } c1_phase_t;
+
+static struct {
+    // core 0 -> core 1, stable once `posted`
+    st7789_fill_rows666_fn fill;
+    void *ctx;
+    uint16_t y, end;
+    dma_channel_config cfg;
+    uint32_t post_us;
+    // core 1 private while a job runs
+    c1_phase_t phase;
+    uint16_t next, send_rows, comp_rows;
+    unsigned sending;
+    // core 1 -> core 0, valid once `done`
+    bool ok;
+    uint32_t compose_us, wake_us;
+#ifdef PL_BLIT_CRC
+    uint32_t crc;
+#endif
+} s_c1;
+static volatile bool s_c1_ready, s_c1_posted, s_c1_go, s_c1_done;
+
+void st7789_c1_mark_ready(void) {
+    s_c1.phase = C1_IDLE;
+    __dmb();
+    s_c1_ready = true;
+}
+
+static inline uint16_t c1_rows_at(uint16_t at) {
+    const uint16_t left = (uint16_t)(s_c1.end - at);
+    return left < ST7789_STRIP666_ROWS ? left : ST7789_STRIP666_ROWS;
+}
+
+// Composes rows `at..at+rows` into strip `idx`. Core 1 only.
+static void __not_in_flash_func(c1_compose)(uint16_t at, uint16_t rows, unsigned idx) {
+    const size_t want = (size_t)rows * ST7789_WIDTH * 3u;
+    const uint32_t t0 = time_us_32();
+    const size_t got = s_c1.fill(s_c1.ctx, at, rows, s_strip666[idx], ST7789_STRIP666_BYTES);
+    s_c1.compose_us += time_us_32() - t0;
+    if (got != want) {
+        for (size_t i = 0; i < want; i++) {
+            s_strip666[idx][i] = 0;
+        }
+        s_c1.ok = false;
+    }
+#ifdef PL_BLIT_CRC
+    else {
+        s_c1.crc = st7789_crc32_update(s_c1.crc, s_strip666[idx], want);
+    }
+#endif
+}
+
+static inline void c1_send(unsigned idx, uint16_t rows) {
+    dma_channel_configure(s_dma_chan, &s_c1.cfg, &spi_get_hw(s_spi)->dr, s_strip666[idx], (uint32_t)rows * ST7789_WIDTH * 3u, true);
+}
+
+bool __not_in_flash_func(st7789_c1_step)(void) {
+    switch (s_c1.phase) {
+    case C1_IDLE:
+        if (!s_c1_posted) {
+            return false;
+        }
+        __dmb(); // acquire: the job fields core 0 wrote before `posted`
+        s_c1_posted = false;
+        s_c1.wake_us = time_us_32() - s_c1.post_us;
+        s_c1.compose_us = 0;
+        s_c1.ok = true;
+#ifdef PL_BLIT_CRC
+        s_c1.crc = 0;
+#endif
+        s_c1.phase = C1_COMPOSE0;
+        return true;
+    case C1_COMPOSE0:
+        s_c1.send_rows = c1_rows_at(s_c1.y);
+        s_c1.sending = 0;
+        c1_compose(s_c1.y, s_c1.send_rows, 0);
+        s_c1.next = (uint16_t)(s_c1.y + s_c1.send_rows);
+        s_c1.phase = C1_WAIT_GO;
+        return true;
+    case C1_WAIT_GO:
+        if (!s_c1_go) {
+            return true;
+        }
+        __dmb();
+        c1_send(0, s_c1.send_rows);
+        s_c1.phase = s_c1.next >= s_c1.end ? C1_FINISH : C1_COMPOSE_NEXT;
+        return true;
+    case C1_COMPOSE_NEXT:
+        // The other strip: DMA is sending `sending`, which this does not touch.
+        s_c1.comp_rows = c1_rows_at(s_c1.next);
+        c1_compose(s_c1.next, s_c1.comp_rows, s_c1.sending ^ 1u);
+        s_c1.phase = C1_WAIT_DMA;
+        return true;
+    case C1_WAIT_DMA:
+        if (dma_channel_is_busy(s_dma_chan)) {
+            return true;
+        }
+        s_c1.sending ^= 1u;
+        s_c1.send_rows = s_c1.comp_rows;
+        c1_send(s_c1.sending, s_c1.send_rows);
+        s_c1.next = (uint16_t)(s_c1.next + s_c1.comp_rows);
+        s_c1.phase = s_c1.next >= s_c1.end ? C1_FINISH : C1_COMPOSE_NEXT;
+        return true;
+    case C1_FINISH:
+        if (dma_channel_is_busy(s_dma_chan) || spi_is_busy(s_spi)) {
+            return true;
+        }
+        s_c1.phase = C1_IDLE;
+        __dmb(); // release: the results above before `done`
+        s_c1_done = true;
+        __sev();
+        return true;
+    }
+    return true;
+}
+
+bool st7789_blit_rows666_core1(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
+    if (!s_c1_ready) {
+        return st7789_blit_rows666(y, h, fill, ctx, stats);
+    }
+    *stats = (st7789_blit666_stats_t){0};
+    if (h == 0) {
+        return true;
+    }
+    assert((uint32_t)y + h <= ST7789_HEIGHT);
+    const uint32_t start_us = time_us_32();
+
+    s_c1.fill = fill;
+    s_c1.ctx = ctx;
+    s_c1.y = y;
+    s_c1.end = (uint16_t)(y + h);
+    s_c1.cfg = dma_channel_get_default_config(s_dma_chan);
+    channel_config_set_transfer_data_size(&s_c1.cfg, DMA_SIZE_8);
+    channel_config_set_dreq(&s_c1.cfg, spi_get_dreq(s_spi, true));
+    channel_config_set_read_increment(&s_c1.cfg, true);
+    channel_config_set_write_increment(&s_c1.cfg, false);
+    s_c1_go = false;
+    s_c1_done = false;
+    s_c1.post_us = time_us_32();
+    __dmb(); // release: the job before `posted`
+    s_c1_posted = true;
+    __sev();
+
+    // Core 1 composes the first strip meanwhile; this is the window setup.
+    st7789_ensure_colmod(ST7789_COLMOD_666);
+    st7789_set_window(0, y, ST7789_WIDTH - 1, (uint16_t)(s_c1.end - 1));
+    cs_low();
+    dc_low();
+    uint8_t ramwr = ST7789_CMD_RAMWR;
+    spi_write_blocking(s_spi, &ramwr, 1);
+    dc_high();
+    __dmb();
+    s_c1_go = true;
+
+    while (!s_c1_done) {
+        pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+        if (time_us_32() - start_us > 500000u) {
+            // Core 1 did not finish within 0.5 s (a normal job is ~35 ms): give
+            // up on it for good rather than hang the superloop, say where it was.
+            s_c1_ready = false;
+            pl_log("c1: TIMEOUT phase=%u posted=%d go=%d done=%d y=%u end=%u next=%u send=%u comp=%u\r\n",
+                   (unsigned)s_c1.phase, (int)s_c1_posted, (int)s_c1_go, (int)s_c1_done, (unsigned)s_c1.y,
+                   (unsigned)s_c1.end, (unsigned)s_c1.next, (unsigned)s_c1.send_rows, (unsigned)s_c1.comp_rows);
+            cs_high();
+            return false;
+        }
+        __wfe();
+    }
+    __dmb();
+    cs_high();
+    pl_wdt_mark(PL_WDT_CP_BLIT_EXIT);
+    stats->compose_us = s_c1.compose_us;
+    stats->wake_us = s_c1.wake_us;
+#ifdef PL_BLIT_CRC
+    stats->crc = s_c1.crc;
+#endif
+    stats->total_us = time_us_32() - start_us;
+    return s_c1.ok;
+}
+
+#ifdef PL_CORE1_COMPOSE_SYNTH
+static volatile uint32_t s_syn_block_us, s_syn_period_us, s_syn_epoch;
+static volatile uint32_t s_syn_blocks, s_syn_late_max, s_syn_late_sum;
+
+void st7789_c1_synth_set(uint32_t block_us, uint32_t period_us) {
+    s_syn_block_us = 0;
+    s_syn_period_us = 0;
+    s_syn_blocks = s_syn_late_max = s_syn_late_sum = 0;
+    s_syn_epoch++;
+    __dmb();
+    s_syn_block_us = block_us;
+    s_syn_period_us = block_us ? period_us : 0;
+    __sev();
+}
+
+void st7789_c1_synth_stats(uint32_t *blocks, uint32_t *late_max_us, uint32_t *late_sum_us) {
+    *blocks = s_syn_blocks;
+    *late_max_us = s_syn_late_max;
+    *late_sum_us = s_syn_late_sum;
+}
+
+bool __not_in_flash_func(st7789_c1_synth_poll)(void) {
+    static uint32_t due_us, seen_epoch;
+    const uint32_t period = s_syn_period_us;
+    if (period == 0) {
+        return false;
+    }
+    const uint32_t now = time_us_32();
+    if (seen_epoch != s_syn_epoch) {
+        seen_epoch = s_syn_epoch;
+        due_us = now + period;
+        return true;
+    }
+    if ((int32_t)(now - due_us) < 0) {
+        return true;
+    }
+    const uint32_t late = now - due_us;
+    if (late > s_syn_late_max) {
+        s_syn_late_max = late;
+    }
+    s_syn_late_sum += late;
+    s_syn_blocks++;
+    const uint32_t block = s_syn_block_us;
+    while ((uint32_t)(time_us_32() - now) < block) {
+    }
+    due_us += period;
+    if ((int32_t)(time_us_32() - due_us) > (int32_t)(4u * period)) {
+        due_us = time_us_32();
+    }
+    return true;
+}
+#endif
+#endif
 
 void st7789_blit_framebuffer(spi_inst_t *spi, const uint16_t *px, uint32_t pixel_count) {
     (void)spi; // already stashed by st7789_init; see st7789_init_and_fill's

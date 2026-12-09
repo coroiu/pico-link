@@ -65,6 +65,7 @@ impl Shape {
 
     /// How many of pixel (`px`, `py`)'s samples are inside this shape and
     /// outside `hole`.
+    #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn coverage(&self, px: i32, py: i32, hole: Option<&Shape>) -> u32 {
         let mut n = 0;
         for j in 0..4 {

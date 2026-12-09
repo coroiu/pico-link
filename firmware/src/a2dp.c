@@ -86,6 +86,9 @@
 // elapsed_us -- never from PL_A2DP_AUDIO_TIMEOUT_MS.
 #include "hfp_batt.h"
 #include "a2dp.h"
+#ifdef PL_CORE1_COMPOSE
+#include "st7789.h" // core 1 compose job (pico-link-naq0)
+#endif
 #include "a2dp_payload.h"
 
 #include <stdio.h>
@@ -2698,6 +2701,9 @@ static void pl_a2dp_core1_entry(void) {
     // comment.
     pl_dsp_rt_core1_init();
     s_enc_last_tick_us = time_us_64();
+#ifdef PL_CORE1_COMPOSE
+    st7789_c1_mark_ready();
+#endif
 
     for (;;) {
         // Bare volatile read of a naturally-aligned enum: cannot tear on
@@ -2741,6 +2747,21 @@ static void pl_a2dp_core1_entry(void) {
             // (whether a fresh stream or a resume) is recognised as the
             // entry edge below. See that branch's doc comment for why.
             s_enc_was_running = false;
+#ifdef PL_CORE1_COMPOSE
+            // No encoder to starve while not RUNNING: finish the whole posted
+            // blit job (pico-link-naq0). The synthetic encoder stand-in, when on,
+            // is polled first, as the real encoder would be.
+            {
+                bool busy = false;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                busy = st7789_c1_synth_poll();
+#endif
+                busy |= st7789_c1_step();
+                if (busy) {
+                    continue;
+                }
+            }
+#endif
             __wfe();
             continue;
         }
@@ -2810,6 +2831,13 @@ static void pl_a2dp_core1_entry(void) {
             pl_a2dp_accrue_credit(elapsed_us);
         }
         pl_a2dp_fill();
+#ifdef PL_CORE1_COMPOSE
+        // Cooperative sharing (ADR 2026-09-03; design 14.3 seam 3): an encoder
+        // block that was due has just run in pl_a2dp_fill; otherwise spend this
+        // iteration on at most ONE compose strip (0.7-0.85 ms), so encoder
+        // jitter is bounded by one strip against the 170 ms ring.
+        (void)st7789_c1_step();
+#endif
 
         s_enc_heartbeat++;
     }

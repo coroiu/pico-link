@@ -34,3 +34,8 @@ headless_scene.png
 
 # Local Claude Code settings (machine-specific)
 .claude/settings.json
+
+# naq0 scratch build dirs and logs
+/firmware/b_*/
+/firmware/r_*/
+/firmware/*.log

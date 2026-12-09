@@ -22,3 +22,7 @@ crate-type = ["staticlib"]
 pico-link-core = { path = "../core" }
 embedded-alloc = { version = "0.6", default-features = false, features = ["llff"] }
 critical-section = { version = "1.2", features = ["restore-state-u32"] }
+
+[features]
+# PL_CORE1_COMPOSE (firmware/CMakeLists.txt): compose the 666 strips on core 1.
+core1-compose = ["pico-link-core/sram-compose"]

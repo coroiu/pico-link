@@ -133,6 +133,12 @@ typedef size_t (*st7789_fill_rows666_fn)(void *ctx, uint16_t y, uint16_t rows, u
 typedef struct {
     uint32_t compose_us; // time inside `fill`
     uint32_t total_us;   // whole blit, composing and sending overlapped
+#ifdef PL_BLIT_CRC
+    uint32_t crc;        // CRC-32 of every strip as sent, in order (debug audit)
+#endif
+#ifdef PL_CORE1_COMPOSE
+    uint32_t wake_us;    // job posted -> core 1 started on it
+#endif
 } st7789_blit666_stats_t;
 
 // Sends full-width rows `y..y+h` as 18-bit (COLMOD 0x66) in one window, `fill`
@@ -140,6 +146,39 @@ typedef struct {
 // until the wire is idle. The 16-bit paths switch COLMOD back themselves.
 // Returns false if `fill` came up short on any strip; those rows are black.
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats);
+
+#ifdef PL_BLIT_CRC
+// Debug audit (needs PL_DEBUG_REMOTE): CRC-32 continuation over `n` bytes.
+uint32_t st7789_crc32_update(uint32_t crc, const uint8_t *p, size_t n);
+#endif
+
+#ifdef PL_CORE1_COMPOSE
+// Bead pico-link-naq0 (P1 of the core-1 compose chase, design
+// .planning/design/2026-12-10-fps-next-lever.md 14.3): same contract as
+// st7789_blit_rows666, but `fill` runs on CORE 1 and core 0 only sets the
+// window up and waits (WFE). `fill` must be the free function that touches
+// nothing but its ctx (no allocator, no logging, no flash). Falls back to
+// st7789_blit_rows666 when core 1 is not running its loop.
+bool st7789_blit_rows666_core1(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats);
+
+// CORE 1 ONLY, from the encoder loop. Advances the posted blit job by at most
+// one strip compose (0.7-0.85 ms) or one non-blocking check. Returns true while a
+// job is in flight (or the synthetic load is on): the caller must loop, not park.
+bool st7789_c1_step(void);
+// CORE 1 ONLY, once, before the loop: lets core 0 post jobs.
+void st7789_c1_mark_ready(void);
+
+#ifdef PL_CORE1_COMPOSE_SYNTH
+// Synthetic encoder stand-in on core 1 (no antenna board here, so no LDAC):
+// every `period_us` a busy loop of `block_us`. block_us == 0 turns it off.
+// Core 0 only. Resets the counters.
+void st7789_c1_synth_set(uint32_t block_us, uint32_t period_us);
+// CORE 1 ONLY. Runs one block if due; true while enabled.
+bool st7789_c1_synth_poll(void);
+// Core 0: counters since the last set. late = block start minus its due time.
+void st7789_c1_synth_stats(uint32_t *blocks, uint32_t *late_max_us, uint32_t *late_sum_us);
+#endif
+#endif
 
 // Re-issues the MADCTL command with a new parameter byte after init. Used
 // by the PL_DIAG_MADCTL_TEST diagnostic (main.c) to cycle candidates
