@@ -1301,13 +1301,29 @@ impl App {
     /// Home's status face, which change the volume at once: the first detent
     /// or press is never lost.
     pub fn handle_wake_input(&mut self, intents: &[NavIntent]) {
+        self.handle_wake_input_from(intents, false);
+    }
+
+    /// [`App::handle_wake_input`] with the panel's state at wake time.
+    /// `panel_content_valid` (from
+    /// `IdlePolicy::panel_content_valid_on_wake`, read before the wake) is
+    /// true when the panel was only dimmed: its GRAM still holds the last
+    /// frame we rendered, so the wake renders through the normal damage diff
+    /// (nothing changed -> no rows) instead of repainting all 240/320 rows.
+    /// False (blanked, or unknown) keeps the full repaint.
+    pub fn handle_wake_input_from(&mut self, intents: &[NavIntent], panel_content_valid: bool) {
         if self.on_home_status_face() {
             for &intent in intents {
                 self.apply_volume_intent(intent);
             }
         }
         self.navigator.wake_top(Instant::from_micros(self.now_us));
-        self.mark_dirty();
+        if panel_content_valid {
+            // Still render once (flag only): damage keys decide the rows.
+            self.dirty = true;
+        } else {
+            self.mark_dirty();
+        }
     }
 
     /// In the idle view with STATUS BAR On, a batch made only of volume

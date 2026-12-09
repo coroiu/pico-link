@@ -729,11 +729,12 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
         return;
     }
 
+    let content_valid = ui.idle.panel_content_valid_on_wake();
     if ui.idle.on_input() {
         // Was Asleep, now woken: the batch is dropped apart from Home volume
         // input, and the app marked dirty so the just-woken display
         // gets a fresh flush -- see the doc comment above.
-        ui.app.handle_wake_input(&mapped);
+        ui.app.handle_wake_input_from(&mapped, content_valid);
         return;
     }
 
@@ -5692,6 +5693,55 @@ mod tests {
         assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On, "the waking input must turn the display back on immediately");
         assert!(unsafe { (*ui).app.dirty() }, "waking must mark the app dirty so the just-woken display gets a fresh flush");
 
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    /// Damage rows the next `pl_ui_render_ex` reports (sum of rect heights).
+    fn render_rows(ui: *mut PlUi) -> u32 {
+        let mut out = PlRenderOut {
+            version: 0,
+            px: core::ptr::null(),
+            px_len: 0,
+            stride: 0,
+            rect_count: 0,
+            rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+        };
+        unsafe { pl_ui_render_ex(ui, &mut out) };
+        (0..usize::from(out.rect_count)).map(|i| u32::from(unsafe { (*out.rects.add(i)).h })).sum()
+    }
+
+    fn asleep_ui(mode: pico_link_core::power::ScreensaverMode) -> *mut PlUi {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            (*ui).idle.configure(Some(pico_link_core::DEFAULT_IDLE_TIMEOUT), None, mode);
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+        }
+        assert!(render_rows(ui) > 0, "sanity: first frame paints");
+        ui
+    }
+
+    #[test]
+    fn wake_from_dim_reports_zero_rows_when_nothing_changed() {
+        let ui = asleep_ui(pico_link_core::power::ScreensaverMode::Dim);
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Dim, "sanity: dimmed");
+        let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, down.as_ptr(), down.len()) };
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+        assert_eq!(render_rows(ui), 0, "the panel kept its content while dimmed: no repaint");
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn wake_from_blank_still_repaints_every_row() {
+        let ui = asleep_ui(pico_link_core::power::ScreensaverMode::Off);
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Off, "sanity: blanked");
+        let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, down.as_ptr(), down.len()) };
+        assert_eq!(render_rows(ui), 16, "a blanked panel may hold stale content: full repaint");
         unsafe { pl_ui_destroy(ui) };
     }
 

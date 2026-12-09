@@ -475,6 +475,19 @@ impl IdlePolicy {
         self.mode = mode;
     }
 
+    /// Whether the panel is lit but dimmed by the screensaver (`Asleep`
+    /// rendering as [`DisplayPower::Dim`]). Call **before**
+    /// [`IdlePolicy::on_input`]: a wake from this state only raises the
+    /// backlight (the ST7789 keeps GRAM; the app kept rendering while
+    /// dimmed), so the panel still shows the current frame and the wake
+    /// need not force a full repaint -- see
+    /// [`crate::app::App::handle_wake_input_from`]. A wake from `Off` or
+    /// from the idle view (different content) is not this.
+    #[must_use]
+    pub fn panel_content_valid_on_wake(&self) -> bool {
+        self.power_state == PowerState::Asleep && self.display_power() == DisplayPower::Dim
+    }
+
     /// The wake half. Call synchronously when a non-empty input batch has
     /// arrived, **before** forwarding it to `App`. Returns `true` if the
     /// display was `Asleep` and this call just woke it -- the caller must
@@ -882,6 +895,8 @@ impl Runner {
         let intents = platform.input().poll();
         let mut outcome = StepOutcome::Idle;
         let had_input = !intents.is_empty();
+        // Read before `on_input` flips the state.
+        let content_valid = self.idle.panel_content_valid_on_wake();
 
         if had_input {
             if self.idle.in_view() && app.view_volume_input(&intents) {
@@ -899,7 +914,7 @@ impl Runner {
                     Err(error) => self.power_errors.on_err(&error),
                 }
                 self.applied_power = DisplayPower::On;
-                app.handle_wake_input(&intents);
+                app.handle_wake_input_from(&intents, content_valid);
             } else {
                 app.handle_input(intents);
                 outcome = StepOutcome::InputHandled;
