@@ -277,9 +277,9 @@ fn lift_terms(key: u16) -> [u32; 4] {
 fn lift_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3], [keep, ar, ag, ab]: [u32; 4], lift_key: u16) -> usize {
     for (i, ((&key, o), &[_, t])) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds).enumerate() {
         if key == lift_key {
-            o[0] = (((((r >> 13) * keep + ar) >> 16 << 13) + t >> 16) & 0xFC) as u8;
-            o[1] = (((((g >> 13) * keep + ag) >> 16 << 13) + t >> 16) & 0xFC) as u8;
-            o[2] = (((((b >> 13) * keep + ab) >> 16 << 13) + t >> 16) & 0xFC) as u8;
+            o[0] = (((((((r >> 13) * keep + ar) >> 16) << 13) + t) >> 16) & 0xFC) as u8;
+            o[1] = (((((((g >> 13) * keep + ag) >> 16) << 13) + t) >> 16) & 0xFC) as u8;
+            o[2] = (((((((b >> 13) * keep + ab) >> 16) << 13) + t) >> 16) & 0xFC) as u8;
         } else if key == KEY_FIELD {
             o[0] = (((r + t) >> 16) & 0xFC) as u8;
             o[1] = (((g + t) >> 16) & 0xFC) as u8;
