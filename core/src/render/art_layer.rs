@@ -537,19 +537,26 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
     }
     for (row, (ui, out)) in src.chunks_exact(w).zip(out.chunks_exact_mut(3 * w)).enumerate() {
         let y = y0 + row as u32;
-        for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
-            expand666(s, o);
-        }
         let (a, b) = art.map_or((width, width), |l| l.tile_columns(y, width));
         if let Some(ground) = ground {
-            ground.resolve666(y, 0, a, ui, out);
-            ground.resolve666(y, b, width, ui, out);
+            // Ground-owned columns are written by the resolve (bare runs skip
+            // the expand pass); only the art rect is expanded up front.
+            let (ai, bi) = (a as usize, b as usize);
+            for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                expand666(s, o);
+            }
+            ground.resolve666_fresh(y, 0, a, ui, out);
+            ground.resolve666_fresh(y, b, width, ui, out);
             // Inside the art rect, lift keys are still the ground's. One walk
             // over their span; the art then overwrites its own keys.
             let inside = &ui[a as usize..b as usize];
             let lift = |&u: &u16| u != ART_KEY && is_key(u);
             if let (Some(first), Some(last)) = (inside.iter().position(lift), inside.iter().rposition(lift)) {
                 ground.resolve666(y, a + first as u32, a + last as u32 + 1, ui, out);
+            }
+        } else {
+            for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
+                expand666(s, o);
             }
         }
         if let Some(art) = art {

@@ -252,7 +252,66 @@ fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, m
     }
 }
 
+/// The bare field into a run of 3-byte panel pixels: what [`resolve_run666`]
+/// makes of a run that is all [`KEY_FIELD`], without reading the UI layer.
+/// Not inlined, for the registers; the body has no branch.
+#[inline(never)]
+fn bare_run666(out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], [dr, dg, db]: [u32; 3]) {
+    for (o, &[_, t]) in out.chunks_exact_mut(3).zip(thresholds) {
+        o[0] = (((r + t) >> 16) & 0xFC) as u8;
+        o[1] = (((g + t) >> 16) & 0xFC) as u8;
+        o[2] = (((b + t) >> 16) & 0xFC) as u8;
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
+        // Keeps the loop from being unrolled, which spills.
+        core::hint::black_box(());
+    }
+}
+
+/// Whether every pixel of `ui` is [`KEY_FIELD`].
+#[inline(always)]
+fn all_bare(ui: &[u16]) -> bool {
+    ui.iter().fold(0u16, |acc, &k| acc | (k ^ KEY_FIELD)) == 0
+}
+
 impl GroundRef<'_> {
+    /// [`Self::resolve666`] for columns whose `out` has NOT been expanded
+    /// from `ui` yet: every pixel of `x0..x1` is written. Runs that are all
+    /// bare field skip the expand pass; the others expand the run first.
+    pub(super) fn resolve666_fresh(self, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+        match self {
+            Self::Flat(_) => {
+                for x in x0 as usize..x1 as usize {
+                    expand666(ui[x], &mut out[3 * x..3 * x + 3]);
+                }
+                self.resolve666(y, x0, x1, ui, out);
+            }
+            Self::Field(field) => {
+                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+                field.for_cells(y, x0, x1, |x, len, value, step| {
+                    let (mut at, end) = (x as usize, (x + len) as usize);
+                    let mut value = value;
+                    while at < end {
+                        let n = (end - at).min(RUN_MAX);
+                        let (run, o) = (&ui[at..at + n], &mut out[3 * at..3 * (at + n)]);
+                        let t = &thresholds[at % DITHER_SIDE..];
+                        if all_bare(run) {
+                            bare_run666(o, t, value, step);
+                        } else {
+                            for (&s, p) in run.iter().zip(o.chunks_exact_mut(3)) {
+                                expand666(s, p);
+                            }
+                            resolve_run666(run, o, t, value, &step);
+                        }
+                        value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
+                        at += n;
+                    }
+                });
+            }
+        }
+    }
+
     /// What [`Self::resolve565`] writes at (`x`, `y`) for the key `key`.
     #[inline]
     pub(super) fn sample565(self, x: u32, y: u32, key: u16) -> u16 {

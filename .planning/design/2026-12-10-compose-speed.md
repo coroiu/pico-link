@@ -767,3 +767,43 @@ scenes and land below the wire. End the mbmm chain after B2' and B1.
 - `pico-link-pmnd` (B2): becomes B2', spec 10.4; remove its dependency on
   `92pw` (independent), keep the one on `737a`.
 - The B3 bead folds into `pmnd`; B4 becomes optional and conditional (10.5).
+
+## 11. B2' ledger (bead `pico-link-pmnd`, Ruby, 2026-12-09)
+
+Change: `rows666` no longer expands ground-owned columns of a Field ground. Per
+run of <= 16 px (`GroundRef::resolve666_fresh`): all `KEY_FIELD` goes to
+`bare_run666` (branch-free, no `ui` read); any other run is expanded then
+`resolve_run666` as before. The art rect and Flat grounds keep the row expand.
+
+**Gates (disassembly, `PL_DEBUG_REMOTE=ON` Release `pico_link_hw` ELF, the image
+that was measured; the OFF image strips Rust symbols so the kernel was not
+located there, same source and rustc):**
+- `bare_run666` loop: **15 instr/px, zero stack accesses** (gate: <= 20, 0). A first
+  version without `black_box(())` was unrolled and spilled (76-byte frame); fixed
+  as `fill_run` does.
+- Classify (`all_bare`, xor/or fold, unrolled x4): about **3.75 instr/px**, above
+  Ada's 3 (the 3 was a target; and/or variant measured no better, not kept).
+
+**Device (sacrificial `pico_link_hw`, section 5 protocol, compose median
+[min..max] ms, one session, 14-15 frames per scene):**
+
+| Scene | Baseline (main 174cf1ee, this session) | B2' round 1 | Delta |
+|---|---|---|---|
+| menu | 34.45 [34.27..34.64] | 24.59 [24.38..25.09] | **-9.86** |
+| Settings | 33.67 [33.52..33.93] | 24.86 [24.61..25.22] | **-8.81** |
+| Headphones | 34.99 [34.79..35.15] | 25.36 [25.12..25.82] | **-9.63** |
+| Home (no link) | 31.50 [31.36..31.62] | 21.46 [21.12..21.74] | **-10.04** |
+
+Baseline reproduces section 9.1 within 0.1 ms. Render unchanged within 0.13 ms
+(14.88 / 22.21 / 14.78 / 17.88). Verdict: **KEEP** (>= 5 ms on all four; predicted
+-6 to -11). One device round used of three. Captures:
+`tools/compose-bench/device/captures/pmnd-base.log`, `pmnd-b2p-1.log`.
+
+**Proof:** frozen oracle, 28-scene goldens and adversarial sweep pass with no
+golden regenerated. Added `sparse_odd_pixels_at_cell_edges_match_the_reference`
+(bare frames with single odd pixels at and around every cell edge, widths 197,
+241, 317, 320, with and without a framed art rect, Field and Flat). Mutation: green
+byte `^ 4` on odd pixels of `bare_run666` fails the scene test and all three oracle
+unit sweeps. `cargo test --workspace` 1395 passed (1394 + 1 new). Release builds of
+`pico_link_hw` and the default Pimoroni board configure and link; `check_dsp_not_in_flash` OK.
+After B2', Home is 21.5 ms; B1 (lift-aware kernel) remains.
