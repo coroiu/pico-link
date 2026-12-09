@@ -1,0 +1,28 @@
+// Strings for the Settings Software card (bead pico-link-hzhp.6, design sec 6).
+export const SOFTWARE_COPY = {
+  title: "Software",
+  mainFirmware: "Main firmware",
+  chip: "Bluetooth chip",
+  firmwareUnknown: "unknown (development or older firmware)",
+  notConnected: "not connected",
+  latest: "latest",
+  available: (v: string) => `${v} available`,
+  releaseUnknown: "latest release not loaded",
+  board: { custom: "Pico Link board", other: "Pimoroni Pico Plus 2 W", unknown: "unknown board" },
+  boardLabel: "Board",
+  // The page never reads the chip's version on its own: it takes a restart into the updater. So never "up to date" here.
+  chipUnchecked: "version not read yet; check it to be sure",
+  chipDown: "not responding; Bluetooth is off until it is repaired",
+  chipBuiltIn: "built in, updated with the main firmware",
+  chipUnknown: "not known for this board",
+  btnUpdate: (v: string) => `Update to ${v}...`,
+  btnCheck: "Check Bluetooth chip",
+  btnRepair: "Repair Bluetooth",
+  btnCheckUpdates: "Check for updates",
+  hint: "Updates the main firmware and the Bluetooth chip, step by step. Pairings, presets and settings are kept.",
+  advanced: "Advanced",
+  fileTitle: "Install from a file (.uf2)",
+  fileBody: "Installs a firmware file you chose on this board, in the update wizard. For a build that is not the latest release.",
+  fileButton: "Choose a .uf2 file...",
+  licences: "Licences for the firmware offered here",
+} as const;

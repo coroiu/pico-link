@@ -2,7 +2,7 @@
 import type { ControllerReport } from "../../update/esp/identify";
 
 export const CONTROLLER_COPY = {
-  title: "Bluetooth controller",
+  title: "Bluetooth chip",
   intro: "This board has a separate ESP32 chip that does the Bluetooth. This checks which controller firmware is on it. Nothing is changed on the chip by the check.",
   timing: "The board restarts for a few seconds while it checks, so audio and Bluetooth drop briefly.",
   check: "Check controller",
@@ -13,7 +13,6 @@ export const CONTROLLER_COPY = {
   identifying: "Reading the controller...",
   rebooting: "Restarting the board back to normal...",
   licence: "Contains code from esptool-js (Apache-2.0)",
-  notChecked: "Not checked yet",
   installed: (v: string) => `Installed controller: ${v}`,
   verdict: (r: ControllerReport): string => {
     const b = r.bundledVersion;
@@ -45,7 +44,6 @@ export const CONTROLLER_COPY = {
   recovery: "The board is in controller updater mode. An update was interrupted or is unfinished, so Bluetooth is not running. Finish the update to bring it back.",
   recoveryBody: "Keep the board plugged in and this page open until it finishes. If you would rather use the board without Bluetooth for now, unplug it and hold B while plugging it back in.",
   finish: "Finish update",
-  retryHint: "Use Update controller again to resume.",
   bundledProblem: (why: string) => `The bundled controller cannot be offered: ${why}`,
   fromMd5: "Identified by comparing its contents with the bundled version.",
 } as const;
