@@ -621,3 +621,308 @@ only the toast changed.
   the status line's `BASELINE`, faces and inks; add no new strings and no new
   colours. Measure every text slot before fixing a width.
 - **Tess:** 5.4-5.6 at the FFI, and T6 on the device with B0's instrument.
+
+## 10. Fern: T0 sign-off, amendments and build plan
+
+**Date:** 2026-12-10 · **Author:** Fern (frontend architect) · **Bead:** `pico-link-chfv` (T0)
+**Status:** Signed off with the amendments A1-A8 below. Desk review: every claim
+is **read** (file:line, `main` at `97c4ac82`); nothing was built or run.
+Written as a section to append to `2026-12-10-volume-toast.md`. Where this
+section and sections 1-9 disagree, this section wins.
+
+### 10.0 Verdict
+
+The seam is right: the toast is the top 24 rows on both paths, no overlay
+layer. Eight amendments, each from the code:
+
+| # | Amendment | Why (read) |
+|---|---|---|
+| A1 | The renderer owns geometry. `VolumeToast` carries `phase` and `percent`, not `offset_rows` and `fill_px` | `App` would otherwise hold pill rows and track widths (60 vs 100 px), which are layout facts |
+| A2 | Toast clock lives in `App` (new `app/volume_toast.rs`, like `volume_hold.rs`), not `BtModel` | Only `App` reads it. `BtModel` is what screens read; `volume_stepped_at` is there because Home's widget is rebuilt from the model (`home.rs:396`) |
+| A3 | A toast starts when the **drawn body** changes, not "percent or mute" | Muted + percent change draws the same words; a source change while muted draws different words |
+| A4 | Album views: no new `IdleKeys.toast`. The existing strip key (`IdleKeys.bar`) becomes the strip's key for bar **or** toast | The two are mutually exclusive by eligibility, and they are the same rows (`idle_bar.rs:59`). One strip, one key, one region, as slot 0 is on the navigator (`screen.rs:489`) |
+| A5 | The pill is an **occluding surface**, a new `Paint::Surface(Lift)`. `Paint::Lift` is not used for it | Q3 below: `Paint::Lift` gives three different results in the album views |
+| A6 | `StatusBarContent` is not changed. Each consumer picks "line or toast" for the strip; key and draw of the toast live in one new module | `IdleBar` builds a `StatusBarContent` too (`idle_bar.rs:31`); a `toast` field there is dead weight on that path |
+| A7 | Eligibility gets its own predicate. It must not use `volume_in_view()` | D3 changes what `volume_in_view()` means (`app/mod.rs:1336`); section 1 uses it for "bar On" |
+| A8 | The 5.4 album column is wrong for mute steps, and a third behaviour change (D4b) is hiding in D4 | 10.2 and 10.4 |
+
+### 10.1 The nine questions
+
+**Q1. Strip or general overlay?** The strip. Agreed.
+- Navigator: slot 0 is `PaintPlan::whole(chrome.title, status_bar_key(&bar))`
+  (`screen.rs:489`); a key change damages rows 0..24 full width
+  (`screen.rs:499-503`), the band is cleared (`:523-525`) and the strip redrawn
+  (`:529-531`). Content widgets start at row 24 (`chrome.rs:131`) and are
+  skipped by `needs` (`screen.rs:534`).
+- The rail rect starts at row 16 (`chrome.rs:132`), so `draw_rail` runs on every
+  strip frame (`screen.rs:539`). That is already inside the measured 3.1 ms.
+- Album: the strip region exists (`idle_view.rs:286`) but only when
+  `bar.is_some()`. A4 makes it unconditional.
+- A general overlay would need cross-region damage. Not built; nothing else
+  needs it.
+
+**Q2. May the toast travel in `RenderCtx`?** Yes. `RenderCtx` is `Copy` and
+`#[non_exhaustive]` with `with_mic_live` as the precedent (`ctx.rs:27-51`),
+set at `app/mod.rs:1442`. Condition: the accessor is `pub(in crate::render)`
+so only the chrome reads it; no widget may. `ChromeContribution` is wrong, as
+Uma says.
+
+**Q3. Is a lift inside the art rect sound?** Sound for damage on both paths;
+**not one look**. Decided: A5.
+- Damage-sound: `compose_keys565` and `keys_to_art666` replace only `ART_KEY`
+  (`art_layer.rs:424`, `:436`, `:469`, `:477`, `:488`); a lift key in the art rect goes
+  to the ground (`backdrop.rs:562-565`, `:587-592`). The idle view always
+  paints with `Resolve::Keys` (`idle_view.rs:299`) and resolves the band with
+  `compose_565` on a 565 panel (`:305-309`).
+- But `paint_pixel` (`paint.rs:223-246`) gives three results for the same pill:
+  1. Field ground, bare key pixel: writes the lift key, so the pill is the
+     **lifted field**, opaque over the art (`:230-234`).
+  2. Flat ground: `on_field` is false, so it is `lift.over(art pixel)`: the
+     **art tinted 11%**, see-through (`:235`, `:238`). The device runs a field
+     ground; tests default to flat (`backdrop_state.rs:5-6`, `:91-98`). A
+     golden on the default fixture would show a pill the device never draws.
+  3. Any pixel already inked or lifted in the same frame: `lift.over(base)`.
+     The layout is drawn before the toast, so ink under the pill shows through
+     it. Candidates in rows 2..22: Split's no-art tile (`Lift::Panel` and ring
+     from row 14, `idle_art.rs:295-296`), the Text label at baseline 30
+     (`:378`) and Split-240's codec word at baseline 30 (`:359`), both in a
+     19 px face (`text/mod.rs:173`).
+- `Paint::Surface(lift)`: the raised value is always the ground under that
+  lift, `comp.ground565(x, y, lift.key())`, whatever the slot holds. Full
+  coverage on a field under `Resolve::Keys` writes the lift key; otherwise the
+  concrete value. Partial coverage blends that value over
+  `comp.sample565(x, y, slot)` (Keys) or the slot (InPlace). About ten lines
+  beside the `Paint::Lift` arm. The pill is then the lifted ground on every
+  ground, path and layout. The ink scrim fallback in 2.2 is not needed.
+
+**Q4. What do the pill's corners blend against?** The art. No dark fringe.
+Partial coverage takes `base = comp.sample565(x, y, slot)` (`paint.rs:235`),
+which returns the art for `KEY_FIELD` inside the art rect
+(`backdrop.rs:587-590`), and blends the raised value over it (`:239-245`). The
+corner is written as a concrete 565 value, so on the 666 path those few pixels
+are at 565 precision. Accepted.
+
+**Q5. Album view with no content.** Agreed: no toast. `render_idle_view`
+returns `Damage::none()` (`app/mod.rs:1615-1617`); nothing is drawn, so there
+is no strip to draw into. The view tier is entered from a visible track
+(`run.rs` `ViewPlayback`), so this is a transient. Not verified beyond that
+read.
+
+**Q6. A pill partly above the panel.** Sound, no special case. `fill_rrect`
+and `stroke_rrect` iterate `r.intersection(band)` and index the shape by
+`y - r.top_left.y` (`paint.rs:280-298`); the clip is always inside the
+framebuffer (`canvas.rs:29`, `:44-48`). The in-place lift path already allows
+a rect left of the panel (`paint.rs:324`). Glyph rows use the same clipped
+iteration (`:410-412`). No existing test paints a rect with a negative top: T5
+adds one.
+
+**Q7. Text over a lift key.** Holds, including inside the art rect. A glyph
+pixel blends over `comp.sample565(x, y, slot)` (`paint.rs:200-207`,
+`:416-420`); for a lift key that is the lifted ground, never the art
+(`backdrop.rs:587-592`), which is what the compositor later writes there. With
+A5 the pixel under the text is always that key or its concrete value.
+
+**Q8. Redraw granularity on the device.** There is no UI tick period. The
+firmware is a free-running superloop: `pl_ui_tick` every iteration
+(`main.c:887`), which sets `dirty` when `next_redraw_at` is due
+(`app/mod.rs:1249-1253`); `pl_ui_dirty` is read after it in the same iteration
+(`main.c:1002`). A 33 ms boundary is honoured on the first iteration after it,
+so the error is one iteration: small when idle, up to a full frame (50-57 ms)
+when one is in flight. `MIN_REDRAW_DELAY` (16 ms, `app/mod.rs:143`) is below
+33 ms. Iteration time under LDAC is unmeasured; T6 reports the gap.
+
+**Q9. Damage merging.** Confirmed. Rects closer than 8 rows merge
+(`damage.rs:12`, `:57`), so anything starting above row 32 joins the strip.
+- Split-240's codec rows are 18..78 (`idle_art.rs:143`, `:220-223`): a codec
+  change in a toast frame makes one band 0..78.
+- Navigator: content starts at row 24, so any content damage starting above
+  row 32 (the first row of a list) merges with the strip.
+- Album views can now have five regions against four rects (`damage.rs:8`);
+  the closest pair merges (`:62-67`). Correct, slightly wider.
+- Accepted. 10.3's bounds are for frames where only the toast changed.
+
+### 10.2 Things Uma's design did not see
+
+1. **Mute steps are not 24-row frames in the album views.** `static_key` folds
+   `shows_muted_label()` (`idle_view.rs:189`). With the bar Off a mute toggle
+   changes `keys.band`, and for Split and Text that is a **full repaint**
+   (`idle_view.rs:279`); for Cover it adds rows 175..240. The meter also goes
+   `Hidden` when silenced (`app/mod.rs:1552-1553`). This is today's behaviour,
+   not the toast's. Narrowing the `MUTED` label into its own region is a
+   separate bead, not part of this work.
+2. **A mute or zero reading leaves the album view today**, from any source.
+   `pl_ui_event`'s third arm calls `ui.idle.on_input()` (`lib.rs:3037-3049`),
+   and `on_input` turns `View` into `Active` (`run.rs:490-493`, `:209-216`).
+   macOS sends mute with the slider at 0. Section 3.5 says "toast, view stays"
+   and section 4.4 says "the floor is unchanged". Both cannot hold. This is
+   **D4b** (10.6).
+3. **Without D3 and D4 the album toast only ever shows host changes**: a knob
+   turn is dropped and a dial change leaves the view (`lib.rs:728`, `:3032-3036`).
+   T3 is still correct alone; it is just narrow in use until T4.
+4. **The MIC chip moves during a toast.** Its normal x depends on the cluster
+   to its right (`status_bar.rs:156-163`). Keeping it there would mean folding
+   that cluster into the toast key. The chip is drawn at the right margin
+   (x 198..228 on 240, as section 2.1 already assumes). Uma: confirm.
+5. **`Silenced::label()` is private** (`hero.rs:311`, `:318`). T1 makes the
+   words reachable as `pub(crate)`; no second copy of the strings.
+6. **The fit rule is part of the key.** Which text is drawn (phrase, wide
+   pill, or `MUTED`) depends on panel width and `mic_live`. One pure function
+   resolves it; the key folds its output and the draw draws its output.
+
+### 10.3 Damage-key rules and the tests
+
+One module, `core/src/render/volume_toast.rs`, used by both consumers:
+
+```
+pub struct VolumeToast { pub phase: ToastPhase, pub body: ToastBody }
+pub enum ToastPhase { Enter1, Enter2, Rest, Exit1 }
+pub enum ToastBody { Level { percent: u8 }, Words(&'static str) }
+
+fn resolve(strip: Rectangle, toast: &VolumeToast, mic_live: bool) -> ToastDrawn
+    // pill rect (phase and fit applied), the text actually drawn, fill px
+pub(crate) fn toast_key(strip_w: u32, toast: &VolumeToast, mic_live: bool) -> PaintKey
+pub(crate) fn draw_toast(c: &mut Canvas<'_>, strip: Rectangle, toast: &VolumeToast, mic_live: bool)
+```
+
+**The strip key with a toast folds, and only folds:** its own seed (so it can
+never equal a status-line key), the pill rect from `resolve` (covers phase and
+width class), the drawn text (the number, or the resolved words), the fill
+width in px, and `mic_live`.
+
+**It must not fold:** the clock or either timestamp; the raw level; the raw
+percent when muted; the volume source (only the resolved words); title, crumb,
+readout, battery, status dot, link glyph; anything of the layout under it.
+
+**Album views (A4):**
+- `strip_key()` = the bar's key if `bar` is `Some`; else the toast's key if
+  `toast` is `Some`; else the constant `SEED_NO_BAR`.
+- The strip region becomes `bar_rect(w)` unconditionally (`idle_view.rs:286`
+  drops the `self.bar.as_ref().map(..)`).
+- The toast reaches **no other key**: not `keys.art` (it folds `bar.is_some()`
+  at `idle_view.rs:240`, and an art change is 240 rows), not `static_key`,
+  `progress_key`, `meter_key`, `codec_key`.
+- `draw()` draws the toast last, after `bar.draw` (`idle_art.rs:263-265`),
+  behind `c.needs(bar_rect(w))`.
+- `App` passes `toast: None` whenever `bar` is `Some`.
+
+**Test K (keys), core unit tests:**
+- `toast_key`: equal across two raw levels with one percent; across percent
+  changes while muted; differs on percent, words, phase, `mic_live`.
+- Navigator strip key with a toast: equal when title, crumb, readout, battery,
+  status or link change.
+- `IdleViewContent::keys` for Cover, Split, Text at 240 and 320: with and
+  without a toast, `art`, `band`, `progress`, `meter`, `codec` are equal and
+  `bar` differs.
+
+**Test N (the consumer narrows), `ui-ffi/src/lib.rs`**, real app through
+`pl_ui_event`, `pl_ui_input`, `pl_ui_tick`, `pl_ui_dirty`, `pl_ui_render_ex`.
+Two panels: 320x240 with `PL_PANEL_CAP_ART666`, 240x240 without. `rows` is the
+summed height of `PlRenderOut.rects`. A first volume reading is sent before the
+script (it never toasts, `fold.rs:510`).
+
+| Step | Devices | Album view, bar Off, art supplied: Cover, Split, Text |
+|---|---|---|
+| Settle (render until 0) | 0 | 0 |
+| Host `VolumeChanged` 50 -> 56, first frame | rows == 24, every rect inside y < 24 | same |
+| Motion frames (T5) | each == 24 | each == 24 |
+| Ticks during the hold | 0 | every rect outside y < 24 (progress and meter only) |
+| Second step during the hold | == 24 | == 24 |
+| Battery event during the hold | == 0 | - |
+| Tick past the hold: restore frame | == 24 | == 24 |
+| Whole script | no frame of 240 rows | no frame of 240 rows |
+| Mute step (separate case) | == 24 | Cover: <= 24 + 65 + meter rows. Split and Text: 240 today, recorded, not asserted as a pass |
+
+A step whose bucket holds no frame fails the test ("did not run").
+
+**Test R (restore equals forced), `core/src/app/invariants.rs`**, in the shape
+of `field_ground_partial_repaints_equal_full_ones_on_both_panel_paths`
+(`:530`), with `over_field` (`:432`), `render_over_field` (`:439`) and `blit`
+(`:446`). For `art666` in {false, true}, width in {240, 320}, ground in
+{field, flat}, surface in {Devices, Cover, Split with art, Split without art,
+Text}:
+- App A runs the Test N script incrementally.
+- After **every** frame, app B is brought to the same events at the same
+  clock, `mark_dirty()`, rendered. Assert `framebuffer_raw` equal and, for
+  `art666`, the composed 666 rows of the whole panel equal.
+- After the **restore** frame, also compare with app C, which got the final
+  volume as its first reading and so never had a toast. A must equal C.
+
+The A = C comparison is the one that proves the status line, Cover's art rows
+and Split's tile corner and ring come back exactly.
+
+### 10.4 State model and the FFI seam
+
+- **State:** `App.volume_toast: VolumeToastClock { appeared_at, changed_at }`,
+  private, in `core/src/app/volume_toast.rs`. Pure:
+  `note_change(now)`, `phase(now) -> Option<ToastPhase>`,
+  `next_boundary(now) -> Option<Duration>`.
+- **Stamping:** in `App::on_volume_changed` (`fold.rs:506-515`), when the old
+  volume is `Some` and `ToastBody::of(old) != ToastBody::of(new)` (A3). It
+  stamps whether or not the toast is eligible right now. `appeared_at` is set
+  only if `phase(now)` was `None`.
+- **`volume_stepped_at` is not generalised.** Home's step fires on percent
+  only and is read by a widget rebuilt from the model. The two share
+  `VOLUME_STEP_SHOWN_FOR` (`hero.rs:121`) and nothing else.
+- **Eligibility:** `App::volume_on_screen()` = `on_home_status_face()` or
+  (`idle_view_active` and STATUS BAR On). `App::volume_toast(now)` is `None`
+  when that is true, when `model.volume` is `None`, or when `phase` is `None`.
+  The updater needs no case: it is a separate FFI object
+  (`lib.rs:5273-5289`) that never renders the `App`.
+- **Delivery:** `RenderCtx::with_volume_toast` at `app/mod.rs:1442`;
+  `IdleViewContent.toast` at `app/mod.rs:1574-1586`.
+- **Timer: core owns all of it.** `next_redraw_at` takes the minimum with
+  `next_boundary` on both paths (`app/mod.rs:1448`, `:1620`), only while
+  `volume_toast(now)` is `Some`. `App::tick` turns it into `dirty`
+  (`:1249-1253`); C already renders on `pl_ui_dirty` (`main.c:1002`). While the
+  panel is blank C does not render and `dirty` stays set (`main.c:1016-1026`);
+  the wake frame is full and draws the phase its clock gives.
+- **FFI: no new fields, no new functions, no ABI change, no C change** in
+  T1-T5. T4 changes logic inside `pl_ui_event`'s volume arm only.
+
+### 10.5 Build plan
+
+Each step ships alone. `cargo test --workspace`, count named, on every step.
+
+| Step | Work | Files | Tests and acceptance |
+|---|---|---|---|
+| T1 | Clock, `VolumeToast` types, `App::volume_toast`, `volume_on_screen`, scheduling, `RenderCtx` and `IdleViewContent` fields (carried, not drawn, not folded). `phase` returns `Rest` for the whole hold. `Silenced` words made `pub(crate)` | new `core/src/app/volume_toast.rs`, new `core/src/render/volume_toast.rs` (types only), `app/fold.rs`, `app/mod.rs`, `render/ctx.rs`, `render/idle_view.rs`, `render/hero.rs` | 5.1 phase table (Rest and expiry rows), stamping per A3, eligibility per section 1 through `App`, scheduling half of 5.6. Every existing golden and FNV hash unchanged |
+| T2 | `Paint::Surface`; `resolve`, `toast_key`, `draw_toast`; navigator strip picks line or toast; MIC chip draw shared from `status_bar.rs` | `render/paint.rs`, `render/volume_toast.rs`, `render/status_bar.rs`, `render/screen.rs` (`:447-456`, `:489`, `:529-531`) | Test K (toast and navigator halves), Test N Devices column, Test R for Devices. `Paint::Surface` unit tests: over field, flat, art, ink, a lift key; in place and keyed. Goldens 5.3 navigator at 2x on a **field** ground. Text slot widths measured and asserted |
+| T3 | Album strip: A4 key and region, toast drawn last | `render/idle_view.rs`, `render/idle_art.rs`, `app/mod.rs` | Test K (album half), Test N album column for percent steps, Test R for all four album surfaces on field and flat grounds. Goldens 5.3 album, bright and dark cover |
+| T4 | D3, D4, D4b in the FFI and in `run.rs` | `app/mod.rs` (`:1308-1338`, `:1371`), `ui-ffi/src/lib.rs` (`:3032-3049`), `core/src/run.rs` (`:887` and its volume-event twin) | Idle half of 5.6 through both paths. Home and bar-On tests untouched and green. Needs Andreas's yes on D3, D4, D4b first |
+| T5 | Motion: `Enter1`, `Enter2`, `Exit1` in `phase` and `resolve` | `app/volume_toast.rs`, `render/volume_toast.rs` | Full 5.1 table, a paint test with a negative-top rect, motion goldens, Test N and Test R still pass on every motion frame |
+| T6 | Device measurement (Tess), section 6 protocol unchanged | none | After T3 and again after T5. Needs compose-speed B0. Album bound for a mute step follows 10.3, not "== 24" |
+| T7 | D5: amber `MUTE` / `0` in the status line off Home | `render/status_bar.rs`, `render/screen.rs` | Goldens; key folds the drawn text only |
+
+Order: T1 -> T2 -> T3 -> T4; T5 after T2 and T3; T6 after T3 and after T5; T7
+after T2. This matches Uma's T1-T7 except: `Paint::Surface` and the shared
+toast module are added to T2, T3 loses `IdleKeys.toast`, and T4 gains D4b.
+
+### 10.6 D3, D4, D5: beyond the toast
+
+All three change behaviour that exists today and is tested. None belongs in
+the steps that draw the toast.
+
+- **D3 (knob in the album view, bar Off) and D4 (dial change stays in the
+  view): one step, T4, after T3.** They touch the same two functions and the
+  same two loops, and each only makes sense once the view can show the result.
+- **D4b (new): a mute or zero reading while in the album view stays in the
+  view.** The floor exists so the panel is never dark while silenced; the view
+  is lit. Recommendation: yes, with T4. Without it the amber toast in the
+  album view is unreachable and section 3.5's last column is false.
+- **D5 (amber `MUTE` in the status line): separate, T7.** It changes every
+  non-Home status line and its key, and is independent of the toast.
+
+### 10.7 Old-device hacks ported forward
+
+None found in this path. One thing to watch: the album layouts place text by
+fixed rows (`idle_art.rs:53-64`), so the toast's clearance of row 24 and above
+is by constant, not by layout. Test R on Text and Split-240 is what holds it.
+
+### 10.8 Open
+
+- **Andreas:** D3, D4, D4b, D5.
+- **Uma:** the MIC chip moves to the right margin during a toast (10.2 item 4);
+  the pill is the lifted ground and fully opaque over art and over anything
+  under it (A5).
+- **Unmeasured, unchanged from section 8:** album strip frame cost on either
+  board; every text width; loop iteration time under LDAC.
