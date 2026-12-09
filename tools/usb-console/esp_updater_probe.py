@@ -126,6 +126,32 @@ def straps(dev, mode):
 SYNC = bytes([7, 7, 0x12, 0x20]) + b"\x55" * 32
 
 
+def md5_body(p):
+    """SPI_FLASH_MD5 reply payload: 8-byte header, then the digest, then trailing status bytes
+    (4 from the ROM, observed on hardware; 2 tolerated). ROM digest = 32 ASCII hex chars, stub
+    digest = 16 raw bytes. Returns just the digest (b"" if it does not parse)."""
+    tail = p[8:]
+    if len(tail) in (32 + 2, 32 + 4):
+        d = tail[:32]
+        if all(c in b"0123456789abcdef" for c in d):
+            return d
+    if len(tail) in (16 + 2, 16 + 4):
+        return tail[:16]
+    return b""
+
+
+def selftest():
+    hdr = bytes([1, 0x13, 4, 0, 0, 0, 0, 0])
+    hexd = b"d41d8cd98f00b204e9800998ecf8427e"
+    raw = bytes(range(16))
+    assert md5_body(hdr + hexd + bytes(4)) == hexd
+    assert md5_body(hdr + hexd + bytes(2)) == hexd
+    assert md5_body(hdr + raw + bytes(4)) == raw
+    assert md5_body(hdr + raw + bytes(2)) == raw
+    assert md5_body(hdr + hexd) == b"" and md5_body(b"") == b""
+    print("selftest PASS")
+
+
 def ident(dev, app=None):
     ok = True
 
@@ -152,8 +178,8 @@ def ident(dev, app=None):
         if app is not None:
             data = open(app, "rb").read()
             st, _, p = rom(dev, 0x13, struct.pack("<IIII", 0x10000, len(data), 0, 0), quiet=True)
-            body = p[8:-2]  # ROM: 32 ASCII hex chars; stub: 16 raw bytes
-            got = body.decode(errors="replace") if len(body) == 32 else body.hex()
+            body = md5_body(p)
+            got = body.decode() if len(body) == 32 else body.hex()
             want = hashlib.md5(data).hexdigest()
             print(f"app region md5 {got}  file md5 {want}")
             expect("SPI_FLASH_MD5 answered", st == 2 and len(body) in (16, 32))
@@ -278,4 +304,7 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["selftest"]:
+        selftest()
+        sys.exit(0)
     main()
