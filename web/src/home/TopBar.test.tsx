@@ -65,3 +65,21 @@ describe("TopBar battery", () => {
     expect(screen.queryByTestId("chrome-battery-fill")).toBeNull();
   });
 });
+
+describe("TopBar VOL label (device status_bar.rs:126, not when muted)", () => {
+  const withVolume = (over: Partial<HomeSnapshot>): HomeSnapshot => ({ ...snap(null), volumePresent: true, volumeLevel: 127, ...over });
+  it("labels the percent so it is not read as battery", () => {
+    bar(withVolume({}));
+    expect(screen.getByTestId("chrome-volume-label").textContent).toBe("VOL");
+    expect(screen.getByTestId("chrome-volume-label").nextElementSibling).toBe(screen.getByTestId("chrome-volume"));
+    expect(screen.getByTestId("chrome-volume").textContent).toBe("100%");
+  });
+  it("no label when muted (reads MUTE) or when there is no volume reading", () => {
+    const { unmount } = bar(withVolume({ volumeMuted: true, volumeSource: "host" }));
+    expect(screen.queryByTestId("chrome-volume-label")).toBeNull();
+    expect(screen.getByTestId("chrome-volume").textContent).toBe("MUTE");
+    unmount();
+    bar(snap(null));
+    expect(screen.queryByTestId("chrome-volume-label")).toBeNull();
+  });
+});

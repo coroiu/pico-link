@@ -825,8 +825,8 @@ body {
   background: var(--field-meter-unlit);
   forced-color-adjust: none;
 }
-.field-home-nolink {
-  color: var(--field-err); /* large text on the bare ground: 5.03 dark / 5.56 light */
+.field-home-unit {
+  color: var(--field-ink-3);
 }
 .field-home-fx {
   color: var(--field-ink-3);

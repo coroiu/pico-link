@@ -46,7 +46,7 @@ export function FaultStrip({ faults, nowMs }: FaultStripProps) {
                 {row.valueText ? `${row.valueText} · ` : ""}
                 {formatAge(row.ageMs)}
               </span>
-              <span className="field-fault-count text-right">{row.count > 1 ? `x${row.count > 99 ? "99+" : row.count}` : ""}</span>
+              <span className="field-fault-count text-right">{row.count > 1 ? `\u00d7${row.count > 99 ? "99+" : row.count}` : ""}</span>
             </div>
           );
         })}

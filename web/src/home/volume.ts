@@ -21,24 +21,29 @@ export function volumeToPercent(level: number): number {
 }
 
 export interface HomeBanner {
+  /** The eyebrow, in the device's words (`Silenced::label`, core/src/render/hero.rs:318-323). */
   text: string;
+  /** The remedy line, the long form (`Silenced::help`, hero.rs:327-333). */
+  help: string;
   tone: "warn";
 }
 
 /**
- * Resolves the persistent banner slot from a decoded snapshot. `null` means
- * no banner (the common case) -- the caller must reserve the slot's height
- * regardless (mock's `.banner{min-height:1.6em}`) so nothing shifts.
+ * Why nothing can be heard, or `null` (the common case). Muted outranks
+ * volume zero, as on the device (hero.rs:301-303). The caller must reserve
+ * the hint line's height regardless so nothing shifts.
  */
 export function computeBanner(snapshot: HomeSnapshot): HomeBanner | null {
   if (!snapshot.linkConnected || !snapshot.volumePresent) return null;
 
   if (snapshot.volumeMuted) {
-    return snapshot.volumeSource === "host" ? { text: "MUTED  Unmute on host", tone: "warn" } : { text: "MUTED", tone: "warn" };
+    return snapshot.volumeSource === "host"
+      ? { text: "MUTED ON THE COMPUTER", help: "Unmute on the computer to hear audio.", tone: "warn" }
+      : { text: "MUTED ON THE HEADPHONES", help: "Unmute on the headphones to hear audio.", tone: "warn" };
   }
 
   if (volumeToPercent(snapshot.volumeLevel) === 0) {
-    return { text: "HEADPHONE VOLUME 0", tone: "warn" };
+    return { text: "VOLUME AT 0", help: "Turn up the headphones to hear audio.", tone: "warn" };
   }
 
   return null;
