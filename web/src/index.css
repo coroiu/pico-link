@@ -719,7 +719,27 @@ body {
     border-bottom-color: CanvasText;
   }
   .field-tab[aria-selected="true"] {
+    border-bottom-width: 4px; /* 4px vs the 2px of an unselected tab: selected reads without colour */
     border-bottom-color: Highlight;
+  }
+  /* Background-only marks vanish under forced colours: give each a border and system-colour fills. */
+  .field-dot {
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+  .field-dot[data-on],
+  .field-dot--on {
+    background: Highlight;
+  }
+  .field-mini-track {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-mini-bar {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }
 
