@@ -215,6 +215,7 @@ fn idle(w: u32, h: u32, style: ViewStyle, cover: Cover, play: u8, level_meter: b
 /// A playing album view with STATUS BAR Off and no meter: `Some(style)` with
 /// `cover` art, or the Text layout (`None`, no art).
 #[must_use]
+#[allow(dead_code)] // shared by test binaries that do not all use it
 pub fn album_scene(w: u32, h: u32, style: Option<ViewStyle>, cover: Cover) -> (App, Option<Art>) {
     if let Some(style) = style {
         return idle(w, h, style, cover, 2, false);

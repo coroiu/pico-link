@@ -752,12 +752,29 @@ fn toast_script() -> Vec<(u64, Beat)> {
     ]
 }
 
-fn toast_app(width: u32, field: bool, art666: bool) -> App {
+/// Where a navigator toast test stands: the Devices list, Home's menu face,
+/// or a Settings page (the same strip over different content).
+#[derive(Clone, Copy, Debug)]
+enum Page {
+    Devices,
+    Menu,
+    Settings,
+}
+
+fn toast_app_on(page: Page, width: u32, field: bool, art666: bool) -> App {
     let mut app = App::new(width, 240);
     app.set_field_ground(field);
     app.set_panel_art666(art666);
-    open_devices(&mut app);
+    match page {
+        Page::Devices => open_devices(&mut app),
+        Page::Menu => app.handle_input(vec![NavIntent::ShortcutY]),
+        Page::Settings => app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]),
+    }
     app
+}
+
+fn toast_app(width: u32, field: bool, art666: bool) -> App {
+    toast_app_on(Page::Devices, width, field, art666)
 }
 
 fn apply_beat(app: &mut App, beat: Beat, with_volume: bool) {
@@ -772,13 +789,14 @@ fn apply_beat(app: &mut App, beat: Beat, with_volume: bool) {
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates
 #[test]
 fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
+  for page in [Page::Devices, Page::Menu, Page::Settings] {
     let script = toast_script();
     let mut toast_frames = 0;
     for width in [240, 320] {
         for field in [true, false] {
             for art666 in [false, true] {
-                let name = format!("{width} field {field} art666 {art666}");
-                let mut app = toast_app(width, field, art666);
+                let name = format!("{page:?} {width} field {field} art666 {art666}");
+                let mut app = toast_app_on(page, width, field, art666);
                 // The first reading, before the script: it never toasts.
                 app.on_volume_changed(64, false, VolumeSource::Host);
                 let size = (app.framebuffer.width() * app.framebuffer.height()) as usize;
@@ -814,7 +832,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                 assert!(!app.volume_toast(Instant::from_micros(3_200_000)).is_some(), "{name}: the toast is over");
 
                 // C never had a toast: the final volume was its first reading.
-                let mut never = toast_app(width, field, art666);
+                let mut never = toast_app_on(page, width, field, art666);
                 never.on_volume_changed(115, false, VolumeSource::Host);
                 never.tick(1_000);
                 never.render();
@@ -832,6 +850,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
     }
     // 2 widths x 2 grounds x 2 paths x the beats with a live toast.
     assert!(toast_frames >= 8 * 7, "only {toast_frames} toast frames ran");
+  }
 }
 
 // ---- Test R on the album surfaces (T3): Cover over bright and dark art,
