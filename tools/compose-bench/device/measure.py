@@ -13,7 +13,7 @@ import usb.core, usb.util
 N = 15
 # (settle seconds, scene name, nav commands before the bench)
 SCHED = [
-    (3.0, "home_boot", []),
+    (3.0, "home_boot", ["NAV BACK", "NAV BACK", "NAV BACK", "NAV BACK"]),
     (4.0, "menu", ["NAV Y"]),
     (4.0, "settings", ["NAV DOWN", "NAV DOWN", "NAV SELECT"]),
     (4.0, "headphones", ["NAV BACK", "NAV BACK", "NAV SELECT"]),
