@@ -270,6 +270,27 @@ int main(void) {
     rsp[0] = 0; CHECK(!pl_rom_parse_response(rsp, 10).valid);
     rsp[0] = 1; rsp[2] = 1; CHECK(!pl_rom_parse_response(rsp, 9).valid); // dlen < 2
 
+    // ESP32 ROM 4-byte status [fail, err, junk, junk]: junk must not matter.
+    {
+        uint8_t r4[12] = {1, PL_ROM_OP_FLASH_BEGIN, 4, 0, 0, 0, 0, 0, 0, 0, 0x33, 0x39};
+        CHECK(pl_rom_parse_response(r4, 12).status_ok);
+        r4[10] = 0xff; r4[11] = 0xff; CHECK(pl_rom_parse_response(r4, 12).status_ok);
+        r4[8] = 1; CHECK(!pl_rom_parse_response(r4, 12).status_ok);
+        r4[8] = 1; r4[9] = 5; CHECK(!pl_rom_parse_response(r4, 12).status_ok);
+        // MD5 reply: 32 ASCII + 4 status, then FLASH_BEGIN reply with stale digest junk opens a session.
+        uint8_t md5[8 + 36] = {1, PL_ROM_OP_SPI_FLASH_MD5, 36, 0};
+        memset(md5 + 8, 'a', 32);
+        CHECK(pl_rom_parse_response(md5, sizeof md5).status_ok);
+        uint8_t beg[12] = {1, PL_ROM_OP_FLASH_BEGIN, 4, 0, 0, 0, 0, 0, 0, 0, 0x38, 0x61};
+        pl_rom_resp_t br = pl_rom_parse_response(beg, 12);
+        CHECK(br.valid && br.status_ok);
+        pl_px_guard_t gg;
+        pl_px_guard_init(&gg);
+        gg.pending_begin = true;
+        pl_px_guard_on_response(&gg, PL_ROM_OP_FLASH_BEGIN, br.status_ok);
+        CHECK(gg.session);
+    }
+
     // Timeouts.
     CHECK(pl_rom_timeout_ms(PL_ROM_OP_SYNC, NULL, 0) == 200);
     CHECK(pl_rom_timeout_ms(PL_ROM_OP_READ_REG, NULL, 0) == 3000);

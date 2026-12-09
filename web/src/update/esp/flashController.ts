@@ -74,6 +74,8 @@ export async function flashController(client: EspRomClient, entry: Esp32Entry, s
       if (seg.offset === APP_OFFSET) await client.precheck(flashBlock(seg.data, 0));
       progress({ phase: "erasing", done: before, total, segment: kind });
       const blocks = await client.flashBegin(seg.offset, seg.size);
+      // The ROM confirmed the erase: from here the chip may hold a partial image (EspController keys on this).
+      progress({ phase: "writing", done: before, total, segment: kind });
       for (let seq = 0; seq < blocks; seq++) {
         const block = flashBlock(seg.data, seq);
         await client.flashData(block, seq);
