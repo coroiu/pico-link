@@ -31,7 +31,7 @@ interface HomeStackProps {
 export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSetVoice }: HomeStackProps) {
   const compact = useIsCompact();
   const banner = computeBanner(text);
-  const heroClass = !text.linkConnected ? "text-destructive" : "text-foreground";
+  const heroClass = !text.linkConnected ? "field-home-nolink" : "";
   const voice = text.linkConnected ? text.voice : undefined;
   // In voice mode the card follows the device: the voice codec, no bitrate.
   const voiceCodec = voice?.state === "on" ? voice.codec : null;
@@ -40,7 +40,7 @@ export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSe
 
   return (
     <div
-      className="mx-auto grid max-w-[920px]"
+      className="field mx-auto grid max-w-[920px]"
       style={{ gridTemplateColumns: "minmax(0,1fr) auto", columnGap: compact ? 20 : 40 }}
       data-testid="home-stack"
     >
@@ -56,18 +56,18 @@ export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSe
         </div>
         <div className="mt-1.5 flex min-h-[1.3em] items-baseline gap-3.5 text-[clamp(22px,3vw,36px)]" data-testid="home-bitrate">
           <span className="tabular-nums">{bitrateText}</span>
-          <span className="text-[clamp(11px,1vw,13px)] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+          <span className="field-eyebrow">
             {text.linkConnected && !voiceCodec && text.kbpsAdaptive ? "Adaptive" : ""}
           </span>
         </div>
-        <div className="mt-2.5 min-h-[1.6em] text-[clamp(14px,1.4vw,17px)] font-bold tracking-[0.04em] text-warning" data-testid="home-banner">
+        <div className="mt-2.5 min-h-[1.6em] text-[clamp(14px,1.4vw,17px)] font-semibold tracking-[0.04em] field-c-warn" data-testid="home-banner">
           {banner?.text ?? ""}
         </div>
-        <div className="min-h-[1.6em] text-[clamp(15px,1.5vw,19px)] text-muted-foreground" data-testid="home-fx">
+        <div className="min-h-[1.6em] text-[clamp(15px,1.5vw,19px)] field-home-fx" data-testid="home-fx">
           {text.linkConnected && text.fxPresetName ? (
             <>
               FX{" "}
-              <button type="button" className="cursor-pointer border-b border-dashed border-border text-inherit hover:border-muted-foreground hover:text-foreground" onClick={onEditFx}>
+              <button type="button" className="field-home-fxlink cursor-pointer" onClick={onEditFx}>
                 {text.fxPresetName}
               </button>
             </>

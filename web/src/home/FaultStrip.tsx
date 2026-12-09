@@ -26,27 +26,27 @@ export function FaultStrip({ faults, nowMs }: FaultStripProps) {
 
   return (
     <div className="col-span-full" data-testid="fault-strip">
-      <div className="mt-3.5 mb-2.5 h-px bg-border md:mt-7" />
+      <div className="field-home-rule mt-3.5 mb-2.5 h-px md:mt-7" />
       <div className="flex min-h-[120px] flex-col-reverse" data-testid="fault-rows">
         {rows.map((row) => {
-          const tone = row.severity === "audible" ? "text-destructive" : "text-warning";
-          const dim = row.tier === "recent" ? "opacity-60" : "";
+          const tone = row.severity === "audible" ? "field-fault--audible" : "field-fault--warn";
+          const tier = row.tier === "recent" ? "field-fault--recent" : "";
           return (
             <div
               key={row.key}
-              className={`grid h-[30px] grid-cols-[18px_minmax(0,1fr)_auto_44px] items-center gap-3 text-[15px] font-bold tracking-[0.04em] ${tone} ${dim}`}
+              className={`grid h-[30px] grid-cols-[18px_minmax(0,1fr)_auto_44px] items-center gap-3 text-[15px] font-semibold tracking-[0.04em] ${tone} ${tier}`}
               data-testid={`fault-row-${row.key}`}
               title={`First seen ${formatAge(row.ageMs)}`}
             >
-              <svg width="14" height="14" viewBox="0 0 14 14">
+              <svg className="field-fault-glyph" width="14" height="14" viewBox="0 0 14 14">
                 {GLYPH_PATH[row.glyph]}
               </svg>
-              <span>{row.name}</span>
-              <span className={`text-[13px] font-normal tracking-normal ${row.tier === "recent" ? "text-[color:var(--text-3)]" : "text-muted-foreground"}`}>
+              <span className="field-fault-name">{row.name}</span>
+              <span className="field-fault-meta text-[13px] font-normal tracking-normal">
                 {row.valueText ? `${row.valueText} · ` : ""}
                 {formatAge(row.ageMs)}
               </span>
-              <span className="text-right">{row.count > 1 ? `x${row.count > 99 ? "99+" : row.count}` : ""}</span>
+              <span className="field-fault-count text-right">{row.count > 1 ? `x${row.count > 99 ? "99+" : row.count}` : ""}</span>
             </div>
           );
         })}

@@ -35,7 +35,7 @@ export function VoiceRow({ voice, onSetVoice }: VoiceRowProps) {
   };
 
   return (
-    <div className="mt-3 max-w-[460px] rounded-lg border border-border bg-card px-3.5 py-2.5" data-testid="voice-row">
+    <div className="field field-card mt-3 max-w-[460px]" data-testid="voice-row">
       <div className="flex items-center justify-between gap-3">
         <span className="text-[15px] font-semibold" id="voice-label">
           Microphone (HD voice)
@@ -49,12 +49,12 @@ export function VoiceRow({ voice, onSetVoice }: VoiceRowProps) {
           disabled={!onSetVoice || sending || switching}
           onClick={onClick}
           data-testid="voice-switch"
-          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors disabled:cursor-default disabled:opacity-45 ${live ? "bg-destructive" : "bg-muted-foreground"}`}
+          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors disabled:cursor-default disabled:opacity-45 field-switch`}
         >
-          <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-card transition-transform ${live ? "translate-x-5" : ""}`} aria-hidden />
+          <span className={`field-switch-thumb absolute top-0.5 left-0.5 h-5 w-5 rounded-full transition-transform ${live ? "translate-x-5" : ""}`} aria-hidden />
         </button>
       </div>
-      <div className={`mt-1 min-h-[2.6em] text-[13px] leading-[1.3] ${caption.warn ? "text-warning" : "text-muted-foreground"}`} id="voice-caption" data-testid="voice-caption">
+      <div className={`mt-1 min-h-[2.6em] text-[13px] leading-[1.3] ${caption.warn ? "field-c-warn" : "field-home-caption"}`} id="voice-caption" data-testid="voice-caption">
         {caption.text}
       </div>
     </div>
