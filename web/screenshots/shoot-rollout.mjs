@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 const [outdir, jobsFile, vitePort = "5210"] = process.argv.slice(2);
 const jobs = JSON.parse(readFileSync(jobsFile, "utf8"));
-const port = 9341;
+const port = Number(process.env.CDP_PORT ?? 9341);
 const ch = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(tmpdir() + "/cdp-")}`, "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
@@ -32,7 +32,7 @@ try {
     const info = await ev(`JSON.stringify({ theme: document.documentElement.dataset.theme, h: document.documentElement.scrollHeight, ids: [...document.querySelectorAll('[data-testid]')].map(e => e.dataset.testid).filter(t => /^(state-|home-stack|effects-|settings-tab|update-wizard|unplugged|controller-down|backup-firmware|restore-|voice-row|paste-)/.test(t)).slice(0, 8) })`);
     const full = Math.min(JSON.parse(info).h, j.maxH ?? 2600);
     const fmt = j.theme === "light" ? "png" : "jpeg";
-    const shot = await send("Page.captureScreenshot", { format: fmt, quality: 82, captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: Math.max(full, h), scale: 1 } });
+    const shot = await send("Page.captureScreenshot", { format: fmt, quality: Number(process.env.JPEG_QUALITY ?? 82), captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: Math.max(full, h), scale: 1 } });
     writeFileSync(`${outdir}/${j.name}.${fmt === "png" ? "png" : "jpg"}`, Buffer.from(shot.result.data, "base64"));
     console.log(j.name, info);
   }
