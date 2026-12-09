@@ -1084,3 +1084,231 @@ body {
   }
 }
 /* end R3 */
+
+/* R6 Effects (bead pico-link-e5td.9): EffectsTab, LibraryPanel, BandTable, CurveEditor. `field field-fx` sits on the
+   tab root and on its gate, loading and error states; the dialogs and the drop overlay live inside it. */
+:root,
+[data-theme="device"],
+[data-theme="dark"],
+[data-theme="light"] {
+  /* The curve canvas reads these by name at draw time and redraws on a theme or forced-colors change. */
+  --field-curve-grid: var(--field-lift-hair);
+  --field-curve-label: var(--field-ink-3);
+  --field-curve-zero: var(--field-ink-4);
+  --field-curve-wash: rgb(172 159 255 / 15%);
+  --field-curve-line: var(--field-accent);
+  --field-curve-line-off: var(--field-ink-3);
+  --field-curve-node: var(--field-on-accent);
+  --field-curve-ink: var(--field-ink);
+  --field-curve-on-sel: var(--field-on-accent);
+  --field-lift-hover-in-panel: rgb(244 241 234 / 2.4%); /* half of the in-panel active lift */
+}
+[data-theme="light"] {
+  --field-curve-wash: rgb(74 57 194 / 15%);
+  --field-lift-hover-in-panel: rgb(21 20 28 / 2.1%);
+}
+.field-fx-card {
+  padding: 12px; /* the Effects side column is tighter than the 16 px panel */
+}
+.field-fx-count {
+  font-family: var(--field-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--field-ink-3);
+}
+.field-fx-usage,
+.field-fx-lock {
+  color: var(--field-ink-3);
+}
+.field-fx-playing {
+  color: var(--field-ok);
+}
+.field-fx-row {
+  min-height: 36px;
+  color: var(--field-ink-1);
+}
+.field-fx-row:hover:not([data-selected]) {
+  background: var(--field-lift-hover-in-panel);
+}
+.field-fx-select {
+  min-height: 32px;
+  max-width: 55%;
+  padding-inline: 6px;
+}
+@media (pointer: coarse) {
+  .field-fx-row {
+    min-height: 44px;
+  }
+  .field-fx-select {
+    min-height: 36px;
+  }
+}
+/* A native popup takes the select's own colours; a transparent select would open light-on-light. */
+.field-fx select option {
+  background: var(--field-dialog-surface);
+  color: var(--field-ink-1);
+}
+.field-fx .field-input:disabled {
+  opacity: 0.5;
+}
+.field-fx-name {
+  min-height: 40px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.field-fx-status {
+  line-height: 1.5;
+  color: var(--field-ink-3);
+}
+.field-fx-strong {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-fx-saved {
+  color: var(--field-ink-2);
+}
+.field-fx-saved::before {
+  content: "\2713" / "";
+  margin-inline-end: 0.4em;
+  color: var(--field-ok);
+}
+.field-fx-clip {
+  font-weight: 700;
+  color: var(--field-warn);
+}
+.field-fx-clip::before {
+  content: "!" / "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline-end: 0.5em;
+  border-radius: 9999px;
+  background: var(--field-warn);
+  color: var(--field-on-state);
+  font-size: 0.8em;
+  line-height: 1.15em;
+  text-align: center;
+  vertical-align: 0.1em;
+}
+.field-fx-empty {
+  border: 1px dashed var(--field-ink-4);
+  border-radius: var(--field-r-panel);
+}
+/* The drop hint sits straight on the page, so its scrim is darker than the dialog scrim in both themes. */
+.field-fx-drop {
+  background: rgb(0 0 0 / 70%);
+  color: #f4f1ea;
+}
+.field-fx-curve {
+  padding: 4px;
+}
+.field-fx-th {
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-fx-th th {
+  font-weight: 600;
+}
+.field-fx-band > td {
+  border-top: 1px solid var(--field-lift-hair);
+}
+/* A table row cannot carry the .field-row bar (an absolutely positioned ::before becomes a phantom cell and shifts the
+   row), so the selected band paints the lift on the row and the 2 px bar as an inset edge on its first cell. */
+.field-fx-band[data-selected] {
+  background: var(--field-lift-active-in-panel);
+}
+.field-fx-band[data-selected] > td:first-child {
+  box-shadow: inset 2px 0 0 var(--field-accent);
+}
+.field-fx-th th,
+.field-fx-band td {
+  padding-inline: 4px;
+}
+.field-fx-band input.field-fx-cell {
+  width: 4.25rem;
+  min-width: 0;
+}
+.field-fx-num {
+  font-family: var(--field-mono);
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-fx-cell {
+  min-height: 32px;
+  padding-inline: 4px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--field-ink-1);
+  font-family: var(--field-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+select.field-fx-cell {
+  font-family: inherit;
+}
+.field-fx-remove {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 6px;
+  color: var(--field-ink-3);
+}
+.field-fx-remove:hover {
+  color: var(--field-err-text);
+}
+.field-fx input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--field-accent);
+}
+/* Danger does not stack a second lift on hover: it underlines (the label colour is already err-text). */
+.field-fx .pl-btn.text-destructive:hover:not(:disabled) {
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-fx .pl-btn,
+  .field-fx-row,
+  .field-fx-remove {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  :root,
+  [data-theme] {
+    --field-curve-grid: GrayText;
+    --field-curve-label: CanvasText;
+    --field-curve-zero: GrayText;
+    --field-curve-wash: transparent;
+    --field-curve-line: Highlight;
+    --field-curve-line-off: GrayText;
+    --field-curve-node: Canvas;
+    --field-curve-ink: CanvasText;
+    --field-curve-on-sel: HighlightText;
+  }
+  .field-fx .field-input,
+  .field-dialog {
+    border: 1px solid CanvasText;
+  }
+  .field-fx-empty {
+    border-color: GrayText;
+  }
+  .field-fx-row[data-selected],
+  .field-fx-band[data-selected] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .field-fx-row::before {
+    display: none;
+  }
+  .field-fx .pl-btn[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .field-fx-clip::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+  }
+}
+/* end R6 */

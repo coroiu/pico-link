@@ -18,17 +18,17 @@ const KIND_LABEL: Record<BandKind, string> = { peak: "Peak", lowShelf: "Low shel
 /** The exact-value band table (design of record: UMA DESIGN section 3's "band table with exact numeric entry", max 10 -- mirrors the mock's `#bands`). */
 export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd }: BandTableProps) {
   return (
-    <div className="rounded-md border border-border bg-card p-3">
+    <div className="field-card field-fx-card">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Bands</h3>
-        <span className="text-xs tabular-nums text-muted-foreground" data-testid="band-count">
+        <h3 className="field-eyebrow">Bands</h3>
+        <span className="field-fx-count" data-testid="band-count">
           {bands.length} of {MAX_BANDS}
         </span>
       </div>
       <table className="w-full text-sm">
         <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th className="py-1 pl-1">#</th>
+          <tr className="field-fx-th text-left">
+            <th className="py-1">#</th>
             <th>Type</th>
             <th className="text-right">Freq Hz</th>
             <th className="text-right">Gain dB</th>
@@ -40,14 +40,15 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
           {bands.map((b, i) => (
             <tr
               key={i}
-              className={`cursor-pointer border-t border-border ${i === selected ? "bg-accent/10" : ""}`}
+              className="field-fx-band cursor-pointer"
+              data-selected={i === selected ? "" : undefined}
               onClick={() => onSelect(i)}
               data-testid={`band-row-${i}`}
             >
-              <td className="py-1 pl-1 text-muted-foreground">{i + 1}</td>
+              <td className="field-fx-num py-1">{i + 1}</td>
               <td>
                 <select
-                  className="bg-transparent"
+                  className="field-fx-cell"
                   value={b.kind}
                   onChange={(e) => onChange(i, { kind: e.target.value as BandKind })}
                   onClick={(e) => e.stopPropagation()}
@@ -60,7 +61,7 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
               </td>
               <td className="text-right">
                 <input
-                  className="w-20 bg-transparent text-right tabular-nums"
+                  className="field-fx-cell text-right"
                   type="number"
                   min={BAND_FREQ_MIN}
                   max={BAND_FREQ_MAX}
@@ -77,7 +78,7 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
               </td>
               <td className="text-right">
                 <input
-                  className="w-16 bg-transparent text-right tabular-nums"
+                  className="field-fx-cell text-right"
                   type="number"
                   min={BAND_GAIN_MIN}
                   max={BAND_GAIN_MAX}
@@ -94,7 +95,7 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
               </td>
               <td className="text-right">
                 <input
-                  className="w-14 bg-transparent text-right tabular-nums"
+                  className="field-fx-cell text-right"
                   type="number"
                   min={BAND_Q_MIN}
                   max={BAND_Q_MAX}
@@ -112,7 +113,7 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
               <td>
                 <button
                   type="button"
-                  className="px-1 text-muted-foreground hover:text-destructive"
+                  className="field-fx-remove px-1"
                   title="Remove band"
                   aria-label={`Remove band ${i + 1}`}
                   onClick={(e) => {

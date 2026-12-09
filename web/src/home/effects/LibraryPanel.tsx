@@ -2,7 +2,7 @@ import { Button } from "../../components/ui/button";
 import type { LibraryDevice, LibraryEffect } from "../../proto/library";
 
 const LOCK = (
-  <svg viewBox="0 0 9 11" className="ml-1 inline h-2.5 w-2.5 align-baseline text-muted-foreground" aria-hidden>
+  <svg viewBox="0 0 9 11" className="field-fx-lock ml-1 inline h-2.5 w-2.5 align-baseline" aria-hidden>
     <rect x="0.5" y="4.5" width="8" height="6" rx="1" fill="currentColor" />
     <path d="M2 4.5V3a2.5 2.5 0 0 1 5 0v1.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
   </svg>
@@ -36,10 +36,10 @@ export function LibraryPanel({ effects, devices, maxEffects, selectedId, dirty, 
   const full = effects.length >= maxEffects;
   return (
     <aside className="flex w-full flex-col gap-4 lg:w-72 lg:shrink-0" data-testid="effects-library">
-      <div className="rounded-md border border-border bg-card p-3">
+      <div className="field-card field-fx-card">
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Effects</h3>
-          <span className="text-xs tabular-nums text-muted-foreground" data-testid="effects-slots">
+          <h3 className="field-eyebrow">Effects</h3>
+          <span className="field-fx-count" data-testid="effects-slots">
             {effects.length} of {maxEffects}
           </span>
         </div>
@@ -53,23 +53,24 @@ export function LibraryPanel({ effects, devices, maxEffects, selectedId, dirty, 
                 <button
                   type="button"
                   onClick={() => onSelect(e.id)}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${isSel ? "bg-accent/15 text-foreground" : "hover:bg-secondary"}`}
+                  className="field-row field-fx-row flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm"
+                  data-selected={isSel ? "" : undefined}
                   data-testid={`effect-item-${e.id}`}
                 >
-                  <span className="w-4 shrink-0 text-center text-success" title={playing ? "Playing on connected headphones" : ""}>
+                  <span className="field-fx-playing w-4 shrink-0 text-center" title={playing ? "Playing on connected headphones" : ""}>
                     {playing ? "✓" : ""}
                   </span>
                   <span className="min-w-0 flex-1 truncate">
                     {e.preset.name}
                     {e.preset.eqLocked ? <span title="Exact values: its band rows are read-only on the device; crossfeed stays editable there">{LOCK}</span> : null}
-                    {isSel && dirty ? <span className="ml-1 text-warning">{"•"}</span> : null}
+                    {isSel && dirty ? <span className="field-c-warn ml-1">{"•"}</span> : null}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{n === 0 ? "unused" : n === 1 ? "1 device" : `${n} devices`}</span>
+                  <span className="field-fx-usage shrink-0 text-xs">{n === 0 ? "unused" : n === 1 ? "1 device" : `${n} devices`}</span>
                 </button>
               </li>
             );
           })}
-          {effects.length === 0 ? <li className="px-2 py-3 text-sm text-muted-foreground">No effects yet.</li> : null}
+          {effects.length === 0 ? <li className="field-body px-2 py-3">No effects yet.</li> : null}
         </ul>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" disabled={full} title={full ? "8 of 8 effects: delete one first" : ""} onClick={onNew}>
@@ -82,23 +83,23 @@ export function LibraryPanel({ effects, devices, maxEffects, selectedId, dirty, 
             Paste text
           </Button>
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="field-hint mt-2">
           Drop an Equalizer APO or AutoEQ .txt anywhere on this page. Effects live on the dongle and belong to no single headphone: forgetting a device never deletes one.
         </p>
       </div>
 
-      <div className="rounded-md border border-border bg-card p-3">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Headphones</h3>
+      <div className="field-card field-fx-card">
+        <h3 className="field-eyebrow mb-2">Headphones</h3>
         <ul className="flex flex-col gap-2" data-testid="device-list">
           {devices.map((d) => (
             <li key={d.addr} className="flex items-center gap-2 text-sm">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${d.connected ? "bg-success" : "bg-muted-foreground"}`} />
+              <span className="field-dot shrink-0" data-on={d.connected ? "" : undefined} />
               <span className="min-w-0 flex-1 truncate">
                 {d.name}
-                {d.connected ? <span className="ml-1 text-xs text-muted-foreground">connected</span> : null}
+                {d.connected ? <span className="field-fx-usage ml-1 text-xs">connected</span> : null}
               </span>
               <select
-                className="rounded border border-border bg-transparent px-1 py-0.5 text-xs"
+                className="field-input field-fx-select text-xs"
                 aria-label={`Effect for ${d.name}`}
                 value={d.presetId}
                 onChange={(e) => onAssign(d.addr, Number(e.target.value))}
@@ -112,7 +113,7 @@ export function LibraryPanel({ effects, devices, maxEffects, selectedId, dirty, 
               </select>
             </li>
           ))}
-          {devices.length === 0 ? <li className="text-sm text-muted-foreground">No paired headphones.</li> : null}
+          {devices.length === 0 ? <li className="field-body">No paired headphones.</li> : null}
         </ul>
       </div>
     </aside>
