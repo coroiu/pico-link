@@ -38,6 +38,8 @@ interface Opts {
   rpHciBaud?: number;
   corruptRp?: boolean;
   storage?: PackageStorage;
+  /** The release's Pimoroni entry holds a pico_link_hw image (a mislabelled release). */
+  mislabelledPimoroni?: boolean;
 }
 
 async function setup(o: Opts = {}) {
@@ -45,7 +47,7 @@ async function setup(o: Opts = {}) {
   const fake = new FakePicoboot();
   fake.installBoardName(board);
   const events: string[] = [];
-  const uf2s = { pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350") };
+  const uf2s = { pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, o.mislabelledPimoroni ? "pico_link_hw" : "pimoroni_pico_plus2_w_rp2350") };
   const fetchFn = await fakeRelease(uf2s, { events, corrupt: o.corruptRp ? "pico_link-hw.uf2" : undefined });
   const rpEnv: UpdateEnv = {
     runningDevice: () => rpDev,
@@ -102,6 +104,27 @@ async function setup(o: Opts = {}) {
 const snap = (p: PackageController) => p.state.getSnapshot();
 
 describe("PackageController", () => {
+  it("regression 2h2c: a mislabelled Pimoroni entry does not block a pico_link_hw board", async () => {
+    const t = await setup({ controllerOnBoard: "blank", mislabelledPimoroni: true });
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "update" });
+    expect(t.fake.rebooted).toBe(true);
+  });
+
+  it("a mislabelled Pimoroni entry still refuses a Pimoroni board, writing nothing", async () => {
+    const t = await setup({ board: "pimoroni_pico_plus2_w_rp2350", mislabelledPimoroni: true });
+    await t.pkg.start({ connected: true, espSupported: false, version: "v0.1.0" });
+    // The refusal is the update card's own failed state (the package card shows the step as running).
+    expect(t.rp.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board" });
+    expect(t.fake.ops.some((o) => o.op === "erase" || o.op === "write")).toBe(false);
+  });
+
+  it("from BOOTSEL (no session) the installed image picks the board: hw ok, mislabelled Pimoroni entry ignored", async () => {
+    const t = await setup({ controllerOnBoard: "blank", mislabelledPimoroni: true });
+    await t.pkg.start({ connected: false, espSupported: true });
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "update" });
+  });
+
   it("custom board: main firmware first, then the controller, in one run", async () => {
     const t = await setup({ controllerOnBoard: "blank" });
     await t.pkg.start(CUSTOM);

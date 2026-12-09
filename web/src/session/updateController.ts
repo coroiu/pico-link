@@ -36,7 +36,7 @@ export type Held =
   /** `imageBoard` is the board the file itself names; null = none we know. */
   | { source: "file"; name: string; image: Uf2Image; imageBoard: BoardId | null }
   /** Every board's image from the release, already downloaded and checked. */
-  | { source: "latest"; name: string; images: Partial<Record<BoardId, Uf2Image>> };
+  | { source: "latest"; name: string; images: Partial<Record<BoardId, Uf2Image>>; rejected: Partial<Record<BoardId, string>> };
 
 export type UpdateState =
   /** `rebooting`: the board was just told to restart and has not come back yet. */
@@ -209,13 +209,25 @@ export class UpdateController {
     this.state.set({ kind: "downloading", version: manifest.release });
     try {
       const images: Partial<Record<BoardId, Uf2Image>> = {};
+      const rejected: Partial<Record<BoardId, string>> = {};
       for (const [board, hosted] of entries) {
         const image = parseUf2(await fetchHostedImage(hosted, this.opts.fetchFn));
         prepareImage(image);
-        await assertImageMatchesSelection(image, board);
+        try {
+          await assertImageMatchesSelection(image, board);
+        } catch (e) {
+          // One mislabelled entry must not block the other boards; it is only ever refused for ITS board (see pick).
+          if (e instanceof UpdateError && e.kind === "board") {
+            rejected[board] = `The release's image for ${BOARD_LABELS[board]} is wrong: ${e.message}`;
+            continue;
+          }
+          throw e;
+        }
         images[board] = image;
       }
-      this.hold({ source: "latest", name: manifest.release, images });
+      const first = Object.values(rejected)[0];
+      if (Object.keys(images).length === 0 && first) throw new UpdateError(first, "board", false);
+      this.hold({ source: "latest", name: manifest.release, images, rejected });
       return true;
     } catch (e) {
       const why = e instanceof ImageFetchError || e instanceof Uf2Error || e instanceof UpdateError ? e.message : String(e);
@@ -334,6 +346,7 @@ export class UpdateController {
     const board = held.source === "file" && !held.imageBoard ? this.chosen : (installed ?? this.chosen);
     if (!board) throw new UpdateError("The board could not be identified.", "confirm", false);
     const image = held.source === "file" ? held.image : held.images[board];
+    if (!image && held.source === "latest" && held.rejected[board]) throw new UpdateError(`${held.rejected[board]}`, "board", false);
     if (!image) throw new UpdateError(`The latest release has no image for this board (${BOARD_LABELS[board]}).`, "board", false);
     return { image, board };
   }
