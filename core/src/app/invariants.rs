@@ -6,6 +6,7 @@ use crate::np_settings::NowPlayingSettings;
 use crate::render::art_layer::ArtPixels;
 use crate::render::backdrop::{is_key, Compositor, Resolve, THUMB_SIDE};
 use crate::render::idle_view::IdleArt;
+use crate::render::volume_toast::ToastPhase;
 use crate::render::{ButtonLabel, Verb};
 
 use super::model::MAX_PAIRED_DEVICES;
@@ -740,7 +741,10 @@ enum Beat {
 
 fn toast_script() -> Vec<(u64, Beat)> {
     vec![
-        (100, Beat::Volume(71, false)),   // appears
+        (100, Beat::Volume(71, false)),   // appears: Enter1
+        (120, Beat::Volume(73, false)),   // a repeat during Enter1: no re-slide
+        (140, Beat::Wait),                // Enter2
+        (180, Beat::Wait),                // Rest
         (600, Beat::Wait),                // hold
         (700, Beat::Volume(77, false)),   // second step
         (800, Beat::Mic(true)),           // the chip arrives under the toast
@@ -748,7 +752,12 @@ fn toast_script() -> Vec<(u64, Beat)> {
         (1000, Beat::Volume(0, true)),    // muted: amber words
         (1100, Beat::Volume(90, false)),  // back to a level
         (1200, Beat::Mic(false)),
-        (3200, Beat::Wait),               // past the hold: the line returns
+        (2600, Beat::Wait),               // hold end: Exit1
+        (2620, Beat::Volume(95, false)),  // a step during the exit: re-enter from Enter2
+        (2660, Beat::Wait),               // Rest again
+        (4120, Beat::Wait),               // Exit1
+        (4160, Beat::Wait),               // gone: the line returns
+        (4200, Beat::Wait),
     ]
 }
 
@@ -792,6 +801,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
   for page in [Page::Devices, Page::Menu, Page::Settings] {
     let script = toast_script();
     let mut toast_frames = 0;
+    let mut seen = Vec::new();
     for width in [240, 320] {
         for field in [true, false] {
             for art666 in [false, true] {
@@ -809,8 +819,9 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                 for (index, &(ms, beat)) in script.iter().enumerate() {
                     app.tick(ms * 1000);
                     apply_beat(&mut app, beat, true);
-                    let live = app.volume_toast(Instant::from_micros(ms * 1000)).is_some();
-                    toast_frames += usize::from(live);
+                    let live = app.volume_toast(Instant::from_micros(ms * 1000));
+                    seen.extend(live.map(|t| t.phase));
+                    toast_frames += usize::from(live.is_some());
                     let damage = app.render().damage;
                     for band in damage.rects() {
                         blit(&app, &mut glass, band.top_left.y as usize, band.size.height as usize);
@@ -829,7 +840,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                     blit(&app, &mut full, 0, rows);
                     assert!(glass == full, "{name}, beat {index}: glass differs from a full repaint");
                 }
-                assert!(!app.volume_toast(Instant::from_micros(3_200_000)).is_some(), "{name}: the toast is over");
+                assert!(!app.volume_toast(Instant::from_micros(4_200_000)).is_some(), "{name}: the toast is over");
 
                 // C never had a toast: the final volume was its first reading.
                 let mut never = toast_app_on(page, width, field, art666);
@@ -841,7 +852,7 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                     apply_beat(&mut never, beat, false);
                     never.render();
                 }
-                assert!(never.volume_toast(Instant::from_micros(3_200_000)).is_none());
+                assert!(never.volume_toast(Instant::from_micros(4_200_000)).is_none());
                 let mut want = vec![0u8; size * 3];
                 blit(&never, &mut want, 0, rows);
                 assert!(glass == want, "{name}: the restore frame differs from an app that never had a toast");
@@ -850,6 +861,9 @@ fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
     }
     // 2 widths x 2 grounds x 2 paths x the beats with a live toast.
     assert!(toast_frames >= 8 * 7, "only {toast_frames} toast frames ran");
+    for phase in [ToastPhase::Enter1, ToastPhase::Enter2, ToastPhase::Rest, ToastPhase::Exit1] {
+        assert!(seen.contains(&phase), "the script never painted {phase:?}");
+    }
   }
 }
 
@@ -904,6 +918,7 @@ fn blit_art(app: &App, art: Option<&(Vec<u8>, u16, u16)>, glass: &mut [u8], top:
 fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
     let script = toast_script();
     let mut toast_frames = 0;
+    let mut seen = Vec::new();
     // (name, look, art supplied, dark art)
     let surfaces = [
         ("cover bright", Look::Cover, true, false),
@@ -930,8 +945,9 @@ fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                     for (index, &(ms, beat)) in script.iter().enumerate() {
                         app.tick(ms * 1000);
                         apply_beat(&mut app, beat, true);
-                        let live = app.volume_toast(Instant::from_micros(ms * 1000)).is_some();
-                        toast_frames += usize::from(live);
+                        let live = app.volume_toast(Instant::from_micros(ms * 1000));
+                        seen.extend(live.map(|t| t.phase));
+                        toast_frames += usize::from(live.is_some());
                         let damage = render_album(&mut app, art.as_ref()).damage;
                         for band in damage.rects() {
                             blit_art(&app, art.as_ref(), &mut glass, band.top_left.y as usize, band.size.height as usize);
@@ -949,7 +965,7 @@ fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
                         blit_art(&app, art.as_ref(), &mut full, 0, rows);
                         assert!(glass == full, "{name}, beat {index}: glass differs from a full repaint");
                     }
-                    assert!(app.volume_toast(Instant::from_micros(3_200_000)).is_none(), "{name}: the toast is over");
+                    assert!(app.volume_toast(Instant::from_micros(4_200_000)).is_none(), "{name}: the toast is over");
 
                     // C never had a toast: the final volume was its first reading.
                     let mut never = album_app(width, look, with_art, field, art666);
@@ -969,4 +985,7 @@ fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
         }
     }
     assert!(toast_frames >= 5 * 8 * 7, "only {toast_frames} toast frames ran");
+    for phase in [ToastPhase::Enter1, ToastPhase::Enter2, ToastPhase::Rest, ToastPhase::Exit1] {
+        assert!(seen.contains(&phase), "the script never painted {phase:?}");
+    }
 }

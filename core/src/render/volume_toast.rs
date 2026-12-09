@@ -23,7 +23,8 @@ use super::theme::ink;
 use super::hero::{HeroVolume, HeroVolumeSource, Silenced};
 use crate::app::VolumeSource;
 
-/// Where the toast is in its life. Only `Rest` is produced until motion exists.
+/// Where the toast is in its life: two steps down from above, rest, one step
+/// back up (design 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastPhase {
     Enter1,
@@ -111,11 +112,19 @@ pub(super) struct ToastDrawn {
     pub drawn: Drawn,
 }
 
-/// The pill's rows, from its rest position, for a phase. `Rest` is the only
-/// one produced until motion exists (T5).
+/// The pill's rows from its rest position, for a phase. The pill's top row in
+/// the strip is -10, -2, 4 (rest) and -6: 8, 16, 18 and 12 rows showing.
+/// Negative tops are sound for the canvas (it clips; `paint.rs` surface).
+const ENTER1_OFFSET: i32 = -14;
+const ENTER2_OFFSET: i32 = -6;
+const EXIT1_OFFSET: i32 = -10;
+
 fn phase_offset(phase: ToastPhase) -> i32 {
     match phase {
-        ToastPhase::Rest | ToastPhase::Enter1 | ToastPhase::Enter2 | ToastPhase::Exit1 => 0,
+        ToastPhase::Enter1 => ENTER1_OFFSET,
+        ToastPhase::Enter2 => ENTER2_OFFSET,
+        ToastPhase::Rest => 0,
+        ToastPhase::Exit1 => EXIT1_OFFSET,
     }
 }
 
@@ -223,6 +232,29 @@ mod tests {
             assert_eq!(d.pill, Rectangle::new(Point::new(x, 4), Size::new(pw, 18)), "{w}");
             assert_eq!(d.drawn, Drawn::Level { percent: 62, fill_px: 62 * track / 100, track_px: track }, "{w}");
             assert!(d.pill.bottom_right().unwrap().y < 24, "inside the 24-row strip");
+        }
+    }
+
+    #[test]
+    fn motion_positions_are_negative_top_rects_that_still_touch_the_strip() {
+        for (phase, top) in [(ToastPhase::Enter1, -10), (ToastPhase::Enter2, -2), (ToastPhase::Rest, 4), (ToastPhase::Exit1, -6)] {
+            for w in [240, 320] {
+                let d = resolve(strip(w), &VolumeToast { phase, body: ToastBody::Level { percent: 62 } });
+                assert_eq!(d.pill.top_left.y, top, "{phase:?} {w}");
+                assert_eq!(d.pill.size, Size::new(if w == 240 { 140 } else { 180 }, 18));
+                assert!(d.pill.bottom_right().unwrap().y >= 0, "{phase:?} shows rows");
+            }
+        }
+    }
+
+    #[test]
+    fn motion_frames_key_apart_by_position_never_by_clock() {
+        let k = |phase| toast_key(320, &VolumeToast { phase, body: ToastBody::Level { percent: 62 } }, false);
+        let all = [k(ToastPhase::Enter1), k(ToastPhase::Enter2), k(ToastPhase::Rest), k(ToastPhase::Exit1)];
+        for i in 0..4 {
+            for j in i + 1..4 {
+                assert_ne!(all[i], all[j]);
+            }
         }
     }
 
