@@ -453,12 +453,18 @@ add_executable(pico_link
 # does nothing). On by default for every board (hardware-proven on both); see
 # src/boot2_pl_xip.S. -DPL_FLASH_FAST_XIP=OFF reverts. On pico_link_hw boot2
 # runs before its knob-to-BOOTSEL hook and its BOOTSEL button faces into the
-# PCB; a bad build there needs the hold-knob path or a fresh flash via SWD.
+# PCB, so there boot2 itself samples the knob and, if held, keeps the bootrom's
+# CLKDIV 3 (pico-link-c56b) so the hook can then enter BOOTSEL.
 set(_pl_fast_xip_default ON)
 option(PL_FLASH_FAST_XIP "Embed our XIP setup: flash at clk_sys / PICO_FLASH_SPI_CLKDIV" ${_pl_fast_xip_default})
 if(PL_FLASH_FAST_XIP)
     pico_define_boot_stage2(pl_boot2 ${CMAKE_CURRENT_LIST_DIR}/src/boot2_pl_xip.S)
     pico_set_boot_stage2(pico_link pl_boot2)
+    # boot2_pl_xip.S includes board.h (knob pin, PICO_LINK_HW safe mode).
+    target_include_directories(pl_boot2 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    if(PL_BOOT2_KNOB_INVERT_TEST)
+        target_compile_definitions(pl_boot2 PRIVATE PL_BOOT2_KNOB_INVERT_TEST=1)
+    endif()
     target_compile_definitions(pico_link PRIVATE PICO_EMBED_XIP_SETUP=1)
 endif()
 message(STATUS "pico-link: fast flash XIP: ${PL_FLASH_FAST_XIP}")

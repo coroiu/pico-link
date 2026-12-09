@@ -207,3 +207,10 @@ Pimoroni, f2bea43, temporary DWT/XIP-counter instrumentation, LDAC 990 unless sa
   under XIP. Caveats: the "reboot" was CDC BOOTSEL plus reflash, not a true
   power cycle; boot2 runs before the knob-to-BOOTSEL hook, so a bad boot2
   there cannot use it; continuous read stays unmeasured.
+- **Knob-held safe mode (`pico-link-c56b`, 2026-12-09).** On `pico_link_hw` boot2
+  releases IO_BANK0/PADS_BANK0 from reset, pulls GPIO28 (encoder switch) up,
+  waits ~4k loop iterations and samples once; low = held = M0 timing with the
+  bootrom's CLKDIV 3 (`0x60007203`) instead of 2, so the knob-to-BOOTSEL hook
+  (`board_early_init.c`) still gets a safe flash. Repeats on every flash write
+  (hardware_flash re-runs the copy). Boot2 is 96 of 252 bytes on that board;
+  the Pimoroni image is byte-identical to before.
