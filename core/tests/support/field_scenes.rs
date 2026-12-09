@@ -212,6 +212,20 @@ fn idle(w: u32, h: u32, style: ViewStyle, cover: Cover, play: u8, level_meter: b
     (app, Some(art))
 }
 
+/// A playing album view with STATUS BAR Off and no meter: `Some(style)` with
+/// `cover` art, or the Text layout (`None`, no art).
+#[must_use]
+pub fn album_scene(w: u32, h: u32, style: Option<ViewStyle>, cover: Cover) -> (App, Option<Art>) {
+    if let Some(style) = style {
+        return idle(w, h, style, cover, 2, false);
+    }
+    let mut app = connected(w, h);
+    app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..NowPlayingSettings::default() });
+    feed_track(&mut app, 2);
+    app.set_idle_view(true);
+    (app, None)
+}
+
 /// The app in the state a mockup shows, and the art it holds.
 #[allow(clippy::too_many_lines)] // one arm per mockup.
 pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {

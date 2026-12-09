@@ -164,6 +164,8 @@ fn off_has_no_bar_and_ignores_what_it_would_show() {
             let art = Some((&px[..], aw, ah));
             render(&mut app, art);
             app.on_volume_changed(10, false, VolumeSource::Host);
+            // The volume toast is the strip's own, and only the strip's.
+            assert_eq!(render(&mut app, art), [(0, 24)], "{w} {look:?}");
             app.handle_event(Event::BatteryChanged { percent: Some(5) });
             assert!(render(&mut app, art).is_empty(), "{w} {look:?}");
         }

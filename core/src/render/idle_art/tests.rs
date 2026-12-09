@@ -45,6 +45,7 @@ fn content(layout: IdleLayout, playing: bool) -> IdleViewContent {
         bar: None,
         codec: Some(IdleCodec { word: "LDAC".into(), kbps: Some(990) }),
         toast: None,
+        mic_live: false,
     }
 }
 

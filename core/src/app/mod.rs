@@ -1626,6 +1626,7 @@ impl App {
             bar: self.now_playing_settings().status_bar.then(|| idle_bar_of(&model)),
             codec: idle_codec_of(&model),
             toast: self.volume_toast(now),
+            mic_live: model.voice.mic_live(),
         })
     }
 

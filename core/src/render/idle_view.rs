@@ -130,8 +130,11 @@ pub struct IdleViewContent {
     /// indicator.
     pub bar: Option<IdleBar>,
     pub codec: Option<IdleCodec>,
-    /// The volume toast, carried for the strip; not drawn or keyed yet.
+    /// The volume toast, drawn last over the strip rows. `App` passes `None`
+    /// whenever `bar` is `Some`; the two are mutually exclusive.
     pub toast: Option<super::volume_toast::VolumeToast>,
+    /// The MIC chip the toast draws at the strip's right margin.
+    pub mic_live: bool,
 }
 
 pub(super) fn fmt_time(ms: u32, negative: bool) -> String {
@@ -176,9 +179,14 @@ impl IdleViewContent {
         self.muted && self.bar.is_none()
     }
 
-    /// Folds what the status bar draws; constant with no bar.
-    fn bar_key(&self) -> PaintKey {
-        self.bar.as_ref().map_or(PaintKey::of(SEED_NO_BAR), IdleBar::key)
+    /// The strip's key: the bar's, else the toast's, else a constant. The
+    /// toast reaches no other key (a change to `keys.art` is 240 rows).
+    fn bar_key(&self, w: u32) -> PaintKey {
+        match (&self.bar, &self.toast) {
+            (Some(bar), _) => bar.key(),
+            (None, Some(toast)) => super::volume_toast::toast_key(w, toast, self.mic_live),
+            (None, None) => PaintKey::of(SEED_NO_BAR),
+        }
     }
 
     #[must_use]
@@ -247,7 +255,7 @@ impl IdleViewContent {
             // Paused dims the whole cover; the meter raises the scrim.
             key = key.fold(u64::from(self.playing)).fold(u64::from(self.meter != LevelMeter::Off));
         }
-        IdleKeys { art: key, band: self.static_key(w, h), progress: self.progress_key(w, h), meter: self.meter_key(), codec: self.codec_key(), bar: self.bar_key() }
+        IdleKeys { art: key, band: self.static_key(w, h), progress: self.progress_key(w, h), meter: self.meter_key(), codec: self.codec_key(), bar: self.bar_key(w) }
     }
 
     /// [`Self::render_bands`] over a flat ground, reporting one rect over all
@@ -285,7 +293,7 @@ impl IdleViewContent {
                     (p.progress != keys.progress, Some(self.progress_rect(w))),
                     (p.meter != keys.meter, self.meter_rect(w)),
                     (p.codec != keys.codec, self.codec_rect(w)),
-                    (p.bar != keys.bar, self.bar.as_ref().map(|_| super::idle_bar::bar_rect(w))),
+                    (p.bar != keys.bar, Some(super::idle_bar::bar_rect(w))),
                 ];
                 for rect in regions.into_iter().filter_map(|(changed, rect)| rect.filter(|_| changed)) {
                     damage.push(rect);
@@ -332,6 +340,7 @@ mod tests {
             bar: None,
             codec: None,
             toast: None,
+            mic_live: false,
         }
     }
 
@@ -373,5 +382,38 @@ mod tests {
             }
         }
         assert!(changed > 0);
+    }
+
+    /// Test K, album half (design 10.3): the toast folds into the strip key and
+    /// into no other, least of all `keys.art`.
+    #[test]
+    fn a_toast_moves_only_the_strip_key() {
+        use super::super::volume_toast::{ToastBody, ToastPhase, VolumeToast};
+        let toast = |percent| Some(VolumeToast { phase: ToastPhase::Rest, body: ToastBody::Level { percent } });
+        for layout in [IdleLayout::Cover, IdleLayout::Split, IdleLayout::Text] {
+            for w in [240, 320] {
+                let mut plain = content(true, Some((1000, 251_000)));
+                plain.layout = layout;
+                let mut up = plain.clone();
+                up.toast = toast(62);
+                let (a, b) = (plain.keys(w, 240, None), up.keys(w, 240, None));
+                assert_eq!((a.art, a.band, a.progress, a.meter, a.codec), (b.art, b.band, b.progress, b.meter, b.codec), "{layout:?} {w}");
+                assert_ne!(a.bar, b.bar, "{layout:?} {w}: the strip key must see the toast");
+                let mut step = up.clone();
+                step.toast = toast(63);
+                assert_ne!(step.keys(w, 240, None).bar, b.bar);
+                assert_eq!(step.keys(w, 240, None).art, b.art);
+                // The raw level and the clock are not here to fold; the mic chip is.
+                let mut mic = up.clone();
+                mic.mic_live = true;
+                assert_ne!(mic.keys(w, 240, None).bar, b.bar);
+                // A bar wins the strip: the toast is then not in its key.
+                let mut with_bar = plain.clone();
+                with_bar.bar = Some(IdleBar::default());
+                let mut both = with_bar.clone();
+                both.toast = toast(62);
+                assert_eq!(with_bar.keys(w, 240, None).bar, both.keys(w, 240, None).bar);
+            }
+        }
     }
 }

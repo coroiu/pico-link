@@ -9238,4 +9238,117 @@ mod tests {
             }
         }
     }
+
+    /// Streams an all-`ART_PX` image of the size the view wants and commits it.
+    unsafe fn commit_art_of_size(ui: *mut PlUi, w: u16, h: u16, buf: &mut Vec<u8>) {
+        unsafe {
+            let len = usize::from(w) * usize::from(h) * 2;
+            *buf = vec![0u8; len];
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, w, h, &mut a), 0);
+            let mut b = np_fx("put-art-begin.bin");
+            b[10..12].copy_from_slice(&w.to_le_bytes());
+            b[12..14].copy_from_slice(&h.to_le_bytes());
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a), 0);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            let n = len.div_ceil(2048);
+            for i in 0..n {
+                let l = if i == n - 1 { len - i * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), l, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), len, PL_ART_FORMAT_RGB565));
+        }
+    }
+
+    /// Ticks at `ms` with the idle view held on. Through `pl_ui_tick` once
+    /// (`first`), then the app's own tick: `pl_ui_tick` drops and retakes the
+    /// view, which is a full repaint that would hide what is measured.
+    unsafe fn tick_view_ms(ui: *mut PlUi, ms: u64, first: bool) {
+        unsafe {
+            if first {
+                pl_ui_np_touch(ui);
+                pl_ui_tick(ui, ms * 1000);
+                (*ui).app.set_idle_view(true);
+            } else {
+                (*ui).app.tick(ms * 1000);
+            }
+        }
+    }
+
+    unsafe fn report_muted(ui: *mut PlUi, level: u8) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: 1, source: PlVolumeSource::Host as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    /// Test N, album column (design 10.3): bar Off, paused so the only
+    /// deadline is the toast's, art supplied where the layout has art.
+    #[test]
+    fn a_volume_toast_in_the_album_views_costs_the_strip_and_nothing_else() {
+        use pico_link_core::ViewStyle;
+        for (w, caps) in [(320u32, PL_PANEL_CAP_ART666), (240, 0)] {
+            for field in [true, false] {
+                for (look, style, art) in [("cover", ViewStyle::Cover, true), ("split", ViewStyle::Split, true), ("text", ViewStyle::Cover, false)] {
+                    let name = format!("{look} {w} field {field}");
+                    unsafe {
+                        let ui = pl_ui_create(w, 240, test_arena(), (w * 240 * 2) as usize + PL_UI_HEAP_NONFB_MIN);
+                        assert!(!ui.is_null());
+                        pl_ui_set_panel_caps(ui, caps);
+                        (*ui).app.set_field_ground(field);
+                        pl_ui_tick(ui, 0);
+                        np_start_playing(ui);
+                        assert_eq!(np_put(ui, "put-state-paused.bin").0, 0);
+                        pl_ui_np_set_art_capable(ui, art);
+                        (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style, album_art: art, ..Default::default() });
+                        tick_view_ms(ui, 1, true);
+                        let mut buf = vec![];
+                        if let Some(want) = (*ui).app.idle_art_wanted() {
+                            assert!(art, "{name}");
+                            commit_art_of_size(ui, want.w, want.h, &mut buf);
+                        } else {
+                            assert!(!art, "{name}: no art wanted");
+                        }
+                        report_volume(ui, 64, PlVolumeSource::Host); // the first reading never toasts
+                        tick_view_ms(ui, 2, false);
+                        assert_eq!(toast_rows(ui).0, 240, "{name}: first frame");
+                        assert_eq!(toast_rows(ui).0, 0, "{name}: settled");
+
+                        let mut frames = vec![];
+                        tick_view_ms(ui, 100, false);
+                        report_volume(ui, 71, PlVolumeSource::Host);
+                        frames.push(("first", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600, false);
+                        frames.push(("hold", toast_rows(ui), 0));
+                        report_volume(ui, 77, PlVolumeSource::Host);
+                        frames.push(("second step", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600 + 1_600, false);
+                        assert!((*ui).app.dirty(), "{name}: the hold end asks for a frame");
+                        frames.push(("restore", toast_rows(ui), 24));
+                        frames.push(("after", toast_rows(ui), 0));
+                        for (step, (rows, inside), want) in frames {
+                            assert_eq!(rows, want, "{name}: {step}");
+                            assert!(inside || want == 0, "{name}: {step}: a rect below the strip");
+                        }
+
+                        // A mute step is a separate case: static_key folds the
+                        // MUTED label with the bar Off (pre-existing, not the
+                        // toast's), so only Cover is bounded (10.3).
+                        tick_view_ms(ui, 6_000, false);
+                        report_muted(ui, 77);
+                        let (rows, _) = toast_rows(ui);
+                        if look == "cover" {
+                            assert!(rows >= 24 && rows <= 24 + 65, "{name}: mute step {rows} rows");
+                        } else {
+                            assert!(rows >= 24, "{name}: mute step {rows} rows");
+                        }
+                        pl_ui_destroy(ui);
+                    }
+                }
+            }
+        }
+    }
 }
