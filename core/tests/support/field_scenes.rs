@@ -25,7 +25,7 @@ use pico_link_core::{
 pub const SETS: [(&str, u32, u32, bool); 3] = [("320x240", 320, 240, false), ("240x240", 240, 240, false), ("320x240-666", 320, 240, true)];
 
 /// The mockups, without a `_240` suffix.
-pub const SCENES: [&str; 23] = [
+pub const SCENES: [&str; 25] = [
     "a_menu",
     "a_settings",
     "a_devices",
@@ -51,6 +51,9 @@ pub const SCENES: [&str; 23] = [
     "a_split",
     "a_split_kiln",
     "a_split_paper",
+    // No mockup: the why? page and a headset name past the title budget.
+    "a_why",
+    "a_device_long",
 ];
 
 /// The 240x240 set carries the suffix the narrow mockups have.
@@ -264,6 +267,17 @@ pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
         }
         "a_device" => {
             let mut app = connected(w, h);
+            app.handle_input(vec![NavIntent::Select, NavIntent::Select, NavIntent::Down]);
+            plain(app)
+        }
+        "a_why" => {
+            let mut app = faulted(w, h, &[(FaultKey::AirCongested, 3), (FaultKey::BufOverflow, 14), (FaultKey::BufStarved, 9)]);
+            app.handle_input(vec![NavIntent::ShortcutX]);
+            plain(app)
+        }
+        "a_device_long" => {
+            let mut app = connected(w, h);
+            app.handle_event(upsert(HEADSET, "Sony WH-1000XM5 Wireless Noise Cancelling", 3, 1, true));
             app.handle_input(vec![NavIntent::Select, NavIntent::Select, NavIntent::Down]);
             plain(app)
         }

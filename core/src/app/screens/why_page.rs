@@ -9,6 +9,7 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::text::Icon;
 use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
@@ -110,9 +111,9 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
             continue;
         };
         let glyph_char = match key.glyph() {
-            FaultGlyphClass::Filled => '^',
-            FaultGlyphClass::Starved => 'v',
-            FaultGlyphClass::Neutral => '#',
+            FaultGlyphClass::Filled => Icon::FaultUp,
+            FaultGlyphClass::Starved => Icon::FaultDown,
+            FaultGlyphClass::Neutral => Icon::FaultSquare,
         };
         let color = match key.severity() {
             FaultSeverity::Audible => Tone::Err,
@@ -121,7 +122,8 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         // Line 1: glyph, name, TOTAL count -- "no saturation here, show
         // the real number", unlike Home's own `x99+` cap.
         rows.push(
-            FieldRow::readonly(format!("{glyph_char} {}", key.name()))
+            FieldRow::readonly(key.name())
+                .with_leading_glyph(glyph_char)
                 .with_label_tone(color)
                 .with_value(format!("x{}", entry.count), color)
                 .with_key(ListItemKey::from_u64(next_key)),
@@ -129,7 +131,7 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         next_key += 1;
         // Line 2: relative times only, a readonly row's secondary ink.
         rows.push(
-            FieldRow::readonly(format!("last {} . first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
+            FieldRow::readonly(format!("last {} \u{b7} first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
@@ -230,7 +232,7 @@ impl WhyPageView {
         let rows = build_rows(&model_ref, now, &order);
         let projection_key = projection_key_of(&model_ref, now, &order);
         drop(model_ref);
-        let list = FieldList::new(rows);
+        let list = FieldList::new(rows).with_leading_gutter();
         Self { list, model: Rc::clone(model), order, now, projection_key }
     }
 }

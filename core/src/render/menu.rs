@@ -203,7 +203,11 @@ pub(crate) fn draw_row(c: &mut Canvas<'_>, rect: Rectangle, row: &Row<'_>) {
 
     let label_x = rect.top_left.x + row.label_offset();
     if let (true, Some(glyph)) = (row.gutter, row.leading) {
-        c.icon(glyph, Point::new(rect.top_left.x + LABEL_X, top + BASELINE - MARK_RISE), Anchor::LeftBaseline, ink::text(ink::PRIMARY));
+        // The fault marks sit on the baseline in the label's tone, as on Home's
+        // panel; the check is a taller glyph that rises and stays primary.
+        let fault = matches!(glyph, Icon::FaultUp | Icon::FaultDown | Icon::FaultSquare);
+        let (rise, glyph_ink) = if fault { (0, row.label_ink()) } else { (MARK_RISE, ink::text(ink::PRIMARY)) };
+        c.icon(glyph, Point::new(rect.top_left.x + LABEL_X, top + BASELINE - rise), Anchor::LeftBaseline, glyph_ink);
     }
 
     let Fit { label, label_role, value } = row.fit(rect.size.width as i32);
