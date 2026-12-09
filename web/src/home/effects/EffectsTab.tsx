@@ -505,7 +505,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
             <Button type="button" variant="outline" size="sm" onClick={handleDuplicate}>
               Duplicate
             </Button>
-            <Button type="button" variant="outline" size="sm" className="text-destructive" disabled={isNew} onClick={handleDeleteClick}>
+            <Button type="button" variant="outline" size="sm" className="pl-btn--danger" disabled={isNew} onClick={handleDeleteClick}>
               Delete
             </Button>
             <Button type="button" variant="outline" size="sm" disabled={!dirty} onClick={handleRevert}>
@@ -770,7 +770,7 @@ function ConfirmModals({ modal, draft, micBoost, onClose, onDiscardAndSwitch, on
               <Button variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button variant="outline" className="text-destructive" onClick={() => void onConfirmDelete()}>
+              <Button variant="outline" className="pl-btn--danger" onClick={() => void onConfirmDelete()}>
                 Delete
               </Button>
             </div>

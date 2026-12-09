@@ -4,19 +4,17 @@ import { useTheme } from "../theme/ThemeProvider";
 import { levelToSegmentCount, METER_SEGMENT_COUNT, segmentZone } from "../meter/segments";
 
 interface MeterColors {
-  card: string;
-  border: string;
+  unlit: string;
   meterSafe: string;
   meterWarn: string;
   meterErr: string;
 }
 
 const FALLBACK_COLORS: MeterColors = {
-  card: "#191821",
-  border: "#313142",
-  meterSafe: "#f7f7f7",
-  meterWarn: "#ffb221",
-  meterErr: "#ff595a",
+  unlit: "#2b2a35",
+  meterSafe: "#f4f1ea",
+  meterWarn: "#ffba40",
+  meterErr: "#ff6054",
 };
 
 function readMeterColors(): MeterColors {
@@ -24,11 +22,10 @@ function readMeterColors(): MeterColors {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    card: read("--card", FALLBACK_COLORS.card),
-    border: read("--border", FALLBACK_COLORS.border),
-    meterSafe: read("--meter-safe", FALLBACK_COLORS.meterSafe),
-    meterWarn: read("--meter-warn", FALLBACK_COLORS.meterWarn),
-    meterErr: read("--meter-err", FALLBACK_COLORS.meterErr),
+    unlit: read("--field-meter-unlit", FALLBACK_COLORS.unlit),
+    meterSafe: read("--field-meter-safe", FALLBACK_COLORS.meterSafe),
+    meterWarn: read("--field-warn", FALLBACK_COLORS.meterWarn),
+    meterErr: read("--field-err", FALLBACK_COLORS.meterErr),
   };
 }
 
@@ -91,8 +88,6 @@ export function MeterCanvas({ snapshotRef }: { snapshotRef: React.RefObject<Home
       ctx.clearRect(0, 0, width, height);
 
       const colors = colorsRef.current;
-      ctx.fillStyle = colors.card;
-      ctx.fillRect(0, 0, width, height);
 
       const snapshot = snapshotRef.current;
       const levels = snapshot?.levelPresent ? [snapshot.peakL, snapshot.peakR] : [0, 0];
@@ -104,7 +99,7 @@ export function MeterCanvas({ snapshotRef }: { snapshotRef: React.RefObject<Home
         const x = col * (COLUMN_WIDTH + COLUMN_GAP) + COLUMN_GAP / 2;
         for (let i = 0; i < METER_SEGMENT_COUNT; i++) {
           const y = bottom - (i + 1) * SEGMENT_HEIGHT - i * SEGMENT_GAP;
-          ctx.fillStyle = i < filled ? zoneColor(colors, i) : colors.border;
+          ctx.fillStyle = i < filled ? zoneColor(colors, i) : colors.unlit;
           ctx.fillRect(x, y, COLUMN_WIDTH, SEGMENT_HEIGHT);
         }
       });
@@ -120,7 +115,7 @@ export function MeterCanvas({ snapshotRef }: { snapshotRef: React.RefObject<Home
       ref={canvasRef}
       width={2 * COLUMN_WIDTH + 3 * COLUMN_GAP}
       height={DRAWN_HEIGHT + 12}
-      className="rounded-md border border-border"
+      className="field-card"
       data-testid="meter-canvas"
     />
   );

@@ -107,7 +107,7 @@ export function DevPage() {
   }, []);
 
   return (
-    <div className="min-h-svh bg-background text-foreground p-6 flex flex-col gap-6">
+    <div className="field field-page min-h-svh p-6 flex flex-col gap-6">
       <header className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Pico Link web companion -- dev</h1>
         <div className="flex gap-2" role="group" aria-label="theme">
@@ -126,14 +126,14 @@ export function DevPage() {
         <Button size="sm" variant="outline" onClick={reconnectFake} data-testid="use-fake">
           Use Fake
         </Button>
-        {!isWebUsbSupported() && <span className="text-xs text-muted-foreground">WebUSB unsupported in this browser</span>}
+        {!isWebUsbSupported() && <span className="field-hint">WebUSB unsupported in this browser</span>}
       </div>
 
-      <p className="text-sm text-muted-foreground" data-testid="info-line">
+      <p className="field-hint" data-testid="info-line">
         {statusLine(status)}
       </p>
       {connectError && (
-        <p className="text-sm text-destructive" data-testid="connect-error">
+        <p className="field-error" data-testid="connect-error">
           {connectError}
         </p>
       )}
@@ -141,34 +141,34 @@ export function DevPage() {
       <section className="flex gap-6 items-start">
         <MeterCanvas snapshotRef={session.snapshotRef} />
 
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm bg-card text-card-foreground rounded-md border border-border p-4" data-testid="debug-readout">
-          <dt className="text-muted-foreground">link</dt>
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm field-card p-4" data-testid="debug-readout">
+          <dt className="field-hint">link</dt>
           <dd>{debug.linkConnected ? "connected" : "no link"}</dd>
-          <dt className="text-muted-foreground">codec</dt>
+          <dt className="field-hint">codec</dt>
           <dd>{debug.codecWord || "--"}</dd>
-          <dt className="text-muted-foreground">kbps</dt>
+          <dt className="field-hint">kbps</dt>
           <dd>
             {debug.kbps}
             {debug.kbpsAdaptive ? " (adaptive)" : ""}
           </dd>
-          <dt className="text-muted-foreground">device</dt>
+          <dt className="field-hint">device</dt>
           <dd>{debug.deviceName || "--"}</dd>
-          <dt className="text-muted-foreground">fx preset</dt>
+          <dt className="field-hint">fx preset</dt>
           <dd>{debug.fxPresetName || "Off"}</dd>
-          <dt className="text-muted-foreground">volume</dt>
+          <dt className="field-hint">volume</dt>
           <dd>
             {debug.volumePresent ? `${debug.volumeLevel}/127 (${debug.volumeSource})` : "--"}
             {debug.volumeMuted ? " muted" : ""}
           </dd>
-          <dt className="text-muted-foreground">peak L/R</dt>
+          <dt className="field-hint">peak L/R</dt>
           <dd>
             {debug.peakL} / {debug.peakR}
           </dd>
-          <dt className="text-muted-foreground">rms L/R</dt>
+          <dt className="field-hint">rms L/R</dt>
           <dd>
             {debug.rmsL} / {debug.rmsR}
           </dd>
-          <dt className="text-muted-foreground">snap_seq</dt>
+          <dt className="field-hint">snap_seq</dt>
           <dd>{debug.snapSeq}</dd>
         </dl>
       </section>
