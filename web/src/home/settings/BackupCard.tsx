@@ -13,7 +13,7 @@ interface BackupCardProps {
 }
 
 const TICK = (
-  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-success" aria-hidden>
+  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] field-bk-ic-ok" aria-hidden>
     <path d="M2 7.5l3.2 3.2L12 3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
@@ -28,16 +28,16 @@ export function BackupCard({ controller, effectCount, deviceCount, loading }: Ba
   const err = card.kind === "failed" ? exportFailureCopy(card.failure) : null;
 
   return (
-    <section className="rounded-md border border-border bg-card p-4" data-testid="backup-card" aria-labelledby="backup-card-title">
-      <h3 id="backup-card-title" className="mb-2 text-base font-semibold">
+    <section className="field field-card field-sc" data-testid="backup-card" aria-labelledby="backup-card-title">
+      <h3 id="backup-card-title" className="field-card-title mb-2">
         {COPY.backupTitle}
       </h3>
-      <div className="flex flex-col gap-2 text-sm leading-[1.55] text-muted-foreground">
+      <div className="field-text flex flex-col gap-2">
         <p>{COPY.backupIntro}</p>
         <p>{COPY.backupNotIncluded}</p>
-        <p className="text-[13px] text-(--text-3)">{COPY.backupPrivacy}</p>
+        <p className="field-hint">{COPY.backupPrivacy}</p>
         {!loading ? (
-          <p className="text-foreground" data-testid="backup-board-line">
+          <p className="field-bk-board" data-testid="backup-board-line">
             {boardLine(effectCount, deviceCount)}
           </p>
         ) : null}
@@ -53,16 +53,16 @@ export function BackupCard({ controller, effectCount, deviceCount, loading }: Ba
             COPY.backupButton
           )}
         </Button>
-        {loading ? <span className="text-[13px] text-muted-foreground">{COPY.loading}</span> : null}
+        {loading ? <span className="field-hint">{COPY.loading}</span> : null}
       </div>
       {card.kind === "saved" ? (
-        <p role="status" className="mt-3 text-sm" data-testid="backup-saved">
+        <p role="status" className="field-bk-status mt-3" data-testid="backup-saved">
           {TICK}
           {backupSaved(card.filename, card.effectCount, card.deviceCount)}
         </p>
       ) : null}
       {err ? (
-        <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-destructive" data-testid="backup-error">
+        <div role="alert" className="field-error mt-3 flex flex-wrap items-center gap-3" data-testid="backup-error">
           <span className="break-words">{err.text}</span>
         </div>
       ) : null}

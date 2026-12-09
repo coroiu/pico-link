@@ -20,17 +20,17 @@ interface RestoreCardProps {
 }
 
 const ICON_OK = (
-  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] text-success" aria-hidden>
+  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] field-bk-ic-ok" aria-hidden>
     <path d="M2 7.5l3.2 3.2L12 3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 const ICON_WARN = (
-  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] text-warning" aria-hidden>
+  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] field-bk-ic-warn" aria-hidden>
     <path d="M7 1.5l6 10.5H1z M7 5.5v3 M7 10v.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
   </svg>
 );
 const ICON_ERR = (
-  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] text-destructive" aria-hidden>
+  <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] field-bk-ic-err" aria-hidden>
     <circle cx="7" cy="7" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
     <path d="M4.8 4.8l4.4 4.4M9.2 4.8l-4.4 4.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
   </svg>
@@ -46,9 +46,9 @@ function useFocusOnMount() {
 function PairingBlock({ names }: { names: string[] }) {
   if (names.length === 0) return null;
   return (
-    <div className="mt-3 border-l-[3px] border-warning bg-secondary/40 px-3 py-2 text-sm leading-[1.55]" data-testid="restore-pairing-after">
+    <div className="field-alert field-alert--warn field-bk-msg mt-3" data-testid="restore-pairing-after">
       <p>{needsPairingAfter(names)}</p>
-      <p className="mt-1">{COPY.pairingHow}</p>
+      <p>{COPY.pairingHow}</p>
     </div>
   );
 }
@@ -57,14 +57,14 @@ function ErrorBlock({ title, copy, onAction, extra, testId }: { title: string; c
   const ref = useFocusOnMount();
   return (
     <div data-testid={testId}>
-      <h3 ref={ref} tabIndex={-1} className="mb-2 text-lg font-semibold outline-none">
+      <h3 ref={ref} tabIndex={-1} className="field-section field-bk-h mb-2 outline-none">
         {ICON_ERR}
         {title}
       </h3>
-      <div role="alert" className="text-sm leading-[1.55] text-destructive">
+      <div role="alert" className="field-bk-err">
         <p className="break-words">{copy.text}</p>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="field-bk-actions mt-3 flex flex-wrap gap-2">
         <Button onClick={onAction} data-testid="restore-error-action">
           {copy.button}
         </Button>
@@ -111,13 +111,13 @@ export function RestoreCard({ controller, libraryEffectNames, boardEmpty, editor
       const fe = state.kind === "fileError" ? fileErrorCopy(state.error) : null;
       body = (
         <>
-          <h3 id="restore-card-title" className="mb-2 text-base font-semibold">
+          <h3 id="restore-card-title" className="field-card-title mb-2">
             {COPY.restoreTitle}
           </h3>
-          <p className="text-sm leading-[1.55] text-muted-foreground">{COPY.restoreIntro}</p>
+          <p className="field-text">{COPY.restoreIntro}</p>
           {fe ? (
             <div className="mt-3" data-testid="restore-file-error">
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="field-bk-err">
                 {ICON_ERR}
                 {fe.text}
               </p>
@@ -132,16 +132,16 @@ export function RestoreCard({ controller, libraryEffectNames, boardEmpty, editor
             <Button ref={chooseRef} variant="outline" onClick={pick} disabled={loading || state.kind === "checking"} data-testid="restore-choose">
               {fe && fe.action === "chooseAnother" ? COPY.chooseAnother : COPY.chooseFile}
             </Button>
-            <span className="text-[13px] text-muted-foreground">{dragging ? COPY.dropActive : COPY.dropHint}</span>
+            <span className="field-hint">{dragging ? COPY.dropActive : COPY.dropHint}</span>
           </div>
-          {loading ? <p className="mt-2 text-[13px] text-muted-foreground">{COPY.loading}</p> : null}
+          {loading ? <p className="field-hint mt-2">{COPY.loading}</p> : null}
         </>
       );
       break;
     }
     case "staging":
       body = (
-        <p role="status" aria-live="polite" className="text-sm" data-testid="restore-staging">
+        <p role="status" aria-live="polite" className="field-bk-status" data-testid="restore-staging">
           {COPY.staging}
         </p>
       );
@@ -157,7 +157,7 @@ export function RestoreCard({ controller, libraryEffectNames, boardEmpty, editor
       break;
     case "backingUp":
       body = (
-        <p role="status" aria-live="polite" className="text-sm" data-testid="restore-backing-up">
+        <p role="status" aria-live="polite" className="field-bk-status" data-testid="restore-backing-up">
           {COPY.backingUp}
         </p>
       );
@@ -207,7 +207,7 @@ export function RestoreCard({ controller, libraryEffectNames, boardEmpty, editor
 
   return (
     <section
-      className={`rounded-md border p-4 ${dragging ? "border-dashed border-accent" : "border-border"} bg-card`}
+      className={`field field-card field-sc${dragging ? " field-bk-drag" : ""}`}
       data-testid="restore-card"
       aria-labelledby={state.kind === "idle" || state.kind === "fileError" || state.kind === "checking" ? "restore-card-title" : undefined}
       onDragOver={(e) => {
@@ -236,23 +236,23 @@ function StoreFull({ controller, state, libraryEffectNames, maxEffects, maxDevic
   void libraryEffectNames;
   return (
     <div data-testid="restore-store-full">
-      <h3 ref={ref} tabIndex={-1} className="text-lg font-semibold outline-none">
+      <h3 ref={ref} tabIndex={-1} className="field-section field-bk-h outline-none">
         {COPY.reviewTitle}
       </h3>
-      <p className="mt-1 break-all text-sm">{state.held.filename}</p>
-      <div role="alert" className="mt-4 border-l-[3px] border-destructive bg-secondary/40 px-3 py-2 text-sm leading-[1.55]">
+      <p className="field-bk-file mt-1 break-all">{state.held.filename}</p>
+      <div role="alert" className="field-alert field-bk-msg mt-4">
         <p className="font-semibold">{COPY.storeFullTitle}</p>
         <p>{storeFullDetail(state.effectsOver, state.devicesOver, maxEffects, maxDevices)}</p>
         {state.effectsOver > 0 ? (
           <p>
-            <button type="button" className="underline" onClick={onGoEffects} data-testid="restore-go-effects">
+            <button type="button" className="field-bk-link" onClick={onGoEffects} data-testid="restore-go-effects">
               {COPY.storeFullEffectsHelp}
             </button>
           </p>
         ) : null}
         {state.devicesOver > 0 ? <p>{COPY.storeFullDevicesHelp}</p> : null}
       </div>
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <div className="field-bk-actions mt-4 flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={() => void controller.dismiss()} data-testid="restore-cancel">
           {COPY.cancel}
         </Button>
@@ -271,14 +271,14 @@ function Applying({ state }: { state: Extract<RestoreState, { kind: "applying" }
   const announced = progressText(Math.round((quartile * total) / 4), total);
   return (
     <div data-testid="restore-applying">
-      <p className="mb-2 text-sm" aria-hidden data-testid="restore-progress-text">
+      <p className="field-bk-status mb-2" aria-hidden data-testid="restore-progress-text">
         {progressText(done, total)}
       </p>
       <span className="sr-only" role="status" aria-live="polite">
         {announced}
       </span>
-      <progress className="h-2 w-full" style={{ accentColor: "var(--accent)" }} max={Math.max(total, 1)} value={done} aria-label={progressText(done, total)} />
-      <p className="mt-2 text-[13px] text-muted-foreground">{COPY.keepPlugged}</p>
+      <progress className="field-progress w-full" max={Math.max(total, 1)} value={done} aria-label={progressText(done, total)} />
+      <p className="field-hint mt-2">{COPY.keepPlugged}</p>
     </div>
   );
 }
@@ -290,13 +290,13 @@ function Result({ state, controller }: { state: Extract<RestoreState, { kind: "d
   if (state.kind === "done") {
     return (
       <div data-testid="restore-done-panel">
-        <h3 ref={ref} tabIndex={-1} className="mb-1 text-lg font-semibold outline-none">
+        <h3 ref={ref} tabIndex={-1} className="field-section field-bk-h mb-1 outline-none">
           {ICON_OK}
           {COPY.doneTitle}
         </h3>
-        <p className="text-sm">{changesSaved(state.plan ? totalChanges(state.plan) : total)}</p>
+        <p className="field-bk-status">{changesSaved(state.plan ? totalChanges(state.plan) : total)}</p>
         <PairingBlock names={names} />
-        <div className="mt-4 flex justify-end">
+        <div className="field-bk-actions mt-4 flex justify-end">
           <Button onClick={() => void controller.dismiss()} data-testid="restore-done">
             {COPY.done}
           </Button>
@@ -306,16 +306,16 @@ function Result({ state, controller }: { state: Extract<RestoreState, { kind: "d
   }
   return (
     <div data-testid="restore-partial-panel">
-      <h3 ref={ref} tabIndex={-1} className="mb-1 text-lg font-semibold outline-none">
+      <h3 ref={ref} tabIndex={-1} className="field-section field-bk-h mb-1 outline-none">
         {ICON_WARN}
         {COPY.partialTitle}
       </h3>
-      <p className="text-sm break-words" data-testid="restore-partial-text">
+      <p className="field-bk-status break-words" data-testid="restore-partial-text">
         {partialText(state.status, total, state.plan, state.held?.loaded.summary ?? null)}
       </p>
-      <p className="mt-2 text-sm text-muted-foreground">{COPY.partialRepeat}</p>
+      <p className="field-text mt-2">{COPY.partialRepeat}</p>
       <PairingBlock names={names} />
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <div className="field-bk-actions mt-4 flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={() => void controller.dismiss()} data-testid="restore-done">
           {COPY.done}
         </Button>
