@@ -14,6 +14,8 @@
 #include "bt_transport_esp32.h"
 #endif
 #include "hardware/watchdog.h"
+#include "hardware/flash.h"
+#include "pico/flash.h"
 #include "pico/platform.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
@@ -36,7 +38,7 @@ static uint32_t __uninitialized_ram(s_entry_flag)[2];
 
 static bool s_active;
 
-bool pl_esp_updater_take_entry_flag(void) {
+static bool take_entry_flag(void) {
     const uint32_t w0 = s_entry_flag[0], w1 = s_entry_flag[1];
     const bool entry = pl_esp_upd_flag_take(s_entry_flag);
     // Only when the words were not already clear: a normal warm reset leaves
@@ -46,6 +48,100 @@ bool pl_esp_updater_take_entry_flag(void) {
                entry ? "ENTER updater mode" : "ignored");
     }
     return entry;
+}
+
+// --- The "ESP update in progress" record (design sec 5): one flash sector below
+// the persist bank, custom board only (the Pimoroni has no ESP32 to interrupt).
+// See esp_updater_logic.h for the format and the clear/torn rules.
+static volatile bool s_record_set;
+static bool s_recovery_boot;
+
+#if !PL_BOARD_HAS_CYW43
+#ifndef PL_ESP_RECORD_FLASH_OFFSET
+#error "PL_ESP_RECORD_FLASH_OFFSET is defined by firmware/CMakeLists.txt"
+#endif
+_Static_assert(PL_ESP_RECORD_FLASH_OFFSET + FLASH_SECTOR_SIZE == PICO_FLASH_BANK_STORAGE_OFFSET,
+               "the ESP32 record sector must sit directly below the persist bank");
+_Static_assert(PL_ESP_RECORD_FLASH_OFFSET % FLASH_SECTOR_SIZE == 0, "record sector must be sector aligned");
+
+static uint8_t s_rec_page[FLASH_PAGE_SIZE];
+
+static pl_esp_rec_class_t rec_read(void) {
+    return pl_esp_rec_classify((const uint8_t *)(XIP_BASE + PL_ESP_RECORD_FLASH_OFFSET));
+}
+
+static void rec_erase_cb(void *unused) {
+    (void)unused;
+    flash_range_erase(PL_ESP_RECORD_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+}
+static void rec_program_cb(void *unused) {
+    (void)unused;
+    flash_range_program(PL_ESP_RECORD_FLASH_OFFSET, s_rec_page, FLASH_PAGE_SIZE);
+}
+
+// Thread context only (flash_safe_execute blocks interrupts for the erase).
+// Erase, program, then read back: true only if the record reads as set.
+static bool rec_set(void) {
+    if (rec_read() == PL_ESP_REC_IN_PROGRESS) {
+        return true;
+    }
+    memset(s_rec_page, 0xFF, sizeof s_rec_page);
+    pl_esp_rec_encode(s_rec_page);
+    if (flash_safe_execute(rec_erase_cb, NULL, 1000) != PICO_OK ||
+        flash_safe_execute(rec_program_cb, NULL, 1000) != PICO_OK) {
+        return false;
+    }
+    return rec_read() == PL_ESP_REC_IN_PROGRESS;
+}
+
+static bool rec_clear(void) {
+    if (rec_read() == PL_ESP_REC_BLANK) {
+        return true;
+    }
+    if (flash_safe_execute(rec_erase_cb, NULL, 1000) != PICO_OK) {
+        return false;
+    }
+    return rec_read() == PL_ESP_REC_BLANK;
+}
+
+// Escape button B at boot: pulled up, active low, must read low on every sample
+// over ~25 ms (the same all-samples-low idea as the knob hook).
+static bool escape_held(void) {
+    gpio_init(PL_BOARD_INPUT_PIN_B);
+    gpio_pull_up(PL_BOARD_INPUT_PIN_B);
+    sleep_ms(5);
+    for (int i = 0; i < 20; i++) {
+        if (gpio_get(PL_BOARD_INPUT_PIN_B)) {
+            return false;
+        }
+        sleep_ms(1);
+    }
+    return true;
+}
+#else
+static pl_esp_rec_class_t rec_read(void) { return PL_ESP_REC_BLANK; }
+static bool rec_set(void) { return false; }
+static bool rec_clear(void) { return true; }
+static bool escape_held(void) { return false; }
+#endif
+
+pl_esp_boot_t pl_esp_updater_boot_decision(void) {
+    const bool flag = take_entry_flag();
+    const pl_esp_rec_class_t rec = rec_read();
+    if (rec == PL_ESP_REC_INVALID) {
+        pl_log("esp-updater: record sector is neither blank nor valid; treated as clear\r\n");
+    }
+    s_record_set = rec == PL_ESP_REC_IN_PROGRESS;
+    // Sample B only when it matters: a set record and no web request.
+    const bool held = (!flag && s_record_set) ? escape_held() : false;
+    const pl_esp_boot_t mode = pl_esp_boot_decide(flag, rec, held);
+    if (s_record_set) {
+        pl_log("esp-updater: in-progress record SET; boot -> %s\r\n",
+               mode == PL_ESP_BOOT_UPDATER_RECOVERY    ? "updater recovery"
+               : mode == PL_ESP_BOOT_UPDATER_REQUESTED ? "updater (web request)"
+                                                       : "normal firmware (B held)");
+    }
+    return mode;
 }
 
 void pl_esp_updater_request_entry(void) {
@@ -74,6 +170,8 @@ static volatile uint8_t s_last_error;
 static volatile uint32_t s_requests;
 static volatile uint32_t s_last_host_ms;
 static volatile bool s_exit_pending;
+static volatile bool s_exit_verified;
+static volatile bool s_bus_gone;
 static volatile uint32_t s_exit_at_ms;
 static uint32_t s_boot_ms;
 
@@ -86,7 +184,17 @@ static uint32_t now_ms(void) {
 }
 
 static uint8_t board_flags(void) {
-    return PL_BOARD_HAS_CYW43 ? 0 : PL_ESP_UPD_FLAG_BOARD_HAS_ESP32;
+    return (uint8_t)((PL_BOARD_HAS_CYW43 ? 0 : PL_ESP_UPD_FLAG_BOARD_HAS_ESP32) |
+                     (s_recovery_boot ? PL_ESP_UPD_FLAG_RECOVERY_BOOT : 0) |
+                     (s_record_set ? PL_ESP_UPD_FLAG_WRITE_RECORD : 0));
+}
+
+void pl_esp_updater_on_bus_gone(void) {
+    // Only a write in progress cares; any other phase has its own timeout (and
+    // an unmount at enumeration time must not poison a later write).
+    if (s_active && s_phase == PL_ESP_UPD_PHASE_WRITING) {
+        s_bus_gone = true;
+    }
 }
 
 // --- Guarded ROM proxy (ESP-3). Jobs are accepted in IRQ context and run here in
@@ -234,6 +342,19 @@ static void run_rom_cmd(void) {
         return;
     }
     const uint8_t op = s_job_buf[1];
+    if (op == PL_ROM_OP_FLASH_BEGIN && !s_record_set) {
+        // Before the FIRST erase can reach the chip: from here a half-written
+        // controller is possible, so the next boot must offer updater mode.
+        // Refuse the erase if the record cannot be made durable.
+        if (!rec_set()) {
+            pl_px_guard_on_response(&s_guard, op, false);
+            pl_log("esp-updater: could not write the in-progress record; FLASH_BEGIN refused\r\n");
+            job_finish(PL_PX_RESP_FAIL, PL_PX_RECORD, NULL, 0);
+            return;
+        }
+        s_record_set = true;
+        pl_log("esp-updater: in-progress record set\r\n");
+    }
     static uint8_t tx[PL_SLIP_MAX_ENCODED(PL_ROM_CMD_MAX)];
     const size_t txn = pl_slip_encode(s_job_buf, s_job_len, tx, sizeof tx);
     if (txn == 0) {
@@ -308,7 +429,10 @@ static void run_job(void) {
 // --- USB class driver for the single vendor interface ---
 
 static void upd_init(void) {}
-static void upd_reset(uint8_t rhport) { (void)rhport; }
+static void upd_reset(uint8_t rhport) {
+    (void)rhport;
+    pl_esp_updater_on_bus_gone(); // bus reset / unplug
+}
 
 static uint16_t upd_open(uint8_t rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
     (void)rhport;
@@ -448,15 +572,24 @@ static bool upd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             if (pl_esp_upd_set_ui_valid(s_set_ui_buf[0], s_set_ui_buf[1])) {
                 s_pct = s_set_ui_buf[1];
                 s_text = s_set_ui_buf[2];
+                if (s_set_ui_buf[0] == PL_ESP_UPD_PHASE_WRITING) {
+                    s_bus_gone = false; // a (re)connected host is driving a write again
+                }
                 s_phase = s_set_ui_buf[0];
             } else {
                 s_last_error = PL_ESP_UPD_ERR_BAD_ARG;
             }
         } else if (request->bRequest == PL_ESP_UPD_REQ_EXIT) {
-            // Kind 0 is the only one: normal firmware. The status stage has
-            // completed by now; the loop reboots a moment later.
-            s_exit_at_ms = now_ms() + PL_ESP_UPD_EXIT_DELAY_MS;
-            s_exit_pending = true;
+            // The status stage has completed by now; the loop reboots a moment
+            // later (and clears the in-progress record first for VERIFIED).
+            const uint8_t kind = s_exit_buf[0];
+            if (kind == PL_ESP_UPD_EXIT_NORMAL || kind == PL_ESP_UPD_EXIT_VERIFIED) {
+                s_exit_verified = kind == PL_ESP_UPD_EXIT_VERIFIED;
+                s_exit_at_ms = now_ms() + PL_ESP_UPD_EXIT_DELAY_MS;
+                s_exit_pending = true;
+            } else {
+                s_last_error = PL_ESP_UPD_ERR_BAD_ARG;
+            }
         }
     }
     return true;
@@ -496,12 +629,13 @@ static void reboot_to_normal(void) {
     }
 }
 
-void pl_esp_updater_main(uint8_t *heap, size_t heap_len) {
+void pl_esp_updater_main(uint8_t *heap, size_t heap_len, pl_esp_boot_t mode) {
     s_active = true;
+    s_recovery_boot = mode == PL_ESP_BOOT_UPDATER_RECOVERY;
     s_boot_ms = now_ms();
     s_last_host_ms = s_boot_ms;
     // A board without the coprocessor says so on screen from the start.
-    s_text = PL_BOARD_HAS_CYW43 ? PL_ESP_UPD_TEXT_NO_COPROCESSOR : 0;
+    s_text = PL_BOARD_HAS_CYW43 ? PL_ESP_UPD_TEXT_NO_COPROCESSOR : (s_recovery_boot ? PL_ESP_UPD_TEXT_INTERRUPTED : 0);
 
     // The same TinyUSB bring-up main() does, minus stdio/CDC: the descriptor
     // callbacks see pl_esp_updater_active() and serve the single-interface set.
@@ -519,11 +653,31 @@ void pl_esp_updater_main(uint8_t *heap, size_t heap_len) {
         run_job(); // may block (bounded); `now` must be read after it
         const uint32_t now = now_ms();
         if (s_exit_pending && (int32_t)(now - s_exit_at_ms) >= 0) {
+            if (s_exit_verified && s_record_set) {
+                // The browser verified every region: the chip is whole again. If
+                // the clear fails the next boot lands in recovery, the web
+                // resumes (MD5 matches everywhere, nothing is rewritten) and
+                // clears it then.
+                pl_log("esp-updater: EXIT verified; record clear %s\r\n", rec_clear() ? "ok" : "FAILED");
+            }
             reboot_to_normal();
         }
-        if (!job_busy() && pl_esp_upd_timed_out(s_phase, now - s_last_host_ms, PL_ESP_UPD_TIMEOUT_MS)) {
+        const bool bus_gone = s_bus_gone;
+        switch (pl_esp_upd_tick(s_phase, now - s_last_host_ms, job_busy(), bus_gone, s_recovery_boot)) {
+        case PL_ESP_UPD_TICK_DEMOTE_WRITING:
+            s_bus_gone = false;
+            s_last_error = PL_ESP_UPD_ERR_WRITE_STALE;
+            s_text = PL_ESP_UPD_TEXT_INTERRUPTED;
+            s_last_host_ms = now; // the ordinary timeout now runs from here
+            s_phase = PL_ESP_UPD_PHASE_FAILED;
+            pl_log("esp-updater: WRITING abandoned (%s)\r\n", bus_gone ? "usb gone" : "host silent");
+            break;
+        case PL_ESP_UPD_TICK_REBOOT:
             s_last_error = PL_ESP_UPD_ERR_TIMEOUT;
             reboot_to_normal();
+            break;
+        case PL_ESP_UPD_TICK_NONE:
+            break;
         }
 
         const uint8_t phase = s_phase, pct = s_pct, text = s_text;

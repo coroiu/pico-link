@@ -18,11 +18,21 @@ export const STATUS_LEN = 28;
 export const STATUS_VER = 1;
 /** STATUS.flags bit 0: this board has an ESP32 to talk to. */
 export const STATUS_FLAG_HAS_ESP32 = 1 << 0;
+/** STATUS.flags bit 2: entered because an earlier write left the in-progress record set (no web request). */
+export const STATUS_FLAG_RECOVERY_BOOT = 1 << 2;
+/** STATUS.flags bit 3: the "ESP update in progress" record is set right now. */
+export const STATUS_FLAG_WRITE_RECORD = 1 << 3;
+/** EXIT kind byte: 0 leaves the in-progress record alone, 1 asserts every region was verified and clears it. */
+export const EXIT_NORMAL = 0;
+export const EXIT_VERIFIED = 1;
 /** ROM_RESP: 4-byte header (state, err, len le16) and up to 160 bytes of decoded ROM packet. */
 export const ROM_RESP_MAX = 4 + 160;
 export const PRECHECK_MAX = 1024;
 
-/** SET_UI phase byte (firmware/src/esp_updater_logic.h PL_ESP_UPD_PHASE_*). WRITING suspends the idle timeout. */
+/**
+ * SET_UI phase byte (firmware/src/esp_updater_logic.h PL_ESP_UPD_PHASE_*). WRITING suspends the idle
+ * timeout, but only up to a 180 s silence bound: a host that vanishes mid-write is abandoned by the board.
+ */
 export const UI_PHASE = { ready: 0, checking: 1, writing: 2, verifying: 3, done: 4, failed: 5 } as const;
 
 export type StrapMode = "normal" | "download";
@@ -56,6 +66,7 @@ export const PROXY_ERRORS: Record<number, string> = {
   23: "no_coprocessor",
   24: "busy",
   25: "bad_straps",
+  26: "record",
 };
 
 /** The updater firmware (not the ESP32) refused or failed a request. */
@@ -87,6 +98,10 @@ export interface UpdaterStatus {
   requests: number;
   chipMagic: number;
   hasEsp32: boolean;
+  /** The board came up in updater mode by itself because an update was interrupted. */
+  recoveryBoot: boolean;
+  /** The in-progress record is set: the chip may hold a partial image. */
+  writeRecord: boolean;
 }
 
 export function decodeUpdaterStatus(b: Uint8Array): UpdaterStatus | null {
@@ -105,6 +120,8 @@ export function decodeUpdaterStatus(b: Uint8Array): UpdaterStatus | null {
     requests: v.getUint32(20, true),
     chipMagic: v.getUint32(24, true),
     hasEsp32: (b[3] & STATUS_FLAG_HAS_ESP32) !== 0,
+    recoveryBoot: (b[3] & STATUS_FLAG_RECOVERY_BOOT) !== 0,
+    writeRecord: (b[3] & STATUS_FLAG_WRITE_RECORD) !== 0,
   };
 }
 
@@ -157,12 +174,17 @@ export class UpdaterLink implements EspRomLink {
     }
   }
 
-  /** Drives the device's screen. Never throws: the screen is cosmetic. */
-  async setUi(phase: number, pct: number, text = 0): Promise<void> {
+  /**
+   * Drives the device's screen. Never throws (the screen is cosmetic) but reports whether the board took
+   * it: false means the transfer failed. Callers that need the board to know the phase (the final
+   * done/failed) check it; the progress ticks ignore it because the next ROM transfer fails just as loudly.
+   */
+  async setUi(phase: number, pct: number, text = 0): Promise<boolean> {
     try {
       await this.pipe.out(REQ_SET_UI, 0, new Uint8Array([phase, Math.max(0, Math.min(100, Math.round(pct))), text]));
+      return true;
     } catch {
-      // cosmetic
+      return false;
     }
   }
 
@@ -182,10 +204,14 @@ export class UpdaterLink implements EspRomLink {
     await this.result(3000, "the image check");
   }
 
-  /** Back to normal firmware. The board drops off the bus, so a transfer error is expected and ignored. */
-  async exit(): Promise<void> {
+  /**
+   * Back to normal firmware. The board drops off the bus, so a transfer error is expected and ignored.
+   * `verified` = every region matched its MD5 after the write: the board then clears its in-progress
+   * record. Without it the record stays and the next boot comes back into updater mode.
+   */
+  async exit(verified = false): Promise<void> {
     try {
-      await this.pipe.out(REQ_EXIT, 0, new Uint8Array([0]));
+      await this.pipe.out(REQ_EXIT, 0, new Uint8Array([verified ? EXIT_VERIFIED : EXIT_NORMAL]));
     } catch {
       // The board resets while this transfer is in flight.
     }

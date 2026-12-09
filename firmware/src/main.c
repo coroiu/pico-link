@@ -182,9 +182,13 @@ int main(void) {
     // personality, chosen before PSRAM, audio, BTstack and the ESP32 EN pulse
     // (pl_bt_transport_early below) so none of them touch the coprocessor. The
     // flag is consumed here: the next boot is normal firmware unless the web
-    // asks again. See esp_updater.h.
-    if (pl_esp_updater_take_entry_flag()) {
-        pl_esp_updater_main(s_ui_heap, sizeof s_ui_heap); // never returns
+    // asks again or an interrupted ESP32 write left its in-progress record set
+    // (bead pico-link-zj1c.19; B at boot escapes). See esp_updater.h.
+    {
+        const pl_esp_boot_t esp_boot = pl_esp_updater_boot_decision();
+        if (esp_boot != PL_ESP_BOOT_NORMAL) {
+            pl_esp_updater_main(s_ui_heap, sizeof s_ui_heap, esp_boot); // never returns
+        }
     }
 
     // Bead pico-link-okx (F3b): note the recovery explicitly, as the VERY

@@ -712,6 +712,19 @@ target_compile_definitions(pico_link PRIVATE
     PICO_FLASH_BANK_STORAGE_OFFSET=${PL_FLASH_BANK_STORAGE_OFFSET}u
 )
 
+# Bead pico-link-zj1c.19 (ESP-7): the "ESP update in progress" record lives in
+# the 4KB sector directly below the persist bank (0x00FFC000-0x00FFD000 on this
+# 16MB part). It is deliberately NOT a tag in the persist TLV store: updater
+# mode runs without BTstack, and the persist schema stays untouched. Nothing
+# else maps there (the firmware image is far smaller, the ESP32 staging area of
+# the whole-package design starts at 0x00C00000), and a UF2 reflash only erases
+# the blocks it writes, so the record survives a firmware update. Only the
+# custom board (ESP32) ever writes it; esp_updater.c static-asserts the layout.
+math(EXPR PL_ESP_RECORD_FLASH_OFFSET "${PL_FLASH_BANK_STORAGE_OFFSET} - 4096")
+target_compile_definitions(pico_link PRIVATE
+    PL_ESP_RECORD_FLASH_OFFSET=${PL_ESP_RECORD_FLASH_OFFSET}u
+)
+
 if(PL_DEBUG_REMOTE)
     # Gates main.c's call into debug_remote.c (only compiled in above when
     # PL_DEBUG_REMOTE is ON) -- see src/debug_remote.h's module doc.

@@ -46,6 +46,12 @@ export type EspCheckState =
   | { kind: "entering" }
   /** The board is in updater mode but the browser needs a click to grant access. */
   | { kind: "needAllow"; error?: string }
+  /**
+   * An updater-mode board is on the bus and nobody asked for it from this page: a write was interrupted
+   * (the board comes back into updater mode by itself until it is finished) or the page was reloaded
+   * mid-update. `Finish update` resumes there without ENTER.
+   */
+  | { kind: "recovery" }
   | { kind: "identifying" }
   /** `rebooting`: the board was told to leave updater mode and has not come back yet. */
   | { kind: "result"; report: ControllerReport; rebooting: boolean }
@@ -119,8 +125,30 @@ export class EspController {
       this.state.set({ kind: "failed", message: "The board restarted before the check finished.", rebooting: false });
     } else if (s.kind === "updating") {
       this.plan = null;
-      this.state.set({ kind: "failed", message: "The board restarted during the update. Check the controller again; the update can be repeated.", rebooting: false });
+      // retry: normal firmware is back (the board restarted before the first erase, or the escape button
+      // was used), so Update controller can send ENTER again.
+      this.state.set({ kind: "failed", message: "The board restarted during the update. The update can be repeated.", rebooting: false, retry: true });
+    } else if (s.kind === "recovery") {
+      this.state.set({ kind: "idle" });
     }
+  }
+
+  /**
+   * Looks for a board that is already in updater mode (permission granted earlier) and offers to finish.
+   * Call on load and on every USB connect/disconnect. Only moves idle <-> recovery.
+   */
+  async detectUpdaterMode(): Promise<void> {
+    const s = this.state.getSnapshot();
+    if (s.kind !== "idle" && s.kind !== "recovery") return;
+    let found: USBDevice | null = null;
+    try {
+      found = await this.env.findUpdater();
+    } catch {
+      found = null;
+    }
+    const now = this.state.getSnapshot();
+    if (found && now.kind === "idle") this.state.set({ kind: "recovery" });
+    else if (!found && now.kind === "recovery") this.state.set({ kind: "idle" });
   }
 
   /** Connected board: reboot it into updater mode, identify the controller, and come back. */
@@ -216,6 +244,9 @@ export class EspController {
     // True once the first erase was issued: from then on the chip may hold a partial image.
     let touched = false;
     let lastPct = -1;
+    // SET_UI calls run strictly one after another and are awaited before the final done/failed: a tick that
+    // lands after "done" would leave the board's screen and phase on WRITING.
+    let uiChain: Promise<unknown> = Promise.resolve();
     try {
       session = await this.env.openUpdater(device);
       const { link } = session;
@@ -232,15 +263,22 @@ export class EspController {
         const key = pct * 8 + screenPhase(p.phase);
         if (key !== lastPct) {
           lastPct = key;
-          void link.setUi(screenPhase(p.phase), pct);
+          const phase = screenPhase(p.phase);
+          uiChain = uiChain.then(() => link.setUi(phase, pct));
         }
       };
       const r = await flashController(new EspRomClient(link), plan.entry, plan.segments, { approved: plan.approved, rpHciBaud: plan.rpHciBaud, onProgress });
       result = { written: r.written, skipped: r.skipped };
+      await uiChain;
       await link.setUi(UI_PHASE.done, 100);
     } catch (e) {
       failure = `The controller update failed: ${describe(e)}`;
-      if (session) await session.link.setUi(UI_PHASE.failed, Math.max(lastPct, 0) >> 3).catch(() => {});
+      if (session) {
+        await uiChain;
+        // Best effort. If this does not reach the board (the pipe is gone) the board finds out by itself: it
+        // abandons WRITING when USB drops or after three minutes of silence.
+        await session.link.setUi(UI_PHASE.failed, Math.max(lastPct, 0) >> 3);
+      }
     }
     if (!session) {
       return this.state.set({ kind: "failed", message: `${failure ?? "The controller update failed."} The board stays in updater mode and returns to normal by itself after about two minutes.`, rebooting: true });
@@ -253,7 +291,7 @@ export class EspController {
         // the link may be gone; the board's own timeout handles the rest
       }
       await session.close().catch(() => {});
-      return this.state.set({ kind: "failed", message: `${failure} The controller may be half-written, so Bluetooth is down until an update completes. Keep the board connected and try again.`, rebooting: false, retry: true });
+      return this.state.set({ kind: "failed", message: `${failure} The controller may be half-written, so Bluetooth is down until an update completes. Keep the board connected and use Update controller to try again. If the board is unplugged or restarts, it starts in updater mode by itself (holding B while it powers up skips that, without Bluetooth) and this page offers to finish the update.`, rebooting: false, retry: true });
     }
     let stuck = false;
     try {
@@ -262,7 +300,8 @@ export class EspController {
       failure ??= `The controller update failed: ${describe(e)}`;
     }
     try {
-      await session.link.exit();
+      // VERIFIED only on a fully successful write: the board then clears its in-progress record.
+      await session.link.exit(result !== null && failure === null);
     } catch {
       stuck = true;
     }

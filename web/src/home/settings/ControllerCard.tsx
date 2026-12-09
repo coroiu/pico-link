@@ -13,6 +13,7 @@ export function ControllerCard({ controller, supported }: { controller: EspContr
   const st = useStore(controller.state);
   const busy = st.kind === "entering" || st.kind === "identifying" || st.kind === "updating";
   const [confirming, setConfirming] = React.useState(false);
+  const recovering = st.kind === "recovery";
   const offerUpdate = supported && !busy && ((st.kind === "result" && controller.canUpdate(st.report)) || (st.kind === "failed" && st.retry === true));
   return (
     <section className="rounded-md border border-border bg-card p-4" data-testid="controller-card" aria-labelledby="controller-card-title">
@@ -29,6 +30,17 @@ export function ControllerCard({ controller, supported }: { controller: EspContr
         </p>
       </div>
       <div className="mt-3 flex flex-col gap-3 text-sm">
+        {recovering ? (
+          <div role="status" className="flex flex-col gap-2" data-testid="controller-recovery">
+            <p>{C.recovery}</p>
+            <p className="text-[13px] text-muted-foreground">{C.recoveryBody}</p>
+            <div>
+              <Button onClick={() => void controller.update()} data-testid="controller-finish">
+                {C.finish}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {st.kind === "entering" ? <p role="status">{C.entering}</p> : null}
         {st.kind === "needAllow" ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -104,7 +116,7 @@ export function ControllerCard({ controller, supported }: { controller: EspContr
             </div>
           </div>
         ) : null}
-        {supported && !busy && st.kind !== "needAllow" && !confirming ? (
+        {supported && !busy && !recovering && st.kind !== "needAllow" && !confirming ? (
           <div>
             <Button variant="outline" onClick={() => void (st.kind === "idle" ? controller.start() : (controller.reset(), controller.start()))} data-testid="controller-check">
               {st.kind === "result" || st.kind === "failed" ? C.checkAgain : C.check}

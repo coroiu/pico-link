@@ -34,9 +34,21 @@
 #define PL_ESP_UPDATER_ENTRY_ALLOWED 0
 #endif
 
-// True exactly once after a reboot requested by pl_esp_updater_request_entry().
-// Must be the first thing main() decides on.
-bool pl_esp_updater_take_entry_flag(void);
+#include "esp_updater_logic.h"
+
+// Must be the first thing main() decides on. Consumes the entry flag (set by
+// pl_esp_updater_request_entry(), true exactly once) and, on the custom board,
+// reads the "ESP update in progress" record: a set record sends the boot into
+// updater mode (PL_ESP_BOOT_UPDATER_RECOVERY) unless B is held (design sec 5).
+// Pimoroni builds never have a record and never return RECOVERY.
+pl_esp_boot_t pl_esp_updater_boot_decision(void);
+
+// USB unmount / suspend / bus reset (IRQ or usb task context): if a write is in
+// progress the loop abandons WRITING instead of waiting for a host that is gone.
+// No-op outside updater mode. Called from usb_np_itf.c's tud_umount_cb and
+// tud_suspend_cb (the one definition of those callbacks) and from the driver's
+// reset hook.
+void pl_esp_updater_on_bus_gone(void);
 
 // Thread context. Sets the flag and reboots via the watchdog ~100 ms out; spins
 // until it fires, so never returns.
@@ -48,7 +60,8 @@ bool pl_esp_updater_active(void);
 
 // Never returns. `heap` is the board's UI arena (see main.c); updater mode
 // creates no PlUi.
-void pl_esp_updater_main(uint8_t *heap, size_t heap_len) __attribute__((noreturn));
+// `mode` is the result of pl_esp_updater_boot_decision() (never NORMAL).
+void pl_esp_updater_main(uint8_t *heap, size_t heap_len, pl_esp_boot_t mode) __attribute__((noreturn));
 
 // The TinyUSB class driver for the updater interface, for usb_reset.c's
 // usbd_app_driver_get_cb. Never matches in the normal configuration.
