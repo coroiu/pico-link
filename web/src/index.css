@@ -897,3 +897,65 @@ body {
     border-bottom-color: Highlight;
   }
 }
+
+/* R2 Connect (bead pico-link-e5td.5; plan sec 3.2). Connect screens only; everything is keyed on .field-connect or a
+   class only ConnectScreens uses. Buttons are raw <button>s (WebUSB gesture, sec 8.4): class names only. */
+.field-dongle {
+  border: 2px solid var(--field-ink-4);
+  border-radius: var(--field-r-panel);
+}
+.field-dongle-screen {
+  border-radius: 4px;
+  background: var(--field-lift-active);
+}
+.field-connect-body {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--field-ink-3);
+}
+.field-connect-body--strong {
+  color: var(--field-ink-1);
+}
+.field-connect-body b {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-connect .field-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.field-install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  border-top: 1px solid var(--field-lift-hair);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-3);
+}
+/* A 40px hit area inside a sentence: the padding is the target, the text stays on the baseline of the line. */
+.field-connect .field-install-link {
+  min-height: 40px;
+  padding-inline: 0;
+  font-size: 14px;
+}
+@media (forced-colors: active) {
+  .field-dongle,
+  .field-dongle-screen {
+    border-color: CanvasText;
+  }
+  .field-dongle-screen {
+    background: CanvasText;
+  }
+  .field-install {
+    border-top-color: CanvasText;
+  }
+  .field-connect .field-btn--tertiary {
+    color: LinkText;
+    text-decoration: underline;
+  }
+}
+/* end R2 */
