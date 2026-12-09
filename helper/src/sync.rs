@@ -3,7 +3,7 @@
 //! `now` (time since helper start) to [`Engine::step`], so tests are exact.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::imaging;
 use crate::proto::{self, ArtFormat, ClearReason, PlayState, Status};
@@ -342,6 +342,10 @@ impl<T: Transport> Engine<T> {
         (self.log)(&format!("helper: art xfer={xfer} track id={id} {w}x{h} {} B hash={:08x}", px.len(), content_hash(px)));
         self.next_xfer = self.next_xfer.wrapping_add(1);
         self.put(&proto::art_begin(id, xfer, w, h, format as u8))?;
+        // Time spent in this transfer, by the injectable sleep (the engine's
+        // only clock), so the unacked hold runs from the END, not the start.
+        let mut waited = Duration::ZERO;
+        let began = Instant::now();
         // Flow control: BEGIN is validated in the device's superloop.
         let mut open = false;
         for _ in 0..STATUS_POLLS_BEGIN {
@@ -354,6 +358,7 @@ impl<T: Transport> Engine<T> {
                 return Ok(());
             }
             (self.sleep)(POLL_PAUSE);
+            waited += POLL_PAUSE;
         }
         if !open {
             return Ok(());
@@ -373,11 +378,12 @@ impl<T: Transport> Engine<T> {
                 return Ok(());
             }
             (self.sleep)(POLL_PAUSE);
+            waited += POLL_PAUSE;
         }
         // No ack in the realistic transfer time: remember, so the next pass
         // does not resend while this END may still be committing.
         if let Some(c) = self.cur.as_mut() {
-            c.unacked = Some((xfer, now));
+            c.unacked = Some((xfer, now + waited.max(began.elapsed())));
         }
         Ok(())
     }
@@ -990,10 +996,22 @@ mod tests {
         let mut s = live(Some(art_png()), false);
         run(&mut e, &mut s, 0, 5000);
         assert_eq!(count(&e, proto::MSG_ART_BEGIN), 1);
-        run(&mut e, &mut s, 5100, 7000);
-        assert_eq!(count(&e, proto::MSG_ART_BEGIN), 2, "retried after the 6 s hold");
-        run(&mut e, &mut s, 7100, 30_000);
+        run(&mut e, &mut s, 5100, 9000);
+        assert_eq!(count(&e, proto::MSG_ART_BEGIN), 2, "retried after the 6 s hold from the END");
+        run(&mut e, &mut s, 9100, 30_000);
         assert_eq!(count(&e, proto::MSG_ART_BEGIN), 2, "attempt budget still 2");
+    }
+
+    #[test]
+    fn the_unacked_hold_runs_from_the_end_of_the_transfer_not_its_start() {
+        let hold = Rc::new(std::cell::Cell::new(true));
+        let mut e = engine(mock_hold("status-v1.bin", false, hold));
+        let mut s = live(Some(art_png()), false);
+        // The transfer starts at 0 and waits 500 x 5 ms = 2.5 s for the ack, so END-to-give-up is ~2.5 s.
+        run(&mut e, &mut s, 0, 8400);
+        assert_eq!(count(&e, proto::MSG_ART_BEGIN), 1, "still held 6 s after the END (8.5 s), though 6 s after the start has passed");
+        run(&mut e, &mut s, 8500, 8700);
+        assert_eq!(count(&e, proto::MSG_ART_BEGIN), 2);
     }
 
     #[test]

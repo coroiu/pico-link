@@ -179,7 +179,13 @@ fn run_macos(dry: bool) {
         },
         Duration::from_millis(250),
     );
-    let reason = reason_rx.recv_timeout(Duration::from_secs(20)).unwrap_or_default();
+    let reason = match pico_link_helper::bg::startup_reason(reason_rx.recv_timeout(Duration::from_secs(20))) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("helper: {e}");
+            std::process::exit(1);
+        }
+    };
     if dry {
         let mut src = Logging(mac, None, None);
         let mut e = Engine::new(DryRunTransport::default(), "Mac", nonce);
