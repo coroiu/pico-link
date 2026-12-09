@@ -19,6 +19,43 @@ set(CMAKE_CXX_STANDARD 17)
 
 pico_sdk_init()
 
+# Bead pico-link-iu5o (EXPERIMENT): raised system clock for measurement on a
+# sacrificial board. 150 (default) changes nothing. 200/250 need
+# PL_DEBUG_REMOTE=ON and are never a shipping configuration. Flash stays
+# <= 75 MHz (divider 3 / 4), VREG is raised per hardware_vreg limits (<= 1.30 V).
+set(PL_SYS_CLK_MHZ 150 CACHE STRING "EXPERIMENT: clk_sys in MHz (150, 200 or 250)")
+if(NOT PL_SYS_CLK_MHZ EQUAL 150)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_SYS_CLK_MHZ != 150 is an experiment and requires PL_DEBUG_REMOTE=ON")
+    endif()
+    if(PL_SYS_CLK_MHZ EQUAL 200)
+        set(_pl_vreg VREG_VOLTAGE_1_15)
+        set(_pl_flashdiv 3)
+    elseif(PL_SYS_CLK_MHZ EQUAL 250)
+        set(_pl_vreg VREG_VOLTAGE_1_25)
+        set(_pl_flashdiv 4)
+    else()
+        message(FATAL_ERROR "PL_SYS_CLK_MHZ must be 150, 200 or 250")
+    endif()
+    # 12 MHz XOSC: 200 = 1200 MHz VCO / 6 / 1; 250 = 1500 MHz VCO / 6 / 1.
+    if(PL_SYS_CLK_MHZ EQUAL 200)
+        set(_pl_vco 1200000000)
+    else()
+        set(_pl_vco 1500000000)
+    endif()
+    add_compile_definitions(
+        SYS_CLK_MHZ=${PL_SYS_CLK_MHZ}
+        PLL_SYS_VCO_FREQ_HZ=${_pl_vco}
+        PLL_SYS_POSTDIV1=6
+        PLL_SYS_POSTDIV2=1
+        SYS_CLK_VREG_VOLTAGE_AUTO_ADJUST=1
+        SYS_CLK_VREG_VOLTAGE_MIN=${_pl_vreg}
+        PICO_FLASH_SPI_CLKDIV=${_pl_flashdiv}
+        PL_SYS_CLK_EXPERIMENT=1
+    )
+    message(WARNING "pico-link: EXPERIMENT clk_sys=${PL_SYS_CLK_MHZ} MHz, vreg ${_pl_vreg}, flash div ${_pl_flashdiv}")
+endif()
+
 # --- Vendored SDK patch enforcement (bead pico-link-06m) -------------------
 # The SDK lives OUTSIDE this repo, so a patch we depend on is untracked and
 # machine-local. Silent divergence between "the SDK on one laptop" and "the
@@ -857,6 +894,8 @@ target_link_libraries(pico_link
     hardware_gpio
     hardware_pwm
     hardware_clocks
+    hardware_adc
+    hardware_vreg
     hardware_watchdog
     ui_ffi
     # Bead pico-link-nli.2 (G1): needed ONLY for multicore_lockout_* (see

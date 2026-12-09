@@ -807,3 +807,73 @@ byte `^ 4` on odd pixels of `bare_run666` fails the scene test and all three ora
 unit sweeps. `cargo test --workspace` 1395 passed (1394 + 1 new). Release builds of
 `pico_link_hw` and the default Pimoroni board configure and link; `check_dsp_not_in_flash` OK.
 After B2', Home is 21.5 ms; B1 (lift-aware kernel) remains.
+
+## 12. Sysclk overclock experiment (bead `pico-link-iu5o`, Ruby, 2026-12-09)
+
+Sacrificial `pico_link_hw` board (no panel, no antenna, no ESP32), on the B2'
+kernel (`bd-pico-link-pmnd`). Build knob `-DPL_SYS_CLK_MHZ=150|200|250`
+(default 150, byte-identical to before; non-150 needs `PL_DEBUG_REMOTE=ON`).
+Same B0 protocol (`measure.py` + `analyze.py`, 15 of 15 usable frames on every
+scene, tier 0). Three flashes: 150 baseline, 200, 250. Medians, ms:
+
+| clk_sys | menu r / c | settings r / c | headphones r / c | home r / c | blit (no panel) |
+|---|---|---|---|---|---|
+| 150 | 14.88 / 24.64 | 22.55 / 24.93 | 14.82 / 25.44 | 17.79 / 21.25 | 30-34 |
+| 200 | 11.79 / 18.57 | 17.62 / 18.78 | 11.61 / 19.14 | 13.91 / 16.11 | 44.5 |
+| 250 |  9.88 / 15.02 | 14.65 / 15.14 |  9.63 / 15.43 | 11.73 / 12.99 | 35.7 |
+
+Compose scales as 0.75x at 200 and 0.61x at 250 (home 21.3 -> 16.1 -> 13.0).
+Render scales the same. Scaling is near-linear in clk_sys (flash and PSRAM
+stay below 75 MHz, so XIP stalls do not grow).
+
+**What had to change** (all in `firmware/CMakeLists.txt`, knob only):
+- PLL: 12 MHz XOSC, VCO 1200 MHz (200) or 1500 MHz (250), POSTDIV 6 x 1
+  (SDK's built-in table only covers 125/150 on RP2350).
+- VREG: SDK `SYS_CLK_VREG_VOLTAGE_AUTO_ADJUST` raises it before clk_sys switches
+  (runtime_init_clocks.c, 1 ms settle). Default is 1.10 V. Set 1.15 V (200) and
+  1.25 V (250), read back via `vreg_get_voltage()` (enum 12 / 14). Limit in
+  `hardware/vreg.h`: `VREG_VOLTAGE_MAX` = 1.30 V; nothing above 1.25 V was used.
+  The 1.15/1.25 choices are mine, not a datasheet-published rating: RP2350 is
+  specified for 150 MHz.
+- Flash XIP: `PICO_FLASH_SPI_CLKDIV` 3 (200 -> 66.7 MHz) / 4 (250 -> 62.5 MHz);
+  boot2 picks it up unchanged (M0 timing 0x...7203 / 0x...7204 confirmed).
+- PSRAM: `psram.c` already recomputes from `clock_get_hz`: div 3 / 4, SCK 66 / 62
+  MHz (timing 0x60328303 / 0x603EB404). Boot smoke pass and `PSRAM TEST` T2a
+  (3 passes pattern+inverse over 8 MB) 0 mismatches at 150, 200 and 250.
+- Nothing else needed code: clk_usb stays 48 MHz (own PLL), enumeration, CDC and
+  the debug link worked at every clock. USB audio streaming was NOT exercised
+  (no host stream was started); only enumeration and CDC were.
+
+**Derived clocks (informational)**
+- ST7789 SPI: requested 75 MHz, actual 75 / 50 / 62.5 MHz at 150 / 200 / 250
+  (SPI divides clk_peri by an even number: 200/75 rounds to /4). So 200 MHz
+  sysclk makes the wire SLOWER (blit 44.5 ms vs 33) and 250 only gets 62.5 MHz
+  (35.7 ms), worse than 150. Panel not fitted; the wire is the new bottleneck:
+  any overclock needs clk_peri decoupled from clk_sys (e.g. clk_peri from PLL
+  USB 48 MHz is too slow; use a clk_peri divider or a clk_sys that is an even
+  multiple of 75, i.e. 150 or 300) before the compose gain turns into frame rate.
+- UART1 HCI at 3 Mbaud: actual 3,000,000 / 2,996,254 (-0.12%) / 3,003,003
+  (+0.10%). Within 1-2%. Only the arithmetic is checkable here (no ESP32).
+- Backlight PWM period is derived from clk_sys in `st7789.c` (recomputed).
+- PIO: no PIO program is timed from clk_sys in this firmware (not exercised).
+
+**Stability.** `SYSINFO` (new debug command, `debug_remote.c`) reads die temp
+from the ADC sensor: 33.6 C (150), 34.1 C (200), 35.0 C (250 start), 36.5 C
+after the soak (informational; uncalibrated, +-several C). Soak at 250 MHz /
+1.25 V: ~11 min, ten `RBENCH 1000` requests, no reboot, no panic banner, USB
+CDC responsive throughout, frame counter reached 51301, final `SYSINFO` clean.
+Caveat: the console was saturated by log backlog during the soak, so the `rb:`
+lines themselves were dropped; liveness rests on the echoes, counters and
+SYSINFO, not on per-frame timings. Not tested: USB audio under load, LDAC on
+core 1, Bluetooth, flash writes at the raised clock (boot2 is re-run after each
+flash write), long soak with a panel, thermal at ambient other than a bench.
+
+**Recommendation.** 250 MHz / 1.25 V is stable on this one board on this
+protocol; compose 21-25 ms -> 13-15 ms. But: it is out of spec for a shipped
+product (one die, one lot, no margin test across temperature/voltage), the SPI
+divider makes the wire slower at both 200 and 250, and the wire (24.6 ms at 75
+MHz on the Pimoroni panel) is already the floor. Do not ship. If pursued, the
+real prerequisite is a clk_peri/SPI plan (the compose win is only visible once
+the wire is no longer 33-45 ms), then a margin study (several boards, hot
+ambient, LDAC + BT + flash writes). Knob stays default 150.
+Captures: `tools/compose-bench/device/captures/iu5o-*.log`.

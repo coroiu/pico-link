@@ -40,6 +40,10 @@
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h"
+#include "bt_transport_esp32.h"
+#include "hardware/adc.h"
+#include "hardware/clocks.h"
+#include "hardware/vreg.h"
 
 // Bead pico-link-ryw.11: the longest valid line used to be "NAV JUMP
 // -32768" (15 chars), so 32 was comfortable headroom. An "EQ <Equalizer
@@ -55,6 +59,27 @@
 // line and to how much a host script would plausibly queue between polls
 // at this loop's frame rate.
 #define PL_DEBUG_REMOTE_MAX_BYTES_PER_POLL 256
+
+// Bead pico-link-iu5o: clocks, VREG, die temperature and the baud arithmetic
+// for the sysclk experiment. Read-only; safe at any clock.
+static void log_sysinfo(void) {
+    adc_init();
+    adc_set_temp_sensor_enabled(true);
+    adc_select_input(ADC_TEMPERATURE_CHANNEL_NUM);
+    uint32_t raw = 0;
+    for (int i = 0; i < 16; i++) raw += adc_read();
+    raw /= 16;
+    adc_set_temp_sensor_enabled(false);
+    const float v = (float)raw * 3.3f / 4096.0f;
+    const float t = 27.0f - (v - 0.706f) / 0.001721f;
+    const uint32_t peri = clock_get_hz(clk_peri);
+    uint32_t div = (8u * peri) / (uint32_t)PL_ESP32_HCI_BAUD;
+    uint32_t ibrd = div >> 7, fbrd = ((div & 0x7fu) + 1u) / 2u;
+    const uint32_t uart_actual = (4u * peri) / (64u * ibrd + fbrd);
+    pl_log("sysinfo: sys=%lu peri=%lu usb=%lu vreg_enum=%u temp_raw=%lu temp_c_x10=%ld uart_hci_actual=%lu\r\n",
+           (unsigned long)clock_get_hz(clk_sys), (unsigned long)peri, (unsigned long)clock_get_hz(clk_usb),
+           (unsigned)vreg_get_voltage(), (unsigned long)raw, (long)(t * 10.0f), (unsigned long)uart_actual);
+}
 
 static char s_line[PL_DEBUG_REMOTE_LINE_MAX];
 static size_t s_line_len;
@@ -789,6 +814,8 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "EQ OFF") == 0) {
                     log_eq_result("EQ OFF", pl_ui_debug_eq_command(ui, "OFF", 3));
+                } else if (strcmp(s_line, "SYSINFO") == 0) {
+                    log_sysinfo();
                 } else if (strncmp(s_line, "RBENCH ", 7) == 0) {
                     long n = strtol(s_line + 7, NULL, 10);
                     s_rbench_remaining = (n > 0 && n <= 1000) ? (uint32_t)n : 0;
