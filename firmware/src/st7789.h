@@ -168,6 +168,23 @@ bool st7789_c1_step(void);
 // CORE 1 ONLY, once, before the loop: lets core 0 post jobs.
 void st7789_c1_mark_ready(void);
 
+#ifdef PL_CHASE
+// Bead pico-link-0t5h: the chase. Core 0 calls begin at the render's `open`
+// (it sends colour mode, window and RAMWR itself and posts the job), release
+// from each `release` callback, finish after the render returns. Returns false
+// from begin when core 1 is not ready (no job posted: blit serially).
+bool st7789_chase_begin(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, const uint16_t *fb);
+void st7789_chase_release(uint16_t y);
+// Blocks until the wire is idle and CS is high. False if the job timed out.
+bool st7789_chase_finish(st7789_blit666_stats_t *stats);
+#ifdef PL_CHASE_AUDIT
+typedef struct {
+    uint32_t frames, strips_total, strips_early, mismatch, first_frame, first_y;
+} st7789_chase_audit_t;
+void st7789_chase_audit_get(st7789_chase_audit_t *out);
+#endif
+#endif
+
 #ifdef PL_CORE1_COMPOSE_SYNTH
 // Synthetic encoder stand-in on core 1 (no antenna board here, so no LDAC):
 // every `period_us` a busy loop of `block_us`. block_us == 0 turns it off.

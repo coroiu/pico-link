@@ -1263,4 +1263,106 @@ mod finality {
             assert_eq!(out[0].events, [Ev::Open(1), Ev::Release(24), Ev::Release(240)], "{case}");
         }
     }
+
+    // Test C (bead pico-link-0t5h): composing a row range when it is released
+    // equals composing it after the frame has rendered. This is what the
+    // device's core-1 chase relies on. The sink reads the framebuffer through
+    // the raw pointer in `ComposeFrame`, rows below the watermark only, as the
+    // consumer contract says; the test is single-threaded.
+    struct Chase {
+        shared: Rc<RefCell<ChaseLog>>,
+        compose: Option<(crate::render::backdrop::Compositor<'static>, *const u16, u32)>,
+        rects: Vec<(u32, u32)>,
+        done: u16,
+    }
+    #[derive(Default)]
+    struct ChaseLog {
+        /// Composed bytes per panel row at its release.
+        rows: Vec<(u32, Vec<u8>)>,
+        early_rows: usize,
+        opens: usize,
+        no_compose: usize,
+    }
+    impl RowSink for Chase {
+        fn open(&mut self, frame: &FrameOpen<'_>) {
+            self.rects = frame.damage.rects().iter().map(|r| (r.top_left.y as u32, r.top_left.y as u32 + r.size.height)).collect();
+            self.done = 0;
+            self.shared.borrow_mut().opens += 1;
+            self.compose = frame.compose.map(|c| {
+                // SAFETY: test only; the compositor borrows the app's backdrop, which render does not touch.
+                let comp = unsafe { core::mem::transmute::<crate::render::backdrop::Compositor<'_>, crate::render::backdrop::Compositor<'static>>(c.compositor) };
+                (comp, c.fb, c.width)
+            });
+            if self.compose.is_none() {
+                self.shared.borrow_mut().no_compose += 1;
+            }
+        }
+        fn release(&mut self, y: u16) {
+            let Some((comp, fb, width)) = self.compose else { return };
+            let (from, to) = (u32::from(self.done), u32::from(y));
+            self.done = y;
+            for &(t, b) in &self.rects {
+                let (lo, hi) = (from.max(t), to.min(b));
+                if lo >= hi {
+                    continue;
+                }
+                let mut out = vec![0u8; (hi - lo) as usize * width as usize * 3];
+                // SAFETY: rows lo..hi lie below the watermark: nothing writes them again this frame.
+                let src = unsafe { core::slice::from_raw_parts(fb.add((lo * width) as usize), ((hi - lo) * width) as usize) };
+                let n = comp.compose_rows666_src(src, width, lo, hi - lo, &mut out);
+                assert_eq!(n, out.len());
+                let mut log = self.shared.borrow_mut();
+                if y < 240 {
+                    log.early_rows += (hi - lo) as usize;
+                }
+                for r in 0..(hi - lo) {
+                    let o = r as usize * width as usize * 3;
+                    log.rows.push((lo + r, out[o..o + width as usize * 3].to_vec()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn composing_at_release_equals_composing_after_the_render() {
+        let steps = [NavIntent::Down, NavIntent::JumpBy(4), NavIntent::Up, NavIntent::Right];
+        let (mut checked, mut early, mut frames) = (0usize, 0usize, 0usize);
+        for (case, build, _) in freshness_cases() {
+            let mut app = over_field(build, true);
+            let mut now = 2;
+            for (index, intent) in core::iter::once(None).chain(steps.iter().copied().map(Some)).enumerate() {
+                if let Some(intent) = intent {
+                    app.handle_input(vec![intent]);
+                }
+                now += 120_000;
+                app.tick(now);
+                for full in [false, true] {
+                    if full {
+                        app.mark_dirty();
+                    }
+                    let shared = Rc::new(RefCell::new(ChaseLog::default()));
+                    app.set_row_sink(Some(alloc::boxed::Box::new(Chase { shared: shared.clone(), compose: None, rects: Vec::new(), done: 0 })));
+                    let damaged = !app.render().damage.rects().is_empty();
+                    app.set_row_sink(None);
+                    let log = shared.borrow();
+                    if !damaged {
+                        assert_eq!(log.opens, 0);
+                        continue;
+                    }
+                    frames += 1;
+                    assert_eq!(log.opens, 1, "{case} step {index}");
+                    assert_eq!(log.no_compose, 0, "{case} step {index}: the field frame must carry its compose description at open");
+                    let mut out = vec![0u8; 240 * 3 * 320];
+                    for (y, bytes) in &log.rows {
+                        let n = app.compose_rows666(None, *y, 1, &mut out);
+                        assert_eq!(n, bytes.len(), "{case} step {index} row {y}");
+                        assert_eq!(&out[..n], &bytes[..], "{case} step {index} full {full}: row {y} composed at release differs from composed after render");
+                    }
+                    checked += log.rows.len();
+                    early += log.early_rows;
+                }
+            }
+        }
+        assert!(frames > 40 && checked > 5_000 && early > 500, "frames {frames} rows {checked} early {early}: the test proved nothing");
+    }
 }

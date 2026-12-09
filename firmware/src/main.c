@@ -124,6 +124,41 @@ static size_t __not_in_flash_func(ui_fill_rows666_c1)(void *ctx, uint16_t y, uin
 }
 #endif
 
+#ifdef PL_CHASE
+// Bead pico-link-0t5h: the chase. `open` runs on core 0 inside the render, with
+// the frame's compose description; `release` publishes the watermark. Neither
+// may call pl_ui_*. A frame is chased only when it is ONE full-width rect that
+// the blit-time compositor owns (navigator frame, 666 panel, field): the rest
+// are blitted after the render as before (design 2026-12-10-row-finality.md 7.5).
+static struct PlComposeFrame s_chase_compose;
+static bool s_chase_active;
+static uint32_t s_chase_frames, s_chase_serial;
+
+static void chase_open(void *ctx, const struct PlFrameOpen *f) {
+    (void)ctx;
+    s_chase_active = false;
+    if (!f->has_compose || f->rect_count != 1 || f->rects[0].x != 0 || f->rects[0].w != PANEL_WIDTH ||
+        f->px == NULL || f->stride != PANEL_WIDTH) {
+        s_chase_serial++;
+        return;
+    }
+    s_chase_compose = f->compose;
+    s_chase_active = st7789_chase_begin(f->rects[0].y, f->rects[0].h, ui_fill_rows666_c1, &s_chase_compose, f->px);
+    if (s_chase_active) {
+        s_chase_frames++;
+    } else {
+        s_chase_serial++;
+    }
+}
+
+static void chase_release(void *ctx, uint16_t y) {
+    (void)ctx;
+    if (s_chase_active) {
+        st7789_chase_release(y);
+    }
+}
+#endif
+
 // Sends the damaged band `y..y+h` of the frame just rendered: rows inside
 // out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
 // 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
@@ -1114,10 +1149,37 @@ int main(void) {
 #endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
+#ifdef PL_CHASE
+            {
+                static const struct PlRowSink chase_sink = {.ctx = NULL, .open = chase_open, .release = chase_release};
+                s_chase_active = false;
+                pl_ui_render_chase(ui, &render_out, &chase_sink);
+            }
+#else
             pl_ui_render_ex(ui, &render_out);
+#endif
             render_end_us = time_us_64();
             // Bead pico-link-p1r.
             pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
+#ifdef PL_CHASE
+            // A chased frame: core 1 has been sending released rows during the
+            // render; wait for the tail. Nothing here may mutate `ui` before it.
+            bool chased = false;
+            if (s_chase_active) {
+                st7789_blit666_stats_t chase_stats;
+                s_chase_active = false;
+                const bool chase_ok = st7789_chase_finish(&chase_stats);
+                chased = true;
+#ifdef PL_DEBUG_REMOTE
+                s_m_c666_us += chase_stats.compose_us;
+                s_m_b666_us += chase_stats.total_us;
+                s_m_rows666 += render_out.rect_count ? render_out.rects[0].h : 0u;
+#endif
+                if (!chase_ok) {
+                    pl_log("ui: chase frame lost\r\n");
+                }
+            }
+#endif
 
 #ifdef PL_DEBUG_REMOTE
             pl_debug_ui_record(&render_out, pl_ui_idle_status(ui) & 3u);
@@ -1126,6 +1188,11 @@ int main(void) {
             bool px_len_ok =
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
 
+#ifdef PL_CHASE
+            if (chased) {
+                blit_happened = true;
+            } else
+#endif
             if (px_len_ok) {
                 if (render_out.version != PL_RENDER_ABI_VERSION && art666_on) {
                     // The framebuffer may hold art key pixels that only a
@@ -1222,6 +1289,16 @@ int main(void) {
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+#ifdef PL_CHASE_AUDIT
+                {
+                    st7789_chase_audit_t au;
+                    st7789_chase_audit_get(&au);
+                    pl_log("ch: n=%lu frames=%lu serial=%lu strips=%lu early=%lu mism=%lu first_frame=%lu first_y=%lu\r\n",
+                           (unsigned long)s_m_seq, (unsigned long)s_chase_frames, (unsigned long)s_chase_serial,
+                           (unsigned long)au.strips_total, (unsigned long)au.strips_early, (unsigned long)au.mismatch,
+                           (unsigned long)au.first_frame, (unsigned long)au.first_y);
+                }
+#endif
 #if defined(PL_CORE1_COMPOSE_SYNTH) && !defined(PL_BLIT_CRC)
                 {
                     uint32_t syn_blocks, syn_late_max, syn_late_sum;

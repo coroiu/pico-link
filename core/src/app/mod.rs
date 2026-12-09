@@ -1526,15 +1526,43 @@ impl App {
         let now = Instant::from_micros(self.now_us);
         let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now)).with_silenced(self.silenced_chrome());
         self.navigator.sync_top(&ctx);
+        // R4 (row finality): what the compositor resolves is decided before
+        // the frame renders, so a consumer has its compose description at `open`.
+        #[cfg(any(test, feature = "chase"))]
+        self.finish_navigator_frame();
         let resolve = self.navigator_resolve();
         let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
         let mut sink = self.row_sink.take();
+        #[cfg(any(test, feature = "chase"))]
+        let damage = {
+            use crate::render::finality::{ComposeFrame, NullSink, RowSink, WithCompose};
+            let keyed = self.panel_art666 && self.backdrop.field().is_some();
+            let raw = self.framebuffer.as_raw_u16();
+            let compose = keyed.then(|| ComposeFrame {
+                compositor: Compositor { backdrop: self.backdrop.current(), art: None, resolve: crate::render::backdrop::Resolve::Keys },
+                fb: raw.as_ptr(),
+                fb_len: raw.len(),
+                width: self.framebuffer.width(),
+            });
+            let mut with;
+            let sink_dyn: &mut dyn RowSink = match (sink.as_deref_mut(), compose.as_ref()) {
+                (Some(inner), Some(compose)) => {
+                    with = WithCompose { inner, compose };
+                    &mut with
+                }
+                (Some(inner), None) => inner,
+                (None, _) => &mut NullSink,
+            };
+            self.navigator.render_over_sink(&ctx, &compositor, sink_dyn, &mut self.framebuffer).expect("core DrawTarget is Infallible")
+        };
+        #[cfg(not(any(test, feature = "chase")))]
         let damage = self
             .navigator
             .render_over_sink(&ctx, &compositor, sink.as_deref_mut().unwrap_or(&mut crate::render::finality::NullSink), &mut self.framebuffer)
             .expect("core DrawTarget is Infallible");
         self.close_frame(&mut sink, &damage);
         self.row_sink = sink;
+        #[cfg(not(any(test, feature = "chase")))]
         self.finish_navigator_frame();
         let toast_due = self.volume_toast_due(now);
         self.next_redraw_at = [self.navigator.redraw_after(&ctx), toast_due]
@@ -1713,7 +1741,11 @@ impl App {
             if !damage.rects().is_empty() {
                 let mut sink = self.row_sink.take();
                 if let Some(sink) = sink.as_deref_mut() {
-                    sink.open(&crate::render::finality::FrameOpen { damage: &damage });
+                    sink.open(&crate::render::finality::FrameOpen {
+                        damage: &damage,
+                        #[cfg(any(test, feature = "chase"))]
+                        compose: None,
+                    });
                 }
                 self.close_frame(&mut sink, &damage);
                 self.row_sink = sink;

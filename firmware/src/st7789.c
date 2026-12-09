@@ -502,6 +502,11 @@ static struct {
     // core 1 -> core 0, valid once `done`
     bool ok;
     uint32_t compose_us, wake_us;
+#ifdef PL_CHASE
+    bool chase;              // core 0 -> core 1: compose strips as the watermark releases them
+    const uint16_t *fb;      // the framebuffer rows (audit only reads them)
+    uint16_t last_wm;        // core 1: the watermark that admitted the strip being composed
+#endif
 #ifdef PL_BLIT_CRC
     uint32_t crc;
 #endif
@@ -516,6 +521,38 @@ static volatile bool s_c1_ready, s_c1_posted, s_c1_go, s_c1_done;
 // dropped, never blitted. `abort` is never cleared: after a timeout core 1
 // compose is off until reboot, as before. A step is at most one strip (~1 ms).
 static volatile bool s_c1_abort, s_c1_ack;
+#ifdef PL_CHASE
+// The watermark of the frame being chased (bead pico-link-0t5h): rows 0..wm are
+// never written again this frame. Core 0 release-stores it, core 1 acquire-loads
+// it before it reads any framebuffer row. A strip of rows at..at+n is composed
+// only when wm >= at+n.
+static volatile uint16_t s_c1_wm;
+static inline bool __not_in_flash_func(c1_avail)(uint16_t at, uint16_t rows) {
+    const uint16_t wm = __atomic_load_n(&s_c1_wm, __ATOMIC_ACQUIRE);
+    s_c1.last_wm = wm;
+    return wm >= (uint16_t)(at + rows);
+}
+#ifdef PL_CHASE_AUDIT
+// Hash of every strip's SOURCE rows when core 1 takes it, rehashed by core 0
+// after the render. A row released early and then written is a mismatch.
+#define C1_AUDIT_MAX 40u
+static struct {
+    uint16_t at, rows;
+    bool early;
+    uint32_t hash;
+} s_audit[C1_AUDIT_MAX];
+static volatile uint32_t s_audit_n;
+static st7789_chase_audit_t s_audit_totals;
+static inline uint32_t __not_in_flash_func(c1_hash)(const uint16_t *rows_px, uint32_t px_count) {
+    const uint32_t *w = (const uint32_t *)rows_px;
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < px_count / 2u; i++) {
+        h = (h ^ w[i]) * 16777619u;
+    }
+    return h;
+}
+#endif
+#endif
 #ifdef PL_CORE1_COMPOSE_SYNTH
 // Debug: "C1STALL <ms>" makes core 1 stop stepping for <ms> after it picks up
 // the next job (a core 1 that is away in an encoder block or wedged), to
@@ -544,6 +581,16 @@ static inline uint16_t c1_rows_at(uint16_t at) {
 // Composes rows `at..at+rows` into strip `idx`. Core 1 only.
 static void __not_in_flash_func(c1_compose)(uint16_t at, uint16_t rows, unsigned idx) {
     const size_t want = (size_t)rows * ST7789_WIDTH * 3u;
+#ifdef PL_CHASE_AUDIT
+    if (s_c1.chase && s_audit_n < C1_AUDIT_MAX) {
+        const uint32_t n = s_audit_n;
+        s_audit[n].at = at;
+        s_audit[n].rows = rows;
+        s_audit[n].early = s_c1.last_wm < ST7789_HEIGHT;
+        s_audit[n].hash = c1_hash(s_c1.fb + (size_t)at * ST7789_WIDTH, (uint32_t)rows * ST7789_WIDTH);
+        s_audit_n = n + 1u;
+    }
+#endif
     const uint32_t t0 = time_us_32();
     const size_t got = s_c1.fill(s_c1.ctx, at, rows, s_strip666[idx], ST7789_STRIP666_BYTES);
     s_c1.compose_us += time_us_32() - t0;
@@ -599,12 +646,20 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
         s_c1.wake_us = time_us_32() - s_c1.post_us;
         s_c1.compose_us = 0;
         s_c1.ok = true;
+#ifdef PL_CHASE_AUDIT
+        s_audit_n = 0;
+#endif
 #ifdef PL_BLIT_CRC
         s_c1.crc = 0;
 #endif
         s_c1.phase = C1_COMPOSE0;
         return true;
     case C1_COMPOSE0:
+#ifdef PL_CHASE
+        if (s_c1.chase && !c1_avail(s_c1.y, c1_rows_at(s_c1.y))) {
+            return false; // released rows are not there yet; core 0's release sends an event
+        }
+#endif
         s_c1.send_rows = c1_rows_at(s_c1.y);
         s_c1.sending = 0;
         c1_compose(s_c1.y, s_c1.send_rows, 0);
@@ -620,6 +675,11 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
         s_c1.phase = s_c1.next >= s_c1.end ? C1_FINISH : C1_COMPOSE_NEXT;
         return true;
     case C1_COMPOSE_NEXT:
+#ifdef PL_CHASE
+        if (s_c1.chase && !c1_avail(s_c1.next, c1_rows_at(s_c1.next))) {
+            return false;
+        }
+#endif
         // The other strip: DMA is sending `sending`, which this does not touch.
         s_c1.comp_rows = c1_rows_at(s_c1.next);
         c1_compose(s_c1.next, s_c1.comp_rows, s_c1.sending ^ 1u);
@@ -748,6 +808,113 @@ bool st7789_blit_rows666_core1(uint16_t y, uint16_t h, st7789_fill_rows666_fn fi
     stats->total_us = time_us_32() - start_us;
     return s_c1.ok;
 }
+
+#ifdef PL_CHASE
+// ---- The chase (bead pico-link-0t5h) ---------------------------------------
+// Core 0 renders while core 1 composes and sends the rows the render has
+// released. Ownership: `st7789_chase_begin` (core 0, at the render's `open`)
+// does the whole SPI command preamble itself, BEFORE posting: colour mode,
+// window, RAMWR, then CS stays low with DC high while the render runs (SCK
+// pauses are harmless, as between strips). From the post until `done`, core 0
+// touches neither the SPI nor the DMA channel nor the strips; core 1 only
+// DMAs strips. Core 0 ends it in `st7789_chase_finish`: wait for `done`, CS high.
+bool st7789_chase_begin(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, const uint16_t *fb) {
+    if (!s_c1_ready || h == 0 || (uint32_t)y + h > ST7789_HEIGHT) {
+        return false;
+    }
+    s_c1.fill = fill;
+    s_c1.ctx = ctx;
+    s_c1.y = y;
+    s_c1.end = (uint16_t)(y + h);
+    s_c1.chase = true;
+    s_c1.fb = fb;
+    s_c1.cfg = dma_channel_get_default_config(s_dma_chan);
+    channel_config_set_transfer_data_size(&s_c1.cfg, DMA_SIZE_8);
+    channel_config_set_dreq(&s_c1.cfg, spi_get_dreq(s_spi, true));
+    channel_config_set_read_increment(&s_c1.cfg, true);
+    channel_config_set_write_increment(&s_c1.cfg, false);
+    st7789_ensure_colmod(ST7789_COLMOD_666);
+    st7789_set_window(0, y, ST7789_WIDTH - 1, (uint16_t)(s_c1.end - 1));
+    cs_low();
+    dc_low();
+    uint8_t ramwr = ST7789_CMD_RAMWR;
+    spi_write_blocking(s_spi, &ramwr, 1);
+    dc_high();
+    s_c1_done = false;
+    s_c1_wm = 0;
+    s_c1_go = true; // the window is already set; core 1 may send its first strip
+    s_c1.post_us = time_us_32();
+    __dmb();
+    s_c1_posted = true;
+    __sev();
+    return true;
+}
+
+// Core 0, from the render's `release` callback: rows 0..y are final.
+void st7789_chase_release(uint16_t y) {
+    __atomic_store_n(&s_c1_wm, y, __ATOMIC_RELEASE);
+    __sev();
+}
+
+bool st7789_chase_finish(st7789_blit666_stats_t *stats) {
+    *stats = (st7789_blit666_stats_t){0};
+    const uint32_t start_us = time_us_32();
+    while (!s_c1_done) {
+        pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+        if (time_us_32() - start_us > 500000u) {
+            // The render has returned (watermark at the height); a normal tail is
+            // a few ms. Give up as the serial core-1 path does (abort/ack).
+            s_c1_ready = false;
+            s_c1_abort = true;
+            __dmb();
+            __sev();
+            const uint32_t ack_start_us = time_us_32();
+            while (!s_c1_ack && time_us_32() - ack_start_us < 50000u) {
+                pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+                __wfe();
+            }
+            pl_log("c1: CHASE TIMEOUT phase=%u y=%u end=%u next=%u wm=%u ack=%d\r\n", (unsigned)s_c1.phase,
+                   (unsigned)s_c1.y, (unsigned)s_c1.end, (unsigned)s_c1.next, (unsigned)s_c1_wm, (int)s_c1_ack);
+            c1_reclaim();
+            s_c1.chase = false;
+            cs_high();
+            return false;
+        }
+        __wfe();
+    }
+    __dmb();
+    cs_high();
+    pl_wdt_mark(PL_WDT_CP_BLIT_EXIT);
+    s_c1.chase = false;
+    stats->compose_us = s_c1.compose_us;
+    stats->wake_us = s_c1.wake_us;
+    stats->total_us = time_us_32() - s_c1.post_us;
+#ifdef PL_CHASE_AUDIT
+    // Rehash every strip's source rows now the render is over.
+    static uint32_t frame_no;
+    frame_no++;
+    for (uint32_t i = 0; i < s_audit_n; i++) {
+        s_audit_totals.strips_total++;
+        s_audit_totals.strips_early += s_audit[i].early ? 1u : 0u;
+        const uint32_t h = c1_hash(s_c1.fb + (size_t)s_audit[i].at * ST7789_WIDTH, (uint32_t)s_audit[i].rows * ST7789_WIDTH);
+        if (h != s_audit[i].hash) {
+            if (s_audit_totals.mismatch++ == 0) {
+                s_audit_totals.first_frame = frame_no;
+                s_audit_totals.first_y = s_audit[i].at;
+            }
+        }
+    }
+    s_audit_totals.frames++;
+#endif
+    return s_c1.ok;
+}
+
+#ifdef PL_CHASE_AUDIT
+void st7789_chase_audit_get(st7789_chase_audit_t *out) {
+    *out = s_audit_totals;
+}
+#endif
+#endif
 
 #ifdef PL_CORE1_COMPOSE_SYNTH
 static volatile uint32_t s_syn_block_us, s_syn_period_us, s_syn_epoch;

@@ -14,6 +14,42 @@ use super::damage::Damage;
 pub struct FrameOpen<'a> {
     /// Sorted, disjoint, full-width bands the frame repaints.
     pub damage: &'a Damage,
+    /// What a consumer needs to compose rows once they are released; `None`
+    /// when the frame has nothing for the blit-time compositor (565 panels,
+    /// frames without a field, album frames). Filled by `App`, never by a
+    /// screen.
+    #[cfg(any(test, feature = "chase"))]
+    pub compose: Option<&'a ComposeFrame<'a>>,
+}
+
+/// The compose description of a frame, decided before the frame renders
+/// (design R4): the compositor and where the framebuffer rows live. The
+/// framebuffer is a raw pointer because the renderer holds `&mut` to it while
+/// the consumer reads released rows; reading only rows below the watermark is
+/// the consumer's contract.
+#[cfg(any(test, feature = "chase"))]
+pub struct ComposeFrame<'a> {
+    pub compositor: super::backdrop::Compositor<'a>,
+    pub fb: *const u16,
+    pub fb_len: usize,
+    pub width: u32,
+}
+
+/// Forwards `open` with the compose description attached.
+#[cfg(any(test, feature = "chase"))]
+pub(crate) struct WithCompose<'a, 'b> {
+    pub inner: &'a mut dyn RowSink,
+    pub compose: &'a ComposeFrame<'b>,
+}
+
+#[cfg(any(test, feature = "chase"))]
+impl RowSink for WithCompose<'_, '_> {
+    fn open(&mut self, frame: &FrameOpen<'_>) {
+        self.inner.open(&FrameOpen { damage: frame.damage, compose: Some(self.compose) });
+    }
+    fn release(&mut self, y: u16) {
+        self.inner.release(y);
+    }
 }
 
 /// Receives one frame's row-finality events on the rendering thread.
