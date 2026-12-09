@@ -249,6 +249,50 @@ mod tests {
         assert!(compared >= 3 * 6 * 2 * (1 + 4 * 2 * 2), "only {compared} comparisons ran");
     }
 
+    /// Bare frames with a single odd pixel at and around every cell edge, so
+    /// runs straddle the bare/mixed classification at every phase, with and
+    /// without an art rect, at widths that are not multiples of 16.
+    #[test]
+    fn sparse_odd_pixels_at_cell_edges_match_the_reference() {
+        let mut rng = Rng(0xC0FF_EE11);
+        let mut compared = 0u32;
+        for (width, height) in [(197u32, 20u32), (241, 20), (317, 20), (320, 20)] {
+            let field = Backdrop::house(width, height);
+            let flat = Backdrop::flat(Rgb565::new(3, 9, 5));
+            let mut fb = vec![KEY_FIELD; (width * height) as usize];
+            for y in 0..height {
+                for e in (0..width).step_by(16) {
+                    for d in [0u32, 1, 15, 16, 17] {
+                        let x = (e + d).wrapping_sub(1 + rng.below(2));
+                        if x < width && rng.below(3) == 0 {
+                            let v = match rng.below(3) {
+                                0 => KEYS[rng.below(5) as usize],
+                                1 => KEYS[rng.below(5) as usize] ^ (1 << rng.below(16)),
+                                _ => rng.next() as u16,
+                            };
+                            fb[(y * width + x) as usize] = v;
+                        }
+                    }
+                }
+            }
+            let (ax, ay, aw, ah) = (5 + rng.below(20), 2, 70 + rng.below(30), 12);
+            let aw = aw.min(width - ax);
+            let px5: Vec<u16> = (0..(aw * ah) as usize).map(|_| rng.next() as u16).collect();
+            let art = IdleArt { pixels: ArtPixels::Rgb565(&px5), w: aw as u16, h: ah as u16, generation: 1 };
+            for backdrop in [&field, &flat] {
+                let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
+                check(&format!("sparse {width} no art"), &comp, &fb, width, height);
+                for frame in [TileFrame::SQUARE, TileFrame::SPLIT] {
+                    let layer = ArtLayer::new(placement(ax, ay, aw, ah, KeepProfile::Full, frame), &art).expect("sizes match");
+                    let comp = Compositor { backdrop, art: Some(layer), resolve: Resolve::Keys };
+                    check(&format!("sparse {width} art"), &comp, &fb, width, height);
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared >= 16, "only {compared} comparisons ran");
+    }
+
     #[test]
     fn the_reference_itself_notices_a_one_level_change() {
         let mut rng = Rng(7);
