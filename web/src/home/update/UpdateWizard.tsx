@@ -89,10 +89,10 @@ function StepRow({ row, expanded, view }: { row: WizardRow; expanded: boolean; v
       </div>
       {expanded ? (
         <div className="mt-2 flex flex-col gap-2 pl-6">
+          {view.failure ? <FailureBlock failure={view.failure} /> : null}
           {view.phase ? <Phase phase={view.phase} /> : null}
           <ProgressBar progress={view.progress} />
           {view.confirm ? <ConfirmBlock confirm={view.confirm} /> : null}
-          {view.failure ? <FailureBlock failure={view.failure} /> : null}
         </div>
       ) : null}
     </li>
