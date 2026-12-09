@@ -632,7 +632,8 @@ record are indexed in `.planning/design/INDEX.md`; history is in
   icons, wizard fixes.
 - aptX / aptX HD with an on-device codec picker and per-device noted codecs.
   AAC-LC is benched (diag only, default off), not shipping.
-- BT media-path wedge recovery (reboots out of a stuck send path, `pvsy`).
+- BT media-path wedge recovery (reboots out of a stuck send path); the root cause
+  is still unproven (`pvsy`).
 - Spotify now-playing helper `helper-v0.2.1` (Homebrew tap
   `coroiu/homebrew-pico-link`; Developer ID signing deferred, `ew0g`).
 - Backup/restore epic `vu67` S1-S7, hardware-proven on the custom board only.
