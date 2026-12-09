@@ -1,3 +1,6 @@
 # Images that passed a hardware check (LDAC 990 by ear, HD voice) on the custom
 # board. A release publishes the ESP32 image only if all three of its sha256
 # values are listed here (sha256sum format). See README.md.
+019f748ecc6b38532805038aa3d17e807b81c1f60e2490632ecaf456bd057bd3  esp32-bootloader.bin
+7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820  esp32-partition-table.bin
+b6b536a6278b14c521093cabd32f2a8c9b0a9ac4aa898bb7ee810812be55d6d2  esp32-controller.bin
