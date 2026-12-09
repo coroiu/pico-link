@@ -25,6 +25,8 @@
 #include "pico/time.h"
 
 #include "board.h"
+#include "esp_updater.h"
+#include "esp_updater_logic.h"
 #include "pico_link_ui.h"
 #include "usb_descriptors.h"
 #include "usb_pump.h"
@@ -496,6 +498,19 @@ static uint16_t configd_open(uint8_t __unused rhport, tusb_desc_interface_t cons
 // buffer before the first's tud_control_xfer has consumed it.
 static uint8_t s_reply_buf[PL_CONFIG_LIBRARY_BUF_LEN];
 
+// Set by the ENTER_ESP_UPDATER SETUP handler (IRQ context), consumed by
+// pl_config_itf_poll_esp_updater_entry (thread context).
+static volatile bool s_enter_esp_updater;
+
+void pl_config_itf_poll_esp_updater_entry(void) {
+    if (!s_enter_esp_updater) {
+        return;
+    }
+    s_enter_esp_updater = false;
+    pl_log("usb-config: ENTER_ESP_UPDATER accepted -- rebooting into updater mode\r\n");
+    pl_esp_updater_request_entry();
+}
+
 static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request) {
     if (request->wIndex != itf_num) {
         return false;
@@ -622,7 +637,7 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             // info_ver 3 append (bead pico-link-vu67.7).
             reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
             // info_ver 4 append (bead pico-link-1q4u.19).
-            reply.features = PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_VOICE;
+            reply.features = PL_BOARD_HAS_CYW43 ? 0 : (PL_CFG_FEATURE_VOICE | PL_CFG_FEATURE_ESP_UPDATER);
 
             memcpy(s_reply_buf, &reply, sizeof(reply));
             uint16_t xfer_len = (uint16_t)sizeof(reply);
@@ -686,6 +701,18 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
                 return false;
             }
             return tud_control_xfer(rhport, request, s_mailbox_buf, request->wLength);
+        }
+
+        if (request->bRequest == PL_CFG_REQ_ENTER_ESP_UPDATER &&
+            request->bmRequestType_bit.direction == TUSB_DIR_OUT) {
+            if (!PL_ESP_UPDATER_ENTRY_ALLOWED || request->wLength != 0 ||
+                request->wValue != PL_ESP_UPD_ENTER_WVALUE) {
+                pl_log_locked("usb-config: ENTER_ESP_UPDATER refused (allowed=%d wValue=0x%04x wLength=%u)\r\n",
+                              (int)PL_ESP_UPDATER_ENTRY_ALLOWED, (unsigned)request->wValue, (unsigned)request->wLength);
+                return false;
+            }
+            s_enter_esp_updater = true;
+            return tud_control_status(rhport, request);
         }
 
         if (request->bRequest == PL_CFG_REQ_GET_OP_STATUS &&

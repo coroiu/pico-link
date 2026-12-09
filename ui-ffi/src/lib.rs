@@ -5228,6 +5228,50 @@ pub unsafe extern "C" fn pl_ui_import_preset(
     }
 }
 
+// ----- ESP32 updater-mode screen (bead pico-link-zj1c.14, ESP-2) -----------
+//
+// The updater personality (firmware/src/esp_updater.c) runs no PlUi at all: it
+// needs one static screen. `PlUpdaterScreen` is opaque to C; the firmware keeps
+// the phase/pct/text id (set by the browser) and asks for a frame.
+
+/// Opaque handle to the updater-mode screen, from [`pl_updater_screen_create`].
+pub struct PlUpdaterScreen {
+    screen: pico_link_core::render::updater_screen::UpdaterScreen,
+}
+
+/// Creates the updater screen over `heap` (same arena rules as
+/// [`pl_ui_create`]; updater mode never also creates a `PlUi`). Returns null
+/// on a zero size, bad arena or size overflow. Lives until the reboot.
+#[no_mangle]
+pub extern "C" fn pl_updater_screen_create(width: u32, height: u32, heap: *mut u8, heap_len: usize) -> *mut PlUpdaterScreen {
+    if width == 0 || height == 0 || (width as usize).checked_mul(height as usize).is_none() {
+        return core::ptr::null_mut();
+    }
+    if !arena_ok(heap, heap_len, width, height) || !ensure_heap_initialized(heap, heap_len) {
+        return core::ptr::null_mut();
+    }
+    let screen = pico_link_core::render::updater_screen::UpdaterScreen::new(width, height);
+    Box::into_raw(Box::new(PlUpdaterScreen { screen }))
+}
+
+/// Draws the screen for `phase` (`pl_esp_upd_phase_t`), `pct` (0..=100) and
+/// `text_id` (0 = the phase's own text), and returns the full `width*height`
+/// RGB565 frame (stride = `width`), valid until the next call. Null if `scr`
+/// is null.
+///
+/// # Safety
+///
+/// `scr` must be null or a live pointer from [`pl_updater_screen_create`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_updater_screen_render(scr: *mut PlUpdaterScreen, phase: u8, pct: u8, text_id: u8) -> *const u16 {
+    if scr.is_null() {
+        return core::ptr::null();
+    }
+    // SAFETY: caller contract above.
+    let scr = unsafe { &mut *scr };
+    scr.screen.render(phase, pct, text_id).as_ptr()
+}
+
 // --- Tests: pico-link-ptu, checked tag conversion ---
 //
 // Host-only (`#[cfg(test)]`, run via `cargo test -p ui-ffi` -- this crate is
@@ -5294,6 +5338,23 @@ mod tests {
         assert!(pl_ui_create(16, 16, core::ptr::null_mut(), min).is_null());
         assert!(pl_ui_create(16, 16, (0x2000_0004usize + 1) as *mut u8, min).is_null(), "misaligned");
         assert!(pl_ui_create(240, 240, test_arena(), min).is_null(), "arena too small for 240x240");
+    }
+
+    #[test]
+    fn updater_screen_ffi_validates_and_renders() {
+        // Arena rules are pl_ui_create's: too small / null / zero size -> null.
+        assert!(pl_updater_screen_create(240, 240, test_arena(), TEST_ARENA_LEN).is_null());
+        assert!(pl_updater_screen_create(0, 240, test_arena(), TEST_ARENA_LEN).is_null());
+        assert!(pl_updater_screen_create(16, 16, core::ptr::null_mut(), TEST_ARENA_LEN).is_null());
+        assert!(unsafe { pl_updater_screen_render(core::ptr::null_mut(), 0, 0, 0) }.is_null());
+        let scr = pl_updater_screen_create(16, 16, test_arena(), TEST_ARENA_LEN);
+        assert!(!scr.is_null());
+        let px = unsafe { pl_updater_screen_render(scr, 2, 50, 0) };
+        assert!(!px.is_null());
+        // SAFETY: 16x16 frame owned by `scr`, which is still live.
+        let frame = unsafe { core::slice::from_raw_parts(px, 16 * 16) };
+        assert!(frame.iter().any(|p| *p != frame[0]) || frame[0] != 0);
+        drop(unsafe { Box::from_raw(scr) });
     }
 
     #[test]
