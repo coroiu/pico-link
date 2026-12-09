@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { PackageCard } from "./PackageCard";
+import type { BoardContext } from "../../session/packageController";
 import { buildFakePackage, type PkgScenario } from "../../dev/fakePackage";
 
 afterEach(cleanup);
@@ -42,6 +43,24 @@ describe("PackageCard", () => {
     fireEvent.click(screen.getByTestId("package-start"));
     await waitFor(() => expect(screen.getByTestId("package-done")).toBeInTheDocument());
     expect(screen.getByTestId("package-controller-outcome")).toHaveAttribute("data-outcome", "no-updater");
+  });
+
+  it("old firmware, board unknown: does not claim there is no Bluetooth chip", async () => {
+    const f = await buildFakePackage("done");
+    const ctx: BoardContext = { connected: true, espSupported: false, board: "unknown", version: "v0.1.0" };
+    render(<PackageCard controller={f.pkg} ctx={ctx} release="v0.2.0" supported />);
+    const t = screen.getByTestId("package-plan");
+    expect(t).toHaveTextContent("This firmware cannot update the Bluetooth chip. If your board has one, update the main firmware first");
+    expect(t).not.toHaveTextContent("no separate Bluetooth chip");
+  });
+
+  it("old firmware, custom board known: says so and promises the controller step", async () => {
+    const f = await buildFakePackage("done");
+    const ctx: BoardContext = { connected: true, espSupported: false, board: "custom", version: "v0.9.0" };
+    render(<PackageCard controller={f.pkg} ctx={ctx} release="v0.2.0" supported />);
+    const t = screen.getByTestId("package-plan");
+    expect(t).toHaveTextContent("too old to update it");
+    expect(t).not.toHaveTextContent("no separate Bluetooth chip");
   });
 
   it("offers Continue update after a reload", async () => {

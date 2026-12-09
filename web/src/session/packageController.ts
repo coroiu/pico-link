@@ -22,6 +22,8 @@ export interface BoardContext {
   connected: boolean;
   /** GET_INFO says the board has the ESP32 updater (custom board). */
   espSupported: boolean;
+  /** What GET_INFO implies about the board; absent = unknown. Only "other" may be told it has no Bluetooth chip. */
+  board?: "custom" | "other" | "unknown";
   /** GET_INFO version string of the running firmware. */
   version?: string;
 }

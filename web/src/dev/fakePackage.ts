@@ -74,8 +74,8 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
   let rec: PackageRecord | null = scenario === "resume" ? { release: "v0.2.0", stage: "controller" } : null;
   const storage: PackageStorage = { load: () => rec, save: (r) => void (rec = r), clear: () => void (rec = null) };
   const pkg = new PackageController(rp, esp, storage);
-  const old: BoardContext = { connected: true, espSupported: !pimoroni, version: "v0.1.0" };
-  const fresh: BoardContext = { connected: true, espSupported: !pimoroni, version: "v0.2.0" };
+  const old: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.1.0" };
+  const fresh: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.2.0" };
   return {
     pkg,
     rp,

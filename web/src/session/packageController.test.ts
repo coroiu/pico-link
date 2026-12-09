@@ -204,6 +204,14 @@ describe("PackageController", () => {
     expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
   });
 
+  it("custom board on firmware v0.9.0 (VOICE bit, no updater bit) still continues to the controller step", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start({ connected: true, espSupported: false, board: "custom", version: "v0.9.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "no-updater" });
+    await t.boardBack({ connected: true, espSupported: true, board: "custom", version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
   it("... but not if the release offers no approved controller", async () => {
     const t = await setup({ approved: false });
     await t.pkg.start({ connected: true, espSupported: false, version: "v0.0.1" });
