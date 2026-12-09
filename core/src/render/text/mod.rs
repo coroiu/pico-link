@@ -88,13 +88,17 @@ impl BlendTarget for FrameBuffer565 {
 #[must_use]
 pub fn blend565(dst: u16, src: Rgb8, alpha: u8) -> u16 {
     let [src_r, src_g, src_b] = src;
-    let (r5, g6, b5) = (i32::from(dst >> 11), i32::from((dst >> 5) & 0x3F), i32::from(dst & 0x1F));
-    // Floor division, so that full alpha lands exactly on `src` when darkening.
-    let mix = |d: i32, s: u8| d + ((i32::from(s) - d) * i32::from(alpha) + 127).div_euclid(255);
+    let dst = u32::from(dst);
+    let (r5, g6, b5) = (dst >> 11, (dst >> 5) & 0x3F, dst & 0x1F);
+    let (alpha, keep) = (u32::from(alpha), 255 - u32::from(alpha));
+    // `d + floor(((s - d) * alpha + 127) / 255)` with the `d` taken inside the
+    // division, so nothing is negative: full alpha still lands exactly on
+    // `src`.
+    let mix = |d: u32, s: u8| (d * keep + u32::from(s) * alpha + 127) / 255;
     let r = (mix((r5 << 3) | (r5 >> 2), src_r) * 31 + 127) / 255;
     let g = (mix((g6 << 2) | (g6 >> 4), src_g) * 63 + 127) / 255;
     let b = (mix((b5 << 3) | (b5 >> 2), src_b) * 31 + 127) / 255;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // each channel is within its field.
+    #[allow(clippy::cast_possible_truncation)] // each channel is within its field.
     let out = ((r << 11) | (g << 5) | b) as u16;
     unkey(out)
 }
