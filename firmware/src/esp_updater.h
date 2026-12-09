@@ -38,8 +38,9 @@
 // Must be the first thing main() decides on.
 bool pl_esp_updater_take_entry_flag(void);
 
-// Thread context. Sets the flag and schedules a watchdog reboot ~100 ms out.
-void pl_esp_updater_request_entry(void);
+// Thread context. Sets the flag and reboots via the watchdog ~100 ms out; spins
+// until it fires, so never returns.
+void pl_esp_updater_request_entry(void) __attribute__((noreturn));
 
 // True once pl_esp_updater_main() has started: selects the updater USB
 // descriptors in usb_descriptors.c.

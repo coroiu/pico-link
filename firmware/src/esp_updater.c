@@ -25,12 +25,26 @@ static uint32_t __uninitialized_ram(s_entry_flag)[2];
 static bool s_active;
 
 bool pl_esp_updater_take_entry_flag(void) {
-    return pl_esp_upd_flag_take(s_entry_flag);
+    const uint32_t w0 = s_entry_flag[0], w1 = s_entry_flag[1];
+    const bool entry = pl_esp_upd_flag_take(s_entry_flag);
+    // Only when the words were not already clear: a normal warm reset leaves
+    // them zero after the first boot, and a power cycle leaves random bits.
+    if (w0 != 0 || w1 != 0) {
+        pl_log("esp-updater: boot flag words %08lx %08lx -> %s\r\n", (unsigned long)w0, (unsigned long)w1,
+               entry ? "ENTER updater mode" : "ignored");
+    }
+    return entry;
 }
 
 void pl_esp_updater_request_entry(void) {
     pl_esp_upd_flag_set(s_entry_flag);
     watchdog_reboot(0, 0, 100);
+    // The superloop's pl_wdt_service() feeds the hardware watchdog every pass,
+    // which would keep postponing this 100 ms reboot forever; spin here so
+    // nothing feeds it (panic_recorder.c does the same after its reboot).
+    while (true) {
+        tight_loop_contents();
+    }
 }
 
 bool pl_esp_updater_active(void) {
