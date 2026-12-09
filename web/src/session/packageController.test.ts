@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { type BoardContext, type PackageRecord, type PackageState, PackageController, type PackageStorage, expectsPackageDisconnect } from "./packageController";
+import { type BoardContext, type PackageRecord, type PackageState, PackageController, type PackageStorage, expectsPackageDisconnect, firmwareIsRelease } from "./packageController";
 import { EspController, type EspEnv } from "./espController";
 import { UpdateController, type UpdateEnv } from "./updateController";
 import { FakePicoboot } from "../update/fakePicoboot";
@@ -160,6 +160,38 @@ describe("PackageController", () => {
     expect(t.events).not.toContain("rp:bootsel");
     expect(t.fake.rebooted).toBe(false);
     expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "current", controller: "updated" });
+  });
+
+  it("the controller state records what step 1 did: current when skipped, updated when rewritten", async () => {
+    const seen = async (ctx: BoardContext, after?: (t: Awaited<ReturnType<typeof setup>>) => Promise<void>) => {
+      const t = await setup({ controllerOnBoard: "blank" });
+      const kinds: PackageState[] = [];
+      t.pkg.state.subscribe(() => {
+        const x = snap(t.pkg);
+        if (x.kind === "controller") kinds.push(x);
+      });
+      await t.pkg.start(ctx);
+      if (after) await after(t);
+      return kinds;
+    };
+    expect(await seen({ connected: true, espSupported: true, version: "v0.2.0" })).toEqual([{ kind: "controller", firmware: "current" }]);
+    const updated = await seen(CUSTOM, (t) => t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" }));
+    expect(updated).toEqual([{ kind: "controller", firmware: "updated" }]);
+  });
+
+  it("firmwareIsRelease is the start() test: custom board, known version equal to the manifest's", async () => {
+    const t = await setup({});
+    await t.pkg.start({ connected: true, espSupported: false, version: "v0.0.1" }); // loads the manifest
+    const m = (t.pkg as unknown as { rp: UpdateController }).rp.latest.getSnapshot();
+    expect(m).not.toBeNull();
+    const v = m!.boards.pico_link_hw!.version;
+    expect(firmwareIsRelease({ connected: true, espSupported: true, version: v }, m)).toBe(true);
+    expect(firmwareIsRelease({ connected: true, espSupported: true, version: ` ${v} ` }, m)).toBe(true);
+    expect(firmwareIsRelease({ connected: false, espSupported: true, version: v }, m)).toBe(true);
+    expect(firmwareIsRelease({ connected: true, espSupported: false, version: v }, m)).toBe(false);
+    expect(firmwareIsRelease({ connected: true, espSupported: true, version: "v0.0.1" }, m)).toBe(false);
+    expect(firmwareIsRelease({ connected: true, espSupported: true }, m)).toBe(false);
+    expect(firmwareIsRelease({ connected: true, espSupported: true, version: v }, null)).toBe(false);
   });
 
   it("main firmware current and controller current: nothing at all is written", async () => {

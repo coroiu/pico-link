@@ -15,6 +15,7 @@ import { createStore } from "./store";
 import type { Store } from "./store";
 import type { EspController } from "./espController";
 import type { UpdateController } from "./updateController";
+import type { FirmwareManifest } from "../update/sources";
 
 /** What the page knows about the connected board right now. */
 export interface BoardContext {
@@ -51,7 +52,8 @@ export type PackageState =
   /** Main firmware is on; waiting for the board to come back before step 2. */
   | { kind: "switching"; plan: ControllerPlan }
   /** Step 2. Detail is the EspController's own state. */
-  | { kind: "controller" }
+  /** `firmware`: what step 1 did, so the wizard can say "already this release, not rewritten". */
+  | { kind: "controller"; firmware: "updated" | "current" }
   /** A reload found an unfinished package update; needs a click. */
   | { kind: "resume"; stage: "firmware" | "controller" }
   | { kind: "done"; firmware: "updated" | "current"; controller: ControllerOutcome; release: string }
@@ -107,6 +109,12 @@ export function localPackageStorage(): PackageStorage {
 }
 
 /** A version string that names a release (not "", not the "dev" build default). */
+/** True when the running main firmware is already this manifest's custom-board release (so step 1 is skipped). */
+export function firmwareIsRelease(ctx: BoardContext, manifest: FirmwareManifest | null): boolean {
+  const hw = manifest?.boards.pico_link_hw;
+  return ctx.espSupported && hw !== undefined && knownVersion(ctx.version) && ctx.version.trim() === hw.version;
+}
+
 function knownVersion(v: string | undefined): v is string {
   return v !== undefined && v.trim() !== "" && v.trim() !== "dev";
 }
@@ -174,9 +182,7 @@ export class PackageController {
       if (pf.kind === "blocked") return this.fail("prepare", `${pf.why} The board was not changed.`, false, true);
       plan = pf.kind === "ok" ? "update" : "not-offered";
     }
-    const hw = manifest.boards.pico_link_hw;
-    const rpCurrent = ctx.espSupported && hw !== undefined && knownVersion(ctx.version) && ctx.version.trim() === hw.version;
-    if (rpCurrent) {
+    if (firmwareIsRelease(ctx, manifest)) {
       // The main firmware is already this release: only the controller can still need work.
       this.firmware = "current";
       if (plan !== "update") return this.finish("current", plan === "not-offered" ? "not-offered" : "no-updater");
@@ -276,7 +282,7 @@ export class PackageController {
     this.running = true;
     this.storage.save({ release: this.release(), stage: "controller" });
     this.esp.reset();
-    this.state.set({ kind: "controller" });
+    this.state.set({ kind: "controller", firmware: this.firmware });
     await this.esp.update();
   }
 
