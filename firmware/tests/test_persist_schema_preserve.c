@@ -291,11 +291,34 @@ static void codec_choice_survives_reboot(void) {
 
     // Reboot: drop the RAM state, keep flash.
     memset(s_slots, 0, sizeof(s_slots));
-    s_noted_codecs = 0;
+    memset(s_noted, 0, sizeof(s_noted));
     pl_persist_init();
     uint8_t pin = 0, codecs = 0;
     pl_persist_get_codec_prefs(addr, &pin, &codecs);
     assert(pin == 4 && codecs == 0x1e);
+}
+
+// pico-link-2tc2.14: a second device's noted set must not displace the first's
+// before the first device gets its record.
+static void noted_codecs_held_per_device(void) {
+    pl_persist_init();
+    uint8_t a[6] = {0xa1, 2, 3, 4, 5, 6};
+    uint8_t b[6] = {0xb1, 2, 3, 4, 5, 6};
+    pl_persist_note_codecs(a, 0x1e);
+    pl_persist_note_codecs(b, 0x06);
+    (void)pl_persist_save_device_now(a, true);
+    (void)pl_persist_save_device_now(b, true);
+    uint8_t pin = 0, codecs = 0;
+    pl_persist_get_codec_prefs(a, &pin, &codecs);
+    assert(codecs == 0x1e);
+    pl_persist_get_codec_prefs(b, &pin, &codecs);
+    assert(codecs == 0x06);
+    // A re-note for the same device updates in place.
+    pl_persist_note_codecs(a, 0x02);
+    pl_persist_get_codec_prefs(a, &pin, &codecs);
+    assert(codecs == 0x02);
+    memset(s_noted, 0, sizeof(s_noted));
+    s_noted_next = 0;
 }
 
 // pico-link-7n79: two slots holding one address merge into the earlier slot on
@@ -368,6 +391,7 @@ int main(void) {
     run("marker-less presets are recovered", markerless_presets_are_recovered);
     run("now playing settings survive reboot", np_settings_survive_reboot);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
+    run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
     return 0;
 }

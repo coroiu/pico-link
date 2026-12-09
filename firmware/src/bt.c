@@ -2194,7 +2194,13 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_CODEC_ID, codec_id, 0, 0);
             if (seq != 0) {
                 pl_bt_push_link_state(PL_LINK_STATE_CONNECTING);
-                pl_bt_pending_push_seq(PL_BT_PENDING_RECONNECT, addr, seq);
+                if (!pl_bt_pending_push_seq(PL_BT_PENDING_RECONNECT, addr, seq)) {
+                    // Queue full (pico-link-2tc2.14): without this the picker's
+                    // progress screen waits for B forever. Report a retryable
+                    // failure on this seq; the pin is already staged, so a
+                    // retry (or the next connect) still applies it.
+                    pl_bt_push_connect_failed(addr, PL_FAILURE_REASON_RADIO_ERROR, seq);
+                }
             }
             break;
         }

@@ -383,9 +383,25 @@ typedef struct {
 } pl_persist_slot_t;
 static pl_persist_slot_t s_slots[PL_PERSIST_DEVICE_SLOTS];
 
-// The last pl_persist_note_codecs(), held until that device has a record.
-static uint8_t s_noted_addr[6];
-static uint8_t s_noted_codecs;
+// pl_persist_note_codecs() sets, held until that device has a record. One
+// entry per device: a single shared slot let device B's note overwrite
+// device A's before A's deferred write ran (pico-link-2tc2.14). Sized to the
+// device slots; the oldest entry is recycled when full (round-robin).
+typedef struct {
+    uint8_t addr[6];
+    uint8_t codecs; // 0 = entry unused
+} pl_persist_noted_codecs_t;
+static pl_persist_noted_codecs_t s_noted[PL_PERSIST_DEVICE_SLOTS];
+static uint8_t s_noted_next;
+
+static const pl_persist_noted_codecs_t *pl_persist_noted_find(const uint8_t addr[6]) {
+    for (uint8_t i = 0; i < PL_PERSIST_DEVICE_SLOTS; i++) {
+        if (s_noted[i].codecs != 0 && memcmp(s_noted[i].addr, addr, 6) == 0) {
+            return &s_noted[i];
+        }
+    }
+    return NULL;
+}
 
 // Next mru_seq to stamp on a save -- seeded from whatever was loaded at
 // boot (if anything) so a fresh save's mru_seq is monotonic across a
@@ -1328,8 +1344,9 @@ static bool pl_persist_rmw(const uint8_t addr[6], const pl_persist_rmw_fields_t 
     if (fields->ldac_seen) {
         rec.flags |= PL_PERSIST_DEVICE_FLAG_LDAC_SEEN;
     }
-    if (s_noted_codecs != 0 && memcmp(s_noted_addr, addr, 6) == 0) {
-        rec.flags = (uint8_t)((rec.flags & ~PL_PERSIST_DEVICE_FLAG_CODECS) | s_noted_codecs);
+    const pl_persist_noted_codecs_t *noted = pl_persist_noted_find(addr);
+    if (noted != NULL) {
+        rec.flags = (uint8_t)((rec.flags & ~PL_PERSIST_DEVICE_FLAG_CODECS) | noted->codecs);
     }
     // volume: untouched -- no caller populates it yet (Tier 2, design
     // section 2 point 5). Rides through RMW unchanged.
@@ -1441,11 +1458,19 @@ static bool pl_persist_write_device_settings(const uint8_t addr[6], uint8_t fiel
 }
 
 void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs) {
-    memcpy(s_noted_addr, addr, 6);
-    s_noted_codecs = codecs & PL_PERSIST_DEVICE_FLAG_CODECS;
+    uint8_t set = codecs & PL_PERSIST_DEVICE_FLAG_CODECS;
+    if (set != 0) {
+        pl_persist_noted_codecs_t *entry = (pl_persist_noted_codecs_t *)pl_persist_noted_find(addr);
+        if (entry == NULL) {
+            entry = &s_noted[s_noted_next];
+            s_noted_next = (uint8_t)((s_noted_next + 1u) % PL_PERSIST_DEVICE_SLOTS);
+            memcpy(entry->addr, addr, 6);
+        }
+        entry->codecs = set;
+    }
     int slot = pl_persist_find_slot_for_addr(addr);
-    if (slot >= 0 && s_noted_codecs != 0 && s_slots[(uint8_t)slot].codecs != s_noted_codecs) {
-        s_slots[(uint8_t)slot].codecs = s_noted_codecs;
+    if (slot >= 0 && set != 0 && s_slots[(uint8_t)slot].codecs != set) {
+        s_slots[(uint8_t)slot].codecs = set;
         (void)pl_persist_repush_device(addr);
     }
 }
