@@ -1,4 +1,4 @@
-// DEMO: `?fake=1&pkg=<scenario>&pkgRun=1` shows the "Update everything" card against a fake board, fake
+// DEMO: `?fake=1&pkg=<scenario>&pkgRun=1` shows the update wizard against a fake board, fake
 // release and fake ESP32 (bead pico-link-zj1c.20). No hardware. Real controllers, fake environments.
 import { EspController, type EspEnv } from "../session/espController";
 import { PackageController, type BoardContext, type PackageRecord, type PackageStorage } from "../session/packageController";

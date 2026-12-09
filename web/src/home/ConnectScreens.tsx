@@ -24,7 +24,7 @@ export function ConnectScreens({ screen, onConnect, onInstall }: ConnectScreensP
     <p className="mt-6 border-t border-border pt-4 text-sm text-muted-foreground">
       New, blank or outdated board?{" "}
       <button type="button" onClick={onInstall} className="font-semibold text-foreground underline underline-offset-2" data-testid="install-firmware">
-        Install firmware
+        Install or update firmware
       </button>
     </p>
   );

@@ -1,5 +1,5 @@
 // Whole-package update flow (bead pico-link-zj1c.20, design sec 8 ESP-8): ONE
-// "Update everything" path = RP2350 firmware first (UpdateController), then the
+// whole-package path = RP2350 firmware first (UpdateController), then the
 // ESP32 controller (EspController), in that order because the updater mode and
 // the ROM proxy live in the RP firmware. Pure of WebUSB: it only drives the two
 // controllers and a small progress record.
@@ -163,7 +163,7 @@ export class PackageController {
   }
 
   /**
-   * "Update everything". From a click. With a running board (`ctx.connected`) it restarts it into update
+   * The wizard's start. From a click. With a running board (`ctx.connected`) it restarts it into update
    * mode; without one it expects the board to already be in update mode.
    */
   async start(ctx: BoardContext): Promise<void> {

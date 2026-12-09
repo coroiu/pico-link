@@ -6,16 +6,15 @@ import { ScreenCard } from "./ScreenCard";
 import { CodecCard } from "./CodecCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
-import { createStore, useStore } from "../../session/store";
-import type { FirmwareManifest } from "../../update/sources";
-import type { UpdateController } from "../../session/updateController";
-import { UpdateCard } from "./UpdateCard";
+import { useStore } from "../../session/store";
+import { FIRMWARE_DIR, type FirmwareManifest } from "../../update/sources";
+import type { BoardContext } from "../../session/packageController";
+import { SoftwareCard } from "./SoftwareCard";
+import { SOFTWARE_COPY as S } from "./softwareCopy";
 import { ControllerCard } from "./ControllerCard";
 import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
 import { Button } from "../../components/ui/button";
-
-const NO_MANIFEST = createStore<FirmwareManifest | null>(null);
 
 interface SettingsTabProps {
   controller: BackupController;
@@ -23,42 +22,76 @@ interface SettingsTabProps {
   /** Live: the effect editor is open on the dongle (telemetry). */
   editorOpen: boolean;
   onGoEffects: () => void;
-  /** Firmware update flow (bead pico-link-zj1c.1); omitted in tests that do not cover it. */
-  update?: UpdateController;
-  /** GET_INFO version of the connected board. */
-  firmwareVersion?: string;
-  /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown only when the board offers it. */
+  /** What the page knows about the connected board (GET_INFO version, board kind). Omitted in tests that do not cover the Software card. */
+  ctx?: BoardContext;
+  /** The release list the Software card compares against. */
+  manifest?: FirmwareManifest | null;
+  /** The device reports its Bluetooth chip as not responding. */
+  controllerDown?: boolean;
+  /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown (in Advanced) only when the board offers it. */
   esp?: EspController;
-  /** Opens the update wizard (bead pico-link-hzhp.5). The Software card that replaces this button is W5. */
-  onOpenWizard?: () => void;
-  /** A newer release exists for the connected board. */
-  updateAvailable?: boolean;
+  /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no Software card. */
+  onOpenWizard?: (from: "settings" | "banner") => void;
+  /** A .uf2 chosen in Advanced: handed to the wizard, which opens on it. */
+  onFile?: (file: File) => void;
 }
 
-function UpdateEntry({ onOpen, updateAvailable, release }: { onOpen: () => void; updateAvailable?: boolean; release: string | null }) {
+function SoftwareSection({ props }: { props: SettingsTabProps }) {
+  const { ctx, manifest, controllerDown, onOpenWizard } = props;
+  if (!onOpenWizard || !ctx) return null;
+  return <SoftwareCard ctx={ctx} manifest={manifest ?? null} controllerDown={controllerDown === true} onOpen={onOpenWizard} />;
+}
+
+function AdvancedSection({ props }: { props: SettingsTabProps }) {
+  const { esp, onFile, manifest, onOpenWizard } = props;
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  if (!onOpenWizard && !esp) return null;
   return (
-    <section className="rounded-md border border-border bg-card p-4" data-testid="update-entry" aria-labelledby="update-entry-title">
-      <h3 id="update-entry-title" className="mb-2 text-base font-semibold">
-        Software update
-      </h3>
-      <p className="mb-3 text-sm leading-[1.55] text-muted-foreground">
-        {updateAvailable && release ? `${release} is available. ` : release ? `Latest release: ${release}. ` : ""}
-        Updates the main firmware and the Bluetooth chip, step by step. Pairings, presets and settings are kept.
-      </p>
-      <Button onClick={onOpen} data-testid="open-wizard">
-        {updateAvailable ? "Update..." : "Check for updates"}
-      </Button>
-    </section>
+    <details className="mt-4 rounded-md border border-border bg-card" data-testid="settings-advanced">
+      <summary className="cursor-pointer px-4 py-3 text-base font-semibold">{S.advanced}</summary>
+      <div className="flex flex-col gap-4 p-4 pt-1">
+        {onFile ? (
+          <section className="rounded-md border border-border bg-card p-4" data-testid="advanced-file" aria-labelledby="advanced-file-title">
+            <h3 id="advanced-file-title" className="mb-2 text-base font-semibold">
+              {S.fileTitle}
+            </h3>
+            <p className="mb-3 text-sm leading-[1.55] text-muted-foreground">{S.fileBody}</p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".uf2"
+              className="hidden"
+              data-testid="advanced-file-input"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) onFile(f);
+              }}
+            />
+            <Button variant="outline" onClick={() => fileRef.current?.click()} data-testid="advanced-file-button">
+              {S.fileButton}
+            </Button>
+            {manifest?.licenses ? (
+              <p className="mt-3 text-[13px]">
+                <a className="underline" href={FIRMWARE_DIR + manifest.licenses} target="_blank" rel="noreferrer" data-testid="update-licenses">
+                  {S.licences}
+                </a>
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+        {esp ? <ControllerCard controller={esp} supported={isWebUsbSupported()} /> : null}
+      </div>
+    </details>
   );
 }
 
 /** The Settings view (UX spec sec 1-3): the dongle's screen, then Backup and restore. */
-export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion, esp, onOpenWizard, updateAvailable }: SettingsTabProps) {
+export function SettingsTab(props: SettingsTabProps) {
+  const { controller, library, editorOpen, onGoEffects } = props;
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
-  const latest = useStore(update?.latest ?? NO_MANIFEST);
-  const release = latest && Object.keys(latest.boards).length > 0 ? latest.release : null;
 
   // Resume an apply that is still running (reload / reconnect), spec 5.10.
   React.useEffect(() => {
@@ -70,12 +103,10 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
       <div className="mx-auto mt-16 max-w-[520px] text-center text-muted-foreground" data-testid="backup-firmware-gate">
         <h2 className="mb-2 text-xl text-foreground">{COPY.gateTitle}</h2>
         <p>{COPY.gateBody}</p>
-        {update ? (
-          <div className="mt-6 flex flex-col gap-4 text-left">
-            {onOpenWizard ? <UpdateEntry onOpen={onOpenWizard} updateAvailable={updateAvailable} release={release} /> : null}
-            <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} />
-          </div>
-        ) : null}
+        <div className="mt-6 text-left">
+          <SoftwareSection props={props} />
+          <AdvancedSection props={props} />
+        </div>
       </div>
     );
   }
@@ -117,18 +148,10 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
           />
         </div>
       </div>
-      {onOpenWizard ? (
-        <div className="mt-4">
-          <UpdateEntry onOpen={onOpenWizard} updateAvailable={updateAvailable} release={release} />
-        </div>
-      ) : null}
-      <details className="mt-4 rounded-md border border-border bg-card" data-testid="settings-advanced">
-        <summary className="cursor-pointer px-4 py-3 text-base font-semibold">Advanced</summary>
-        <div className="flex flex-col gap-4 p-4 pt-1">
-          {update ? <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} packaged={onOpenWizard !== undefined} /> : null}
-          {esp ? <ControllerCard controller={esp} supported={isWebUsbSupported()} /> : null}
-        </div>
-      </details>
+      <div className="mt-4">
+        <SoftwareSection props={props} />
+      </div>
+      <AdvancedSection props={props} />
     </div>
   );
 }

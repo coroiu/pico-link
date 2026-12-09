@@ -332,6 +332,12 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   const wizardCtx0: BoardContext = ui.noSession ? NO_SESSION : (fakeCtx ?? boardCtx);
   const wizardCtx = ui.ver !== null && wizardCtx0.connected ? { ...wizardCtx0, version: ui.ver } : wizardCtx0;
   const controllerDown = text.extras?.controllerUnresponsive === true || fakeControllerDown;
+  // The Software card compares against the release list, so Settings makes sure it is loaded (the old Update card did this on mount).
+  const rpForList = controllers.rp;
+  const listMissing = manifest === null;
+  React.useEffect(() => {
+    if (tab === "settings" && ready && listMissing && webUsb) void rpForList.refreshLatest();
+  }, [tab, ready, listMissing, webUsb, rpForList]);
   const wizard = useUpdateWizardModel({ controllers, ctx: wizardCtx, controllerDown, webUsb, onConnect, openOnMount: ui.wizard && !loading, sessionReady: ready && !fake });
 
   const wizardVisible = wizard.visible && !loading;
@@ -381,11 +387,12 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
                 library={library}
                 editorOpen={text.extras?.deviceEditorOpen ?? false}
                 onGoEffects={() => setTab("fx")}
-                update={controllers.rp}
-                firmwareVersion={status.info?.version}
+                ctx={wizardCtx}
+                manifest={manifest}
+                controllerDown={controllerDown}
                 esp={fake || wizardCtx.espSupported ? controllers.esp : undefined}
-                onOpenWizard={() => wizard.open("settings")}
-                updateAvailable={updateAvailable(wizardCtx, manifest)}
+                onOpenWizard={(from) => wizard.open(from)}
+                onFile={wizard.loadFile}
               />
             ) : null
           ) : library ? (
