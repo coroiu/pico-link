@@ -18,6 +18,10 @@ fn at(ms: u64) -> Instant {
     Instant::from_micros(ms * MS)
 }
 
+fn at_phase(phase: ToastPhase, body: ToastBody) -> Option<VolumeToast> {
+    Some(VolumeToast { phase, body })
+}
+
 fn rest(body: ToastBody) -> Option<VolumeToast> {
     Some(VolumeToast { phase: ToastPhase::Rest, body })
 }
@@ -63,7 +67,8 @@ fn eligibility_by_screen() {
     let mut app = app_at_62();
     open_devices(&mut app);
     step(&mut app, 0, 90);
-    assert_eq!(app.volume_toast(at(0)), rest(ToastBody::Level { percent: 71 }), "Devices");
+    assert_eq!(app.volume_toast(at(0)), at_phase(ToastPhase::Enter1, ToastBody::Level { percent: 71 }), "Devices");
+    assert_eq!(app.volume_toast(at(200)), rest(ToastBody::Level { percent: 71 }), "Devices at rest");
 }
 
 #[test]
@@ -98,12 +103,13 @@ fn repeat_steps_reset_the_hold_without_a_phase_change() {
     let mut app = app_at_62();
     open_devices(&mut app);
     step(&mut app, 0, 90);
-    assert_eq!(app.volume_toast(at(0)), rest(ToastBody::Level { percent: 71 }));
+    assert_eq!(app.volume_toast(at(200)), rest(ToastBody::Level { percent: 71 }));
     step(&mut app, 1400, 100);
     // Still Rest (no Enter phase restarts), body follows the latest reading.
     assert_eq!(app.volume_toast(at(1400)), rest(ToastBody::Level { percent: 79 }));
     assert_eq!(app.volume_toast(at(2899)), rest(ToastBody::Level { percent: 79 }));
-    assert_eq!(app.volume_toast(at(2900)), None);
+    assert_eq!(app.volume_toast(at(2900)).map(|t| t.phase), Some(ToastPhase::Exit1));
+    assert_eq!(app.volume_toast(at(2940)), None);
 }
 
 #[test]
@@ -115,7 +121,9 @@ fn a_change_that_draws_the_same_words_does_not_extend_the_hold() {
     app.tick(1000 * MS);
     app.on_volume_changed(40, true, VolumeSource::Host); // muted: percent is not drawn
     assert_eq!(app.volume_toast(at(1499)).map(|t| t.body), Some(ToastBody::Words("MUTED ON THE COMPUTER")));
-    assert_eq!(app.volume_toast(at(1500)), None, "hold ran from the mute, not the muted slider move");
+    assert_eq!(app.volume_toast(at(1499)).map(|t| t.phase), Some(ToastPhase::Rest));
+    assert_eq!(app.volume_toast(at(1500)).map(|t| t.phase), Some(ToastPhase::Exit1), "hold ran from the mute, not the muted slider move");
+    assert_eq!(app.volume_toast(at(1540)), None);
     // A source change while muted draws different words: it does stamp.
     app.tick(2000 * MS);
     app.on_volume_changed(40, true, VolumeSource::Sink);
@@ -152,13 +160,19 @@ fn the_timer_fires_exactly_once_at_hold_end_through_next_redraw_at() {
     app.on_volume_changed(100, false, VolumeSource::Host);
     app.render();
     assert!(!app.dirty());
-    assert_eq!(app.next_redraw_at, Some(at(1600)), "hold end");
-    app.tick(1599 * MS);
-    assert!(!app.dirty(), "not before");
-    app.tick(1600 * MS);
-    assert!(app.dirty(), "at the hold end");
-    app.render();
-    assert_eq!(app.next_redraw_at, None, "once: the toast asks for nothing after");
+    // Every phase boundary asks once: Enter2, Rest, Exit1, gone. The loop is
+    // awake for the slide (80 ms) and one exit step (40 ms), then sleeps.
+    for (ms, last) in [(140, false), (180, false), (1600, false), (1640, true)] {
+        assert_eq!(app.next_redraw_at, Some(at(ms)), "boundary {ms}");
+        app.tick((ms - 1) * MS);
+        assert!(!app.dirty(), "not before {ms}");
+        app.tick(ms * MS);
+        assert!(app.dirty(), "at {ms}");
+        app.render();
+        if last {
+            assert_eq!(app.next_redraw_at, None, "once: the toast asks for nothing after");
+        }
+    }
     app.tick(60_000 * MS);
     assert!(!app.dirty());
 }
@@ -189,7 +203,7 @@ fn the_timer_is_scheduled_in_the_album_view_and_not_with_the_bar_on() {
     app.tick(100 * MS);
     app.on_volume_changed(100, false, VolumeSource::Host);
     app.render();
-    assert_eq!(app.next_redraw_at, Some(at(1600)), "hold end, exactly");
+    assert_eq!(app.next_redraw_at, Some(at(140)), "first slide step, exactly");
 
     let mut app = paused_text_view(true);
     app.tick(0);
@@ -223,9 +237,12 @@ fn toast_start_and_end_damage_the_strip_on_the_navigator_and_in_the_album() {
         assert!(app.volume_toast(at(100)).is_some(), "album {album}");
         let want = 24;
         assert_eq!(damage_rows(&mut app), want, "toast start, album {album}");
-        app.tick(1600 * MS);
-        assert!(app.dirty(), "hold end renders, album {album}");
-        assert_eq!(damage_rows(&mut app), want, "hold end, album {album}");
+        for ms in [140, 180, 1600, 1640] {
+            app.tick(ms * MS);
+            assert!(app.dirty(), "{ms} renders, album {album}");
+            assert_eq!(damage_rows(&mut app), want, "{ms}, album {album}");
+        }
+        assert_eq!(damage_rows(&mut app), 0, "settled again, album {album}");
     }
 }
 
@@ -243,6 +260,7 @@ fn a_same_percent_step_in_the_album_view_damages_nothing() {
         let percent = |level: u8| ToastBody::of(&crate::app::VolumeState { level, muted: false, source: VolumeSource::Host });
         let same = (101..=127u8).find(|&l| percent(l) == percent(101)).expect("two raw levels share a percent");
         app.tick(200 * MS);
+        app.render(); // settle the slide first
         app.on_volume_changed(same, false, VolumeSource::Host);
         assert_eq!(damage_rows(&mut app), 0, "{look:?}: a raw step that draws the same thing");
     }

@@ -9265,19 +9265,29 @@ mod tests {
                 let t0 = 100 * 1000;
                 pl_ui_tick(ui, t0);
                 report_volume(ui, 71, PlVolumeSource::Host);
-                frames.push(("first", toast_rows(ui), 24));
+                frames.push(("first (Enter1)", toast_rows(ui), 24));
+                // Motion (T5): each slide step is one 24-row frame, never 240.
+                pl_ui_tick(ui, t0 + 40 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: Enter2 asks for a frame");
+                frames.push(("Enter2", toast_rows(ui), 24));
+                pl_ui_tick(ui, t0 + 80 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: Rest asks for a frame");
+                frames.push(("Rest", toast_rows(ui), 24));
                 // Ticks during the hold repaint nothing.
                 pl_ui_tick(ui, t0 + 500 * 1000);
                 frames.push(("hold", toast_rows(ui), 0));
-                // A second step during the hold.
+                // A second step during the hold: no second slide.
                 report_volume(ui, 77, PlVolumeSource::Host);
                 frames.push(("second step", toast_rows(ui), 24));
                 // A battery change under the toast costs nothing.
                 (*ui).app.handle_event(pico_link_core::Event::BatteryChanged { percent: Some(40) });
                 frames.push(("battery", toast_rows(ui), 0));
-                // Past the hold: the status line comes back.
-                pl_ui_tick(ui, t0 + 500 * 1000 + 1_600 * 1000);
+                // Hold end: one exit step, then the status line comes back.
+                pl_ui_tick(ui, t0 + 500 * 1000 + 1_500 * 1000);
                 assert!(pl_ui_dirty(ui), "{w}: the hold end asks for a frame");
+                frames.push(("Exit1", toast_rows(ui), 24));
+                pl_ui_tick(ui, t0 + 500 * 1000 + 1_540 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: the exit end asks for a frame");
                 frames.push(("restore", toast_rows(ui), 24));
                 frames.push(("after", toast_rows(ui), 0));
                 for (name, (rows, inside), want) in frames {
@@ -9370,13 +9380,22 @@ mod tests {
                         let mut frames = vec![];
                         tick_view_ms(ui, 100, false);
                         report_volume(ui, 71, PlVolumeSource::Host);
-                        frames.push(("first", toast_rows(ui), 24));
+                        frames.push(("first (Enter1)", toast_rows(ui), 24));
+                        tick_view_ms(ui, 140, false);
+                        assert!((*ui).app.dirty(), "{name}: Enter2 asks for a frame");
+                        frames.push(("Enter2", toast_rows(ui), 24));
+                        tick_view_ms(ui, 180, false);
+                        assert!((*ui).app.dirty(), "{name}: Rest asks for a frame");
+                        frames.push(("Rest", toast_rows(ui), 24));
                         tick_view_ms(ui, 600, false);
                         frames.push(("hold", toast_rows(ui), 0));
                         report_volume(ui, 77, PlVolumeSource::Host);
                         frames.push(("second step", toast_rows(ui), 24));
-                        tick_view_ms(ui, 600 + 1_600, false);
+                        tick_view_ms(ui, 600 + 1_500, false);
                         assert!((*ui).app.dirty(), "{name}: the hold end asks for a frame");
+                        frames.push(("Exit1", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600 + 1_540, false);
+                        assert!((*ui).app.dirty(), "{name}: the exit end asks for a frame");
                         frames.push(("restore", toast_rows(ui), 24));
                         frames.push(("after", toast_rows(ui), 0));
                         for (step, (rows, inside), want) in frames {

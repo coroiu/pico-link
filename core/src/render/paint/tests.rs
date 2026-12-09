@@ -466,3 +466,48 @@ fn a_surface_on_a_field_writes_a_lift_key_under_keys() {
     paint_surface(c, true);
     assert_eq!(fb.as_raw_u16()[(25 * W + 40) as usize], SURFACE.key());
 }
+
+/// The toast slides in from above (T5): a pill whose top row is negative
+/// paints only the rows that are on the canvas, equal on both paths, and
+/// touches nothing below its own bottom edge.
+#[test]
+fn a_surface_with_a_negative_top_paints_only_what_is_on_the_canvas() {
+    // Rows -10..8 of an 18-row pill, as the Enter1 position.
+    let pill = rect(10, -10, 70, 18);
+    for backdrop in backdrops() {
+        let render = |resolve: Resolve| {
+            let mut fb = FrameBuffer565::new(W, H);
+            let comp = Compositor { backdrop: &backdrop, art: None, resolve };
+            {
+                let c = &mut Canvas::new(&mut fb, &comp);
+                c.clear(whole());
+                c.fill_rrect(pill, 6 * 16, Paint::Surface(SURFACE));
+                c.stroke_rrect(pill, 6 * 16, 16, Ink { rgb: [255, 255, 255], alpha: 90 });
+                c.fill_rrect(rect(30, -4, 20, 3), 24, Paint::Ink(Ink { rgb: [255, 255, 255], alpha: 255 }));
+            }
+            if resolve == Resolve::Keys {
+                comp.compose_565(fb.as_raw_u16_mut(), W, 0, H);
+            }
+            fb.as_raw_u16().to_vec()
+        };
+        let (in_place, keyed) = (render(Resolve::InPlace), render(Resolve::Keys));
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
+        let mut clean = FrameBuffer565::new(W, H);
+        Canvas::new(&mut clean, &comp).clear(whole());
+        let mut lit = 0;
+        for y in 0..H {
+            for x in 0..W {
+                let i = (y * W + x) as usize;
+                if y >= 8 {
+                    assert_eq!(in_place[i], clean.as_raw_u16()[i], "row {y} is below the pill");
+                } else if (16..74).contains(&x) && (1..7).contains(&y) {
+                    assert_eq!(in_place[i], comp.ground565(x, y, SURFACE.key()), "inside at {x},{y}");
+                    lit += 1;
+                }
+            }
+        }
+        assert!(lit > 200, "{lit}");
+        let differs = in_place.iter().zip(&keyed).filter(|(a, b)| a != b).count();
+        assert_eq!(differs, 0, "in place equals keys then compose");
+    }
+}

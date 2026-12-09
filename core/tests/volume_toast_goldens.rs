@@ -62,24 +62,38 @@ const ALBUM: [(&str, Option<ViewStyle>, Cover); 4] = [
 ];
 const ALBUM_STEPS: [(&str, Step); 2] = [("vol62", Step::Level(79)), ("muted", Step::MutedHost)];
 
+/// Microseconds after the volume change at which the stills are drawn: past
+/// the slide (80 ms), inside the hold.
+const AT_REST_US: u64 = 100_000;
+
 fn render(scene: &str, w: u32, art666: bool, step: Step, mic: bool) -> image::RgbImage {
+    render_at(scene, w, art666, step, mic, AT_REST_US)
+}
+
+fn render_at(scene: &str, w: u32, art666: bool, step: Step, mic: bool, after_us: u64) -> image::RgbImage {
     let (app, art) = field_scenes::scene(scene, w, 240);
-    render_app(app, art, w, art666, Some(step), mic)
+    render_app(app, art, w, art666, Some(step), mic, after_us)
 }
 
 fn render_album(album: usize, w: u32, art666: bool, step: Option<Step>) -> image::RgbImage {
-    let (_, style, cover) = ALBUM[album];
-    let (app, art) = field_scenes::album_scene(w, 240, style, cover);
-    render_app(app, art, w, art666, step, false)
+    render_album_at(album, w, art666, step, AT_REST_US)
 }
 
-fn render_app(mut app: App, art: Option<field_scenes::Art>, w: u32, art666: bool, step: Option<Step>, mic: bool) -> image::RgbImage {
+fn render_album_at(album: usize, w: u32, art666: bool, step: Option<Step>, after_us: u64) -> image::RgbImage {
+    let (_, style, cover) = ALBUM[album];
+    let (app, art) = field_scenes::album_scene(w, 240, style, cover);
+    render_app(app, art, w, art666, step, false, after_us)
+}
+
+fn render_app(mut app: App, art: Option<field_scenes::Art>, w: u32, art666: bool, step: Option<Step>, mic: bool, after_us: u64) -> image::RgbImage {
     app.set_panel_art666(art666);
     if mic {
         app.handle_event(Event::VoiceStateChanged(VoiceState::On(VoiceCodec::Msbc)));
     }
     if let Some(step) = step {
         apply(&mut app, step);
+        // `apply` stamps the change at 1 ms; the frame is drawn `after_us` later.
+        app.tick(1_000 + after_us);
     }
     let view = art.as_ref().map(field_scenes::Art::view);
     let framebuffer = app.render_with_art(view).as_raw_u16().to_vec();
@@ -172,6 +186,73 @@ fn an_album_toast_changes_the_strip_and_nothing_below_it() {
             assert!((0..24).any(|y| row(&plain, y) != row(&with, y)), "{name} {w} 666 {art666}: the strip is unchanged");
             for y in 24..240 {
                 assert!(row(&plain, y) == row(&with, y), "{name} {w} 666 {art666}: row {y} changed");
+            }
+        }
+    }
+}
+
+// ---- Motion (T5): the slide's three positions, a separate golden set under
+// `field-screenshots/toast/<panel>/motion/`.
+
+/// (name, microseconds after the change): Enter1 and Enter2 draw the first
+/// and second step of the slide; Exit1 is the step out at the hold end (1500 ms).
+const PHASES: [(&str, u64); 3] = [("enter1", 0), ("enter2", 40_000), ("exit1", 1_500_000)];
+
+/// (name, scene, step)
+const MOTION_NAVIGATOR: [(&str, &str, Step); 2] = [("devices_vol62", "a_devices", Step::Level(79)), ("devices_muted_computer", "a_devices", Step::MutedHost)];
+/// Album indexes into [`ALBUM`]: bright cover art and the text layout.
+const MOTION_ALBUMS: [usize; 2] = [0, 3];
+
+fn motion_images(dir_w: u32, art666: bool) -> Vec<(String, image::RgbImage)> {
+    let mut out = Vec::new();
+    for (phase, us) in PHASES {
+        for (name, scene, step) in MOTION_NAVIGATOR {
+            out.push((format!("{name}_{phase}"), render_at(scene, dir_w, art666, step, false, us)));
+        }
+        for album in MOTION_ALBUMS {
+            out.push((format!("{}_vol62_{phase}", ALBUM[album].0), render_album_at(album, dir_w, art666, Some(Step::Level(79)), us)));
+        }
+    }
+    out
+}
+
+#[test]
+fn toast_motion_positions_match_the_committed_goldens() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("field-screenshots").join("toast");
+    let update = std::env::var_os("UPDATE_GOLDENS").is_some();
+    let mut bad = Vec::new();
+    for (dir, w, art666) in PANELS {
+        for (name, image) in motion_images(w, art666) {
+            let path = root.join(dir).join("motion").join(format!("{name}.png"));
+            if update {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                image.save(&path).unwrap();
+            }
+            let fresh = std::env::temp_dir().join(format!("toast-motion-{}-{dir}-{name}.png", std::process::id()));
+            image.save(&fresh).unwrap();
+            if std::fs::read(&path).ok() != std::fs::read(&fresh).ok() {
+                bad.push(format!("{dir}/motion/{name}"));
+            }
+            let _ = std::fs::remove_file(&fresh);
+        }
+    }
+    assert!(bad.is_empty(), "toast motion goldens differ: {bad:?}; UPDATE_GOLDENS=1 rewrites them");
+}
+
+/// The positions differ from each other and from rest, and only in the strip:
+/// the goldens cannot all be the same frame.
+#[test]
+fn motion_positions_differ_from_each_other_and_stay_in_the_strip() {
+    for (_, w, art666) in PANELS {
+        let at = |us| render_at("a_devices", w, art666, Step::Level(79), false, us);
+        let frames = [at(0), at(40_000), at(100_000), at(1_500_000)];
+        for i in 0..4 {
+            for j in i + 1..4 {
+                assert!(frames[i].as_raw() != frames[j].as_raw(), "{w} 666 {art666}: positions {i} and {j} are the same frame");
+            }
+            let row = |img: &image::RgbImage, y: u32| (0..w).map(|x| img.get_pixel(x, y).0).collect::<Vec<_>>();
+            for y in 24..240 {
+                assert!(row(&frames[i], y) == row(&frames[2], y), "{w} 666 {art666}: position {i} row {y} changed");
             }
         }
     }
