@@ -17,12 +17,15 @@ export function UpdateCard({
   supported,
   standalone = false,
   installedVersion,
+  packaged = false,
 }: {
   controller: UpdateController;
   supported: boolean;
   standalone?: boolean;
   /** GET_INFO's version string of the connected board, if there is one. */
   installedVersion?: string;
+  /** "Update everything" is offered above, so the one-click latest button is not repeated here. */
+  packaged?: boolean;
 }) {
   const st = useStore(controller.state);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -85,7 +88,7 @@ export function UpdateCard({
                       {C.updateRunningLatest(latest)}
                     </Button>
                   </>
-                ) : (
+                ) : packaged ? null : (
                   <Button onClick={() => void controller.start(true)} data-testid="update-latest">
                     {C.updateLatest(latest)}
                   </Button>

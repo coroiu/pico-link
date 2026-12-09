@@ -26,6 +26,10 @@ import { INFO_FEATURE_ESP_UPDATER } from "../proto/info";
 import { webUsbUpdateEnv } from "../update/webusbEnv";
 import { SettingsTab } from "./settings/SettingsTab";
 import { ControllerCard } from "./settings/ControllerCard";
+import { PackageCard } from "./settings/PackageCard";
+import { UpdateCard } from "./settings/UpdateCard";
+import { expectsPackageDisconnect, localPackageStorage, PackageController } from "../session/packageController";
+import type { BoardContext } from "../session/packageController";
 import { BackupController, createFlowStore } from "../session/backupController";
 import type { ScenarioSetup } from "../dev/backupScenarios";
 
@@ -183,7 +187,20 @@ export function HomeApp() {
     // Dynamic: the fake ESP32 and its images are test code and stay out of the main bundle.
     if (useFake && scenario) void import("../dev/fakeEsp").then(async (m) => { const sc = m.parseEspScenario(scenario); if (!sc) return; const c = await m.buildFakeEspController(sc); setFakeEsp(c); if (new URLSearchParams(window.location.search).get("espRun") === "1") void c.start(); });
   }, [useFake]);
-  const shownEsp = fakeEsp ?? espController;
+  const [fakePkg, setFakePkg] = React.useState<import("../dev/fakePackage").FakePackage | null>(null);
+  React.useEffect(() => {
+    const scenario = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("pkg");
+    if (useFake && scenario) {
+      void import("../dev/fakePackage").then(async (m) => {
+        const sc = m.parsePkgScenario(scenario);
+        if (!sc) return;
+        const f = await m.buildFakePackage(sc);
+        setFakePkg(f);
+        if (new URLSearchParams(window.location.search).get("pkgRun") === "1") void f.run();
+      });
+    }
+  }, [useFake]);
+  const shownEsp = fakeEsp ?? fakePkg?.esp ?? espController;
   const espState = useStore(shownEsp.state);
   // A board already in updater mode (an interrupted controller update brings it back there by itself) has no
   // normal session to hang the Settings card on, so look for it on load and on every USB connect/disconnect.
@@ -198,6 +215,10 @@ export function HomeApp() {
       navigator.usb.removeEventListener("disconnect", look);
     };
   }, [shownEsp]);
+  // Whole-package "Update everything" (bead pico-link-zj1c.20): drives the two controllers above in order and
+  // remembers its step in localStorage so a reload can resume.
+  const pkgController = React.useMemo(() => new PackageController(updateController, espController, localPackageStorage()), [updateController, espController]);
+  const pkgState = useStore(pkgController.state);
   const installer = React.useMemo(() => new UpdateController(webUsbUpdateEnv(() => null)), []);
   const updateState = useStore(updateController.state);
   const installerState = useStore(installer.state);
@@ -298,6 +319,13 @@ export function HomeApp() {
     })();
   }, [backup, library, status.phase, text]);
 
+  const boardCtx: BoardContext = {
+    connected: status.phase === "ready",
+    espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
+    version: status.info?.version,
+  };
+  const boardCtxRef = React.useRef(boardCtx);
+  boardCtxRef.current = boardCtx;
   React.useEffect(() => {
     if (status.phase === "ready") {
       setEverConnected(true);
@@ -305,8 +333,9 @@ export function HomeApp() {
       updateController.boardReturned();
       installer.boardReturned();
       espController.boardReturned();
+      void pkgController.boardReturned(boardCtxRef.current);
     }
-  }, [status.phase, updateController, installer, espController]);
+  }, [status.phase, updateController, installer, espController, pkgController]);
 
   React.useEffect(() => {
     if (!session) return;
@@ -362,7 +391,14 @@ export function HomeApp() {
           <InstallScreen controller={installer} supported={isWebUsbSupported()} onBack={() => setInstalling(false)} />
         ) : screen.kind !== "home" || !session ? (
           <>
-            {!session && espState.kind !== "idle" ? (
+            {!session && pkgState.kind !== "idle" ? (
+              <div className="mx-auto mb-6 flex max-w-[640px] flex-col gap-4">
+                <PackageCard controller={pkgController} ctx={boardCtx} release={null} supported />
+                {pkgState.kind === "firmware" || (pkgState.kind === "resume" && pkgState.stage === "firmware") ? <UpdateCard controller={updateController} supported={isWebUsbSupported()} packaged /> : null}
+                {pkgState.kind === "controller" ? <ControllerCard controller={espController} supported /> : null}
+              </div>
+            ) : null}
+            {!session && espState.kind !== "idle" && pkgState.kind !== "controller" ? (
               <div className="mx-auto mb-6 max-w-[640px]">
                 <ControllerCard controller={shownEsp} supported />
               </div>
@@ -372,12 +408,12 @@ export function HomeApp() {
         ) : tab === "home" ? (
           <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
         ) : tab === "settings" ? (
-          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={updateController} firmwareVersion={status.info?.version} esp={fakeEsp !== null || ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0 ? shownEsp : undefined} /> : null
+          backup && library ? <SettingsTab controller={backup} library={library} editorOpen={text.extras?.deviceEditorOpen ?? false} onGoEffects={() => setTab("fx")} update={fakePkg?.rp ?? updateController} pkg={fakePkg?.pkg ?? pkgController} pkgContext={fakePkg?.ctx ?? boardCtx} firmwareVersion={status.info?.version} esp={fakeEsp !== null || fakePkg !== null || ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0 ? shownEsp : undefined} /> : null
         ) : library ? (
           <EffectsTab library={library} connectedAddr={connectedAddr} />
         ) : null}
       </main>
-      {connected && screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsDisconnect(installerState) && !expectsEspDisconnect(espState) ? <UnpluggedOverlay /> : null}
+      {connected && screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsDisconnect(installerState) && !expectsEspDisconnect(espState) && !expectsPackageDisconnect(pkgState) ? <UnpluggedOverlay /> : null}
     </div>
   );
 }

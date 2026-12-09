@@ -10,6 +10,9 @@ import type { EspSegment } from "./manifest";
 
 export const APPROVED_NAME = "esp32-approved.sha256";
 
+/** The deployed list does not exist (HTTP 404): the release simply does not offer a controller. Anything else is transient. */
+export class ApprovedMissingError extends Error {}
+
 /** Set of `${sha256} ${file}`. */
 export type ApprovedList = ReadonlySet<string>;
 
