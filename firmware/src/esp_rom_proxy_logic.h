@@ -138,6 +138,7 @@ typedef struct {
     bool in_frame;
     bool esc;
     bool bad;
+    bool done; // a FRAME is being consumed: the next feed starts a fresh frame
 } pl_slip_dec_t;
 
 static inline void pl_slip_dec_init(pl_slip_dec_t *d, uint8_t *buf, size_t cap) {
@@ -147,12 +148,17 @@ static inline void pl_slip_dec_init(pl_slip_dec_t *d, uint8_t *buf, size_t cap) 
     d->in_frame = false;
     d->esc = false;
     d->bad = false;
+    d->done = false;
 }
 
 // Feed one byte. After FRAME or ERROR the decoder is ready for the next frame
 // (the caller consumes buf/len before the next feed). Bytes before the first END
 // (ROM boot banner noise) are ignored.
 static inline pl_slip_dec_result_t pl_slip_dec_feed(pl_slip_dec_t *d, uint8_t b) {
+    if (d->done) { // the previous FRAME's bytes have been consumed
+        d->done = false;
+        d->len = 0;
+    }
     if (b == PL_SLIP_END) {
         const bool had = d->in_frame && d->len > 0;
         const bool bad = d->bad || d->esc;
@@ -165,7 +171,8 @@ static inline pl_slip_dec_result_t pl_slip_dec_feed(pl_slip_dec_t *d, uint8_t b)
             return PL_SLIP_DEC_ERROR;
         }
         if (had) {
-            d->len = len; // hand the frame length back through the struct
+            d->len = len; // frame length handed back through the struct
+            d->done = true; // reset on the next feed
             return PL_SLIP_DEC_FRAME;
         }
         return PL_SLIP_DEC_MORE; // empty frame (back-to-back ENDs)
@@ -311,6 +318,14 @@ static inline void pl_px_guard_init(pl_px_guard_t *g) {
     memset(g, 0, sizeof *g);
 }
 
+// A strap change resets the ESP32: whatever flash session the ROM had is gone.
+// The precheck (a property of the image, not of the chip state) survives.
+static inline void pl_px_guard_on_reset(pl_px_guard_t *g) {
+    g->session = false;
+    g->pending_begin = false;
+    g->sess_next_seq = 0;
+}
+
 static inline bool pl_px_region_for(uint32_t offset, uint32_t erase_size, uint32_t blocks) {
     uint32_t max = 0;
     if (offset == PL_ROM_REGION_BOOT_OFF) {
@@ -373,7 +388,10 @@ static inline pl_px_err_t pl_px_check_command(pl_px_guard_t *g, const uint8_t *p
         if (dlen != 24) {
             return PL_PX_BAD_LENGTH;
         }
-        if (pl_rom_rd32(d + 4) > PL_ROM_FLASH_SIZE_MAX) { // total_size
+        // esptool's constants (fl_id 0, 64K block, 4K sector, 256 page, 0xFFFF
+        // status mask); only total_size varies, within the 16 MiB we address.
+        if (pl_rom_rd32(d) != 0 || pl_rom_rd32(d + 4) > PL_ROM_FLASH_SIZE_MAX || pl_rom_rd32(d + 8) != 0x10000u ||
+            pl_rom_rd32(d + 12) != 0x1000u || pl_rom_rd32(d + 16) != 0x100u || pl_rom_rd32(d + 20) != 0xFFFFu) {
             return PL_PX_BAD_ARG;
         }
         return PL_PX_OK;

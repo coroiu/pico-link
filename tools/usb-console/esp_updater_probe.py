@@ -3,8 +3,9 @@
 
 ESP-3 proxy (custom board only): `straps 0|1`, `rom HEX` (one raw ROM packet, guarded
 by the RP), `resp`, `sync`, `readreg [ADDR]`, `attach`, `md5 ADDR SIZE`, `precheck FILE`,
-`refuse` (guard self-test, sends nothing the ROM may act on), `ident` (the whole read-only
-bench sequence with pass/fail, ends with straps 0). Proxy jobs are OUT then poll ROM_RESP.
+`refuse` (guard self-test: straps 1 first so the GUARD answers, each case must return its own
+refusal code; nothing is forwarded to the ROM; ends with straps 0), `ident [--app FILE]` (the whole
+read-only bench sequence with pass/fail; with --app the app-region MD5 is compared to FILE's). Proxy jobs are OUT then poll ROM_RESP.
 
 Normal firmware: `info` (GET_INFO features), `enter` (iface-6 ENTER_ESP_UPDATER).
 Updater mode (single vendor interface 0, bcdDevice 0x0200): `desc`, `status`,
@@ -13,6 +14,7 @@ no CDC, no interface claim. Wire layout: firmware/src/esp_updater_logic.h.
 
 One USB tool on the bus at a time.
 """
+import hashlib
 import struct
 import sys
 import time
@@ -124,7 +126,7 @@ def straps(dev, mode):
 SYNC = bytes([7, 7, 0x12, 0x20]) + b"\x55" * 32
 
 
-def ident(dev):
+def ident(dev, app=None):
     ok = True
 
     def expect(name, cond):
@@ -147,34 +149,48 @@ def ident(dev):
         expect("STATUS.chip_magic filled", d["chip_magic"] == 0x00F01D83)
         st, _, _ = rom(dev, 0x0D, struct.pack("<II", 0, 0))
         expect("SPI_ATTACH", st == 2)
-        st, _, p = rom(dev, 0x13, struct.pack("<IIII", 0x10000, 0x60000, 0, 0))
-        print("md5 of 0x10000+0x60000 (compare to image sha: md5sum of the partition-sized read, see test script):",
-              p[8:8 + 32].decode(errors="replace"))
-        expect("SPI_FLASH_MD5 answered", st == 2)
+        if app is not None:
+            data = open(app, "rb").read()
+            st, _, p = rom(dev, 0x13, struct.pack("<IIII", 0x10000, len(data), 0, 0), quiet=True)
+            body = p[8:-2]  # ROM: 32 ASCII hex chars; stub: 16 raw bytes
+            got = body.decode(errors="replace") if len(body) == 32 else body.hex()
+            want = hashlib.md5(data).hexdigest()
+            print(f"app region md5 {got}  file md5 {want}")
+            expect("SPI_FLASH_MD5 answered", st == 2 and len(body) in (16, 32))
+            expect("app region md5 == file md5 (installed image is that image)", got == want)
+        else:
+            st, _, p = rom(dev, 0x13, struct.pack("<IIII", 0x10000, 0x1000, 0, 0))
+            expect("SPI_FLASH_MD5 answered", st == 2)
     expect("straps normal", straps(dev, 0))
     print("RESULT", "PASS" if ok else "FAIL")
     return ok
 
 
 def refuse(dev):
-    """Guard self-test: every request must be refused by the RP (state FAIL, the named err)."""
-    ok = True
+    """Guard self-test. Download straps first, so the ROM_CMD path reaches the guard (otherwise
+    the RP answers bad_straps before looking at the packet and the test proves nothing). Every
+    case must come back FAIL with exactly the guard's own code; bad_straps is NOT accepted."""
+    ok = straps(dev, 1)
+    if not ok:
+        print("FAIL straps download")
+        return False
     cases = [
-        ("WRITE_REG", rom_pkt(0x09, struct.pack("<IIII", 0x3FF5A000, 1, 0xFFFFFFFF, 0)), 2),
+        ("WRITE_REG (harmless RAM addr)", rom_pkt(0x09, struct.pack("<IIII", 0x3FFB0000, 1, 0xFFFFFFFF, 0)), 2),
         ("MEM_BEGIN", rom_pkt(0x05, struct.pack("<IIII", 16, 1, 16, 0x3FFE0000)), 2),
         ("CHANGE_BAUDRATE", rom_pkt(0x0F, struct.pack("<II", 460800, 0)), 2),
         ("FLASH_BEGIN at 0x0", rom_pkt(0x02, struct.pack("<IIII", 4096, 4, 1024, 0)), 5),
         ("FLASH_BEGIN at 0x300000", rom_pkt(0x02, struct.pack("<IIII", 4096, 4, 1024, 0x300000)), 5),
         ("FLASH_BEGIN app w/o precheck", rom_pkt(0x02, struct.pack("<IIII", 0x60000, 384, 1024, 0x10000)), 6),
-        ("FLASH_DATA w/o session", rom_pkt(0x03, struct.pack("<IIII", 1024, 0, 0, 0) + b"\0" * 1024, 0xEF ^ 0), 8),
+        ("FLASH_DATA w/o session", rom_pkt(0x03, struct.pack("<IIII", 1024, 0, 0, 0) + b"\0" * 1024, 0xEF), 8),
         ("FLASH_END reboot", rom_pkt(0x04, struct.pack("<I", 0)), 10),
+        ("SPI_ATTACH non-default pins", rom_pkt(0x0D, struct.pack("<II", 1, 0)), 4),
     ]
     for name, pkt, want in cases:
         state, err, _ = px_job(dev, REQ_ROM_CMD, 0, pkt)
-        # With the straps still untouched the RP answers bad_straps (25) before the guard: also a refusal.
-        good = state == 3 and err in (want, 25)
-        print(("PASS " if good else "FAIL ") + f"{name}: {RESP_STATE[state]} err={PX_ERR.get(err, err)}")
+        good = state == 3 and err == want
+        print(("PASS " if good else "FAIL ") + f"{name}: {RESP_STATE[state]} err={PX_ERR.get(err, err)} (want {PX_ERR[want]})")
         ok = ok and good
+    ok = straps(dev, 0) and ok
     print("RESULT", "PASS" if ok else "FAIL")
     return ok
 
@@ -207,8 +223,9 @@ def main():
         dev.ctrl_transfer(OUT, REQ_SET_UI, 0, 0, bytes([phase, pct, text]))
         status(dev)
     elif cmd == "bad":
-        # expected stalls: unknown request, reserved proxy request, bad SET_UI length
-        for name, rt, req, data in (("unknown 0x7f", IN, 0x7F, 8), ("STRAPS 0x10", OUT, 0x10, b"\x00"),
+        # expected stalls (setup-stage refusals; a too-SHORT PRECHECK is accepted and fails via ROM_RESP instead)
+        for name, rt, req, data in (("unknown 0x7f", IN, 0x7F, 8), ("STRAPS with data", OUT, 0x10, b"\x00"), ("ROM_CMD len 0", OUT, 0x11, None),
+                                    ("PRECHECK len 1025", OUT, 0x13, b"x" * 1025), ("ROM_RESP as OUT", OUT, 0x12, b"\x00"),
                                     ("unknown 0x14", OUT, 0x14, b"\x00"), ("SET_UI len 2", OUT, REQ_SET_UI, b"\x00\x00")):
             try:
                 dev.ctrl_transfer(rt, req, 0, 0, data)
@@ -247,7 +264,8 @@ def main():
         state, err, _ = px_job(dev, REQ_PRECHECK, 0, blk)
         print(RESP_STATE[state], PX_ERR.get(err, err))
     elif cmd == "ident":
-        sys.exit(0 if ident(dev) else 1)
+        app = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == "--app" else None
+        sys.exit(0 if ident(dev, app) else 1)
     elif cmd == "refuse":
         sys.exit(0 if refuse(dev) else 1)
     elif cmd == "poll":

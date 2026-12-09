@@ -175,6 +175,7 @@ static void px_drain_rx(void) {
 }
 
 static void straps_apply(uint mode) {
+    pl_px_guard_on_reset(&s_guard); // the ESP32 is about to reset: no flash session survives
     if (mode == PL_PX_STRAPS_DOWNLOAD) {
         pin_assert(PL_BOARD_PIN_ESP_BOOT0);
         pin_assert(PL_BOARD_PIN_ESP_EN);

@@ -61,6 +61,36 @@ int main(void) {
     pl_slip_dec_feed(&d, 0xDB); pl_slip_dec_feed(&d, 0x01);
     CHECK(pl_slip_dec_feed(&d, 0xC0) == PL_SLIP_DEC_ERROR);
 
+    // Consecutive frames (ROM sends ~8 SYNC replies back to back): each feed
+    // after a FRAME starts fresh; nothing duplicates or concatenates.
+    {
+        uint8_t b2[16];
+        pl_slip_dec_t e; pl_slip_dec_init(&e, b2, sizeof b2);
+        const uint8_t seq[] = {0xC0, 1, 2, 0xC0, 0xC0, 3, 4, 0xC0, 0xC0, 9, 0xC0};
+        const uint8_t want[3][2] = {{1, 2}, {3, 4}, {9, 0}};
+        const size_t wl[3] = {2, 2, 1};
+        int frames = 0;
+        for (size_t i = 0; i < sizeof seq; i++) {
+            if (pl_slip_dec_feed(&e, seq[i]) == PL_SLIP_DEC_FRAME) {
+                CHECK(frames < 3 && e.len == wl[frames] && memcmp(b2, want[frames], wl[frames]) == 0);
+                frames++;
+            }
+        }
+        CHECK(frames == 3);
+        // Stale reply of another op, then the real one, single END between frames.
+        pl_slip_dec_init(&e, b2, sizeof b2);
+        const uint8_t seq2[] = {0xC0, 1, 2, 0xC0, 5, 6, 7, 0xC0};
+        frames = 0;
+        for (size_t i = 0; i < sizeof seq2; i++) {
+            if (pl_slip_dec_feed(&e, seq2[i]) == PL_SLIP_DEC_FRAME) {
+                if (frames == 0) CHECK(e.len == 2 && b2[0] == 1);
+                else CHECK(e.len == 3 && b2[0] == 5 && b2[2] == 7);
+                frames++;
+            }
+        }
+        CHECK(frames == 2);
+    }
+
     // Version baud token.
     CHECK(pl_version_baud_token("pl-ctrl 1.1.0 b3000000 sco1", 27) == 3000000);
     CHECK(pl_version_baud_token("b921600", 7) == 921600);
@@ -119,9 +149,20 @@ int main(void) {
     CHECK(chk(&g, PL_ROM_OP_READ_REG, z, 8, 0) == PL_PX_BAD_LENGTH);
     uint8_t att[8] = {0}; CHECK(chk(&g, PL_ROM_OP_SPI_ATTACH, att, 8, 0) == PL_PX_OK);
     att[0] = 1; CHECK(chk(&g, PL_ROM_OP_SPI_ATTACH, att, 8, 0) == PL_PX_BAD_ARG);
-    uint8_t sp[24] = {0}; w32(sp + 4, 0x400000);
+    uint8_t sp[24] = {0}; w32(sp + 4, 0x400000); w32(sp + 8, 0x10000); w32(sp + 12, 0x1000);
+    w32(sp + 16, 0x100); w32(sp + 20, 0xFFFF);
     CHECK(chk(&g, PL_ROM_OP_SPI_SET_PARAMS, sp, 24, 0) == PL_PX_OK);
+    w32(sp + 4, 0x1000000); CHECK(chk(&g, PL_ROM_OP_SPI_SET_PARAMS, sp, 24, 0) == PL_PX_OK);
     w32(sp + 4, 0x2000000); CHECK(chk(&g, PL_ROM_OP_SPI_SET_PARAMS, sp, 24, 0) == PL_PX_BAD_ARG);
+    w32(sp + 4, 0x400000);
+    for (int f = 0; f < 6; f += 1) { // every field other than total_size is pinned
+        if (f == 1) continue;
+        uint8_t keep[4]; memcpy(keep, sp + 4 * f, 4);
+        sp[4 * f] ^= 1;
+        CHECK(chk(&g, PL_ROM_OP_SPI_SET_PARAMS, sp, 24, 0) == PL_PX_BAD_ARG);
+        memcpy(sp + 4 * f, keep, 4);
+    }
+    CHECK(chk(&g, PL_ROM_OP_SPI_SET_PARAMS, sp, 24, 0) == PL_PX_OK);
     uint8_t md[16] = {0}; w32(md, 0x10000); w32(md + 4, 0x60000);
     CHECK(chk(&g, PL_ROM_OP_SPI_FLASH_MD5, md, 16, 0) == PL_PX_OK);
     w32(md + 4, 0xFFFFFFFF); CHECK(chk(&g, PL_ROM_OP_SPI_FLASH_MD5, md, 16, 0) == PL_PX_BAD_ARG);
@@ -185,6 +226,35 @@ int main(void) {
     CHECK(data(&g, 0, blk, 0) == PL_PX_OK); // pt region: no first-block rule
     CHECK(begin(&g, 1, 1, 1024, 0x2000) == PL_PX_REGION);
     CHECK(data(&g, 0, blk, 0) == PL_PX_NO_SESSION);
+
+    // A strap change (ESP32 reset) drops session and pending begin, keeps the precheck.
+    CHECK(begin(&g, 3072, 3, 1024, 0x8000) == PL_PX_OK);
+    pl_px_guard_on_reset(&g);
+    pl_px_guard_on_response(&g, PL_ROM_OP_FLASH_BEGIN, true); // late ROM answer must not resurrect it
+    CHECK(data(&g, 0, blk, 0) == PL_PX_NO_SESSION);
+    CHECK(begin(&g, 3072, 3, 1024, 0x8000) == PL_PX_OK);
+    pl_px_guard_on_response(&g, PL_ROM_OP_FLASH_BEGIN, true);
+    pl_px_guard_on_reset(&g);
+    CHECK(data(&g, 0, blk, 0) == PL_PX_NO_SESSION);
+    CHECK(g.precheck_ok);
+
+    // Region boundaries: exactly the maximum is accepted, one byte more is not.
+    CHECK(begin(&g, 0x7000, 28, 1024, 0x1000) == PL_PX_OK);
+    CHECK(begin(&g, 0x7001, 29, 1024, 0x1000) == PL_PX_REGION);
+    CHECK(begin(&g, 0x1000, 4, 1024, 0x8000) == PL_PX_OK);
+    CHECK(begin(&g, 0x1001, 5, 1024, 0x8000) == PL_PX_REGION);
+    CHECK(begin(&g, 0x100000, 1024, 1024, 0x10000) == PL_PX_OK);
+    CHECK(begin(&g, 0x100001, 1025, 1024, 0x10000) == PL_PX_REGION);
+
+    // A packet longer than the largest legal one is refused before parsing.
+    {
+        uint8_t big[PL_ROM_CMD_MAX + 1];
+        memset(big, 0, sizeof big);
+        big[1] = PL_ROM_OP_READ_REG;
+        const size_t dl = sizeof big - PL_ROM_HDR_LEN;
+        big[2] = (uint8_t)dl; big[3] = (uint8_t)(dl >> 8);
+        CHECK(pl_px_check_command(&g, big, sizeof big) == PL_PX_BAD_LENGTH);
+    }
 
     // FLASH_END: staying in the loader only.
     uint8_t fe[4]; w32(fe, 0); CHECK(chk(&g, PL_ROM_OP_FLASH_END, fe, 4, 0) == PL_PX_END_REBOOT_REFUSED);
