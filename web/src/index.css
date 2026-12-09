@@ -941,6 +941,9 @@ body {
   min-height: 40px;
   padding-inline: 0;
   font-size: 14px;
+  /* WCAG 1.4.1: the link sits in running text and is nearly the sentence colour, so it needs a non-colour cue at rest. */
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 @media (forced-colors: active) {
   .field-dongle,
