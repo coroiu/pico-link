@@ -807,3 +807,64 @@ byte `^ 4` on odd pixels of `bare_run666` fails the scene test and all three ora
 unit sweeps. `cargo test --workspace` 1395 passed (1394 + 1 new). Release builds of
 `pico_link_hw` and the default Pimoroni board configure and link; `check_dsp_not_in_flash` OK.
 After B2', Home is 21.5 ms; B1 (lift-aware kernel) remains.
+
+## 13. B1 ledger (bead `pico-link-92pw`, Ruby, 2026-12-09)
+
+Change: `resolve_run666` lost its lift branch and returns the pixels consumed (stops
+at the first lift key, not consuming it). New `#[inline(never)] lift_run666` takes
+one `[keep, ar, ag, ab]` row of a const `LIFT_TERMS` table and finishes the run for
+all classes (own key lifted, `KEY_FIELD`, UI), stopping at a different lift key;
+`resolve_run_mixed` loops the two. Used by `resolve666_fresh` and `resolve666`.
+Oracle, goldens (`compose666.txt`, unchanged), `rows666` seam untouched.
+
+**Disassembly (`PL_DEBUG_REMOTE=ON` Release `pico_link_hw` ELF, by symbol):**
+
+| Loop | Instr/px | Stack stores in loop | Stack loads/px | Gate |
+|---|---|---|---|---|
+| `lift_run666`, lift pixel | **43** (8 head + 35 body; was 76; predicted 33, gate 40) | **0** | 11 (gate 7) | instr and loads MISSED, stores met |
+| `resolve_run666`, bare pixel | **25** (was 31) | 0 | 3 (gate 4) | met (bonus: spills gone) |
+| `bare_run666` | 15, unchanged | 0 | 0 | met |
+
+Three reshapes tried at the desk (index loop with `as_chunks_mut`, steps as locals,
+iterator with `size_hint` for the count): the first put a store in the loop, the
+other two compiled to the same 43. LLVM holds ui/thr pointers, lift key, terms and
+steps on the stack; 13 registers cannot hold them. A lift-only hot loop with return
+on any other pixel would fit but ping-pongs on text over a lifted row; not tried.
+
+**Device (sacrificial `pico_link_hw`, section 5 protocol, compose median ms, two
+sessions each A/B, baseline = main 2b0b4443 PL_DEBUG_REMOTE=ON, 14-15 frames):**
+
+| Scene | Base 1 / 2 | B1 1 / 2 | Delta 1 / 2 | Gate | Predicted |
+|---|---|---|---|---|---|
+| menu | 25.11 / 25.05 | 23.71 / 23.82 | -1.40 / -1.23 | >= -1.0 ok | -2.4 |
+| Settings | 25.30 / 25.41 | 24.10 / 24.08 | -1.20 / -1.33 | >= -1.0 ok | -2.1 |
+| Headphones | 25.81 / 25.82 | 24.42 / 24.42 | -1.39 / -1.40 | >= -1.5 **missed by 0.1** | -3.1 |
+| Home | 21.72 / 21.83 | 21.35 / 21.37 | -0.37 / -0.46 | within +0.2 ok | 0 |
+
+Verdict: **not merge-ready by the letter of 10.5** (disassembly gate 43 > 40 and 11
+loads > 7; Headphones -1.40 against -1.5). Real, repeatable gain of 1.2-1.4 ms on
+list scenes and 0.4 ms on Home, about 55% of the predicted lift gain. The Home gain
+is the unpredicted bare-path bonus (25 vs 31 instr). Caveat: **render** also moved
+between the images (menu -0.7, Settings -1.7, Home -1.6 ms) with no render code
+changed, so code placement shifts timings by about 1 ms between images and the
+compose deltas carry that uncertainty. Captures: `tools/compose-bench/device/captures/92pw-base-{1,2}.log`,
+`92pw-b1-{1,2}.log` (note baseline compose is 25.0-25.8 here against 24.6-25.4 in
+section 11; same image family, different session). Two device rounds used (each an A/B pair).
+
+**Lift-heavy scene:** the confirm dialog is NOT reachable on the sacrificial board:
+the forget confirm needs a saved device and Headphones has none, so `NAV SELECT`,
+`NAV X` stays on Headphones (`t=` field of the `rb:` line). No lift-heavy baseline
+exists; Home-with-link (est. -5.4) and Confirm (est. -8.0) remain unmeasured.
+`measure.py` now starts with four `NAV BACK` so runs do not depend on the previous
+run's screen (a run started in Settings gave wrong scene labels).
+
+**Proof:** frozen oracle, 28-scene goldens (no golden touched), adversarial and
+sparse sweeps pass. Added `lift_spans_at_cell_edges_match_the_reference` (spans of one
+lift key, two different lift keys back to back, spans broken by bare and UI pixels,
+edges at cell edges +-2, widths 197/241/320, Field and Flat) and
+`lift_terms_table_matches_lift_terms`. Mutations all caught: lift term +1 level on
+green (all four oracle tests fail), UI-class pixel treated as lifted at index 15
+(all fail), blue +1 level at the last pixel of a 16 px run (3 of 4 oracle tests fail,
+the sparse test legitimately has no lift pixels). `cargo test --workspace` 1426
+passed (1424 + 2). `pico_link_hw` and Pimoroni Release builds link in fresh dirs;
+`check_dsp_not_in_flash` OK on both.
