@@ -2,8 +2,9 @@
 
 Bead `pico-link-ey4q`, 2026-12-09. Method: one change per experiment, baseline
 and variant measured the same way, pixel-identical unless stated, keep only
-measured repeatable gains. Status of every hypothesis is in the verdict table at
-the end; the sections give the experiment and the numbers.
+measured repeatable gains. Status of every hypothesis is in the verdict table
+(section 6); the sections give the experiment and the numbers. Device
+measurements are section 5, the recommendation section 7.
 
 ## 0. Instruments
 
@@ -117,8 +118,9 @@ the lift row, compile flags, and the 666 path.
   +5..8%. A per-row stack copy of the thresholds instead of the const table
   measured the same on the host (76.9 us).
 - **Verdict.** Proven on the instruction count, contradicted by host timing.
-  Kept as a device candidate (commit fcf427b); the device decides. Pixel
-  identical.
+  Kept as a device candidate (commit fcf427b). **Device (section 5): proven,
+  -4.2 to -4.8 ms per 320x240 frame (-13 to -15%), the largest single gain.**
+  The host was wrong in sign. Pixel identical.
 
 ### H2. Ground fill cell set-up: bounds checks and repeated edges (seed H2)
 
@@ -136,7 +138,9 @@ the lift row, compile flags, and the 666 path.
   frames -3.4..-6.0%, `lift216x160` -4.8% (the lift and 666 loops share
   `for_cells`).
 - **Verdict.** Proven, smaller than predicted (the cell loop still spills around
-  the call). Kept. Pixel identical.
+  the call). Kept. **Device: proven, -0.5 to -0.9 ms in place.** On the 666
+  path it cost +0.7 ms of compose until H9 replaced the loop it fed; at the tip
+  it is worth 0.6-0.8 ms there too (section 5.4). Pixel identical.
 
 H1 + H2 together: ground fill 29.8 -> 22.25 instr/px (**-25%**); device ground
 fill 15 -> ~11.2 ms est.
@@ -156,7 +160,8 @@ fill 15 -> ~11.2 ms est.
   **~23**, blended ~145 -> **~121**. Host against H2: `text_row60` 12.6 -> 7.4 us
   (-41%), `text_row100` -52%, `text_hero100` -75%, `text_meta60` -37%; full 565
   frames **-4.5..-11.1%**, 666 frames -0.6..-6.1%.
-- **Verdict.** Proven. Kept (fcd437f). Pixel identical.
+- **Verdict.** Proven. Kept (fcd437f). **Device: proven, -1.3 to -3.4 ms in
+  place, -1.0 to -3.5 ms of the keyed render.** Pixel identical.
 
 ### H5. `blend565` arithmetic: unsigned, no signed divides (seed H5)
 
@@ -170,7 +175,8 @@ fill 15 -> ~11.2 ms est.
 - **Measurement.** Thumb: blended glyph pixel ~121 -> **~90**. Host against H6:
   text kernels **-14..-19%**, `ink90_96x30` -14.3%, full frames **-2.3..-6.3%**
   (565 and 666).
-- **Verdict.** Proven. Kept (068741c). Pixel identical.
+- **Verdict.** Proven. Kept (068741c). **Device: proven, -0.5 to -1.8 ms in
+  place, -0.5 to -1.2 ms keyed.** Pixel identical.
 
 ### H3. Lift row as a run kernel (seed H1/H3, the lift path)
 
@@ -211,7 +217,9 @@ fill 15 -> ~11.2 ms est.
   accesses remain). Host against H5: `frame666` a_menu -3.1%, a_home -1.6%,
   a_confirm -3.8%; 565 frames unchanged.
 - **Verdict.** Proven on the count, at the edge of the noise floor on the host.
-  Kept as a device candidate (14ea965). Pixel identical.
+  Kept as a device candidate (14ea965). **Device: proven, -2.8 to -3.3 ms of
+  blit-time compose per 320x240 frame (-8 to -9%); no effect in place.** Pixel
+  identical.
 
 ## 3. Where the branch stands (host, cumulative against the baseline)
 
@@ -233,16 +241,7 @@ Device estimate from the instruction counts (not measured): ground fill 15 ->
 frame ~32 -> ~25 ms before streaming. The 25 ms stopping threshold is therefore
 within reach but **not shown**: it needs the device.
 
-## 4. Phase 2: what the device has to decide
-
-1. H1 (host says slower, count says 32% fewer instructions in the loop).
-2. The cumulative full-frame time against the 25 ms threshold.
-3. H9 on the 666 path (`pico_link_hw`'s own path).
-4. Not yet tried, device-only: H8 compile flags (`codegen-units = 1`, LTO,
-   `-C target-cpu=cortex-m33`: an A/B of two builds); H10 code placement (the
-   SRAM A/B of `isko.26` already said no); H11 composing band N+1 while DMA
-   sends band N; H12 the encoder factor (needs a radio; this board has no
-   antenna).
+## 4. Left out of the kernel loop, and why
 
 Not tried on the host and why:
 
@@ -260,25 +259,199 @@ Not tried on the host and why:
   lanes of `UADD16`/`SEL` without changing the precision, which would change
   pixels. Stable Rust has no intrinsics for them either. Not pursued.
 
-## 5. Verdict table (interim: phase 1 only)
+## 5. Phase 2: device measurements
 
-| # | Hypothesis | Evidence | Verdict | State |
+### 5.1 Instrument
+
+Board: sacrificial `pico_link_hw` (RP2350B, 150 MHz, flash at 75 MHz, 320x240,
+no panel, no antenna, Bluetooth up and idle, no audio streaming). The SPI blit
+runs as on a fitted board.
+
+Measurement patch: scratch branch `bd-pico-link-ey4q-measure` (never merged;
+84e216a plus the patch, scripts and filtered captures in
+`tools/compose-bench/device/`). It adds:
+
+- one `rb:` console line per rendered frame: `pl_ui_render_ex` time, damage
+  rows, the summed `pl_ui_compose_rows666` time and 666 blit time of the frame,
+  whole blit time, idle tier, screen title;
+- `RBENCH n` on the debug console: the next n loop iterations call
+  `App::mark_dirty` first, the same full repaint the host `compose_bench` times;
+- `-DPL_MEASURE_FORCE_565=ON`: `PL_BOARD_LCD_ART666` forced to 0, so the same
+  board times the in-place 565 path at 320x240.
+
+A variant build is the scratch branch with `core/` checked out from the product
+commit. Procedure per build: remote BOOTSEL, flash, 6 s, then five scenes
+driven over the debug console with `RBENCH 15` on each: Home after boot, the
+menu (`NAV Y`), Settings (menu, down, down, select), Headphones (Home, select),
+Home again. 15 full repaints per scene, median and min..max.
+
+Checks on the instrument:
+
+- Every frame used reports 240 damage rows, tier Active, and (666 builds) 240
+  composed rows. No zero readings.
+- Real transitions (the `NAV` frames, not forced) repaint 240 rows and take the
+  same time as the forced frames of that screen (tip, 666: menu 14.81 and 15.04
+  against 14.94 ms; Settings 22.29 against 22.28 ms).
+- **Noise floor: a repeated flash of the same build agrees within 0.10 ms** on
+  27 of 28 scene medians, worst 0.16 ms (base, H6, H5 in 565 mode; base and tip
+  in 666 mode, render and compose; the first scene excluded). Within a run the
+  15 frames span 0.3-0.7 ms. A device delta under 0.2 ms is treated as no
+  change.
+- The first scene (Home a few seconds after boot) is bimodal by up to 2.4 ms
+  between runs of the same build, and one frame about 3 s after boot takes
+  ~80 ms in every build (probably the Mac's now-playing helper delivering a
+  track; not investigated). That
+  scene is left out of the tables; Home again, at the end, is stable.
+- The console drops whole lines now and then (four of 21 captures lost one or
+  two of a scene's 15 lines). Frames are grouped by sequence number, so a lost
+  line shortens a sample and does not move a median.
+
+### 5.2 In-place 565 path at 320x240 (forced, as the Pimoroni board composes)
+
+`pl_ui_render_ex`, ms, median of 15 (second flash in brackets where repeated).
+The blit is 18.02 ms in every build.
+
+| Build (cumulative) | menu | Settings | Headphones | Home |
 |---|---|---|---|---|
-| H1 | Ground kernel reloads and masks | thumb 22 -> 15 instr/px; host +10.9% | Proven on count, host contradicts | Kept, device decides |
-| H2 | Ground cell set-up, bounds checks | thumb 144 -> 116 per cell; host -8.4% | Proven | Kept |
-| H6 | Glyph row blit | thumb opaque ~145 -> ~23; host frames -4.5..-11% | Proven | Kept |
-| H5 | `blend565` unsigned | thumb blended ~121 -> ~90; host frames -2.3..-6.3% | Proven | Kept |
-| H3 | Lift run kernel | thumb 54 -> 49; host +2.6% | Refuted | Reverted |
-| H6b | Glyph byte-pair skip | host frames +0.4..+2.2% | Refuted | Reverted |
-| H9 | 666 bare-field run kernel | thumb 42 -> 33; host -1.6..-3.8% | Proven on count, marginal on host | Kept, device decides |
-| seed H4 | Skip the key test on solid rows | none on 565 (in place has no keys); folded into H9 for 666 | - | - |
-| seed H7 | Damage narrowing | not tried | Needs design | `pico-link-pafr` |
-| seed H8 | Compile flags | not tried | Device A/B | Phase 2 |
-| seed H9 | DSP extension | analysis only | Not feasible pixel-identically | Closed |
-| seed H10 | Code placement | `isko.26` A/B: no gain | Already refuted | Closed |
-| seed H11 | Compose/blit pipeline | not tried | Architecture | `pico-link-pafr` |
-| seed H12 | Encoder factor | not tried | Out of scope here | - |
+| base 84e216a | 31.01 (31.04) | 35.68 (35.69) | 31.53 (31.48) | 32.66 (32.67) |
+| + H1 fcf427b | 26.41 | 31.18 | 26.75 | 28.48 |
+| + H2 e62d8f3 | 25.67 | 30.65 | 25.90 | 27.83 |
+| + H6 fcd437f | 24.39 (24.44) | 28.50 (28.49) | 24.52 (24.53) | 24.38 (24.42) |
+| + H5 068741c | 23.75 (23.79) | 26.69 (26.67) | 23.99 (24.05) | 22.86 (22.87) |
+| + H9 14ea965 (tip) | 23.85 | 26.68 | 24.14 | 23.02 |
+| tip without H2 | 24.77 | 27.57 | 25.17 | 23.78 |
+| tip, `codegen-units = 1` + fat LTO | 24.52 | 27.48 | 24.91 | 23.30 |
 
-Seven tried of the twelve the stopping rule allows; no run of three without
-gain; the 25 ms threshold is not yet measurable. Phase 1 stops here for the
-board.
+| Step | menu | Settings | Headphones | Home |
+|---|---|---|---|---|
+| H1 | -4.60 | -4.50 | -4.78 | -4.18 |
+| H2 | -0.74 | -0.53 | -0.85 | -0.65 |
+| H6 | -1.28 | -2.15 | -1.38 | -3.45 |
+| H5 | -0.64 | -1.81 | -0.53 | -1.52 |
+| H9 | +0.10 | -0.01 | +0.15 | +0.16 |
+| **Tip against base** | **-7.2 (-23%)** | **-9.0 (-25%)** | **-7.4 (-23%)** | **-9.6 (-30%)** |
+
+H1's 4.2-4.8 ms over 76,800 pixels is 8-9 cycles a pixel for 7 instructions
+removed: the count predicted it and the host timing had the sign wrong.
+
+### 5.3 The board's own path: keyed render, 666 compose at blit time
+
+Median of 15, ms. `render` is `pl_ui_render_ex`; `compose` is the summed
+`pl_ui_compose_rows666` of the frame's 240 rows; the blit ends 1.1-1.2 ms after
+the compose in every build (the SPI DMA already overlaps it), so render +
+compose + 1.1 is the frame.
+
+| Build (cumulative) | menu r / c | Settings r / c | Headphones r / c | Home r / c |
+|---|---|---|---|---|
+| base 84e216a | 16.59 / 36.62 | 26.10 / 35.67 | 16.46 / 37.07 | 22.66 / 33.93 |
+| base, second flash | 16.65 / 36.60 | 26.04 / 35.64 | 16.56 / 37.08 | 22.64 / 33.87 |
+| + H1 | 16.79 / 36.82 | 26.56 / 35.86 | 16.64 / 37.31 | 22.95 / 34.00 |
+| + H2 | 16.64 / 37.47 | 26.14 / 36.44 | 16.50 / 37.88 | 22.45 / 34.70 |
+| + H6 | 15.62 / 37.80 | 23.86 / 36.78 | 15.43 / 38.24 | 19.00 / 35.05 |
+| + H5 | 14.98 / 37.80 | 22.63 / 36.72 | 14.90 / 38.19 | 17.99 / 34.98 |
+| + H9 (tip) | 14.97 / 34.59 | 22.27 / 33.89 | 14.77 / 35.16 | 17.69 / 31.65 |
+| tip, second flash | 14.94 / 34.61 | 22.28 / 33.90 | 14.85 / 35.06 | 17.53 / 31.66 |
+| tip without H2 | 15.06 / 35.17 | 22.29 / 34.55 | 14.86 / 35.91 | 17.64 / 32.33 |
+| tip, `codegen-units = 1` + fat LTO | 16.18 / 36.09 | 23.60 / 35.39 | 16.21 / 36.71 | 18.52 / 33.13 |
+
+Whole frame (render + blit), base to tip: menu 54.3 -> 50.7 ms (-7%), Settings
+62.9 -> 57.3 (-9%), Headphones 54.7 -> 51.0 (-7%), Home 57.7 -> 50.4 (-13%).
+
+- H9: compose -2.8 to -3.3 ms against the build before it.
+- H1 alone: +0.1 to +0.5 ms of render and +0.1 to +0.2 ms of compose on this
+  path, which does not run `fill_run`. Small, at or above the noise floor, and
+  unexplained (code placement is a guess, not tested). Outweighed about 10 to 1
+  by its in-place gain, and H9 uses its threshold table.
+- 76,800 pixels composed in 31.7-35.2 ms is 62-69 cycles a pixel, more than the
+  keyed render itself. The wire needs 24.6 ms for the same rows at 75 MHz, so
+  the blit is compose-bound by 7-11 ms.
+
+### 5.4 H2 across both paths
+
+In the cumulative ladder H2 made the 666 compose 0.6-0.8 ms slower (its
+`for_cells` then fed the old inlined `resolve666` loop). With H9 in, the
+question is whether H2 still costs there: the tip without H2 is 0.6-0.8 ms
+slower in compose and 0.8-1.0 ms slower in place. H2 is a gain on both paths at
+the tip.
+
+### 5.5 H8: compile flags (seed H8)
+
+- **Statement.** `codegen-units = 1` and fat LTO let LLVM inline across the
+  crates and place the hot loops better.
+- **Prediction.** -3% on both paths.
+- **Experiment.** The tip with both set in `[profile.release]`; A/B against the
+  tip. (`opt-level = 3` for the core crate is already in.)
+- **Measurement.** In place +0.3 to +0.8 ms; keyed render +0.8 to +1.4 ms;
+  666 compose +1.5 ms. The image is 10% smaller.
+- **Verdict.** Refuted: slower on every frame type. Not committed. The two
+  flags were not separated.
+
+### 5.6 The 25 ms threshold
+
+In place at 320x240 the tip measures 23.0-24.1 ms on three scenes and 26.7 ms
+on Settings. The threshold was set on the 240x240 Pimoroni frame (57,600
+pixels against 76,800); that board was not available, so its figure is an
+estimate: 17-20 ms by pixel count from these numbers. The custom board's own
+frame is 50-57 ms and is not a kernel problem any more (section 7).
+
+## 6. Verdict table
+
+Device figures are per 320x240 full frame on `pico_link_hw`, noise floor 0.1 ms.
+
+| # | Hypothesis | Host / count | Device | Verdict | State |
+|---|---|---|---|---|---|
+| H1 | Ground kernel reloads and masks | thumb 22 -> 15 instr/px; host +10.9% | in place -4.2 to -4.8 ms (-13 to -15%); 666 path +0.4 to +0.7 ms | **Proven** | Kept (fcf427b) |
+| H2 | Ground cell set-up, bounds checks | thumb 144 -> 116 per cell; host -8.4% | in place -0.5 to -0.9 ms; at the tip also -0.6 to -0.8 ms of 666 compose | **Proven** | Kept (e62d8f3) |
+| H6 | Glyph row blit | host frames -4.5..-11% | in place -1.3 to -3.4 ms; keyed render -1.0 to -3.5 ms | **Proven** | Kept (fcd437f) |
+| H5 | `blend565` unsigned | host frames -2.3..-6.3% | in place -0.5 to -1.8 ms; keyed render -0.5 to -1.2 ms | **Proven** | Kept (068741c) |
+| H9 | 666 bare-field run kernel | thumb 42 -> 33; host -1.6..-3.8% | 666 compose -2.8 to -3.3 ms (-8 to -9%); in place no change | **Proven** | Kept (14ea965) |
+| H3 | Lift run kernel | thumb 54 -> 49; host +2.6% | not built | Refuted (host) | Reverted |
+| H6b | Glyph byte-pair skip | host frames +0.4..+2.2% | not built | Refuted (host) | Reverted |
+| H8 | `codegen-units = 1` + fat LTO | - | +0.3 to +1.5 ms on every path | **Refuted** | Not committed |
+| seed H4 | Skip the key test on solid rows | folded into H9 | - | - | - |
+| seed H7 | Damage narrowing | not tried | every transition repaints 240 rows | Needs design | `pico-link-pafr` |
+| seed H9 | DSP extension | analysis only | - | Not feasible pixel-identically | Closed |
+| seed H10 | Code placement | `isko.26` A/B: no gain | - | Already refuted | Closed |
+| seed H11 | Compose/blit pipeline | not tried | blit already overlaps compose; compose-bound | Architecture | `pico-link-pafr` |
+| seed H12 | Encoder factor | not tried | no antenna on this board | Out of scope | - |
+
+Eight hypotheses tried of the twelve allowed; five proven on the device, three
+refuted. H3 and H6b were refuted on host timing alone, and H1 shows host timing
+can have the wrong sign for a per-pixel kernel: they are not proven useless on
+the device, only not pursued.
+
+## 7. Recommendation
+
+**Merge `bd-pico-link-ey4q` as it stands** (H1, H2, H6, H5, H9, the host
+harness and this ledger). Every commit is pixel-identical (`cargo test
+--workspace`: 1385 passed, 0 failed) and each has a device gain above the noise
+floor. Full repaint on the device, tip against 84e216a:
+
+- in place (Pimoroni path, measured at 320x240): 31-36 ms -> 23-27 ms, -23 to
+  -30%;
+- custom board: render 16.5-26 -> 15-22 ms, blit-time compose 34-37 -> 32-35 ms,
+  whole frame 54-63 -> 50-57 ms, -7 to -13%.
+
+Not measured: the Pimoroni board itself (its 240x240 figure is scaled), and
+anything under LDAC streaming (no antenna here).
+
+**The kernel loop stops here.** What is left is not in the per-pixel
+instruction counts of the paint kernels; for `pico-link-pafr`, in order of the
+time each owns on the custom board:
+
+1. **Single-pass `rows666`** (31.7-35.2 ms a frame, 62-69 cycles a pixel, the
+   largest block on the board). Every pixel is expanded and the key pixels are
+   then resolved over it; composing ground pixels directly would drop the
+   expand for most of the frame. The target is the wire: below 24.6 ms the blit
+   stops being compose-bound.
+2. **Damage narrowing.** Every screen change measured here repaints and
+   composes all 240 rows (50-57 ms); a transition that keeps the title bar or
+   the ground pays for pixels that do not change.
+3. **Compose/blit pipelining.** Inside the blit the DMA already overlaps the
+   compose (blit = compose + 1.1 ms). What is serial is the render before it:
+   15-22 ms in which the panel receives nothing. Rendering band N+1 while band
+   N composes and sends is the remaining overlap.
+4. **Clear-and-lift** (follows H3): a lifted pixel still computes the ground
+   twice, ~22 of 76 instructions; Home's card is ~24k pixels.
+5. **Lost console lines** are an instrument limit to keep in mind for any later
+   device timing: group by sequence number, never by line count.
