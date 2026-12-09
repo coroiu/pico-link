@@ -321,6 +321,22 @@ static void noted_codecs_held_per_device(void) {
     s_noted_next = 0;
 }
 
+// pico-link-1ohg: forgetting a device drops its noted codec set; a re-pair
+// without a fresh note must not inherit it.
+static void forget_clears_noted_codecs(void) {
+    pl_persist_init();
+    uint8_t a[6] = {0xc1, 2, 3, 4, 5, 6};
+    pl_persist_note_codecs(a, 0x1e);
+    (void)pl_persist_save_device_now(a, true);
+    assert(pl_persist_forget_device(a));
+    (void)pl_persist_save_device_now(a, true);
+    uint8_t pin = 0, codecs = 0xff;
+    pl_persist_get_codec_prefs(a, &pin, &codecs);
+    assert(codecs == 0);
+    memset(s_noted, 0, sizeof(s_noted));
+    s_noted_next = 0;
+}
+
 // pico-link-7n79: two slots holding one address merge into the earlier slot on
 // load; the newer record's fields win, the older fills unset ones.
 static void put_dev(uint8_t slot, const uint8_t addr[6], uint8_t codec, uint8_t q, uint16_t preset, uint8_t flags, uint32_t mru, const char *name) {
@@ -392,6 +408,7 @@ int main(void) {
     run("now playing settings survive reboot", np_settings_survive_reboot);
     run("codec_choice_survives_reboot", codec_choice_survives_reboot);
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
+    run("forget_clears_noted_codecs", forget_clears_noted_codecs);
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
     return 0;
 }
