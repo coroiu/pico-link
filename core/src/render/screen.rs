@@ -22,12 +22,13 @@ use crate::panel::Button;
 use crate::platform::Instant;
 
 #[cfg(test)]
-use super::backdrop::{Backdrop, Resolve};
-use super::backdrop::Compositor;
+use super::backdrop::Backdrop;
+use super::backdrop::{Compositor, Resolve};
 use super::canvas::Canvas;
 use super::chrome::ChromeLayout;
 use super::ctx::RenderCtx;
 use super::damage::Damage;
+use super::finality::{FrameOpen, RowSink};
 use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintPlan;
 use super::rail::{draw_rail, rail_paint_plan, ButtonLabel, ButtonLabels};
@@ -438,6 +439,7 @@ impl Screen {
         ctx: &RenderCtx,
         force_full_damage: bool,
         compositor: &Compositor<'_>,
+        sink: &mut dyn RowSink,
         target: &mut FrameBuffer565,
     ) -> Result<Damage, Infallible> {
         let contribution = self.chrome_contribution(ctx);
@@ -527,28 +529,87 @@ impl Screen {
         }
 
         // --- Step 6: clip to the bands and clear them to the ground. ---
-        let target = &mut Canvas::banded(target, compositor, &damage);
+        sink.open(&FrameOpen { damage: &damage });
+        // Early release only where the compositor reads released rows (666);
+        // elsewhere the frame is final only at its end (the caller releases).
+        let early = compositor.resolve == Resolve::Keys;
+        let target = &mut Canvas::banded(target, compositor, &damage).with_sink(sink);
         for &band in damage.rects() {
             target.clear(band);
         }
 
-        // --- Step 7: redraw every chrome region/widget that intersects a
-        // band (a SKIP when it doesn't). Title bar first. ---
-        if target.needs(chrome.title) {
-            match &toast {
-                Some(t) => draw_toast(target, chrome.title, t, bar.mic_live),
-                None => draw_status_bar(target, chrome.title, &bar),
+        // --- Step 7: chrome first, then the widgets, so rows above the widgets
+        // are final before they start (row finality). The rail overlaps no
+        // pixel of the strip (the strip covers rows 0..24 and paints last of
+        // the two), and the toast, painted in the strip step, is final at 24. ---
+        #[cfg(test)]
+        let order = super::finality::probe::order();
+        #[cfg(not(test))]
+        let order = ();
+        let strip = |target: &mut Canvas<'_>| {
+            if target.needs(chrome.title) {
+                match &toast {
+                    Some(t) => draw_toast(target, chrome.title, t, bar.mic_live),
+                    None => draw_status_bar(target, chrome.title, &bar),
+                }
             }
+        };
+        let rail = |target: &mut Canvas<'_>| {
+            if chrome.rail.size.width > 0 && target.needs(chrome.rail) {
+                draw_rail(chrome.rail, chrome.orientation, &labels, target);
+            }
+        };
+        let strip_bottom = chrome.title.bottom_right().map_or(0, |p| p.y + 1);
+        let release_strip = |target: &mut Canvas<'_>| {
+            if early {
+                target.release(strip_bottom);
+            }
+        };
+        #[cfg(test)]
+        {
+            use super::finality::probe::Order;
+            match order {
+                Order::Old => {
+                    strip(target);
+                    for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
+                        if target.needs(area) {
+                            widget.render(area, ctx, target)?;
+                        }
+                    }
+                    rail(target);
+                    return Ok(damage);
+                }
+                Order::StripAfterRelease => {
+                    rail(target);
+                    release_strip(target);
+                    strip(target);
+                }
+                Order::ReleaseTooEarly => {
+                    release_strip(target);
+                    rail(target);
+                    strip(target);
+                }
+                Order::New => {
+                    rail(target);
+                    strip(target);
+                    release_strip(target);
+                }
+            }
+        }
+        #[cfg(not(test))]
+        {
+            let () = order;
+            rail(target);
+            strip(target);
+            release_strip(target);
         }
 
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
             if target.needs(area) {
-                widget.render(area, ctx, target)?;
+                // The framework owns the area clip: a widget that draws
+                // outside its area is clipped here, not trusted.
+                target.with_clip(area, |target| widget.render(area, ctx, target))?;
             }
-        }
-
-        if chrome.rail.size.width > 0 && target.needs(chrome.rail) {
-            draw_rail(chrome.rail, chrome.orientation, &labels, target);
         }
 
         Ok(damage)
@@ -566,7 +627,7 @@ impl Screen {
     ) -> Result<Damage, Infallible> {
         let backdrop = Backdrop::flat(theme::BACKGROUND);
         let compositor = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
-        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &compositor, target)
+        self.render_over(chrome, Trail { can_go_back, parent_title: None }, ctx, force_full_damage, &compositor, &mut super::finality::NullSink, target)
     }
 }
 

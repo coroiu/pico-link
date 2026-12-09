@@ -20,6 +20,7 @@ use embedded_graphics::Pixel;
 
 use super::backdrop::{unkey, Backdrop, Compositor, Ground, Resolve, KEY_FIELD};
 use super::damage::Damage;
+use super::finality::RowSink;
 use super::framebuffer::FrameBuffer565;
 use super::theme;
 
@@ -29,6 +30,10 @@ pub struct Canvas<'a> {
     /// Always inside the framebuffer.
     pub(super) clip: Damage,
     pub(super) comp: &'a Compositor<'a>,
+    /// Receives [`Self::release`]; absent: releases only raise the floor.
+    sink: Option<&'a mut dyn RowSink>,
+    /// Rows above this are final: outside the clip whatever `with_clip` does.
+    floor: i32,
 }
 
 impl<'a> Canvas<'a> {
@@ -36,7 +41,7 @@ impl<'a> Canvas<'a> {
     #[must_use]
     pub fn new(fb: &'a mut FrameBuffer565, comp: &'a Compositor<'a>) -> Self {
         let clip = Rectangle::new(Point::zero(), Size::new(fb.width(), fb.height())).into();
-        Self { fb, clip, comp }
+        Self { fb, clip, comp, sink: None, floor: 0 }
     }
 
     /// A canvas clipped to `bands`.
@@ -45,6 +50,48 @@ impl<'a> Canvas<'a> {
         let mut canvas = Self::new(fb, comp);
         canvas.clip = bands.clipped(canvas.clip.bounding());
         canvas
+    }
+
+    /// Delivers [`Self::release`] to `sink`.
+    #[must_use]
+    pub fn with_sink(mut self, sink: &'a mut dyn RowSink) -> Self {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// Declares rows `0..y` final: publishes the watermark to the sink and
+    /// raises a floor so no later write can land above `y`. Clamped to
+    /// `[floor, height]`, so it is monotone by construction; a call that
+    /// does not advance the floor does nothing.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to 0..=height, a u32 panel height
+    pub fn release(&mut self, y: i32) {
+        let height = self.fb.height() as i32;
+        let y = y.clamp(self.floor, height);
+        if y == self.floor {
+            return;
+        }
+        #[cfg(test)]
+        let enforce = super::finality::probe::enforce();
+        #[cfg(not(test))]
+        let enforce = true;
+        if enforce {
+            self.floor = y;
+            self.clip = self.clip.clipped(self.above_floor());
+        }
+        #[cfg(test)]
+        {
+            let w = self.fb.width() as usize;
+            super::finality::probe::watch_release(self.fb.as_raw_u16(), w, y as usize);
+        }
+        if let Some(sink) = self.sink.as_deref_mut() {
+            sink.release(y as u16);
+        }
+    }
+
+    /// Everything at or below the floor.
+    fn above_floor(&self) -> Rectangle {
+        let (w, h) = (self.fb.width(), self.fb.height());
+        Rectangle::new(Point::new(0, self.floor), Size::new(w, h.saturating_sub(self.floor as u32)))
     }
 
     /// Whether any pixel of `r` is inside the clip. A widget asks this to
@@ -101,7 +148,8 @@ impl<'a> Canvas<'a> {
         let outer = self.clip;
         self.clip = outer.clipped(r);
         let result = f(self);
-        self.clip = outer;
+        // Restore the outer clip, but never below the floor raised meanwhile.
+        self.clip = if self.floor > 0 { outer.clipped(self.above_floor()) } else { outer };
         result
     }
 }

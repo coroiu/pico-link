@@ -989,3 +989,228 @@ fn album_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
         assert!(seen.contains(&phase), "the script never painted {phase:?}");
     }
 }
+
+// ---- Row finality (F3a, bead pico-link-cdej): tests A, B, D, E, F of
+// .planning/design/2026-12-10-row-finality.md section 5.
+
+mod finality {
+    use super::*;
+    use crate::render::finality::{probe, FrameOpen, RowSink};
+    use alloc::rc::Rc;
+    use core::cell::RefCell;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Ev {
+        Open(usize),
+        Release(u16),
+    }
+
+    struct Rec(Rc<RefCell<Vec<Ev>>>);
+    impl RowSink for Rec {
+        fn open(&mut self, frame: &FrameOpen<'_>) {
+            self.0.borrow_mut().push(Ev::Open(frame.damage.rects().len()));
+        }
+        fn release(&mut self, y: u16) {
+            self.0.borrow_mut().push(Ev::Release(y));
+        }
+    }
+
+    struct Frame {
+        name: String,
+        fb: Vec<u16>,
+        events: Vec<Ev>,
+        violations: Vec<(usize, usize)>,
+        damaged: bool,
+        keys: bool,
+        height: u16,
+        top_rows: u32,
+    }
+
+    /// Renders one frame of `app` with a recording sink and the watch armed.
+    fn frame(out: &mut Vec<Frame>, name: String, app: &mut App, keys: bool) {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        app.set_row_sink(Some(alloc::boxed::Box::new(Rec(log.clone()))));
+        probe::watch_reset();
+        let damage = app.render().damage;
+        let events = log.borrow().clone();
+        out.push(Frame {
+            name,
+            fb: app.framebuffer_raw().to_vec(),
+            events,
+            violations: probe::violations(),
+            damaged: !damage.rects().is_empty(),
+            keys,
+            height: app.framebuffer.height() as u16,
+            top_rows: damage.bounding().size.height,
+        });
+    }
+
+    /// Every navigator scene of the golden set (the freshness table, both
+    /// panel modes, scripted steps) and every toast phase on three pages,
+    /// both widths, both grounds, both panel modes.
+    #[allow(clippy::cast_possible_truncation)] // panel coordinates
+    fn run_all() -> Vec<Frame> {
+        let mut out = Vec::new();
+        let steps = [NavIntent::Down, NavIntent::Down, NavIntent::JumpBy(4), NavIntent::Up, NavIntent::JumpBy(-20), NavIntent::Right];
+        for (case, build, _) in freshness_cases() {
+            for art666 in [false, true] {
+                let mut app = over_field(build, art666);
+                let mut now = 2;
+                for (index, intent) in core::iter::once(None).chain(steps.iter().copied().map(Some)).enumerate() {
+                    if let Some(intent) = intent {
+                        app.handle_input(vec![intent]);
+                    }
+                    now += 120_000;
+                    app.tick(now);
+                    frame(&mut out, format!("{case} art666 {art666} step {index}"), &mut app, art666);
+                    // A full repaint of the same state.
+                    app.mark_dirty();
+                    frame(&mut out, format!("{case} art666 {art666} step {index} full"), &mut app, art666);
+                }
+            }
+        }
+        for page in [Page::Devices, Page::Menu, Page::Settings] {
+            for width in [240, 320] {
+                for field in [true, false] {
+                    for art666 in [false, true] {
+                        let mut app = toast_app_on(page, width, field, art666);
+                        app.on_volume_changed(64, false, VolumeSource::Host);
+                        app.tick(1_000);
+                        frame(&mut out, format!("toast {page:?} {width} {field} {art666} first"), &mut app, art666);
+                        for (index, &(ms, beat)) in toast_script().iter().enumerate() {
+                            app.tick(ms * 1000);
+                            apply_beat(&mut app, beat, true);
+                            frame(&mut out, format!("toast {page:?} {width} {field} {art666} beat {index}"), &mut app, art666);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Runs `run_all` in a paint order and floor mode, then restores defaults.
+    fn run_with(order: probe::Order, enforce: bool) -> Vec<Frame> {
+        probe::set_order(order);
+        probe::ENFORCE.with(|c| c.set(enforce));
+        let frames = run_all();
+        probe::set_order(probe::Order::New);
+        probe::ENFORCE.with(|c| c.set(true));
+        frames
+    }
+
+    fn assert_same_pixels(a: &[Frame], b: &[Frame], what: &str) {
+        assert_eq!(a.len(), b.len());
+        assert!(a.len() > 200, "{what}: only {} frames ran", a.len());
+        for (x, y) in a.iter().zip(b) {
+            let first = x.fb.iter().zip(&y.fb).position(|(p, q)| p != q);
+            assert!(first.is_none(), "{what}: {}: first differing pixel index {:?} (x {}, y {})", x.name, first, first.map_or(0, |i| i % 240), first.map_or(0, |i| i / 240));
+        }
+    }
+
+    // Test A: releases honoured vs ignored, and new order vs old order.
+    #[test]
+    fn a_floor_that_is_honoured_changes_no_pixel() {
+        let honoured = run_with(probe::Order::New, true);
+        let ignored = run_with(probe::Order::New, false);
+        assert_same_pixels(&honoured, &ignored, "honoured vs ignored");
+    }
+
+    #[test]
+    fn the_new_paint_order_is_byte_identical_to_the_old_one() {
+        let new = run_with(probe::Order::New, true);
+        let old = run_with(probe::Order::Old, true);
+        assert_same_pixels(&new, &old, "new order vs old order");
+    }
+
+    // Test B: nothing below a watermark is ever written, with the floor off
+    // so a violation would land rather than be dropped.
+    #[test]
+    fn no_pixel_is_written_below_a_watermark() {
+        let frames = run_with(probe::Order::New, false);
+        let early = frames.iter().filter(|f| f.events.iter().any(|e| matches!(e, Ev::Release(y) if *y < f.height))).count();
+        assert!(early > 40, "only {early} frames released early: the watch checked nothing");
+        for f in &frames {
+            assert!(f.violations.is_empty(), "{}: a row changed below watermark: {:?}", f.name, f.violations);
+        }
+    }
+
+    // Test D: the protocol.
+    #[test]
+    fn the_release_protocol_holds_on_every_frame() {
+        let frames = run_with(probe::Order::New, true);
+        let (mut with_damage, mut early) = (0, 0);
+        for f in &frames {
+            if !f.damaged {
+                assert!(f.events.is_empty(), "{}: events on a frame with no damage: {:?}", f.name, f.events);
+                continue;
+            }
+            with_damage += 1;
+            assert!(matches!(f.events.first(), Some(Ev::Open(n)) if *n >= 1), "{}: open first: {:?}", f.name, f.events);
+            assert_eq!(f.events.iter().filter(|e| matches!(e, Ev::Open(_))).count(), 1, "{}: open once", f.name);
+            let releases: Vec<u16> = f.events.iter().filter_map(|e| if let Ev::Release(y) = e { Some(*y) } else { None }).collect();
+            assert!(releases.windows(2).all(|w| w[0] <= w[1]), "{}: not monotone: {releases:?}", f.name);
+            assert_eq!(releases.last(), Some(&f.height), "{}: last release is the height: {releases:?}", f.name);
+            assert_eq!(releases.iter().filter(|&&y| y == f.height).count(), 1, "{}: nothing after the close: {releases:?}", f.name);
+            let early_here = releases.len() > 1;
+            if early_here {
+                early += 1;
+                assert!(f.keys, "{}: an early release on a 565 panel", f.name);
+                assert_eq!(releases[0], 24, "{}: the early release is the strip", f.name);
+            } else {
+                assert!(!f.keys || f.top_rows == 0 || releases == [f.height], "{}: {releases:?}", f.name);
+            }
+        }
+        assert!(with_damage > 200 && early > 40, "{with_damage} frames with damage, {early} early: the run proved nothing");
+    }
+
+    #[test]
+    fn album_frames_release_only_at_the_end() {
+        for look in [Look::Cover, Look::Split, Look::Text] {
+            for art666 in [false, true] {
+                let mut app = album_app(240, look, false, true, art666);
+                let mut out = Vec::new();
+                app.tick(1_000);
+                frame(&mut out, format!("{look:?}"), &mut app, art666);
+                let f = &out[0];
+                assert!(f.damaged);
+                assert_eq!(f.events, [Ev::Open(1), Ev::Release(240)], "{look:?} art666 {art666}");
+            }
+        }
+    }
+
+    // Test E: moving the strip after release(24) fails B (floor off) and A
+    // (floor on: the strip is dropped); releasing before the rail does too.
+    #[test]
+    fn swapping_the_strip_after_the_release_is_caught() {
+        for order in [probe::Order::StripAfterRelease, probe::Order::ReleaseTooEarly] {
+            let good = run_with(probe::Order::New, true);
+            let enforced = run_with(order, true);
+            let dropped = good.iter().zip(&enforced).filter(|(g, m)| g.fb != m.fb).count();
+            assert!(dropped > 40, "{order:?}: the floor dropped the late strip in only {dropped} frames");
+            let recorded = run_with(order, false);
+            let bad = recorded.iter().filter(|f| !f.violations.is_empty()).count();
+            assert!(bad > 40, "{order:?}: the watch saw a write below the watermark in only {bad} frames");
+        }
+    }
+
+    // Test F: watermarks advance in the expected steps for a full frame.
+    #[test]
+    fn full_home_menu_and_list_frames_release_the_strip_then_the_frame() {
+        for (case, build) in [("home", (|| App::new(240, 240)) as fn() -> App), ("menu", || {
+            let mut app = App::new(240, 240);
+            app.handle_input(vec![NavIntent::ShortcutY]);
+            app
+        }), ("list", || {
+            let mut app = App::new(240, 240);
+            open_devices(&mut app);
+            app
+        })] {
+            let mut app = over_field(build, true);
+            let mut out = Vec::new();
+            app.tick(1_000);
+            frame(&mut out, case.into(), &mut app, true);
+            assert_eq!(out[0].events, [Ev::Open(1), Ev::Release(24), Ev::Release(240)], "{case}");
+        }
+    }
+}

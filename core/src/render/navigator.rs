@@ -402,6 +402,27 @@ impl Navigator {
     ///
     /// Never: the stack always holds the root.
     pub fn render_over(&mut self, ctx: &RenderCtx, compositor: &Compositor<'_>, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
+        self.render_over_sink(ctx, compositor, &mut super::finality::NullSink, target)
+    }
+
+    /// [`Self::render_over`], reporting row finality to `sink`: `open` once
+    /// when the frame has damage and early releases (see
+    /// [`super::finality`]). The caller makes the closing `release(height)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the stack always holds the root.
+    pub fn render_over_sink(
+        &mut self,
+        ctx: &RenderCtx,
+        compositor: &Compositor<'_>,
+        sink: &mut dyn super::finality::RowSink,
+        target: &mut FrameBuffer565,
+    ) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
         self.last_size = Some(size);
@@ -412,7 +433,7 @@ impl Navigator {
         let (top, below) = self.stack.split_last_mut().expect("navigator stack must never be empty");
         // The root is Home, which is never a crumb.
         let parent_title = below.get(1..).and_then(<[Screen]>::last).map(|s| s.title.as_str());
-        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, compositor, target)
+        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, compositor, sink, target)
     }
 
     /// Delegates to the currently visible screen's

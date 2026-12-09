@@ -73,6 +73,7 @@ pub mod confirm;
 pub mod ctx;
 pub mod damage;
 pub mod fields;
+pub mod finality;
 pub mod framebuffer;
 pub mod hero;
 pub mod home;

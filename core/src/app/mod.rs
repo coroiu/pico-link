@@ -236,6 +236,8 @@ pub struct App {
     /// The last painted `(static, progress)` keys of the idle view; `None`
     /// forces a full repaint.
     idle_view_keys: Option<crate::render::idle_view::IdleKeys>,
+    /// Where a frame's row-finality events go (`None`: nowhere).
+    row_sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>,
     /// Whether the board can hold album art (C: PSRAM up). Off keeps the
     /// idle view on the text layout and the wanted art size at none.
     np_art_capable: bool,
@@ -500,6 +502,7 @@ impl App {
             display_settings,
             idle_view_active: false,
             idle_view_keys: None,
+            row_sink: None,
             np_art_capable: false,
             panel_art666: false,
             backdrop: backdrop_state::BackdropState::new(),
@@ -1489,6 +1492,24 @@ impl App {
         self.render_with_art(None)
     }
 
+    /// Installs the consumer of row-finality events (`None`: the default,
+    /// nobody listens and every frame renders exactly as before).
+    pub fn set_row_sink(&mut self, sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>) {
+        self.row_sink = sink;
+    }
+
+    /// The closing `release(height)` of a frame that painted something.
+    fn close_frame(&self, sink: &mut Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>, damage: &Damage) {
+        if damage.rects().is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        crate::render::finality::probe::watch_close(self.framebuffer.as_raw_u16());
+        if let Some(sink) = sink.as_mut() {
+            sink.release(u16::try_from(self.framebuffer.height()).unwrap_or(u16::MAX));
+        }
+    }
+
     fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
         self.update_backdrop(art.as_ref(), false);
         let now = Instant::from_micros(self.now_us);
@@ -1496,7 +1517,13 @@ impl App {
         self.navigator.sync_top(&ctx);
         let resolve = self.navigator_resolve();
         let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
-        let damage = self.navigator.render_over(&ctx, &compositor, &mut self.framebuffer).expect("core DrawTarget is Infallible");
+        let mut sink = self.row_sink.take();
+        let damage = self
+            .navigator
+            .render_over_sink(&ctx, &compositor, sink.as_deref_mut().unwrap_or(&mut crate::render::finality::NullSink), &mut self.framebuffer)
+            .expect("core DrawTarget is Infallible");
+        self.close_frame(&mut sink, &damage);
+        self.row_sink = sink;
         self.finish_navigator_frame();
         let toast_due = self.volume_toast_due(now);
         self.next_redraw_at = [self.navigator.redraw_after(&ctx), toast_due]
@@ -1671,6 +1698,15 @@ impl App {
                 .render_bands(&mut self.framebuffer, art.as_ref(), self.backdrop.backdrop(), self.idle_view_keys)
                 .expect("core DrawTarget is Infallible");
             self.idle_view_keys = Some(keys);
+            // Album frames paint the bar and toast last: nothing is final early.
+            if !damage.rects().is_empty() {
+                let mut sink = self.row_sink.take();
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.open(&crate::render::finality::FrameOpen { damage: &damage });
+                }
+                self.close_frame(&mut sink, &damage);
+                self.row_sink = sink;
+            }
             damage
         } else {
             Damage::none()
