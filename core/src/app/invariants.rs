@@ -723,3 +723,113 @@ fn home_rail_words_match_behaviour_on_both_faces() {
     assert_eq!(app.navigator_depth(), 1);
     assert_eq!(app.home_face_for_test(), super::HomeFace::Menu);
 }
+
+// ---- The volume toast (design 2026-12-10-volume-toast.md 10.3, Test R): every
+// frame of a toast's life, painted incrementally, equals a forced full
+// repaint of the same state, and the restore frame equals an app that never
+// had a toast.
+
+#[derive(Clone, Copy)]
+enum Beat {
+    /// A volume reading (level, muted) at the given ms.
+    Volume(u8, bool),
+    Mic(bool),
+    Battery(u8),
+    Wait,
+}
+
+fn toast_script() -> Vec<(u64, Beat)> {
+    vec![
+        (100, Beat::Volume(71, false)),   // appears
+        (600, Beat::Wait),                // hold
+        (700, Beat::Volume(77, false)),   // second step
+        (800, Beat::Mic(true)),           // the chip arrives under the toast
+        (900, Beat::Battery(40)),         // costs nothing
+        (1000, Beat::Volume(0, true)),    // muted: amber words
+        (1100, Beat::Volume(90, false)),  // back to a level
+        (1200, Beat::Mic(false)),
+        (3200, Beat::Wait),               // past the hold: the line returns
+    ]
+}
+
+fn toast_app(width: u32, field: bool, art666: bool) -> App {
+    let mut app = App::new(width, 240);
+    app.set_field_ground(field);
+    app.set_panel_art666(art666);
+    open_devices(&mut app);
+    app
+}
+
+fn apply_beat(app: &mut App, beat: Beat, with_volume: bool) {
+    match beat {
+        Beat::Volume(level, muted) if with_volume => app.on_volume_changed(level, muted, VolumeSource::Host),
+        Beat::Volume(..) | Beat::Wait => {}
+        Beat::Mic(on) => app.handle_event(Event::VoiceStateChanged(if on { VoiceState::On(VoiceCodec::Msbc) } else { VoiceState::Off })),
+        Beat::Battery(p) => app.handle_event(Event::BatteryChanged { percent: Some(p) }),
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // panel coordinates
+#[test]
+fn volume_toast_frames_equal_forced_repaints_and_the_restore_equals_no_toast() {
+    let script = toast_script();
+    let mut toast_frames = 0;
+    for width in [240, 320] {
+        for field in [true, false] {
+            for art666 in [false, true] {
+                let name = format!("{width} field {field} art666 {art666}");
+                let mut app = toast_app(width, field, art666);
+                // The first reading, before the script: it never toasts.
+                app.on_volume_changed(64, false, VolumeSource::Host);
+                let size = (app.framebuffer.width() * app.framebuffer.height()) as usize;
+                let mut glass = vec![0u8; size * 3];
+                let rows = app.framebuffer.height() as usize;
+                app.tick(1_000);
+                for band in app.render().damage.rects() {
+                    blit(&app, &mut glass, band.top_left.y as usize, band.size.height as usize);
+                }
+                for (index, &(ms, beat)) in script.iter().enumerate() {
+                    app.tick(ms * 1000);
+                    apply_beat(&mut app, beat, true);
+                    let live = app.volume_toast(Instant::from_micros(ms * 1000)).is_some();
+                    toast_frames += usize::from(live);
+                    let damage = app.render().damage;
+                    for band in damage.rects() {
+                        blit(&app, &mut glass, band.top_left.y as usize, band.size.height as usize);
+                    }
+                    assert!(damage.rects().iter().all(|r| r.top_left.y + r.size.height as i32 <= 24), "{name}, beat {index}: below the strip");
+                    let partial = app.framebuffer_raw().to_vec();
+                    if art666 && field {
+                        check_keys(&app, &name);
+                    } else {
+                        assert!(!partial.iter().any(|&v| is_key(v)), "{name}, beat {index}: a key in a frame that is not composed");
+                    }
+                    app.mark_dirty();
+                    app.render();
+                    assert!(partial == app.framebuffer_raw(), "{name}, beat {index}: framebuffer differs from a full repaint");
+                    let mut full = vec![0u8; size * 3];
+                    blit(&app, &mut full, 0, rows);
+                    assert!(glass == full, "{name}, beat {index}: glass differs from a full repaint");
+                }
+                assert!(!app.volume_toast(Instant::from_micros(3_200_000)).is_some(), "{name}: the toast is over");
+
+                // C never had a toast: the final volume was its first reading.
+                let mut never = toast_app(width, field, art666);
+                never.on_volume_changed(115, false, VolumeSource::Host);
+                never.tick(1_000);
+                never.render();
+                for &(ms, beat) in &script {
+                    never.tick(ms * 1000);
+                    apply_beat(&mut never, beat, false);
+                    never.render();
+                }
+                assert!(never.volume_toast(Instant::from_micros(3_200_000)).is_none());
+                let mut want = vec![0u8; size * 3];
+                blit(&never, &mut want, 0, rows);
+                assert!(glass == want, "{name}: the restore frame differs from an app that never had a toast");
+            }
+        }
+    }
+    // 2 widths x 2 grounds x 2 paths x the beats with a live toast.
+    assert!(toast_frames >= 8 * 7, "only {toast_frames} toast frames ran");
+}

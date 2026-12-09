@@ -32,6 +32,7 @@ use super::framebuffer::FrameBuffer565;
 use super::paint_key::PaintPlan;
 use super::rail::{draw_rail, rail_paint_plan, ButtonLabel, ButtonLabels};
 use super::status_bar::{draw_status_bar, status_bar_key, StatusBarContent};
+use super::volume_toast::{draw_toast, toast_key};
 #[cfg(test)]
 use super::theme;
 use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
@@ -486,7 +487,14 @@ impl Screen {
         // widget. A widget past the content region's bottom (zero-sized
         // area) is never asked: it paints nothing. ---
         let mut plans: Vec<PaintPlan> = Vec::with_capacity(2 + self.widgets.len());
-        plans.push(PaintPlan::whole(chrome.title, status_bar_key(&bar)));
+        // The strip is the status line, or the volume toast that has replaced
+        // it. A toast folds only what it draws, never the line it hides.
+        let toast = ctx.volume_toast();
+        let strip_key = match &toast {
+            Some(t) => toast_key(chrome.title.size.width, t, bar.mic_live),
+            None => status_bar_key(&bar),
+        };
+        plans.push(PaintPlan::whole(chrome.title, strip_key));
         plans.push(rail_paint_plan(chrome.rail, chrome.orientation, &labels));
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {
             plans.push(if area.is_zero_sized() { PaintPlan::new(area) } else { widget.paint_plan(area, ctx) });
@@ -527,7 +535,10 @@ impl Screen {
         // --- Step 7: redraw every chrome region/widget that intersects a
         // band (a SKIP when it doesn't). Title bar first. ---
         if target.needs(chrome.title) {
-            draw_status_bar(target, chrome.title, &bar);
+            match &toast {
+                Some(t) => draw_toast(target, chrome.title, t, bar.mic_live),
+                None => draw_status_bar(target, chrome.title, &bar),
+            }
         }
 
         for (widget, &area) in self.widgets.iter().zip(widget_areas.iter()) {

@@ -206,7 +206,7 @@ fn damage_rows(app: &mut App) -> u32 {
 }
 
 #[test]
-fn toast_start_and_end_damage_no_rows_in_t1() {
+fn toast_start_and_end_damage_the_strip_on_the_navigator_and_nothing_in_the_album_until_t3() {
     for album in [false, true] {
         let mut app = if album {
             paused_text_view(false)
@@ -221,9 +221,11 @@ fn toast_start_and_end_damage_no_rows_in_t1() {
         app.tick(100 * MS);
         app.on_volume_changed(100, false, VolumeSource::Host);
         assert!(app.volume_toast(at(100)).is_some(), "album {album}");
-        assert_eq!(damage_rows(&mut app), 0, "toast start, album {album}");
+        // T2 draws the navigator's strip (24 rows); the album consumer is T3.
+        let want = if album { 0 } else { 24 };
+        assert_eq!(damage_rows(&mut app), want, "toast start, album {album}");
         app.tick(1600 * MS);
         assert!(app.dirty(), "hold end renders, album {album}");
-        assert_eq!(damage_rows(&mut app), 0, "hold end, album {album}");
+        assert_eq!(damage_rows(&mut app), want, "hold end, album {album}");
     }
 }

@@ -24,6 +24,10 @@ pub enum Paint {
     Ink(Ink),
     /// A raised surface of the ground.
     Lift(Lift),
+    /// An opaque raised surface: always the ground under it, lifted, whatever
+    /// the slot holds (art, ink or another lift). For a pill that must read
+    /// the same on every ground, path and layout.
+    Surface(Lift),
 }
 
 /// Samples per pixel of a rounded corner (4x4).
@@ -243,6 +247,22 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
                 let alpha = (coverage * 255 / FULL) as u8;
                 blend565(base, widen(raised), alpha)
             };
+        }
+        Paint::Surface(lift) => {
+            let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+            if coverage == FULL {
+                // A lift key resolves to the lifted ground at blit time, never
+                // to lifted art: the same pixel as the concrete value.
+                *slot = if field && comp.resolve == Resolve::Keys { lift.key() } else { comp.ground565(x, y, lift.key()) };
+                return;
+            }
+            let base = match comp.resolve {
+                Resolve::InPlace => *slot,
+                Resolve::Keys => comp.sample565(x, y, *slot),
+            };
+            #[allow(clippy::cast_possible_truncation)] // below 255.
+            let alpha = (coverage * 255 / FULL) as u8;
+            *slot = blend565(base, widen(comp.ground565(x, y, lift.key())), alpha);
         }
     }
 }

@@ -379,3 +379,90 @@ fn in_place_a_pixel_equal_to_the_ground_counts_as_bare() {
         }
     }
 }
+
+const SURFACE: Lift = Lift::Selected;
+
+fn surface_pill() -> Rectangle {
+    rect(10, 14, 70, 22)
+}
+
+fn paint_surface(c: &mut Canvas<'_>, under: bool) {
+    if under {
+        lifts(c);
+        ink(c);
+    }
+    c.fill_rrect(surface_pill(), 6 * 16, Paint::Surface(SURFACE));
+}
+
+/// A surface is the ground under its lift whatever was painted beneath it:
+/// ink, another lift and an image leave no trace inside it, on every ground,
+/// painted in place or keyed.
+#[test]
+fn a_surface_hides_what_is_under_it() {
+    for backdrop in backdrops() {
+        for resolve in [Resolve::InPlace, Resolve::Keys] {
+            let render = |under: bool| {
+                let mut fb = FrameBuffer565::new(W, H);
+                let comp = Compositor { backdrop: &backdrop, art: None, resolve };
+                {
+                    let c = &mut Canvas::new(&mut fb, &comp);
+                    c.clear(whole());
+                    paint_surface(c, under);
+                }
+                if resolve == Resolve::Keys {
+                    comp.compose_565(fb.as_raw_u16_mut(), W, 0, H);
+                }
+                fb.as_raw_u16().to_vec()
+            };
+            let (clean, dirty) = (render(false), render(true));
+            let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace };
+            let mut checked = 0;
+            for y in 14 + 6..14 + 22 - 6 {
+                for x in 10 + 6..10 + 70 - 6 {
+                    let i = (y * W + x) as usize;
+                    assert_eq!(clean[i], dirty[i], "{resolve:?} at {x},{y}");
+                    assert_eq!(clean[i], comp.ground565(x, y, SURFACE.key()), "{resolve:?} at {x},{y}: not the lifted ground");
+                    checked += 1;
+                }
+            }
+            assert!(checked > 500);
+        }
+    }
+}
+
+/// Keyed then composed equals painted in place, corners included.
+#[test]
+fn a_surface_in_place_equals_keys_then_compose() {
+    for backdrop in backdrops() {
+        let render = |resolve: Resolve| {
+            let mut fb = FrameBuffer565::new(W, H);
+            let comp = Compositor { backdrop: &backdrop, art: None, resolve };
+            {
+                let c = &mut Canvas::new(&mut fb, &comp);
+                c.clear(whole());
+                c.image565(rect(30, 20, 20, 20), &image(), 80);
+                paint_surface(c, false);
+            }
+            if resolve == Resolve::Keys {
+                comp.compose_565(fb.as_raw_u16_mut(), W, 0, H);
+            }
+            fb.as_raw_u16().to_vec()
+        };
+        let (a, b) = (render(Resolve::InPlace), render(Resolve::Keys));
+        let differs = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+        assert_eq!(differs, 0);
+    }
+}
+
+/// On a field under `Keys` the interior is a lift key, which is what lets the
+/// compositor resolve it to the lifted ground rather than lifted art.
+#[test]
+fn a_surface_on_a_field_writes_a_lift_key_under_keys() {
+    let backdrop = Backdrop::house(W, H);
+    let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
+    let mut fb = FrameBuffer565::new(W, H);
+    let c = &mut Canvas::new(&mut fb, &comp);
+    c.clear(whole());
+    paint_surface(c, true);
+    assert_eq!(fb.as_raw_u16()[(25 * W + 40) as usize], SURFACE.key());
+}

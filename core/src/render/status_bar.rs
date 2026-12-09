@@ -101,6 +101,20 @@ pub(crate) fn status_bar_key(content: &StatusBarContent) -> PaintKey {
     key.fold(u64::from(content.mic_live))
 }
 
+/// The MIC chip with its left edge at `left`, in the strip starting at row `top`.
+pub(super) fn draw_mic_chip(c: &mut Canvas<'_>, left: i32, top: i32) {
+    let chip = Rectangle::new(Point::new(left, top + 6), MIC_CHIP);
+    c.fill_rrect(chip, 3 * 16, Paint::Ink(ink::of(ink::ERR, ink::PRIMARY)));
+    let centre = Point::new(left + MIC_CHIP.width as i32 / 2, top + 16);
+    face(Role::Micro).draw(c, "MIC", centre, Anchor::CenterBaseline, ink::of(ink::ON_ERR, ink::PRIMARY));
+}
+
+/// The chip's left edge when it sits at the right margin of a strip `width`
+/// wide: where it goes while a toast has replaced the rest of the line.
+pub(super) fn mic_chip_margin_left(width: u32) -> i32 {
+    width as i32 - RIGHT - MIC_CHIP.width as i32
+}
+
 /// The right-hand cluster, laid out right to left from `x`. Returns the
 /// right limit left for the title.
 fn draw_right(c: &mut Canvas<'_>, rect: Rectangle, content: &StatusBarContent) -> i32 {
@@ -155,11 +169,9 @@ fn draw_right(c: &mut Canvas<'_>, rect: Rectangle, content: &StatusBarContent) -
 
     // The MIC chip, inboard-most so its arrival moves nothing else.
     if content.mic_live {
-        let chip = Rectangle::new(Point::new(x - MIC_CHIP.width as i32, top + 6), MIC_CHIP);
-        c.fill_rrect(chip, 3 * 16, Paint::Ink(ink::of(ink::ERR, ink::PRIMARY)));
-        let centre = Point::new(chip.top_left.x + MIC_CHIP.width as i32 / 2, top + 16);
-        face(Role::Micro).draw(c, "MIC", centre, Anchor::CenterBaseline, ink::of(ink::ON_ERR, ink::PRIMARY));
-        x = chip.top_left.x - GAP;
+        let left = x - MIC_CHIP.width as i32;
+        draw_mic_chip(c, left, top);
+        x = left - GAP;
     }
     x
 }
