@@ -13,7 +13,7 @@ import { UpdaterLink } from "../update/esp/updaterLink";
 import { fakeRelease } from "../update/testRelease";
 import { patternUf2 } from "../update/testUf2";
 
-export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume", "halfwritten", "repair"] as const;
+export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume", "halfwritten", "repair", "writing", "chipwriting", "chipreboot", "chipstuck", "mainonly"] as const;
 export type PkgScenario = (typeof PKG_SCENARIOS)[number];
 
 export function parsePkgScenario(v: string | null): PkgScenario | null {
@@ -78,17 +78,41 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
   const pkg = new PackageController(rp, esp, storage);
   const old: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.1.0" };
   const fresh: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.2.0" };
+  // Gap scenarios (W3, review carry-over 4): the board is off the bus while the step runs, so no session.
+  const away: BoardContext = { connected: false, espSupported: scenario !== "mainonly", board: scenario === "mainonly" ? "other" : "custom" };
+  const gap = scenario === "writing" || scenario === "chipwriting" || scenario === "chipreboot" || scenario === "chipstuck" || scenario === "mainonly";
   return {
     pkg,
     rp,
     esp,
-    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" || scenario === "resume" || scenario === "halfwritten" || scenario === "repair" ? fresh : old,
+    ctx: gap ? away : scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" || scenario === "resume" || scenario === "halfwritten" || scenario === "repair" ? fresh : old,
     controllerDown: scenario === "repair",
     async run() {
       if (scenario === "idle" || scenario === "resume" || scenario === "repair") return;
       if (scenario === "halfwritten") {
         // The shape a failed chip write after an erase leaves behind (a real one needs a pulled cable mid-write).
         pkg.state.set({ kind: "failed", stage: "controller", message: "The Bluetooth chip stopped answering during the write.", changed: true, retry: true, halfWritten: true });
+        return;
+      }
+      // The gaps the wizard fills (UX doc G2, G5-G8): states set directly, the shape a real run passes through.
+      if (scenario === "writing") {
+        pkg.state.set({ kind: "firmware", plan: "update" });
+        rp.state.set({ kind: "updating", progress: { phase: "writing", done: 40, total: 100 }, board: "pico_link_hw" });
+        return;
+      }
+      if (scenario === "chipwriting") {
+        esp.state.set({ kind: "updating", progress: { phase: "writing", done: 62, total: 100 } });
+        pkg.state.set({ kind: "controller", firmware: "updated" });
+        return;
+      }
+      if (scenario === "chipreboot" || scenario === "chipstuck") {
+        // chipreboot: G6 (the board was told to leave updater mode). chipstuck: G7 (it did not come back).
+        esp.state.set({ kind: "updated", written: ["app.bin"], skipped: [], rebooting: scenario === "chipreboot" });
+        pkg.state.set({ kind: "controller", firmware: "updated" });
+        return;
+      }
+      if (scenario === "mainonly") {
+        pkg.state.set({ kind: "done", firmware: "updated", controller: "no-updater", release: "v0.2.0" });
         return;
       }
       void pkg.start(old).then(async () => {

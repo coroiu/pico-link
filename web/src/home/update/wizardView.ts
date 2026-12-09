@@ -163,7 +163,7 @@ function build(i: Pre, p: Parts): WizardView {
   const writing = p.writing ?? false;
   return {
     screen: p.screen,
-    boardLine: boardLineOf(i, p.flow ?? null, p.late ?? false),
+    boardLine: p.screen.kind === "unsupported" ? null : boardLineOf(i, p.flow ?? null, p.late ?? false),
     rows: p.rows,
     phase: p.phase ?? null,
     progress: p.progress ?? null,
@@ -330,7 +330,9 @@ function planView(i: Pre): WizardView {
     : C.PLAN.update(installed, target);
   const spec: RowSpec = {};
   if (variant !== "loading" && variant !== "unavailable" && variant !== "pimoroniCurrent") {
-    spec.firmware = ["pending", variant === "current" ? "Already this release, not rewritten" : installed && target ? `${installed} -> ${target}` : undefined];
+    // Repair with the main firmware already at the release must not read "v0.2.0 -> v0.2.0" (W2 review).
+    const fwIsRelease = variant === "current" || (variant === "repair" && firmwareIsRelease(ctx, manifest));
+    spec.firmware = ["pending", fwIsRelease ? "Already this release, not rewritten" : installed && target && installed !== target ? `${installed} -> ${target}` : undefined];
     spec.controller = ["pending", boardUnknown(i) ? C.PLAN.chipUnknown : C.PLAN.chipPreview];
   }
   const rows = variant === "pimoroniCurrent" || variant === "loading" || variant === "unavailable" ? [] : rowsOf(rowIdsPlan, spec);
@@ -348,7 +350,7 @@ function planView(i: Pre): WizardView {
 function startView(i: Pre): WizardView {
   return build(i, {
     screen: { kind: "start" }, rows: [],
-    actions: [act("chooseBootsel", "secondary"), act("chooseRunning", "secondary"), act("fileStart", "tertiary"), act("close", "tertiary")],
+    actions: [act("chooseBootsel", "secondary"), act("chooseRunning", "secondary"), act("chooseFile", "tertiary"), act("close", "tertiary")],
   });
 }
 
@@ -366,6 +368,23 @@ function unfinishedView(i: Pre, stage: "firmware" | "controller"): WizardView {
     screen: { kind: "unfinished", stage }, rows: [],
     actions: [needConnect ? act("connect", "primary") : act("continueResume", "primary"), act("discard", "secondary"), act("close", "tertiary")],
   });
+}
+
+/** A .uf2 was chosen (or refused) and the start click is next. Same rp calls as the old Update firmware card. */
+function fileReadyView(i: Pre): WizardView {
+  const s = i.rp;
+  const choose = (role: WizardAction["role"], label?: string) => act("chooseFile", role, label);
+  const cancel = act("done", "tertiary", C.FILE.cancel);
+  if (s.kind === "ready") {
+    const screen: WizardView["screen"] = { kind: "fileReady", name: s.name, kb: Math.round(s.image.data.length / 1024) };
+    if (s.error) screen.error = s.error;
+    const actions = i.ctx.connected
+      ? [act("fileStart", "primary"), choose("secondary", C.FILE.another), cancel]
+      : [act("chooseBootsel", "secondary"), act("chooseRunning", "secondary"), choose("tertiary", C.FILE.another), cancel];
+    return build(i, { screen, rows: [], actions });
+  }
+  const error = s.kind === "idle" ? s.error : undefined;
+  return build(i, { screen: { kind: "fileReady", ...(error ? { error } : {}) }, rows: [], actions: [choose("primary", error ? C.FILE.another : undefined), cancel] });
 }
 
 function unsupportedView(i: Pre): WizardView {
@@ -551,6 +570,7 @@ export function wizardView(input: WizardInput): WizardView {
   if (pkg.kind !== "idle" && pkg.kind !== "resume") return pkgView(i, pkg);
   if (intent.recoveryRun && esp.kind !== "idle") return recoveryView(i);
   if (pkg.kind === "resume") return intent.open ? unfinishedView(i, pkg.stage) : HIDDEN(i);
+  if (intent.file && (i.rp.kind === "ready" || (i.rp.kind === "idle" && !i.rp.rebooting && i.rp.error !== undefined))) return fileReadyView(i);
   if (rpFileActive(i)) return fileView(i);
   if (intent.open) return i.ctx.connected ? planView(i) : startView(i);
   return HIDDEN(i);

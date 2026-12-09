@@ -139,8 +139,9 @@ export function ConfirmBlock({ confirm }: { confirm: { why: "board" | "file"; bo
 
 const ROLE_VARIANT = { primary: "default", secondary: "outline", tertiary: "ghost" } as const;
 
-export function Actions({ actions, dispatch, picked }: { actions: WizardAction[]; dispatch: WizardDispatch; picked: BoardId | null }) {
+export function Actions({ actions, dispatch, picked, onFile }: { actions: WizardAction[]; dispatch: WizardDispatch; picked: BoardId | null; onFile?: (file: File) => void }) {
   const primaryRef = React.useRef<HTMLButtonElement>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
   const primaryId = actions.find((a) => a.role === "primary")?.id ?? null;
   // Focus the primary action whenever it changes (a new screen or phase), so the keyboard continues where the eye is.
   React.useEffect(() => {
@@ -148,11 +149,25 @@ export function Actions({ actions, dispatch, picked }: { actions: WizardAction[]
   }, [primaryId]);
   if (actions.length === 0) return null;
   const go = (id: WizardActionId) => {
+    // The picker opens straight from the click (user activation); the file's bytes reach the model through onFile.
+    if (id === "chooseFile") fileRef.current?.click();
     const arg: WizardActionArg | undefined = id === "confirmBoard" && picked ? picked : undefined;
     void dispatch(id, arg);
   };
   return (
     <div className="flex flex-wrap items-center gap-3" data-testid="wizard-actions">
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".uf2"
+        className="hidden"
+        data-testid="wizard-file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) onFile?.(f);
+        }}
+      />
       {actions.map((a) => (
         <Button
           key={a.id + a.role}
@@ -216,6 +231,16 @@ function ScreenHead({ view }: { view: WizardView }) {
           <p className="text-sm text-muted-foreground">{C.BODY.unfinished[s.stage]}</p>
         </>
       );
+    case "fileReady":
+      return (
+        <>
+          <h2 id="wizard-title" className="text-lg font-semibold">{C.TITLE.fileReady}</h2>
+          <p className="text-sm text-muted-foreground" data-testid="wizard-file-line">
+            {s.name !== undefined && s.kb !== undefined ? (view.actions.some((a) => a.id === "fileStart") ? C.FILE.readyConnected(s.name, s.kb) : C.FILE.ready(s.name, s.kb)) : C.FILE.choose}
+          </p>
+          {s.error ? <p role="alert" className="text-sm text-destructive" data-testid="wizard-file-error">{s.error}</p> : null}
+        </>
+      );
     case "unsupported":
       return (
         <>
@@ -229,7 +254,7 @@ function ScreenHead({ view }: { view: WizardView }) {
 }
 
 /** The wizard page. Renders nothing for a `hidden` view; the host decides what replaces it. */
-export function UpdateWizard({ view, dispatch }: { view: WizardView; dispatch: WizardDispatch }) {
+export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dispatch: WizardDispatch; onFile?: (file: File) => void }) {
   const [picked, setPicked] = React.useState<BoardId | null>(null);
   const ctx = React.useMemo(() => ({ picked, pick: setPicked }), [picked]);
   if (view.screen.kind === "hidden") return null;
@@ -244,13 +269,13 @@ export function UpdateWizard({ view, dispatch }: { view: WizardView; dispatch: W
         data-busy={view.busy}
       >
         <ScreenHead view={view} />
-        <BoardLineView line={view.boardLine} />
+        {view.boardLine ? <BoardLineView line={view.boardLine} /> : null}
         <Stepper view={view} />
         {/* Polite live region for phase changes; the visible phase text lives in the expanded row. */}
         <div className="sr-only" role="status" aria-live="polite" data-testid="wizard-live">
           {view.phase?.text ?? ""}
         </div>
-        <Actions actions={view.actions} dispatch={dispatch} picked={picked} />
+        <Actions actions={view.actions} dispatch={dispatch} picked={picked} onFile={onFile} />
       </section>
     </ConfirmContext.Provider>
   );

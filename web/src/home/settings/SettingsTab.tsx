@@ -11,10 +11,9 @@ import type { FirmwareManifest } from "../../update/sources";
 import type { UpdateController } from "../../session/updateController";
 import { UpdateCard } from "./UpdateCard";
 import { ControllerCard } from "./ControllerCard";
-import { PackageCard } from "./PackageCard";
-import type { BoardContext, PackageController } from "../../session/packageController";
 import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
+import { Button } from "../../components/ui/button";
 
 const NO_MANIFEST = createStore<FirmwareManifest | null>(null);
 
@@ -30,13 +29,31 @@ interface SettingsTabProps {
   firmwareVersion?: string;
   /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown only when the board offers it. */
   esp?: EspController;
-  /** Whole-package "Update everything" (bead pico-link-zj1c.20); needs `update`. */
-  pkg?: PackageController;
-  pkgContext?: BoardContext;
+  /** Opens the update wizard (bead pico-link-hzhp.5). The Software card that replaces this button is W5. */
+  onOpenWizard?: () => void;
+  /** A newer release exists for the connected board. */
+  updateAvailable?: boolean;
+}
+
+function UpdateEntry({ onOpen, updateAvailable, release }: { onOpen: () => void; updateAvailable?: boolean; release: string | null }) {
+  return (
+    <section className="rounded-md border border-border bg-card p-4" data-testid="update-entry" aria-labelledby="update-entry-title">
+      <h3 id="update-entry-title" className="mb-2 text-base font-semibold">
+        Software update
+      </h3>
+      <p className="mb-3 text-sm leading-[1.55] text-muted-foreground">
+        {updateAvailable && release ? `${release} is available. ` : release ? `Latest release: ${release}. ` : ""}
+        Updates the main firmware and the Bluetooth chip, step by step. Pairings, presets and settings are kept.
+      </p>
+      <Button onClick={onOpen} data-testid="open-wizard">
+        {updateAvailable ? "Update..." : "Check for updates"}
+      </Button>
+    </section>
+  );
 }
 
 /** The Settings view (UX spec sec 1-3): the dongle's screen, then Backup and restore. */
-export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion, esp, pkg, pkgContext }: SettingsTabProps) {
+export function SettingsTab({ controller, library, editorOpen, onGoEffects, update, firmwareVersion, esp, onOpenWizard, updateAvailable }: SettingsTabProps) {
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -54,7 +71,8 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
         <h2 className="mb-2 text-xl text-foreground">{COPY.gateTitle}</h2>
         <p>{COPY.gateBody}</p>
         {update ? (
-          <div className="mt-6 text-left">
+          <div className="mt-6 flex flex-col gap-4 text-left">
+            {onOpenWizard ? <UpdateEntry onOpen={onOpenWizard} updateAvailable={updateAvailable} release={release} /> : null}
             <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} />
           </div>
         ) : null}
@@ -99,21 +117,18 @@ export function SettingsTab({ controller, library, editorOpen, onGoEffects, upda
           />
         </div>
       </div>
-      {update && pkg && pkgContext ? (
+      {onOpenWizard ? (
         <div className="mt-4">
-          <PackageCard controller={pkg} ctx={pkgContext} release={release} supported={isWebUsbSupported()} />
+          <UpdateEntry onOpen={onOpenWizard} updateAvailable={updateAvailable} release={release} />
         </div>
       ) : null}
-      {update ? (
-        <div className="mt-4">
-          <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} packaged={pkg !== undefined && pkgContext !== undefined} />
+      <details className="mt-4 rounded-md border border-border bg-card" data-testid="settings-advanced">
+        <summary className="cursor-pointer px-4 py-3 text-base font-semibold">Advanced</summary>
+        <div className="flex flex-col gap-4 p-4 pt-1">
+          {update ? <UpdateCard controller={update} supported={isWebUsbSupported()} installedVersion={firmwareVersion} packaged={onOpenWizard !== undefined} /> : null}
+          {esp ? <ControllerCard controller={esp} supported={isWebUsbSupported()} /> : null}
         </div>
-      ) : null}
-      {esp ? (
-        <div className="mt-4">
-          <ControllerCard controller={esp} supported={isWebUsbSupported()} />
-        </div>
-      ) : null}
+      </details>
     </div>
   );
 }

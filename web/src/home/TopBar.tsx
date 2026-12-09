@@ -9,6 +9,10 @@ export type HomeTab = "home" | "fx" | "settings";
 
 interface TopBarProps {
   connected: boolean;
+  /** The update wizard is busy: the tabs are locked so the page cannot be left mid-update. */
+  locked?: boolean;
+  /** A newer firmware release exists for the connected board: a dot on the Settings tab. */
+  updateDot?: boolean;
   usbLabel: string;
   tab: HomeTab;
   onTabChange: (tab: HomeTab) => void;
@@ -24,7 +28,7 @@ interface TopBarProps {
  * cluster the device's own chrome shows. Design of record: UMA DESIGN on
  * pico-link-jyhk.8 section on the top bar; mock's `renderChrome`.
  */
-export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
+export function TopBar({ connected, locked = false, updateDot = false, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
   const compact = useIsCompact();
   // The mini strip + USB chip + volume cluster need ~860px (820 + the 36px battery glyph) next to the tabs; below that the volume cluster must win.
   const mic = micLive(snapshot?.voice);
@@ -53,7 +57,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
         <button
           role="tab"
           aria-selected={tab === "home"}
-          disabled={!connected}
+          disabled={!connected || locked}
           onClick={() => onTabChange("home")}
           data-testid="tab-home"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
@@ -64,7 +68,7 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
         <button
           role="tab"
           aria-selected={tab === "fx"}
-          disabled={!connected}
+          disabled={!connected || locked}
           onClick={() => onTabChange("fx")}
           data-testid="tab-fx"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
@@ -76,16 +80,19 @@ export function TopBar({ connected, usbLabel, tab, onTabChange, snapshot, mini }
           role="tab"
           aria-selected={tab === "settings"}
           aria-label="Settings"
-          disabled={!connected}
+          disabled={!connected || locked}
           onClick={() => onTabChange("settings")}
           data-testid="tab-settings"
           style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px" }}
           className={`flex h-full items-center border-b-[3px] disabled:cursor-default disabled:opacity-35 ${tab === "settings" ? "border-accent text-foreground" : "border-transparent text-muted-foreground"}`}
         >
+          <span className="relative inline-flex">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
           </svg>
+          {updateDot ? <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-accent" data-testid="settings-update-dot" aria-label="Update available" /> : null}
+          </span>
         </button>
       </nav>
       <div className="flex-1" />

@@ -68,6 +68,12 @@ export class WizardModel {
     this.clearTimer = o.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     this.release = createStore(this.c.rp.latest.getSnapshot() ? "ready" : "loading");
     this.dispatchTable = this.buildTable();
+    this.attach();
+  }
+
+  /** Subscribes to the controllers. Idempotent; a StrictMode remount calls it again after `dispose`. */
+  attach(): void {
+    if (this.unsubs.length > 0) return;
     const check = () => this.checkEdge();
     for (const s of [this.c.pkg.state, this.c.rp.state, this.c.rp.latest, this.c.esp.state, this.release]) this.unsubs.push(s.subscribe(check));
     this.checkEdge();
@@ -98,6 +104,12 @@ export class WizardModel {
 
   close(): void {
     this.intent.update((p) => (p.open ? { ...p, open: false } : p));
+  }
+
+  /** A .uf2 was chosen in the wizard: hands it to the controller (which parses it and refuses a bad one) and marks the run as a file run. */
+  loadFile(name: string, bytes: Uint8Array): void {
+    this.intent.update((p) => ({ ...p, open: true, file: true }));
+    this.c.rp.loadFile(name, bytes);
   }
 
   /** The host calls this when a session becomes ready. */
@@ -172,6 +184,10 @@ export class WizardModel {
     return this.dispatchTable[id](arg);
   }
 
+  private fileReady(): boolean {
+    return this.intent.getSnapshot().file && this.c.rp.state.getSnapshot().kind === "ready";
+  }
+
   private buildTable(): WizardActionHandlers {
     const { rp, esp, pkg } = this.c;
     const ctx = () => this.env.ctx;
@@ -179,8 +195,9 @@ export class WizardModel {
     // Chooser-opening handlers call the controller synchronously (no await before it): user activation must survive.
     return {
       start: () => pkg.start(ctx()),
-      chooseBootsel: () => pkg.start({ connected: false, espSupported: false, board: "unknown" }),
-      chooseRunning: () => pkg.start({ connected: false, espSupported: false, board: "unknown", runningWithoutSession: true }),
+      // With a chosen .uf2 these two are the file run's start click (same controller calls the old card made).
+      chooseBootsel: () => (this.fileReady() ? rp.startFromBootsel() : pkg.start({ connected: false, espSupported: false, board: "unknown" })),
+      chooseRunning: () => (this.fileReady() ? rp.startFromRunning() : pkg.start({ connected: false, espSupported: false, board: "unknown", runningWithoutSession: true })),
       allowBootrom: () => rp.continueInBootsel(),
       confirmBoard: (arg) => {
         if (arg === undefined) return;
@@ -209,6 +226,7 @@ export class WizardModel {
         intent({ file: true });
         return ctx().connected ? rp.start() : rp.startFromBootsel();
       },
+      chooseFile: () => {}, // the picker is the component's click handler; the bytes arrive through `loadFile`
       refreshRelease: () => this.prefetch(),
       done: () => {
         const was = this.intent.getSnapshot();

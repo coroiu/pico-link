@@ -26,7 +26,7 @@ function rig(env: Partial<WizardEnv> = {}, pkgInit: PackageState = { kind: "idle
     pkg: { state: pkg, start: rec("pkg.start"), resume: rec("pkg.resume"), reset: rec("pkg.reset"), discardResume: rec("pkg.discardResume") },
     rp: {
       state: rp, latest, refreshLatest: rec("rp.refreshLatest"), continueInBootsel: rec("rp.continueInBootsel"), confirmAndInstall: rec("rp.confirmAndInstall"),
-      restartWithoutUpdating: rec("rp.restartWithoutUpdating"), resume: rec("rp.resume"), reset: rec("rp.reset"), start: rec("rp.start"), startFromBootsel: rec("rp.startFromBootsel"),
+      restartWithoutUpdating: rec("rp.restartWithoutUpdating"), resume: rec("rp.resume"), reset: rec("rp.reset"), start: rec("rp.start"), startFromBootsel: rec("rp.startFromBootsel"), startFromRunning: rec("rp.startFromRunning"), loadFile: rec("rp.loadFile"),
     },
     esp: { state: esp, continueInUpdater: rec("esp.continueInUpdater"), update: rec("esp.update"), reset: rec("esp.reset") },
   } as unknown as UpdateControllers;
@@ -61,6 +61,7 @@ describe("dispatch table: every action id calls exactly its one controller metho
     ["connect", {}, []],
     ["fileStart", {}, ["rp.start"]],
     ["fileStart", { ctx: NO_SESSION }, ["rp.startFromBootsel"]],
+    ["chooseFile", {}, []],
     ["refreshRelease", {}, ["rp.refreshLatest"]],
     ["done", {}, ["pkg.reset"]],
     ["close", {}, []],
@@ -132,6 +133,27 @@ describe("dispatch table: every action id calls exactly its one controller metho
     r.pkg.set({ kind: "idle" });
     await r.m.dispatch("continueResume");
     expect(r.m.intent.getSnapshot().staleResume).toBe(true);
+  });
+
+  it("with a chosen file, chooseBootsel / chooseRunning are the file run's start click (rp, not the package)", async () => {
+    const r = rig({ ctx: NO_SESSION });
+    r.m.loadFile("a.uf2", new Uint8Array(4));
+    expect(r.calls).toEqual(["rp.loadFile"]);
+    expect(r.m.intent.getSnapshot()).toMatchObject({ open: true, file: true });
+    r.rp.set({ kind: "ready", name: "a.uf2", image: {} as never });
+    r.calls.length = 0;
+    await r.m.dispatch("chooseBootsel");
+    await r.m.dispatch("chooseRunning");
+    expect(r.calls).toEqual(["rp.startFromBootsel", "rp.startFromRunning"]);
+  });
+
+  it("dispose then attach re-subscribes (StrictMode remount)", () => {
+    const r = rig();
+    r.m.dispose();
+    r.pkg.set({ kind: "preparing" });
+    expect(r.m.intent.getSnapshot().open).toBe(false);
+    r.m.attach();
+    expect(r.m.intent.getSnapshot().open).toBe(true);
   });
 
   it("chooser-opening handlers call the controller synchronously (no await first)", () => {

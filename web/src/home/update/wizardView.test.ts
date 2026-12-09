@@ -5,7 +5,7 @@ import type { EspCheckState } from "../../session/espController";
 import type { FirmwareManifest } from "../../update/sources";
 import {
   FALLBACK_MS, WIZARD_ACTION_IDS, autoOpenReason, updateAvailable, waitKey, wizardView,
-  type GapId, type PlanVariant, type ResultKind, type RowStatus, type WizardActionHandlers, type WizardActionId,
+  type BoardLine, type GapId, type PlanVariant, type ResultKind, type RowStatus, type WizardActionHandlers, type WizardActionId,
   type WizardInput, type WizardIntent, type WizardView,
 } from "./wizardView";
 
@@ -30,7 +30,7 @@ interface Case {
     variant?: PlanVariant | ResultKind;
     /** one char per row: "+" done ">" active "." pending "-" skipped "?" needsYou "!" failed */
     rows?: string;
-    board?: WizardView["boardLine"]["tone"];
+    board?: BoardLine["tone"];
     gap?: GapId | null;
     progress?: "det" | "indet" | null;
     primary?: WizardActionId | null;
@@ -72,8 +72,8 @@ const CASES: Case[] = [
   { name: "plan ready but manifest missing is unavailable", entry: "E2", input: { intent: OPEN, manifest: null }, expect: { screen: "plan", variant: "unavailable", primary: "refreshRelease" } },
   { name: "plan after stale resume carries a note", entry: "E5", input: { intent: { open: true, staleResume: true } }, expect: { screen: "plan", variant: "update", note: true } },
   // ---- Start / E8
-  { name: "E6 start without session", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION }, expect: { screen: "start", rows: "", primary: null, actions: ["chooseBootsel", "chooseRunning", "fileStart", "close"], board: "muted" } },
-  { name: "E7 start, running without session", entry: "E7", input: { intent: OPEN, ctx: { ...NO_SESSION, runningWithoutSession: true } }, expect: { screen: "start", primary: null, actions: ["chooseBootsel", "chooseRunning", "fileStart", "close"] } },
+  { name: "E6 start without session", entry: "E6", input: { intent: OPEN, ctx: NO_SESSION }, expect: { screen: "start", rows: "", primary: null, actions: ["chooseBootsel", "chooseRunning", "chooseFile", "close"], board: "muted" } },
+  { name: "E7 start, running without session", entry: "E7", input: { intent: OPEN, ctx: { ...NO_SESSION, runningWithoutSession: true } }, expect: { screen: "start", primary: null, actions: ["chooseBootsel", "chooseRunning", "chooseFile", "close"] } },
   { name: "E8 unsupported", entry: "E8", input: { intent: OPEN, webUsb: false }, expect: { screen: "unsupported", primary: "close" } },
   { name: "E8 unsupported but closed is hidden", entry: "E8", input: { webUsb: false }, expect: { screen: "hidden" } },
   // ---- Row 1-2
@@ -166,11 +166,31 @@ const CASES: Case[] = [
   { name: "file G8 after fallback", entry: "run", input: { rp: { kind: "done", board: "pico_link_hw" }, ctx: NO_SESSION, waitedMs: FALLBACK_MS, intent: { file: true } }, expect: { screen: "run", gap: "G8", primary: "connect", actions: ["connect", "close"], busy: false, closable: true, board: "warn" } },
   { name: "file idle.rebooting G8", entry: "run", input: { rp: { kind: "idle", rebooting: true }, ctx: NO_SESSION, intent: { file: true } }, expect: { screen: "run", rows: "+>", gap: "G8" } },
   { name: "file result once connected", entry: "run", input: { rp: { kind: "done", board: "pico_link_hw" }, intent: { file: true } }, expect: { screen: "result", variant: "file", rows: "++", primary: "done" } },
+  // ---- File chosen (W3): rp "ready" under intent.file
+  { name: "file ready, board connected", entry: "run", input: { rp: { kind: "ready", name: "a.uf2", image: { data: new Uint8Array(2048) } as never }, intent: { open: true, file: true } }, expect: { screen: "fileReady", primary: "fileStart", actions: ["fileStart", "chooseFile", "done"], rows: "" } },
+  { name: "file ready, no session asks where the board is", entry: "E6", input: { rp: { kind: "ready", name: "a.uf2", image: { data: new Uint8Array(2048) } as never }, ctx: NO_SESSION, intent: { open: true, file: true } }, expect: { screen: "fileReady", primary: null, actions: ["chooseBootsel", "chooseRunning", "chooseFile", "done"] } },
+  { name: "file refused shows the error and offers another file", entry: "E6", input: { rp: { kind: "idle", error: "Not a UF2 file" }, ctx: NO_SESSION, intent: { open: true, file: true } }, expect: { screen: "fileReady", primary: "chooseFile", actions: ["chooseFile", "done"] } },
   // ---- Hidden
   { name: "idle and closed is hidden", entry: "run", input: {}, expect: { screen: "hidden", actions: [], busy: false } },
   { name: "file intent with idle rp is hidden", entry: "run", input: { intent: { file: true } }, expect: { screen: "hidden" } },
   { name: "esp activity outside a wizard run is not ours", entry: "run", input: { esp: eprog }, expect: { screen: "hidden", writing: false } },
 ];
+
+describe("W2 review carry-overs", () => {
+  it("repair with the main firmware already at the release does not say 'v0.10.0 -> v0.10.0'", () => {
+    const v = wizardView(merge({ intent: OPEN, controllerDown: true, ctx: { ...CUSTOM, version: "0.10.0" } }));
+    expect(v.rows.find((r) => r.id === "firmware")?.note).toBe("Already this release, not rewritten");
+  });
+  it("repair with an old main firmware still shows the version step", () => {
+    const v = wizardView(merge({ intent: OPEN, controllerDown: true }));
+    expect(v.rows.find((r) => r.id === "firmware")?.note).toBe("v0.9.2 -> v0.10.0");
+  });
+  it("the unsupported screen carries no board line", () => {
+    const v = wizardView(merge({ intent: OPEN, webUsb: false }));
+    expect(v.screen.kind).toBe("unsupported");
+    expect(v.boardLine).toBeNull();
+  });
+});
 
 describe("wizardView table", () => {
   it.each(CASES.map((c) => [c.name, c] as const))("%s", (_n, c) => {
@@ -180,7 +200,7 @@ describe("wizardView table", () => {
     if (e.variant !== undefined) expect("variant" in v.screen ? v.screen.variant : (v.screen as { result?: string }).result).toBe(e.variant);
     if (v.screen.kind === "result" && e.variant) expect(v.screen.result).toBe(e.variant);
     if (e.rows !== undefined) expect(rowsOf(v)).toBe(e.rows);
-    if (e.board !== undefined) expect(v.boardLine.tone).toBe(e.board);
+    if (e.board !== undefined) expect(v.boardLine?.tone).toBe(e.board);
     if (e.gap !== undefined) expect(v.screen.kind === "run" ? v.screen.gap : null).toBe(e.gap);
     if (e.progress !== undefined) expect(v.progress === null ? null : v.progress.kind === "determinate" ? "det" : "indet").toBe(e.progress);
     if (e.primary !== undefined) expect(primaryOf(v)).toBe(e.primary);
@@ -202,7 +222,8 @@ describe("wizardView table", () => {
     }
     if (v.writing) expect(v.actions).toEqual([]);
     expect(v.failure !== null).toBe(v.rows.filter((r) => r.status === "failed").length === 1);
-    if (v.screen.kind !== "hidden") expect(v.boardLine.text).not.toBe("");
+    if (v.screen.kind === "unsupported") expect(v.boardLine).toBeNull();
+    else if (v.screen.kind !== "hidden") expect(v.boardLine?.text).not.toBe("");
     if (input.ctx.board === "other") expect(v.rows.some((r) => r.id === "controller")).toBe(false);
     if (v.screen.kind === "hidden") expect(v.busy).toBe(false);
   });
@@ -247,9 +268,9 @@ describe("waitKey / autoOpenReason / updateAvailable", () => {
 
   it("is deterministic across waitedMs and the fallback only flips at FALLBACK_MS", () => {
     const i = merge({ pkg: { kind: "switching", plan: "update" }, ctx: NO_SESSION });
-    expect(wizardView({ ...i, waitedMs: FALLBACK_MS - 1 }).boardLine.tone).toBe("accent");
-    expect(wizardView({ ...i, waitedMs: FALLBACK_MS }).boardLine.tone).toBe("warn");
-    expect(wizardView({ ...i, waitedMs: FALLBACK_MS }).boardLine.text).toBe("Board: not found");
+    expect(wizardView({ ...i, waitedMs: FALLBACK_MS - 1 }).boardLine?.tone).toBe("accent");
+    expect(wizardView({ ...i, waitedMs: FALLBACK_MS }).boardLine?.tone).toBe("warn");
+    expect(wizardView({ ...i, waitedMs: FALLBACK_MS }).boardLine?.text).toBe("Board: not found");
   });
 
   it.each<[string, Case["input"], ReturnType<typeof autoOpenReason>]>([
