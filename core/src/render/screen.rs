@@ -431,7 +431,7 @@ impl Screen {
     /// [`Self::paint_cache`] forces it independently.
     ///
     /// `trail` holds navigator facts, not screen facts — see [`Screen::resolve_button`] and [`BACK_LABEL`].
-    #[allow(clippy::too_many_lines)] // the damage pass is one linear sequence of numbered steps (section 3.3) -- splitting it up would scatter, not shrink, the logic
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // the damage pass is one linear sequence of numbered steps (section 3.3) -- splitting it up would scatter, not shrink, the logic
     pub(super) fn render_over(
         &mut self,
         chrome: &ChromeLayout,
