@@ -20,18 +20,18 @@ interface Colors {
   brandBright: string;
 }
 
-const FALLBACK: Colors = { divider: "#313142", safe: "#f7f7f7", warn: "#ffb221", err: "#ff595a", brandBright: "#948aff" };
+const FALLBACK: Colors = { divider: "#2b2a35", safe: "#f4f1ea", warn: "#ffba40", err: "#ff6054", brandBright: "#ac9fff" };
 
 function readColors(): Colors {
   if (typeof document === "undefined") return FALLBACK;
   const style = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    divider: read("--border", FALLBACK.divider),
-    safe: read("--meter-safe", FALLBACK.safe),
-    warn: read("--meter-warn", FALLBACK.warn),
-    err: read("--meter-err", FALLBACK.err),
-    brandBright: read("--accent", FALLBACK.brandBright),
+    divider: read("--field-meter-unlit", FALLBACK.divider),
+    safe: read("--field-meter-safe", FALLBACK.safe),
+    warn: read("--field-warn", FALLBACK.warn),
+    err: read("--field-err", FALLBACK.err),
+    brandBright: read("--field-accent", FALLBACK.brandBright),
   };
 }
 
@@ -111,8 +111,8 @@ export function OutMeter({ snapshotRef, ballistics, clock, compact }: OutMeterPr
   const colGap = compact ? 6 : 10;
 
   return (
-    <div className="grid justify-items-center gap-2 pt-1.5" data-testid="out-meter">
-      <div ref={labRef} className="text-xs font-bold tracking-[0.14em] text-muted-foreground">
+    <div className="field-meter grid justify-items-center gap-2 pt-1.5" data-testid="out-meter">
+      <div ref={labRef} className="field-eyebrow">
         OUT
       </div>
       <div className="flex" style={{ gap: colGap, height: colHeight }}>
@@ -124,17 +124,17 @@ export function OutMeter({ snapshotRef, ballistics, clock, compact }: OutMeterPr
                 ref={(el) => {
                   refs.current[i] = el;
                 }}
-                className="flex-1 bg-border"
+                className="field-meter-seg flex-1"
               />
             ))}
           </div>
         ))}
       </div>
       <div ref={lrRef} className="flex" style={{ gap: colGap }}>
-        <span className="text-center text-xs font-bold text-muted-foreground" style={{ width: colWidth }}>
+        <span className="field-eyebrow text-center" style={{ width: colWidth }}>
           L
         </span>
-        <span className="text-center text-xs font-bold text-muted-foreground" style={{ width: colWidth }}>
+        <span className="field-eyebrow text-center" style={{ width: colWidth }}>
           R
         </span>
       </div>

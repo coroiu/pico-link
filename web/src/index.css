@@ -897,3 +897,125 @@ body {
     border-bottom-color: Highlight;
   }
 }
+
+/* R3 Home (bead pico-link-e5td.6): HomeStack, OutMeter, FaultStrip, VoiceRow, ControllerDownBanner. `field` sits on
+   HomeStack's root, the voice row and the chip-down banner, so type and the focus ring are Field only here. */
+:root,
+[data-theme="device"],
+[data-theme="dark"],
+[data-theme="light"] {
+  /* The meter canvas reads this by name; forced colours swap it for GrayText (the lit colours keep their own). */
+  --field-meter-unlit: var(--field-lift-hair);
+  --field-meter-safe: var(--field-ink);
+}
+.field-meter {
+  contain: layout paint; /* 30 Hz segment repaints must not invalidate the page */
+}
+.field-meter-seg {
+  background: var(--field-meter-unlit);
+  forced-color-adjust: none;
+}
+.field-home-nolink {
+  color: var(--field-err); /* large text on the bare ground: 5.03 dark / 5.56 light */
+}
+.field-home-fx {
+  color: var(--field-ink-3);
+}
+.field-home-fxlink {
+  color: var(--field-accent);
+  text-underline-offset: 3px;
+}
+.field-home-fxlink:hover,
+.field-home-fxlink:focus-visible {
+  text-decoration: underline;
+}
+.field-home-rule {
+  background: var(--field-lift-hair);
+}
+.field-fault--audible {
+  --fault-tone: var(--field-err);
+  color: var(--field-err-text);
+}
+.field-fault--warn {
+  --fault-tone: var(--field-warn);
+  color: var(--field-warn);
+}
+.field-fault-glyph {
+  color: var(--fault-tone);
+}
+.field-fault-meta {
+  color: var(--field-ink-3);
+}
+.field-fault-count {
+  color: var(--field-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+/* A recent row is no longer dimmed (ERR at 60% opacity is 2.70:1): ink-3 name, full-tone glyph. */
+.field-fault--recent .field-fault-name {
+  color: var(--field-ink-3);
+}
+.field-switch {
+  background: var(--field-ink-4);
+}
+.field-switch[aria-checked="true"] {
+  background: var(--field-err);
+}
+.field-switch::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0; /* 44 px hit height without moving the 24 px track */
+}
+.field-switch-thumb {
+  background: var(--field-ink);
+}
+[data-theme="light"] .field-switch-thumb {
+  background: #fff;
+}
+.field-switch[aria-checked="true"] .field-switch-thumb {
+  background: var(--field-on-state);
+}
+.field-home-caption {
+  color: var(--field-ink-3);
+}
+.field-home-down {
+  flex-direction: row;
+}
+.field-home-down-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.field-home-down-title::before {
+  background: var(--field-warn);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-switch,
+  .field-switch-thumb {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  :root,
+  [data-theme] {
+    --field-meter-unlit: GrayText;
+    --field-meter-safe: CanvasText;
+  }
+  .field-card,
+  .field-home-down {
+    border: 1px solid CanvasText;
+  }
+  .field-switch {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-switch[aria-checked="true"] {
+    background: Highlight;
+  }
+  .field-switch-thumb {
+    background: Canvas;
+  }
+  .field-home-rule {
+    background: GrayText;
+  }
+}
+/* end R3 */
