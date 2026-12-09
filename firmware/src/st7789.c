@@ -507,9 +507,31 @@ static struct {
 #endif
 } s_c1;
 static volatile bool s_c1_ready, s_c1_posted, s_c1_go, s_c1_done;
+// Timeout protocol. A core-1 job that core 0 gives up on must never be resumed
+// by a late core 1 (it would reconfigure the DMA channel and rewrite strips under
+// core 0's fallback blit). Core 0 sets `abort`; core 1 checks it FIRST in every
+// step, drops its job (phase IDLE, `posted` cleared) without touching the DMA or
+// the strips, and sets `ack`. Core 0 uses the DMA channel and strips again only
+// after it has seen `ack`. Until then (core 1 not stepping at all) frames are
+// dropped, never blitted. `abort` is never cleared: after a timeout core 1
+// compose is off until reboot, as before. A step is at most one strip (~1 ms).
+static volatile bool s_c1_abort, s_c1_ack;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+// Debug: "C1STALL <ms>" makes core 1 stop stepping for <ms> after it picks up
+// the next job (a core 1 that is away in an encoder block or wedged), to
+// exercise the timeout/abort protocol above on hardware.
+static volatile uint32_t s_dbg_stall_ms;
+static volatile uint32_t s_dbg_stall_until_us;
+static volatile bool s_dbg_stall_on;
+void st7789_c1_debug_stall(uint32_t ms) {
+    s_dbg_stall_ms = ms;
+}
+#endif
 
 void st7789_c1_mark_ready(void) {
     s_c1.phase = C1_IDLE;
+    s_c1_abort = false;
+    s_c1_ack = false;
     __dmb();
     s_c1_ready = true;
 }
@@ -543,6 +565,23 @@ static inline void c1_send(unsigned idx, uint16_t rows) {
 }
 
 bool __not_in_flash_func(st7789_c1_step)(void) {
+#ifdef PL_CORE1_COMPOSE_SYNTH
+    if (s_dbg_stall_on) {
+        if ((int32_t)(s_dbg_stall_until_us - time_us_32()) > 0) {
+            return false;
+        }
+        s_dbg_stall_on = false;
+    }
+#endif
+    if (s_c1_abort) {
+        // Core 0 gave up on the job: drop it untouched (DMA, strips) and say so.
+        s_c1.phase = C1_IDLE;
+        s_c1_posted = false;
+        __dmb();
+        s_c1_ack = true;
+        __sev();
+        return false;
+    }
     switch (s_c1.phase) {
     case C1_IDLE:
         if (!s_c1_posted) {
@@ -550,6 +589,13 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
         }
         __dmb(); // acquire: the job fields core 0 wrote before `posted`
         s_c1_posted = false;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+        if (s_dbg_stall_ms) {
+            s_dbg_stall_until_us = time_us_32() + s_dbg_stall_ms * 1000u;
+            s_dbg_stall_ms = 0;
+            s_dbg_stall_on = true;
+        }
+#endif
         s_c1.wake_us = time_us_32() - s_c1.post_us;
         s_c1.compose_us = 0;
         s_c1.ok = true;
@@ -602,8 +648,33 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
     return true;
 }
 
+// Core 0, after an abort: true once core 1 has acknowledged it, with the job
+// state reset and the DMA channel stopped (once). False while core 1 may still
+// touch the channel or the strips.
+static bool c1_reclaim(void) {
+    static bool reclaimed;
+    if (!s_c1_ack) {
+        return false;
+    }
+    if (!reclaimed) {
+        __dmb();
+        dma_channel_abort(s_dma_chan);
+        s_c1_posted = false;
+        s_c1_go = false;
+        s_c1_done = false;
+        reclaimed = true;
+    }
+    return true;
+}
+
 bool st7789_blit_rows666_core1(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
     if (!s_c1_ready) {
+        if (s_c1_abort && !c1_reclaim()) {
+            // Core 1 has not yet acknowledged the abort: it may still touch the
+            // DMA channel and strips. Do not blit; drop the frame.
+            *stats = (st7789_blit666_stats_t){0};
+            return false;
+        }
         return st7789_blit_rows666(y, h, fill, ctx, stats);
     }
     *stats = (st7789_blit666_stats_t){0};
@@ -645,10 +716,22 @@ bool st7789_blit_rows666_core1(uint16_t y, uint16_t h, st7789_fill_rows666_fn fi
         if (time_us_32() - start_us > 500000u) {
             // Core 1 did not finish within 0.5 s (a normal job is ~35 ms): give
             // up on it for good rather than hang the superloop, say where it was.
+            // Then hand the DMA channel back safely: see the timeout protocol at
+            // `s_c1_abort`.
             s_c1_ready = false;
-            pl_log("c1: TIMEOUT phase=%u posted=%d go=%d done=%d y=%u end=%u next=%u send=%u comp=%u\r\n",
+            s_c1_abort = true;
+            __dmb();
+            __sev();
+            const uint32_t ack_start_us = time_us_32();
+            while (!s_c1_ack && time_us_32() - ack_start_us < 50000u) {
+                pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
+                __wfe();
+            }
+            pl_log("c1: TIMEOUT phase=%u posted=%d go=%d done=%d y=%u end=%u next=%u send=%u comp=%u ack=%d\r\n",
                    (unsigned)s_c1.phase, (int)s_c1_posted, (int)s_c1_go, (int)s_c1_done, (unsigned)s_c1.y,
-                   (unsigned)s_c1.end, (unsigned)s_c1.next, (unsigned)s_c1.send_rows, (unsigned)s_c1.comp_rows);
+                   (unsigned)s_c1.end, (unsigned)s_c1.next, (unsigned)s_c1.send_rows, (unsigned)s_c1.comp_rows,
+                   (int)s_c1_ack);
+            c1_reclaim();
             cs_high();
             return false;
         }

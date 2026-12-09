@@ -205,6 +205,7 @@ impl App {
     /// What composing the frame just rendered needs, so it can be done without
     /// the `App`: the compositor, the framebuffer and its width. `None` when
     /// [`Self::compose_rows666`] would write nothing. Same `art` contract.
+    #[cfg(any(test, feature = "compose-src"))]
     pub fn compose_frame<'a>(&'a self, art: Option<IdleArt<'a>>) -> Option<(Compositor<'a>, &'a [u16], u32)> {
         let layer = match self.backdrop.pending {
             Pending::Nothing => return None,

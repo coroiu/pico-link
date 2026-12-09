@@ -1000,7 +1000,11 @@ add_custom_command(TARGET pico_link POST_BUILD
         -DELF_FILE=$<TARGET_FILE:pico_link>
         -DNM=${CMAKE_NM}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_c1c_not_in_flash.cmake
-    COMMENT "pico-link-naq0: verifying the core-1 compose kernel is not resident in flash"
+    # The transitive check: every function core 1 can reach from its entry points
+    # (call graph from the ELF disassembly), not a list of names.
+    COMMAND python3 ${PICO_LINK_WORKSPACE_ROOT}/tools/compose-bench/device/c1c_callgraph.py
+        $<TARGET_FILE:pico_link> ${CMAKE_OBJDUMP} --quiet
+    COMMENT "pico-link-naq0: verifying the core-1 compose kernel (and everything it calls) is not resident in flash"
     VERBATIM
 )
 endif()

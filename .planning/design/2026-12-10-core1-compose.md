@@ -34,7 +34,8 @@ back to back, same board. Captures: `captures/naq0-off-tim-1.log`,
 - Compose is 10.7% (Home), 10.7% (menu), 10.3% (Settings), 9.6% (Headphones) shorter
   on core 1. Blit 1.4%-2.6% shorter. No slowdown anywhere.
 - **Render got slower on three scenes (+1.9, +1.5, +2.1 ms; Home -0.6)** in the ON
-  build, with core 1 parked in WFE during render. Not explained. Candidates, none
+  build, with core 1 parked in WFE during render. (Explained and fixed, see "Review
+  fixes" below: `Shape::coverage` was in SRAM for core 0 too.) Original text: Candidates, none
   tested: Rust code layout / inlining changed by the `sram-compose` feature (it
   forces `inline(never)` and section placement), XIP cache layout. Net frame effect
   is within +-2.5%. Worth one control run (ON build, core-1 path disabled at runtime)
@@ -102,22 +103,31 @@ strip. Capture `naq0-on-syn-1.log`.
   root by name).
 - Not SRAM: rodata tables (dither thresholds) stay in flash (small, cached).
 
-## Byte-identity of the OFF build
+## Byte-identity of the OFF build (revised after review)
 
-- C side: a base tree with only my firmware/ changes, knob OFF, is **byte-identical**
-  to main (`objcopy -O binary` cmp; text 1,092,508).
-- Whole tree, knob OFF: **not identical**: text 1,090,500 vs 1,092,508 (-2,008),
-  data 0, bss 399,788 equal. Cause: new Rust functions repartition codegen units
-  and shift inlining; behaviour is unchanged (compose oracle, goldens and the full
-  suite pass). I could not make it identical without gating all new Rust off, which
-  would leave the host tests unable to cover it.
-- Cross-builds (fresh dirs, release): `pico_link_hw` OFF, `pico_link_hw` ON,
-  Pimoroni OFF: all link; ldac / psram / dsp not-in-flash checks OK; ON adds the c1c
-  check (+3.3 KB text, +48 B bss).
+First version: OFF whole-tree text was -2,008 B vs main and `rows666` was not
+identical (the shared loop macro instantiated twice made `keys_to_art666` an
+out-of-line function, 1127 -> 737 instr, compose +0.7..0.95 ms). Fixed by not
+compiling the new Rust at all without the knob: `rows666_src`, its loop macro,
+`Compositor::compose_rows666_src`, `App::compose_frame` are
+`cfg(any(test, feature = "compose-src"))` (`sram-compose` implies it), and the ui-ffi
+`PlComposeFrame`, `pl_ui_compose_frame`, `pl_compose_rows666` are
+`cfg(any(test, feature = "core1-compose"))`. ui-ffi's tests get `compose-src` through a
+dev-dependency. `rows666`/`keys_to_art666` are main's code.
+
+- Proof (fresh dirs, `pico_link_hw`, release, `PL_DEBUG_REMOTE` OFF, main 872f55d7 vs this
+  branch, knob OFF): text 1,091,836 = 1,091,836, data/bss equal; objdump normalised
+  (hash and `.llvm.N` suffixes stripped, branch targets and movw/movt rodata addresses
+  masked): **2849 of 2849 functions identical**, incl. rows666, keys_to_art666 (inlined),
+  bare_run666, resolve_run666, resolve666(_fresh), q11_at, framed, flat565,
+  Shape::coverage. `objcopy -O binary` differs in 49 bytes only (not code: embedded
+  build-path strings). C side identical as before.
+- Cross-builds (fresh dirs): `pico_link_hw` OFF, `pico_link_hw` ON, Pimoroni OFF:
+  all link; ldac/psram/dsp checks OK; ON also runs the c1c checks below.
 
 ## Tests
 
-`cargo test --workspace`: **1439 passed, 0 failed** (base main 1438; +1:
+`cargo test --workspace`: **1456 passed, 0 failed** after merging main 872f55d7 (main 1455; +1:
 `the_free_compose_function_matches_the_ui_one_strip_by_strip`, all 30 strips of a
 split-art frame, both entry points byte-equal, plus the failure contracts). The
 `core1-compose` feature cannot be built host-native (Mach-O section names);
@@ -144,3 +154,87 @@ physical BOOTSEL. One tool on the bus at a time, no tty opened, no sudo.
 F3b can proceed on the contention gate. Before it: (1) the render +1.5..2.1 ms
 control run; (2) LDAC on the antenna board (encoder bounds, real contention);
 (3) core 1 must keep running a chase while the lockout handler parks it: untested.
+
+## Review fixes (2026-12-10, same bead)
+
+### Render regression: explained and fixed
+Reviewer hypothesis confirmed. `Shape::coverage` had the SRAM section under
+`sram-compose`, but core 0's painter (`Corner::new`, paint.rs) calls it too. Fix:
+core 0 keeps the flash `coverage`; core 1 gets its own SRAM copy `coverage_c1`
+(`#[inline(never)]`, `.time_critical.pl_c1c_k`, `holds` forced inline under the
+feature); `ArtLayer::framed` calls it through a `shape_coverage!` macro (no-feature
+build keeps the literal `coverage` call).
+
+Same-session A/B, B0 protocol, medians of 15 frames (ms), board flashed in order
+main, OFF, ON-before-fix (merge commit a0d01715), ON-after-fix. Captures
+`/tmp` scratch, summarised here.
+
+| Scene | render main / OFF / ON-old / ON-fixed | compose main / OFF / ON-old / ON-fixed | blit main / OFF / ON-old / ON-fixed |
+|---|---|---|---|
+| menu | 15.79 / 15.60 / 17.30 / **15.36** | 25.19 / 25.34 / 23.33 / 23.53 | 33.60 / 33.74 / 33.10 / 33.13 |
+| Settings | 23.85 / 23.73 / 25.04 / **23.30** | 25.52 / 25.53 / 23.65 / 23.80 | 32.75 / 32.81 / 32.42 / 32.45 |
+| Headphones | 15.44 / 15.48 / 17.67 / **15.08** | 25.89 / 25.94 / 24.08 / 24.28 | 34.48 / 34.44 / 33.81 / 33.88 |
+| Home | 18.99 / 18.90 / 18.89 / **18.26** | 21.93 / 21.93 / 20.22 / 20.33 | 30.19 / 30.19 / 29.98 / 29.98 |
+
+- OFF == main within noise (render +-0.2, compose +-0.15): the OFF fix holds on the device too.
+- ON-old reproduced the +1.5..2.2 ms render; ON-fixed render is 0.2..0.7 ms *below* OFF
+  (goal was within +0.3). Compose -7% and blit -1.3% vs OFF (compose smaller than the
+  first run's -10%: the first run's OFF baseline carried the keys_to_art666 out-of-line
+  cost, now gone).
+- Pixels after the fix (`PL_BLIT_CRC` ON build): 86 jobs, `mism=0`, CRCs per scene equal
+  the first run's (menu 40ad9c87, Settings 762c3729, Headphones 18132f89, Home 90058723).
+  One `ref=` that differs in the last hex digit is console line corruption
+  (the counter stays 0).
+
+### Transitive in-flash check wired into the build
+With the knob ON, `firmware/CMakeLists.txt` now also runs
+`tools/compose-bench/device/c1c_callgraph.py <elf> <objdump> --quiet` POST_BUILD, in
+addition to the name check. It walks every direct branch (bl, b, b.n, b.w and the
+conditional forms, veneers followed) from `pl_compose_rows666`, `st7789_c1_step`,
+`ui_fill_rows666_c1`, `st7789_c1_synth_poll`, and fails the build if anything
+reachable is in flash, except the documented cold paths (panic -> reboot, memset/memclr
+of a failed strip). Vacuity guards: exit 2 if the roots are missing or fewer than 15
+functions are reachable. Clean ON build: 31 reachable, 0 in flash.
+
+Mutation check: removing the `link_section` attribute from `bare_run666`
+(backdrop.rs) in an ON build. The name check still passed ("4 core-1 compose
+symbols, none in flash"), the new check failed the build:
+
+    c1c_callgraph: core-1 compose reaches ..._backdrop11bare_run666 at 0x10095166 IN FLASH (XIP)
+    roots=['ui_fill_rows666_c1', 'st7789_c1_step', 'pl_compose_rows666']
+    reachable=31 in_flash=1
+    make[2]: *** [pico_link.elf] Error 1
+
+Still not covered: indirect calls (the `fill` function pointer is a root by name).
+
+### Timeout path: abort/ack protocol
+Problem: after core 0's 0.5 s timeout a core 1 that resumed would continue the stale
+job (reconfigure the DMA channel, rewrite the strips) under core 0's fallback blit.
+Now (`st7789.c`): core 0 sets `s_c1_abort`; core 1 checks it first in every
+`st7789_c1_step`, drops the job (phase IDLE, `posted` cleared) without touching the DMA
+or strips, and sets `s_c1_ack`. Core 0 waits up to 50 ms for the ack, then (and only
+then) aborts the DMA channel and resets `posted/go/done` (`c1_reclaim`). If core 1 has
+not acked (it is not stepping at all), frames are dropped, never blitted; the first
+call after the ack reclaims the channel and the core-0 path resumes. `abort` is never
+cleared: after a timeout core-1 compose stays off until reboot. A step is at most one
+strip (~1 ms), so a stepping core 1 acks within a millisecond.
+
+Device test (`PL_CORE1_COMPOSE_SYNTH` debug command `C1STALL <ms>`: core 1 stops
+stepping for that long after it picks up the next job): `C1STALL 700` then a bench
+frame gave `c1: TIMEOUT phase=1 ... ack=0`, four frames dropped in ~200 us each (no
+DMA/strip use while unacked), then after the stall ended the next UI frame went through
+the core-0 path (compose 24.3 ms, blit 33.3 ms, bench frames normal), no panic, no
+watchdog. Not tested: a core 1 that acks inside the 50 ms wait (the ack=1 branch is
+the same code as the reclaim), pixel correctness of the first fallback frame (no panel).
+
+### Device rounds used: 3 (A/B, stall, CRC), one wasted flash sequence (bad capture dir).
+Board left flashed with the `PL_BLIT_CRC` debug ON build, released.
+
+### Safe to merge default OFF vs blockers to enable
+- Safe to merge OFF: OFF is main's code (2849/2849 functions identical, same text size),
+  new Rust not compiled without the knob, 1456 tests, clippy unchanged (37 warnings, same
+  set as main), frozen oracle and goldens untouched.
+- Blockers to enable: (1) real LDAC on the antenna board (encoder bounds, real SRAM/XIP
+  contention; only a synthetic load was run); (2) the RUNNING-branch hook has still only
+  been exercised with the synthetic encoder; (3) core 1 during a flash-lockout park is
+  untested.

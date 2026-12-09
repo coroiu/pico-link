@@ -1288,11 +1288,13 @@ pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u
 /// bytes and only provides the storage.
 ///
 /// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
+#[cfg(any(test, feature = "core1-compose"))]
 #[repr(C)]
 pub struct PlComposeFrame {
     raw: [u64; 32],
 }
 
+#[cfg(any(test, feature = "core1-compose"))]
 struct ComposeInner {
     compositor: pico_link_core::render::backdrop::Compositor<'static>,
     fb: *const u16,
@@ -1300,6 +1302,7 @@ struct ComposeInner {
     width: u32,
 }
 
+#[cfg(any(test, feature = "core1-compose"))]
 const _: () = assert!(
     core::mem::size_of::<ComposeInner>() <= core::mem::size_of::<PlComposeFrame>()
         && core::mem::align_of::<ComposeInner>() <= core::mem::align_of::<PlComposeFrame>()
@@ -1312,6 +1315,7 @@ const _: () = assert!(
 /// # Safety
 ///
 /// `ui` null or live; `out` null or writable for one [`PlComposeFrame`].
+#[cfg(any(test, feature = "core1-compose"))]
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_compose_frame(ui: *const PlUi, out: *mut PlComposeFrame) -> u8 {
     if ui.is_null() || out.is_null() {
@@ -1343,6 +1347,7 @@ pub unsafe extern "C" fn pl_ui_compose_frame(ui: *const PlUi, out: *mut PlCompos
 /// `frame` null or filled by [`pl_ui_compose_frame`] and still valid; `out`
 /// null or `cap` writable bytes that overlap neither the framebuffer nor the
 /// art buffer; the requested rows not written by anyone meanwhile.
+#[cfg(any(test, feature = "core1-compose"))]
 #[no_mangle]
 #[cfg_attr(feature = "core1-compose", link_section = ".time_critical.pl_c1c_entry")]
 pub unsafe extern "C" fn pl_compose_rows666(frame: *const PlComposeFrame, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {

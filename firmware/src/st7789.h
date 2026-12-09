@@ -173,6 +173,7 @@ void st7789_c1_mark_ready(void);
 // every `period_us` a busy loop of `block_us`. block_us == 0 turns it off.
 // Core 0 only. Resets the counters.
 void st7789_c1_synth_set(uint32_t block_us, uint32_t period_us);
+void st7789_c1_debug_stall(uint32_t ms);
 // CORE 1 ONLY. Runs one block if due; true while enabled.
 bool st7789_c1_synth_poll(void);
 // Core 0: counters since the last set. late = block start minus its due time.

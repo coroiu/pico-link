@@ -821,6 +821,10 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     const unsigned long p = strtoul(end, NULL, 10);
                     st7789_c1_synth_set((uint32_t)b, (uint32_t)p);
                     pl_log("debug-remote: C1SYN block=%lu period=%lu\r\n", b, p);
+                } else if (strncmp(s_line, "C1STALL ", 8) == 0) {
+                    const unsigned long ms = strtoul(s_line + 8, NULL, 10);
+                    st7789_c1_debug_stall((uint32_t)ms);
+                    pl_log("debug-remote: C1STALL %lu ms armed\r\n", ms);
 #endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;

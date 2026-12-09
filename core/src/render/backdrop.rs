@@ -660,6 +660,7 @@ impl Compositor<'_> {
     /// [`Self::compose_rows666`] given only the source rows: `src` holds exactly
     /// the `rows` panel rows from `y0` and nothing else of the framebuffer
     /// (see `rows666_src`). The form core 1 uses (bead `pico-link-naq0`).
+    #[cfg(any(test, feature = "compose-src"))]
     #[cfg_attr(feature = "sram-compose", inline(always))]
     pub fn compose_rows666_src(&self, src: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
         super::art_layer::rows666_src(Some(self.backdrop.ground_ref()), self.art.as_ref(), src, width, y0, rows, out)
