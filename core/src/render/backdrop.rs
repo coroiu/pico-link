@@ -230,25 +230,87 @@ fn fill_run(run: &mut [u16], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u3
 }
 
 /// [`GroundRef::resolve666`] over a run of pixels, one threshold pair each
-/// (only the 6-bit one is used). Not inlined, for the registers.
+/// (only the 6-bit one is used), up to the first lift key. Returns the pixels
+/// consumed: `ui.len()`, or the index of that key (not consumed). Not inlined,
+/// for the registers; the loop has no lift branch to spill for.
 #[inline(never)]
-fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3]) {
+fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3]) -> usize {
     let [dr, dg, db] = *step;
-    for ((&key, o), &[_, t]) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds) {
+    for (i, ((&key, o), &[_, t])) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds).enumerate() {
         // Bare field is nearly every key pixel.
         if key == KEY_FIELD {
             o[0] = (((r + t) >> 16) & 0xFC) as u8;
             o[1] = (((g + t) >> 16) & 0xFC) as u8;
             o[2] = (((b + t) >> 16) & 0xFC) as u8;
         } else if is_key(key) {
-            let [vr, vg, vb] = keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13);
-            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
-            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
-            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
+            return i;
         }
         r = r.wrapping_add(dr);
         g = g.wrapping_add(dg);
         b = b.wrapping_add(db);
+    }
+    ui.len()
+}
+
+/// `[keep, add_r, add_g, add_b]` of [`Lift::terms`], as constants.
+const fn lift_row(lift: Lift) -> [u32; 4] {
+    let (tint, permille) = lift.tint();
+    let alpha = (permille << 16) / 1000;
+    [(1 << 16) - alpha, ((tint[0] as u32) << 3) * alpha + (1 << 15), ((tint[1] as u32) << 3) * alpha + (1 << 15), ((tint[2] as u32) << 3) * alpha + (1 << 15)]
+}
+
+/// One row per lift key, indexed by `key_index - 1` (see [`lift_terms`]).
+static LIFT_TERMS: [[u32; 4]; 4] = [lift_row(Lift::Panel), lift_row(Lift::Dialog), lift_row(Lift::Selected), lift_row(Lift::Alert)];
+
+/// The terms of lift key `key`, which must be one of the four lift keys.
+#[inline]
+fn lift_terms(key: u16) -> [u32; 4] {
+    LIFT_TERMS[(((key >> 5) & 0x3F) as usize).wrapping_sub(1) & 3]
+}
+
+/// The rest of a run (at most [`RUN_MAX`] pixels) from a pixel holding lift
+/// key `lift_key`, with that lift's `terms`: its own key lifted, bare field and
+/// UI pixels as [`resolve_run666`] has them. Stops at a different lift key and
+/// returns the pixels consumed. Not inlined; the terms and steps are read from
+/// the frame, never spilled.
+#[inline(never)]
+fn lift_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3], [keep, ar, ag, ab]: [u32; 4], lift_key: u16) -> usize {
+    for (i, ((&key, o), &[_, t])) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds).enumerate() {
+        if key == lift_key {
+            o[0] = (((((r >> 13) * keep + ar) >> 16 << 13) + t >> 16) & 0xFC) as u8;
+            o[1] = (((((g >> 13) * keep + ag) >> 16 << 13) + t >> 16) & 0xFC) as u8;
+            o[2] = (((((b >> 13) * keep + ab) >> 16 << 13) + t >> 16) & 0xFC) as u8;
+        } else if key == KEY_FIELD {
+            o[0] = (((r + t) >> 16) & 0xFC) as u8;
+            o[1] = (((g + t) >> 16) & 0xFC) as u8;
+            o[2] = (((b + t) >> 16) & 0xFC) as u8;
+        } else if is_key(key) {
+            return i;
+        }
+        r = r.wrapping_add(step[0]);
+        g = g.wrapping_add(step[1]);
+        b = b.wrapping_add(step[2]);
+    }
+    ui.len()
+}
+
+/// [`resolve_run666`] and [`lift_run666`] over one run of at most
+/// [`RUN_MAX`] pixels, whatever mix of classes it holds.
+#[inline]
+fn resolve_run_mixed(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], value: [u32; 3], step: &[u32; 3]) {
+    let advance = |v: [u32; 3], n: usize| -> [u32; 3] { core::array::from_fn(|c| v[c].wrapping_add(step[c].wrapping_mul(n as u32))) };
+    let (mut at, mut value) = (0, value);
+    while at < ui.len() {
+        let n = resolve_run666(&ui[at..], &mut out[3 * at..], &thresholds[at..], value, step);
+        at += n;
+        value = advance(value, n);
+        if at >= ui.len() {
+            break;
+        }
+        let key = ui[at];
+        let n = lift_run666(&ui[at..], &mut out[3 * at..], &thresholds[at..], value, step, lift_terms(key), key);
+        at += n;
+        value = advance(value, n);
     }
 }
 
@@ -302,7 +364,7 @@ impl GroundRef<'_> {
                             for (&s, p) in run.iter().zip(o.chunks_exact_mut(3)) {
                                 expand666(s, p);
                             }
-                            resolve_run666(run, o, t, value, &step);
+                            resolve_run_mixed(run, o, t, value, &step);
                         }
                         value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
                         at += n;
@@ -431,7 +493,7 @@ impl GroundRef<'_> {
                     let mut value = value;
                     while at < end {
                         let n = (end - at).min(RUN_MAX);
-                        resolve_run666(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, &step);
+                        resolve_run_mixed(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, &step);
                         value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
                         at += n;
                     }

@@ -458,3 +458,11 @@ fn the_666_kernel_quantises_the_field_to_six_bits() {
         }
     }
 }
+
+#[test]
+fn lift_terms_table_matches_lift_terms() {
+    for l in Lift::ALL {
+        let (keep, [ar, ag, ab]) = l.terms();
+        assert_eq!(lift_terms(l.key()), [keep, ar, ag, ab], "{l:?}");
+    }
+}

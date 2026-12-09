@@ -293,6 +293,48 @@ mod tests {
         assert!(compared >= 16, "only {compared} comparisons ran");
     }
 
+    /// Rows of lift spans whose edges sit at, one off, and across cell edges:
+    /// a span of one lift key, two different lift keys back to back, and spans
+    /// broken by bare and UI pixels, so runs straddle lift, bare and UI.
+    #[test]
+    fn lift_spans_at_cell_edges_match_the_reference() {
+        let mut rng = Rng(0x11F7_5EED);
+        let mut compared = 0u32;
+        for (width, height) in [(197u32, 24u32), (241, 24), (320, 24)] {
+            let field = Backdrop::house(width, height);
+            let flat = Backdrop::flat(Rgb565::new(3, 9, 5));
+            for round in 0..8 {
+                let mut fb = vec![KEY_FIELD; (width * height) as usize];
+                for y in 0..height {
+                    let mut x = 0u32;
+                    while x < width {
+                        // Start at a cell edge +-2 or anywhere, then a span of 1..40.
+                        let base = if rng.below(2) == 0 { (x / 16 + 1) * 16 } else { x + rng.below(20) };
+                        let start = (base + rng.below(5)).saturating_sub(2).max(x);
+                        let len = 1 + rng.below(40);
+                        let key = KEYS[1 + rng.below(4) as usize];
+                        for i in start..(start + len).min(width) {
+                            let v = match rng.below(12) {
+                                0 => KEY_FIELD,
+                                1 => rng.next() as u16,
+                                2 => KEYS[1 + rng.below(4) as usize],
+                                _ => key,
+                            };
+                            fb[(y * width + i) as usize] = v;
+                        }
+                        x = start + len + rng.below(6);
+                    }
+                }
+                for backdrop in [&field, &flat] {
+                    let comp = Compositor { backdrop, art: None, resolve: Resolve::Keys };
+                    check(&format!("lift spans {width} r{round}"), &comp, &fb, width, height);
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared >= 3 * 8 * 2, "only {compared} comparisons ran");
+    }
+
     #[test]
     fn the_reference_itself_notices_a_one_level_change() {
         let mut rng = Rng(7);
