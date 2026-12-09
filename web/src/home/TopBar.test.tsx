@@ -48,13 +48,13 @@ describe("TopBar battery", () => {
     const b = screen.getByTestId("chrome-battery");
     expect(b).toHaveAttribute("aria-label", "Headphones battery 80%");
     expect(b.querySelector("title")?.textContent).toBe("Headphones battery 80%");
-    expect(b.getAttribute("class")).toContain("text-muted-foreground");
+    expect(b.getAttribute("class")).toContain("field-c-ink2");
     expect(b.nextElementSibling).toBe(screen.getByTestId("chrome-volume"));
     expect(b.parentElement?.firstElementChild).toBe(b);
   });
   it("low is amber, critical is red", () => {
     const { unmount } = bar(snap(15));
-    expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("text-warning");
+    expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("field-c-warn");
     unmount();
     bar(snap(5));
     expect(screen.getByTestId("chrome-battery").getAttribute("class")).toContain("field-c-err");
