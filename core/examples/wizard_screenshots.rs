@@ -171,7 +171,10 @@ fn main() {
     // --- Phase 3: nothing found ---
     let mut app = App::new(240, 240);
     open_wizard(&mut app);
-    app.handle_event(Event::LinkStateChanged(pico_link_core::LinkState::Idle));
+    // Scan-end is `DiscoveryStateChanged`, not `LinkStateChanged(Idle)`
+    // (bead pico-link-88xs); the old event left the wizard on Scanning.
+    app.handle_event(Event::DiscoveryStateChanged { scanning: true });
+    app.handle_event(Event::DiscoveryStateChanged { scanning: false });
     save_zoomed_png(&mut app, &out_dir, "03_nothing_found");
 
     // --- Phase 4: all four named connecting sub-steps, plus pico-link-

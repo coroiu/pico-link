@@ -217,6 +217,13 @@ impl App {
         self.navigator.selected_index_at(2)
     }
 
+    /// Test-only: the wizard scan list's scroll-top row (see
+    /// [`App::wizard_selected_index_for_test`]).
+    #[cfg(test)]
+    pub(crate) fn wizard_scroll_top_for_test(&self) -> Option<usize> {
+        self.navigator.scroll_top_at(2)
+    }
+
     /// Test-only: pushes an arbitrary screen onto the navigator stack, so
     /// tests can simulate "the user navigated away from root" without
     /// needing a real second screen. Not part of the public API.
