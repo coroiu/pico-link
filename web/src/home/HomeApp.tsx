@@ -33,6 +33,7 @@ import { expectsPackageDisconnect, localPackageStorage, PackageController } from
 import type { BoardContext } from "../session/packageController";
 import { BackupController, createFlowStore } from "../session/backupController";
 import type { ScenarioSetup } from "../dev/backupScenarios";
+const WizardDevHost = React.lazy(() => import("../dev/WizardDevHost"));
 
 const TEXT_REFRESH_MS = 250;
 
@@ -157,6 +158,7 @@ export function HomeApp() {
   }, [fakeBackup]);
 
   const [session, setSession] = React.useState<Session | null>(null);
+  const wizardDev = React.useMemo(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("wizard") === "1", []);
   const [tab, setTab] = React.useState<HomeTab>(initialTab);
   const [everConnected, setEverConnected] = React.useState(false);
   const [chooserCancelled, setChooserCancelled] = React.useState(false);
@@ -396,6 +398,12 @@ export function HomeApp() {
     <div className="min-h-svh bg-background text-foreground">
       <TopBar connected={connected} usbLabel={usbLabel} tab={tab} onTabChange={setTab} snapshot={connected ? text : null} mini={mini} />
       <main className="mx-auto max-w-[1180px] px-3.5 pt-4.5 pb-30 sm:px-6 sm:pt-7">
+        {/* DEMO (W2): `?fake=1&wizard=1` renders the update wizard beside the existing cards; the real flow is W3/W5. */}
+        {useFake && wizardDev ? (
+          <React.Suspense fallback={null}>
+            <WizardDevHost />
+          </React.Suspense>
+        ) : null}
         {installing ? (
           <InstallScreen controller={installer} supported={isWebUsbSupported()} onBack={() => setInstalling(false)} />
         ) : screen.kind !== "home" || !session ? (

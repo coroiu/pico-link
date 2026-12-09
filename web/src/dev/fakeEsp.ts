@@ -9,7 +9,7 @@ import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
 import { makeApp, makeRelease } from "../update/esp/testImages";
 import { UpdaterLink } from "../update/esp/updaterLink";
 
-export const ESP_SCENARIOS = ["current", "different", "baud", "foreign", "empty", "nosco", "failed", "nochip"] as const;
+export const ESP_SCENARIOS = ["current", "different", "baud", "foreign", "empty", "nosco", "failed", "nochip", "recovery"] as const;
 export type EspScenario = (typeof ESP_SCENARIOS)[number];
 
 export function parseEspScenario(v: string | null): EspScenario | null {
@@ -31,7 +31,8 @@ export async function buildFakeEspController(scenario: EspScenario): Promise<Esp
   if (scenario === "nochip") rom.chipMagic = 0x6921506f;
   const pipe = new FakeUpdaterPipe(rom);
   const dev = {} as USBDevice;
-  let entered = false;
+  // "recovery": the board is already in updater mode (an interrupted update), found by detectUpdaterMode.
+  let entered = scenario === "recovery";
   return new EspController(
     {
       runningDevice: () => dev,

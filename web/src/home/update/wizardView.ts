@@ -302,8 +302,9 @@ function lateOf(i: WizardInput, key: GapId | null): boolean {
   return key !== null && i.waitedMs >= FALLBACK_MS;
 }
 
-function connectFallback(): Pick<Parts, "phase" | "actions" | "progress"> {
-  return { phase: { text: C.PHASE.late }, actions: [act("connect", "primary")], progress: INDET };
+/** After FALLBACK_MS the wait is no longer a lock: Connect plus a Close that only hides the wizard (W1 review carry-over). */
+function connectFallback(): Pick<Parts, "phase" | "actions" | "progress" | "busy"> {
+  return { phase: { text: C.PHASE.late }, actions: [act("connect", "primary"), act("close", "tertiary")], progress: INDET, busy: false };
 }
 
 function planView(i: Pre): WizardView {
@@ -510,7 +511,7 @@ function recoveryView(i: WizardInput): WizardView {
   }
   const writingBusy = i.esp.kind !== "failed" && i.esp.kind !== "recovery";
   if (e.status === "failed") return build(i, { screen: { kind: "run", title, gap: null }, rows: rowsOf(ids, spec), flow: e.flow, failure: e.failure, actions: e.actions });
-  if (late) return build(i, { screen: { kind: "run", title, gap: e.gap }, rows: rowsOf(ids, spec), late, flow: "restarting", ...connectFallback(), busy: true });
+  if (late) return build(i, { screen: { kind: "run", title, gap: e.gap }, rows: rowsOf(ids, spec), late, flow: "restarting", ...connectFallback() });
   return build(i, { screen: { kind: "run", title, gap: e.gap }, rows: rowsOf(ids, spec), flow: e.flow, phase: e.phase, progress: e.progress, actions: e.actions, busy: writingBusy, writing: e.writing });
 }
 
@@ -530,7 +531,7 @@ function fileView(i: WizardInput): WizardView {
   const held = s.kind === "done" || (s.kind === "idle" && s.rebooting === true);
   if (held) {
     const spec: RowSpec = { firmware: ["done", "Installed"], online: ["active"] };
-    if (late) return build(i, { screen: { kind: "run", title, gap: "G8" }, rows: rowsOf(ids, spec), late, flow: "restarting", ...connectFallback(), busy: true });
+    if (late) return build(i, { screen: { kind: "run", title, gap: "G8" }, rows: rowsOf(ids, spec), late, flow: "restarting", ...connectFallback() });
     return build(i, { screen: { kind: "run", title, gap: "G8" }, rows: rowsOf(ids, spec), flow: "restarting", phase: { text: C.PHASE.g8 }, progress: INDET, busy: true });
   }
   const spec: RowSpec = { firmware: [r.status, r.note] };

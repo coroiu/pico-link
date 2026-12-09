@@ -13,7 +13,7 @@ import { UpdaterLink } from "../update/esp/updaterLink";
 import { fakeRelease } from "../update/testRelease";
 import { patternUf2 } from "../update/testUf2";
 
-export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume"] as const;
+export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume", "halfwritten", "repair"] as const;
 export type PkgScenario = (typeof PKG_SCENARIOS)[number];
 
 export function parsePkgScenario(v: string | null): PkgScenario | null {
@@ -25,6 +25,8 @@ export interface FakePackage {
   rp: UpdateController;
   esp: EspController;
   ctx: BoardContext;
+  /** The device reports its Bluetooth controller as not responding (`repair`). */
+  controllerDown: boolean;
   /** Runs the scenario's flow to the state it is meant to show. */
   run(): Promise<void>;
 }
@@ -80,9 +82,15 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
     pkg,
     rp,
     esp,
-    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" || scenario === "resume" ? fresh : old,
+    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" || scenario === "resume" || scenario === "halfwritten" || scenario === "repair" ? fresh : old,
+    controllerDown: scenario === "repair",
     async run() {
-      if (scenario === "idle" || scenario === "resume") return;
+      if (scenario === "idle" || scenario === "resume" || scenario === "repair") return;
+      if (scenario === "halfwritten") {
+        // The shape a failed chip write after an erase leaves behind (a real one needs a pulled cable mid-write).
+        pkg.state.set({ kind: "failed", stage: "controller", message: "The Bluetooth chip stopped answering during the write.", changed: true, retry: true, halfWritten: true });
+        return;
+      }
       void pkg.start(old).then(async () => {
         if (scenario === "firmware") return;
         // The board re-enumerates running the new firmware.
