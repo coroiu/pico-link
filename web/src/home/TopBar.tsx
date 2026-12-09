@@ -118,6 +118,11 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
           </span>
         ) : null}
         <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />
+        {vol.text && !vol.warn && !narrow ? (
+          <span className="field-eyebrow" data-testid="chrome-volume-label">
+            VOL
+          </span>
+        ) : null}
         <span className={`tabular-nums ${vol.warn ? "field-c-warn" : ""}`} data-testid="chrome-volume">
           {vol.text}
         </span>

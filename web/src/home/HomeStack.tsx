@@ -20,23 +20,52 @@ interface HomeStackProps {
   onSetVoice?: (on: boolean) => Promise<boolean>;
 }
 
+/** `NO_LINK_HELP` (core/src/render/hero.rs:111), with the board named because the page is not on it. */
+export const NO_LINK_HINT = "Press A on the Pico Link to pick a saved pair, or to put a new one in pairing mode.";
+
 /**
- * The device Home layout at browser resolution (design of record: UMA
- * DESIGN on pico-link-jyhk.8, mock's `#page-home`): device name, hero codec
- * word, bitrate + ADAPTIVE tag, a persistent banner slot, the FX line, the
- * OUT meter, and the fault strip below a rule. Every text slot reserves its
- * height (mock's `min-height`s) so nothing shifts when it goes empty <->
- * non-empty.
+ * The device Home hierarchy at browser resolution (device truth:
+ * `core/src/render/hero.rs` `Hero::top`, 585-640; draw 735-815): device name,
+ * an eyebrow (codec word in accent + qualifier, or the NOT CONNECTED / MUTED
+ * label), the hero (the bitrate number with a small unit; "Pair headphones"
+ * when there is no link; the voice quality words in voice mode), one hint
+ * line (the remedy when silenced, the pairing help with no link), the FX
+ * line, the OUT meter, and the fault strip below a rule. Every text slot
+ * reserves its height so nothing shifts when it goes empty <-> non-empty.
  */
 export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSetVoice }: HomeStackProps) {
   const compact = useIsCompact();
-  const banner = computeBanner(text);
-  const heroClass = !text.linkConnected ? "field-home-nolink" : "";
-  const voice = text.linkConnected ? text.voice : undefined;
+  const silenced = computeBanner(text);
+  const linked = text.linkConnected;
+  const voice = linked ? text.voice : undefined;
   // In voice mode the card follows the device: the voice codec, no bitrate.
   const voiceCodec = voice?.state === "on" ? voice.codec : null;
-  const heroWord = !text.linkConnected ? "NO LINK" : (voiceCodec ?? (text.codecWord || "–"));
-  const bitrateText = !text.linkConnected ? "" : voiceCodec ? voiceQualityLine(voiceCodec) : text.kbpsIsLive ? `${text.kbps} kbps` : "idle";
+  const dim = silenced !== null || (linked && !voiceCodec && !text.kbpsIsLive);
+  // Eyebrow: hero.rs:608 (no link), 645-652 (silenced), 654-678 (word + qualifier). Qualifier VOICE or ADAPTIVE.
+  const eyebrow = !linked ? "NOT CONNECTED" : (silenced?.text ?? (voiceCodec ?? (text.codecWord || "–")));
+  const eyebrowTone = !linked ? "" : silenced ? "field-c-warn" : "field-c-accent";
+  const qualifier = !linked || silenced ? "" : voiceCodec ? "VOICE" : text.kbpsAdaptive ? "ADAPTIVE" : "";
+  const heroBig = "text-[clamp(48px,10vw,140px)] font-extrabold leading-[0.92] tracking-[-0.02em]";
+  const heroWords = "text-[clamp(32px,6vw,72px)] font-extrabold leading-[1] tracking-[-0.02em]";
+  const hint = !linked ? NO_LINK_HINT : (silenced?.help ?? "");
+
+  let hero: React.ReactNode;
+  if (!linked) {
+    hero = <div className={`mt-2 whitespace-nowrap ${heroWords}`} data-testid="home-hero">Pair headphones</div>;
+  } else if (voiceCodec) {
+    hero = <div className={`mt-2 whitespace-nowrap ${heroWords} ${dim ? "field-c-ink4" : ""}`} data-testid="home-hero">{voiceQualityLine(voiceCodec)}</div>;
+  } else {
+    hero = (
+      <div className="mt-2 flex items-baseline gap-3.5 whitespace-nowrap">
+        <span className={`tabular-nums ${heroBig} ${dim ? "field-c-ink4" : ""}`} data-testid="home-hero">
+          {text.kbpsIsLive ? text.kbps : "–"}
+        </span>
+        <span className="field-home-unit text-[clamp(22px,3vw,36px)]" data-testid="home-unit">
+          {text.kbpsIsLive ? "kbps" : "idle"}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -46,22 +75,15 @@ export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSe
     >
       <div className="min-w-0">
         <div className="mt-1 min-h-[1.2em] overflow-hidden text-ellipsis whitespace-nowrap text-[clamp(18px,2.2vw,26px)] font-semibold" data-testid="home-device-name">
-          {text.linkConnected ? text.deviceName : ""}
+          {linked ? text.deviceName : "No headphones"}
         </div>
-        <div
-          className={`mt-2 whitespace-nowrap text-[clamp(48px,10vw,140px)] font-extrabold leading-[0.92] tracking-[-0.02em] ${heroClass}`}
-          data-testid="home-hero"
-        >
-          {heroWord}
+        <div className="mt-2.5 flex min-h-[1.4em] items-baseline gap-3.5" data-testid="home-eyebrow">
+          <span className={`field-eyebrow !text-[clamp(13px,1.4vw,16px)] ${eyebrowTone}`} style={{ textTransform: "none" }} data-testid="home-eyebrow-label">{eyebrow}</span>
+          <span className="field-eyebrow" data-testid="home-eyebrow-qualifier">{qualifier}</span>
         </div>
-        <div className="mt-1.5 flex min-h-[1.3em] items-baseline gap-3.5 text-[clamp(22px,3vw,36px)]" data-testid="home-bitrate">
-          <span className="tabular-nums">{bitrateText}</span>
-          <span className="field-eyebrow">
-            {text.linkConnected && !voiceCodec && text.kbpsAdaptive ? "Adaptive" : ""}
-          </span>
-        </div>
-        <div className="mt-2.5 min-h-[1.6em] text-[clamp(14px,1.4vw,17px)] font-semibold tracking-[0.04em] field-c-warn" data-testid="home-banner">
-          {banner?.text ?? ""}
+        {hero}
+        <div className={`mt-2.5 min-h-[1.6em] max-w-[34em] text-[clamp(14px,1.4vw,17px)] ${silenced ? "field-c-warn" : "field-home-fx"}`} data-testid="home-hint">
+          {hint}
         </div>
         <div className="min-h-[1.6em] text-[clamp(15px,1.5vw,19px)] field-home-fx" data-testid="home-fx">
           {text.linkConnected && text.fxPresetName ? (

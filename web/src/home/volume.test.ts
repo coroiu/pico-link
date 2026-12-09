@@ -32,19 +32,21 @@ describe("computeBanner", () => {
     expect(computeBanner(connected({ linkConnected: false, volumeMuted: true, volumeSource: "host" }))).toBeNull();
   });
 
-  it("MUTED (host) outranks a simultaneous VOLUME 0 reading", () => {
+  it("MUTED ON THE COMPUTER (host) outranks a simultaneous VOLUME AT 0 reading", () => {
     const banner = computeBanner(connected({ volumeMuted: true, volumeSource: "host", volumeLevel: 0 }));
-    expect(banner).toEqual({ text: "MUTED  Unmute on host", tone: "warn" });
+    expect(banner).toEqual({ text: "MUTED ON THE COMPUTER", help: "Unmute on the computer to hear audio.", tone: "warn" });
   });
 
-  it("MUTED from a non-host source has no remedy text", () => {
-    const banner = computeBanner(connected({ volumeMuted: true, volumeSource: "sink" }));
-    expect(banner).toEqual({ text: "MUTED", tone: "warn" });
+  it("MUTED from a non-host source says ON THE HEADPHONES (hero.rs:321, 330)", () => {
+    for (const volumeSource of ["sink", "device"] as const) {
+      const banner = computeBanner(connected({ volumeMuted: true, volumeSource }));
+      expect(banner).toEqual({ text: "MUTED ON THE HEADPHONES", help: "Unmute on the headphones to hear audio.", tone: "warn" });
+    }
   });
 
-  it("VOLUME 0 fires when not muted but the level rounds to 0%", () => {
+  it("VOLUME AT 0 fires when not muted but the level rounds to 0% (hero.rs:115, 331)", () => {
     const banner = computeBanner(connected({ volumeLevel: 0, volumeMuted: false }));
-    expect(banner).toEqual({ text: "HEADPHONE VOLUME 0", tone: "warn" });
+    expect(banner).toEqual({ text: "VOLUME AT 0", help: "Turn up the headphones to hear audio.", tone: "warn" });
   });
 
   it("no banner at a normal, unmuted, nonzero volume", () => {

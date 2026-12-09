@@ -73,8 +73,9 @@ describe("HD voice on the web", () => {
     expect((screen.getByTestId("voice-switch") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("voice-caption").textContent).toBe("Starting mic...");
     rerender(stack(snapshot({ state: "on", codec: "CVSD" }), vi.fn()));
-    expect(screen.getByTestId("home-hero").textContent).toBe("CVSD");
-    expect(screen.getByTestId("home-bitrate").textContent).toBe("Voice 8 kHz");
+    expect(screen.getByTestId("home-eyebrow-label").textContent).toBe("CVSD");
+    expect(screen.getByTestId("home-eyebrow-qualifier").textContent).toBe("VOICE");
+    expect(screen.getByTestId("home-hero").textContent).toBe("Voice 8 kHz");
     expect(screen.getByTestId("voice-switch").getAttribute("aria-checked")).toBe("true");
   });
 

@@ -254,9 +254,23 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
     if (useFake && ui.noSession) return;
     if (useFake) {
       let voice = fakeVoice();
+      // DEV: `?home=nolink,mute,...` (see `dev/homeKnobs.ts`); loaded after mount, so the first frame is the plain golden one.
+      let bend: ((s: HomeSnapshot) => HomeSnapshot) | null = null;
+      if (import.meta.env.DEV) {
+        const raw = new URLSearchParams(window.location.search).get("home");
+        if (raw !== null) {
+          void import("../dev/homeKnobs").then(({ parseHomeKnobs, applyHomeKnobs }) => {
+            const knobs = parseHomeKnobs(raw);
+            bend = (snap) => applyHomeKnobs(snap, knobs);
+          });
+        }
+      }
       const fakeSession = new Session(
         new FakeTransport({
-          snapshot: () => goldenSnapshot(performance.now(), false, voice),
+          snapshot: () => {
+            const snap = goldenSnapshot(performance.now(), false, voice);
+            return bend ? bend(snap) : snap;
+          },
           enableLibrary: !noLib,
           library: goldenLibrary(),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
