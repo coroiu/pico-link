@@ -229,6 +229,29 @@ fn fill_run(run: &mut [u16], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u3
     }
 }
 
+/// [`GroundRef::resolve666`] over a run of pixels, one threshold pair each
+/// (only the 6-bit one is used). Not inlined, for the registers.
+#[inline(never)]
+fn resolve_run666(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], step: &[u32; 3]) {
+    let [dr, dg, db] = *step;
+    for ((&key, o), &[_, t]) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds) {
+        // Bare field is nearly every key pixel.
+        if key == KEY_FIELD {
+            o[0] = (((r + t) >> 16) & 0xFC) as u8;
+            o[1] = (((g + t) >> 16) & 0xFC) as u8;
+            o[2] = (((b + t) >> 16) & 0xFC) as u8;
+        } else if is_key(key) {
+            let [vr, vg, vb] = keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13);
+            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
+            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
+            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
+        }
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
+    }
+}
+
 impl GroundRef<'_> {
     /// What [`Self::resolve565`] writes at (`x`, `y`) for the key `key`.
     #[inline]
@@ -343,25 +366,15 @@ impl GroundRef<'_> {
                 }
             }
             Self::Field(field) => {
-                let thresholds = thresholds13(y);
-                field.for_cells(y, x0, x1, |x, len, [mut r, mut g, mut b], [dr, dg, db]| {
-                    let (from, to) = (x as usize, (x + len) as usize);
-                    for (phase, (&key, o)) in (from..).zip(ui[from..to].iter().zip(out[3 * from..3 * to].chunks_exact_mut(3))) {
-                        if is_key(key) {
-                            let [_, t] = thresholds[phase % DITHER_SIDE];
-                            // Bare field is nearly every key pixel.
-                            let [vr, vg, vb] = if key == KEY_FIELD {
-                                [r, g, b]
-                            } else {
-                                keyed([r >> 13, g >> 13, b >> 13], key).map(|c| c << 13)
-                            };
-                            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
-                            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
-                            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
-                        }
-                        r = r.wrapping_add(dr);
-                        g = g.wrapping_add(dg);
-                        b = b.wrapping_add(db);
+                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+                field.for_cells(y, x0, x1, |x, len, value, step| {
+                    let (mut at, end) = (x as usize, (x + len) as usize);
+                    let mut value = value;
+                    while at < end {
+                        let n = (end - at).min(RUN_MAX);
+                        resolve_run666(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, &step);
+                        value = core::array::from_fn(|c| value[c].wrapping_add(step[c].wrapping_mul(n as u32)));
+                        at += n;
                     }
                 });
             }
