@@ -206,38 +206,21 @@ installer one. `beforeunload` is armed in the provider while `view.writing`.
 
 All in `packageController.ts`. None touches a guard; each gets its own test in `packageController.test.ts`.
 
-**Delta 1: start from a running board without a session.** A second parameter, not a new method, so `resume -> start`
-(`:263`) and every existing caller keep their behaviour:
+**Delta 1: start from a running board without a session. DONE (W4, pico-link-hzhp.3).** Implemented as a flag on the
+context, not a `start()` parameter: `BoardContext.runningWithoutSession?: boolean`. When `!ctx.connected` and the flag is
+set, `start` calls `rp.startFromRunning(true)`; otherwise it keeps today's bootsel path, so `resume -> start` and every
+existing caller are unchanged. The wizard's `chooseRunning` therefore calls
+`pkg.start({ connected: false, espSupported: false, runningWithoutSession: true, ... })`.
 
-```ts
-export type NoSessionEntry = "bootsel" | "running";
-/** `noSession` only matters when !ctx.connected: "bootsel" = already in update mode (today's behaviour),
- *  "running" = choose a running Pico Link and restart it (rp.startFromRunning). */
-async start(ctx: BoardContext, noSession: NoSessionEntry = "bootsel"): Promise<void>
-//  ...unchanged up to :180...
-//  if (ctx.connected) await this.rp.start(true);
-//  else if (noSession === "running") await this.rp.startFromRunning(true);
-//  else await this.rp.startFromBootsel(true);
-```
-Tests: (a) no session + "running" calls `startFromRunning(true)` once and saved `{stage:"firmware"}` first;
-(b) default still calls `startFromBootsel(true)`; (c) `ctx.connected` ignores the argument; (d) chooser cancelled
-(`chooseRunning` rejects -> rp `idle` + error) ends in `pkg.failed` stage firmware, `retry: true`, record cleared (`afterRpCall`).
+**Delta 3: recovery finish clears a matching record. DONE (W4).** Implemented inside the controller, in `onEsp`: a
+`recovery` esp state sets `espFromRecovery`, and a later `updated` while that flag is set calls `discardResume()` (not the
+`resume`-stage check originally sketched here). No wizard-side effect is needed.
 
-**Delta 3: recovery finish clears a matching record.** Done inside the controller, not by the wizard: `onEsp` (`:274`)
-gains, before its `controller` check:
-```ts
-if (mine.kind === "resume" && mine.stage === "controller" && esp.kind === "updated") { this.reset(); return; }
-```
-While pkg is `resume` nothing in pkg drives esp, so an `updated` there can only come from E4 (or the Advanced card),
-and either way the controller is now fully written and verified. A `firmware`-stage record is left alone (E5 then
-follows E4; asking to redo main firmware is the safe side). This removes a React-effect ordering dependency and is
-unit-testable. **Bead note:** the epic table gives delta 3 to W3; move it to W4.
-
-**Delta 4 (new, needed by row 2):** `{ kind: "controller"; firmware: "updated" | "current" }`. The selector cannot
+**Delta 4 (new, needed by row 2). DONE (pico-link-hzhp.9):** `{ kind: "controller"; firmware: "updated" | "current" }`. The selector cannot
 otherwise tell "Updated to v0.10.0" from "Already v0.10.0, not rewritten" while row 3 runs: the information lives in the
 private `this.firmware` (`:116`). `runController` sets it from `this.firmware`. Additive; `PackageCard` ignores it.
 
-**Delta 5 (new, pure extraction):** export `firmwareIsRelease(ctx, manifest): boolean` = today's `rpCurrent`
+**Delta 5 (new, pure extraction). DONE (pico-link-hzhp.9):** export `firmwareIsRelease(ctx, manifest): boolean` = today's `rpCurrent`
 expression (`:170`, `knownVersion` included). The selector's Plan "current" vs "update" uses it, so the Plan never
 promises "Check Bluetooth chip" while `start` would rewrite the main firmware. Pimoroni's "current" uses
 `knownVersion(ctx.version) && ctx.version.trim() === manifest.boards.pimoroni_plus2w?.version` (`board === "other"`
