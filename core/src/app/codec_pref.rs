@@ -74,7 +74,7 @@ impl FallbackWhy {
 /// link), or when there is not enough to say.
 ///
 /// Inferred in core: the wanted codec is the device's pin, else LDAC (top
-/// of the automatic order); the offered set is `PairedDevice::codecs`.
+/// of the automatic order, flagged only when offered but unused); the offered set is `PairedDevice::codecs`.
 /// Firmware reports no reason yet (`codec_fallback_reason` ships 0). An
 /// unknown offered set (`0`) says nothing: never a guess.
 pub(crate) fn fallback_reason(model: &super::BtModel) -> Option<FallbackWhy> {
@@ -91,7 +91,12 @@ pub(crate) fn fallback_reason(model: &super::BtModel) -> Option<FallbackWhy> {
     if codec.word == wanted_name {
         return None;
     }
-    Some(if codec_offered(device.codecs, wanted) { FallbackWhy::NotNegotiated(wanted_name) } else { FallbackWhy::NotOffered(wanted_name) })
+    if codec_offered(device.codecs, wanted) {
+        return Some(FallbackWhy::NotNegotiated(wanted_name));
+    }
+    // Automatic takes the best the headphones offer: an SBC-only pair on
+    // SBC is not degraded, so never nag it. Only a pin can be "not offered".
+    (device.codec_id != CODEC_AUTOMATIC).then_some(FallbackWhy::NotOffered(wanted_name))
 }
 
 #[cfg(test)]

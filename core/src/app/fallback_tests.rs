@@ -29,8 +29,8 @@ fn reason(app: &App) -> Option<FallbackWhy> {
 }
 
 #[test]
-fn a_codec_the_headphones_do_not_offer_is_a_fallback_with_that_reason() {
-    let app = board(240, "SBC", CODEC_AUTOMATIC, SBC_ONLY);
+fn a_pinned_codec_the_headphones_do_not_offer_is_a_fallback_with_that_reason() {
+    let app = board(240, "SBC", CODEC_LDAC, SBC_ONLY);
     assert_eq!(reason(&app), Some(FallbackWhy::NotOffered("LDAC")));
 }
 
@@ -47,6 +47,11 @@ fn a_pin_is_the_wanted_codec() {
 }
 
 #[test]
+fn automatic_on_sbc_only_headphones_is_not_a_fallback() {
+    assert_eq!(reason(&board(240, "SBC", CODEC_AUTOMATIC, SBC_ONLY)), None);
+}
+
+#[test]
 fn the_wanted_codec_or_an_unknown_offered_set_is_no_fallback() {
     assert_eq!(reason(&board(240, "LDAC", CODEC_AUTOMATIC, BOTH)), None);
     assert_eq!(reason(&board(240, "SBC", CODEC_AUTOMATIC, 0)), None, "offered set unknown: never a guess");
@@ -54,14 +59,14 @@ fn the_wanted_codec_or_an_unknown_offered_set_is_no_fallback() {
 
 #[test]
 fn voice_mode_is_not_a_fallback() {
-    let mut app = board(240, "SBC", CODEC_AUTOMATIC, SBC_ONLY);
+    let mut app = board(240, "SBC", CODEC_LDAC, SBC_ONLY);
     app.handle_event(Event::VoiceStateChanged(VoiceState::On(VoiceCodec::Msbc)));
     assert_eq!(reason(&app), None);
 }
 
 #[test]
 fn x_opens_the_why_page_while_falling_back_with_no_faults() {
-    let mut app = board(240, "SBC", CODEC_AUTOMATIC, SBC_ONLY);
+    let mut app = board(240, "SBC", CODEC_AUTOMATIC, BOTH);
     let _ = app.render();
     assert_eq!(app.navigator_depth(), 1);
     app.handle_input(vec![NavIntent::ShortcutX]);
@@ -104,7 +109,7 @@ fn screenshots() {
         return;
     }
     for (width, tag) in [(240, "240"), (320, "320")] {
-        let mut app = board(width, "SBC", CODEC_AUTOMATIC, SBC_ONLY);
+        let mut app = board(width, "SBC", CODEC_LDAC, SBC_ONLY);
         save_zoomed_png(&mut app, &format!("home-fallback-{tag}.png"));
         app.handle_input(vec![NavIntent::ShortcutX]);
         save_zoomed_png(&mut app, &format!("why-fallback-{tag}.png"));
