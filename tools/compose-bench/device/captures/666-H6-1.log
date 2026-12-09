@@ -1,0 +1,100 @@
+rb: n=1 b=0 r=26456 rows=240 rc=1 c666=35022 b666=36083 r666=2lpf ph=blit p50=0005000 p95=0050000 p99=0050000 mx=00036206 n=0000000002                                                      
+rb: n=2 b=0 r=3083 rows=24 rc=1 c666=3581 b666=4590 r666=24 blit=4632 tier=0 a666=1 t=Pico_Link
+@@ RBENCH 15
+rb: n=423 b=1 r=20425 rows=240 rc=1 c666=35603 b666=36654 r666=240 blit=36771 tier=0 a666=1 t=Pico_Link
+rb: n=424 b=1 r=21049 rows=240 rc=1 c666=35280 b666=36370 r666=240 blit=36443 tier=0 a666=1 t=Pico_Link
+rb: n=425 b=1 r=20896 rows=240 rc=1 c666=35131 b666=36202 r666=240 blit=36307 tier=0 a666=1 t=Pico_Link
+rb: n=426 b=1 r=21174 rows=240 rc=1 c666=35177 b666=36208 r666=240 blit=36309 tier=0 a666=1 t=Pico_Link
+rb: n=427 b=1 r=20966 rows=240 rc=1 c666=35025 b666=36086 r666=240 blit=36158 tier=0 a666=1 t=Pico_Link
+rb: n=428 b=1 r=21119 rows=240 rc=1 c666=34693 b666=35757 r666=240 blit=35876 tier=0 a666=1 t=Pico_Link
+rb: n=429 b=1 r=21041 rows=240 rc=1 c666=35066 b666=36121 r666=240 blit=36194 tier=0 a666=1 t=Pico_Link
+rb: n=430 b=1 r=20971 rows=240 rc=1 c666=35032 b666=36096 r666=240 blit=36208 tier=0 a666=1 t=Pico_Link
+rb: n=431 b=1 r=21157 rows=240 rc=1 c666=34859 b666=35914 r666=240 blit=35987 tier=0 a666=1 t=Pico_Link
+rb: n=432 b=1 r=21077 rows=240 rc=1 c666=35040 b666=36106 r666=240 blit=36212 tier=0 a666=1 t=Pico_Link
+rb: n=433 b=1 r=21075 rows=240 rc=1 c666=34736 b666=35799 r666=240 blit=35910 tier=0 a666=1 t=Pico_Link
+rb: n=434 b=1 r=20919 rows=240 rc=1 c666=35088 b666=36144 r666=240 blit=36216 tier=0 a666=1 t=Pico_Link
+rb: n=435 b=1 r=20736 rows=240 rc=1 c666=35240 b666=36323 r666=240 blit=36421 tier=0 a666=1 t=Pico_Link
+rb: n=436 b=1 r=21347 rows=240 rc=1 c666=35004 b666=36060 r666=240 blit=36158 tier=0 a666=1 t=Pico_Link
+rb: n=437 b=1 r=20942 rows=240 rc=1 c666=35027 b666=36084 r666=240 blit=36158 tier=0 a666=1 t=Pico_Link
+rb: n=456 b=0 r=80024 rows=240 rc=1 c666=34959 b666=36016 r666=240 blit=36150 tier=0 a666=1 t=Pico_Link
+rb: n=467 b=0 r=3443 rows=24 rc=1 c666=3547 b666=4555 r666=24 blit=4636 tier=0 a666=1 t=Pico_Link
+@@ NAV Y
+rb: n=502 b=0 r=15764 rows=240 rc=1 c666=37785 b666=38816 r666=240 blit=38887 tier=0 a666=1 t=Pico_Link
+@@ RBENCH 15
+rb: n=531 b=1 r=15624 rows=240 rc=1 c666=37737 b666=38787 r666=240 blit=38859 tier=0 a666=1 t=Pico_Link
+rb: n=532 b=1 r=15773 rows=240 rc=1 c666=37679 b666=38709 r666=240 blit=38785 tier=0 a666=1 t=Pico_Link
+rb: n=533 b=1 r=15745 rows=240 rc=1 c666=37798 b666=38836 r666=240 blit=38909 tier=0 a666=1 t=Pico_Link
+rb: n=534 b=1 r=15374 rows=240 rc=1 c666=37853 b666=38898 r666=240 blit=38986 tier=0 a666=1 t=Pico_Link
+rb: n=535 b=1 r=15793 rows=240 rc=1 c666=37661 b666=38696 r666=240 blit=38769 tier=0 a666=1 t=Pico_Link
+rb: n=536 b=1 r=15482 rows=240 rc=1 c666=38090 b666=39126 r666=240 blit=39198 tier=0 a666=1 t=Pico_Link
+rb: n=537 b=1 r=15617 rows=240 rc=1 c666=37670 b666=38783 r666=240 blit=38856 tier=0 a666=1 t=Pico_Link
+rb: n=538 b=1 r=15476 rows=240 rc=1 c666=37849 b666=38892 r666=240 blit=38989 tier=0 a666=1 t=Pico_Link
+rb: n=539 b=1 r=15649 rows=240 rc=1 c666=37883 b666=38912 r666=240 blit=38985 tier=0 a666=1 t=Pico_Link
+rb: n=540 b=1 r=15823 rows=240 rc=1 c666=37835 b666=38870 r666=240 blit=38955 tier=0 a666=1 t=Pico_Link
+rb: n=541 b=1 r=15559 rows=240 rc=1 c666=37758 b666=38797 r666=240 blit=38871 tier=0 a666=1 t=Pico_Link
+rb: n=542 b=1 r=15639 rows=240 rc=1 c666=37849 b666=38879 r666=240 blit=38951 tier=0 a666=1 t=Pico_Link
+rb: n=543 b=1 r=15615 rows=240 rc=1 c666=37800 b666=38833 r666=240 blit=38906 tier=0 a666=1 t=Pico_Link
+rb: n=544 b=1 r=15436 rows=240 rc=1 c666=37776 b666=38808 r666=240 blit=38881 tier=0 a666=1 t=Pico_Link
+rb: n=545 b=1 r=15534 rows=240 rc=1 c666=38019 b666=39051 r666=240 blit=39124 tier=0 a666=1 t=Pico_Link
+@@ NAV DOWN
+rb: n=681 b=0 r=12106 rows=68 rc=1 c666=12115 b666=12894 r666=68 blit=12967 tier=0 a666=1 t=Pico_Link
+@@ NAV DOWN
+rb: n=682 b=0 r=10626 rows=68 rc=1 c666=12254 b666=12998 r666=68 blit=13103 tier=0 a666=1 t=Pico_Link
+@@ NAV SELECT
+rb: n=683 b=0 r=23664 rows=240 rc=1 c666=36740 b666=37771 r666=240 blit=37843 tier=0 a666=1 t=Settings
+@@ RBENCH 15
+rb: n=711 b=1 r=23615 rows=240 rc=1 c666=36764 b666=37798 r666=240 blit=37871 tier=0 a666=1 t=Settings
+rb: n=712 b=1 r=23883 rows=240 rc=1 c666=36935 b666=37969 r666=240 blit=38042 tier=0 a666=1 t=Settings
+rb: n=713 b=1 r=23927 rows=240 rc=1 c666=36778 b666=37811 r666=240 blit=37884 tier=0 a666=1 t=Settings
+rb: n=714 b=1 r=23864 rows=240 rc=1 c666=36745 b666=37788 r666=240 blit=37861 tier=0 a666=1 t=Settings
+rb: n=715 b=1 r=23442 rows=240 rc=1 c666=37116 b666=38160 r666=240 blit=38256 tier=0 a666=1 t=Settings
+rb: n=716 b=1 r=23589 rows=240 rc=1 c666=36737 b666=37770 r666=240 blit=37853 tier=0 a666=1 t=Settings
+rb: n=717 b=1 r=24107 rows=240 rc=1 c666=36764 b666=37797 r666=240 blit=37869 tier=0 a666=1 t=Settings
+rb: n=718 b=1 r=23924 rows=240 rc=1 c666=36966 b666=38007 r666=240 blit=38080 tier=0 a666=1 t=Settings
+rb: n=719 b=1 r=23862 rows=240 rc=1 c666=36783 b666=37816 r666=240 blit=37889 tier=0 a666=1 t=Settings
+rb: n=720 b=1 r=23863 rows=240 rc=1 c666=36930 b666=37976 r666=240 blit=38050 tier=0 a666=1 t=Settings
+rb: n=721 b=1 r=23858 rows=240 rc=1 c666=36757 b666=37793 r666=240 blit=37878 tier=0 a666=1 t=Settings
+rb: n=722 b=1 r=23942 rows=240 rc=1 c666=36727 b666=37761 r666=240 blit=37834 tier=0 a666=1 t=Settings
+rb: n=723 b=1 r=23811 rows=240 rc=1 c666=37115 b666=38148 r666=240 blit=38221 tier=0 a666=1 t=Settings
+rb: n=724 b=1 r=23616 rows=240 rc=1 c666=36840 b666=37874 r666=240 blit=37947 tier=0 a666=1 t=Settings
+rb: n=725 b=1 r=23913 rows=240 rc=1 c666=36763 b666=37810 r666=240 blit=37884 tier=0 a666=1 t=Settings
+@@ NAV BACK
+rb: n=854 b=0 r=15401 rows=240 rc=1 c666=38041 b666=39092 r666=240 blit=39166 tier=0 a666=1 t=Pico_Link
+@@ NAV BACK
+rb: n=855 b=0 r=18900 rows=240 rc=1 c666=35252 b666=36311 r666=240 blit=36384 tier=0 a666=1 t=Pico_Link
+@@ NAV SELECT
+rb: n=857 b=0 r=15160 rows=240 rc=1 c666=38073 b666=39099 r666=240 blit=39204 tier=0 a666=1 t=Headphones
+@@ RBENCH 15
+rb: n=886 b=1 r=15437 rows=240 rc=1 c666=38114 b666=39146 r666=240 blit=39219 tier=0 a666=1 t=Headphones
+rb: n=887 b=1 r=15388 rows=240 rc=1 c666=38225 b666=39262 r666=240 blit=39343 tier=0 a666=1 t=Headphones
+rb: n=888 b=1 r=15376 rows=240 rc=1 c666=38476 b666=39506 r666=240 blit=39580 tier=0 a666=1 t=Headphones
+rb: n=889 b=1 r=15486 rows=240 rc=1 c666=38075 b666=39117 r666=240 blit=39190 tier=0 a666=1 t=Headphones
+rb: n=890 b=1 r=15245 rows=240 rc=1 c666=38378 b666=39413 r666=240 blit=39484 tier=0 a666=1 t=Headphones
+rb: n=891 b=1 r=15536 rows=240 rc=1 c666=38215 b666=39244 r666=240 blit=39317 tier=0 a666=1 t=Headphones
+rb: n=892 b=1 r=15550 rows=240 rc=1 c666=38282 b666=39314 r666=240 blit=39389 tier=0 a666=1 t=Headphones
+rb: n=893 b=1 r=15145 rows=240 rc=1 c666=38238 b666=39272 r666=240 blit=39345 tier=0 a666=1 t=Headphones
+rb: n=894 b=1 r=15650 rows=240 rc=1 c666=38255 b666=39287 r666=240 blit=39394 tier=0 a666=1 t=Headphones
+rb: n=895 b=1 r=15405 rows=240 rc=1 c666=38148 b666=39183 r666=240 blit=39255 tier=0 a666=1 t=Headphones
+rb: n=896 b=1 r=15353 rows=240 rc=1 c666=38246 b666=39286 r666=240 blit=39359 tier=0 a666=1 t=Headphones
+rb: n=897 b=1 r=15464 rows=240 rc=1 c666=38341 b666=39392 r666=240 blit=39467 tier=0 a666=1 t=Headphones
+rb: n=898 b=1 r=15429 rows=240 rc=1 c666=38070 b666=39119 r666=240 blit=39192 tier=0 a666=1 t=Headphones
+rb: n=899 b=1 r=15412 rows=240 rc=1 c666=38521 b666=39555 r666=240 blit=39628 tier=0 a666=1 t=Headphones
+rb: n=900 b=1 r=15527 rows=240 rc=1 c666=38193 b666=39226 r666=240 blit=39310 tier=0 a666=1 t=Headphones
+@@ NAV BACK
+rb: n=1036 b=0 r=18650 rows=240 rc=1 c666=35126 b666=36185 r666=240 blit=36257 tier=0 a666=1 t=Pico_Link
+@@ RBENCH 15
+rb: n=1065 b=1 r=18706 rows=240 rc=1 c666=35074 b666=36133 r666=240 blit=36206 tier=0 a666=1 t=Pico_Link
+rb: n=1066 b=1 r=18901 rows=240 rc=1 c666=35233 b666=36264 r666=240 blit=36349 tier=0 a666=1 t=Pico_Link
+rb: n=1067 b=1 r=19241 rows=240 rc=1 c666=34907 b666=35967 r666=240 blit=36049 tier=0 a666=1 t=Pico_Link
+rb: n=1068 b=1 r=18777 rows=240 rc=1 c666=35180 b666=36249 r666=240 blit=36328 tier=0 a666=1 t=Pico_Link
+rb: n=1069 b=1 r=18818 rows=240 rc=1 c666=35046 b666=36079 r666=240 blit=36152 tier=0 a666=1 t=Pico_Link
+rb: n=1070 b=1 r=19111 rows=240 rc=1 c666=34920 b666=35982 r666=240 blit=36054 tier=0 a666=1 t=Pico_Link
+rb: n=1071 b=1 r=18964 rows=240 rc=1 c666=35038 b666=36093 r666=240 blit=36166 tier=0 a666=1 t=Pico_Link
+rb: n=1072 b=1 r=19132 rows=240 rc=1 c666=35014 b666=36072 r666=240 blit=36150 tier=0 a666=1 t=Pico_Link
+rb: n=1073 b=1 r=19001 rows=240 rc=1 c666=35138 b666=36195 r666=240 blit=36268 tier=0 a666=1 t=Pico_Link
+rb: n=1074 b=1 r=18854 rows=240 rc=1 c666=35007 b666=36068 r666=240 blit=36140 tier=0 a666=1 t=Pico_Link
+rb: n=1075 b=1 r=18842 rows=240 rc=1 c666=35216 b666=36277 r666=240 blit=36349 tier=0 a666=1 t=Pico_Link
+rb: n=1076 b=1 r=19050 rows=240 rc=1 c666=35002 b666=36075 r666=240 blit=36148 tier=0 a666=1 t=Pico_Link
+rb: n=1077 b=1 r=19232 rows=240 rc=1 c666=35060 b666=36129 r666=240 blit=36210 tier=0 a666=1 t=Pico_Link
+rb: n=1078 b=1 r=19034 rows=240 rc=1 c666=35149 b666=36219 r666=240 blit=36292 tier=0 a666=1 t=Pico_Link
+rb: n=1079 b=1 r=19185 rows=240 rc=1 c666=35002 b666=36037 r666=240 blit=36137 tier=0 a666=1 t=Pico_Link
