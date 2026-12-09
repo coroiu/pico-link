@@ -26,6 +26,12 @@ export interface BoardContext {
   board?: "custom" | "other" | "unknown";
   /** GET_INFO version string of the running firmware. */
   version?: string;
+  /**
+   * Entry E7: a board running normal firmware is plugged in but this page has no session for it
+   * (`connected` is false). The board is picked and restarted into update mode via `rp.startFromRunning`
+   * instead of being expected to already be in update mode.
+   */
+  runningWithoutSession?: boolean;
 }
 
 /**
@@ -111,6 +117,8 @@ export class PackageController {
   private readonly esp: EspController;
   private readonly storage: PackageStorage;
   private advancing = false;
+  /** The current esp run began from a board already in updater mode (recovery), not from this flow. */
+  private espFromRecovery = false;
   private running = false;
   /** What step 1 did, for the summary. */
   private firmware: "updated" | "current" = "updated";
@@ -179,6 +187,7 @@ export class PackageController {
     this.rp.reset();
     this.state.set({ kind: "firmware", plan });
     if (ctx.connected) await this.rp.start(true);
+    else if (ctx.runningWithoutSession) await this.rp.startFromRunning(true);
     else await this.rp.startFromBootsel(true);
     this.afterRpCall();
   }
@@ -272,8 +281,15 @@ export class PackageController {
   }
 
   private onEsp(): void {
-    if (this.state.getSnapshot().kind !== "controller") return;
     const s = this.esp.state.getSnapshot();
+    if (s.kind === "recovery") this.espFromRecovery = true;
+    else if (s.kind === "idle") this.espFromRecovery = false;
+    else if (s.kind === "updated" && this.espFromRecovery) {
+      // A recovery finish completed the controller on its own: a stale package record must not offer a later resume.
+      this.espFromRecovery = false;
+      this.discardResume();
+    }
+    if (this.state.getSnapshot().kind !== "controller") return;
     if (s.kind === "updated") {
       this.finish(this.firmware, s.written.length > 0 ? "updated" : "current");
     } else if (s.kind === "failed") {
