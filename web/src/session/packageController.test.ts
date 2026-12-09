@@ -1,0 +1,292 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { type BoardContext, type PackageRecord, type PackageState, PackageController, type PackageStorage, expectsPackageDisconnect } from "./packageController";
+import { EspController, type EspEnv } from "./espController";
+import { UpdateController, type UpdateEnv } from "./updateController";
+import { FakePicoboot } from "../update/fakePicoboot";
+import { patternUf2 } from "../update/testUf2";
+import { fakeRelease } from "../update/testRelease";
+import { parseApproved } from "../update/esp/approved";
+import { FakeEspRom } from "../update/esp/fakeEspRom";
+import { FakeUpdaterPipe } from "../update/esp/fakeUpdaterPipe";
+import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
+import { approvedText, makeRelease } from "../update/esp/testImages";
+import { UpdaterLink } from "../update/esp/updaterLink";
+import { type FirmwareManifest } from "../update/sources";
+
+const rpDev = {} as USBDevice;
+const running = { id: "running" } as unknown as USBDevice;
+const updater = { id: "updater" } as unknown as USBDevice;
+
+const CUSTOM: BoardContext = { connected: true, espSupported: true, version: "v0.1.0" };
+
+function memStorage(initial: PackageRecord | null = null): PackageStorage & { rec: PackageRecord | null } {
+  const s = {
+    rec: initial,
+    load: () => s.rec,
+    save: (r: PackageRecord) => void (s.rec = r),
+    clear: () => void (s.rec = null),
+  };
+  return s;
+}
+
+interface Opts {
+  /** The board the RP image identifies. */
+  board?: "pico_link_hw" | "pimoroni_pico_plus2_w_rp2350";
+  controllerOnBoard?: "current" | "blank";
+  approved?: boolean;
+  rpHciBaud?: number;
+  corruptRp?: boolean;
+  storage?: PackageStorage;
+}
+
+async function setup(o: Opts = {}) {
+  const board = o.board ?? "pico_link_hw";
+  const fake = new FakePicoboot();
+  fake.installBoardName(board);
+  const events: string[] = [];
+  const uf2s = { pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350") };
+  const fetchFn = await fakeRelease(uf2s, { events, corrupt: o.corruptRp ? "pico_link-hw.uf2" : undefined });
+  const rpEnv: UpdateEnv = {
+    runningDevice: () => rpDev,
+    requestBootsel: async () => void events.push("rp:bootsel"),
+    chooseRunning: async () => rpDev,
+    findBootrom: async () => rpDev,
+    chooseBootrom: async () => rpDev,
+    openPicoboot: async () => fake,
+  };
+  const rp = new UpdateController(rpEnv, { bootromPollMs: 1, bootromPollTries: 3, fetchFn });
+  await rp.refreshLatest();
+  const m = rp.latest.getSnapshot() as FirmwareManifest;
+  expect(m.boards.pico_link_hw?.version).toBe("v0.2.0");
+
+  const { files, json } = await makeRelease();
+  const entry = parseEsp32Entry(json)!;
+  const segments = await checkRelease(entry, files);
+  const rom = new FakeEspRom();
+  if (o.controllerOnBoard === "current") for (const s of segments) rom.flash.set(s.data, s.offset);
+  const pipe = new FakeUpdaterPipe(rom);
+  const env = { entered: false, approvedText: null as string | null, approvedMissing: o.approved === false };
+  const espEnv: EspEnv = {
+    runningDevice: () => running,
+    async enterUpdater() {
+      events.push("esp:enter");
+      env.entered = true;
+    },
+    findUpdater: async () => (env.entered ? updater : null),
+    chooseUpdater: async () => updater,
+    isUpdater: (d) => d === updater,
+    openUpdater: async () => ({ link: new UpdaterLink(pipe, { sleep: async () => {} }), close: async () => {} }),
+    loadRelease: async () => segments,
+    async loadApproved() {
+      if (env.approvedMissing) throw new Error("No approved controller list is deployed.");
+      return parseApproved(env.approvedText ?? (await approvedText(segments)));
+    },
+  };
+  const bundled = { entry, rpHciBaud: o.rpHciBaud ?? 3_000_000 };
+  const esp = new EspController(espEnv, () => bundled, { pollMs: 0, pollTries: 3 });
+  const storage = (o.storage as ReturnType<typeof memStorage> | undefined) ?? memStorage();
+  const pkg = new PackageController(rp, esp, storage);
+  const states: PackageState["kind"][] = [];
+  pkg.state.subscribe(() => states.push(pkg.state.getSnapshot().kind));
+  /** What the page does when the board re-enumerates after the main firmware. */
+  const boardBack = async (ctx: BoardContext) => {
+    rp.boardReturned();
+    esp.boardReturned();
+    await pkg.boardReturned(ctx);
+  };
+  const romWrites = () => rom.ops.filter((x) => x.op === "begin" || x.op === "data").length;
+  return { pkg, rp, esp, fake, rom, pipe, env, events, storage, states, boardBack, romWrites, segments };
+}
+const snap = (p: PackageController) => p.state.getSnapshot();
+
+describe("PackageController", () => {
+  it("custom board: main firmware first, then the controller, in one run", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start(CUSTOM);
+    // Step 1 done, the controller step has not started and nothing touched the ESP32 yet.
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "update" });
+    expect(t.fake.rebooted).toBe(true);
+    expect(t.romWrites()).toBe(0);
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.storage.rec).toMatchObject({ stage: "controller" });
+    expect(expectsPackageDisconnect(snap(t.pkg))).toBe(true);
+
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "updated", release: "v0.2.0" });
+    expect(t.events.indexOf("rp:bootsel")).toBeLessThan(t.events.indexOf("esp:enter"));
+    expect(t.romWrites()).toBeGreaterThan(0);
+    expect(t.pipe.straps).toBe("normal");
+    expect(t.pipe.exited).toBe(true);
+    expect(t.storage.rec).toBeNull();
+    expect(t.states).toEqual(["preparing", "firmware", "switching", "controller", "done"]);
+  });
+
+  it("a controller that is already current is skipped: nothing is erased or written", async () => {
+    const t = await setup({ controllerOnBoard: "current" });
+    await t.pkg.start(CUSTOM);
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "current" });
+    expect(t.romWrites()).toBe(0);
+  });
+
+  it("main firmware already this release: skips step 1 and still checks the controller", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(t.events).not.toContain("rp:bootsel");
+    expect(t.fake.rebooted).toBe(false);
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "current", controller: "updated" });
+  });
+
+  it("main firmware current and controller current: nothing at all is written", async () => {
+    const t = await setup({ controllerOnBoard: "current" });
+    await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "current", controller: "current" });
+    expect(t.fake.rebooted).toBe(false);
+    expect(t.romWrites()).toBe(0);
+  });
+
+  it("an unapproved controller: main firmware only, the ESP32 is never entered or written", async () => {
+    const t = await setup({ approved: false, controllerOnBoard: "blank" });
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "not-offered" });
+    expect(t.fake.rebooted).toBe(true);
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.romWrites()).toBe(0);
+    expect(t.rom.ops.length).toBe(0);
+  });
+
+  it("an approved list that does not name the bundled bytes is also main firmware only", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    t.env.approvedText = `${"0".repeat(64)}  esp32-controller.bin`;
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "not-offered" });
+    expect(t.events).not.toContain("esp:enter");
+  });
+
+  it("a board without updater support (Pimoroni): main firmware only", async () => {
+    const t = await setup({ board: "pimoroni_pico_plus2_w_rp2350" });
+    await t.pkg.start({ connected: true, espSupported: false, version: "v0.1.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "no-updater" });
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.rom.ops.length).toBe(0);
+  });
+
+  it("a custom board whose OLD firmware has no updater gets the controller step once the new firmware is running", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start({ connected: true, espSupported: false, version: "v0.0.1" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching", plan: "no-updater" });
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
+  it("... but not if the release offers no approved controller", async () => {
+    const t = await setup({ approved: false });
+    await t.pkg.start({ connected: true, espSupported: false, version: "v0.0.1" });
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "not-offered" });
+    expect(t.events).not.toContain("esp:enter");
+  });
+
+  it("a baud pair that does not match changes nothing at all", async () => {
+    const t = await setup({ rpHciBaud: 921_600 });
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "failed", stage: "prepare", changed: false });
+    expect(t.events).toEqual([]);
+    expect(t.fake.rebooted).toBe(false);
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("a main-firmware download that fails changes nothing", async () => {
+    const t = await setup({ corruptRp: true });
+    await t.pkg.start(CUSTOM);
+    const s = snap(t.pkg);
+    expect(s).toMatchObject({ kind: "failed", stage: "firmware", changed: false });
+    expect(t.events).not.toContain("rp:bootsel");
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("an interrupted main-firmware step stays in step 1 and carries on when it is resumed", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    t.fake.corruptWriteAt = 0x10001000;
+    await t.pkg.start(CUSTOM);
+    expect(snap(t.pkg)).toMatchObject({ kind: "firmware" });
+    expect(t.rp.state.getSnapshot().kind).toBe("failed");
+    expect(t.storage.rec).toMatchObject({ stage: "firmware" });
+    t.fake.corruptWriteAt = null;
+    await t.rp.resume();
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching" });
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
+  it("cancelling out of the main-firmware step ends the package flow", async () => {
+    const t = await setup();
+    t.fake.corruptWriteAt = 0x10001000;
+    await t.pkg.start(CUSTOM);
+    t.rp.reset();
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("a controller failure is reported as such, the firmware stays updated, and retry finishes it", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    t.rom.deafSyncs = 1000;
+    await t.pkg.start(CUSTOM);
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    const f = snap(t.pkg);
+    expect(f).toMatchObject({ kind: "failed", stage: "controller", changed: true, retry: true });
+    expect(t.storage.rec).toMatchObject({ stage: "controller" });
+    t.rom.deafSyncs = 0;
+    await t.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
+  it("after a reload mid controller step it asks, then resumes straight into the controller step", async () => {
+    const t = await setup({ controllerOnBoard: "blank", storage: memStorage({ release: "v0.2.0", stage: "controller" }) });
+    expect(snap(t.pkg)).toEqual({ kind: "resume", stage: "controller" });
+    await t.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+    expect(t.fake.rebooted).toBe(false); // the main firmware is not touched again
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("after a reload mid firmware step: still old firmware -> starts over; already new -> goes to the controller", async () => {
+    const old = await setup({ storage: memStorage({ release: "v0.2.0", stage: "firmware" }), controllerOnBoard: "current" });
+    expect(snap(old.pkg)).toEqual({ kind: "resume", stage: "firmware" });
+    await old.pkg.resume({ connected: true, espSupported: true, version: "v0.1.0" });
+    expect(old.fake.rebooted).toBe(true);
+    expect(snap(old.pkg)).toMatchObject({ kind: "switching" });
+
+    const fresh = await setup({ storage: memStorage({ release: "v0.2.0", stage: "firmware" }), controllerOnBoard: "blank" });
+    await fresh.pkg.resume({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(fresh.fake.rebooted).toBe(false);
+    expect(snap(fresh.pkg)).toMatchObject({ kind: "done", firmware: "current", controller: "updated" });
+  });
+
+  it("a reload with the board sitting in update mode resumes through the bootrom path", async () => {
+    const t = await setup({ storage: memStorage({ release: "v0.2.0", stage: "firmware" }), controllerOnBoard: "blank" });
+    await t.pkg.resume({ connected: false, espSupported: false });
+    expect(t.events).not.toContain("rp:bootsel"); // no running board to restart: it was already in update mode
+    expect(t.fake.rebooted).toBe(true);
+    expect(snap(t.pkg)).toMatchObject({ kind: "switching" });
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+  });
+
+  it("discarding a resume prompt clears the record", async () => {
+    const t = await setup({ storage: memStorage({ release: "v0.2.0", stage: "controller" }) });
+    t.pkg.discardResume();
+    expect(snap(t.pkg)).toEqual({ kind: "idle" });
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("never writes an unapproved controller even if start is called again after a swap of the list", async () => {
+    const t = await setup({ approved: false, controllerOnBoard: "blank" });
+    await t.pkg.start(CUSTOM);
+    await t.pkg.resume({ connected: true, espSupported: true });
+    t.pkg.reset();
+    await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0" });
+    expect(t.romWrites()).toBe(0);
+  });
+});

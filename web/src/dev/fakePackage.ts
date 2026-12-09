@@ -1,0 +1,95 @@
+// DEMO: `?fake=1&pkg=<scenario>&pkgRun=1` shows the "Update everything" card against a fake board, fake
+// release and fake ESP32 (bead pico-link-zj1c.20). No hardware. Real controllers, fake environments.
+import { EspController, type EspEnv } from "../session/espController";
+import { PackageController, type BoardContext, type PackageRecord, type PackageStorage } from "../session/packageController";
+import { UpdateController, type UpdateEnv } from "../session/updateController";
+import { FakePicoboot } from "../update/fakePicoboot";
+import { parseApproved } from "../update/esp/approved";
+import { FakeEspRom } from "../update/esp/fakeEspRom";
+import { FakeUpdaterPipe } from "../update/esp/fakeUpdaterPipe";
+import { checkRelease, parseEsp32Entry } from "../update/esp/manifest";
+import { approvedText, makeRelease } from "../update/esp/testImages";
+import { UpdaterLink } from "../update/esp/updaterLink";
+import { fakeRelease } from "../update/testRelease";
+import { patternUf2 } from "../update/testUf2";
+
+export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume"] as const;
+export type PkgScenario = (typeof PKG_SCENARIOS)[number];
+
+export function parsePkgScenario(v: string | null): PkgScenario | null {
+  return (PKG_SCENARIOS as readonly string[]).includes(v ?? "") ? (v as PkgScenario) : null;
+}
+
+export interface FakePackage {
+  pkg: PackageController;
+  rp: UpdateController;
+  esp: EspController;
+  ctx: BoardContext;
+  /** Runs the scenario's flow to the state it is meant to show. */
+  run(): Promise<void>;
+}
+
+const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+export async function buildFakePackage(scenario: PkgScenario): Promise<FakePackage> {
+  const pimoroni = scenario === "pimoroni";
+  const fake = new FakePicoboot();
+  fake.installBoardName(pimoroni ? "pimoroni_pico_plus2_w_rp2350" : "pico_link_hw");
+  const fetchFn = await fakeRelease({ pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350") });
+  const dev = {} as USBDevice;
+  const hold = scenario === "firmware";
+  const rpEnv: UpdateEnv = {
+    runningDevice: () => dev,
+    requestBootsel: () => (hold ? never<void>() : Promise.resolve()),
+    chooseRunning: async () => dev,
+    findBootrom: async () => dev,
+    chooseBootrom: async () => dev,
+    openPicoboot: async () => fake,
+  };
+  const rp = new UpdateController(rpEnv, { bootromPollMs: 1, bootromPollTries: 3, fetchFn });
+  await rp.refreshLatest();
+
+  const { files, json } = await makeRelease();
+  const entry = parseEsp32Entry(json)!;
+  const segments = await checkRelease(entry, files);
+  const rom = new FakeEspRom();
+  if (scenario === "current") for (const s of segments) rom.flash.set(s.data, s.offset);
+  if (scenario === "failed") rom.deafSyncs = 1000;
+  const pipe = new FakeUpdaterPipe(rom);
+  let entered = false;
+  const espEnv: EspEnv = {
+    runningDevice: () => dev,
+    enterUpdater: async () => void (entered = true),
+    findUpdater: async () => (entered ? dev : null),
+    chooseUpdater: async () => dev,
+    isUpdater: () => true,
+    openUpdater: () => (scenario === "controller" ? never() : Promise.resolve({ link: new UpdaterLink(pipe, { pollMs: 1 }), close: async () => {} })),
+    loadRelease: async () => segments,
+    async loadApproved() {
+      if (scenario === "unapproved") throw new Error("No approved controller list is deployed.");
+      return parseApproved(await approvedText(segments));
+    },
+  };
+  const esp = new EspController(espEnv, () => ({ entry, rpHciBaud: 3_000_000 }), { pollMs: 5 });
+  let rec: PackageRecord | null = scenario === "resume" ? { release: "v0.2.0", stage: "controller" } : null;
+  const storage: PackageStorage = { load: () => rec, save: (r) => void (rec = r), clear: () => void (rec = null) };
+  const pkg = new PackageController(rp, esp, storage);
+  const old: BoardContext = { connected: true, espSupported: !pimoroni, version: "v0.1.0" };
+  const fresh: BoardContext = { connected: true, espSupported: !pimoroni, version: "v0.2.0" };
+  return {
+    pkg,
+    rp,
+    esp,
+    ctx: scenario === "done" || scenario === "current" || scenario === "failed" || scenario === "switching" || scenario === "controller" ? fresh : old,
+    async run() {
+      if (scenario === "idle" || scenario === "resume") return;
+      void pkg.start(old).then(async () => {
+        if (scenario === "firmware") return;
+        // The board re-enumerates running the new firmware.
+        rp.boardReturned();
+        esp.boardReturned();
+        if (scenario !== "switching") await pkg.boardReturned(fresh);
+      });
+    },
+  };
+}

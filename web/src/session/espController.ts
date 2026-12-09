@@ -187,6 +187,42 @@ export class EspController {
   }
 
   /**
+   * Everything `update()` checks before it touches the board, without touching it (bead pico-link-zj1c.20):
+   * the whole-package flow asks this BEFORE it restarts the board for the main firmware.
+   * `not-offered` = this release does not carry an approved controller (no entry, no approved list, or an
+   * image that has not passed a hardware check): the honest outcome is "main firmware only".
+   * `blocked` = the release is inconsistent or could not be fetched: nothing should be changed.
+   */
+  async preflight(): Promise<{ kind: "ok" } | { kind: "not-offered"; why: string } | { kind: "blocked"; why: string }> {
+    const { entry, rpHciBaud } = this.bundled();
+    if (!entry) return { kind: "not-offered", why: "This release has no controller update." };
+    try {
+      checkBaudPair(rpHciBaud, entry);
+    } catch (e) {
+      return { kind: "blocked", why: describe(e) };
+    }
+    let approved: ApprovedList;
+    try {
+      approved = await this.env.loadApproved();
+    } catch (e) {
+      return { kind: "not-offered", why: describe(e) };
+    }
+    if (approved.size === 0) return { kind: "not-offered", why: "No approved controller list is available." };
+    let segments: EspSegment[];
+    try {
+      segments = await this.env.loadRelease(entry);
+    } catch (e) {
+      return { kind: "blocked", why: `The controller files could not be downloaded: ${describe(e)}` };
+    }
+    try {
+      await assertApproved(segments, approved);
+    } catch (e) {
+      return { kind: "not-offered", why: describe(e) };
+    }
+    return { kind: "ok" };
+  }
+
+  /**
    * Writes the bundled controller. Everything that can fail without the board
    * (download, sha256, the approved list, the baud pair) is done first, while the
    * board is still running normally. If the board is already in updater mode (an
