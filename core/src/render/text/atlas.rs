@@ -38,6 +38,16 @@ impl Glyph {
     }
 }
 
+impl Glyph {
+    /// The packed coverage of row `row`: two pixels a byte, the left one in
+    /// the high nibble. Empty for a row outside the box.
+    #[must_use]
+    pub fn row(&self, row: usize) -> &'static [u8] {
+        let stride = usize::from(self.width.div_ceil(2));
+        self.bits.get(row * stride..(row + 1) * stride).unwrap_or(&[])
+    }
+}
+
 impl Atlas {
     #[must_use]
     pub const fn new(data: &'static [u8]) -> Self {

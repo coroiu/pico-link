@@ -45,6 +45,29 @@ pub trait BlendTarget {
     fn needs(&self, _r: Rectangle) -> bool {
         true
     }
+
+    /// Blends `glyph`, its box's top left at `top_left`, in `ink`. A target
+    /// may override this to clip the box once instead of every pixel; the
+    /// result must be the same.
+    fn glyph(&mut self, glyph: &Glyph, top_left: Point, ink: Ink) {
+        for row in 0..glyph.height {
+            for col in 0..glyph.width {
+                let alpha = coverage_alpha(glyph.coverage(col, row), ink.alpha);
+                if alpha != 0 {
+                    self.blend(top_left.x + i32::from(col), top_left.y + i32::from(row), ink.rgb, alpha);
+                }
+            }
+        }
+    }
+}
+
+/// The opacity of a pixel covered `coverage` (of 15) by an ink at `alpha`.
+#[must_use]
+#[inline]
+pub(super) fn coverage_alpha(coverage: u8, alpha: u8) -> u8 {
+    #[allow(clippy::cast_possible_truncation)] // `coverage <= 15`, so at most 255.
+    let out = ((u16::from(coverage) * u16::from(alpha) + 7) / 15) as u8;
+    out
 }
 
 impl BlendTarget for FrameBuffer565 {
@@ -162,18 +185,7 @@ fn draw_glyph<T: BlendTarget + ?Sized>(target: &mut T, glyph: &Glyph, pen: Point
     if !target.needs(Rectangle::new(top_left, Size::new(glyph.width.into(), glyph.height.into()))) {
         return;
     }
-    for row in 0..glyph.height {
-        for col in 0..glyph.width {
-            let coverage = u16::from(glyph.coverage(col, row));
-            #[allow(clippy::cast_possible_truncation)] // `coverage <= 15`, so at most 255.
-            let alpha = ((coverage * u16::from(ink.alpha) + 7) / 15) as u8;
-            if alpha != 0 {
-                let x = pen.x + i32::from(glyph.x_off) + i32::from(col);
-                let y = pen.y + i32::from(glyph.y_off) + i32::from(row);
-                target.blend(x, y, ink.rgb, alpha);
-            }
-        }
-    }
+    target.glyph(glyph, top_left, ink);
 }
 
 impl Face {
