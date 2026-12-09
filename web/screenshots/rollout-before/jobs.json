@@ -25,5 +25,10 @@
   {"name": "connect-390-dark", "theme": "dark", "q": "fake=1&nosession=1", "w": 390, "h": 844, "dpr": 2},
   {"name": "nochromium-dark", "theme": "dark", "q": "fake=1&nousb=1&nosession=1"},
   {"name": "dev-dark", "theme": "dark", "q": "dev"},
-  {"name": "settings-390-light", "theme": "light", "q": "fakeBackup=idle", "w": 390, "h": 844, "dpr": 2, "wait": 5000}
+  {"name": "settings-390-light", "theme": "light", "q": "fakeBackup=idle", "w": 390, "h": 844, "dpr": 2, "wait": 5000},
+  {"name": "busy-dark", "theme": "dark", "q": "fake=1&fakeEnv=busy"},
+  {"name": "oldfw-dark", "theme": "dark", "q": "fake=1&fakeEnv=oldfw"},
+  {"name": "unplugged-dark", "theme": "dark", "q": "fake=1&fakeEnv=unplugged", "wait": 4500},
+  {"name": "settings-cards-dark", "theme": "dark", "q": "fakeBackup=cards", "wait": 5000},
+  {"name": "settings-cards-390-dark", "theme": "dark", "q": "fakeBackup=cards", "w": 390, "h": 844, "dpr": 2, "wait": 5000}
 ]

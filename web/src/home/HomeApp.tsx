@@ -216,7 +216,25 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   // be reachable in a shipped build.
   const noLib = React.useMemo(() => import.meta.env.DEV && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("nolib") === "1", []);
 
+  // DEV: `?fake=1&fakeEnv=busy|oldfw|unplugged` (see `dev/envScenarios.ts`) reaches the environment states no other fake does.
+  const fakeEnv = React.useMemo(() => (import.meta.env.DEV && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("fakeEnv") : null), []);
+
   React.useEffect(() => {
+    if (useFake && fakeEnv !== null && fakeBackup === null && import.meta.env.DEV) {
+      let cancelled = false;
+      let fakeSession: Session | null = null;
+      void import("../dev/envScenarios").then(({ buildEnvTransport, parseEnvScenario }) => {
+        const scenario = parseEnvScenario(fakeEnv);
+        if (cancelled || !scenario) return;
+        fakeSession = new Session(buildEnvTransport(scenario, { snapshot: () => goldenSnapshot(performance.now()), enableLibrary: true, library: goldenLibrary() }));
+        setSession(fakeSession);
+        void fakeSession.start().catch(() => undefined);
+      });
+      return () => {
+        cancelled = true;
+        void fakeSession?.stop();
+      };
+    }
     if (useFake && fakeBackup !== null && import.meta.env.DEV) {
       let cancelled = false;
       let fakeSession: Session | null = null;
@@ -255,7 +273,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
     managerRef.current = manager;
     void manager.start();
     return () => manager.stop();
-  }, [useFake, noLib, fakeBackup, ui.noSession]);
+  }, [useFake, noLib, fakeBackup, fakeEnv, ui.noSession]);
 
   // DEV scenarios: drive the flow once the Settings view's data is ready.
   const autoRan = React.useRef(false);
