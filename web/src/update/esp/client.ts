@@ -103,18 +103,6 @@ export class EspRomClient {
     }
   }
 
-  /** READ_FLASH_SLOW, 64 bytes per command. The ROM always returns 64. */
-  async readFlash(addr: number, size: number): Promise<Uint8Array> {
-    const out = new Uint8Array(size);
-    for (let off = 0; off < size; off += P.READ_SLOW_MAX) {
-      const n = Math.min(P.READ_SLOW_MAX, size - off);
-      // offset, length, block size, max in flight (espflash's values)
-      const { data } = await this.command(P.OP_READ_FLASH_SLOW, P.words(addr + off, n, P.FLASH_SECTOR, 64), { dataLength: P.READ_SLOW_MAX });
-      out.set(data.subarray(0, n), off);
-    }
-    return out;
-  }
-
   precheck(firstBlock: Uint8Array): Promise<void> {
     return this.link.precheck(firstBlock);
   }

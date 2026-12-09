@@ -50,11 +50,11 @@ describe("ControllerCard", () => {
     expect(screen.getByTestId("controller-check")).toHaveTextContent("Check again");
   });
 
-  it("shows an older controller as different from the bundled one", async () => {
+  it("shows an older controller as unknown (MD5 cannot read its version)", async () => {
     render(<ControllerCard controller={await controllerFor("pl-ctrl 1.0.0 b3000000 sco0")} supported />);
     fireEvent.click(screen.getByTestId("controller-check"));
-    await waitFor(() => expect(screen.getByTestId("controller-verdict")).toHaveAttribute("data-verdict", "different"));
-    expect(screen.getByTestId("controller-verdict")).toHaveTextContent("Not the version that ships with this release");
+    await waitFor(() => expect(screen.getByTestId("controller-verdict")).toHaveAttribute("data-verdict", "unknown"));
+    expect(screen.getByTestId("controller-verdict")).toHaveTextContent("not the bundled");
   });
 
   it("shows a blank chip, and a failure as an alert", async () => {

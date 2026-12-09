@@ -1,15 +1,16 @@
 // "Check controller" (bead pico-link-zj1c.17, design sec 4): a strictly
 // read-only look at the ESP32 through the guarded proxy. It issues SYNC,
-// READ_REG, SPI_ATTACH, SPI_SET_PARAMS, READ_FLASH_SLOW and (only as the
-// fallback) SPI_FLASH_MD5; never an erase or a write.
+// READ_REG, SPI_ATTACH, SPI_SET_PARAMS and SPI_FLASH_MD5; never an erase or a
+// write, and no flash read (the ESP32 ROM has none).
 import { type EspRomClient } from "./client";
-import { APP_DESC_LEN, APP_DESC_OFFSET, APP_OFFSET, BOOTLOADER_OFFSET, EspImageError, PARTITION_TABLE_OFFSET, PROJECT_NAME, parseAppDesc, parseControllerVersion } from "./image";
-import type { AppDesc, ControllerVersion } from "./image";
+import { APP_OFFSET, BOOTLOADER_OFFSET, EspImageError, PARTITION_TABLE_OFFSET, PROJECT_NAME, parseControllerVersion } from "./image";
+import type { ControllerVersion } from "./image";
+import { md5Hex } from "./md5";
 import { type Esp32Entry, checkBaudPair } from "./manifest";
-import { ESP32_CHIP_MAGIC, EspRomError } from "./protocol";
+import { ESP32_CHIP_MAGIC } from "./protocol";
 
 /** How the installed version was learned. */
-export type VersionSource = "app_desc" | "md5" | "none";
+export type VersionSource = "md5" | "none";
 
 export interface InstalledController {
   /** The raw `esp_app_desc_t.version`, e.g. `pl-ctrl 1.1.0 b3000000 sco1`. */
@@ -58,69 +59,42 @@ export interface ControllerReport {
   bundledProblem?: string;
 }
 
-const isEspRom = (e: unknown): e is EspRomError => e instanceof EspRomError;
+/** Region size to hash when the bundle has no segment for it (blank check only). */
+const BLANK_PROBE_LEN = 4096;
 
-function installedFrom(desc: AppDesc): InstalledController {
-  return { version: desc.version, projectName: desc.projectName, idfVersion: desc.idfVersion, parsed: parseControllerVersion(desc.version) };
-}
-
-/** Image header (32) plus `esp_app_desc_t` (256): enough for the magic and the description. */
-const APP_HEAD_LEN = APP_DESC_OFFSET + APP_DESC_LEN;
+type RegionState = "bundled" | "empty" | "other";
 
 /**
- * Connects (SYNC, chip, flash attach) and reads what is installed. The caller
- * has put the straps into download mode and puts them back afterwards. Without
- * `bundled` there is no MD5 fallback.
+ * Connects (SYNC, chip, flash attach) and classifies each region by MD5 only.
+ * The real ESP32 ROM has no flash-read command (READ_FLASH_SLOW is ESP8266-only
+ * and the board proxy would refuse its framing), but SPI_FLASH_MD5 works.
+ * Per region: equals the bundled segment => "bundled"; equals all-0xFF of the
+ * same length => "empty"; anything else => "other". A version is reported only
+ * when the app matches the bundle. The caller has put the straps into download
+ * mode and puts them back afterwards.
  */
 export async function identifyController(client: EspRomClient, bundled?: Esp32Entry): Promise<ControllerIdentity> {
   await client.connect();
   const chipMagic = ESP32_CHIP_MAGIC; // connect() refused anything else
-  let boot: Uint8Array;
-  let table: Uint8Array;
-  let head: Uint8Array;
-  try {
-    boot = await client.readFlash(BOOTLOADER_OFFSET, 16);
-    table = await client.readFlash(PARTITION_TABLE_OFFSET, 16);
-    head = await client.readFlash(APP_OFFSET, APP_HEAD_LEN);
-  } catch (e) {
-    if (!isEspRom(e)) throw e; // a refusal by the proxy or a dead link is not "no READ_FLASH_SLOW"
-    return identifyByMd5(client, chipMagic, bundled);
-  }
-  const appPresent = head[0] !== 0xff; // erased flash reads 0xFF
-  const desc = head[0] === 0xe9 ? parseAppDesc(head.subarray(APP_DESC_OFFSET)) : null;
-  // Something is there but it carries no description: report it as a foreign image, not as a blank chip.
-  const installed: InstalledController | null = desc ? installedFrom(desc) : appPresent ? { version: "", projectName: "", idfVersion: "", parsed: null } : null;
-  return {
-    chipMagic,
-    bootloaderPresent: boot[0] === 0xe9,
-    partitionTablePresent: table[0] === 0xaa && table[1] === 0x50,
-    appPresent,
-    installed,
-    source: desc ? "app_desc" : "none",
-  };
-}
-
-/**
- * READ_FLASH_SLOW is ROM-only and unproven on the ESP32 (design risk): compare
- * each region's MD5 with the bundled release instead. Only "is exactly the
- * bundled one" can be learned that way.
- */
-async function identifyByMd5(client: EspRomClient, chipMagic: number, bundled?: Esp32Entry): Promise<ControllerIdentity> {
-  const matches = async (offset: number): Promise<boolean> => {
+  const classify = async (offset: number): Promise<RegionState> => {
     const seg = bundled?.segments.find((s) => s.offset === offset);
-    return seg !== undefined && (await client.flashMd5(offset, seg.size)) === seg.md5;
+    const len = seg?.size ?? BLANK_PROBE_LEN;
+    const got = await client.flashMd5(offset, len);
+    if (seg && got === seg.md5) return "bundled";
+    return got === md5Hex(new Uint8Array(len).fill(0xff)) ? "empty" : "other";
   };
-  const bootloaderPresent = await matches(BOOTLOADER_OFFSET);
-  const partitionTablePresent = await matches(PARTITION_TABLE_OFFSET);
-  const app = await matches(APP_OFFSET);
+  const boot = await classify(BOOTLOADER_OFFSET);
+  const table = await classify(PARTITION_TABLE_OFFSET);
+  const app = await classify(APP_OFFSET);
   return {
     chipMagic,
-    bootloaderPresent,
-    partitionTablePresent,
-    appPresent: app,
-    installed: app && bundled ? { version: bundled.version, projectName: PROJECT_NAME, idfVersion: bundled.idf, parsed: parseControllerVersion(bundled.version) } : null,
-    source: app ? "md5" : "none",
-    md5MatchesBundled: app,
+    bootloaderPresent: boot !== "empty",
+    partitionTablePresent: table !== "empty",
+    appPresent: app !== "empty",
+    installed: app === "bundled" && bundled ? { version: bundled.version, projectName: PROJECT_NAME, idfVersion: bundled.idf, parsed: parseControllerVersion(bundled.version) } : null,
+    source: app === "bundled" ? "md5" : "none",
+    // Undefined means a blank app region (compareController: "empty"); false means something else is there ("unknown").
+    ...(app === "empty" ? {} : { md5MatchesBundled: app === "bundled" }),
   };
 }
 
