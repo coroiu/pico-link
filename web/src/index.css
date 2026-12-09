@@ -202,7 +202,9 @@ body {
   font-display: swap;
 }
 
-.field {
+:root,
+[data-theme="device"],
+[data-theme="dark"] {
   --field-ground-base: #0a0a12;
   --field-tl: #191630;
   --field-tr: #0b1629;
@@ -232,14 +234,19 @@ body {
   --field-r-control: 8px;
   --field-font: "Geist", system-ui, sans-serif;
   --field-mono: "Geist Mono", ui-monospace, monospace;
+  /* Opaque dialog surface: the 8% dialog lift over the mean of the four corners (page text sits under it). */
+  --field-dialog-surface: #302a36;
+}
 
+/* The scope keeps type only; the tokens above live on the root so canvases and every later step can read them. */
+.field {
   color: var(--field-ink-1);
   font-family: var(--field-font);
   font-weight: 500;
 }
 
 /* Light stays flat: same roles, no field. Secondary ink is 66% (60% is 4.4:1 on the lifts). */
-[data-theme="light"] .field {
+[data-theme="light"] {
   --field-ink: #15141c;
   --field-ink-1: rgb(21 20 28 / 100%);
   --field-ink-2: rgb(21 20 28 / 82%);
@@ -258,6 +265,7 @@ body {
   --field-err-text: #c0145e;
   --field-ok: #137a4b; /* glyph only in light: 4.1:1 on the 9% lift, so the word beside it is ink */
   --field-on-state: #ffffff;
+  --field-dialog-surface: #ebebee;
 }
 
 /*
@@ -645,4 +653,161 @@ body {
   .field :focus-visible {
     outline-color: Highlight;
   }
+}
+
+/*
+ * FIELD FOR WEB, rollout R0 (bead pico-link-e5td.1; plan `.planning/design/2026-12-10-field-web-rollout.md`).
+ * Primitives and shared-Button hooks. NOTHING below is used by any screen yet: every rule is keyed on a class no
+ * markup carries, or on `.field .pl-btn*`, and the only `.field` element that holds a Button (the wizard) also
+ * carries `field-btn`, which the `:not(.field-btn)` guards exclude. Later steps opt screens in.
+ */
+.field-bar {
+  background:
+    linear-gradient(var(--field-lift-panel), var(--field-lift-panel)),
+    radial-gradient(farthest-corner at 0 0, var(--field-tl), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 100% 0, var(--field-tr), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 0 100%, var(--field-bl), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 100% 100%, var(--field-br), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    var(--field-ground-base);
+  border-bottom: 1px solid var(--field-lift-hair);
+}
+[data-theme="light"] .field-bar {
+  background: linear-gradient(var(--field-lift-panel), var(--field-lift-panel)), #f6f6f9;
+}
+.field-card {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  padding: 16px;
+}
+.field-group {
+  padding-block: 16px;
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-section {
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-card-title {
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-eyebrow {
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--field-ink-3);
+}
+.field-row {
+  position: relative;
+  border-radius: var(--field-r-control);
+}
+.field-row[aria-current],
+.field-row[data-selected] {
+  background: var(--field-lift-active-in-panel);
+}
+.field-row[aria-current]::before,
+.field-row[data-selected]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--field-accent);
+}
+.field-scrim {
+  background: rgb(0 0 0 / 55%);
+}
+.field-dialog {
+  background: var(--field-dialog-surface);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  color: var(--field-ink-1);
+}
+.field-alert--warn {
+  background: rgb(255 186 64 / 7%);
+  border-inline-start-color: var(--field-warn);
+}
+[data-theme="light"] .field-alert--warn {
+  background: rgb(140 88 0 / 7%);
+}
+.field-input {
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid var(--field-ink-4);
+  border-radius: var(--field-r-control);
+  color: var(--field-ink-1);
+  padding-inline: 10px;
+}
+@media (pointer: coarse) {
+  .field-input {
+    min-height: 44px;
+  }
+}
+.field-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-family: var(--field-mono);
+  font-size: 12px;
+  color: var(--field-ink-2);
+}
+.field-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--field-ink-4);
+}
+.field-dot[data-on] {
+  background: var(--field-ok);
+}
+
+/* Shared Button hooks: scoped to `.field`, so a screen's Buttons turn Field when its root gains the scope. */
+.field .pl-btn--default:not(.field-btn) {
+  background: var(--field-accent);
+  color: var(--field-on-accent);
+  border-radius: var(--field-r-control);
+  font-weight: 600;
+}
+.field .pl-btn--outline:not(.field-btn),
+.field .pl-btn--secondary:not(.field-btn) {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-control);
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+.field .pl-btn--ghost:not(.field-btn) {
+  background: transparent;
+  color: var(--field-accent);
+  font-weight: 600;
+}
+.field .pl-btn--ghost:not(.field-btn):hover,
+.field .pl-btn--ghost:not(.field-btn):focus-visible {
+  text-decoration: underline;
+}
+.field .pl-btn[aria-pressed="true"]:not(.field-btn) {
+  background: var(--field-accent);
+  border-color: var(--field-accent);
+  color: var(--field-on-accent);
+}
+.field .pl-btn--sm:not(.field-btn) {
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .field .pl-btn--sm:not(.field-btn) {
+    min-height: 40px;
+  }
+}
+.field .pl-btn.text-destructive:not(.field-btn) {
+  color: var(--field-err-text);
 }
