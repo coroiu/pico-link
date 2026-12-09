@@ -60,4 +60,11 @@ for (const [name, t] of Object.entries(T)) {
   console.log(`- meter: lit safe (ink) vs unlit (hair on ground) ${wb(grounds.map((g) => cr(ink, over(ink, t.hair, g))))}; WARN vs unlit ${wb(grounds.map((g) => cr(hex(t.warn), over(ink, t.hair, g))))}; ERR vs unlit ${wb(grounds.map((g) => cr(hex(t.err), over(ink, t.hair, g))))}; peak accent vs unlit ${wb(grounds.map((g) => cr(hex(t.accent), over(ink, t.hair, g))))}`);
   console.log(`- curve on panel: accent ${wb(panel.map((s) => cr(hex(t.accent), s)))}; zero line ink-4 ${wb(panel.map((s) => cr(over(ink, a4, s), s)))}; node fill ${t.onAccent} vs accent ring ${cr(hex(t.onAccent), hex(t.accent)).toFixed(2)}`);
   console.log(`- MIC pill: on-state on ERR ${cr(name === "dark" ? hex("#0b0a14") : [255, 255, 255], hex(t.err)).toFixed(2)}; hero NO LINK (large text) ERR on ground ${wb(grounds.map((g) => cr(hex(t.err), g)))}`);
+
+  // R5 (backup / restore): tinted alert rows inside a panel, and the drag lift. Alpha 7% matches --field-lift-alert / .field-alert--warn.
+  const tint = (c, a) => (bg) => over(hex(c), a, bg);
+  const r5 = { "panel + ERR alert tint": chain(lift(t.panel), tint(t.err, 0.07)), "panel + WARN alert tint": chain(lift(t.panel), tint(t.warn, 0.07)), "panel + drag lift (= selected row)": chain(lift(t.panel), lift(t.activeIn)) };
+  console.log(`\nR5 stacks, ${name} (worst / best):\n`);
+  console.log("| Foreground | " + Object.keys(r5).join(" | ") + " |\n|---|---|---|---|");
+  for (const [fn, f] of [["ink 100%", (s) => over(ink, 1, s)], ["ink 82%", (s) => over(ink, 0.82, s)], ["ink 60-66% (ink-3)", (s) => over(ink, Object.values(t.inkText)[2], s)], [`accent ${t.accent} (link)`, () => hex(t.accent)], [`err-text ${t.errText}`, () => hex(t.errText)], [`WARN ${t.warn}`, () => hex(t.warn)], [`OK ${t.ok} (glyph)`, () => hex(t.ok)]]) console.log(`| ${fn} | ` + Object.values(r5).map((st) => wb(grounds.map((g) => { const s = st(g); return cr(f(s), s); }))).join(" | ") + " |");
 }

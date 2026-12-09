@@ -1501,3 +1501,129 @@ select.field-fx-cell {
   }
 }
 /* end R6 */
+
+/* R5 Backup (bead pico-link-e5td.8): BackupCard, RestoreCard and RestoreReview (every restore state). `field field-card
+   field-sc` is on both cards, which reuses R4's in-panel button rules (ink-1 labels only). Alerts inside a panel are
+   tinted rows, not cards. Nothing here animates, so reduced motion only has to stop the spinner. */
+.field-bk-board,
+.field-bk-status {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+}
+.field-bk-ic-ok {
+  color: var(--field-ok);
+}
+.field-bk-ic-warn {
+  color: var(--field-warn);
+}
+.field-bk-ic-err {
+  color: var(--field-err);
+}
+.field-bk-err {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-err-text);
+}
+/* Dragging a file over the restore card: dashed accent edge and the in-panel lift. Same border width, so nothing moves. */
+.field-bk-drag {
+  border: 1px dashed var(--field-accent);
+  background:
+    linear-gradient(var(--field-lift-active-in-panel), var(--field-lift-active-in-panel)),
+    var(--field-lift-panel);
+}
+/* Headings that take programmatic focus keep showing no ring (they did before R5). */
+.field-bk-h:focus-visible {
+  outline: none;
+}
+.field-bk-file {
+  font-family: var(--field-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--field-ink-2);
+}
+.field-bk-h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-bk-list {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.field-bk-row {
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-bk-row:first-child {
+  border-top: 0;
+}
+.field-bk-dt,
+.field-bk-sub {
+  color: var(--field-ink-3);
+}
+.field-bk-row dd {
+  color: var(--field-ink-1);
+}
+.field-bk-warn {
+  color: var(--field-warn);
+}
+.field-bk-warnline {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-warn);
+}
+/* Alert rows: the message is ink-1, the edge and tint carry the tone. */
+.field-bk-msg {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+  overflow-wrap: break-word;
+}
+.field-bk-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--field-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.field-bk-check {
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--field-ink-1);
+}
+.field-bk-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--field-accent);
+}
+@media (max-width: 480px) {
+  .field-bk-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-bk-actions > .pl-btn {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .animate-spin {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-bk-msg.field-alert {
+    border: 1px solid CanvasText;
+  }
+  .field-bk-drag {
+    border-color: Highlight;
+  }
+  .field-bk-row {
+    border-top-color: GrayText;
+  }
+  [data-testid="backup-card"] .pl-btn,
+  [data-testid="restore-card"] .pl-btn {
+    border: 1px solid ButtonText;
+  }
+}
+/* end R5 */
