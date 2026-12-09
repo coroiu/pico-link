@@ -74,7 +74,14 @@ export interface EspCheckOptions {
   /** Polls for the updater after ENTER. Tests use tiny values. */
   pollMs?: number;
   pollTries?: number;
+  /**
+   * Loads the release manifest `bundled()` reads from, when it is not loaded yet (a board in updater mode has
+   * no session to have triggered it). Rejects when it cannot be fetched; never leaves a silent "no controller update".
+   */
+  ensureBundled?: () => Promise<void>;
 }
+
+const MANIFEST_UNAVAILABLE = "The release information could not be fetched. Check your connection and try again.";
 
 /** What the write flow needs, loaded and checked BEFORE the board is restarted. */
 interface UpdatePlan {
@@ -147,7 +154,10 @@ export class EspController {
       found = null;
     }
     const now = this.state.getSnapshot();
-    if (found && now.kind === "idle") this.state.set({ kind: "recovery" });
+    if (found && now.kind === "idle") {
+      this.state.set({ kind: "recovery" });
+      void this.ensureLoaded(); // warm the manifest so Finish update has it; a failure is reported when it is used
+    }
     else if (!found && now.kind === "recovery") this.state.set({ kind: "idle" });
   }
 
@@ -181,6 +191,17 @@ export class EspController {
     return null;
   }
 
+  /** Makes sure the release manifest is loaded; returns an honest message when it cannot be. */
+  private async ensureLoaded(): Promise<string | null> {
+    if (!this.opts.ensureBundled) return null;
+    try {
+      await this.opts.ensureBundled();
+      return null;
+    } catch {
+      return MANIFEST_UNAVAILABLE;
+    }
+  }
+
   /** True when this report offers an update: a bundled, baud-matching controller that differs from what is installed. */
   canUpdate(report: ControllerReport, bundled: BundledController = this.bundled()): boolean {
     return bundled.entry !== undefined && report.bundledProblem === undefined && report.verdict !== "current";
@@ -194,6 +215,8 @@ export class EspController {
    * `blocked` = the release is inconsistent or could not be fetched: nothing should be changed.
    */
   async preflight(): Promise<{ kind: "ok" } | { kind: "not-offered"; why: string } | { kind: "blocked"; why: string }> {
+    const unavailable = await this.ensureLoaded();
+    if (unavailable) return { kind: "blocked", why: unavailable };
     const { entry, rpHciBaud } = this.bundled();
     if (!entry) return { kind: "not-offered", why: "This release has no controller update." };
     try {
@@ -231,6 +254,8 @@ export class EspController {
    * earlier update was interrupted) it resumes there.
    */
   async update(): Promise<void> {
+    const unavailable = await this.ensureLoaded();
+    if (unavailable) return this.state.set({ kind: "failed", message: unavailable, rebooting: false, retry: true });
     const { entry, rpHciBaud } = this.bundled();
     if (!entry) return this.state.set({ kind: "failed", message: "This release has no controller update.", rebooting: false });
     this.state.set({ kind: "entering" });
@@ -350,11 +375,13 @@ export class EspController {
 
   private async run(device: USBDevice): Promise<void> {
     this.state.set({ kind: "identifying" });
+    const unavailable = await this.ensureLoaded();
     let session: EspUpdaterSession | null = null;
     let report: ControllerReport | null = null;
     let failure: string | null = null;
     let strapsDownload = false;
     try {
+      if (unavailable) throw new Error(unavailable);
       session = await this.env.openUpdater(device);
       const { link } = session;
       const status = await link.status();
