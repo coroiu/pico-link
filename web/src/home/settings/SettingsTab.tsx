@@ -47,15 +47,15 @@ function AdvancedSection({ props }: { props: SettingsTabProps }) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   if (!onOpenWizard && !esp) return null;
   return (
-    <details className="mt-4 rounded-md border border-border bg-card" data-testid="settings-advanced">
-      <summary className="cursor-pointer px-4 py-3 text-base font-semibold">{S.advanced}</summary>
-      <div className="flex flex-col gap-4 p-4 pt-1">
+    <details className="field field-card field-sc field-adv mt-4" data-testid="settings-advanced">
+      <summary className="field-card-title">{S.advanced}</summary>
+      <div className="flex flex-col">
         {onFile ? (
-          <section className="rounded-md border border-border bg-card p-4" data-testid="advanced-file" aria-labelledby="advanced-file-title">
-            <h3 id="advanced-file-title" className="mb-2 text-base font-semibold">
+          <section className="field-group" data-testid="advanced-file" aria-labelledby="advanced-file-title">
+            <h3 id="advanced-file-title" className="field-card-title mb-2">
               {S.fileTitle}
             </h3>
-            <p className="mb-3 text-sm leading-[1.55] text-muted-foreground">{S.fileBody}</p>
+            <p className="field-text mb-3">{S.fileBody}</p>
             <input
               ref={fileRef}
               type="file"
@@ -72,7 +72,7 @@ function AdvancedSection({ props }: { props: SettingsTabProps }) {
               {S.fileButton}
             </Button>
             {manifest?.licenses ? (
-              <p className="mt-3 text-[13px]">
+              <p className="field-hint mt-3">
                 <a className="underline" href={FIRMWARE_DIR + manifest.licenses} target="_blank" rel="noreferrer" data-testid="update-licenses">
                   {S.licences}
                 </a>
@@ -100,9 +100,9 @@ export function SettingsTab(props: SettingsTabProps) {
 
   if (!controller.available()) {
     return (
-      <div className="mx-auto mt-16 max-w-[520px] text-center text-muted-foreground" data-testid="backup-firmware-gate">
-        <h2 className="mb-2 text-xl text-foreground">{COPY.gateTitle}</h2>
-        <p>{COPY.gateBody}</p>
+      <div className="field mx-auto mt-16 max-w-[520px] text-center" data-testid="backup-firmware-gate">
+        <h2 className="field-section mb-2">{COPY.gateTitle}</h2>
+        <p className="field-body">{COPY.gateBody}</p>
         <div className="mt-6 text-left">
           <SoftwareSection props={props} />
           <AdvancedSection props={props} />
@@ -119,7 +119,7 @@ export function SettingsTab(props: SettingsTabProps) {
 
   return (
     <div data-testid="settings-tab">
-      <h1 className="mb-4 text-[22px] font-semibold">{COPY.settingsTitle}</h1>
+      <h1 className="field field-title mb-4">{COPY.settingsTitle}</h1>
       {library.brightnessAvailable() && snap?.brightness !== undefined ? (
         <div className="mb-4">
           <ScreenCard library={library} brightness={snap.brightness} />
@@ -130,7 +130,7 @@ export function SettingsTab(props: SettingsTabProps) {
           <CodecCard library={library} devices={devices} />
         </div>
       ) : null}
-      <h2 className="mb-3 text-lg font-semibold">{COPY.sectionTitle}</h2>
+      <h2 className="field field-section mb-3">{COPY.sectionTitle}</h2>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className={wide ? "order-2" : "order-1"}>
           <BackupCard controller={controller} effectCount={effects.length} deviceCount={devices.length} loading={loading} />
