@@ -120,6 +120,12 @@ static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out
 // Sends the damaged band `y..y+h` of the frame just rendered: rows inside
 // out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
 // 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
+#ifdef PL_DEBUG_REMOTE
+// Debug builds only (bead pico-link-737a): per-frame sums over the bands, read
+// by the "rb:" line below.
+static uint32_t s_m_c666_us, s_m_b666_us, s_m_rows666;
+#endif
+
 static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, uint16_t y, uint16_t h) {
     const pl_art_band_t band = pl_art_band_split(y, h, out->art_y, out->art_h, PANEL_HEIGHT);
     const uint32_t start_us = time_us_32();
@@ -139,6 +145,15 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
     if (band.below.h != 0) {
         st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
     }
+
+#ifdef PL_DEBUG_REMOTE
+    s_m_c666_us += stats.compose_us;
+    s_m_b666_us += stats.total_us;
+    s_m_rows666 += band.art.h;
+    if (ok) {
+        return; // debug build: the per-frame "rb:" line replaces this log
+    }
+#endif
 
     // For the hardware blit-time measurements. Large blits are rare events and
     // each is logged; the 1 Hz progress band is held to one line a second.
@@ -996,6 +1011,13 @@ int main(void) {
         // the dirty flag cannot see (see the CMakeLists.txt option's own
         // comment and .planning/design/2026-09-02-dirty-gate-across-the-
         // ffi-seam.md §5); 0 disables it.
+#ifdef PL_DEBUG_REMOTE
+        // RBENCH (bead pico-link-737a): force the next n frames to repaint whole.
+        const bool m_bench = pl_debug_rbench_take();
+        if (m_bench) {
+            pl_ui_debug_mark_dirty(ui);
+        }
+#endif
         uint64_t dirty_gate_now_us = time_us_64();
         bool forced_repaint_due =
             PL_FORCED_REPAINT_MS != 0 && (dirty_gate_now_us - last_blit_us) >= (uint64_t)PL_FORCED_REPAINT_MS * 1000;
@@ -1031,6 +1053,11 @@ int main(void) {
             // blit.md §6/§7. pl_ui_render itself is untouched and stays
             // live until pico-link-7h5.10 retires it.
             struct PlRenderOut render_out = {0};
+#ifdef PL_DEBUG_REMOTE
+            s_m_c666_us = 0;
+            s_m_b666_us = 0;
+            s_m_rows666 = 0;
+#endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
             pl_ui_render_ex(ui, &render_out);
@@ -1116,6 +1143,31 @@ int main(void) {
             if (blit_happened) {
                 pl_loop_prof_record(PL_LOOP_PHASE_BLIT, blit_end_us - render_end_us);
             }
+#ifdef PL_DEBUG_REMOTE
+            {
+                // Debug builds only (bead pico-link-737a): one line per rendered frame.
+                static uint32_t s_m_seq;
+                uint32_t m_rows = 0;
+                if (render_out.rects != NULL) {
+                    for (uint16_t i = 0; i < render_out.rect_count; i++) {
+                        m_rows += render_out.rects[i].h;
+                    }
+                }
+                char m_title[20];
+                size_t m_tn = pl_ui_debug_title(ui, (uint8_t *)m_title, sizeof m_title - 1);
+                m_title[m_tn] = '\0';
+                for (size_t i = 0; i < m_tn; i++) {
+                    if (m_title[i] == ' ') {
+                        m_title[i] = '_';
+                    }
+                }
+                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s\r\n",
+                       (unsigned long)++s_m_seq, (unsigned)m_bench, (unsigned long)(render_end_us - render_start_us),
+                       (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
+                       (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
+                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+            }
+#endif
         }
         // While blanked (display_on == false) or clean (needs_paint ==
         // false): render+blit are skipped entirely. The blanked case is

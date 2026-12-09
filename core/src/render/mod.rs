@@ -67,6 +67,8 @@ pub mod art_layer;
 pub mod backdrop;
 pub mod canvas;
 pub mod chrome;
+#[cfg(any(test, feature = "compose-oracle"))]
+pub mod compose_oracle;
 pub mod confirm;
 pub mod ctx;
 pub mod damage;

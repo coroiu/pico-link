@@ -89,6 +89,22 @@ fn frame666(scene: &str, w: u32, h: u32) -> Stat {
     })
 }
 
+/// Only the blit-time compose of an already rendered 18-bit frame: every row
+/// through `compose_rows666` as 8-row strips, the way the C blit calls it.
+/// Isolates the compositor the single-pass work (B1 to B3) changes.
+fn compose666(scene: &str, w: u32, h: u32) -> Stat {
+    let (mut app, art) = field_scenes::scene(scene, w, h);
+    app.set_panel_art666(true);
+    let view = art.as_ref().map(field_scenes::Art::view);
+    black_box(app.render_with_art(view).as_raw_u16().len());
+    let mut out = vec![0u8; (w * 8 * 3) as usize];
+    time(&format!("compose666/{scene}/{w}x{h}"), || {
+        for y0 in (0..h).step_by(8) {
+            black_box(app.compose_rows666(view, y0, 8.min(h - y0), &mut out));
+        }
+    })
+}
+
 /// The paint kernels alone, over the house field of a 240x240 panel.
 fn kernels(run: &mut impl FnMut(Stat), wanted: &dyn Fn(&str) -> bool) {
     let (w, h) = (240, 240);
@@ -147,7 +163,16 @@ fn main() {
             report(frame565(scene, 240, 240));
         }
     }
-    for scene in ["a_menu", "a_home", "a_confirm"] {
+    // Compose only, on the scenes the device protocol measures: a_home is
+    // lift-heavy (the link card), a_settings text-heavy, a_menu has one
+    // selected-row lift, a_home_nolink is nearly bare ground.
+    for scene in ["a_home", "a_settings", "a_menu", "a_home_nolink"] {
+        let name = format!("compose666/{scene}/320x240");
+        if wanted(&name) {
+            report(compose666(scene, 320, 240));
+        }
+    }
+    for scene in ["a_menu", "a_home", "a_confirm", "a_settings"] {
         let name = format!("frame666/{scene}/320x240");
         if wanted(&name) {
             report(frame666(scene, 320, 240));

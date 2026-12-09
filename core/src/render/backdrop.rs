@@ -183,7 +183,7 @@ fn field565(q: [u32; 3], key: u16, threshold: u8) -> u16 {
 }
 
 #[inline]
-fn flat565(flat: Rgb565, key: u16) -> u16 {
+pub(super) fn flat565(flat: Rgb565, key: u16) -> u16 {
     let raw = RawU16::from(flat).into_inner();
     Lift::from_key(key).map_or(unkey(raw), |l| l.over(raw))
 }
@@ -196,11 +196,11 @@ pub(super) enum GroundRef<'a> {
 }
 
 /// The longest run [`fill_run`] takes.
-const RUN_MAX: usize = 16;
+pub(super) const RUN_MAX: usize = 16;
 
 /// [`thresholds13`] of every dither row, repeated so that a run of up to
 /// [`RUN_MAX`] pixels starting at any phase reads its thresholds in order.
-static THRESHOLDS_RUN: [[[u32; 2]; DITHER_SIDE + RUN_MAX]; DITHER_SIDE] = {
+pub(super) static THRESHOLDS_RUN: [[[u32; 2]; DITHER_SIDE + RUN_MAX]; DITHER_SIDE] = {
     let mut table = [[[0; 2]; DITHER_SIDE + RUN_MAX]; DITHER_SIDE];
     let mut y = 0;
     while y < DITHER_SIDE {
@@ -468,7 +468,7 @@ impl Backdrop {
         self.key
     }
 
-    fn ground_ref(&self) -> GroundRef<'_> {
+    pub(super) fn ground_ref(&self) -> GroundRef<'_> {
         match &self.ground {
             Ground::Flat(c) => GroundRef::Flat(*c),
             Ground::Field(f) => GroundRef::Field(f),
@@ -573,6 +573,14 @@ impl Compositor<'_> {
     /// are not inside `fb`.
     pub fn compose_rows666(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
         rows666(Some(self.backdrop.ground_ref()), self.art.as_ref(), fb, width, y0, rows, out)
+    }
+
+    /// The frozen reference for [`Self::compose_rows666`] (bead
+    /// `pico-link-737a`): the same contract, written as it was before the
+    /// single-pass work. Test and `compose-oracle` builds only.
+    #[cfg(any(test, feature = "compose-oracle"))]
+    pub fn compose_rows666_reference(&self, fb: &[u16], width: u32, y0: u32, rows: u32, out: &mut [u8]) -> usize {
+        super::compose_oracle::rows666_reference(self.backdrop.ground_ref(), self.art.as_ref(), fb, width, y0, rows, out)
     }
 
     /// The value [`Self::compose_565`] writes at (`x`, `y`) for a pixel

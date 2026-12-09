@@ -452,7 +452,7 @@ impl<'a> ArtLayer<'a> {
 
     /// Overwrites the [`ART_KEY`] pixels of one expanded row that lie inside
     /// the art rect.
-    fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
+    pub(super) fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
         let p = self.placement;
         let (a, b) = self.tile_columns(y, ui.len() as u32);
         if a == b {

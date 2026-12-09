@@ -1202,6 +1202,42 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     }
 }
 
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`; bead
+/// `pico-link-737a`): forces the next render to repaint the whole frame, as
+/// the host `compose_bench` does with `App::mark_dirty`. Unreferenced, so the
+/// linker drops it, in release builds.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_mark_dirty(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.mark_dirty();
+}
+
+/// Debug builds only (see `pl_ui_debug_mark_dirty`): copies the current screen's
+/// title (no terminator) into `buf`, returning the bytes written.
+///
+/// # Safety
+///
+/// `ui` null or live; `buf` null or `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_title(ui: *const PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let title = unsafe { &*ui }.app.current_screen_title().as_bytes();
+    let n = title.len().min(cap);
+    // SAFETY: caller contract -- `cap` writable bytes; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(title.as_ptr(), buf, n) };
+    n
+}
+
 /// Tells core what the panel can do (`PL_PANEL_CAP_*` bits; unknown bits are
 /// ignored). Call once after [`pl_ui_create`]. The default is no capability:
 /// art is then composed into the RGB565 framebuffer and `art_h` stays 0.
