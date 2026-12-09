@@ -602,6 +602,12 @@ pub enum Event {
     /// pushed once by C at boot. Folds into [`BtModel::platform`];
     /// informational only (stamped into backup exports).
     PlatformInfo(PlatformInfo),
+    /// Bead `pico-link-ltvh`: C's HCI bring-up watch (`firmware/src/bt_ctrl_watch_logic.h`)
+    /// found the Bluetooth controller chip silent or never finishing init
+    /// (`unresponsive: true`), or saw it come up (`false`). Pushed on change
+    /// only. Folds into [`BtModel::controller_unresponsive`]. Only boards with a
+    /// separate controller chip (the custom board's ESP32) ever push it.
+    ControllerState { unresponsive: bool },
 }
 
 /// Phase 4's four named connect sub-steps: naming the current one tells

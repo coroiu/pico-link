@@ -185,7 +185,7 @@ fn volume_source_label(source: VolumeSource) -> &'static str {
 fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
     let faults: Vec<String> = snap.faults.iter().map(|f| decoded_fault_json(*f)).collect();
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {},\n  \"voice_state\": {},\n  \"voice_detail\": {},\n  \"mic_faults\": [\n    {}\n  ]\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"controller_unresponsive\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {},\n  \"voice_state\": {},\n  \"voice_detail\": {},\n  \"mic_faults\": [\n    {}\n  ]\n}}\n",
         bytes.len(),
         snap.uptime_ms,
         snap.snap_seq,
@@ -212,6 +212,7 @@ fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
         json_bool(snap.device_editor_open),
         snap.device_editor_effect_id,
         json_bool(snap.presets_ready),
+        json_bool(snap.controller_unresponsive),
         snap.codec_fallback_reason,
         snap.radio_rev,
         snap.battery_percent,
@@ -320,6 +321,15 @@ fn emit_home_voice_on() {
     model.connected_addr = Some(addr(0xF2));
     model.voice = VoiceState::On(VoiceCodec::Msbc);
     emit_snapshot_fixture("voice-on", &model, &presets, Instant::from_micros(9_000_000), 25);
+}
+
+#[test]
+fn emit_home_controller_down() {
+    // Bead `pico-link-ltvh`: `flags2` bit3, the Bluetooth controller chip is not responding.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.controller_unresponsive = true;
+    emit_snapshot_fixture("controller-down", &model, &presets, Instant::from_micros(12_000_000), 27);
 }
 
 #[test]

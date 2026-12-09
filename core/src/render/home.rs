@@ -82,6 +82,7 @@ use super::ctx::RenderCtx;
 use super::hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVoice, MicLevelDisplay, HeroVolume, HeroVolumeSource, OutLevelDisplay, TrackBlock, VOLUME_STEP_SHOWN_FOR};
 use super::list::ListItemKey;
 use super::menu::{MenuItem, MenuList};
+use super::message::controller_down_message;
 use super::paint_key::PaintPlan;
 use super::rail::ButtonLabel;
 use super::screen::Screen;
@@ -239,6 +240,8 @@ struct HomeView {
     /// labelled and live only while the strip is non-empty." `Copy`, so
     /// this is a plain field, not an `Rc`.
     fault_log: FaultLog,
+    /// Bead `pico-link-ltvh`: the controller chip is not responding; the status face shows a notice instead of the hero.
+    controller_down: bool,
     /// The render-time clock, updated by every [`Widget::sync`] call from
     /// `ctx.now()` -- `on_intent` has no `RenderCtx` of its own to read, so
     /// this is what its two `ShortcutX` call sites fall back to instead.
@@ -418,7 +421,7 @@ impl HomeView {
         import_focus: &Rc<RefCell<Option<ListItemKey>>>,
         presets_ready: &Rc<RefCell<bool>>,
     ) -> Self {
-        let (hero, link_state, discovering, connecting, connected_addr, fault_log) = {
+        let (hero, link_state, discovering, connecting, connected_addr, fault_log, controller_down) = {
             let snapshot = model.borrow();
             (
                 Self::project_hero(&snapshot, &presets.borrow(), now, display_settings.borrow().np.home_block),
@@ -427,6 +430,7 @@ impl HomeView {
                 snapshot.connecting,
                 snapshot.connected_addr,
                 snapshot.fault_log,
+                snapshot.controller_unresponsive,
             )
         };
 
@@ -497,6 +501,7 @@ impl HomeView {
             commands: commands_for_view,
             wizard_phase: Rc::clone(wizard_phase),
             fault_log,
+            controller_down,
             now,
             presets: Rc::clone(presets),
             display_settings: Rc::clone(display_settings),
@@ -556,6 +561,7 @@ impl Widget for HomeView {
         self.connecting = model.connecting;
         self.connected_addr = model.connected_addr;
         self.fault_log = model.fault_log;
+        self.controller_down = model.controller_unresponsive;
         self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now(), self.display_settings.borrow().np.home_block);
         // The menu face's right values: the connected headphones and their
         // effect, both absent with nothing connected.
@@ -741,6 +747,7 @@ impl Widget for HomeView {
 
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         match self.face() {
+            HomeFace::Status if self.controller_down => controller_down_message().render(area, ctx, target),
             HomeFace::Status => self.hero.render(area, ctx, target),
             HomeFace::Menu => self.menu.render(area, ctx, target),
         }
@@ -751,6 +758,7 @@ impl Widget for HomeView {
     /// contributes nothing. Time is folded by the child (see `redraw_after`).
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
         match self.face() {
+            HomeFace::Status if self.controller_down => controller_down_message().paint_plan(area, ctx).with_identity(2),
             HomeFace::Status => self.hero.paint_plan(area, ctx).with_identity(0),
             HomeFace::Menu => self.menu.paint_plan(area, ctx).with_identity(1),
         }

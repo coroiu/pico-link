@@ -44,6 +44,7 @@ interface FixtureHomeSnapshot {
   device_editor_open: boolean;
   device_editor_effect_id: number;
   presets_ready: boolean;
+  controller_unresponsive: boolean;
   codec_fallback_reason: number;
   radio_rev: number;
   battery_percent: number;
@@ -90,6 +91,7 @@ function expectedFromFixture(fixture: FixtureHomeSnapshot): HomeSnapshot {
           deviceEditorOpen: fixture.device_editor_open,
           deviceEditorEffectId: fixture.device_editor_effect_id,
           presetsReady: fixture.presets_ready,
+          controllerUnresponsive: fixture.controller_unresponsive,
           codecFallbackReason: fixture.codec_fallback_reason,
           radioRev: fixture.radio_rev,
           batteryPercent: fixture.battery_percent === 255 ? null : fixture.battery_percent,

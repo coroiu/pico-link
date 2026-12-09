@@ -25,7 +25,7 @@ use pico_link_core::{
 pub const SETS: [(&str, u32, u32, bool); 3] = [("320x240", 320, 240, false), ("240x240", 240, 240, false), ("320x240-666", 320, 240, true)];
 
 /// The mockups, without a `_240` suffix.
-pub const SCENES: [&str; 25] = [
+pub const SCENES: [&str; 28] = [
     "a_menu",
     "a_settings",
     "a_devices",
@@ -54,6 +54,10 @@ pub const SCENES: [&str; 25] = [
     // No mockup: the why? page and a headset name past the title budget.
     "a_why",
     "a_device_long",
+    // No mockup: the Bluetooth controller chip is not responding.
+    "a_ctrl_home",
+    "a_ctrl_devices",
+    "a_ctrl_pair",
 ];
 
 /// The 240x240 set carries the suffix the narrow mockups have.
@@ -287,6 +291,23 @@ pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
             plain(app)
         }
         "a_pair" => plain(scanning(w, h)),
+        "a_ctrl_home" => {
+            let mut app = App::new(w, h);
+            app.handle_event(Event::ControllerState { unresponsive: true });
+            plain(app)
+        }
+        "a_ctrl_devices" => {
+            let mut app = connected(w, h);
+            app.handle_event(Event::ControllerState { unresponsive: true });
+            app.handle_input(vec![NavIntent::Select]);
+            plain(app)
+        }
+        "a_ctrl_pair" => {
+            let mut app = App::new(w, h);
+            app.handle_event(Event::ControllerState { unresponsive: true });
+            app.handle_input(vec![NavIntent::Select, NavIntent::Select]);
+            plain(app)
+        }
         "a_connect" => plain(connecting(w, h)),
         "a_failed" => {
             let mut app = connecting(w, h);

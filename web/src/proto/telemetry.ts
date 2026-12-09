@@ -85,6 +85,8 @@ const OFF_MIC_FAULTS = OFF_VOICE_DETAIL + 1;
 const FLAG2_HOST_PREVIEW_ACTIVE = 1 << 0;
 const FLAG2_DEVICE_EDITOR_OPEN = 1 << 1;
 const FLAG2_PRESETS_READY = 1 << 2;
+/** The Bluetooth controller chip is not responding (bead pico-link-ltvh). */
+const FLAG2_CONTROLLER_UNRESPONSIVE = 1 << 3;
 
 const FLAG_ADAPTIVE = 1 << 0;
 const FLAG_KBPS_IS_LIVE = 1 << 1;
@@ -221,6 +223,8 @@ export interface HomeSnapshotExtras {
   radioRev: number;
   /** Headphone battery 0..=100, `null` when absent (`pico-link-6cd0.4`, `171..172`). */
   batteryPercent: number | null;
+  /** flags2 bit3: the device cannot bring Bluetooth up (blank or dead controller). Absent counts as false. */
+  controllerUnresponsive?: boolean;
 }
 
 export interface HomeSnapshot {
@@ -321,6 +325,7 @@ export function decodeHomeSnapshot(bytes: ArrayBuffer | Uint8Array): HomeSnapsho
       deviceEditorOpen: (flags2 & FLAG2_DEVICE_EDITOR_OPEN) !== 0,
       deviceEditorEffectId: view.getUint16(OFF_DEVICE_EDITOR_EFFECT_ID, true),
       presetsReady: (flags2 & FLAG2_PRESETS_READY) !== 0,
+      controllerUnresponsive: (flags2 & FLAG2_CONTROLLER_UNRESPONSIVE) !== 0,
       codecFallbackReason: view.getUint8(OFF_CODEC_FALLBACK_REASON),
       // `HOME_SNAPSHOT_EXTRAS_LEN` (172) already covers `OFF_BATTERY`,
       // so this branch (gated on `u8.byteLength >= HOME_SNAPSHOT_EXTRAS_LEN`
@@ -443,6 +448,7 @@ export function encodeHomeSnapshotForTest(input: HomeSnapshot): Uint8Array {
     if (input.extras.hostPreviewActive) flags2 |= FLAG2_HOST_PREVIEW_ACTIVE;
     if (input.extras.deviceEditorOpen) flags2 |= FLAG2_DEVICE_EDITOR_OPEN;
     if (input.extras.presetsReady) flags2 |= FLAG2_PRESETS_READY;
+    if (input.extras.controllerUnresponsive) flags2 |= FLAG2_CONTROLLER_UNRESPONSIVE;
     view.setUint8(OFF_FLAGS2, flags2);
     view.setUint8(OFF_BATTERY, input.extras.batteryPercent ?? BATTERY_ABSENT);
     view.setUint16(OFF_DEVICE_EDITOR_EFFECT_ID, input.extras.deviceEditorEffectId, true);
