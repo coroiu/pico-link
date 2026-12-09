@@ -1224,9 +1224,54 @@ body {
 .field-fx-band td {
   padding-inline: 4px;
 }
-.field-fx-band input.field-fx-cell {
-  width: 4.25rem;
+/* Fixed layout: the columns are shares of the card, so the table can never be wider than it (390 and 320 px included). */
+.field-fx-table {
+  table-layout: fixed;
+}
+.field-fx-th th:nth-child(1) {
+  width: 8%;
+}
+.field-fx-th th:nth-child(2) {
+  width: 22%;
+}
+.field-fx-th th:nth-child(3) {
+  width: 20%;
+}
+.field-fx-th th:nth-child(4) {
+  width: 21%;
+}
+.field-fx-th th:nth-child(5) {
+  width: 16%;
+}
+.field-fx-th th:nth-child(6) {
+  width: 13%;
+}
+.field-fx-band input.field-fx-cell,
+.field-fx-band select.field-fx-cell {
+  width: 100%;
   min-width: 0;
+  text-overflow: ellipsis;
+}
+/* The spin buttons reserve ~15 px inside every number cell; the cells are exact-entry fields, the arrows keys still step. */
+.field-fx-cell[type="number"] {
+  appearance: textfield;
+}
+.field-fx-cell[type="number"]::-webkit-inner-spin-button,
+.field-fx-cell[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+select.field-fx-cell {
+  padding-inline: 0;
+}
+@media (max-width: 480px) {
+  .field-fx-band td {
+    padding-inline: 2px;
+  }
+  .field-fx-cell {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
 }
 .field-fx-num {
   font-family: var(--field-mono);
@@ -1263,6 +1308,14 @@ select.field-fx-cell {
 /* Danger does not stack a second lift on hover: it underlines (the label colour is already err-text). */
 .field-fx .pl-btn.text-destructive:hover:not(:disabled) {
   text-decoration: underline;
+}
+@media (max-width: 360px) {
+  .field-fx-band td {
+    padding-inline: 1px;
+  }
+  .field-fx-cell {
+    padding-inline: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .field-fx .pl-btn,

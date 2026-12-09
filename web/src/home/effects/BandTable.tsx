@@ -25,7 +25,7 @@ export function BandTable({ bands, selected, onSelect, onChange, onRemove, onAdd
           {bands.length} of {MAX_BANDS}
         </span>
       </div>
-      <table className="w-full text-sm">
+      <table className="field-fx-table w-full text-sm">
         <thead>
           <tr className="field-fx-th text-left">
             <th className="py-1">#</th>
