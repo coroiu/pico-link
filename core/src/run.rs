@@ -2829,7 +2829,7 @@ mod saver_face_tests {
 
     #[test]
     fn backlight_levels_per_face() {
-        // Auto: Dim 10%, Aurora 40%.
+        // Auto: Dim 10%, Aurora 30%.
         assert_eq!(asleep(ScreensaverMode::Dim, SaverScope::Always, false, false).backlight_permille(), 100);
         assert_eq!(asleep(ScreensaverMode::Aurora, SaverScope::Always, false, false).backlight_permille(), 300);
         // Explicit level applies to both, through the global brightness.
