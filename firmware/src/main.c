@@ -712,11 +712,17 @@ int main(void) {
     {
         uint8_t boot_display_mode;
         uint16_t boot_display_timeout_s;
-        if (pl_persist_boot_display_settings(&boot_display_mode, &boot_display_timeout_s)) {
+        uint8_t boot_saver_bright;
+        uint8_t boot_saver_scope;
+        if (pl_persist_boot_display_settings(&boot_display_mode, &boot_display_timeout_s, &boot_saver_bright, &boot_saver_scope)) {
             struct PlEvent event = {
                 .version = PL_EVENT_ABI_VERSION,
                 .tag = PL_EVENT_TAG_DISPLAY_SETTINGS_LOADED,
-                .payload = {.display_settings = {.mode = boot_display_mode, .timeout_s = boot_display_timeout_s}},
+                .payload = {.display_settings =
+                                {.mode = boot_display_mode,
+                                 .timeout_s = boot_display_timeout_s,
+                                 .saver_bright = boot_saver_bright,
+                                 .saver_scope = boot_saver_scope}},
             };
             pl_ui_push_event(ui, event);
         }

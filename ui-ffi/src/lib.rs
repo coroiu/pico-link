@@ -814,12 +814,6 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     }
     // SAFETY: caller contract above.
     let ui = &mut *ui;
-    // A Settings picker's pick, applied to the live `IdlePolicy` before
-    // this tick's own arm decision -- same "apply latch, drained here"
-    // shape `Runner::step` uses (pico-link-qivj.2, S4/S8).
-    if let Some(settings) = ui.app.take_display_settings_to_apply() {
-        ui.idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
-    }
     let had_input = core::mem::take(&mut ui.input_since_last_tick) || core::mem::take(&mut ui.volume_wake_since_last_tick);
     let now = pico_link_core::platform::Instant::from_micros(now_us);
     // Helper lease expiry (3 s without an iface-7 SETUP) clears the model,
@@ -840,21 +834,13 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
         ui.np_sync_view();
     }
     ui.app.sync_now_playing_from(&ui.np);
-    // The idle now-playing view tier (bead pico-link-24wp.23): re-read every
-    // frame (idempotent) so a Settings change or the boot load applies at once.
-    let np_settings = ui.app.now_playing_settings();
-    ui.idle.configure_view(np_settings.idle_view.delay(), np_settings.bright.permille());
-    ui.idle.set_view_preview(ui.app.view_bright_preview().map(pico_link_core::ViewBright::permille));
-    ui.idle.set_playback(now, ui.app.idle_view_playback(now));
-    // Re-read every frame: the saved level, or the picker's live preview.
-    ui.idle.set_brightness(ui.app.effective_screen_brightness());
-    let mute_or_zero = ui.app.volume_requires_dim_floor();
-    // A live headset mic keeps the screen (and its MIC chip) lit.
-    ui.idle.set_mic_live(ui.app.mic_live());
-    // `enter_deep_sleep` is deliberately ignored -- see the doc comment
-    // above for why it can never be `true` here.
-    let _decision = ui.idle.tick(now, had_input, ui.app.is_at_home_root(), true, mute_or_zero);
-    ui.app.set_idle_view(ui.idle.in_view());
+    // Everything between "inputs known" and `app.tick` -- settings apply latch,
+    // view/saver config, previews, playback, mic, link state, the policy tick and
+    // pushing the result (idle view, saver) back into `app` -- is the shared
+    // `run::idle_frame`, the same function `Runner::step` calls.
+    // `enter_deep_sleep` is deliberately ignored -- see the doc comment above
+    // for why it can never be `true` here. External power is reported `true`.
+    let _decision = pico_link_core::run::idle_frame(&mut ui.idle, &mut ui.app, now, had_input, true);
     ui.app.tick(now_us);
 }
 
@@ -941,10 +927,20 @@ pub const PL_IDLE_TIER_VIEW: u32 = 2;
 /// Asleep with the backlight off.
 pub const PL_IDLE_TIER_ASLEEP: u32 = 3;
 
+/// Bit of [`pl_ui_idle_status`] set while the Aurora saver is drawing (tier 1,
+/// lit and animated), so console logs can tell Aurora from Dim.
+pub const PL_IDLE_ANIMATED_BIT: u32 = 5;
+
 /// Packs the diagnostic idle status: bits 0-1 tier, bit 2 helper lease live,
-/// bits 3-4 playback (0 absent, 1 playing, 2 paused).
+/// bits 3-4 playback (0 absent, 1 playing, 2 paused), bit 5 Aurora animated.
 #[must_use]
-fn pack_idle_status(in_view: bool, power: DisplayPower, lease: bool, playback: pico_link_core::run::ViewPlayback) -> u32 {
+fn pack_idle_status(
+    in_view: bool,
+    power: DisplayPower,
+    lease: bool,
+    playback: pico_link_core::run::ViewPlayback,
+    animated: bool,
+) -> u32 {
     use pico_link_core::run::ViewPlayback;
     let tier = if in_view {
         PL_IDLE_TIER_VIEW
@@ -960,7 +956,7 @@ fn pack_idle_status(in_view: bool, power: DisplayPower, lease: bool, playback: p
         ViewPlayback::Paused => 2,
         _ => 0,
     };
-    tier | (u32::from(lease) << 2) | (pb << 3)
+    tier | (u32::from(lease) << 2) | (pb << 3) | (u32::from(animated) << PL_IDLE_ANIMATED_BIT)
 }
 
 /// Diagnostic snapshot for the console (bead pico-link-8uzg): idle tier,
@@ -980,7 +976,13 @@ pub unsafe extern "C" fn pl_ui_idle_status(ui: *const PlUi) -> u32 {
     // SAFETY: caller contract above.
     let ui = &*ui;
     let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
-    pack_idle_status(ui.idle.in_view(), ui.idle.display_power(), ui.np.helper_present(now), ui.app.idle_view_playback(now))
+    pack_idle_status(
+        ui.idle.in_view(),
+        ui.idle.display_power(),
+        ui.np.helper_present(now),
+        ui.app.idle_view_playback(now),
+        ui.idle.saver_active(),
+    )
 }
 
 /// Bead `pico-link-pq40`: whether the Debug page's RAM-only "Buffered frame"
@@ -1825,6 +1827,12 @@ pub struct PlDiscoveryStateChangedPayload {
 pub struct PlDisplaySettingsPayload {
     pub mode: u8,
     pub timeout_s: u16,
+    /// Aurora S5 (bead pico-link-sube.9): `SaverBright` wire, `0` = Auto,
+    /// `10..=100` = percent; anything else falls back to Auto in core.
+    pub saver_bright: u8,
+    /// `SaverScope` wire: 0 Always, 1 NoHeadphones, 2 Connected; anything else
+    /// falls back to Always. Both extras live in `PL:S:9`.
+    pub saver_scope: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::CushionPolicyLoaded`,
@@ -3042,7 +3050,11 @@ pub union PlEventPayload {
 // on every connect-lifecycle event, so a late echo of a cancelled or
 // superseded attempt can be told apart from the attempt it actually belongs
 // to (see `.planning/design/2026-08-30-cancel-connect.md`'s "v2" section).
-pub const PL_EVENT_ABI_VERSION: u32 = 8;
+///
+/// Aurora S5 (bead `pico-link-sube.9`): bumped 8 -> 9. `PlDisplaySettingsPayload`
+/// grew `saver_bright` / `saver_scope` (a non-additive shape change to an
+/// existing tag's payload).
+pub const PL_EVENT_ABI_VERSION: u32 = 9;
 
 /// One inbound Bluetooth-domain event, C -> Rust -- the single entry point
 /// replacing the old `pl_ui_set_link_state`/`pl_ui_add_device`/
@@ -3474,7 +3486,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // any out-of-range value, same as every other malformed-but-
             // memory-safe payload in this union.
             let payload = unsafe { event.payload.display_settings };
-            Event::DisplaySettingsLoaded { mode: payload.mode, timeout_s: payload.timeout_s }
+            Event::DisplaySettingsLoaded {
+                mode: payload.mode,
+                timeout_s: payload.timeout_s,
+                saver_bright: payload.saver_bright,
+                saver_scope: payload.saver_scope,
+            }
         }
         PlEventTag::CushionPolicyLoaded => {
             // SAFETY: `tag` says this union currently holds
@@ -3994,7 +4011,10 @@ pub union PlCommandPayload {
 // `PlAddrPayload` onto its own `PlCancelConnectPayload { addr, seq }` -- two
 // non-additive shape changes landing together, same class of bump as every
 // one above.
-pub const PL_COMMAND_ABI_VERSION: u32 = 5;
+///
+/// Aurora S5 (bead `pico-link-sube.9`): bumped 5 -> 6, same reason as
+/// [`PL_EVENT_ABI_VERSION`] 8 -> 9 (`PlDisplaySettingsPayload` grew two bytes).
+pub const PL_COMMAND_ABI_VERSION: u32 = 6;
 
 /// One user-initiated command, Rust -> C. See [`PlCommandPayload`]'s doc
 /// comment for the extensibility rationale and [`PL_COMMAND_ABI_VERSION`]
@@ -4141,6 +4161,18 @@ fn pl_command_from(command: Command) -> PlCommand {
     }
 }
 
+/// Encodes the display-settings save as a `SetDisplaySettings` command:
+/// exact mode and seconds plus the two Aurora extras (`PL:S:0` + `PL:S:9`).
+fn display_settings_command(settings: pico_link_core::DisplaySettings) -> PlCommand {
+    let (mode, timeout_s) = settings.to_wire();
+    let [saver_bright, saver_scope] = settings.extras_to_wire();
+    PlCommand {
+        version: PL_COMMAND_ABI_VERSION,
+        tag: PlCommandTag::SetDisplaySettings,
+        payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s, saver_bright, saver_scope } },
+    }
+}
+
 /// Pops the oldest user-initiated command queued by the devices screen
 /// (selecting "Scan" or a discovered device row), or a
 /// `PlCommandTag::None` command if none is pending -- callers should poll
@@ -4164,12 +4196,7 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
     // routed through `Command`/`poll_command` at all (see
     // `PlCommandTag::SetDisplaySettings`'s doc comment).
     if let Some(settings) = ui.app.take_display_settings_to_save() {
-        let (mode, timeout_s) = settings.to_wire();
-        return PlCommand {
-            version: PL_COMMAND_ABI_VERSION,
-            tag: PlCommandTag::SetDisplaySettings,
-            payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s } },
-        };
+        return display_settings_command(settings);
     }
     // Bead pico-link-8pp1.4 (S3): the cushion-policy save latch, same
     // checked-first-ahead-of-the-ordinary-queue shape as
@@ -5648,11 +5675,11 @@ mod tests {
     #[test]
     fn idle_status_packs_tier_lease_and_playback() {
         use pico_link_core::run::ViewPlayback as V;
-        assert_eq!(pack_idle_status(false, DisplayPower::On, false, V::Absent), 0);
-        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent), PL_IDLE_TIER_SCREENSAVER);
-        assert_eq!(pack_idle_status(false, DisplayPower::Off, false, V::Absent), PL_IDLE_TIER_ASLEEP);
-        assert_eq!(pack_idle_status(true, DisplayPower::Dim, true, V::Playing), PL_IDLE_TIER_VIEW | 4 | (1 << 3));
-        assert_eq!(pack_idle_status(false, DisplayPower::Off, true, V::Paused), PL_IDLE_TIER_ASLEEP | 4 | (2 << 3));
+        assert_eq!(pack_idle_status(false, DisplayPower::On, false, V::Absent, false), 0);
+        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent, false), PL_IDLE_TIER_SCREENSAVER);
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, false, V::Absent, false), PL_IDLE_TIER_ASLEEP);
+        assert_eq!(pack_idle_status(true, DisplayPower::Dim, true, V::Playing, false), PL_IDLE_TIER_VIEW | 4 | (1 << 3));
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, true, V::Paused, false), PL_IDLE_TIER_ASLEEP | 4 | (2 << 3));
     }
 
     #[test]
@@ -7709,6 +7736,83 @@ mod tests {
 
     // --- Bead pico-link-8pp1.4 (S3): the cushion-policy FFI seam ---
 
+    // --- Aurora S5 (bead pico-link-sube.9) ---
+
+    #[test]
+    fn display_settings_event_carries_the_aurora_extras_and_the_command_encodes_them() {
+        use pico_link_core::power::{SaverBright, SaverScope, ScreensaverMode, ScreensaverTimeout};
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 1800, saver_bright: 70, saver_scope: 2 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            let got = (*ui).app.display_settings();
+            assert_eq!(got.mode, ScreensaverMode::Aurora);
+            assert_eq!(got.timeout, ScreensaverTimeout::from_secs(1800));
+            assert_eq!(got.extras_to_wire(), [70, 2]);
+            assert_eq!(got.saver_scope, SaverScope::Connected);
+            assert_ne!(got.saver_bright, SaverBright::AUTO);
+
+            let cmd = display_settings_command(got);
+            assert_eq!(cmd.version, PL_COMMAND_ABI_VERSION);
+            let p = cmd.payload.display_settings;
+            assert_eq!((p.mode, p.timeout_s, p.saver_bright, p.saver_scope), (3, 1800, 70, 2));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn display_settings_event_with_zero_extras_is_auto_always() {
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 2, timeout_s: 60, saver_bright: 0, saver_scope: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            assert_eq!((*ui).app.display_settings().extras_to_wire(), [0, 0]);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn tick_applies_the_loaded_saver_settings_through_idle_frame() {
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 30, saver_bright: 50, saver_scope: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            pl_ui_tick(ui, 1_000_000);
+            assert_eq!((*ui).idle.face(), pico_link_core::run::IdleFace::Home, "active until the timeout");
+            pl_ui_tick(ui, 40_000_000);
+            assert_eq!((*ui).idle.face(), pico_link_core::run::IdleFace::Aurora);
+            assert_eq!(pl_ui_idle_status(ui) & (1 << PL_IDLE_ANIMATED_BIT), 1 << PL_IDLE_ANIMATED_BIT);
+            assert_eq!(pl_ui_idle_status(ui) & 3, PL_IDLE_TIER_SCREENSAVER);
+            assert_eq!(pl_ui_backlight_permille(ui), 500);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_status_animated_bit_is_bit_5() {
+        use pico_link_core::run::ViewPlayback as V;
+        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent, true), PL_IDLE_TIER_SCREENSAVER | 32);
+    }
+
     #[test]
     fn pl_ui_push_event_cushion_policy_loaded_folds_into_the_model() {
         let ui = new_ui();
@@ -7830,8 +7934,8 @@ mod tests {
     /// not just that the field exists on the wire struct.
     #[test]
     fn preset_store_loaded_next_id_round_trips_and_the_abi_bumps_are_pinned() {
-        assert_eq!(PL_EVENT_ABI_VERSION, 8, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, then 7 -> 8 for chc3's seq fields");
-        assert_eq!(PL_COMMAND_ABI_VERSION, 5, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, then 4 -> 5 for chc3's seq fields");
+        assert_eq!(PL_EVENT_ABI_VERSION, 9, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, 7 -> 8 for chc3's seq fields, 8 -> 9 for the Aurora display-settings extras");
+        assert_eq!(PL_COMMAND_ABI_VERSION, 6, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, 4 -> 5 for chc3's seq fields, 5 -> 6 for the Aurora display-settings extras");
 
         let ui = new_ui();
         unsafe {

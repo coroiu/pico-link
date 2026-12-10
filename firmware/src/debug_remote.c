@@ -723,6 +723,32 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                         pl_bt_push_volume_changed((uint8_t)lvl, mut != 0, (uint8_t)src);
                         pl_log("debug-remote: VOLEV %ld %ld %ld\r\n", lvl, mut, src);
                     }
+                } else if (strncmp(s_line, "SAVER ", 6) == 0) {
+                    // Bead pico-link-sube.9 (Aurora S5): pushes a
+                    // DisplaySettingsLoaded event onto the UI ring (live only,
+                    // NOT persisted) so the saver can be exercised without the
+                    // Settings pages. usage: SAVER <mode 1..3> <timeout_s>
+                    // <bright 0|10..100> <scope 0..2>
+                    char *end = NULL;
+                    long mode = strtol(s_line + 6, &end, 10);
+                    long secs = strtol(end, &end, 10);
+                    long bright = strtol(end, &end, 10);
+                    long scope = strtol(end, &end, 10);
+                    if (mode < 1 || mode > 3 || secs < 0 || secs > 65535 || bright < 0 || bright > 100 || scope < 0 || scope > 2) {
+                        pl_log("debug-remote: SAVER usage: <mode 1..3> <timeout_s> <bright 0|10..100> <scope 0..2>\r\n");
+                    } else {
+                        struct PlEvent event = {
+                            .version = PL_EVENT_ABI_VERSION,
+                            .tag = PL_EVENT_TAG_DISPLAY_SETTINGS_LOADED,
+                            .payload = {.display_settings =
+                                            {.mode = (uint8_t)mode,
+                                             .timeout_s = (uint16_t)secs,
+                                             .saver_bright = (uint8_t)bright,
+                                             .saver_scope = (uint8_t)scope}},
+                        };
+                        pl_ui_push_event(ui, event);
+                        pl_log("debug-remote: SAVER %ld %ld %ld %ld\r\n", mode, secs, bright, scope);
+                    }
                 } else if (strcmp(s_line, "TRIM POLICY GET") == 0) {
                     // Bead pico-link-8pp1.1, design sec 5: the round needs
                     // to confirm which policy is live before/after a

@@ -535,7 +535,10 @@ pub enum Event {
     /// [`DisplaySettings`] itself: `core` decodes with
     /// [`DisplaySettings::from_wire`] (`core` owns the live value, unlike
     /// the LDAC-quality picker, where C owns the device record).
-    DisplaySettingsLoaded { mode: u8, timeout_s: u16 },
+    ///
+    /// `saver_bright` / `saver_scope` are the Aurora extras (wire `0` = Auto /
+    /// Always; each falls back alone, see [`DisplaySettings::with_extras`]).
+    DisplaySettingsLoaded { mode: u8, timeout_s: u16, saver_bright: u8, saver_scope: u8 },
     /// C's flash-backed store finished loading the global congestion-
     /// cushion policy (`PL:S:1`) at boot -- bead pico-link-8pp1.4 (S3),
     /// design `.planning/design/2026-09-24-congestion-cushion.md` sec 4.
