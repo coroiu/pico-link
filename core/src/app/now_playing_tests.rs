@@ -1109,15 +1109,12 @@ fn drawn_eq_ignores_receive_progress_and_staging() {
     let mut m = art_shown();
     m.put(&state(1, 2, 1000, 1000, 9000), t(0)).unwrap();
     let base = m.clone();
-    // entering a window with nothing time-dependent changes no drawn field
-    let mut s = m.clone();
-    s.put(&track(2, 1, b"Next", b"Other"), t(100)).unwrap();
-    assert!(s.is_staged());
-    s.put(&state(2, 2, 1000, 1000, 9000), t(100)).unwrap();
-    // (play/anchor/duration are live: compare after re-seeding them equal)
+    // entering a window changes no drawn field once the live fields (anchor,
+    // duration) are re-seeded to the same values
     let mut s2 = base.clone();
     s2.put(&track(2, 1, b"Next", b"Other"), t(100)).unwrap();
     s2.put(&state(2, 2, 1000, 1000, 9000), t(0)).unwrap();
+    assert!(s2.is_staged());
     assert!(base.drawn_eq(&s2), "staging itself paints nothing");
     // receive progress paints nothing
     let mut r = s2.clone();
