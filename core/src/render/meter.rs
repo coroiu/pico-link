@@ -81,14 +81,15 @@ impl MeterRow {
 
     /// The ink of `segment` on a rule of `count` segments.
     fn ink_of(self, segment: i32, count: i32) -> ink::Ink {
-        if segment + 1 == i32::from(self.hold) {
+        let cap = segment + 1 == i32::from(self.hold);
+        if segment >= count - ERR_SEGMENTS && (cap || segment < i32::from(self.lit)) {
+            ink::of(ink::ERR, ink::PRIMARY)
+        } else if segment >= count - ERR_SEGMENTS - WARN_SEGMENTS && (cap || segment < i32::from(self.lit)) {
+            ink::of(ink::WARN, ink::PRIMARY)
+        } else if cap {
             ink::of(ink::INK, ink::PRIMARY)
         } else if segment >= i32::from(self.lit) {
             ink::of(ink::INK, UNLIT_ALPHA)
-        } else if segment >= count - ERR_SEGMENTS {
-            ink::of(ink::ERR, ink::PRIMARY)
-        } else if segment >= count - ERR_SEGMENTS - WARN_SEGMENTS {
-            ink::of(ink::WARN, ink::PRIMARY)
         } else {
             ink::of(ink::INK, LIT_ALPHA)
         }
@@ -179,7 +180,8 @@ mod tests {
         }
         let row = MeterRow::from_levels(0, 128);
         assert_eq!(row.hold, 28);
-        assert_eq!(row.ink_of(27, SEGMENTS), ink::of(ink::INK, ink::PRIMARY));
+        assert_eq!(row.ink_of(27, SEGMENTS), ink::of(ink::WARN, ink::PRIMARY), "cap keeps its zone colour");
+        assert_eq!(MeterRow::from_levels(0, 26).ink_of(17, SEGMENTS), ink::of(ink::INK, ink::PRIMARY));
     }
 
     #[test]
@@ -192,7 +194,7 @@ mod tests {
     #[test]
     fn the_hold_segment_stays_lit_above_the_level() {
         let row = MeterRow::from_levels(0, 255);
-        assert_eq!(row.ink_of(SEGMENTS - 1, SEGMENTS), ink::of(ink::INK, ink::PRIMARY));
+        assert_eq!(row.ink_of(SEGMENTS - 1, SEGMENTS), ink::of(ink::ERR, ink::PRIMARY));
         assert_eq!(row.ink_of(SEGMENTS - 2, SEGMENTS).alpha, UNLIT_ALPHA);
     }
 
