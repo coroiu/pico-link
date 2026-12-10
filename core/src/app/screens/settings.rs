@@ -302,7 +302,7 @@ fn saver_bright_label(b: SaverBright) -> &'static str {
 /// beside the label at 240 px; the picker keeps the full text.
 fn saver_scope_row_label(scope: SaverScope) -> &'static str {
     match scope {
-        SaverScope::NoHeadphones => "No phones",
+        SaverScope::NoHeadphones => "No link",
         other => other.label(),
     }
 }
@@ -1425,9 +1425,9 @@ mod screensaver_page_tests {
     #[test]
     fn show_aurora_row_value_is_short_and_picker_keeps_full_text() {
         let current = DisplaySettings { mode: ScreensaverMode::Aurora, saver_scope: SaverScope::NoHeadphones, ..DisplaySettings::default() };
-        assert_eq!(screensaver_rows(current)[3].value(), Some("No phones"));
+        assert_eq!(screensaver_rows(current)[3].value(), Some("No link"));
         let (options, _) = saver_scope_options(SaverScope::NoHeadphones);
-        assert!(options.iter().any(|o| o.label == "No headphones"));
+        assert!(options.iter().any(|o| o.label == "Disconnected"));
     }
 
     #[test]
