@@ -70,10 +70,16 @@ pub const DEEP_SLEEP_ARMED: bool = false;
 /// hardcodes a level, it asks `pl_ui_backlight_permille`.
 pub const DIM_BACKLIGHT_PERMILLE: u16 = 100;
 
-const _: () = assert!(
-    ScreensaverTimeout::Min5.as_secs() < DEFAULT_DEEP_SLEEP_TIMEOUT.as_secs() as u32,
-    "the longest screensaver timeout option must stay comfortably under deep sleep's"
-);
+/// The deep-sleep timeout for a given screensaver timeout: the fixed
+/// [`DEFAULT_DEEP_SLEEP_TIMEOUT`] or 5 minutes past the screensaver timeout,
+/// whichever is later, so the screen is always already dimmed or blanked first.
+/// Replaces a compile-time assert that encoded one specific options list.
+#[must_use]
+pub const fn deep_sleep_after(timeout: ScreensaverTimeout) -> Duration {
+    let fixed = DEFAULT_DEEP_SLEEP_TIMEOUT.as_secs();
+    let after = timeout.as_secs() as u64 + 300;
+    Duration::from_secs(if after > fixed { after } else { fixed })
+}
 
 /// The lowest backlight level a lit panel is ever driven at: scaling a dim
 /// level by a low [`ScreenBrightness`] must never make it invisible.
@@ -210,11 +216,13 @@ impl ScreenBrightness {
 /// separate on/off toggle; "off" is simply `ScreensaverTimeout::Never`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreensaverMode {
-    /// Blank the display (today's behavior).
+    /// Blank the display: backlight off, render skipped. Labelled "Black".
     Off,
     /// Dim the backlight to [`DIM_BACKLIGHT_PERMILLE`], keeping content
     /// visible.
     Dim,
+    /// The animated aurora ground (where [`SaverScope`] allows).
+    Aurora,
 }
 
 impl ScreensaverMode {
@@ -223,15 +231,17 @@ impl ScreensaverMode {
         match self {
             Self::Off => 1,
             Self::Dim => 2,
+            Self::Aurora => 3,
         }
     }
 
-    /// Any wire value other than the two valid ones falls back to
+    /// Any wire value other than the three valid ones falls back to
     /// [`Self::default`] (`Off`).
     #[must_use]
     pub const fn from_wire(value: u8) -> Self {
         match value {
             2 => Self::Dim,
+            3 => Self::Aurora,
             _ => Self::Off,
         }
     }
@@ -239,8 +249,9 @@ impl ScreensaverMode {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
+            Self::Off => "Black",
             Self::Dim => "Dim",
+            Self::Aurora => "Aurora",
         }
     }
 }
@@ -261,12 +272,26 @@ pub enum ScreensaverTimeout {
     Min1,
     Min2,
     Min5,
+    Min10,
+    Min15,
+    Min20,
+    Min30,
     Never,
 }
 
 impl ScreensaverTimeout {
     /// All options, in display order.
-    pub const ALL: [Self; 5] = [Self::Sec30, Self::Min1, Self::Min2, Self::Min5, Self::Never];
+    pub const ALL: [Self; 9] = [
+        Self::Sec30,
+        Self::Min1,
+        Self::Min2,
+        Self::Min5,
+        Self::Min10,
+        Self::Min15,
+        Self::Min20,
+        Self::Min30,
+        Self::Never,
+    ];
 
     #[must_use]
     pub const fn as_secs(self) -> u32 {
@@ -275,11 +300,15 @@ impl ScreensaverTimeout {
             Self::Min1 => 60,
             Self::Min2 => 120,
             Self::Min5 => 300,
+            Self::Min10 => 600,
+            Self::Min15 => 900,
+            Self::Min20 => 1200,
+            Self::Min30 => 1800,
             Self::Never => 0,
         }
     }
 
-    /// Any wire value other than `{0, 30, 60, 120, 300}` falls back to
+    /// Any wire value other than `{0, 30, 60, 120, 300, 600, 900, 1200, 1800}` falls back to
     /// [`Self::default`] (`Min1`, 60s).
     #[must_use]
     pub const fn from_secs(secs: u16) -> Self {
@@ -289,6 +318,10 @@ impl ScreensaverTimeout {
             60 => Self::Min1,
             120 => Self::Min2,
             300 => Self::Min5,
+            600 => Self::Min10,
+            900 => Self::Min15,
+            1200 => Self::Min20,
+            1800 => Self::Min30,
             _ => Self::Min1,
         }
     }
@@ -300,6 +333,10 @@ impl ScreensaverTimeout {
             Self::Min1 => "1 min",
             Self::Min2 => "2 min",
             Self::Min5 => "5 min",
+            Self::Min10 => "10 min",
+            Self::Min15 => "15 min",
+            Self::Min20 => "20 min",
+            Self::Min30 => "30 min",
             Self::Never => "Never",
         }
     }
@@ -316,12 +353,131 @@ impl ScreensaverTimeout {
     }
 }
 
+/// The screensaver's own backlight level: `Auto` (resolved per type: Dim 10%,
+/// Aurora 40%) or 10% to 100% in steps of 10, as a share of the global
+/// [`ScreenBrightness`]. Wire: `0` = Auto, `10..=100` = percent; anything else
+/// is Auto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SaverBright {
+    /// `0` = Auto, else a multiple of 10 in `10..=100`.
+    percent: u8,
+}
+
+impl SaverBright {
+    pub const AUTO: Self = Self { percent: 0 };
+
+    /// Auto's level for Dim: today's [`DIM_BACKLIGHT_PERMILLE`].
+    pub const AUTO_DIM_PERCENT: u8 = 10;
+    /// Auto's level for Aurora.
+    pub const AUTO_AURORA_PERCENT: u8 = 40;
+
+    /// Options in display order: Auto, then brightest first.
+    pub const ALL: [Self; 11] = [
+        Self::AUTO,
+        Self { percent: 100 },
+        Self { percent: 90 },
+        Self { percent: 80 },
+        Self { percent: 70 },
+        Self { percent: 60 },
+        Self { percent: 50 },
+        Self { percent: 40 },
+        Self { percent: 30 },
+        Self { percent: 20 },
+        Self { percent: 10 },
+    ];
+
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self.percent
+    }
+
+    /// Unknown values (not `0` and not a multiple of 10 in `10..=100`) -> Auto.
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Self {
+        if value >= 10 && value <= 100 && value % 10 == 0 {
+            Self { percent: value }
+        } else {
+            Self::AUTO
+        }
+    }
+
+    #[must_use]
+    pub const fn is_auto(self) -> bool {
+        self.percent == 0
+    }
+
+    /// The percent to use for `mode`: the explicit value, or Auto's per-type one.
+    #[must_use]
+    pub const fn resolve_percent(self, mode: ScreensaverMode) -> u8 {
+        if self.percent != 0 {
+            self.percent
+        } else if matches!(mode, ScreensaverMode::Aurora) {
+            Self::AUTO_AURORA_PERCENT
+        } else {
+            Self::AUTO_DIM_PERCENT
+        }
+    }
+}
+
+/// Where the aurora shows (Type = Aurora only); outside it the screen is Black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SaverScope {
+    #[default]
+    Always,
+    NoHeadphones,
+    Connected,
+}
+
+impl SaverScope {
+    pub const ALL: [Self; 3] = [Self::Always, Self::NoHeadphones, Self::Connected];
+
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::Always => 0,
+            Self::NoHeadphones => 1,
+            Self::Connected => 2,
+        }
+    }
+
+    /// Unknown values -> [`Self::Always`].
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Self {
+        match value {
+            1 => Self::NoHeadphones,
+            2 => Self::Connected,
+            _ => Self::Always,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Always => "Always",
+            Self::NoHeadphones => "No headphones",
+            Self::Connected => "Connected",
+        }
+    }
+
+    /// Whether the aurora shows given the A2DP link state.
+    #[must_use]
+    pub const fn allows(self, headphones_connected: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::NoHeadphones => !headphones_connected,
+            Self::Connected => headphones_connected,
+        }
+    }
+}
+
 /// The persisted display-power setting: [`ScreensaverMode`] (what happens)
 /// crossed with [`ScreensaverTimeout`] (when). Replaces `IdlePowerSetting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DisplaySettings {
     pub mode: ScreensaverMode,
     pub timeout: ScreensaverTimeout,
+    pub saver_bright: SaverBright,
+    pub saver_scope: SaverScope,
 }
 
 impl DisplaySettings {
@@ -340,11 +496,31 @@ impl DisplaySettings {
         (self.mode.to_wire(), self.timeout.as_secs() as u16)
     }
 
+    /// The `[saver_bright, saver_scope]` wire pair.
+    #[must_use]
+    pub const fn extras_to_wire(self) -> [u8; 2] {
+        [self.saver_bright.to_wire(), self.saver_scope.to_wire()]
+    }
+
+    /// Replaces the two extras from their wire bytes (each falls back alone).
+    #[must_use]
+    pub const fn with_extras(mut self, bright: u8, scope: u8) -> Self {
+        self.saver_bright = SaverBright::from_wire(bright);
+        self.saver_scope = SaverScope::from_wire(scope);
+        self
+    }
+
     /// Builds a `DisplaySettings` from wire values, each field falling back
-    /// to its own default independently of the other.
+    /// to its own default independently of the other. The extras take their
+    /// defaults (Auto / Always); see [`Self::with_extras`].
     #[must_use]
     pub const fn from_wire(mode: u8, timeout_s: u16) -> Self {
-        Self { mode: ScreensaverMode::from_wire(mode), timeout: ScreensaverTimeout::from_secs(timeout_s) }
+        Self {
+            mode: ScreensaverMode::from_wire(mode),
+            timeout: ScreensaverTimeout::from_secs(timeout_s),
+            saver_bright: SaverBright::AUTO,
+            saver_scope: SaverScope::Always,
+        }
     }
 
     #[must_use]
@@ -359,7 +535,7 @@ impl DisplaySettings {
     /// default (see that constant's doc comment for why).
     #[must_use]
     pub fn deep_sleep_timeout(&self) -> Option<Duration> {
-        deep_sleep_timeout_for(!matches!(self.timeout, ScreensaverTimeout::Never), DEEP_SLEEP_ARMED)
+        deep_sleep_timeout_for(self.timeout, DEEP_SLEEP_ARMED)
     }
 
     /// Loads the setting from `storage`. Tries the current key first; if
@@ -370,18 +546,23 @@ impl DisplaySettings {
     #[must_use]
     pub fn load<S: Storage>(storage: &S) -> Self {
         if let Some(bytes) = storage.get(Self::STORAGE_KEY) {
-            if let [mode, secs_lo, secs_hi] = bytes[..] {
-                return Self::from_wire(mode, u16::from(secs_lo) | (u16::from(secs_hi) << 8));
+            // 3 bytes (old) or 5 (with the extras); anything else is ignored.
+            match bytes[..] {
+                [mode, lo, hi] => return Self::from_wire(mode, u16::from_le_bytes([lo, hi])),
+                [mode, lo, hi, bright, scope] => {
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope);
+                }
+                _ => {}
             }
         }
         match storage.get(Self::LEGACY_STORAGE_KEY).as_deref() {
-            Some([0]) => Self { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never },
+            Some([0]) => Self { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never, ..Self::default() },
             Some(_) => Self::default(),
             None => Self::default(),
         }
     }
 
-    /// Persists the setting as 3 bytes (`[mode, secs_lo, secs_hi]`) under
+    /// Persists the setting as 5 bytes (`[mode, secs_lo, secs_hi, bright, scope]`) under
     /// [`Self::STORAGE_KEY`]. Never touches the legacy key.
     ///
     /// # Errors
@@ -389,7 +570,8 @@ impl DisplaySettings {
     /// Returns `S::Error` if the underlying `Storage::set` write fails.
     pub fn save<S: Storage>(&self, storage: &mut S) -> Result<(), S::Error> {
         let (mode, secs) = self.to_wire();
-        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8];
+        let [bright, scope] = self.extras_to_wire();
+        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8, bright, scope];
         storage.set(Self::STORAGE_KEY, bytes)
     }
 }
@@ -398,9 +580,9 @@ impl DisplaySettings {
 /// factored out so it's testable independent of the current
 /// [`DEEP_SLEEP_ARMED`] value (which is `false` today and, by design,
 /// changes only via a source edit -- see that constant's doc comment).
-fn deep_sleep_timeout_for(screensaver_enabled: bool, armed: bool) -> Option<Duration> {
-    if screensaver_enabled && armed {
-        Some(DEFAULT_DEEP_SLEEP_TIMEOUT)
+fn deep_sleep_timeout_for(timeout: ScreensaverTimeout, armed: bool) -> Option<Duration> {
+    if !matches!(timeout, ScreensaverTimeout::Never) && armed {
+        Some(deep_sleep_after(timeout))
     } else {
         None
     }
@@ -482,7 +664,7 @@ mod tests {
     fn default_is_off_min1_matching_pre_existing_always_on_behavior() {
         assert_eq!(
             DisplaySettings::default(),
-            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1 }
+            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }
         );
     }
 
@@ -496,7 +678,7 @@ mod tests {
     fn load_prefers_new_key_over_legacy() {
         let mut storage = StubStorage::default();
         storage.values.insert(DisplaySettings::LEGACY_STORAGE_KEY.into(), vec![0]);
-        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Sec30 };
+        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Sec30, ..DisplaySettings::default() };
         settings.save(&mut storage).unwrap();
         assert_eq!(DisplaySettings::load(&storage), settings);
     }
@@ -507,7 +689,7 @@ mod tests {
         storage.values.insert(DisplaySettings::LEGACY_STORAGE_KEY.into(), vec![0]);
         assert_eq!(
             DisplaySettings::load(&storage),
-            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never }
+            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never, ..DisplaySettings::default() }
         );
     }
 
@@ -542,8 +724,8 @@ mod tests {
     #[test]
     fn wire_round_trip_of_every_timeout_option() {
         for t in ScreensaverTimeout::ALL {
-            for m in [ScreensaverMode::Off, ScreensaverMode::Dim] {
-                let settings = DisplaySettings { mode: m, timeout: t };
+            for m in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
+                let settings = DisplaySettings { mode: m, timeout: t, ..DisplaySettings::default() };
                 let (mode, secs) = settings.to_wire();
                 assert_eq!(DisplaySettings::from_wire(mode, secs), settings);
             }
@@ -553,7 +735,7 @@ mod tests {
     #[test]
     fn save_then_load_round_trips() {
         let mut storage = StubStorage::default();
-        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 };
+        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() };
         settings.save(&mut storage).unwrap();
         assert_eq!(DisplaySettings::load(&storage), settings);
     }
@@ -561,7 +743,7 @@ mod tests {
     #[test]
     fn never_maps_to_no_idle_timeout_at_all() {
         assert_eq!(
-            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never }.idle_timeout(),
+            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Never, ..DisplaySettings::default() }.idle_timeout(),
             None
         );
     }
@@ -569,7 +751,7 @@ mod tests {
     #[test]
     fn min1_maps_to_the_screensaver_idle_timeout() {
         assert_eq!(
-            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1 }.idle_timeout(),
+            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }.idle_timeout(),
             Some(DEFAULT_IDLE_TIMEOUT)
         );
     }
@@ -587,14 +769,14 @@ mod tests {
         // flipped without deliberately updating this test.
         assert!(!DEEP_SLEEP_ARMED, "this test documents today's intended default; update it deliberately if this ever flips");
         assert_eq!(
-            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1 }.deep_sleep_timeout(),
+            DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }.deep_sleep_timeout(),
             None
         );
     }
 
     #[test]
     fn never_never_arms_deep_sleep_regardless_of_the_armed_flag() {
-        assert_eq!(deep_sleep_timeout_for(false, true), None, "disabling the screensaver must disable deep sleep too");
+        assert_eq!(deep_sleep_timeout_for(ScreensaverTimeout::Never, true), None, "disabling the screensaver must disable deep sleep too");
     }
 
     #[test]
@@ -602,16 +784,95 @@ mod tests {
         // Proves the mapping itself is correct, independent of
         // `DEEP_SLEEP_ARMED`'s current value -- the one-line flip
         // documented on that constant will "just work" once flipped.
-        assert_eq!(deep_sleep_timeout_for(true, true), Some(DEFAULT_DEEP_SLEEP_TIMEOUT));
+        assert_eq!(deep_sleep_timeout_for(ScreensaverTimeout::Min1, true), Some(DEFAULT_DEEP_SLEEP_TIMEOUT));
     }
 
     #[test]
     fn enabled_but_not_armed_yields_no_deep_sleep_timeout() {
-        assert_eq!(deep_sleep_timeout_for(true, false), None);
+        assert_eq!(deep_sleep_timeout_for(ScreensaverTimeout::Min1, false), None);
     }
 
     #[test]
     fn not_enabled_and_not_armed_yields_no_deep_sleep_timeout() {
-        assert_eq!(deep_sleep_timeout_for(false, false), None);
+        assert_eq!(deep_sleep_timeout_for(ScreensaverTimeout::Never, false), None);
+    }
+
+    #[test]
+    fn aurora_and_black_wire_values() {
+        assert_eq!(ScreensaverMode::Off.to_wire(), 1, "Black is the relabelled Off, wire unchanged");
+        assert_eq!(ScreensaverMode::Off.label(), "Black");
+        assert_eq!(ScreensaverMode::Aurora.to_wire(), 3);
+        assert_eq!(ScreensaverMode::from_wire(3), ScreensaverMode::Aurora);
+        assert_eq!(ScreensaverMode::from_wire(4), ScreensaverMode::Off);
+        assert_eq!(ScreensaverMode::default(), ScreensaverMode::Off, "default type stays Black");
+    }
+
+    #[test]
+    fn the_long_timeouts_round_trip_and_unknown_seconds_fall_back() {
+        for (secs, t) in [(600, ScreensaverTimeout::Min10), (900, ScreensaverTimeout::Min15), (1200, ScreensaverTimeout::Min20), (1800, ScreensaverTimeout::Min30)] {
+            assert_eq!(ScreensaverTimeout::from_secs(secs), t);
+            assert_eq!(u16::try_from(t.as_secs()).unwrap(), secs);
+        }
+        assert_eq!(ScreensaverTimeout::from_secs(700), ScreensaverTimeout::Min1);
+        assert_eq!(ScreensaverTimeout::ALL.len(), 9);
+        assert_eq!(ScreensaverTimeout::ALL[8], ScreensaverTimeout::Never);
+    }
+
+    #[test]
+    fn deep_sleep_is_after_every_screensaver_timeout() {
+        for t in ScreensaverTimeout::ALL {
+            let d = deep_sleep_after(t).as_secs();
+            assert!(d >= DEFAULT_DEEP_SLEEP_TIMEOUT.as_secs());
+            assert!(d >= u64::from(t.as_secs()) + 300 || t == ScreensaverTimeout::Never, "{t:?}");
+            assert!(d > u64::from(t.as_secs()), "{t:?}");
+        }
+        assert_eq!(deep_sleep_after(ScreensaverTimeout::Min5).as_secs(), 600, "old options keep 600 s");
+        assert_eq!(deep_sleep_after(ScreensaverTimeout::Min30).as_secs(), 2100);
+    }
+
+    #[test]
+    fn saver_bright_and_scope_wire() {
+        assert_eq!(SaverBright::from_wire(0), SaverBright::AUTO);
+        for b in SaverBright::ALL {
+            assert_eq!(SaverBright::from_wire(b.to_wire()), b);
+        }
+        for bad in [5, 15, 101, 255] {
+            assert!(SaverBright::from_wire(bad).is_auto(), "{bad}");
+        }
+        assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Dim), 10);
+        assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Aurora), 40);
+        assert_eq!(SaverBright::from_wire(70).resolve_percent(ScreensaverMode::Dim), 70);
+        for s in SaverScope::ALL {
+            assert_eq!(SaverScope::from_wire(s.to_wire()), s);
+        }
+        assert_eq!(SaverScope::from_wire(9), SaverScope::Always);
+        assert!(SaverScope::Always.allows(true) && SaverScope::Always.allows(false));
+        assert!(SaverScope::NoHeadphones.allows(false) && !SaverScope::NoHeadphones.allows(true));
+        assert!(SaverScope::Connected.allows(true) && !SaverScope::Connected.allows(false));
+    }
+
+    #[test]
+    fn storage_is_five_bytes_and_the_old_three_byte_form_still_loads_with_default_extras() {
+        let full = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(60), saver_scope: SaverScope::NoHeadphones };
+        let mut storage = StubStorage::default();
+        full.save(&mut storage).unwrap();
+        assert_eq!(storage.values[DisplaySettings::STORAGE_KEY], vec![3, 0x08, 0x07, 60, 1]);
+        assert_eq!(DisplaySettings::load(&storage), full);
+
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![2, 120, 0]);
+        assert_eq!(
+            DisplaySettings::load(&storage),
+            DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min2, ..DisplaySettings::default() }
+        );
+        // Unknown extras fall back per field.
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 60, 0, 77, 9]);
+        let d = DisplaySettings::load(&storage);
+        assert_eq!((d.mode, d.timeout, d.saver_bright, d.saver_scope), (ScreensaverMode::Aurora, ScreensaverTimeout::Min1, SaverBright::AUTO, SaverScope::Always));
+    }
+
+    #[test]
+    fn to_wire_keeps_its_meaning() {
+        let d = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min20, ..DisplaySettings::default() };
+        assert_eq!(d.to_wire(), (3, 1200));
     }
 }
