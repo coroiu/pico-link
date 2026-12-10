@@ -877,6 +877,16 @@ if(PL_CHASE_AUDIT)
     endif()
     target_compile_definitions(pico_link PRIVATE PL_CHASE_AUDIT=1)
 endif()
+# ju78 J3: buffered-frame delivery for compose-bound full repaints (art swap):
+# compose into PSRAM invisibly, then wipe the panel from PSRAM at wire speed.
+# OFF is identical to a build without it. Design 2026-12-10-buffered-frame.md.
+option(PL_BUFFERED_FRAME "Buffered frame delivery for art swaps (pico-link-ju78; needs PSRAM)" OFF)
+if(PL_BUFFERED_FRAME)
+    if(PL_CORE1_COMPOSE OR PL_CHASE)
+        message(FATAL_ERROR "PL_BUFFERED_FRAME=ON is incompatible with PL_CORE1_COMPOSE/PL_CHASE (they own the strips)")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_BUFFERED_FRAME=1)
+endif()
 if(PL_CORE1_COMPOSE_SYNTH)
     if(NOT PL_CORE1_COMPOSE OR NOT PL_DEBUG_REMOTE)
         message(FATAL_ERROR "PL_CORE1_COMPOSE_SYNTH=ON requires PL_CORE1_COMPOSE=ON and PL_DEBUG_REMOTE=ON")

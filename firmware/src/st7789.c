@@ -476,6 +476,59 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     return ok;
 }
 
+#ifdef PL_BUFFERED_FRAME
+typedef struct {
+    const uint8_t *frame;
+    uint16_t y0;
+} frame_src_t;
+
+static size_t frame_fill(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    const frame_src_t *src = ctx;
+    const size_t n = (size_t)rows * ST7789_WIDTH * 3u;
+    if (n > cap) {
+        return 0;
+    }
+    memcpy(out, src->frame + (size_t)(y - src->y0) * ST7789_WIDTH * 3u, n);
+    return n;
+}
+
+uint32_t st7789_wire_us(uint32_t bytes) {
+    const uint32_t baud = spi_get_baudrate(s_spi);
+    return baud == 0 ? 0 : (uint32_t)(((uint64_t)bytes * 8u * 1000000u) / baud);
+}
+
+bool st7789_blit_rows666_buffered(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, uint8_t *frame,
+                                  size_t frame_cap, st7789_blit666_stats_t *stats) {
+    *stats = (st7789_blit666_stats_t){0};
+    if (h == 0 || frame == NULL || (size_t)h * ST7789_WIDTH * 3u > frame_cap || (uint32_t)y + h > ST7789_HEIGHT) {
+        return false;
+    }
+    const uint32_t start_us = time_us_32();
+    // Phase A: invisible, no SPI. Compose in SRAM (the compositor stores bytes
+    // one at a time; never straight into PSRAM), then one bulk copy per strip.
+    for (uint16_t at = y; at < (uint16_t)(y + h); at = (uint16_t)(at + ST7789_STRIP666_ROWS)) {
+        const uint16_t left = (uint16_t)(y + h - at);
+        const uint16_t rows = left < ST7789_STRIP666_ROWS ? left : ST7789_STRIP666_ROWS;
+        if (!fill_strip666(fill, ctx, at, rows, s_strip666[0], stats)) {
+            return false; // panel untouched
+        }
+        const uint32_t t = time_us_32();
+        memcpy(frame + (size_t)(at - y) * ST7789_WIDTH * 3u, s_strip666[0], (size_t)rows * ST7789_WIDTH * 3u);
+        stats->store_us += time_us_32() - t;
+    }
+    // Phase B: the visible wipe, the unchanged streamed path fed from PSRAM.
+    st7789_blit666_stats_t b;
+    frame_src_t src = {frame, y};
+    const bool ok = st7789_blit_rows666(y, h, frame_fill, &src, &b);
+    stats->stream_us = b.total_us;
+#ifdef PL_BLIT_CRC
+    stats->crc = b.crc; // what was SENT
+#endif
+    stats->total_us = time_us_32() - start_us;
+    return ok;
+}
+#endif
+
 
 #ifdef PL_BLIT_CRC
 uint32_t st7789_crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
