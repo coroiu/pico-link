@@ -261,6 +261,10 @@ file(MAKE_DIRECTORY ${PICO_LINK_UI_HEADER_DIR})
 if(PL_CORE1_COMPOSE)
     set(PL_UI_FFI_CARGO_FEATURES --features core1-compose)
 endif()
+# PL_CHASE (declared further down; needs PL_CORE1_COMPOSE): pl_ui_render_chase.
+if(PL_CHASE)
+    set(PL_UI_FFI_CARGO_FEATURES --features chase)
+endif()
 
 file(GLOB_RECURSE UI_FFI_RUST_SOURCES CONFIGURE_DEPENDS
     ${UI_FFI_DIR}/src/*.rs
@@ -771,6 +775,22 @@ if(PL_BLIT_CRC)
         message(FATAL_ERROR "PL_BLIT_CRC=ON requires PL_DEBUG_REMOTE=ON")
     endif()
     target_compile_definitions(pico_link PRIVATE PL_BLIT_CRC=1)
+endif()
+# Bead pico-link-0t5h: the core-1 chase -- core 1 composes and sends the rows a
+# render has released while core 0 still renders the later ones.
+option(PL_CHASE "Core-1 compose chases the render via row finality (pico-link-0t5h; needs PL_CORE1_COMPOSE)" OFF)
+option(PL_CHASE_AUDIT "Debug: hash each chased strip's source rows on core 1 and again after the render (needs PL_CHASE and PL_DEBUG_REMOTE)" OFF)
+if(PL_CHASE)
+    if(NOT PL_CORE1_COMPOSE)
+        message(FATAL_ERROR "PL_CHASE=ON requires PL_CORE1_COMPOSE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_CHASE=1)
+endif()
+if(PL_CHASE_AUDIT)
+    if(NOT PL_CHASE OR NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_CHASE_AUDIT=ON requires PL_CHASE=ON and PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_CHASE_AUDIT=1)
 endif()
 if(PL_CORE1_COMPOSE_SYNTH)
     if(NOT PL_CORE1_COMPOSE OR NOT PL_DEBUG_REMOTE)

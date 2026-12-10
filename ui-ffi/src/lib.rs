@@ -1369,6 +1369,122 @@ pub unsafe extern "C" fn pl_compose_rows666(frame: *const PlComposeFrame, y0: u1
     f.compositor.compose_rows666_src(src, f.width, u32::from(y0), u32::from(rows), out)
 }
 
+/// What [`PlRowSink::open`] is told, once per frame with damage, before any
+/// release (bead `pico-link-0t5h`, design `2026-12-10-row-finality.md` 2.3).
+/// Valid only for the duration of the callback: copy what is needed.
+///
+/// `has_compose == 1` only for a navigator frame on a 666 panel with a field:
+/// then `compose` holds the compose description (see [`PlComposeFrame`]) and
+/// `px`/`stride` the framebuffer. Anything else is a frame the consumer may
+/// not chase and must blit after the render returns, as before.
+#[cfg(any(test, feature = "chase"))]
+#[repr(C)]
+pub struct PlFrameOpen {
+    pub rect_count: u16,
+    pub has_compose: u8,
+    pub rects: [PlDamageRect; 4],
+    pub px: *const u16,
+    pub px_len: usize,
+    pub stride: u16,
+    pub compose: PlComposeFrame,
+}
+
+/// Receives one frame's row-finality events on the rendering thread (core 0),
+/// inside [`pl_ui_render_chase`]. Callbacks must not call any `pl_ui_*`
+/// function and must not block: an atomic store and a wake.
+///
+/// `open` is called once before the first `release`; `release(y)` says rows
+/// `0..y` are never written again this frame, non-decreasing, and the last
+/// call of every frame with damage is `release(height)`.
+#[cfg(any(test, feature = "chase"))]
+#[repr(C)]
+pub struct PlRowSink {
+    pub ctx: *mut core::ffi::c_void,
+    pub open: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void, frame: *const PlFrameOpen)>,
+    pub release: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void, y: u16)>,
+}
+
+#[cfg(any(test, feature = "chase"))]
+const _: () = assert!(MAX_DAMAGE_RECTS == 4, "PlFrameOpen.rects is declared with 4 slots");
+
+#[cfg(any(test, feature = "chase"))]
+struct CSink {
+    ctx: *mut core::ffi::c_void,
+    open: Option<unsafe extern "C" fn(*mut core::ffi::c_void, *const PlFrameOpen)>,
+    release: Option<unsafe extern "C" fn(*mut core::ffi::c_void, u16)>,
+}
+
+#[cfg(any(test, feature = "chase"))]
+impl pico_link_core::render::finality::RowSink for CSink {
+    fn open(&mut self, frame: &pico_link_core::render::finality::FrameOpen<'_>) {
+        let Some(open) = self.open else { return };
+        let mut out = core::mem::MaybeUninit::<PlFrameOpen>::zeroed();
+        let o = out.as_mut_ptr();
+        let rects = frame.damage.rects();
+        // SAFETY: `o` points to zeroed, writable, aligned storage; all-zero is a valid `PlFrameOpen`.
+        unsafe {
+            for (slot, rect) in (*o).rects.iter_mut().zip(rects) {
+                *slot = PlDamageRect {
+                    x: u16::try_from(rect.top_left.x).unwrap_or(0),
+                    y: u16::try_from(rect.top_left.y).unwrap_or(0),
+                    w: u16::try_from(rect.size.width).unwrap_or(u16::MAX),
+                    h: u16::try_from(rect.size.height).unwrap_or(u16::MAX),
+                };
+            }
+            (*o).rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
+            if let Some(c) = frame.compose {
+                (*o).has_compose = 1;
+                (*o).px = c.fb;
+                (*o).px_len = c.fb_len;
+                (*o).stride = u16::try_from(c.width).unwrap_or(u16::MAX);
+                let inner = ComposeInner {
+                    // SAFETY: the compositor borrows the app's backdrop, which render does not touch,
+                    // and the consumer's copy is used only until the frame is consumed (contract).
+                    compositor: core::mem::transmute::<pico_link_core::render::backdrop::Compositor<'_>, pico_link_core::render::backdrop::Compositor<'static>>(c.compositor),
+                    fb: c.fb,
+                    fb_len: c.fb_len,
+                    width: c.width,
+                };
+                core::ptr::addr_of_mut!((*o).compose).cast::<ComposeInner>().write(inner);
+            }
+            open(self.ctx, o);
+        }
+    }
+
+    fn release(&mut self, y: u16) {
+        if let Some(release) = self.release {
+            // SAFETY: the callback contract in [`PlRowSink`].
+            unsafe { release(self.ctx, y) };
+        }
+    }
+}
+
+/// [`pl_ui_render_ex`] with row-finality events delivered to `sink` while the
+/// frame renders. A null `sink` is exactly [`pl_ui_render_ex`]. `*out` is
+/// filled as there; the callbacks have all run by the time this returns.
+///
+/// # Safety
+///
+/// As [`pl_ui_render_ex`]; `sink` null or pointing to a [`PlRowSink`] whose
+/// callbacks are valid for the duration of the call (they are copied, not
+/// kept).
+#[cfg(any(test, feature = "chase"))]
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_render_chase(ui: *mut PlUi, out: *mut PlRenderOut, sink: *const PlRowSink) {
+    if ui.is_null() || out.is_null() || sink.is_null() {
+        // SAFETY: caller contract, forwarded.
+        unsafe { pl_ui_render_ex(ui, out) };
+        return;
+    }
+    // SAFETY: caller contract.
+    let (ui_ref, sink) = unsafe { (&mut *ui, &*sink) };
+    ui_ref.app.set_row_sink(Some(Box::new(CSink { ctx: sink.ctx, open: sink.open, release: sink.release })));
+    // SAFETY: caller contract, forwarded.
+    unsafe { pl_ui_render_ex(ui, out) };
+    // SAFETY: `ui` is still live (the render does not free it).
+    unsafe { (*ui).app.set_row_sink(None) };
+}
+
 // --- The Bluetooth link surface: one PlEvent union in, one PlCommand union out ---
 //
 // Restructured in pico-link-a67 from three per-field setters
@@ -9356,6 +9472,58 @@ mod tests {
             let out = render_out(ui);
             assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
             assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        opens: u32,
+        releases: Vec<u16>,
+        rect_count: u16,
+        has_compose: u8,
+        compose_rows_ok: bool,
+    }
+    unsafe extern "C" fn seen_open(ctx: *mut core::ffi::c_void, f: *const PlFrameOpen) {
+        let seen = &mut *ctx.cast::<Seen>();
+        seen.opens += 1;
+        seen.rect_count = (*f).rect_count;
+        seen.has_compose = (*f).has_compose;
+        if (*f).has_compose == 1 {
+            let mut strip = vec![0u8; 8 * 240 * 3];
+            // Rows below any release are not final yet; only the call shape is checked here.
+            seen.compose_rows_ok = pl_compose_rows666(core::ptr::addr_of!((*f).compose), 232, 8, strip.as_mut_ptr(), strip.len()) == strip.len();
+        }
+    }
+    unsafe extern "C" fn seen_release(ctx: *mut core::ffi::c_void, y: u16) {
+        (*ctx.cast::<Seen>()).releases.push(y);
+    }
+
+    #[test]
+    fn render_chase_reports_open_and_releases_and_a_null_sink_is_render_ex() {
+        unsafe {
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            let mut seen = Seen::default();
+            let sink = PlRowSink { ctx: core::ptr::addr_of_mut!(seen).cast(), open: Some(seen_open), release: Some(seen_release) };
+            let mut out = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_chase(ui, &mut out, &sink);
+            assert_eq!(seen.opens, 1);
+            assert_eq!(out.rect_count, seen.rect_count);
+            assert_eq!(seen.releases.last(), Some(&240));
+            assert!(seen.releases.windows(2).all(|w| w[0] <= w[1]));
+            assert_eq!(out.version, PL_RENDER_ABI_VERSION);
+            // Nothing left installed: a second plain render reports nothing.
+            let before = seen.releases.len();
+            pl_ui_debug_mark_dirty(ui);
+            pl_ui_render_ex(ui, &mut out);
+            assert_eq!(seen.releases.len(), before);
+            // A null sink is render_ex.
+            pl_ui_debug_mark_dirty(ui);
+            let mut a = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_chase(ui, &mut a, core::ptr::null());
+            assert_eq!((a.version, a.rect_count, a.px_len), (out.version, out.rect_count, out.px_len));
+            assert_eq!(seen.releases.len(), before);
             pl_ui_destroy(ui);
         }
     }

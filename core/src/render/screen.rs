@@ -530,7 +530,11 @@ impl Screen {
         }
 
         // --- Step 6: clip to the bands and clear them to the ground. ---
-        sink.open(&FrameOpen { damage: &damage });
+        sink.open(&FrameOpen {
+            damage: &damage,
+            #[cfg(any(test, feature = "chase"))]
+            compose: None,
+        });
         // Early release only where the compositor reads released rows (666);
         // elsewhere the frame is final only at its end (the caller releases).
         let early = compositor.resolve == Resolve::Keys;

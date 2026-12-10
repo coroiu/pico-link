@@ -67,3 +67,10 @@ sram-compose = ["compose-src"]
 # build without core-1 compose contains none of this code and its other
 # functions compile exactly as before it existed (pico-link-naq0).
 compose-src = []
+
+# The row-finality chase (bead pico-link-0t5h, design 2026-12-10-row-finality.md
+# and 2026-12-10-chase.md): the compose description in `FrameOpen` and the
+# navigator deciding what the compositor resolves before it renders. Not
+# compiled without it (tests excepted), so the firmware without PL_CHASE is
+# byte-identical to before.
+chase = ["compose-src"]
