@@ -58,7 +58,8 @@ fn minimum_motion() {
             t += 400;
         }
         assert!(least >= 256, "{c}x{r}: motion stalls, least window max {least}");
-        assert!(least >= 1024 / 2, "{c}x{r}: too slow, {least}");
+        // Floor 512 (half of the 1024 the design budgets per sweep), not 1024/2 written as arithmetic.
+        assert!(least >= 512, "{c}x{r}: too slow, {least}");
     }
 }
 
