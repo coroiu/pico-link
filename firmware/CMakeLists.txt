@@ -19,6 +19,51 @@ set(CMAKE_CXX_STANDARD 17)
 
 pico_sdk_init()
 
+# Bead pico-link-iu5o (EXPERIMENT): raised system clock for measurement on a
+# sacrificial board. 150 (default) changes nothing. 200/250 need
+# PL_DEBUG_REMOTE=ON and are never a shipping configuration. Flash stays
+# <= 75 MHz (divider 3 / 4), VREG is raised per hardware_vreg limits (<= 1.30 V).
+set(PL_SYS_CLK_MHZ 150 CACHE STRING "EXPERIMENT: clk_sys in MHz (150, 200 or 250)")
+if(NOT PL_SYS_CLK_MHZ EQUAL 150)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_SYS_CLK_MHZ != 150 is an experiment and requires PL_DEBUG_REMOTE=ON")
+    endif()
+    if(PL_SYS_CLK_MHZ EQUAL 200)
+        set(_pl_vreg VREG_VOLTAGE_1_15)
+        set(_pl_flashdiv 3)
+    elseif(PL_SYS_CLK_MHZ EQUAL 160 OR PL_SYS_CLK_MHZ EQUAL 180)
+        # bead pico-link-vxci: odd points so clk_sys/2 gives an SPI rate between 75 and 100.
+        set(_pl_vreg VREG_VOLTAGE_1_15)
+        set(_pl_flashdiv 3)
+    elseif(PL_SYS_CLK_MHZ EQUAL 250)
+        set(_pl_vreg VREG_VOLTAGE_1_25)
+        set(_pl_flashdiv 4)
+    else()
+        message(FATAL_ERROR "PL_SYS_CLK_MHZ must be 150, 160, 180, 200 or 250")
+    endif()
+    # 12 MHz XOSC: 200 = 1200 MHz VCO / 6 / 1; 250 = 1500 MHz VCO / 6 / 1.
+    if(PL_SYS_CLK_MHZ EQUAL 200)
+        set(_pl_vco 1200000000)
+    elseif(PL_SYS_CLK_MHZ EQUAL 160)
+        set(_pl_vco 960000000)
+    elseif(PL_SYS_CLK_MHZ EQUAL 180)
+        set(_pl_vco 1080000000)
+    else()
+        set(_pl_vco 1500000000)
+    endif()
+    add_compile_definitions(
+        SYS_CLK_MHZ=${PL_SYS_CLK_MHZ}
+        PLL_SYS_VCO_FREQ_HZ=${_pl_vco}
+        PLL_SYS_POSTDIV1=6
+        PLL_SYS_POSTDIV2=1
+        SYS_CLK_VREG_VOLTAGE_AUTO_ADJUST=1
+        SYS_CLK_VREG_VOLTAGE_MIN=${_pl_vreg}
+        PICO_FLASH_SPI_CLKDIV=${_pl_flashdiv}
+        PL_SYS_CLK_EXPERIMENT=1
+    )
+    message(WARNING "pico-link: EXPERIMENT clk_sys=${PL_SYS_CLK_MHZ} MHz, vreg ${_pl_vreg}, flash div ${_pl_flashdiv}")
+endif()
+
 # --- Vendored SDK patch enforcement (bead pico-link-06m) -------------------
 # The SDK lives OUTSIDE this repo, so a patch we depend on is untracked and
 # machine-local. Silent divergence between "the SDK on one laptop" and "the
@@ -749,6 +794,24 @@ target_compile_definitions(pico_link PRIVATE
 # PL_DEBUG_REMOTE.
 # ST7789 SPI mode 3 (CPOL=1, CPHA=1) instead of mode 0: removes the PL022's
 # inter-frame dead time. ON since the Pimoroni+Waveshare webcam proof (pico-link-dv01, 2026-12-10).
+# Bead pico-link-vxci (EXPERIMENTS, default OFF, need PL_DEBUG_REMOTE=ON).
+# PL_SPI_MHZ: ST7789 SPI baud request in MHz, independent of PL_SYS_CLK_MHZ
+# (the SPI divider is clk_peri/even, clk_peri follows clk_sys: 200 -> 100 MHz).
+# PL_ST7789_FRAME_RATE_HZ: write FRCTRL2 (C6h) after init (39..119 Hz table).
+set(PL_SPI_MHZ 0 CACHE STRING "EXPERIMENT: SPI MHz request (0 = off, 75 stock)")
+if(NOT PL_SPI_MHZ EQUAL 0)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_SPI_MHZ requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_SPI_MHZ=${PL_SPI_MHZ})
+endif()
+set(PL_ST7789_FRAME_RATE_HZ 0 CACHE STRING "EXPERIMENT: panel refresh Hz via FRCTRL2 (0 = off)")
+if(NOT PL_ST7789_FRAME_RATE_HZ EQUAL 0)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_ST7789_FRAME_RATE_HZ requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_ST7789_FRAME_RATE_HZ=${PL_ST7789_FRAME_RATE_HZ})
+endif()
 option(PL_SPI_MODE3 "ST7789 blit in SPI mode 3 (pico-link-dv01; panel-proven on Pimoroni+Waveshare 2026-12-10 at webcam resolution)" ON)
 if(PL_SPI_MODE3)
     target_compile_definitions(pico_link PRIVATE PL_SPI_MODE3=1)
@@ -925,6 +988,8 @@ target_link_libraries(pico_link
     hardware_gpio
     hardware_pwm
     hardware_clocks
+    hardware_adc
+    hardware_vreg
     hardware_watchdog
     ui_ffi
     # Bead pico-link-nli.2 (G1): needed ONLY for multicore_lockout_* (see

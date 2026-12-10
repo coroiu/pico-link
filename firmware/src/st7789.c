@@ -246,6 +246,28 @@ void st7789_init_and_fill(spi_inst_t *spi, uint16_t color) {
         st7789_command(LCD_INIT[i].cmd, LCD_INIT[i].data, LCD_INIT[i].len);
     }
 #endif
+#ifdef PL_ST7789_FRAME_RATE_HZ
+    // EXPERIMENT (bead pico-link-vxci, default OFF): panel refresh rate via
+    // FRCTRL2 (C6h), RTNA[4:0] in D4..D0, NLA (D7..D5) left 0 = dot inversion.
+    // Table from the Sitronix ST7789V datasheet v1.3 section 9.2.16, valid for
+    // the B2h defaults FPA=BPA=0Ch: RTNA 0x00=119 Hz .. 0x0F=60 Hz .. 0x1F=39 Hz.
+    // The nearest tabulated rate at or below the request is used.
+    {
+        static const uint8_t rtna_hz[32] = {119, 111, 105, 99, 94, 90, 86, 82, 78, 75, 72,
+                                            69,  67,  64,  62, 60, 58, 57, 55, 53, 52, 50,
+                                            49,  48,  46,  45, 44, 43, 42, 41, 40, 39};
+        uint8_t rtna = 0x1f;
+        for (uint8_t i = 0; i < 32; i++) {
+            if (rtna_hz[i] <= PL_ST7789_FRAME_RATE_HZ) {
+                rtna = i;
+                break;
+            }
+        }
+        st7789_command(0xc6, &rtna, 1);
+        pl_log("st7789: FRCTRL2 RTNA=0x%02x (%u Hz, requested %d)\r\n", rtna, rtna_hz[rtna],
+               PL_ST7789_FRAME_RATE_HZ);
+    }
+#endif
     // The Waveshare Pico-LCD-1.3 panel needs display inversion on, or
     // colours render photo-negative. Wrong colour alone wouldn't explain an
     // all-white screen, but it will bite the moment the fill itself is
