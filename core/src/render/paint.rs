@@ -347,10 +347,75 @@ impl Canvas<'_> {
         let shape = Filled::new(r.size, radius_16);
         match paint {
             Paint::Lift(lift) if self.comp.field_in_place() => self.lift_in_place(r, &shape, lift),
-            _ => self.for_pixels(r, |_| None, |comp, slot, at, local| {
-                paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, shape.at(local.x, local.y));
-            }),
+            Paint::Lift(_) | Paint::Surface(_) if self.comp.resolve == Resolve::Keys => self.fill_keys(r, &shape, paint),
+            _ => self.fill_pixelwise(r, &shape, paint),
         }
+    }
+
+    /// The per-pixel fill: the reference every faster path must match.
+    fn fill_pixelwise(&mut self, r: Rectangle, shape: &Filled, paint: Paint) {
+        self.for_pixels(r, |_| None, |comp, slot, at, local| {
+            paint_pixel(comp, slot, at.x as u32, at.y as u32, paint, shape.at(local.x, local.y));
+        });
+    }
+
+    /// [`Self::fill_rrect`] always per pixel, for tests to compare against.
+    #[cfg(test)]
+    pub(super) fn fill_rrect_reference(&mut self, r: Rectangle, radius_16: u16, paint: Paint) {
+        if !self.needs(r) {
+            return;
+        }
+        let shape = Filled::new(r.size, radius_16);
+        self.fill_pixelwise(r, &shape, paint);
+    }
+
+    /// A lift or surface fill over key pixels: the fully covered run of each
+    /// row at once, the corner pixels one by one. Every run pixel is what
+    /// [`paint_pixel`] writes at full coverage.
+    fn fill_keys(&mut self, r: Rectangle, shape: &Filled, paint: Paint) {
+        let comp = self.comp;
+        let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+        // Without art a key resolves by its value alone on a flat ground.
+        let pure = !field && comp.art.is_none();
+        self.for_rows(r, |y, x0, x1, row| {
+            let ly = y as i32 - r.top_left.y;
+            let (from, to) = if fold(ly, shape.h) >= shape.corner { (0, shape.w) } else { (shape.corner, shape.w - shape.corner) };
+            let from = (r.top_left.x + from).clamp(x0 as i32, x1 as i32) as u32;
+            let to = (r.top_left.x + to).clamp(from as i32, x1 as i32) as u32;
+            for x in (x0..from).chain(to..x1) {
+                let coverage = shape.at(x as i32 - r.top_left.x, ly);
+                paint_pixel(comp, &mut row[x as usize], x, y, paint, coverage);
+            }
+            let run = &mut row[from as usize..to as usize];
+            match paint {
+                Paint::Surface(lift) => {
+                    // Constant: the lift key over a field, else the flat ground raised.
+                    let v = if field { lift.key() } else { comp.ground565(0, y, lift.key()) };
+                    run.fill(v);
+                }
+                Paint::Lift(lift) => {
+                    let key = lift.key();
+                    let mut memo: Option<(u16, u16)> = None;
+                    for (x, slot) in (from..).zip(run) {
+                        if field && *slot == KEY_FIELD {
+                            *slot = key;
+                        } else if pure {
+                            *slot = match memo {
+                                Some((i, o)) if i == *slot => o,
+                                _ => {
+                                    let o = lift.over(comp.sample565(x, y, *slot));
+                                    memo = Some((*slot, o));
+                                    o
+                                }
+                            };
+                        } else {
+                            *slot = lift.over(comp.sample565(x, y, *slot));
+                        }
+                    }
+                }
+                Paint::Ink(_) => unreachable!(),
+            }
+        });
     }
 
     /// A lift fill over resolved field pixels: the fully covered run of each
