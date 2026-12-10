@@ -203,7 +203,8 @@ fn split_blocks_stack_without_touching() {
             let end = |r: Rectangle| r.top_left.y + r.size.height as i32;
             assert!(g.tile.top_left.y >= if bar { IDLE_BAR_ROWS as i32 + 4 } else { 14 });
             assert!(end(g.tile) < g.meter.top_left.y, "{w} {bar}");
-            assert!(g.meter.size.width <= g.tile.size.width, "{w} {bar}");
+            assert_eq!(g.meter.top_left.x, meter::HOME_X, "{w} {bar}");
+            assert!(g.meter.size.width >= w - 2 * meter::HOME_X as u32 - 31, "{w} {bar}");
             assert!(end(g.meter) < if w > 240 { BAR_Y } else { NARROW_BAR_Y }, "{w} {bar}");
             assert_eq!(g.codec.is_none(), bar);
             if let TextBlock::Below { title_y, .. } = g.text {
@@ -325,5 +326,25 @@ fn cover_meter_spans_the_width_like_home() {
         assert_eq!(first, meter::HOME_X, "{w}");
         // 32 segments of `pitch`, the last one `2` short of its slot.
         assert_eq!(last, meter::HOME_X + 32 * pitch - 3, "{w}");
+    }
+}
+
+#[test]
+fn split_meter_spans_the_width_like_home() {
+    for (w, pitch) in [(240u32, 6i32), (320, 9)] {
+        for bar in [false, true] {
+            let mut c = content(IdleLayout::Split, true);
+            c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
+            if bar {
+                c.bar = Some(IdleBar::default());
+            }
+            let (fb, _) = full(&c, w, None);
+            let g = c.split_geometry(w);
+            let y = (g.meter.top_left.y + 1) as u32;
+            let lit: Vec<u32> = (0..w).filter(|&x| fb.as_raw_u16()[(y * w + x) as usize] != raw(theme::BACKGROUND)).collect();
+            assert_eq!(*lit.first().unwrap() as i32, meter::HOME_X, "{w} {bar}");
+            assert_eq!(*lit.last().unwrap() as i32, meter::HOME_X + 32 * pitch - 3, "{w} {bar}");
+            assert_eq!(c.meter_rect(w).unwrap().top_left.y, g.meter.top_left.y);
+        }
     }
 }
