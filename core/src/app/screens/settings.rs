@@ -263,7 +263,7 @@ fn screensaver_mode_options(current: DisplaySettings) -> (Vec<PickerOption>, Opt
         selectable: true,
         locked: false,
     };
-    let options = vec![option(ScreensaverMode::Aurora, "animated"), option(ScreensaverMode::Dim, "stays readable"), option(ScreensaverMode::Off, "saves power")];
+    let options = vec![option(ScreensaverMode::Off, "saves power"), option(ScreensaverMode::Dim, "stays readable"), option(ScreensaverMode::Aurora, "animated")];
     let checked = Some(ListItemKey::from_u64(u64::from(current.mode.to_wire())));
     (options, checked)
 }
@@ -295,6 +295,15 @@ fn saver_bright_label(b: SaverBright) -> &'static str {
         "Auto"
     } else {
         ScreenBrightness::from_wire(b.to_wire()).label()
+    }
+}
+
+/// Row value for Show aurora: shorter than [`SaverScope::label`] so it fits
+/// beside the label at 240 px; the picker keeps the full text.
+fn saver_scope_row_label(scope: SaverScope) -> &'static str {
+    match scope {
+        SaverScope::NoHeadphones => "No phones",
+        other => other.label(),
     }
 }
 
@@ -484,6 +493,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
             unreachable!("SettingsPickerKind::AbrFloor is built by build_abr_floor_picker_screen, never routed through build_settings_picker_screen")
         }
         SettingsPickerKind::ScreensaverMode => {
+            let focus = ListItemKey::from_u64(u64::from(state.borrow().current.mode.to_wire()));
             let state_for_projection = Rc::clone(state);
             let projection = move || screensaver_mode_options(state_for_projection.borrow().current);
             let state_for_pick = Rc::clone(state);
@@ -495,9 +505,10 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen(ScreenId::SettingsPicker(kind), "Type", projection, on_pick)
+            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Type", focus, projection, on_pick)
         }
         SettingsPickerKind::ScreensaverTimeout => {
+            let focus = ListItemKey::from_u64(u64::from(state.borrow().current.timeout.as_secs()));
             let state_for_projection = Rc::clone(state);
             let projection = move || screensaver_timeout_options(state_for_projection.borrow().current);
             let state_for_pick = Rc::clone(state);
@@ -509,7 +520,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen(ScreenId::SettingsPicker(kind), "Starts after", projection, on_pick)
+            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Starts after", focus, projection, on_pick)
         }
         SettingsPickerKind::SaverBright => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_bright.to_wire()));
@@ -527,6 +538,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
             build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Brightness", focus, projection, on_pick)
         }
         SettingsPickerKind::SaverScope => {
+            let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_scope.to_wire()));
             let state_for_projection = Rc::clone(state);
             let projection = move || saver_scope_options(state_for_projection.borrow().current.saver_scope);
             let state_for_pick = Rc::clone(state);
@@ -538,7 +550,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen(ScreenId::SettingsPicker(kind), "Show aurora", projection, on_pick)
+            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Show aurora", focus, projection, on_pick)
         }
     }
 }
@@ -1221,7 +1233,7 @@ fn screensaver_rows(current: DisplaySettings) -> Vec<FieldRow> {
         rows.push(FieldRow::action("Brightness").with_value(saver_bright_label(current.saver_bright), Tone::Primary).with_key(SS_BRIGHT_KEY));
     }
     if current.mode == ScreensaverMode::Aurora {
-        rows.push(FieldRow::action("Show aurora").with_value(current.saver_scope.label(), Tone::Primary).with_key(SS_SCOPE_KEY));
+        rows.push(FieldRow::action("Show aurora").with_value(saver_scope_row_label(current.saver_scope), Tone::Primary).with_key(SS_SCOPE_KEY));
     }
     rows
 }
@@ -1361,9 +1373,9 @@ mod screensaver_page_tests {
         let mut app = App::new(240, 240);
         open_page(&mut app);
         assert_eq!(labels(&mut app).len(), 2, "default Black hides both optional rows");
-        app.handle_input(vec![NavIntent::Select]); // Type picker, focus Aurora (first option)
+        app.handle_input(vec![NavIntent::Select]); // Type picker, focus on the checked Black (first option)
         assert_eq!(app.current_screen_title(), "Type");
-        app.handle_input(vec![NavIntent::Select]); // pick Aurora
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Black -> Dim -> Aurora, pick
         let saved = app.take_display_settings_to_save().expect("a pick stages a save");
         assert_eq!(saved.mode, ScreensaverMode::Aurora);
         assert!(app.take_display_settings_to_apply().is_some());
@@ -1371,6 +1383,45 @@ mod screensaver_page_tests {
         assert_eq!(app.current_screen_title(), "Screensaver");
         let _ = app.render();
         assert_eq!(labels(&mut app), ["Type", "Starts after", "Brightness", "Show aurora"]);
+    }
+
+    #[test]
+    fn type_picker_order_is_black_dim_aurora() {
+        let (options, _) = screensaver_mode_options(DisplaySettings::default());
+        let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Black", "Dim", "Aurora"]);
+    }
+
+    #[test]
+    fn pickers_open_focused_on_the_checked_value() {
+        let mut app = App::new(240, 240);
+        app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Never, saver_scope: SaverScope::Connected, ..DisplaySettings::default() });
+        let _ = app.take_display_settings_to_apply();
+        open_page(&mut app);
+        // Selecting immediately re-picks the checked value: nothing changes.
+        for downs in 0..4 {
+            let mut intents = vec![NavIntent::Down; downs];
+            intents.push(NavIntent::Select);
+            app.handle_input(intents);
+            app.handle_input(vec![NavIntent::Select]);
+            let saved = app.take_display_settings_to_save().expect("a pick stages a save");
+            assert_eq!(saved.mode, ScreensaverMode::Aurora);
+            assert_eq!(saved.timeout, ScreensaverTimeout::Never);
+            assert_eq!(saved.saver_scope, SaverScope::Connected);
+            app.handle_input(vec![NavIntent::Back]);
+            // Back at the page with focus on the row just opened (Down moves reset on re-entry is not assumed).
+            let _ = app.take_display_settings_to_apply();
+            assert_eq!(app.current_screen_title(), "Screensaver");
+            app.handle_input(vec![NavIntent::Up; 4]);
+        }
+    }
+
+    #[test]
+    fn show_aurora_row_value_is_short_and_picker_keeps_full_text() {
+        let current = DisplaySettings { mode: ScreensaverMode::Aurora, saver_scope: SaverScope::NoHeadphones, ..DisplaySettings::default() };
+        assert_eq!(screensaver_rows(current)[3].value(), Some("No phones"));
+        let (options, _) = saver_scope_options(SaverScope::NoHeadphones);
+        assert!(options.iter().any(|o| o.label == "No headphones"));
     }
 
     #[test]
