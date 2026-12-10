@@ -22,7 +22,9 @@ pico_sdk_init()
 # Bead pico-link-iu5o (EXPERIMENT): raised system clock for measurement on a
 # sacrificial board. 150 (default) changes nothing. 200/250 need
 # PL_DEBUG_REMOTE=ON and are never a shipping configuration. Flash stays
-# <= 75 MHz (divider 3 / 4), VREG is raised per hardware_vreg limits (<= 1.30 V).
+# <= 75 MHz (divider 3 / 4). NOTE: 200 MHz gives a 100 MHz SPI, which FAILS on the
+# panel (colour noise); 180 (SPI 90) is the highest panel-clean point
+# (.planning/design/2026-12-10-panel-speed.md Step 2). VREG is raised per hardware_vreg limits (<= 1.30 V).
 set(PL_SYS_CLK_MHZ 150 CACHE STRING "EXPERIMENT: clk_sys in MHz (150, 200 or 250)")
 if(NOT PL_SYS_CLK_MHZ EQUAL 150)
     if(NOT PL_DEBUG_REMOTE)
@@ -797,11 +799,17 @@ target_compile_definitions(pico_link PRIVATE
 # Bead pico-link-vxci (EXPERIMENTS, default OFF, need PL_DEBUG_REMOTE=ON).
 # PL_SPI_MHZ: ST7789 SPI baud request in MHz, independent of PL_SYS_CLK_MHZ
 # (the SPI divider is clk_peri/even, clk_peri follows clk_sys: 200 -> 100 MHz).
+# PANEL LIMIT (ledger .planning/design/2026-12-10-panel-speed.md Step 2): 100 MHz
+# FAILS on the custom-board panel (heavy colour noise); 90 MHz (sys clk 180) is the
+# highest verified clean point; 75 is stock. Values > 90 warn.
 # PL_ST7789_FRAME_RATE_HZ: write FRCTRL2 (C6h) after init (39..119 Hz table).
-set(PL_SPI_MHZ 0 CACHE STRING "EXPERIMENT: SPI MHz request (0 = off, 75 stock)")
+set(PL_SPI_MHZ 0 CACHE STRING "EXPERIMENT: SPI MHz request (0 = off, 75 stock, 90 highest panel-clean, 100 panel-FAIL)")
 if(NOT PL_SPI_MHZ EQUAL 0)
     if(NOT PL_DEBUG_REMOTE)
         message(FATAL_ERROR "PL_SPI_MHZ requires PL_DEBUG_REMOTE=ON")
+    endif()
+    if(PL_SPI_MHZ GREATER 90)
+        message(WARNING "pico-link: PL_SPI_MHZ=${PL_SPI_MHZ} exceeds 90 MHz, the highest panel-clean point; 100 MHz FAILS with heavy colour noise on the custom-board panel (see .planning/design/2026-12-10-panel-speed.md Step 2). Experiments only.")
     endif()
     target_compile_definitions(pico_link PRIVATE PL_SPI_MHZ=${PL_SPI_MHZ})
 endif()
