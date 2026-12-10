@@ -6,9 +6,9 @@ so the moving content is navigation: Home -> menu -> submenu k -> back, via the 
 remote (CDC bulk, pyusb; never a tty). Debug-remote builds only. Ctrl-C stops cleanly.
 
 Default tour (one STEP per interval; a step is a comma list of NAV words):
-  HOME(hold)  Y  |  DOWN*k,SELECT (hold; submenu k)  |  BACK,BACK (Home) ... for k = 0..N-1
+  HOME(hold)  Y  |  UP*3,DOWN*k,SELECT (hold; submenu k)  |  BACK,BACK (Home) ... for k = 0..N-1
 Override with --tour "Y;DOWN,SELECT;BACK,BACK" (steps separated by ';').
-The menu order is not assumed: confirm on the panel (or --dry-run) before filming.
+Measured 2026-12-10 on the panel: menu = Headphones, Effects, Settings; opens with the cursor on Effects; UP/DOWN clamp (no wrap); BACK BACK from a submenu returns Home.
 
   scene_cycle.py --dry-run --count 6   # print the commands, no USB
   scene_cycle.py                       # until Ctrl-C
@@ -23,7 +23,7 @@ def default_tour(items):
     steps = [[]]  # Home
     for k in range(items):
         steps.append(["Y"])                          # open menu
-        steps.append(["DOWN"] * k + ["SELECT"])      # enter submenu k
+        steps.append(["UP"] * 3 + ["DOWN"] * k + ["SELECT"])  # menu cursor starts on item 2 and clamps (no wrap): UP*3 -> top, then DOWN*k
         steps.append(["BACK", "BACK"])               # back to Home
     return steps
 
@@ -79,7 +79,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--interval", type=float, default=5.0)
     ap.add_argument("--count", type=int, default=0, help="stop after N steps (default until Ctrl-C)")
-    ap.add_argument("--items", type=int, default=4, help="submenu entries for the default tour")
+    ap.add_argument("--items", type=int, default=3, help="submenu entries (Headphones, Effects, Settings) for the default tour")
     ap.add_argument("--tour", help='custom tour, e.g. "Y;DOWN,SELECT;BACK,BACK"')
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()

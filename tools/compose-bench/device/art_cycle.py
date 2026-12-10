@@ -125,9 +125,12 @@ class Loopback:
 
 def send_cycle(t, idx, art_path, name, interval, dry, fmt, byteorder, sleep=time.sleep, dur=200):
     tid = int(time.time()) & 0x7FFFFFFF or 1
+    t0 = time.time()
     t.put(np.enc_track(tid, 1, f"Cycle {idx + 1}: {name}", "Tear test"))
     t.put(np.enc_state(tid, 2, 1000, 0, dur * 1000))
     np.send_art(t, art_path, tid, (idx % 60000) + 1, byteorder, dry, fmt)
+    # host clock, TRACK put -> device reported art committed (includes the transfer)
+    print(f"  TRACK->art committed: {(time.time() - t0) * 1000:.0f} ms", flush=True)
     pos = 0
     for _ in range(max(int(interval), 1)):
         sleep(1)
