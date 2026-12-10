@@ -42,6 +42,8 @@ const RULE_HEIGHT: u32 = 3;
 const RULE_PITCH: i32 = 6;
 /// Side margins of the content width the segments are spread over.
 const MARGINS: u32 = 28;
+/// Left edge of the meter on Home and Cover: half of [`MARGINS`].
+pub const HOME_X: i32 = (MARGINS / 2) as i32;
 const LIT_ALPHA: u8 = ink::percent(92);
 const UNLIT_ALPHA: u8 = ink::percent(13);
 

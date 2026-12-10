@@ -312,3 +312,18 @@ fn muted_cover_shows_the_warning_label_by_the_artist() {
     let rows = changed_rows(plain.as_raw_u16(), muted.as_raw_u16(), 240);
     assert!(!rows.is_empty() && rows.iter().all(|y| (200..220).contains(y)), "{rows:?}");
 }
+
+#[test]
+fn cover_meter_spans_the_width_like_home() {
+    for (w, pitch) in [(240u32, 6i32), (320, 9)] {
+        let mut c = content(IdleLayout::Cover, true);
+        c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
+        let (fb, _) = full(&c, w, None);
+        let y = (COVER_METER_Y + 1) as u32;
+        let lit: Vec<u32> = (0..w).filter(|&x| fb.as_raw_u16()[(y * w + x) as usize] != raw(theme::BACKGROUND)).collect();
+        let (first, last) = (*lit.first().unwrap() as i32, *lit.last().unwrap() as i32);
+        assert_eq!(first, meter::HOME_X, "{w}");
+        // 32 segments of `pitch`, the last one `2` short of its slot.
+        assert_eq!(last, meter::HOME_X + 32 * pitch - 3, "{w}");
+    }
+}

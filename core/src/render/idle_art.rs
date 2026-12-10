@@ -34,7 +34,7 @@ use super::backdrop::{Lift, Rgb8};
 use super::canvas::Canvas;
 use super::idle_bar::IDLE_BAR_ROWS;
 use super::idle_view::{IdleArt, IdleLayout, IdleViewContent, LevelMeter};
-use super::meter::{self, draw_rules};
+use super::meter::{self, draw_meter, draw_rules};
 use super::paint::Paint;
 use super::text::{face, Anchor, Icon, Role};
 use super::theme::ink;
@@ -279,8 +279,8 @@ impl IdleViewContent {
         }
         let budget = w.saturating_sub(2 * COVER_X as u32);
         if let LevelMeter::Live(rows) = self.meter {
-            let pitch = budget / meter::SEGMENTS.unsigned_abs();
-            draw_rules(c, Point::new(COVER_X, COVER_METER_Y), pitch, meter::SEGMENTS, rows);
+            // The Home meter's geometry, so the two screens read as one meter.
+            draw_meter(c, Point::new(meter::HOME_X, COVER_METER_Y), w, rows);
         }
         line(c, Role::Title, &self.title, Point::new(COVER_X, COVER_TITLE_Y), Anchor::LeftBaseline, budget, ink::PRIMARY);
         let mut artist_budget = budget;
