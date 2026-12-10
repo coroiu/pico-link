@@ -48,6 +48,22 @@ impl BackdropState {
         &self.current
     }
 
+    /// The saver's field, mutably.
+    pub(super) fn field_mut(&mut self) -> Option<&mut ArtField> {
+        self.current.field_mut()
+    }
+
+    /// The aurora takes the ground while the saver is up.
+    pub(super) fn set_current(&mut self, backdrop: Backdrop) {
+        self.current = backdrop;
+    }
+
+    /// The saver is gone: back to a flat ground, which `update_backdrop`
+    /// replaces with the house or cover field on the next navigator frame.
+    pub(super) fn reset_current(&mut self) {
+        self.current = flat();
+    }
+
     pub(super) fn field(&self) -> Option<&ArtField> {
         match self.current.ground() {
             Ground::Field(f) => Some(f),

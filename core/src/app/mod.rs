@@ -12,6 +12,7 @@ use alloc::rc::Rc;
 mod volume_hold;
 mod volume_toast;
 mod backdrop_state;
+mod saver_state;
 #[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
@@ -247,6 +248,8 @@ pub struct App {
     /// What lies behind the UI and what the last frame left for the blit-time
     /// compositor; see `backdrop_state.rs`.
     backdrop: backdrop_state::BackdropState,
+    /// The aurora screensaver's bookkeeping; see `saver_state.rs`.
+    saver: saver_state::SaverState,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -491,6 +494,7 @@ impl App {
             dirty: true,
             model,
             now_us: 0,
+            saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
             commands,
@@ -1460,7 +1464,8 @@ impl App {
     /// already on screen. The updater is a separate FFI object that never
     /// renders the `App`, so it needs no case here.
     fn volume_toast(&self, now: Instant) -> Option<VolumeToast> {
-        if self.volume_on_screen() {
+        // The aurora has no navigator frame to carry a toast.
+        if self.volume_on_screen() || self.saver.active() {
             return None;
         }
         let volume = self.model.borrow().volume?;
@@ -1659,6 +1664,7 @@ impl App {
     pub fn set_panel_art666(&mut self, capable: bool) {
         if capable != self.panel_art666 {
             self.panel_art666 = capable;
+            self.saver.forget_frame();
             self.idle_view_keys = None;
             self.backdrop.forget_frame();
             self.navigator.force_full_damage();
@@ -1747,6 +1753,9 @@ impl App {
     /// `Some` only while core's own ready-art state still names that image: a
     /// stale slice is the caller's bug, and the renderer cannot detect it.
     pub fn render_with_art(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        if self.saver.active() {
+            return self.render_saver();
+        }
         if self.idle_view_active {
             return self.render_idle_view(art);
         }

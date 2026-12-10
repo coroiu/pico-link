@@ -909,9 +909,7 @@ impl FrameTiming {
 /// (view config, preview, playback, brightness, mic, link state), ticks it,
 /// and pushes the idle-view result back into `app`. FFI-only state (helper
 /// lease, art sync) stays in the caller and must run BEFORE this.
-///
-/// `saver_active()` ([`IdlePolicy::face`] == `Aurora`) is for S4's
-/// `app.set_saver(..)`, which does not exist yet.
+/// `saver_active()` ([`IdlePolicy::face`] == `Aurora`) drives `app.set_saver`.
 pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::Instant, had_input: bool, on_external_power: bool) -> IdleDecision {
     if let Some(settings) = app.take_display_settings_to_apply() {
         idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
@@ -919,13 +917,17 @@ pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::In
     }
     let np = app.now_playing_settings();
     idle.configure_view(np.idle_view.delay(), np.bright.permille());
-    idle.set_view_preview(app.view_bright_preview().map(crate::np_settings::ViewBright::permille));
+    // The Screensaver page's Brightness picker previews on the lit panel the
+    // same way; Auto resolves against the current type.
+    let saver_preview = app.saver_bright_preview().map(|b| u16::from(b.resolve_percent(idle.mode)) * 10);
+    idle.set_view_preview(app.view_bright_preview().map(crate::np_settings::ViewBright::permille).or(saver_preview));
     idle.set_playback(now, app.idle_view_playback(now));
     idle.set_brightness(app.effective_screen_brightness());
     idle.set_mic_live(app.mic_live());
     idle.set_headphones_connected(app.headphones_connected());
     let decision = idle.tick(now, had_input, app.is_at_home_root(), on_external_power, app.volume_requires_dim_floor());
     app.set_idle_view(idle.in_view());
+    app.set_saver(idle.saver_active());
     decision
 }
 
