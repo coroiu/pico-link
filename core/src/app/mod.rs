@@ -669,6 +669,18 @@ impl App {
         u8::try_from(screen.selected_key()?.as_u64()).ok().and_then(crate::np_settings::ViewBright::from_percent)
     }
 
+    /// The saver brightness highlighted in the SCREENSAVER page's Brightness
+    /// picker while it is on top (`Auto` included; the consumer resolves it
+    /// against the current type).
+    #[must_use]
+    pub fn saver_bright_preview(&self) -> Option<crate::power::SaverBright> {
+        let screen = self.navigator.current();
+        if screen.id() != Some(ScreenId::SettingsPicker(SettingsPickerKind::SaverBright)) {
+            return None;
+        }
+        Some(crate::power::SaverBright::from_wire(u8::try_from(screen.selected_key()?.as_u64()).ok()?))
+    }
+
     /// Seeds the brightness from the boot load; never marks a save.
     pub fn set_screen_brightness(&mut self, brightness: ScreenBrightness) {
         self.display_settings.borrow_mut().brightness = brightness;

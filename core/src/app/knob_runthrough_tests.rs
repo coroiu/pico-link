@@ -177,7 +177,7 @@ fn every_reachable_screen_is_fully_operable_with_a_knob() {
     assert!(unreachable.is_empty(), "values a knob cannot change: {unreachable:?}");
     assert!(stepped_rows >= 10, "the crawl found only {stepped_rows} Left/Right rows; it is not reaching the editors");
     for title in [
-        "Meetings", "Imported", "Crossfeed", "Mic boost", "Band", "Name", "Effect", "Quality", "Buffer", "LDAC minimum", "Brightness", "Idle screen", "Idle after", "Now playing",
+        "Meetings", "Imported", "Crossfeed", "Mic boost", "Band", "Name", "Effect", "Quality", "Buffer", "LDAC minimum", "Brightness", "Screensaver", "Type", "Starts after", "Now playing",
         "View brightness",
     ] {
         assert!(seen.contains(title), "the crawl never reached {title:?}: {seen:?}");
@@ -226,10 +226,20 @@ fn pick_something_else(app: &mut App, row: usize) {
 fn every_settings_row_changes() {
     let mut app = fixture(true);
     open_menu(&mut app, 2);
-    for row in 0..5 {
+    for row in 0..3 {
         pick_something_else(&mut app, row);
     }
-    move_to(&mut app, 5);
+    // SCREENSAVER (row 3) is a page of pickers: Type and Starts after always;
+    // the default Type (Black) hides Brightness and Show aurora.
+    move_to(&mut app, 3);
+    press(&mut app, &[Select]);
+    assert_eq!(app.current_screen_title(), "Screensaver");
+    for row in 0..2 {
+        pick_something_else(&mut app, row);
+    }
+    press(&mut app, &[Back]);
+    assert_eq!(app.current_screen_title(), "Settings");
+    move_to(&mut app, 4);
     press(&mut app, &[Select]);
     assert_eq!(app.current_screen_title(), "Now playing");
     // HOME ROW, IDLE VIEW, VIEW STYLE, ALBUM ART, LEVEL METER, STATUS BAR

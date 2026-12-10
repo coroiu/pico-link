@@ -274,7 +274,7 @@ pub fn scene(name: &str, w: u32, h: u32) -> (App, Option<Art>) {
         "a_settings" => {
             let mut app = connected(w, h);
             app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-            app.handle_input(vec![NavIntent::Down; 5]);
+            app.handle_input(vec![NavIntent::Down; 4]);
             app.handle_input(vec![NavIntent::Select, NavIntent::Down, NavIntent::Down]);
             assert_eq!(app.current_screen_title(), "Now playing");
             plain(app)
