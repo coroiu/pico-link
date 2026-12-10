@@ -2,14 +2,15 @@
 //! `.planning/design/2026-12-10-aurora-screensaver.md` sec 2 and 5).
 //!
 //! While the saver is active the app's backdrop IS the aurora field (an
-//! [`ArtField`] whose nodes are rewritten one row per step), so every
+//! [`SplineField`] whose node rows are rewritten a pair per step), so every
 //! blit-time consumer (`compose_rows666`, `compose_frame`, `backdrop()`)
 //! reads it with no saver case. The framebuffer holds only [`KEY_FIELD`]
 //! (the 565 path resolves it in place, band by band).
 //!
-//! Seam-free: a 16-row cell reads only the two node rows bounding it, so
-//! rewriting node row `j` and repainting rows `16*(j-1)..16*(j+1)` leaves
-//! the panel equal to a full compose of the current nodes.
+//! Seam-free: a panel row reads three adjacent node rows (8 px apart), so node
+//! row `k` reaches rows `8k-16..8k+8`; rewriting the pair `2p`, `2p+1` and
+//! repainting rows `16p-16..16p+16` leaves the panel equal to a full compose of
+//! the current nodes.
 
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
@@ -17,13 +18,13 @@ use embedded_graphics::primitives::Rectangle;
 use crate::app::{App, RenderOutput};
 use crate::platform::Instant;
 use core::time::Duration;
-use crate::render::art_field::ArtField;
+use crate::render::spline_field::SplineField;
 use crate::render::aurora::{self, AURORA_STEP_MS};
 use crate::render::backdrop::{Backdrop, Compositor, Resolve, HOUSE_ACCENT, KEY_FIELD};
 use crate::render::damage::Damage;
 use crate::render::paint_key::PaintKey;
 
-/// Cell edge of the node grid (`ArtField`'s `CELL`).
+/// Panel rows per node-row pair (two node rows, 8 px apart).
 const CELL: u32 = 16;
 const SEED_AURORA: u64 = 82;
 
@@ -73,10 +74,12 @@ fn node_row(step: u32, rows: usize) -> usize {
     (step as usize * stride) % rows
 }
 
-fn fill_row(field: &mut ArtField, ny: usize, t_ms: u32) {
-    let (cols, rows) = field.grid();
-    let (c, r) = (cols as u32, rows as u32);
-    field.set_node_row(ny, (0..c).map(|nx| aurora::node(nx, ny as u32, c, r, t_ms)));
+/// Regenerates node row `k` at `t_ms`: node (`j`, `k`) sits at panel
+/// `x = 16j - 8`, `y = 8k - 4`, in 1/256 of 16 px.
+fn fill_row(field: &mut SplineField, k: usize, t_ms: u32, rows16: u32) {
+    let (cols, _) = field.grid();
+    let y_q8 = 128 * k as i32 - 64;
+    field.set_node_row(k, (0..cols as i32).map(|j| aurora::node_q8(256 * j - 128, y_q8, rows16, t_ms)));
 }
 
 impl App {
@@ -96,12 +99,12 @@ impl App {
         if active {
             let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
             let key = [w, h].into_iter().fold(PaintKey::of(SEED_AURORA), |k, v| k.fold(u64::from(v)));
-            let mut field = ArtField::blank(w, h, key, HOUSE_ACCENT);
+            let mut field = SplineField::blank(w, h, key, HOUSE_ACCENT);
             let (_, rows) = field.grid();
-            for ny in 0..rows {
-                fill_row(&mut field, ny, 0);
+            for k in 0..rows {
+                fill_row(&mut field, k, 0, h / 16 + 1);
             }
-            self.backdrop.set_current(Backdrop::field(field));
+            self.backdrop.set_current(Backdrop::spline(field));
             self.saver.start_us = self.now_us;
             self.saver.last_us = self.now_us;
             self.saver.step = 0;
@@ -131,13 +134,16 @@ impl App {
         } else if self.now_us >= self.saver.last_us + u64::from(AURORA_STEP_MS) * 1000 {
             self.saver.last_us = self.now_us;
             let t_ms = u32::try_from((self.now_us - self.saver.start_us) / 1000).unwrap_or(u32::MAX);
-            let rows = self.backdrop.field().map_or(0, |f| f.grid().1);
-            let ny = node_row(self.saver.step, rows);
+            let rows = self.backdrop.spline().map_or(0, |f| f.grid().1);
+            let pairs = rows.div_ceil(2);
+            let p = node_row(self.saver.step, pairs);
             self.saver.step = self.saver.step.wrapping_add(1);
-            if let Some(field) = self.backdrop.field_mut() {
-                fill_row(field, ny, t_ms);
+            if let Some(field) = self.backdrop.spline_mut() {
+                for k in [2 * p, 2 * p + 1] {
+                    fill_row(field, k, t_ms, h / 16 + 1);
+                }
             }
-            let edge = ny as u32 * CELL;
+            let edge = p as u32 * CELL;
             let (y0, y1) = (edge.saturating_sub(CELL), (edge + CELL).min(h));
             if rows > 0 && y1 > y0 {
                 let band = &mut self.framebuffer.as_raw_u16_mut()[(y0 * w) as usize..(y1 * w) as usize];

@@ -23,6 +23,11 @@ fn name(sub: &str, t: u64) -> String {
 
 /// Runs one saver session on a panel and returns the glass at each `T_SECS`.
 fn session(w: u32, h: u32, art666: bool) -> Vec<image::RgbImage> {
+    session_zoomed(w, h, art666, ZOOM, true)
+}
+
+/// [`session`] with the zoom chosen; `guard` also checks [`line_crease`] on the glass.
+fn session_zoomed(w: u32, h: u32, art666: bool, zoom: u32, guard: bool) -> Vec<image::RgbImage> {
     let mut app = App::new(w, h);
     app.set_panel_art666(art666);
     let t0 = 1_000_000u64;
@@ -67,9 +72,41 @@ fn session(w: u32, h: u32, art666: bool) -> Vec<image::RgbImage> {
                 *p = image::Rgb([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
             }
         }
-        out.push(image::imageops::resize(&img, w * ZOOM, h * ZOOM, image::imageops::FilterType::Nearest));
+        if guard {
+            let worst = line_crease(&img);
+            assert!(worst <= CREASE_LINE_MAX, "{w}x{h} t={secs}s: dithered line crease {worst:.2} > {CREASE_LINE_MAX}");
+        }
+        out.push(image::imageops::resize(&img, w * zoom, h * zoom, image::imageops::FilterType::Nearest));
     }
     out
+}
+
+/// Bead `pico-link-sube.13`: the coherent crease on the dithered glass, in 8-bit
+/// luma units. For every line `c` and every 16 px segment along it, the mean of
+/// `(Y[c+4] + Y[c-4] - 2 Y[c]) / 16` over the segment, worst over both axes.
+/// Spline measures <= 0.81; bilinear sampling measured 1.10-1.81.
+const CREASE_LINE_MAX: f64 = 1.0;
+
+fn line_crease(img: &image::RgbImage) -> f64 {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let y: Vec<f64> = img.pixels().map(|p| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])).collect();
+    let at = |x: usize, r: usize| y[r * w + x];
+    let k = 4;
+    let mut worst = 0.0f64;
+    // Along x: second difference across columns, averaged over 16-row segments.
+    for x in k..w - k {
+        for seg in 0..h / 16 {
+            let sum: f64 = (seg * 16..seg * 16 + 16).map(|r| at(x + k, r) + at(x - k, r) - 2.0 * at(x, r)).sum();
+            worst = worst.max((sum / 256.0).abs());
+        }
+    }
+    for r in k..h - k {
+        for seg in 0..w / 16 {
+            let sum: f64 = (seg * 16..seg * 16 + 16).map(|x| at(x, r + k) + at(x, r - k) - 2.0 * at(x, r)).sum();
+            worst = worst.max((sum / 256.0).abs());
+        }
+    }
+    worst
 }
 
 #[test]

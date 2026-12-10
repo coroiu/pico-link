@@ -1571,7 +1571,7 @@ impl App {
         #[cfg(any(test, feature = "chase"))]
         let damage = {
             use crate::render::finality::{ComposeFrame, NullSink, RowSink, WithCompose};
-            let keyed = self.panel_art666 && self.backdrop.field().is_some();
+            let keyed = self.panel_art666 && self.backdrop.has_field();
             let raw = self.framebuffer.as_raw_u16();
             let compose = keyed.then(|| ComposeFrame {
                 compositor: Compositor { backdrop: self.backdrop.current(), art: None, resolve: crate::render::backdrop::Resolve::Keys },

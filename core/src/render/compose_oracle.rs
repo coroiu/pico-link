@@ -86,6 +86,22 @@ fn resolve666(ground: GroundRef<'_>, y: u32, x0: u32, x1: u32, ui: &[u16], out: 
                 }
             });
         }
+        GroundRef::Spline(field) => {
+            // The per-pixel closed form: independent of the run kernels.
+            let t = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+            for x in x0 as usize..x1 as usize {
+                let key = ui[x];
+                if !is_key(key) {
+                    continue;
+                }
+                let acc = field.acc_at(x as u32, y);
+                let [vr, vg, vb] = if key == KEY_FIELD { acc } else { keyed(acc.map(|c| c >> 13), key).map(|c| c << 13) };
+                let th = t[x % DITHER_SIDE][1];
+                out[3 * x] = (((vr + th) >> 16) & 0xFC) as u8;
+                out[3 * x + 1] = (((vg + th) >> 16) & 0xFC) as u8;
+                out[3 * x + 2] = (((vb + th) >> 16) & 0xFC) as u8;
+            }
+        }
     }
 }
 

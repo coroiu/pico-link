@@ -338,32 +338,6 @@ impl ArtField {
         Self { nodes, cols, rows, key, accent }
     }
 
-    /// An all-black field of the node grid [`Self::house`] would have on this
-    /// panel, to be filled by [`Self::set_node_row`]. Allocates once.
-    #[must_use]
-    pub(crate) fn blank(panel_w: u32, panel_h: u32, key: PaintKey, accent: Rgb8) -> Self {
-        let (cols, rows) = ((panel_w / CELL).max(1) as usize + 1, (panel_h / CELL).max(1) as usize + 1);
-        Self { nodes: vec![Node::default(); cols * rows], cols, rows, key, accent }
-    }
-
-    /// Replaces node row `ny` (cell edges at `y = 16 * ny`). Allocation-free.
-    /// Missing items leave the old node; extra items are ignored; an
-    /// out-of-range row is a no-op.
-    pub(crate) fn set_node_row(&mut self, ny: usize, row: impl Iterator<Item = Node>) {
-        let cols = self.cols;
-        if let Some(dst) = self.nodes.get_mut(ny * cols..(ny + 1) * cols) {
-            for (d, n) in dst.iter_mut().zip(row) {
-                *d = n;
-            }
-        }
-    }
-
-    /// `(cols, rows)` of the node grid.
-    #[must_use]
-    pub(crate) const fn grid(&self) -> (usize, usize) {
-        (self.cols, self.rows)
-    }
-
     #[must_use]
     pub const fn key(&self) -> PaintKey {
         self.key

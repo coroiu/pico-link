@@ -458,3 +458,69 @@ fn the_666_kernel_quantises_the_field_to_six_bits() {
         }
     }
 }
+
+/// A spline ground with random nodes (the aurora's, without the generator).
+fn spline_backdrop(w: u32, seed: u32) -> Backdrop {
+    use crate::render::paint_key::PaintKey;
+    use crate::render::spline_field::SplineField;
+    let mut f = SplineField::blank(w, H, PaintKey::of(3), HOUSE_ACCENT);
+    let (cols, rows) = f.grid();
+    let mut s = seed;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s
+    };
+    // Bright enough to use the top of the range, never above the aurora's cap.
+    for k in 0..rows {
+        f.set_node_row(k, (0..cols).map(|_| core::array::from_fn(|_| (next() % 40000) as u16)));
+    }
+    Backdrop::spline(f)
+}
+
+#[test]
+fn spline_666_kernels_equal_the_per_pixel_oracle_and_the_frozen_reference() {
+    for w in [240u32, 320] {
+        let backdrop = spline_backdrop(w, 0xC0FFEE ^ w);
+        let Ground::Spline(field) = backdrop.ground() else { unreachable!() };
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
+        // All bare (the saver's case), then every key mixed in.
+        for mixed in [false, true] {
+            let before: Vec<u16> = (0..(w * H) as usize).map(|i| if mixed { KEYS[(i / 7 + i / w as usize) % 5] } else { KEY_FIELD }).collect();
+            let mut out = vec![0u8; before.len() * 3];
+            assert_eq!(comp.compose_rows666(&before, w, 0, H, &mut out), out.len());
+            let mut want = vec![0u8; out.len()];
+            comp.compose_rows666_reference(&before, w, 0, H, &mut want);
+            assert!(out == want, "{w} mixed {mixed}: live differs from the frozen reference");
+            for (n, (&key, p)) in before.iter().zip(out.chunks_exact(3)).enumerate() {
+                let (x, y) = (n as u32 % w, n as u32 / w);
+                let t = u32::from(dither_row(y)[x as usize % DITHER_SIDE] >> 3) << 13;
+                let acc = field.acc_at(x, y);
+                let v = if key == KEY_FIELD { acc } else { keyed(acc.map(|c| c >> 13), key).map(|c| c << 13) };
+                let exp = v.map(|c| (((c + t) >> 16) & 0xFC) as u8);
+                assert_eq!(p, exp.as_slice(), "{w} {x},{y} {key:#06x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn spline_565_kernels_write_what_the_per_pixel_sampler_says() {
+    for w in [240u32, 320] {
+        let backdrop = spline_backdrop(w, 0xBEEF ^ w);
+        let ground = backdrop.ground_ref();
+        for y in 0..H {
+            let (x0, x1) = (y % 19, w - y % 23);
+            let mut row = vec![0x1234; w as usize];
+            ground.fill_row565(y, x0, x1, &mut row);
+            let mut keys = vec![KEY_FIELD; w as usize];
+            ground.resolve565(y, x0, x1, &mut keys);
+            for x in 0..w {
+                let inside = x >= x0 && x < x1;
+                assert_eq!(row[x as usize], if inside { ground.sample565(x, y, KEY_FIELD) } else { 0x1234 }, "fill {x},{y}");
+                assert_eq!(keys[x as usize], if inside { ground.sample565(x, y, KEY_FIELD) } else { KEY_FIELD }, "resolve {x},{y}");
+            }
+        }
+    }
+}
