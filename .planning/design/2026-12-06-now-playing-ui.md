@@ -305,8 +305,11 @@ composition of its own, not an empty art frame.
 `np2-np-loading-320x240.png`): keep the
 art layout and draw a SURFACE tile with a dim note glyph in the art frame. The
 layout never jumps between the art and no-art compositions within a session.
-On a track change the old art is cleared to the tile immediately: the previous
-album's art next to the new title is worse than no art.
+On a track change (amended by `2026-12-10-staged-track-change.md`, bead cd5x)
+the previous title, artist and art stay together until the new art is ready, the
+helper says there is none, or the hold times out (1.5 s without a transfer, 3 s at
+most); then all three change in one repaint. Play state and progress follow the
+new track at once. The intent is unchanged: old art never sits beside a new title.
 
 Paused: `np2-np-art-paused-240.png`, `np2-np-art-paused-320x240.png`. Muted: `np2-np-art-muted-240.png`.
 
@@ -365,9 +368,12 @@ the art area becomes a SURFACE field with a dim 80px note glyph centred in
 y0..155, and the band is drawn exactly as over art. Loading and "helper says no
 art for this track" look identical by design: no spinner (a spinner is a
 per-frame repaint for no information). When art arrives the background swaps in
-one full repaint and **no text moves.** On a track change the previous art is
-cleared to the field immediately (round-2 rule: old art next to a new title is
-worse than none).
+one full repaint and **no text moves.** On a track change (amended by
+`2026-12-10-staged-track-change.md`) the previous title, artist and art stay
+together until the new art is ready, the helper says there is none, or the hold
+times out (1.5 s without a transfer, 3 s at most); then all three change in one
+repaint. Play state and progress follow the new track at once. Round-2 intent kept:
+old art never sits beside a new title.
 
 **ALBUM ART Off** (setting): style B cannot show anything it exists for, so the
 view uses the no-art text layout of section 2.4 (`np2-np-noart-*.png`) on both

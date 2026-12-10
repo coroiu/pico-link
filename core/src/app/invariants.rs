@@ -1366,3 +1366,150 @@ mod finality {
         assert!(frames > 40 && checked > 5_000 && early > 500, "frames {frames} rows {checked} early {early}: the test proved nothing");
     }
 }
+
+// --- bead cd5x: staged track change paints nothing until the swap ---
+
+mod staged_track {
+    use super::*;
+    use crate::app::now_playing::{NowPlaying, MSG_ART_BEGIN, MSG_ART_END, MSG_HELLO, MSG_TRACK, NP_PROTO, STAGE_SOFT};
+    use crate::render::idle_view::IdleArt;
+    use alloc::vec::Vec;
+
+    fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut v = vec![NP_PROTO, kind];
+        v.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+        v.extend_from_slice(body);
+        v
+    }
+    fn text(s: &str) -> Vec<u8> {
+        let mut v = vec![u8::try_from(s.len()).unwrap()];
+        v.extend_from_slice(s.as_bytes());
+        v
+    }
+    fn track(id: u32, title: &str) -> Vec<u8> {
+        let mut b = id.to_le_bytes().to_vec();
+        b.push(1);
+        b.extend(text(title));
+        b.extend(text("Artist"));
+        msg(MSG_TRACK, &b)
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Face {
+        Cover,
+        Split,
+        HomeField,
+    }
+
+    /// An app showing track 1 ("First") with committed art, no position info
+    /// (a position bar is the one thing allowed to move while staged).
+    fn app_on(face: Face) -> App {
+        let mut app = App::new(240, 240);
+        app.set_np_art_capable(true);
+        app.set_panel_art666(false);
+        let style = if matches!(face, Face::Split) { crate::np_settings::ViewStyle::Split } else { crate::np_settings::ViewStyle::Cover };
+        app.set_now_playing_settings(NowPlayingSettings { style, ..NowPlayingSettings::default() });
+        app.set_field_ground(matches!(face, Face::HomeField));
+        if !matches!(face, Face::HomeField) {
+            app.set_idle_view(true);
+        }
+        let wanted = app.idle_art_wanted().expect("art size");
+        app.with_now_playing(|np, now| {
+            let mut hello = 7u32.to_le_bytes().to_vec();
+            hello.extend(text("Mac"));
+            np.put(&msg(MSG_HELLO, &hello), now).unwrap();
+            np.set_art_wanted(Some(wanted)).unwrap();
+            np.put(&track(1, "First"), now).unwrap();
+            commit(np, 1, 5, wanted, 1, now);
+        });
+        app
+    }
+
+    fn commit(np: &mut NowPlaying, track_id: u32, xfer: u16, wanted: crate::app::now_playing::ArtWanted, seed: u8, now: Instant) {
+        let mut b = track_id.to_le_bytes().to_vec();
+        b.extend(xfer.to_le_bytes());
+        b.extend(wanted.w.to_le_bytes());
+        b.extend(wanted.h.to_le_bytes());
+        b.push(1);
+        np.put(&msg(MSG_ART_BEGIN, &b), now).unwrap();
+        let total = usize::from(wanted.w) * usize::from(wanted.h) * 2;
+        for i in 0..total.div_ceil(2048) {
+            let n = (total - i * 2048).min(2048);
+            np.art_chunk_data(u16::try_from(i).unwrap(), &vec![seed.wrapping_add(i as u8); n]).unwrap();
+        }
+        np.put(&msg(MSG_ART_END, &xfer.to_le_bytes()), now).unwrap();
+    }
+
+    /// One frame the way the FFI does it: art offered only while core's own
+    /// `ready_art` names it. Returns (pixels, damaged?).
+    fn frame(app: &mut App, pixels: &[u8], generation: u32) -> (Vec<u16>, bool) {
+        let ready = app.model_now_playing_for_test().ready_art();
+        let (w, h) = ready.map_or((0, 0), |r| (r.w, r.h));
+        let art = ready.map(|_| IdleArt { pixels: ArtPixels::Rgb888(pixels), w, h, generation });
+        let out = app.render_with_art(art);
+        let damaged = !out.damage.rects().is_empty();
+        (out.as_raw_u16().to_vec(), damaged)
+    }
+
+    fn art565(app: &App) -> Vec<u8> {
+        let w = app.idle_art_wanted().unwrap();
+        vec![0x5A; usize::from(w.w) * usize::from(w.h) * 3]
+    }
+
+    #[test]
+    fn staged_track_change_repaints_nothing_but_progress() {
+        for face in [Face::Cover, Face::Split, Face::HomeField] {
+            let mut app = app_on(face);
+            let px = art565(&app);
+            app.tick(1_000_000);
+            let (before, _) = frame(&mut app, &px, 1);
+            let (settled, damaged) = frame(&mut app, &px, 1);
+            assert!(!damaged && settled == before, "{face:?}: baseline not stable");
+            app.with_now_playing(|np, now| {
+                np.put(&track(2, "Second"), now).unwrap();
+                assert!(np.is_staged());
+            });
+            let (after, damaged) = frame(&mut app, &px, 1);
+            assert!(!damaged, "{face:?}: entering the window repainted");
+            assert!(after == before, "{face:?}: pixels moved while staged");
+        }
+    }
+
+    #[test]
+    fn staged_swap_is_one_repaint() {
+        for face in [Face::Cover, Face::Split, Face::HomeField] {
+            let mut app = app_on(face);
+            let px = art565(&app);
+            app.tick(1_000_000);
+            let (before, _) = frame(&mut app, &px, 1);
+            app.with_now_playing(|np, now| np.put(&track(2, "Second"), now).unwrap());
+            frame(&mut app, &px, 1);
+            // the new art commits: title, artist and art change in one frame
+            let wanted = app.idle_art_wanted().unwrap();
+            app.with_now_playing(|np, now| commit(np, 2, 6, wanted, 9, now));
+            let px2: Vec<u8> = (0..px.len()).map(|i| (i * 7) as u8).collect();
+            let (after, damaged) = frame(&mut app, &px2, 2);
+            assert!(damaged && after != before, "{face:?}: the swap painted nothing");
+            let (again, damaged) = frame(&mut app, &px2, 2);
+            assert!(!damaged && again == after, "{face:?}: a second repaint followed the swap");
+        }
+    }
+
+    #[test]
+    fn timeout_swap_repaints_once_and_never_blanks_the_old_frame() {
+        let mut app = app_on(Face::Cover);
+        let px = art565(&app);
+        app.tick(1_000_000);
+        let (before, _) = frame(&mut app, &px, 1);
+        app.with_now_playing(|np, now| np.put(&track(2, "Second"), now).unwrap());
+        let (held, damaged) = frame(&mut app, &px, 1);
+        assert!(!damaged && held == before);
+        app.tick(1_000_000 + u64::try_from(STAGE_SOFT.as_micros()).unwrap());
+        app.with_now_playing(|np, now| {
+            np.touch(now);
+            np.tick(now);
+        });
+        let (after, damaged) = frame(&mut app, &px, 1);
+        assert!(damaged && after != before);
+    }
+}

@@ -4988,7 +4988,8 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
 ///
 /// `ui` null or live. `ptr` must stay valid and unwritten until the next
 /// `pl_ui_np_art_committed` or until core drops the art (any `AbortRx`/clear
-/// action, track change, [`pl_ui_np_set_art_wanted`] change).
+/// action, the end of a track change's hold (the previous title+art are kept
+/// together until then, bead cd5x), [`pl_ui_np_set_art_wanted`] change).
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize, format: u8) -> bool {
     if ui.is_null() {
@@ -9305,6 +9306,50 @@ mod tests {
             assert!((*ui).np_art_view().is_none(), "core dropped the ready art; the view must not survive");
             tick_in_view(ui, 3);
             assert_eq!(tile_pixel(ui), field, "stale pointer must not be drawn after a track change");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// bead cd5x: a TRACK change with art to follow holds the previous
+    /// title+art pair: the borrowed view stays valid and drawn until the new
+    /// art commits or the hold times out, then both go in the same tick.
+    #[test]
+    fn staged_track_keeps_the_art_view() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX);
+            let title_before = (*ui).np.lines().0.map(alloc::string::String::from);
+
+            // TRACK 2, art follows: staged; art view, pixels and title stay.
+            let mut b = np_fx("put-track.bin");
+            b[4..8].copy_from_slice(&2u32.to_le_bytes());
+            b[8] = 1;
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a), 0);
+            assert!((*ui).np.is_staged());
+            assert_eq!(((*ui).np.track_id(), (*ui).np.incoming_track_id()), (Some(1), Some(2)));
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2), "the old art is still drawn");
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 2 * SEC + 100_000);
+            (*ui).app.set_idle_view(true);
+            assert_eq!(tile_pixel(ui), ART_PX, "old art still on the glass while staged");
+            assert_eq!((*ui).np.lines().0.map(alloc::string::String::from), title_before);
+
+            // No receive opens: the soft timeout drops title and art together.
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 2 * SEC + 100_000 + 1_500_000);
+            (*ui).app.set_idle_view(true);
+            assert!(!(*ui).np.is_staged());
+            assert_eq!((*ui).np.track_id(), Some(2));
+            assert!((*ui).np_art_view().is_none(), "art goes with the title");
+            assert_ne!(tile_pixel(ui), ART_PX);
             pl_ui_destroy(ui);
         }
     }
