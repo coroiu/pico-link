@@ -2093,11 +2093,11 @@ mod tests {
         // Drives the real Settings picker through ordinary input, end to
         // end: Y to Home's menu face, Down to Settings, Select opens
         // it (landing on row 0, "BUFFER" -- bead `pico-link-8pp1.2` S4),
-        // Down three times to row 3 ("IDLE SCREEN", below "LDAC MIN" and
-        // "BRIGHTNESS"), Select opens the ScreensaverMode
-        // picker, Select picks its first option -- proving `Runner::step`
-        // actually persists a real user pick, not just a hand-built
-        // `DisplaySettings` value.
+        // Down three times to the Screensaver row, Select opens the
+        // Screensaver page, Select opens the Type picker (focused on the
+        // checked default, Black), Down twice (Black -> Dim -> Aurora),
+        // Select picks Aurora -- proving `Runner::step` persists a real,
+        // CHANGED user pick, not just a hand-built `DisplaySettings` value.
         let RecordingSetup { mut platform, storage_sets, .. } = recording_platform(vec![
             vec![NavIntent::ShortcutY],
             vec![NavIntent::Down],
@@ -2108,6 +2108,8 @@ mod tests {
             vec![NavIntent::Down],
             vec![NavIntent::Select],
             vec![NavIntent::Select],
+            vec![NavIntent::Down],
+            vec![NavIntent::Down],
             vec![NavIntent::Select],
             Vec::new(),
         ]);
@@ -2116,12 +2118,13 @@ mod tests {
         let mut iterations = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), None, None, || {
             iterations += 1;
-            iterations <= 10
+            iterations <= 12
         });
 
         let sets = storage_sets.borrow();
         assert_eq!(sets.len(), 1, "exactly one save, for the one pick made");
         assert_eq!(sets[0].0, crate::power::DisplaySettings::STORAGE_KEY);
+        assert_eq!(sets[0].1[0], crate::power::ScreensaverMode::Aurora.to_wire(), "the saved payload is the picked Aurora, not the default");
     }
 
     #[test]
