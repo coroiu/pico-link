@@ -96,6 +96,13 @@ impl App {
         self.model.borrow().volume.is_some_and(|volume| volume.muted || volume.level == 0)
     }
 
+    /// The A2DP link is up (the Home hero's connected predicate), the input
+    /// to the screensaver's Aurora scope. Not "audio is streaming".
+    #[must_use]
+    pub fn headphones_connected(&self) -> bool {
+        self.model.borrow().link_state == crate::app::LinkState::Connected
+    }
+
     /// `true` while the idle now-playing view owns the panel.
     #[must_use]
     pub fn idle_view_active(&self) -> bool {
