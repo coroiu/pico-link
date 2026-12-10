@@ -879,8 +879,17 @@ if(PL_CHASE_AUDIT)
 endif()
 # ju78 J3: buffered-frame delivery for compose-bound full repaints (art swap):
 # compose into PSRAM invisibly, then wipe the panel from PSRAM at wire speed.
-# OFF is identical to a build without it. Design 2026-12-10-buffered-frame.md.
-option(PL_BUFFERED_FRAME "Buffered frame delivery for art swaps (pico-link-ju78; needs PSRAM)" OFF)
+# Design 2026-12-10-buffered-frame.md. pico-link-pq40: ON is a compiled-in
+# capability only; the runtime toggle (Settings > Debug > Buffered frame) is
+# RAM-only and defaults Off, so default behaviour streams as before. The
+# default is ON unless PL_CORE1_COMPOSE/PL_CHASE own the strips; explicit
+# -DPL_BUFFERED_FRAME=ON with either is still a FATAL_ERROR.
+if(PL_CORE1_COMPOSE OR PL_CHASE)
+    set(_pl_bf_default OFF)
+else()
+    set(_pl_bf_default ON)
+endif()
+option(PL_BUFFERED_FRAME "Buffered frame delivery for art swaps (pico-link-ju78; needs PSRAM)" ${_pl_bf_default})
 if(PL_BUFFERED_FRAME)
     if(PL_CORE1_COMPOSE OR PL_CHASE)
         message(FATAL_ERROR "PL_BUFFERED_FRAME=ON is incompatible with PL_CORE1_COMPOSE/PL_CHASE (they own the strips)")

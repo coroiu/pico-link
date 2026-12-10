@@ -983,6 +983,40 @@ pub unsafe extern "C" fn pl_ui_idle_status(ui: *const PlUi) -> u32 {
     pack_idle_status(ui.idle.in_view(), ui.idle.display_power(), ui.np.helper_present(now), ui.app.idle_view_playback(now))
 }
 
+/// Bead `pico-link-pq40`: whether the Debug page's RAM-only "Buffered frame"
+/// toggle is On. False on a null `ui` or until C declares the capability.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_buffered(ui: *const PlUi) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract above.
+    let ui = &*ui;
+    ui.app.debug_buffered()
+}
+
+/// Bead `pico-link-pq40`: C declares (once, at init) that buffered-frame
+/// delivery is compiled in, enabling the Debug row. No-op on null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed, with no other access in progress.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_debug_buffered_available(ui: *mut PlUi, available: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    ui.app.set_debug_buffered_available(available);
+}
+
 /// Whether [`pl_ui_render_ex`] would currently draw something different from
 /// the last time it was called -- `pico_link_core::app::App::dirty()`
 /// exposed across the seam (pico-link-vxc). **A level, not an edge**, read

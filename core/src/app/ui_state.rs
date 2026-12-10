@@ -154,6 +154,11 @@ pub struct DisplaySettingsState {
     /// and save latch, no apply latch (`pl_ui_tick` re-reads it every frame).
     pub(crate) brightness: crate::power::ScreenBrightness,
     pub(in crate::app) brightness_save_pending: bool,
+    /// Bead `pico-link-pq40`: RAM-only Debug toggles. Never saved, never on
+    /// the wire; reset on boot. `available` is set by C at init when the
+    /// firmware was built with the capability.
+    pub(crate) debug_buffered: bool,
+    pub(crate) debug_buffered_available: bool,
 }
 
 /// Bead pico-link-8pp1.4 (S3). The same `Rc<RefCell<_>>` mailbox shape as

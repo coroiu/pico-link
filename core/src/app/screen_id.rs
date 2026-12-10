@@ -40,6 +40,8 @@ pub enum ScreenId {
     /// The NOW PLAYING sub-page opened from a Settings row (bead
     /// `pico-link-24wp.23`) -- a singleton, no payload.
     SettingsNowPlaying,
+    /// The RAM-only DEBUG sub-page (bead `pico-link-pq40`) -- a singleton.
+    SettingsDebug,
     /// The DSP effects list -- a singleton, no payload, reached only from
     /// Home's menu-face "Effects" row. Bead `pico-link-ryw.12.4`: this id
     /// is what lets `App::import_preset` tell whether the effects list is

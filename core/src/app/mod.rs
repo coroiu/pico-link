@@ -620,6 +620,24 @@ impl App {
         }
     }
 
+    /// Bead `pico-link-pq40`: whether the RAM-only Debug "Buffered frame"
+    /// toggle is on. Always false unless [`Self::set_debug_buffered_available`].
+    #[must_use]
+    pub fn debug_buffered(&self) -> bool {
+        let s = self.display_settings.borrow();
+        s.debug_buffered_available && s.debug_buffered
+    }
+
+    /// Declares that the firmware can buffer frames (compiled in); until
+    /// then the Debug row is inert and reads `n/a`.
+    pub fn set_debug_buffered_available(&mut self, available: bool) {
+        let mut s = self.display_settings.borrow_mut();
+        s.debug_buffered_available = available;
+        if !available {
+            s.debug_buffered = false;
+        }
+    }
+
     /// The saved global screen brightness (bead `pico-link-3eic`).
     #[must_use]
     pub fn screen_brightness(&self) -> ScreenBrightness {
