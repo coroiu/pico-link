@@ -31,6 +31,7 @@
 typedef enum {
     PL_PSRAM_ART0 = 0,  // art buffer A, 320 x 240 x 3 = 230,400 B
     PL_PSRAM_ART1,      // art buffer B, same
+    PL_PSRAM_FRAME666,  // buffered-frame wire bytes (ju78), 320 x 240 x 3 = 230,400 B
     PL_PSRAM_REGION_COUNT
 } pl_psram_region_t;
 
@@ -38,6 +39,8 @@ typedef enum {
 #define PL_PSRAM_ART0_SIZE 230400u
 #define PL_PSRAM_ART1_OFFSET 0x038400u
 #define PL_PSRAM_ART1_SIZE 230400u
+#define PL_PSRAM_FRAME666_OFFSET 0x070800u // end of ART1
+#define PL_PSRAM_FRAME666_SIZE 230400u
 
 typedef struct {
     bool ok;             // init succeeded and smoke test passed

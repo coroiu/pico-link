@@ -19,6 +19,7 @@
 #include "pico/stdlib.h"
 
 #include "psram.h"
+#include "st7789.h"
 #include "usb_pump.h"
 #include "watchdog_sup.h"
 #include "hardware/watchdog.h"
@@ -194,6 +195,8 @@ static uint32_t dma_in(const uint8_t *src) { // PSRAM -> SRAM scratch, 32-bit DM
     return us;
 }
 
+static void run_frame_bench(void);
+
 static void run_bench(void) {
     uint8_t *u = pl_psram_region(PL_PSRAM_ART0); // uncached
     // Cached alias of the same bytes: 0x11000000 + offset (uncached is 0x15000000).
@@ -219,6 +222,60 @@ static void run_bench(void) {
     for (int i = 0; i < RUNS; i++) t[i] = copy_out(u);
     report("(d) memcpy SRAM->uncached PSRAM", COPY_BYTES, t, RUNS);
     pl_log("psram bench (e) XIP stream FIFO: not implemented in this hook\r\n");
+    run_frame_bench();
+}
+
+// ---- ju78 J1: buffered-frame store + stream --------------------------------
+// (f) strip-store: 30 x one real strip (ST7789_STRIP666_BYTES) memcpy SRAM ->
+// FRAME666, as phase A would. (g) frame-stream: st7789_blit_rows666 over the
+// whole panel with a fill that memcpys FRAME666 -> strip, as phase B would.
+// Real SPI, works with no panel. Draws garbage on a fitted panel.
+#define FRAME_BYTES ((uint32_t)ST7789_WIDTH * ST7789_HEIGHT * 3u)
+_Static_assert(FRAME_BYTES <= PL_PSRAM_FRAME666_SIZE, "frame exceeds FRAME666");
+static uint8_t s_store_strip[ST7789_STRIP666_BYTES] __attribute__((aligned(4)));
+static uint32_t s_fill_us;
+static uint32_t s_fill_n;
+
+static size_t frame_fill(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    const size_t n = (size_t)rows * ST7789_WIDTH * 3u;
+    if (n > cap) return 0;
+    uint32_t t = time_us_32();
+    memcpy(out, (const uint8_t *)ctx + (size_t)y * ST7789_WIDTH * 3u, n);
+    s_fill_us += time_us_32() - t;
+    s_fill_n++;
+    return n;
+}
+
+static void run_frame_bench(void) {
+    uint8_t *frame = pl_psram_region(PL_PSRAM_FRAME666);
+    uint32_t t[RUNS], fills[RUNS], strips = ST7789_HEIGHT / ST7789_STRIP666_ROWS;
+    for (uint32_t i = 0; i < sizeof s_store_strip; i++) s_store_strip[i] = (uint8_t)(i * 7u);
+    for (int r = 0; r < RUNS; r++) {
+        feed();
+        uint64_t t0 = time_us_64();
+        for (uint32_t s = 0; s < strips; s++) memcpy(frame + s * ST7789_STRIP666_BYTES, s_store_strip, ST7789_STRIP666_BYTES);
+        t[r] = (uint32_t)(time_us_64() - t0);
+    }
+    pl_log("psram bench (f) strip-store: %lu strips x %lu B = %lu B\r\n", (unsigned long)strips,
+           (unsigned long)ST7789_STRIP666_BYTES, (unsigned long)(strips * ST7789_STRIP666_BYTES));
+    report("(f) strip-store SRAM->FRAME666", strips * ST7789_STRIP666_BYTES, t, RUNS);
+    int bad = 0;
+    for (uint32_t s = 0; s < strips && !bad; s++)
+        bad = memcmp(frame + s * ST7789_STRIP666_BYTES, s_store_strip, ST7789_STRIP666_BYTES) != 0;
+    for (int r = 0; r < RUNS; r++) {
+        feed();
+        st7789_blit666_stats_t st;
+        s_fill_us = 0;
+        s_fill_n = 0;
+        bool ok = st7789_blit_rows666(0, ST7789_HEIGHT, frame_fill, frame, &st);
+        t[r] = st.total_us;
+        fills[r] = s_fill_us;
+        if (!ok || s_fill_n != strips) bad |= 2;
+    }
+    report("(g) frame-stream total (blit_rows666)", strips * ST7789_STRIP666_BYTES, t, RUNS);
+    report("(g) frame-stream fill sum (PSRAM->strip memcpy)", strips * ST7789_STRIP666_BYTES, fills, RUNS);
+    pl_log("psram bench (f/g) verify: %s (store readback + all %lu strips filled; 0 strips means it never ran)\r\n",
+           bad ? "FAIL" : "ok", (unsigned long)s_fill_n);
 }
 
 // ---- T4 load arm -----------------------------------------------------------
