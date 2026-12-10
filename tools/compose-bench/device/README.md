@@ -44,7 +44,7 @@ on USB (it stops otherwise). It uses `flash.sh` (remote BOOTSEL). One agent on t
   python3 tools/compose-bench/device/scene_cycle.py                       # Ctrl-C to stop
   python3 tools/compose-bench/device/scene_cycle.py --tour "Y;DOWN,SELECT;BACK,BACK"
   ```
-  The menu order is not assumed: watch one pass on the panel and adjust `--items`/`--tour`.
+  Menu measured on the panel: Headphones, Effects, Settings; cursor opens on Effects; UP/DOWN clamp (no wrap); default tour accounts for that.
   It claims CDC-Data iface 3 (do not run with cdc_reader/cdc_sender).
 
 ## Filming
