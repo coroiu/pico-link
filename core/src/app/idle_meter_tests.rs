@@ -81,9 +81,9 @@ fn raw(c: Rgb565) -> u16 {
 
 /// Cover's meter rows and the first segment's column.
 const TOP: usize = 165;
-/// Edge to edge at 320: pitch 10 from x = 1 (see `meter::full_width`).
-const X: usize = 1;
-const PITCH: usize = 10;
+/// Cover's meter spans its progress track at 320: x 16, 288 wide.
+const X: usize = 16;
+const SPAN: u32 = 288;
 
 fn green(v: u16) -> u16 {
     (v >> 5) & 0x3F
@@ -137,7 +137,7 @@ fn a_live_meter_repaints_only_its_nine_rows_and_only_when_a_segment_moves() {
     app.tick(2 * MS);
     levels(&mut app, 255);
     assert_eq!(rows(render(&mut app, &px)), (165, 9));
-    let cap = app.framebuffer_raw()[TOP * W + X + 30 * PITCH];
+    let cap = app.framebuffer_raw()[TOP * W + X + crate::render::meter::segment_span(30, SPAN).0 as usize];
     assert!(cap >> 11 >= 28 && green(cap) < 32, "clip cap is red: {cap:#06x}");
     assert!(lit(app.framebuffer_raw()[(TOP + 6) * W + X]), "R rule");
 
@@ -267,8 +267,8 @@ fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
 fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
     let px = art_px();
     for (w, side, top) in SPLIT_FACES {
-        let (x, pitch) = crate::render::meter::full_width(w);
-        let (x, pitch) = (x as usize, pitch as usize);
+        // Split's track: x 14, 28 px in from the right.
+        let (x, span) = (14usize, w - 28);
         for art666 in [false, true] {
             let width = w as usize;
             let mut app = view_on(w, ViewStyle::Split, true, 2);
@@ -281,7 +281,7 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             assert!(lit(at(&app, x, top + 6)), "{w}: R rule");
             // Outside the segments is the field: keyed for an 18-bit panel,
             // composed into the framebuffer otherwise.
-            for (px_x, px_y) in [(x - 1, top), (x + 32 * pitch - 2, top), (x, top + 4)] {
+            for (px_x, px_y) in [(x - 1, top), (x + span as usize, top), (x, top + 4)] {
                 assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
                 assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the screen-wide meter");
             }

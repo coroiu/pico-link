@@ -247,7 +247,7 @@ fn split_ink_below_the_bar_keeps_its_margins() {
                     continue;
                 }
                 // The meter alone runs edge to edge.
-                let inset = if band.contains(&y) { crate::render::meter::full_width(w).0 as usize } else { 8 };
+                let inset = if band.contains(&y) { 14 } else { 8 };
                 assert!(p == bg || ((28..234).contains(&y) && (inset..width - inset).contains(&x)), "{w} {meter}: ink at {x},{y}");
             }
         }

@@ -34,7 +34,7 @@ use super::backdrop::{Lift, Rgb8};
 use super::canvas::Canvas;
 use super::idle_bar::IDLE_BAR_ROWS;
 use super::idle_view::{IdleArt, IdleLayout, IdleViewContent, LevelMeter};
-use super::meter::{self, draw_meter_full};
+use super::meter::{self, draw_meter_spanning};
 use super::paint::Paint;
 use super::text::{face, Anchor, Icon, Role};
 use super::theme::ink;
@@ -105,8 +105,8 @@ pub(crate) enum TextBlock {
 pub(crate) struct SplitGeometry {
     /// The art rect.
     pub tile: Rectangle,
-    /// The meter's segments, under the tile: Home's geometry, so as wide as
-    /// the screen.
+    /// The meter's segments, under the tile: exactly the progress bar's
+    /// track wide.
     pub meter: Rectangle,
     pub text: TextBlock,
     /// The wide face's chip, or the narrow face's codec column; `None` under
@@ -128,8 +128,7 @@ impl SplitGeometry {
         let x = if !wide && bar { (w.saturating_sub(side) / 2) as i32 } else { X };
         let tile = Rectangle::new(Point::new(x, top), Size::new(side, side));
         let bottom = top + side as i32;
-        let (meter_x, pitch) = meter::full_width(w);
-        let meter = Rectangle::new(Point::new(meter_x, bottom + METER_GAP), Size::new(pitch * meter::SEGMENTS.unsigned_abs(), meter::HEIGHT));
+        let meter = Rectangle::new(Point::new(X, bottom + METER_GAP), Size::new(track_width(w, X), meter::HEIGHT));
         let beside = x + side as i32;
         let (text, codec) = if wide {
             let column = beside + 16;
@@ -141,6 +140,12 @@ impl SplitGeometry {
         };
         Self { tile, meter, text, codec: (!bar).then_some(codec) }
     }
+}
+
+/// The progress track's width for a left edge `x` (symmetric); the album
+/// views' meters span the same extent.
+fn track_width(w: u32, x: i32) -> u32 {
+    w.saturating_sub(2 * x as u32)
 }
 
 fn row_band(w: u32, y: i32, rows: u32) -> Rectangle {
@@ -235,7 +240,7 @@ impl IdleViewContent {
             _ if self.progress_has_times(w) => (X, BAR_Y),
             _ => (X, NARROW_BAR_Y),
         };
-        Rectangle::new(Point::new(x, y), Size::new(w.saturating_sub(2 * x as u32), BAR_HEIGHT))
+        Rectangle::new(Point::new(x, y), Size::new(track_width(w, x), BAR_HEIGHT))
     }
 
     /// The rows a progress tick repaints.
@@ -276,7 +281,8 @@ impl IdleViewContent {
         }
         let budget = w.saturating_sub(2 * COVER_X as u32);
         if let LevelMeter::Live(rows) = self.meter {
-            draw_meter_full(c, COVER_METER_Y, w, rows);
+            let track = self.progress_track(w);
+            draw_meter_spanning(c, track.top_left.x, COVER_METER_Y, track.size.width, rows);
         }
         line(c, Role::Title, &self.title, Point::new(COVER_X, COVER_TITLE_Y), Anchor::LeftBaseline, budget, ink::PRIMARY);
         let mut artist_budget = budget;
@@ -301,7 +307,8 @@ impl IdleViewContent {
             draw_note(c, g.tile.top_left + Point::new(inset, inset));
         }
         if let LevelMeter::Live(rows) = self.meter {
-            draw_meter_full(c, g.meter.top_left.y, w, rows);
+            let track = self.progress_track(w);
+            draw_meter_spanning(c, track.top_left.x, g.meter.top_left.y, track.size.width, rows);
         }
         match g.text {
             TextBlock::Column { x } => {
