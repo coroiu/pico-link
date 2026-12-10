@@ -48,7 +48,7 @@ const SEED_FIELD: u64 = 78;
 const SEED_HOUSE: u64 = 79;
 
 /// A colour on the 8-bit scale with 8 fraction bits.
-type Node = [u16; 3];
+pub(crate) type Node = [u16; 3];
 
 /// sRGB (8-bit) to linear light (`0..=65535`).
 #[rustfmt::skip]
@@ -87,7 +87,7 @@ fn linear(v: u32) -> u32 {
 }
 
 /// Linear luminance (`0..=65535`) of a colour scaled by `k / 65536`.
-fn luminance(node: Node, k: u32) -> u32 {
+pub(crate) fn luminance(node: Node, k: u32) -> u32 {
     let [r, g, b] = node.map(|c| linear((u32::from(c) * k) >> 16));
     (2126 * r + 7152 * g + 722 * b) / 10_000
 }
@@ -336,6 +336,32 @@ impl ArtField {
         cap(&mut nodes, l_max);
 
         Self { nodes, cols, rows, key, accent }
+    }
+
+    /// An all-black field of the node grid [`Self::house`] would have on this
+    /// panel, to be filled by [`Self::set_node_row`]. Allocates once.
+    #[must_use]
+    pub(crate) fn blank(panel_w: u32, panel_h: u32, key: PaintKey, accent: Rgb8) -> Self {
+        let (cols, rows) = ((panel_w / CELL).max(1) as usize + 1, (panel_h / CELL).max(1) as usize + 1);
+        Self { nodes: vec![Node::default(); cols * rows], cols, rows, key, accent }
+    }
+
+    /// Replaces node row `ny` (cell edges at `y = 16 * ny`). Allocation-free.
+    /// Missing items leave the old node; extra items are ignored; an
+    /// out-of-range row is a no-op.
+    pub(crate) fn set_node_row(&mut self, ny: usize, row: impl Iterator<Item = Node>) {
+        let cols = self.cols;
+        if let Some(dst) = self.nodes.get_mut(ny * cols..(ny + 1) * cols) {
+            for (d, n) in dst.iter_mut().zip(row) {
+                *d = n;
+            }
+        }
+    }
+
+    /// `(cols, rows)` of the node grid.
+    #[must_use]
+    pub(crate) const fn grid(&self) -> (usize, usize) {
+        (self.cols, self.rows)
     }
 
     #[must_use]
