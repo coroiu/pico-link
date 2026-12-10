@@ -325,12 +325,6 @@ fn muted_cover_shows_the_warning_label_by_the_artist() {
     assert!(!rows.is_empty() && rows.iter().all(|y| (200..220).contains(y)), "{rows:?}");
 }
 
-/// First and last lit column of a full-scale meter row at `y`.
-fn lit_span(fb: &[u16], w: u32, y: i32) -> (i32, i32) {
-    let lit: Vec<u32> = (0..w).filter(|&x| fb[(y as u32 * w + x) as usize] != raw(theme::BACKGROUND)).collect();
-    (*lit.first().unwrap() as i32, *lit.last().unwrap() as i32)
-}
-
 /// Every lit run of a full-scale meter row at `y`, as `(first x, last x)`.
 fn lit_runs(fb: &[u16], w: u32, y: i32) -> Vec<(i32, i32)> {
     let bg = raw(theme::BACKGROUND);
