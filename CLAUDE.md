@@ -603,20 +603,35 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-12-10.** `main` is past tag `v0.11.0` (helper `helper-v0.2.2`), pushed.
-Design docs of record are indexed in `.planning/design/INDEX.md`; history is in
-`.planning/progress.md`.
+**2026-12-10.** `main` is at tag `v0.13.2` (v0.13.0/.1/.2 released 2026-12-10; helper
+`helper-v0.2.2` unchanged). Design docs of record are indexed in
+`.planning/design/INDEX.md`; history is in `.planning/progress.md`.
 
-**Since v0.11.0 (unreleased, merged to main, device-measured on the panel-less
-sacrificial custom board only; nothing proven on a panel yet):**
+**Display/render work in v0.12-v0.13 (device-measured on the custom board with a panel;
+the Pimoroni 565 board has not been re-flashed since the `compose_keys565` staging changes):**
 - Compose B2' (bare-run kernel): compose 34 -> 24-25 ms on list scenes (wire floor).
 - Render N2 (run-based Lift/Surface fill on the 666 Keys path): render -4.7..-5.5 ms on
   menu/Settings/Headphones, focus move 10.9 -> 6.55 ms. Home -1.5 ms.
 - Wake from a dimmed panel no longer forces a full repaint (N3).
 - Volume toast T1-T5, T7 (24-row strip, slide, album views, knob in place, amber mute).
 - Field web rollout R0-R7 and web Home aligned with the board Home.
-- Behind default-OFF knobs (OFF builds identical to main): `PL_SPI_MODE3` (blit -3.7..-4.0 ms,
-  NOT panel-proven: needs Pimoroni+Waveshare webcam proof, bead dv01), `PL_CORE1_COMPOSE`
+- `PL_SPI_MODE3` is now default ON (CMake option; panel-proven on Pimoroni+Waveshare
+  2026-12-10, blit 13.54 -> 12.39 ms; bead dv01 closed).
+- Art-swap speed-ups: Home render+compose ~176 -> ~96 ms; Cover compose 52 -> 42.5 ms
+  after the lift-scan fuse. Open: `nrhx` (buffering for Home art swaps).
+- `PL_BUFFERED_FRAME`: default-ON compiled capability with a runtime toggle, Settings >
+  Debug > Buffered frame (default Off, not persisted; design
+  `.planning/design/2026-12-10-buffered-frame.md`). Cover wipe 52.6 -> 24.9 ms when on;
+  core busy 118 -> 151 ms; LDAC under it untested (needs the antenna board).
+- Memory: SRAM effectively full (~520 KB; `s_ui_heap` 235 KB). PSRAM 8 MB is uncached at
+  ~25 MB/s; cached-alias/DMA art staging refuted (bead `yqlk`).
+- Aurora screensaver epic `sube` (design `.planning/design/2026-12-10-aurora-screensaver.md`):
+  Settings > Screensaver page (Type Black/Dim/Aurora, Starts after 30 s..30 min,
+  Brightness Auto/10-100 with Aurora Auto 30%, Show aurora Always/Disconnected/Connected),
+  persisted as `PL:S:0` + `PL:S:9`, backup key 6. B-spline field (16 px x 8 px nodes);
+  aurora step blit 4.80 ms p50 on device; default type Black. Open: `sube.10` (LDAC under
+  aurora needs the antenna board; banding by eye on the panel), `6oqa` (spline test gap).
+- Behind default-OFF knobs (OFF builds identical to main): `PL_CORE1_COMPOSE`
   (naq0), `PL_CHASE` (0t5h). Chase enable blockers: bead 653u, real LDAC on the antenna
   board, u7eg. Unmerged branches kept: `bd-pico-link-y8tf` (F4a, missed 33 ms),
   `bd-pico-link-92pw` (B1 lift kernel, stopped by rule), `bd-pico-link-iu5o` (sysclk
@@ -632,8 +647,8 @@ sacrificial custom board only; nothing proven on a panel yet):**
   - Hardware-verified: boot, USB audio, 8 MB PSRAM, encoder, A/B/X/Y,
     Bluetooth pair + persist + auto-reconnect, LDAC 990 at 3 Mbaud, ESP32
     controller write from the web companion.
-  - **Display is still unverified on hardware: no panel fitted yet.** Field
-    redesign proof on the custom board with a screen is pending (`isko.21`).
+  - Display hardware-verified: the custom board now has a 320x240 ST7789V panel (666
+    art path), checked incl. by webcam. Field redesign proof (`isko.21`) is partial/pending.
   - 75 MHz flash (`PL_FLASH_FAST_XIP`) is now default ON for all boards; the
     custom board has a boot2 knob safe mode (hold the knob at power-up).
   - ESP32 runs the `pl-ctrl 1.1.0 b3000000 sco1` controller image (3 Mbaud,
@@ -657,7 +672,7 @@ sacrificial custom board only; nothing proven on a panel yet):**
 - Backup/restore epic `vu67` S1-S7, hardware-proven on the custom board only.
 
 **Open**
-- `isko.21` Field hardware proof (needs a panel); `vu67.9` Pimoroni -> custom
+- `isko.21` Field hardware proof (partial; panel now fitted); `vu67.9` Pimoroni -> custom
   migration acceptance (both boards + Andreas).
 - `hzhp` single guided Update wizard; `zj1c` whole-package follow-ups
   (`zj1c.23` ESP-5b GET_INFO ESP fields); `e4dy` persist collision guard for
