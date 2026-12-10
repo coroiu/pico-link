@@ -52,6 +52,10 @@ image = { version = "0.25.6", default-features = false, features = ["png"] }
 # refresh-rate investigation concludes.
 frame-timing = []
 
+# Debug-only per-sub-phase timers of an art-swap frame (bead pico-link-0f36).
+# Off: every `prof!` expands to nothing and the code is unchanged.
+art-profile = []
+
 # The frozen pre-single-pass 666 compositor, kept as a test oracle (bead
 # pico-link-737a; design 2026-12-10-compose-speed.md 2.4). Never in firmware.
 compose-oracle = []

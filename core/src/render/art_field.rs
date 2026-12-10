@@ -125,6 +125,7 @@ struct SatBin {
 /// Mean colour of each of the 10x10 blocks of a `w`x`h` image, filling the
 /// accent's saturation histogram in the same pass.
 fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize, hist: &mut [SatBin]) -> Vec<Node> {
+    prof!(BlockMeans);
     let edge = |i: usize, len: usize| i * len / BLOCKS;
     let mut means = vec![Node::default(); BLOCKS * BLOCKS];
     for (i, mean) in means.iter_mut().enumerate() {

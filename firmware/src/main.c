@@ -173,6 +173,14 @@ static uint32_t s_m_crc, s_m_ref_crc, s_m_wake_us;
 static uint32_t s_a_jobs, s_a_mism, s_a_first_mism_y;
 #endif
 static bool s_m_bench_frame; // true only while an RBENCH frame is being rendered
+#ifdef PL_ART_PROFILE
+// Bead pico-link-0f36: sub-phase timers inside core (see core/src/prof.rs).
+extern void pl_prof_install(uint32_t (*clock_us)(void));
+extern size_t pl_prof_take(uint32_t *out, size_t cap);
+static uint32_t pl_prof_clock_us(void) {
+    return time_us_32();
+}
+#endif
 #endif
 
 static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, uint16_t y, uint16_t h) {
@@ -1142,6 +1150,17 @@ int main(void) {
             s_m_c666_us = 0;
             s_m_b666_us = 0;
             s_m_rows666 = 0;
+#ifdef PL_ART_PROFILE
+            {
+                static bool s_prof_up;
+                uint32_t discard[8];
+                if (!s_prof_up) {
+                    pl_prof_install(pl_prof_clock_us);
+                    s_prof_up = true;
+                }
+                (void)pl_prof_take(discard, 8); // drop whatever ran between frames
+            }
+#endif
 #ifdef PL_BLIT_CRC
             s_m_crc = 0;
             s_m_ref_crc = 0;
@@ -1289,6 +1308,25 @@ int main(void) {
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+#ifdef PL_ART_PROFILE
+                {
+                    // Only frames that rebuilt the cover (a fresh art commit).
+                    // ub = update_backdrop, cov = cover (field), bm = block_means
+                    // inside cov, th = thumbnail, draw = render minus ub, k = keys_to_art666
+                    // summed, st = the PSRAM bulk copies inside k, pk = k - st (pack/dither),
+                    // ex = expand666 over the art rect summed. k/st/ex are compose-side.
+                    uint32_t p[8] = {0};
+                    (void)pl_prof_take(p, 8);
+                    if (p[1] != 0) {
+                        const uint32_t r_us = (uint32_t)(render_end_us - render_start_us);
+                        pl_log("ab: n=%lu r=%lu ub=%lu cov=%lu bm=%lu th=%lu draw=%lu k=%lu st=%lu pk=%lu ex=%lu c666=%lu\r\n",
+                               (unsigned long)s_m_seq, (unsigned long)r_us, (unsigned long)p[0], (unsigned long)p[1],
+                               (unsigned long)p[2], (unsigned long)p[3], (unsigned long)(r_us - p[0]), (unsigned long)p[4],
+                               (unsigned long)p[5], (unsigned long)(p[4] - p[5]), (unsigned long)p[6],
+                               (unsigned long)s_m_c666_us);
+                    }
+                }
+#endif
 #ifdef PL_CHASE_AUDIT
                 {
                     st7789_chase_audit_t au;

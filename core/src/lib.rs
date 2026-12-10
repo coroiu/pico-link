@@ -53,6 +53,8 @@
 
 extern crate alloc;
 
+#[macro_use]
+pub mod prof;
 pub mod app;
 pub mod audio;
 pub mod dsp;

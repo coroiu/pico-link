@@ -5562,6 +5562,35 @@ pub unsafe extern "C" fn pl_updater_screen_render(scr: *mut PlUpdaterScreen, pha
 // least one out-of-range tag value through `pl_ui_input`/`pl_ui_push_event`
 // and asserts it is rejected gracefully (no panic, no crash, and observably
 // counted) rather than merely "not observed to crash."
+/// Installs the microsecond clock the art-swap sub-phase timers use (bead
+/// `pico-link-0f36`; `art-profile` builds only, never in the shipping library).
+#[cfg(feature = "art-profile")]
+#[no_mangle]
+pub extern "C" fn pl_prof_install(clock_us: extern "C" fn() -> u32) {
+    pico_link_core::prof::set_clock(clock_us);
+}
+
+/// Copies the sub-phase accumulators (microseconds, `pico_link_core::prof::SLOTS`
+/// of them: update_backdrop, cover, block_means, thumbnail, keys_to_art,
+/// staged, expand_art) into `out` and zeroes them. Returns the slot count.
+///
+/// # Safety
+///
+/// `out` null or `cap` writable `u32`s.
+#[cfg(feature = "art-profile")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_prof_take(out: *mut u32, cap: usize) -> usize {
+    let mut acc = [0u32; pico_link_core::prof::SLOTS];
+    pico_link_core::prof::take(&mut acc);
+    if out.is_null() {
+        return 0;
+    }
+    let n = cap.min(acc.len());
+    // SAFETY: caller contract -- `cap` writable u32s; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(acc.as_ptr(), out, n) };
+    n
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

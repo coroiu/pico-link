@@ -120,6 +120,7 @@ impl App {
     /// once per image. `split` says the idle Split view shows `art`. A change
     /// forces the navigator's next frame to repaint whole.
     pub(super) fn update_backdrop(&mut self, art: Option<&IdleArt<'_>>, split: bool) {
+        prof!(UpdateBackdrop);
         let before = self.backdrop.current.key();
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
         let field_ground = self.backdrop.field_ground;
