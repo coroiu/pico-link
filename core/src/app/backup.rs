@@ -28,8 +28,11 @@
 //! payload`. Unknown types are skipped by length and counted. Sections:
 //!
 //! - [`SECTION_SETTINGS`] (1): `u8 key, u8 len, value` entries; unknown keys
-//!   skipped and counted. Keys: 1 display `{u8 mode, u16 timeout_s}`,
-//!   2 cushion `u8`, 3 abr floor `u8`, 4 now-playing `u8`.
+//!   skipped and counted. Keys: 1 display `{u8 mode, u16 timeout_s}` (a
+//!   legacy projection: Aurora -> Black, timeout capped at 300 s, so a reader
+//!   that predates the aurora still decodes it strictly), 2 cushion `u8`,
+//!   3 abr floor `u8`, 4 now-playing `u8`, 6 screensaver
+//!   `{u8 mode, u16 timeout_s, u8 bright, u8 scope}` (exact; wins over key 1).
 //! - [`SECTION_EFFECTS`] (2): `u8 count, u8 rec_len (82)`, records
 //!   `{u16 source_id, blob[80]}`.
 //! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (47)`, records
@@ -52,7 +55,7 @@ use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
 use crate::np_settings::NowPlayingSettings;
-use crate::power::{DisplaySettings, ScreenBrightness};
+use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode};
 
 pub(crate) const BACKUP_PROTO: u8 = 1;
 pub(crate) const MAGIC: [u8; 4] = *b"PLBK";
@@ -73,6 +76,12 @@ pub(crate) const KEY_NP_SETTINGS: u8 = 4;
 /// Global screen brightness percent. Absent from older images (the
 /// destination keeps its own, 100 on a board that never set it).
 pub(crate) const KEY_BRIGHTNESS: u8 = 5;
+/// Exact screensaver settings, 5 bytes `[mode, secs_lo, secs_hi, bright, scope]`.
+/// Wins over [`KEY_DISPLAY`] (which carries a legacy projection of it) when
+/// present; absent from older images.
+pub(crate) const KEY_SCREENSAVER: u8 = 6;
+/// The longest timeout, in seconds, a pre-aurora reader accepts in key 1.
+const LEGACY_MAX_TIMEOUT_S: u16 = 300;
 
 const DEVICE_NAME_CAP: usize = 32;
 pub(crate) const EFFECT_REC_LEN: usize = 2 + BLOB_LEN;
@@ -84,9 +93,9 @@ const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
 /// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
-/// + effects + devices. 1090 B (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// + effects + devices. 1097 B with key 6 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 7) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -161,10 +170,13 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
 
     // SETTINGS
     let mut settings = Vec::new();
+    // Key 1: the legacy projection. An older reader decodes it strictly and a
+    // value it does not know would fail the whole restore.
     let (mode, timeout_s) = src.display.to_wire();
+    let legacy_mode = if src.display.mode == ScreensaverMode::Aurora { ScreensaverMode::Off.to_wire() } else { mode };
     let mut d = [0u8; 3];
-    d[0] = mode;
-    d[1..3].copy_from_slice(&timeout_s.to_le_bytes());
+    d[0] = legacy_mode;
+    d[1..3].copy_from_slice(&timeout_s.min(LEGACY_MAX_TIMEOUT_S).to_le_bytes());
     push_setting(&mut settings, KEY_DISPLAY, &d);
     push_setting(&mut settings, KEY_CUSHION, &[src.cushion.to_wire()]);
     push_setting(&mut settings, KEY_ABR_FLOOR, &[src.abr_floor.to_wire()]);
@@ -176,6 +188,13 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     let np_len = if src.np.status_bar { 4 } else if src.np.level_meter { 3 } else { 2 };
     push_setting(&mut settings, KEY_NP_SETTINGS, &np[..np_len]);
     push_setting(&mut settings, KEY_BRIGHTNESS, &[src.brightness.to_wire()]);
+    let [bright, scope] = src.display.extras_to_wire();
+    let mut ss = [0u8; 5];
+    ss[0] = mode;
+    ss[1..3].copy_from_slice(&timeout_s.to_le_bytes());
+    ss[3] = bright;
+    ss[4] = scope;
+    push_setting(&mut settings, KEY_SCREENSAVER, &ss);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
     // EFFECTS (id-ascending, PresetStore::iter's order)
@@ -350,6 +369,8 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
 }
 
 fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupError> {
+    // Key 6 (exact) wins over key 1 (legacy projection) whatever their order.
+    let mut exact: Option<DisplaySettings> = None;
     while !p.is_empty() {
         if p.len() < 2 {
             return Err(BackupError::Malformed);
@@ -408,8 +429,22 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 }
                 img.brightness = Some(b);
             }
+            KEY_SCREENSAVER => {
+                if value.len() < 5 {
+                    return Err(BackupError::Malformed);
+                }
+                let (mode, secs) = (value[0], u16_at(value, 1));
+                let ds = DisplaySettings::from_wire(mode, secs).with_extras(value[3], value[4]);
+                if ds.to_wire() != (mode, secs) || ds.extras_to_wire() != [value[3], value[4]] {
+                    return Err(BackupError::InvalidSetting(key));
+                }
+                exact = Some(ds);
+            }
             _ => img.skipped_unknown += 1,
         }
+    }
+    if exact.is_some() {
+        img.display = exact;
     }
     Ok(())
 }

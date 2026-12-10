@@ -24,7 +24,7 @@ use super::{App, Event, StoreStatus};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{Preset, PresetStore, MAX_PRESETS};
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{ScreenBrightness, DisplaySettings, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{DisplaySettings, SaverBright, SaverScope, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 
 // --- Fixture I/O --------------------------------------------------------
 
@@ -124,7 +124,7 @@ const PIMORONI: PlatformInfo = PlatformInfo { board: BoardId::PimoroniPicoPlus2W
 fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSource<'a> {
     BackupSource {
         platform: Some(PIMORONI),
-        display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 },
+        display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() },
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
         np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false, status_bar: false },
@@ -194,6 +194,41 @@ fn emit_backup_empty() {
 fn emit_backup_golden() {
     let (presets, paired) = two_effects_two_devices();
     emit("backup-golden", &encode_backup(&source(&presets, &paired)));
+}
+
+fn aurora_display() -> DisplaySettings {
+    DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(70), saver_scope: SaverScope::Connected }
+}
+
+/// A new image carrying Aurora / 30 min: key 6 is exact, key 1 is the legacy projection.
+#[test]
+fn emit_backup_aurora() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    src.display = aurora_display();
+    let bytes = encode_backup(&src);
+    let img = decode_backup(&bytes).unwrap();
+    assert_eq!(img.display, Some(aurora_display()));
+    emit("backup-aurora", &bytes);
+}
+
+/// An image from before key 6 existed (key 1 only): the extras come back as defaults.
+#[test]
+fn emit_backup_pre_aurora() {
+    let (presets, paired) = two_effects_two_devices();
+    let base = encode_backup(&source(&presets, &paired));
+    let bytes = without_key6(&base);
+    assert_eq!(decode_backup(&bytes).unwrap().display, Some(source(&presets, &paired).display));
+    emit("backup-pre-aurora", &bytes);
+}
+
+/// Re-assembles `base` with settings key 6 removed (what an older firmware wrote).
+fn without_key6(base: &[u8]) -> Vec<u8> {
+    let mut sections = split(base);
+    let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
+    settings.drain(at..at + 7);
+    assemble(base, &sections)
 }
 
 #[test]
@@ -286,8 +321,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1090);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 22 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1097);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 29 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -566,9 +601,90 @@ fn an_image_without_the_brightness_key_decodes_as_absent() {
     let new = encode_backup(&source(&presets, &paired));
     let mut sections = split(&new);
     let settings = &mut sections[0].1;
-    assert_eq!(settings[settings.len() - 3..], [5, 1, 50]);
-    settings.truncate(settings.len() - 3);
+    let at = settings.windows(3).position(|w| w == [5, 1, 50]).unwrap();
+    settings.drain(at..at + 3);
     let img = decode_backup(&assemble(&new, &sections)).unwrap();
     assert_eq!(img.brightness, None);
     assert_eq!(img.skipped_unknown, 0);
+}
+
+// --- Aurora / screensaver compatibility ----------------------------------
+
+/// A frozen copy of the pre-aurora key-1 decoder: strict, so a value it does not
+/// know fails the whole restore. A new image must still pass through it.
+fn old_reader_accepts_key1(mode: u8, secs: u16) -> bool {
+    matches!(mode, 1 | 2) && matches!(secs, 0 | 30 | 60 | 120 | 300)
+}
+
+fn key1_of(bytes: &[u8]) -> (u8, u16) {
+    let sections = split(bytes);
+    let settings = &sections.iter().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+    assert_eq!(&settings[..2], [KEY_DISPLAY, 3], "key 1 is written first");
+    (settings[2], u16::from_le_bytes([settings[3], settings[4]]))
+}
+
+#[test]
+fn key_1_is_a_projection_an_old_strict_reader_accepts_for_every_setting() {
+    let (presets, paired) = two_effects_two_devices();
+    for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
+        for timeout in ScreensaverTimeout::ALL {
+            let mut src = source(&presets, &paired);
+            src.display = DisplaySettings { mode, timeout, saver_bright: SaverBright::from_wire(30), saver_scope: SaverScope::NoHeadphones };
+            let bytes = encode_backup(&src);
+            let (m, s) = key1_of(&bytes);
+            assert!(old_reader_accepts_key1(m, s), "{mode:?}/{timeout:?} -> key 1 ({m}, {s})");
+            if mode == ScreensaverMode::Aurora {
+                assert_eq!(m, 1, "Aurora projects to Black");
+            }
+            assert_eq!(s, timeout.as_secs().min(300) as u16);
+            // The new reader gets the exact value back.
+            assert_eq!(decode_backup(&bytes).unwrap().display, Some(src.display));
+        }
+    }
+}
+
+#[test]
+fn key_6_wins_over_key_1_in_either_order() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    src.display = aurora_display();
+    let base = encode_backup(&src);
+    let mut sections = split(&base);
+    let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
+    let key6: Vec<u8> = settings.drain(at..at + 7).collect();
+    let mut reordered = key6.clone();
+    reordered.extend_from_slice(settings);
+    *settings = reordered; // key 6 first, key 1 after
+    let img = decode_backup(&assemble(&base, &sections)).unwrap();
+    assert_eq!(img.display, Some(aurora_display()));
+}
+
+#[test]
+fn an_image_without_key_6_takes_key_1_with_default_extras() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    src.display = aurora_display();
+    let img = decode_backup(&without_key6(&encode_backup(&src))).unwrap();
+    // Key 1 carries the projection: Black, capped at 5 min, extras default.
+    assert_eq!(img.display, Some(DisplaySettings { mode: ScreensaverMode::Off, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() }));
+}
+
+#[test]
+fn key_6_is_decoded_strictly_and_a_short_one_is_malformed() {
+    let (presets, paired) = two_effects_two_devices();
+    let base = encode_backup(&source(&presets, &paired));
+    let patch = |f: &dyn Fn(&mut Vec<u8>, usize)| {
+        let mut sections = split(&base);
+        let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+        let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
+        f(settings, at);
+        decode_backup(&assemble(&base, &sections))
+    };
+    assert_eq!(patch(&|s, at| s[at + 2] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| s[at + 3] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| s[at + 5] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| s[at + 6] = 1).map(|i| i.display.unwrap().saver_scope).unwrap(), SaverScope::NoHeadphones);
+    assert_eq!(patch(&|s, at| s[at + 6] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| { s[at + 1] = 4; s.remove(at + 6); }).unwrap_err(), BackupError::Malformed);
 }

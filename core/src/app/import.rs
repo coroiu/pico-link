@@ -371,7 +371,7 @@ mod tests {
 
     fn settings_a() -> ImportSettingsState {
         ImportSettingsState {
-            display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5 },
+            display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() },
             cushion: CushionPolicy::Stable,
             abr_floor: AbrFloor::Kbps246,
             np: np(false),

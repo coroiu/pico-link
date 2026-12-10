@@ -1941,6 +1941,7 @@ mod tests {
         app.set_display_settings(crate::power::DisplaySettings {
             mode: crate::power::ScreensaverMode::Dim,
             timeout: crate::power::ScreensaverTimeout::Sec30,
+            ..crate::power::DisplaySettings::default()
         });
 
         // `run`'s own `idle_timeout` param is `None` here -- the point of

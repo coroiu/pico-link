@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1090;
+export const BACKUP_MAX_LEN = 1097;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -23,6 +23,8 @@ const KEY_CUSHION = 2;
 const KEY_ABR_FLOOR = 3;
 const KEY_NP_SETTINGS = 4;
 const KEY_BRIGHTNESS = 5;
+// Exact screensaver settings; key 1 carries a legacy projection of them.
+const KEY_SCREENSAVER = 6;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
 const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
@@ -198,6 +200,11 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
       case KEY_BRIGHTNESS:
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty brightness setting");
         img.brightness = value[0]!;
+        break;
+      case KEY_SCREENSAVER:
+        // Wins over key 1 (written first); the bright/scope bytes are not summarised here.
+        if (value.length < 5) throw new BackupDecodeError("malformed", "screensaver setting too short");
+        img.display = { mode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
         break;
       default:
         img.skippedUnknown++;
