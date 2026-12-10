@@ -511,3 +511,105 @@ fn a_surface_with_a_negative_top_paints_only_what_is_on_the_canvas() {
         assert_eq!(differs, 0, "in place equals keys then compose");
     }
 }
+
+// Bead pico-link-w45u: the run-based lift and surface fill over key pixels
+// against the per-pixel reference.
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo + 1) as u32) as i32
+    }
+}
+
+/// Fills `fb` with a mix of bare-field keys, lift keys and concrete colours.
+fn seeded(fb: &mut FrameBuffer565, rng: &mut Lcg, mode: u32) {
+    let keys = [Lift::Panel.key(), Lift::Dialog.key(), Lift::Selected.key(), Lift::Alert.key()];
+    for p in fb.as_raw_u16_mut() {
+        *p = match (mode, rng.next() % 8) {
+            (0, _) => KEY_FIELD,
+            (_, 0) => keys[rng.next() as usize % 4],
+            (_, 1) => unkey(rng.next() as u16),
+            (1, _) => KEY_FIELD,
+            (_, 2 | 3) => unkey(0x39E7),
+            _ => KEY_FIELD,
+        };
+    }
+}
+
+fn copy(fb: &FrameBuffer565) -> FrameBuffer565 {
+    let mut out = FrameBuffer565::new(fb.width(), fb.height());
+    out.as_raw_u16_mut().copy_from_slice(fb.as_raw_u16());
+    out
+}
+
+/// Runs each paint over the same scene with the fast path and the reference; both
+/// buffers, and the 565 compose of each, must match.
+fn differential() -> u32 {
+    use crate::render::art_layer::{ArtLayer, ArtPlacement, KeepProfile, TileFrame};
+    let (w, h) = (80u32, 60u32);
+    let field = Backdrop::house(w, h);
+    let flat = Backdrop::flat(crate::render::theme::BACKGROUND);
+    let px5: Vec<u16> = (0..40 * 30).map(|i| (i * 977) as u16).collect();
+    let mut rng = Lcg(0x5eed);
+    let mut cases = 0;
+    for round in 0..400 {
+        let rw = rng.range(1, 200) as u32;
+        let rh = rng.range(1, 200) as u32;
+        let (rw, rh) = if round % 2 == 0 { (rw % 60 + 1, rh % 50 + 1) } else { (rw, rh) };
+        let r = rect(rng.range(-70, 70), rng.range(-60, 60), rw, rh);
+        let radius = rng.range(0, 16 * 16) as u16;
+        let clip = rect(rng.range(0, 20), rng.range(0, 20), rng.range(5, 80) as u32, rng.range(5, 60) as u32);
+        let floor = rng.range(0, 30);
+        let mode = rng.next() % 3;
+        for (bi, backdrop) in [&field, &flat].into_iter().enumerate() {
+            for with_art in [false, true] {
+                let art_px = IdleArt { pixels: ArtPixels::Rgb565(&px5), w: 40, h: 30, generation: 1 };
+                let placement = ArtPlacement { x: 10, y: 8, w: 40, h: 30, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
+                let art = with_art.then(|| ArtLayer::new(placement, &art_px).expect("sizes match"));
+                let comp = Compositor { backdrop, art, resolve: Resolve::Keys };
+                for lift in Lift::ALL {
+                    for paint in [Paint::Lift(lift), Paint::Surface(lift)] {
+                        let mut base = FrameBuffer565::new(w, h);
+                        seeded(&mut base, &mut rng, mode);
+                        let (mut a, mut b) = (copy(&base), copy(&base));
+                        {
+                            let mut c = Canvas::new(&mut a, &comp);
+                            c.release(floor);
+                            c.with_clip(clip, |c| {
+                                c.fill_rrect(r, radius, paint);
+                            });
+                        }
+                        {
+                            let mut c = Canvas::new(&mut b, &comp);
+                            c.release(floor);
+                            c.with_clip(clip, |c| c.fill_rrect_reference(r, radius, paint));
+                        }
+                        assert_eq!(
+                            a.as_raw_u16(),
+                            b.as_raw_u16(),
+                            "round {round} backdrop {bi} art {with_art} {paint:?} r {r:?} radius {radius} clip {clip:?} floor {floor}"
+                        );
+                        let (mut ca, mut cb) = (a.as_raw_u16().to_vec(), b.as_raw_u16().to_vec());
+                        comp.compose_565(&mut ca, w, 0, h);
+                        comp.compose_565(&mut cb, w, 0, h);
+                        assert_eq!(ca, cb);
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn run_based_key_fills_match_the_per_pixel_reference() {
+    assert!(differential() > 5000);
+}
