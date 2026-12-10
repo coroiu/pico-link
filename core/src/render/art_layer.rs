@@ -32,6 +32,58 @@ use super::paint::Shape;
 /// equal it (unit-tested below).
 pub const ART_KEY: u16 = KEY_FIELD;
 
+/// Widest art row staged through SRAM (panel width); wider rows read the
+/// source in place.
+const ROW_SCRATCH: usize = 320;
+
+/// Pixels staged per bulk copy by [`for_each_rgb8`].
+const SEG: usize = 128;
+
+/// Calls `f` with each of the `n` pixels from pixel `start` of `pixels`, on
+/// the 8-bit scale, in order. The source is bulk-copied into an SRAM scratch
+/// first (art lives in uncached PSRAM on the device); results are identical to
+/// reading in place.
+pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f: impl FnMut([u32; 3])) {
+    match pixels {
+        ArtPixels::Rgb565(px) => {
+            let mut scratch = [0u16; SEG];
+            for chunk in px[start..start + n].chunks(SEG) {
+                let line = &mut scratch[..chunk.len()];
+                line.copy_from_slice(chunk);
+                for &p in &*line {
+                    let p = u32::from(p);
+                    let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                    f([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
+                }
+            }
+        }
+        ArtPixels::Rgb888(px) => {
+            let mut scratch = [0u8; 3 * SEG];
+            for chunk in px[3 * start..3 * (start + n)].chunks(3 * SEG) {
+                let line = &mut scratch[..chunk.len()];
+                line.copy_from_slice(chunk);
+                for p in line.chunks_exact(3) {
+                    f([p[0].into(), p[1].into(), p[2].into()]);
+                }
+            }
+        }
+    }
+}
+
+/// `src` itself, or a copy of it in `scratch`. Art pixels live in uncached
+/// PSRAM on the device, so one bulk copy beats an uncached load per pixel in
+/// the compose loop. Output is identical either way.
+#[inline]
+fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
+    match scratch.get_mut(..src.len()) {
+        Some(dst) => {
+            dst.copy_from_slice(src);
+            dst
+        }
+        None => src,
+    }
+}
+
 /// Side of the square, tiling dither threshold matrix.
 pub(super) const DITHER_SIDE: usize = 8;
 
@@ -448,9 +500,27 @@ impl<'a> ArtLayer<'a> {
         }
         let shade = p.keep.shade(y);
         let thresholds = dither_row(y);
-        for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
-            if *o == ART_KEY {
-                *o = unkey(pack565(shade.apply(self.source(src + i)), thresholds[(a as usize + i) % DITHER_SIDE]));
+        let n = (b - a) as usize;
+        match self.pixels {
+            ArtPixels::Rgb565(px) => {
+                let mut scratch = [0u16; ROW_SCRATCH];
+                let line = staged(&px[src..src + n], &mut scratch);
+                for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
+                    if *o == ART_KEY {
+                        let (r, g, b) = split565(line[i]);
+                        *o = unkey(pack565(shade.apply([r << 3, g << 2, b << 3]), thresholds[(a as usize + i) % DITHER_SIDE]));
+                    }
+                }
+            }
+            ArtPixels::Rgb888(px) => {
+                let mut scratch = [0u8; 3 * ROW_SCRATCH];
+                let line = staged(&px[3 * src..3 * (src + n)], &mut scratch);
+                for (i, o) in row[a as usize..b as usize].iter_mut().enumerate() {
+                    if *o == ART_KEY {
+                        let s = [line[3 * i].into(), line[3 * i + 1].into(), line[3 * i + 2].into()];
+                        *o = unkey(pack565(shade.apply(s), thresholds[(a as usize + i) % DITHER_SIDE]));
+                    }
+                }
             }
         }
     }
@@ -482,7 +552,9 @@ impl<'a> ArtLayer<'a> {
         let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
         match self.pixels {
             ArtPixels::Rgb565(px) => {
-                for (((&u, o), &t), &s) in columns.zip(&px[art_at..art_at + aw]) {
+                let mut scratch = [0u16; ROW_SCRATCH];
+                let line = staged(&px[art_at..art_at + aw], &mut scratch);
+                for (((&u, o), &t), &s) in columns.zip(line) {
                     if u == ART_KEY {
                         let (r, g, b) = split565(s);
                         pack666(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), t, o);
@@ -490,7 +562,9 @@ impl<'a> ArtLayer<'a> {
                 }
             }
             ArtPixels::Rgb888(px) => {
-                for (((&u, o), &t), s) in columns.zip(px[3 * art_at..3 * (art_at + aw)].chunks_exact(3)) {
+                let mut scratch = [0u8; 3 * ROW_SCRATCH];
+                let line = staged(&px[3 * art_at..3 * (art_at + aw)], &mut scratch);
+                for (((&u, o), &t), s) in columns.zip(line.chunks_exact(3)) {
                     if u == ART_KEY {
                         pack666(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t, o);
                     }
