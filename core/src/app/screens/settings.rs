@@ -1394,24 +1394,30 @@ mod screensaver_page_tests {
 
     #[test]
     fn pickers_open_focused_on_the_checked_value() {
+        // Non-default config, so a picker opening on row 0 would be caught:
+        // Type = Aurora (last option), Starts after = Never (last option),
+        // Show aurora = Connected (last option).
         let mut app = App::new(240, 240);
         app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Never, saver_scope: SaverScope::Connected, ..DisplaySettings::default() });
         let _ = app.take_display_settings_to_apply();
         open_page(&mut app);
-        // Selecting immediately re-picks the checked value: nothing changes.
-        for downs in 0..4 {
-            let mut intents = vec![NavIntent::Down; downs];
+        // Rows: 0 Type, 1 Starts after, 2 Brightness, 3 Show aurora.
+        for (row, title) in [(0usize, "Type"), (1, "Starts after"), (3, "Show aurora")] {
+            let mut intents = vec![NavIntent::Down; row];
             intents.push(NavIntent::Select);
             app.handle_input(intents);
+            assert_eq!(app.current_screen_title(), title);
+            // Select immediately: if focus opened on the checked row, the pick
+            // equals the current value; row 0 would change it.
             app.handle_input(vec![NavIntent::Select]);
             let saved = app.take_display_settings_to_save().expect("a pick stages a save");
-            assert_eq!(saved.mode, ScreensaverMode::Aurora);
-            assert_eq!(saved.timeout, ScreensaverTimeout::Never);
-            assert_eq!(saved.saver_scope, SaverScope::Connected);
-            app.handle_input(vec![NavIntent::Back]);
-            // Back at the page with focus on the row just opened (Down moves reset on re-entry is not assumed).
+            assert_eq!(saved.mode, ScreensaverMode::Aurora, "{title}");
+            assert_eq!(saved.timeout, ScreensaverTimeout::Never, "{title}");
+            assert_eq!(saved.saver_scope, SaverScope::Connected, "{title}");
             let _ = app.take_display_settings_to_apply();
+            app.handle_input(vec![NavIntent::Back]);
             assert_eq!(app.current_screen_title(), "Screensaver");
+            // Return the page focus to row 0 for the next iteration.
             app.handle_input(vec![NavIntent::Up; 4]);
         }
     }
