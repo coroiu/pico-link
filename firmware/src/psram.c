@@ -44,9 +44,11 @@
 // ---- region table sanity (design D6) -------------------------------------
 #define REGION_END(name) (name##_OFFSET + name##_SIZE)
 _Static_assert(REGION_END(PL_PSRAM_ART0) <= PL_PSRAM_ART1_OFFSET, "ART0 overlaps ART1");
-_Static_assert(REGION_END(PL_PSRAM_ART1) <= PL_PSRAM_SIZE_BYTES, "regions exceed 8 MB");
+_Static_assert(REGION_END(PL_PSRAM_ART1) <= PL_PSRAM_FRAME666_OFFSET, "ART1 overlaps FRAME666");
+_Static_assert(REGION_END(PL_PSRAM_FRAME666) <= PL_PSRAM_SIZE_BYTES, "regions exceed 8 MB");
 _Static_assert((PL_PSRAM_ART0_OFFSET % 1024u) == 0, "ART0 not 1 KB aligned");
 _Static_assert((PL_PSRAM_ART1_OFFSET % 1024u) == 0, "ART1 not 1 KB aligned");
+_Static_assert((PL_PSRAM_FRAME666_OFFSET % 1024u) == 0, "FRAME666 not 1 KB aligned");
 
 static pl_psram_info_t s_info;
 
@@ -268,8 +270,10 @@ bool pl_psram_ok(void) { return s_info.ok; }
 
 const pl_psram_info_t *pl_psram_info(void) { return &s_info; }
 
-static const uint32_t k_offsets[PL_PSRAM_REGION_COUNT] = {PL_PSRAM_ART0_OFFSET, PL_PSRAM_ART1_OFFSET};
-static const uint32_t k_sizes[PL_PSRAM_REGION_COUNT] = {PL_PSRAM_ART0_SIZE, PL_PSRAM_ART1_SIZE};
+static const uint32_t k_offsets[PL_PSRAM_REGION_COUNT] = {PL_PSRAM_ART0_OFFSET, PL_PSRAM_ART1_OFFSET,
+                                                           PL_PSRAM_FRAME666_OFFSET};
+static const uint32_t k_sizes[PL_PSRAM_REGION_COUNT] = {PL_PSRAM_ART0_SIZE, PL_PSRAM_ART1_SIZE,
+                                                         PL_PSRAM_FRAME666_SIZE};
 
 uint8_t *pl_psram_region(pl_psram_region_t r) {
     if (!s_info.ok || (unsigned)r >= PL_PSRAM_REGION_COUNT) return NULL;
