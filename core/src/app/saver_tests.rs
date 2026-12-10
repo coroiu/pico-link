@@ -248,3 +248,9 @@ fn idle_frame_drives_the_saver_and_resolves_the_brightness_preview_against_the_t
         }
     }
 }
+
+#[test]
+fn node_row_with_no_rows_is_zero_not_a_divide_by_zero() {
+    assert_eq!(node_row(0, 0), 0);
+    assert_eq!(node_row(12345, 0), 0);
+}

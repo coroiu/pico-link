@@ -2253,8 +2253,13 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             // This handler's only job is staging the flash write.
             uint8_t mode = command.payload.display_settings.mode;
             uint16_t timeout_s = command.payload.display_settings.timeout_s;
-            pl_log("BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u\r\n", (unsigned)mode, (unsigned)timeout_s);
-            pl_persist_request_display_settings(mode, timeout_s);
+            uint8_t saver_bright = command.payload.display_settings.saver_bright;
+            uint8_t saver_scope = command.payload.display_settings.saver_scope;
+            pl_log(
+                "BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u bright=%u scope=%u\r\n", (unsigned)mode, (unsigned)timeout_s,
+                (unsigned)saver_bright, (unsigned)saver_scope
+            );
+            pl_persist_request_display_settings(mode, timeout_s, saver_bright, saver_scope);
             break;
         }
 

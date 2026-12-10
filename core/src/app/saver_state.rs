@@ -59,6 +59,9 @@ impl SaverState {
 /// visible top-down sweep). Falls back to the nearest stride coprime with
 /// `rows` so it is always a permutation.
 fn node_row(step: u32, rows: usize) -> usize {
+    if rows == 0 {
+        return 0; // no field (backdrop current stops being one): nothing to step
+    }
     fn gcd(a: usize, b: usize) -> usize {
         if b == 0 {
             a
@@ -136,7 +139,7 @@ impl App {
             }
             let edge = ny as u32 * CELL;
             let (y0, y1) = (edge.saturating_sub(CELL), (edge + CELL).min(h));
-            if y1 > y0 {
+            if rows > 0 && y1 > y0 {
                 let band = &mut self.framebuffer.as_raw_u16_mut()[(y0 * w) as usize..(y1 * w) as usize];
                 band.fill(KEY_FIELD);
                 self.compose_saver_rows(y0, y1);

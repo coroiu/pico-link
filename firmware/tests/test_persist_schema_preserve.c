@@ -151,9 +151,11 @@ static void current_schema_loads_unchanged(void) {
     assert(pl_persist_boot_device_count() == 2);
     assert(pl_persist_boot_preset_count() == 1);
     assert(pl_persist_preset_next_id() == 2);
-    uint8_t mode, floor;
+    uint8_t mode, floor, saver_bright = 0xFF, saver_scope = 0xFF;
     uint16_t timeout_s;
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s) && mode == 2 && timeout_s == 60);
+    // Aurora S5: this store has PL:S:0 but no PL:S:9 -> extras default to Auto/Always (0, 0).
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &saver_bright, &saver_scope) && mode == 2 && timeout_s == 60);
+    assert(saver_bright == 0 && saver_scope == 0);
     assert(pl_persist_boot_abr_floor(&floor) && floor == 2);
 }
 
@@ -398,6 +400,29 @@ static void run(const char *name, void (*scenario)(void)) {
     fprintf(stdout, "ok %s\n", name);
 }
 
+// Aurora S5 (bead pico-link-sube.9): PL:S:9 is written only when the extras
+// pair changed, and round-trips across a reboot beside PL:S:0.
+static void saver_extras_round_trip(void) {
+    uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
+    put_store(1);
+    pl_persist_init();
+    assert(!fake_find(s9));
+    // Default extras (0, 0) against an absent PL:S:9 write nothing.
+    pl_persist_request_display_settings(3, 600, 0, 0);
+    pl_persist_execute_pending_display_settings_write();
+    assert(!fake_find(s9));
+    // A changed pair writes the record.
+    pl_persist_request_display_settings(3, 1800, 40, 2);
+    pl_persist_execute_pending_display_settings_write();
+    assert(fake_find(s9) && fake_find(s9)->len == 5);
+    // Reboot: both records load.
+    pl_persist_init();
+    uint8_t mode, bright, scope;
+    uint16_t timeout_s;
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope));
+    assert(mode == 3 && timeout_s == 1800 && bright == 40 && scope == 2);
+}
+
 int main(void) {
     run("current schema loads, flash untouched", current_schema_loads_unchanged);
     run("downgrade from schema 2 preserves everything", downgrade_from_schema_2);
@@ -410,5 +435,6 @@ int main(void) {
     run("noted_codecs_held_per_device", noted_codecs_held_per_device);
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
+    run("saver extras round trip", saver_extras_round_trip);
     return 0;
 }
