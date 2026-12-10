@@ -385,29 +385,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
-            Self::Spline(field) => {
-                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
-                field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
-                    let (mut at, end) = (x as usize, (x + len) as usize);
-                    let (mut value, mut step) = (value, step);
-                    while at < end {
-                        let n = (end - at).min(RUN_MAX);
-                        let (run, o) = (&ui[at..at + n], &mut out[3 * at..3 * (at + n)]);
-                        let t = &thresholds[at % DITHER_SIDE..];
-                        if all_bare(run) {
-                            bare_run666_q(o, t, value, step, &step2);
-                        } else {
-                            for (&s, p) in run.iter().zip(o.chunks_exact_mut(3)) {
-                                expand666(s, p);
-                            }
-                            resolve_run666_q(run, o, t, value, step, step2);
-                        }
-                        value = advance(value, step, step2, n as u32);
-                        step = advance_step(step, step2, n as u32);
-                        at += n;
-                    }
-                });
-            }
+            Self::Spline(field) => resolve666_fresh_spline(field, y, x0, x1, ui, out),
         }
     }
 
@@ -417,7 +395,7 @@ impl GroundRef<'_> {
         match self {
             Self::Flat(flat) => flat565(flat, key),
             Self::Field(field) => field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE]),
-            Self::Spline(field) => field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE]),
+            Self::Spline(field) => sample565_spline(field, x, y, key),
         }
     }
 
@@ -431,7 +409,7 @@ impl GroundRef<'_> {
                 [(p >> 11) << 6, ((p >> 5) & 0x3F) << 5, (p & 0x1F) << 6]
             }
             Self::Field(field) => field.at(x, y),
-            Self::Spline(field) => field.at(x, y),
+            Self::Spline(field) => q11_spline(field, x, y),
         }
     }
 
@@ -454,15 +432,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
-            Self::Spline(field) => {
-                let thresholds = dither_row(y);
-                field.for_row(y, x0, x1, |x, q| {
-                    let o = &mut row[x as usize];
-                    if is_key(*o) {
-                        *o = field565(q, *o, thresholds[x as usize % DITHER_SIDE]);
-                    }
-                });
-            }
+            Self::Spline(field) => resolve565_spline(field, y, x0, x1, row),
         }
     }
 
@@ -485,20 +455,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
-            Self::Spline(field) => {
-                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
-                field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
-                    let (mut at, end) = (x as usize, (x + len) as usize);
-                    let (mut value, mut step) = (value, step);
-                    while at < end {
-                        let n = (end - at).min(RUN_MAX);
-                        fill_run_q(&mut row[at..at + n], &thresholds[at % DITHER_SIDE..], value, step, &step2);
-                        value = advance(value, step, step2, n as u32);
-                        step = advance_step(step, step2, n as u32);
-                        at += n;
-                    }
-                });
-            }
+            Self::Spline(field) => fill_row565_spline(field, y, x0, x1, row),
         }
     }
 
@@ -534,22 +491,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
-            Self::Spline(field) => {
-                // Cold (the saver lifts nothing): per pixel from the closed form.
-                let thresholds = thresholds13(y);
-                let (keep, [ar, ag, ab]) = lift.terms();
-                for x in x0..x1 {
-                    let [r, g, b] = field.acc_at(x, y);
-                    let t = thresholds[x as usize % DITHER_SIDE];
-                    let o = &mut row[x as usize];
-                    *o = if *o == pack13(r, g, b, t) {
-                        let raised = |v: u32, add: u32| (((v >> 13) * keep + add) >> 16) << 13;
-                        pack13(raised(r, ar), raised(g, ag), raised(b, ab), t)
-                    } else {
-                        lift.over(*o)
-                    };
-                }
-            }
+            Self::Spline(field) => lift_row565_spline(field, y, x0, x1, lift, row),
         }
     }
 
@@ -579,22 +521,121 @@ impl GroundRef<'_> {
                     }
                 });
             }
-            Self::Spline(field) => {
-                let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
-                field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
-                    let (mut at, end) = (x as usize, (x + len) as usize);
-                    let (mut value, mut step) = (value, step);
-                    while at < end {
-                        let n = (end - at).min(RUN_MAX);
-                        resolve_run666_q(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, step, step2);
-                        value = advance(value, step, step2, n as u32);
-                        step = advance_step(step, step2, n as u32);
-                        at += n;
-                    }
-                });
-            }
+            Self::Spline(field) => resolve666_spline(field, y, x0, x1, ui, out),
         }
     }
+}
+
+// The aurora's ground paths. Free functions, never inlined, so the shared
+// `GroundRef` methods (house, cover and flat grounds) compile to what they were
+// before the spline existed: no code or registers of theirs are spent on it.
+
+/// [`GroundRef::resolve666_fresh`] of a spline ground.
+#[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
+fn resolve666_fresh_spline(field: &SplineField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            let (run, o) = (&ui[at..at + n], &mut out[3 * at..3 * (at + n)]);
+            let t = &thresholds[at % DITHER_SIDE..];
+            if all_bare(run) {
+                bare_run666_q(o, t, value, step, &step2);
+            } else {
+                for (&s, p) in run.iter().zip(o.chunks_exact_mut(3)) {
+                    expand666(s, p);
+                }
+                resolve_run666_q(run, o, t, value, step, step2);
+            }
+            at += n;
+            if at < end {
+                value = advance(value, step, step2, n as u32);
+                step = advance_step(step, step2, n as u32);
+            }
+        }
+    });
+}
+
+/// [`GroundRef::resolve666`] of a spline ground.
+#[inline(never)]
+fn resolve666_spline(field: &SplineField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            resolve_run666_q(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, step, step2);
+            value = advance(value, step, step2, n as u32);
+            step = advance_step(step, step2, n as u32);
+            at += n;
+        }
+    });
+}
+
+/// [`GroundRef::resolve565`] of a spline ground.
+#[inline(never)]
+fn resolve565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+    let thresholds = dither_row(y);
+    field.for_row(y, x0, x1, |x, q| {
+        let o = &mut row[x as usize];
+        if is_key(*o) {
+            *o = field565(q, *o, thresholds[x as usize % DITHER_SIDE]);
+        }
+    });
+}
+
+/// [`GroundRef::fill_row565`] of a spline ground.
+#[inline(never)]
+fn fill_row565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            fill_run_q(&mut row[at..at + n], &thresholds[at % DITHER_SIDE..], value, step, &step2);
+            at += n;
+            if at < end {
+                value = advance(value, step, step2, n as u32);
+                step = advance_step(step, step2, n as u32);
+            }
+        }
+    });
+}
+
+/// [`GroundRef::lift_row565`] of a spline ground. Cold (the saver lifts
+/// nothing): per pixel from the closed form.
+#[inline(never)]
+fn lift_row565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, lift: Lift, row: &mut [u16]) {
+    let thresholds = thresholds13(y);
+    let (keep, [ar, ag, ab]) = lift.terms();
+    for x in x0..x1 {
+        let [r, g, b] = field.acc_at(x, y);
+        let t = thresholds[x as usize % DITHER_SIDE];
+        let o = &mut row[x as usize];
+        *o = if *o == pack13(r, g, b, t) {
+            let raised = |v: u32, add: u32| (((v >> 13) * keep + add) >> 16) << 13;
+            pack13(raised(r, ar), raised(g, ag), raised(b, ab), t)
+        } else {
+            lift.over(*o)
+        };
+    }
+}
+
+/// [`GroundRef::sample565`] of a spline ground.
+#[inline(never)]
+fn sample565_spline(field: &SplineField, x: u32, y: u32, key: u16) -> u16 {
+    field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE])
+}
+
+/// [`GroundRef::q11_at`] of a spline ground.
+#[inline(never)]
+fn q11_spline(field: &SplineField, x: u32, y: u32) -> [u32; 3] {
+    field.at(x, y)
 }
 
 /// What lies behind the UI layer.

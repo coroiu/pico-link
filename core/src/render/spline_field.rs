@@ -108,7 +108,7 @@ impl SplineField {
 
     /// The accumulator at (`x`, `y`): `>> 13` is the 11-bit value. The closed
     /// form of what [`Self::for_cells2`] walks.
-    #[inline]
+    #[inline(never)]
     #[must_use]
     pub fn acc_at(&self, x: u32, y: u32) -> [u32; 3] {
         let (i, w) = self.rows_at(y);
@@ -152,17 +152,25 @@ impl SplineField {
     #[inline]
     pub(super) fn for_cells2(&self, y: u32, x0: u32, x1: u32, mut run: impl FnMut(u32, u32, [u32; 3], [u32; 3], [u32; 3])) {
         let (i, w) = self.rows_at(y);
-        let first = ((x0 / CELL) as usize).min(self.cols - 3);
-        let (mut v0, mut v1) = (self.column(i, w, first), self.column(i, w, first + 1));
+        let cols = self.cols;
+        // The three node rows of this panel row, one slice each: `cols` long, so
+        // indexing them by a column below `cols` needs no further check.
+        let (ra, rb, rc) = (&self.nodes[i * cols..(i + 1) * cols], &self.nodes[(i + 1) * cols..(i + 2) * cols], &self.nodes[(i + 2) * cols..(i + 3) * cols]);
+        let column = |j: usize| -> [u32; 3] {
+            let (a, b, c) = (&ra[j], &rb[j], &rc[j]);
+            core::array::from_fn(|ch| (w[0] * u32::from(a[ch]) + w[1] * u32::from(b[ch]) + w[2] * u32::from(c[ch]) + 128) >> 8)
+        };
+        let first = ((x0 / CELL) as usize).min(cols - 3);
+        let (mut v0, mut v1) = (column(first), column(first + 1));
         let mut x = x0;
-        for cx in first..self.cols - 2 {
+        for cx in first..cols - 2 {
             if x >= x1 {
                 break;
             }
-            let v2 = self.column(i, w, cx + 2);
+            let v2 = column(cx + 2);
             let left = cx as u32 * CELL;
             // The last cell takes whatever lies beyond it too.
-            let end = if cx == self.cols - 3 { x1 } else { x1.min(left + CELL) };
+            let end = if cx == cols - 3 { x1 } else { x1.min(left + CELL) };
             let n0 = x - left;
             let mut acc = [0u32; 3];
             let mut step = [0u32; 3];
@@ -170,9 +178,15 @@ impl SplineField {
             for c in 0..3 {
                 let (a, b, q) = (v0[c] as i32, v1[c] as i32, v2[c] as i32);
                 let curv = a - 2 * b + q;
-                acc[c] = (256 * (a + b) + 32 * (b - a) * n0 as i32 + curv * (n0 * n0) as i32) as u32;
-                step[c] = (32 * (b - a) + curv * (2 * n0 as i32 + 1)) as u32;
                 step2[c] = (2 * curv) as u32;
+                if n0 == 0 {
+                    // A run from the cell's left edge (every cell but a partial first one).
+                    acc[c] = (256 * (a + b)) as u32;
+                    step[c] = (32 * (b - a) + curv) as u32;
+                } else {
+                    acc[c] = (256 * (a + b) + 32 * (b - a) * n0 as i32 + curv * (n0 * n0) as i32) as u32;
+                    step[c] = (32 * (b - a) + curv * (2 * n0 as i32 + 1)) as u32;
+                }
             }
             run(x, end - x, acc, step, step2);
             (x, v0, v1) = (end, v1, v2);
