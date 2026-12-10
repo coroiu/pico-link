@@ -454,7 +454,7 @@ impl SaverScope {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Always => "Always",
-            Self::NoHeadphones => "No headphones",
+            Self::NoHeadphones => "Disconnected",
             Self::Connected => "Connected",
         }
     }
