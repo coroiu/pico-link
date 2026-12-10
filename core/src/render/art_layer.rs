@@ -34,7 +34,7 @@ pub const ART_KEY: u16 = KEY_FIELD;
 
 /// Widest art row staged through SRAM (panel width); wider rows read the
 /// source in place.
-const ROW_SCRATCH: usize = 320;
+pub(super) const ROW_SCRATCH: usize = 320;
 
 /// Pixels staged per bulk copy by [`for_each_rgb8`].
 const SEG: usize = 128;
@@ -74,7 +74,7 @@ pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f
 /// PSRAM on the device, so one bulk copy beats an uncached load per pixel in
 /// the compose loop. Output is identical either way.
 #[inline]
-fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
+pub(super) fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
     prof!(Staged);
     match scratch.get_mut(..src.len()) {
         Some(dst) => {
@@ -342,10 +342,12 @@ fn pack565([r, g, b]: [u32; 3], threshold: u8) -> u16 {
     ((quantise11(r, 5, threshold) << 11) | (quantise11(g, 6, threshold) << 5) | quantise11(b, 5, threshold)) as u16
 }
 
-#[inline]
-fn pack666(q: [u32; 3], threshold: u8, out: &mut [u8]) {
+/// Dithers an 11-bit colour to 6 bits per channel in D7..D2, `t` being the
+/// dither threshold shifted to 6-bit precision (`threshold >> 3`).
+#[inline(always)]
+fn pack666_t(q: [u32; 3], t: u32, out: &mut [u8]) {
     for (o, c) in out.iter_mut().zip(q) {
-        *o = (quantise11(c, 6, threshold) << 2) as u8;
+        *o = (((c + t) >> 5).min(63) << 2) as u8;
     }
 }
 
@@ -550,25 +552,50 @@ impl<'a> ArtLayer<'a> {
         let (x, aw) = (p.x as usize, p.w as usize);
         let art_at = (y - p.y) as usize * aw;
         let shade = p.keep.shade(y);
+        // The dither row as 6-bit thresholds (what `quantise11` shifts them to),
+        // rotated to start at panel column `x`, so the loop indexes `& 7`.
         let thresholds = dither_row(y);
-        let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
+        let th: [u32; DITHER_SIDE] = core::array::from_fn(|i| u32::from(thresholds[(x + i) % DITHER_SIDE]) >> 3);
+        let (cols, dst) = (&ui[x..x + aw], &mut out[3 * x..3 * (x + aw)]);
+        let full = shade.keep == 256 && shade.add_r | shade.add_g | shade.add_b == 0;
         match self.pixels {
             ArtPixels::Rgb565(px) => {
                 let mut scratch = [0u16; ROW_SCRATCH];
                 let line = staged(&px[art_at..art_at + aw], &mut scratch);
-                for (((&u, o), &t), &s) in columns.zip(line) {
-                    if u == ART_KEY {
-                        let (r, g, b) = split565(s);
-                        pack666(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), t, o);
+                if full {
+                    // keep 256: 11-bit value is the 6-bit one times 32, so the
+                    // dither cannot change it; the pixel is its own expansion.
+                    for ((&u, o), &s) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line) {
+                        if u == ART_KEY {
+                            expand666(s, o);
+                        }
+                    }
+                } else {
+                    for (i, ((&u, o), &s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line).enumerate() {
+                        if u == ART_KEY {
+                            let (r, g, b) = split565(s);
+                            pack666_t(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), th[i & 7], o);
+                        }
                     }
                 }
             }
             ArtPixels::Rgb888(px) => {
                 let mut scratch = [0u8; 3 * ROW_SCRATCH];
                 let line = staged(&px[3 * art_at..3 * (art_at + aw)], &mut scratch);
-                for (((&u, o), &t), s) in columns.zip(line.chunks_exact(3)) {
-                    if u == ART_KEY {
-                        pack666(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t, o);
+                if full {
+                    for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
+                        if u == ART_KEY {
+                            let t = th[i & 7];
+                            for (o, &v) in o.iter_mut().zip(s) {
+                                *o = ((((u32::from(v) << 3) + t) >> 5).min(63) << 2) as u8;
+                            }
+                        }
+                    }
+                } else {
+                    for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
+                        if u == ART_KEY {
+                            pack666_t(shade.apply([s[0].into(), s[1].into(), s[2].into()]), th[i & 7], o);
+                        }
                     }
                 }
             }
@@ -631,7 +658,10 @@ macro_rules! rows666_loop {
                 {
                     prof!(ExpandArt);
                     for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                        expand666(s, o);
+                        // Art keys are overwritten by the art pass; skip the dead fill.
+                        if s != ART_KEY {
+                            expand666(s, o);
+                        }
                     }
                 }
                 ground.resolve666_fresh(y, 0, a, ui, out);
@@ -680,7 +710,10 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
             {
                 prof!(ExpandArt);
                 for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                    expand666(s, o);
+                    // Art keys are overwritten by the art pass; skip the dead fill.
+                    if s != ART_KEY {
+                        expand666(s, o);
+                    }
                 }
             }
             ground.resolve666_fresh(y, 0, a, ui, out);
@@ -772,6 +805,51 @@ mod tests {
         let mut out = vec![0u8; fb.len() * 3];
         assert_eq!(l.compose_rows666(fb, W, 0, H, &mut out), out.len());
         out
+    }
+
+    /// The pre-optimisation formula, per pixel: `quantise11` of the shaded
+    /// source with the dither threshold of panel column `x + i`.
+    fn offset_dither_matches_per_pixel(x: u32, rgb888: bool, scrim: bool) {
+        let (w, h) = (40u32, 8u32);
+        let base = ArtPlacement { x, y: 0, w, h, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
+        let placement = if scrim { base.with_scrim(0..h, 500, [10, 20, 30]) } else { base };
+        let (p565, p888) = (noise565((w * h) as usize), noise888((w * h) as usize));
+        let pixels = if rgb888 { ArtPixels::Rgb888(&p888) } else { ArtPixels::Rgb565(&p565) };
+        let l = layer(placement, pixels);
+        let fb = vec![ART_KEY; (W * h) as usize];
+        let mut out = vec![0u8; (W * h * 3) as usize];
+        assert_eq!(l.compose_rows666(&fb, W, 0, h, &mut out), out.len());
+        for y in 0..h {
+            let shade = placement.keep.shade(y);
+            for i in 0..w {
+                let src = (y * w + i) as usize;
+                let q = if rgb888 {
+                    shade.apply([p888[3 * src].into(), p888[3 * src + 1].into(), p888[3 * src + 2].into()])
+                } else {
+                    let (r, g, b) = split565(p565[src]);
+                    shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2])
+                };
+                let t = dither_row(y)[((x + i) % 8) as usize];
+                let at = 3 * ((y * W + x + i) as usize);
+                for c in 0..3 {
+                    let want = (quantise11(q[c], 6, t) << 2) as u8;
+                    assert_eq!(out[at + c], want, "x={x} 888={rgb888} scrim={scrim} y={y} i={i} c={c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn art666_dither_phase_follows_the_panel_column() {
+        for x in [0, 3, 8, 13] {
+            offset_dither_matches_per_pixel(x, false, true);
+        }
+        for x in [0, 3] {
+            offset_dither_matches_per_pixel(x, true, false);
+        }
+        for x in [0, 5] {
+            offset_dither_matches_per_pixel(x, true, true);
+        }
     }
 
     #[test]
