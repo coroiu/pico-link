@@ -537,6 +537,15 @@ impl Backdrop {
         }
     }
 
+    /// The field, mutably (the aurora rewrites its nodes in place). The key
+    /// is unchanged: the aurora's frames are tracked by the saver, not by it.
+    pub(crate) fn field_mut(&mut self) -> Option<&mut ArtField> {
+        match &mut self.ground {
+            Ground::Field(f) => Some(f),
+            Ground::Flat(_) => None,
+        }
+    }
+
     #[must_use]
     pub const fn ground(&self) -> &Ground {
         &self.ground
