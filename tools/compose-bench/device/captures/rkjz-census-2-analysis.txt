@@ -1,0 +1,217 @@
+
+### home_boot: 11 frames, 2094 samples (begin sum 2318, missing lines 32)
+T24 7.22 ms | T1 (2nd release) none (one release at 240) ms | render 19.30 ms | core1 blocked 15.64 dma_wait 8.02 compose_max 0.98 c1_first 7.13 c1_done 46.20 open 0.92
+  phase A pre-24: 7.21 ms/frame
+  phase B 24..T1: 11.83 ms/frame
+  phase C after T1: 0.00 ms/frame
+  front phase (t < 2*T24) top self time (1590 samples, 14.45 ms/frame):
+     29.2%    4.23 ms  <pico_link_core::render::backdrop::GroundRef>::sample565  @1006db0c
+     22.3%    3.22 ms  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly  @100895ec
+      8.6%    1.24 ms  <pico_link_core::render::backdrop::Compositor>::sample565  @1006d2b8
+      7.6%    1.10 ms  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe  @10099d7a
+      5.0%    0.73 ms  <pico_link_core::render::paint::Shape>::coverage  @1006b984
+      4.6%    0.66 ms  <pico_link_core::render::text::atlas::Atlas>::glyph  @1008b36a
+      1.6%    0.23 ms  __aeabi_memcpy4  @100b59fc
+      1.1%    0.16 ms  alarm_pool_irq_handler  @100273fe
+      1.1%    0.16 ms  <pico_link_core::render::canvas::Canvas>::stroke_rrect  @10086f20
+      1.1%    0.15 ms  sample_and_debounce_callback  @100039c8
+      1.1%    0.15 ms  _critical_section_1_0_release  @1004d056
+      1.0%    0.15 ms  pico_link_core::render::paint::blend_over  @1006dd6a
+  front phase scoped by call-stack candidates (first match; median/min/max sample time in ms validates it):
+     11.95 ms/frame  other/unattributed                                      t med 8.5 [0.0..15.0]
+      1.13 ms/frame  clear (Canvas::clear)                                   t med 1.6 [0.9..2.2]
+      0.76 ms/frame  layout/plan/damage (render_over, paint_plan, App)       t med 0.9 [0.0..7.4]
+      0.31 ms/frame  widget render (MenuList/FieldList/VerticalList/Hero)    t med 0.4 [0.1..7.2]
+      0.21 ms/frame  rail (draw_rail)                                        t med 3.2 [2.1..5.4]
+      0.10 ms/frame  strip (draw_status_bar/toast)                           t med 6.3 [5.1..7.4]
+  phase A pre-24 top5:
+     23.0%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     15.3%  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe
+     12.9%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     10.1%  <pico_link_core::render::paint::Shape>::coverage
+      6.3%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase B 24..T1 top5:
+     38.4%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     32.3%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     10.6%  <pico_link_core::render::backdrop::Compositor>::sample565
+      5.4%  <pico_link_core::render::text::atlas::Atlas>::glyph
+      1.2%  <embedded_graphics_core::primitives::rectangle::Rectangle>::intersection
+  phase C after T1 top5:
+
+### menu: 11 frames, 1811 samples (begin sum 1977, missing lines 0)
+T24 6.18 ms | T1 (2nd release) 13.75 ms | render 16.50 ms | core1 blocked 10.24 dma_wait 8.43 compose_max 2.04 c1_first 6.20 c1_done 44.47 open 0.85
+  phase A pre-24: 6.15 ms/frame
+  phase B 24..T1: 7.63 ms/frame
+  phase C after T1: 2.68 ms/frame
+  front phase (t < T1) top self time (1516 samples, 13.78 ms/frame):
+     28.0%    3.85 ms  pico_link_core::render::paint::paint_pixel  @1006ddee
+     12.7%    1.75 ms  <pico_link_core::render::backdrop::GroundRef>::sample565  @1006d908
+     10.4%    1.43 ms  <pico_link_core::render::canvas::Canvas>::fill_rrect  @1008694c
+      9.6%    1.33 ms  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly  @100896a0
+      7.9%    1.09 ms  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe  @10099d7a
+      5.4%    0.75 ms  <pico_link_core::render::paint::Shape>::coverage  @1006b98a
+      3.6%    0.50 ms  <pico_link_core::render::backdrop::Compositor>::sample565  @1006d2b8
+      1.6%    0.23 ms  alarm_pool_irq_handler  @1002733c
+      1.3%    0.17 ms  <pico_link_core::render::paint::Filled>::new  @1006cf50
+      1.3%    0.17 ms  <pico_link_core::render::text::atlas::Atlas>::glyph  @1008b348
+      1.3%    0.17 ms  <pico_link_core::render::canvas::Canvas>::stroke_rrect  @10086fb2
+      1.1%    0.15 ms  sample_and_debounce_callback  @100039b0
+  front phase scoped by call-stack candidates (first match; median/min/max sample time in ms validates it):
+     10.07 ms/frame  other/unattributed                                      t med 8.0 [0.0..14.1]
+      1.72 ms/frame  widget render (MenuList/FieldList/VerticalList/Hero)    t med 7.4 [0.1..14.0]
+      1.13 ms/frame  clear (Canvas::clear)                                   t med 1.5 [0.9..2.2]
+      0.58 ms/frame  layout/plan/damage (render_over, paint_plan, App)       t med 0.6 [0.0..6.8]
+      0.22 ms/frame  rail (draw_rail)                                        t med 3.9 [2.1..5.5]
+      0.06 ms/frame  strip (draw_status_bar/toast)                           t med 5.2 [5.1..5.6]
+  phase A pre-24 top5:
+     17.7%  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe
+     14.6%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     12.1%  <pico_link_core::render::paint::Shape>::coverage
+     12.1%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+      5.9%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase B 24..T1 top5:
+     49.0%  pico_link_core::render::paint::paint_pixel
+     18.7%  <pico_link_core::render::canvas::Canvas>::fill_rrect
+     11.1%  <pico_link_core::render::backdrop::GroundRef>::sample565
+      7.6%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+      2.3%  <pico_link_core::render::paint::Filled>::new
+  phase C after T1 top5:
+     33.2%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     31.5%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     10.8%  <pico_link_core::render::backdrop::Compositor>::sample565
+      4.4%  <pico_link_core::render::text::atlas::Atlas>::glyph
+      3.1%  __aeabi_memcpy4
+
+### settings: 11 frames, 2611 samples (begin sum 2979, missing lines 368)
+T24 6.12 ms | T1 (2nd release) 13.79 ms | render 24.80 ms | core1 blocked 10.28 dma_wait 7.10 compose_max 2.00 c1_first 6.15 c1_done 43.89 open 0.85
+  phase A pre-24: 6.13 ms/frame
+  phase B 24..T1: 7.62 ms/frame
+  phase C after T1: 9.99 ms/frame
+  front phase (t < T1) top self time (1512 samples, 13.75 ms/frame):
+     24.3%    3.35 ms  pico_link_core::render::paint::paint_pixel  @1006dd6c
+     16.5%    2.27 ms  <pico_link_core::render::backdrop::GroundRef>::sample565  @1006d908
+      9.5%    1.30 ms  <pico_link_core::render::canvas::Canvas>::fill_rrect  @1008694c
+      8.7%    1.19 ms  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly  @100895ec
+      7.9%    1.09 ms  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe  @10099d7a
+      5.3%    0.73 ms  <pico_link_core::render::paint::Shape>::coverage  @1006b91e
+      4.2%    0.58 ms  <pico_link_core::render::backdrop::Compositor>::sample565  @1006d2b8
+      1.7%    0.24 ms  <pico_link_core::render::canvas::Canvas>::stroke_rrect  @10086f3c
+      1.5%    0.20 ms  <pico_link_core::render::text::atlas::Atlas>::glyph  @1008b358
+      1.2%    0.16 ms  <pico_link_core::render::paint::Filled>::new  @1006cf54
+      1.1%    0.15 ms  __aeabi_memcpy4  @100b59be
+      1.0%    0.14 ms  dcd_event_handler  @20004500
+  front phase scoped by call-stack candidates (first match; median/min/max sample time in ms validates it):
+     11.47 ms/frame  other/unattributed                                      t med 8.0 [0.0..14.0]
+      1.14 ms/frame  clear (Canvas::clear)                                   t med 1.5 [0.8..2.2]
+      0.51 ms/frame  layout/plan/damage (render_over, paint_plan, App)       t med 0.4 [0.0..6.2]
+      0.28 ms/frame  widget render (MenuList/FieldList/VerticalList/Hero)    t med 0.6 [0.1..6.3]
+      0.22 ms/frame  rail (draw_rail)                                        t med 4.7 [2.1..5.1]
+      0.13 ms/frame  strip (draw_status_bar/toast)                           t med 5.3 [5.1..6.1]
+  phase A pre-24 top5:
+     18.0%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     17.8%  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe
+     11.9%  <pico_link_core::render::paint::Shape>::coverage
+      8.6%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+      5.8%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase B 24..T1 top5:
+     42.6%  pico_link_core::render::paint::paint_pixel
+     17.1%  <pico_link_core::render::canvas::Canvas>::fill_rrect
+     15.4%  <pico_link_core::render::backdrop::GroundRef>::sample565
+      8.7%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+      3.0%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase C after T1 top5:
+     42.4%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     27.7%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     13.0%  <pico_link_core::render::backdrop::Compositor>::sample565
+      3.1%  <pico_link_core::render::text::atlas::Atlas>::glyph
+      2.1%  __aeabi_memcpy4
+
+### headphones: 10 frames, 1613 samples (begin sum 1941, missing lines 5)
+T24 6.33 ms | T1 (2nd release) 16.06 ms | render 16.21 ms | core1 blocked 12.60 dma_wait 8.38 compose_max 1.92 c1_first 6.30 c1_done 47.37 open 0.76
+  phase A pre-24: 6.32 ms/frame
+  phase B 24..T1: 9.70 ms/frame
+  phase C after T1: 0.11 ms/frame
+  front phase (t < T1) top self time (1439 samples, 14.39 ms/frame):
+     29.5%    4.25 ms  pico_link_core::render::paint::paint_pixel  @1006dd6c
+     15.8%    2.27 ms  <pico_link_core::render::backdrop::GroundRef>::sample565  @1006db0c
+     11.8%    1.70 ms  <pico_link_core::render::canvas::Canvas>::fill_rrect  @10086900
+      9.7%    1.40 ms  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly  @100895f8
+      7.2%    1.03 ms  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe  @10099d7a
+      4.8%    0.69 ms  <pico_link_core::render::paint::Shape>::coverage  @1006b992
+      3.9%    0.56 ms  <pico_link_core::render::backdrop::Compositor>::sample565  @1006d2a0
+      1.5%    0.21 ms  <pico_link_core::render::text::atlas::Atlas>::glyph  @1008b23c
+      1.0%    0.14 ms  <pico_link_core::render::canvas::Canvas>::stroke_rrect  @10086f88
+      0.9%    0.13 ms  <pico_link_core::render::paint::Filled>::new  @1006cfd6
+      0.9%    0.13 ms  tud_task_ext  @1002e00c
+      0.8%    0.11 ms  pico_link_core::render::paint::blend_over  @1006dc70
+  front phase scoped by call-stack candidates (first match; median/min/max sample time in ms validates it):
+     12.23 ms/frame  other/unattributed                                      t med 9.2 [0.0..16.2]
+      1.04 ms/frame  clear (Canvas::clear)                                   t med 1.4 [0.7..2.1]
+      0.64 ms/frame  layout/plan/damage (render_over, paint_plan, App)       t med 0.5 [0.0..6.6]
+      0.23 ms/frame  widget render (MenuList/FieldList/VerticalList/Hero)    t med 2.0 [0.1..6.1]
+      0.13 ms/frame  rail (draw_rail)                                        t med 3.1 [2.1..5.2]
+      0.12 ms/frame  strip (draw_status_bar/toast)                           t med 5.1 [4.8..6.3]
+  phase A pre-24 top5:
+     19.6%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     18.0%  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe
+     13.1%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     12.2%  <pico_link_core::render::paint::Shape>::coverage
+      6.2%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase B 24..T1 top5:
+     48.1%  pico_link_core::render::paint::paint_pixel
+     19.7%  <pico_link_core::render::canvas::Canvas>::fill_rrect
+     13.0%  <pico_link_core::render::backdrop::GroundRef>::sample565
+      7.3%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+      2.7%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase C after T1 top5:
+     36.4%  <pico_link_core::render::screen::Screen>::render_over
+     18.2%  <pico_link_core::render::canvas::Canvas>::with_clip::<core::result::Result<(), core::conve
+      9.1%  _critical_section_1_0_release
+      9.1%  pl_quad_feed
+      9.1%  <pico_link_core::app::App>::volume_toast
+
+### home: 11 frames, 2123 samples (begin sum 2319, missing lines 34)
+T24 7.21 ms | T1 (2nd release) none (one release at 240) ms | render 19.32 ms | core1 blocked 15.68 dma_wait 8.02 compose_max 0.98 c1_first 7.24 c1_done 46.23 open 0.92
+  phase A pre-24: 7.20 ms/frame
+  phase B 24..T1: 12.10 ms/frame
+  phase C after T1: 0.00 ms/frame
+  front phase (t < 2*T24) top self time (1583 samples, 14.39 ms/frame):
+     29.6%    4.26 ms  <pico_link_core::render::backdrop::GroundRef>::sample565  @1006db0c
+     22.3%    3.21 ms  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly  @100895ec
+      8.0%    1.15 ms  <pico_link_core::render::backdrop::Compositor>::sample565  @1006d2b8
+      7.6%    1.10 ms  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe  @10099d7a
+      5.2%    0.75 ms  <pico_link_core::render::paint::Shape>::coverage  @1006b8ca
+      5.0%    0.72 ms  <pico_link_core::render::text::atlas::Atlas>::glyph  @1008b21a
+      1.9%    0.27 ms  __aeabi_memcpy4  @100b59d6
+      1.5%    0.21 ms  compiler_builtins::mem::memcpy  @100b6490
+      1.2%    0.17 ms  pico_link_core::render::paint::blend_over  @1006dca4
+      1.1%    0.16 ms  _critical_section_1_0_release  @1004d056
+      1.0%    0.15 ms  <embedded_graphics_core::primitives::rectangle::Rectangle>::intersection  @100ab6c8
+      0.9%    0.13 ms  alarm_pool_irq_handler  @1002734e
+  front phase scoped by call-stack candidates (first match; median/min/max sample time in ms validates it):
+     11.85 ms/frame  other/unattributed                                      t med 8.5 [0.0..14.8]
+      1.15 ms/frame  clear (Canvas::clear)                                   t med 1.6 [1.0..2.3]
+      0.74 ms/frame  layout/plan/damage (render_over, paint_plan, App)       t med 0.9 [0.0..7.4]
+      0.33 ms/frame  widget render (MenuList/FieldList/VerticalList/Hero)    t med 0.6 [0.1..7.2]
+      0.20 ms/frame  rail (draw_rail)                                        t med 3.7 [2.2..5.2]
+      0.13 ms/frame  strip (draw_status_bar/toast)                           t med 6.5 [5.2..7.2]
+  phase A pre-24 top5:
+     20.6%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     15.3%  <pico_link_core::render::framebuffer::FrameBuffer565 as embedded_graphics_core::draw_targe
+     15.3%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     10.4%  <pico_link_core::render::paint::Shape>::coverage
+      5.7%  <pico_link_core::render::backdrop::Compositor>::sample565
+  phase B 24..T1 top5:
+     38.5%  <pico_link_core::render::backdrop::GroundRef>::sample565
+     31.0%  <pico_link_core::render::canvas::Canvas as pico_link_core::render::text::BlendTarget>::gly
+     11.3%  <pico_link_core::render::backdrop::Compositor>::sample565
+      5.7%  <pico_link_core::render::text::atlas::Atlas>::glyph
+      1.8%  __aeabi_memcpy4
+  phase C after T1 top5:
+
+### timing pass (SysTick off, RBENCH 15): median ms from ch:/rl: lines
+  home_boot  n=15 open 0.81 T24 6.84 T1 nan render 18.49 c1_done 45.38 blocked 14.93 dma_wait 8.01 compose_max 0.98
+  menu       n=15 open 0.82 T24 5.89 T1 13.22 render 15.86 c1_done 43.88 blocked 9.72 dma_wait 8.42 compose_max 2.04
+  settings   n=15 open 0.81 T24 5.91 T1 13.37 render 23.99 c1_done 43.46 blocked 9.85 dma_wait 7.16 compose_max 2.01
+  headphones n=15 open 0.66 T24 6.03 T1 15.44 render 15.56 c1_done 46.73 blocked 12.07 dma_wait 8.38 compose_max 1.91
+  home       n=15 open 0.90 T24 6.91 T1 nan render 18.67 c1_done 45.54 blocked 15.05 dma_wait 7.99 compose_max 0.98

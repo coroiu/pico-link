@@ -54,6 +54,9 @@
 #endif
 #ifdef PL_DEBUG_REMOTE
 #include "debug_remote.h"
+#ifdef PL_RENDER_CENSUS
+#include "census.h"
+#endif
 #endif
 // Bead pico-link-9eq2.3.2: fault.h is included ONLY here (design sec 7.2)
 // -- see that header's module doc for why the include graph stays
@@ -895,6 +898,16 @@ int main(void) {
         uint64_t debug_remote_start_us = time_us_64();
         PlIntent debug_intents[4];
         size_t debug_n = pl_debug_remote_poll(ui, debug_intents, 4);
+#ifdef PL_RENDER_CENSUS
+        {
+            static bool census_started;
+            if (!census_started) {
+                census_started = true;
+                census_init();
+            }
+            census_poll();
+        }
+#endif
         if (debug_n > 0) {
             pl_ui_input(ui, debug_intents, debug_n);
         }
@@ -1149,6 +1162,14 @@ int main(void) {
 #endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
+#ifdef PL_CHASE_TS
+            st7789_ts_t0 = time_us_32();
+#endif
+#ifdef PL_RENDER_CENSUS
+            if (s_m_bench_frame) {
+                census_frame_begin();
+            }
+#endif
 #ifdef PL_CHASE
             {
                 static const struct PlRowSink chase_sink = {.ctx = NULL, .open = chase_open, .release = chase_release};
@@ -1159,6 +1180,9 @@ int main(void) {
             pl_ui_render_ex(ui, &render_out);
 #endif
             render_end_us = time_us_64();
+#ifdef PL_RENDER_CENSUS
+            census_frame_end();
+#endif
             // Bead pico-link-p1r.
             pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
 #ifdef PL_CHASE
@@ -1289,6 +1313,24 @@ int main(void) {
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
                        (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+#ifdef PL_CHASE_TS
+                if (chased) {
+                    st7789_chase_ts_t ts;
+                    st7789_chase_ts_get(&ts);
+                    pl_log("ch: n=%lu open=%lu blocked=%lu dma_wait=%lu compose_max=%lu strips=%lu c1_first=%lu c1_done=%lu rend=%lu nrel=%lu lost=%lu\r\n",
+                           (unsigned long)s_m_seq, (unsigned long)ts.open_t, (unsigned long)ts.blocked_us,
+                           (unsigned long)ts.dma_wait_us, (unsigned long)ts.compose_max_us, (unsigned long)ts.strips,
+                           (unsigned long)ts.c1_first_t, (unsigned long)ts.c1_done_t,
+                           (unsigned long)(render_end_us - render_start_us), (unsigned long)ts.n,
+                           (unsigned long)ts.nlost);
+                    char rl[300];
+                    int rn = 0;
+                    for (uint32_t i = 0; i < ts.n && rn < (int)sizeof rl - 24; i++) {
+                        rn += snprintf(rl + rn, sizeof rl - (size_t)rn, "%u@%lu ", (unsigned)ts.y[i], (unsigned long)ts.t[i]);
+                    }
+                    pl_log("rl: n=%lu %s\r\n", (unsigned long)s_m_seq, rl);
+                }
+#endif
 #ifdef PL_CHASE_AUDIT
                 {
                     st7789_chase_audit_t au;

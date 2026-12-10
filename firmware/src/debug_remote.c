@@ -30,6 +30,9 @@
 #include "media_keys.h"
 #include "pl_prio.h"
 #include "board.h"
+#ifdef PL_RENDER_CENSUS
+#include "census.h"
+#endif
 #ifdef PL_CORE1_COMPOSE_SYNTH
 #include "st7789.h"
 #endif
@@ -825,6 +828,16 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     const unsigned long ms = strtoul(s_line + 8, NULL, 10);
                     st7789_c1_debug_stall((uint32_t)ms);
                     pl_log("debug-remote: C1STALL %lu ms armed\r\n", ms);
+#endif
+#ifdef PL_RENDER_CENSUS
+                } else if (strcmp(s_line, "CENSUS CLR") == 0) {
+                    census_clear();
+                    pl_log("debug-remote: CENSUS cleared\r\n");
+                } else if (strncmp(s_line, "CENSUS TICK ", 12) == 0) {
+                    census_tick(s_line[12] == '1');
+                    pl_log("debug-remote: CENSUS TICK %c\r\n", s_line[12]);
+                } else if (strcmp(s_line, "CENSUS DUMP") == 0) {
+                    census_request_dump();
 #endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;

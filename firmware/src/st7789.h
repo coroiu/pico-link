@@ -177,6 +177,21 @@ bool st7789_chase_begin(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, voi
 void st7789_chase_release(uint16_t y);
 // Blocks until the wire is idle and CS is high. False if the job timed out.
 bool st7789_chase_finish(st7789_blit666_stats_t *stats);
+#ifdef PL_CHASE_TS
+// Bead pico-link-rkjz: chase timestamps. Times are us since `st7789_ts_t0`
+// (main.c sets it just before the render). Core 0 writes rel[], core 1 the rest.
+#define ST7789_TS_MAX 48u
+typedef struct {
+    uint32_t n, nlost;                     // release calls this frame (nlost: past the array)
+    uint16_t y[ST7789_TS_MAX];
+    uint32_t t[ST7789_TS_MAX];
+    uint32_t open_t;                       // chase_begin entry
+    uint32_t c1_first_t, c1_done_t;        // core 1: first compose start, last DMA done
+    uint32_t blocked_us, dma_wait_us, compose_max_us, strips;
+} st7789_chase_ts_t;
+extern volatile uint32_t st7789_ts_t0;
+void st7789_chase_ts_get(st7789_chase_ts_t *out);
+#endif
 #ifdef PL_CHASE_AUDIT
 typedef struct {
     uint32_t frames, strips_total, strips_early, mismatch, first_frame, first_y;

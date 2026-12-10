@@ -526,11 +526,34 @@ static volatile bool s_c1_abort, s_c1_ack;
 // never written again this frame. Core 0 release-stores it, core 1 acquire-loads
 // it before it reads any framebuffer row. A strip of rows at..at+n is composed
 // only when wm >= at+n.
+#ifdef PL_CHASE_TS
+volatile uint32_t st7789_ts_t0;
+static st7789_chase_ts_t s_ts;
+static uint32_t s_ts_block_start; // core 1: time the current wait began, 0 = not waiting
+static uint32_t s_ts_dma_start;
+void st7789_chase_ts_get(st7789_chase_ts_t *out) {
+    *out = s_ts;
+}
+static inline uint32_t ts_now(void) {
+    return time_us_32() - st7789_ts_t0;
+}
+#endif
 static volatile uint16_t s_c1_wm;
 static inline bool __not_in_flash_func(c1_avail)(uint16_t at, uint16_t rows) {
     const uint16_t wm = __atomic_load_n(&s_c1_wm, __ATOMIC_ACQUIRE);
     s_c1.last_wm = wm;
-    return wm >= (uint16_t)(at + rows);
+    const bool ok = wm >= (uint16_t)(at + rows);
+#ifdef PL_CHASE_TS
+    if (!ok) {
+        if (s_ts_block_start == 0) {
+            s_ts_block_start = ts_now() + 1u;
+        }
+    } else if (s_ts_block_start) {
+        s_ts.blocked_us += ts_now() + 1u - s_ts_block_start;
+        s_ts_block_start = 0;
+    }
+#endif
+    return ok;
 }
 #ifdef PL_CHASE_AUDIT
 // Hash of every strip's SOURCE rows when core 1 takes it, rehashed by core 0
@@ -594,6 +617,20 @@ static void __not_in_flash_func(c1_compose)(uint16_t at, uint16_t rows, unsigned
     const uint32_t t0 = time_us_32();
     const size_t got = s_c1.fill(s_c1.ctx, at, rows, s_strip666[idx], ST7789_STRIP666_BYTES);
     s_c1.compose_us += time_us_32() - t0;
+#ifdef PL_CHASE_TS
+    {
+        const uint32_t d = time_us_32() - t0;
+        if (s_c1.chase) {
+            if (s_ts.strips == 0) {
+                s_ts.c1_first_t = t0 - st7789_ts_t0;
+            }
+            s_ts.strips++;
+            if (d > s_ts.compose_max_us) {
+                s_ts.compose_max_us = d;
+            }
+        }
+    }
+#endif
     if (got != want) {
         for (size_t i = 0; i < want; i++) {
             s_strip666[idx][i] = 0;
@@ -649,6 +686,12 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
 #ifdef PL_CHASE_AUDIT
         s_audit_n = 0;
 #endif
+#ifdef PL_CHASE_TS
+        s_ts_block_start = 0;
+        s_ts_dma_start = 0;
+        s_ts.blocked_us = s_ts.dma_wait_us = s_ts.compose_max_us = s_ts.strips = 0;
+        s_ts.c1_first_t = s_ts.c1_done_t = 0;
+#endif
 #ifdef PL_BLIT_CRC
         s_c1.crc = 0;
 #endif
@@ -687,8 +730,19 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
         return true;
     case C1_WAIT_DMA:
         if (dma_channel_is_busy(s_dma_chan)) {
+#ifdef PL_CHASE_TS
+            if (s_ts_dma_start == 0) {
+                s_ts_dma_start = time_us_32();
+            }
+#endif
             return true;
         }
+#ifdef PL_CHASE_TS
+        if (s_ts_dma_start) {
+            s_ts.dma_wait_us += time_us_32() - s_ts_dma_start;
+            s_ts_dma_start = 0;
+        }
+#endif
         s_c1.sending ^= 1u;
         s_c1.send_rows = s_c1.comp_rows;
         c1_send(s_c1.sending, s_c1.send_rows);
@@ -700,6 +754,9 @@ bool __not_in_flash_func(st7789_c1_step)(void) {
             return true;
         }
         s_c1.phase = C1_IDLE;
+#ifdef PL_CHASE_TS
+        s_ts.c1_done_t = ts_now();
+#endif
         __dmb(); // release: the results above before `done`
         s_c1_done = true;
         __sev();
@@ -842,6 +899,10 @@ bool st7789_chase_begin(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, voi
     dc_high();
     s_c1_done = false;
     s_c1_wm = 0;
+#ifdef PL_CHASE_TS
+    s_ts.n = s_ts.nlost = 0;
+    s_ts.open_t = ts_now();
+#endif
     s_c1_go = true; // the window is already set; core 1 may send its first strip
     s_c1.post_us = time_us_32();
     __dmb();
@@ -852,6 +913,15 @@ bool st7789_chase_begin(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, voi
 
 // Core 0, from the render's `release` callback: rows 0..y are final.
 void st7789_chase_release(uint16_t y) {
+#ifdef PL_CHASE_TS
+    if (s_ts.n < ST7789_TS_MAX) {
+        s_ts.y[s_ts.n] = y;
+        s_ts.t[s_ts.n] = ts_now();
+        s_ts.n++;
+    } else {
+        s_ts.nlost++;
+    }
+#endif
     __atomic_store_n(&s_c1_wm, y, __ATOMIC_RELEASE);
     __sev();
 }
