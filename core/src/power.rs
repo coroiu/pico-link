@@ -354,7 +354,7 @@ impl ScreensaverTimeout {
 }
 
 /// The screensaver's own backlight level: `Auto` (resolved per type: Dim 10%,
-/// Aurora 40%) or 10% to 100% in steps of 10, as a share of the global
+/// Aurora 30%) or 10% to 100% in steps of 10, as a share of the global
 /// [`ScreenBrightness`]. Wire: `0` = Auto, `10..=100` = percent; anything else
 /// is Auto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -369,7 +369,7 @@ impl SaverBright {
     /// Auto's level for Dim: today's [`DIM_BACKLIGHT_PERMILLE`].
     pub const AUTO_DIM_PERCENT: u8 = 10;
     /// Auto's level for Aurora.
-    pub const AUTO_AURORA_PERCENT: u8 = 40;
+    pub const AUTO_AURORA_PERCENT: u8 = 30;
 
     /// Options in display order: Auto, then brightest first.
     pub const ALL: [Self; 11] = [
@@ -840,7 +840,7 @@ mod tests {
             assert!(SaverBright::from_wire(bad).is_auto(), "{bad}");
         }
         assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Dim), 10);
-        assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Aurora), 40);
+        assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Aurora), 30);
         assert_eq!(SaverBright::from_wire(70).resolve_percent(ScreensaverMode::Dim), 70);
         for s in SaverScope::ALL {
             assert_eq!(SaverScope::from_wire(s.to_wire()), s);

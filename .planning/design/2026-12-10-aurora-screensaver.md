@@ -249,7 +249,7 @@ How type interacts with the other three settings:
 
 | Type | Starts after | Brightness | Show aurora |
 |---|---|---|---|
-| Aurora | applies | applies (Auto = 40%) | applies; outside the scope -> Black |
+| Aurora | applies | applies (Auto = 30%) | applies; outside the scope -> Black |
 | Dim | applies | applies (Auto = 10%) | hidden, ignored (value kept) |
 | Black | applies | hidden, ignored (value kept) | hidden, ignored (value kept) |
 | any, Starts after = Never | no screensaver | - | - |
@@ -269,7 +269,7 @@ steps of 10), plus `Auto`:
 
 - Wire: `0` = Auto, `10..=100` = percent. Unknown -> Auto.
 - Auto resolves per type: Dim -> 10% (today's `DIM_BACKLIGHT_PERMILLE`, so existing boards do not change),
-  Aurora -> 40%.
+  Aurora -> 30%.
 - Applies to Aurora and Dim. Not applicable to Black: the row is hidden.
 - The picker previews live through the existing `IdlePolicy::set_view_preview` path.
 
