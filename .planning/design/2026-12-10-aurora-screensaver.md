@@ -157,6 +157,59 @@ Compared and rejected:
   the rolling update does not have.
 - **Core 1 compose (`PL_CORE1_COMPOSE`):** not default, and core 1 is the encoder.
 
+### 2.4 Spline reconstruction (bead `pico-link-sube.13`, supersedes the bilinear reading of 2.1-2.3)
+
+Bilinear sampling of a 16 px node grid put a visible straight crease (a luma
+slope jump) on every cell edge. Measured on the pre-dither field (luma
+second difference D2, 8-bit units, 320x240): x 5.1-5.9, y 7.3-7.6, 100% of it
+on the grid lines. Not the cause: the L_MAX cap, gamma vs linear-light
+interpolation, rolling-row time skew. The generator has slope kinks of its own
+(profile join at d=0), so a finer grid sampled directly does not help; a
+smoothing C1 reconstruction is needed. Smoothstep/parabolic ease (D2 1.2-2.5)
+was rejected on sight: zero slope at every node makes 16 px terraces, so the
+crease test carries a threshold that the eased variants fail too.
+
+Chosen: **quadratic B-spline, nodes every 16 px in x and 8 px in y, aurora
+only** (`SplineField`, `Ground::Spline`, kernels `bare_run666_q` and
+`fill_run_q`; `ArtField` stays immutable and bilinear, so house and cover fields
+are byte-identical). 16x16 nodes would also work (D2 0.3-0.4) but a node row
+would span 48 panel rows, 46 KB on the wire, so y uses 8 px nodes and a step
+takes two adjacent node rows (a pair), keeping the 32-row band, the band
+schedule and `SWEEP_MS`.
+
+- Grid: `cols = ceil(w/16)+2`, `rows = ceil(h/8)+2` (22x32 at 320x240, 17x32 at
+  240x240). Node (j,k) at panel x = 16j-8, y = 8k-4. Generator:
+  `aurora::node_q8(x_q8, y_q8, rows16, t_ms)` (position in 1/256 of 16 px,
+  `rows16 = h/16+1` keeps the ribbon where it was); `node()` is a wrapper, so
+  the node golden table is unchanged.
+- Row y: `i = y>>3`, `m = y&7`; weights (sum 128) `(8-m)^2, 64+16m-2m^2, m^2` on
+  node rows i..i+2; per column and channel `V = (w0 a + w1 b + w2 c + 128) >> 8`.
+  Cell `cx = x>>4`, `n = x&15`, columns cx..cx+2 give V0,V1,V2:
+  `acc(n) = 256 (V0+V1) + 32 (V1-V0) n + (V0-2 V1+V2) n^2`, same scale as
+  before (`acc >> 13` is the 11-bit value). Along a run: `value += step;
+  step += step2`, `step = 32 (V1-V0) + C (2 n0 + 1)`, `step2 = 2C`, all wrapping
+  u32. Weights are non-negative: no pixel is brighter than its brightest node,
+  and the kernels need no clamp.
+- A node row k reaches panel rows `8k-16 .. 8k+8`, so the pair 2p, 2p+1 reaches
+  `16p-16 .. 16p+16`: the band is unchanged.
+- Result (exact integer model, pixel-identical to the goldens): D2 x 0.52-0.53,
+  y 0.82-0.93; on the dithered glass the coherent crease (k=4, 16 px segment
+  mean) went 1.10-1.81 to 0.34-0.81. Mean luma unchanged. Slightly softer: the
+  3.4-node rays keep 0.65 of their depth (was 0.75); `RAY_DEPTH` restores it.
+- Tests: crease on pre-dither values <= 1.25 (new 0.5-0.9; bilinear, smoothstep
+  and parabolic all fail it), glass line crease <= 1.0 in `aurora_goldens`,
+  kernels equal the per-pixel closed form and the frozen compose oracle, 565/666
+  parity, luminance bound, one band per step.
+- Cost, **estimated, not yet measured on device**: same bytes and band, so the
+  wire stays 3.28 ms of the 4.07 ms step blit; kernel +3..+8 cycles/px plus
+  about 1.5 cycles/px cell setup, i.e. +0.3..+0.65 ms, step blit about 4.4-4.7 ms
+  (limit 5.0); 240/565 about +0.25 ms; generator 44 node evaluations per step
+  instead of 21 (render about 0.5 to 1.0 ms), entry frame 704 evaluations (about
+  +8 ms once); heap +2.2 KB (320) / +1.7 KB (240). Disassembly: `step2` is passed
+  by reference and the loop reloads it from the stack (3 loads per pixel), the
+  spill the estimate allows for. Device proof (D1 again with `SAVER 1`, `rb:`
+  lines) is still to run.
+
 ## 3. Idle policy changes
 
 ### 3.1 State model
