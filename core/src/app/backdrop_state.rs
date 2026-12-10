@@ -10,6 +10,7 @@
 
 use crate::app::App;
 use crate::render::art_field::ArtField;
+use crate::render::spline_field::SplineField;
 use crate::render::art_layer::{ArtLayer, ArtPlacement};
 use crate::render::backdrop::{Backdrop, Compositor, Ground, Resolve, THUMB_SIDE};
 use crate::render::idle_view::IdleArt;
@@ -49,8 +50,8 @@ impl BackdropState {
     }
 
     /// The saver's field, mutably.
-    pub(super) fn field_mut(&mut self) -> Option<&mut ArtField> {
-        self.current.field_mut()
+    pub(super) fn spline_mut(&mut self) -> Option<&mut SplineField> {
+        self.current.spline_mut()
     }
 
     /// The aurora takes the ground while the saver is up.
@@ -64,11 +65,16 @@ impl BackdropState {
         self.current = flat();
     }
 
-    pub(super) fn field(&self) -> Option<&ArtField> {
+    pub(super) fn spline(&self) -> Option<&SplineField> {
         match self.current.ground() {
-            Ground::Field(f) => Some(f),
-            Ground::Flat(_) => None,
+            Ground::Spline(f) => Some(f),
+            _ => None,
         }
+    }
+
+    /// Whether the ground is a field (house, cover or aurora) rather than flat.
+    pub(super) fn has_field(&self) -> bool {
+        self.current.ground().is_field()
     }
 
     pub(super) fn forget_frame(&mut self) {
@@ -93,7 +99,7 @@ impl BackdropState {
         self.pending = match placement {
             _ if !keyed => Pending::Nothing,
             Some(placement) => Pending::Art { placement },
-            None if self.field().is_some() => Pending::Field,
+            None if self.has_field() => Pending::Field,
             None => Pending::Nothing,
         };
     }
@@ -178,7 +184,7 @@ impl App {
 
     /// Records what a navigator frame left for the blit-time compositor.
     pub(super) fn finish_navigator_frame(&mut self) {
-        let keyed = self.panel_art666 && self.backdrop.field().is_some();
+        let keyed = self.panel_art666 && self.backdrop.has_field();
         self.backdrop.pending = if keyed { Pending::Field } else { Pending::Nothing };
     }
 

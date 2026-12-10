@@ -25,6 +25,7 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
+use super::spline_field::{advance, advance_step, SplineField};
 use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, staged, ArtLayer, ArtPixels, DITHER, DITHER_SIDE, ROW_SCRATCH};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
@@ -211,6 +212,7 @@ pub(super) fn flat565(flat: Rgb565, key: u16) -> u16 {
 pub(super) enum GroundRef<'a> {
     Flat(Rgb565),
     Field(&'a ArtField),
+    Spline(&'a SplineField),
 }
 
 /// The longest run [`fill_run`] takes.
@@ -289,6 +291,59 @@ fn bare_run666(out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [
     }
 }
 
+/// [`fill_run`] for a quadratic run: `value += step; step += step2`. Not
+/// inlined, for the registers.
+#[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
+fn fill_run_q(run: &mut [u16], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], [mut dr, mut dg, mut db]: [u32; 3], step2: &[u32; 3]) {
+    let [er, eg, eb] = *step2;
+    for (o, &t) in run.iter_mut().zip(thresholds) {
+        *o = pack13(r, g, b, t);
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
+        dr = dr.wrapping_add(er);
+        dg = dg.wrapping_add(eg);
+        db = db.wrapping_add(eb);
+        core::hint::black_box(());
+    }
+}
+
+/// [`bare_run666`] for a quadratic run. `step2` by reference: the extra live
+/// values spill on thumbv8m otherwise.
+#[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
+fn bare_run666_q(out: &mut [u8], thresholds: &[[u32; 2]], [mut r, mut g, mut b]: [u32; 3], [mut dr, mut dg, mut db]: [u32; 3], step2: &[u32; 3]) {
+    let [er, eg, eb] = *step2;
+    for (o, &[_, t]) in out.chunks_exact_mut(3).zip(thresholds) {
+        o[0] = (((r + t) >> 16) & 0xFC) as u8;
+        o[1] = (((g + t) >> 16) & 0xFC) as u8;
+        o[2] = (((b + t) >> 16) & 0xFC) as u8;
+        r = r.wrapping_add(dr);
+        g = g.wrapping_add(dg);
+        b = b.wrapping_add(db);
+        dr = dr.wrapping_add(er);
+        dg = dg.wrapping_add(eg);
+        db = db.wrapping_add(eb);
+        core::hint::black_box(());
+    }
+}
+
+/// [`resolve_run666`] for a quadratic run (cold: the saver never keys).
+fn resolve_run666_q(ui: &[u16], out: &mut [u8], thresholds: &[[u32; 2]], value: [u32; 3], step: [u32; 3], step2: [u32; 3]) {
+    let (mut v, mut s) = (value, step);
+    for ((&key, o), &[_, t]) in ui.iter().zip(out.chunks_exact_mut(3)).zip(thresholds) {
+        if is_key(key) {
+            let [vr, vg, vb] = if key == KEY_FIELD { v } else { keyed(v.map(|c| c >> 13), key).map(|c| c << 13) };
+            o[0] = (((vr + t) >> 16) & 0xFC) as u8;
+            o[1] = (((vg + t) >> 16) & 0xFC) as u8;
+            o[2] = (((vb + t) >> 16) & 0xFC) as u8;
+        }
+        v = advance(v, s, step2, 1);
+        s = advance_step(s, step2, 1);
+    }
+}
+
 /// Whether every pixel of `ui` is [`KEY_FIELD`].
 #[inline(always)]
 fn all_bare(ui: &[u16]) -> bool {
@@ -330,6 +385,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
+            Self::Spline(field) => resolve666_fresh_spline(field, y, x0, x1, ui, out),
         }
     }
 
@@ -339,6 +395,7 @@ impl GroundRef<'_> {
         match self {
             Self::Flat(flat) => flat565(flat, key),
             Self::Field(field) => field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE]),
+            Self::Spline(field) => sample565_spline(field, x, y, key),
         }
     }
 
@@ -352,6 +409,7 @@ impl GroundRef<'_> {
                 [(p >> 11) << 6, ((p >> 5) & 0x3F) << 5, (p & 0x1F) << 6]
             }
             Self::Field(field) => field.at(x, y),
+            Self::Spline(field) => q11_spline(field, x, y),
         }
     }
 
@@ -374,6 +432,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
+            Self::Spline(field) => resolve565_spline(field, y, x0, x1, row),
         }
     }
 
@@ -396,6 +455,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
+            Self::Spline(field) => fill_row565_spline(field, y, x0, x1, row),
         }
     }
 
@@ -431,6 +491,7 @@ impl GroundRef<'_> {
                     }
                 });
             }
+            Self::Spline(field) => lift_row565_spline(field, y, x0, x1, lift, row),
         }
     }
 
@@ -460,8 +521,121 @@ impl GroundRef<'_> {
                     }
                 });
             }
+            Self::Spline(field) => resolve666_spline(field, y, x0, x1, ui, out),
         }
     }
+}
+
+// The aurora's ground paths. Free functions, never inlined, so the shared
+// `GroundRef` methods (house, cover and flat grounds) compile to what they were
+// before the spline existed: no code or registers of theirs are spent on it.
+
+/// [`GroundRef::resolve666_fresh`] of a spline ground.
+#[inline(never)]
+#[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
+fn resolve666_fresh_spline(field: &SplineField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            let (run, o) = (&ui[at..at + n], &mut out[3 * at..3 * (at + n)]);
+            let t = &thresholds[at % DITHER_SIDE..];
+            if all_bare(run) {
+                bare_run666_q(o, t, value, step, &step2);
+            } else {
+                for (&s, p) in run.iter().zip(o.chunks_exact_mut(3)) {
+                    expand666(s, p);
+                }
+                resolve_run666_q(run, o, t, value, step, step2);
+            }
+            at += n;
+            if at < end {
+                value = advance(value, step, step2, n as u32);
+                step = advance_step(step, step2, n as u32);
+            }
+        }
+    });
+}
+
+/// [`GroundRef::resolve666`] of a spline ground.
+#[inline(never)]
+fn resolve666_spline(field: &SplineField, y: u32, x0: u32, x1: u32, ui: &[u16], out: &mut [u8]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            resolve_run666_q(&ui[at..at + n], &mut out[3 * at..3 * (at + n)], &thresholds[at % DITHER_SIDE..], value, step, step2);
+            value = advance(value, step, step2, n as u32);
+            step = advance_step(step, step2, n as u32);
+            at += n;
+        }
+    });
+}
+
+/// [`GroundRef::resolve565`] of a spline ground.
+#[inline(never)]
+fn resolve565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+    let thresholds = dither_row(y);
+    field.for_row(y, x0, x1, |x, q| {
+        let o = &mut row[x as usize];
+        if is_key(*o) {
+            *o = field565(q, *o, thresholds[x as usize % DITHER_SIDE]);
+        }
+    });
+}
+
+/// [`GroundRef::fill_row565`] of a spline ground.
+#[inline(never)]
+fn fill_row565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, row: &mut [u16]) {
+    let thresholds = &THRESHOLDS_RUN[y as usize % DITHER_SIDE];
+    field.for_cells2(y, x0, x1, |x, len, value, step, step2| {
+        let (mut at, end) = (x as usize, (x + len) as usize);
+        let (mut value, mut step) = (value, step);
+        while at < end {
+            let n = (end - at).min(RUN_MAX);
+            fill_run_q(&mut row[at..at + n], &thresholds[at % DITHER_SIDE..], value, step, &step2);
+            at += n;
+            if at < end {
+                value = advance(value, step, step2, n as u32);
+                step = advance_step(step, step2, n as u32);
+            }
+        }
+    });
+}
+
+/// [`GroundRef::lift_row565`] of a spline ground. Cold (the saver lifts
+/// nothing): per pixel from the closed form.
+#[inline(never)]
+fn lift_row565_spline(field: &SplineField, y: u32, x0: u32, x1: u32, lift: Lift, row: &mut [u16]) {
+    let thresholds = thresholds13(y);
+    let (keep, [ar, ag, ab]) = lift.terms();
+    for x in x0..x1 {
+        let [r, g, b] = field.acc_at(x, y);
+        let t = thresholds[x as usize % DITHER_SIDE];
+        let o = &mut row[x as usize];
+        *o = if *o == pack13(r, g, b, t) {
+            let raised = |v: u32, add: u32| (((v >> 13) * keep + add) >> 16) << 13;
+            pack13(raised(r, ar), raised(g, ag), raised(b, ab), t)
+        } else {
+            lift.over(*o)
+        };
+    }
+}
+
+/// [`GroundRef::sample565`] of a spline ground.
+#[inline(never)]
+fn sample565_spline(field: &SplineField, x: u32, y: u32, key: u16) -> u16 {
+    field565(field.at(x, y), key, dither_row(y)[x as usize % DITHER_SIDE])
+}
+
+/// [`GroundRef::q11_at`] of a spline ground.
+#[inline(never)]
+fn q11_spline(field: &SplineField, x: u32, y: u32) -> [u32; 3] {
+    field.at(x, y)
 }
 
 /// What lies behind the UI layer.
@@ -469,6 +643,16 @@ impl GroundRef<'_> {
 pub enum Ground {
     Flat(Rgb565),
     Field(ArtField),
+    /// The aurora: a mutable node grid read through a quadratic B-spline.
+    Spline(SplineField),
+}
+
+impl Ground {
+    /// Whether the ground is a field (bilinear or spline) rather than a flat colour.
+    #[must_use]
+    pub const fn is_field(&self) -> bool {
+        matches!(self, Self::Field(_) | Self::Spline(_))
+    }
 }
 
 /// The ground, the accent that goes with it, and their repaint key.
@@ -499,6 +683,13 @@ impl Backdrop {
     pub fn field(field: ArtField) -> Self {
         let (key, accent) = (field.key(), field.accent());
         Self::new(Ground::Field(field), key, accent)
+    }
+
+    /// The aurora's spline field, with its accent.
+    #[must_use]
+    pub fn spline(field: SplineField) -> Self {
+        let (key, accent) = (field.key(), field.accent());
+        Self::new(Ground::Spline(field), key, accent)
     }
 
     /// The field shown without art.
@@ -533,16 +724,17 @@ impl Backdrop {
     pub fn field_key(&self) -> Option<PaintKey> {
         match &self.ground {
             Ground::Field(f) => Some(f.key()),
+            Ground::Spline(f) => Some(f.key()),
             Ground::Flat(_) => None,
         }
     }
 
-    /// The field, mutably (the aurora rewrites its nodes in place). The key
+    /// The aurora's field, mutably (it rewrites its nodes in place). The key
     /// is unchanged: the aurora's frames are tracked by the saver, not by it.
-    pub(crate) fn field_mut(&mut self) -> Option<&mut ArtField> {
+    pub(crate) fn spline_mut(&mut self) -> Option<&mut SplineField> {
         match &mut self.ground {
-            Ground::Field(f) => Some(f),
-            Ground::Flat(_) => None,
+            Ground::Spline(f) => Some(f),
+            _ => None,
         }
     }
 
@@ -565,6 +757,7 @@ impl Backdrop {
         match &self.ground {
             Ground::Flat(c) => GroundRef::Flat(*c),
             Ground::Field(f) => GroundRef::Field(f),
+            Ground::Spline(f) => GroundRef::Spline(f),
         }
     }
 }
@@ -738,7 +931,7 @@ impl Compositor<'_> {
     /// Whether clearing and lifting write concrete field pixels.
     #[inline]
     pub(super) fn field_in_place(&self) -> bool {
-        self.resolve == Resolve::InPlace && self.art.is_none() && matches!(self.backdrop.ground, Ground::Field(_))
+        self.resolve == Resolve::InPlace && self.art.is_none() && self.backdrop.ground.is_field()
     }
 
     /// The ground at (`x`, `y`) under `key`, never the art.

@@ -12,7 +12,7 @@
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
 
-use super::backdrop::{unkey, Compositor, Ground, Lift, Resolve, Rgb8, KEY_FIELD};
+use super::backdrop::{unkey, Compositor, Lift, Resolve, Rgb8, KEY_FIELD};
 use super::canvas::Canvas;
 use super::text::atlas::Glyph;
 use super::text::{blend565, coverage_alpha, Anchor, BlendTarget, Icon, Ink};
@@ -246,7 +246,7 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
         Paint::Lift(lift) => {
             // Only bare field is lifted at the field's precision, or takes a
             // lift key: lifts never stack.
-            let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+            let field = comp.backdrop.ground().is_field();
             let (base, on_field) = match comp.resolve {
                 Resolve::InPlace => (*slot, field && *slot == comp.ground565(x, y, KEY_FIELD)),
                 Resolve::Keys => {
@@ -268,7 +268,7 @@ fn paint_pixel(comp: &Compositor<'_>, slot: &mut u16, x: u32, y: u32, paint: Pai
             };
         }
         Paint::Surface(lift) => {
-            let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+            let field = comp.backdrop.ground().is_field();
             if coverage == FULL {
                 // A lift key resolves to the lifted ground at blit time, never
                 // to lifted art: the same pixel as the concrete value.
@@ -374,7 +374,7 @@ impl Canvas<'_> {
     /// [`paint_pixel`] writes at full coverage.
     fn fill_keys(&mut self, r: Rectangle, shape: &Filled, paint: Paint) {
         let comp = self.comp;
-        let field = matches!(comp.backdrop.ground(), Ground::Field(_));
+        let field = comp.backdrop.ground().is_field();
         // Without art a key resolves by its value alone on a flat ground.
         let pure = !field && comp.art.is_none();
         self.for_rows(r, |y, x0, x1, row| {

@@ -2,7 +2,7 @@
 //! position and time. Integer only, no allocation. Palette and motion values
 //! are Uma's (S7); changing them changes only the goldens.
 //!
-//! One node row is regenerated per step; see
+//! Two adjacent node rows (8 px apart) are regenerated per step; see
 //! `.planning/design/2026-12-10-aurora-screensaver.md` sec 2.
 
 use super::art_field::{luminance, Node};
@@ -15,9 +15,9 @@ pub const AURORA_L_MAX: u16 = 20000;
 /// [`SWEEP_MS`]: 8 of 255. A seam/step guard, not a speed; the motion below is
 /// tuned to use at most ~80% of it (and a test requires it never stops).
 pub const AURORA_MAX_STEP: u32 = 8 * 256;
-/// One step regenerates one node row.
+/// One step regenerates one pair of node rows (a 32-row band of the panel).
 pub const AURORA_STEP_MS: u32 = 100;
-/// Every node row is refreshed once per sweep (16 rows at one per step).
+/// Every node row is refreshed once per sweep (16 pairs at one per step).
 pub const SWEEP_MS: u32 = 16 * AURORA_STEP_MS;
 
 /// Palette stops (8-bit): ribbon edge green, teal, violet fringe.
@@ -58,22 +58,29 @@ fn drift(speed: i32, t_ms: u32) -> u32 {
     (i64::from(speed) * i64::from(t_ms) / 1000) as u32
 }
 
-/// Phase of a wave with x frequency `f` at column `nx`, drifting `sp`/s.
-fn ph(f: i32, nx: u32, sp: i32, t_ms: u32) -> u32 {
-    (f.wrapping_mul(nx as i32) as u32).wrapping_add(drift(sp, t_ms))
-}
-
 /// Colour of node (`nx`, `ny`) of a `cols` x `rows` grid, `t_ms` after the
-/// saver started. 8.8 per channel. A ribbon: a meandering bright lower edge,
-/// a long glow above it with ray folds, green to teal to violet with height.
+/// saver started. 8.8 per channel. See [`node_q8`].
 #[must_use]
 pub fn node(nx: u32, ny: u32, cols: u32, rows: u32, t_ms: u32) -> [u16; 3] {
     let _ = cols;
+    node_q8(256 * nx as i32, 256 * ny as i32, rows, t_ms)
+}
+
+/// Colour at a position given in 1/256 of a 16 px unit (`x_q8`, `y_q8`; node
+/// (`nx`, `ny`) of the 16 px grid is at `256 * nx`, `256 * ny`), `t_ms` after the
+/// saver started; `rows16` is the height of the 16 px grid (`h / 16 + 1`), which
+/// fixes where the ribbon sits whatever grid the caller samples on. 8.8 per
+/// channel. A ribbon: a meandering bright lower edge, a long glow above it with
+/// ray folds, green to teal to violet with height.
+#[must_use]
+pub fn node_q8(x_q8: i32, y_q8: i32, rows16: u32, t_ms: u32) -> [u16; 3] {
+    let rows = rows16;
+    let ph = |f: i32, sp: i32| (((i64::from(f) * i64::from(x_q8)) >> 8) as u32).wrapping_add(drift(sp, t_ms));
     let mut yc = EDGE_Y * i64::from(rows);
     for (fx, a, sp) in MEANDER {
-        yc += a * i64::from(sin(ph(fx, nx, sp, t_ms))) / 32768;
+        yc += a * i64::from(sin(ph(fx, sp))) / 32768;
     }
-    let d = i64::from(ny) * 256 - yc;
+    let d = i64::from(y_q8) - yc;
     let (dd, prof) = if d >= 0 {
         let p = if d >= FALL_LO { 0 } else { (32768 + i64::from(sin((16384 + d * 32768 / FALL_LO) as u32))) / 2 };
         (0, p)
@@ -87,12 +94,12 @@ pub fn node(nx: u32, ny: u32, cols: u32, rows: u32, t_ms: u32) -> [u16; 3] {
         };
         (dd, p)
     };
-    let rs: i64 = RAYS.iter().map(|&(fx, sp)| i64::from(sin(ph(fx, nx, sp, t_ms)))).sum::<i64>() / 2;
+    let rs: i64 = RAYS.iter().map(|&(fx, sp)| i64::from(sin(ph(fx, sp)))).sum::<i64>() / 2;
     let ray = 65536 - RAY_DEPTH + RAY_DEPTH * (rs + 32768) / 65536;
     let intensity = ((prof * ray) >> 15) as u32; // 0..=65536
 
     let (hx, ha, hs) = HUE_WOBBLE;
-    let h = dd * 65536 / HUE_SPAN + ha * i64::from(sin(ph(hx, nx, hs, t_ms))) / 32768;
+    let h = dd * 65536 / HUE_SPAN + ha * i64::from(sin(ph(hx, hs))) / 32768;
     let h = h.clamp(0, 65535) as u32 * 2; // 0..=131070 over two palette spans
     let (i, f) = ((h >> 16) as usize, h & 0xFFFF);
     let mut out = [0u16; 3];

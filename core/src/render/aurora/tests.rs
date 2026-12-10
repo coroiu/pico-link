@@ -3,8 +3,6 @@ extern crate std;
 use alloc::vec::Vec;
 
 use super::*;
-use crate::render::art_field::ArtField;
-use crate::render::paint_key::PaintKey;
 
 const GRIDS: [(u32, u32); 2] = [(16, 16), (21, 16)];
 const TEN_MIN: u32 = 600_000;
@@ -100,24 +98,23 @@ fn luminance_is_bounded() {
 }
 
 #[test]
-fn art_field_blank_set_row_grid() {
-    let key = PaintKey::of(1);
-    let mut f = ArtField::blank(320, 240, key, [1, 2, 3]);
-    assert_eq!(f.grid(), (21, 16));
-    assert_eq!(ArtField::blank(240, 240, key, [1, 2, 3]).grid(), (16, 16));
-    assert_eq!(f.at(100, 100), [0, 0, 0]);
-    // Row 3 lit: pixels on y = 48 take its colour, row 0 stays black.
-    f.set_node_row(3, (0..21).map(|_| [256 * 100, 256 * 50, 256 * 25]));
-    assert_eq!(f.at(40, 48), [800, 400, 200]);
-    assert_eq!(f.at(40, 0), [0, 0, 0]);
-    // Only the two cells touching row 3 changed: y in 32..64.
-    assert_eq!(f.at(40, 31), [0, 0, 0]);
-    assert_ne!(f.at(40, 33), [0, 0, 0]);
-    assert_ne!(f.at(40, 63), [0, 0, 0]);
-    assert_eq!(f.at(40, 64), [0, 0, 0]);
-    // Out of range is a no-op, short iterators keep old nodes.
-    f.set_node_row(99, core::iter::empty());
-    f.set_node_row(3, core::iter::once([0, 0, 0]));
-    assert_eq!(f.at(0, 48), [0, 0, 0]);
-    assert_eq!(f.at(40, 48), [800, 400, 200]);
+fn node_q8_on_the_16_px_grid_is_node() {
+    for (nx, ny, t) in [(3u32, 2u32, 0u32), (4, 10, 5_000), (12, 9, 60_000)] {
+        assert_eq!(node_q8(256 * nx as i32, 256 * ny as i32, 16, t), node(nx, ny, 16, 16, t));
+    }
+}
+
+#[test]
+fn spline_nodes_stay_under_the_luminance_cap() {
+    // 22 x 32 spline grid of a 320x240 panel.
+    let mut t = 0;
+    while t <= TEN_MIN {
+        for k in 0..32i32 {
+            for j in 0..22i32 {
+                let n = node_q8(256 * j - 128, 128 * k - 64, 16, t);
+                assert!(luminance(n, 1 << 16) <= u32::from(AURORA_L_MAX), "t={t} ({j},{k})");
+            }
+        }
+        t += 7_000;
+    }
 }

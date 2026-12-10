@@ -254,3 +254,111 @@ fn node_row_with_no_rows_is_zero_not_a_divide_by_zero() {
     assert_eq!(node_row(0, 0), 0);
     assert_eq!(node_row(12345, 0), 0);
 }
+
+// ---- Crease regression (bead pico-link-sube.13) ----
+
+/// Runs the saver to `t_secs` on a `w` x 240 panel; the app holds the field.
+fn app_at(w: u32, t_secs: u64) -> App {
+    let mut app = app(w, true);
+    let mut now = enter(&mut app);
+    for _ in 0..t_secs * 10 {
+        now += STEP_US;
+        step(&mut app, now);
+    }
+    app
+}
+
+/// Luma of an 11-bit value, `0..=255*8` scale.
+fn luma11(q: [u32; 3]) -> f64 {
+    (2126.0 * f64::from(q[0]) + 7152.0 * f64::from(q[1]) + 722.0 * f64::from(q[2])) / 10000.0
+}
+
+/// Largest second difference of luma across any pixel along either axis.
+fn worst_d2(w: u32, h: u32, q11: impl Fn(u32, u32) -> [u32; 3]) -> f64 {
+    let l: Vec<f64> = (0..w * h).map(|i| luma11(q11(i % w, i / w))).collect();
+    let at = |x: u32, y: u32| l[(y * w + x) as usize];
+    let mut worst = 0.0f64;
+    for y in 0..h {
+        for x in 0..w {
+            if x > 0 && x + 1 < w {
+                worst = worst.max((at(x + 1, y) + at(x - 1, y) - 2.0 * at(x, y)).abs());
+            }
+            if y > 0 && y + 1 < h {
+                worst = worst.max((at(x, y + 1) + at(x, y - 1) - 2.0 * at(x, y)).abs());
+            }
+        }
+    }
+    worst
+}
+
+/// 1.25 in 8-bit units, on the 11-bit scale. Spline measures 4.2-7.4;
+/// bilinear 40-60, smoothstep 13-20, parabolic ease 10-15.
+const CREASE_MAX: f64 = 10.0;
+
+#[test]
+fn the_aurora_has_no_creases_on_the_pre_dither_field() {
+    for (w, h) in PANELS {
+        for t in [0u64, 10, 60, 300] {
+            let app = app_at(w, t);
+            let crate::render::backdrop::Ground::Spline(field) = app.backdrop().ground() else { panic!("aurora ground is not a spline") };
+            let worst = worst_d2(w, h, |x, y| field.at(x, y));
+            assert!(worst <= CREASE_MAX, "{w}x{h} t={t}s: worst second difference {worst:.2} > {CREASE_MAX}");
+        }
+    }
+}
+
+/// The same generator sampled the old way (nodes every 16 px, one weight law
+/// between them): what the metric must reject.
+fn eased_worst(kind: u8, w: u32, h: u32, t_ms: u32) -> f64 {
+    let (cols, rows) = (w / 16 + 1, h / 16 + 1);
+    let nodes: Vec<[u16; 3]> = (0..rows).flat_map(|ny| (0..cols).map(move |nx| crate::render::aurora::node(nx, ny, cols, rows, t_ms))).collect();
+    let weight = |f: f64| match kind {
+        0 => f,
+        1 => f * f * (3.0 - 2.0 * f),
+        _ => {
+            if f < 0.5 {
+                2.0 * f * f
+            } else {
+                1.0 - 2.0 * (1.0 - f) * (1.0 - f)
+            }
+        }
+    };
+    worst_d2(w, h, |x, y| {
+        let (cx, cy) = (((x / 16) as usize).min(cols as usize - 2), ((y / 16) as usize).min(rows as usize - 2));
+        let (fx, fy) = (weight(f64::from(x - cx as u32 * 16) / 16.0), weight(f64::from(y - cy as u32 * 16) / 16.0));
+        let n = |dx: usize, dy: usize| nodes[(cy + dy) * cols as usize + cx + dx];
+        core::array::from_fn(|c| {
+            let top = f64::from(n(0, 0)[c]) * (1.0 - fx) + f64::from(n(1, 0)[c]) * fx;
+            let bottom = f64::from(n(0, 1)[c]) * (1.0 - fx) + f64::from(n(1, 1)[c]) * fx;
+            ((top * (1.0 - fy) + bottom * fy) / 32.0) as u32
+        })
+    })
+}
+
+#[test]
+fn the_crease_metric_rejects_bilinear_and_eased_sampling_of_the_same_nodes() {
+    for kind in 0..3u8 {
+        for t_ms in [10_000u32, 60_000] {
+            let worst = eased_worst(kind, 320, 240, t_ms);
+            assert!(worst > CREASE_MAX, "variant {kind} t={t_ms}: {worst:.2} would pass the threshold {CREASE_MAX}");
+        }
+    }
+}
+
+#[test]
+fn every_composed_pixel_stays_under_the_luminance_cap_plus_dither() {
+    use crate::render::aurora::AURORA_L_MAX;
+    let lin = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    for t in [0u64, 10, 60] {
+        let app = app_at(320, t);
+        let mut out = vec![0u8; 320 * 240 * 3];
+        assert_eq!(app.compose_rows666(None, 0, 240, &mut out), out.len());
+        let worst = out.chunks_exact(3).map(|p| 0.2126 * lin(p[0] | p[0] >> 6) + 0.7152 * lin(p[1] | p[1] >> 6) + 0.0722 * lin(p[2] | p[2] >> 6)).fold(0.0, f64::max);
+        // Dither adds under one 6-bit step per channel: allow 2% linear light.
+        assert!(worst <= f64::from(AURORA_L_MAX) / 65535.0 + 0.02, "t={t}: {worst}");
+        assert!(worst > 0.05, "t={t}: the field is dark ({worst})");
+    }
+}
