@@ -2108,6 +2108,7 @@ mod tests {
             vec![NavIntent::Down],
             vec![NavIntent::Select],
             vec![NavIntent::Select],
+            vec![NavIntent::Select],
             Vec::new(),
         ]);
         let mut app = App::new(240, 240);
@@ -2115,7 +2116,7 @@ mod tests {
         let mut iterations = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), None, None, || {
             iterations += 1;
-            iterations <= 9
+            iterations <= 10
         });
 
         let sets = storage_sets.borrow();

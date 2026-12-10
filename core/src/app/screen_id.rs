@@ -40,6 +40,8 @@ pub enum ScreenId {
     /// The NOW PLAYING sub-page opened from a Settings row (bead
     /// `pico-link-24wp.23`) -- a singleton, no payload.
     SettingsNowPlaying,
+    /// The SCREENSAVER sub-page (bead `pico-link-sube.5`) -- a singleton.
+    SettingsScreensaver,
     /// The RAM-only DEBUG sub-page (bead `pico-link-pq40`) -- a singleton.
     SettingsDebug,
     /// The DSP effects list -- a singleton, no payload, reached only from
@@ -91,5 +93,10 @@ pub enum SettingsPickerKind {
     /// The NOW PLAYING page's VIEW BRIGHT picker (bead `pico-link-9tr9`),
     /// previewed like `Brightness`.
     ViewBright,
+    /// The SCREENSAVER page's Brightness picker (bead `pico-link-sube.5`),
+    /// previewed like `ViewBright`.
+    SaverBright,
+    /// The SCREENSAVER page's Show aurora picker.
+    SaverScope,
 }
 
