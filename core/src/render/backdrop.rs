@@ -25,7 +25,7 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
-use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, ArtLayer, DITHER, DITHER_SIDE};
+use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, staged, ArtLayer, ArtPixels, DITHER, DITHER_SIDE, ROW_SCRATCH};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 
@@ -575,6 +575,52 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
     // Optional, so a full heap costs the thumbnail rather than the device.
     let mut out = Vec::new();
     out.try_reserve_exact(out_side * out_side).ok()?;
+    if (out_side..=ROW_SCRATCH).contains(&side) {
+        // Each source row is staged once and summed into per-column
+        // accumulators; the spans tile `0..side` when `side >= out_side`.
+        let cols: [(usize, usize); THUMB_SIDE as usize] = core::array::from_fn(|i| span(i));
+        let mut s16 = [0u16; ROW_SCRATCH];
+        let mut s8 = [0u8; 3 * ROW_SCRATCH];
+        for ty in 0..out_side {
+            let (y0, y1) = span(ty);
+            let thresholds = dither_row(ty as u32);
+            let mut sums = [[0u32; 3]; THUMB_SIDE as usize];
+            for y in top + y0..top + y1 {
+                let at = y * w + left;
+                match art.pixels {
+                    ArtPixels::Rgb565(px) => {
+                        let line = staged(&px[at..at + side], &mut s16);
+                        for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
+                            for &p in &line[x0..x1] {
+                                let p = u32::from(p);
+                                let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                                sum[0] += (r << 3) | (r >> 2);
+                                sum[1] += (g << 2) | (g >> 4);
+                                sum[2] += (b << 3) | (b >> 2);
+                            }
+                        }
+                    }
+                    ArtPixels::Rgb888(px) => {
+                        let line = staged(&px[3 * at..3 * (at + side)], &mut s8);
+                        for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
+                            for p in line[3 * x0..3 * x1].chunks_exact(3) {
+                                sum[0] += u32::from(p[0]);
+                                sum[1] += u32::from(p[1]);
+                                sum[2] += u32::from(p[2]);
+                            }
+                        }
+                    }
+                }
+            }
+            for (tx, (sum, &(x0, x1))) in sums.iter().zip(&cols).enumerate() {
+                let count = ((x1 - x0) * (y1 - y0)) as u32;
+                let [r, g, b] = sum.map(|s| (s << 3) / count);
+                let t = thresholds[tx % DITHER_SIDE];
+                out.push(unkey(((quantise11(r, 5, t) << 11) | (quantise11(g, 6, t) << 5) | quantise11(b, 5, t)) as u16));
+            }
+        }
+        return Some(out);
+    }
     for ty in 0..out_side {
         let (y0, y1) = span(ty);
         let thresholds = dither_row(ty as u32);
@@ -705,3 +751,71 @@ impl Compositor<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod thumbnail_equivalence {
+    use super::*;
+    use alloc::vec::Vec;
+
+    fn noise(n: usize) -> Vec<u16> {
+        let mut s = 0x1234_5678u32;
+        (0..n)
+            .map(|_| {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (s >> 16) as u16
+            })
+            .collect()
+    }
+
+    /// The per-pixel box average, as it was before row staging.
+    fn naive(px: &[u16], w: usize, h: usize) -> Vec<u16> {
+        let side = w.min(h);
+        let n = THUMB_SIDE as usize;
+        let (left, top) = ((w - side) / 2, (h - side) / 2);
+        let span = |i: usize| (i * side / n, ((i + 1) * side / n).max(i * side / n + 1));
+        let mut out = Vec::new();
+        for ty in 0..n {
+            let (y0, y1) = span(ty);
+            let th = dither_row(ty as u32);
+            for tx in 0..n {
+                let (x0, x1) = span(tx);
+                let mut sum = [0u32; 3];
+                for y in top + y0..top + y1 {
+                    for x in left + x0..left + x1 {
+                        let p = u32::from(px[y * w + x]);
+                        let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                        for (s, v) in sum.iter_mut().zip([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]) {
+                            *s += v;
+                        }
+                    }
+                }
+                let count = ((x1 - x0) * (y1 - y0)) as u32;
+                let [r, g, b] = sum.map(|s| (s << 3) / count);
+                let t = th[tx % DITHER_SIDE];
+                out.push(unkey(((quantise11(r, 5, t) << 11) | (quantise11(g, 6, t) << 5) | quantise11(b, 5, t)) as u16));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn staged_thumbnail_matches_the_per_pixel_average() {
+        for (w, h) in [(240usize, 240usize), (100, 80), (67, 90), (200, 70), (320, 300)] {
+            let px = noise(w * h);
+            let art = IdleArt { pixels: ArtPixels::Rgb565(&px), w: w as u16, h: h as u16, generation: 0 };
+            let got = thumbnail_of(&art).expect("thumbnail");
+            assert_eq!(got, naive(&px, w, h), "{w}x{h}");
+            // The 888 path agrees with the 565 one on the same colours.
+            let rgb: Vec<u8> = px
+                .iter()
+                .flat_map(|&p| {
+                    let p = u32::from(p);
+                    let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                    [((r << 3) | (r >> 2)) as u8, ((g << 2) | (g >> 4)) as u8, ((b << 3) | (b >> 2)) as u8]
+                })
+                .collect();
+            let art8 = IdleArt { pixels: ArtPixels::Rgb888(&rgb), w: w as u16, h: h as u16, generation: 0 };
+            assert_eq!(thumbnail_of(&art8).expect("thumbnail"), got, "{w}x{h} 888");
+        }
+    }
+}

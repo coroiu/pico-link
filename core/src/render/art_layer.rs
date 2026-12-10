@@ -34,7 +34,7 @@ pub const ART_KEY: u16 = KEY_FIELD;
 
 /// Widest art row staged through SRAM (panel width); wider rows read the
 /// source in place.
-const ROW_SCRATCH: usize = 320;
+pub(super) const ROW_SCRATCH: usize = 320;
 
 /// Pixels staged per bulk copy by [`for_each_rgb8`].
 const SEG: usize = 128;
@@ -74,7 +74,7 @@ pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f
 /// PSRAM on the device, so one bulk copy beats an uncached load per pixel in
 /// the compose loop. Output is identical either way.
 #[inline]
-fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
+pub(super) fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
     prof!(Staged);
     match scratch.get_mut(..src.len()) {
         Some(dst) => {

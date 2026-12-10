@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 
-use super::art_layer::{for_each_rgb8, ArtPixels};
+use super::art_layer::{for_each_rgb8, staged, ArtPixels, ROW_SCRATCH};
 use super::backdrop::{Rgb8, HOUSE_ACCENT};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
@@ -122,12 +122,61 @@ struct SatBin {
     sum: [u32; 3],
 }
 
+/// Folds one 8-bit pixel into a block sum and the saturation histogram.
+#[inline(always)]
+fn tally(c: [u32; 3], sum: &mut [u32; 3], hist: &mut [SatBin]) {
+    let sat = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let bin = &mut hist[(sat >> 2) as usize];
+    bin.count += 1;
+    for ((s, b), v) in sum.iter_mut().zip(&mut bin.sum).zip(c) {
+        *s += v;
+        *b += v;
+    }
+}
+
 /// Mean colour of each of the 10x10 blocks of a `w`x`h` image, filling the
 /// accent's saturation histogram in the same pass.
 fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize, hist: &mut [SatBin]) -> Vec<Node> {
     prof!(BlockMeans);
     let edge = |i: usize, len: usize| i * len / BLOCKS;
     let mut means = vec![Node::default(); BLOCKS * BLOCKS];
+    if (1..=ROW_SCRATCH).contains(&w) {
+        // Each source row is staged once and walked block by block; sums are
+        // order-independent, so the result is identical to the per-block walk.
+        let mut s16 = [0u16; ROW_SCRATCH];
+        let mut s8 = [0u8; 3 * ROW_SCRATCH];
+        for by in 0..BLOCKS {
+            let (y0, y1) = (edge(by, h), edge(by + 1, h));
+            let mut sums = [[0u32; 3]; BLOCKS];
+            for y in y0..y1 {
+                match pixels {
+                    ArtPixels::Rgb565(px) => {
+                        let line = staged(&px[y * w..(y + 1) * w], &mut s16);
+                        for (bx, sum) in sums.iter_mut().enumerate() {
+                            for &p in &line[edge(bx, w)..edge(bx + 1, w)] {
+                                let p = u32::from(p);
+                                let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                                tally([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)], sum, hist);
+                            }
+                        }
+                    }
+                    ArtPixels::Rgb888(px) => {
+                        let line = staged(&px[3 * y * w..3 * (y + 1) * w], &mut s8);
+                        for (bx, sum) in sums.iter_mut().enumerate() {
+                            for p in line[3 * edge(bx, w)..3 * edge(bx + 1, w)].chunks_exact(3) {
+                                tally([p[0].into(), p[1].into(), p[2].into()], sum, hist);
+                            }
+                        }
+                    }
+                }
+            }
+            for (bx, sum) in sums.iter().enumerate() {
+                let count = ((edge(bx + 1, w) - edge(bx, w)) * (y1 - y0)).max(1) as u32;
+                means[by * BLOCKS + bx] = sum.map(|s| ((s << 8) / count) as u16);
+            }
+        }
+        return means;
+    }
     for (i, mean) in means.iter_mut().enumerate() {
         let (bx, by) = (i % BLOCKS, i / BLOCKS);
         let (x0, x1) = (edge(bx, w), edge(bx + 1, w));
@@ -235,7 +284,7 @@ impl ArtField {
     /// pixels.
     #[must_use]
     pub fn build(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> Self {
-        let mut hist = vec![SatBin::default(); SAT_BINS];
+        let mut hist = [SatBin::default(); SAT_BINS];
         let grid = block_means(art.pixels, usize::from(art.w), usize::from(art.h), &mut hist);
         Self::from_grid(grid, panel_w, panel_h, FIELD_L_MAX, Self::key_of(art, track_id, panel_w, panel_h), accent_of(&hist))
     }
@@ -380,3 +429,40 @@ impl ArtField {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod block_means_equivalence {
+    use super::*;
+
+    #[test]
+    fn staged_block_means_match_the_per_block_walk() {
+        let mut s = 7u32;
+        for (w, h) in [(240usize, 240usize), (100, 80), (13, 9), (320, 50)] {
+            let px: Vec<u16> = (0..w * h)
+                .map(|_| {
+                    s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (s >> 16) as u16
+                })
+                .collect();
+            let mut hist = [SatBin::default(); SAT_BINS];
+            let got = block_means(ArtPixels::Rgb565(&px), w, h, &mut hist);
+            // Reference: the per-pixel, per-block walk through the generic reader.
+            let mut rhist = [SatBin::default(); SAT_BINS];
+            let edge = |i: usize, len: usize| i * len / BLOCKS;
+            for by in 0..BLOCKS {
+                for bx in 0..BLOCKS {
+                    let (x0, x1, y0, y1) = (edge(bx, w), edge(bx + 1, w), edge(by, h), edge(by + 1, h));
+                    let mut sum = [0u32; 3];
+                    for y in y0..y1 {
+                        for_each_rgb8(ArtPixels::Rgb565(&px), y * w + x0, x1 - x0, |c| tally(c, &mut sum, &mut rhist));
+                    }
+                    let count = ((x1 - x0) * (y1 - y0)).max(1) as u32;
+                    assert_eq!(got[by * BLOCKS + bx], sum.map(|s| ((s << 8) / count) as u16), "{w}x{h} block {bx},{by}");
+                }
+            }
+            for (a, b) in hist.iter().zip(&rhist) {
+                assert_eq!((a.count, a.sum), (b.count, b.sum), "{w}x{h} hist");
+            }
+        }
+    }
+}
