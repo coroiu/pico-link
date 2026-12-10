@@ -342,10 +342,12 @@ fn pack565([r, g, b]: [u32; 3], threshold: u8) -> u16 {
     ((quantise11(r, 5, threshold) << 11) | (quantise11(g, 6, threshold) << 5) | quantise11(b, 5, threshold)) as u16
 }
 
-#[inline]
-fn pack666(q: [u32; 3], threshold: u8, out: &mut [u8]) {
+/// Dithers an 11-bit colour to 6 bits per channel in D7..D2, `t` being the
+/// dither threshold shifted to 6-bit precision (`threshold >> 3`).
+#[inline(always)]
+fn pack666_t(q: [u32; 3], t: u32, out: &mut [u8]) {
     for (o, c) in out.iter_mut().zip(q) {
-        *o = (quantise11(c, 6, threshold) << 2) as u8;
+        *o = (((c + t) >> 5).min(63) << 2) as u8;
     }
 }
 
@@ -550,25 +552,50 @@ impl<'a> ArtLayer<'a> {
         let (x, aw) = (p.x as usize, p.w as usize);
         let art_at = (y - p.y) as usize * aw;
         let shade = p.keep.shade(y);
+        // The dither row as 6-bit thresholds (what `quantise11` shifts them to),
+        // rotated to start at panel column `x`, so the loop indexes `& 7`.
         let thresholds = dither_row(y);
-        let columns = ui[x..x + aw].iter().zip(out[3 * x..3 * (x + aw)].chunks_exact_mut(3)).zip(thresholds.iter().cycle().skip(x % DITHER_SIDE));
+        let th: [u32; DITHER_SIDE] = core::array::from_fn(|i| u32::from(thresholds[(x + i) % DITHER_SIDE]) >> 3);
+        let (cols, dst) = (&ui[x..x + aw], &mut out[3 * x..3 * (x + aw)]);
+        let full = shade.keep == 256 && shade.add_r | shade.add_g | shade.add_b == 0;
         match self.pixels {
             ArtPixels::Rgb565(px) => {
                 let mut scratch = [0u16; ROW_SCRATCH];
                 let line = staged(&px[art_at..art_at + aw], &mut scratch);
-                for (((&u, o), &t), &s) in columns.zip(line) {
-                    if u == ART_KEY {
-                        let (r, g, b) = split565(s);
-                        pack666(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), t, o);
+                if full {
+                    // keep 256: 11-bit value is the 6-bit one times 32, so the
+                    // dither cannot change it; the pixel is its own expansion.
+                    for ((&u, o), &s) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line) {
+                        if u == ART_KEY {
+                            expand666(s, o);
+                        }
+                    }
+                } else {
+                    for (i, ((&u, o), &s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line).enumerate() {
+                        if u == ART_KEY {
+                            let (r, g, b) = split565(s);
+                            pack666_t(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), th[(i + x) & 7], o);
+                        }
                     }
                 }
             }
             ArtPixels::Rgb888(px) => {
                 let mut scratch = [0u8; 3 * ROW_SCRATCH];
                 let line = staged(&px[3 * art_at..3 * (art_at + aw)], &mut scratch);
-                for (((&u, o), &t), s) in columns.zip(line.chunks_exact(3)) {
-                    if u == ART_KEY {
-                        pack666(shade.apply([s[0].into(), s[1].into(), s[2].into()]), t, o);
+                if full {
+                    for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
+                        if u == ART_KEY {
+                            let t = th[(i + x) & 7];
+                            for (o, &v) in o.iter_mut().zip(s) {
+                                *o = ((((u32::from(v) << 3) + t) >> 5).min(63) << 2) as u8;
+                            }
+                        }
+                    }
+                } else {
+                    for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
+                        if u == ART_KEY {
+                            pack666_t(shade.apply([s[0].into(), s[1].into(), s[2].into()]), th[(i + x) & 7], o);
+                        }
                     }
                 }
             }
@@ -631,7 +658,10 @@ macro_rules! rows666_loop {
                 {
                     prof!(ExpandArt);
                     for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                        expand666(s, o);
+                        // Art keys are overwritten by the art pass; skip the dead fill.
+                        if s != ART_KEY {
+                            expand666(s, o);
+                        }
                     }
                 }
                 ground.resolve666_fresh(y, 0, a, ui, out);
@@ -680,7 +710,10 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
             {
                 prof!(ExpandArt);
                 for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                    expand666(s, o);
+                    // Art keys are overwritten by the art pass; skip the dead fill.
+                    if s != ART_KEY {
+                        expand666(s, o);
+                    }
                 }
             }
             ground.resolve666_fresh(y, 0, a, ui, out);
