@@ -63,6 +63,7 @@
 #![allow(clippy::trivially_copy_pass_by_ref)]
 
 pub mod art_field;
+pub mod aurora;
 pub mod art_layer;
 pub mod backdrop;
 pub mod canvas;
