@@ -239,12 +239,16 @@ fn split_ink_below_the_bar_keeps_its_margins() {
             render(&mut app, None);
             let width = w as usize;
             let bg = raw(theme::BACKGROUND);
+            let band = crate::render::idle_art::SplitGeometry::of(w, true).meter;
+            let band = band.top_left.y as usize..(band.top_left.y as usize + crate::render::meter::HEIGHT as usize);
             for (i, &p) in app.framebuffer_raw().iter().enumerate() {
                 let (x, y) = (i % width, i / width);
                 if y < 24 {
                     continue;
                 }
-                assert!(p == bg || ((28..234).contains(&y) && (8..width - 8).contains(&x)), "{w} {meter}: ink at {x},{y}");
+                // The meter alone runs edge to edge.
+                let inset = if band.contains(&y) { crate::render::meter::full_width(w).0 as usize } else { 8 };
+                assert!(p == bg || ((28..234).contains(&y) && (inset..width - inset).contains(&x)), "{w} {meter}: ink at {x},{y}");
             }
         }
     }

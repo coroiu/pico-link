@@ -81,7 +81,9 @@ fn raw(c: Rgb565) -> u16 {
 
 /// Cover's meter rows and the first segment's column.
 const TOP: usize = 165;
-const X: usize = 16;
+/// Edge to edge at 320: pitch 10 from x = 1 (see `meter::full_width`).
+const X: usize = 1;
+const PITCH: usize = 10;
 
 fn green(v: u16) -> u16 {
     (v >> 5) & 0x3F
@@ -135,7 +137,7 @@ fn a_live_meter_repaints_only_its_nine_rows_and_only_when_a_segment_moves() {
     app.tick(2 * MS);
     levels(&mut app, 255);
     assert_eq!(rows(render(&mut app, &px)), (165, 9));
-    let cap = app.framebuffer_raw()[TOP * W + X + 30 * 9];
+    let cap = app.framebuffer_raw()[TOP * W + X + 30 * PITCH];
     assert!(cap >> 11 >= 28 && green(cap) < 32, "clip cap is red: {cap:#06x}");
     assert!(lit(app.framebuffer_raw()[(TOP + 6) * W + X]), "R rule");
 
@@ -252,8 +254,8 @@ fn partial_bands_compose_bit_identically_to_a_full_frame() {
     }
 }
 
-/// `(panel width, tile side, tile x, meter top)` with LEVEL METER On.
-const SPLIT_FACES: [(u32, u16, usize, usize); 2] = [(240, 136, 14, 158), (320, 164, 14, 186)];
+/// `(panel width, tile side, meter top)` with LEVEL METER On.
+const SPLIT_FACES: [(u32, u16, usize); 2] = [(240, 136, 158), (320, 164, 186)];
 
 fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
     let n = usize::from(side) * usize::from(side);
@@ -264,7 +266,9 @@ fn split_render(app: &mut App, px: &[u16], side: u16) -> Rectangle {
 #[test]
 fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
     let px = art_px();
-    for (w, side, x, top) in SPLIT_FACES {
+    for (w, side, top) in SPLIT_FACES {
+        let (x, pitch) = crate::render::meter::full_width(w);
+        let (x, pitch) = (x as usize, pitch as usize);
         for art666 in [false, true] {
             let width = w as usize;
             let mut app = view_on(w, ViewStyle::Split, true, 2);
@@ -277,9 +281,9 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             assert!(lit(at(&app, x, top + 6)), "{w}: R rule");
             // Outside the segments is the field: keyed for an 18-bit panel,
             // composed into the framebuffer otherwise.
-            for (px_x, px_y) in [(x - 1, top), (x + 32 * ((width - 28) / 32), top), (x, top + 4)] {
+            for (px_x, px_y) in [(x - 1, top), (x + 32 * pitch - 2, top), (x, top + 4)] {
                 assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
-                assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the Home meter");
+                assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the screen-wide meter");
             }
             assert_eq!(app.composed_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
 
@@ -310,7 +314,7 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
 #[test]
 fn split_off_keeps_the_tile_and_ignores_levels() {
     let px = art_px();
-    for (w, side, _, _) in SPLIT_FACES {
+    for (w, side, _) in SPLIT_FACES {
         let mut app = view_on(w, ViewStyle::Split, false, 2);
         assert_eq!(app.idle_art_wanted().map(|a| (a.w, a.h)), Some((side, side)), "{w}");
         split_render(&mut app, &px, side);
@@ -345,7 +349,7 @@ fn tile_art(px: &[u16], side: u16, generation: u32) -> IdleArt<'_> {
 #[test]
 fn split_partial_bands_over_the_field_are_bit_identical_to_a_full_frame() {
     let px = art_px();
-    for (w, side, _, _) in SPLIT_FACES {
+    for (w, side, _) in SPLIT_FACES {
         let width = w as usize;
         for art666 in [false, true] {
             let mut app = view_on(w, ViewStyle::Split, true, 2);
@@ -381,7 +385,7 @@ fn split_partial_bands_over_the_field_are_bit_identical_to_a_full_frame() {
 #[test]
 fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
     let px = art_px();
-    for (w, side, _, _) in SPLIT_FACES {
+    for (w, side, _) in SPLIT_FACES {
         let width = w as usize;
         let mut app = view_on(w, ViewStyle::Split, true, 2);
         // Flat ground, so the only field there can be is Split's own.
@@ -429,7 +433,7 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
 #[test]
 fn a_paused_split_keeps_the_field() {
     let px = art_px();
-    for (w, side, _, _) in SPLIT_FACES {
+    for (w, side, _) in SPLIT_FACES {
         let mut playing = view_on(w, ViewStyle::Split, true, 2);
         let mut paused = view_on(w, ViewStyle::Split, true, 3);
         playing.render_with_art(Some(tile_art(&px, side, 1)));

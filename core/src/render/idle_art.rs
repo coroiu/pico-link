@@ -34,7 +34,7 @@ use super::backdrop::{Lift, Rgb8};
 use super::canvas::Canvas;
 use super::idle_bar::IDLE_BAR_ROWS;
 use super::idle_view::{IdleArt, IdleLayout, IdleViewContent, LevelMeter};
-use super::meter::{self, draw_meter};
+use super::meter::{self, draw_meter_full};
 use super::paint::Paint;
 use super::text::{face, Anchor, Icon, Role};
 use super::theme::ink;
@@ -128,8 +128,8 @@ impl SplitGeometry {
         let x = if !wide && bar { (w.saturating_sub(side) / 2) as i32 } else { X };
         let tile = Rectangle::new(Point::new(x, top), Size::new(side, side));
         let bottom = top + side as i32;
-        let pitch = w.saturating_sub(2 * meter::HOME_X as u32) / meter::SEGMENTS.unsigned_abs();
-        let meter = Rectangle::new(Point::new(meter::HOME_X, bottom + METER_GAP), Size::new(pitch * meter::SEGMENTS.unsigned_abs(), meter::HEIGHT));
+        let (meter_x, pitch) = meter::full_width(w);
+        let meter = Rectangle::new(Point::new(meter_x, bottom + METER_GAP), Size::new(pitch * meter::SEGMENTS.unsigned_abs(), meter::HEIGHT));
         let beside = x + side as i32;
         let (text, codec) = if wide {
             let column = beside + 16;
@@ -276,8 +276,7 @@ impl IdleViewContent {
         }
         let budget = w.saturating_sub(2 * COVER_X as u32);
         if let LevelMeter::Live(rows) = self.meter {
-            // The Home meter's geometry, so the two screens read as one meter.
-            draw_meter(c, Point::new(meter::HOME_X, COVER_METER_Y), w, rows);
+            draw_meter_full(c, COVER_METER_Y, w, rows);
         }
         line(c, Role::Title, &self.title, Point::new(COVER_X, COVER_TITLE_Y), Anchor::LeftBaseline, budget, ink::PRIMARY);
         let mut artist_budget = budget;
@@ -302,7 +301,7 @@ impl IdleViewContent {
             draw_note(c, g.tile.top_left + Point::new(inset, inset));
         }
         if let LevelMeter::Live(rows) = self.meter {
-            draw_meter(c, g.meter.top_left, w, rows);
+            draw_meter_full(c, g.meter.top_left.y, w, rows);
         }
         match g.text {
             TextBlock::Column { x } => {
