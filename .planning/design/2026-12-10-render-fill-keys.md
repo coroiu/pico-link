@@ -20,7 +20,7 @@ every pill pixel went through `paint_pixel` + `Shape::at`.
 ## Proof of identity
 
 - Differential test `run_based_key_fills_match_the_per_pixel_reference`
-  (paint/tests.rs): 400 random rrects (radius 0..256/16 px, sizes 1..200,
+  (paint/tests.rs): 400 random rrects (radius 0..4000/16 px, a quarter past 256 for the untabulated corner, sizes 1..200,
   partly off-screen, random clip and F3a floor via `release`), field and flat
   grounds, with and without art, all 4 lifts, Lift and Surface paints, three
   seed mixes of keys and concrete pixels: 12800 cases, buffers and

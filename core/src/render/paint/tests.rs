@@ -564,7 +564,7 @@ fn differential() -> u32 {
         let rh = rng.range(1, 200) as u32;
         let (rw, rh) = if round % 2 == 0 { (rw % 60 + 1, rh % 50 + 1) } else { (rw, rh) };
         let r = rect(rng.range(-70, 70), rng.range(-60, 60), rw, rh);
-        let radius = rng.range(0, 16 * 16) as u16;
+        let radius = if round % 4 == 3 { rng.range(256, 4000) } else { rng.range(0, 16 * 16) } as u16;
         let clip = rect(rng.range(0, 20), rng.range(0, 20), rng.range(5, 80) as u32, rng.range(5, 60) as u32);
         let floor = rng.range(0, 30);
         let mode = rng.next() % 3;
