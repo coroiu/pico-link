@@ -342,10 +342,14 @@ fn new_track_detaches_art_and_position_same_id_is_text_correction() {
     m.put(&track(1, 1, b"Song 2", b"Band"), t(0)).unwrap();
     assert_eq!(m.art_state(), ArtState::Ready);
     assert!(m.position_ms(t(0)).is_some());
-    // new id drops them at once
+    // new id: position detaches at once; title+art are held as a pair
+    // until the hold ends (bead cd5x), then art drops with the title swap
     m.put(&track(2, 1, b"Next", b"Band"), t(0)).unwrap();
-    assert_eq!(m.art_state(), ArtState::None);
     assert_eq!(m.position_ms(t(0)), None);
+    assert_eq!((m.track_id(), m.incoming_track_id()), (Some(1), Some(2)));
+    assert_eq!(m.art_state(), ArtState::Ready);
+    m.tick(t(1500));
+    assert_eq!(m.art_state(), ArtState::None);
     assert_eq!(m.track_id(), Some(2));
 }
 
@@ -710,14 +714,18 @@ fn status_tracks_art_transfer_and_errors() {
 /// Send a whole 160x160 RGB565 image whose byte at offset i is `f(i)`,
 /// chunks in `order`, as transfer `xfer` for track 1; returns the END result.
 fn send_img(m: &mut NowPlaying, xfer: u16, order: &[u16], f: impl Fn(usize) -> u8) -> Result<NpAction, NpError> {
-    m.put(&art_begin(1, xfer, 160, 160, 1), t(0)).unwrap();
+    send_img_for(m, 1, xfer, order, f, t(0))
+}
+
+fn send_img_for(m: &mut NowPlaying, track_id: u32, xfer: u16, order: &[u16], f: impl Fn(usize) -> u8, now: Instant) -> Result<NpAction, NpError> {
+    m.put(&art_begin(track_id, xfer, 160, 160, 1), now).unwrap();
     for &i in order {
         let start = usize::from(i) * 2048;
         let end = (start + 2048).min(51_200);
         let data: Vec<u8> = (start..end).map(&f).collect();
         m.art_chunk_data(i, &data).unwrap();
     }
-    m.put(&art_end(xfer), t(0))
+    m.put(&art_end(xfer), now)
 }
 
 fn fwd() -> Vec<u16> {
@@ -780,7 +788,8 @@ fn a_new_track_never_dedupes_against_the_old_tracks_art() {
     let mut m = art_model();
     send_img(&mut m, 5, &fwd(), |i| (i % 251) as u8).unwrap();
     m.put(&track(2, 1, b"B", b"B"), t(0)).unwrap();
-    assert!(m.ready_art().is_none(), "TRACK drops the art");
+    assert_eq!(m.ready_art().map(|r| r.track_id), Some(1), "TRACK stages: the old pair stays on screen");
+    assert_eq!(m.incoming_track_id(), Some(2));
     m.put(&art_begin(2, 6, 160, 160, 1), t(0)).unwrap();
     for i in 0..25u16 {
         let start = usize::from(i) * 2048;
@@ -788,4 +797,332 @@ fn a_new_track_never_dedupes_against_the_old_tracks_art() {
         m.art_chunk_data(i, &data).unwrap();
     }
     assert!(matches!(m.put(&art_end(6), t(0)), Ok(NpAction::ArtCommitted { xfer_id: 6, .. })));
+}
+
+// ---- bead cd5x: staged track change ----
+
+fn px(i: usize) -> u8 {
+    (i % 251) as u8
+}
+
+/// Track 1 "Song"/"Band" playing with committed art (xfer 5), at t(0).
+fn art_shown() -> NowPlaying {
+    let mut m = art_model();
+    m.put(&state(1, 2, 1000, 1000, 9000), t(0)).unwrap();
+    send_img(&mut m, 5, &fwd(), px).unwrap();
+    m
+}
+
+/// `art_shown` plus TRACK 2 "Next"/"Other" (art will follow) at t(100).
+fn staged() -> NowPlaying {
+    let mut m = art_shown();
+    m.put(&track(2, 1, b"Next", b"Other"), t(100)).unwrap();
+    assert!(m.is_staged());
+    m
+}
+
+fn status34(m: &NowPlaying) -> u32 {
+    let mut b = [0u8; STATUS_LEN];
+    m.encode_status(&status_inputs(), &mut b);
+    u32::from_le_bytes([b[34], b[35], b[36], b[37]])
+}
+
+fn assert_shows(m: &NowPlaying, id: u32, title: &str, art_of: Option<u32>) {
+    assert_eq!(m.lines().0, Some(title));
+    assert_eq!(m.track_id(), Some(id));
+    assert_eq!(m.ready_art().map(|r| r.track_id), art_of);
+}
+
+#[test]
+fn staged_track_holds_old_title_and_art() {
+    let m = staged();
+    assert_shows(&m, 1, "Song", Some(1));
+    assert_eq!(m.lines().1, Some("Band"));
+    assert_eq!(m.incoming_track_id(), Some(2));
+    assert_eq!(m.art_state(), ArtState::Ready);
+}
+
+#[test]
+fn commit_swaps_title_and_art_in_one_call() {
+    let mut m = staged();
+    m.put(&art_begin(2, 6, 160, 160, 1), t(200)).unwrap();
+    assert_shows(&m, 1, "Song", Some(1));
+    for i in 0..25u16 {
+        let start = usize::from(i) * 2048;
+        let data: Vec<u8> = (start..(start + 2048).min(51_200)).map(|i| px(i + 1)).collect();
+        m.art_chunk_data(i, &data).unwrap();
+        assert_shows(&m, 1, "Song", Some(1));
+    }
+    assert!(matches!(m.put(&art_end(6), t(300)), Ok(NpAction::ArtCommitted { xfer_id: 6, .. })));
+    assert_shows(&m, 2, "Next", Some(2));
+    assert!(!m.is_staged());
+}
+
+#[test]
+fn art_none_swaps_to_new_title_with_no_art() {
+    let mut m = staged();
+    assert_eq!(m.put(&art_none(2), t(200)), Ok(NpAction::None));
+    assert_shows(&m, 2, "Next", None);
+    assert!(m.art_declined());
+    assert!(!m.is_staged());
+}
+
+#[test]
+fn no_art_follow_track_swaps_at_once() {
+    let mut m = art_shown();
+    m.put(&track(2, 0, b"Next", b"Other"), t(100)).unwrap();
+    assert_shows(&m, 2, "Next", None);
+    assert!(!m.is_staged());
+    // same-id correction to "no art" while staged
+    let mut m = staged();
+    m.put(&track(2, 0, b"Next", b"Other"), t(150)).unwrap();
+    assert_shows(&m, 2, "Next", None);
+    assert!(!m.is_staged());
+}
+
+#[test]
+fn soft_timeout_swaps_when_no_receive_is_open() {
+    let mut m = staged();
+    m.tick(t(100 + 1499));
+    assert_shows(&m, 1, "Song", Some(1));
+    m.tick(t(100 + 1500));
+    assert_shows(&m, 2, "Next", None);
+    assert!(!m.is_staged());
+}
+
+#[test]
+fn open_receive_extends_hold_to_hard_cap() {
+    let mut m = staged();
+    m.put(&art_begin(2, 6, 160, 160, 1), t(200)).unwrap();
+    for now in [100 + 1500, 100 + 2999] {
+        m.touch(t(now));
+        m.tick(t(now));
+        assert_shows(&m, 1, "Song", Some(1));
+        assert!(m.rx_progress().is_some());
+    }
+    m.touch(t(3100));
+    m.tick(t(100 + 3000));
+    assert_shows(&m, 2, "Next", None);
+    assert!(m.rx_progress().is_some(), "the hard cap must not abort the receive");
+    // and the late commit still shows its art
+    for i in 0..25u16 {
+        m.art_chunk(i, if i == 24 { 51_200 - 24 * 2048 } else { 2048 }).unwrap();
+    }
+    assert!(matches!(m.put(&art_end(6), t(3200)), Ok(NpAction::ArtCommitted { .. })));
+    assert_shows(&m, 2, "Next", Some(2));
+}
+
+#[test]
+fn restage_keeps_original_shown_and_first_deadline() {
+    let mut m = staged();
+    m.put(&art_begin(2, 6, 160, 160, 1), t(200)).unwrap();
+    assert_eq!(m.put(&track(3, 1, b"Third", b"X"), t(1000)), Ok(NpAction::AbortRx));
+    assert_shows(&m, 1, "Song", Some(1));
+    assert_eq!(m.incoming_track_id(), Some(3));
+    m.put(&art_begin(3, 7, 160, 160, 1), t(1100)).unwrap();
+    // an open receive blocks the soft rule, so only first_at (100) can end it
+    m.touch(t(3099));
+    m.tick(t(3099));
+    assert_shows(&m, 1, "Song", Some(1));
+    m.touch(t(3100));
+    m.tick(t(3100));
+    assert_shows(&m, 3, "Third", None);
+}
+
+#[test]
+fn restage_resets_the_soft_clock() {
+    let mut m = staged();
+    m.put(&track(3, 1, b"Third", b"X"), t(1000)).unwrap();
+    m.tick(t(1000 + 1499));
+    assert_shows(&m, 1, "Song", Some(1));
+    m.tick(t(1000 + 1500));
+    assert_shows(&m, 3, "Third", None);
+}
+
+#[test]
+fn state_is_live_while_staged() {
+    let mut m = staged();
+    assert_eq!(m.put(&state(1, 2, 1000, 5000, 9000), t(200)), Err(NpError::NotCurrentTrack));
+    m.put(&state(2, 3, 0, 4000, 200_000), t(200)).unwrap();
+    assert_eq!(m.play_state(), PlayState::Paused);
+    assert_eq!(m.position_ms(t(5000)), Some(4000));
+    assert_eq!(m.duration_ms(), Some(200_000));
+    assert_shows(&m, 1, "Song", Some(1));
+}
+
+#[test]
+fn status_never_claims_old_art_for_the_incoming_track() {
+    let mut m = staged();
+    assert_eq!(status34(&m), 0);
+    m.put(&art_begin(2, 6, 160, 160, 1), t(200)).unwrap();
+    assert_eq!(status34(&m), 0);
+    full_art(&mut m, 6, 51_200);
+    m.put(&art_end(6), t(300)).unwrap();
+    assert_eq!(status34(&m), 2);
+}
+
+#[test]
+fn no_dedupe_across_tracks_while_staged() {
+    let mut m = staged();
+    // byte-identical pixels to track 1's art: must still commit for track 2
+    let r = send_img_for(&mut m, 2, 6, &fwd(), px, t(200)).unwrap();
+    assert!(matches!(r, NpAction::ArtCommitted { xfer_id: 6, .. }), "{r:?}");
+    assert_shows(&m, 2, "Next", Some(2));
+}
+
+#[test]
+fn clear_hello_lease_and_wanted_change_end_the_window() {
+    type Case = (&'static str, fn(&mut NowPlaying));
+    let cases: [Case; 6] = [
+        ("clear", |m| {
+            m.put(&clear(0), t(200)).unwrap();
+        }),
+        ("new nonce", |m| {
+            m.put(&hello(99, "Other"), t(200)).unwrap();
+        }),
+        ("lease expiry", |m| {
+            m.tick(t(100 + 3001));
+        }),
+        ("link lost", |m| {
+            m.link_lost();
+        }),
+        ("wanted change", |m| {
+            m.set_art_wanted(Some(ArtWanted { w: 120, h: 120 })).unwrap();
+        }),
+        ("art off", |m| {
+            m.set_art_wanted(None).unwrap();
+        }),
+    ];
+    for (name, f) in cases {
+        let mut m = staged();
+        f(&mut m);
+        assert!(!m.is_staged(), "{name}");
+        assert!(m.ready_art().is_none(), "{name}: old art must not outlive the window");
+        if name.starts_with("wanted") || name == "art off" {
+            assert_shows(&m, 2, "Next", None);
+        } else {
+            assert_eq!(m.lines(), (None, None), "{name}");
+        }
+    }
+}
+
+#[test]
+fn not_staged_when_block_hidden_or_art_off() {
+    // art off
+    let mut m = art_shown();
+    m.set_art_wanted(None).unwrap();
+    m.put(&track(2, 1, b"Next", b"Other"), t(100)).unwrap();
+    assert!(!m.is_staged());
+    assert_shows(&m, 2, "Next", None);
+    // block hidden: Stopped for longer than the grace
+    let mut m = art_shown();
+    m.put(&state(1, 1, 0, 0, 9000), t(1000)).unwrap();
+    m.put(&track(2, 1, b"Next", b"Other"), t(1000 + 10_001)).unwrap();
+    assert!(!m.is_staged());
+    assert_shows(&m, 2, "Next", None);
+    // nothing shown yet (first track)
+    let mut m = NowPlaying::new();
+    m.put(&hello(7, "Mac"), t(0)).unwrap();
+    m.set_art_wanted(Some(W160)).unwrap();
+    m.put(&track(5, 1, b"A", b"B"), t(0)).unwrap();
+    assert!(!m.is_staged());
+}
+
+#[test]
+fn return_to_the_shown_track_unstages_and_keeps_its_art() {
+    let mut m = staged();
+    m.put(&track(1, 1, b"Song", b"Band"), t(200)).unwrap();
+    assert!(!m.is_staged());
+    assert_shows(&m, 1, "Song", Some(1));
+}
+
+#[test]
+fn pairing_invariant_fuzz() {
+    let mut seed = 0x1234_5678_u32;
+    let mut rnd = move |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    let mut commits = 0u32;
+    let mut staged_steps = 0u32;
+    for _round in 0..40 {
+        let mut m = art_shown();
+        let mut now = 0u64;
+        let mut stage_began: Option<u64> = None;
+        let mut xfer = 10u16;
+        for _step in 0..300 {
+            now += u64::from(rnd(400));
+            match rnd(7) {
+                0 | 1 => {
+                    let id = 1 + rnd(4);
+                    let title = alloc::format!("T{id}");
+                    let _ = m.put(&track(id, u8::from(rnd(5) != 0), title.as_bytes(), b"A"), t(now));
+                }
+                2 | 3 => {
+                    let id = 1 + rnd(4);
+                    xfer += 1;
+                    if m.put(&art_begin(id, xfer, 160, 160, 1), t(now)).is_ok() && rnd(3) != 0 {
+                        for i in 0..25u16 {
+                            let _ = m.art_chunk(i, if i == 24 { 51_200 - 24 * 2048 } else { 2048 });
+                        }
+                        if matches!(m.put(&art_end(xfer), t(now)), Ok(NpAction::ArtCommitted { .. })) {
+                            commits += 1;
+                        }
+                    }
+                }
+                4 => {
+                    let _ = m.put(&art_none(1 + rnd(4)), t(now));
+                }
+                5 => {
+                    let id = 1 + rnd(4);
+                    let _ = m.put(&state(id, 2, 1000, rnd(5000), 9000), t(now));
+                }
+                _ => m.touch(t(now)),
+            }
+            m.touch(t(now));
+            m.tick(t(now));
+            // I1: art is only beside the track it belongs to.
+            if let Some(r) = m.ready_art() {
+                assert_eq!(Some(r.track_id), m.track_id());
+            }
+            // I2: title text and id are one pair (title is "T<id>").
+            if let (Some(id), Some(title)) = (m.track_id(), m.lines().0) {
+                if id != 1 || title != "Song" {
+                    assert_eq!(title, alloc::format!("T{id}"));
+                }
+            }
+            // I3: a window never outlives the hard cap (a tick ran just now).
+            if m.is_staged() {
+                staged_steps += 1;
+                let began = *stage_began.get_or_insert(now);
+                assert!(now - began < 3000, "window older than STAGE_HARD");
+            } else {
+                stage_began = None;
+            }
+        }
+    }
+    assert!(commits > 20 && staged_steps > 200, "fuzz must exercise staging: commits={commits} staged={staged_steps}");
+}
+
+#[test]
+fn drawn_eq_ignores_receive_progress_and_staging() {
+    let mut m = art_shown();
+    m.put(&state(1, 2, 1000, 1000, 9000), t(0)).unwrap();
+    let base = m.clone();
+    // entering a window changes no drawn field once the live fields (anchor,
+    // duration) are re-seeded to the same values
+    let mut s2 = base.clone();
+    s2.put(&track(2, 1, b"Next", b"Other"), t(100)).unwrap();
+    s2.put(&state(2, 2, 1000, 1000, 9000), t(0)).unwrap();
+    assert!(s2.is_staged());
+    assert!(base.drawn_eq(&s2), "staging itself paints nothing");
+    // receive progress paints nothing
+    let mut r = s2.clone();
+    r.put(&art_begin(2, 6, 160, 160, 1), t(200)).unwrap();
+    r.art_chunk(0, 2048).unwrap();
+    assert!(s2.drawn_eq(&r));
+    // the swap does
+    r.tick(t(100 + 3000));
+    assert!(!s2.drawn_eq(&r));
+    assert!(!base.drawn_eq(&r));
 }

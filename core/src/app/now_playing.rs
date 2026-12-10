@@ -37,6 +37,12 @@ pub const HELPER_LEASE: Duration = Duration::from_millis(3000);
 pub const STOPPED_GRACE: Duration = Duration::from_secs(10);
 /// Snap threshold between predicted and received position (protocol sec 5).
 pub const POSITION_SNAP_MS: u32 = 1000;
+/// Staged track change (bead `pico-link-cd5x`): with no art receive open, the
+/// previous title+art pair is held at most this long after the newest TRACK.
+pub const STAGE_SOFT: Duration = Duration::from_millis(1500);
+/// Hard cap on the hold, measured from the first TRACK of the window, even
+/// with a receive open (a full RGB888 image is ~1 s of wire alone).
+pub const STAGE_HARD: Duration = Duration::from_millis(3000);
 
 pub const MSG_HELLO: u8 = 1;
 pub const MSG_TRACK: u8 = 2;
@@ -413,6 +419,8 @@ pub struct ReadyArt {
     pub len: u32,
     /// Content hash of the committed pixels (see [`fold_chunk_hashes`]).
     pub hash: u32,
+    /// The track these pixels belong to (bead `pico-link-cd5x`).
+    pub track_id: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,6 +430,18 @@ struct Track {
     artist: Option<Title>,
     art_will_follow: bool,
     art_declined: bool,
+}
+
+/// A track change being held back until its art is ready (bead
+/// `pico-link-cd5x`, `.planning/design/2026-12-10-staged-track-change.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Staged {
+    /// The track still on screen (title, artist, declined flag).
+    shown: Track,
+    /// First TRACK of the window: the hard cap counts from here.
+    first_at: Instant,
+    /// Newest TRACK: the soft timeout counts from here.
+    track_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -438,7 +458,9 @@ pub struct NowPlaying {
     helper_nonce: Option<u32>,
     host: Option<HostName>,
     last_seen: Option<Instant>,
+    /// The incoming (newest) track: wire validation and status follow it.
     track: Option<Track>,
+    staged: Option<Staged>,
     play: PlayState,
     play_since: Option<Instant>,
     anchor: Option<Anchor>,
@@ -470,6 +492,7 @@ impl NowPlaying {
             host: None,
             last_seen: None,
             track: None,
+            staged: None,
             play: PlayState::NoSession,
             play_since: None,
             anchor: None,
@@ -501,6 +524,7 @@ impl NowPlaying {
         }
         if self.wanted != wanted {
             self.art_req_seq = self.art_req_seq.wrapping_add(1);
+            self.settle();
         }
         self.wanted = wanted;
         let mut action = NpAction::None;
@@ -543,7 +567,12 @@ impl NowPlaying {
         let cap = (u32::from(inp.face_w) * u32::from(inp.face_h) * 3).min(MAX_ART_BYTES as u32);
         u32le(out, 28, cap);
         u16le(out, 32, self.art_req_seq);
-        u32le(out, 34, if self.ready.is_some() { self.track.map_or(0, |t| t.id) } else { 0 });
+        // Nonzero only for art that belongs to the INCOMING track: while a
+        // change is staged the shown art is the old track's (I4).
+        u32le(out, 34, match (self.ready, self.track) {
+            (Some(r), Some(t)) if r.track_id == t.id => t.id,
+            _ => 0,
+        });
         u16le(out, 38, self.last_xfer_id);
         out[40] = self.rx_state;
         out[41] = self.last_rx_error;
@@ -573,11 +602,48 @@ impl NowPlaying {
     /// refreshes it changes no pixel.
     #[must_use]
     pub fn drawn_eq(&self, other: &Self) -> bool {
-        let mut a = self.clone();
-        let mut b = other.clone();
-        a.last_seen = self.last_seen.map(|_| Instant::from_micros(0));
-        b.last_seen = other.last_seen.map(|_| Instant::from_micros(0));
-        a == b
+        self.drawn() == other.drawn()
+    }
+
+    /// Projection of everything the views read. Receive progress, the
+    /// incoming (undisplayed) track and lease timestamps are not in it: a
+    /// chunk or a poll changes no pixel.
+    #[allow(clippy::type_complexity)]
+    fn drawn(
+        &self,
+    ) -> (Option<Track>, Option<ReadyArt>, PlayState, Option<Instant>, Option<Anchor>, Option<u32>, Option<ArtWanted>, Option<HostName>, bool, bool) {
+        (
+            self.shown().copied(),
+            self.ready_art(),
+            self.play,
+            self.play_since,
+            self.anchor,
+            self.duration_ms,
+            self.wanted,
+            self.host,
+            self.helper_nonce.is_some(),
+            self.last_seen.is_some(),
+        )
+    }
+
+    /// The track on screen: the held old one while staged, else the newest.
+    fn shown(&self) -> Option<&Track> {
+        self.staged.as_ref().map(|s| &s.shown).or(self.track.as_ref())
+    }
+
+    /// Ends a staged window: the incoming track becomes the shown one. Art
+    /// that belongs to another track is dropped in the same call (I2).
+    fn settle(&mut self) {
+        self.staged = None;
+        if self.ready.is_some_and(|r| self.track.map_or(true, |t| t.id != r.track_id)) {
+            self.ready = None;
+        }
+    }
+
+    /// True while the displayed title/art lag the incoming track.
+    #[must_use]
+    pub fn is_staged(&self) -> bool {
+        self.staged.is_some()
     }
 
     #[must_use]
@@ -606,6 +672,13 @@ impl NowPlaying {
 
     #[must_use]
     pub fn track_id(&self) -> Option<u32> {
+        self.shown().map(|t| t.id)
+    }
+
+    /// The newest TRACK's id (protocol/status view; differs from
+    /// [`Self::track_id`] only while a change is staged).
+    #[must_use]
+    pub fn incoming_track_id(&self) -> Option<u32> {
         self.track.map(|t| t.id)
     }
 
@@ -627,7 +700,8 @@ impl NowPlaying {
 
     #[must_use]
     pub fn ready_art(&self) -> Option<ReadyArt> {
-        self.ready
+        // I1: art is only ever offered beside the track it belongs to.
+        self.ready.filter(|r| Some(r.track_id) == self.track_id())
     }
 
     /// `(received chunks, total chunks)` of the open receive, for status.
@@ -639,12 +713,12 @@ impl NowPlaying {
     /// True when the track declared `ART_NONE` (show the placeholder).
     #[must_use]
     pub fn art_declined(&self) -> bool {
-        self.track.is_some_and(|t| t.art_declined)
+        self.shown().is_some_and(|t| t.art_declined)
     }
 
     #[must_use]
     pub fn art_state(&self) -> ArtState {
-        if self.ready.is_some() {
+        if self.ready_art().is_some() {
             ArtState::Ready
         } else if self.rx.is_some() {
             ArtState::Receiving
@@ -657,7 +731,7 @@ impl NowPlaying {
     /// zero visible glyphs is absent and the artist moves up.
     #[must_use]
     pub fn lines(&self) -> (Option<&str>, Option<&str>) {
-        let Some(t) = &self.track else { return (None, None) };
+        let Some(t) = self.shown() else { return (None, None) };
         match (&t.title, &t.artist) {
             (Some(ti), a) => (Some(ti.as_str()), a.as_ref().map(NpText::as_str)),
             (None, a) => (a.as_ref().map(NpText::as_str), None),
@@ -685,6 +759,15 @@ impl NowPlaying {
     pub fn tick(&mut self, now: Instant) -> NpAction {
         if self.helper_nonce.is_some() && !self.lease_alive(now) {
             return self.drop_helper();
+        }
+        if let Some(s) = self.staged {
+            let hard = now.saturating_duration_since(s.first_at) >= STAGE_HARD;
+            let soft = self.rx.is_none() && now.saturating_duration_since(s.track_at) >= STAGE_SOFT;
+            // An open receive is NOT aborted on the hard cap: a late commit
+            // still shows its art, as it did before staging.
+            if hard || soft {
+                self.settle();
+            }
         }
         NpAction::None
     }
@@ -714,6 +797,7 @@ impl NowPlaying {
     fn clear_track(&mut self) -> NpAction {
         let aborted = self.abort_rx();
         self.track = None;
+        self.staged = None;
         self.play = PlayState::NoSession;
         self.play_since = None;
         self.anchor = None;
@@ -757,6 +841,39 @@ impl NowPlaying {
         r
     }
 
+    fn on_track(&mut self, track_id: u32, art_will_follow: bool, title: Option<Title>, artist: Option<Title>, now: Instant) -> NpAction {
+        if self.track.is_some_and(|t| t.id == track_id) {
+            if let Some(t) = &mut self.track {
+                t.title = title;
+                t.artist = artist;
+                t.art_will_follow = art_will_follow;
+            }
+            if !art_will_follow {
+                self.settle();
+            }
+            return NpAction::None;
+        }
+        // Stage only when a block is on screen to hold and art is coming.
+        let stage = art_will_follow && self.wanted.is_some() && (self.staged.is_some() || self.block_visible(now));
+        let shown = self.shown().copied();
+        let first_at = self.staged.map_or(now, |s| s.first_at);
+        let aborted = self.abort_rx();
+        self.anchor = None;
+        self.duration_ms = None;
+        self.track_id_seen = track_id;
+        self.track = Some(Track { id: track_id, title, artist, art_will_follow, art_declined: false });
+        match (stage, shown) {
+            (true, Some(shown)) if shown.id != track_id => self.staged = Some(Staged { shown, first_at, track_at: now }),
+            // Includes a return to the still-shown track: keep its art.
+            _ => self.settle(),
+        }
+        if aborted {
+            NpAction::AbortRx
+        } else {
+            NpAction::None
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn apply(&mut self, msg: NpMessage, now: Instant) -> Result<NpAction, NpError> {
         match msg {
@@ -769,24 +886,7 @@ impl NowPlaying {
                 self.host = host;
                 Ok(a)
             }
-            NpMessage::Track { track_id, art_will_follow, title, artist } => {
-                let same = self.track.is_some_and(|t| t.id == track_id);
-                if same {
-                    if let Some(t) = &mut self.track {
-                        t.title = title;
-                        t.artist = artist;
-                        t.art_will_follow = art_will_follow;
-                    }
-                    return Ok(NpAction::None);
-                }
-                let aborted = self.abort_rx();
-                self.ready = None;
-                self.anchor = None;
-                self.duration_ms = None;
-                self.track_id_seen = track_id;
-                self.track = Some(Track { id: track_id, title, artist, art_will_follow, art_declined: false });
-                Ok(if aborted { NpAction::AbortRx } else { NpAction::None })
-            }
+            NpMessage::Track { track_id, art_will_follow, title, artist } => Ok(self.on_track(track_id, art_will_follow, title, artist, now)),
             NpMessage::State { track_id, play, rate_permille, position_ms, duration_ms } => {
                 let current = self.track.is_some_and(|t| t.id == track_id);
                 if !current && play != PlayState::NoSession {
@@ -833,6 +933,7 @@ impl NowPlaying {
                     _ => return Err(NpError::NotCurrentTrack),
                 }
                 self.ready = None;
+                self.staged = None;
                 Ok(if self.abort_rx() { NpAction::AbortRx } else { NpAction::None })
             }
             NpMessage::Clear(reason) => {
@@ -896,12 +997,14 @@ impl NowPlaying {
         self.rx = None;
         self.rx_state = RX_COMMITTED;
         let hash = fold_chunk_hashes(&rx.chunk_hash[..usize::from(rx.chunks_total)], rx.total_len);
-        // `ready` is dropped on every track change, clear, ART_NONE and size
-        // change, so a match here is the same track showing the same pixels.
-        if self.ready.is_some_and(|r| r.hash == hash && (r.w, r.h, r.format, r.len) == (rx.w, rx.h, rx.format, rx.total_len)) {
+        // While a change is staged `ready` is the PREVIOUS track's art, so
+        // the dedupe also requires it to belong to the incoming track.
+        let incoming = self.track.map_or(0, |t| t.id);
+        self.staged = None;
+        if self.ready.is_some_and(|r| r.track_id == incoming && r.hash == hash && (r.w, r.h, r.format, r.len) == (rx.w, rx.h, rx.format, rx.total_len)) {
             return Ok(NpAction::ArtUnchanged { xfer_id, hash });
         }
-        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len, hash });
+        self.ready = Some(ReadyArt { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len, hash, track_id: incoming });
         Ok(NpAction::ArtCommitted { xfer_id, w: rx.w, h: rx.h, format: rx.format, len: rx.total_len, hash })
     }
 

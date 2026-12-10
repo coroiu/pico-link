@@ -150,7 +150,7 @@ self-contained: no per-message ack; the 1 Hz STATE resend heals any loss.
 | msg | Name | Body | Device effect |
 |---|---|---|---|
 | 1 | HELLO | u32 helper_nonce, u8 host_name_len, host_name (<= 32, e.g. "Mac") | helper present, name for the Settings HELPER row; a new nonce resets track/art state |
-| 2 | TRACK | u32 track_id (helper-chosen, != 0, new per track), u8 flags (bit0 art_will_follow), str title, str artist | sets current track; old art detached at once (UI rule: old art never beside a new title); same id = text correction only |
+| 2 | TRACK | u32 track_id (helper-chosen, != 0, new per track), u8 flags (bit0 art_will_follow), str title, str artist | sets current track; the display may hold the previous title+art as a pair until the new art commits (bounded, device-side: 1.5 s without a transfer, 3 s at most; UI rule: old art never beside a new title); STATE/ART_* still validate against the new id; same id = text correction only |
 | 3 | STATE | u32 track_id, u8 play_state (0 no session, 1 stopped, 2 playing, 3 paused), u16 rate_permille (1000 normal, 0 paused), u32 position_ms (0xFFFFFFFF unknown), u32 duration_ms (0 unknown/live, bar omitted) | play state + extrapolation anchor; also the heartbeat, sent >= 1 Hz |
 | 4 | ART_BEGIN | u32 track_id, u16 xfer_id, u16 w, u16 h, u8 format | opens receive iff track_id is current, wants_art, and (w,h,format) == wanted; device computes total_len = w*h*2 itself, never reads a length from the wire |
 | 5 | ART_END | u16 xfer_id | commit iff xfer_id is open and every chunk bit is set; swap buffers; else rejected |
