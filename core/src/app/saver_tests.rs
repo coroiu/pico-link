@@ -223,7 +223,7 @@ fn idle_frame_drives_the_saver_and_resolves_the_brightness_preview_against_the_t
     use crate::run::{idle_frame, IdlePolicy};
     let timeout = core::time::Duration::from_secs(60);
     let t = |ms: u64| Instant::from_micros(ms * 1000);
-    for (mode, auto_permille) in [(ScreensaverMode::Aurora, 400), (ScreensaverMode::Dim, 100)] {
+    for (mode, auto_permille) in [(ScreensaverMode::Aurora, 300), (ScreensaverMode::Dim, 100)] {
         let mut app = app(240, false);
         app.set_display_settings(DisplaySettings { mode, timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() });
         let mut idle = IdlePolicy::new(None, None);

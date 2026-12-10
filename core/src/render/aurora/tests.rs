@@ -33,14 +33,32 @@ fn node_is_deterministic_and_moves() {
     }
 }
 
-/// Goldens are node values: they change with the placeholder constants.
+/// Exact node values. Sky probes are exact by construction; lit probes are
+/// pinned from the implementation.
 #[test]
 fn node_golden_table() {
-    let probe = |t| [(3, 2), (8, 5), (12, 9), (15, 15)].map(|(x, y)| node(x, y, 16, 16, t));
+    let probe = |t| [(3, 2), (4, 10), (12, 9), (15, 15)].map(|(x, y)| node(x, y, 16, 16, t));
     for t in [0, 5_000, 60_000] {
-        // Dark below the envelope, lit in the upper-middle.
-        assert_eq!(probe(t)[3], [0, 0, 0]);
-        assert!(probe(t)[1].iter().any(|&c| c > 2048), "t={t}: {:?}", probe(t)[1]);
+        assert_eq!(probe(t)[0], [256, 512, 1792], "t={t}");
+        assert_eq!(probe(t)[3], [256, 512, 1792], "t={t}");
+    }
+    assert_eq!(probe(0)[1..3], [[8037, 21243, 28563], [3754, 20702, 17484]]);
+    assert_eq!(probe(60_000)[1..3], [[11343, 14770, 25522], [4086, 17653, 11605]]);
+}
+
+#[test]
+fn minimum_motion() {
+    for (c, r) in GRIDS {
+        let mut least = u32::MAX;
+        let mut t = 0;
+        while t + SWEEP_MS <= TEN_MIN {
+            let (a, b) = (field(c, r, t), field(c, r, t + SWEEP_MS));
+            let max = a.iter().zip(&b).flat_map(|(p, q)| (0..3).map(move |ch| u32::from(p[ch]).abs_diff(u32::from(q[ch])))).max().unwrap();
+            least = least.min(max);
+            t += 400;
+        }
+        assert!(least >= 256, "{c}x{r}: motion stalls, least window max {least}");
+        assert!(least >= 1024 / 2, "{c}x{r}: too slow, {least}");
     }
 }
 

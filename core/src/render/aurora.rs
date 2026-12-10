@@ -1,7 +1,6 @@
 //! The aurora screensaver's field: node colours as a pure function of
-//! position and time. Integer only, no allocation. Palette, speeds and
-//! envelope below are placeholders (Uma owns the values); changing them
-//! changes only the goldens.
+//! position and time. Integer only, no allocation. Palette and motion values
+//! are Uma's (S7); changing them changes only the goldens.
 //!
 //! One node row is regenerated per step; see
 //! `.planning/design/2026-12-10-aurora-screensaver.md` sec 2.
@@ -9,29 +8,43 @@
 use super::art_field::{luminance, Node};
 
 /// Brightest node luminance (linear, `0..=65535`). Separate from
-/// `FIELD_L_MAX`: nothing is drawn over the aurora.
-pub const AURORA_L_MAX: u16 = 9000;
-/// Largest change of any channel (8.8) of any node over [`SWEEP_MS`]: 3 of 255.
-pub const AURORA_MAX_STEP: u32 = 3 * 256;
+/// `FIELD_L_MAX`: nothing is drawn over the aurora. High on purpose: dim with
+/// the backlight, not the pixels (less 565 banding, blacker sky).
+pub const AURORA_L_MAX: u16 = 20000;
+/// SLEW BOUND: largest change of any channel (8.8) of any node over
+/// [`SWEEP_MS`]: 8 of 255. A seam/step guard, not a speed; the motion below is
+/// tuned to use at most ~80% of it (and a test requires it never stops).
+pub const AURORA_MAX_STEP: u32 = 8 * 256;
 /// One step regenerates one node row.
 pub const AURORA_STEP_MS: u32 = 100;
 /// Every node row is refreshed once per sweep (16 rows at one per step).
 pub const SWEEP_MS: u32 = 16 * AURORA_STEP_MS;
 
-/// Palette stops (8-bit): green, teal, violet.
-const STOPS: [[u32; 3]; 3] = [[40, 255, 110], [30, 190, 200], [150, 80, 230]];
-/// Band (x frequency, y frequency, drift speed), phase units (65536 = one
-/// turn) per node, per node row, per second.
-const BANDS: [(i32, i32, i32); 3] = [(2600, 900, 40), (-1700, 1500, -65), (900, -600, 50)];
-/// Hue drift, phase units per second.
-const HUE_SPEED: i32 = 30;
-/// Envelope: the bright band covers this fraction (of 65536) of the height.
-const ENV_SPAN: u32 = 55700;
+/// Palette stops (8-bit): ribbon edge green, teal, violet fringe.
+const STOPS: [[u32; 3]; 3] = [[60, 230, 130], [20, 170, 185], [190, 70, 255]];
+/// Night-sky floor (8-bit per channel), applied as a per-channel max.
+const SKY: [u32; 3] = [1, 2, 7];
+/// Mean lower edge of the ribbon, 1/256 of the grid height.
+const EDGE_Y: i64 = 168;
+/// Edge meander: (x phase per node, amplitude in Q8 node rows, drift phase/s).
+const MEANDER: [(i32, i64, i32); 2] = [(3000, 380, 90), (7300, 140, -160)];
+/// Fade below the edge, Q8 node rows.
+const FALL_LO: i64 = 512;
+/// Glow height above the edge, Q8 node rows.
+const FALL_HI: i64 = 2176;
+/// Height above the edge that reaches violet, Q8 node rows.
+const HUE_SPAN: i64 = 1088;
+/// Ray folds: (x phase per node, drift phase/s).
+const RAYS: [(i32, i32); 2] = [(19000, 230), (-11500, -170)];
+/// Ray contrast, of 65536.
+const RAY_DEPTH: i64 = 40000;
+/// Hue wobble: (x phase per node, amplitude in hue units, drift phase/s).
+const HUE_WOBBLE: (i32, i64, i32) = (3100, 9000, 70);
 
 /// Sine of `phase` (65536 = one turn) in `-32768..=32768`. Parabola with one
 /// refinement pass: within 0.2% of a real sine, no table, no floats.
 fn sin(phase: u32) -> i32 {
-    let p = (phase & 0xFFFF) as i64;
+    let p = i64::from(phase & 0xFFFF);
     let (half, neg) = if p < 32768 { (p, false) } else { (p - 32768, true) };
     // 4x(H-x)/H, 0..=32768 at the middle.
     let y = 4 * half * (32768 - half) / 32768;
@@ -45,32 +58,47 @@ fn drift(speed: i32, t_ms: u32) -> u32 {
     (i64::from(speed) * i64::from(t_ms) / 1000) as u32
 }
 
+/// Phase of a wave with x frequency `f` at column `nx`, drifting `sp`/s.
+fn ph(f: i32, nx: u32, sp: i32, t_ms: u32) -> u32 {
+    (f.wrapping_mul(nx as i32) as u32).wrapping_add(drift(sp, t_ms))
+}
+
 /// Colour of node (`nx`, `ny`) of a `cols` x `rows` grid, `t_ms` after the
-/// saver started. 8.8 per channel.
+/// saver started. 8.8 per channel. A ribbon: a meandering bright lower edge,
+/// a long glow above it with ray folds, green to teal to violet with height.
 #[must_use]
 pub fn node(nx: u32, ny: u32, cols: u32, rows: u32, t_ms: u32) -> [u16; 3] {
     let _ = cols;
-    // Bands: mean of three sines, 0..=65536.
-    let mut sum = 0i32;
-    for (fx, fy, speed) in BANDS {
-        let ph = (fx.wrapping_mul(nx as i32) as u32).wrapping_add(fy.wrapping_mul(ny as i32) as u32).wrapping_add(drift(speed, t_ms));
-        sum += sin(ph);
+    let mut yc = EDGE_Y * i64::from(rows);
+    for (fx, a, sp) in MEANDER {
+        yc += a * i64::from(sin(ph(fx, nx, sp, t_ms))) / 32768;
     }
-    let w = (sum / 3 + 32768).clamp(0, 65536) as u32;
+    let d = i64::from(ny) * 256 - yc;
+    let (dd, prof) = if d >= 0 {
+        let p = if d >= FALL_LO { 0 } else { (32768 + i64::from(sin((16384 + d * 32768 / FALL_LO) as u32))) / 2 };
+        (0, p)
+    } else {
+        let dd = -d;
+        let p = if dd >= FALL_HI {
+            0
+        } else {
+            let u = (65536 - dd * 65536 / FALL_HI) as u64;
+            ((u * u) >> 17) as i64
+        };
+        (dd, p)
+    };
+    let rs: i64 = RAYS.iter().map(|&(fx, sp)| i64::from(sin(ph(fx, nx, sp, t_ms)))).sum::<i64>() / 2;
+    let ray = 65536 - RAY_DEPTH + RAY_DEPTH * (rs + 32768) / 65536;
+    let intensity = ((prof * ray) >> 15) as u32; // 0..=65536
 
-    // Vertical envelope: a half sine over the top of the panel, dark below.
-    let u = ny * 65536 / rows.saturating_sub(1).max(1);
-    let hump = if u >= ENV_SPAN { 0 } else { sin(u * 32768 / ENV_SPAN).max(0) as u32 };
-    let intensity = (w * hump) >> 15; // 0..=65536
-
-    // Hue from a slow wave over x and y.
-    let hue_ph = (nx * 1500).wrapping_add(ny * 700).wrapping_add(drift(HUE_SPEED, t_ms));
-    let h = ((sin(hue_ph) + 32768) as u32).min(65535) * 2; // 0..=131070 over two palette spans
+    let (hx, ha, hs) = HUE_WOBBLE;
+    let h = dd * 65536 / HUE_SPAN + ha * i64::from(sin(ph(hx, nx, hs, t_ms))) / 32768;
+    let h = h.clamp(0, 65535) as u32 * 2; // 0..=131070 over two palette spans
     let (i, f) = ((h >> 16) as usize, h & 0xFFFF);
     let mut out = [0u16; 3];
     for (c, o) in out.iter_mut().enumerate() {
         let col = (STOPS[i][c] * (65536 - f) + STOPS[(i + 1).min(2)][c] * f) >> 16; // 0..=255
-        *o = ((col * intensity) >> 8).min(65280) as u16;
+        *o = ((col * intensity) >> 8).max(SKY[c] * 256).min(65280) as u16;
     }
     capped(out)
 }
