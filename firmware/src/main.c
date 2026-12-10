@@ -208,7 +208,8 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
     static uint32_t s_cand_compose_us = UINT32_MAX;
     bool buffered = false;
     uint8_t *const bframe = pl_psram_region(PL_PSRAM_FRAME666);
-    const bool is_cand = (out->flags & PL_RENDER_FLAG_BUFFER_CANDIDATE) != 0u && y == 0 && h == PANEL_HEIGHT &&
+    // pq40: runtime gate from Settings > Debug > Buffered frame (RAM-only, default Off).
+    const bool is_cand = pl_ui_debug_buffered(ui) && (out->flags & PL_RENDER_FLAG_BUFFER_CANDIDATE) != 0u && y == 0 && h == PANEL_HEIGHT &&
                          band.art.y == 0 && band.art.h == PANEL_HEIGHT && bframe != NULL && pl_psram_ok();
     bool ok = false;
     if (is_cand) {
@@ -634,6 +635,9 @@ int main(void) {
     pl_aac_bench_run(s_ui_heap, sizeof s_ui_heap);
 #endif
     struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT, s_ui_heap, sizeof s_ui_heap);
+#ifdef PL_BUFFERED_FRAME
+    pl_ui_set_debug_buffered_available(ui, true); // no-op on NULL; enables Settings > Debug
+#endif
     if (ui == NULL) {
         // The panic record was already cleared above (pl_panic_report_and_clear),
         // so rebooting would loop forever. Serviced halt instead: red panel,

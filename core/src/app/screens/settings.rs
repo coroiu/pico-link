@@ -45,6 +45,9 @@ const ROW_NOW_PLAYING_KEY: ListItemKey = ListItemKey::from_u64(4);
 /// Bead `pico-link-3eic`: the global BRIGHTNESS row.
 const ROW_BRIGHTNESS_KEY: ListItemKey = ListItemKey::from_u64(5);
 
+/// Bead `pico-link-pq40`: the DEBUG row (opens the RAM-only Debug sub-page).
+const ROW_DEBUG_KEY: ListItemKey = ListItemKey::from_u64(6);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -70,6 +73,7 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
         FieldRow::action("Idle screen").with_value(current.mode.label(), Tone::Primary).with_key(ROW_MODE_KEY),
         FieldRow::action("Idle after").with_value(current.timeout.label(), Tone::Primary).with_key(ROW_TIMEOUT_KEY),
         FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
+        FieldRow::action("Debug").with_key(ROW_DEBUG_KEY),
     ]
 }
 
@@ -135,6 +139,10 @@ pub(crate) fn build_settings_screen(
             let state = Rc::clone(&state_for_activate);
             let model = Rc::clone(&model_for_activate);
             return Action::PushView(Box::new(move || build_now_playing_screen(&state, &model)));
+        }
+        if key == ROW_DEBUG_KEY {
+            let state = Rc::clone(&state_for_activate);
+            return Action::PushView(Box::new(move || build_debug_screen(&state)));
         }
         if key == ROW_BRIGHTNESS_KEY {
             let state = Rc::clone(&state_for_activate);
@@ -1028,5 +1036,114 @@ mod now_playing_page_tests {
         assert!(!app.dirty(), "a touch-only change draws nothing");
         // ...but the lease itself was stored.
         assert!(app.model_now_playing_for_test().helper_present(crate::render::Instant::from_micros(4_000_000)));
+    }
+}
+
+// ---- Debug sub-page (bead pico-link-pq40) -------------------------------
+
+const DEBUG_BUFFERED_KEY: ListItemKey = ListItemKey::from_u64(0);
+const DEBUG_PROJECTION_SEED: u64 = 62;
+
+/// The BUFFERED FRAME row's value: `n/a` when the firmware was built without
+/// the capability (and in the emulator), else On/Off.
+fn debug_buffered_label(available: bool, on: bool) -> &'static str {
+    if !available {
+        "n/a"
+    } else {
+        on_off(on)
+    }
+}
+
+fn debug_rows(available: bool, on: bool) -> Vec<FieldRow> {
+    let tone = if available { Tone::Primary } else { Tone::Secondary };
+    vec![FieldRow::action("Buffered frame").with_value(debug_buffered_label(available, on), tone).with_verb(Verb::Select).with_key(DEBUG_BUFFERED_KEY)]
+}
+
+fn debug_key(available: bool, on: bool) -> PaintKey {
+    PaintKey::of(DEBUG_PROJECTION_SEED).fold(u64::from(available)).fold(u64::from(on))
+}
+
+/// The DEBUG sub-page. RAM-only toggles: nothing here is persisted, on the
+/// wire, or in a backup; every flag resets on boot.
+pub(crate) fn build_debug_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
+    let (available, on) = {
+        let s = state.borrow();
+        (s.debug_buffered_available, s.debug_buffered)
+    };
+    let state_for_activate = Rc::clone(state);
+    let list = FieldList::new(debug_rows(available, on)).on_activate_key(move |key| {
+        if key == DEBUG_BUFFERED_KEY {
+            let mut s = state_for_activate.borrow_mut();
+            if s.debug_buffered_available {
+                s.debug_buffered = !s.debug_buffered;
+            }
+        }
+        Action::None
+    });
+    let view = DebugView { list, state: Rc::clone(state), projection_key: debug_key(available, on) };
+    Screen::new("Debug", vec![Box::new(view)]).with_id(ScreenId::SettingsDebug)
+}
+
+struct DebugView {
+    list: FieldList,
+    state: Rc<RefCell<DisplaySettingsState>>,
+    projection_key: PaintKey,
+}
+
+impl Widget for DebugView {
+    fn measure(&self, constraints: Size, ctx: &RenderCtx) -> Size {
+        self.list.measure(constraints, ctx)
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.list.is_focusable()
+    }
+
+    fn activation(&self) -> Option<Verb> {
+        self.list.activation()
+    }
+
+    fn sync(&mut self, _ctx: &RenderCtx) {
+        let (available, on) = {
+            let s = self.state.borrow();
+            (s.debug_buffered_available, s.debug_buffered)
+        };
+        let key = debug_key(available, on);
+        if key != self.projection_key {
+            self.list.set_rows(debug_rows(available, on));
+            self.projection_key = key;
+        }
+    }
+
+    fn on_focus(&mut self, event: FocusEvent) -> Action {
+        self.list.on_focus(event)
+    }
+
+    fn on_intent(&mut self, intent: NavIntent) -> Action {
+        self.list.on_intent(intent)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        Some(self.list.selected_index())
+    }
+
+    fn selected_key(&self) -> Option<ListItemKey> {
+        self.list.selected_key()
+    }
+
+    fn scroll_top(&self) -> Option<usize> {
+        self.list.scroll_top()
+    }
+
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        self.list.render(area, ctx, target)
+    }
+
+    fn redraw_after(&self, ctx: &RenderCtx) -> Option<Duration> {
+        self.list.redraw_after(ctx)
+    }
+
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(DEBUG_PROJECTION_SEED)
     }
 }

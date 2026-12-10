@@ -1982,3 +1982,39 @@ mod battery_tests {
         assert_eq!(battery(&app), None);
     }
 }
+
+// --- Bead pico-link-pq40: Settings > Debug > Buffered frame (RAM-only) ---
+
+fn open_debug_page(app: &mut App) {
+    app.handle_input(vec![NavIntent::ShortcutY]); // menu face
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Settings (menu row 2)
+    app.handle_input(vec![NavIntent::Down; 6]); // Debug is the 7th row
+    app.handle_input(vec![NavIntent::Select]);
+}
+
+#[test]
+fn debug_buffered_is_off_and_inert_until_the_capability_is_declared() {
+    let mut app = App::new(240, 240);
+    assert!(!app.debug_buffered());
+    open_debug_page(&mut app);
+    assert_eq!(app.navigator.current().id(), Some(ScreenId::SettingsDebug));
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(!app.debug_buffered(), "without the capability the row must stay inert");
+}
+
+#[test]
+fn debug_buffered_toggles_in_ram_only_and_never_arms_a_save() {
+    let mut app = App::new(240, 240);
+    app.set_debug_buffered_available(true);
+    assert!(!app.debug_buffered(), "default Off");
+    open_debug_page(&mut app);
+    assert_eq!(app.navigator.current().id(), Some(ScreenId::SettingsDebug));
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(app.debug_buffered());
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(!app.debug_buffered());
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(app.debug_buffered());
+    assert_eq!(app.take_display_settings_to_save(), None);
+    assert_eq!(app.take_cushion_policy_to_save(), None);
+}
