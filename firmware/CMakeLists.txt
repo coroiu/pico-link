@@ -748,8 +748,8 @@ target_compile_definitions(pico_link PRIVATE
 # per-frame "rb:" line and RBENCH it is read with exist only under
 # PL_DEBUG_REMOTE.
 # ST7789 SPI mode 3 (CPOL=1, CPHA=1) instead of mode 0: removes the PL022's
-# inter-frame dead time. OFF until proven on a real panel (pico-link-dv01).
-option(PL_SPI_MODE3 "ST7789 blit in SPI mode 3 (pico-link-dv01; unproven on a panel)" OFF)
+# inter-frame dead time. ON since the Pimoroni+Waveshare webcam proof (pico-link-dv01, 2026-12-10).
+option(PL_SPI_MODE3 "ST7789 blit in SPI mode 3 (pico-link-dv01; panel-proven on Pimoroni+Waveshare 2026-12-10 at webcam resolution)" ON)
 if(PL_SPI_MODE3)
     target_compile_definitions(pico_link PRIVATE PL_SPI_MODE3=1)
 endif()
