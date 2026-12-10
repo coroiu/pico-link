@@ -294,6 +294,49 @@ mod tests {
     }
 
     #[test]
+    fn lift_keys_inside_a_keyed_art_rect_match_the_reference() {
+        // The art rect is all ART_KEY except chosen lift keys; the span of
+        // lift keys per row (none, one, edges, interior, adjacent) must
+        // resolve exactly as the reference's separate scan does.
+        let (w, h) = (96u32, 24u32);
+        let (ax, ay, aw, ah) = (13u32, 2u32, 50u32, 16u32);
+        let field = Backdrop::house(w, h);
+        let flat = Backdrop::flat(Rgb565::new(3, 9, 5));
+        let px5: Vec<u16> = (0..(aw * ah) as usize).map(|i| (i as u16).wrapping_mul(2531)).collect();
+        let art = IdleArt { pixels: ArtPixels::Rgb565(&px5), w: aw as u16, h: ah as u16, generation: 1 };
+        let lifts = [KEY_LIFT_PANEL, KEY_LIFT_SELECTED, KEY_LIFT_DIALOG, KEY_LIFT_ALERT];
+        let mut compared = 0u32;
+        for case in 0..8u32 {
+            let mut fb = vec![ART_KEY; (w * h) as usize];
+            for y in 0..h {
+                let at = |x: u32| (y * w + x) as usize;
+                let cols: Vec<u32> = match (case + y) % 8 {
+                    0 => vec![],
+                    1 => vec![ax],
+                    2 => vec![ax + aw - 1],
+                    3 => vec![ax, ax + aw - 1],
+                    4 => vec![ax + 20],
+                    5 => vec![ax + 20, ax + 21, ax + 22],
+                    6 => vec![ax + 1, ax + aw - 2],
+                    _ => vec![ax - 1, ax + aw], // just outside the rect
+                };
+                for (i, x) in cols.into_iter().enumerate() {
+                    fb[at(x)] = lifts[(i + y as usize) % 4];
+                }
+            }
+            for backdrop in [&field, &flat] {
+                for frame in [TileFrame::SQUARE, TileFrame::SPLIT] {
+                    let layer = ArtLayer::new(placement(ax, ay, aw, ah, KeepProfile::Full, frame), &art).expect("sizes match");
+                    let comp = Compositor { backdrop, art: Some(layer), resolve: Resolve::Keys };
+                    check(&format!("lift span case {case}"), &comp, &fb, w, h);
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 32);
+    }
+
+    #[test]
     fn the_reference_itself_notices_a_one_level_change() {
         let mut rng = Rng(7);
         let (w, h) = (64u32, 16u32);

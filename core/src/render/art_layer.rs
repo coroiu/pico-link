@@ -661,23 +661,28 @@ macro_rules! rows666_loop {
                 // Ground-owned columns are written by the resolve (bare runs skip
                 // the expand pass); only the art rect is expanded up front.
                 let (ai, bi) = (a as usize, b as usize);
+                // Span of lift keys (keys that are not ART_KEY) inside the art rect,
+                // found in the same pass as the expand (`lo > hi` = none).
+                let (mut lo, mut hi) = (usize::MAX, 0usize);
                 {
                     prof!(ExpandArt);
-                    for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                    for (i, (&s, o)) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)).enumerate() {
                         // Art keys are overwritten by the art pass; skip the dead fill.
                         if s != ART_KEY {
                             expand666(s, o);
+                            if is_key(s) {
+                                lo = lo.min(i);
+                                hi = i;
+                            }
                         }
                     }
                 }
                 ground.resolve666_fresh(y, 0, a, ui, out);
                 ground.resolve666_fresh(y, b, width, ui, out);
-                // Inside the art rect, lift keys are still the ground's. One walk
-                // over their span; the art then overwrites its own keys.
-                let inside = &ui[a as usize..b as usize];
-                let lift = |&u: &u16| u != ART_KEY && is_key(u);
-                if let (Some(first), Some(last)) = (inside.iter().position(lift), inside.iter().rposition(lift)) {
-                    ground.resolve666(y, a + first as u32, a + last as u32 + 1, ui, out);
+                // Inside the art rect, lift keys are still the ground's (span found
+                // in the expand pass above); the art then overwrites its own keys.
+                if lo <= hi {
+                    ground.resolve666(y, a + lo as u32, a + hi as u32 + 1, ui, out);
                 }
             } else {
                 for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
@@ -713,23 +718,28 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
             // Ground-owned columns are written by the resolve (bare runs skip
             // the expand pass); only the art rect is expanded up front.
             let (ai, bi) = (a as usize, b as usize);
+            // Span of lift keys (keys that are not ART_KEY) inside the art rect,
+            // found in the same pass as the expand (`lo > hi` = none).
+            let (mut lo, mut hi) = (usize::MAX, 0usize);
             {
                 prof!(ExpandArt);
-                for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                for (i, (&s, o)) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)).enumerate() {
                     // Art keys are overwritten by the art pass; skip the dead fill.
                     if s != ART_KEY {
                         expand666(s, o);
+                        if is_key(s) {
+                            lo = lo.min(i);
+                            hi = i;
+                        }
                     }
                 }
             }
             ground.resolve666_fresh(y, 0, a, ui, out);
             ground.resolve666_fresh(y, b, width, ui, out);
-            // Inside the art rect, lift keys are still the ground's. One walk
-            // over their span; the art then overwrites its own keys.
-            let inside = &ui[a as usize..b as usize];
-            let lift = |&u: &u16| u != ART_KEY && is_key(u);
-            if let (Some(first), Some(last)) = (inside.iter().position(lift), inside.iter().rposition(lift)) {
-                ground.resolve666(y, a + first as u32, a + last as u32 + 1, ui, out);
+            // Inside the art rect, lift keys are still the ground's (span found
+            // in the expand pass above); the art then overwrites its own keys.
+            if lo <= hi {
+                ground.resolve666(y, a + lo as u32, a + hi as u32 + 1, ui, out);
             }
         } else {
             for (&s, o) in ui.iter().zip(out.chunks_exact_mut(3)) {
