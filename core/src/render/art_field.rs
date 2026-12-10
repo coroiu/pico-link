@@ -465,4 +465,35 @@ mod block_means_equivalence {
             }
         }
     }
+
+    #[test]
+    fn staged_block_means_match_the_per_block_walk_rgb888() {
+        let mut s = 11u32;
+        for (w, h) in [(240usize, 240usize), (100, 80), (13, 9), (320, 50)] {
+            let px: Vec<u8> = (0..w * h * 3)
+                .map(|_| {
+                    s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (s >> 16) as u8
+                })
+                .collect();
+            let mut hist = [SatBin::default(); SAT_BINS];
+            let got = block_means(ArtPixels::Rgb888(&px), w, h, &mut hist);
+            let mut rhist = [SatBin::default(); SAT_BINS];
+            let edge = |i: usize, len: usize| i * len / BLOCKS;
+            for by in 0..BLOCKS {
+                for bx in 0..BLOCKS {
+                    let (x0, x1, y0, y1) = (edge(bx, w), edge(bx + 1, w), edge(by, h), edge(by + 1, h));
+                    let mut sum = [0u32; 3];
+                    for y in y0..y1 {
+                        for_each_rgb8(ArtPixels::Rgb888(&px), y * w + x0, x1 - x0, |c| tally(c, &mut sum, &mut rhist));
+                    }
+                    let count = ((x1 - x0) * (y1 - y0)).max(1) as u32;
+                    assert_eq!(got[by * BLOCKS + bx], sum.map(|s| ((s << 8) / count) as u16), "{w}x{h} block {bx},{by}");
+                }
+            }
+            for (a, b) in hist.iter().zip(&rhist) {
+                assert_eq!((a.count, a.sum), (b.count, b.sum), "{w}x{h} hist");
+            }
+        }
+    }
 }

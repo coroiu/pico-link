@@ -574,7 +574,7 @@ impl<'a> ArtLayer<'a> {
                     for (i, ((&u, o), &s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line).enumerate() {
                         if u == ART_KEY {
                             let (r, g, b) = split565(s);
-                            pack666_t(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), th[(i + x) & 7], o);
+                            pack666_t(shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2]), th[i & 7], o);
                         }
                     }
                 }
@@ -585,7 +585,7 @@ impl<'a> ArtLayer<'a> {
                 if full {
                     for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
                         if u == ART_KEY {
-                            let t = th[(i + x) & 7];
+                            let t = th[i & 7];
                             for (o, &v) in o.iter_mut().zip(s) {
                                 *o = ((((u32::from(v) << 3) + t) >> 5).min(63) << 2) as u8;
                             }
@@ -594,7 +594,7 @@ impl<'a> ArtLayer<'a> {
                 } else {
                     for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
                         if u == ART_KEY {
-                            pack666_t(shade.apply([s[0].into(), s[1].into(), s[2].into()]), th[(i + x) & 7], o);
+                            pack666_t(shade.apply([s[0].into(), s[1].into(), s[2].into()]), th[i & 7], o);
                         }
                     }
                 }
@@ -805,6 +805,51 @@ mod tests {
         let mut out = vec![0u8; fb.len() * 3];
         assert_eq!(l.compose_rows666(fb, W, 0, H, &mut out), out.len());
         out
+    }
+
+    /// The pre-optimisation formula, per pixel: `quantise11` of the shaded
+    /// source with the dither threshold of panel column `x + i`.
+    fn offset_dither_matches_per_pixel(x: u32, rgb888: bool, scrim: bool) {
+        let (w, h) = (40u32, 8u32);
+        let base = ArtPlacement { x, y: 0, w, h, keep: KeepProfile::Full, frame: TileFrame::SQUARE };
+        let placement = if scrim { base.with_scrim(0..h, 500, [10, 20, 30]) } else { base };
+        let (p565, p888) = (noise565((w * h) as usize), noise888((w * h) as usize));
+        let pixels = if rgb888 { ArtPixels::Rgb888(&p888) } else { ArtPixels::Rgb565(&p565) };
+        let l = layer(placement, pixels);
+        let fb = vec![ART_KEY; (W * h) as usize];
+        let mut out = vec![0u8; (W * h * 3) as usize];
+        assert_eq!(l.compose_rows666(&fb, W, 0, h, &mut out), out.len());
+        for y in 0..h {
+            let shade = placement.keep.shade(y);
+            for i in 0..w {
+                let src = (y * w + i) as usize;
+                let q = if rgb888 {
+                    shade.apply([p888[3 * src].into(), p888[3 * src + 1].into(), p888[3 * src + 2].into()])
+                } else {
+                    let (r, g, b) = split565(p565[src]);
+                    shade.apply([widen5(r) << 2, g << 2, widen5(b) << 2])
+                };
+                let t = dither_row(y)[((x + i) % 8) as usize];
+                let at = 3 * ((y * W + x + i) as usize);
+                for c in 0..3 {
+                    let want = (quantise11(q[c], 6, t) << 2) as u8;
+                    assert_eq!(out[at + c], want, "x={x} 888={rgb888} scrim={scrim} y={y} i={i} c={c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn art666_dither_phase_follows_the_panel_column() {
+        for x in [0, 3, 8, 13] {
+            offset_dither_matches_per_pixel(x, false, true);
+        }
+        for x in [0, 3] {
+            offset_dither_matches_per_pixel(x, true, false);
+        }
+        for x in [0, 5] {
+            offset_dither_matches_per_pixel(x, true, true);
+        }
     }
 
     #[test]
