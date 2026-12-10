@@ -603,9 +603,27 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-12-09.** `main` is at `4c5ffc3` (tag `v0.10.0`), pushed. Design docs of
-record are indexed in `.planning/design/INDEX.md`; history is in
+**2026-12-10.** `main` is past tag `v0.11.0` (helper `helper-v0.2.2`), pushed.
+Design docs of record are indexed in `.planning/design/INDEX.md`; history is in
 `.planning/progress.md`.
+
+**Since v0.11.0 (unreleased, merged to main, device-measured on the panel-less
+sacrificial custom board only; nothing proven on a panel yet):**
+- Compose B2' (bare-run kernel): compose 34 -> 24-25 ms on list scenes (wire floor).
+- Render N2 (run-based Lift/Surface fill on the 666 Keys path): render -4.7..-5.5 ms on
+  menu/Settings/Headphones, focus move 10.9 -> 6.55 ms. Home -1.5 ms.
+- Wake from a dimmed panel no longer forces a full repaint (N3).
+- Volume toast T1-T5, T7 (24-row strip, slide, album views, knob in place, amber mute).
+- Field web rollout R0-R7 and web Home aligned with the board Home.
+- Behind default-OFF knobs (OFF builds identical to main): `PL_SPI_MODE3` (blit -3.7..-4.0 ms,
+  NOT panel-proven: needs Pimoroni+Waveshare webcam proof, bead dv01), `PL_CORE1_COMPOSE`
+  (naq0), `PL_CHASE` (0t5h). Chase enable blockers: bead 653u, real LDAC on the antenna
+  board, u7eg. Unmerged branches kept: `bd-pico-link-y8tf` (F4a, missed 33 ms),
+  `bd-pico-link-92pw` (B1 lift kernel, stopped by rule), `bd-pico-link-iu5o` (sysclk
+  overclock knob: compose/render scale linearly but SPI divider halves the wire; bead 2k07),
+  `bd-pico-link-rkjz` (census instrument, stacked on F4a).
+- Debug-remote additions: `VOLEV`, `RBLOG`, `C1STALL` commands; B0 `rb:` per-frame instrument
+  (tools/compose-bench/device).
 
 **Two boards, one firmware tree** (`-DPICO_BOARD=...`, pin map in `firmware/src/board.h`):
 - **Pimoroni Pico Plus 2 W** — reference board, CYW43 radio.
