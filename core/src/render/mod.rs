@@ -72,6 +72,7 @@ pub mod compose_oracle;
 pub mod confirm;
 pub mod ctx;
 pub mod damage;
+pub mod delivery;
 pub mod fields;
 pub mod finality;
 pub mod framebuffer;

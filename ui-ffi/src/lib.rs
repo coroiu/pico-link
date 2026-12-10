@@ -1063,7 +1063,13 @@ pub struct PlDamageRect {
 /// section 6).
 ///
 /// Version 2 appended `art_y`/`art_h`. Version 3: `rect_count` may exceed 1.
-pub const PL_RENDER_ABI_VERSION: u32 = 3;
+/// Version 4 appended `flags`.
+pub const PL_RENDER_ABI_VERSION: u32 = 4;
+
+/// `PlRenderOut.flags` bit 0: the frame is a candidate for buffered delivery
+/// (full-panel damage, every row composed, art over 3/4 of the panel).
+/// Advisory: C may ignore it. Valid until the next mutation of `ui`.
+pub const PL_RENDER_FLAG_BUFFER_CANDIDATE: u32 = 1;
 
 /// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
 /// windows mixed with 16-bit ones on one frame.
@@ -1109,6 +1115,7 @@ pub struct PlRenderOut {
     pub rects: *const PlDamageRect,
     pub art_y: u16,
     pub art_h: u16,
+    pub flags: u32,
 }
 
 /// Renders the current screen -- unconditionally, every call, regardless of
@@ -1159,6 +1166,7 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
             (*out).rects = core::ptr::null();
             (*out).art_y = 0;
             (*out).art_h = 0;
+            (*out).flags = 0;
         }
         return;
     }
@@ -1185,10 +1193,19 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
             h: u16::try_from(rect.size.height).unwrap_or(u16::MAX),
         };
     }
+    // Copied out so `output`'s borrow of `ui.app` ends before the accessors below.
+    let panel = embedded_graphics::prelude::Size::new(output.width(), output.height());
+    let mut damage = [embedded_graphics::primitives::Rectangle::zero(); MAX_DAMAGE_RECTS];
+    let damage_len = rects.len().min(MAX_DAMAGE_RECTS);
+    damage[..damage_len].copy_from_slice(&rects[..damage_len]);
     let rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
     let px = raw.as_ptr();
     let px_len = raw.len();
     let (art_y, art_h) = ui.app.composed_rows().unwrap_or((0, 0));
+    let flags = match pico_link_core::render::delivery::classify(panel, &damage[..damage_len], ui.app.composed_rows(), ui.app.art_placement()) {
+        pico_link_core::render::delivery::FrameDelivery::BufferCandidate => PL_RENDER_FLAG_BUFFER_CANDIDATE,
+        pico_link_core::render::delivery::FrameDelivery::Streamed => 0,
+    };
 
     // SAFETY: caller contract -- `out` is valid, writable storage.
     unsafe {
@@ -1200,6 +1217,7 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
         (*out).rects = if rect_count == 0 { core::ptr::null() } else { ui.last_damage_rects.as_ptr() };
         (*out).art_y = u16::try_from(art_y).unwrap_or(0);
         (*out).art_h = u16::try_from(art_h).unwrap_or(0);
+        (*out).flags = flags;
     }
 }
 
@@ -5711,6 +5729,7 @@ mod tests {
             rects: core::ptr::null(),
             art_y: 0,
             art_h: 0,
+            flags: 0,
         };
         unsafe { pl_ui_render_ex(ui, &mut out) };
     }
@@ -5726,6 +5745,7 @@ mod tests {
             rects: core::ptr::null(),
             art_y: 0,
             art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(core::ptr::null_mut(), &mut out);
@@ -5759,6 +5779,7 @@ mod tests {
             rects: core::ptr::null(),
             art_y: 0,
             art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -5786,6 +5807,7 @@ mod tests {
             rects: core::ptr::null(),
             art_y: 0,
             art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -5943,6 +5965,7 @@ mod tests {
             rects: core::ptr::null(),
             art_y: 0,
             art_h: 0,
+            flags: 0,
         };
         unsafe { pl_ui_render_ex(ui, &mut out) };
         (0..usize::from(out.rect_count)).map(|i| u32::from(unsafe { (*out.rects.add(i)).h })).sum()
@@ -9113,7 +9136,7 @@ mod tests {
                 }
                 let display_on = pl_ui_display_power(self.ui) != PlDisplayPower::Off;
                 if display_on && pl_ui_dirty(self.ui) {
-                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
+                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0, flags: 0 };
                     pl_ui_render_ex(self.ui, &mut out);
                     let px = core::slice::from_raw_parts(out.px, out.px_len);
                     for i in 0..usize::from(out.rect_count) {
@@ -9281,7 +9304,7 @@ mod tests {
 
     /// Split on a 240 panel: a pixel in the middle of the tile.
     unsafe fn tile_pixel(ui: *mut PlUi) -> u16 {
-        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0 };
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0, flags: 0 };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
             *out.px.add(82 * 240 + 82)
@@ -9462,7 +9485,7 @@ mod tests {
     // --- Bead pico-link-x6pg.3: 18-bit art across the FFI. ---
 
     unsafe fn render_out(ui: *mut PlUi) -> PlRenderOut {
-        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 9, art_h: 9 };
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 9, art_h: 9, flags: 9 };
         unsafe { pl_ui_render_ex(ui, &mut out) };
         out
     }
@@ -9546,6 +9569,70 @@ mod tests {
             let out = render_out(ui);
             assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
             assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn only_a_full_cover_art_frame_sets_the_buffer_candidate_flag() {
+        unsafe {
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            let len = 240 * 240 * 2;
+            let mut cover = vec![0u8; len];
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            tick_in_view(ui, 1);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
+            render_out(ui);
+            let mut begin = np_fx("put-art-begin.bin");
+            begin[10..12].copy_from_slice(&240u16.to_le_bytes());
+            begin[12..14].copy_from_slice(&240u16.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, begin.as_ptr(), begin.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_OPEN_RX);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..len.div_ceil(2048) {
+                let n = (len - i * 2048).min(2048);
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), n, cover.as_mut_ptr(), cover.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, cover.as_ptr(), len, PL_ART_FORMAT_RGB565));
+            tick_in_view(ui, 2);
+            let out = render_out(ui);
+            assert_eq!(out.rect_count, 1);
+            assert_eq!(out.flags, PL_RENDER_FLAG_BUFFER_CANDIDATE, "Cover art commit frame");
+            // The next progress-only frame is partial damage.
+            (*ui).app.tick(4 * SEC);
+            let out = render_out(ui);
+            assert_ne!(out.rect_count, 0, "a frame was produced");
+            assert_eq!(out.flags, 0, "progress frame");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn split_and_565_and_list_frames_are_never_candidates() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            assert_eq!(render_out(ui).flags, 0, "Split tile is a third of the panel");
+            pl_ui_destroy(ui);
+            let ui = ui_with_split_art(&mut buf, None);
+            assert_eq!(render_out(ui).flags, 0, "565 path");
+            pl_ui_destroy(ui);
+            // A menu walk with the 666 path on: every frame streamed.
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            assert_eq!(render_out(ui).flags, 0, "first frame");
+            for _ in 0..6 {
+                let down = PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 };
+                pl_ui_input(ui, &down, 1);
+                assert_eq!(render_out(ui).flags, 0, "walk frame");
+            }
             pl_ui_destroy(ui);
         }
     }

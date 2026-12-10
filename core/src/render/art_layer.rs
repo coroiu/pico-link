@@ -304,6 +304,12 @@ impl ArtPlacement {
     pub const fn rows(&self) -> u32 {
         self.h
     }
+
+    /// Art width and height in panel pixels.
+    #[must_use]
+    pub const fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
+    }
 }
 
 /// One frame's art layer: a placement plus the borrowed image.

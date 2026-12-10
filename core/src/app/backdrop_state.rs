@@ -185,6 +185,15 @@ impl App {
         }
     }
 
+    /// Where the last frame's art sits; `None` when it keyed none.
+    #[must_use]
+    pub fn art_placement(&self) -> Option<&ArtPlacement> {
+        match &self.backdrop.pending {
+            Pending::Art { placement } => Some(placement),
+            Pending::Nothing | Pending::Field => None,
+        }
+    }
+
     /// Composes `rows` panel rows from `y0` of the frame just rendered into
     /// `out`, 3 bytes per pixel ([`Compositor::compose_rows666`]). `art` must
     /// be the image that frame was rendered with; only an idle art frame reads

@@ -803,6 +803,7 @@ version = "0.1.0"
 dependencies = [
  "critical-section",
  "embedded-alloc",
+ "embedded-graphics",
  "pico-link-core",
 ]
 
