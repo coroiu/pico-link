@@ -148,6 +148,10 @@ typedef struct {
 #ifdef PL_CORE1_COMPOSE
     uint32_t wake_us;    // job posted -> core 1 started on it
 #endif
+#ifdef PL_BUFFERED_FRAME
+    uint32_t store_us;   // buffered only: SRAM strip -> FRAME666 memcpy sum (phase A)
+    uint32_t stream_us;  // buffered only: phase B, the visible wipe
+#endif
 } st7789_blit666_stats_t;
 
 // Sends full-width rows `y..y+h` as 18-bit (COLMOD 0x66) in one window, `fill`
@@ -155,6 +159,18 @@ typedef struct {
 // until the wire is idle. The 16-bit paths switch COLMOD back themselves.
 // Returns false if `fill` came up short on any strip; those rows are black.
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats);
+
+#ifdef PL_BUFFERED_FRAME
+// ju78 J3. Phase A (no SPI): `fill` strip by strip into SRAM, then memcpy into
+// `frame` (PSRAM, h * ST7789_WIDTH * 3 bytes). Phase B: the streamed blit with a
+// fill that copies out of `frame`. Returns false with the panel UNTOUCHED if the
+// frame does not fit or any strip failed to compose; the caller then streams.
+// stats: compose_us/store_us = phase A, stream_us = phase B, total_us = both.
+bool st7789_blit_rows666_buffered(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, uint8_t *frame,
+                                  size_t frame_cap, st7789_blit666_stats_t *stats);
+// Time on the wire for `bytes` at the SPI's actual baud rate, microseconds.
+uint32_t st7789_wire_us(uint32_t bytes);
+#endif
 
 #ifdef PL_BLIT_CRC
 // Debug audit (needs PL_DEBUG_REMOTE): CRC-32 continuation over `n` bytes.

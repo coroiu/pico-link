@@ -166,6 +166,9 @@ static void chase_release(void *ctx, uint16_t y) {
 // Debug builds only (bead pico-link-737a): per-frame sums over the bands, read
 // by the "rb:" line below.
 static uint32_t s_m_c666_us, s_m_b666_us, s_m_rows666;
+#ifdef PL_BUFFERED_FRAME
+static uint32_t s_m_bf, s_m_bst_us, s_m_wr_us; // rb: bf / bst / wr
+#endif
 #ifdef PL_BLIT_CRC
 // Per-frame fold of the CRC of what was sent, and (core-1 compose builds) of
 // what core 0's own compose path produces for the same strips.
@@ -198,7 +201,31 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
         return;
     }
     st7789_blit666_stats_t stats;
-#ifdef PL_CORE1_COMPOSE
+#ifdef PL_BUFFERED_FRAME
+    // ju78 J3: buffer only candidate frames (core flag), whole panel, PSRAM up,
+    // and only while compose is not wire-bound (last candidate's compose > 1.25x
+    // wire; the first candidate buffers). Anything else streams, unchanged.
+    static uint32_t s_cand_compose_us = UINT32_MAX;
+    bool buffered = false;
+    uint8_t *const bframe = pl_psram_region(PL_PSRAM_FRAME666);
+    const bool is_cand = (out->flags & PL_RENDER_FLAG_BUFFER_CANDIDATE) != 0u && y == 0 && h == PANEL_HEIGHT &&
+                         band.art.y == 0 && band.art.h == PANEL_HEIGHT && bframe != NULL && pl_psram_ok();
+    bool ok = false;
+    if (is_cand) {
+        const uint32_t wire_us = st7789_wire_us((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 3u);
+        if (s_cand_compose_us == UINT32_MAX || s_cand_compose_us > wire_us + wire_us / 4u) {
+            ok = st7789_blit_rows666_buffered(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, bframe,
+                                              PL_PSRAM_FRAME666_SIZE, &stats);
+            buffered = ok;
+        }
+    }
+    if (!buffered) {
+        ok = st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+    }
+    if (is_cand) {
+        s_cand_compose_us = stats.compose_us;
+    }
+#elif defined(PL_CORE1_COMPOSE)
     struct PlComposeFrame compose_frame;
     const bool ok = pl_ui_compose_frame(ui, &compose_frame)
                         ? st7789_blit_rows666_core1(band.art.y, band.art.h, ui_fill_rows666_c1, &compose_frame, &stats)
@@ -239,6 +266,13 @@ static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, u
     s_m_c666_us += stats.compose_us;
     s_m_b666_us += stats.total_us;
     s_m_rows666 += band.art.h;
+#ifdef PL_BUFFERED_FRAME
+    if (buffered) {
+        s_m_bf = 1;
+        s_m_bst_us += stats.store_us;
+        s_m_wr_us += stats.stream_us;
+    }
+#endif
     if (ok && s_m_bench_frame) {
         return; // bench frames only: the "rb:" line replaces this log
     }
@@ -1149,6 +1183,9 @@ int main(void) {
 #ifdef PL_DEBUG_REMOTE
             s_m_c666_us = 0;
             s_m_b666_us = 0;
+#ifdef PL_BUFFERED_FRAME
+            s_m_bf = s_m_bst_us = s_m_wr_us = 0;
+#endif
             s_m_rows666 = 0;
 #ifdef PL_ART_PROFILE
             {
@@ -1303,11 +1340,19 @@ int main(void) {
                         m_title[i] = '_';
                     }
                 }
-                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s\r\n",
+                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s"
+#ifdef PL_BUFFERED_FRAME
+                       " bf=%lu bst=%lu wr=%lu"
+#endif
+                       "\r\n",
                        (unsigned long)++s_m_seq, m_force ? 1u : 2u, (unsigned long)(render_end_us - render_start_us),
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
-                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title);
+                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title
+#ifdef PL_BUFFERED_FRAME
+                       , (unsigned long)s_m_bf, (unsigned long)s_m_bst_us, (unsigned long)s_m_wr_us
+#endif
+                       );
 #ifdef PL_ART_PROFILE
                 {
                     // Only frames that rebuilt the cover (a fresh art commit).
