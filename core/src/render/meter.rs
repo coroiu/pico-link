@@ -42,8 +42,6 @@ const RULE_HEIGHT: u32 = 3;
 const RULE_PITCH: i32 = 6;
 /// Side margins of the content width the segments are spread over.
 const MARGINS: u32 = 28;
-/// Left edge of the meter on Home and Cover: half of [`MARGINS`].
-pub const HOME_X: i32 = (MARGINS / 2) as i32;
 const LIT_ALPHA: u8 = ink::percent(92);
 const UNLIT_ALPHA: u8 = ink::percent(13);
 
@@ -102,6 +100,24 @@ impl MeterRow {
 pub fn draw_meter(c: &mut Canvas<'_>, top_left: Point, content_width: u32, rows: [MeterRow; 2]) {
     let pitch = content_width.saturating_sub(MARGINS) / SEGMENTS.unsigned_abs();
     draw_rules(c, top_left, pitch, SEGMENTS, rows);
+}
+
+/// The segment pitch and left edge of a meter spanning a `width` screen edge to
+/// edge: the largest integer pitch whose visible bar (the last segment has no
+/// gap) fits, centred so the left and right visible margins match (differ by
+/// at most 1 px). 240: pitch 7, 222 px visible, margins 9/9. 320: pitch 10,
+/// 318 px visible, margins 1/1.
+#[must_use]
+pub fn full_width(width: u32) -> (i32, u32) {
+    let pitch = ((width + 2) / SEGMENTS.unsigned_abs()).max(1);
+    let visible = pitch * SEGMENTS.unsigned_abs() - 2;
+    (i32::try_from(width.saturating_sub(visible) / 2).unwrap_or(0), pitch)
+}
+
+/// Both rules edge to edge on a `width` screen, `y` the top of the first.
+pub fn draw_meter_full(c: &mut Canvas<'_>, y: i32, width: u32, rows: [MeterRow; 2]) {
+    let (x, pitch) = full_width(width);
+    draw_rules(c, Point::new(x, y), pitch, SEGMENTS, rows);
 }
 
 /// Both rules as `count` segments `pitch` apart, the levels scaled to fit

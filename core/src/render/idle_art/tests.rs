@@ -203,8 +203,8 @@ fn split_blocks_stack_without_touching() {
             let end = |r: Rectangle| r.top_left.y + r.size.height as i32;
             assert!(g.tile.top_left.y >= if bar { IDLE_BAR_ROWS as i32 + 4 } else { 14 });
             assert!(end(g.tile) < g.meter.top_left.y, "{w} {bar}");
-            assert_eq!(g.meter.top_left.x, meter::HOME_X, "{w} {bar}");
-            assert!(g.meter.size.width >= w - 2 * meter::HOME_X as u32 - 31, "{w} {bar}");
+            assert_eq!(g.meter.top_left.x, meter::full_width(w).0, "{w} {bar}");
+            assert!(g.meter.size.width + 2 >= w - 2 * meter::full_width(w).0 as u32, "{w} {bar}");
             assert!(end(g.meter) < if w > 240 { BAR_Y } else { NARROW_BAR_Y }, "{w} {bar}");
             assert_eq!(g.codec.is_none(), bar);
             if let TextBlock::Below { title_y, .. } = g.text {
@@ -228,10 +228,14 @@ fn split_ink_stays_eight_pixels_off_every_edge_on_both_faces() {
                 c.codec = Some(IdleCodec { word: "aptX Adaptive".into(), kbps: Some(420) });
                 c.progress = Some((3_599_000, 7_200_000));
                 let (fb, _) = full(&c, w, None);
+                let g = c.split_geometry(w);
                 let bg = raw(theme::BACKGROUND);
                 for (i, &p) in fb.as_raw_u16().iter().enumerate() {
                     let (x, y) = (i as u32 % w, i as u32 / w);
-                    assert!(p == bg || ((8..w - 8).contains(&x) && (8..234).contains(&y)), "{w} {layout:?}: ink at {x},{y}");
+                    // The meter alone runs edge to edge.
+                    let on_meter = meter != LevelMeter::Off && (g.meter.top_left.y..g.meter.top_left.y + meter::HEIGHT as i32).contains(&(y as i32));
+                    let inset = if on_meter { meter::full_width(w).0 as u32 } else { 8 };
+                    assert!(p == bg || ((inset..w - inset).contains(&x) && (8..234).contains(&y)), "{w} {layout:?}: ink at {x},{y}");
                 }
             }
         }
@@ -314,24 +318,44 @@ fn muted_cover_shows_the_warning_label_by_the_artist() {
     assert!(!rows.is_empty() && rows.iter().all(|y| (200..220).contains(y)), "{rows:?}");
 }
 
+/// First and last lit column of a full-scale meter row at `y`.
+fn lit_span(fb: &[u16], w: u32, y: i32) -> (i32, i32) {
+    let lit: Vec<u32> = (0..w).filter(|&x| fb[(y as u32 * w + x) as usize] != raw(theme::BACKGROUND)).collect();
+    (*lit.first().unwrap() as i32, *lit.last().unwrap() as i32)
+}
+
+/// Edge to edge: pitch read from the width, visible margins equal (+-1).
+fn assert_full_width(first: i32, last: i32, w: u32, what: &str) {
+    let (x, pitch) = meter::full_width(w);
+    assert_eq!(pitch, (w + 2) / 32, "{what} {w}: largest pitch that fits");
+    assert_eq!(first, x, "{what} {w}");
+    // 32 segments of `pitch`, the last one 2 short of its slot (the gap).
+    assert_eq!(last, x + 32 * pitch as i32 - 3, "{what} {w}");
+    let (left, right) = (first, w as i32 - 1 - last);
+    assert!((left - right).abs() <= 1 && right >= 0, "{what} {w}: margins {left}/{right}");
+    assert!(w as i32 - (left + right) >= w as i32 - 18, "{what} {w}: margins {left}/{right} not edge to edge");
+}
+
 #[test]
-fn cover_meter_spans_the_width_like_home() {
-    for (w, pitch) in [(240u32, 6i32), (320, 9)] {
+fn full_width_geometry_numbers() {
+    assert_eq!(meter::full_width(240), (9, 7));
+    assert_eq!(meter::full_width(320), (1, 10));
+}
+
+#[test]
+fn cover_meter_spans_the_screen() {
+    for w in [240u32, 320] {
         let mut c = content(IdleLayout::Cover, true);
         c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
         let (fb, _) = full(&c, w, None);
-        let y = (COVER_METER_Y + 1) as u32;
-        let lit: Vec<u32> = (0..w).filter(|&x| fb.as_raw_u16()[(y * w + x) as usize] != raw(theme::BACKGROUND)).collect();
-        let (first, last) = (*lit.first().unwrap() as i32, *lit.last().unwrap() as i32);
-        assert_eq!(first, meter::HOME_X, "{w}");
-        // 32 segments of `pitch`, the last one `2` short of its slot.
-        assert_eq!(last, meter::HOME_X + 32 * pitch - 3, "{w}");
+        let (first, last) = lit_span(fb.as_raw_u16(), w, COVER_METER_Y + 1);
+        assert_full_width(first, last, w, "cover");
     }
 }
 
 #[test]
-fn split_meter_spans_the_width_like_home() {
-    for (w, pitch) in [(240u32, 6i32), (320, 9)] {
+fn split_meter_spans_the_screen() {
+    for w in [240u32, 320] {
         for bar in [false, true] {
             let mut c = content(IdleLayout::Split, true);
             c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
@@ -340,10 +364,8 @@ fn split_meter_spans_the_width_like_home() {
             }
             let (fb, _) = full(&c, w, None);
             let g = c.split_geometry(w);
-            let y = (g.meter.top_left.y + 1) as u32;
-            let lit: Vec<u32> = (0..w).filter(|&x| fb.as_raw_u16()[(y * w + x) as usize] != raw(theme::BACKGROUND)).collect();
-            assert_eq!(*lit.first().unwrap() as i32, meter::HOME_X, "{w} {bar}");
-            assert_eq!(*lit.last().unwrap() as i32, meter::HOME_X + 32 * pitch - 3, "{w} {bar}");
+            let (first, last) = lit_span(fb.as_raw_u16(), w, g.meter.top_left.y + 1);
+            assert_full_width(first, last, w, if bar { "split bar" } else { "split" });
             assert_eq!(c.meter_rect(w).unwrap().top_left.y, g.meter.top_left.y);
         }
     }
