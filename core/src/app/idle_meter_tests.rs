@@ -277,9 +277,9 @@ fn a_split_meter_sits_under_the_tile_and_repaints_only_its_rows() {
             assert!(lit(at(&app, x, top + 6)), "{w}: R rule");
             // Outside the segments is the field: keyed for an 18-bit panel,
             // composed into the framebuffer otherwise.
-            for (px_x, px_y) in [(x - 1, top), (x + usize::from(side), top), (x, top + 4)] {
+            for (px_x, px_y) in [(x - 1, top), (x + 32 * ((width - 28) / 32), top), (x, top + 4)] {
                 assert_eq!(at(&app, px_x, px_y) == ART_KEY, art666, "{w}: field at {px_x},{px_y}");
-                assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the tile");
+                assert!(art666 || !lit(at(&app, px_x, px_y)), "{w}: no wider than the Home meter");
             }
             assert_eq!(app.composed_rows(), art666.then_some((0, 240)), "{w}: every row goes through the compositor");
 

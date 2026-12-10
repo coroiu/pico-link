@@ -34,7 +34,7 @@ use super::backdrop::{Lift, Rgb8};
 use super::canvas::Canvas;
 use super::idle_bar::IDLE_BAR_ROWS;
 use super::idle_view::{IdleArt, IdleLayout, IdleViewContent, LevelMeter};
-use super::meter::{self, draw_rules};
+use super::meter::{self, draw_meter};
 use super::paint::Paint;
 use super::text::{face, Anchor, Icon, Role};
 use super::theme::ink;
@@ -70,8 +70,6 @@ const PROGRESS_ROWS: u32 = 24;
 const GLYPH_DY: i32 = 10;
 const TIMES_DY: i32 = 18;
 
-/// The Split meter's segment pitch.
-const METER_PITCH: u32 = 5;
 /// Gap between the tile and the meter under it.
 const METER_GAP: i32 = 8;
 const CHIP_HEIGHT: u32 = 19;
@@ -107,10 +105,9 @@ pub(crate) enum TextBlock {
 pub(crate) struct SplitGeometry {
     /// The art rect.
     pub tile: Rectangle,
-    /// The meter rows, under the tile.
+    /// The meter's segments, under the tile: Home's geometry, so as wide as
+    /// the screen.
     pub meter: Rectangle,
-    /// Segments of the meter.
-    pub segments: i32,
     pub text: TextBlock,
     /// The wide face's chip, or the narrow face's codec column; `None` under
     /// a status bar.
@@ -131,8 +128,8 @@ impl SplitGeometry {
         let x = if !wide && bar { (w.saturating_sub(side) / 2) as i32 } else { X };
         let tile = Rectangle::new(Point::new(x, top), Size::new(side, side));
         let bottom = top + side as i32;
-        let segments = (side / METER_PITCH).min(meter::SEGMENTS.unsigned_abs());
-        let meter = Rectangle::new(Point::new(x, bottom + METER_GAP), Size::new(segments * METER_PITCH, meter::HEIGHT));
+        let pitch = w.saturating_sub(2 * meter::HOME_X as u32) / meter::SEGMENTS.unsigned_abs();
+        let meter = Rectangle::new(Point::new(meter::HOME_X, bottom + METER_GAP), Size::new(pitch * meter::SEGMENTS.unsigned_abs(), meter::HEIGHT));
         let beside = x + side as i32;
         let (text, codec) = if wide {
             let column = beside + 16;
@@ -142,7 +139,7 @@ impl SplitGeometry {
             let text = TextBlock::Below { title_y: bottom + 36, artist_y: bottom + 53, centred: bar };
             (text, Rectangle::new(Point::new(column, 18), Size::new((w as i32 - X - column).max(0) as u32, 60)))
         };
-        Self { tile, meter, segments: segments as i32, text, codec: (!bar).then_some(codec) }
+        Self { tile, meter, text, codec: (!bar).then_some(codec) }
     }
 }
 
@@ -279,8 +276,8 @@ impl IdleViewContent {
         }
         let budget = w.saturating_sub(2 * COVER_X as u32);
         if let LevelMeter::Live(rows) = self.meter {
-            let pitch = budget / meter::SEGMENTS.unsigned_abs();
-            draw_rules(c, Point::new(COVER_X, COVER_METER_Y), pitch, meter::SEGMENTS, rows);
+            // The Home meter's geometry, so the two screens read as one meter.
+            draw_meter(c, Point::new(meter::HOME_X, COVER_METER_Y), w, rows);
         }
         line(c, Role::Title, &self.title, Point::new(COVER_X, COVER_TITLE_Y), Anchor::LeftBaseline, budget, ink::PRIMARY);
         let mut artist_budget = budget;
@@ -305,7 +302,7 @@ impl IdleViewContent {
             draw_note(c, g.tile.top_left + Point::new(inset, inset));
         }
         if let LevelMeter::Live(rows) = self.meter {
-            draw_rules(c, g.meter.top_left, METER_PITCH, g.segments, rows);
+            draw_meter(c, g.meter.top_left, w, rows);
         }
         match g.text {
             TextBlock::Column { x } => {
