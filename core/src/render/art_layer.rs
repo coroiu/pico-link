@@ -75,6 +75,7 @@ pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f
 /// the compose loop. Output is identical either way.
 #[inline]
 fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
+    prof!(Staged);
     match scratch.get_mut(..src.len()) {
         Some(dst) => {
             dst.copy_from_slice(src);
@@ -540,6 +541,7 @@ impl<'a> ArtLayer<'a> {
     /// the art rect.
     #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     pub(super) fn keys_to_art666(&self, ground: Option<GroundRef<'_>>, y: u32, ui: &[u16], out: &mut [u8]) {
+        prof!(KeysToArt);
         let p = self.placement;
         let (a, b) = self.tile_columns(y, ui.len() as u32);
         if a == b {
@@ -626,8 +628,11 @@ macro_rules! rows666_loop {
                 // Ground-owned columns are written by the resolve (bare runs skip
                 // the expand pass); only the art rect is expanded up front.
                 let (ai, bi) = (a as usize, b as usize);
-                for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                    expand666(s, o);
+                {
+                    prof!(ExpandArt);
+                    for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                        expand666(s, o);
+                    }
                 }
                 ground.resolve666_fresh(y, 0, a, ui, out);
                 ground.resolve666_fresh(y, b, width, ui, out);
@@ -672,8 +677,11 @@ pub(super) fn rows666(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'_>>,
             // Ground-owned columns are written by the resolve (bare runs skip
             // the expand pass); only the art rect is expanded up front.
             let (ai, bi) = (a as usize, b as usize);
-            for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
-                expand666(s, o);
+            {
+                prof!(ExpandArt);
+                for (&s, o) in ui[ai..bi].iter().zip(out[3 * ai..3 * bi].chunks_exact_mut(3)) {
+                    expand666(s, o);
+                }
             }
             ground.resolve666_fresh(y, 0, a, ui, out);
             ground.resolve666_fresh(y, b, width, ui, out);

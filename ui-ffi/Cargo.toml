@@ -28,6 +28,8 @@ pico-link-core = { path = "../core", features = ["compose-src", "chase"] }
 
 [features]
 # PL_CORE1_COMPOSE (firmware/CMakeLists.txt): compose the 666 strips on core 1.
+# Debug-only art-swap sub-phase timers (bead pico-link-0f36); firmware PL_ART_PROFILE.
+art-profile = ["pico-link-core/art-profile"]
 core1-compose = ["pico-link-core/sram-compose"]
 # PL_CHASE (firmware/CMakeLists.txt, needs PL_CORE1_COMPOSE): pl_ui_render_chase.
 chase = ["core1-compose", "pico-link-core/chase"]

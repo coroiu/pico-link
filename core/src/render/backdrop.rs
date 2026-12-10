@@ -510,6 +510,7 @@ impl Backdrop {
     /// The field and accent of an image.
     #[must_use]
     pub fn cover(art: &IdleArt<'_>, track_id: u32, panel_w: u32, panel_h: u32) -> Self {
+        prof!(Cover);
         Self::field(ArtField::build(art, track_id, panel_w, panel_h))
     }
 
@@ -517,6 +518,7 @@ impl Backdrop {
     /// (8.7 KB). `art` must be the image the backdrop was built from.
     #[must_use]
     pub fn with_thumbnail(mut self, art: &IdleArt<'_>) -> Self {
+        prof!(Thumbnail);
         self.thumbnail = thumbnail_of(art);
         self
     }

@@ -312,6 +312,17 @@ endif()
 if(PL_CHASE)
     set(PL_UI_FFI_CARGO_FEATURES --features chase)
 endif()
+# Bead pico-link-0f36: debug-only art-swap sub-phase timers (the "ab:" line).
+# Default OFF; a cargo feature of core + ui-ffi, so the OFF build is untouched.
+option(PL_ART_PROFILE "Debug: per-sub-phase timers of the first frame after an art swap, logged as ab: (needs PL_DEBUG_REMOTE; pico-link-0f36)" OFF)
+if(PL_ART_PROFILE)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_ART_PROFILE=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    set(UI_FFI_CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/ui_ffi_target_prof)
+    set(UI_FFI_LIB ${UI_FFI_CARGO_TARGET_DIR}/${UI_FFI_TARGET_TRIPLE}/release/libui_ffi.a)
+    list(APPEND PL_UI_FFI_CARGO_FEATURES --features art-profile)
+endif()
 
 file(GLOB_RECURSE UI_FFI_RUST_SOURCES CONFIGURE_DEPENDS
     ${UI_FFI_DIR}/src/*.rs
@@ -856,6 +867,9 @@ if(PL_CHASE)
         message(FATAL_ERROR "PL_CHASE=ON requires PL_CORE1_COMPOSE=ON")
     endif()
     target_compile_definitions(pico_link PRIVATE PL_CHASE=1)
+endif()
+if(PL_ART_PROFILE)
+    target_compile_definitions(pico_link PRIVATE PL_ART_PROFILE=1)
 endif()
 if(PL_CHASE_AUDIT)
     if(NOT PL_CHASE OR NOT PL_DEBUG_REMOTE)
