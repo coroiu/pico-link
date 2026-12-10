@@ -203,8 +203,10 @@ fn split_blocks_stack_without_touching() {
             let end = |r: Rectangle| r.top_left.y + r.size.height as i32;
             assert!(g.tile.top_left.y >= if bar { IDLE_BAR_ROWS as i32 + 4 } else { 14 });
             assert!(end(g.tile) < g.meter.top_left.y, "{w} {bar}");
-            assert_eq!(g.meter.top_left.x, meter::full_width(w).0, "{w} {bar}");
-            assert!(g.meter.size.width + 2 >= w - 2 * meter::full_width(w).0 as u32, "{w} {bar}");
+            let mut c = content(IdleLayout::Split, true);
+            c.bar = bar.then(IdleBar::default);
+            let track = c.progress_track(w);
+            assert_eq!((g.meter.top_left.x, g.meter.size.width), (track.top_left.x, track.size.width), "{w} {bar}: meter is as wide as the bar");
             assert!(end(g.meter) < if w > 240 { BAR_Y } else { NARROW_BAR_Y }, "{w} {bar}");
             assert_eq!(g.codec.is_none(), bar);
             if let TextBlock::Below { title_y, .. } = g.text {
@@ -234,7 +236,7 @@ fn split_ink_stays_eight_pixels_off_every_edge_on_both_faces() {
                     let (x, y) = (i as u32 % w, i as u32 / w);
                     // The meter alone runs edge to edge.
                     let on_meter = meter != LevelMeter::Off && (g.meter.top_left.y..g.meter.top_left.y + meter::HEIGHT as i32).contains(&(y as i32));
-                    let inset = if on_meter { meter::full_width(w).0 as u32 } else { 8 };
+                    let inset = if on_meter { 14 } else { 8 };
                     assert!(p == bg || ((inset..w - inset).contains(&x) && (8..234).contains(&y)), "{w} {layout:?}: ink at {x},{y}");
                 }
             }
@@ -261,14 +263,19 @@ fn split_codec_has_its_own_rows_and_the_bar_replaces_it() {
 
 #[test]
 fn switching_the_meter_off_leaves_plain_rows() {
-    let mut c = content(IdleLayout::Split, true);
-    c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
-    let (mut fb, keys) = full(&c, 320, None);
-    c.meter = LevelMeter::Hidden;
-    let (_, damage) = c.render(&mut fb, None, Some(keys)).unwrap();
-    assert_eq!(damage.size.height, meter::HEIGHT);
-    let g = c.split_geometry(320);
-    assert_eq!(fb.as_raw_u16()[(g.meter.top_left.y * 320 + g.meter.top_left.x) as usize], raw(theme::BACKGROUND));
+    for w in [240u32, 320] {
+        let mut c = content(IdleLayout::Split, true);
+        c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
+        let (mut fb, keys) = full(&c, w, None);
+        assert!(lit_runs(fb.as_raw_u16(), w, c.split_geometry(w).meter.top_left.y + 1).len() == 32, "{w}: meter drawn first");
+        c.meter = LevelMeter::Hidden;
+        let (_, damage) = c.render(&mut fb, None, Some(keys)).unwrap();
+        assert_eq!(damage.size.height, meter::HEIGHT, "{w}");
+        let g = c.split_geometry(w);
+        for y in [g.meter.top_left.y, g.meter.top_left.y + 1, g.meter.top_left.y + 6] {
+            assert!(lit_runs(fb.as_raw_u16(), w, y).is_empty(), "{w}: row {y} is plain");
+        }
+    }
 }
 
 #[test]
@@ -318,43 +325,62 @@ fn muted_cover_shows_the_warning_label_by_the_artist() {
     assert!(!rows.is_empty() && rows.iter().all(|y| (200..220).contains(y)), "{rows:?}");
 }
 
-/// First and last lit column of a full-scale meter row at `y`.
-fn lit_span(fb: &[u16], w: u32, y: i32) -> (i32, i32) {
-    let lit: Vec<u32> = (0..w).filter(|&x| fb[(y as u32 * w + x) as usize] != raw(theme::BACKGROUND)).collect();
-    (*lit.first().unwrap() as i32, *lit.last().unwrap() as i32)
+/// Every lit run of a full-scale meter row at `y`, as `(first x, last x)`.
+fn lit_runs(fb: &[u16], w: u32, y: i32) -> Vec<(i32, i32)> {
+    let bg = raw(theme::BACKGROUND);
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    for x in 0..w as i32 {
+        if fb[(y as u32 * w + x as u32) as usize] == bg {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(r) if r.1 + 1 == x => r.1 = x,
+            _ => runs.push((x, x)),
+        }
+    }
+    runs
 }
 
-/// Edge to edge: pitch read from the width, visible margins equal (+-1).
-fn assert_full_width(first: i32, last: i32, w: u32, what: &str) {
-    let (x, pitch) = meter::full_width(w);
-    assert_eq!(pitch, (w + 2) / 32, "{what} {w}: largest pitch that fits");
-    assert_eq!(first, x, "{what} {w}");
-    // 32 segments of `pitch`, the last one 2 short of its slot (the gap).
-    assert_eq!(last, x + 32 * pitch as i32 - 3, "{what} {w}");
-    let (left, right) = (first, w as i32 - 1 - last);
-    assert!((left - right).abs() <= 1 && right >= 0, "{what} {w}: margins {left}/{right}");
-    assert!(w as i32 - (left + right) >= w as i32 - 18, "{what} {w}: margins {left}/{right} not edge to edge");
-}
-
-#[test]
-fn full_width_geometry_numbers() {
-    assert_eq!(meter::full_width(240), (9, 7));
-    assert_eq!(meter::full_width(320), (1, 10));
-}
-
-#[test]
-fn cover_meter_spans_the_screen() {
-    for w in [240u32, 320] {
-        let mut c = content(IdleLayout::Cover, true);
-        c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
-        let (fb, _) = full(&c, w, None);
-        let (first, last) = lit_span(fb.as_raw_u16(), w, COVER_METER_Y + 1);
-        assert_full_width(first, last, w, "cover");
+/// The meter is the progress bar's width: first lit x is the track's left,
+/// last lit x its right; 32 segments, widths within 1 px, gaps exactly 2.
+fn assert_spans_the_bar(runs: &[(i32, i32)], track: Rectangle, what: &str) {
+    let (left, right) = (track.top_left.x, track.top_left.x + track.size.width as i32 - 1);
+    assert_eq!(runs.len(), 32, "{what}: 32 segments");
+    assert_eq!(runs[0].0, left, "{what}: first lit x is the bar's left");
+    assert_eq!(runs[31].1, right, "{what}: last lit x is the bar's right");
+    let widths: Vec<i32> = runs.iter().map(|r| r.1 - r.0 + 1).collect();
+    assert!(widths.iter().max().unwrap() - widths.iter().min().unwrap() <= 1, "{what}: widths {widths:?}");
+    for pair in runs.windows(2) {
+        assert_eq!(pair[1].0 - pair[0].1 - 1, 2, "{what}: gap");
     }
 }
 
 #[test]
-fn split_meter_spans_the_screen() {
+fn segment_distribution_numbers() {
+    let widths = |w: u32| (0..32).map(|i| meter::segment_span(i, w).1).collect::<Vec<_>>();
+    // 212 px: pitch 6.69 (6/7), segments 4 or 5 px wide; 292: pitch 9.19
+    // (9/10), segments 7 or 8.
+    assert!(widths(212).iter().all(|&v| v == 4 || v == 5));
+    assert!(widths(292).iter().all(|&v| v == 7 || v == 8));
+    for w in [208u32, 212, 288, 292] {
+        assert_eq!(meter::segment_span(0, w).0, 0);
+        let (o, v) = meter::segment_span(31, w);
+        assert_eq!(o + v, w, "{w}: last segment ends flush");
+    }
+}
+
+#[test]
+fn cover_meter_spans_the_bar() {
+    for w in [240u32, 320] {
+        let mut c = content(IdleLayout::Cover, true);
+        c.meter = LevelMeter::Live([MeterRow::from_levels(255, 255); 2]);
+        let (fb, _) = full(&c, w, None);
+        assert_spans_the_bar(&lit_runs(fb.as_raw_u16(), w, COVER_METER_Y + 1), c.progress_track(w), &format!("cover {w}"));
+    }
+}
+
+#[test]
+fn split_meter_spans_the_bar() {
     for w in [240u32, 320] {
         for bar in [false, true] {
             let mut c = content(IdleLayout::Split, true);
@@ -364,8 +390,7 @@ fn split_meter_spans_the_screen() {
             }
             let (fb, _) = full(&c, w, None);
             let g = c.split_geometry(w);
-            let (first, last) = lit_span(fb.as_raw_u16(), w, g.meter.top_left.y + 1);
-            assert_full_width(first, last, w, if bar { "split bar" } else { "split" });
+            assert_spans_the_bar(&lit_runs(fb.as_raw_u16(), w, g.meter.top_left.y + 1), c.progress_track(w), &format!("split {w} bar {bar}"));
             assert_eq!(c.meter_rect(w).unwrap().top_left.y, g.meter.top_left.y);
         }
     }

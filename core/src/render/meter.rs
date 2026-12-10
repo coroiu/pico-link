@@ -102,22 +102,34 @@ pub fn draw_meter(c: &mut Canvas<'_>, top_left: Point, content_width: u32, rows:
     draw_rules(c, top_left, pitch, SEGMENTS, rows);
 }
 
-/// The segment pitch and left edge of a meter spanning a `width` screen edge to
-/// edge: the largest integer pitch whose visible bar (the last segment has no
-/// gap) fits, centred so the left and right visible margins match (differ by
-/// at most 1 px). 240: pitch 7, 222 px visible, margins 9/9. 320: pitch 10,
-/// 318 px visible, margins 1/1.
+/// Gap between two segments of the spanning meter.
+pub const GAP: u32 = 2;
+
+/// Segment `i` of a meter `width` px wide: `(offset, segment width)`. The
+/// pitch is `(width + GAP) / SEGMENTS`, fractional, so the first segment starts
+/// at offset 0 and the last ends exactly at `width`; widths differ by at most
+/// 1 px and every gap is exactly [`GAP`].
 #[must_use]
-pub fn full_width(width: u32) -> (i32, u32) {
-    let pitch = ((width + 2) / SEGMENTS.unsigned_abs()).max(1);
-    let visible = pitch * SEGMENTS.unsigned_abs() - 2;
-    (i32::try_from(width.saturating_sub(visible) / 2).unwrap_or(0), pitch)
+pub fn segment_span(i: u32, width: u32) -> (u32, u32) {
+    let n = SEGMENTS.unsigned_abs();
+    let start = i * (width + GAP) / n;
+    let end = (i + 1) * (width + GAP) / n - GAP;
+    (start, end - start)
 }
 
-/// Both rules edge to edge on a `width` screen, `y` the top of the first.
-pub fn draw_meter_full(c: &mut Canvas<'_>, y: i32, width: u32, rows: [MeterRow; 2]) {
-    let (x, pitch) = full_width(width);
-    draw_rules(c, Point::new(x, y), pitch, SEGMENTS, rows);
+/// Both rules spanning `x..x + width` (the progress bar's track), `y` the top
+/// of the first.
+pub fn draw_meter_spanning(c: &mut Canvas<'_>, x: i32, y: i32, width: u32, rows: [MeterRow; 2]) {
+    for (row, y) in rows.into_iter().zip([y, y + RULE_PITCH]) {
+        if !c.needs(Rectangle::new(Point::new(x, y), Size::new(width, RULE_HEIGHT))) {
+            continue;
+        }
+        for segment in 0..SEGMENTS {
+            let (off, w) = segment_span(segment.unsigned_abs(), width);
+            let at = Point::new(x + i32::try_from(off).unwrap_or(0), y);
+            c.fill_rrect(Rectangle::new(at, Size::new(w, RULE_HEIGHT)), 0, Paint::Ink(row.ink_of(segment, SEGMENTS)));
+        }
+    }
 }
 
 /// Both rules as `count` segments `pitch` apart, the levels scaled to fit
