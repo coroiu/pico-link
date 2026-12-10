@@ -51,7 +51,16 @@
 // there is no higher clean divisor to try. st7789_init prints the
 // requested-vs-actual Hz achieved (st7789.c) -- re-check that line if this
 // peripheral clock configuration ever changes.
+#ifdef PL_SPI_MHZ
+// EXPERIMENT (pico-link-vxci, debug-remote builds only): SPI baud request in
+// MHz, decoupled from the clk_sys knob. The achieved rate is clk_peri/even
+// divisor (peri follows sys). 100 MHz (clk_sys=200) is panel-FAIL (heavy colour
+// noise); 90 MHz (clk_sys=180) is the highest verified clean point, 75 stock
+// (.planning/design/2026-12-10-panel-speed.md Step 2). st7789_init logs the actual.
+#define ST7789_INIT_BAUDRATE_HZ (PL_SPI_MHZ * 1000 * 1000)
+#else
 #define ST7789_INIT_BAUDRATE_HZ (75 * 1000 * 1000)
+#endif
 
 // SPI mode (pico-link-dv01). Mode 0 (default) makes the PL022 pulse its frame
 // signal between back-to-back words, ~1.5 SCK of dead time per 8- or 16-bit
