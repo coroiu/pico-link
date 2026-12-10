@@ -36,6 +36,40 @@ pub const ART_KEY: u16 = KEY_FIELD;
 /// source in place.
 const ROW_SCRATCH: usize = 320;
 
+/// Pixels staged per bulk copy by [`for_each_rgb8`].
+const SEG: usize = 128;
+
+/// Calls `f` with each of the `n` pixels from pixel `start` of `pixels`, on
+/// the 8-bit scale, in order. The source is bulk-copied into an SRAM scratch
+/// first (art lives in uncached PSRAM on the device); results are identical to
+/// reading in place.
+pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f: impl FnMut([u32; 3])) {
+    match pixels {
+        ArtPixels::Rgb565(px) => {
+            let mut scratch = [0u16; SEG];
+            for chunk in px[start..start + n].chunks(SEG) {
+                let line = &mut scratch[..chunk.len()];
+                line.copy_from_slice(chunk);
+                for &p in &*line {
+                    let p = u32::from(p);
+                    let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
+                    f([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
+                }
+            }
+        }
+        ArtPixels::Rgb888(px) => {
+            let mut scratch = [0u8; 3 * SEG];
+            for chunk in px[3 * start..3 * (start + n)].chunks(3 * SEG) {
+                let line = &mut scratch[..chunk.len()];
+                line.copy_from_slice(chunk);
+                for p in line.chunks_exact(3) {
+                    f([p[0].into(), p[1].into(), p[2].into()]);
+                }
+            }
+        }
+    }
+}
+
 /// `src` itself, or a copy of it in `scratch`. Art pixels live in uncached
 /// PSRAM on the device, so one bulk copy beats an uncached load per pixel in
 /// the compose loop. Output is identical either way.

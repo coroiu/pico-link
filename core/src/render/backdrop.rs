@@ -25,7 +25,7 @@ use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
 use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
-use super::art_layer::{dither_row, expand666, quantise11, rows666, ArtLayer, ArtPixels, DITHER, DITHER_SIDE};
+use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, ArtLayer, DITHER, DITHER_SIDE};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 
@@ -580,12 +580,11 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
             let (x0, x1) = span(tx);
             let mut sum = [0u32; 3];
             for y in top + y0..top + y1 {
-                for x in left + x0..left + x1 {
-                    let c = rgb8_at(art.pixels, y * w + x);
+                for_each_rgb8(art.pixels, y * w + left + x0, x1 - x0, |c| {
                     for (s, v) in sum.iter_mut().zip(c) {
                         *s += v;
                     }
-                }
+                });
             }
             let count = ((x1 - x0) * (y1 - y0)) as u32;
             let [r, g, b] = sum.map(|s| (s << 3) / count);
@@ -594,18 +593,6 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
         }
     }
     Some(out)
-}
-
-/// Pixel `i` of an image on the 8-bit scale.
-fn rgb8_at(pixels: ArtPixels<'_>, i: usize) -> [u32; 3] {
-    match pixels {
-        ArtPixels::Rgb565(px) => {
-            let p = u32::from(px[i]);
-            let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
-            [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
-        }
-        ArtPixels::Rgb888(px) => [px[3 * i].into(), px[3 * i + 1].into(), px[3 * i + 2].into()],
-    }
 }
 
 /// When a frame's ground reaches the pixels.

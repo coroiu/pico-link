@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 
-use super::art_layer::ArtPixels;
+use super::art_layer::{for_each_rgb8, ArtPixels};
 use super::backdrop::{Rgb8, HOUSE_ACCENT};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
@@ -142,21 +142,7 @@ fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize, hist: &mut [SatBin]) -
             }
         };
         for y in y0..y1 {
-            let row = y * w + x0..y * w + x1;
-            match pixels {
-                ArtPixels::Rgb565(px) => {
-                    for &p in &px[row] {
-                        let p = u32::from(p);
-                        let (r, g, b) = (p >> 11, (p >> 5) & 0x3F, p & 0x1F);
-                        add([(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
-                    }
-                }
-                ArtPixels::Rgb888(px) => {
-                    for p in px[3 * row.start..3 * row.end].chunks_exact(3) {
-                        add([p[0].into(), p[1].into(), p[2].into()]);
-                    }
-                }
-            }
+            for_each_rgb8(pixels, y * w + x0, x1 - x0, &mut add);
         }
         let count = ((x1 - x0) * (y1 - y0)).max(1) as u32;
         *mean = sum.map(|s| ((s << 8) / count) as u16);
