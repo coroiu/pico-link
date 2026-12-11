@@ -24,7 +24,7 @@ use super::{App, Event, StoreStatus};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{Preset, PresetStore, MAX_PRESETS};
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{DisplaySettings, SaverBright, SaverScope, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{DisplaySettings, SaverBright, SaverScope, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 
 // --- Fixture I/O --------------------------------------------------------
 
@@ -197,7 +197,7 @@ fn emit_backup_golden() {
 }
 
 fn aurora_display() -> DisplaySettings {
-    DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(70), saver_scope: SaverScope::Connected }
+    DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(70), saver_scope: SaverScope::Connected, saver_speed: SaverSpeed::Fast }
 }
 
 /// A new image carrying Aurora / 30 min: key 6 is exact, key 1 is the legacy projection.
@@ -226,8 +226,8 @@ fn emit_backup_pre_aurora() {
 fn without_key6(base: &[u8]) -> Vec<u8> {
     let mut sections = split(base);
     let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
-    settings.drain(at..at + 7);
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
+    settings.drain(at..at + 8);
     assemble(base, &sections)
 }
 
@@ -321,8 +321,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1097);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 29 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1098);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 30 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -629,7 +629,7 @@ fn key_1_is_a_projection_an_old_strict_reader_accepts_for_every_setting() {
     for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
         for timeout in ScreensaverTimeout::ALL {
             let mut src = source(&presets, &paired);
-            src.display = DisplaySettings { mode, timeout, saver_bright: SaverBright::from_wire(30), saver_scope: SaverScope::NoHeadphones };
+            src.display = DisplaySettings { mode, timeout, saver_bright: SaverBright::from_wire(30), saver_scope: SaverScope::NoHeadphones, saver_speed: SaverSpeed::Faster };
             let bytes = encode_backup(&src);
             let (m, s) = key1_of(&bytes);
             assert!(old_reader_accepts_key1(m, s), "{mode:?}/{timeout:?} -> key 1 ({m}, {s})");
@@ -651,8 +651,8 @@ fn key_6_wins_over_key_1_in_either_order() {
     let base = encode_backup(&src);
     let mut sections = split(&base);
     let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
-    let key6: Vec<u8> = settings.drain(at..at + 7).collect();
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
+    let key6: Vec<u8> = settings.drain(at..at + 8).collect();
     let mut reordered = key6.clone();
     reordered.extend_from_slice(settings);
     *settings = reordered; // key 6 first, key 1 after
@@ -677,7 +677,7 @@ fn key_6_is_decoded_strictly_and_a_short_one_is_malformed() {
     let patch = |f: &dyn Fn(&mut Vec<u8>, usize)| {
         let mut sections = split(&base);
         let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-        let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 5]).unwrap();
+        let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
         f(settings, at);
         decode_backup(&assemble(&base, &sections))
     };
@@ -686,5 +686,11 @@ fn key_6_is_decoded_strictly_and_a_short_one_is_malformed() {
     assert_eq!(patch(&|s, at| s[at + 5] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
     assert_eq!(patch(&|s, at| s[at + 6] = 1).map(|i| i.display.unwrap().saver_scope).unwrap(), SaverScope::NoHeadphones);
     assert_eq!(patch(&|s, at| s[at + 6] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
-    assert_eq!(patch(&|s, at| { s[at + 1] = 4; s.remove(at + 6); }).unwrap_err(), BackupError::Malformed);
+    assert_eq!(patch(&|s, at| { s[at + 1] = 4; s.remove(at + 6); s.remove(at + 6); }).unwrap_err(), BackupError::Malformed);
+    // Speed: valid values read back, unknown ones are rejected like the other extras.
+    assert_eq!(patch(&|s, at| s[at + 7] = 3).map(|i| i.display.unwrap().saver_speed).unwrap(), SaverSpeed::Faster);
+    assert_eq!(patch(&|s, at| s[at + 7] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    // A 5-byte key 6 (written before Speed existed) still restores, Speed = Normal.
+    let legacy = patch(&|s, at| { s[at + 1] = 5; s.remove(at + 7); }).unwrap().display.unwrap();
+    assert_eq!(legacy.saver_speed, SaverSpeed::Normal);
 }

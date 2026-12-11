@@ -470,6 +470,71 @@ impl SaverScope {
     }
 }
 
+/// How fast the aurora moves: a multiplier on the field clock only (the band
+/// cadence, [`AURORA_STEP_MS`](crate::render::aurora::AURORA_STEP_MS), is
+/// unchanged, so every speed costs the same per frame). `Slow` is the
+/// original tuning. Wire: `0` = Normal so an absent / zeroed field reads as
+/// the default; see [`Self::to_wire`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SaverSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+    Faster,
+}
+
+impl SaverSpeed {
+    /// Options in display order, slowest first.
+    pub const ALL: [Self; 4] = [Self::Slow, Self::Normal, Self::Fast, Self::Faster];
+    /// The largest [`Self::multiplier`].
+    pub const MAX_MULTIPLIER: u32 = 8;
+
+    /// Normal is `0` (the default reads from an absent or zeroed field);
+    /// Slow `1`, Fast `2`, Faster `3`.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::Normal => 0,
+            Self::Slow => 1,
+            Self::Fast => 2,
+            Self::Faster => 3,
+        }
+    }
+
+    /// Unknown values -> [`Self::Normal`].
+    #[must_use]
+    pub const fn from_wire(value: u8) -> Self {
+        match value {
+            1 => Self::Slow,
+            2 => Self::Fast,
+            3 => Self::Faster,
+            _ => Self::Normal,
+        }
+    }
+
+    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 8x.
+    #[must_use]
+    pub const fn multiplier(self) -> u32 {
+        match self {
+            Self::Slow => 1,
+            Self::Normal => 2,
+            Self::Fast => 4,
+            Self::Faster => 8,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Slow => "Slow",
+            Self::Normal => "Normal",
+            Self::Fast => "Fast",
+            Self::Faster => "Faster",
+        }
+    }
+}
+
 /// The persisted display-power setting: [`ScreensaverMode`] (what happens)
 /// crossed with [`ScreensaverTimeout`] (when). Replaces `IdlePowerSetting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -478,6 +543,7 @@ pub struct DisplaySettings {
     pub timeout: ScreensaverTimeout,
     pub saver_bright: SaverBright,
     pub saver_scope: SaverScope,
+    pub saver_speed: SaverSpeed,
 }
 
 impl DisplaySettings {
@@ -496,23 +562,24 @@ impl DisplaySettings {
         (self.mode.to_wire(), self.timeout.as_secs() as u16)
     }
 
-    /// The `[saver_bright, saver_scope]` wire pair.
+    /// The `[saver_bright, saver_scope, saver_speed]` wire triple.
     #[must_use]
-    pub const fn extras_to_wire(self) -> [u8; 2] {
-        [self.saver_bright.to_wire(), self.saver_scope.to_wire()]
+    pub const fn extras_to_wire(self) -> [u8; 3] {
+        [self.saver_bright.to_wire(), self.saver_scope.to_wire(), self.saver_speed.to_wire()]
     }
 
-    /// Replaces the two extras from their wire bytes (each falls back alone).
+    /// Replaces the three extras from their wire bytes (each falls back alone).
     #[must_use]
-    pub const fn with_extras(mut self, bright: u8, scope: u8) -> Self {
+    pub const fn with_extras(mut self, bright: u8, scope: u8, speed: u8) -> Self {
         self.saver_bright = SaverBright::from_wire(bright);
         self.saver_scope = SaverScope::from_wire(scope);
+        self.saver_speed = SaverSpeed::from_wire(speed);
         self
     }
 
     /// Builds a `DisplaySettings` from wire values, each field falling back
     /// to its own default independently of the other. The extras take their
-    /// defaults (Auto / Always); see [`Self::with_extras`].
+    /// defaults (Auto / Always / Normal); see [`Self::with_extras`].
     #[must_use]
     pub const fn from_wire(mode: u8, timeout_s: u16) -> Self {
         Self {
@@ -520,6 +587,7 @@ impl DisplaySettings {
             timeout: ScreensaverTimeout::from_secs(timeout_s),
             saver_bright: SaverBright::AUTO,
             saver_scope: SaverScope::Always,
+            saver_speed: SaverSpeed::Normal,
         }
     }
 
@@ -546,11 +614,14 @@ impl DisplaySettings {
     #[must_use]
     pub fn load<S: Storage>(storage: &S) -> Self {
         if let Some(bytes) = storage.get(Self::STORAGE_KEY) {
-            // 3 bytes (old) or 5 (with the extras); anything else is ignored.
+            // 3 bytes (old), 5 (bright, scope) or 6 (+ speed); anything else is ignored.
             match bytes[..] {
                 [mode, lo, hi] => return Self::from_wire(mode, u16::from_le_bytes([lo, hi])),
                 [mode, lo, hi, bright, scope] => {
-                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope);
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope, 0);
+                }
+                [mode, lo, hi, bright, scope, speed] => {
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope, speed);
                 }
                 _ => {}
             }
@@ -562,7 +633,7 @@ impl DisplaySettings {
         }
     }
 
-    /// Persists the setting as 5 bytes (`[mode, secs_lo, secs_hi, bright, scope]`) under
+    /// Persists the setting as 6 bytes (`[mode, secs_lo, secs_hi, bright, scope, speed]`) under
     /// [`Self::STORAGE_KEY`]. Never touches the legacy key.
     ///
     /// # Errors
@@ -570,8 +641,8 @@ impl DisplaySettings {
     /// Returns `S::Error` if the underlying `Storage::set` write fails.
     pub fn save<S: Storage>(&self, storage: &mut S) -> Result<(), S::Error> {
         let (mode, secs) = self.to_wire();
-        let [bright, scope] = self.extras_to_wire();
-        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8, bright, scope];
+        let [bright, scope, speed] = self.extras_to_wire();
+        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8, bright, scope, speed];
         storage.set(Self::STORAGE_KEY, bytes)
     }
 }
@@ -852,11 +923,11 @@ mod tests {
     }
 
     #[test]
-    fn storage_is_five_bytes_and_the_old_three_byte_form_still_loads_with_default_extras() {
-        let full = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(60), saver_scope: SaverScope::NoHeadphones };
+    fn storage_is_six_bytes_and_the_old_three_byte_form_still_loads_with_default_extras() {
+        let full = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(60), saver_scope: SaverScope::NoHeadphones, saver_speed: SaverSpeed::Fast };
         let mut storage = StubStorage::default();
         full.save(&mut storage).unwrap();
-        assert_eq!(storage.values[DisplaySettings::STORAGE_KEY], vec![3, 0x08, 0x07, 60, 1]);
+        assert_eq!(storage.values[DisplaySettings::STORAGE_KEY], vec![3, 0x08, 0x07, 60, 1, 2]);
         assert_eq!(DisplaySettings::load(&storage), full);
 
         storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![2, 120, 0]);
@@ -865,9 +936,27 @@ mod tests {
             DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min2, ..DisplaySettings::default() }
         );
         // Unknown extras fall back per field.
-        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 60, 0, 77, 9]);
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 60, 0, 77, 9, 9]);
         let d = DisplaySettings::load(&storage);
         assert_eq!((d.mode, d.timeout, d.saver_bright, d.saver_scope), (ScreensaverMode::Aurora, ScreensaverTimeout::Min1, SaverBright::AUTO, SaverScope::Always));
+        assert_eq!(d.saver_speed, SaverSpeed::Normal);
+        // The 5-byte form (before Speed) still loads, with Speed = Normal.
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 0x08, 0x07, 60, 1]);
+        let d = DisplaySettings::load(&storage);
+        assert_eq!((d.saver_bright, d.saver_scope, d.saver_speed), (SaverBright::from_wire(60), SaverScope::NoHeadphones, SaverSpeed::Normal));
+    }
+
+    #[test]
+    fn saver_speed_wire_and_default() {
+        assert_eq!(SaverSpeed::default(), SaverSpeed::Normal);
+        assert_eq!(SaverSpeed::from_wire(0), SaverSpeed::Normal, "absent / zeroed reads as the default");
+        for sp in SaverSpeed::ALL {
+            assert_eq!(SaverSpeed::from_wire(sp.to_wire()), sp);
+        }
+        assert_eq!(SaverSpeed::from_wire(77), SaverSpeed::Normal);
+        let m: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.multiplier()).collect();
+        assert_eq!(m, [1, 2, 4, 8]);
+        assert_eq!(DisplaySettings::default().saver_speed, SaverSpeed::Normal);
     }
 
     #[test]

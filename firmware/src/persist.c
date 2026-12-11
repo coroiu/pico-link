@@ -139,14 +139,27 @@ typedef struct __attribute__((packed)) {
 // the two screensaver extras PL:S:0 has no room for. Own version byte, same
 // independent-versioning discipline as every PL:S:<i>. Raw wire bytes core's
 // `SaverBright`/`SaverScope` define (0 = Auto / Always); stored, never parsed.
-// Absent is NORMAL (every board that predates Aurora): loads as (0, 0).
-#define PL_PERSIST_SAVER_EXTRAS_VERSION 1u
+// Absent is NORMAL (every board that predates Aurora): loads as (0, 0, 0).
+//
+// Bead pico-link-sube.15: version 2 adds `saver_speed` (core's `SaverSpeed`
+// wire: 0 = Normal, so absent is the default). Version 1 records (5 bytes,
+// no speed) are still READ, as speed 0, so a board that saved extras before
+// Speed existed keeps them; every write is version 2.
+#define PL_PERSIST_SAVER_EXTRAS_VERSION 2u
+#define PL_PERSIST_SAVER_EXTRAS_VERSION_V1 1u
+typedef struct __attribute__((packed)) {
+    uint8_t version;
+    uint8_t saver_bright;
+    uint8_t saver_scope;
+    uint8_t saver_speed;
+    uint16_t crc16;
+} pl_persist_saver_extras_record_t;
 typedef struct __attribute__((packed)) {
     uint8_t version;
     uint8_t saver_bright;
     uint8_t saver_scope;
     uint16_t crc16;
-} pl_persist_saver_extras_record_t;
+} pl_persist_saver_extras_record_v1_t;
 
 // Bead pico-link-8pp1.4 (S3): PL:S:1, the global congestion-cushion-policy
 // record -- design `.planning/design/2026-09-24-congestion-cushion.md`
@@ -591,8 +604,10 @@ static uint16_t s_display_settings_timeout_s;
 static bool s_saver_extras_stored; // a PL:S:9 record exists / was written
 static uint8_t s_saver_bright;
 static uint8_t s_saver_scope;
+static uint8_t s_saver_speed;
 static uint8_t s_display_pending_bright;
 static uint8_t s_display_pending_scope;
+static uint8_t s_display_pending_speed;
 
 // Bead pico-link-8pp1.4 (S3): a FOURTH, independent staging slot -- the
 // global cushion policy (PL:S:1), same shape as s_display_pending/
@@ -807,20 +822,41 @@ void pl_persist_init(void) {
     // Absent is normal (pre-Aurora flash): extras stay (0, 0) = Auto / Always.
     {
         pl_persist_saver_extras_record_t rec;
+        s_saver_extras_stored = false;
+        s_saver_bright = s_saver_scope = s_saver_speed = 0; // defaults unless a valid record loads
         int rec_len = s_tlv_impl->get_tag(
             &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS), (uint8_t *)&rec, sizeof(rec)
         );
-        if (rec_len != (int)sizeof(rec)) {
-            pl_log("persist: no PL:S:9 saver-extras record -- using Auto/Always\r\n");
+        if (rec_len == (int)sizeof(pl_persist_saver_extras_record_v1_t)) {
+            // Legacy v1 (no speed): same leading bytes, CRC in the v1 position.
+            pl_persist_saver_extras_record_v1_t v1;
+            memcpy(&v1, &rec, sizeof(v1));
+            if (v1.version != PL_PERSIST_SAVER_EXTRAS_VERSION_V1) {
+                pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Always/Normal\r\n", (unsigned)v1.version);
+            } else if (pl_persist_crc16((const uint8_t *)&v1, offsetof(pl_persist_saver_extras_record_v1_t, crc16)) != v1.crc16) {
+                pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Always/Normal\r\n");
+            } else {
+                s_saver_extras_stored = true;
+                s_saver_bright = v1.saver_bright;
+                s_saver_scope = v1.saver_scope;
+                s_saver_speed = 0; // Normal
+                pl_log("persist: loaded saver extras v1 bright=%u scope=%u\r\n", (unsigned)v1.saver_bright, (unsigned)v1.saver_scope);
+            }
+        } else if (rec_len != (int)sizeof(rec)) {
+            pl_log("persist: no PL:S:9 saver-extras record -- using Auto/Always/Normal\r\n");
         } else if (rec.version != PL_PERSIST_SAVER_EXTRAS_VERSION) {
-            pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Always\r\n", (unsigned)rec.version);
+            pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Always/Normal\r\n", (unsigned)rec.version);
         } else if (pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_saver_extras_record_t, crc16)) != rec.crc16) {
-            pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Always\r\n");
+            pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Always/Normal\r\n");
         } else {
             s_saver_extras_stored = true;
             s_saver_bright = rec.saver_bright;
             s_saver_scope = rec.saver_scope;
-            pl_log("persist: loaded saver extras bright=%u scope=%u\r\n", (unsigned)rec.saver_bright, (unsigned)rec.saver_scope);
+            s_saver_speed = rec.saver_speed;
+            pl_log(
+                "persist: loaded saver extras bright=%u scope=%u speed=%u\r\n", (unsigned)rec.saver_bright, (unsigned)rec.saver_scope,
+                (unsigned)rec.saver_speed
+            );
         }
     }
 
@@ -2224,7 +2260,9 @@ void pl_persist_execute_pending_delete_preset_write(void) {
 }
 
 // Bead pico-link-qivj.5 (S11). See persist.h's doc comment.
-bool pl_persist_boot_display_settings(uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_scope) {
+bool pl_persist_boot_display_settings(
+    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_scope, uint8_t *saver_speed
+) {
     if (!s_display_settings_loaded) {
         return false;
     }
@@ -2232,16 +2270,20 @@ bool pl_persist_boot_display_settings(uint8_t *mode, uint16_t *timeout_s, uint8_
     *timeout_s = s_display_settings_timeout_s;
     *saver_bright = s_saver_bright; // 0 = Auto when PL:S:9 is absent
     *saver_scope = s_saver_scope;   // 0 = Always when PL:S:9 is absent
+    *saver_speed = s_saver_speed;   // 0 = Normal when PL:S:9 is absent (or v1)
     return true;
 }
 
 // Bead pico-link-qivj.5 (S11). See persist.h's doc comment.
-void pl_persist_request_display_settings(uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_scope) {
+void pl_persist_request_display_settings(
+    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_scope, uint8_t saver_speed
+) {
     uint32_t irq_state = save_and_disable_interrupts();
     s_display_pending_mode = mode;
     s_display_pending_timeout_s = timeout_s;
     s_display_pending_bright = saver_bright;
     s_display_pending_scope = saver_scope;
+    s_display_pending_speed = saver_speed;
     s_display_pending = true;
     restore_interrupts(irq_state);
 }
@@ -2260,11 +2302,13 @@ void pl_persist_execute_pending_display_settings_write(void) {
     uint16_t timeout_s;
     uint8_t saver_bright;
     uint8_t saver_scope;
+    uint8_t saver_speed;
     uint32_t irq_state = save_and_disable_interrupts();
     mode = s_display_pending_mode;
     timeout_s = s_display_pending_timeout_s;
     saver_bright = s_display_pending_bright;
     saver_scope = s_display_pending_scope;
+    saver_speed = s_display_pending_speed;
     s_display_pending = false;
     restore_interrupts(irq_state);
 
@@ -2284,13 +2328,14 @@ void pl_persist_execute_pending_display_settings_write(void) {
     s_display_settings_mode = mode;
     s_display_settings_timeout_s = timeout_s;
     pl_log("persist: wrote display settings mode=%u timeout_s=%u\r\n", (unsigned)mode, (unsigned)timeout_s);
-    // PL:S:9: only when the pair changed. An absent record is (0, 0), so a
-    // (0, 0) request against an absent record writes nothing.
-    if (saver_bright != s_saver_bright || saver_scope != s_saver_scope) {
+    // PL:S:9: only when the triple changed. An absent record is (0, 0, 0), so a
+    // (0, 0, 0) request against an absent record writes nothing.
+    if (saver_bright != s_saver_bright || saver_scope != s_saver_scope || saver_speed != s_saver_speed) {
         pl_persist_saver_extras_record_t ex = {
             .version = PL_PERSIST_SAVER_EXTRAS_VERSION,
             .saver_bright = saver_bright,
             .saver_scope = saver_scope,
+            .saver_speed = saver_speed,
             .crc16 = 0,
         };
         ex.crc16 = pl_persist_crc16((const uint8_t *)&ex, offsetof(pl_persist_saver_extras_record_t, crc16));
@@ -2300,7 +2345,11 @@ void pl_persist_execute_pending_display_settings_write(void) {
         s_saver_extras_stored = true;
         s_saver_bright = saver_bright;
         s_saver_scope = saver_scope;
-        pl_log("persist: wrote saver extras bright=%u scope=%u\r\n", (unsigned)saver_bright, (unsigned)saver_scope);
+        s_saver_speed = saver_speed;
+        pl_log(
+            "persist: wrote saver extras bright=%u scope=%u speed=%u\r\n", (unsigned)saver_bright, (unsigned)saver_scope,
+            (unsigned)saver_speed
+        );
     }
     s_display_write_enqueued = false;
 }

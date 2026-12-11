@@ -17,6 +17,7 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::app::{App, RenderOutput};
 use crate::platform::Instant;
+use crate::power::SaverSpeed;
 use core::time::Duration;
 use crate::render::spline_field::SplineField;
 use crate::render::aurora::{self, AURORA_STEP_MS};
@@ -33,8 +34,10 @@ pub(super) struct SaverState {
     active: bool,
     /// The entry frame (whole panel) has been drawn.
     entered: bool,
-    /// `now_us` when the saver started: `t = 0` of the field.
-    start_us: u64,
+    /// The field clock in microseconds: wall time since the saver started,
+    /// scaled by the Speed setting as it accrues (so a mid-run change never
+    /// jumps the field). `0` at entry.
+    field_us: u64,
     /// `now_us` of the last drawn frame (entry or step).
     last_us: u64,
     /// Steps taken since entry.
@@ -43,7 +46,7 @@ pub(super) struct SaverState {
 
 impl SaverState {
     pub(super) const fn new() -> Self {
-        Self { active: false, entered: false, start_us: 0, last_us: 0, step: 0 }
+        Self { active: false, entered: false, field_us: 0, last_us: 0, step: 0 }
     }
 
     pub(super) const fn active(&self) -> bool {
@@ -54,6 +57,18 @@ impl SaverState {
     pub(super) fn forget_frame(&mut self) {
         self.entered = false;
     }
+}
+
+/// Advances the field clock by `dt_us` of wall time at `speed`. All the cost
+/// of Speed is this multiply, once per step.
+fn advance_field_us(field_us: u64, dt_us: u64, speed: SaverSpeed) -> u64 {
+    field_us.wrapping_add(dt_us.wrapping_mul(u64::from(speed.multiplier())))
+}
+
+/// The `t_ms` the node rows are generated at (wraps after ~49 days of field
+/// time, as the phase arithmetic in `aurora` does).
+fn field_t_ms(field_us: u64) -> u32 {
+    (field_us / 1000) as u32
 }
 
 /// Node rows are visited in a fixed permutation (stride 7 mod rows, so no
@@ -105,7 +120,7 @@ impl App {
                 fill_row(&mut field, k, 0, h / 16 + 1);
             }
             self.backdrop.set_current(Backdrop::spline(field));
-            self.saver.start_us = self.now_us;
+            self.saver.field_us = 0;
             self.saver.last_us = self.now_us;
             self.saver.step = 0;
         } else {
@@ -132,8 +147,10 @@ impl App {
             self.compose_saver_rows(0, h);
             damage.push(whole);
         } else if self.now_us >= self.saver.last_us + u64::from(AURORA_STEP_MS) * 1000 {
+            let speed = self.display_settings.borrow().current.saver_speed;
+            self.saver.field_us = advance_field_us(self.saver.field_us, self.now_us - self.saver.last_us, speed);
             self.saver.last_us = self.now_us;
-            let t_ms = u32::try_from((self.now_us - self.saver.start_us) / 1000).unwrap_or(u32::MAX);
+            let t_ms = field_t_ms(self.saver.field_us);
             let rows = self.backdrop.spline().map_or(0, |f| f.grid().1);
             let pairs = rows.div_ceil(2);
             let p = node_row(self.saver.step, pairs);
@@ -185,3 +202,53 @@ impl App {
 #[cfg(test)]
 #[path = "saver_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+    use crate::render::aurora::{node_q8, AURORA_MAX_STEP, AURORA_STEP_MS, SWEEP_MS};
+
+    const STEP_US: u64 = AURORA_STEP_MS as u64 * 1000;
+
+    #[test]
+    fn the_field_clock_runs_at_the_multiplier() {
+        for sp in SaverSpeed::ALL {
+            let us = (0..100).fold(0, |t, _| advance_field_us(t, STEP_US, sp));
+            assert_eq!(field_t_ms(us), 10_000 * sp.multiplier(), "{sp:?}");
+        }
+        assert_eq!(SaverSpeed::Faster.multiplier(), SaverSpeed::MAX_MULTIPLIER);
+    }
+
+    /// The slew bound is a seam guard: the largest change of any node channel
+    /// over one sweep (the lag between a refreshed band and its stale
+    /// neighbour). It was written for the 1x tuning, so at multiplier `m` the
+    /// guard scales to `m * AURORA_MAX_STEP`, and a node must still never
+    /// change by more than that.
+    #[test]
+    fn slew_per_sweep_stays_within_the_scaled_bound_at_every_speed() {
+        let (cols, rows) = (22i32, 32i32);
+        for sp in SaverSpeed::ALL {
+            let bound = AURORA_MAX_STEP * sp.multiplier();
+            let mut worst = 0u32;
+            // Ten minutes of field time sampled every 400 ms of wall time.
+            let mut wall_ms = 0u64;
+            while wall_ms < 600_000 {
+                let at = |w: u64| field_t_ms(advance_field_us(0, w * 1000, sp));
+                let (t0, t1) = (at(wall_ms), at(wall_ms + u64::from(SWEEP_MS)));
+                for k in 0..rows {
+                    for j in 0..cols {
+                        let (x, y) = (256 * j - 128, 128 * k - 64);
+                        let (a, b) = (node_q8(x, y, 16, t0), node_q8(x, y, 16, t1));
+                        for ch in 0..3 {
+                            worst = worst.max(u32::from(a[ch]).abs_diff(u32::from(b[ch])));
+                        }
+                    }
+                }
+                wall_ms += 400;
+            }
+            eprintln!("slew {sp:?}: worst {worst} of bound {bound}");
+            assert!(worst > 0, "{sp:?}");
+            assert!(worst <= bound, "{sp:?}: worst {worst} > {bound}");
+        }
+    }
+}

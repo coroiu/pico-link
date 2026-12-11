@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use pico_link_core::render::aurora::AURORA_STEP_MS;
-use pico_link_core::power::{DisplaySettings, SaverBright, SaverScope, ScreensaverMode, ScreensaverTimeout};
+use pico_link_core::power::{DisplaySettings, SaverBright, SaverScope, SaverSpeed, ScreensaverMode, ScreensaverTimeout};
 use pico_link_core::{App, NavIntent};
 
 const ZOOM: u32 = 3;
@@ -23,12 +23,14 @@ fn name(sub: &str, t: u64) -> String {
 
 /// Runs one saver session on a panel and returns the glass at each `T_SECS`.
 fn session(w: u32, h: u32, art666: bool) -> Vec<image::RgbImage> {
-    session_zoomed(w, h, art666, ZOOM, true)
+    // 1x: the goldens predate the Speed setting and pin the original field clock.
+    session_zoomed(w, h, art666, ZOOM, true, SaverSpeed::Slow)
 }
 
 /// [`session`] with the zoom chosen; `guard` also checks [`line_crease`] on the glass.
-fn session_zoomed(w: u32, h: u32, art666: bool, zoom: u32, guard: bool) -> Vec<image::RgbImage> {
+fn session_zoomed(w: u32, h: u32, art666: bool, zoom: u32, guard: bool, speed: SaverSpeed) -> Vec<image::RgbImage> {
     let mut app = App::new(w, h);
+    app.set_display_settings(DisplaySettings { saver_speed: speed, ..DisplaySettings::default() });
     app.set_panel_art666(art666);
     let t0 = 1_000_000u64;
     app.tick(t0);
@@ -138,6 +140,7 @@ fn settings_page(w: u32, h: u32) -> image::RgbImage {
         timeout: ScreensaverTimeout::Min1,
         saver_bright: SaverBright::default(),
         saver_scope: SaverScope::NoHeadphones,
+        saver_speed: SaverSpeed::default(),
     });
     for intent in [NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select] {
         app.handle_input(vec![intent]);

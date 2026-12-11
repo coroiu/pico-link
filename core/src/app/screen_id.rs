@@ -98,5 +98,7 @@ pub enum SettingsPickerKind {
     SaverBright,
     /// The SCREENSAVER page's Show aurora picker.
     SaverScope,
+    /// The SCREENSAVER page's Speed picker (bead `pico-link-sube.15`).
+    SaverSpeed,
 }
 
