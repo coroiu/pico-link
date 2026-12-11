@@ -225,6 +225,16 @@ pub struct VolumeState {
 }
 
 impl VolumeState {
+    /// Whether `other` is a re-send of this reading: same percent and mute,
+    /// and a source that is not drawn. The source is drawn only in the
+    /// muted/zero words ("MUTED ON THE COMPUTER"), so there it must match;
+    /// for an ordinary level it is ignored. A re-send must change nothing.
+    #[must_use]
+    pub fn is_same_reading(&self, other: &Self) -> bool {
+        let source_drawn = self.muted || self.percent() == 0;
+        self.percent() == other.percent() && self.muted == other.muted && (!source_drawn || self.source == other.source)
+    }
+
     /// `level` (0..127, the AVRCP absolute-volume domain) converted to the
     /// 0..100 percent domain the display shows -- both peers speak percent,
     /// and 0..127 is an implementation detail that must not leak onto the
