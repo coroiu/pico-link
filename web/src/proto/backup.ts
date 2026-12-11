@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1097;
+export const BACKUP_MAX_LEN = 1098;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -202,7 +202,7 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         img.brightness = value[0]!;
         break;
       case KEY_SCREENSAVER:
-        // Wins over key 1 (written first); the bright/scope bytes are not summarised here.
+        // Wins over key 1 (written first); the bright/scope/speed bytes are not summarised here.
         if (value.length < 5) throw new BackupDecodeError("malformed", "screensaver setting too short");
         img.display = { mode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
         break;

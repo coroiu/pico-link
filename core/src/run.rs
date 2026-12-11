@@ -2923,6 +2923,7 @@ mod saver_face_tests {
             timeout: ScreensaverTimeout::Min1,
             saver_bright: SaverBright::from_wire(60),
             saver_scope: SaverScope::Connected,
+            ..DisplaySettings::default()
         });
         let mut idle = IdlePolicy::new(None, None);
         idle_frame(&mut idle, &mut app, t0(), false, true);

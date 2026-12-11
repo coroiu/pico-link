@@ -151,11 +151,11 @@ static void current_schema_loads_unchanged(void) {
     assert(pl_persist_boot_device_count() == 2);
     assert(pl_persist_boot_preset_count() == 1);
     assert(pl_persist_preset_next_id() == 2);
-    uint8_t mode, floor, saver_bright = 0xFF, saver_scope = 0xFF;
+    uint8_t mode, floor, saver_bright = 0xFF, saver_scope = 0xFF, saver_speed = 0xFF;
     uint16_t timeout_s;
     // Aurora S5: this store has PL:S:0 but no PL:S:9 -> extras default to Auto/Always (0, 0).
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &saver_bright, &saver_scope) && mode == 2 && timeout_s == 60);
-    assert(saver_bright == 0 && saver_scope == 0);
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &saver_bright, &saver_scope, &saver_speed) && mode == 2 && timeout_s == 60);
+    assert(saver_bright == 0 && saver_scope == 0 && saver_speed == 0);
     assert(pl_persist_boot_abr_floor(&floor) && floor == 2);
 }
 
@@ -400,27 +400,56 @@ static void run(const char *name, void (*scenario)(void)) {
     fprintf(stdout, "ok %s\n", name);
 }
 
-// Aurora S5 (bead pico-link-sube.9): PL:S:9 is written only when the extras
-// pair changed, and round-trips across a reboot beside PL:S:0.
+// Aurora S5 (bead pico-link-sube.9, speed from sube.15): PL:S:9 is written only
+// when the extras triple changed, and round-trips across a reboot beside PL:S:0.
 static void saver_extras_round_trip(void) {
     uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
     put_store(1);
     pl_persist_init();
     assert(!fake_find(s9));
-    // Default extras (0, 0) against an absent PL:S:9 write nothing.
-    pl_persist_request_display_settings(3, 600, 0, 0);
+    // Default extras (0, 0, 0) against an absent PL:S:9 write nothing.
+    pl_persist_request_display_settings(3, 600, 0, 0, 0);
     pl_persist_execute_pending_display_settings_write();
     assert(!fake_find(s9));
-    // A changed pair writes the record.
-    pl_persist_request_display_settings(3, 1800, 40, 2);
+    // A speed-only change writes the record (version 2, 6 bytes).
+    pl_persist_request_display_settings(3, 600, 0, 0, 3);
     pl_persist_execute_pending_display_settings_write();
-    assert(fake_find(s9) && fake_find(s9)->len == 5);
+    assert(fake_find(s9) && fake_find(s9)->len == 6 && fake_find(s9)->data[0] == 2);
+    // A changed triple writes the record.
+    pl_persist_request_display_settings(3, 1800, 40, 2, 2);
+    pl_persist_execute_pending_display_settings_write();
+    assert(fake_find(s9) && fake_find(s9)->len == 6);
     // Reboot: both records load.
     pl_persist_init();
-    uint8_t mode, bright, scope;
+    uint8_t mode, bright, scope, speed;
     uint16_t timeout_s;
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope));
-    assert(mode == 3 && timeout_s == 1800 && bright == 40 && scope == 2);
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
+    assert(mode == 3 && timeout_s == 1800 && bright == 40 && scope == 2 && speed == 2);
+}
+
+// Bead pico-link-sube.15: a version-1 PL:S:9 (5 bytes, written before Speed)
+// still loads, as speed 0 = Normal, and is rewritten as version 2 on change.
+static void saver_extras_v1_record_still_reads(void) {
+    uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
+    put_store(1);
+    uint8_t v1[5] = {1, 60, 1, 0, 0};
+    uint16_t crc = pl_persist_crc16(v1, 3);
+    v1[3] = (uint8_t)(crc & 0xFF);
+    v1[4] = (uint8_t)(crc >> 8);
+    fake_store(NULL, s9, v1, sizeof(v1));
+    pl_persist_init();
+    uint8_t mode, bright = 0xFF, scope = 0xFF, speed = 0xFF;
+    uint16_t timeout_s;
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
+    assert(bright == 60 && scope == 1 && speed == 0);
+    // Init alone leaves the legacy record untouched.
+    assert(fake_find(s9)->len == 5);
+    // A corrupt v1 record is ignored (defaults).
+    v1[3] ^= 0xFF;
+    fake_store(NULL, s9, v1, sizeof(v1));
+    pl_persist_init();
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
+    assert(bright == 0 && scope == 0 && speed == 0);
 }
 
 int main(void) {
@@ -436,5 +465,6 @@ int main(void) {
     run("forget_clears_noted_codecs", forget_clears_noted_codecs);
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
     run("saver extras round trip", saver_extras_round_trip);
+    run("saver extras v1 record still reads", saver_extras_v1_record_still_reads);
     return 0;
 }

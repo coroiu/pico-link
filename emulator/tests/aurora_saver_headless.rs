@@ -79,7 +79,7 @@ impl Rig {
             power: RecordingPowerControl::new(),
         };
         let mut app = App::new(240, 240);
-        app.set_display_settings(DisplaySettings { mode, timeout: ScreensaverTimeout::Sec30, saver_bright: SaverBright::default(), saver_scope: scope });
+        app.set_display_settings(DisplaySettings { mode, timeout: ScreensaverTimeout::Sec30, saver_bright: SaverBright::default(), saver_scope: scope, ..DisplaySettings::default() });
         let runner = Runner::new(plat.clock.now(), Some(Duration::from_secs(30)), None);
         let mut rig = Self { plat, app, runner, queue, surface, now };
         rig.run_for(Duration::from_millis(500));

@@ -277,12 +277,12 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CFG_LIBRARY_MAX_LEN 1022
 
 // --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
-// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1097; 1536
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1098; 1536
 // leaves headroom, same as the library buffer) and the max length reported
 // via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
 // given a cap >= PL_CFG_BACKUP_MAX_LEN.
 #define PL_CONFIG_BACKUP_BUF_LEN 1536
-#define PL_CFG_BACKUP_MAX_LEN 1097
+#define PL_CFG_BACKUP_MAX_LEN 1098
 _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image must fit the publish buffer");
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
@@ -380,7 +380,7 @@ typedef struct __attribute__((packed)) {
     uint32_t op_mask;
     uint16_t library_max_len;
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
-    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1097). ---
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1098). ---
     uint16_t backup_max_len;
     // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
     uint8_t features;
