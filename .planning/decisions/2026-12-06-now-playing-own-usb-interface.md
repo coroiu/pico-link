@@ -20,7 +20,7 @@ Add `ITF_NUM_NOWPLAYING` = 7: zero endpoints, CLASS requests, recipient
 INTERFACE, own C class driver, own MS OS 2.0 function subset, own lease. It
 reuses iface 6's conventions (core-owned formats, published snapshots, IRQ copies
 bytes only) but shares none of its state. Bump bcdDevice. Art moves over control
-transfers (~60 KB/s, EP0-limited).
+transfers (~60 KB/s, EP0-limited at decision time; measured ~410 KB/s sustained since v0.8.7, bead 24wp.28, see the as-built note in design/2026-12-06-now-playing-protocol.md).
 
 ## Rationale
 - Helper and web page coexist on every OS; neither can lock out the other.
@@ -45,5 +45,5 @@ transfers (~60 KB/s, EP0-limited).
   which is why this is an ADR.
 - EP0 stays shared: transfers on iface 6 and 7 serialise; 2 KB art chunks cap
   the web page's added latency at ~35 ms.
-- Unverified until measured on hardware: EP0 throughput (~60 KB/s derived) and
+- Unverified until measured on hardware: EP0 throughput (~60 KB/s derived; since measured ~410 KB/s, v0.8.7) and
   helper + web page coexistence on macOS and Windows.

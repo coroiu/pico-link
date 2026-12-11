@@ -19,7 +19,7 @@ A2 = A plus a scratch watchdog_update() patch (see Bug 1) used for T2a/T2b.
 | T5 forced fail (B) | PASS | `psram: DISABLED (forced failure ...) smoke=fail`; boots; `usb-np: no PSRAM, art capability off`; np_send status art 0x0, flags 0x1; LDAC reconnected; no panic |
 | iface 7 status | PASS | np_proto 1 len 58, boot_id changes per boot, face 240x240, chunk_len 2048, art 240x240 fmt1, wants_art set in test build |
 | iface 7 track/heartbeat | PASS (protocol) | helper_present set, track_id_seen follows |
-| iface 7 art | PASS | 57/57 chunks committed (115,200 B), EP0 throughput 56.3 / 56.2 / 56.6 KB/s over 3 runs (2.04 s per 240x240, equals ~0.91 s per 160x160) |
+| iface 7 art | PASS | 57/57 chunks committed (115,200 B), EP0 throughput 56.3 / 56.2 / 56.6 KB/s over 3 runs [HISTORICAL, superseded by v0.8.7 (bead 24wp.28): measured ~410 KB/s sustained now; art is RGB888 since x6pg.5] (2.04 s per 240x240, equals ~0.91 s per 160x160) |
 | iface 7 --clear | PASS | art_have_track_id 0 after clear |
 | iface 4 BOOTSEL transfer | PASS | ctrl_transfer errno 5, /Volumes/RP2350 appeared, on release build C |
 | CDC BOOTSEL (A, B) | PASS | used for every flash |
