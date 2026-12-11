@@ -19,6 +19,7 @@
 #include "esp_updater.h"
 #include "psram.h"
 #include "usb_descriptors.h"
+#include "usb_ep0_dbg.h"
 #include "usb_pump.h"
 #include "voice.h"
 
@@ -96,6 +97,10 @@ static uint16_t s_rx_xfer;
 static uint64_t s_rx_start_us;
 static uint32_t s_rx_held0, s_rx_stall0, s_rx_fast0, s_rx_capped0; // counters at OPEN_RX
 static uint32_t s_c_put_ok, s_c_put_rej, s_c_chunk_ok, s_c_chunk_rej, s_c_chunk_drop, s_c_commits, s_c_aborts;
+#ifdef PL_NP_E0_TIMING
+// Bead pico-link-yw8j.5: where an ART_CHUNK control transfer dies.
+static volatile uint32_t s_c_ch_setup, s_c_ch_arm_ok, s_c_ch_arm_fail, s_c_ch_data, s_c_ch_ack;
+#endif
 static uint32_t s_logged_sum;
 static uint64_t s_last_summary_us, s_last_reject_log_us;
 static uint32_t s_suppressed_rejects;
@@ -161,6 +166,25 @@ static void e0_sort(uint16_t *a, uint32_t n) {
         a[j] = v;
     }
 }
+extern volatile unsigned int pl_ep_double_arm_count[32];
+extern volatile unsigned int pl_ep_inactive_xfer_count[32];
+
+// Bead pico-link-yw8j.5: one line that says where an ART_CHUNK control
+// transfer got to. ep0 indices: 0 = EP0 OUT, 1 = EP0 IN.
+static void pl_np_e0_counters(const char *why) {
+    uint32_t da = 0, dd = 0, df = 0;
+#if PL_USB_EP0_OUT_DIRECT
+    pl_ep0_direct_counts(&da, &dd, &df);
+#endif
+    pl_log("usb-np: e0ctr %s direct=%d arms=%lu done=%lu fallbacks=%lu | ch setup=%lu arm_ok=%lu arm_fail=%lu "
+           "data=%lu ack=%lu ok=%lu rej=%lu | setup_isr=%lu | dblarm0/1=%u/%u inact0/1=%u/%u\r\n",
+           why ? why : "?", (int)PL_USB_EP0_OUT_DIRECT, (unsigned long)da, (unsigned long)dd, (unsigned long)df,
+           (unsigned long)s_c_ch_setup, (unsigned long)s_c_ch_arm_ok, (unsigned long)s_c_ch_arm_fail,
+           (unsigned long)s_c_ch_data, (unsigned long)s_c_ch_ack, (unsigned long)s_c_chunk_ok,
+           (unsigned long)s_c_chunk_rej, (unsigned long)pl_usb_pump_setup_count(), pl_ep_double_arm_count[0],
+           pl_ep_double_arm_count[1], pl_ep_inactive_xfer_count[0], pl_ep_inactive_xfer_count[1]);
+}
+
 static void e0_print(uint32_t total_ms) {
     uint32_t n = e0_n_sa, ng = e0_n_gap, r, d;
     pl_usb_pump_e0_counts(&r, &d);
@@ -227,7 +251,19 @@ static inline bool np_ctrl_out(uint8_t rhport, tusb_control_request_t const *req
 #if PL_USB_EP0_OUT_DIRECT
     // ART_CHUNK only (the 2 KB transfers); small PUTs keep the stock path.
     if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+#ifdef PL_NP_E0_TIMING
+        pl_ep0_dbg_mark(PL_EP0_DBG_TAG_SETUP);
+        bool ok = tud_control_xfer_out_direct(rhport, request, slot, request->wLength);
+        if (ok) {
+            s_c_ch_arm_ok++;
+        } else {
+            s_c_ch_arm_fail++;
+        }
+        pl_ep0_dbg_mark(PL_EP0_DBG_TAG_ARM);
+        return ok;
+#else
         return tud_control_xfer_out_direct(rhport, request, slot, request->wLength);
+#endif
     }
     return tud_control_xfer(rhport, request, slot, request->wLength);
 #else
@@ -290,6 +326,7 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
 
 #ifdef PL_NP_E0_TIMING
         if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+            s_c_ch_setup++;
             e0_on_setup();
         }
 #endif
@@ -309,6 +346,13 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         return np_ctrl_out(rhport, request, s_ring[wr % PL_NP_RING_SLOTS].data);
     }
 
+#ifdef PL_NP_E0_TIMING
+    if (stage == CONTROL_STAGE_DATA && request->bRequest == PL_NP_REQ_ART_CHUNK) {
+        s_c_ch_data++;
+        pl_ep0_dbg_mark(PL_EP0_DBG_TAG_DATA);
+    }
+#endif
+
     if (stage == CONTROL_STAGE_ACK) {
         if (s_pending_valid && request->bmRequestType_bit.direction == TUSB_DIR_OUT &&
             (request->bRequest == PL_NP_REQ_PUT || request->bRequest == PL_NP_REQ_ART_CHUNK)) {
@@ -318,6 +362,8 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             s->idx = request->wValue;
 #ifdef PL_NP_E0_TIMING
             if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+                s_c_ch_ack++;
+                pl_ep0_dbg_mark(PL_EP0_DBG_TAG_ACK);
                 e0_on_ack(request->wLength);
             }
 #endif
@@ -415,6 +461,7 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_c_hold_max_us = 0;
 #ifdef PL_NP_E0_TIMING
         e0_reset();
+        pl_ep0_dbg_reset();
 #endif
         pl_usb_pump_ep0_fast_stats(&s_rx_fast0, &s_rx_capped0);
         pl_log("usb-np: art open xfer=%u len=%lu buf=%u\r\n", (unsigned)a->xfer_id, (unsigned long)a->total_len,
@@ -424,6 +471,10 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         if (s_rx_open) {
             s_c_aborts++;
             pl_log("usb-np: art abort xfer=%u\r\n", (unsigned)s_rx_xfer);
+#ifdef PL_NP_E0_TIMING
+            pl_np_e0_counters("abort");
+            pl_ep0_dbg_dump("abort");
+#endif
         }
         s_rx_open = false;
         break;
@@ -445,6 +496,7 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
                (unsigned long)kbps, (int)ok);
 #ifdef PL_NP_E0_TIMING
         e0_print(ms);
+        pl_np_e0_counters("commit");
 #endif
         uint32_t fast, capped;
         pl_usb_pump_ep0_fast_stats(&fast, &capped);
@@ -533,6 +585,22 @@ static void configure_from_settings(struct PlUi *ui) {
 
 void pl_np_itf_poll(struct PlUi *ui) {
     uint64_t now = time_us_64();
+
+#ifdef PL_NP_E0_TIMING
+    // Bead pico-link-yw8j.5 insurance: if a receive is open and 3 s have gone
+    // by with nothing committed, dump the EP0 ring once without waiting for
+    // the abort action to come back from core.
+    static bool s_e0_stuck_dumped;
+    if (s_rx_open && s_c_chunk_ok == 0 && (now - s_rx_start_us) > 3000000u) {
+        if (!s_e0_stuck_dumped) {
+            s_e0_stuck_dumped = true;
+            pl_np_e0_counters("stuck");
+            pl_ep0_dbg_dump("stuck");
+        }
+    } else if (!s_rx_open) {
+        s_e0_stuck_dumped = false;
+    }
+#endif
 
     if (!s_configured) {
         s_configured = true;

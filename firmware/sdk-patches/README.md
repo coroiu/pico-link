@@ -318,6 +318,47 @@ in the hardware proof.
 
 Beads: pico-link-yw8j.3 (design: pico-link-yw8j, Ada).
 
+## 09-tinyusb-rp2040-ep0-no-endpoint-control.patch
+
+`rp2040_usb.c`, `_hw_endpoint_xfer_sync()`. **Endpoint 0 has no endpoint
+control register.** `dcd_rp2040.c`'s `hw_endpoint_init()` leaves
+`ep->endpoint_control == NULL` for endpoint 0 (the EP0 buffer offsets are
+fixed in dpram), so the stock double-buffer test
+
+```c
+if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {
+```
+
+dereferences NULL. On RP2350 that reads the bootrom at `0x00000000`, measured
+on the custom board to be `0xF0000000` -- bit 30 (`EP_CTRL_DOUBLE_BUFFERED`)
+reads back SET. The double-buffer branch is therefore ALWAYS taken for EP0:
+`sync_ep_buffer(ep, 1)` reads the unused high half of the EP0 buffer control
+register, sees 0 bytes, treats that as a short packet and sets
+`ep->remaining_len = 0`.
+
+For stock EP0 traffic this is invisible -- `usbd_control.c` arms one packet per
+data-stage transaction, so `remaining_len` is already 0 and the bogus buffer-1
+sync copies 0 bytes. But it ends a MULTI-PACKET EP0 OUT transfer (patch 08)
+after its FIRST 64 B packet. The stack then arms the status-stage ZLP while the
+host is still sending data packets, and the control transfer deadlocks until
+the host times out. Measured on hardware (bead pico-link-yw8j.5) as
+`ch setup=2 arm_ok=2 data=2 ack=0`, with EP0 OUT left `FULL|len=64` and EP0 IN
+left armed with a ZLP. This is why patch 08 passed a read-only code review and
+still failed on silicon: the bug is one level below it, in the DCD.
+
+The patch adds a `ep->endpoint_control != NULL` guard. Gated by
+`PL_USB_EP0_OUT_DIRECT` (same knob as patch 08) so OFF builds stay
+byte-identical; CMake checks it is applied when the knob is ON.
+
+Not patched, deliberately: `hw_endpoint_start_next_buffer()` reads AND writes
+`*ep->endpoint_control` for EP0 too. The read value is discarded on the
+single-buffered path and the write to address 0 is swallowed by the ROM, so
+that NULL access is harmless today and has been exercised by every control
+transfer this firmware has ever done. Left alone rather than changing a proven
+path.
+
+Beads: pico-link-yw8j.5 (fixes pico-link-yw8j.3 on hardware).
+
 ## Deliberately NOT patched: dcd_rp2040.c:333 `panic("Unhandled IRQ")`
 
 Assessed 2026-08-30 and left FATAL on purpose. `if (status ^ handled) panic(...)`

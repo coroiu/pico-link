@@ -575,6 +575,10 @@ if(PL_NP_E0_TIMING)
         message(FATAL_ERROR "PL_NP_E0_TIMING=ON requires PL_DEBUG_REMOTE=ON")
     endif()
     target_compile_definitions(pico_link PRIVATE PL_NP_E0_TIMING=1)
+    # Bead pico-link-yw8j.5: EP0 buffer-control event ring (debug instrument).
+    # Added to the sources only when ON so an OFF build stays byte-identical
+    # even in object-file link order.
+    target_sources(pico_link PRIVATE src/usb_ep0_dbg.c)
 endif()
 
 # Bead pico-link-6cd0.7: silences ALL BTstack log_info, keeping ENABLE_LOG_ERROR.
@@ -997,6 +1001,21 @@ if(PL_USB_EP0_OUT_DIRECT)
             "pico-sdk is MISSING a vendored patch (marker pl_ep0_direct_arms in usbd_control.c).\n"
             "  Run:  tools/apply-sdk-patches.sh\n"
             "See firmware/sdk-patches/README.md (patch 08).")
+    endif()
+    # Patch 09 (bead pico-link-yw8j.5) is what makes patch 08 actually work:
+    # without it the DCD ends a multi-packet EP0 OUT transfer after its first
+    # 64 B packet. Same gate, so check both.
+    set(_pl_rp2040_usb "${PICO_SDK_PATH}/lib/tinyusb/src/portable/raspberrypi/rp2040/rp2040_usb.c")
+    if(NOT EXISTS "${_pl_rp2040_usb}")
+        message(FATAL_ERROR "Cannot find ${_pl_rp2040_usb} -- is PICO_SDK_PATH right?")
+    endif()
+    file(READ "${_pl_rp2040_usb}" _pl_rp2040_usb_src)
+    string(FIND "${_pl_rp2040_usb_src}" "patch 09" _pl_patch9_pos)
+    if(_pl_patch9_pos EQUAL -1)
+        message(FATAL_ERROR
+            "pico-sdk is MISSING a vendored patch (marker \"patch 09\" in rp2040_usb.c).\n"
+            "  Run:  tools/apply-sdk-patches.sh\n"
+            "See firmware/sdk-patches/README.md (patch 09).")
     endif()
     target_compile_definitions(pico_link PRIVATE PL_USB_EP0_OUT_DIRECT=1)
 endif()
