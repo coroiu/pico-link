@@ -488,7 +488,7 @@ impl SaverSpeed {
     /// Options in display order, slowest first.
     pub const ALL: [Self; 4] = [Self::Slow, Self::Normal, Self::Fast, Self::Faster];
     /// The largest [`Self::multiplier`].
-    pub const MAX_MULTIPLIER: u32 = 8;
+    pub const MAX_MULTIPLIER: u32 = 6;
 
     /// Normal is `0` (the default reads from an absent or zeroed field);
     /// Slow `1`, Fast `2`, Faster `3`.
@@ -513,14 +513,14 @@ impl SaverSpeed {
         }
     }
 
-    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 8x.
+    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 6x (8x showed band seams).
     #[must_use]
     pub const fn multiplier(self) -> u32 {
         match self {
             Self::Slow => 1,
             Self::Normal => 2,
             Self::Fast => 4,
-            Self::Faster => 8,
+            Self::Faster => 6,
         }
     }
 
@@ -955,7 +955,7 @@ mod tests {
         }
         assert_eq!(SaverSpeed::from_wire(77), SaverSpeed::Normal);
         let m: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.multiplier()).collect();
-        assert_eq!(m, [1, 2, 4, 8]);
+        assert_eq!(m, [1, 2, 4, 6]);
         assert_eq!(DisplaySettings::default().saver_speed, SaverSpeed::Normal);
     }
 
