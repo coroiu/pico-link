@@ -13,8 +13,8 @@ use super::art_field::{luminance, Node};
 pub const AURORA_L_MAX: u16 = 20000;
 /// SLEW BOUND: largest change of any channel (8.8) of any node over
 /// [`SWEEP_MS`]: 24 of 255 (was 8 before the slow structural LFOs, bead sube.14: the
-/// steep ribbon edge turns a few node rows of drift into a big channel delta). A seam/step guard, not a speed; the motion below is
-/// tuned to use at most ~80% of it (and a test requires it never stops).
+/// steep ribbon edge turns a few node rows of drift into a big channel delta). A seam/step guard, not a speed; the measured worst
+/// case is ~95% of it (5851 of 6144), and a test requires the motion never stops.
 pub const AURORA_MAX_STEP: u32 = 24 * 256;
 /// One step regenerates one pair of node rows (a 32-row band of the panel).
 pub const AURORA_STEP_MS: u32 = 100;
