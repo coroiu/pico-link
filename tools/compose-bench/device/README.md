@@ -55,3 +55,12 @@ on USB (it stops otherwise). It uses `flash.sh` (remote BOOTSEL). One agent on t
   scene tour for C/D/E. Name clips `<variant>-<art|scene>.mov`.
 - Look for: a horizontal seam/tear while the art swaps, whether the new track text and art appear
   in the same frame or staged, and meter smoothness.
+
+## PSRAM staging bench (bead pico-link-u4vc.1)
+
+Panel-less bench for why in-situ art staging runs ~8.8 MB/s vs ~25 MB/s in the big-chunk bench.
+Debug only: build `-DPICO_BOARD=pico_link_hw -DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TEST=ON`
+(release builds do not contain it). Run `tools/compose-bench/device/stage_bench.sh idle`, then
+again as `usb-audio` with the host streaming audio. Single command: `cdc_sender.py --raw
+"PSRAM STAGE <BASE|CODE|PRIM|QMI|BG|WIRE|ALL>"`. Capture the whole log: every
+`psram bench stage ... copy-only/total` MB/s line, the `psram STAGE qmi` decodes, each `STAGE done`.
