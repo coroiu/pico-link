@@ -67,7 +67,7 @@ pub mod render;
 pub mod run;
 
 pub use app::{
-    App, BtModel, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, StreamStatus, UsbFormat, DeviceEntry, Event, LinkState, PairedDevice,
+    App, SaverStepInterval, BtModel, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, StreamStatus, UsbFormat, DeviceEntry, Event, LinkState, PairedDevice,
     StoreStatus, VolumeSource, VolumeState, WizardPhase,
 };
 pub use audio::{AbrFloor, CushionPolicy};

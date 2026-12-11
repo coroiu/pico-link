@@ -143,6 +143,7 @@ fn entry_and_leave_are_full_frames_and_steps_are_one_band() {
     for (w, h) in PANELS {
         for art666 in [false, true] {
             let mut app = app(w, art666);
+            app.set_display_settings(DisplaySettings { saver_speed: crate::power::SaverSpeed::Slow, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora));
             app.tick(1_000_000);
             app.set_saver(true);
             let entry: Vec<_> = app.render().damage.rects().iter().map(|r| (r.top_left, r.size)).collect();
@@ -163,7 +164,7 @@ fn entry_and_leave_are_full_frames_and_steps_are_one_band() {
                 } else {
                     seen[if y == 0 { 0 } else { 15 }] = true;
                 }
-                assert_eq!(app.next_redraw_at, Some(Instant::from_micros(now + STEP_US)));
+                assert_eq!(app.next_redraw_at, Some(Instant::from_micros(now + STEP_US - 4000)));
             }
             assert!(seen.iter().all(|s| *s), "16 steps visit every node row (permutation)");
             app.set_saver(false);
@@ -421,37 +422,83 @@ fn first_start_depends_on_the_seed_and_later_starts_resume() {
     assert_eq!(r.saver.field_us, stopped);
 }
 
-/// The band cadence follows Speed (sube.20): Slow/Normal 100 ms, Fast 50,
-/// Faster 33, each step due 4 ms early at most (16 ms firmware ticks), and the
-/// field clock advance per step is the same at Normal/Fast/Faster.
-#[test]
-fn the_step_interval_follows_speed_and_the_clock_advance_per_step_is_constant() {
-    use crate::power::SaverSpeed;
-    let mut adv = Vec::new();
-    for sp in SaverSpeed::ALL {
-        let mut app = app(240, true);
-        app.set_display_settings(DisplaySettings { saver_speed: sp, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora));
-        let t0 = enter(&mut app);
-        let step_us = u64::from(sp.step_ms()) * 1000;
-        assert!(step(&mut app, t0 + step_us - 5000).is_empty(), "{sp:?}: 5 ms early must not step");
-        let f0 = app.saver.field_us;
-        assert_eq!(step(&mut app, t0 + step_us).len(), 1, "{sp:?}: due on the interval");
-        assert_eq!(app.next_redraw_at, Some(Instant::from_micros(t0 + 2 * step_us)), "{sp:?}");
-        adv.push((app.saver.field_us - f0) / 1000);
-        // A 16 ms loop tick reaches 3 ticks (48 ms) for 50 ms and 2 (32 ms) for 33 ms.
-        let mut now = t0 + step_us;
-        let tick = 16_000;
-        let mut gaps = Vec::new();
-        let mut last = now;
-        for _ in 0..40 {
-            now += tick;
-            if !step(&mut app, now).is_empty() {
-                gaps.push((now - last) / 1000);
+/// Models the firmware loop: `tick(now)`, then render if `dirty()`, every
+/// `period_us` (16 ms budget + real jitter: 16.0, 16.667, 20 ms). Returns the
+/// wall gaps between successive steps in microseconds, over `iters` loops.
+fn loop_gaps(sp: crate::power::SaverSpeed, period_us: u64, iters: u32) -> Vec<u64> {
+    let mut a = app(240, true);
+    a.set_display_settings(DisplaySettings { saver_speed: sp, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora));
+    let mut now = enter(&mut a);
+    let mut last = now;
+    let mut gaps = Vec::new();
+    for _ in 0..iters {
+        now += period_us;
+        a.tick(now);
+        if a.dirty() {
+            let stepped = !a.render().damage.rects().is_empty();
+            if stepped {
+                gaps.push(now - last);
                 last = now;
             }
         }
-        let want: u64 = match sp { SaverSpeed::Slow | SaverSpeed::Normal => 96, SaverSpeed::Fast => 48, SaverSpeed::Faster => 32 };
-        assert!(gaps.iter().all(|&g| g == want), "{sp:?}: gaps {gaps:?}");
     }
-    assert_eq!(adv, [100, 200, 200, 198]);
+    gaps
+}
+
+/// sube.21: on the real tick -> dirty -> render loop (not `step`, which
+/// renders unconditionally and hid the bug), a step lands on the first tick
+/// within `STEP_SLACK_US` of due: 16.0 / 16.667 / 20 ms loops, every speed.
+/// Before the fix `next_redraw_at` lacked the slack, so 100 ms ran at 112 and
+/// 33 ms at 48 on a 16 ms loop (and 111 / 48 on the 16.67 ms device).
+#[test]
+fn the_step_gap_is_the_fastest_the_loop_can_serve_at_every_speed() {
+    use crate::power::SaverSpeed::{Fast, Faster, Normal, Slow};
+    // (speed, loop period us) -> expected gap in loop ticks, derived by hand:
+    // smallest n with n * period + 4000 >= step_us.
+    let cases: [(crate::power::SaverSpeed, u64, u64); 12] = [
+        (Slow, 16_000, 6), (Slow, 16_667, 6), (Slow, 20_000, 5),
+        (Normal, 16_000, 3), (Normal, 16_667, 3), (Normal, 20_000, 3),
+        (Fast, 16_000, 2), (Fast, 16_667, 2), (Fast, 20_000, 2),
+        (Faster, 16_000, 1), (Faster, 16_667, 1), (Faster, 20_000, 1),
+    ];
+    for (sp, period, ticks) in cases {
+        let gaps = loop_gaps(sp, period, 400);
+        assert!(gaps.len() > 10, "{sp:?}@{period}: only {} steps", gaps.len());
+        assert!(gaps.iter().all(|&g| g == ticks * period), "{sp:?}@{period}: want {ticks} ticks, gaps {:?}", &gaps[..gaps.len().min(8)]);
+    }
+}
+
+/// The per-step field advance uses ACTUAL elapsed time, so it never exceeds
+/// the old Normal's 200 ms and the per-sweep advance never exceeds 3200 ms,
+/// at any loop period; the debug interval instrument agrees with the gaps.
+#[test]
+fn the_field_advance_per_step_stays_small_and_the_interval_is_measured() {
+    use crate::power::SaverSpeed;
+    for sp in SaverSpeed::ALL {
+        for period in [16_000u64, 16_667, 20_000] {
+            let mut a = app(240, true);
+            a.set_display_settings(DisplaySettings { saver_speed: sp, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora));
+            let mut now = enter(&mut a);
+            assert_eq!(a.saver_step_interval(), crate::SaverStepInterval { last_us: 0, min_us: 0, max_us: 0 });
+            let (mut f_prev, mut worst) = (a.saver.field_us, 0u64);
+            let mut gaps = Vec::new();
+            let mut last = now;
+            for _ in 0..200 {
+                now += period;
+                a.tick(now);
+                if a.dirty() && !a.render().damage.rects().is_empty() {
+                    worst = worst.max((a.saver.field_us - f_prev) / 1000);
+                    f_prev = a.saver.field_us;
+                    gaps.push(now - last);
+                    last = now;
+                }
+            }
+            assert!(worst <= 200, "{sp:?}@{period}: {worst} ms of field per step");
+            assert!(worst * 16 <= 3200, "{sp:?}@{period}: sweep");
+            let iv = a.saver_step_interval();
+            assert_eq!(u64::from(iv.last_us), *gaps.last().unwrap());
+            assert_eq!(u64::from(iv.min_us), *gaps.iter().min().unwrap());
+            assert_eq!(u64::from(iv.max_us), *gaps.iter().max().unwrap());
+        }
+    }
 }

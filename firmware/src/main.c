@@ -1354,7 +1354,9 @@ int main(void) {
                         m_title[i] = '_';
                     }
                 }
-                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s"
+                uint32_t m_as_last = 0, m_as_min = 0, m_as_max = 0;
+                pl_ui_debug_saver_interval(ui, &m_as_last, &m_as_min, &m_as_max);
+                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s as=%lu/%lu/%lu"
 #ifdef PL_BUFFERED_FRAME
                        " bf=%lu bst=%lu wr=%lu"
 #endif
@@ -1362,7 +1364,8 @@ int main(void) {
                        (unsigned long)++s_m_seq, m_force ? 1u : 2u, (unsigned long)(render_end_us - render_start_us),
                        (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
                        (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
-                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title
+                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title,
+                       (unsigned long)m_as_last, (unsigned long)m_as_min, (unsigned long)m_as_max
 #ifdef PL_BUFFERED_FRAME
                        , (unsigned long)s_m_bf, (unsigned long)s_m_bst_us, (unsigned long)s_m_wr_us
 #endif

@@ -985,6 +985,34 @@ pub unsafe extern "C" fn pl_ui_idle_status(ui: *const PlUi) -> u32 {
     )
 }
 
+/// Bead `pico-link-sube.21`: the aurora's measured step interval since the
+/// saver was entered, microseconds. Writes `last`, `min`, `max` to the three
+/// out pointers (all zero before the first step); each may be null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed; each out pointer must be null or valid for a `u32` write.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_saver_interval(ui: *const PlUi, last_us: *mut u32, min_us: *mut u32, max_us: *mut u32) {
+    let v = if ui.is_null() {
+        pico_link_core::SaverStepInterval { last_us: 0, min_us: 0, max_us: 0 }
+    } else {
+        // SAFETY: caller contract above.
+        (*ui).app.saver_step_interval()
+    };
+    // SAFETY: each pointer is null or valid for a write per the contract.
+    if let Some(p) = last_us.as_mut() {
+        *p = v.last_us;
+    }
+    if let Some(p) = min_us.as_mut() {
+        *p = v.min_us;
+    }
+    if let Some(p) = max_us.as_mut() {
+        *p = v.max_us;
+    }
+}
+
 /// Bead `pico-link-pq40`: whether the Debug page's RAM-only "Buffered frame"
 /// toggle is On. False on a null `ui` or until C declares the capability.
 ///
