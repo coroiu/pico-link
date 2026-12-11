@@ -11,3 +11,4 @@ pub mod fake_voice;
 pub mod fake_volume;
 pub mod platform;
 pub mod panel_arg;
+pub mod xfade_preview;

@@ -45,6 +45,7 @@ use pico_link_core::app::{Event, StoreStatus};
 use pico_link_core::platform::{Clock, DisplaySurface, Platform};
 use pico_link_core::{run::Runner, App, DisplaySettings, ScreenBrightness};
 use emulator::art_preview::{ArtPreview, PreviewFrame};
+use emulator::xfade_preview::XfadePreview;
 use emulator::desktop::HttpServer;
 use emulator::fake_voice::{FakeVoice, FAKE_VOICE_STATES};
 use emulator::fake_volume::FakeVolume;
@@ -67,6 +68,8 @@ struct Args {
     /// `--battery N`: headphone battery percent injected at startup.
     battery: Option<u8>,
     art_preview: Option<ArtPreview>,
+    /// `--xfade push|scale [PERIOD_MS]`: play the cover transition.
+    xfade: Option<XfadePreview>,
     /// `--voice STATE`: fake a connected headset with HD voice.
     voice: Option<String>,
     /// `--volume PERCENT`: the starting volume (default 50).
@@ -110,6 +113,10 @@ fn parse_args() -> Args {
         eprintln!("{e}");
         std::process::exit(2);
     });
+    let xfade = XfadePreview::from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
     let voice = raw.iter().position(|a| a == "--voice").and_then(|i| raw.get(i + 1)).cloned();
     if voice.as_deref().is_some_and(|v| FakeVoice::from_name(v).is_none()) {
         eprintln!("--voice takes {FAKE_VOICE_STATES}");
@@ -126,11 +133,16 @@ fn parse_args() -> Args {
     let volume = u8::try_from(number("--volume", 50).clamp(0, 100)).unwrap_or(50);
     let knob = number("--knob", 0);
     let knob_only = raw.iter().any(|a| a == "--knob-only");
-    Args { headless, dump_png, frames, width, height, battery, art_preview, voice, volume, knob, knob_only }
+    Args { headless, dump_png, frames, width, height, battery, art_preview, xfade, voice, volume, knob, knob_only }
 }
 
 fn main() {
     let args = parse_args();
+
+    if let Some(preview) = args.xfade {
+        show_xfade(preview, &args);
+        return;
+    }
 
     if let Some(preview) = args.art_preview {
         show_art_preview(preview, &args);
@@ -256,6 +268,53 @@ fn show_art_preview(preview: ArtPreview, args: &Args) {
             PreviewFrame::Rgb888 { pixels, .. } => display.present_rgb888(pixels),
         };
         shown.expect("failed to update the window");
+    }
+}
+
+/// Holds on a finished cover between transitions in the window.
+const XFADE_HOLD: Duration = Duration::from_millis(900);
+
+/// `--xfade`: headless writes `PATH-NN.png` for steps 0..=N of one transition
+/// (`--dump-png PATH`); windowed loops A -> B -> A at the chosen frame period.
+fn show_xfade(preview: XfadePreview, args: &Args) {
+    let scene = XfadePreview::scene(args.width, args.height);
+    let (w, h) = scene.size();
+    if args.headless {
+        let Some(path) = &args.dump_png else {
+            eprintln!("--xfade --headless needs --dump-png PREFIX (writes PREFIX-00.png ...)");
+            std::process::exit(2);
+        };
+        let mut surface = HeadlessSurface::new();
+        for k in 0..=preview.steps {
+            surface.present_rgb888(w, h, &scene.frame(preview, 0, k));
+            surface.save_png(format!("{path}-{k:02}.png")).expect("failed to save PNG");
+        }
+        println!("Wrote {} frames to {path}-NN.png ({:?}, {} steps)", preview.steps + 1, preview.variant, preview.steps);
+        return;
+    }
+    let window = open_window(w, h);
+    let mut display = MinifbSurface::new(Rc::clone(&window), w, h, WINDOW_SCALE);
+    let period = Duration::from_millis(u64::from(preview.period_ms));
+    println!("{:?}, {} steps, {} ms/step = {} ms per transition. Close the window to stop.", preview.variant, preview.steps, preview.period_ms, u64::from(preview.steps) * u64::from(preview.period_ms));
+    let mut from = 0;
+    while window.borrow().is_open() {
+        let rest = scene.frame(preview, from, 0);
+        let hold_until = std::time::Instant::now() + XFADE_HOLD;
+        while window.borrow().is_open() && std::time::Instant::now() < hold_until {
+            display.present_rgb888(&rest).expect("failed to update the window");
+        }
+        // Compose ahead of the deadline: the host is far faster than the device,
+        // so only the period is under test, not the compose time.
+        let frames: Vec<Vec<u8>> = (1..=preview.steps).map(|k| scene.frame(preview, from, k)).collect();
+        let mut next = std::time::Instant::now();
+        for frame in &frames {
+            next += period;
+            if let Some(wait) = next.checked_duration_since(std::time::Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            display.present_rgb888(frame).expect("failed to update the window");
+        }
+        from ^= 1;
     }
 }
 

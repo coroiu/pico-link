@@ -475,7 +475,7 @@ fn format_of(f: &XfadeFrame<'_>) -> Option<bool> {
 /// inside a `panel_w` panel and a single source format.
 fn usable(f: &XfadeFrame<'_>) -> Option<bool> {
     let p = f.placement;
-    (p.frame == TileFrame::SQUARE && p.x + p.w <= f.panel_w).then(|| format_of(f)).flatten()
+    (p.frame == TileFrame::SQUARE && f.panel_w > 0 && p.x + p.w <= f.panel_w).then(|| format_of(f)).flatten()
 }
 
 fn run<P: Pack>(f: &XfadeFrame<'_>, wide: bool, y0: u32, rows: u32, out: &mut [P::Out]) {
@@ -500,7 +500,7 @@ fn run<P: Pack>(f: &XfadeFrame<'_>, wide: bool, y0: u32, rows: u32, out: &mut [P
 /// fit the panel.
 #[must_use]
 pub fn compose_rows666(frame: &XfadeFrame<'_>, y0: u32, rows: u32, out: &mut [u8]) -> usize {
-    let len = 3 * frame.panel_w as usize * rows as usize;
+    let Some(len) = 3usize.checked_mul(frame.panel_w as usize).and_then(|n| n.checked_mul(rows as usize)) else { return 0 };
     let (Some(wide), Some(out)) = (usable(frame), out.get_mut(..len)) else { return 0 };
     run::<Pack666>(frame, wide, y0, rows, out);
     len
@@ -739,6 +739,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The dither is indexed by PANEL x: a placement at x != 0 composes as a
+    /// pure function of panel position. A shift by a whole dither period (8)
+    /// is the same picture; a shift by 5 still partial == full.
+    #[test]
+    fn placement_at_nonzero_x_keeps_the_dither_phase() {
+        let p0 = placement(240, 240);
+        let (old, new) = (art888(240, 240, 8), art888(240, 240, 9));
+        let at = |x: u32| {
+            let p = ArtPlacement { x, ..p0 };
+            let c = DstRect { x: x as i32, ..clip_of(p0) };
+            let s = transition_step(Variant::Scale, 11, STEPS, c);
+            let f = XfadeFrame {
+                placement: p,
+                ground: [6, 6, 8],
+                layers: [Some(layer(ArtPixels::Rgb888(&old), p0, s.old.0, s.old.1)), Some(layer(ArtPixels::Rgb888(&new), p0, s.new.0, s.new.1))],
+                panel_w: x + p0.w,
+            };
+            (full666(&f), f)
+        };
+        let (base, _) = at(0);
+        let (moved, _) = at(8);
+        let (rows, stride, mstride) = (p0.y + p0.h, 3 * 240usize, 3 * 248usize);
+        for y in 0..rows as usize {
+            assert!(base[y * stride..(y + 1) * stride] == moved[y * mstride + 24..y * mstride + 24 + stride], "row {y}");
+        }
+        let (all, f) = at(5);
+        let mut part = vec![0x77u8; 3 * 245 * 9];
+        assert_eq!(compose_rows666(&f, 100, 9, &mut part), part.len());
+        assert!(part == all[100 * 3 * 245..109 * 3 * 245]);
+    }
+
+    /// A zero-width panel is refused, not a panic.
+    #[test]
+    fn zero_width_panel_is_refused() {
+        let p = placement(240, 240);
+        let f = XfadeFrame { placement: p, ground: [0, 0, 0], layers: [None, None], panel_w: 0 };
+        assert_eq!(compose_rows666(&f, 0, 1, &mut [0u8; 8]), 0);
+        let mut row = [0u16; 4];
+        assert_eq!(compose_row565(&f, 0, &mut row), 0);
     }
 
     /// Frames are pure: composing twice gives the same bytes.

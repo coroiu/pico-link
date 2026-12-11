@@ -89,7 +89,7 @@ fn render(panel: &Panel, p: ArtPlacement, old: ArtPixels<'_>, new: ArtPixels<'_>
             let mut row = vec![0u16; w as usize];
             assert_eq!(compose_row565(&f, y, &mut row), w as usize);
             for v in row {
-                raw.extend(v.to_ne_bytes());
+                raw.extend(v.to_le_bytes());
                 rgb.extend(px_565(v));
             }
         }
