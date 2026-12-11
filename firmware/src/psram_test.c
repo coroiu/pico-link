@@ -15,6 +15,9 @@
 #include "hardware/flash.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/xip_cache.h"
+#include "hardware/clocks.h"
+#include "hardware/sync.h"
+#include "hardware/structs/qmi.h"
 #include "pico/flash.h"
 #include "pico/stdlib.h"
 
@@ -278,6 +281,285 @@ static void run_frame_bench(void) {
            bad ? "FAIL" : "ok", (unsigned long)s_fill_n);
 }
 
+
+// ---- bead pico-link-u4vc.1: staging-rate bench (STAGE) ----------------------
+// Root-causes 8.8 MB/s in situ (compose copies one 960 B source row at a time
+// with the Rust compiler_builtins memcpy, which lives in FLASH) vs 24.7 MB/s in
+// the big-chunk bench. Copies the 230,400 B of ART0 into SRAM in many shapes.
+// Every variant logs total us (loop incl. any compute) and copy-only us (time
+// inside the copy calls), median of RUNS, as "stage <name> total|copy-only".
+// Debug-only (PL_PSRAM_TEST); not compiled into any other build.
+// Command: "PSRAM STAGE [BASE|CODE|PRIM|QMI|BG|WIRE|ALL]" (default BASE).
+#define STAGE_BYTES 230400u
+#define STAGE_ROW 960u
+#define STAGE_MAXCHUNK 7680u
+#define STAGE_COMPUTE_US 50u // models compose work per 960 B source row
+static uint8_t s_stage[STAGE_MAXCHUNK + 4u] __attribute__((aligned(4)));
+static uint8_t s_sink[4096] __attribute__((aligned(4096)));
+
+typedef void (*copy_fn)(void *d, const void *s, uint32_t n);
+
+static void __not_in_flash_func(spin_us)(uint32_t us) {
+    uint32_t t = time_us_32();
+    while (time_us_32() - t < us) {
+    }
+}
+
+// Copy primitives. memcpy is the flash-resident Rust compiler_builtins one (the
+// same code compose uses); the rest are SRAM-resident.
+static void cp_memcpy(void *d, const void *s, uint32_t n) { memcpy(d, s, n); }
+static void __not_in_flash_func(cp_word)(void *d, const void *s, uint32_t n) {
+    uint32_t *dd = d;
+    const volatile uint32_t *ss = s;
+    for (uint32_t i = 0; i < n / 4u; i++) dd[i] = ss[i];
+}
+static void __not_in_flash_func(cp_ldm4)(void *d, const void *s, uint32_t n) { // n % 16 == 0
+    __asm volatile("1: ldmia %1!, {r3-r6}\n stmia %0!, {r3-r6}\n subs %2, %2, #16\n bne 1b\n"
+                   : "+r"(d), "+r"(s), "+r"(n)::"r3", "r4", "r5", "r6", "cc", "memory");
+}
+static void __not_in_flash_func(cp_ldm8)(void *d, const void *s, uint32_t n) { // n % 32 == 0
+    __asm volatile("1: ldmia %1!, {r3-r6,r8-r11}\n stmia %0!, {r3-r6,r8-r11}\n subs %2, %2, #32\n bne 1b\n"
+                   : "+r"(d), "+r"(s), "+r"(n)::"r3", "r4", "r5", "r6", "r8", "r9", "r10", "r11", "cc", "memory");
+}
+static int s_dma_ch = -1;
+static void __not_in_flash_func(cp_dma)(void *d, const void *s, uint32_t n) { // 32-bit DMA, one transfer
+    dma_channel_config c = dma_channel_get_default_config((uint)s_dma_ch);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, true);
+    dma_channel_configure((uint)s_dma_ch, &c, d, s, n / 4u, true);
+    dma_channel_wait_for_finish_blocking((uint)s_dma_ch);
+}
+
+// "Cold" code: the RP2350 XIP cache is 16 KB, 2-way, 8 B lines, so touching other
+// flash cannot reliably evict; invalidate it outright before each cold copy.
+// (ART0 below is the UNCACHED alias 0x15xxxxxx, the same one compose reads.)
+static void make_cold(void) { xip_cache_invalidate_all(); }
+
+static uint32_t stage_run(const char *name, copy_fn fn, uint32_t chunk, uint32_t stride, uint32_t compute_us,
+                      uint32_t dst_off, bool cold) {
+    const uint8_t *src = pl_psram_region(PL_PSRAM_ART0);
+    const uint32_t n = STAGE_BYTES / chunk;
+    uint32_t tot[RUNS], cpy[RUNS];
+    bool bad = false; // run 0 verifies every chunk against the source (outside copy-only timing)
+    for (int r = 0; r < RUNS; r++) {
+        feed();
+        uint32_t copy_us = 0;
+        uint32_t t0 = time_us_32();
+        for (uint32_t i = 0; i < n; i++) {
+            if (cold) make_cold();
+            uint32_t c0 = time_us_32();
+            fn(s_stage + dst_off, src + i * stride, chunk);
+            copy_us += time_us_32() - c0;
+            if (r == 0 && memcmp(s_stage + dst_off, src + i * stride, chunk) != 0) bad = true;
+            if (compute_us) spin_us(compute_us);
+        }
+        tot[r] = time_us_32() - t0;
+        cpy[r] = copy_us;
+    }
+    char nm[112];
+    snprintf(nm, sizeof nm, "stage %s total [data %s]", name, bad ? "CORRUPT" : "ok");
+    report(nm, n * chunk, tot, RUNS);
+    snprintf(nm, sizeof nm, "stage %s copy-only", name);
+    report(nm, n * chunk, cpy, RUNS); // sorts cpy
+    return cpy[RUNS / 2];
+}
+
+static void stage_base(void) {
+    stage_run("(h) 240x960 memcpy", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+    stage_run("(i) 240x960 memcpy +50us compute", cp_memcpy, STAGE_ROW, STAGE_ROW, STAGE_COMPUTE_US, 0, false);
+    stage_run("(b2) 120x1920 memcpy", cp_memcpy, 2u * STAGE_ROW, 2u * STAGE_ROW, 0, 0, false);
+    stage_run("(b4) 60x3840 memcpy", cp_memcpy, 4u * STAGE_ROW, 4u * STAGE_ROW, 0, 0, false);
+    stage_run("(j) 30x7680 memcpy", cp_memcpy, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 0, 0, false);
+    stage_run("(l) 30x7680 memcpy +400us compute", cp_memcpy, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 8u * STAGE_COMPUTE_US, 0,
+              false);
+    stage_run("(m) 240x960 memcpy dst misaligned +1", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 1, false);
+    stage_run("(p) 240x960 memcpy rows on 1024 B stride", cp_memcpy, STAGE_ROW, 1024u, 0, 0, false);
+    stage_run("(pi) 240x960 memcpy +50us, 1024 B stride", cp_memcpy, STAGE_ROW, 1024u, STAGE_COMPUTE_US, 0, false);
+}
+
+// (1) code placement: flash memcpy hot / cold vs SRAM ldm8 hot / cold, 960 B rows.
+static void stage_code(void) {
+    uint32_t hot = stage_run("(c1) 960 flash-memcpy hot", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+    uint32_t cold = stage_run("(c2) 960 flash-memcpy COLD (XIP cache invalidated before each row)", cp_memcpy, STAGE_ROW,
+                              STAGE_ROW, 0, 0, true);
+    stage_run("(c3) 960 SRAM-ldm8 hot", cp_ldm8, STAGE_ROW, STAGE_ROW, 0, 0, false);
+    stage_run("(c4) 960 SRAM-ldm8 cache-invalidated (control: should not care)", cp_ldm8, STAGE_ROW, STAGE_ROW, 0, 0, true);
+    stage_run("(c5) 960 SRAM-ldm8 +50us compute", cp_ldm8, STAGE_ROW, STAGE_ROW, STAGE_COMPUTE_US, 0, false);
+    if (cold * 20u >= hot * 21u) pl_log("psram STAGE code: cold control ok (cold %lu us vs hot %lu us copy-only median, >=5%% slower)\r\n",
+                                      (unsigned long)cold, (unsigned long)hot);
+    else pl_log("psram STAGE code: COLD CONTROL FAILED (cold %lu us vs hot %lu us copy-only median, <5%% slower): c2 is not cold, ignore the code-placement rows\r\n",
+                (unsigned long)cold, (unsigned long)hot);
+}
+
+// (2) primitive x row batch size.
+static void stage_prim(void) {
+    static const struct { const char *n; copy_fn f; } P[] = {
+        {"flash-memcpy", cp_memcpy}, {"sram-word", cp_word}, {"sram-ldm4", cp_ldm4}, {"sram-ldm8", cp_ldm8}, {"dma32", cp_dma}};
+    s_dma_ch = dma_claim_unused_channel(false);
+    for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
+        if (P[i].f == cp_dma && s_dma_ch < 0) {
+            pl_log("psram STAGE prim dma32: no free DMA channel\r\n");
+            continue;
+        }
+        for (uint32_t rows = 1; rows <= 8; rows *= 2) {
+            char nm[64];
+            snprintf(nm, sizeof nm, "(prim) %s %lu B", P[i].n, (unsigned long)(rows * STAGE_ROW));
+            stage_run(nm, P[i].f, rows * STAGE_ROW, rows * STAGE_ROW, 0, 0, false);
+        }
+    }
+    if (s_dma_ch >= 0) {
+        dma_channel_unclaim((uint)s_dma_ch);
+        s_dma_ch = -1;
+    }
+}
+
+// (3) QMI as configured, then experiments (restored afterwards). Reads are
+// verified by a whole-region checksum against the default-timing checksum.
+static uint32_t art_sum(void) {
+    const volatile uint32_t *p = (const volatile uint32_t *)pl_psram_region(PL_PSRAM_ART0);
+    uint32_t a = 0;
+    for (uint32_t i = 0; i < STAGE_BYTES / 4u; i++) a = a * 31u + p[i];
+    return a;
+}
+
+static void qmi_dump(const char *tag) {
+    uint32_t t = qmi_hw->m[1].timing, rf = qmi_hw->m[1].rfmt;
+    pl_log("psram STAGE qmi %s: sys %lu Hz timing %08lX clkdiv %lu rxdelay %lu cooldown %lu pagebreak %lu (0=none 1=256 2=512 3=1024) "
+           "max_select %lu x64sys min_deselect %lu | rfmt %08lX rcmd %02lX wfmt %08lX wcmd %02lX\r\n",
+           tag, (unsigned long)clock_get_hz(clk_sys), (unsigned long)t, (unsigned long)(t & 0xFFu),
+           (unsigned long)((t >> QMI_M1_TIMING_RXDELAY_LSB) & 7u), (unsigned long)((t >> QMI_M1_TIMING_COOLDOWN_LSB) & 3u),
+           (unsigned long)((t >> QMI_M1_TIMING_PAGEBREAK_LSB) & 3u), (unsigned long)((t >> QMI_M1_TIMING_MAX_SELECT_LSB) & 0x3Fu),
+           (unsigned long)((t >> QMI_M1_TIMING_MIN_DESELECT_LSB) & 0x1Fu), (unsigned long)rf,
+           (unsigned long)qmi_hw->m[1].rcmd, (unsigned long)qmi_hw->m[1].wfmt, (unsigned long)qmi_hw->m[1].wcmd);
+}
+
+static void stage_qmi(void) {
+    qmi_dump("as configured");
+    pl_log("psram STAGE qmi note: part APS6404L-class: quad 0xEB, 6 dummy clk, tCEM 8us max CS low, 1KB page; "
+           "fclk max 133 MHz read (this build runs SCK at 75 MHz)\r\n");
+    const uint32_t base_timing = qmi_hw->m[1].timing;
+    const uint32_t ref = art_sum();
+    struct { const char *n; uint32_t clr, set; } E[] = {
+        {"max_select x2", 0x3Fu << QMI_M1_TIMING_MAX_SELECT_LSB, (((base_timing >> QMI_M1_TIMING_MAX_SELECT_LSB) & 0x3Fu) * 2u) << QMI_M1_TIMING_MAX_SELECT_LSB},
+        {"pagebreak none", 3u << QMI_M1_TIMING_PAGEBREAK_LSB, 0},
+        {"min_deselect 0", 0x1Fu << QMI_M1_TIMING_MIN_DESELECT_LSB, 0},
+        {"cooldown 0", 3u << QMI_M1_TIMING_COOLDOWN_LSB, 0},
+    };
+    stage_run("(q0) 960 memcpy default timing", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+    stage_run("(q0) 7680 memcpy default timing", cp_memcpy, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 0, 0, false);
+    for (unsigned i = 0; i < sizeof E / sizeof E[0]; i++) {
+        uint32_t irq = save_and_disable_interrupts();
+        qmi_hw->m[1].timing = (base_timing & ~E[i].clr) | E[i].set;
+        restore_interrupts(irq);
+        bool same = art_sum() == ref;
+        char nm[64];
+        qmi_dump(E[i].n);
+        snprintf(nm, sizeof nm, "(qx) 960 memcpy %s data=%s", E[i].n, same ? "ok" : "CORRUPT");
+        stage_run(nm, cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+        snprintf(nm, sizeof nm, "(qx) 7680 memcpy %s", E[i].n);
+        stage_run(nm, cp_memcpy, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 0, 0, false);
+    }
+    uint32_t irq = save_and_disable_interrupts();
+    qmi_hw->m[1].timing = base_timing;
+    restore_interrupts(irq);
+    pl_log("psram STAGE qmi restored, data check %s\r\n", art_sum() == ref ? "ok" : "CORRUPT");
+}
+
+// (4a) a second master hammering the QMI (DMA from PSRAM, ring-written into a
+// 4 KB SRAM sink) or SRAM-only (control) while the CPU stages.
+static uint8_t s_ctl[4096] __attribute__((aligned(4096)));
+static void bg_start(bool from_psram) {
+    s_dma_ch = dma_claim_unused_channel(false);
+    if (s_dma_ch < 0) return;
+    dma_channel_config c = dma_channel_get_default_config((uint)s_dma_ch);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false); // fixed SRAM word: only the read side matters
+    // Endless transfer, read side wrapping inside an aligned window: 32 KB of
+    // ART1 (PSRAM offset 0x40000 is inside ART1) or a 4 KB SRAM block.
+    channel_config_set_ring(&c, false, from_psram ? 15 : 12);
+    const void *src = from_psram ? (const void *)(PL_PSRAM_UNCACHED_BASE + 0x40000u) : (const void *)s_ctl;
+    dma_channel_configure((uint)s_dma_ch, &c, s_sink, src, 0xF0000000u, true); // MODE=endless
+}
+static void bg_stop(void) {
+    if (s_dma_ch < 0) return;
+    dma_channel_abort((uint)s_dma_ch);
+    dma_channel_unclaim((uint)s_dma_ch);
+    s_dma_ch = -1;
+}
+static void stage_bg(void) {
+    for (int mode = 0; mode < 2; mode++) {
+        bg_start(mode == 1);
+        if (s_dma_ch < 0) {
+            pl_log("psram STAGE bg: no free DMA channel\r\n");
+            return;
+        }
+        const char *tag = mode ? "bg-DMA from PSRAM ART1" : "bg-DMA from SRAM (control)";
+        char nm[96];
+        int ch = s_dma_ch;
+        s_dma_ch = -1; // stage_run's cp_memcpy does not use it
+        snprintf(nm, sizeof nm, "(bg) 960 memcpy [%s]", tag);
+        stage_run(nm, cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+        snprintf(nm, sizeof nm, "(bg) 7680 memcpy [%s]", tag);
+        stage_run(nm, cp_memcpy, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 0, 0, false);
+        s_dma_ch = ch;
+        bg_stop();
+    }
+    pl_log("psram STAGE bg note: endless DMA reader, 32 KB ring in ART1 (or SRAM control), runs for the whole variant\r\n");
+}
+
+// (4b) staging inside the real wire loop: fill callback copies one 7,680 B strip
+// from PSRAM while the previous strip is DMA'd to the (maybe absent) panel.
+static uint32_t s_wire_us, s_wire_n;
+static size_t wire_fill(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    (void)ctx;
+    const size_t n = (size_t)rows * ST7789_WIDTH * 3u;
+    if (n > cap) return 0;
+    uint32_t t = time_us_32();
+    cp_ldm8(out, pl_psram_region(PL_PSRAM_ART0) + (size_t)y * ST7789_WIDTH * 3u, (uint32_t)n);
+    s_wire_us += time_us_32() - t;
+    s_wire_n++;
+    return n;
+}
+static void stage_wire(void) {
+    uint32_t t[RUNS], f[RUNS];
+    for (int r = 0; r < RUNS; r++) {
+        feed();
+        st7789_blit666_stats_t st;
+        s_wire_us = s_wire_n = 0;
+        st7789_blit_rows666(0, ST7789_HEIGHT, wire_fill, NULL, &st);
+        t[r] = st.total_us;
+        f[r] = s_wire_us;
+    }
+    report("stage (wire) full blit total, PSRAM staged inside fill, wire DMA from SRAM strip", STAGE_BYTES, t, RUNS);
+    report("stage (wire) fill-only (ldm8 PSRAM->strip) while wire runs", STAGE_BYTES, f, RUNS);
+    stage_run("(wire-ref) 30x7680 ldm8, wire idle", cp_ldm8, STAGE_MAXCHUNK, STAGE_MAXCHUNK, 0, 0, false);
+    pl_log("psram STAGE wire note: garbage is drawn on a fitted panel; fills=%lu (0 means it never ran)\r\n",
+           (unsigned long)s_wire_n);
+}
+
+static void run_stage(const char *mode) {
+    static const char *const known[] = {"BASE", "CODE", "PRIM", "QMI", "BG", "WIRE", "ALL"};
+    bool ok = !*mode;
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++) ok |= strcmp(mode, known[i]) == 0;
+    if (!ok) {
+        pl_log("psram STAGE: unknown mode '%s' (BASE CODE PRIM QMI BG WIRE ALL); nothing ran\r\n", mode);
+        return;
+    }
+    if (!*mode) mode = "BASE";
+    pl_log("psram STAGE begin mode=%s (tag the capture idle or usb-audio; %u B from ART0, RUNS=%d)\r\n", mode,
+           (unsigned)STAGE_BYTES, RUNS);
+    bool all = strcmp(mode, "ALL") == 0;
+    if (all || strcmp(mode, "BASE") == 0) stage_base();
+    if (all || strcmp(mode, "CODE") == 0) stage_code();
+    if (all || strcmp(mode, "PRIM") == 0) stage_prim();
+    if (all || strcmp(mode, "QMI") == 0) stage_qmi();
+    if (all || strcmp(mode, "BG") == 0) stage_bg();
+    if (all || strcmp(mode, "WIRE") == 0) stage_wire();
+    pl_log("psram STAGE done mode=%s (rows present = ran)\r\n", mode);
+}
+
 // ---- T4 load arm -----------------------------------------------------------
 static void stress_start(const char *args) {
     unsigned period = 0, secs = 0;
@@ -328,6 +610,8 @@ void pl_psram_test_poll(void) {
     pl_wdt_blackout_begin();
     if (strcmp(cmd, "TEST") == 0) run_test();
     else if (strcmp(cmd, "BENCH") == 0) run_bench();
+    else if (strcmp(cmd, "STAGE") == 0) run_stage("");
+    else if (strncmp(cmd, "STAGE ", 6) == 0) run_stage(cmd + 6);
     else if (strcmp(cmd, "FLASH") == 0) { pl_wdt_blackout_end(); run_flash(); return; }
     else if (strncmp(cmd, "STRESS", 6) == 0) stress_start(cmd);
     else pl_log("psram: unknown test command '%s'\r\n", cmd);
