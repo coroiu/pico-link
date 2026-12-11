@@ -1662,6 +1662,14 @@ impl App {
     /// a frame with art or a field ground leaves key pixels in the framebuffer
     /// and [`Self::composed_rows`] must go through [`Self::compose_rows666`].
     pub fn set_panel_art666(&mut self, capable: bool) {
+        // A 565 panel cannot show the aurora without banding (`sube.19`).
+        {
+            let mut st = self.display_settings.borrow_mut();
+            if st.aurora_blocked != !capable {
+                st.aurora_blocked = !capable;
+                st.apply_pending = true; // re-arm so the idle policy re-derives its types
+            }
+        }
         if capable != self.panel_art666 {
             self.panel_art666 = capable;
             self.saver.forget_frame();
@@ -1670,6 +1678,13 @@ impl App {
             self.navigator.force_full_damage();
             self.dirty = true;
         }
+    }
+
+    /// Whether Aurora is unavailable (the panel was declared RGB565). A
+    /// stored Aurora must then run as Dim; see [`DisplaySettings::without_aurora`].
+    #[must_use]
+    pub fn aurora_blocked(&self) -> bool {
+        self.display_settings.borrow().aurora_blocked
     }
 
     /// What [`Self::set_panel_art666`] last said.

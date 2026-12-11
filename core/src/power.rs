@@ -226,6 +226,15 @@ pub enum ScreensaverMode {
 }
 
 impl ScreensaverMode {
+    /// Aurora as Dim, anything else unchanged (RGB565 panels, `sube.19`).
+    #[must_use]
+    pub const fn aurora_as_dim(self) -> Self {
+        match self {
+            Self::Aurora => Self::Dim,
+            other => other,
+        }
+    }
+
     #[must_use]
     pub const fn to_wire(self) -> u8 {
         match self {
@@ -518,6 +527,19 @@ impl DisplaySettings {
         } else {
             self.mode
         }
+    }
+
+    /// Both types with Aurora read as Dim: what an RGB565 panel shows and runs
+    /// (bead `pico-link-sube.19`). A view, never stored.
+    #[must_use]
+    pub fn without_aurora(mut self) -> Self {
+        if self.mode == ScreensaverMode::Aurora {
+            self.mode = ScreensaverMode::Dim;
+        }
+        if self.connected_mode == ScreensaverMode::Aurora {
+            self.connected_mode = ScreensaverMode::Dim;
+        }
+        self
     }
 
     /// Both link states set to `mode` (what every setting did before the two

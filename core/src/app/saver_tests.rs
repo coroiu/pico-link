@@ -219,12 +219,27 @@ fn open_brightness_picker(app: &mut App) {
 }
 
 #[test]
+fn a_stored_aurora_runs_as_dim_on_a_565_panel_only() {
+    use crate::run::{idle_frame, IdlePolicy};
+    let t = |ms: u64| Instant::from_micros(ms * 1000);
+    for (art666, want) in [(false, ScreensaverMode::Dim), (true, ScreensaverMode::Aurora)] {
+        let mut app = app(240, art666);
+        let stored = DisplaySettings { timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora);
+        app.set_display_settings(stored);
+        let mut idle = IdlePolicy::new(None, None);
+        idle_frame(&mut idle, &mut app, t(0), false, true);
+        assert_eq!((idle.mode_now(), app.display_settings()), (want, stored), "art666={art666}");
+    }
+}
+
+#[test]
 fn idle_frame_drives_the_saver_and_resolves_the_brightness_preview_against_the_type() {
     use crate::run::{idle_frame, IdlePolicy};
     let timeout = core::time::Duration::from_secs(60);
     let t = |ms: u64| Instant::from_micros(ms * 1000);
     for (mode, auto_permille) in [(ScreensaverMode::Aurora, 300), (ScreensaverMode::Dim, 100)] {
-        let mut app = app(240, false);
+        // A 666 panel: Aurora is unavailable on 565 (`sube.19`).
+        let mut app = app(240, true);
         app.set_display_settings(DisplaySettings { timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }.with_mode(mode));
         let mut idle = IdlePolicy::new(None, None);
         open_brightness_picker(&mut app);

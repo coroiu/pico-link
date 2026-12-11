@@ -132,9 +132,15 @@ fn committed_aurora_screenshots_match_a_fresh_render() {
     assert!(mismatches.is_empty(), "aurora goldens differ: {mismatches:?}; see the module doc to regenerate");
 }
 
-/// Settings > Screensaver with Aurora while disconnected and Dim while connected: every row visible.
+/// Settings > Screensaver with Aurora while disconnected and Dim while connected: every row visible
+/// on a 666 panel. On a 565 panel (the 240x240 board) the stored Aurora shows as Dim and Speed is hidden.
 fn settings_page(w: u32, h: u32) -> image::RgbImage {
     let mut app = App::new(w, h);
+    // 240 is the 565 board (caps say so); the 320 golden keeps the default (Aurora available) because a
+    // 666 caps call would leave key colour in this 565 framebuffer readback.
+    if w == 240 {
+        app.set_panel_art666(false);
+    }
     app.set_display_settings(DisplaySettings {
         mode: ScreensaverMode::Aurora,
         connected_mode: ScreensaverMode::Dim,

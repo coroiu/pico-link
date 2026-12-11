@@ -144,6 +144,11 @@ pub struct DisplaySettingsState {
     pub(in crate::app) current: DisplaySettings,
     pub(in crate::app) apply_pending: bool,
     pub(in crate::app) save_pending: bool,
+    /// Bead `pico-link-sube.19`: the panel is RGB565 (no 18-bit path), where
+    /// the aurora bands badly. Aurora is then not offered and a stored Aurora
+    /// is shown and run as Dim; `current` is never rewritten, so a backup
+    /// restored onto a 666 board keeps Aurora. Set from the panel caps.
+    pub(in crate::app) aurora_blocked: bool,
     /// The NOW PLAYING group (bead `pico-link-24wp.23`) rides this same
     /// mailbox because it already reaches Home and the Settings screen;
     /// it has its own save latch (its own flash record) and no apply latch
@@ -193,4 +198,16 @@ pub struct CushionPolicyState {
 pub struct AbrFloorState {
     pub(in crate::app) current: AbrFloor,
     pub(in crate::app) save_pending: bool,
+}
+
+impl DisplaySettingsState {
+    /// `current` as the user sees and the saver runs it: Aurora reads as Dim
+    /// on a panel that cannot do it (storage untouched).
+    pub(in crate::app) fn shown(&self) -> DisplaySettings {
+        if self.aurora_blocked {
+            self.current.without_aurora()
+        } else {
+            self.current
+        }
+    }
 }

@@ -936,6 +936,11 @@ pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::In
         idle.configure_modes(settings.mode, settings.connected_mode);
         idle.configure_saver(settings.saver_bright);
     }
+    // Every frame, after the latch: an Aurora on a 565 panel runs as Dim
+    // (`sube.19`). The stored setting is untouched; a caps change re-arms the latch.
+    if app.aurora_blocked() {
+        idle.configure_modes(idle.mode.aurora_as_dim(), idle.connected_mode.aurora_as_dim());
+    }
     let np = app.now_playing_settings();
     idle.configure_view(np.idle_view.delay(), np.bright.permille());
     // The Screensaver page's Brightness picker previews on the lit panel the

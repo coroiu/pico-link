@@ -587,3 +587,14 @@ either type is Aurora. New installs: Black on both (unchanged behaviour).
   `Event::DisplaySettingsLoaded.saver_scope` -> `saver_connected`. C migrates before the event, so Rust never sees a scope.
 - **debug-remote:** `SAVER <disconnected 1..3> <timeout_s> <bright 0|10..100> <connected 1..3> [speed 0..3]`.
 - **Root row value:** the type when both match, else "Mixed".
+
+## Addendum (bead sube.19): Aurora is unavailable on RGB565 panels
+
+The 565 path (Pimoroni + Waveshare 240x240) bands badly under the aurora, so Aurora is a 666-only
+type. Signal: the existing `pl_ui_set_panel_caps` / `App::set_panel_art666` (no ABI change); the
+settings mailbox carries `aurora_blocked = !art666`. On a 565 panel: the Disconnected/Connected
+pickers omit Aurora, the Speed row is hidden, the rows and the root summary show a stored Aurora as
+Dim, and `run::idle_frame` runs it as Dim every frame. Stored settings (`PL:S:0`/`PL:S:9`, backup)
+are never rewritten, so a backup restored onto a 666 board keeps Aurora. A caps change re-arms the
+apply latch. The emulator keeps Aurora available unless caps are set (art-preview `--art666` aside).
+The web companion has no Screensaver UI (only the backup codec), so nothing to mirror.
