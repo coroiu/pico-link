@@ -544,3 +544,7 @@ Risks:
 - A repeating core-0 block while streaming is new. It is small (5 ms vs 30 ms routine) but continuous; D3
   decides, and the fallback is a slower `AURORA_STEP`.
 - 16 px softness may read as "gradient" rather than "aurora". S7 judges on the Pimoroni panel.
+
+## 2.5 Slow structural variety (bead sube.14)
+
+`node_q8` modulates its own shape with eight slow LFOs (periods 43 s to 367 s, pairwise incommensurate, own start phases): meander amplitude 0.6x..1.7x, a cross-fade between two meander sets of different spatial frequency (a stretched frequency would add phase velocity and break the slew bound), edge height +-14/256, a third meander term faded 0..1, ray depth, hue span, and the glow: height (FALL_HI +-340 Q8 rows, 43 s), gain (0.84..1.03, 67 s) and a shimmer that grows with height above the edge (edge stays steady). Cost: ~15 more `sin` per node, ~44 nodes per step, est. +0.2 ms per step (not device-measured); flash +2976 B. `AURORA_MAX_STEP` rose from 8 to 24 of 255 per sweep: the steep edge turns a few node rows of motion into a large channel delta (measured worst 5851 of 6144 over 10 min). Goldens at t=0/10/60/300 s differ clearly; the 10 s one is close to t=0 by design.
