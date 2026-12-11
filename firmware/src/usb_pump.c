@@ -371,13 +371,29 @@ static inline bool pl_usb_mic_open_for_skip_count(void) {
 // Runs at PL_USB_PUMP_IRQ_PRIORITY (0xC0) as a claimed user IRQ, pended by
 // the 1ms timer callback below -- never invoked directly from the timer
 // itself, see usb_pump.h's module doc for why.
+#ifdef PL_NP_E0_TIMING
+static volatile uint32_t s_e0_runs;  // event-driven worker run took the mutex
+static volatile uint32_t s_e0_drops; // event-driven worker run dropped by mutex_try_enter
+void pl_usb_pump_e0_counts(uint32_t *runs_out, uint32_t *drops_out) {
+    *runs_out = s_e0_runs;
+    *drops_out = s_e0_drops;
+}
+#endif
+
 static void pl_usb_pump_worker_irq(void) {
     if (!s_tick_due) {
         if (mutex_try_enter(&pl_usb_mutex, NULL)) {
+#ifdef PL_NP_E0_TIMING
+            s_e0_runs++;
+#endif
             tud_task();
             pl_np_itf_usb_service();
             mutex_exit(&pl_usb_mutex);
-        } else if (pl_usb_mic_open_for_skip_count()) {
+        } else if (
+#ifdef PL_NP_E0_TIMING
+            (s_e0_drops++, false) ||
+#endif
+            pl_usb_mic_open_for_skip_count()) {
             // Bead pico-link-1q4u.11: THE prime suspect for late mic frames.
             // This run was pended by tud_event_hook_cb for a transfer
             // completion (counted only while the mic is open); dropping it defers the ISO IN re-arm to the next

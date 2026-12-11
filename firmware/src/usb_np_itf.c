@@ -97,6 +97,76 @@ static uint8_t s_reply[PL_NP_STATUS_LEN];
 // Bus reset, unmount or suspend. Also ends voice mode (bead 1q4u.10): the
 // call's audio has nowhere to go. Only records intent, so this context is
 // fine; the voice tick closes SCO and releases A2DP, and nothing restarts it.
+#ifdef PL_NP_E0_TIMING
+// Bead pico-link-yw8j.2 (E0): per-chunk EP0 timing, written only from the USB
+// IRQ (timer reads + stores, no logging), read at ART_END from the superloop.
+#define E0_MAX_CHUNKS 256u
+static uint16_t e0_sa[E0_MAX_CHUNKS];  // SETUP -> data-stage ACK, us (saturating)
+static uint16_t e0_gap[E0_MAX_CHUNKS]; // previous chunk ACK -> this chunk SETUP, us
+static uint16_t e0_runs[E0_MAX_CHUNKS]; // event-driven worker runs inside the data stage
+static volatile uint32_t e0_n_sa, e0_n_gap, e0_chunks, e0_bytes;
+static uint32_t e0_t_setup, e0_t_ack, e0_runs_setup, e0_drops0, e0_runs0;
+static bool e0_have_ack;
+
+static uint16_t e0_sat(uint32_t v) {
+    return v > 0xFFFFu ? 0xFFFFu : (uint16_t)v;
+}
+static void e0_reset(void) {
+    e0_n_sa = e0_n_gap = e0_chunks = e0_bytes = 0;
+    e0_have_ack = false;
+    pl_usb_pump_e0_counts(&e0_runs0, &e0_drops0);
+}
+static void e0_on_setup(void) {
+    uint32_t now = time_us_32();
+    uint32_t r, d;
+    pl_usb_pump_e0_counts(&r, &d);
+    if (e0_have_ack && e0_n_gap < E0_MAX_CHUNKS) {
+        e0_gap[e0_n_gap++] = e0_sat(now - e0_t_ack);
+    }
+    e0_t_setup = now;
+    e0_runs_setup = r;
+}
+static void e0_on_ack(uint16_t len) {
+    uint32_t now = time_us_32();
+    uint32_t r, d;
+    pl_usb_pump_e0_counts(&r, &d);
+    if (e0_n_sa < E0_MAX_CHUNKS) {
+        e0_sa[e0_n_sa] = e0_sat(now - e0_t_setup);
+        e0_runs[e0_n_sa] = e0_sat(r - e0_runs_setup);
+        e0_n_sa++;
+    }
+    e0_chunks++;
+    e0_bytes += len;
+    e0_t_ack = now;
+    e0_have_ack = true;
+}
+static void e0_sort(uint16_t *a, uint32_t n) {
+    for (uint32_t i = 1; i < n; i++) {
+        uint16_t v = a[i];
+        uint32_t j = i;
+        while (j > 0 && a[j - 1] > v) {
+            a[j] = a[j - 1];
+            j--;
+        }
+        a[j] = v;
+    }
+}
+static void e0_print(uint32_t total_ms) {
+    uint32_t n = e0_n_sa, ng = e0_n_gap, r, d;
+    pl_usb_pump_e0_counts(&r, &d);
+    e0_sort(e0_sa, n);
+    e0_sort(e0_gap, ng);
+    e0_sort(e0_runs, n);
+    pl_log("usb-np: e0 chunks=%lu bytes=%lu ms=%lu sa_us=%u/%u/%u gap_us=%u/%u/%u runs=%u/%u/%u"
+           " runs_total=%lu dropped=%lu (min/med/max)\r\n",
+           (unsigned long)e0_chunks, (unsigned long)e0_bytes, (unsigned long)total_ms,
+           n ? e0_sa[0] : 0, n ? e0_sa[n / 2] : 0, n ? e0_sa[n - 1] : 0,
+           ng ? e0_gap[0] : 0, ng ? e0_gap[ng / 2] : 0, ng ? e0_gap[ng - 1] : 0,
+           n ? e0_runs[0] : 0, n ? e0_runs[n / 2] : 0, n ? e0_runs[n - 1] : 0,
+           (unsigned long)(r - e0_runs0), (unsigned long)(d - e0_drops0));
+}
+#endif
+
 static void host_gone(void) {
     s_hold = false;
     s_link_lost = true;
@@ -190,6 +260,11 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             return false;
         }
 
+#ifdef PL_NP_E0_TIMING
+        if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+            e0_on_setup();
+        }
+#endif
         if (used >= PL_NP_RING_SLOTS) {
             // Bead pico-link-24wp.28: do not STALL (the helper abandons the
             // image on a stall); accept and arm the data stage later.
@@ -213,6 +288,11 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             s->kind = request->bRequest;
             s->len = request->wLength;
             s->idx = request->wValue;
+#ifdef PL_NP_E0_TIMING
+            if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+                e0_on_ack(request->wLength);
+            }
+#endif
             s_pending_valid = false;
             s_wr = s_wr + 1; // publish last: the superloop reads slot only after this
         }
@@ -305,6 +385,9 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
         s_rx_held0 = s_c_held;
         s_rx_stall0 = s_c_stall_full;
         s_c_hold_max_us = 0;
+#ifdef PL_NP_E0_TIMING
+        e0_reset();
+#endif
         pl_usb_pump_ep0_fast_stats(&s_rx_fast0, &s_rx_capped0);
         pl_log("usb-np: art open xfer=%u len=%lu buf=%u\r\n", (unsigned)a->xfer_id, (unsigned long)a->total_len,
                (unsigned)s_rx_idx);
@@ -332,6 +415,9 @@ static void apply_action(struct PlUi *ui, const PlNpAction *a, uint64_t now) {
                (unsigned)a->xfer_id, (unsigned long)a->hash, (unsigned)a->w, (unsigned)a->h, (unsigned)a->format,
                (unsigned long)a->total_len, (unsigned long)ms,
                (unsigned long)kbps, (int)ok);
+#ifdef PL_NP_E0_TIMING
+        e0_print(ms);
+#endif
         uint32_t fast, capped;
         pl_usb_pump_ep0_fast_stats(&fast, &capped);
         pl_log("usb-np: art xfer=%u held=%lu hold_max_us=%lu stall_full=%lu ep0_fast=%lu capped=%lu\r\n",

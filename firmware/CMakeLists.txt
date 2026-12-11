@@ -552,6 +552,17 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+# Bead pico-link-yw8j.2 (E0): debug-only per-chunk EP0 timing split for iface-7 art
+# chunks (SETUP->ACK, ACK->next SETUP, worker runs, dropped worker runs), one
+# "usb-np: e0 ..." line at ART_END. Default OFF; OFF builds are byte-identical.
+option(PL_NP_E0_TIMING "Debug: per-chunk EP0 art timing summary at ART_END (needs PL_DEBUG_REMOTE; pico-link-yw8j.2)" OFF)
+if(PL_NP_E0_TIMING)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_NP_E0_TIMING=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_NP_E0_TIMING=1)
+endif()
+
 # Bead pico-link-6cd0.7: silences ALL BTstack log_info, keeping ENABLE_LOG_ERROR.
 # OFF by default. The hfp_ag.c flood that motivated it is now handled per file
 # on the custom board (pico-link-1q4u.12, below).
