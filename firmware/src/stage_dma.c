@@ -9,6 +9,13 @@
 
 #include "usb_pump.h" // pl_log
 
+#ifdef PL_STAGE_PROFILE
+// Bead pico-link-u4vc.7: DWT cycle counter on for the Rust-side prefetch brackets.
+#define PL_DEMCR (*(volatile uint32_t *)0xE000EDFCu)
+#define PL_DWT_CTRL (*(volatile uint32_t *)0xE0001000u)
+extern void pl_stage_dma_prof(uint32_t *out, bool reset);
+#endif
+
 // Rust (ui-ffi).
 extern bool pl_stage_dma_install(void (*start)(uint8_t *, const uint8_t *, size_t), bool (*busy)(void));
 extern void pl_stage_dma_set_enabled(bool on);
@@ -30,6 +37,10 @@ bool pl_stage_dma_init(void) {
     if (s_ch >= 0) {
         return true;
     }
+#ifdef PL_STAGE_PROFILE
+    PL_DEMCR |= (1u << 24); // TRCENA
+    PL_DWT_CTRL |= 1u;      // CYCCNTENA
+#endif
     const int ch = dma_claim_unused_channel(false); // false: no panic, a miss just means plain copies
     if (ch < 0) {
         pl_log("stage_dma: no free DMA channel, art rows use plain copies\r\n");
@@ -76,5 +87,15 @@ bool pl_stage_dma_command(const char *arg) {
     uint32_t h = 0, m = 0;
     const bool on = pl_stage_dma_stats(&h, &m);
     pl_log("stage_dma: ch=%d live=%d hits=%lu misses=%lu\r\n", s_ch, (int)on, (unsigned long)h, (unsigned long)m);
+#ifdef PL_STAGE_PROFILE
+    {
+        // Counters of the frame in flight / last frame (restarted at each frame start), in core cycles.
+        uint32_t p[9];
+        pl_stage_dma_prof(p, false);
+        pl_log("stage_dma: sdp=%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu (n/fetch/wait/spins/wmax/kick/miss/gap/blocked)\r\n",
+               (unsigned long)p[0], (unsigned long)p[1], (unsigned long)p[2], (unsigned long)p[3], (unsigned long)p[4],
+               (unsigned long)p[5], (unsigned long)p[6], (unsigned long)p[7], (unsigned long)p[8]);
+    }
+#endif
     return true;
 }

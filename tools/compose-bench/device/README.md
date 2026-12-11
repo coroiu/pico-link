@@ -96,3 +96,29 @@ Clock: Cortex-M33 DWT CYCCNT (1 tick = 1 core cycle; `stg: up dwt=ok` confirms i
    and leaves the last art up. It claims iface 7, not iface 3, so it may run alongside the
    console reader; it may NOT run alongside anything else that claims iface 7
    (pico-link-helper, `np_send.py`), which fails with `EACCES`.
+
+## Production prefetch counters + output CRC (bead pico-link-u4vc.7, debug-only)
+
+Why does the production art-row DMA prefetch (`STAGEDMA 1`) save 0.8 ms on Cover while the probe
+predicted 8.5 ms? Build (fresh dir, both knobs for the identity run):
+`-DPICO_BOARD=<board> -DPL_DEBUG_REMOTE=ON -DPL_STAGE_PROFILE=ON [-DPL_BLIT_CRC=ON]`
+(default OFF; OFF `.bin` byte-identical to main; own Rust dir; excludes core-1 compose, where
+the engine is compiled out and `sdp` stays 0). Use `PL_STAGE_PROFILE` alone for TIMING (no CRC
+cost in compose) and add `PL_BLIT_CRC=ON` only for the identity run (the CRC adds time).
+
+Drive: static Cover scene, `RBENCH` on, `STAGEDMA 0` then `STAGEDMA 1` (a few seconds each).
+
+**rb: trailing fields** (existing fields untouched; both appended last):
+`sdp=n/fetch/wait/spins/wmax/kick/miss/gap/blocked` -- all per frame, cycles = core cycles
+(divide by the sysclk in MHz for us; 150 on stock), restarted at each frame start:
+- `n`: fetch calls that returned a row (hits + misses; expect ~240 on a Cover frame with `STAGEDMA 1`, 0 with 0).
+- `fetch`: cycles inside whole `Engine::fetch` (staging cost of the frame, incl. wait and kick). OFF: n=0.
+- `wait`: cycles blocked in `wait_idle`; `spins`: busy polls; `wmax`: worst single wait; `blocked`: fetches that found the DMA still running on arrival.
+- `kick`: cycles in the DMA start call; `miss`: cycles in the plain copy on cache misses (first row).
+- `gap`: cycles from the previous kick returning to the next fetch entering = the compute window the DMA hides behind (~hits).
+- `crc=%08x` (`PL_BLIT_CRC` only): CRC-32 of the strips as sent, folded per frame. Identical scene, `STAGEDMA 0` vs `1` must give the same crc on every frame; a mismatch = prefetch is not byte-identical.
+
+**Reading it** (per row = value / n): `wait/n` ~36us (5400 cyc) => DMA is slow in production
+(blocked ~= n, spins large); `wait/n` ~0 and `fetch/n` ~3us => compute inflated by contention
+(compare `gap/n` ON vs OFF; OFF has no gap). `fetch` ON minus the OFF copy cost is the real saving.
+`STAGEDMA ?` also prints the same `sdp=` totals for the frame in flight (last frame once idle).

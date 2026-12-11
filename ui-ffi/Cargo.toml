@@ -33,6 +33,8 @@ pico-link-core = { path = "../core", features = ["compose-src", "chase"] }
 art-profile = ["pico-link-core/art-profile"]
 # Debug-only in-situ PSRAM staging probe (bead pico-link-u4vc.2); firmware PL_STAGING_PROBE.
 staging-probe = ["pico-link-core/staging-probe"]
+# Debug-only prefetch counters (bead pico-link-u4vc.7); firmware PL_STAGE_PROFILE.
+stage-profile = ["pico-link-core/stage-profile"]
 core1-compose = ["pico-link-core/sram-compose"]
 # PL_CHASE (firmware/CMakeLists.txt, needs PL_CORE1_COMPOSE): pl_ui_render_chase.
 chase = ["core1-compose", "pico-link-core/chase"]
