@@ -26,7 +26,7 @@ use embedded_graphics::pixelcolor::Rgb565;
 
 use super::art_field::ArtField;
 use super::spline_field::{advance, advance_step, SplineField};
-use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, staged, ArtLayer, ArtPixels, DITHER, DITHER_SIDE, ROW_SCRATCH};
+use super::art_layer::{dither_row, expand666, for_each_rgb8, quantise11, rows666, staged, staged_rows, ArtLayer, ArtPixels, DITHER, DITHER_SIDE, ROW_SCRATCH};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
 
@@ -803,7 +803,7 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
                         }
                     }
                     ArtPixels::Rgb888(px) => {
-                        let line = staged(&px[3 * at..3 * (at + side)], &mut s8);
+                        let line = staged_rows(px, 3 * at, 3 * side, 3 * w, &mut s8);
                         for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
                             for p in line[3 * x0..3 * x1].chunks_exact(3) {
                                 sum[0] += u32::from(p[0]);

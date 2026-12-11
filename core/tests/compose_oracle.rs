@@ -32,9 +32,28 @@ fn both(app: &pico_link_core::App, view: Option<pico_link_core::render::idle_vie
     (live, reference)
 }
 
+/// The same sweep twice: the plain staging copy, then with a (synchronous, fake) DMA prefetch
+/// installed -- bead `pico-link-u4vc.3`. Staging is data-neutral, so the goldens hold for both.
+/// One test on purpose: the prefetch engine is a process-wide static.
 #[test]
 fn every_scene_composes_byte_identically_to_the_reference() {
     let update = std::env::var_os("UPDATE_GOLDENS").is_some();
+    sweep(update);
+    extern "C" fn start(d: *mut u8, s: *const u8, n: usize) {
+        // SAFETY: the engine passes disjoint, valid, in-bounds ranges.
+        unsafe { core::ptr::copy_nonoverlapping(s, d, n) };
+    }
+    extern "C" fn busy() -> bool {
+        false
+    }
+    assert!(pico_link_core::render::stage_dma::install(start, busy), "capability compiled in");
+    let before = pico_link_core::render::stage_dma::stats();
+    sweep(false);
+    let after = pico_link_core::render::stage_dma::stats();
+    assert!(after.0 > before.0, "the prefetch never hit: {before:?} -> {after:?}");
+}
+
+fn sweep(update: bool) {
     let mut lines = Vec::new();
     let mut composed = 0;
     for (w, h) in PANELS {

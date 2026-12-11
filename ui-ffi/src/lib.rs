@@ -1215,6 +1215,8 @@ pub struct PlRenderOut {
 /// copied out (e.g. into a DMA source) before making that next call.
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
+    // Art may have been rewritten in place since the last compose: drop any prefetched row.
+    pico_link_core::render::stage_dma::invalidate();
     if out.is_null() {
         return;
     }
@@ -5096,6 +5098,8 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
         Some(end) if end <= dest_cap => {}
         _ => return NpError::BadLen.code(),
     }
+    // The art buffer is written in place below: drop any prefetched row.
+    pico_link_core::render::stage_dma::invalidate();
     // SAFETY: caller contract: `data` has `len` readable bytes.
     let src = unsafe { core::slice::from_raw_parts(data, len) };
     // Hashed as it streams in (bead ytto): no extra buffer, order independent.
@@ -5122,6 +5126,7 @@ pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *co
 /// together until then, bead cd5x), [`pl_ui_np_set_art_wanted`] change).
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize, format: u8) -> bool {
+    pico_link_core::render::stage_dma::invalidate();
     if ui.is_null() {
         return false;
     }
@@ -5736,6 +5741,42 @@ pub extern "C" fn pl_stgprobe_install(
     if let Some(f) = fallback_clock {
         pico_link_core::stageprobe::set_clock(f);
     }
+}
+
+/// Installs the art-row prefetch DMA hooks (bead `pico-link-u4vc.3`; see
+/// `core/src/render/stage_dma.rs`). `start(dst, src, bytes)` begins a 32-bit copy, all three
+/// 4-byte aligned; `busy()` says whether it still runs. Returns false, hooks unused, when this
+/// build does not compile the capability (core-1 compose, staging probe): the caller may then
+/// release its channel.
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_install(start: extern "C" fn(*mut u8, *const u8, usize), busy: extern "C" fn() -> bool) -> bool {
+    pico_link_core::render::stage_dma::install(start, busy)
+}
+
+/// Runtime switch for A/B measurement (debug); also drops any prefetched row.
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_set_enabled(on: bool) {
+    pico_link_core::render::stage_dma::set_enabled(on);
+}
+
+/// Hit/miss counters since boot; returns true while hooks are installed and enabled.
+///
+/// # Safety
+///
+/// `hits`/`misses` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_stage_dma_stats(hits: *mut u32, misses: *mut u32) -> bool {
+    let (h, m, on) = pico_link_core::render::stage_dma::stats();
+    // SAFETY: caller contract.
+    unsafe {
+        if !hits.is_null() {
+            *hits = h;
+        }
+        if !misses.is_null() {
+            *misses = m;
+        }
+    }
+    on
 }
 
 /// Sets the probe mode: negative = off, else `mode` (0 baseline, 1 aligned scratch, 2 aligned +

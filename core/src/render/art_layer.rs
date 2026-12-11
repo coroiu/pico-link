@@ -85,6 +85,24 @@ pub(super) fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T]
     }
 }
 
+/// Row `[at, at + n)` of the Rgb888 art `px` for a compose loop that walks the
+/// rows in order: the DMA-prefetched copy when the firmware provides one
+/// ([`super::stage_dma`]; the row after it is `stride` bytes on), else [`staged`]. Same bytes either way.
+#[inline]
+pub(super) fn staged_rows<'a>(px: &'a [u8], at: usize, n: usize, stride: usize, scratch: &'a mut [u8]) -> &'a [u8] {
+    #[cfg(feature = "staging-probe")]
+    {
+        // The probe's keys-row accounting sees only the `staged` path (the engine is compiled out).
+        let _ = stride;
+        return staged(&px[at..at + n], scratch);
+    }
+    #[cfg(not(feature = "staging-probe"))]
+    match super::stage_dma::fetch(px, 0, at, n, stride) {
+        Some(line) => line,
+        None => staged(&px[at..at + n], scratch),
+    }
+}
+
 /// Side of the square, tiling dither threshold matrix.
 pub(super) const DITHER_SIDE: usize = 8;
 
@@ -587,7 +605,7 @@ impl<'a> ArtLayer<'a> {
             }
             ArtPixels::Rgb888(px) => {
                 let mut scratch = [0u8; 3 * ROW_SCRATCH];
-                let line = staged(&px[3 * art_at..3 * (art_at + aw)], &mut scratch);
+                let line = staged_rows(px, 3 * art_at, 3 * aw, 3 * aw, &mut scratch);
                 if full {
                     for (i, ((&u, o), s)) in cols.iter().zip(dst.chunks_exact_mut(3)).zip(line.chunks_exact(3)).enumerate() {
                         if u == ART_KEY {

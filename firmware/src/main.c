@@ -60,6 +60,7 @@
 // one-directional (main.c -> fault.c -> {a2dp,usb_audio,pcm_ring}).
 #include "fault.h"
 #include "flash_clk.h"
+#include "stage_dma.h"
 // Bead pico-link-ycm2.7.1.1: independent host-clock-offset reference --
 // see host_clock_ref.h's module doc.
 #include "host_clock_ref.h"
@@ -664,6 +665,10 @@ int main(void) {
     bool art666_on = PL_BOARD_LCD_ART666;
     pl_ui_set_panel_caps(ui, art666_on ? PL_PANEL_CAP_ART666 : 0u);
     pl_log("ui: panel art666=%d\r\n", (int)art666_on);
+    if (art666_on) {
+        // Bead pico-link-u4vc.3: prefetch the next art row by DMA (Rgb888 666 path only).
+        (void)pl_stage_dma_init();
+    }
     // No joystick means no Left/Right: core edits value rows with the knob.
     pl_ui_set_input_caps(ui, PL_BOARD_HAS_DPAD ? 0u : PL_INPUT_CAP_KNOB_ONLY);
 
