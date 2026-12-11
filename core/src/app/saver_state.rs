@@ -42,11 +42,14 @@ pub(super) struct SaverState {
     last_us: u64,
     /// Steps taken since entry.
     step: u32,
+    /// The field clock where the last aurora stopped (already speed-scaled),
+    /// so the next one resumes there. RAM only; `None` until the first stop.
+    resume_us: Option<u64>,
 }
 
 impl SaverState {
     pub(super) const fn new() -> Self {
-        Self { active: false, entered: false, field_us: 0, last_us: 0, step: 0 }
+        Self { active: false, entered: false, field_us: 0, last_us: 0, step: 0, resume_us: None }
     }
 
     pub(super) const fn active(&self) -> bool {
@@ -69,6 +72,21 @@ fn advance_field_us(field_us: u64, dt_us: u64, speed: SaverSpeed) -> u64 {
 /// time, as the phase arithmetic in `aurora` does).
 fn field_t_ms(field_us: u64) -> u32 {
     (field_us / 1000) as u32
+}
+
+/// The first aurora after boot starts at a pseudo-random field-clock offset
+/// below one hour (well under the `u32` ms wrap), derived from `seed`.
+/// Seed `0` means "no offset" (goldens, tests).
+fn first_offset_us(seed: u64) -> u64 {
+    if seed == 0 {
+        return 0;
+    }
+    // splitmix64 finaliser.
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % 3_600_000) * 1000
 }
 
 /// Node rows are visited in a fixed permutation (stride 7 mod rows, so no
@@ -103,8 +121,18 @@ impl App {
     /// entry frame; leaving drops it and forces the navigator's full repaint
     /// (the framebuffer holds only keys, whatever the face that follows).
     pub fn set_saver(&mut self, active: bool) {
+        self.set_saver_seeded(active, 0);
+    }
+
+    /// [`Self::set_saver`] with the entropy for the first start after boot
+    /// (the platform clock in production, a literal in tests; `0` = start at
+    /// field time 0). Later starts resume where the last aurora stopped.
+    pub fn set_saver_seeded(&mut self, active: bool, seed: u64) {
         if active == self.saver.active() {
             return;
+        }
+        if self.saver.active {
+            self.saver.resume_us = Some(self.saver.field_us);
         }
         self.saver.active = active;
         self.saver.forget_frame();
@@ -114,13 +142,14 @@ impl App {
         if active {
             let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
             let key = [w, h].into_iter().fold(PaintKey::of(SEED_AURORA), |k, v| k.fold(u64::from(v)));
+            let start_us = self.saver.resume_us.unwrap_or_else(|| first_offset_us(seed));
             let mut field = SplineField::blank(w, h, key, HOUSE_ACCENT);
             let (_, rows) = field.grid();
             for k in 0..rows {
-                fill_row(&mut field, k, 0, h / 16 + 1);
+                fill_row(&mut field, k, field_t_ms(start_us), h / 16 + 1);
             }
             self.backdrop.set_current(Backdrop::spline(field));
-            self.saver.field_us = 0;
+            self.saver.field_us = start_us;
             self.saver.last_us = self.now_us;
             self.saver.step = 0;
         } else {
@@ -209,6 +238,15 @@ mod speed_tests {
     use crate::render::aurora::{node_q8, AURORA_MAX_STEP, AURORA_STEP_MS, SWEEP_MS};
 
     const STEP_US: u64 = AURORA_STEP_MS as u64 * 1000;
+
+    #[test]
+    fn first_offset_is_seeded_and_under_an_hour() {
+        assert_eq!(first_offset_us(0), 0);
+        let offs: alloc::vec::Vec<u64> = (1..50).map(first_offset_us).collect();
+        assert!(offs.iter().all(|&o| o < 3_600_000_000));
+        assert!(offs.windows(2).all(|w| w[0] != w[1]));
+        assert_eq!(first_offset_us(7), first_offset_us(7));
+    }
 
     #[test]
     fn the_field_clock_runs_at_the_multiplier() {
