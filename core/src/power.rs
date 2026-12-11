@@ -428,9 +428,10 @@ impl SaverBright {
     }
 }
 
-/// How fast the aurora moves: a multiplier on the field clock only (the band
-/// cadence, [`AURORA_STEP_MS`](crate::render::aurora::AURORA_STEP_MS), is
-/// unchanged, so every speed costs the same per frame). `Slow` is the
+/// How fast the aurora moves: a multiplier on the field clock plus a band
+/// cadence that follows it ([`Self::step_ms`]: 100/100/50/33 ms, so the clock
+/// advance per step stays constant and Fast/Faster do not step visibly; the
+/// cost is blit duty). `Slow` is the
 /// original tuning. Wire: `0` = Normal so an absent / zeroed field reads as
 /// the default; see [`Self::to_wire`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -471,7 +472,7 @@ impl SaverSpeed {
         }
     }
 
-    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 6x (8x showed band seams).
+    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 6x. 8x needs a 25 ms step, below the 16 ms loop's 2-tick floor (it would run 32 ms and advance 256 ms of field per step, over Normal's 200).
     #[must_use]
     pub const fn multiplier(self) -> u32 {
         match self {
@@ -480,6 +481,25 @@ impl SaverSpeed {
             Self::Fast => 4,
             Self::Faster => 6,
         }
+    }
+
+    /// Band refresh interval in ms: `200 / multiplier`, floored at the Slow
+    /// 100 ms and at 33 ms (the firmware loop ticks every 16 ms). The field
+    /// clock advance per step stays ~Normal's (`step_ms * multiplier` ~ 200),
+    /// so per-sweep slew is Normal's at every speed >= Normal.
+    #[must_use]
+    pub const fn step_ms(self) -> u32 {
+        match self {
+            Self::Slow | Self::Normal => 100,
+            Self::Fast => 50,
+            Self::Faster => 33,
+        }
+    }
+
+    /// Wall time of one sweep (16 band steps) at this speed.
+    #[must_use]
+    pub const fn sweep_ms(self) -> u32 {
+        16 * self.step_ms()
     }
 
     #[must_use]
@@ -1005,6 +1025,12 @@ mod tests {
         assert_eq!(SaverSpeed::from_wire(77), SaverSpeed::Normal);
         let m: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.multiplier()).collect();
         assert_eq!(m, [1, 2, 4, 6]);
+        let st: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.step_ms()).collect();
+        assert_eq!(st, [100, 100, 50, 33]);
+        for sp in [SaverSpeed::Normal, SaverSpeed::Fast, SaverSpeed::Faster] {
+            let adv = sp.step_ms() * sp.multiplier();
+            assert!((196..=200).contains(&adv), "{sp:?} advances {adv} ms of field per step");
+        }
         assert_eq!(DisplaySettings::default().saver_speed, SaverSpeed::Normal);
     }
 
