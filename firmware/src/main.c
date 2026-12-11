@@ -176,6 +176,9 @@ static uint32_t s_m_crc, s_m_ref_crc, s_m_wake_us;
 static uint32_t s_a_jobs, s_a_mism, s_a_first_mism_y;
 #endif
 static bool s_m_bench_frame; // true only while an RBENCH frame is being rendered
+#ifdef PL_STAGING_PROBE
+#include "stgprobe.h"
+#endif
 #ifdef PL_ART_PROFILE
 // Bead pico-link-0f36: sub-phase timers inside core (see core/src/prof.rs).
 extern void pl_prof_install(uint32_t (*clock_us)(void));
@@ -1216,6 +1219,9 @@ int main(void) {
             s_m_crc = 0;
             s_m_ref_crc = 0;
 #endif
+#ifdef PL_STAGING_PROBE
+            pl_stgprobe_frame_begin();
+#endif
 #endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
@@ -1323,6 +1329,9 @@ int main(void) {
                 last_blit_us = time_us_64();
             }
             blit_end_us = time_us_64();
+#if defined(PL_DEBUG_REMOTE) && defined(PL_STAGING_PROBE)
+            pl_stgprobe_frame_end();
+#endif
             // Bead pico-link-p1r: the pico-link-3uq blit-split candidate --
             // measured here as one blocking call, matching pico-link-14l's
             // 38.6ms figure (full-frame baseline; pico-link-7h5.8 makes
