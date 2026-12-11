@@ -221,7 +221,7 @@ pub enum ScreensaverMode {
     /// Dim the backlight to [`DIM_BACKLIGHT_PERMILLE`], keeping content
     /// visible.
     Dim,
-    /// The animated aurora ground (where [`SaverScope`] allows).
+    /// The animated aurora ground.
     Aurora,
 }
 
@@ -419,57 +419,6 @@ impl SaverBright {
     }
 }
 
-/// Where the aurora shows (Type = Aurora only); outside it the screen is Black.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SaverScope {
-    #[default]
-    Always,
-    NoHeadphones,
-    Connected,
-}
-
-impl SaverScope {
-    pub const ALL: [Self; 3] = [Self::Always, Self::NoHeadphones, Self::Connected];
-
-    #[must_use]
-    pub const fn to_wire(self) -> u8 {
-        match self {
-            Self::Always => 0,
-            Self::NoHeadphones => 1,
-            Self::Connected => 2,
-        }
-    }
-
-    /// Unknown values -> [`Self::Always`].
-    #[must_use]
-    pub const fn from_wire(value: u8) -> Self {
-        match value {
-            1 => Self::NoHeadphones,
-            2 => Self::Connected,
-            _ => Self::Always,
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Always => "Always",
-            Self::NoHeadphones => "Disconnected",
-            Self::Connected => "Connected",
-        }
-    }
-
-    /// Whether the aurora shows given the A2DP link state.
-    #[must_use]
-    pub const fn allows(self, headphones_connected: bool) -> bool {
-        match self {
-            Self::Always => true,
-            Self::NoHeadphones => !headphones_connected,
-            Self::Connected => headphones_connected,
-        }
-    }
-}
-
 /// How fast the aurora moves: a multiplier on the field clock only (the band
 /// cadence, [`AURORA_STEP_MS`](crate::render::aurora::AURORA_STEP_MS), is
 /// unchanged, so every speed costs the same per frame). `Slow` is the
@@ -539,10 +488,14 @@ impl SaverSpeed {
 /// crossed with [`ScreensaverTimeout`] (when). Replaces `IdlePowerSetting`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DisplaySettings {
+    /// The saver type while the headphones are NOT connected ("Disconnected"
+    /// in Settings). This is the byte `PL:S:0` stores, so a reader that
+    /// predates per-link-state types still sees a valid single type.
     pub mode: ScreensaverMode,
+    /// The saver type while the headphones ARE connected ("Connected").
+    pub connected_mode: ScreensaverMode,
     pub timeout: ScreensaverTimeout,
     pub saver_bright: SaverBright,
-    pub saver_scope: SaverScope,
     pub saver_speed: SaverSpeed,
 }
 
@@ -557,36 +510,86 @@ impl DisplaySettings {
     /// ever saved the old setting keeps its old effective behavior.
     pub const LEGACY_STORAGE_KEY: &'static str = "idle_pwr";
 
+    /// The saver type for the given A2DP link state.
+    #[must_use]
+    pub const fn mode_for(self, headphones_connected: bool) -> ScreensaverMode {
+        if headphones_connected {
+            self.connected_mode
+        } else {
+            self.mode
+        }
+    }
+
+    /// Both link states set to `mode` (what every setting did before the two
+    /// rows existed).
+    #[must_use]
+    pub const fn with_mode(mut self, mode: ScreensaverMode) -> Self {
+        self.mode = mode;
+        self.connected_mode = mode;
+        self
+    }
+
+    /// `(disconnected type wire, timeout_s)`: the `PL:S:0` pair.
     #[must_use]
     pub const fn to_wire(self) -> (u8, u16) {
         (self.mode.to_wire(), self.timeout.as_secs() as u16)
     }
 
-    /// The `[saver_bright, saver_scope, saver_speed]` wire triple.
+    /// The `[saver_bright, connected type, saver_speed]` wire triple (the
+    /// connected type is [`ScreensaverMode::to_wire`], `1..=3`).
     #[must_use]
     pub const fn extras_to_wire(self) -> [u8; 3] {
-        [self.saver_bright.to_wire(), self.saver_scope.to_wire(), self.saver_speed.to_wire()]
+        [self.saver_bright.to_wire(), self.connected_mode.to_wire(), self.saver_speed.to_wire()]
     }
 
-    /// Replaces the three extras from their wire bytes (each falls back alone).
+    /// Replaces the three extras from their wire bytes (each falls back alone;
+    /// an unknown connected type reads as Black).
     #[must_use]
-    pub const fn with_extras(mut self, bright: u8, scope: u8, speed: u8) -> Self {
+    pub const fn with_extras(mut self, bright: u8, connected: u8, speed: u8) -> Self {
         self.saver_bright = SaverBright::from_wire(bright);
-        self.saver_scope = SaverScope::from_wire(scope);
+        self.connected_mode = ScreensaverMode::from_wire(connected);
         self.saver_speed = SaverSpeed::from_wire(speed);
         self
     }
 
+    /// Migrates a pre-per-link-state `(type, scope)` pair, returning
+    /// `(disconnected, connected)`. `scope` is the old `Show aurora` wire: 0
+    /// Always, 1 Disconnected only, 2 Connected only (unknown reads as Always).
+    /// The scope only ever applied to Aurora, so other types keep both link
+    /// states; an Aurora outside its scope becomes Dim (it used to be Black,
+    /// which was the bug this replaces).
+    #[must_use]
+    pub const fn migrate_scope(mode: ScreensaverMode, scope: u8) -> (ScreensaverMode, ScreensaverMode) {
+        if !matches!(mode, ScreensaverMode::Aurora) {
+            return (mode, mode);
+        }
+        let disconnected = if scope == 2 { ScreensaverMode::Dim } else { ScreensaverMode::Aurora };
+        let connected = if scope == 1 { ScreensaverMode::Dim } else { ScreensaverMode::Aurora };
+        (disconnected, connected)
+    }
+
+    /// Replaces both types from an old `(type, scope)` pair, taking the
+    /// current `mode` as the old type; see [`Self::migrate_scope`].
+    #[must_use]
+    pub const fn with_migrated_scope(mut self, scope: u8) -> Self {
+        let (d, c) = Self::migrate_scope(self.mode, scope);
+        self.mode = d;
+        self.connected_mode = c;
+        self
+    }
+
     /// Builds a `DisplaySettings` from wire values, each field falling back
-    /// to its own default independently of the other. The extras take their
-    /// defaults (Auto / Always / Normal); see [`Self::with_extras`].
+    /// to its own default independently of the other. Both link states take
+    /// `mode`; the extras take their defaults (Auto / Normal); see
+    /// [`Self::with_extras`].
     #[must_use]
     pub const fn from_wire(mode: u8, timeout_s: u16) -> Self {
+        let m = ScreensaverMode::from_wire(mode);
         Self {
-            mode: ScreensaverMode::from_wire(mode),
+            mode: m,
+            connected_mode: m,
             timeout: ScreensaverTimeout::from_secs(timeout_s),
             saver_bright: SaverBright::AUTO,
-            saver_scope: SaverScope::Always,
             saver_speed: SaverSpeed::Normal,
         }
     }
@@ -614,14 +617,18 @@ impl DisplaySettings {
     #[must_use]
     pub fn load<S: Storage>(storage: &S) -> Self {
         if let Some(bytes) = storage.get(Self::STORAGE_KEY) {
-            // 3 bytes (old), 5 (bright, scope) or 6 (+ speed); anything else is ignored.
+            // 3 bytes (old), 5 (bright, scope), 6 (+ speed: scope forms, migrated) or
+            // 7 (`[.., bright, connected, speed, 3]`, current); anything else is ignored.
             match bytes[..] {
                 [mode, lo, hi] => return Self::from_wire(mode, u16::from_le_bytes([lo, hi])),
                 [mode, lo, hi, bright, scope] => {
-                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope, 0);
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, 0, 0).with_migrated_scope(scope);
                 }
                 [mode, lo, hi, bright, scope, speed] => {
-                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, scope, speed);
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, 0, speed).with_migrated_scope(scope);
+                }
+                [mode, lo, hi, bright, connected, speed, 3] => {
+                    return Self::from_wire(mode, u16::from_le_bytes([lo, hi])).with_extras(bright, connected, speed);
                 }
                 _ => {}
             }
@@ -633,7 +640,8 @@ impl DisplaySettings {
         }
     }
 
-    /// Persists the setting as 6 bytes (`[mode, secs_lo, secs_hi, bright, scope, speed]`) under
+    /// Persists the setting as 7 bytes (`[mode, secs_lo, secs_hi, bright, connected, speed, 3]`; the
+    /// trailing 3 is the format version, which tells it from the older scope forms) under
     /// [`Self::STORAGE_KEY`]. Never touches the legacy key.
     ///
     /// # Errors
@@ -641,8 +649,8 @@ impl DisplaySettings {
     /// Returns `S::Error` if the underlying `Storage::set` write fails.
     pub fn save<S: Storage>(&self, storage: &mut S) -> Result<(), S::Error> {
         let (mode, secs) = self.to_wire();
-        let [bright, scope, speed] = self.extras_to_wire();
-        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8, bright, scope, speed];
+        let [bright, connected, speed] = self.extras_to_wire();
+        let bytes: Vec<u8> = vec![mode, (secs & 0xFF) as u8, (secs >> 8) as u8, bright, connected, speed, 3];
         storage.set(Self::STORAGE_KEY, bytes)
     }
 }
@@ -749,7 +757,7 @@ mod tests {
     fn load_prefers_new_key_over_legacy() {
         let mut storage = StubStorage::default();
         storage.values.insert(DisplaySettings::LEGACY_STORAGE_KEY.into(), vec![0]);
-        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Sec30, ..DisplaySettings::default() };
+        let settings = DisplaySettings { timeout: ScreensaverTimeout::Sec30, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Dim);
         settings.save(&mut storage).unwrap();
         assert_eq!(DisplaySettings::load(&storage), settings);
     }
@@ -796,7 +804,7 @@ mod tests {
     fn wire_round_trip_of_every_timeout_option() {
         for t in ScreensaverTimeout::ALL {
             for m in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
-                let settings = DisplaySettings { mode: m, timeout: t, ..DisplaySettings::default() };
+                let settings = DisplaySettings { timeout: t, ..DisplaySettings::default() }.with_mode(m);
                 let (mode, secs) = settings.to_wire();
                 assert_eq!(DisplaySettings::from_wire(mode, secs), settings);
             }
@@ -806,7 +814,7 @@ mod tests {
     #[test]
     fn save_then_load_round_trips() {
         let mut storage = StubStorage::default();
-        let settings = DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() };
+        let settings = DisplaySettings { timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Dim);
         settings.save(&mut storage).unwrap();
         assert_eq!(DisplaySettings::load(&storage), settings);
     }
@@ -902,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn saver_bright_and_scope_wire() {
+    fn saver_bright_wire() {
         assert_eq!(SaverBright::from_wire(0), SaverBright::AUTO);
         for b in SaverBright::ALL {
             assert_eq!(SaverBright::from_wire(b.to_wire()), b);
@@ -913,37 +921,56 @@ mod tests {
         assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Dim), 10);
         assert_eq!(SaverBright::AUTO.resolve_percent(ScreensaverMode::Aurora), 30);
         assert_eq!(SaverBright::from_wire(70).resolve_percent(ScreensaverMode::Dim), 70);
-        for s in SaverScope::ALL {
-            assert_eq!(SaverScope::from_wire(s.to_wire()), s);
-        }
-        assert_eq!(SaverScope::from_wire(9), SaverScope::Always);
-        assert!(SaverScope::Always.allows(true) && SaverScope::Always.allows(false));
-        assert!(SaverScope::NoHeadphones.allows(false) && !SaverScope::NoHeadphones.allows(true));
-        assert!(SaverScope::Connected.allows(true) && !SaverScope::Connected.allows(false));
     }
 
     #[test]
-    fn storage_is_six_bytes_and_the_old_three_byte_form_still_loads_with_default_extras() {
-        let full = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(60), saver_scope: SaverScope::NoHeadphones, saver_speed: SaverSpeed::Fast };
+    fn storage_is_seven_bytes_and_the_older_forms_still_load_migrated() {
+        let full = DisplaySettings {
+            mode: ScreensaverMode::Aurora,
+            connected_mode: ScreensaverMode::Dim,
+            timeout: ScreensaverTimeout::Min30,
+            saver_bright: SaverBright::from_wire(60),
+            saver_speed: SaverSpeed::Fast,
+        };
         let mut storage = StubStorage::default();
         full.save(&mut storage).unwrap();
-        assert_eq!(storage.values[DisplaySettings::STORAGE_KEY], vec![3, 0x08, 0x07, 60, 1, 2]);
+        assert_eq!(storage.values[DisplaySettings::STORAGE_KEY], vec![3, 0x08, 0x07, 60, 2, 2, 3]);
         assert_eq!(DisplaySettings::load(&storage), full);
 
         storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![2, 120, 0]);
         assert_eq!(
             DisplaySettings::load(&storage),
-            DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min2, ..DisplaySettings::default() }
+            DisplaySettings { timeout: ScreensaverTimeout::Min2, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Dim)
         );
-        // Unknown extras fall back per field.
-        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 60, 0, 77, 9, 9]);
+        // Unknown extras fall back per field (an unknown connected type reads as Black).
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 60, 0, 77, 9, 9, 3]);
         let d = DisplaySettings::load(&storage);
-        assert_eq!((d.mode, d.timeout, d.saver_bright, d.saver_scope), (ScreensaverMode::Aurora, ScreensaverTimeout::Min1, SaverBright::AUTO, SaverScope::Always));
+        assert_eq!((d.mode, d.connected_mode, d.timeout, d.saver_bright), (ScreensaverMode::Aurora, ScreensaverMode::Off, ScreensaverTimeout::Min1, SaverBright::AUTO));
         assert_eq!(d.saver_speed, SaverSpeed::Normal);
-        // The 5-byte form (before Speed) still loads, with Speed = Normal.
+        // The 5- and 6-byte scope forms migrate: Aurora + Disconnected-only scope -> Aurora / Dim.
         storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 0x08, 0x07, 60, 1]);
         let d = DisplaySettings::load(&storage);
-        assert_eq!((d.saver_bright, d.saver_scope, d.saver_speed), (SaverBright::from_wire(60), SaverScope::NoHeadphones, SaverSpeed::Normal));
+        assert_eq!((d.mode, d.connected_mode, d.saver_bright, d.saver_speed), (ScreensaverMode::Aurora, ScreensaverMode::Dim, SaverBright::from_wire(60), SaverSpeed::Normal));
+        storage.values.insert(DisplaySettings::STORAGE_KEY.into(), vec![3, 0x08, 0x07, 60, 2, 3]);
+        let d = DisplaySettings::load(&storage);
+        assert_eq!((d.mode, d.connected_mode, d.saver_speed), (ScreensaverMode::Dim, ScreensaverMode::Aurora, SaverSpeed::Faster));
+    }
+
+    #[test]
+    fn scope_migration_table() {
+        use ScreensaverMode::{Aurora, Dim, Off};
+        let m = DisplaySettings::migrate_scope;
+        assert_eq!(m(Aurora, 0), (Aurora, Aurora));
+        assert_eq!(m(Aurora, 1), (Aurora, Dim), "Disconnected only: Connected falls back to Dim, not Black");
+        assert_eq!(m(Aurora, 2), (Dim, Aurora));
+        assert_eq!(m(Aurora, 9), (Aurora, Aurora), "unknown scope reads as Always");
+        for scope in 0..=2 {
+            assert_eq!(m(Off, scope), (Off, Off), "scope was inert for Black");
+            assert_eq!(m(Dim, scope), (Dim, Dim), "scope was inert for Dim");
+        }
+        assert_eq!(DisplaySettings::default().mode_for(true), Off);
+        let d = DisplaySettings { mode: Aurora, connected_mode: Dim, ..DisplaySettings::default() };
+        assert_eq!((d.mode_for(false), d.mode_for(true)), (Aurora, Dim));
     }
 
     #[test]

@@ -135,7 +135,7 @@ typedef struct __attribute__((packed)) {
     uint16_t crc16;
 } pl_persist_display_settings_record_t;
 
-// Bead pico-link-sube.9 (Aurora S5): PL:S:9 = [saver_bright, saver_scope],
+// Bead pico-link-sube.9 (Aurora S5): PL:S:9 = [saver_bright, saver_scope] (v1/v2),
 // the two screensaver extras PL:S:0 has no room for. Own version byte, same
 // independent-versioning discipline as every PL:S:<i>. Raw wire bytes core's
 // `SaverBright`/`SaverScope` define (0 = Auto / Always); stored, never parsed.
@@ -145,12 +145,23 @@ typedef struct __attribute__((packed)) {
 // wire: 0 = Normal, so absent is the default). Version 1 records (5 bytes,
 // no speed) are still READ, as speed 0, so a board that saved extras before
 // Speed existed keeps them; every write is version 2.
-#define PL_PERSIST_SAVER_EXTRAS_VERSION 2u
+//
+// Bead pico-link-sube.17: version 3 keeps the v2 layout but the byte that was
+// `saver_scope` is now `saver_connected`, the screensaver type (core's
+// ScreensaverMode wire, 1 Black / 2 Dim / 3 Aurora) used while the headphones
+// are CONNECTED; PL:S:0's mode byte is the type while DISCONNECTED (and stays
+// a valid single type for old readers). v1 and v2 records are still READ and
+// migrated from (type, scope) at load (pl_persist_migrate_scope); an absent
+// record migrates as scope 0 (connected = mode). Every write is version 3, and
+// the first display-settings write after a legacy/absent load always writes
+// it (the migration lives only in RAM until then).
+#define PL_PERSIST_SAVER_EXTRAS_VERSION 3u
+#define PL_PERSIST_SAVER_EXTRAS_VERSION_V2 2u
 #define PL_PERSIST_SAVER_EXTRAS_VERSION_V1 1u
 typedef struct __attribute__((packed)) {
     uint8_t version;
     uint8_t saver_bright;
-    uint8_t saver_scope;
+    uint8_t saver_connected; // v2: saver_scope
     uint8_t saver_speed;
     uint16_t crc16;
 } pl_persist_saver_extras_record_t;
@@ -601,12 +612,13 @@ static bool s_display_settings_loaded;
 static uint8_t s_display_settings_mode;
 static uint16_t s_display_settings_timeout_s;
 // Bead pico-link-sube.9: PL:S:9 extras (live mirror of what is on flash; 0,0 when absent).
-static bool s_saver_extras_stored; // a PL:S:9 record exists / was written
+static bool s_saver_extras_stored; // a VERSION-3 PL:S:9 record exists / was written
+static uint8_t s_saver_legacy_scope; // scope from a v1/v2 record (0 when absent); only used while !s_saver_extras_stored
 static uint8_t s_saver_bright;
-static uint8_t s_saver_scope;
+static uint8_t s_saver_connected;
 static uint8_t s_saver_speed;
 static uint8_t s_display_pending_bright;
-static uint8_t s_display_pending_scope;
+static uint8_t s_display_pending_connected;
 static uint8_t s_display_pending_speed;
 
 // Bead pico-link-8pp1.4 (S3): a FOURTH, independent staging slot -- the
@@ -823,7 +835,8 @@ void pl_persist_init(void) {
     {
         pl_persist_saver_extras_record_t rec;
         s_saver_extras_stored = false;
-        s_saver_bright = s_saver_scope = s_saver_speed = 0; // defaults unless a valid record loads
+        s_saver_legacy_scope = 0;
+        s_saver_bright = s_saver_connected = s_saver_speed = 0; // defaults unless a valid record loads
         int rec_len = s_tlv_impl->get_tag(
             &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS), (uint8_t *)&rec, sizeof(rec)
         );
@@ -832,29 +845,37 @@ void pl_persist_init(void) {
             pl_persist_saver_extras_record_v1_t v1;
             memcpy(&v1, &rec, sizeof(v1));
             if (v1.version != PL_PERSIST_SAVER_EXTRAS_VERSION_V1) {
-                pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Always/Normal\r\n", (unsigned)v1.version);
+                pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Normal\r\n", (unsigned)v1.version);
             } else if (pl_persist_crc16((const uint8_t *)&v1, offsetof(pl_persist_saver_extras_record_v1_t, crc16)) != v1.crc16) {
-                pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Always/Normal\r\n");
+                pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Normal\r\n");
             } else {
-                s_saver_extras_stored = true;
                 s_saver_bright = v1.saver_bright;
-                s_saver_scope = v1.saver_scope;
+                s_saver_legacy_scope = v1.saver_scope; // migrated at boot read
                 s_saver_speed = 0; // Normal
                 pl_log("persist: loaded saver extras v1 bright=%u scope=%u\r\n", (unsigned)v1.saver_bright, (unsigned)v1.saver_scope);
             }
         } else if (rec_len != (int)sizeof(rec)) {
-            pl_log("persist: no PL:S:9 saver-extras record -- using Auto/Always/Normal\r\n");
-        } else if (rec.version != PL_PERSIST_SAVER_EXTRAS_VERSION) {
-            pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Always/Normal\r\n", (unsigned)rec.version);
+            pl_log("persist: no PL:S:9 saver-extras record -- using Auto/Normal\r\n");
+        } else if (rec.version != PL_PERSIST_SAVER_EXTRAS_VERSION && rec.version != PL_PERSIST_SAVER_EXTRAS_VERSION_V2) {
+            pl_log("persist: PL:S:9 version mismatch (got %u) -- using Auto/Normal\r\n", (unsigned)rec.version);
         } else if (pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_saver_extras_record_t, crc16)) != rec.crc16) {
-            pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Always/Normal\r\n");
+            pl_log("persist: PL:S:9 CRC mismatch -- using Auto/Normal\r\n");
+        } else if (rec.version == PL_PERSIST_SAVER_EXTRAS_VERSION_V2) {
+            // v2: the third byte is the old scope; migrated at boot read.
+            s_saver_bright = rec.saver_bright;
+            s_saver_legacy_scope = rec.saver_connected;
+            s_saver_speed = rec.saver_speed;
+            pl_log(
+                "persist: loaded saver extras v2 bright=%u scope=%u speed=%u\r\n", (unsigned)rec.saver_bright, (unsigned)rec.saver_connected,
+                (unsigned)rec.saver_speed
+            );
         } else {
             s_saver_extras_stored = true;
             s_saver_bright = rec.saver_bright;
-            s_saver_scope = rec.saver_scope;
+            s_saver_connected = rec.saver_connected;
             s_saver_speed = rec.saver_speed;
             pl_log(
-                "persist: loaded saver extras bright=%u scope=%u speed=%u\r\n", (unsigned)rec.saver_bright, (unsigned)rec.saver_scope,
+                "persist: loaded saver extras bright=%u connected=%u speed=%u\r\n", (unsigned)rec.saver_bright, (unsigned)rec.saver_connected,
                 (unsigned)rec.saver_speed
             );
         }
@@ -2260,29 +2281,49 @@ void pl_persist_execute_pending_delete_preset_write(void) {
 }
 
 // Bead pico-link-qivj.5 (S11). See persist.h's doc comment.
+// Bead pico-link-sube.17: migrates an old (type, scope) pair to the type per
+// link state. `scope`: 0 Always, 1 Disconnected only, 2 Connected only, else
+// Always. Only Aurora was ever scoped; an Aurora outside its scope becomes Dim
+// (it used to be Black). Mirrors core's DisplaySettings::migrate_scope.
+void pl_persist_migrate_scope(uint8_t mode, uint8_t scope, uint8_t *disconnected, uint8_t *connected) {
+    enum { MODE_DIM = 2, MODE_AURORA = 3 };
+    if (mode != MODE_AURORA) {
+        *disconnected = mode;
+        *connected = mode;
+        return;
+    }
+    *disconnected = (scope == 2) ? MODE_DIM : MODE_AURORA;
+    *connected = (scope == 1) ? MODE_DIM : MODE_AURORA;
+}
+
 bool pl_persist_boot_display_settings(
-    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_scope, uint8_t *saver_speed
+    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_connected, uint8_t *saver_speed
 ) {
     if (!s_display_settings_loaded) {
         return false;
     }
-    *mode = s_display_settings_mode;
+    if (s_saver_extras_stored) {
+        *mode = s_display_settings_mode;
+        *saver_connected = s_saver_connected;
+    } else {
+        // Absent / v1 / v2 PL:S:9: derive both types from (PL:S:0 type, old scope).
+        pl_persist_migrate_scope(s_display_settings_mode, s_saver_legacy_scope, mode, saver_connected);
+    }
     *timeout_s = s_display_settings_timeout_s;
     *saver_bright = s_saver_bright; // 0 = Auto when PL:S:9 is absent
-    *saver_scope = s_saver_scope;   // 0 = Always when PL:S:9 is absent
     *saver_speed = s_saver_speed;   // 0 = Normal when PL:S:9 is absent (or v1)
     return true;
 }
 
 // Bead pico-link-qivj.5 (S11). See persist.h's doc comment.
 void pl_persist_request_display_settings(
-    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_scope, uint8_t saver_speed
+    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_connected, uint8_t saver_speed
 ) {
     uint32_t irq_state = save_and_disable_interrupts();
     s_display_pending_mode = mode;
     s_display_pending_timeout_s = timeout_s;
     s_display_pending_bright = saver_bright;
-    s_display_pending_scope = saver_scope;
+    s_display_pending_connected = saver_connected;
     s_display_pending_speed = saver_speed;
     s_display_pending = true;
     restore_interrupts(irq_state);
@@ -2301,13 +2342,13 @@ void pl_persist_execute_pending_display_settings_write(void) {
     uint8_t mode;
     uint16_t timeout_s;
     uint8_t saver_bright;
-    uint8_t saver_scope;
+    uint8_t saver_connected;
     uint8_t saver_speed;
     uint32_t irq_state = save_and_disable_interrupts();
     mode = s_display_pending_mode;
     timeout_s = s_display_pending_timeout_s;
     saver_bright = s_display_pending_bright;
-    saver_scope = s_display_pending_scope;
+    saver_connected = s_display_pending_connected;
     saver_speed = s_display_pending_speed;
     s_display_pending = false;
     restore_interrupts(irq_state);
@@ -2328,13 +2369,15 @@ void pl_persist_execute_pending_display_settings_write(void) {
     s_display_settings_mode = mode;
     s_display_settings_timeout_s = timeout_s;
     pl_log("persist: wrote display settings mode=%u timeout_s=%u\r\n", (unsigned)mode, (unsigned)timeout_s);
-    // PL:S:9: only when the triple changed. An absent record is (0, 0, 0), so a
-    // (0, 0, 0) request against an absent record writes nothing.
-    if (saver_bright != s_saver_bright || saver_scope != s_saver_scope || saver_speed != s_saver_speed) {
+    // PL:S:9 (version 3): when the triple changed, and ALWAYS while only a
+    // legacy / absent record is stored -- the boot-time scope migration lives
+    // in RAM until a v3 record pins it (else a reboot would re-migrate over a
+    // changed PL:S:0 type).
+    if (!s_saver_extras_stored || saver_bright != s_saver_bright || saver_connected != s_saver_connected || saver_speed != s_saver_speed) {
         pl_persist_saver_extras_record_t ex = {
             .version = PL_PERSIST_SAVER_EXTRAS_VERSION,
             .saver_bright = saver_bright,
-            .saver_scope = saver_scope,
+            .saver_connected = saver_connected,
             .saver_speed = saver_speed,
             .crc16 = 0,
         };
@@ -2344,10 +2387,10 @@ void pl_persist_execute_pending_display_settings_write(void) {
         );
         s_saver_extras_stored = true;
         s_saver_bright = saver_bright;
-        s_saver_scope = saver_scope;
+        s_saver_connected = saver_connected;
         s_saver_speed = saver_speed;
         pl_log(
-            "persist: wrote saver extras bright=%u scope=%u speed=%u\r\n", (unsigned)saver_bright, (unsigned)saver_scope,
+            "persist: wrote saver extras bright=%u connected=%u speed=%u\r\n", (unsigned)saver_bright, (unsigned)saver_connected,
             (unsigned)saver_speed
         );
     }

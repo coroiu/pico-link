@@ -12,7 +12,7 @@ use std::time::Duration;
 use emulator::platform::{FileStorage, HeadlessSurface, HttpInput, RecordingPowerControl, SharedHeadlessSurface};
 use pico_link_core::input::NavIntent;
 use pico_link_core::platform::{Clock, DisplayPower, Instant, Platform};
-use pico_link_core::power::{DisplaySettings, SaverBright, SaverScope, ScreensaverMode, ScreensaverTimeout};
+use pico_link_core::power::{DisplaySettings, SaverBright, ScreensaverMode, ScreensaverTimeout};
 use pico_link_core::run::Runner;
 use pico_link_core::{App, Event, LinkState};
 
@@ -65,7 +65,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(mode: ScreensaverMode, scope: SaverScope) -> Self {
+    fn new(disconnected: ScreensaverMode, connected: ScreensaverMode) -> Self {
         let queue = Arc::new(Mutex::new(VecDeque::new()));
         let display = SharedHeadlessSurface::new();
         let surface = display.handle();
@@ -79,7 +79,7 @@ impl Rig {
             power: RecordingPowerControl::new(),
         };
         let mut app = App::new(240, 240);
-        app.set_display_settings(DisplaySettings { mode, timeout: ScreensaverTimeout::Sec30, saver_bright: SaverBright::default(), saver_scope: scope, ..DisplaySettings::default() });
+        app.set_display_settings(DisplaySettings { mode: disconnected, connected_mode: connected, timeout: ScreensaverTimeout::Sec30, saver_bright: SaverBright::default(), ..DisplaySettings::default() });
         let runner = Runner::new(plat.clock.now(), Some(Duration::from_secs(30)), None);
         let mut rig = Self { plat, app, runner, queue, surface, now };
         rig.run_for(Duration::from_millis(500));
@@ -120,7 +120,7 @@ const T31: Duration = Duration::from_secs(31);
 
 #[test]
 fn idle_enters_the_aurora_after_the_timeout_and_it_animates() {
-    let mut r = Rig::new(ScreensaverMode::Aurora, SaverScope::Always);
+    let mut r = Rig::new(ScreensaverMode::Aurora, ScreensaverMode::Aurora);
     let home = r.shot();
     r.run_for(Duration::from_secs(28));
     assert!(!r.app.saver_active(), "not before the timeout");
@@ -137,7 +137,7 @@ fn idle_enters_the_aurora_after_the_timeout_and_it_animates() {
 
 #[test]
 fn wake_restores_home_with_no_aurora_rows_left() {
-    let mut r = Rig::new(ScreensaverMode::Aurora, SaverScope::Always);
+    let mut r = Rig::new(ScreensaverMode::Aurora, ScreensaverMode::Aurora);
     let home = r.shot();
     r.run_for(T31);
     assert!(r.app.saver_active());
@@ -149,27 +149,31 @@ fn wake_restores_home_with_no_aurora_rows_left() {
 }
 
 #[test]
-fn scope_follows_the_headphones_state_live() {
-    for (scope, aurora_when_connected) in [(SaverScope::Connected, true), (SaverScope::NoHeadphones, false)] {
-        let mut r = Rig::new(ScreensaverMode::Aurora, scope);
+fn the_type_follows_the_headphones_state_live() {
+    use ScreensaverMode::{Aurora, Dim, Off};
+    // (disconnected, connected): what the panel does in each link state, asleep.
+    for (disconnected, connected) in [(Aurora, Off), (Off, Aurora), (Aurora, Dim), (Dim, Aurora)] {
+        let mut r = Rig::new(disconnected, connected);
         r.run_for(T31);
-        // Disconnected now.
-        assert_eq!(r.app.saver_active(), !aurora_when_connected, "{scope:?} disconnected");
-        if !aurora_when_connected {
-            assert_eq!(r.power(), DisplayPower::Dim);
-        } else {
-            assert_eq!(r.power(), DisplayPower::Off, "out of scope is Black");
-        }
+        let check = |r: &Rig, ty: ScreensaverMode, ctx: &str| {
+            assert_eq!(r.app.saver_active(), ty == Aurora, "{disconnected:?}/{connected:?} {ctx}");
+            let want = match ty {
+                Off => DisplayPower::Off,
+                _ => DisplayPower::Dim,
+            };
+            assert_eq!(r.power(), want, "{disconnected:?}/{connected:?} {ctx}");
+        };
+        check(&r, disconnected, "disconnected");
         r.link(true);
-        assert_eq!(r.app.saver_active(), aurora_when_connected, "{scope:?} after connect");
+        check(&r, connected, "after connect");
         r.link(false);
-        assert_eq!(r.app.saver_active(), !aurora_when_connected, "{scope:?} after disconnect");
+        check(&r, disconnected, "after disconnect");
     }
 }
 
 #[test]
 fn black_and_dim_are_unchanged() {
-    let mut r = Rig::new(ScreensaverMode::Off, SaverScope::Always);
+    let mut r = Rig::new(ScreensaverMode::Off, ScreensaverMode::Off);
     r.run_for(T31);
     assert!(!r.app.saver_active());
     assert_eq!(r.power(), DisplayPower::Off);
@@ -177,7 +181,7 @@ fn black_and_dim_are_unchanged() {
     r.press();
     assert_eq!(r.power(), DisplayPower::On);
 
-    let mut r = Rig::new(ScreensaverMode::Dim, SaverScope::Always);
+    let mut r = Rig::new(ScreensaverMode::Dim, ScreensaverMode::Dim);
     let home = r.shot();
     r.run_for(T31);
     assert!(!r.app.saver_active());

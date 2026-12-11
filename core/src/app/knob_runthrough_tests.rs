@@ -177,7 +177,7 @@ fn every_reachable_screen_is_fully_operable_with_a_knob() {
     assert!(unreachable.is_empty(), "values a knob cannot change: {unreachable:?}");
     assert!(stepped_rows >= 10, "the crawl found only {stepped_rows} Left/Right rows; it is not reaching the editors");
     for title in [
-        "Meetings", "Imported", "Crossfeed", "Mic boost", "Band", "Name", "Effect", "Quality", "Buffer", "LDAC minimum", "Brightness", "Screensaver", "Type", "Starts after", "Now playing",
+        "Meetings", "Imported", "Crossfeed", "Mic boost", "Band", "Name", "Effect", "Quality", "Buffer", "LDAC minimum", "Brightness", "Screensaver", "Disconnected", "Connected", "Starts after", "Now playing",
         "View brightness",
     ] {
         assert!(seen.contains(title), "the crawl never reached {title:?}: {seen:?}");

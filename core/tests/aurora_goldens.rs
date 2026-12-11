@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use pico_link_core::render::aurora::AURORA_STEP_MS;
-use pico_link_core::power::{DisplaySettings, SaverBright, SaverScope, SaverSpeed, ScreensaverMode, ScreensaverTimeout};
+use pico_link_core::power::{DisplaySettings, SaverBright, SaverSpeed, ScreensaverMode, ScreensaverTimeout};
 use pico_link_core::{App, NavIntent};
 
 const ZOOM: u32 = 3;
@@ -132,14 +132,14 @@ fn committed_aurora_screenshots_match_a_fresh_render() {
     assert!(mismatches.is_empty(), "aurora goldens differ: {mismatches:?}; see the module doc to regenerate");
 }
 
-/// Settings > Screensaver with Aurora selected and scope Disconnected: every row visible.
+/// Settings > Screensaver with Aurora while disconnected and Dim while connected: every row visible.
 fn settings_page(w: u32, h: u32) -> image::RgbImage {
     let mut app = App::new(w, h);
     app.set_display_settings(DisplaySettings {
         mode: ScreensaverMode::Aurora,
+        connected_mode: ScreensaverMode::Dim,
         timeout: ScreensaverTimeout::Min1,
         saver_bright: SaverBright::default(),
-        saver_scope: SaverScope::NoHeadphones,
         saver_speed: SaverSpeed::default(),
     });
     for intent in [NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select] {

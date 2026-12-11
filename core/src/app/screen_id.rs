@@ -79,7 +79,8 @@ pub enum PickerKind {
 /// Which picker a [`ScreenId::SettingsPicker`] identifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPickerKind {
-    ScreensaverMode,
+    /// The SCREENSAVER page's Disconnected type picker (the saver type while no headphones are connected).
+    SaverDisconnected,
     ScreensaverTimeout,
     /// The BUFFER row's picker (bead `pico-link-8pp1.2`, S4) -- picks the
     /// global congestion-cushion policy ([`crate::audio::CushionPolicy`]).
@@ -97,7 +98,8 @@ pub enum SettingsPickerKind {
     /// previewed like `ViewBright`.
     SaverBright,
     /// The SCREENSAVER page's Show aurora picker.
-    SaverScope,
+    /// The SCREENSAVER page's Connected type picker (the saver type while the headphones are connected).
+    SaverConnected,
     /// The SCREENSAVER page's Speed picker (bead `pico-link-sube.15`).
     SaverSpeed,
 }

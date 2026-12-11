@@ -291,13 +291,20 @@ void pl_persist_execute_pending_device_settings_write(void);
 // fallback for an invalid mode/timeout byte.
 //
 // Bead pico-link-sube.9: also returns the PL:S:9 screensaver extras
-// (saver_bright, saver_scope, saver_speed); an absent PL:S:9 (every pre-Aurora
-// board) reads as (0, 0, 0) = Auto / Always / Normal; a version-1 record (before
-// Speed) reads its two bytes and speed 0. Neither field is range-checked here: core's
+// (saver_bright, saver_connected, saver_speed). Bead sube.17: `mode` is the saver
+// type while DISCONNECTED and `saver_connected` the type while connected (core's
+// ScreensaverMode wire, 1..3). An absent PL:S:9 (every pre-Aurora board) and
+// v1/v2 records (which stored a scope) are migrated from (mode, scope) here:
+// absent = both types follow `mode`; see pl_persist_migrate_scope. Neither field is range-checked here: core's
 // from_wire is lenient per field.
 bool pl_persist_boot_display_settings(
-    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_scope, uint8_t *saver_speed
+    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_connected, uint8_t *saver_speed
 );
+
+// Migrates an old (type, scope) pair to (disconnected, connected) types; scope
+// 0 Always, 1 Disconnected only, 2 Connected only. Only Aurora was scoped; out
+// of scope it becomes Dim. Pure; exposed for the host test.
+void pl_persist_migrate_scope(uint8_t mode, uint8_t scope, uint8_t *disconnected, uint8_t *connected);
 
 // Stages a display-settings write -- called from bt.c's
 // PL_COMMAND_TAG_SET_DISPLAY_SETTINGS handler (thread context, the
@@ -309,7 +316,7 @@ bool pl_persist_boot_display_settings(
 // Bead pico-link-sube.9: the extras go to PL:S:9 in the same write, and only
 // when the pair differs from what is stored.
 void pl_persist_request_display_settings(
-    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_scope, uint8_t saver_speed
+    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_connected, uint8_t saver_speed
 );
 
 // Performs the actual flash write for whatever display-settings save is
@@ -599,7 +606,8 @@ typedef enum {
 // opaque like PL:S:7.
 #define PL_PERSIST_INDEX_NP_STATUS_BAR 8u
 // Bead pico-link-sube.9 (Aurora S5): PL:S:9, [saver_bright, saver_scope] (+ saver_speed
-// from record version 2, bead sube.15), the
+// from record version 2, bead sube.15; version 3, bead sube.17, replaces the scope with
+// saver_connected, the type while connected), the
 // screensaver extras PL:S:0 has no room for. Written with PL:S:0, only when
 // changed; absent means (0, 0) = Auto / Always.
 #define PL_PERSIST_INDEX_SAVER_EXTRAS 9u

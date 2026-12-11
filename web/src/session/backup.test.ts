@@ -105,7 +105,7 @@ describe("restore round trip with real fixture bytes", () => {
     const planned = await restorePlan(session, loaded, FAST);
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
-    expect(planned.value.planToken).toBe(0x7385);
+    expect(planned.value.planToken).toBe(0x87f9);
     expect(planned.value.devices.map((d) => [d.name, d.decision, d.needsPairing, d.effect])).toEqual([
       ["XM5", "newKeyless", true, null],
       ["Pixel Buds", "newKeyless", true, "Warm"],
@@ -122,7 +122,7 @@ describe("restore round trip with real fixture bytes", () => {
     expect(progress).toEqual([3, 3, 6]);
 
     const byOp = (op: number) => dev.requests.filter((r) => r[1] === op).map(noSeq);
-    // The host_op fixtures were captured against core's own 324 B source image
+    // The host_op fixtures were captured against core's own 325 B source image
     // (not backup-golden.bin), so begin/chunk bytes differ in crc/payload; their
     // exact encoding is pinned in ops.fixture.test.ts. The apply request carries
     // only the token, so it is byte-identical.

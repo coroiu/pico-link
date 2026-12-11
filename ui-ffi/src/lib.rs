@@ -1830,9 +1830,12 @@ pub struct PlDisplaySettingsPayload {
     /// Aurora S5 (bead pico-link-sube.9): `SaverBright` wire, `0` = Auto,
     /// `10..=100` = percent; anything else falls back to Auto in core.
     pub saver_bright: u8,
-    /// `SaverScope` wire: 0 Always, 1 NoHeadphones, 2 Connected; anything else
-    /// falls back to Always. Both extras live in `PL:S:9`.
-    pub saver_scope: u8,
+    /// Bead pico-link-sube.17: the saver type while the headphones are
+    /// CONNECTED, a `ScreensaverMode` wire (1 Black, 2 Dim, 3 Aurora; anything
+    /// else falls back to Black). `mode` above is the type while DISCONNECTED.
+    /// (Replaced the old `saver_scope` byte in the same slot; C migrates a
+    /// stored scope to this before it ever reaches Rust.) Lives in `PL:S:9`.
+    pub saver_connected: u8,
     /// `SaverSpeed` wire (bead pico-link-sube.15): `0` = Normal (so a zeroed or
     /// absent field is the default), 1 Slow, 2 Fast, 3 Faster; anything else
     /// falls back to Normal. Stored in `PL:S:9` (version 2).
@@ -3061,7 +3064,11 @@ pub union PlEventPayload {
 ///
 /// Aurora speed (bead `pico-link-sube.15`): bumped 9 -> 10, `PlDisplaySettingsPayload`
 /// grew `saver_speed`.
-pub const PL_EVENT_ABI_VERSION: u32 = 10;
+///
+/// Per-link-state saver types (bead `pico-link-sube.17`): bumped 10 -> 11. The
+/// `saver_scope` byte of `PlDisplaySettingsPayload` became `saver_connected`
+/// (same slot, different meaning); `mode` is now the DISCONNECTED type.
+pub const PL_EVENT_ABI_VERSION: u32 = 11;
 
 /// One inbound Bluetooth-domain event, C -> Rust -- the single entry point
 /// replacing the old `pl_ui_set_link_state`/`pl_ui_add_device`/
@@ -3497,7 +3504,7 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 mode: payload.mode,
                 timeout_s: payload.timeout_s,
                 saver_bright: payload.saver_bright,
-                saver_scope: payload.saver_scope,
+                saver_connected: payload.saver_connected,
                 saver_speed: payload.saver_speed,
             }
         }
@@ -4024,7 +4031,10 @@ pub union PlCommandPayload {
 /// [`PL_EVENT_ABI_VERSION`] 8 -> 9 (`PlDisplaySettingsPayload` grew two bytes).
 ///
 /// Aurora speed (bead `pico-link-sube.15`): bumped 6 -> 7, same payload grew `saver_speed`.
-pub const PL_COMMAND_ABI_VERSION: u32 = 7;
+///
+/// Per-link-state saver types (bead `pico-link-sube.17`): bumped 7 -> 8, same
+/// payload change as [`PL_EVENT_ABI_VERSION`] 10 -> 11.
+pub const PL_COMMAND_ABI_VERSION: u32 = 8;
 
 /// One user-initiated command, Rust -> C. See [`PlCommandPayload`]'s doc
 /// comment for the extensibility rationale and [`PL_COMMAND_ABI_VERSION`]
@@ -4175,11 +4185,11 @@ fn pl_command_from(command: Command) -> PlCommand {
 /// exact mode and seconds plus the two Aurora extras (`PL:S:0` + `PL:S:9`).
 fn display_settings_command(settings: pico_link_core::DisplaySettings) -> PlCommand {
     let (mode, timeout_s) = settings.to_wire();
-    let [saver_bright, saver_scope, saver_speed] = settings.extras_to_wire();
+    let [saver_bright, saver_connected, saver_speed] = settings.extras_to_wire();
     PlCommand {
         version: PL_COMMAND_ABI_VERSION,
         tag: PlCommandTag::SetDisplaySettings,
-        payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s, saver_bright, saver_scope, saver_speed } },
+        payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s, saver_bright, saver_connected, saver_speed } },
     }
 }
 
@@ -7750,13 +7760,13 @@ mod tests {
 
     #[test]
     fn display_settings_event_carries_the_aurora_extras_and_the_command_encodes_them() {
-        use pico_link_core::power::{SaverBright, SaverScope, ScreensaverMode, ScreensaverTimeout};
+        use pico_link_core::power::{SaverBright, ScreensaverMode, ScreensaverTimeout};
         let ui = new_ui();
         let event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::DisplaySettingsLoaded as u32,
             payload: PlEventPayload {
-                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 1800, saver_bright: 70, saver_scope: 2, saver_speed: 3 },
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 1800, saver_bright: 70, saver_connected: 2, saver_speed: 3 },
             },
         };
         unsafe {
@@ -7766,30 +7776,30 @@ mod tests {
             assert_eq!(got.mode, ScreensaverMode::Aurora);
             assert_eq!(got.timeout, ScreensaverTimeout::from_secs(1800));
             assert_eq!(got.extras_to_wire(), [70, 2, 3]);
-            assert_eq!(got.saver_scope, SaverScope::Connected);
+            assert_eq!(got.connected_mode, ScreensaverMode::Dim);
             assert_ne!(got.saver_bright, SaverBright::AUTO);
 
             let cmd = display_settings_command(got);
             assert_eq!(cmd.version, PL_COMMAND_ABI_VERSION);
             let p = cmd.payload.display_settings;
-            assert_eq!((p.mode, p.timeout_s, p.saver_bright, p.saver_scope, p.saver_speed), (3, 1800, 70, 2, 3));
+            assert_eq!((p.mode, p.timeout_s, p.saver_bright, p.saver_connected, p.saver_speed), (3, 1800, 70, 2, 3));
             pl_ui_destroy(ui);
         }
     }
 
     #[test]
-    fn display_settings_event_with_zero_extras_is_auto_always() {
+    fn display_settings_event_with_zero_extras_is_auto_black_normal() {
         let ui = new_ui();
         let event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::DisplaySettingsLoaded as u32,
             payload: PlEventPayload {
-                display_settings: PlDisplaySettingsPayload { mode: 2, timeout_s: 60, saver_bright: 0, saver_scope: 0, saver_speed: 0 },
+                display_settings: PlDisplaySettingsPayload { mode: 2, timeout_s: 60, saver_bright: 0, saver_connected: 0, saver_speed: 0 },
             },
         };
         unsafe {
             pl_ui_push_event(ui, event);
-            assert_eq!((*ui).app.display_settings().extras_to_wire(), [0, 0, 0]);
+            assert_eq!((*ui).app.display_settings().extras_to_wire(), [0, 1, 0], "an unknown connected type reads as Black (wire 1)");
             pl_ui_destroy(ui);
         }
     }
@@ -7801,7 +7811,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::DisplaySettingsLoaded as u32,
             payload: PlEventPayload {
-                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 30, saver_bright: 50, saver_scope: 0, saver_speed: 0 },
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 30, saver_bright: 50, saver_connected: 3, saver_speed: 0 },
             },
         };
         unsafe {
@@ -7944,8 +7954,8 @@ mod tests {
     /// not just that the field exists on the wire struct.
     #[test]
     fn preset_store_loaded_next_id_round_trips_and_the_abi_bumps_are_pinned() {
-        assert_eq!(PL_EVENT_ABI_VERSION, 10, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, 7 -> 8 for chc3's seq fields, 8 -> 9 for the Aurora display-settings extras, 9 -> 10 for saver_speed");
-        assert_eq!(PL_COMMAND_ABI_VERSION, 7, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, 4 -> 5 for chc3's seq fields, 5 -> 6 for the Aurora display-settings extras, 6 -> 7 for saver_speed");
+        assert_eq!(PL_EVENT_ABI_VERSION, 11, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, 7 -> 8 for chc3's seq fields, 8 -> 9 for the Aurora display-settings extras, 9 -> 10 for saver_speed, 10 -> 11 for the per-link-state saver types");
+        assert_eq!(PL_COMMAND_ABI_VERSION, 8, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, 4 -> 5 for chc3's seq fields, 5 -> 6 for the Aurora display-settings extras, 6 -> 7 for saver_speed, 7 -> 8 for the per-link-state saver types");
 
         let ui = new_ui();
         unsafe {

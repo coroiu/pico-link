@@ -24,7 +24,7 @@ use super::{App, Event, StoreStatus};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{Preset, PresetStore, MAX_PRESETS};
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{DisplaySettings, SaverBright, SaverScope, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 
 // --- Fixture I/O --------------------------------------------------------
 
@@ -85,13 +85,14 @@ fn image_json(bytes: &[u8], img: &BackupImage) -> String {
         .collect();
     let display = img.display.map(|d| d.to_wire());
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"crc32\": {},\n  \"source_board\": {},\n  \"source_local_addr\": \"{}\",\n  \"fw_build\": {},\n  \"display_mode\": {},\n  \"display_timeout_s\": {},\n  \"cushion\": {},\n  \"abr_floor\": {},\n  \"np_settings\": {},\n  \"brightness\": {},\n  \"skipped_unknown\": {},\n  \"effects\": [\n    {}\n  ],\n  \"devices\": [\n    {}\n  ]\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"crc32\": {},\n  \"source_board\": {},\n  \"source_local_addr\": \"{}\",\n  \"fw_build\": {},\n  \"display_mode\": {},\n  \"display_connected_mode\": {},\n  \"display_timeout_s\": {},\n  \"cushion\": {},\n  \"abr_floor\": {},\n  \"np_settings\": {},\n  \"brightness\": {},\n  \"skipped_unknown\": {},\n  \"effects\": [\n    {}\n  ],\n  \"devices\": [\n    {}\n  ]\n}}\n",
         bytes.len(),
         crc32_of_image(bytes),
         img.source_board.to_wire(),
         hex(&img.source_local_addr),
         img.fw_build,
         opt(display.map(|d| d.0)),
+        opt(img.display.map(|d| d.connected_mode.to_wire())),
         opt(display.map(|d| d.1)),
         opt(img.cushion.map(CushionPolicy::to_wire)),
         opt(img.abr_floor.map(AbrFloor::to_wire)),
@@ -124,7 +125,7 @@ const PIMORONI: PlatformInfo = PlatformInfo { board: BoardId::PimoroniPicoPlus2W
 fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSource<'a> {
     BackupSource {
         platform: Some(PIMORONI),
-        display: DisplaySettings { mode: ScreensaverMode::Dim, timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() },
+        display: DisplaySettings { timeout: ScreensaverTimeout::Min5, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Dim),
         cushion: CushionPolicy::Stable,
         abr_floor: AbrFloor::Kbps246,
         np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false, status_bar: false },
@@ -197,7 +198,13 @@ fn emit_backup_golden() {
 }
 
 fn aurora_display() -> DisplaySettings {
-    DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Min30, saver_bright: SaverBright::from_wire(70), saver_scope: SaverScope::Connected, saver_speed: SaverSpeed::Fast }
+    DisplaySettings {
+        mode: ScreensaverMode::Aurora,
+        connected_mode: ScreensaverMode::Dim,
+        timeout: ScreensaverTimeout::Min30,
+        saver_bright: SaverBright::from_wire(70),
+        saver_speed: SaverSpeed::Fast,
+    }
 }
 
 /// A new image carrying Aurora / 30 min: key 6 is exact, key 1 is the legacy projection.
@@ -226,8 +233,8 @@ fn emit_backup_pre_aurora() {
 fn without_key6(base: &[u8]) -> Vec<u8> {
     let mut sections = split(base);
     let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
-    settings.drain(at..at + 8);
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 7]).unwrap();
+    settings.drain(at..at + 9);
     assemble(base, &sections)
 }
 
@@ -321,8 +328,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1098);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 30 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1099);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 31 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -629,7 +636,7 @@ fn key_1_is_a_projection_an_old_strict_reader_accepts_for_every_setting() {
     for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
         for timeout in ScreensaverTimeout::ALL {
             let mut src = source(&presets, &paired);
-            src.display = DisplaySettings { mode, timeout, saver_bright: SaverBright::from_wire(30), saver_scope: SaverScope::NoHeadphones, saver_speed: SaverSpeed::Faster };
+            src.display = DisplaySettings { mode, connected_mode: ScreensaverMode::Aurora, timeout, saver_bright: SaverBright::from_wire(30), saver_speed: SaverSpeed::Faster };
             let bytes = encode_backup(&src);
             let (m, s) = key1_of(&bytes);
             assert!(old_reader_accepts_key1(m, s), "{mode:?}/{timeout:?} -> key 1 ({m}, {s})");
@@ -651,8 +658,8 @@ fn key_6_wins_over_key_1_in_either_order() {
     let base = encode_backup(&src);
     let mut sections = split(&base);
     let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
-    let key6: Vec<u8> = settings.drain(at..at + 8).collect();
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 7]).unwrap();
+    let key6: Vec<u8> = settings.drain(at..at + 9).collect();
     let mut reordered = key6.clone();
     reordered.extend_from_slice(settings);
     *settings = reordered; // key 6 first, key 1 after
@@ -673,24 +680,90 @@ fn an_image_without_key_6_takes_key_1_with_default_extras() {
 #[test]
 fn key_6_is_decoded_strictly_and_a_short_one_is_malformed() {
     let (presets, paired) = two_effects_two_devices();
-    let base = encode_backup(&source(&presets, &paired));
+    let mut src = source(&presets, &paired);
+    src.display = aurora_display();
+    let base = encode_backup(&src);
     let patch = |f: &dyn Fn(&mut Vec<u8>, usize)| {
         let mut sections = split(&base);
         let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
-        let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 6]).unwrap();
+        let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 7]).unwrap();
         f(settings, at);
         decode_backup(&assemble(&base, &sections))
     };
+    // Layout: at+2 mode, +3..5 secs, +5 bright, +6 reserved, +7 speed, +8 connected.
     assert_eq!(patch(&|s, at| s[at + 2] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
-    assert_eq!(patch(&|s, at| s[at + 3] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
     assert_eq!(patch(&|s, at| s[at + 5] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
-    assert_eq!(patch(&|s, at| s[at + 6] = 1).map(|i| i.display.unwrap().saver_scope).unwrap(), SaverScope::NoHeadphones);
-    assert_eq!(patch(&|s, at| s[at + 6] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
-    assert_eq!(patch(&|s, at| { s[at + 1] = 4; s.remove(at + 6); s.remove(at + 6); }).unwrap_err(), BackupError::Malformed);
-    // Speed: valid values read back, unknown ones are rejected like the other extras.
-    assert_eq!(patch(&|s, at| s[at + 7] = 3).map(|i| i.display.unwrap().saver_speed).unwrap(), SaverSpeed::Faster);
-    assert_eq!(patch(&|s, at| s[at + 7] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
-    // A 5-byte key 6 (written before Speed existed) still restores, Speed = Normal.
-    let legacy = patch(&|s, at| { s[at + 1] = 5; s.remove(at + 7); }).unwrap().display.unwrap();
-    assert_eq!(legacy.saver_speed, SaverSpeed::Normal);
+    assert_eq!(patch(&|s, at| s[at + 7] = 77).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| s[at + 8] = 1).unwrap().display.unwrap().connected_mode, ScreensaverMode::Off);
+    assert_eq!(patch(&|s, at| s[at + 8] = 9).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(patch(&|s, at| s[at + 8] = 0).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER), "0 is not a type wire");
+    assert_eq!(patch(&|s, at| { s[at + 1] = 4; s.drain(at + 6..at + 9); }).unwrap_err(), BackupError::Malformed);
+    assert_eq!(patch(&|s, at| s[at + 7] = 3).unwrap().display.unwrap().saver_speed, SaverSpeed::Faster);
+}
+
+/// Old-format key 6 (a `scope` byte, no connected byte), the shapes sube.9 (5 bytes) and
+/// sube.15 (6 bytes) wrote: re-assembles `base` with exactly that entry.
+fn with_old_key6(base: &[u8], key6: &[u8]) -> Vec<u8> {
+    let mut sections = split(base);
+    let settings = &mut sections.iter_mut().find(|(ty, _)| *ty == SECTION_SETTINGS).unwrap().1;
+    let at = settings.windows(2).position(|w| w == [KEY_SCREENSAVER, 7]).unwrap();
+    settings.drain(at..at + 9);
+    settings.push(KEY_SCREENSAVER);
+    settings.push(u8::try_from(key6.len()).unwrap());
+    settings.extend_from_slice(key6);
+    assemble(base, &sections)
+}
+
+/// `[mode, secs, bright, scope]` as the old firmware wrote them: Aurora, 30 min, 70%.
+fn old_key6(scope: u8, speed: Option<u8>) -> Vec<u8> {
+    let mut v = alloc::vec![3, 0x08, 0x07, 70, scope];
+    v.extend(speed);
+    v
+}
+
+#[test]
+fn old_scope_images_migrate_to_one_type_per_link_state() {
+    let (presets, paired) = two_effects_two_devices();
+    let base = encode_backup(&source(&presets, &paired));
+    let restore = |key6: &[u8]| decode_backup(&with_old_key6(&base, key6)).unwrap().display.unwrap();
+    let types = |d: DisplaySettings| (d.mode, d.connected_mode);
+    use ScreensaverMode::{Aurora, Dim};
+    // Always -> Aurora on both; Disconnected-only -> Connected falls back to Dim; Connected-only -> Disconnected is Dim.
+    assert_eq!(types(restore(&old_key6(0, Some(0)))), (Aurora, Aurora));
+    assert_eq!(types(restore(&old_key6(1, Some(2)))), (Aurora, Dim));
+    assert_eq!(types(restore(&old_key6(2, Some(2)))), (Dim, Aurora));
+    // The 5-byte form (before Speed): Normal.
+    let d = restore(&old_key6(2, None));
+    assert_eq!((types(d), d.saver_speed, d.saver_bright), ((Dim, Aurora), SaverSpeed::Normal, SaverBright::from_wire(70)));
+    assert_eq!(restore(&old_key6(1, Some(2))).saver_speed, SaverSpeed::Fast);
+    // A scope never applied to Black or Dim.
+    for mode in [1u8, 2] {
+        let mut k = old_key6(2, Some(0));
+        k[0] = mode;
+        let d = restore(&k);
+        assert_eq!((d.mode.to_wire(), d.connected_mode.to_wire()), (mode, mode));
+    }
+    // Strict like the new form: an unknown scope or speed is rejected.
+    assert_eq!(decode_backup(&with_old_key6(&base, &old_key6(3, Some(0)))).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+    assert_eq!(decode_backup(&with_old_key6(&base, &old_key6(0, Some(9)))).unwrap_err(), BackupError::InvalidSetting(KEY_SCREENSAVER));
+}
+
+/// Aurora/Connected-scope, 6-byte key 6 (sube.15 shape) -- the web side's migration fixture.
+#[test]
+fn emit_backup_scope_connected_v6() {
+    let (presets, paired) = two_effects_two_devices();
+    let base = encode_backup(&source(&presets, &paired));
+    let bytes = with_old_key6(&base, &old_key6(2, Some(2)));
+    assert_eq!(decode_backup(&bytes).unwrap().display.unwrap().connected_mode, ScreensaverMode::Aurora);
+    emit("backup-scope-connected-v6", &bytes);
+}
+
+/// Aurora/Disconnected-scope, 5-byte key 6 (sube.9 shape, before Speed).
+#[test]
+fn emit_backup_scope_disconnected_v5() {
+    let (presets, paired) = two_effects_two_devices();
+    let base = encode_backup(&source(&presets, &paired));
+    let bytes = with_old_key6(&base, &old_key6(1, None));
+    assert_eq!(decode_backup(&bytes).unwrap().display.unwrap().connected_mode, ScreensaverMode::Dim);
+    emit("backup-scope-disconnected-v5", &bytes);
 }

@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1098;
+export const BACKUP_MAX_LEN = 1099;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -24,6 +24,8 @@ const KEY_ABR_FLOOR = 3;
 const KEY_NP_SETTINGS = 4;
 const KEY_BRIGHTNESS = 5;
 // Exact screensaver settings; key 1 carries a legacy projection of them.
+// 7 bytes now: [mode (disconnected type), secs, bright, reserved, speed, connected type]. Older
+// images carry 5 or 6 bytes with a scope at [4]; they migrate to one type per link state.
 const KEY_SCREENSAVER = 6;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
@@ -92,7 +94,8 @@ export interface BackupImage {
   sourceLocalAddr: string;
   fwBuild: number;
   /** `null` = the key is absent from the image (leave the destination's value). */
-  display: { mode: number; timeoutS: number } | null;
+  /** `mode` is the saver type while disconnected, `connectedMode` while connected (ScreensaverMode wire 1..3). */
+  display: { mode: number; connectedMode: number; timeoutS: number } | null;
   cushion: number | null;
   abrFloor: number | null;
   npSettings: number | null;
@@ -171,6 +174,20 @@ export function decodeBackupImage(bytes: Uint8Array): BackupImage {
   return img;
 }
 
+/** Key 6: 7+ bytes carry the connected type; 5 or 6 are the old scope forms, migrated like core's `migrate_scope`. */
+function decodeScreensaver(value: Uint8Array): { mode: number; connectedMode: number; timeoutS: number } {
+  const timeoutS = value[1]! | (value[2]! << 8);
+  if (value.length >= 7) return { mode: value[0]!, connectedMode: value[6]!, timeoutS };
+  // The scope only ever applied to Aurora (3); out of scope it becomes Dim (2).
+  const aurora = value[0] === 3;
+  const scope = value[4]!;
+  return {
+    mode: aurora && scope === 2 ? 2 : value[0]!,
+    connectedMode: aurora && scope === 1 ? 2 : value[0]!,
+    timeoutS,
+  };
+}
+
 function decodeSettings(p: Uint8Array, img: BackupImage): void {
   let i = 0;
   while (i < p.length) {
@@ -183,7 +200,7 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
     switch (key) {
       case KEY_DISPLAY:
         if (value.length < 3) throw new BackupDecodeError("malformed", "display setting too short");
-        img.display = { mode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
+        img.display = { mode: value[0]!, connectedMode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
         break;
       case KEY_CUSHION:
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty cushion setting");
@@ -202,9 +219,9 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         img.brightness = value[0]!;
         break;
       case KEY_SCREENSAVER:
-        // Wins over key 1 (written first); the bright/scope/speed bytes are not summarised here.
+        // Wins over key 1 (written first); the bright/speed bytes are not summarised here.
         if (value.length < 5) throw new BackupDecodeError("malformed", "screensaver setting too short");
-        img.display = { mode: value[0]!, timeoutS: value[1]! | (value[2]! << 8) };
+        img.display = decodeScreensaver(value);
         break;
       default:
         img.skippedUnknown++;
@@ -266,7 +283,7 @@ export interface BackupSummary {
   effects: { sourceId: number; name: string }[];
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
   /** Which settings keys the image carries (absent ones are left untouched on restore). */
-  settings: { display?: { mode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number };
+  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number };
   skippedUnknown: number;
 }
 

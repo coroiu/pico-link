@@ -2254,13 +2254,13 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             uint8_t mode = command.payload.display_settings.mode;
             uint16_t timeout_s = command.payload.display_settings.timeout_s;
             uint8_t saver_bright = command.payload.display_settings.saver_bright;
-            uint8_t saver_scope = command.payload.display_settings.saver_scope;
+            uint8_t saver_connected = command.payload.display_settings.saver_connected;
             uint8_t saver_speed = command.payload.display_settings.saver_speed;
             pl_log(
-                "BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u bright=%u scope=%u speed=%u\r\n", (unsigned)mode,
-                (unsigned)timeout_s, (unsigned)saver_bright, (unsigned)saver_scope, (unsigned)saver_speed
+                "BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u bright=%u connected=%u speed=%u\r\n", (unsigned)mode,
+                (unsigned)timeout_s, (unsigned)saver_bright, (unsigned)saver_connected, (unsigned)saver_speed
             );
-            pl_persist_request_display_settings(mode, timeout_s, saver_bright, saver_scope, saver_speed);
+            pl_persist_request_display_settings(mode, timeout_s, saver_bright, saver_connected, saver_speed);
             break;
         }
 

@@ -19,6 +19,7 @@ interface Golden {
   source_local_addr: string;
   fw_build: number;
   display_mode: number | null;
+  display_connected_mode: number | null;
   display_timeout_s: number | null;
   cushion: number | null;
   abr_floor: number | null;
@@ -40,6 +41,7 @@ function toGolden(img: BackupImage): Golden {
     source_local_addr: img.sourceLocalAddr,
     fw_build: img.fwBuild,
     display_mode: img.display?.mode ?? null,
+    display_connected_mode: img.display?.connectedMode ?? null,
     display_timeout_s: img.display?.timeoutS ?? null,
     cushion: img.cushion,
     abr_floor: img.abrFloor,
@@ -52,8 +54,8 @@ function toGolden(img: BackupImage): Golden {
 }
 
 describe("fixtures/backup vs proto/backup.ts", () => {
-  it("found all ten fixtures", () => {
-    expect(names).toHaveLength(10);
+  it("found all twelve fixtures", () => {
+    expect(names).toHaveLength(12);
   });
 
   for (const name of names) {
@@ -67,6 +69,16 @@ describe("fixtures/backup vs proto/backup.ts", () => {
       expect(sum.effects).toHaveLength(golden.effects.length);
     });
   }
+
+  it("old scope images migrate to one type per link state", () => {
+    const load = (n: string) => decodeBackupImage(new Uint8Array(readFileSync(path.join(DIR, `${n}.bin`)))).display;
+    // 6-byte key 6, Aurora + Connected-only scope: Dim while disconnected, Aurora connected.
+    expect(load("backup-scope-connected-v6")).toEqual({ mode: 2, connectedMode: 3, timeoutS: 1800 });
+    // 5-byte key 6, Aurora + Disconnected-only scope: Aurora, then Dim (not Black) connected.
+    expect(load("backup-scope-disconnected-v5")).toEqual({ mode: 3, connectedMode: 2, timeoutS: 1800 });
+    // The current image carries both types exactly.
+    expect(load("backup-aurora")).toEqual({ mode: 3, connectedMode: 2, timeoutS: 1800 });
+  });
 
   it("golden summary resolves names", () => {
     const bytes = new Uint8Array(readFileSync(path.join(DIR, "backup-golden.bin")));

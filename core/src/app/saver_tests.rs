@@ -214,7 +214,7 @@ fn no_volume_toast_over_the_aurora_and_other_dirt_does_not_step() {
 fn open_brightness_picker(app: &mut App) {
     app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
     app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // rows: Starts after, Brightness
     assert_eq!(app.current_screen_title(), "Brightness");
 }
 
@@ -225,7 +225,7 @@ fn idle_frame_drives_the_saver_and_resolves_the_brightness_preview_against_the_t
     let t = |ms: u64| Instant::from_micros(ms * 1000);
     for (mode, auto_permille) in [(ScreensaverMode::Aurora, 300), (ScreensaverMode::Dim, 100)] {
         let mut app = app(240, false);
-        app.set_display_settings(DisplaySettings { mode, timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() });
+        app.set_display_settings(DisplaySettings { timeout: ScreensaverTimeout::Min1, ..DisplaySettings::default() }.with_mode(mode));
         let mut idle = IdlePolicy::new(None, None);
         open_brightness_picker(&mut app);
         // Back out to Home root for arming later; first check the preview.

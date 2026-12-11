@@ -727,18 +727,18 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // Bead pico-link-sube.9 (Aurora S5): pushes a
                     // DisplaySettingsLoaded event onto the UI ring (live only,
                     // NOT persisted) so the saver can be exercised without the
-                    // Settings pages. usage: SAVER <mode 1..3> <timeout_s>
-                    // <bright 0|10..100> <scope 0..2> [speed 0..3, default 0 =
+                    // Settings pages. usage: SAVER <disconnected 1..3> <timeout_s>
+                    // <bright 0|10..100> <connected 1..3> [speed 0..3, default 0 =
                     // Normal; 1 Slow, 2 Fast, 3 Faster]
                     char *end = NULL;
                     long mode = strtol(s_line + 6, &end, 10);
                     long secs = strtol(end, &end, 10);
                     long bright = strtol(end, &end, 10);
-                    long scope = strtol(end, &end, 10);
+                    long connected = strtol(end, &end, 10);
                     long speed = strtol(end, &end, 10); // absent -> 0 (Normal)
-                    if (mode < 1 || mode > 3 || secs < 0 || secs > 65535 || bright < 0 || bright > 100 || scope < 0 || scope > 2 ||
+                    if (mode < 1 || mode > 3 || secs < 0 || secs > 65535 || bright < 0 || bright > 100 || connected < 1 || connected > 3 ||
                         speed < 0 || speed > 3) {
-                        pl_log("debug-remote: SAVER usage: <mode 1..3> <timeout_s> <bright 0|10..100> <scope 0..2> [speed 0..3]\r\n");
+                        pl_log("debug-remote: SAVER usage: <disconnected 1..3> <timeout_s> <bright 0|10..100> <connected 1..3> [speed 0..3]\r\n");
                     } else {
                         struct PlEvent event = {
                             .version = PL_EVENT_ABI_VERSION,
@@ -747,11 +747,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                                             {.mode = (uint8_t)mode,
                                              .timeout_s = (uint16_t)secs,
                                              .saver_bright = (uint8_t)bright,
-                                             .saver_scope = (uint8_t)scope,
+                                             .saver_connected = (uint8_t)connected,
                                              .saver_speed = (uint8_t)speed}},
                         };
                         pl_ui_push_event(ui, event);
-                        pl_log("debug-remote: SAVER %ld %ld %ld %ld %ld\r\n", mode, secs, bright, scope, speed);
+                        pl_log("debug-remote: SAVER %ld %ld %ld %ld %ld\r\n", mode, secs, bright, connected, speed);
                     }
                 } else if (strcmp(s_line, "TRIM POLICY GET") == 0) {
                     // Bead pico-link-8pp1.1, design sec 5: the round needs
