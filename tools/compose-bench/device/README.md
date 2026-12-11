@@ -79,7 +79,11 @@ Build: `-DPICO_BOARD=pico_link_hw -DPL_DEBUG_REMOTE=ON -DPL_STAGING_PROBE=ON` (d
 OFF `.bin` is byte-identical to main). Not combinable with `PL_ART_PROFILE`.
 Clock: Cortex-M33 DWT CYCCNT (1 tick = 1 core cycle; `stg: up dwt=ok` confirms it counts).
 
-1. Console reader on (`tools/usb-console/cdc_reader.py`), one tool on the bus at a time.
+1. **Send the command FIRST, with no reader running** -- `cdc_sender.py` and `cdc_reader.py`
+   both claim iface 3 and the second one gets `EACCES`, so they can never run concurrently
+   (CLAUDE.md: one tool on the bus at a time). Order: send `STGPROBE ...`, wait for the sender
+   to release the interface, *then* start `cdc_reader.py`. The probe keeps running after the
+   sender exits, so nothing is lost.
 2. `cdc_sender.py` sends `STGPROBE ROT` (rotates modes 0,1,2,3,6,4 on successive art-swap
    frames; `STGPROBE ROTV` adds per-row verify on 1-3) or `STGPROBE <0-6>[v]` for one fixed mode,
    `STGPROBE OFF` to stop. Modes: 0 baseline copy_from_slice, 1 4-aligned scratch, 2 aligned +
@@ -88,3 +92,7 @@ Clock: Cortex-M33 DWT CYCCNT (1 tick = 1 core cycle; `stg: up dwt=ok` confirms i
 3. Device on the Cover view; `art_cycle.py --interval 6` triggers one art swap per art. Each swap
    frame prints two `stg:` lines (swap=1); non-swap Cover repaints print at most once per 2 s.
    Collect >= 6 swaps per mode (36+ swaps for ROT; stop art_cycle before reading other things).
+   `art_cycle.py` runs until signalled: stop it with `kill <pid>` (SIGTERM) -- it exits cleanly
+   and leaves the last art up. It claims iface 7, not iface 3, so it may run alongside the
+   console reader; it may NOT run alongside anything else that claims iface 7
+   (pico-link-helper, `np_send.py`), which fails with `EACCES`.

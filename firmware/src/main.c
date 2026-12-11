@@ -81,6 +81,7 @@
 #include "st7789.h"
 #include "usb_audio.h"
 #include "usb_config_itf.h"
+#include "usb_ep0_dbg.h"
 #include "usb_pump.h"
 #include "voice.h"
 #include "voice_ui.h"
@@ -374,6 +375,11 @@ int main(void) {
         .speed = TUSB_SPEED_AUTO,
     };
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
+
+    // Bead pico-link-yw8j.5 (temporary instrument): second shared handler on
+    // USBCTRL_IRQ, after the DCD's, recording EP0 buffer-control state per USB
+    // IRQ. Compiled out unless PL_NP_E0_TIMING.
+    pl_ep0_dbg_init();
 
     // Bead pico-link-okx (D12): turns on the RP2350's SOF hardware
     // interrupt via TinyUSB's public SOF_CONSUMER_USER path (this build's

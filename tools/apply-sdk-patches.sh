@@ -677,4 +677,44 @@ bool tud_control_xfer_out_direct(uint8_t rhport, const tusb_control_request_t* r
 "  if (PL_EP0_DIRECT_DONE (_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||\n      (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {")
     f8.write_text(a)
     print(f"APPLIED: 08-tinyusb-usbd-control-ep0-out-direct -> {f8}")
+
+# --- 09: EP0 has no endpoint control register (NULL deref) ---------------
+f9 = sdk / "lib/tinyusb/src/portable/raspberrypi/rp2040/rp2040_usb.c"
+src9 = f9.read_text()
+MARK9 = "patch 09"
+STOCK9 = """  // sync buffer 1 if double buffered
+  if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {"""
+PATCHED9 = """#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  // pico-link (bead pico-link-yw8j.5), patch 09. ENDPOINT 0 HAS NO ENDPOINT
+  // CONTROL REGISTER: dcd_rp2040.c's hw_endpoint_init() leaves
+  // ep->endpoint_control NULL for endpoint 0 because the EP0 buffer offsets
+  // are fixed in dpram. The stock test below therefore dereferences NULL,
+  // which on RP2350 reads the bootrom at 0x00000000. MEASURED on the custom
+  // board (bead pico-link-yw8j.5): that word is 0xF0000000, so
+  // EP_CTRL_DOUBLE_BUFFERED_BITS (bit 30) reads back SET. So the double-buffer
+  // branch is taken for EP0, sync_ep_buffer(ep, 1) reads the unused high half
+  // of the EP0 buffer control register, sees 0 bytes, treats that as a short
+  // packet and sets ep->remaining_len = 0.
+  //
+  // For stock EP0 traffic that is invisible: usbd_control.c arms one packet
+  // per data-stage transaction, so remaining_len is already 0 and the bogus
+  // buffer-1 sync copies 0 bytes. But it ends a MULTI-PACKET EP0 OUT transfer
+  // (patch 08) after its FIRST 64 B packet. The stack then arms the
+  // status-stage ZLP while the host is still sending data, and the control
+  // transfer deadlocks until the host times out. See
+  // firmware/sdk-patches/README.md (patch 09).
+  //
+  // sync buffer 1 if double buffered
+  if (ep->endpoint_control != NULL && ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS)) {
+#else
+  // sync buffer 1 if double buffered
+  if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {
+#endif"""
+if MARK9 in src9:
+    print("ok: 09-tinyusb-rp2040-ep0-no-endpoint-control already applied")
+elif STOCK9 in src9:
+    f9.write_text(src9.replace(STOCK9, PATCHED9, 1))
+    print(f"APPLIED: 09-tinyusb-rp2040-ep0-no-endpoint-control -> {f9}")
+else:
+    sys.exit("FAIL: patch 09 anchor not found in rp2040_usb.c (neither stock nor patched).")
 PY
