@@ -3349,7 +3349,10 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // that half is deferred. A host-sourced or muted/zero reading
             // does neither: section 5.4 outranks 5.3, and a host event is
             // never evidence of a human at the device (section 5.2).
-            if ui.idle.in_view() && ui.app.volume_keeps_idle_view() {
+            if ui.app.model().volume.is_some_and(|old| old.is_same_reading(&volume)) {
+                // A re-send of the current reading (same percent and mute):
+                // no wake, no idle extension; the fold ignores it too.
+            } else if ui.idle.in_view() && ui.app.volume_keeps_idle_view() {
                 // Any reading in the view (D4, D4b): the bar or the toast
                 // shows it in place; the view is lit, so no floor is needed.
             } else if volume.wakes_idle() {
@@ -6688,6 +6691,27 @@ mod tests {
             pl_ui_tick(ui, 2 * idle_timeout_us + 1);
             assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "it must still blank again once a full idle timeout elapses from the wake");
 
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_resent_volume_reading_from_a_sink_does_not_wake_or_change_the_source() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            pl_ui_push_event(ui, volume_event(80, false, PlVolumeSource::Host));
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+
+            pl_ui_push_event(ui, volume_event(80, false, PlVolumeSource::Sink));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "an identical reading must not wake");
+            assert_eq!((*ui).app.model().volume.map(|v| v.source), Some(pico_link_core::app::VolumeSource::Host), "the source must not flip");
+
+            // A real change still wakes.
+            pl_ui_push_event(ui, volume_event(90, false, PlVolumeSource::Sink));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
             pl_ui_destroy(ui);
         }
     }

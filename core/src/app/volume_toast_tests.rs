@@ -50,6 +50,35 @@ fn first_reading_and_unchanged_readings_never_toast() {
 }
 
 #[test]
+fn a_resent_reading_with_another_source_changes_nothing_but_real_changes_still_toast() {
+    let mut app = App::new(320, 240);
+    open_devices(&mut app);
+    app.on_volume_changed(79, false, VolumeSource::Host);
+    app.render();
+    assert!(!app.dirty());
+    app.tick(10 * MS);
+    app.on_volume_changed(79, false, VolumeSource::Sink);
+    assert!(!app.dirty(), "no repaint");
+    assert_eq!(app.model().volume.map(|v| v.source), Some(VolumeSource::Host), "source kept");
+    assert_eq!(app.model().volume_stepped_at, None, "no step stamp");
+    assert_eq!(app.volume_toast(at(10)), None, "no toast");
+    // Same percent from a different 0..127 level is also a re-send.
+    app.on_volume_changed(7, false, VolumeSource::Host);
+    app.tick(5000 * MS);
+    app.on_volume_changed(8, false, VolumeSource::Sink);
+    assert_eq!(app.volume_toast(at(5000)), None);
+    app.on_volume_changed(79, false, VolumeSource::Host);
+    app.tick(10 * MS);
+    // A mute toggle and a percent change still toast.
+    app.on_volume_changed(79, true, VolumeSource::Host);
+    assert!(app.volume_toast(at(10)).is_some(), "mute toggle");
+    let mut app = app_at_62();
+    open_devices(&mut app);
+    step(&mut app, 0, 90);
+    assert!(app.volume_toast(at(0)).is_some(), "percent change");
+}
+
+#[test]
 fn eligibility_by_screen() {
     // Home status face: volume already on screen.
     let mut app = app_at_62();

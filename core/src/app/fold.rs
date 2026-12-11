@@ -508,6 +508,13 @@ impl App {
         {
             let mut model = self.model.borrow_mut();
             let volume = VolumeState { level, muted, source };
+            // A reading that shows the same percent and mute as the current
+            // one is a re-send (a Mac repeats the value on play/pause, with a
+            // different source): keep the old reading and source, so no
+            // hero change, toast, step stamp or repaint.
+            if model.volume.is_some_and(|old| old.is_same_reading(&volume)) {
+                return;
+            }
             if model.volume.is_some_and(|old| old.percent() != volume.percent()) {
                 model.volume_stepped_at = Some(Instant::from_micros(self.now_us));
             }
