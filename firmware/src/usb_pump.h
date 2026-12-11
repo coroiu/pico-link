@@ -173,6 +173,12 @@ void pl_usb_pump_kick(void);
 // Cumulative extra worker runs for art receive, and events over the per-ms cap.
 void pl_usb_pump_ep0_fast_stats(uint32_t *runs_out, uint32_t *capped_out);
 
+#ifdef PL_NP_E0_TIMING
+// Bead pico-link-yw8j.2 (E0, debug only): event-driven worker runs that took
+// pl_usb_mutex and ran tud_task(), and those dropped by mutex_try_enter.
+void pl_usb_pump_e0_counts(uint32_t *runs_out, uint32_t *drops_out);
+#endif
+
 // Bead pico-link-wbq (E2, fix 1): called from the vendored usbd.c SDK patch
 // (firmware/sdk-patches/03-tinyusb-usbd-sof-isr-sample.patch) from INSIDE
 // dcd_event_handler's DCD_EVENT_SOF case, in TRUE ISR context, before that
