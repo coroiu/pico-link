@@ -16,6 +16,7 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"; U="$ROOT/tools/usb-console"
 TAG="${1:?tag idle|usb-audio}"; shift || true
 MODES=("$@"); [[ ${#MODES[@]} -eq 0 ]] && MODES=(BASE CODE PRIM QMI BG WIRE)
+FAIL=0
 OUT="${OUT:-${TMPDIR:-/tmp}/stage-$TAG-$(date +%H%M%S).log}"
 python3 "$U/cdc_reader.py" --quiet --out "$OUT" --max-seconds 900 >/dev/null 2>&1 &
 RP=$!; trap 'kill $RP 2>/dev/null || true' EXIT
@@ -28,7 +29,9 @@ for m in "${MODES[@]}"; do
   python3 "$U/cdc_reader.py" --quiet --out "$OUT" --max-seconds 120 >/dev/null 2>&1 &
   RP=$!
   for _ in $(seq 120); do grep -q "STAGE done mode=$m" "$OUT" 2>/dev/null && break; sleep 1; done
-  grep -q "STAGE done mode=$m" "$OUT" || echo "WARN: mode $m did not finish in 120 s" >&2
+  grep -q "STAGE done mode=$m" "$OUT" || { echo "NOT RUN: mode $m has no done line (treat as not run)" >&2; FAIL=1; }
 done
 echo "log: $OUT"
 grep -c "psram bench stage" "$OUT" | sed 's/^/stage result lines: /'
+grep -q "unknown mode\|COLD CONTROL FAILED\|CORRUPT" "$OUT" && { echo "WARN: log has unknown mode / COLD CONTROL FAILED / CORRUPT" >&2; FAIL=1; }
+exit $FAIL

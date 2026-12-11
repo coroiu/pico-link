@@ -64,3 +64,11 @@ Debug only: build `-DPICO_BOARD=pico_link_hw -DPL_DEBUG_REMOTE=ON -DPL_PSRAM_TES
 again as `usb-audio` with the host streaming audio. Single command: `cdc_sender.py --raw
 "PSRAM STAGE <BASE|CODE|PRIM|QMI|BG|WIRE|ALL>"`. Capture the whole log: every
 `psram bench stage ... copy-only/total` MB/s line, the `psram STAGE qmi` decodes, each `STAGE done`.
+
+Caveats (estimated durations, not measured): each mode BLOCKS the superloop (BASE ~3 s, PRIM 5-8 s,
+ALL 20 s+); no art-held refusal is needed (read-only experiments, QMI timing is restored). The
+usb-audio arm measures only USB ISR interference: usb_pump does not run during the bench, so expect
+audible dropouts. WIRE draws garbage until the next UI repaint or reboot. A hang inside BG needs a
+reboot. ART0 is read through the uncached alias 0x15xxxxxx, the same one compose uses. CODE prints
+"cold control ok" or "COLD CONTROL FAILED"; ignore the code-placement rows in the latter case. Every
+variant line carries "[data ok|CORRUPT]"; an unknown mode logs "unknown mode" and no "done" line.

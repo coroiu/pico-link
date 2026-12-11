@@ -331,39 +331,38 @@ static void __not_in_flash_func(cp_dma)(void *d, const void *s, uint32_t n) { //
     dma_channel_wait_for_finish_blocking((uint)s_dma_ch);
 }
 
-// Touch 32 KB of flash (> the 16 KB XIP cache) so flash-resident code runs cold.
-static uint32_t s_thrash_sink;
-static void thrash_icache(void) {
-    const volatile uint32_t *f = (const volatile uint32_t *)(XIP_BASE + 0x80000u);
-    uint32_t a = 0;
-    for (uint32_t i = 0; i < 32768u / 4u; i += 16u) a += f[i]; // one word per 64 B line
-    s_thrash_sink = a;
-}
+// "Cold" code: the RP2350 XIP cache is 16 KB, 2-way, 8 B lines, so touching other
+// flash cannot reliably evict; invalidate it outright before each cold copy.
+// (ART0 below is the UNCACHED alias 0x15xxxxxx, the same one compose reads.)
+static void make_cold(void) { xip_cache_invalidate_all(); }
 
-static void stage_run(const char *name, copy_fn fn, uint32_t chunk, uint32_t stride, uint32_t compute_us,
+static uint32_t stage_run(const char *name, copy_fn fn, uint32_t chunk, uint32_t stride, uint32_t compute_us,
                       uint32_t dst_off, bool cold) {
     const uint8_t *src = pl_psram_region(PL_PSRAM_ART0);
     const uint32_t n = STAGE_BYTES / chunk;
     uint32_t tot[RUNS], cpy[RUNS];
+    bool bad = false; // run 0 verifies every chunk against the source (outside copy-only timing)
     for (int r = 0; r < RUNS; r++) {
         feed();
         uint32_t copy_us = 0;
         uint32_t t0 = time_us_32();
         for (uint32_t i = 0; i < n; i++) {
-            if (cold) thrash_icache();
+            if (cold) make_cold();
             uint32_t c0 = time_us_32();
             fn(s_stage + dst_off, src + i * stride, chunk);
             copy_us += time_us_32() - c0;
+            if (r == 0 && memcmp(s_stage + dst_off, src + i * stride, chunk) != 0) bad = true;
             if (compute_us) spin_us(compute_us);
         }
         tot[r] = time_us_32() - t0;
         cpy[r] = copy_us;
     }
-    char nm[96];
-    snprintf(nm, sizeof nm, "stage %s total", name);
+    char nm[112];
+    snprintf(nm, sizeof nm, "stage %s total [data %s]", name, bad ? "CORRUPT" : "ok");
     report(nm, n * chunk, tot, RUNS);
     snprintf(nm, sizeof nm, "stage %s copy-only", name);
-    report(nm, n * chunk, cpy, RUNS);
+    report(nm, n * chunk, cpy, RUNS); // sorts cpy
+    return cpy[RUNS / 2];
 }
 
 static void stage_base(void) {
@@ -381,11 +380,16 @@ static void stage_base(void) {
 
 // (1) code placement: flash memcpy hot / cold vs SRAM ldm8 hot / cold, 960 B rows.
 static void stage_code(void) {
-    stage_run("(c1) 960 flash-memcpy hot", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
-    stage_run("(c2) 960 flash-memcpy COLD (32KB flash touched between rows)", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, true);
+    uint32_t hot = stage_run("(c1) 960 flash-memcpy hot", cp_memcpy, STAGE_ROW, STAGE_ROW, 0, 0, false);
+    uint32_t cold = stage_run("(c2) 960 flash-memcpy COLD (XIP cache invalidated before each row)", cp_memcpy, STAGE_ROW,
+                              STAGE_ROW, 0, 0, true);
     stage_run("(c3) 960 SRAM-ldm8 hot", cp_ldm8, STAGE_ROW, STAGE_ROW, 0, 0, false);
-    stage_run("(c4) 960 SRAM-ldm8 COLD-flash-neighbour", cp_ldm8, STAGE_ROW, STAGE_ROW, 0, 0, true);
+    stage_run("(c4) 960 SRAM-ldm8 cache-invalidated (control: should not care)", cp_ldm8, STAGE_ROW, STAGE_ROW, 0, 0, true);
     stage_run("(c5) 960 SRAM-ldm8 +50us compute", cp_ldm8, STAGE_ROW, STAGE_ROW, STAGE_COMPUTE_US, 0, false);
+    if (cold * 20u >= hot * 21u) pl_log("psram STAGE code: cold control ok (cold %lu us vs hot %lu us copy-only median, >=5%% slower)\r\n",
+                                      (unsigned long)cold, (unsigned long)hot);
+    else pl_log("psram STAGE code: COLD CONTROL FAILED (cold %lu us vs hot %lu us copy-only median, <5%% slower): c2 is not cold, ignore the code-placement rows\r\n",
+                (unsigned long)cold, (unsigned long)hot);
 }
 
 // (2) primitive x row batch size.
@@ -536,10 +540,18 @@ static void stage_wire(void) {
 }
 
 static void run_stage(const char *mode) {
+    static const char *const known[] = {"BASE", "CODE", "PRIM", "QMI", "BG", "WIRE", "ALL"};
+    bool ok = !*mode;
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++) ok |= strcmp(mode, known[i]) == 0;
+    if (!ok) {
+        pl_log("psram STAGE: unknown mode '%s' (BASE CODE PRIM QMI BG WIRE ALL); nothing ran\r\n", mode);
+        return;
+    }
+    if (!*mode) mode = "BASE";
     pl_log("psram STAGE begin mode=%s (tag the capture idle or usb-audio; %u B from ART0, RUNS=%d)\r\n", mode,
            (unsigned)STAGE_BYTES, RUNS);
     bool all = strcmp(mode, "ALL") == 0;
-    if (all || !*mode || strcmp(mode, "BASE") == 0) stage_base();
+    if (all || strcmp(mode, "BASE") == 0) stage_base();
     if (all || strcmp(mode, "CODE") == 0) stage_code();
     if (all || strcmp(mode, "PRIM") == 0) stage_prim();
     if (all || strcmp(mode, "QMI") == 0) stage_qmi();
@@ -598,7 +610,8 @@ void pl_psram_test_poll(void) {
     pl_wdt_blackout_begin();
     if (strcmp(cmd, "TEST") == 0) run_test();
     else if (strcmp(cmd, "BENCH") == 0) run_bench();
-    else if (strncmp(cmd, "STAGE", 5) == 0) run_stage(cmd[5] == ' ' ? cmd + 6 : cmd + 5);
+    else if (strcmp(cmd, "STAGE") == 0) run_stage("");
+    else if (strncmp(cmd, "STAGE ", 6) == 0) run_stage(cmd + 6);
     else if (strcmp(cmd, "FLASH") == 0) { pl_wdt_blackout_end(); run_flash(); return; }
     else if (strncmp(cmd, "STRESS", 6) == 0) stress_start(cmd);
     else pl_log("psram: unknown test command '%s'\r\n", cmd);
