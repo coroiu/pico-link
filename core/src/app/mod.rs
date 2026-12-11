@@ -100,6 +100,7 @@ mod voice_tests;
 #[cfg(test)]
 mod fallback_tests;
 
+pub use saver_state::SaverStepInterval;
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;
 pub use telemetry::HOME_SNAPSHOT_LEN;

@@ -472,7 +472,11 @@ impl SaverSpeed {
         }
     }
 
-    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 6x. 8x needs a 25 ms step, below the 16 ms loop's 2-tick floor (it would run 32 ms and advance 256 ms of field per step, over Normal's 200).
+    /// Field-clock multiplier: Slow 1x, Normal 2x, Fast 4x, Faster 6x. Wall
+    /// speed is the multiplier alone; the step rate (see [`Self::step_ms`])
+    /// only sets how finely it is sampled. 8x would now fit the seam bound
+    /// (sweep field advance 2048 ms at a 16 ms step, under the old 3200) but
+    /// stays unshipped until its montage is judged clean.
     #[must_use]
     pub const fn multiplier(self) -> u32 {
         match self {
@@ -483,16 +487,19 @@ impl SaverSpeed {
         }
     }
 
-    /// Band refresh interval in ms: `200 / multiplier`, floored at the Slow
-    /// 100 ms and at 33 ms (the firmware loop ticks every 16 ms). The field
-    /// clock advance per step stays ~Normal's (`step_ms * multiplier` ~ 200),
-    /// so per-sweep slew is Normal's at every speed >= Normal.
+    /// Band refresh interval in ms: the highest rate the ~16.7 ms loop tick
+    /// can serve (sube.21): Slow 100 (the golden pin), Normal 50 (3 ticks),
+    /// Fast 33 (2 ticks), Faster 16 (every tick). The field advance per step
+    /// (`step_ms * multiplier`: 100/100/132/96 ms) and per sweep (1600/1600/
+    /// 2112/1536 ms) are all below the old Normal's 200/3200, so seams only
+    /// shrink; a step is requested 4 ms early (`STEP_SLACK_US`).
     #[must_use]
     pub const fn step_ms(self) -> u32 {
         match self {
-            Self::Slow | Self::Normal => 100,
-            Self::Fast => 50,
-            Self::Faster => 33,
+            Self::Slow => 100,
+            Self::Normal => 50,
+            Self::Fast => 33,
+            Self::Faster => 16,
         }
     }
 
@@ -1026,10 +1033,11 @@ mod tests {
         let m: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.multiplier()).collect();
         assert_eq!(m, [1, 2, 4, 6]);
         let st: Vec<u32> = SaverSpeed::ALL.iter().map(|s| s.step_ms()).collect();
-        assert_eq!(st, [100, 100, 50, 33]);
-        for sp in [SaverSpeed::Normal, SaverSpeed::Fast, SaverSpeed::Faster] {
+        assert_eq!(st, [100, 50, 33, 16]);
+        for sp in SaverSpeed::ALL {
             let adv = sp.step_ms() * sp.multiplier();
-            assert!((196..=200).contains(&adv), "{sp:?} advances {adv} ms of field per step");
+            assert!(adv <= 200, "{sp:?} advances {adv} ms of field per step");
+            assert!(adv * 16 <= 3200, "{sp:?} sweep");
         }
         assert_eq!(DisplaySettings::default().saver_speed, SaverSpeed::Normal);
     }

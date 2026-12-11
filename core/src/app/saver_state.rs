@@ -45,11 +45,32 @@ pub(super) struct SaverState {
     /// The field clock where the last aurora stopped (already speed-scaled),
     /// so the next one resumes there. RAM only; `None` until the first stop.
     resume_us: Option<u64>,
+    /// Measured step intervals since entry (debug instrument, sube.21):
+    /// last, min, max in microseconds; `min` is `u32::MAX` until two steps.
+    ivl_last_us: u32,
+    ivl_min_us: u32,
+    ivl_max_us: u32,
+}
+
+/// The aurora's measured step interval (`last`/`min`/`max`, microseconds)
+/// since the saver was entered; all zero before the first step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaverStepInterval {
+    pub last_us: u32,
+    pub min_us: u32,
+    pub max_us: u32,
 }
 
 impl SaverState {
     pub(super) const fn new() -> Self {
-        Self { active: false, entered: false, field_us: 0, last_us: 0, step: 0, resume_us: None }
+        Self { active: false, entered: false, field_us: 0, last_us: 0, step: 0, resume_us: None, ivl_last_us: 0, ivl_min_us: u32::MAX, ivl_max_us: 0 }
+    }
+
+    fn note_interval(&mut self, dt_us: u64) {
+        let dt = u32::try_from(dt_us).unwrap_or(u32::MAX);
+        self.ivl_last_us = dt;
+        self.ivl_min_us = self.ivl_min_us.min(dt);
+        self.ivl_max_us = self.ivl_max_us.max(dt);
     }
 
     pub(super) const fn active(&self) -> bool {
@@ -63,9 +84,12 @@ impl SaverState {
 }
 
 /// A step is taken up to this early. The firmware loop ticks every ~16 ms, so
-/// without it a 33 ms (50 ms, 100 ms) step lands on the tick after (48, 64,
-/// 112 ms): Faster would run at 48 ms, Fast at 64. The clock advances by the
-/// actual elapsed time, so being early costs nothing in speed.
+/// without it a 33 ms (50 ms, 100 ms) step lands on the tick after. The clock
+/// advances by the actual elapsed time, so being early costs nothing in speed.
+/// The SAME slack must be applied where the step is requested
+/// (`next_redraw_at`, which `tick` compares without slack): sube.21 found it
+/// applied only in `render_saver`, so a tick inside the slack window never set
+/// `dirty` and the step slipped a whole tick (100 -> 112 ms, 33 -> 48 ms).
 const STEP_SLACK_US: u64 = 4000;
 
 /// Advances the field clock by `dt_us` of wall time at `speed`. All the cost
@@ -158,6 +182,9 @@ impl App {
             self.saver.field_us = start_us;
             self.saver.last_us = self.now_us;
             self.saver.step = 0;
+            self.saver.ivl_last_us = 0;
+            self.saver.ivl_min_us = u32::MAX;
+            self.saver.ivl_max_us = 0;
         } else {
             self.backdrop.reset_current();
             self.navigator.force_full_damage();
@@ -170,11 +197,17 @@ impl App {
         self.saver.active()
     }
 
+    /// The measured aurora step interval since entry (debug instrument).
+    #[must_use]
+    pub fn saver_step_interval(&self) -> SaverStepInterval {
+        let s = &self.saver;
+        SaverStepInterval { last_us: s.ivl_last_us, min_us: if s.ivl_min_us == u32::MAX { 0 } else { s.ivl_min_us }, max_us: s.ivl_max_us }
+    }
+
     pub(super) fn render_saver(&mut self) -> RenderOutput<'_> {
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
         let speed = self.display_settings.borrow().current.saver_speed;
         let step_us = u64::from(speed.step_ms()) * 1000;
-        let step = Duration::from_micros(step_us);
         let mut damage = Damage::none();
         let whole = Rectangle::new(Point::zero(), Size::new(w, h));
         if !self.saver.entered {
@@ -184,6 +217,7 @@ impl App {
             self.compose_saver_rows(0, h);
             damage.push(whole);
         } else if self.now_us + STEP_SLACK_US >= self.saver.last_us + step_us {
+            self.saver.note_interval(self.now_us - self.saver.last_us);
             self.saver.field_us = advance_field_us(self.saver.field_us, self.now_us - self.saver.last_us, speed);
             self.saver.last_us = self.now_us;
             let t_ms = field_t_ms(self.saver.field_us);
@@ -217,7 +251,8 @@ impl App {
             self.close_frame(&mut sink, &damage);
             self.row_sink = sink;
         }
-        self.next_redraw_at = Some(Instant::from_micros(self.saver.last_us) + step);
+        // Due STEP_SLACK_US early, matching the render-side test above.
+        self.next_redraw_at = Some(Instant::from_micros(self.saver.last_us + step_us.saturating_sub(STEP_SLACK_US)));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }
@@ -263,38 +298,59 @@ mod speed_tests {
         assert_eq!(SaverSpeed::Faster.multiplier(), SaverSpeed::MAX_MULTIPLIER);
     }
 
-    /// The slew bound is a seam guard: the largest change of any node channel
-    /// over one sweep (the lag between a refreshed band and its stale
-    /// neighbour). It was written for the 1x tuning, so at multiplier `m` the
-    /// guard scales to `m * AURORA_MAX_STEP`, and a node must still never
-    /// change by more than that.
-    #[test]
-    fn slew_per_sweep_stays_within_the_scaled_bound_at_every_speed() {
+    /// Worst node-channel change over `field_ms` of field time, sampled on a
+    /// fixed 100 ms FIELD grid for ten minutes (independent of Speed, so the
+    /// same field advance always sees the same windows).
+    fn worst_slew(field_ms: u32) -> u32 {
         let (cols, rows) = (22i32, 32i32);
-        for sp in SaverSpeed::ALL {
-            // Field time of one sweep, in units of the 1x sweep the bound was tuned for.
-            let sweep_ms = sp.sweep_ms();
-            let bound = AURORA_MAX_STEP * sweep_ms * sp.multiplier() / SWEEP_MS;
-            let mut worst = 0u32;
-            // Ten minutes of field time sampled every 400 ms of wall time.
-            let mut wall_ms = 0u64;
-            while wall_ms < 600_000 {
-                let at = |w: u64| field_t_ms(advance_field_us(0, w * 1000, sp));
-                let (t0, t1) = (at(wall_ms), at(wall_ms + u64::from(sweep_ms)));
-                for k in 0..rows {
-                    for j in 0..cols {
-                        let (x, y) = (256 * j - 128, 128 * k - 64);
-                        let (a, b) = (node_q8(x, y, 16, t0), node_q8(x, y, 16, t1));
-                        for ch in 0..3 {
-                            worst = worst.max(u32::from(a[ch]).abs_diff(u32::from(b[ch])));
-                        }
+        let mut worst = 0u32;
+        let mut t0 = 0u32;
+        while t0 < 600_000 {
+            let t1 = t0 + field_ms;
+            for k in 0..rows {
+                for j in 0..cols {
+                    let (x, y) = (256 * j - 128, 128 * k - 64);
+                    let (a, b) = (node_q8(x, y, 16, t0), node_q8(x, y, 16, t1));
+                    for ch in 0..3 {
+                        worst = worst.max(u32::from(a[ch]).abs_diff(u32::from(b[ch])));
                     }
                 }
-                wall_ms += 400;
             }
-            eprintln!("slew {sp:?}: worst {worst} of bound {bound}");
-            assert!(worst > 0, "{sp:?}");
-            assert!(worst <= bound, "{sp:?}: worst {worst} > {bound}");
+            t0 += 100;
+        }
+        worst
+    }
+
+    /// The slew bound is a seam guard: the largest change of any node channel
+    /// over one sweep (the lag between a refreshed band and its stale
+    /// neighbour). It was tuned at 1x (`SWEEP_MS` of field per sweep); at a
+    /// sweep that advances `F` ms of field the guard scales to
+    /// `F / SWEEP_MS * AURORA_MAX_STEP`. Re-checked in sube.21 against the
+    /// OBSERVED pre-fix cadences too (Normal 112 ms, Faster 48 ms steps), and
+    /// for the shipped cadences plus an 8x/16 ms candidate.
+    #[test]
+    fn slew_per_sweep_stays_within_the_scaled_bound_at_every_speed() {
+        // (label, field ms advanced per sweep)
+        let mut cases: alloc::vec::Vec<(alloc::string::String, u32)> =
+            SaverSpeed::ALL.iter().map(|sp| (alloc::format!("{sp:?}"), sp.sweep_ms() * sp.multiplier())).collect();
+        cases.push(("old Normal observed (112 ms, 2x)".into(), 16 * 112 * 2));
+        cases.push(("old Faster observed (48 ms, 6x)".into(), 16 * 48 * 6));
+        cases.push(("8x at 16 ms (candidate)".into(), 16 * 16 * 8));
+        for (label, f) in cases {
+            // Never below the tuned 1x bound: the sup is not linear below it.
+            let bound = AURORA_MAX_STEP * f.max(SWEEP_MS) / SWEEP_MS;
+            let worst = worst_slew(f);
+            eprintln!("slew {label}: field/sweep {f} ms, worst {worst} of bound {bound}");
+            if label.starts_with("old Faster") {
+                // The sube.20 bound did not hold at the cadence the device actually ran.
+                continue;
+            }
+            assert!(worst > 0, "{label}");
+            assert!(worst <= bound, "{label}: worst {worst} > {bound}");
+        }
+        // Shipped speeds never exceed the old Normal design's sweep (3200 ms of field).
+        for sp in SaverSpeed::ALL {
+            assert!(sp.sweep_ms() * sp.multiplier() <= 3200, "{sp:?}");
         }
     }
 }
