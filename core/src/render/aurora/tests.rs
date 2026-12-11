@@ -40,8 +40,8 @@ fn node_golden_table() {
         assert_eq!(probe(t)[0], [256, 512, 1792], "t={t}");
         assert_eq!(probe(t)[3], [256, 512, 1792], "t={t}");
     }
-    assert_eq!(probe(0)[1..3], [[8037, 21243, 28563], [3754, 20702, 17484]]);
-    assert_eq!(probe(60_000)[1..3], [[11343, 14770, 25522], [4086, 17653, 11605]]);
+    assert_eq!(probe(0)[1..3], [[13981, 9256, 22755], [2681, 16176, 14532]]);
+    assert_eq!(probe(60_000)[1..3], [[15862, 7070, 22570], [1226, 6497, 5304]]);
 }
 
 #[test]
@@ -117,4 +117,44 @@ fn spline_nodes_stay_under_the_luminance_cap() {
         }
         t += 7_000;
     }
+}
+
+/// Edge row (first node above the ribbon's bright core) per column, a crude
+/// shape profile: the row of peak luminance in each column.
+fn profile(t: u32) -> Vec<i32> {
+    (0..21u32)
+        .map(|nx| (0..16u32).max_by_key(|&ny| luminance(node(nx, ny, 21, 16, t), 1 << 16)).unwrap() as i32)
+        .collect()
+}
+
+#[test]
+fn shape_evolves_over_minutes() {
+    let (a, b, c) = (profile(0), profile(180_000), profile(360_000));
+    let d = |p: &[i32], q: &[i32]| p.iter().zip(q).map(|(x, y)| (x - y).abs()).sum::<i32>();
+    assert!(d(&a, &b) >= 8, "t=0 vs 3min: {a:?} {b:?}");
+    assert!(d(&b, &c) >= 8, "3min vs 6min: {b:?} {c:?}");
+    assert!(d(&a, &c) >= 8, "t=0 vs 6min: {a:?} {c:?}");
+    // Wiggliness (sum of column-to-column steps) also changes.
+    let w = |p: &[i32]| p.windows(2).map(|x| (x[0] - x[1]).abs()).sum::<i32>();
+    let ws: Vec<i32> = [0, 60_000, 120_000, 180_000, 240_000, 300_000, 360_000].map(|t| w(&profile(t))).to_vec();
+    assert!(ws.iter().max().unwrap() - ws.iter().min().unwrap() >= 3, "{ws:?}");
+}
+
+/// Glow extent (nodes above the peak row with luminance >= 1/8 of the peak)
+/// and total luminance of column `nx`.
+fn glow(nx: u32, t: u32) -> (u32, u32) {
+    let l: Vec<u32> = (0..16u32).map(|ny| luminance(node(nx, ny, 16, 16, t), 1 << 16)).collect();
+    let peak = *l.iter().max().unwrap();
+    (l.iter().filter(|&&v| v * 8 >= peak).count() as u32, l.iter().sum())
+}
+
+#[test]
+fn glow_height_and_intensity_vary_over_time() {
+    let ts: Vec<u32> = (0..12).map(|i| i * 13_000).collect();
+    let all: Vec<Vec<(u32, u32)>> = ts.iter().map(|&t| (0..16).map(|nx| glow(nx, t)).collect()).collect();
+    let h: Vec<u32> = all.iter().map(|c| c.iter().map(|g| g.0).sum()).collect();
+    let i: Vec<u32> = all.iter().map(|c| c.iter().map(|g| g.1).sum()).collect();
+    assert!(h.iter().max().unwrap() - h.iter().min().unwrap() >= 4, "glow height {h:?}");
+    let (lo, hi) = (*i.iter().min().unwrap(), *i.iter().max().unwrap());
+    assert!(hi * 100 >= lo * 104, "glow intensity {i:?}");
 }
