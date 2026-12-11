@@ -420,3 +420,38 @@ fn first_start_depends_on_the_seed_and_later_starts_resume() {
     r.set_saver_seeded(true, 999);
     assert_eq!(r.saver.field_us, stopped);
 }
+
+/// The band cadence follows Speed (sube.20): Slow/Normal 100 ms, Fast 50,
+/// Faster 33, each step due 4 ms early at most (16 ms firmware ticks), and the
+/// field clock advance per step is the same at Normal/Fast/Faster.
+#[test]
+fn the_step_interval_follows_speed_and_the_clock_advance_per_step_is_constant() {
+    use crate::power::SaverSpeed;
+    let mut adv = Vec::new();
+    for sp in SaverSpeed::ALL {
+        let mut app = app(240, true);
+        app.set_display_settings(DisplaySettings { saver_speed: sp, ..DisplaySettings::default() }.with_mode(ScreensaverMode::Aurora));
+        let t0 = enter(&mut app);
+        let step_us = u64::from(sp.step_ms()) * 1000;
+        assert!(step(&mut app, t0 + step_us - 5000).is_empty(), "{sp:?}: 5 ms early must not step");
+        let f0 = app.saver.field_us;
+        assert_eq!(step(&mut app, t0 + step_us).len(), 1, "{sp:?}: due on the interval");
+        assert_eq!(app.next_redraw_at, Some(Instant::from_micros(t0 + 2 * step_us)), "{sp:?}");
+        adv.push((app.saver.field_us - f0) / 1000);
+        // A 16 ms loop tick reaches 3 ticks (48 ms) for 50 ms and 2 (32 ms) for 33 ms.
+        let mut now = t0 + step_us;
+        let tick = 16_000;
+        let mut gaps = Vec::new();
+        let mut last = now;
+        for _ in 0..40 {
+            now += tick;
+            if !step(&mut app, now).is_empty() {
+                gaps.push((now - last) / 1000);
+                last = now;
+            }
+        }
+        let want: u64 = match sp { SaverSpeed::Slow | SaverSpeed::Normal => 96, SaverSpeed::Fast => 48, SaverSpeed::Faster => 32 };
+        assert!(gaps.iter().all(|&g| g == want), "{sp:?}: gaps {gaps:?}");
+    }
+    assert_eq!(adv, [100, 200, 200, 198]);
+}

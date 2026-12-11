@@ -20,7 +20,7 @@ use crate::platform::Instant;
 use crate::power::SaverSpeed;
 use core::time::Duration;
 use crate::render::spline_field::SplineField;
-use crate::render::aurora::{self, AURORA_STEP_MS};
+use crate::render::aurora;
 use crate::render::backdrop::{Backdrop, Compositor, Resolve, HOUSE_ACCENT, KEY_FIELD};
 use crate::render::damage::Damage;
 use crate::render::paint_key::PaintKey;
@@ -61,6 +61,12 @@ impl SaverState {
         self.entered = false;
     }
 }
+
+/// A step is taken up to this early. The firmware loop ticks every ~16 ms, so
+/// without it a 33 ms (50 ms, 100 ms) step lands on the tick after (48, 64,
+/// 112 ms): Faster would run at 48 ms, Fast at 64. The clock advances by the
+/// actual elapsed time, so being early costs nothing in speed.
+const STEP_SLACK_US: u64 = 4000;
 
 /// Advances the field clock by `dt_us` of wall time at `speed`. All the cost
 /// of Speed is this multiply, once per step.
@@ -166,7 +172,9 @@ impl App {
 
     pub(super) fn render_saver(&mut self) -> RenderOutput<'_> {
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
-        let step = Duration::from_millis(u64::from(AURORA_STEP_MS));
+        let speed = self.display_settings.borrow().current.saver_speed;
+        let step_us = u64::from(speed.step_ms()) * 1000;
+        let step = Duration::from_micros(step_us);
         let mut damage = Damage::none();
         let whole = Rectangle::new(Point::zero(), Size::new(w, h));
         if !self.saver.entered {
@@ -175,8 +183,7 @@ impl App {
             self.framebuffer.as_raw_u16_mut().fill(KEY_FIELD);
             self.compose_saver_rows(0, h);
             damage.push(whole);
-        } else if self.now_us >= self.saver.last_us + u64::from(AURORA_STEP_MS) * 1000 {
-            let speed = self.display_settings.borrow().current.saver_speed;
+        } else if self.now_us + STEP_SLACK_US >= self.saver.last_us + step_us {
             self.saver.field_us = advance_field_us(self.saver.field_us, self.now_us - self.saver.last_us, speed);
             self.saver.last_us = self.now_us;
             let t_ms = field_t_ms(self.saver.field_us);
@@ -235,9 +242,7 @@ mod tests;
 #[cfg(test)]
 mod speed_tests {
     use super::*;
-    use crate::render::aurora::{node_q8, AURORA_MAX_STEP, AURORA_STEP_MS, SWEEP_MS};
-
-    const STEP_US: u64 = AURORA_STEP_MS as u64 * 1000;
+    use crate::render::aurora::{node_q8, AURORA_MAX_STEP, SWEEP_MS};
 
     #[test]
     fn first_offset_is_seeded_and_under_an_hour() {
@@ -251,8 +256,9 @@ mod speed_tests {
     #[test]
     fn the_field_clock_runs_at_the_multiplier() {
         for sp in SaverSpeed::ALL {
-            let us = (0..100).fold(0, |t, _| advance_field_us(t, STEP_US, sp));
-            assert_eq!(field_t_ms(us), 10_000 * sp.multiplier(), "{sp:?}");
+            let step_us = u64::from(sp.step_ms()) * 1000;
+            let us = (0..100).fold(0, |t, _| advance_field_us(t, step_us, sp));
+            assert_eq!(field_t_ms(us), 100 * sp.step_ms() * sp.multiplier(), "{sp:?}");
         }
         assert_eq!(SaverSpeed::Faster.multiplier(), SaverSpeed::MAX_MULTIPLIER);
     }
@@ -266,13 +272,15 @@ mod speed_tests {
     fn slew_per_sweep_stays_within_the_scaled_bound_at_every_speed() {
         let (cols, rows) = (22i32, 32i32);
         for sp in SaverSpeed::ALL {
-            let bound = AURORA_MAX_STEP * sp.multiplier();
+            // Field time of one sweep, in units of the 1x sweep the bound was tuned for.
+            let sweep_ms = sp.sweep_ms();
+            let bound = AURORA_MAX_STEP * sweep_ms * sp.multiplier() / SWEEP_MS;
             let mut worst = 0u32;
             // Ten minutes of field time sampled every 400 ms of wall time.
             let mut wall_ms = 0u64;
             while wall_ms < 600_000 {
                 let at = |w: u64| field_t_ms(advance_field_us(0, w * 1000, sp));
-                let (t0, t1) = (at(wall_ms), at(wall_ms + u64::from(SWEEP_MS)));
+                let (t0, t1) = (at(wall_ms), at(wall_ms + u64::from(sweep_ms)));
                 for k in 0..rows {
                     for j in 0..cols {
                         let (x, y) = (256 * j - 128, 128 * k - 64);
