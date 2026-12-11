@@ -13,11 +13,13 @@
 extern bool pl_stage_dma_install(void (*start)(uint8_t *, const uint8_t *, size_t), bool (*busy)(void));
 extern void pl_stage_dma_set_enabled(bool on);
 extern bool pl_stage_dma_stats(uint32_t *hits, uint32_t *misses);
+extern void pl_stage_dma_invalidate(void);
 
 static int s_ch = -1;
 static dma_channel_config s_cfg;
 
-// Kept in SRAM: called per row from the compose loop, must not touch the XIP cache.
+// The two hooks are in SRAM (no XIP fetch while a flash write has XIP off). The Rust
+// Engine::fetch that calls them is ordinary flash-resident code, as the rest of core is.
 static void __not_in_flash_func(stage_start)(uint8_t *dst, const uint8_t *src, size_t n) {
     dma_channel_configure((uint)s_ch, &s_cfg, dst, src, (uint32_t)(n / 4u), true);
 }
@@ -46,6 +48,23 @@ bool pl_stage_dma_init(void) {
     }
     pl_log("stage_dma: art-row prefetch on DMA ch %d\r\n", ch);
     return true;
+}
+
+void __not_in_flash_func(pl_stage_dma_quiesce)(void) {
+    if (s_ch < 0) {
+        return;
+    }
+    // Bounded: a row takes ~40 us; ~1e5 polls is far beyond that and far under the 250 ms WDT deadline.
+    for (uint32_t n = 0; n < 100000u && dma_channel_is_busy((uint)s_ch); n++) {
+    }
+}
+
+void pl_stage_dma_quiesce_and_invalidate(void) {
+    if (s_ch < 0) {
+        return;
+    }
+    pl_stage_dma_quiesce();
+    pl_stage_dma_invalidate();
 }
 
 bool pl_stage_dma_command(const char *arg) {

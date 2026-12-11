@@ -18,6 +18,17 @@
 // channel one of them needs. Returns true if the prefetch is live.
 bool pl_stage_dma_init(void);
 
+// Wait (bounded) until the prefetch channel is idle; no-op without a channel. Flash
+// writes run with XIP/QMI in direct mode and PSRAM shares that QMI, so an in-flight
+// PSRAM-reading DMA must not overlap them. The _and_invalidate form also drops core's
+// prefetched row: it is the one called from flash_lockout's single choke point (every
+// flash writer goes through flash_safe_execute). Thread context only (the Rust engine is
+// not reentrant; flash writes run from the superloop, the same context as compose, so no
+// compose is mid-row). A stale tag would be harmless only if art cannot change meanwhile;
+// invalidating makes that moot.
+void pl_stage_dma_quiesce(void);
+void pl_stage_dma_quiesce_and_invalidate(void);
+
 // Debug: "STAGEDMA 0|1|?" (text after "STAGEDMA "), run-time A/B switch and hit/miss counters.
 bool pl_stage_dma_command(const char *arg);
 

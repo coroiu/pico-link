@@ -5759,6 +5759,12 @@ pub extern "C" fn pl_stage_dma_set_enabled(on: bool) {
     pico_link_core::render::stage_dma::set_enabled(on);
 }
 
+/// Drops any prefetched art row and waits out its DMA (see `Engine::invalidate`).
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_invalidate() {
+    pico_link_core::render::stage_dma::invalidate();
+}
+
 /// Hit/miss counters since boot; returns true while hooks are installed and enabled.
 ///
 /// # Safety
