@@ -66,6 +66,7 @@ pub mod art_field;
 pub mod aurora;
 pub mod spline_field;
 pub mod art_layer;
+pub mod art_xfade;
 pub mod backdrop;
 pub mod canvas;
 pub mod chrome;
