@@ -273,6 +273,51 @@ only ever reads up to the producer's last released `head`.
 Beads: pico-link-1q4u.11. Design note:
 `.planning/design/2026-12-07-mic-iso-in-isr-arm.md`.
 
+## 08. EP0 OUT data stage as ONE multi-packet DCD transfer (opt-in, default OFF)
+
+`usbd_control.c`. Stock TinyUSB arms the EP0 OUT data stage one 64 B packet at
+a time into `_ctrl_epbuf` and re-arms from `tud_task()` after each packet
+(`data_stage_xact` / `usbd_control_xfer_cb`), so EP0 is unarmed (the host gets
+NAKs) for a worker round trip per packet. Measured on the custom board
+(bead pico-link-yw8j.2, art over iface 7): ~33 worker runs per ~2 KB chunk,
+~4.0 ms SETUP->ACK per chunk, ~380 KB/s.
+
+The RP2040/RP2350 DCD already continues a multi-packet transfer **inside the
+USB ISR** (`hw_endpoint_xfer_continue` copies each 64 B and arms the next) and
+completes **once** with the total length. The patch adds
+`tud_control_xfer_out_direct(rhport, request, buffer, len)`, which arms the
+whole data stage (`wLength` bytes) as one `usbd_edpt_xfer` straight into the
+caller's buffer. In `usbd_control_xfer_cb` a direct completion skips the
+`_ctrl_epbuf` memcpy and is treated as the end of the data stage
+unconditionally.
+
+Design deviation worth knowing: the completion test is NOT
+"total==wLength or xferred%64 != 0". A host that ends early on a multiple of
+64 (e.g. 1024 of 2040 bytes then a ZLP) completes with xferred=1024, which
+that rule would treat as "more data" and re-arm, never reaching the status
+stage. The DCD completes only at remaining==0 or on a short packet/ZLP, so a
+direct completion is always the end of the data stage.
+
+Opt-in per transfer; everything else on EP0 (enumeration, audio SET_CUR, CDC,
+iface 6 web page, BOOTSEL on iface 4, restore chunks) takes the stock path.
+Falls back to stock unless OUT, `wLength > 0` and `len >= wLength`.
+
+Gated by `PL_USB_EP0_OUT_DIRECT` (`firmware/src/tusb_config.h`; CMake option of
+the same name, **default OFF**). OFF compiles `usbd_control.c` to the stock
+code token for token: the release image is byte-identical to a build without
+this patch. CMake checks the patch is applied only when the knob is ON.
+Counters (ON only): `pl_ep0_direct_counts(arms, done, fallbacks)`.
+
+Aborts: a SETUP mid data stage runs `reset_ep0()` in the DCD (aborts the EP0
+OUT buffer, `active=false`), the next request overwrites `_ctrl_xfer`
+(`direct` is cleared by every stock setup path); a bus reset runs
+`usbd_control_reset()` (`tu_varclr`) which clears it too. The partly written
+buffer is never reported complete. A stale EP0-OUT buffer-status bit after the
+abort is absorbed by patch 02 (`pl_ep_inactive_xfer_count`), which must read 0
+in the hardware proof.
+
+Beads: pico-link-yw8j.3 (design: pico-link-yw8j, Ada).
+
 ## Deliberately NOT patched: dcd_rp2040.c:333 `panic("Unhandled IRQ")`
 
 Assessed 2026-08-30 and left FATAL on purpose. `if (status ^ handled) panic(...)`

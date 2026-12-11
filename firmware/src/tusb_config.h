@@ -206,6 +206,16 @@ extern "C" {
 #define PL_USB_MIC_XFER_ISR 1
 #endif
 
+// Bead pico-link-yw8j.3 (E2): hand an EP0 control-OUT data stage to the DCD as
+// ONE multi-packet transfer so the USB ISR re-arms each 64 B packet, instead of
+// a tud_task() round trip per packet (sdk-patches/08). Opt-in per transfer:
+// only usb_np_itf.c uses it, for ART_CHUNK only; all other EP0 traffic is
+// stock. 0 compiles usbd_control.c to the stock source. DEFAULT OFF until the
+// hardware proof (yw8j.4).
+#ifndef PL_USB_EP0_OUT_DIRECT
+#define PL_USB_EP0_OUT_DIRECT 0
+#endif
+
 #ifdef __cplusplus
 }
 #endif

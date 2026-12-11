@@ -961,6 +961,29 @@ else()
 endif()
 message(STATUS "pico-link: mic ISO-IN ISR re-arm: ${PL_USB_MIC_XFER_ISR}")
 
+# Bead pico-link-yw8j.3 (E2): iface-7 art chunks (EP0 control OUT) are received
+# as ONE multi-packet DCD transfer continued in the USB ISR (sdk-patches/08)
+# instead of one tud_task() round trip per 64 B packet. DEFAULT OFF until the
+# hardware proof; OFF builds are byte-identical to a tree without it and do not
+# need the patch applied. ON advertises status flags bit4 "fast_rx".
+option(PL_USB_EP0_OUT_DIRECT "Receive iface-7 EP0 OUT data stages as one multi-packet transfer continued in the USB ISR (sdk-patch 08, pico-link-yw8j.3)" OFF)
+if(PL_USB_EP0_OUT_DIRECT)
+    set(_pl_usbd_control "${PICO_SDK_PATH}/lib/tinyusb/src/device/usbd_control.c")
+    if(NOT EXISTS "${_pl_usbd_control}")
+        message(FATAL_ERROR "Cannot find ${_pl_usbd_control} -- is PICO_SDK_PATH right?")
+    endif()
+    file(READ "${_pl_usbd_control}" _pl_usbd_control_src)
+    string(FIND "${_pl_usbd_control_src}" "pl_ep0_direct_arms" _pl_patch8_pos)
+    if(_pl_patch8_pos EQUAL -1)
+        message(FATAL_ERROR
+            "pico-sdk is MISSING a vendored patch (marker pl_ep0_direct_arms in usbd_control.c).\n"
+            "  Run:  tools/apply-sdk-patches.sh\n"
+            "See firmware/sdk-patches/README.md (patch 08).")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_USB_EP0_OUT_DIRECT=1)
+endif()
+message(STATUS "pico-link: EP0 OUT direct (iface 7 art): ${PL_USB_EP0_OUT_DIRECT}")
+
 # Bead pico-link-ukk: PL_DIAG_* reusable diagnostics -- see the option()
 # block near the top of this file for why these are real CMake options
 # rather than CMAKE_C_FLAGS defines.

@@ -34,6 +34,16 @@
 // Ring drain cadence inside the superloop's pacing sleep during a receive.
 #define PL_NP_IDLE_DRAIN_US     500u
 
+#if PL_USB_EP0_OUT_DIRECT
+// Bead pico-link-yw8j.3 (E2, sdk-patch 08, defined in usbd_control.c): the OUT
+// data stage goes into the SRAM ring slot as one multi-packet DCD transfer
+// continued in the USB ISR. Still SRAM only, never PSRAM/flash from IRQ; the
+// slot is uncommitted until the ACK stage advances s_wr, so an aborted stage
+// leaves nothing behind.
+bool tud_control_xfer_out_direct(uint8_t rhport, const tusb_control_request_t *request, void *buffer, uint16_t len);
+void pl_ep0_direct_counts(uint32_t *arms, uint32_t *done, uint32_t *fallbacks);
+#endif
+
 static uint8_t itf_num;
 
 // --- the ordered SRAM ring (IRQ writes slots, superloop drains) ---
@@ -164,6 +174,12 @@ static void e0_print(uint32_t total_ms) {
            ng ? e0_gap[0] : 0, ng ? e0_gap[ng / 2] : 0, ng ? e0_gap[ng - 1] : 0,
            n ? e0_runs[0] : 0, n ? e0_runs[n / 2] : 0, n ? e0_runs[n - 1] : 0,
            (unsigned long)(r - e0_runs0), (unsigned long)(d - e0_drops0));
+#if PL_USB_EP0_OUT_DIRECT
+    uint32_t da, dd, df;
+    pl_ep0_direct_counts(&da, &dd, &df);
+    pl_log("usb-np: e0 direct=1 arms=%lu done=%lu fallbacks=%lu (cumulative since boot)\r\n",
+           (unsigned long)da, (unsigned long)dd, (unsigned long)df);
+#endif
 }
 #endif
 
@@ -205,6 +221,18 @@ void tud_umount_cb(void) {
 void tud_suspend_cb(bool __unused remote_wakeup_en) {
     host_gone();
     pl_esp_updater_on_bus_gone();
+}
+
+static inline bool np_ctrl_out(uint8_t rhport, tusb_control_request_t const *request, uint8_t *slot) {
+#if PL_USB_EP0_OUT_DIRECT
+    // ART_CHUNK only (the 2 KB transfers); small PUTs keep the stock path.
+    if (request->bRequest == PL_NP_REQ_ART_CHUNK) {
+        return tud_control_xfer_out_direct(rhport, request, slot, request->wLength);
+    }
+    return tud_control_xfer(rhport, request, slot, request->wLength);
+#else
+    return tud_control_xfer(rhport, request, slot, request->wLength);
+#endif
 }
 
 // IRQ context. Integer checks and byte copies only; never calls Rust and
@@ -278,7 +306,7 @@ static bool npd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
             return true;
         }
         s_pending_valid = true;
-        return tud_control_xfer(rhport, request, s_ring[wr % PL_NP_RING_SLOTS].data, request->wLength);
+        return np_ctrl_out(rhport, request, s_ring[wr % PL_NP_RING_SLOTS].data);
     }
 
     if (stage == CONTROL_STAGE_ACK) {
@@ -317,7 +345,7 @@ void pl_np_itf_usb_service(void) {
     } else if (s_wr - s_rd < PL_NP_RING_SLOTS) {
         s_hold = false;
         s_pending_valid = true;
-        tud_control_xfer(s_hold_rhport, &s_hold_req, s_ring[s_wr % PL_NP_RING_SLOTS].data, s_hold_req.wLength);
+        np_ctrl_out(s_hold_rhport, &s_hold_req, s_ring[s_wr % PL_NP_RING_SLOTS].data);
         if (waited > s_c_hold_max_us) {
             s_c_hold_max_us = waited;
         }
@@ -572,6 +600,13 @@ void pl_np_itf_poll(struct PlUi *ui) {
         uint8_t tmp[PL_NP_STATUS_LEN];
         if (pl_ui_np_status(ui, tmp, sizeof tmp) == PL_NP_STATUS_LEN) {
             uint32_t irq = save_and_disable_interrupts();
+#if PL_USB_EP0_OUT_DIRECT
+            // Status flags bit4 "fast_rx": EP0 OUT data stages are continued
+            // in the USB ISR, so a helper may keep several chunks in flight
+            // (E1). Constant per build, so status_rev is unaffected. Core does
+            // not know this; it is a property of this firmware's USB layer.
+            tmp[19] |= 0x10;
+#endif
             memcpy(s_status, tmp, sizeof tmp);
             s_status_len = PL_NP_STATUS_LEN;
             restore_interrupts(irq);
