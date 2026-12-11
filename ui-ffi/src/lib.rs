@@ -5785,6 +5785,23 @@ pub unsafe extern "C" fn pl_stage_dma_stats(hits: *mut u32, misses: *mut u32) ->
     on
 }
 
+/// Prefetch debug counters (bead `pico-link-u4vc.7`; `stage-profile` builds only): writes the 9
+/// slots of `core::render::stage_dma::prof::take` to `out` (9 u32), optionally zeroing them.
+///
+/// # Safety
+///
+/// `out` null or writable for 9 u32.
+#[cfg(feature = "stage-profile")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_stage_dma_prof(out: *mut u32, reset: bool) {
+    let mut v = [0u32; 9];
+    pico_link_core::render::stage_dma::prof_take(&mut v, reset);
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), out, 9) };
+    }
+}
+
 /// Sets the probe mode: negative = off, else `mode` (0 baseline, 1 aligned scratch, 2 aligned +
 /// SRAM ldm8, 3 DMA prefetch, 4 no copy, 6 baseline + second copy), `verify` != 0 compares each row.
 #[cfg(feature = "staging-probe")]

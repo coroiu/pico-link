@@ -338,6 +338,18 @@ if(PL_STAGING_PROBE)
     list(APPEND PL_UI_FFI_CARGO_FEATURES --features staging-probe)
 endif()
 
+# Bead pico-link-u4vc.7: DWT cycle counters inside the production art-row prefetch (sdp= field of
+# the rb: line, STAGEDMA ?). Debug-only, default OFF; OFF builds identical. Separate Rust build dir.
+option(PL_STAGE_PROFILE "Debug: wait/spin/fetch cycle counters of the art-row prefetch in rb: (needs PL_DEBUG_REMOTE; pico-link-u4vc.7)" OFF)
+if(PL_STAGE_PROFILE)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_STAGE_PROFILE=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    set(UI_FFI_CARGO_TARGET_DIR ${CMAKE_BINARY_DIR}/ui_ffi_target_stgdma)
+    set(UI_FFI_LIB ${UI_FFI_CARGO_TARGET_DIR}/${UI_FFI_TARGET_TRIPLE}/release/libui_ffi.a)
+    list(APPEND PL_UI_FFI_CARGO_FEATURES --features stage-profile)
+endif()
+
 file(GLOB_RECURSE UI_FFI_RUST_SOURCES CONFIGURE_DEPENDS
     ${UI_FFI_DIR}/src/*.rs
     ${PICO_LINK_WORKSPACE_ROOT}/core/src/*.rs
@@ -901,6 +913,9 @@ if(PL_CHASE)
 endif()
 if(PL_ART_PROFILE)
     target_compile_definitions(pico_link PRIVATE PL_ART_PROFILE=1)
+endif()
+if(PL_STAGE_PROFILE)
+    target_compile_definitions(pico_link PRIVATE PL_STAGE_PROFILE=1)
 endif()
 if(PL_STAGING_PROBE)
     target_sources(pico_link PRIVATE src/stgprobe.c)

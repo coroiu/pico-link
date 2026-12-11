@@ -181,6 +181,9 @@ static bool s_m_bench_frame; // true only while an RBENCH frame is being rendere
 #ifdef PL_STAGING_PROBE
 #include "stgprobe.h"
 #endif
+#ifdef PL_STAGE_PROFILE
+extern void pl_stage_dma_prof(uint32_t *out, bool reset); // Rust (ui-ffi, feature stage-profile)
+#endif
 #ifdef PL_ART_PROFILE
 // Bead pico-link-0f36: sub-phase timers inside core (see core/src/prof.rs).
 extern void pl_prof_install(uint32_t (*clock_us)(void));
@@ -1230,6 +1233,12 @@ int main(void) {
             s_m_crc = 0;
             s_m_ref_crc = 0;
 #endif
+#ifdef PL_STAGE_PROFILE
+            {
+                uint32_t discard[9];
+                pl_stage_dma_prof(discard, true); // bead pico-link-u4vc.7: per-frame counters restart
+            }
+#endif
 #ifdef PL_STAGING_PROBE
             pl_stgprobe_frame_begin();
 #endif
@@ -1374,11 +1383,21 @@ int main(void) {
                         m_title[i] = '_';
                     }
                 }
+#ifdef PL_STAGE_PROFILE
+                uint32_t m_sd[9];
+                pl_stage_dma_prof(m_sd, false);
+#endif
                 uint32_t m_as_last = 0, m_as_min = 0, m_as_max = 0;
                 pl_ui_debug_saver_interval(ui, &m_as_last, &m_as_min, &m_as_max);
                 pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s as=%lu/%lu/%lu"
 #ifdef PL_BUFFERED_FRAME
                        " bf=%lu bst=%lu wr=%lu"
+#endif
+#ifdef PL_STAGE_PROFILE
+                       " sdp=%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu"
+#endif
+#ifdef PL_BLIT_CRC
+                       " crc=%08lx"
 #endif
                        "\r\n",
                        (unsigned long)++s_m_seq, m_force ? 1u : 2u, (unsigned long)(render_end_us - render_start_us),
@@ -1388,6 +1407,14 @@ int main(void) {
                        (unsigned long)m_as_last, (unsigned long)m_as_min, (unsigned long)m_as_max
 #ifdef PL_BUFFERED_FRAME
                        , (unsigned long)s_m_bf, (unsigned long)s_m_bst_us, (unsigned long)s_m_wr_us
+#endif
+#ifdef PL_STAGE_PROFILE
+                       , (unsigned long)m_sd[0], (unsigned long)m_sd[1], (unsigned long)m_sd[2], (unsigned long)m_sd[3],
+                       (unsigned long)m_sd[4], (unsigned long)m_sd[5], (unsigned long)m_sd[6], (unsigned long)m_sd[7],
+                       (unsigned long)m_sd[8]
+#endif
+#ifdef PL_BLIT_CRC
+                       , (unsigned long)s_m_crc
 #endif
                        );
 #ifdef PL_ART_PROFILE
