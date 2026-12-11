@@ -110,7 +110,7 @@ arrived within the lease, so no helper costs nothing.
 | 10 | u32 msg_mask | bit N = NP_PUT msg N supported |
 | 14 | u16 face_w, u16 face_h | 240x240 or 320x240 |
 | 18 | u8 charset | 1 = ISO-8859-1 (what the fonts render) |
-| 19 | u8 flags | bit0 wants_metadata (HOME BLOCK or IDLE VIEW on), bit1 wants_art, bit2 helper_present, bit3 paused_dim (informational) |
+| 19 | u8 flags | bit0 wants_metadata (HOME BLOCK or IDLE VIEW on), bit1 wants_art, bit2 helper_present, bit3 paused_dim (informational), bit4 fast_rx (set by C, only in firmware built with PL_USB_EP0_OUT_DIRECT, yw8j.3: ART_CHUNK data stages continue in the USB ISR; the gate for helper pipelining; older helpers ignore it) |
 | 20 | u16 art_w, u16 art_h | the ONE size the active style wants (sec 3.1 of UI doc); 0x0 = no art |
 | 24 | u8 art_format | 0 none, 1 RGB565 in core's framebuffer storage order (fixture-defined) |
 | 25 | u8 max_text_bytes | 128 |

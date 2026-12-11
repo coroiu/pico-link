@@ -565,4 +565,116 @@ elif STOCK7 in src7:
     print(f"APPLIED: 07-tinyusb-audio-device-c-iso-in-isr -> {f7}")
 else:
     sys.exit("FAIL: audio_device.c's audiod_xfer_isr prologue matches neither stock nor patched form (07).")
+
+# --- 08: EP0 OUT data stage as ONE multi-packet transfer (bead pico-link-yw8j.3) ---
+# Stock usbd_control.c arms EP0 OUT one 64 B packet at a time and re-arms from
+# tud_task() after each, so EP0 is unarmed (host NAKs) for a worker round trip
+# per packet. The RP2040/RP2350 DCD already continues a multi-packet transfer
+# inside the USB ISR (hw_endpoint_xfer_continue re-arms the next packet), and
+# completes ONCE with the total length. This adds an opt-in entry,
+# tud_control_xfer_out_direct(), that hands the whole OUT data stage to the DCD
+# straight into the caller's buffer. Everything else on EP0 is stock.
+# Gated by PL_USB_EP0_OUT_DIRECT (default OFF): knob off -> the file compiles to
+# the stock code token for token. A direct completion is by construction the end
+# of the data stage (the DCD only completes at remaining==0 or a short packet /
+# ZLP), so it is NOT subject to the stock "xferred < 64" test.
+f8 = sdk / "lib/tinyusb/src/device/usbd_control.c"
+src8 = f8.read_text()
+MARK8 = "pl_ep0_direct_arms"
+if MARK8 in src8:
+    print("ok: 08-tinyusb-usbd-control-ep0-out-direct already applied")
+else:
+    def rep8(s, stock, patched, count=1):
+        if s.count(stock) != count:
+            sys.exit(f"FAIL: usbd_control.c stock text for patch 08 not found {count}x: {stock[:60]!r}")
+        return s.replace(stock, patched)
+    a = src8
+    a = rep8(a, "  usbd_control_xfer_cb_t complete_cb;\n} usbd_control_xfer_t;\n",
+"""  usbd_control_xfer_cb_t complete_cb;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  bool direct; // pico-link patch 08: OUT data stage armed as one multi-packet DCD transfer
+#endif
+} usbd_control_xfer_t;
+
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+// pico-link (bead pico-link-yw8j.3), patch 08. Counters, read via the accessor
+// below. arms = direct transfers started, done = direct completions seen,
+// fallbacks = requests that asked for direct but took the stock path.
+volatile uint32_t pl_ep0_direct_arms, pl_ep0_direct_done, pl_ep0_direct_fallbacks;
+void pl_ep0_direct_counts(uint32_t* arms, uint32_t* done, uint32_t* fallbacks) {
+  *arms = pl_ep0_direct_arms;
+  *done = pl_ep0_direct_done;
+  *fallbacks = pl_ep0_direct_fallbacks;
+}
+// Data stage is complete if this was a direct transfer (see header comment of
+// tud_control_xfer_out_direct) ...
+#define PL_EP0_DIRECT_DONE _ctrl_xfer.direct ||
+#else
+#define PL_EP0_DIRECT_DONE
+#endif
+""")
+    # clear the flag on every stock request setup
+    a = rep8(a, "  _ctrl_xfer.total_xferred = 0U;\n  _ctrl_xfer.data_len = tu_min16(len, request->wLength);\n",
+"""  _ctrl_xfer.total_xferred = 0U;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  _ctrl_xfer.direct = false;
+#endif
+  _ctrl_xfer.data_len = tu_min16(len, request->wLength);
+""")
+    a = rep8(a, "  _ctrl_xfer.buffer = NULL;\n  _ctrl_xfer.total_xferred = 0;\n  _ctrl_xfer.data_len = 0;\n",
+"""  _ctrl_xfer.buffer = NULL;
+  _ctrl_xfer.total_xferred = 0;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  _ctrl_xfer.direct = false;
+#endif
+  _ctrl_xfer.data_len = 0;
+""", count=2)
+    a = rep8(a, "//--------------------------------------------------------------------+\n// USBD API\n//--------------------------------------------------------------------+\n",
+"""#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+// pico-link (bead pico-link-yw8j.3), patch 08. Like tud_control_xfer() for a
+// control-OUT data stage, but the whole stage (wLength bytes) is handed to the
+// DCD as ONE transfer written straight into `buffer`, so the RP2040/RP2350 DCD
+// re-arms each following 64 B packet inside the USB ISR instead of after a
+// tud_task() round trip. `buffer` must stay valid and unread until the control
+// complete callback runs (CONTROL_STAGE_DATA/ACK); it is written from IRQ.
+// Falls back to the stock path unless this is an OUT request with wLength > 0
+// and len >= wLength. A SETUP or bus reset mid stage aborts the DCD transfer
+// (reset_ep0) and the next request overwrites this state; the partly written
+// buffer is never reported as complete.
+bool tud_control_xfer_out_direct(uint8_t rhport, const tusb_control_request_t* request, void* buffer, uint16_t len) {
+  if (request->bmRequestType_bit.direction != TUSB_DIR_OUT || request->wLength == 0U || buffer == NULL ||
+      len < request->wLength) {
+    pl_ep0_direct_fallbacks++;
+    return tud_control_xfer(rhport, request, buffer, len);
+  }
+
+  _ctrl_xfer.request = (*request);
+  _ctrl_xfer.buffer = (uint8_t*) buffer;
+  _ctrl_xfer.total_xferred = 0U;
+  _ctrl_xfer.data_len = request->wLength;
+  _ctrl_xfer.direct = true;
+  pl_ep0_direct_arms++;
+  TU_ASSERT(usbd_edpt_xfer(rhport, EDPT_CTRL_OUT, (uint8_t*) buffer, _ctrl_xfer.data_len));
+  return true;
+}
+#endif
+
+//--------------------------------------------------------------------+
+// USBD API
+//--------------------------------------------------------------------+
+""")
+    a = rep8(a, "    TU_VERIFY(_ctrl_xfer.buffer);\n    memcpy(_ctrl_xfer.buffer, _ctrl_epbuf.buf, xferred_bytes);\n",
+"""    TU_VERIFY(_ctrl_xfer.buffer);
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+    // patch 08: the DCD already wrote the bytes into the caller's buffer.
+    if (_ctrl_xfer.direct) {
+      pl_ep0_direct_done++;
+    } else
+#endif
+    memcpy(_ctrl_xfer.buffer, _ctrl_epbuf.buf, xferred_bytes);
+""")
+    a = rep8(a, "  if ((_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||\n      (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {",
+"  if (PL_EP0_DIRECT_DONE (_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||\n      (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {")
+    f8.write_text(a)
+    print(f"APPLIED: 08-tinyusb-usbd-control-ep0-out-direct -> {f8}")
 PY
