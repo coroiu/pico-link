@@ -125,7 +125,7 @@ pub(crate) fn build_settings_screen(
     model: &ModelHandle,
 ) -> Screen {
     let (rows, projection_key) = {
-        let current = state.borrow().current;
+        let current = state.borrow().shown();
         let cushion = cushion_state.borrow().current;
         let abr_floor = abr_floor_state.borrow().current;
         let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
@@ -209,7 +209,7 @@ impl Widget for SettingsView {
     /// [`FieldList::set_rows`] whenever [`settings_projection_key`] changed
     /// since the last call -- see this struct's own doc comment.
     fn sync(&mut self, ctx: &RenderCtx) {
-        let current = self.state.borrow().current;
+        let current = self.state.borrow().shown();
         let cushion = self.cushion_state.borrow().current;
         let abr_floor = self.abr_floor_state.borrow().current;
         let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
@@ -257,7 +257,7 @@ impl Widget for SettingsView {
 /// The Screensaver-mode picker's two options -- shared by
 /// [`build_settings_picker_screen`]'s initial construction and its live
 /// [`PickerView`](super::picker::PickerView) projection closure.
-fn screensaver_mode_options(checked: ScreensaverMode) -> (Vec<PickerOption>, Option<ListItemKey>) {
+fn screensaver_mode_options(checked: ScreensaverMode, aurora: bool) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let option = |mode: ScreensaverMode, note: &str| PickerOption {
         key: ListItemKey::from_u64(u64::from(mode.to_wire())),
         label: String::from(mode.label()),
@@ -265,7 +265,10 @@ fn screensaver_mode_options(checked: ScreensaverMode) -> (Vec<PickerOption>, Opt
         selectable: true,
         locked: false,
     };
-    let options = vec![option(ScreensaverMode::Off, "saves power"), option(ScreensaverMode::Dim, "stays readable"), option(ScreensaverMode::Aurora, "animated")];
+    let mut options = vec![option(ScreensaverMode::Off, "saves power"), option(ScreensaverMode::Dim, "stays readable")];
+    if aurora {
+        options.push(option(ScreensaverMode::Aurora, "animated"));
+    }
     let checked = Some(ListItemKey::from_u64(u64::from(checked.to_wire())));
     (options, checked)
 }
@@ -488,9 +491,12 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
         SettingsPickerKind::SaverDisconnected | SettingsPickerKind::SaverConnected => {
             let connected = kind == SettingsPickerKind::SaverConnected;
             let pick = move |d: DisplaySettings| d.mode_for(connected);
-            let focus = ListItemKey::from_u64(u64::from(pick(state.borrow().current).to_wire()));
+            let focus = ListItemKey::from_u64(u64::from(pick(state.borrow().shown()).to_wire()));
             let state_for_projection = Rc::clone(state);
-            let projection = move || screensaver_mode_options(pick(state_for_projection.borrow().current));
+            let projection = move || {
+                let s = state_for_projection.borrow();
+                screensaver_mode_options(pick(s.shown()), !s.aurora_blocked)
+            };
             let state_for_pick = Rc::clone(state);
             let on_pick = move |key: ListItemKey| {
                 let mode = ScreensaverMode::from_wire(u8::try_from(key.as_u64()).unwrap_or(1));
@@ -1250,7 +1256,7 @@ fn screensaver_key(current: DisplaySettings) -> PaintKey {
 
 /// The SCREENSAVER page: up to five pickers, no inline cycling.
 pub(crate) fn build_screensaver_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
-    let current = state.borrow().current;
+    let current = state.borrow().shown();
     let projection_key = screensaver_key(current);
     let state_for_activate = Rc::clone(state);
     let list = FieldList::new(screensaver_rows(current)).on_activate_key(move |key| {
@@ -1291,7 +1297,7 @@ impl Widget for ScreensaverView {
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
-        let current = self.state.borrow().current;
+        let current = self.state.borrow().shown();
         let key = screensaver_key(current);
         if key != self.projection_key {
             self.list.set_rows(screensaver_rows(current));
@@ -1345,7 +1351,7 @@ mod screensaver_page_tests {
 
     fn labels(app: &mut App) -> Vec<String> {
         let _ = app.render();
-        rows_for(app.display_settings.borrow().current).iter().map(|r| String::from(r.label.as_str())).collect()
+        rows_for(app.display_settings.borrow().shown()).iter().map(|r| String::from(r.label.as_str())).collect()
     }
 
     fn rows_for(current: DisplaySettings) -> Vec<FieldRow> {
@@ -1378,6 +1384,31 @@ mod screensaver_page_tests {
     }
 
     #[test]
+    fn a_565_panel_offers_no_aurora_and_shows_a_stored_one_as_dim_without_rewriting_it() {
+        let stored = DisplaySettings { mode: ScreensaverMode::Aurora, connected_mode: ScreensaverMode::Aurora, ..DisplaySettings::default() };
+        let mut app = App::new(240, 240);
+        app.set_panel_art666(false);
+        app.set_display_settings(stored);
+        open_page(&mut app);
+        assert_eq!(labels(&mut app), ["Starts after", "Brightness", "Disconnected", "Connected"], "Speed hidden");
+        // The live picker: focus starts on the shown Dim, and Down finds nothing below it.
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert_eq!(app.current_screen_title(), "Disconnected");
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        let saved = app.take_display_settings_to_save().expect("a pick saves");
+        assert_eq!(saved.mode, ScreensaverMode::Dim, "no Aurora option to land on");
+        assert_eq!(saved.connected_mode, ScreensaverMode::Aurora, "the other, untouched row keeps its stored Aurora");
+        app.handle_input(vec![NavIntent::Back]);
+        let stored = saved;
+        assert_eq!(app.display_settings(), stored, "storage untouched");
+        assert_eq!(saver_summary(app.display_settings.borrow().shown()), "Dim");
+        // The same stored value on a 666 panel is Aurora again.
+        app.set_panel_art666(true);
+        assert!(!app.aurora_blocked());
+        assert_eq!(labels(&mut app), ["Starts after", "Brightness", "Disconnected", "Connected", "Speed"]);
+    }
+
+    #[test]
     fn disconnected_picker_picks_aurora_then_the_page_shows_speed() {
         let mut app = App::new(240, 240);
         open_page(&mut app);
@@ -1407,7 +1438,7 @@ mod screensaver_page_tests {
 
     #[test]
     fn type_picker_order_is_black_dim_aurora() {
-        let (options, checked) = screensaver_mode_options(ScreensaverMode::Dim);
+        let (options, checked) = screensaver_mode_options(ScreensaverMode::Dim, true);
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, ["Black", "Dim", "Aurora"]);
         assert_eq!(checked, Some(ListItemKey::from_u64(u64::from(ScreensaverMode::Dim.to_wire()))));
