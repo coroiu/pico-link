@@ -713,10 +713,10 @@ int main(void) {
         uint8_t boot_display_mode;
         uint16_t boot_display_timeout_s;
         uint8_t boot_saver_bright;
-        uint8_t boot_saver_scope;
+        uint8_t boot_saver_connected;
         uint8_t boot_saver_speed;
         if (pl_persist_boot_display_settings(
-                &boot_display_mode, &boot_display_timeout_s, &boot_saver_bright, &boot_saver_scope, &boot_saver_speed
+                &boot_display_mode, &boot_display_timeout_s, &boot_saver_bright, &boot_saver_connected, &boot_saver_speed
             )) {
             struct PlEvent event = {
                 .version = PL_EVENT_ABI_VERSION,
@@ -725,7 +725,7 @@ int main(void) {
                                 {.mode = boot_display_mode,
                                  .timeout_s = boot_display_timeout_s,
                                  .saver_bright = boot_saver_bright,
-                                 .saver_scope = boot_saver_scope,
+                                 .saver_connected = boot_saver_connected,
                                  .saver_speed = boot_saver_speed}},
             };
             pl_ui_push_event(ui, event);

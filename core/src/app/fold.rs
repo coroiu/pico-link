@@ -48,8 +48,8 @@ impl App {
             Event::MicLevelChanged { peak, limiting } => self.on_mic_level_changed(peak, limiting),
             Event::LdacBitrateChanged { kbps } => self.on_ldac_bitrate_changed(kbps),
             Event::FaultRaised { key, value, count } => self.on_fault_raised(key, value, count),
-            Event::DisplaySettingsLoaded { mode, timeout_s, saver_bright, saver_scope, saver_speed } => {
-                self.set_display_settings(DisplaySettings::from_wire(mode, timeout_s).with_extras(saver_bright, saver_scope, saver_speed));
+            Event::DisplaySettingsLoaded { mode, timeout_s, saver_bright, saver_connected, saver_speed } => {
+                self.set_display_settings(DisplaySettings::from_wire(mode, timeout_s).with_extras(saver_bright, saver_connected, saver_speed));
                 self.mark_model_changed();
             }
             Event::CushionPolicyLoaded { policy } => {

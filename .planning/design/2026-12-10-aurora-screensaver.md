@@ -1,5 +1,7 @@
 # Aurora screensaver and screensaver types
 
+> **Amended by sube.17 (2026-12-11): see the last section, "One type per link state". It replaces the Show aurora scope (`SaverScope`) described in sec 2, 4.4, 4.5, 4.6 and 6; read those with it in mind.**
+
 - Date: 2026-12-10
 - Author: Fern (frontend architect)
 - Bead: `pico-link-sube.1` (epic `pico-link-sube`)
@@ -548,3 +550,40 @@ Risks:
 ## 2.5 Slow structural variety (bead sube.14)
 
 `node_q8` modulates its own shape with eight slow LFOs (periods 43 s to 367 s, pairwise incommensurate, own start phases): meander amplitude 0.6x..1.7x, a cross-fade between two meander sets of different spatial frequency (a stretched frequency would add phase velocity and break the slew bound), edge height +-14/256, a third meander term faded 0..1, ray depth, hue span, and the glow: height (FALL_HI +-340 Q8 rows, 43 s), gain (0.84..1.03, 67 s) and a shimmer that grows with height above the edge (edge stays steady). Cost: ~15 more `sin` per node, ~44 nodes per step, est. +0.2 ms per step (not device-measured); flash +2976 B. `AURORA_MAX_STEP` rose from 8 to 24 of 255 per sweep: the steep edge turns a few node rows of motion into a large channel delta (measured worst 5851 of 6144 over 10 min). Goldens at t=0/10/60/300 s differ clearly; the 10 s one is close to t=0 by design.
+
+
+## One type per link state (bead sube.17)
+
+**Bug that prompted it:** Type = Aurora with Show aurora = Disconnected gave a BLACK screen with the headphones
+connected (the face was `Dark` outside the scope). The user wanted Dim there.
+
+**Decision:** `SaverScope` is removed. Settings > Screensaver is now: Starts after, Brightness, **Disconnected**,
+**Connected** (each Black / Dim / Aurora), Speed. Brightness shows unless both types are Black; Speed shows when
+either type is Aurora. New installs: Black on both (unchanged behaviour).
+
+- **Core:** `DisplaySettings { mode (= the DISCONNECTED type), connected_mode, timeout, saver_bright, saver_speed }`;
+  `mode_for(connected)`. `IdlePolicy` holds both types and `face()` / `saver_permille()` use `mode_now()` (the type for
+  the current link), so the face, the animated bit, the backlight level and the brightness preview all follow the face in
+  effect, and a link change while asleep re-picks them live with no wake. `deep_sleep_after` depends only on the timeout.
+- **Migration of an old `(type T, scope S)`:** the scope only ever applied to Aurora, so for Black and Dim both link
+  states keep T. For Aurora: disconnected = Aurora unless S = Connected-only (then Dim); connected = Aurora unless
+  S = Disconnected-only (then Dim). Always -> Aurora on both. (The bead text said "T if S allows else Dim" for any T;
+  applying it to Black would have turned an inert scope into a behaviour change.)
+  Same function in three places: `DisplaySettings::migrate_scope` (core: emulator storage, backup), the web
+  `decodeScreensaver`, and `pl_persist_migrate_scope` (firmware).
+- **PL:S:0:** the mode byte keeps the DISCONNECTED type, so old firmware / strict readers still see a valid single type.
+- **PL:S:9 v3:** same 6-byte layout as v2, the scope byte is now `saver_connected` (ScreensaverMode wire 1..3). v1 and v2
+  are still READ and migrated at boot (in RAM; init never rewrites flash). Absent record: connected follows mode. The
+  first display write after a v1/v2/absent load ALWAYS writes v3 (else a reboot would re-migrate over a changed PL:S:0
+  type); later writes only on change.
+- **Backup key 6:** 7 bytes `[mode, secs_lo, secs_hi, bright, 0 (reserved, the old scope slot), speed, connected]`;
+  an older reader sees scope 0 = Always, a valid setting. 5- and 6-byte images are read as `(mode, scope)` and
+  migrated (strict like before: scope > 2 or unknown speed/bright is rejected). **Key 1 legacy projection** is the
+  DISCONNECTED type with Aurora -> Black, timeout capped at 300 s, unchanged in shape. `BACKUP_MAX_LEN` 1098 -> 1099
+  (`PL_CFG_BACKUP_MAX_LEN` follows). Migration fixtures: `fixtures/backup/backup-scope-connected-v6` and
+  `backup-scope-disconnected-v5`; the fixture JSON gains `display_connected_mode`.
+- **Emulator `disp_set` storage:** 7 bytes `[.., bright, connected, speed, 3]`; the 3/5/6-byte forms still load (5/6 migrate).
+- **ABI:** `PlDisplaySettingsPayload.saver_scope` -> `saver_connected` (same slot), event ABI 10 -> 11, command ABI 7 -> 8.
+  `Event::DisplaySettingsLoaded.saver_scope` -> `saver_connected`. C migrates before the event, so Rust never sees a scope.
+- **debug-remote:** `SAVER <disconnected 1..3> <timeout_s> <bright 0|10..100> <connected 1..3> [speed 0..3]`.
+- **Root row value:** the type when both match, else "Mixed".

@@ -14,7 +14,7 @@ use crate::render::theme::Tone;
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::input::NavIntent;
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
-use crate::power::{DisplaySettings, SaverBright, SaverScope, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
+use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
@@ -80,8 +80,10 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
 fn saver_summary(current: DisplaySettings) -> &'static str {
     if current.timeout == ScreensaverTimeout::Never {
         "Never"
-    } else {
+    } else if current.mode == current.connected_mode {
         current.mode.label()
+    } else {
+        "Mixed"
     }
 }
 
@@ -255,7 +257,7 @@ impl Widget for SettingsView {
 /// The Screensaver-mode picker's two options -- shared by
 /// [`build_settings_picker_screen`]'s initial construction and its live
 /// [`PickerView`](super::picker::PickerView) projection closure.
-fn screensaver_mode_options(current: DisplaySettings) -> (Vec<PickerOption>, Option<ListItemKey>) {
+fn screensaver_mode_options(checked: ScreensaverMode) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let option = |mode: ScreensaverMode, note: &str| PickerOption {
         key: ListItemKey::from_u64(u64::from(mode.to_wire())),
         label: String::from(mode.label()),
@@ -264,7 +266,7 @@ fn screensaver_mode_options(current: DisplaySettings) -> (Vec<PickerOption>, Opt
         locked: false,
     };
     let options = vec![option(ScreensaverMode::Off, "saves power"), option(ScreensaverMode::Dim, "stays readable"), option(ScreensaverMode::Aurora, "animated")];
-    let checked = Some(ListItemKey::from_u64(u64::from(current.mode.to_wire())));
+    let checked = Some(ListItemKey::from_u64(u64::from(checked.to_wire())));
     (options, checked)
 }
 
@@ -296,24 +298,6 @@ fn saver_bright_label(b: SaverBright) -> &'static str {
     } else {
         ScreenBrightness::from_wire(b.to_wire()).label()
     }
-}
-
-/// Row value for Show aurora: shorter than [`SaverScope::label`] so it fits
-/// beside the label at 240 px; the picker keeps the full text.
-fn saver_scope_row_label(scope: SaverScope) -> &'static str {
-    match scope {
-        SaverScope::NoHeadphones => "No link",
-        other => other.label(),
-    }
-}
-
-/// The Show aurora picker's options.
-fn saver_scope_options(current: SaverScope) -> (Vec<PickerOption>, Option<ListItemKey>) {
-    let options = SaverScope::ALL
-        .iter()
-        .map(|sc| PickerOption { key: ListItemKey::from_u64(u64::from(sc.to_wire())), label: String::from(sc.label()), note: None, selectable: true, locked: false })
-        .collect();
-    (options, Some(ListItemKey::from_u64(u64::from(current.to_wire()))))
 }
 
 /// The Speed picker's options, slowest first.
@@ -501,20 +485,27 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
         SettingsPickerKind::AbrFloor => {
             unreachable!("SettingsPickerKind::AbrFloor is built by build_abr_floor_picker_screen, never routed through build_settings_picker_screen")
         }
-        SettingsPickerKind::ScreensaverMode => {
-            let focus = ListItemKey::from_u64(u64::from(state.borrow().current.mode.to_wire()));
+        SettingsPickerKind::SaverDisconnected | SettingsPickerKind::SaverConnected => {
+            let connected = kind == SettingsPickerKind::SaverConnected;
+            let pick = move |d: DisplaySettings| d.mode_for(connected);
+            let focus = ListItemKey::from_u64(u64::from(pick(state.borrow().current).to_wire()));
             let state_for_projection = Rc::clone(state);
-            let projection = move || screensaver_mode_options(state_for_projection.borrow().current);
+            let projection = move || screensaver_mode_options(pick(state_for_projection.borrow().current));
             let state_for_pick = Rc::clone(state);
             let on_pick = move |key: ListItemKey| {
                 let mode = ScreensaverMode::from_wire(u8::try_from(key.as_u64()).unwrap_or(1));
                 let mut s = state_for_pick.borrow_mut();
-                s.current.mode = mode;
+                if connected {
+                    s.current.connected_mode = mode;
+                } else {
+                    s.current.mode = mode;
+                }
                 s.apply_pending = true;
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Type", focus, projection, on_pick)
+            let title = if connected { "Connected" } else { "Disconnected" };
+            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), title, focus, projection, on_pick)
         }
         SettingsPickerKind::ScreensaverTimeout => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.timeout.as_secs()));
@@ -545,21 +536,6 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 Action::None
             };
             build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Brightness", focus, projection, on_pick)
-        }
-        SettingsPickerKind::SaverScope => {
-            let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_scope.to_wire()));
-            let state_for_projection = Rc::clone(state);
-            let projection = move || saver_scope_options(state_for_projection.borrow().current.saver_scope);
-            let state_for_pick = Rc::clone(state);
-            let on_pick = move |key: ListItemKey| {
-                let scope = SaverScope::from_wire(u8::try_from(key.as_u64()).unwrap_or(0));
-                let mut s = state_for_pick.borrow_mut();
-                s.current.saver_scope = scope;
-                s.apply_pending = true;
-                s.save_pending = true;
-                Action::None
-            };
-            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Show aurora", focus, projection, on_pick)
         }
         SettingsPickerKind::SaverSpeed => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_speed.to_wire()));
@@ -1239,26 +1215,25 @@ impl Widget for DebugView {
 
 // --- SCREENSAVER sub-page (bead `pico-link-sube.5`, Aurora design sec 4 and 6) ---
 
-const SS_TYPE_KEY: ListItemKey = ListItemKey::from_u64(30);
+const SS_DISCONNECTED_KEY: ListItemKey = ListItemKey::from_u64(30);
 const SS_AFTER_KEY: ListItemKey = ListItemKey::from_u64(31);
 const SS_BRIGHT_KEY: ListItemKey = ListItemKey::from_u64(32);
-const SS_SCOPE_KEY: ListItemKey = ListItemKey::from_u64(33);
+const SS_CONNECTED_KEY: ListItemKey = ListItemKey::from_u64(33);
 const SS_SPEED_KEY: ListItemKey = ListItemKey::from_u64(34);
 const SS_PROJECTION_SEED: u64 = 79;
 
-/// Type and Starts after always; Brightness unless Type = Black; Show aurora
-/// only for Type = Aurora. Rows are hidden, not greyed, and their values are
-/// kept in the settings.
+/// Starts after always; Brightness unless both types are Black; then the
+/// type per link state (Disconnected, Connected); Speed only when either is
+/// Aurora. Rows are hidden, not greyed, and their values are kept in the
+/// settings.
 fn screensaver_rows(current: DisplaySettings) -> Vec<FieldRow> {
-    let mut rows = vec![
-        FieldRow::action("Type").with_value(current.mode.label(), Tone::Primary).with_key(SS_TYPE_KEY),
-        FieldRow::action("Starts after").with_value(current.timeout.label(), Tone::Primary).with_key(SS_AFTER_KEY),
-    ];
-    if current.mode != ScreensaverMode::Off {
+    let mut rows = vec![FieldRow::action("Starts after").with_value(current.timeout.label(), Tone::Primary).with_key(SS_AFTER_KEY)];
+    if current.mode != ScreensaverMode::Off || current.connected_mode != ScreensaverMode::Off {
         rows.push(FieldRow::action("Brightness").with_value(saver_bright_label(current.saver_bright), Tone::Primary).with_key(SS_BRIGHT_KEY));
     }
-    if current.mode == ScreensaverMode::Aurora {
-        rows.push(FieldRow::action("Show aurora").with_value(saver_scope_row_label(current.saver_scope), Tone::Primary).with_key(SS_SCOPE_KEY));
+    rows.push(FieldRow::action("Disconnected").with_value(current.mode.label(), Tone::Primary).with_key(SS_DISCONNECTED_KEY));
+    rows.push(FieldRow::action("Connected").with_value(current.connected_mode.label(), Tone::Primary).with_key(SS_CONNECTED_KEY));
+    if current.mode == ScreensaverMode::Aurora || current.connected_mode == ScreensaverMode::Aurora {
         rows.push(FieldRow::action("Speed").with_value(current.saver_speed.label(), Tone::Primary).with_key(SS_SPEED_KEY));
     }
     rows
@@ -1267,9 +1242,9 @@ fn screensaver_rows(current: DisplaySettings) -> Vec<FieldRow> {
 fn screensaver_key(current: DisplaySettings) -> PaintKey {
     PaintKey::of(SS_PROJECTION_SEED)
         .fold(u64::from(current.mode.to_wire()))
+        .fold(u64::from(current.connected_mode.to_wire()))
         .fold(u64::from(current.timeout.as_secs()))
         .fold(u64::from(current.saver_bright.to_wire()))
-        .fold(u64::from(current.saver_scope.to_wire()))
         .fold(u64::from(current.saver_speed.to_wire()))
 }
 
@@ -1280,10 +1255,10 @@ pub(crate) fn build_screensaver_screen(state: &Rc<RefCell<DisplaySettingsState>>
     let state_for_activate = Rc::clone(state);
     let list = FieldList::new(screensaver_rows(current)).on_activate_key(move |key| {
         let kind = match key {
-            SS_TYPE_KEY => SettingsPickerKind::ScreensaverMode,
+            SS_DISCONNECTED_KEY => SettingsPickerKind::SaverDisconnected,
+            SS_CONNECTED_KEY => SettingsPickerKind::SaverConnected,
             SS_AFTER_KEY => SettingsPickerKind::ScreensaverTimeout,
             SS_BRIGHT_KEY => SettingsPickerKind::SaverBright,
-            SS_SCOPE_KEY => SettingsPickerKind::SaverScope,
             SS_SPEED_KEY => SettingsPickerKind::SaverSpeed,
             _ => return Action::None,
         };
@@ -1379,58 +1354,81 @@ mod screensaver_page_tests {
 
     #[test]
     fn rows_are_hidden_by_type_and_values_are_kept() {
-        let base = DisplaySettings { saver_bright: SaverBright::from_wire(70), saver_scope: SaverScope::Connected, ..DisplaySettings::default() };
-        let names = |mode| screensaver_rows(DisplaySettings { mode, ..base }).iter().map(|r| String::from(r.label.as_str())).collect::<Vec<_>>();
-        assert_eq!(names(ScreensaverMode::Off), ["Type", "Starts after"]);
-        assert_eq!(names(ScreensaverMode::Dim), ["Type", "Starts after", "Brightness"]);
-        assert_eq!(names(ScreensaverMode::Aurora), ["Type", "Starts after", "Brightness", "Show aurora", "Speed"]);
-        let aurora = screensaver_rows(DisplaySettings { mode: ScreensaverMode::Aurora, ..base });
-        assert_eq!(aurora[2].value(), Some("70%"));
-        assert_eq!(aurora[3].value(), Some("Connected"));
+        use ScreensaverMode::{Aurora, Dim, Off};
+        let base = DisplaySettings { saver_bright: SaverBright::from_wire(70), ..DisplaySettings::default() };
+        let names = |d, c| screensaver_rows(DisplaySettings { mode: d, connected_mode: c, ..base }).iter().map(|r| String::from(r.label.as_str())).collect::<Vec<_>>();
+        assert_eq!(names(Off, Off), ["Starts after", "Disconnected", "Connected"]);
+        assert_eq!(names(Dim, Off), ["Starts after", "Brightness", "Disconnected", "Connected"]);
+        assert_eq!(names(Off, Dim), ["Starts after", "Brightness", "Disconnected", "Connected"]);
+        for (d, c) in [(Aurora, Off), (Off, Aurora), (Aurora, Dim), (Dim, Aurora), (Aurora, Aurora)] {
+            assert_eq!(names(d, c), ["Starts after", "Brightness", "Disconnected", "Connected", "Speed"], "{d:?} {c:?}");
+        }
+        let rows = screensaver_rows(DisplaySettings { mode: Aurora, connected_mode: Dim, ..base });
+        assert_eq!(rows[1].value(), Some("70%"));
+        assert_eq!((rows[2].value(), rows[3].value()), (Some("Aurora"), Some("Dim")));
     }
 
     #[test]
     fn root_row_reads_never_when_the_timeout_is_never() {
         let never = DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Never, ..DisplaySettings::default() };
         assert_eq!(saver_summary(never), "Never");
-        assert_eq!(saver_summary(DisplaySettings { timeout: ScreensaverTimeout::Min5, mode: ScreensaverMode::Aurora, ..never }), "Aurora");
+        let min5 = DisplaySettings { timeout: ScreensaverTimeout::Min5, ..never };
+        assert_eq!(saver_summary(min5.with_mode(ScreensaverMode::Aurora)), "Aurora");
+        assert_eq!(saver_summary(DisplaySettings { connected_mode: ScreensaverMode::Dim, ..min5 }), "Mixed");
     }
 
     #[test]
-    fn type_picker_picks_aurora_then_the_page_shows_all_five_rows() {
+    fn disconnected_picker_picks_aurora_then_the_page_shows_speed() {
         let mut app = App::new(240, 240);
         open_page(&mut app);
-        assert_eq!(labels(&mut app).len(), 2, "default Black hides both optional rows");
-        app.handle_input(vec![NavIntent::Select]); // Type picker, focus on the checked Black (first option)
-        assert_eq!(app.current_screen_title(), "Type");
+        assert_eq!(labels(&mut app), ["Starts after", "Disconnected", "Connected"], "default Black/Black hides Brightness and Speed");
+        app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // Disconnected picker, focus on the checked Black
+        assert_eq!(app.current_screen_title(), "Disconnected");
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Black -> Dim -> Aurora, pick
         let saved = app.take_display_settings_to_save().expect("a pick stages a save");
-        assert_eq!(saved.mode, ScreensaverMode::Aurora);
+        assert_eq!((saved.mode, saved.connected_mode), (ScreensaverMode::Aurora, ScreensaverMode::Off));
         assert!(app.take_display_settings_to_apply().is_some());
         app.handle_input(vec![NavIntent::Back]);
         assert_eq!(app.current_screen_title(), "Screensaver");
         let _ = app.render();
-        assert_eq!(labels(&mut app), ["Type", "Starts after", "Brightness", "Show aurora", "Speed"]);
+        assert_eq!(labels(&mut app), ["Starts after", "Brightness", "Disconnected", "Connected", "Speed"]);
+    }
+
+    #[test]
+    fn connected_picker_sets_only_the_connected_type() {
+        let mut app = App::new(240, 240);
+        open_page(&mut app);
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Connected picker
+        assert_eq!(app.current_screen_title(), "Connected");
+        app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // Black -> Dim
+        let saved = app.take_display_settings_to_save().expect("saved");
+        assert_eq!((saved.mode, saved.connected_mode), (ScreensaverMode::Off, ScreensaverMode::Dim));
     }
 
     #[test]
     fn type_picker_order_is_black_dim_aurora() {
-        let (options, _) = screensaver_mode_options(DisplaySettings::default());
+        let (options, checked) = screensaver_mode_options(ScreensaverMode::Dim);
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, ["Black", "Dim", "Aurora"]);
+        assert_eq!(checked, Some(ListItemKey::from_u64(u64::from(ScreensaverMode::Dim.to_wire()))));
     }
 
     #[test]
     fn pickers_open_focused_on_the_checked_value() {
         // Non-default config, so a picker opening on row 0 would be caught:
-        // Type = Aurora (last option), Starts after = Never (last option),
-        // Show aurora = Connected (last option).
+        // Disconnected = Aurora and Connected = Dim (not the first option),
+        // Starts after = Never (last option).
         let mut app = App::new(240, 240);
-        app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, timeout: ScreensaverTimeout::Never, saver_scope: SaverScope::Connected, ..DisplaySettings::default() });
+        app.set_display_settings(DisplaySettings {
+            mode: ScreensaverMode::Aurora,
+            connected_mode: ScreensaverMode::Dim,
+            timeout: ScreensaverTimeout::Never,
+            ..DisplaySettings::default()
+        });
         let _ = app.take_display_settings_to_apply();
         open_page(&mut app);
-        // Rows: 0 Type, 1 Starts after, 2 Brightness, 3 Show aurora.
-        for (row, title) in [(0usize, "Type"), (1, "Starts after"), (3, "Show aurora")] {
+        // Rows: 0 Starts after, 1 Brightness, 2 Disconnected, 3 Connected, 4 Speed.
+        for (row, title) in [(0usize, "Starts after"), (2, "Disconnected"), (3, "Connected")] {
             let mut intents = vec![NavIntent::Down; row];
             intents.push(NavIntent::Select);
             app.handle_input(intents);
@@ -1439,23 +1437,14 @@ mod screensaver_page_tests {
             // equals the current value; row 0 would change it.
             app.handle_input(vec![NavIntent::Select]);
             let saved = app.take_display_settings_to_save().expect("a pick stages a save");
-            assert_eq!(saved.mode, ScreensaverMode::Aurora, "{title}");
+            assert_eq!((saved.mode, saved.connected_mode), (ScreensaverMode::Aurora, ScreensaverMode::Dim), "{title}");
             assert_eq!(saved.timeout, ScreensaverTimeout::Never, "{title}");
-            assert_eq!(saved.saver_scope, SaverScope::Connected, "{title}");
             let _ = app.take_display_settings_to_apply();
             app.handle_input(vec![NavIntent::Back]);
             assert_eq!(app.current_screen_title(), "Screensaver");
             // Return the page focus to row 0 for the next iteration.
-            app.handle_input(vec![NavIntent::Up; 4]);
+            app.handle_input(vec![NavIntent::Up; 5]);
         }
-    }
-
-    #[test]
-    fn show_aurora_row_value_is_short_and_picker_keeps_full_text() {
-        let current = DisplaySettings { mode: ScreensaverMode::Aurora, saver_scope: SaverScope::NoHeadphones, ..DisplaySettings::default() };
-        assert_eq!(screensaver_rows(current)[3].value(), Some("No link"));
-        let (options, _) = saver_scope_options(SaverScope::NoHeadphones);
-        assert!(options.iter().any(|o| o.label == "Disconnected"));
     }
 
     #[test]
@@ -1473,7 +1462,7 @@ mod screensaver_page_tests {
         app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
         let _ = app.take_display_settings_to_apply();
         open_page(&mut app);
-        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Brightness picker
+        app.handle_input(vec![NavIntent::Down, NavIntent::Select]); // Brightness picker
         assert_eq!(app.current_screen_title(), "Brightness");
         assert_eq!(app.saver_bright_preview(), Some(SaverBright::AUTO), "focus starts on the saved level");
         app.handle_input(vec![NavIntent::Down]);
@@ -1486,30 +1475,19 @@ mod screensaver_page_tests {
     }
 
     #[test]
-    fn show_aurora_picker_saves_the_scope() {
+    fn speed_row_shows_when_either_row_is_aurora_and_its_picker_saves_the_speed() {
         let mut app = App::new(240, 240);
-        app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
-        let _ = app.take_display_settings_to_apply();
-        open_page(&mut app);
-        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-        assert_eq!(app.current_screen_title(), "Show aurora");
-        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
-        assert_eq!(app.take_display_settings_to_save().expect("saved").saver_scope, SaverScope::Connected);
-    }
-
-    #[test]
-    fn speed_row_is_aurora_only_and_its_picker_saves_the_speed() {
-        let mut app = App::new(240, 240);
-        app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Dim, ..DisplaySettings::default() });
+        app.set_display_settings(DisplaySettings::default().with_mode(ScreensaverMode::Dim));
         let _ = app.take_display_settings_to_apply();
         open_page(&mut app);
         assert!(!labels(&mut app).contains(&String::from("Speed")), "Dim hides Speed");
-        app.set_display_settings(DisplaySettings { mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
+        // Aurora on the CONNECTED row alone is enough.
+        app.set_display_settings(DisplaySettings { connected_mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
         let _ = app.take_display_settings_to_apply();
         let _ = app.render();
         assert_eq!(labels(&mut app).len(), 5);
-        let row = screensaver_rows(DisplaySettings { mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
-        assert_eq!(row[4].value(), Some("Normal"), "default is Normal");
+        let rows = screensaver_rows(DisplaySettings { connected_mode: ScreensaverMode::Aurora, ..DisplaySettings::default() });
+        assert_eq!(rows[4].value(), Some("Normal"), "default is Normal");
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
         assert_eq!(app.current_screen_title(), "Speed");
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Normal -> Fast -> Faster

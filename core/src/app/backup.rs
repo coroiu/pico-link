@@ -32,7 +32,12 @@
 //!   legacy projection: Aurora -> Black, timeout capped at 300 s, so a reader
 //!   that predates the aurora still decodes it strictly), 2 cushion `u8`,
 //!   3 abr floor `u8`, 4 now-playing `u8`, 6 screensaver
-//!   `{u8 mode, u16 timeout_s, u8 bright, u8 scope}` (exact; wins over key 1).
+//!   `{u8 mode, u16 timeout_s, u8 bright, u8 reserved (0), u8 speed, u8 connected}`
+//!   (exact; wins over key 1). `mode` is the saver type while disconnected and
+//!   `connected` the type while connected, so key 1's `mode` (the disconnected
+//!   type, Aurora -> Black) stays the same projection. Images from before the
+//!   two types carry 5 or 6 bytes with a `scope` byte where `reserved` is and
+//!   no `connected` byte: they are read as `(mode, scope)` and migrated.
 //! - [`SECTION_EFFECTS`] (2): `u8 count, u8 rec_len (82)`, records
 //!   `{u16 source_id, blob[80]}`.
 //! - [`SECTION_DEVICES`] (3): `u8 count, u8 rec_len (47)`, records
@@ -55,7 +60,7 @@ use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
 use crate::np_settings::NowPlayingSettings;
-use crate::power::{DisplaySettings, ScreenBrightness, ScreensaverMode};
+use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, ScreensaverMode};
 
 pub(crate) const BACKUP_PROTO: u8 = 1;
 pub(crate) const MAGIC: [u8; 4] = *b"PLBK";
@@ -76,7 +81,8 @@ pub(crate) const KEY_NP_SETTINGS: u8 = 4;
 /// Global screen brightness percent. Absent from older images (the
 /// destination keeps its own, 100 on a board that never set it).
 pub(crate) const KEY_BRIGHTNESS: u8 = 5;
-/// Exact screensaver settings, 5 bytes `[mode, secs_lo, secs_hi, bright, scope]`.
+/// Exact screensaver settings, 7 bytes `[mode, secs_lo, secs_hi, bright, reserved, speed, connected]`
+/// (5 or 6 bytes with `scope` at `[4]` in older images).
 /// Wins over [`KEY_DISPLAY`] (which carries a legacy projection of it) when
 /// present; absent from older images.
 pub(crate) const KEY_SCREENSAVER: u8 = 6;
@@ -93,9 +99,9 @@ const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
 /// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
-/// + effects + devices. 1098 B with key 6 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// + effects + devices. 1099 B with key 6 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 8) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -188,13 +194,14 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     let np_len = if src.np.status_bar { 4 } else if src.np.level_meter { 3 } else { 2 };
     push_setting(&mut settings, KEY_NP_SETTINGS, &np[..np_len]);
     push_setting(&mut settings, KEY_BRIGHTNESS, &[src.brightness.to_wire()]);
-    let [bright, scope, speed] = src.display.extras_to_wire();
-    let mut ss = [0u8; 6];
+    let [bright, connected, speed] = src.display.extras_to_wire();
+    let mut ss = [0u8; 7];
     ss[0] = mode;
     ss[1..3].copy_from_slice(&timeout_s.to_le_bytes());
     ss[3] = bright;
-    ss[4] = scope;
+    ss[4] = 0; // the old `scope` slot: 0 = Always, so an older reader sees a valid setting
     ss[5] = speed;
+    ss[6] = connected;
     push_setting(&mut settings, KEY_SCREENSAVER, &ss);
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
@@ -435,12 +442,26 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                     return Err(BackupError::Malformed);
                 }
                 let (mode, secs) = (value[0], u16_at(value, 1));
-                // The speed byte is absent from images older than it (Normal).
-                let speed = value.get(5).copied().unwrap_or(0);
-                let ds = DisplaySettings::from_wire(mode, secs).with_extras(value[3], value[4], speed);
-                if ds.to_wire() != (mode, secs) || ds.extras_to_wire() != [value[3], value[4], speed] {
+                if DisplaySettings::from_wire(mode, secs).to_wire() != (mode, secs) {
                     return Err(BackupError::InvalidSetting(key));
                 }
+                let ds = if value.len() >= 7 {
+                    // Current: per-link-state types. `value[4]` is reserved.
+                    let (speed, connected) = (value[5], value[6]);
+                    let ds = DisplaySettings::from_wire(mode, secs).with_extras(value[3], connected, speed);
+                    if ds.extras_to_wire() != [value[3], connected, speed] {
+                        return Err(BackupError::InvalidSetting(key));
+                    }
+                    ds
+                } else {
+                    // Before the two types: `value[4]` is the old scope; the speed
+                    // byte is absent from images older than it (Normal).
+                    let (scope, speed) = (value[4], value.get(5).copied().unwrap_or(0));
+                    if scope > 2 || SaverSpeed::from_wire(speed).to_wire() != speed || SaverBright::from_wire(value[3]).to_wire() != value[3] {
+                        return Err(BackupError::InvalidSetting(key));
+                    }
+                    DisplaySettings::from_wire(mode, secs).with_extras(value[3], 0, speed).with_migrated_scope(scope)
+                };
                 exact = Some(ds);
             }
             _ => img.skipped_unknown += 1,

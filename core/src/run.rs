@@ -388,9 +388,11 @@ pub struct IdlePolicy {
     /// Set by [`IdlePolicy::set_playback`] on a not-Playing -> Playing edge,
     /// consumed by the next [`IdlePolicy::tick`] (decision D2).
     playing_edge: bool,
-    /// Saver backlight share (Dim and Aurora) and the Aurora scope.
+    /// Saver backlight share (Dim and Aurora).
     saver_bright: crate::power::SaverBright,
-    saver_scope: crate::power::SaverScope,
+    /// The saver type while the A2DP link is up; `mode` is the type while it
+    /// is down. [`IdlePolicy::mode_now`] picks the one for the current link.
+    connected_mode: crate::power::ScreensaverMode,
     /// A2DP link up; fed once per frame by [`IdlePolicy::set_headphones_connected`].
     headphones_connected: bool,
     /// Set on a View -> Asleep transition: the saver backlight never rises
@@ -426,7 +428,7 @@ impl IdlePolicy {
             playing_edge: false,
             mic_live: false,
             saver_bright: crate::power::SaverBright::AUTO,
-            saver_scope: crate::power::SaverScope::Always,
+            connected_mode: crate::power::ScreensaverMode::Off,
             headphones_connected: false,
             ceiling_permille: None,
         }
@@ -441,23 +443,39 @@ impl IdlePolicy {
         self.power_state = state;
     }
 
-    /// Sets the saver's brightness and Aurora scope. Idempotent; call once
-    /// per frame (or on a settings change).
-    pub fn configure_saver(&mut self, bright: crate::power::SaverBright, scope: crate::power::SaverScope) {
+    /// Sets the saver's brightness. Idempotent; call once per frame (or on a
+    /// settings change).
+    pub fn configure_saver(&mut self, bright: crate::power::SaverBright) {
         self.saver_bright = bright;
-        self.saver_scope = scope;
     }
 
-    /// Whether the A2DP link is up (the Aurora scope input). Call once per
+    /// Sets the saver type per link state (`disconnected`, `connected`).
+    /// [`IdlePolicy::configure`] sets both to the same type.
+    pub fn configure_modes(&mut self, disconnected: crate::power::ScreensaverMode, connected: crate::power::ScreensaverMode) {
+        self.mode = disconnected;
+        self.connected_mode = connected;
+    }
+
+    /// The saver type in effect for the current link state.
+    #[must_use]
+    pub const fn mode_now(&self) -> crate::power::ScreensaverMode {
+        if self.headphones_connected {
+            self.connected_mode
+        } else {
+            self.mode
+        }
+    }
+
+    /// Whether the A2DP link is up (picks the saver type). Call once per
     /// frame, like [`IdlePolicy::set_mic_live`].
     pub fn set_headphones_connected(&mut self, connected: bool) {
         self.headphones_connected = connected;
     }
 
     /// What the panel shows now. While `Asleep`, first match wins: the
-    /// mute/zero floor (`HomeDimmed`, whatever the type); Aurora type in
-    /// scope (`Aurora`), outside scope (`Dark`); Dim type (`HomeDimmed`);
-    /// otherwise (Black) `Dark`.
+    /// mute/zero floor (`HomeDimmed`, whatever the type); then the type for
+    /// the current link state: Aurora (`Aurora`), Dim (`HomeDimmed`), Black
+    /// (`Dark`). A link change while asleep re-picks the face live, no wake.
     #[must_use]
     pub fn face(&self) -> IdleFace {
         use crate::power::ScreensaverMode as M;
@@ -468,8 +486,8 @@ impl IdlePolicy {
                 if self.dim_floor {
                     IdleFace::HomeDimmed
                 } else {
-                    match self.mode {
-                        M::Aurora if self.saver_scope.allows(self.headphones_connected) => IdleFace::Aurora,
+                    match self.mode_now() {
+                        M::Aurora => IdleFace::Aurora,
                         M::Dim => IdleFace::HomeDimmed,
                         _ => IdleFace::Dark,
                     }
@@ -481,7 +499,7 @@ impl IdlePolicy {
     /// The saver's own backlight level out of 1000, before the global
     /// brightness: the explicit/Auto share for the current type.
     fn saver_permille(&self) -> u16 {
-        u16::from(self.saver_bright.resolve_percent(self.mode)) * 10
+        u16::from(self.saver_bright.resolve_percent(self.mode_now())) * 10
     }
 
     /// Configures the idle now-playing view tier: `delay` `None` disables it.
@@ -554,7 +572,8 @@ impl IdlePolicy {
         self.brightness = brightness;
     }
 
-    /// Overwrites `idle_timeout`, `deep_sleep_timeout` and `mode` in place
+    /// Overwrites `idle_timeout`, `deep_sleep_timeout` and the saver type (for
+    /// both link states; see [`IdlePolicy::configure_modes`]) in place
     /// -- everything else (`power_state`, `last_input`, the fault-wake
     /// bookkeeping) is left untouched, so applying a settings change
     /// mid-run never resets the idle clock or drops an in-progress fault
@@ -564,6 +583,7 @@ impl IdlePolicy {
         self.idle_timeout = idle_timeout;
         self.deep_sleep_timeout = deep_sleep_timeout;
         self.mode = mode;
+        self.connected_mode = mode;
     }
 
     /// Whether the panel is lit but dimmed by the screensaver (`Asleep`
@@ -913,13 +933,14 @@ impl FrameTiming {
 pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::Instant, had_input: bool, on_external_power: bool) -> IdleDecision {
     if let Some(settings) = app.take_display_settings_to_apply() {
         idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
-        idle.configure_saver(settings.saver_bright, settings.saver_scope);
+        idle.configure_modes(settings.mode, settings.connected_mode);
+        idle.configure_saver(settings.saver_bright);
     }
     let np = app.now_playing_settings();
     idle.configure_view(np.idle_view.delay(), np.bright.permille());
     // The Screensaver page's Brightness picker previews on the lit panel the
     // same way; Auto resolves against the current type.
-    let saver_preview = app.saver_bright_preview().map(|b| u16::from(b.resolve_percent(idle.mode)) * 10);
+    let saver_preview = app.saver_bright_preview().map(|b| u16::from(b.resolve_percent(idle.mode_now())) * 10);
     idle.set_view_preview(app.view_bright_preview().map(crate::np_settings::ViewBright::permille).or(saver_preview));
     idle.set_playback(now, app.idle_view_playback(now));
     idle.set_brightness(app.effective_screen_brightness());
@@ -2096,7 +2117,7 @@ mod tests {
         // end: Y to Home's menu face, Down to Settings, Select opens
         // it (landing on row 0, "BUFFER" -- bead `pico-link-8pp1.2` S4),
         // Down three times to the Screensaver row, Select opens the
-        // Screensaver page, Select opens the Type picker (focused on the
+        // Screensaver page, Down + Select opens the Disconnected picker (focused on the
         // checked default, Black), Down twice (Black -> Dim -> Aurora),
         // Select picks Aurora -- proving `Runner::step` persists a real,
         // CHANGED user pick, not just a hand-built `DisplaySettings` value.
@@ -2109,6 +2130,7 @@ mod tests {
             vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Select],
+            vec![NavIntent::Down], // Starts after -> Disconnected
             vec![NavIntent::Select],
             vec![NavIntent::Down],
             vec![NavIntent::Down],
@@ -2120,7 +2142,7 @@ mod tests {
         let mut iterations = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), None, None, || {
             iterations += 1;
-            iterations <= 12
+            iterations <= 13
         });
 
         let sets = storage_sets.borrow();
@@ -2734,7 +2756,7 @@ mod idle_policy_tests {
 mod saver_face_tests {
     use super::{idle_frame, DisplayPower, IdleFace, IdlePolicy, ViewPlayback};
     use crate::platform::Instant;
-    use crate::power::{DisplaySettings, SaverBright, SaverScope, ScreensaverMode, ScreensaverTimeout};
+    use crate::power::{DisplaySettings, SaverBright, ScreensaverMode, ScreensaverTimeout};
     use core::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(60);
@@ -2744,41 +2766,40 @@ mod saver_face_tests {
     }
 
     /// A policy armed into `Asleep` (at Home, `muted` as given) with the given
-    /// type/scope/link state.
-    fn asleep(mode: ScreensaverMode, scope: SaverScope, headphones: bool, muted: bool) -> IdlePolicy {
+    /// per-link-state types and link state.
+    fn asleep(disconnected: ScreensaverMode, connected: ScreensaverMode, headphones: bool, muted: bool) -> IdlePolicy {
         let mut p = IdlePolicy::new(Some(TIMEOUT), None);
-        p.configure(Some(TIMEOUT), None, mode);
-        p.configure_saver(SaverBright::AUTO, scope);
+        p.configure(Some(TIMEOUT), None, disconnected);
+        p.configure_modes(disconnected, connected);
+        p.configure_saver(SaverBright::AUTO);
         p.set_headphones_connected(headphones);
         p.tick(t0(), false, true, true, muted);
         p.tick(t0() + TIMEOUT, false, true, true, muted);
         p
     }
 
+    const ALL_TYPES: [ScreensaverMode; 3] = [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora];
+
     #[test]
-    fn face_truth_table_type_x_scope_x_headphones_x_muted() {
+    fn face_truth_table_disconnected_x_connected_x_headphones_x_muted() {
         use IdleFace::{Aurora, Dark, HomeDimmed};
-        for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
-            for scope in SaverScope::ALL {
+        for disconnected in ALL_TYPES {
+            for connected in ALL_TYPES {
                 for headphones in [false, true] {
                     for muted in [false, true] {
+                        // The type for the CURRENT link state decides; the other row is inert.
+                        let in_effect = if headphones { connected } else { disconnected };
                         let expected = if muted {
                             HomeDimmed
                         } else {
-                            match mode {
+                            match in_effect {
                                 ScreensaverMode::Off => Dark,
                                 ScreensaverMode::Dim => HomeDimmed,
-                                ScreensaverMode::Aurora => {
-                                    if scope.allows(headphones) {
-                                        Aurora
-                                    } else {
-                                        Dark
-                                    }
-                                }
+                                ScreensaverMode::Aurora => Aurora,
                             }
                         };
-                        let p = asleep(mode, scope, headphones, muted);
-                        let ctx = format!("{mode:?} {scope:?} hp={headphones} muted={muted}");
+                        let p = asleep(disconnected, connected, headphones, muted);
+                        let ctx = format!("disc={disconnected:?} conn={connected:?} hp={headphones} muted={muted}");
                         assert_eq!(p.face(), expected, "{ctx}");
                         let power = match expected {
                             Dark => DisplayPower::Off,
@@ -2794,6 +2815,16 @@ mod saver_face_tests {
                 }
             }
         }
+    }
+
+    /// The reported bug: Aurora while disconnected, Dim while connected must
+    /// give Dim (not Black) with the headphones on.
+    #[test]
+    fn aurora_disconnected_dim_connected_is_dim_with_headphones() {
+        let p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, true, false);
+        assert_eq!(p.face(), IdleFace::HomeDimmed);
+        assert_eq!(p.backlight_permille(), 100, "Dim's Auto level, not Aurora's");
+        assert_eq!(asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, false, false).face(), IdleFace::Aurora);
     }
 
     #[test]
@@ -2830,51 +2861,63 @@ mod saver_face_tests {
     #[test]
     fn backlight_levels_per_face() {
         // Auto: Dim 10%, Aurora 30%.
-        assert_eq!(asleep(ScreensaverMode::Dim, SaverScope::Always, false, false).backlight_permille(), 100);
-        assert_eq!(asleep(ScreensaverMode::Aurora, SaverScope::Always, false, false).backlight_permille(), 300);
+        assert_eq!(asleep(ScreensaverMode::Dim, ScreensaverMode::Dim, false, false).backlight_permille(), 100);
+        assert_eq!(asleep(ScreensaverMode::Aurora, ScreensaverMode::Aurora, false, false).backlight_permille(), 300);
         // Explicit level applies to both, through the global brightness.
         for (mode, want) in [(ScreensaverMode::Dim, 700), (ScreensaverMode::Aurora, 700)] {
-            let mut p = asleep(mode, SaverScope::Always, false, false);
-            p.configure_saver(SaverBright::from_wire(70), SaverScope::Always);
+            let mut p = asleep(mode, mode, false, false);
+            p.configure_saver(SaverBright::from_wire(70));
             assert_eq!(p.backlight_permille(), want, "{mode:?}");
             p.set_brightness(crate::power::ScreenBrightness::P50);
             assert_eq!(p.backlight_permille(), crate::power::ScreenBrightness::P50.scale(700), "{mode:?} scaled by global 50%");
         }
         // The mute floor keeps its fixed level whatever the type or saver level.
         for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
-            let mut p = asleep(mode, SaverScope::Always, false, true);
-            p.configure_saver(SaverBright::from_wire(90), SaverScope::Always);
+            let mut p = asleep(mode, mode, false, true);
+            p.configure_saver(SaverBright::from_wire(90));
             assert_eq!(p.backlight_permille(), crate::power::DIM_BACKLIGHT_PERMILLE, "{mode:?} muted");
         }
     }
 
     #[test]
-    fn scope_follows_the_link_live_without_a_wake() {
-        let mut p = asleep(ScreensaverMode::Aurora, SaverScope::Connected, false, false);
+    fn the_type_follows_the_link_live_without_a_wake() {
+        // Black while disconnected, Aurora while connected, then back.
+        let mut p = asleep(ScreensaverMode::Off, ScreensaverMode::Aurora, false, false);
         assert_eq!(p.face(), IdleFace::Dark);
+        assert_eq!(p.backlight_permille(), 0);
         p.set_headphones_connected(true);
         p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, true, true, false);
         assert_eq!(p.face(), IdleFace::Aurora);
+        assert_eq!(p.backlight_permille(), 300, "Aurora's Auto level");
+        assert!(p.saver_active());
         p.set_headphones_connected(false);
         p.tick(t0() + TIMEOUT + Duration::from_secs(2), false, true, true, false);
         assert_eq!(p.face(), IdleFace::Dark);
+        assert_eq!(p.backlight_permille(), 0);
+        assert!(!p.saver_active());
+        // Aurora -> Dim on connect: the backlight level follows the new face too.
+        let mut p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, false, false);
+        assert_eq!((p.face(), p.backlight_permille()), (IdleFace::Aurora, 300));
+        p.set_headphones_connected(true);
+        p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, true, true, false);
+        assert_eq!((p.face(), p.backlight_permille()), (IdleFace::HomeDimmed, 100));
     }
 
     #[test]
     fn wake_from_aurora_swallows_and_is_a_full_repaint() {
-        let mut p = asleep(ScreensaverMode::Aurora, SaverScope::Always, false, false);
+        let mut p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Aurora, false, false);
         assert!(!p.panel_content_valid_on_wake(), "the N3 trap: aurora rows are on the panel");
         assert!(p.on_input());
         assert_eq!(p.face(), IdleFace::Home);
         // Dim keeps the N3 skip.
-        let p = asleep(ScreensaverMode::Dim, SaverScope::Always, false, false);
+        let p = asleep(ScreensaverMode::Dim, ScreensaverMode::Dim, false, false);
         assert!(p.panel_content_valid_on_wake());
     }
 
     #[test]
     fn a_pushed_message_wakes_every_type() {
         for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
-            let mut p = asleep(mode, SaverScope::Always, false, false);
+            let mut p = asleep(mode, mode, false, false);
             let d = p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, false, true, false);
             assert_eq!(p.face(), IdleFace::Home, "{mode:?}");
             assert_eq!(d.power_transition, Some(DisplayPower::On), "{mode:?}");
@@ -2894,7 +2937,7 @@ mod saver_face_tests {
     fn view_to_saver_never_raises_the_backlight_until_a_wake() {
         let mut p = IdlePolicy::new(Some(TIMEOUT), None);
         p.configure(Some(TIMEOUT), None, ScreensaverMode::Aurora);
-        p.configure_saver(SaverBright::from_wire(100), SaverScope::Always);
+        p.configure_saver(SaverBright::from_wire(100));
         p.configure_view(Some(Duration::from_secs(30)), 250);
         p.set_playback(t0(), ViewPlayback::Playing);
         p.tick(t0(), false, true, true, false);
@@ -2919,16 +2962,16 @@ mod saver_face_tests {
         use crate::app::App;
         let mut app = App::new(240, 240);
         app.set_display_settings(DisplaySettings {
-            mode: ScreensaverMode::Aurora,
+            mode: ScreensaverMode::Off,
+            connected_mode: ScreensaverMode::Aurora,
             timeout: ScreensaverTimeout::Min1,
             saver_bright: SaverBright::from_wire(60),
-            saver_scope: SaverScope::Connected,
             ..DisplaySettings::default()
         });
         let mut idle = IdlePolicy::new(None, None);
         idle_frame(&mut idle, &mut app, t0(), false, true);
         idle_frame(&mut idle, &mut app, t0() + TIMEOUT, false, true);
-        assert_eq!(idle.face(), IdleFace::Dark, "scope Connected, no link");
+        assert_eq!(idle.face(), IdleFace::Dark, "Black while disconnected");
         app.set_link_state(crate::LinkState::Connected);
         idle_frame(&mut idle, &mut app, t0() + TIMEOUT + Duration::from_secs(1), false, true);
         assert_eq!(idle.face(), IdleFace::Aurora);

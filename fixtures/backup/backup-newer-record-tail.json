@@ -1,10 +1,11 @@
 {
-  "wire_len": 330,
-  "crc32": 622636257,
+  "wire_len": 331,
+  "crc32": 2066833571,
   "source_board": 1,
   "source_local_addr": "2C:CF:67:11:22:34",
   "fw_build": 4242,
   "display_mode": 2,
+  "display_connected_mode": 2,
   "display_timeout_s": 300,
   "cushion": 2,
   "abr_floor": 2,

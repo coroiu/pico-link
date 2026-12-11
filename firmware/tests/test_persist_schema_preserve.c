@@ -151,11 +151,11 @@ static void current_schema_loads_unchanged(void) {
     assert(pl_persist_boot_device_count() == 2);
     assert(pl_persist_boot_preset_count() == 1);
     assert(pl_persist_preset_next_id() == 2);
-    uint8_t mode, floor, saver_bright = 0xFF, saver_scope = 0xFF, saver_speed = 0xFF;
+    uint8_t mode, floor, saver_bright = 0xFF, saver_connected = 0xFF, saver_speed = 0xFF;
     uint16_t timeout_s;
-    // Aurora S5: this store has PL:S:0 but no PL:S:9 -> extras default to Auto/Always (0, 0).
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &saver_bright, &saver_scope, &saver_speed) && mode == 2 && timeout_s == 60);
-    assert(saver_bright == 0 && saver_scope == 0 && saver_speed == 0);
+    // Aurora S5 / sube.17: PL:S:0 but no PL:S:9 -> Auto/Normal, and the connected type follows mode (2).
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &saver_bright, &saver_connected, &saver_speed) && mode == 2 && timeout_s == 60);
+    assert(saver_bright == 0 && saver_connected == 2 && saver_speed == 0);
     assert(pl_persist_boot_abr_floor(&floor) && floor == 2);
 }
 
@@ -400,56 +400,115 @@ static void run(const char *name, void (*scenario)(void)) {
     fprintf(stdout, "ok %s\n", name);
 }
 
-// Aurora S5 (bead pico-link-sube.9, speed from sube.15): PL:S:9 is written only
-// when the extras triple changed, and round-trips across a reboot beside PL:S:0.
+// Builds a PL:S:9 record of `len` bytes (5 = v1, 6 = v2/v3) with a valid CRC.
+static void put_s9(uint8_t version, uint8_t bright, uint8_t third, uint8_t speed, int len) {
+    uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
+    uint8_t r[6] = {version, bright, third, speed, 0, 0};
+    if (len == 5) {
+        uint16_t crc = pl_persist_crc16(r, 3);
+        r[3] = (uint8_t)(crc & 0xFF);
+        r[4] = (uint8_t)(crc >> 8);
+    } else {
+        uint16_t crc = pl_persist_crc16(r, 4);
+        r[4] = (uint8_t)(crc & 0xFF);
+        r[5] = (uint8_t)(crc >> 8);
+    }
+    fake_store(NULL, s9, r, (uint32_t)len);
+}
+
+// Aurora S5 (sube.9, speed sube.15, per-link-state types sube.17): PL:S:9 v3 is
+// written on the first display write (it pins the migration), then only on change.
 static void saver_extras_round_trip(void) {
     uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
     put_store(1);
     pl_persist_init();
     assert(!fake_find(s9));
-    // Default extras (0, 0, 0) against an absent PL:S:9 write nothing.
-    pl_persist_request_display_settings(3, 600, 0, 0, 0);
+    // The first write against an absent record always writes v3 (6 bytes).
+    pl_persist_request_display_settings(1, 600, 0, 1, 0);
     pl_persist_execute_pending_display_settings_write();
-    assert(!fake_find(s9));
-    // A speed-only change writes the record (version 2, 6 bytes).
-    pl_persist_request_display_settings(3, 600, 0, 0, 3);
+    assert(fake_find(s9) && fake_find(s9)->len == 6 && fake_find(s9)->data[0] == 3 && fake_find(s9)->data[2] == 1);
+    // A speed-only change rewrites it.
+    pl_persist_request_display_settings(1, 600, 0, 1, 3);
     pl_persist_execute_pending_display_settings_write();
-    assert(fake_find(s9) && fake_find(s9)->len == 6 && fake_find(s9)->data[0] == 2);
-    // A changed triple writes the record.
+    assert(fake_find(s9)->data[3] == 3);
+    // A changed set round-trips a reboot: Aurora while disconnected, Dim connected.
     pl_persist_request_display_settings(3, 1800, 40, 2, 2);
     pl_persist_execute_pending_display_settings_write();
-    assert(fake_find(s9) && fake_find(s9)->len == 6);
-    // Reboot: both records load.
     pl_persist_init();
-    uint8_t mode, bright, scope, speed;
+    uint8_t mode, bright, connected, speed;
     uint16_t timeout_s;
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
-    assert(mode == 3 && timeout_s == 1800 && bright == 40 && scope == 2 && speed == 2);
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &connected, &speed));
+    assert(mode == 3 && timeout_s == 1800 && bright == 40 && connected == 2 && speed == 2);
 }
 
-// Bead pico-link-sube.15: a version-1 PL:S:9 (5 bytes, written before Speed)
-// still loads, as speed 0 = Normal, and is rewritten as version 2 on change.
+// The migration table (type, scope) -> (disconnected, connected).
+static void scope_migration_table(void) {
+    uint8_t d, c;
+    pl_persist_migrate_scope(3, 0, &d, &c);
+    assert(d == 3 && c == 3);
+    pl_persist_migrate_scope(3, 1, &d, &c);
+    assert(d == 3 && c == 2); // Disconnected-only: connected falls back to Dim
+    pl_persist_migrate_scope(3, 2, &d, &c);
+    assert(d == 2 && c == 3);
+    pl_persist_migrate_scope(3, 9, &d, &c);
+    assert(d == 3 && c == 3);
+    for (uint8_t scope = 0; scope <= 2; scope++) {
+        pl_persist_migrate_scope(1, scope, &d, &c);
+        assert(d == 1 && c == 1); // the scope never applied to Black
+        pl_persist_migrate_scope(2, scope, &d, &c);
+        assert(d == 2 && c == 2);
+    }
+}
+
+// A version-1 PL:S:9 (5 bytes, scope, before Speed) still loads and migrates;
+// the first write pins a v3 record.
 static void saver_extras_v1_record_still_reads(void) {
     uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
     put_store(1);
-    uint8_t v1[5] = {1, 60, 1, 0, 0};
-    uint16_t crc = pl_persist_crc16(v1, 3);
-    v1[3] = (uint8_t)(crc & 0xFF);
-    v1[4] = (uint8_t)(crc >> 8);
-    fake_store(NULL, s9, v1, sizeof(v1));
+    // The store's PL:S:0 type is Dim (2); make it Aurora (3) with the record
+    // below by writing through the public path first, then replacing PL:S:9.
     pl_persist_init();
-    uint8_t mode, bright = 0xFF, scope = 0xFF, speed = 0xFF;
+    pl_persist_request_display_settings(3, 60, 0, 3, 0);
+    pl_persist_execute_pending_display_settings_write();
+    put_s9(1, 60, 1, 0, 5); // scope 1 = Disconnected only
+    pl_persist_init();
+    uint8_t mode, bright = 0xFF, connected = 0xFF, speed = 0xFF;
     uint16_t timeout_s;
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
-    assert(bright == 60 && scope == 1 && speed == 0);
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &connected, &speed));
+    assert(mode == 3 && connected == 2 && bright == 60 && speed == 0);
     // Init alone leaves the legacy record untouched.
     assert(fake_find(s9)->len == 5);
-    // A corrupt v1 record is ignored (defaults).
-    v1[3] ^= 0xFF;
-    fake_store(NULL, s9, v1, sizeof(v1));
+    // Changing only the disconnected type now writes v3, so a reboot does not re-migrate over it.
+    pl_persist_request_display_settings(1, 60, 60, 2, 0);
+    pl_persist_execute_pending_display_settings_write();
+    assert(fake_find(s9)->len == 6 && fake_find(s9)->data[0] == 3);
     pl_persist_init();
-    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &scope, &speed));
-    assert(bright == 0 && scope == 0 && speed == 0);
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &connected, &speed));
+    assert(mode == 1 && connected == 2);
+    // A corrupt v1 record is ignored (scope 0: both follow mode).
+    pl_persist_request_display_settings(3, 60, 0, 3, 0);
+    pl_persist_execute_pending_display_settings_write();
+    put_s9(1, 60, 1, 0, 5);
+    fake_find(s9)->data[3] ^= 0xFF;
+    pl_persist_init();
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &connected, &speed));
+    assert(bright == 0 && mode == 3 && connected == 3 && speed == 0);
+}
+
+// A version-2 PL:S:9 (6 bytes, scope + speed) migrates and keeps its speed.
+static void saver_extras_v2_record_migrates(void) {
+    uint32_t s9 = TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_SAVER_EXTRAS);
+    put_store(1);
+    pl_persist_init();
+    pl_persist_request_display_settings(3, 1800, 0, 3, 0);
+    pl_persist_execute_pending_display_settings_write();
+    put_s9(2, 40, 2, 3, 6); // scope 2 = Connected only, speed 3
+    pl_persist_init();
+    uint8_t mode, bright, connected, speed;
+    uint16_t timeout_s;
+    assert(pl_persist_boot_display_settings(&mode, &timeout_s, &bright, &connected, &speed));
+    assert(mode == 2 && connected == 3 && bright == 40 && speed == 3 && timeout_s == 1800);
+    assert(fake_find(s9)->data[0] == 2);
 }
 
 int main(void) {
@@ -466,5 +525,7 @@ int main(void) {
     run("duplicate slots merge on load", duplicate_slots_merge_on_load);
     run("saver extras round trip", saver_extras_round_trip);
     run("saver extras v1 record still reads", saver_extras_v1_record_still_reads);
+    run("saver extras v2 record migrates", saver_extras_v2_record_migrates);
+    run("scope migration table", scope_migration_table);
     return 0;
 }
