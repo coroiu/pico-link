@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 
-use super::art_layer::{for_each_rgb8, staged, ArtPixels, ROW_SCRATCH};
+use super::art_layer::{for_each_rgb8, staged, staged_rows, ArtPixels, ROW_SCRATCH};
 use super::backdrop::{Rgb8, HOUSE_ACCENT};
 use super::idle_view::IdleArt;
 use super::paint_key::PaintKey;
@@ -161,7 +161,7 @@ fn block_means(pixels: ArtPixels<'_>, w: usize, h: usize, hist: &mut [SatBin]) -
                         }
                     }
                     ArtPixels::Rgb888(px) => {
-                        let line = staged(&px[3 * y * w..3 * (y + 1) * w], &mut s8);
+                        let line = staged_rows(px, 3 * y * w, 3 * w, 3 * w, &mut s8);
                         for (bx, sum) in sums.iter_mut().enumerate() {
                             for p in line[3 * edge(bx, w)..3 * edge(bx + 1, w)].chunks_exact(3) {
                                 tally([p[0].into(), p[1].into(), p[2].into()], sum, hist);

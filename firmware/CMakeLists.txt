@@ -533,6 +533,8 @@ add_executable(pico_link
     # table, see psram.h. Compiled unconditionally on both boards (same part
     # on GPIO47). Init is called from main() before tusb_init.
     src/psram.c
+    # Bead pico-link-u4vc.3: DMA prefetch of the next art row (custom board's 666 path).
+    src/stage_dma.c
     # Bead pico-link-r1l6: logs the live flash window timing.
     src/flash_clk.c
 )

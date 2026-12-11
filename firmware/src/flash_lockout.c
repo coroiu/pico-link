@@ -101,6 +101,7 @@
 #include "pico/platform.h"
 
 #include "panic_recorder.h"
+#include "stage_dma.h"
 
 // Per-phase timeout for the real lockout handshake. Corrected 2026-09-03
 // (Ada's ruling, ADR sec 7.1): the original 5s figure could never be
@@ -140,6 +141,10 @@ static bool pl_flash_helper_core_init_deinit(bool init) {
 static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
     (void)timeout_ms;  // this module owns its own timeout, see above.
     hard_assert(get_core_num() == 0);
+
+    // Bead pico-link-u4vc.3: no PSRAM-reading prefetch DMA may be in flight while XIP/QMI
+    // is taken over for the write; also drops core's prefetched row.
+    pl_stage_dma_quiesce_and_invalidate();
 
     // Runtime, not compile-time: true only once G3 has launched core1 AND
     // core1 has run pl_flash_lockout_core1_init(). False for every build

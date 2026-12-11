@@ -43,6 +43,7 @@
 #ifdef PL_STAGING_PROBE
 #include "stgprobe.h"
 #endif
+#include "stage_dma.h"
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h"
@@ -450,6 +451,9 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+                } else if (strncmp(s_line, "STAGEDMA ", 9) == 0) {
+                    // Bead pico-link-u4vc.3: A/B switch + counters for the art-row prefetch.
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, pl_stage_dma_command(s_line + 9) ? "ok" : "unrecognized");
 #ifdef PL_STAGING_PROBE
                 } else if (strncmp(s_line, "STGPROBE ", 9) == 0) {
                     // Bead pico-link-u4vc.2: the probe's own command (mode / ROT / OFF).
