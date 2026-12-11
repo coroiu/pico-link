@@ -362,3 +362,46 @@ fn every_composed_pixel_stays_under_the_luminance_cap_plus_dither() {
         assert!(worst > 0.05, "t={t}: the field is dark ({worst})");
     }
 }
+
+/// The field sampled on a lattice (every node row's contribution shows up).
+fn node_rows(app: &App) -> Vec<[u32; 3]> {
+    let f = app.backdrop.spline().unwrap();
+    (0..240).step_by(7).flat_map(|y| (0..240).step_by(7).map(move |x| (x, y))).map(|(x, y)| f.at(x, y)).collect()
+}
+
+fn run_saver(app: &mut App, seed: u64, from_us: u64, steps: u64) -> u64 {
+    app.tick(from_us);
+    app.set_saver_seeded(true, seed);
+    app.render();
+    let mut now = from_us;
+    for _ in 0..steps {
+        now += STEP_US;
+        step(app, now);
+    }
+    app.set_saver_seeded(false, seed);
+    now
+}
+
+#[test]
+fn first_start_depends_on_the_seed_and_later_starts_resume() {
+    let mut a = app(240, false);
+    let mut b = app(240, false);
+    let mut z = app(240, false);
+    a.tick(1_000_000);
+    a.set_saver_seeded(true, 11);
+    b.tick(1_000_000);
+    b.set_saver_seeded(true, 12);
+    z.tick(1_000_000);
+    z.set_saver_seeded(true, 0);
+    assert_ne!(node_rows(&a), node_rows(&b), "different seeds differ");
+    assert_ne!(node_rows(&a), node_rows(&z), "seeded start differs from field time 0");
+
+    // Resume: the field clock at stop equals the field clock at the next start,
+    // whatever the wall gap and seed.
+    let mut r = app(240, false);
+    let end = run_saver(&mut r, 5, 1_000_000, 40);
+    let stopped = r.saver.field_us;
+    r.tick(end + 600_000_000);
+    r.set_saver_seeded(true, 999);
+    assert_eq!(r.saver.field_us, stopped);
+}

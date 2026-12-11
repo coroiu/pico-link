@@ -948,7 +948,7 @@ pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::In
     idle.set_headphones_connected(app.headphones_connected());
     let decision = idle.tick(now, had_input, app.is_at_home_root(), on_external_power, app.volume_requires_dim_floor());
     app.set_idle_view(idle.in_view());
-    app.set_saver(idle.saver_active());
+    app.set_saver_seeded(idle.saver_active(), now.as_micros());
     decision
 }
 
