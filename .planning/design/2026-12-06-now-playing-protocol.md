@@ -25,6 +25,10 @@ Hard-to-reverse choice: [ADR 2026-12-06 now-playing gets its own interface](../d
   and re-arms from tud_task (usbd_control.c `_data_stage_xact`). So **EP0 moves
   at most ~64 B/ms, about 60 KB/s** after per-transfer overhead. Derived, not
   measured (task P3 measures it). This is the art bandwidth ceiling.
+  **As built (superseded since v0.8.7, bead 24wp.28):** the ~60 KB/s ceiling held only
+  for the original tick-limited build. Measured now: ~410 KB/s sustained (fit: ~30 ms
+  fixed + bytes / ~410 KB/s), 230,400 B in 544-752 ms, median ~375 KB/s. See the
+  as-built note at the end of the Throughput section.
 - The DCD copies OUT packet bytes into the buffer given to tud_control_xfer
   inside USBCTRL_IRQ. Flash writes run with core-0 interrupts off and core 1
   parked (flash_lockout.c), so no USB IRQ can touch PSRAM while QMI is in
@@ -57,7 +61,8 @@ Why not new bRequests on iface 6 (the quick path, zero descriptor change):
 - Shared mailbox: HOST_OP and IMPORT_PRESET stall while one is pending; a 1 Hz
   helper put would make the web page's ops randomly "busy".
 
-Why not a bulk endpoint now: ~10x throughput, but costs an endpoint pair, a
+Why not a bulk endpoint now: (~10x throughput was estimated against the ~60 KB/s derived
+figure; measured EP0 is now ~410 KB/s, so the gain over EP0 is far smaller) but costs an endpoint pair, a
 claim on macOS too, and more descriptor churn, to shorten a 2-3 s art load
 that already happens behind a placeholder. Reversal path kept: iface 7 can grow
 a bulk OUT endpoint later behind a capability bit, without touching iface 6.
@@ -81,7 +86,7 @@ SETUP stall rules (C, integer checks only, no payload parsing):
   wLength != chunk_len for a non-final index; index*chunk_len + wLength >
   total_len. Only then is tud_control_xfer armed at
   `rx_buf + index * chunk_len`. On data-stage completion C sets the chunk's
-  bit in a fixed bitmap (max 75 chunks at 2 KB for 153,600 B -> 3 x u32).
+  bit in a fixed bitmap (max 75 chunks at 2 KB for 153,600 B -> 3 x u32; as built, RGB888 230,400 B = 113 chunks -> `[u32; 4]`).
 - Every iface-7 SETUP stamps the **helper lease** (sec 7), never iface 6's.
 
 Discovery: helper finds the device by VID/PID, the interface by number 7 and
@@ -211,8 +216,9 @@ track_id or art_req_seq changed since its last send). Covers VIEW STYLE change,
 ALBUM ART turned on, device reboot (boot_id), torn transfer. At most 2 attempts
 per (track_id, art_req_seq) so a bad image cannot loop.
 
-**Throughput** (EP0 ~64 B/ms + ~3 ms SETUP/status per 2 KB chunk = ~58 KB/s;
-derived, measure in P3):
+**Throughput** (ORIGINAL DESIGN ESTIMATE, superseded: EP0 ~64 B/ms + ~3 ms SETUP/status
+per 2 KB chunk = ~58 KB/s; derived. Byte counts below are RGB565; art is RGB888 since
+x6pg.5, see the as-built note after this section):
 
 | Art | Bytes | 2 KB chunks | Transfer | Ready after track start |
 |---|---|---|---|---|
@@ -220,10 +226,31 @@ derived, measure in P3):
 | Cover 240x240 | 115,200 | 57 | ~2.0 s | ~3.0 s |
 | Cover 320x240 | 153,600 | 75 | ~2.6 s | ~3.6 s |
 
-Chunk 2 KB, not larger: chunk size barely changes total time (overhead is 3 ms
-in ~35 ms), but one control transfer holds EP0 for its whole length, so 2 KB
+Chunk 2 KB, not larger: (design-time estimate, no longer true: measured per-chunk
+cost is ~4.9 ms per 2 KB chunk, with ~30 ms fixed per transfer) but one control transfer holds EP0 for its whole length, so 2 KB
 caps the web page's added telemetry latency at ~35 ms if both run, and a lost
 chunk costs one re-send of 2 KB. chunk_len is device-advertised so it can move.
+
+**As built (measured, supersedes the table above).** Since v0.8.7 (24wp.28:
+`tud_event_hook_cb` pends the 0xC0 worker on SETUP/XFER_COMPLETE during an art receive,
+hold-instead-of-STALL on a full ring, 500 us chunk drain in the pacing sleep) EP0 art
+transfer is ~410 KB/s sustained, not ~58 KB/s. Fit across sizes: time = ~30 ms fixed +
+bytes / ~410 KB/s (~4.9 ms per 2 KB chunk). Art is RGB888 (x6pg.5), so the Cover 320x240
+transfer is 230,400 B = 113 chunks. Measured points:
+
+- 230,400 B (320x240 RGB888): 544-752 ms, 299-413 KB/s, median ~375 KB/s, 20 runs, custom
+  board, v0.12-v0.13 era, held=0 (`tools/compose-bench/device/captures/*.log`, lines
+  `usb-np: art committed`).
+- 184-223 KB/s (1006-1217 ms) in 3 further runs (naq0-off-1.log, main-b0-2.log,
+  pmnd-base.log): held=13-15, hold_max_us 33-39 ms; the superloop drain was the limit.
+- 153,600 B in 400 ms = 375 KB/s (`captures/vxci/s1-f565.log`); 30,752 B in 96-112 ms =
+  268-312 KB/s (`captures/dv01-panel/mode0.log`, `mode3.log`).
+- 36,992 B in 141-153 ms = 236-256 KB/s, Pimoroni, 2026-12-08, d0f09aa (bead 24wp.28
+  comment); small images are dominated by the ~30 ms fixed cost.
+- Not confirmed: large art while USB audio streams (every 230,400 B capture has no
+  `usb-audio: streaming` line; only the two 30,752 B runs were under streaming).
+- Commit times are quantised to the 16 ms frame (+-16 ms per run). Design follow-up:
+  bead pico-link-yw8j.
 
 **Competition with audio.** Bus: the ISO OUT stream is periodic and scheduled
 first by the host (~200-300 B of a 1500 B FS frame); control uses the
@@ -340,7 +367,7 @@ Open: how far to transliterate non-Latin scripts (decision D3).
 
 - Same interface, new bRequests: claim conflict with the web page on
   Windows/Linux, shared lease and mailbox (sec 2). The quick path.
-- Bulk endpoint now: 10x speed for a load already hidden behind a placeholder;
+- Bulk endpoint now: (was est. 10x; see as-built note) for a load already hidden behind a placeholder;
   kept as the reversal path on iface 7.
 - Art through the Rust mailbox (superloop copy per chunk): a stall per chunk
   whenever a frame renders, and Rust touching IRQ-written memory.
@@ -416,7 +443,7 @@ implementer).**
 4. Art: `--track ... --art some.png` (test build). Expect `usb-np: art open`, then
    `art committed ... KB/s` in the log and `art result: committed`. Record the logged
    KB/s for 160x160 (51,200 B, 25 chunks), 240x240 (115,200 B, 57) and 320x240 on the
-   hw board (153,600 B, 75), 5 runs each. Design expectation ~58 KB/s; the log figure
+   hw board (153,600 B, 75), 5 runs each. Design expectation ~58 KB/s (superseded; measured ~410 KB/s sustained since v0.8.7); the log figure
    spans ART_BEGIN to commit and includes status polls. Zero committed with a non-zero
    chunk count in the summary line is a failure, and a missing summary line means the
    test did not run.
