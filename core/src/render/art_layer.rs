@@ -75,7 +75,7 @@ pub(super) fn for_each_rgb8(pixels: ArtPixels<'_>, start: usize, n: usize, mut f
 /// the compose loop. Output is identical either way.
 #[inline]
 pub(super) fn staged<'a, T: Copy>(src: &'a [T], scratch: &'a mut [T]) -> &'a [T] {
-    prof!(Staged);
+    prof!(Staged, src, scratch);
     match scratch.get_mut(..src.len()) {
         Some(dst) => {
             dst.copy_from_slice(src);

@@ -72,3 +72,19 @@ audible dropouts. WIRE draws garbage until the next UI repaint or reboot. A hang
 reboot. ART0 is read through the uncached alias 0x15xxxxxx, the same one compose uses. CODE prints
 "cold control ok" or "COLD CONTROL FAILED"; ignore the code-placement rows in the latter case. Every
 variant line carries "[data ok|CORRUPT]"; an unknown mode logs "unknown mode" and no "done" line.
+
+## In-situ PSRAM staging probe (bead pico-link-u4vc.2, debug-only)
+
+Build: `-DPICO_BOARD=pico_link_hw -DPL_DEBUG_REMOTE=ON -DPL_STAGING_PROBE=ON` (default OFF; the
+OFF `.bin` is byte-identical to main). Not combinable with `PL_ART_PROFILE`.
+Clock: Cortex-M33 DWT CYCCNT (1 tick = 1 core cycle; `stg: up dwt=ok` confirms it counts).
+
+1. Console reader on (`tools/usb-console/cdc_reader.py`), one tool on the bus at a time.
+2. `cdc_sender.py` sends `STGPROBE ROT` (rotates modes 0,1,2,3,6,4 on successive art-swap
+   frames; `STGPROBE ROTV` adds per-row verify on 1-3) or `STGPROBE <0-6>[v]` for one fixed mode,
+   `STGPROBE OFF` to stop. Modes: 0 baseline copy_from_slice, 1 4-aligned scratch, 2 aligned +
+   SRAM ldm8, 3 DMA prefetch of next row, 4 copy skipped (compute only; art on the panel is
+   stale garbage on purpose), 6 baseline + second back-to-back copy timed separately.
+3. Device on the Cover view; `art_cycle.py --interval 6` triggers one art swap per art. Each swap
+   frame prints two `stg:` lines (swap=1); non-swap Cover repaints print at most once per 2 s.
+   Collect >= 6 swaps per mode (36+ swaps for ROT; stop art_cycle before reading other things).

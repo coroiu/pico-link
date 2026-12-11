@@ -5721,6 +5721,58 @@ pub unsafe extern "C" fn pl_prof_take(out: *mut u32, cap: usize) -> usize {
     n
 }
 
+/// Installs the staging-probe hooks (bead `pico-link-u4vc.2`; `staging-probe` builds only):
+/// SRAM ldm8 copy, DMA start (32-bit: dst, src, bytes), DMA busy. `fallback_clock`
+/// may be null (DWT CYCCNT is used) or a wrapping core-cycle counter.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_install(
+    copy: extern "C" fn(*mut u8, *const u8, usize),
+    start: extern "C" fn(*mut u8, *const u8, usize),
+    busy: extern "C" fn() -> bool,
+    fallback_clock: Option<extern "C" fn() -> u32>,
+) {
+    pico_link_core::stageprobe::set_hooks(copy, start, busy);
+    if let Some(f) = fallback_clock {
+        pico_link_core::stageprobe::set_clock(f);
+    }
+}
+
+/// Sets the probe mode: negative = off, else `mode` (0 baseline, 1 aligned scratch, 2 aligned +
+/// SRAM ldm8, 3 DMA prefetch, 4 no copy, 6 baseline + second copy), `verify` != 0 compares each row.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_set(mode: i32, verify: i32) {
+    pico_link_core::stageprobe::set_mode(u32::try_from(mode).ok().map(|m| (m, verify != 0)));
+}
+
+/// Current probe mode, or -1 when off.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_mode() -> i32 {
+    pico_link_core::stageprobe::mode().map_or(-1, |(m, _)| m as i32)
+}
+
+/// Copies and zeroes the probe accumulators (`pico_link_core::stageprobe::SLOTS` `u32`s,
+/// order of `stageprobe::S`). Returns the slot count.
+///
+/// # Safety
+///
+/// `out` null or `cap` writable `u32`s.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_stgprobe_take(out: *mut u32, cap: usize) -> usize {
+    let mut acc = [0u32; pico_link_core::stageprobe::SLOTS];
+    pico_link_core::stageprobe::take(&mut acc);
+    if out.is_null() {
+        return 0;
+    }
+    let n = cap.min(acc.len());
+    // SAFETY: caller contract -- `cap` writable u32s; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(acc.as_ptr(), out, n) };
+    n
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

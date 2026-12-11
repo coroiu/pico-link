@@ -83,9 +83,29 @@ pub use on::{scope, set_clock, take, Scope};
 macro_rules! prof {
     ($slot:ident) => {
         let _prof = $crate::prof::scope($crate::prof::Slot::$slot);
+    };    ($slot:ident, $src:ident, $scratch:ident) => {
+        let _prof = $crate::prof::scope($crate::prof::Slot::$slot);
     };
 }
-#[cfg(not(feature = "art-profile"))]
+#[cfg(all(not(feature = "art-profile"), not(feature = "staging-probe")))]
 macro_rules! prof {
+    ($slot:ident) => {};
+    ($slot:ident, $src:ident, $scratch:ident) => {};
+}
+// Debug-only staging probe (bead pico-link-u4vc.2): the slots it brackets map to its scopes.
+// `prof!(Staged, src, scratch)` may return early with the instrumented stage of a keys row.
+#[cfg(all(not(feature = "art-profile"), feature = "staging-probe"))]
+macro_rules! prof {
+    (Staged, $src:ident, $scratch:ident) => {
+        if let Some((p, n)) = $crate::stageprobe::probe_staged($src, $scratch) {
+            // SAFETY: `probe_staged` returns a pointer to `n` initialised elements of `src`, the
+            // caller's scratch or a static probe row, all valid at least until the next call.
+            return unsafe { core::slice::from_raw_parts(p, n) };
+        }
+        let _prof = $crate::stageprobe::OthScope::new();
+    };
+    (KeysToArt) => {
+        let _prof = $crate::stageprobe::KScope::new();
+    };
     ($slot:ident) => {};
 }

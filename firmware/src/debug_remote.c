@@ -40,6 +40,9 @@
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
 #endif
+#ifdef PL_STAGING_PROBE
+#include "stgprobe.h"
+#endif
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h"
@@ -447,6 +450,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+#ifdef PL_STAGING_PROBE
+                } else if (strncmp(s_line, "STGPROBE ", 9) == 0) {
+                    // Bead pico-link-u4vc.2: the probe's own command (mode / ROT / OFF).
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, pl_stgprobe_command(s_line + 9) ? "ok" : "unrecognized");
+#endif
 #ifdef PL_PSRAM_TEST
                 } else if (strncmp(s_line, "PSRAM ", 6) == 0) {
                     // Bead pico-link-24wp.9: staged only; runs from the

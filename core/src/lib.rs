@@ -79,3 +79,6 @@ pub use power::{
     DIM_BACKLIGHT_PERMILLE, MIN_LIT_PERMILLE, ScreenBrightness,
 };
 pub use run::run;
+
+#[cfg(feature = "staging-probe")]
+pub mod stageprobe;

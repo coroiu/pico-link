@@ -56,6 +56,10 @@ frame-timing = []
 # Off: every `prof!` expands to nothing and the code is unchanged.
 art-profile = []
 
+# Debug-only in-situ PSRAM staging probe + experiment modes (bead pico-link-u4vc.2).
+# Off: every probe call site is compiled out; the code is unchanged.
+staging-probe = []
+
 # The frozen pre-single-pass 666 compositor, kept as a test oracle (bead
 # pico-link-737a; design 2026-12-10-compose-speed.md 2.4). Never in firmware.
 compose-oracle = []
