@@ -5,6 +5,7 @@
 #include "btstack.h"
 #include "classic/hfp.h"
 
+#include "board.h"
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
 #include "hfp_batt.h"
@@ -175,6 +176,12 @@ static void on_rx(const uint8_t *packet, uint16_t size) {
 
 static void on_can_send(void) {
     if (s_m.state != PL_HFP_AUDIO_ON || s_sco == HCI_CON_HANDLE_INVALID) return;
+#if PL_BOARD_HAS_CYW43
+    // cyw43 firmware rejects host SCO packets (Hardware_Error per frame); see
+    // cyw43439-btpatch log 2026-12-12. Do not transmit until a transport patch exists.
+    s_stats.tx_errors++;
+    return;
+#endif
     int packet_len = hci_get_sco_packet_length_for_connection(s_sco);
     if (packet_len <= 3 || packet_len > 3 + 255) {
         s_stats.tx_errors++;

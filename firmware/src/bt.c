@@ -1097,6 +1097,12 @@ static const hci_dump_t s_pl_bt_dump = {
     .log_message = pl_bt_dump_message,
 };
 
+#if PL_BOARD_HAS_CYW43
+static void pl_bt_hw_error_ignored(uint8_t code) {
+    pl_log("BT: controller Hardware_Error 0x%02x ignored (no stack reboot)\r\n", code);
+}
+#endif
+
 static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
@@ -1975,6 +1981,12 @@ void pl_bt_init(struct PlUi *ui) {
     // "(unknown device)" until a separate remote-name request completed.
     hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
 
+#if PL_BOARD_HAS_CYW43
+    // cyw43 firmware answers any host SCO (PTI 3) packet with Hardware_Error(0)
+    // (ROM transport parser rejects it; cyw43439-btpatch log 2026-12-12). BTstack's
+    // default reaction is a full stack reboot, which drops A2DP/LDAC. Ignore it.
+    hci_set_hardware_error_callback(pl_bt_hw_error_ignored);
+#endif
     hci_dump_init(&s_pl_bt_dump);
     hci_event_callback_registration.callback = &pl_bt_packet_handler;
     hci_add_event_handler(&hci_event_callback_registration);
