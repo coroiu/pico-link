@@ -150,7 +150,7 @@
 // Bead pico-link-6cd0.7: HFP AG service-level connection for headphone
 // battery, custom board only (hfp_batt.c). Pimoroni/CYW43 is untouched.
 #include "pico.h"
-#if defined(PICO_LINK_HW)
+#if defined(PICO_LINK_HW) || defined(PL_CYW43_VOICE)
 #undef MAX_NR_L2CAP_CHANNELS
 #define MAX_NR_L2CAP_CHANNELS 8
 #undef MAX_NR_L2CAP_SERVICES

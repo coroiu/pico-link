@@ -1434,7 +1434,7 @@ static void pl_a2dp_avrcp_target_packet_handler(uint8_t packet_type, uint16_t ch
             return;
     }
 
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
     // In voice mode play/pause means "hang up"; the host must not see it.
     static bool s_voice_took_press;
     if (usage == PL_MEDIA_KEY_USAGE_PLAY_PAUSE) {
@@ -1514,7 +1514,7 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             // whether this is actually new or an echo to be absorbed.
             uint8_t volume = avrcp_subevent_notification_volume_changed_get_absolute_volume(packet);
             pl_log("avrcp: VOLUME_CHANGED notification -> absolute_volume=%u\r\n", volume);
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
             // During voice the volume is HFP's; a headset may report its call
             // volume here as well.
             if (!pl_voice_active())
@@ -1551,7 +1551,7 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
 // "one SET in flight at a time" constraint, since AVCTP shares the link
 // with A2DP media (this project's crackle history).
 void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
     if (pl_voice_volume_service()) {
         pl_avrcp_vol_reset(&s_avrcp_vol); // voice.c resends on the way out
         return;
@@ -2978,7 +2978,7 @@ uint32_t pl_a2dp_encoder_quiesce_timeouts(void) {
 // The sink refused the auto-pause: no retry until the host plays again.
 static bool s_auto_pause_rejected;
 
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 static bool s_voice_hold; // see pl_a2dp_voice_hold
 static bool s_voice_hold_resume; // media was priming/streaming when held
 // The sink refused SUSPEND during this hold: do not ask again.
@@ -3045,7 +3045,7 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     }
 
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
         if (s_voice_hold) {
             return;
         }
@@ -4616,7 +4616,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // real link loss -- an auto-pause-driven suspend (host_silent)
             // is expected behaviour and must not count.
             if (s_ctx.state == PL_A2DP_MEDIA_STREAMING && !s_ctx.host_silent
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
                 && !s_voice_hold // our own suspend for SCO
 #endif
             ) {
@@ -4774,7 +4774,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.pause_requested = false;
             s_ctx.auto_resume = false;
             s_auto_pause_rejected = true;
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
             // A voice start then ends on its hold timeout (PL_VOICE_ERR_A2DP).
             s_voice_suspend_rejected = s_voice_hold;
 #endif
@@ -4979,7 +4979,7 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]) {
 // Bead pico-link-7jol.5. See a2dp.h's doc comment on pl_a2dp_poll_ldac_
 // bitrate for the push-only-on-change discipline this mirrors from
 // pl_a2dp_poll_levels.
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 bool pl_a2dp_voice_hold(bool hold) {
     if (hold && !s_voice_hold) {
         s_voice_hold_resume = s_ctx.state != PL_A2DP_MEDIA_IDLE;

@@ -621,12 +621,16 @@ if(PL_PSRAM_FORCE_FAIL)
     target_compile_definitions(pico_link PRIVATE PL_PSRAM_FORCE_FAIL=1)
 endif()
 
-if(NOT PL_BOARD_HAS_CYW43)
-    # Custom board Bluetooth (bead pico-link-6r79.2): BTstack's H4 transport +
-    # block UART adapter are in the vendored btstack but not compiled by any
-    # pico_btstack_* target; our own async_context replaces cyw43_arch's.
+# Voice (HFP AG over SCO-over-HCI, mSBC/CVSD): custom board always; CYW43
+# boards via PL_CYW43_VOICE, which also links the pico-sdk #1461 SCO fix
+# (bead pico-link-06yd). Define consumed by board.h (PL_BOARD_HAS_VOICE) and
+# btstack_config.h.
+option(PL_CYW43_VOICE "Enable HFP/SCO voice + USB mic on CYW43 boards (needs the vendored SCO fix)" ON)
+if(PL_BOARD_HAS_CYW43 AND PL_CYW43_VOICE)
+    target_compile_definitions(pico_link PRIVATE PL_CYW43_VOICE=1)
+endif()
+if(NOT PL_BOARD_HAS_CYW43 OR PL_CYW43_VOICE)
     target_sources(pico_link PRIVATE
-        src/hal_uart_dma_rp2350.c
         src/hfp_batt.c
         # HD voice: HFP AG audio (SCO). hfp_codec.c is not in any
         # pico_btstack_* target.
@@ -635,10 +639,8 @@ if(NOT PL_BOARD_HAS_CYW43)
         src/voice_dsp.c
         src/voice_ui.c
         ${PICO_BTSTACK_PATH}/src/classic/hfp_codec.c
-        ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
-        ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
     )
-    target_compile_definitions(pico_link PRIVATE PL_BT_TRANSPORT_H4=1 HAVE_UART_DMA_SET_FLOWCONTROL=1)
+    target_link_libraries(pico_link pico_btstack_sbc_decoder)
     # pico-link-1q4u.12: hfp_ag.c runs its state machine on EVERY HCI event, and
     # log_infos "request can send" each time RFCOMM cannot send (hfp_ag.c:2362)
     # whether or not anything is pending -- ~1000 lines/s with audio flowing,
@@ -647,6 +649,26 @@ if(NOT PL_BOARD_HAS_CYW43)
     # (AT RX/TX lines come from hfp.c and stay; log_error stays).
     set_source_files_properties(${PICO_BTSTACK_PATH}/src/classic/hfp_ag.c
         PROPERTIES COMPILE_DEFINITIONS PL_BTSTACK_QUIET=1)
+    if(PL_DEBUG_REMOTE)
+        # "SCO START|START CVSD|STOP" console loopback.
+        target_sources(pico_link PRIVATE src/hfp_loopback.c)
+    endif()
+endif()
+if(PL_BOARD_HAS_CYW43 AND PL_CYW43_VOICE)
+    add_subdirectory(vendor/cyw43439-btpatch/src)
+    target_link_libraries(pico_link cyw43439_bt_sco_fix)
+endif()
+
+if(NOT PL_BOARD_HAS_CYW43)
+    # Custom board Bluetooth (bead pico-link-6r79.2): BTstack's H4 transport +
+    # block UART adapter are in the vendored btstack but not compiled by any
+    # pico_btstack_* target; our own async_context replaces cyw43_arch's.
+    target_sources(pico_link PRIVATE
+        src/hal_uart_dma_rp2350.c
+        ${PICO_BTSTACK_PATH}/src/hci_transport_h4.c
+        ${PICO_BTSTACK_PATH}/platform/embedded/btstack_uart_block_embedded.c
+    )
+    target_compile_definitions(pico_link PRIVATE PL_BT_TRANSPORT_H4=1 HAVE_UART_DMA_SET_FLOWCONTROL=1)
     if(DEFINED PL_ESP32_HCI_BAUD)
         target_compile_definitions(pico_link PRIVATE PL_ESP32_HCI_BAUD=${PL_ESP32_HCI_BAUD})
     endif()
@@ -661,12 +683,7 @@ if(NOT PL_BOARD_HAS_CYW43)
         pico_async_context_threadsafe_background
         hardware_uart
         hardware_dma
-        pico_btstack_sbc_decoder
     )
-    if(PL_DEBUG_REMOTE)
-        # "SCO START|START CVSD|STOP" console loopback.
-        target_sources(pico_link PRIVATE src/hfp_loopback.c)
-    endif()
 endif()
 
 if(PICO_BOARD STREQUAL "pico_link_hw")
@@ -967,9 +984,9 @@ if(PL_DEBUG_REMOTE)
 endif()
 
 # Bead pico-link-1q4u.5: USB microphone (second UAC2 function, ifaces 8/9).
-# Only the custom board can ever feed it (HFP SCO is impossible on the
-# CYW43439), so it is not enumerated on the others unless forced.
-if(PL_BOARD_HAS_CYW43)
+# Fed by HFP SCO: always on the custom board; on CYW43 boards only with the
+# SCO fix (PL_CYW43_VOICE, bead pico-link-06yd).
+if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
     set(_pl_usb_mic_default OFF)
 else()
     set(_pl_usb_mic_default ON)

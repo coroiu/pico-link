@@ -137,7 +137,7 @@ bool pl_volume_muted(void);
 // (out_level untouched) if nothing changed since the last call.
 bool pl_volume_take_avrcp_desired(uint8_t *out_level);
 
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 // Marks the current level pending for AVRCP again (voice.c, on leaving voice
 // mode). A level nobody has set (0) is not sent. IRQ-safe.
 void pl_volume_resend_avrcp(void);

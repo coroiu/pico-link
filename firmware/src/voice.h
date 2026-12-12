@@ -15,7 +15,7 @@
 #include "board.h"
 #include "voice_logic.h" // status types
 
-#if PL_BOARD_HAS_CYW43
+#if !PL_BOARD_HAS_VOICE
 
 static inline void pl_voice_start(bool allow_wideband) {
     (void)allow_wideband;

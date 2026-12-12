@@ -33,7 +33,7 @@
 #ifdef PL_CORE1_COMPOSE_SYNTH
 #include "st7789.h"
 #endif
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 #include "hfp_loopback.h"
 #include "voice.h"
 #endif
@@ -466,7 +466,7 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: %s -> %s\r\n", s_line,
                            pl_psram_test_request(s_line + 6) ? "staged" : "busy");
 #endif
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
                 } else if (strncmp(s_line, "SCO ", 4) == 0) {
                     pl_log("debug-remote: %s -> %s\r\n", s_line,
                            pl_hfp_loopback_command(s_line + 4) ? "staged" : "unrecognized");

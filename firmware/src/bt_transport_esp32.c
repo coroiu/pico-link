@@ -42,6 +42,8 @@ static void en_release(void) {
     gpio_disable_pulls(PL_BOARD_PIN_ESP_EN);
 }
 
+void pl_bt_transport_on_hci_working(void) {}
+
 void pl_bt_transport_early(void) {
     // IO0 stays released (high = normal boot); board_early_init.c did that.
     // A warm RP2350 reboot does not reset the ESP32, and a controller with a

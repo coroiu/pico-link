@@ -10,7 +10,7 @@
 #include "board.h"
 #include "pico_link_ui.h"
 
-#if PL_BOARD_HAS_CYW43
+#if !PL_BOARD_HAS_VOICE
 
 static inline void pl_voice_ui_command(bool on) {
     (void)on;

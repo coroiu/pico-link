@@ -257,7 +257,7 @@ bool pl_volume_take_avrcp_desired(uint8_t *out_level) {
 // 6, mechanism M1). IRQ-safe both ways for the same reason
 // pl_volume_take_avrcp_desired is, even though today's only caller is
 // thread context -- coalescing, like every other latch in this module.
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 void pl_volume_resend_avrcp(void) {
     uint32_t irq_state = save_and_disable_interrupts();
     if (s_level != 0) {

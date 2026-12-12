@@ -15,3 +15,9 @@ void pl_bt_transport_early(void);
 // Bring the controller and BTstack's run loop up (everything before pl_bt_init).
 // Returns false on failure; the caller halts. Logs its own progress.
 bool pl_bt_transport_init(void);
+
+// Called by bt.c each time HCI reaches HCI_STATE_WORKING (on the BTstack run
+// loop). CYW43: applies the SCO buffer-pool fix (pico-sdk #1461) -- the patch
+// lives in BT-core RAM, so it is re-applied after every controller reload.
+// ESP32: no-op.
+void pl_bt_transport_on_hci_working(void);

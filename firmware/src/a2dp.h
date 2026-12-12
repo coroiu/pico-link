@@ -320,7 +320,7 @@ void pl_a2dp_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms);
 // (persist.c's boot init, bt.c's PL_BT_PENDING_SET_CUSHION_POLICY drain).
 void pl_a2dp_set_cushion_policy(uint8_t policy_wire);
 
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 // Keeps A2DP media suspended while SCO is up (voice.c, hfp_loopback.c). While
 // held the stream is paused and not restarted; releasing lets the normal
 // priming path restart it, even if the headset suspended it itself meanwhile.

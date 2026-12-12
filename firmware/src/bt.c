@@ -29,9 +29,10 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#include "bt_transport.h"
 #include "board.h"
 #include "bt_ctrl_watch_logic.h"
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
 #endif
@@ -1019,7 +1020,7 @@ uint32_t pl_bt_scan_mode_changes(void) {
 // close. So either side saying "not known" rejects -- there is no
 // legitimate case where a device should connect that our persisted store
 // doesn't also recognise.
-#if !PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
 // An ACL to anyone but `addr`, in any state (an outbound page counts).
 static bool pl_bt_other_acl_exists(const bd_addr_t addr) {
     btstack_linked_list_iterator_t it;
@@ -1042,7 +1043,7 @@ static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
     link_key_type_t link_key_type;
     bool has_link_key = gap_get_link_key_for_bd_addr(addr, link_key, &link_key_type);
 
-#if PL_BOARD_HAS_CYW43
+#if !PL_BOARD_HAS_VOICE
     if (known_to_persist && has_link_key) {
         return 1;
     }
@@ -1124,6 +1125,9 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                     pl_log("BT: local BD_ADDR %s\r\n", bd_addr_to_str(local_addr));
                     pl_bt_push_platform_info(local_addr);
                 }
+                // CYW43: SCO buffer-pool fix (pico-sdk #1461), re-applied on
+                // every WORKING (the patch lives in BT-core RAM).
+                pl_bt_transport_on_hci_working();
                 hci_send_cmd(&hci_read_local_version_information);
 
                 // Bead pico-link-4vb.7 (T3), design section 5.2: NOW it's

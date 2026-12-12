@@ -171,4 +171,19 @@
 #define PL_BT_LINK_MAX_KBPS PL_BT_LDAC_MAX_KBPS
 #endif
 
+// SCO voice (HFP AG + USB headset mic). Always on for the custom board; on
+// CYW43 boards it needs the pico-sdk #1461 SCO fix (vendor/cyw43439-btpatch,
+// applied in bt.c) and is selected by the CMake option PL_CYW43_VOICE.
+#ifndef PL_BOARD_HAS_VOICE
+#if PL_BOARD_HAS_CYW43
+#ifdef PL_CYW43_VOICE
+#define PL_BOARD_HAS_VOICE 1
+#else
+#define PL_BOARD_HAS_VOICE 0
+#endif
+#else
+#define PL_BOARD_HAS_VOICE 1
+#endif
+#endif
+
 #endif // PICO_LINK_BOARD_H

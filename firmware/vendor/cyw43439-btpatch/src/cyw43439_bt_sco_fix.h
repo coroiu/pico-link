@@ -1,0 +1,120 @@
+/*
+ * cyw43439_bt_sco_fix - make HFP/SCO (eSCO voice) work on the Infineon CYW43439
+ *
+ * The CYW43439 Bluetooth firmware shipped with pico-sdk (RM2 module; e.g. the
+ * Pimoroni Pico Plus 2 W) crashes when a Synchronous_Connection (SCO/eSCO, used
+ * by HFP voice) is set up: the controller resets ~tens of ms into link setup and
+ * the host (BTstack) is never told, so the connection appears to hang. This is
+ * pico-sdk issue #1461, which Infineon has not fixed.
+ *
+ * ROOT CAUSE (reverse-engineered from the BT-core firmware, confirmed on hardware):
+ * the controller's SCO audio-buffer POOL is never created. The boot-time pool
+ * initialiser bails out because its payload-size word is left at 0, and neither
+ * the ROM nor Infineon's RAM patch ever sets it. When SCO link-start tries to
+ * allocate the connection's two audio buffers, the allocator finds no pool and
+ * executes a firmware assert that re-arms the controller watchdog and spins -
+ * i.e. a deliberate panic, not a hardware fault. The watchdog then resets the
+ * BT core. (This is why disabling the watchdog from the host did not help: the
+ * panic re-arms it.)
+ *
+ * THE FIX: install a tiny redirect (via the firmware's own "patchram" ROM->RAM
+ * hook unit) at the SCO buffer allocator so that, on the first SCO allocation, it
+ * sets the pool payload size and runs the (otherwise-skipped) pool initialiser.
+ * Once the pool exists the allocation succeeds, no assert fires, and SCO link
+ * setup proceeds. The buffers are freed back to the pool on disconnect, so the
+ * fix is stable across repeated calls.
+ *
+ * This is original work: the redirect stub is our own ARM Thumb-2 code and the
+ * install sequence is our own. It references fixed addresses in Infineon's
+ * firmware but contains none of Infineon's code. See FIX.md for the full writeup.
+ *
+ * TARGET FIRMWARE: the CYW43439 BT firmware in pico-sdk 2.1.1 (BT-core ChipID
+ * 0x1545A9AF). The patch verifies a signature at the hook site before applying
+ * and refuses on mismatch, so it will not corrupt a different firmware build.
+ *
+ * License: Apache-2.0.
+ */
+#ifndef CYW43439_BT_SCO_FIX_H
+#define CYW43439_BT_SCO_FIX_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Backplane word accessors into BT-core memory.
+ *
+ * The BT core's memory is visible to the host over the CYW43439 SDIO backplane
+ * at host address 0x19000000 + bt_addr. These callbacks must perform a single
+ * 32-bit read/write at that location. `ctx` is passed through untouched (use it
+ * for your cyw43_ll_t* or driver handle). See cyw43439_bt_sco_fix_cyw43.c for a
+ * ready-made pico-sdk/cyw43 binding.
+ *
+ * bt_addr is a BT-core address in [0, 0x01000000); the accessor adds the
+ * 0x19000000 window base itself (or not - see the cyw43 binding, which does).
+ */
+typedef uint32_t (*cyw43439_bt_read32_fn)(void *ctx, uint32_t bt_addr);
+typedef void     (*cyw43439_bt_write32_fn)(void *ctx, uint32_t bt_addr, uint32_t value);
+
+/* Pool size to reserve for SCO audio buffers. One SCO connection needs 0x930
+ * bytes; DEFAULT (0x1800) covers one link with headroom. Use _3CONN only if you
+ * run multiple simultaneous SCO links. The size is carved once from the BT-core
+ * heap (~33 KB free) and returned to the pool on each disconnect. */
+typedef enum {
+    CYW43439_SCO_POOL_1CONN   = 0x1000, /* minimal: one link, ~1.7 KB spare */
+    CYW43439_SCO_POOL_DEFAULT = 0x1800, /* recommended: one link + headroom  */
+    CYW43439_SCO_POOL_3CONN   = 0x2000, /* multiple simultaneous links       */
+} cyw43439_sco_pool_size_t;
+
+typedef enum {
+    CYW43439_SCO_FIX_OK = 0,
+    CYW43439_SCO_FIX_ERR_SIGNATURE = -1,  /* hook-site signature mismatch: wrong/unknown firmware; nothing written */
+    CYW43439_SCO_FIX_ERR_SLOT_BUSY = -2,  /* patchram slot 51 already in use by something else; nothing written  */
+    CYW43439_SCO_FIX_ERR_VERIFY    = -3,  /* readback after install did not match; patch may be partial          */
+} cyw43439_sco_fix_result_t;
+
+/*
+ * Apply the SCO buffer-pool fix.
+ *
+ * Call this ONCE after the BT firmware (and Infineon's RAM patch, if any) have
+ * been downloaded and the BT core is up, and BEFORE any SCO/HFP use. It writes a
+ * redirect stub into BT-core patch RAM and enables a patchram slot; it does not
+ * disturb the vendor's own patch slots.
+ *
+ * The patch lives in BT-core RAM and is therefore lost if the BT core is reset
+ * or the firmware is re-downloaded. With the fix in place SCO setup no longer
+ * resets the core, but if you otherwise reset/reload the BT core, call this again.
+ *
+ * `size` selects the pool size (CYW43439_SCO_POOL_DEFAULT is a good default).
+ *
+ * Returns CYW43439_SCO_FIX_OK on success, or a negative code (see enum) on which
+ * NOTHING harmful has been left behind except as noted for ERR_VERIFY.
+ */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
+    cyw43439_bt_read32_fn  read32,
+    cyw43439_bt_write32_fn write32,
+    void                  *ctx,
+    cyw43439_sco_pool_size_t size);
+
+/*
+ * Optional ready-made pico-sdk / cyw43 binding (link cyw43439_bt_sco_fix_cyw43.c).
+ * Pass the cyw43_ll_t* (e.g. &cyw43_state.cyw43_ll) as a void*; the binding adds
+ * the 0x19000000 BT-core window base and uses cyw43_ll_{read,write}_backplane_mem.
+ * Must be called from the cyw43 async context (same rules as other cyw43_ll calls).
+ */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_cyw43(void *cyw43_ll,
+                                                          cyw43439_sco_pool_size_t size);
+
+/* Convenience wrapper using CYW43439_SCO_POOL_DEFAULT. */
+static inline cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_default(
+    cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {
+    return cyw43439_bt_sco_fix_apply(read32, write32, ctx, CYW43439_SCO_POOL_DEFAULT);
+}
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* CYW43439_BT_SCO_FIX_H */

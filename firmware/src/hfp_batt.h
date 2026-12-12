@@ -9,7 +9,7 @@
 
 #include "board.h"
 
-#if PL_BOARD_HAS_CYW43
+#if !PL_BOARD_HAS_VOICE
 static inline void pl_hfp_batt_init(void) {}
 static inline void pl_hfp_batt_on_a2dp_connected(const uint8_t *addr) { (void)addr; }
 static inline void pl_hfp_batt_on_a2dp_released(void) {}
