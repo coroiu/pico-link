@@ -19,6 +19,18 @@ These override the text below.
    so the kernel reads aligned words and funnel-shifts (const shift per variant).
    `blend_row` takes the slot-pair row as words and the scratch is `Vec<u32>`.
 
+## Corrections applied in bead B (pico-link-u4vc.9, device-measured)
+
+5. **Prefetch goes through the XIP stream FIFO during a transition** (`stage_dma.c`,
+   `pl_stage_dma_set_stream`). A DMA reading uncached PSRAM directly holds the engine's
+   one read port and starves the SPI channel: blit 34.6 ms instead of 24.6.
+6. **The transition kernels and `row666_over` run from SRAM** (`.time_critical.pl_xf`).
+   From flash, with PSRAM traffic on the QMI, the blend cost 15,000 cycles a row
+   (6,000 in SRAM).
+7. **The transition blit starts with 1,1,2,4-row strips** (`st7789_set_rows666_ramp`).
+8. Result: 27.8 fps before 5-7, 39.0 fps after (median period 25.6 ms, wire 24.6 ms),
+   38.8 with USB audio, 30.0 with `STAGEDMA 0`. LDAC untested (no antenna).
+
 ## 0. Spec and verdict
 
 - **Board:** custom only (pico_link_hw, 320x240, 666, SPI 75 MHz, 24.6 ms wire per frame).
