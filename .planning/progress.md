@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-13 — v0.15.0: animated Cover transition (opt-in)
+
+- Settings > Debug > Cover transition, default Off, RAM-only; custom board only
+  (Pimoroni shows n/a). Epic `u4vc`; design `design/2026-12-13-cover-transition.md`.
+- Device (debug build, no audio): 39.0 fps, 20 frames, ~517 ms; CRC build: end frame and
+  stream-vs-CPU audit all match.
+- Not checked by eye; not tested with Bluetooth/LDAC streaming.
+
 ## 2026-12-06 — custom board up, backup/restore merged
 
 `main` @ `68ef652`, pushed. Current state summary lives in CLAUDE.md "Current State".

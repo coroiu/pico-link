@@ -603,7 +603,7 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-12-10.** `main` is at tag `v0.13.2` (v0.13.0/.1/.2 released 2026-12-10; helper
+**2026-12-13.** `main` is at tag `v0.15.0` (opt-in Cover transition; helper
 `helper-v0.2.2` unchanged). Design docs of record are indexed in
 `.planning/design/INDEX.md`; history is in `.planning/progress.md`.
 

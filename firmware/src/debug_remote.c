@@ -452,6 +452,20 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+#ifdef PL_XFADE
+                } else if (strncmp(s_line, "XFADE ", 6) == 0) {
+                    // Bead pico-link-u4vc.9: cover transition toggle and state.
+                    const char *arg = s_line + 6;
+                    if (strcmp(arg, "1") == 0 || strcmp(arg, "0") == 0) {
+                        pl_ui_debug_set_xfade(ui, arg[0] == '1');
+                    }
+                    struct PlXfadeInfo xi = {0};
+                    pl_ui_xfade_info(ui, &xi);
+                    pl_log("debug-remote: XFADE on=%d phase=%u cur=%u reason=%u frames=%u elapsed=%lu\r\n",
+                           (int)pl_ui_debug_xfade(ui), (unsigned)xi.phase, (unsigned)xi.cur_slot,
+                           (unsigned)xi.last_reason, (unsigned)xi.frames, (unsigned long)xi.elapsed_us);
+                    (void)pl_stage_dma_command("?");
+#endif
                 } else if (strncmp(s_line, "STAGEDMA ", 9) == 0) {
                     // Bead pico-link-u4vc.3: A/B switch + counters for the art-row prefetch.
                     pl_log("debug-remote: %s -> %s\r\n", s_line, pl_stage_dma_command(s_line + 9) ? "ok" : "unrecognized");

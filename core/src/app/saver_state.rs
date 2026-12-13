@@ -205,6 +205,7 @@ impl App {
     }
 
     pub(super) fn render_saver(&mut self) -> RenderOutput<'_> {
+        self.xfade_leave();
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
         let speed = self.display_settings.borrow().current.saver_speed;
         let step_us = u64::from(speed.step_ms()) * 1000;

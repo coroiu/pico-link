@@ -1113,11 +1113,12 @@ mod now_playing_page_tests {
 // ---- Debug sub-page (bead pico-link-pq40) -------------------------------
 
 const DEBUG_BUFFERED_KEY: ListItemKey = ListItemKey::from_u64(0);
+const DEBUG_XFADE_KEY: ListItemKey = ListItemKey::from_u64(1);
 const DEBUG_PROJECTION_SEED: u64 = 62;
 
-/// The BUFFERED FRAME row's value: `n/a` when the firmware was built without
-/// the capability (and in the emulator), else On/Off.
-fn debug_buffered_label(available: bool, on: bool) -> &'static str {
+/// A Debug toggle row's value: `n/a` when the firmware was built without the
+/// capability (and in the emulator), else On/Off.
+fn debug_toggle_label(available: bool, on: bool) -> &'static str {
     if !available {
         "n/a"
     } else {
@@ -1125,33 +1126,50 @@ fn debug_buffered_label(available: bool, on: bool) -> &'static str {
     }
 }
 
-fn debug_rows(available: bool, on: bool) -> Vec<FieldRow> {
-    let tone = if available { Tone::Primary } else { Tone::Secondary };
-    vec![FieldRow::action("Buffered frame").with_value(debug_buffered_label(available, on), tone).with_verb(Verb::Select).with_key(DEBUG_BUFFERED_KEY)]
+/// `(available, on)` of each Debug toggle, in row order.
+#[derive(Debug, Clone, Copy)]
+struct DebugToggles {
+    buffered: (bool, bool),
+    xfade: (bool, bool),
 }
 
-fn debug_key(available: bool, on: bool) -> PaintKey {
-    PaintKey::of(DEBUG_PROJECTION_SEED).fold(u64::from(available)).fold(u64::from(on))
+impl DebugToggles {
+    fn of(s: &DisplaySettingsState) -> Self {
+        Self { buffered: (s.debug_buffered_available, s.debug_buffered), xfade: (s.debug_xfade_available, s.debug_xfade) }
+    }
+}
+
+fn debug_rows(t: DebugToggles) -> Vec<FieldRow> {
+    let row = |name: &'static str, (available, on): (bool, bool), key: ListItemKey| {
+        let tone = if available { Tone::Primary } else { Tone::Secondary };
+        FieldRow::action(name).with_value(debug_toggle_label(available, on), tone).with_verb(Verb::Select).with_key(key)
+    };
+    vec![row("Buffered frame", t.buffered, DEBUG_BUFFERED_KEY), row("Cover transition", t.xfade, DEBUG_XFADE_KEY)]
+}
+
+fn debug_key(t: DebugToggles) -> PaintKey {
+    PaintKey::of(DEBUG_PROJECTION_SEED)
+        .fold(u64::from(t.buffered.0))
+        .fold(u64::from(t.buffered.1))
+        .fold(u64::from(t.xfade.0))
+        .fold(u64::from(t.xfade.1))
 }
 
 /// The DEBUG sub-page. RAM-only toggles: nothing here is persisted, on the
 /// wire, or in a backup; every flag resets on boot.
 pub(crate) fn build_debug_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
-    let (available, on) = {
-        let s = state.borrow();
-        (s.debug_buffered_available, s.debug_buffered)
-    };
+    let toggles = DebugToggles::of(&state.borrow());
     let state_for_activate = Rc::clone(state);
-    let list = FieldList::new(debug_rows(available, on)).on_activate_key(move |key| {
-        if key == DEBUG_BUFFERED_KEY {
-            let mut s = state_for_activate.borrow_mut();
-            if s.debug_buffered_available {
-                s.debug_buffered = !s.debug_buffered;
-            }
+    let list = FieldList::new(debug_rows(toggles)).on_activate_key(move |key| {
+        let mut s = state_for_activate.borrow_mut();
+        if key == DEBUG_BUFFERED_KEY && s.debug_buffered_available {
+            s.debug_buffered = !s.debug_buffered;
+        } else if key == DEBUG_XFADE_KEY && s.debug_xfade_available {
+            s.debug_xfade = !s.debug_xfade;
         }
         Action::None
     });
-    let view = DebugView { list, state: Rc::clone(state), projection_key: debug_key(available, on) };
+    let view = DebugView { list, state: Rc::clone(state), projection_key: debug_key(toggles) };
     Screen::new("Debug", vec![Box::new(view)]).with_id(ScreenId::SettingsDebug)
 }
 
@@ -1175,13 +1193,10 @@ impl Widget for DebugView {
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
-        let (available, on) = {
-            let s = self.state.borrow();
-            (s.debug_buffered_available, s.debug_buffered)
-        };
-        let key = debug_key(available, on);
+        let toggles = DebugToggles::of(&self.state.borrow());
+        let key = debug_key(toggles);
         if key != self.projection_key {
-            self.list.set_rows(debug_rows(available, on));
+            self.list.set_rows(debug_rows(toggles));
             self.projection_key = key;
         }
     }

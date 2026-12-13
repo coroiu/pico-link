@@ -164,6 +164,10 @@ pub struct DisplaySettingsState {
     /// firmware was built with the capability.
     pub(crate) debug_buffered: bool,
     pub(crate) debug_buffered_available: bool,
+    /// Bead `pico-link-u4vc.8`: the Debug "Cover transition" toggle, same
+    /// rules. `available` is set when the slot region is installed.
+    pub(crate) debug_xfade: bool,
+    pub(crate) debug_xfade_available: bool,
 }
 
 /// Bead pico-link-8pp1.4 (S3). The same `Rc<RefCell<_>>` mailbox shape as

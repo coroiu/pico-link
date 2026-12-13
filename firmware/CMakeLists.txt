@@ -983,6 +983,23 @@ if(PL_BUFFERED_FRAME)
     endif()
     target_compile_definitions(pico_link PRIVATE PL_BUFFERED_FRAME=1)
 endif()
+# u4vc: the animated Cover transition (design 2026-12-13-cover-transition.md):
+# two pre-composed covers in PSRAM, blended into the strips at blit time. ON is
+# a compiled-in capability; the runtime toggle (Settings > Debug > Cover
+# transition) is RAM-only and defaults Off. Default ON unless
+# PL_CORE1_COMPOSE/PL_CHASE own the strips and bypass the fill.
+if(PL_CORE1_COMPOSE OR PL_CHASE)
+    set(_pl_xf_default OFF)
+else()
+    set(_pl_xf_default ON)
+endif()
+option(PL_XFADE "Cover transition capability (pico-link-u4vc; needs PSRAM)" ${_pl_xf_default})
+if(PL_XFADE)
+    if(PL_CORE1_COMPOSE OR PL_CHASE)
+        message(FATAL_ERROR "PL_XFADE=ON is incompatible with PL_CORE1_COMPOSE/PL_CHASE (they own the strips)")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_XFADE=1)
+endif()
 if(PL_CORE1_COMPOSE_SYNTH)
     if(NOT PL_CORE1_COMPOSE OR NOT PL_DEBUG_REMOTE)
         message(FATAL_ERROR "PL_CORE1_COMPOSE_SYNTH=ON requires PL_CORE1_COMPOSE=ON and PL_DEBUG_REMOTE=ON")

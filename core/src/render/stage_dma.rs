@@ -27,8 +27,9 @@ use core::sync::atomic::{compiler_fence, AtomicBool, AtomicU32, AtomicUsize, Ord
 
 use super::art_layer::ROW_SCRATCH;
 
-/// Largest row staged (an Rgb888 row of the widest panel).
-pub const ROW: usize = 3 * ROW_SCRATCH;
+/// Largest row staged: the cover transition's interleaved pair of Rgb888 rows
+/// of the widest panel ([`super::cover_xfade`]).
+pub const ROW: usize = 6 * ROW_SCRATCH;
 
 /// Starts a 32-bit DMA copy `(dst, src, bytes)`; all three 4-byte aligned.
 pub type StartFn = extern "C" fn(*mut u8, *const u8, usize);
@@ -105,9 +106,9 @@ const SPIN_LIMIT: u32 = 2_000_000;
 struct Buf(#[allow(dead_code)] [u8; ROW]);
 
 /// Independent row streams ("lanes") the engine can follow at once. Today one:
-/// the Cover keys path. A kernel that reads two layers per output row (the
-/// animated cover transition) gives each layer its own lane: set this to 2
-/// (+1920 B SRAM) and pass `lane` 0 / 1 to [`fetch`]; nothing else changes.
+/// the Cover keys path and the cover transition, which reads both its layers
+/// as one interleaved row (two lanes on one channel would serialise and stall
+/// the CPU on every row).
 /// Every lane has its own ping-pong buffers and its own (pointer, length) tag;
 /// the single DMA channel is shared, so a lane's kick waits for the previous
 /// lane's transfer (`wait_idle` in `fetch`), which is ~40 us of DMA hidden
@@ -134,7 +135,7 @@ pub struct Engine<const L: usize = LANES> {
     start: AtomicUsize,
     busy: AtomicUsize,
     /// Runtime switch (debug A/B), stored inverted so the whole static is zero-initialised
-    /// (.bss, not .data: no flash image of the 1.9 KB buffers).
+    /// (.bss, not .data: no flash image of the 3.8 KB buffers).
     disabled: AtomicBool,
     lanes: [Lane; L],
     hits: AtomicU32,
@@ -487,6 +488,16 @@ mod tests {
         let got = e.fetch(&px, 0, 960, 480, 960).unwrap(); // same pointer, other length: a miss
         assert_eq!(got, &px[960..1440]);
         assert_eq!(e.stats().0, 0);
+    }
+
+    #[test]
+    fn an_interleaved_slot_pair_row_is_one_transfer() {
+        // The transition shape: n = stride = 1920 over a buffer of two pair rows.
+        let px = art(4);
+        let e = engine();
+        assert_eq!(e.fetch(&px, 0, 0, 1920, 1920).unwrap(), &px[..1920]);
+        assert_eq!(e.fetch(&px, 0, 1920, 1920, 1920).unwrap(), &px[1920..]);
+        assert_eq!(e.stats(), (1, 1, true));
     }
 
     #[test]
