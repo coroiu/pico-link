@@ -1528,6 +1528,17 @@ pub unsafe extern "C" fn pl_ui_xfade_info(ui: *const PlUi, out: *mut PlXfadeInfo
     unsafe { out.write(info) };
 }
 
+/// Whether the Debug "Cover transition" toggle is on and available.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_xfade(ui: *const PlUi) -> bool {
+    // SAFETY: caller contract.
+    unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.debug_xfade())
+}
+
 /// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the Debug
 /// "Cover transition" toggle.
 ///

@@ -161,6 +161,94 @@ static void chase_release(void *ctx, uint16_t y) {
 }
 #endif
 
+#ifdef PL_XFADE
+// Bead pico-link-u4vc.9: the animated Cover transition. Frames are composed by
+// core from two pre-composed covers in PSRAM and streamed like any other 666
+// blit; see .planning/design/2026-12-13-cover-transition.md.
+static size_t ui_fill_xfade(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_ui_xfade_rows666((const struct PlUi *)ctx, y, rows, out, cap);
+}
+static bool s_xf_on;      // installed: PSRAM region handed to core
+static bool s_xf_running; // a transition is between its first prepare and its end
+static uint32_t s_xf_prep_us;
+static uint64_t s_xf_t0_us; // frame-start time of frame 0
+#ifdef PL_DEBUG_REMOTE
+extern bool pl_stage_dma_stats(uint32_t *hits, uint32_t *misses); // Rust (ui-ffi)
+// Per-frame records of the running transition, printed after it ends.
+typedef struct {
+    uint32_t t_us, period_us, c_us, b_us, r_us, hit, miss;
+} xf_rec_t;
+#define XF_REC_MAX 64u
+static xf_rec_t s_xf_rec[XF_REC_MAX];
+static uint32_t s_xf_nrec, s_xf_seq;
+static struct {
+    uint32_t seq, frames, ms_us, prep_us, reason, sd, n, next;
+    bool pending;
+} s_xf_dump;
+#ifdef PL_BLIT_CRC
+static bool s_xf_want_crc;
+#endif
+#endif
+
+// Called whenever the state may have left Running: logs the end once.
+static void xf_check_end(const struct PlUi *ui) {
+    if (!s_xf_running) {
+        return;
+    }
+    struct PlXfadeInfo info = {0};
+    pl_ui_xfade_info(ui, &info);
+    if (info.phase == 2u) {
+        return;
+    }
+    s_xf_running = false;
+    const uint32_t dur_us = s_xf_t0_us != 0 ? (uint32_t)(time_us_64() - s_xf_t0_us) : 0u;
+    static const char *const k_reason[] = {"None", "End", "Input", "View", "Power", "BlitFail", "PrepFail", "Toggle", "NewArt"};
+    const char *reason = info.last_reason < 9u ? k_reason[info.last_reason] : "?";
+    pl_log("ui: xfade end=%s frames=%u ms=%lu prep=%lu\r\n", reason, (unsigned)info.frames,
+           (unsigned long)(dur_us / 1000u), (unsigned long)s_xf_prep_us);
+#ifdef PL_DEBUG_REMOTE
+    s_xf_dump.seq = s_xf_seq;
+    s_xf_dump.frames = info.frames;
+    s_xf_dump.ms_us = dur_us;
+    s_xf_dump.prep_us = s_xf_prep_us;
+    s_xf_dump.reason = info.last_reason;
+    s_xf_dump.sd = 0;
+    {
+        uint32_t h = 0, m = 0;
+        s_xf_dump.sd = pl_stage_dma_stats(&h, &m) ? 1u : 0u;
+    }
+    s_xf_dump.n = s_xf_nrec;
+    s_xf_dump.next = 0;
+    s_xf_dump.pending = true;
+#ifdef PL_BLIT_CRC
+    s_xf_want_crc = info.last_reason == 1u; // the next full-panel normal frame is the end frame
+#endif
+#endif
+}
+
+#ifdef PL_DEBUG_REMOTE
+// One or two lines per loop iteration: the log ring is small.
+static void xf_dump_step(void) {
+    if (!s_xf_dump.pending) {
+        return;
+    }
+    for (int i = 0; i < 2 && s_xf_dump.next < s_xf_dump.n; i++, s_xf_dump.next++) {
+        const xf_rec_t *r = &s_xf_rec[s_xf_dump.next];
+        pl_log("xf: n=%lu k=%lu t=%lu per=%lu c=%lu b=%lu r=%lu hit=%lu miss=%lu\r\n", (unsigned long)s_xf_dump.seq,
+               (unsigned long)s_xf_dump.next, (unsigned long)r->t_us, (unsigned long)r->period_us,
+               (unsigned long)r->c_us, (unsigned long)r->b_us, (unsigned long)r->r_us, (unsigned long)r->hit,
+               (unsigned long)r->miss);
+    }
+    if (s_xf_dump.next >= s_xf_dump.n) {
+        pl_log("xfs: n=%lu frames=%lu ms=%lu prep=%lu reason=%lu sd=%lu\r\n", (unsigned long)s_xf_dump.seq,
+               (unsigned long)s_xf_dump.frames, (unsigned long)(s_xf_dump.ms_us / 1000u),
+               (unsigned long)s_xf_dump.prep_us, (unsigned long)s_xf_dump.reason, (unsigned long)s_xf_dump.sd);
+        s_xf_dump.pending = false;
+    }
+}
+#endif
+#endif
+
 // Sends the damaged band `y..y+h` of the frame just rendered: rows inside
 // out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
 // 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
@@ -678,6 +766,13 @@ int main(void) {
         // Bead pico-link-u4vc.3: prefetch the next art row by DMA (Rgb888 666 path only).
         (void)pl_stage_dma_init();
     }
+#ifdef PL_XFADE
+    {
+        uint8_t *xf = pl_psram_region(PL_PSRAM_XFADE);
+        s_xf_on = art666_on && xf != NULL && pl_psram_ok() && pl_ui_xfade_install(ui, xf, PL_PSRAM_XFADE_SIZE);
+        pl_log("ui: xfade %s\r\n", s_xf_on ? "available" : "off");
+    }
+#endif
     // No joystick means no Left/Right: core edits value rows with the knob.
     pl_ui_set_input_caps(ui, PL_BOARD_HAS_DPAD ? 0u : PL_INPUT_CAP_KNOB_ONLY);
 
@@ -1176,6 +1271,19 @@ int main(void) {
             pl_ui_debug_mark_dirty(ui);
         }
 #endif
+#ifdef PL_XFADE
+        // Before needs_paint: the step that ends a transition marks the UI
+        // dirty, so the final normal frame paints in this same iteration.
+        bool xf_due = false;
+        if (s_xf_on) {
+            const uint64_t xf_now_us = time_us_64();
+            xf_due = pl_ui_xfade_step(ui, xf_now_us);
+            if (xf_due && s_xf_t0_us == 0) {
+                s_xf_t0_us = frame_start_us;
+            }
+            xf_check_end(ui);
+        }
+#endif
         uint64_t dirty_gate_now_us = time_us_64();
         bool forced_repaint_due =
             PL_FORCED_REPAINT_MS != 0 && (dirty_gate_now_us - last_blit_us) >= (uint64_t)PL_FORCED_REPAINT_MS * 1000;
@@ -1203,7 +1311,12 @@ int main(void) {
         // §3.3 for the full ordering rationale, including why this
         // composes with pico-link-3uq's (unmerged) blit_wait/blit_start
         // split without needing any change there.
-        if (display_on && needs_paint) {
+#ifdef PL_XFADE
+        const bool paint_now = needs_paint || xf_due;
+#else
+        const bool paint_now = needs_paint;
+#endif
+        if (display_on && paint_now) {
             // Bead pico-link-7h5.8: pl_ui_render_ex/PlRenderOut replace
             // pl_ui_render's bare px/px_len pair so the frame's damage rect
             // crosses the FFI seam too -- see design doc
@@ -1252,11 +1365,16 @@ int main(void) {
                 pl_ui_render_chase(ui, &render_out, &chase_sink);
             }
 #else
-            pl_ui_render_ex(ui, &render_out);
+            // A transition frame with a clean UI renders nothing.
+            if (needs_paint) {
+                pl_ui_render_ex(ui, &render_out);
+            }
 #endif
             render_end_us = time_us_64();
             // Bead pico-link-p1r.
-            pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
+            if (needs_paint) {
+                pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
+            }
 #ifdef PL_CHASE
             // A chased frame: core 1 has been sending released rows during the
             // render; wait for the tail. Nothing here may mutate `ui` before it.
@@ -1278,11 +1396,68 @@ int main(void) {
 #endif
 
 #ifdef PL_DEBUG_REMOTE
-            pl_debug_ui_record(&render_out, pl_ui_idle_status(ui) & 3u);
+            if (needs_paint) {
+                pl_debug_ui_record(&render_out, pl_ui_idle_status(ui) & 3u);
+            }
 #endif
             const uint16_t *px = render_out.px;
             bool px_len_ok =
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
+#ifdef PL_XFADE
+            if (s_xf_on) {
+                xf_check_end(ui); // a render can end a transition
+                if (needs_paint && (render_out.flags & PL_RENDER_FLAG_XFADE_START) != 0u) {
+                    const uint32_t prep_start_us = time_us_32();
+                    if (pl_ui_xfade_prepare(ui)) {
+                        // Do not blit: frame 0 comes next iteration.
+                        s_xf_prep_us = time_us_32() - prep_start_us;
+                        s_xf_running = true;
+                        s_xf_t0_us = 0;
+#ifdef PL_DEBUG_REMOTE
+                        s_xf_nrec = 0;
+                        s_xf_seq++;
+#endif
+                        px_len_ok = false;
+                        xf_due = false;
+                    }
+                } else {
+                    xf_due = xf_due && pl_ui_xfade_due(ui);
+                    if (xf_due) {
+                        st7789_blit666_stats_t st;
+#ifdef PL_DEBUG_REMOTE
+                        uint32_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
+                        (void)pl_stage_dma_stats(&h0, &m0);
+#endif
+                        if (!st7789_blit_rows666(0, PANEL_HEIGHT, ui_fill_xfade, ui, &st)) {
+                            pl_ui_xfade_cancel(ui);
+                            xf_check_end(ui);
+                        }
+#ifdef PL_DEBUG_REMOTE
+                        (void)pl_stage_dma_stats(&h1, &m1);
+                        if (s_xf_nrec < XF_REC_MAX) {
+                            static uint64_t s_prev_start_us;
+                            struct PlXfadeInfo info = {0};
+                            pl_ui_xfade_info(ui, &info);
+                            s_xf_rec[s_xf_nrec] = (xf_rec_t){
+                                .t_us = info.elapsed_us,
+                                .period_us = s_xf_nrec == 0 ? 0u : (uint32_t)(frame_start_us - s_prev_start_us),
+                                .c_us = st.compose_us,
+                                .b_us = st.total_us,
+                                .r_us = needs_paint ? (uint32_t)(render_end_us - render_start_us) : 0u,
+                                .hit = h1 - h0,
+                                .miss = m1 - m0,
+                            };
+                            s_xf_nrec++;
+                            s_prev_start_us = frame_start_us;
+                        }
+#endif
+                        // The full transition frame covers any damage of this render.
+                        px_len_ok = false;
+                        blit_happened = true;
+                    }
+                }
+            }
+#endif
 
 #ifdef PL_CHASE
             if (chased) {
@@ -1297,6 +1472,9 @@ int main(void) {
                     // the next one is complete in the framebuffer.
                     art666_on = false;
                     pl_ui_set_panel_caps(ui, 0u);
+#ifdef PL_XFADE
+                    s_xf_on = false;
+#endif
                     pl_log("ui: render abi %lu != %lu, art666 off\r\n", (unsigned long)render_out.version,
                            (unsigned long)PL_RENDER_ABI_VERSION);
                 } else if (render_out.version != PL_RENDER_ABI_VERSION) {
@@ -1349,6 +1527,30 @@ int main(void) {
                 last_blit_us = time_us_64();
             }
             blit_end_us = time_us_64();
+#ifdef PL_XFADE
+            // The frame is on the panel: pre-composing the cover for the next
+            // transition is invisible here.
+            if (s_xf_on && needs_paint && (render_out.flags & PL_RENDER_FLAG_XFADE_PREP) != 0u) {
+                (void)pl_ui_xfade_prepare(ui);
+            }
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+            if (s_xf_want_crc && blit_happened && render_out.rect_count == 1 && render_out.rects[0].y == 0 &&
+                render_out.rects[0].h == PANEL_HEIGHT) {
+                // Debug only: compare what was sent with the transition's end frame.
+                static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+                uint32_t xcrc = 0;
+                bool full = true;
+                for (uint16_t y = 0; y < PANEL_HEIGHT; y++) {
+                    const size_t got = pl_ui_xfade_debug_final_rows666(ui, y, 1, s_row, sizeof s_row);
+                    full = full && got == sizeof s_row;
+                    xcrc = st7789_crc32_update(xcrc, s_row, got);
+                }
+                pl_log("xff: n=%lu crc=%08lx xcrc=%08lx match=%d\r\n", (unsigned long)s_xf_seq, (unsigned long)s_m_crc,
+                       (unsigned long)xcrc, (int)(full && xcrc == s_m_crc));
+                s_xf_want_crc = false;
+            }
+#endif
+#endif
 #if defined(PL_DEBUG_REMOTE) && defined(PL_STAGING_PROBE)
             pl_stgprobe_frame_end();
 #endif
@@ -1471,6 +1673,9 @@ int main(void) {
             }
 #endif
         }
+#if defined(PL_XFADE) && defined(PL_DEBUG_REMOTE)
+        xf_dump_step();
+#endif
         // While blanked (display_on == false) or clean (needs_paint ==
         // false): render+blit are skipped entirely. The blanked case is
         // pico-link-i3e's acceptance criterion -- this is what makes the
