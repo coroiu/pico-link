@@ -419,6 +419,14 @@ static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, ui
     return true;
 }
 
+#ifdef PL_XFADE
+static bool s_dma666_high_priority;
+
+void st7789_set_dma666_high_priority(bool on) {
+    s_dma666_high_priority = on;
+}
+#endif
+
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
     *stats = (st7789_blit666_stats_t){0};
     if (h == 0) {
@@ -446,6 +454,9 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     channel_config_set_dreq(&c, spi_get_dreq(s_spi, true));
     channel_config_set_read_increment(&c, true);
     channel_config_set_write_increment(&c, false);
+#ifdef PL_XFADE
+    channel_config_set_high_priority(&c, s_dma666_high_priority);
+#endif
 
     // CPU composes the next strip while DMA sends the current one. SCK pauses
     // between strips are harmless: CS and the window stay put.

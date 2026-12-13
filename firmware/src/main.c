@@ -174,6 +174,7 @@ static uint32_t s_xf_prep_us;
 static uint64_t s_xf_t0_us; // frame-start time of frame 0
 #ifdef PL_DEBUG_REMOTE
 extern bool pl_stage_dma_stats(uint32_t *hits, uint32_t *misses); // Rust (ui-ffi)
+extern void pl_stage_dma_set_enabled(bool on);                      // Rust (ui-ffi)
 // Per-frame records of the running transition, printed after it ends.
 typedef struct {
     uint32_t t_us, period_us, c_us, b_us, r_us, hit, miss;
@@ -187,6 +188,24 @@ static struct {
 } s_xf_dump;
 #ifdef PL_BLIT_CRC
 static bool s_xf_want_crc;
+static uint32_t s_xf_crc_frames, s_xf_crc_mism;
+
+// Debug only: recomposes the frame just sent with the prefetch off (plain CPU
+// copies) and compares it with the CRC of the bytes that went out.
+static void xf_audit_frame(const struct PlUi *ui, uint32_t sent) {
+    static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    uint32_t crc = 0;
+    bool full = true;
+    pl_stage_dma_set_enabled(false);
+    for (uint16_t y = 0; y < PANEL_HEIGHT; y++) {
+        const size_t got = pl_ui_xfade_rows666(ui, y, 1, s_row, sizeof s_row);
+        full = full && got == sizeof s_row;
+        crc = st7789_crc32_update(crc, s_row, got);
+    }
+    pl_stage_dma_set_enabled(true);
+    s_xf_crc_frames++;
+    s_xf_crc_mism += (full && crc == sent) ? 0u : 1u;
+}
 #endif
 #endif
 
@@ -221,6 +240,9 @@ static void xf_check_end(const struct PlUi *ui) {
     s_xf_dump.next = 0;
     s_xf_dump.pending = true;
 #ifdef PL_BLIT_CRC
+    pl_log("xfc: n=%lu frames=%lu mism=%lu\r\n", (unsigned long)s_xf_seq, (unsigned long)s_xf_crc_frames,
+           (unsigned long)s_xf_crc_mism);
+    s_xf_crc_frames = s_xf_crc_mism = 0;
     s_xf_want_crc = info.last_reason == 1u; // the next full-panel normal frame is the end frame
 #endif
 #endif
@@ -1428,7 +1450,13 @@ int main(void) {
                         uint32_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
                         (void)pl_stage_dma_stats(&h0, &m0);
 #endif
-                        if (!st7789_blit_rows666(0, PANEL_HEIGHT, ui_fill_xfade, ui, &st)) {
+                        st7789_set_dma666_high_priority(true);
+                        pl_stage_dma_set_stream(true);
+                        const bool xf_ok = st7789_blit_rows666(0, PANEL_HEIGHT, ui_fill_xfade, ui, &st);
+                        st7789_set_dma666_high_priority(false);
+                        pl_stage_dma_quiesce();
+                        pl_stage_dma_set_stream(false);
+                        if (!xf_ok) {
                             pl_ui_xfade_cancel(ui);
                             xf_check_end(ui);
                         }
@@ -1450,6 +1478,9 @@ int main(void) {
                             s_xf_nrec++;
                             s_prev_start_us = frame_start_us;
                         }
+#endif
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+                        xf_audit_frame(ui, st.crc);
 #endif
                         // The full transition frame covers any damage of this render.
                         px_len_ok = false;

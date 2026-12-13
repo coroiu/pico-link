@@ -5,6 +5,11 @@
 #include <stdint.h>
 
 #include "hardware/dma.h"
+#ifdef PL_XFADE
+#include "hardware/regs/addressmap.h"
+#include "hardware/structs/xip_aux.h"
+#include "hardware/structs/xip_ctrl.h"
+#endif
 #include "pico/stdlib.h"
 
 #include "usb_pump.h" // pl_log
@@ -27,7 +32,38 @@ static dma_channel_config s_cfg;
 
 // The two hooks are in SRAM (no XIP fetch while a flash write has XIP off). The Rust
 // Engine::fetch that calls them is ordinary flash-resident code, as the rest of core is.
+#ifdef PL_XFADE
+// Bead pico-link-u4vc.9: during the cover transition the prefetch runs through the
+// XIP streaming FIFO. A DMA reading uncached PSRAM directly holds the DMA engine's
+// one read port for ~160 ns a word and starves the SPI channel (a 24.6 ms frame
+// took 34 ms); the stream engine reads the chip in the background and the DMA only
+// drains a FIFO with zero wait states. Uncached, so no cache pollution.
+static dma_channel_config s_cfg_stream;
+static volatile bool s_stream;
+
+void pl_stage_dma_set_stream(bool on) { s_stream = on; }
+
+static void __not_in_flash_func(stage_start_stream)(uint8_t *dst, const uint8_t *src, size_t n) {
+    // The DMA of the previous row has finished (core waits), so the engine is idle;
+    // drop anything left in the FIFO before pointing it elsewhere.
+    xip_ctrl_hw->stream_ctr = 0;
+    while (!(xip_ctrl_hw->stat & XIP_STAT_FIFO_EMPTY_BITS)) {
+        (void)xip_ctrl_hw->stream_fifo;
+    }
+    // The stream address is in the cached XIP window (0x10000000 up, CS1 at +16 MB).
+    xip_ctrl_hw->stream_addr = (uint32_t)src - (XIP_NOCACHE_NOALLOC_BASE - XIP_BASE);
+    xip_ctrl_hw->stream_ctr = (uint32_t)(n / 4u);
+    dma_channel_configure((uint)s_ch, &s_cfg_stream, dst, &xip_aux_hw->stream, (uint32_t)(n / 4u), true);
+}
+#endif
+
 static void __not_in_flash_func(stage_start)(uint8_t *dst, const uint8_t *src, size_t n) {
+#ifdef PL_XFADE
+    if (s_stream && (uint32_t)src >= XIP_NOCACHE_NOALLOC_BASE && (uint32_t)src < XIP_NOCACHE_NOALLOC_END) {
+        stage_start_stream(dst, src, n);
+        return;
+    }
+#endif
     dma_channel_configure((uint)s_ch, &s_cfg, dst, src, (uint32_t)(n / 4u), true);
 }
 
@@ -50,6 +86,11 @@ bool pl_stage_dma_init(void) {
     channel_config_set_transfer_data_size(&s_cfg, DMA_SIZE_32);
     channel_config_set_read_increment(&s_cfg, true);
     channel_config_set_write_increment(&s_cfg, true);
+#ifdef PL_XFADE
+    s_cfg_stream = s_cfg;
+    channel_config_set_read_increment(&s_cfg_stream, false);
+    channel_config_set_dreq(&s_cfg_stream, DREQ_XIP_STREAM);
+#endif
     s_ch = ch;
     if (!pl_stage_dma_install(stage_start, stage_busy)) {
         s_ch = -1;

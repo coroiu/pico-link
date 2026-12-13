@@ -795,6 +795,7 @@ pub(super) fn rows666_src(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'
 /// in `out` (the cover transition's blended covers): UI pixels expanded, lift
 /// keys resolved from `ground`, art left alone. Same bytes as [`rows666`] for
 /// a Cover row whose art layer produced that art.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 pub(super) fn row666_over(ground: GroundRef<'_>, ui: &[u16], y: u32, out: &mut [u8]) {
     const KEYS: u64 = (ART_KEY as u64) * 0x0001_0001_0001_0001;
     // Span of lift keys (`lo > hi` = none).
@@ -828,6 +829,7 @@ pub(super) fn row666_over(ground: GroundRef<'_>, ui: &[u16], y: u32, out: &mut [
 
 /// Expands the UI pixels of columns `from..to` and widens `lifts` to the lift
 /// keys among them.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[inline(never)]
 fn over_span(ui: &[u16], from: usize, to: usize, out: &mut [u8], lifts: &mut (usize, usize)) {
     let (mut lo, mut hi) = *lifts;

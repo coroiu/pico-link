@@ -160,6 +160,7 @@ macro_rules! stream {
     }};
 }
 
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[inline(never)]
 fn mix_words<const SO: u32, const SN: u32>(o: &[u32], n: &[u32], out: &mut [u32], wo: u32, wn: u32) {
     for ((d, o), n) in out.iter_mut().zip(stream!(SO, o)).zip(stream!(SN, n)) {
@@ -169,6 +170,7 @@ fn mix_words<const SO: u32, const SN: u32>(o: &[u32], n: &[u32], out: &mut [u32]
     }
 }
 
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[inline(never)]
 fn scale_words<const S: u32>(v: &[u32], out: &mut [u32], w: u32) {
     for (d, v) in out.iter_mut().zip(stream!(S, v)) {
@@ -201,6 +203,7 @@ const _: () = assert!((3 * TRAVEL_PX) % 4 == 2);
 
 /// `out = old[at_o..]*wo + new[at_n..]*wn` (byte offsets into the slot rows),
 /// scalar up to a word boundary of `out` and after the last whole word.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 fn mix_span(old: &[u32], at_o: usize, new: &[u32], at_n: usize, out: &mut [u8], wo: u32, wn: u32) {
     let (ob, nb) = (&bytes(old)[at_o..], &bytes(new)[at_n..]);
     // SAFETY: any four bytes are a valid u32.
@@ -224,6 +227,7 @@ fn mix_span(old: &[u32], at_o: usize, new: &[u32], at_n: usize, out: &mut [u8], 
 }
 
 /// `out = row[at..]*w`: a span only one cover reaches.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 fn scale_span(row: &[u32], at: usize, out: &mut [u8], w: u32) {
     let vb = &bytes(row)[at..];
     // SAFETY: any four bytes are a valid u32.
@@ -247,6 +251,7 @@ fn scale_span(row: &[u32], at: usize, out: &mut [u8], w: u32) {
 
 /// One blended art row (`3*w` bytes) from a `6*w`-byte slot-pair row: old only
 /// on the first `dxn` pixels, both in the middle, new only on the last `dxo`.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 pub(crate) fn blend_row(pair: &[u32], w: u32, p: &XfadeParams, out: &mut [u8]) {
     let rw = 3 * w as usize;
     let old = &pair[usize::from(p.old & 1) * (rw / 4)..][..rw / 4];
@@ -264,6 +269,7 @@ pub(crate) fn blend_row(pair: &[u32], w: u32, p: &XfadeParams, out: &mut [u8]) {
 /// Returns the bytes written, or 0 if anything is too small or outside.
 /// Rows come from the DMA prefetch when it is installed, else through
 /// `scratch`.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_rows666(
     slots: &XfadeSlots,
