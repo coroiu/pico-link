@@ -108,6 +108,27 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
 cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_cyw43(void *cyw43_ll,
                                                           cyw43439_sco_pool_size_t size);
 
+/*
+ * SCO/eSCO voice OVER HCI (mic + playback). Requires the pool fix (apply it first, or use
+ * cyw43439_bt_sco_apply_all). Installs five patchram hooks (slots 52,55,56,57,61; stubs at patch RAM
+ * 0xD7400-0xD7F00, scratch 0xD6C00-0xD6C7F) so the controller (1) accepts host->controller SCO packets
+ * instead of raising Hardware_Error and (2) delivers decoded voice to the host as 60-byte HCI SCO
+ * packets (2 per 7.5 ms), with correct Number_Of_Completed_Packets flow control. Call after BT bring-up,
+ * from the cyw43 context, like the pool fix; re-apply after any controller reset. Same result codes.
+ * Host side: BTstack with ENABLE_SCO_OVER_HCI, HCI_HOST_SCO_PACKET_LEN 120 (see README).
+ */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32,
+                                                    cyw43439_bt_write32_fn write32, void *ctx);
+
+/* Pool fix + SCO-over-HCI in one call (what most users want). */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all(cyw43439_bt_read32_fn read32,
+                                                    cyw43439_bt_write32_fn write32, void *ctx,
+                                                    cyw43439_sco_pool_size_t size);
+
+/* cyw43 bindings (link cyw43439_bt_sco_fix_cyw43.c): pass &cyw43_state.cyw43_ll. */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll);
+cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);
+
 /* Convenience wrapper using CYW43439_SCO_POOL_DEFAULT. */
 static inline cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_default(
     cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {

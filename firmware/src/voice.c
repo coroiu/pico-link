@@ -470,6 +470,16 @@ static void tick(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, TICK_MS);
     btstack_run_loop_add_timer(ts);
     uint64_t now = time_us_64();
+#ifdef PL_DEBUG_REMOTE
+    {   // 1 Hz state line: one-off logs are lost in the console flood (log_drops).
+        static uint64_t last_us;
+        if (now - last_us >= 1000000u) {
+            last_us = now;
+            pl_log("voice: st want=%d phase=%d link=%d err=%d avail=%d hfp=%d\r\n", (int)s_want, (int)s_phase,
+                   (int)s_link_up, (int)s_error, (int)pl_hfp_audio_available(), (int)pl_hfp_audio_state());
+        }
+    }
+#endif
 
     if (s_phase == PH_IDLE) {
         if (s_want) {

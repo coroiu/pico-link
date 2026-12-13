@@ -2,7 +2,8 @@
 
 **Status:** root cause found and the crash fixed + validated on hardware. The fix is
 confirmed (by disassembly) to cover both legacy SCO and eSCO, which is the link real HFP
-uses. License: Apache-2.0.
+uses. Voice data then flows over HCI with the second patch set in `SCO-OVER-HCI.md`.
+License: Apache-2.0.
 
 ## The problem
 

@@ -176,12 +176,6 @@ static void on_rx(const uint8_t *packet, uint16_t size) {
 
 static void on_can_send(void) {
     if (s_m.state != PL_HFP_AUDIO_ON || s_sco == HCI_CON_HANDLE_INVALID) return;
-#if PL_BOARD_HAS_CYW43
-    // cyw43 firmware rejects host SCO packets (Hardware_Error per frame); see
-    // cyw43439-btpatch log 2026-12-12. Do not transmit until a transport patch exists.
-    s_stats.tx_errors++;
-    return;
-#endif
     int packet_len = hci_get_sco_packet_length_for_connection(s_sco);
     if (packet_len <= 3 || packet_len > 3 + 255) {
         s_stats.tx_errors++;
@@ -243,6 +237,9 @@ bool pl_hfp_audio_available(void) {
 
 bool pl_hfp_audio_open(bool allow_wideband) {
     if (!pl_hfp_audio_available()) return false;
+#if PL_BOARD_HAS_CYW43
+    allow_wideband = false; // cyw43439-btpatch hooks assume CVSD (60-byte packets); mSBC untested
+#endif
     s_allow_wideband = allow_wideband;
     dispatch(PL_HFP_AUDIO_EV_OPEN);
     return true;

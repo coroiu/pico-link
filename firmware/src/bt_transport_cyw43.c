@@ -28,9 +28,9 @@ void pl_bt_transport_on_hci_working(void) {
     // already held (it is recursive); ENTER/EXIT keeps the lib's contract
     // explicit.
     CYW43_THREAD_ENTER
-    cyw43439_sco_fix_result_t r = cyw43439_bt_sco_fix_apply_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
+    cyw43439_sco_fix_result_t r = cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
     CYW43_THREAD_EXIT
-    pl_log("BT: cyw43 SCO fix apply result=%d (%s)\r\n", (int)r,
+    pl_log("BT: cyw43 SCO apply_all (pool+HCI hooks) result=%d (%s)\r\n", (int)r,
            r == CYW43439_SCO_FIX_OK              ? "OK"
            : r == CYW43439_SCO_FIX_ERR_SIGNATURE ? "ERR_SIGNATURE"
            : r == CYW43439_SCO_FIX_ERR_SLOT_BUSY ? "ERR_SLOT_BUSY"

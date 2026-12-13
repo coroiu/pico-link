@@ -48,3 +48,11 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_cyw43(void *cyw43_ll,
                                                           cyw43439_sco_pool_size_t size) {
     return cyw43439_bt_sco_fix_apply(bt_read32, bt_write32, cyw43_ll, size);
 }
+
+cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll) {
+    return cyw43439_bt_sco_hci_apply(bt_read32, bt_write32, cyw43_ll);
+}
+
+cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size) {
+    return cyw43439_bt_sco_apply_all(bt_read32, bt_write32, cyw43_ll, size);
+}

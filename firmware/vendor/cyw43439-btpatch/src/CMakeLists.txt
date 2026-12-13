@@ -1,28 +1,24 @@
 # cyw43439_bt_sco_fix - reusable library (see ../FIX.md).
 #
-# Consume it from a pico-sdk project, either vendored as a submodule:
-#     add_subdirectory(path/to/cyw43439-btpatch/src)
-#     target_link_libraries(your_target cyw43439_bt_sco_fix)
-# or fetched at configure time:
-#     include(FetchContent)
-#     FetchContent_Declare(cyw43439_btpatch
-#         GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-#         GIT_TAG v0.1.0)
-#     FetchContent_MakeAvailable(cyw43439_btpatch)
-#     target_link_libraries(your_target cyw43439_bt_sco_fix)
+# Add to a project with:   add_subdirectory(path/to/cyw43439-btpatch/src)
+# then link:               target_link_libraries(your_target cyw43439_bt_sco_fix)
 #
-# This is a CMake INTERFACE library. cyw43439_bt_sco_fix.c is a portable core with no
-# dependencies; cyw43439_bt_sco_fix_cyw43.c is the pico-sdk/cyw43 binding, and the
-# pico_cyw43_driver dependency below makes cyw43_ll.h and the backplane symbols
-# resolve automatically in the consumer - no extra wiring needed.
+# The portable core (cyw43439_bt_sco_fix.c) has no dependencies. The optional
+# pico-sdk/cyw43 binding (cyw43439_bt_sco_fix_cyw43.c) needs cyw43_ll.h and the
+# cyw43 driver; enable it with -DCYW43439_BT_SCO_FIX_CYW43=ON and make sure the
+# cyw43 driver's headers/library are linked into your target.
 
-add_library(cyw43439_bt_sco_fix INTERFACE)
+add_library(cyw43439_bt_sco_fix STATIC
+    cyw43439_bt_sco_fix.c
+    cyw43439_bt_sco_hci.c
+)
+target_include_directories(cyw43439_bt_sco_fix PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 
-target_sources(cyw43439_bt_sco_fix INTERFACE
-    ${CMAKE_CURRENT_LIST_DIR}/cyw43439_bt_sco_fix.c
-    ${CMAKE_CURRENT_LIST_DIR}/cyw43439_bt_sco_fix_cyw43.c)
-
-target_include_directories(cyw43439_bt_sco_fix INTERFACE ${CMAKE_CURRENT_LIST_DIR})
-
-# Provides cyw43_ll.h and cyw43_ll_{read,write}_backplane_mem.
-target_link_libraries(cyw43439_bt_sco_fix INTERFACE pico_cyw43_driver)
+option(CYW43439_BT_SCO_FIX_CYW43 "Build the pico-sdk/cyw43 backplane binding" OFF)
+if (CYW43439_BT_SCO_FIX_CYW43)
+    target_sources(cyw43439_bt_sco_fix PRIVATE cyw43439_bt_sco_fix_cyw43.c)
+    # The binding #includes cyw43_ll.h and calls cyw43_ll_{read,write}_backplane_reg.
+    # Link your project's cyw43 driver target so those headers/symbols resolve,
+    # e.g.: target_link_libraries(cyw43439_bt_sco_fix PUBLIC pico_cyw43_arch_none)
+    # (target name depends on your pico_cyw43_arch flavour).
+endif()
