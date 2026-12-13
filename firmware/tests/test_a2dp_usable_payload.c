@@ -1,5 +1,5 @@
 // Bead pico-link-2tc2.5: host test for the real a2dp_payload.h.
-// Build: cc -I../src -o /tmp/t tests/test_a2dp_usable_payload.c && /tmp/t
+// Build (repo root): cc -I firmware/src -o /tmp/t firmware/tests/test_a2dp_usable_payload.c && /tmp/t
 #include <assert.h>
 #include <stdio.h>
 #include "a2dp_payload.h"

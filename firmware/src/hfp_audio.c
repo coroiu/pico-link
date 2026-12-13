@@ -9,6 +9,7 @@
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
 #include "hfp_batt.h"
+#include "hfp_batt_decode.h"
 #include "usb_pump.h" // pl_log
 
 #define OPEN_TIMEOUT_MS 10000
@@ -224,7 +225,7 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
     // at once so the voice session fails fast instead of spiralling.
     if (packet_type == HCI_EVENT_PACKET && hci_event_packet_get_type(packet) == HCI_EVENT_SYNCHRONOUS_CONNECTION_COMPLETE &&
         hci_event_synchronous_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS &&
-        hci_event_synchronous_connection_complete_get_link_type(packet) == 0x00) {
+        pl_hfp_sco_link_is_legacy(hci_event_synchronous_connection_complete_get_link_type(packet))) {
         hci_con_handle_t h = hci_event_synchronous_connection_complete_get_handle(packet);
         pl_log("hfp_audio: legacy SCO link handle=0x%04x unsupported by the controller patch, dropping\r\n", h);
         gap_disconnect(h);

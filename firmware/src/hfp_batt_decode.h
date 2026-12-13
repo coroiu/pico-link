@@ -82,6 +82,19 @@ static inline int pl_hfp_batt_line_has_apple_battery(const char *line) {
 #define PL_HFP_OPEN_MAX_TRIES 3u
 static inline int pl_hfp_batt_may_retry(unsigned tries_used) { return tries_used < PL_HFP_OPEN_MAX_TRIES; }
 
+// Async SLC-result failure -> what to do next. `tries_used` is the count
+// BEFORE this failure; the caller increments it. SDP_SERVICE_NOT_FOUND
+// ("headset has no HFP") never retries; a2dp down never retries.
+typedef enum { PL_HFP_SLC_FAIL_GIVE_UP, PL_HFP_SLC_FAIL_RETRY } pl_hfp_slc_fail_t;
+static inline pl_hfp_slc_fail_t pl_hfp_batt_slc_fail_action(int no_hfp, int a2dp_up, unsigned tries_used) {
+    if (no_hfp || !a2dp_up) return PL_HFP_SLC_FAIL_GIVE_UP;
+    return pl_hfp_batt_may_retry(tries_used + 1u) ? PL_HFP_SLC_FAIL_RETRY : PL_HFP_SLC_FAIL_GIVE_UP;
+}
+
+// hfp_audio.c: SCO link_type 0x00 = legacy SCO (unsupported by the cyw43 patch,
+// drop it); 0x02 = eSCO (60 B) is carried.
+static inline int pl_hfp_sco_link_is_legacy(uint8_t link_type) { return link_type == 0x00u; }
+
 // Tearing down an AG connection we no longer want (bead pico-link-6cd0.8).
 // Phase of the BTstack context found for the unwanted address.
 typedef enum {

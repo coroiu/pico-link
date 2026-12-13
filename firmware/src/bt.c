@@ -1113,7 +1113,7 @@ static void pl_bt_dump_message(int log_level, const char *format, va_list argptr
     char buf[160];
     (void)log_level;
     vsnprintf(buf, sizeof(buf), format, argptr);
-#ifdef PL_DEBUG_REMOTE
+#if defined(PL_DEBUG_REMOTE) && PL_BOARD_HAS_VOICE
     pl_hfp_batt_tap(buf);
 #endif
     pl_log("BTSTACK: %s\r\n", buf);
@@ -1124,9 +1124,16 @@ static const hci_dump_t s_pl_bt_dump = {
     .log_message = pl_bt_dump_message,
 };
 
-#if PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
+// The SCO-induced error and other Hardware_Errors are indistinguishable by
+// code (the cyw43 reports 0 for the SCO case), so every one is ignored, but
+// counted and logged (first 8, then every 64th) so a real fault is visible.
+static uint32_t s_bt_hw_error_count;
 static void pl_bt_hw_error_ignored(uint8_t code) {
-    pl_log("BT: controller Hardware_Error 0x%02x ignored (no stack reboot)\r\n", code);
+    uint32_t n = ++s_bt_hw_error_count;
+    if (n <= 8u || (n & 63u) == 0u) {
+        pl_log("BT: controller Hardware_Error 0x%02x ignored (no stack reboot) n=%u\r\n", code, (unsigned)n);
+    }
 }
 #endif
 
@@ -2008,7 +2015,7 @@ void pl_bt_init(struct PlUi *ui) {
     // "(unknown device)" until a separate remote-name request completed.
     hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
 
-#if PL_BOARD_HAS_CYW43
+#if PL_BOARD_HAS_VOICE
     // cyw43 firmware answers any host SCO (PTI 3) packet with Hardware_Error(0)
     // (ROM transport parser rejects it; cyw43439-btpatch log 2026-12-12). BTstack's
     // default reaction is a full stack reboot, which drops A2DP/LDAC. Ignore it.

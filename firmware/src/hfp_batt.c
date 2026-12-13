@@ -234,11 +234,12 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
                 s_n_slc_fail++;
                 s_last_slc_fail = status;
                 s_no_hfp = status == SDP_SERVICE_NOT_FOUND;
-                if (!s_no_hfp && s_a2dp_up) {
+                {
                     // Async failure (not "headset has no HFP"): retry, bounded
                     // by the same budget as a synchronous open failure.
-                    s_open_tries++;
-                    if (pl_hfp_batt_may_retry(s_open_tries)) arm_retry();
+                    pl_hfp_slc_fail_t act = pl_hfp_batt_slc_fail_action(s_no_hfp, s_a2dp_up, s_open_tries);
+                    if (!s_no_hfp && s_a2dp_up) s_open_tries++;
+                    if (act == PL_HFP_SLC_FAIL_RETRY) arm_retry();
                 }
                 break;
             }

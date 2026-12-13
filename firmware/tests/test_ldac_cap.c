@@ -1,5 +1,5 @@
 // Bead pico-link-6r79.4: host test for the real ldac_cap.h.
-// Build: cc -I../src -o /tmp/t tests/test_ldac_cap.c && /tmp/t
+// Build (repo root): cc -I firmware/src -o /tmp/t firmware/tests/test_ldac_cap.c && /tmp/t
 #include <assert.h>
 #include <stdio.h>
 #include "ldac_cap.h"

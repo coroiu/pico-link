@@ -43,7 +43,7 @@
 //
 // Build + run (no CMake target -- same convention as the other firmware/
 // tests/test_*.c files):
-//   cc -std=c11 -Wall -Wextra -I firmware/include \
+//   cc -std=c11 -Wall -Wextra -I firmware/include -I firmware/src \
 //      firmware/tests/test_paired_device_upserted_ldac_quality_echo.c \
 //      -o /tmp/test_paired_device_upserted_ldac_quality_echo && \
 //      /tmp/test_paired_device_upserted_ldac_quality_echo

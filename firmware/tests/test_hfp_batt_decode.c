@@ -1,5 +1,5 @@
 // Host test for src/hfp_batt_decode.h (bead pico-link-6cd0.7).
-// cc -std=c11 -Wall -Wextra -I firmware/src firmware/tests/test_hfp_batt_decode.c -o /tmp/t && /tmp/t
+// cc -std=c11 -Wall -Wextra -I firmware/src firmware/tests/test_hfp_batt_decode.c -o /tmp/t && /tmp/t (from repo root)
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -58,6 +58,17 @@ int main(void) {
     CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_SDP, 1, 1, 0) == PL_HFP_REAP_DONE);
     CHECK(pl_hfp_batt_reap_action(PL_HFP_PHASE_OPENING, 1, 1, 0) == PL_HFP_REAP_DONE);
     CHECK(pl_hfp_batt_may_retry(0) && pl_hfp_batt_may_retry(2) && !pl_hfp_batt_may_retry(3));
+    // Async SLC failure -> retry decision (no_hfp, a2dp_up, tries_used).
+    CHECK(pl_hfp_batt_slc_fail_action(1, 1, 0) == PL_HFP_SLC_FAIL_GIVE_UP); // SDP_SERVICE_NOT_FOUND
+    CHECK(pl_hfp_batt_slc_fail_action(0, 0, 0) == PL_HFP_SLC_FAIL_GIVE_UP); // a2dp down
+    CHECK(pl_hfp_batt_slc_fail_action(0, 1, 0) == PL_HFP_SLC_FAIL_RETRY);
+    CHECK(pl_hfp_batt_slc_fail_action(0, 1, 1) == PL_HFP_SLC_FAIL_RETRY);
+    CHECK(pl_hfp_batt_slc_fail_action(0, 1, 2) == PL_HFP_SLC_FAIL_GIVE_UP); // 3rd failure: budget spent
+    CHECK(pl_hfp_batt_slc_fail_action(0, 1, 7) == PL_HFP_SLC_FAIL_GIVE_UP);
+    // Legacy-SCO gate (hfp_audio.c): 0x00 legacy dropped, 0x02 eSCO kept.
+    CHECK(pl_hfp_sco_link_is_legacy(0x00));
+    CHECK(!pl_hfp_sco_link_is_legacy(0x02));
+    CHECK(!pl_hfp_sco_link_is_legacy(0x01));
     printf("ok: %d checks\n", g_checks);
     return 0;
 }
