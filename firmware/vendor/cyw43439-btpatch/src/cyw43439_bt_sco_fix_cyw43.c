@@ -56,3 +56,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll) {
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size) {
     return cyw43439_bt_sco_apply_all(bt_read32, bt_write32, cyw43_ll, size);
 }
+
+bool cyw43439_bt_sco_hci_is_active_cyw43(void *cyw43_ll) { return cyw43439_bt_sco_hci_is_active(bt_read32, cyw43_ll); }
+void cyw43439_bt_sco_hci_read_stats_cyw43(void *cyw43_ll, cyw43439_sco_hci_stats_t *st) { cyw43439_bt_sco_hci_read_stats(bt_read32, cyw43_ll, st); }
+void cyw43439_bt_sco_hci_clear_stats_cyw43(void *cyw43_ll) { cyw43439_bt_sco_hci_clear_stats(bt_write32, cyw43_ll); }

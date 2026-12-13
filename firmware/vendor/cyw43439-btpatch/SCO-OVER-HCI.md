@@ -8,9 +8,9 @@ HFP link comes up (eSCO connection complete, headset connected) but
   reboots the stack), and
 * the controller never delivers received voice to the host: zero SCO packets arrive.
 
-`cyw43439_bt_sco_hci_apply()` fixes both with five more patchram hooks. After it, the host sends and
-receives ordinary HCI SCO packets (60 bytes, CVSD, handle of the eSCO link), exactly as a standard
-controller would.
+`cyw43439_bt_sco_hci_apply()` fixes both with six more patchram hooks. After it, the host sends and
+receives ordinary HCI SCO packets (60 bytes, handle of the eSCO link), exactly as a standard
+controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63)**.
 
 ## What was wrong
 
@@ -31,14 +31,24 @@ controller would.
    **only while the playback ring holds <= 240 bytes**. Without the fill gate the host's initial credit
    burst filled the 720-byte ring, every later push overflowed it and the ROM silently dropped the
    oldest samples (a click roughly every 100 ms). With it the fill stays in the 120-300 byte range.
-4. **Mic back-pressure.** `prod` also skips posting if the host-bound ring has < 1 KiB free, so a slow
+4. **Wideband (mSBC, transparent).** With transparent air coding the controller does no codec work at
+   all (the on-chip codec engine at `[0x208170+0x68]` stays 0; measured in both modes): the link controller
+   DMAs each raw 60-byte eSCO payload into the RX ring and the ROM then recycles the node, because only
+   CVSD links register the audio-stream consumer (`[rx descriptor + 0x10]`) that forwards frames to the 133 Hz
+   audio task. The `rxreg` hook registers that same ROM consumer (and initialises its empty frame queue) for 60-byte
+   RX units. From there the unchanged `prod` hook forwards one 60 B frame per 7.5 ms instead of two 60 B halves
+   of a 120 B PCM frame (it sizes itself from the ring unit: 120 -> 2 packets, 60 -> 1), and the TX fill gate
+   scales with the playback ring's unit (2 intervals = 240 B for CVSD, 120 B for mSBC). The TX path needs
+   nothing: the ring is byte-transparent, the host just writes the 60 B mSBC frames.
+5. **Mic back-pressure.** `prod` also skips posting if the host-bound ring has < 1 KiB free, so a slow
    host cannot wedge the controller's event task.
 
 | hook  | patchram slot | ROM site | stub (patch RAM) |
 |-------|---------------|----------|------------------|
 | tx    | 52 | `0x5FAAC` | `0xD7400` |
 | gate  | 61 | `0x37B04` | `0xD7600` |
-| prod  | 55 | `0x5B1FC` | `0xD7C80` |
+| rxreg | 58 | `0x38704` | `0xD7C00` |
+| prod  | 55 | `0x5B1FC` | `0xD7800` |
 | route | 56 | `0x44130` | `0xD7E00` |
 | map   | 57 | `0x5FD5C` | `0xD7E40` |
 | (pool fix) | 51 | `0x16BBA` | `0xD7F00` |
@@ -55,14 +65,35 @@ Scratch (counters, linearisation buffer) lives in patch RAM `0xD6000-0xD6C7F`. *
 cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT); // pool fix + SCO-over-HCI
 ```
 
-It checks all five hook-site signatures before writing anything (wrong firmware -> `ERR_SIGNATURE`,
+It checks all six hook-site signatures before writing anything (wrong firmware -> `ERR_SIGNATURE`,
 nothing written), refuses to take a slot something else already uses (`ERR_SLOT_BUSY`), installs the
 producer last, and reads everything back (`ERR_VERIFY`). Re-apply after every controller reset: the
-patch lives in controller RAM.
+patch lives in controller RAM. Applying again while the hooks are live is a no-op that returns OK (it is
+verified on hardware to leave running counters and state untouched); `ERR_SLOT_BUSY` is returned only if a
+slot is enabled with *different* contents, and in that case nothing at all has been written.
+
+### Diagnostics, reset detection
+
+```c
+cyw43439_sco_hci_stats_t st;
+cyw43439_bt_sco_hci_read_stats_cyw43(&cyw43_state.cyw43_ll, &st);   // from the cyw43 context, <= 1 Hz while audio runs
+// st.active          false after a controller reset (patchram is volatile) -> re-apply + restart audio
+// st.tx_overflow     host packets dropped because the controller playback ring was full
+// st.tx_underrun     7.5 ms intervals with less than one frame buffered (an audible gap)
+// st.mic_skipped     mic frames not forwarded (host-bound ring nearly full)
+// st.mic_alloc_fail  mic frames lost (controller out of message buffers)
+cyw43439_bt_sco_hci_clear_stats_cyw43(&cyw43_state.cyw43_ll);
+cyw43439_bt_sco_hci_is_active_cyw43(&cyw43_state.cyw43_ll);        // cheap liveness only
+```
+
+A silent controller reset (see the open issue below) shows up as `active == false` (or, equivalently, the
+patchram enable bitmap at `0x310204` reading 0). The vendor stack does not report it to the host, so poll
+`active` about once a second while a SCO link is up, and recover with: `hci reset` / re-init, then
+`cyw43439_bt_sco_apply_all_cyw43()`, then re-establish the audio connection.
 
 Host (BTstack) settings that go with it, as used by the harness in `firmware/btstack_config.h`:
 `ENABLE_SCO_OVER_HCI`, `HCI_HOST_SCO_PACKET_LEN 120`, `HCI_HOST_SCO_PACKET_NUM 3`,
-`MAX_NR_CONTROLLER_SCO_PACKETS 3`, `hci_set_sco_voice_setting(0x60)` (CVSD). The controller reports
+`MAX_NR_CONTROLLER_SCO_PACKETS 3`, `hci_set_sco_voice_setting(0x60)` (CVSD) / `0x63` (mSBC, which BTstack sets itself when it negotiates mSBC). The controller reports
 `sco_len=64, sco_num=10` (Read_Buffer_Size); send 60-byte packets, one per credit. Keep `hci_send_sco_packet_buffer`
 paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playback).
 
@@ -78,10 +109,15 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   failures**, and at most ~6 underruns per run (a start-up transient). A 20 s test tone was listened to
   by the author and was **free of pops** (before the fill-gated credits it had a click about every 100 ms).
 
+* **mSBC (transparent, voice setting 0x63), WH-1000XM3**, using BTstack's own mSBC encoder/decoder in
+  `firmware/main.c` (`AUDIO msbc`, `MSTAT`): 20 s run with a tone sent to the headset while the mic stream was decoded: 3105
+  frames decoded, **0 bad (PLC) frames, 0 zero frames**, exactly 133.3 frames/s, 2674 TX packets accepted
+  (`tx_err=0`, 0 overflows, 1 underrun), no controller reset. The on-chip mSBC engine stays off. Playback of the mSBC
+  tone was not judged by ear. Five consecutive 20 s runs from a fresh bring-up each: 0 resets, 0 TX overflows, 0 mic skips,
+  PLC frames 0/0/1/0/0 (the single one is an air-level loss; the headset then left range, so no further runs).
+
 ## Not verified / known limits
 
-* **mSBC / wideband** is untested (the hooks move whatever the controller decodes; packet length and the
-  gate thresholds assume CVSD, 60 B packets).
 * **One SCO link, channel 0.** The fill gate reads channel 0's TX ring; a second simultaneous SCO link
   is untested.
 * **Peers.** Only the WH-1000XM3 was exercised end to end. A WF-1000XM4 pipelines its HFP AT commands,
@@ -89,7 +125,12 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   issue, independent of this patch, and the SLC never completed in the test.
 * **Mic cleanliness by ear** was not assessed.
 * **Firmware build.** Absolute addresses for pico-sdk 2.1.1 (ChipID `0x1545A9AF`); other builds get
-  `ERR_SIGNATURE` and are left untouched.
+  `ERR_SIGNATURE` and are left untouched. See *Porting to another firmware build* below.
+* **Heap.** The SCO pool (`FIX.md`) is carved from the controller heap on the first SCO use (about 6.5 KB for the
+  default size, ~26 KB stay free afterwards). If the heap were drained first the carve fails and the *original* ROM
+  panic/controller reset happens - i.e. it fails loudly, the patch never turns that into silent no-audio. The SCO-over-HCI
+  hooks allocate nothing at install time and only a 80-byte message per forwarded frame at run time (an exhausted
+  heap shows up as `mic_alloc_fail` > 0, never as a crash).
 * **Intermittent controller reset (open).** Across 15 consecutive 20 s playback+mic runs with the patch applied
   from this library, 14 ran to completion at a steady ~256 packets/s. In 1 run the controller reset itself
   about half a second after playback started (patchram enable bitmap read back as zero, SCO handle table
@@ -99,6 +140,32 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   `cyw43439_bt_sco_apply_all_cyw43()` plus a reconnect. Earlier harness runs also showed the controller
   stopping after the USB console driving a run was closed; that was not reproduced in the runs above.
 * Underruns: 0 to ~40 per 20 s run (a start-up transient while the playback ring first fills), 0 overflows.
+
+## Porting to another firmware build
+
+Nothing here is firmware-independent: each hook sits at an absolute ROM address and the stubs call ROM
+functions by address. For a different BT blob, re-derive these (the same recipe worked for each):
+
+| hook  | find it by |
+|-------|-----------|
+| `tx` `0x5FAAC` | the host transport's packet-type `switch` (ROM parser; `cmp r1,#7`/diag branch); PTI 3 falls into the "unknown type" Hardware_Error |
+| native SCO ingress `0x390AA` + copy fn `0x662E1` | the function that indexes the per-channel TX descriptor table (`0x2063E4 + ch*0x28`) and pushes samples into the ring object |
+| `prod` `0x5B1FC` | the audio task's frame dequeue loop (event bits 1-3, per-channel table at `0x203554`, frames carry PCM at `+0x10`) |
+| `rxreg` `0x38704` | the link controller's RX-complete op (`0x38702`, called from the per-slot SCO handler with the RX descriptor in `r0`); CVSD builds consumer `desc+0x10`, transparent does not |
+| `route`/`map` `0x44130`/`0x5FD3C` | the host-event task's message-type dispatch and the cybt packet mapper (`0x7041` event, `0x7084` ACL, `0x7043` diag are the only known types) |
+| `gate` `0x37B04` | the Number_Of_Completed_Packets emitter |
+
+Dump the BT ROM (`tools/bt-backplane`), disassemble with `arm-none-eabi-objdump -D -b binary -m arm -M force-thumb`, and
+use `tools/patch/probe.py` to count calls of candidate functions while a CVSD and a transparent link are up (it
+installs a counter stub per function; compare which fire). Then put the new addresses and original words
+(signatures) into `tools/patch/gen_sco_hci.py` and regenerate.
+
+## Experimental: flight recorder (not in the library)
+
+`tools/patch/flight/*.flight.S` are copies of the `tx` and `prod` stubs with stage markers (patch RAM `0xD6C30` prod stage,
+`0xD6C34` tx stage, `0xD6C3C` prod heartbeat) intended to show where a hook was when the controller reset itself. They are
+**not** used by the library and have **not** been run over the air; use them to chase the open reset issue (swap them in for
+`sco_tx.S`/`sco_rx_prod.S`, regenerate, then read the three words after a reset if patch RAM survives it).
 
 ## Regenerating the stubs
 

@@ -22,3 +22,20 @@ if (CYW43439_BT_SCO_FIX_CYW43)
     # e.g.: target_link_libraries(cyw43439_bt_sco_fix PUBLIC pico_cyw43_arch_none)
     # (target name depends on your pico_cyw43_arch flavour).
 endif()
+
+# ---- Preferred for pico-sdk projects: an INTERFACE target --------------------------------------------------
+# Compiles the portable core, the SCO-over-HCI hooks and the cyw43 binding *inside the consuming target*, so
+# cyw43_ll.h / cyw43 include paths resolve from the consumer's own pico_cyw43_* link (no STATIC-library include
+# problem, no per-file copying):
+#     add_subdirectory(path/to/cyw43439-btpatch/src)
+#     target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
+add_library(cyw43439_bt_sco INTERFACE)
+target_sources(cyw43439_bt_sco INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/cyw43439_bt_sco_fix.c
+    ${CMAKE_CURRENT_LIST_DIR}/cyw43439_bt_sco_hci.c
+    ${CMAKE_CURRENT_LIST_DIR}/cyw43439_bt_sco_fix_cyw43.c
+)
+target_include_directories(cyw43439_bt_sco INTERFACE ${CMAKE_CURRENT_LIST_DIR})
+if (TARGET pico_cyw43_driver)
+    target_link_libraries(cyw43439_bt_sco INTERFACE pico_cyw43_driver)   # cyw43_ll.h
+endif()

@@ -78,20 +78,22 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
     void                  *ctx,
     cyw43439_sco_pool_size_t size) {
 
-    /* 1. Verify the hook-site signature so we never patch an unknown firmware. */
-    if (read32(ctx, HOOK_SITE_ADDR) != HOOK_SITE_EXPECT) {
-        return CYW43439_SCO_FIX_ERR_SIGNATURE;
-    }
-
-    /* 2. If slot 51 is already enabled, make sure it's ours (idempotent re-apply)
-     *    and not a collision with some other patch. */
+    /* 1. Slot 51 already enabled? Then it must be ours (idempotent re-apply) - not a collision with another patch.
+     *    NOTE: once enabled, a backplane read of the hook site returns the PATCHED word (patchram is applied in
+     *    the memory view), so the original-firmware signature can only be checked while the slot is still free. */
     uint32_t bitmap = read32(ctx, BITMAP_ADDR);
     if (bitmap & (1u << BITMAP_BIT)) {
         if (read32(ctx, TARGET_ADDR) != TARGET_WORD ||
             read32(ctx, VALUE_ADDR)  != PATCH_VALUE) {
             return CYW43439_SCO_FIX_ERR_SLOT_BUSY;
         }
-        /* already applied by us - fall through to re-write stub + verify (harmless) */
+        if (read32(ctx, STUB_ADDR + 4u * 3u) == stub_word3_for_size(size)) {
+            return CYW43439_SCO_FIX_OK;   /* already installed with this size: leave the live stub untouched */
+        }
+        /* ours but a different pool size: fall through and rewrite the stub */
+    } else if (read32(ctx, HOOK_SITE_ADDR) != HOOK_SITE_EXPECT) {
+        /* 2. Free slot: verify the hook-site signature so we never patch an unknown firmware. */
+        return CYW43439_SCO_FIX_ERR_SIGNATURE;
     }
 
     /* 3. Write the redirect stub into patch RAM (size-adjusted word 3). */

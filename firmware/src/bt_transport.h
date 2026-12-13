@@ -21,3 +21,8 @@ bool pl_bt_transport_init(void);
 // lives in BT-core RAM, so it is re-applied after every controller reload.
 // ESP32: no-op.
 void pl_bt_transport_on_hci_working(void);
+// Called from the voice tick while a SCO link is up; self-rate-limited (~1 Hz).
+// cyw43: polls the patch liveness/stats; when the controller reset (patchram is
+// volatile) it re-applies the patch and returns true so the caller drops and
+// recovers the voice link. Other transports: no-op, false.
+bool pl_bt_transport_voice_poll(void);

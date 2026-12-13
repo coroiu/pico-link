@@ -15,6 +15,7 @@
 #include "pico/time.h"
 
 #include "a2dp.h"
+#include "bt_transport.h"
 #include "hfp_audio.h"
 #include "hfp_batt.h"
 #include "pcm_ring.h"
@@ -480,6 +481,12 @@ static void tick(btstack_timer_source_t *ts) {
         }
     }
 #endif
+
+    if (pl_hfp_audio_state() == PL_HFP_AUDIO_ON && pl_bt_transport_voice_poll()) {
+        // Controller reset: the SCO link died with it; the patch is re-applied.
+        pl_log("voice: controller reset during SCO, dropping the voice link\r\n");
+        pl_hfp_audio_close();
+    }
 
     if (s_phase == PH_IDLE) {
         if (s_want) {

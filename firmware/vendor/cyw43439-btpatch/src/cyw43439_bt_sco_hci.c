@@ -26,12 +26,13 @@
 #define SCRATCH_N  32u        /* words: 0xD6C00..0xD6C7F                       */
 
 static int check_patch(cyw43439_bt_read32_fn rd, void *ctx, const sco_hci_patch_t *p) {
-    if (rd(ctx, p->site) != p->site_expect) return CYW43439_SCO_FIX_ERR_SIGNATURE;
     uint32_t bm = rd(ctx, PR_ENABLE + 4u * (p->slot / 32u));
     if (bm & (1u << (p->slot % 32u))) {  /* slot enabled: must already be ours (idempotent re-apply) */
         if (rd(ctx, PR_TARGET + 4u * p->slot) != (p->site >> 2) || rd(ctx, PR_VALUE + 4u * p->slot) != p->hook_word)
             return CYW43439_SCO_FIX_ERR_SLOT_BUSY;
+        return CYW43439_SCO_FIX_OK;      /* the site now reads PATCHED (patchram is applied in the memory view): no signature check */
     }
+    if (rd(ctx, p->site) != p->site_expect) return CYW43439_SCO_FIX_ERR_SIGNATURE;   /* only meaningful while the slot is free */
     return CYW43439_SCO_FIX_OK;
 }
 
@@ -51,7 +52,35 @@ static int verify_patch(cyw43439_bt_read32_fn rd, void *ctx, const sco_hci_patch
     return 1;
 }
 
+static int hooks_enabled(cyw43439_bt_read32_fn rd, void *ctx) {   /* cheap liveness: every hook still points at our stub and is enabled */
+    for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {
+        const sco_hci_patch_t *p = &sco_hci_patches[i];
+        if (rd(ctx, PR_VALUE + 4u * p->slot) != p->hook_word || rd(ctx, PR_TARGET + 4u * p->slot) != (p->site >> 2) ||
+            !(rd(ctx, PR_ENABLE + 4u * (p->slot / 32u)) & (1u << (p->slot % 32u)))) return 0;
+    }
+    return 1;
+}
+
+bool cyw43439_bt_sco_hci_is_active(cyw43439_bt_read32_fn read32, void *ctx) { return hooks_enabled(read32, ctx) != 0; }
+
+void cyw43439_bt_sco_hci_read_stats(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_stats_t *st) {
+    st->active = hooks_enabled(read32, ctx) != 0;
+    st->tx_overflow = read32(ctx, SCRATCH + 0x10u);
+    st->tx_underrun = read32(ctx, SCRATCH + 0x14u);
+    st->mic_skipped = read32(ctx, SCRATCH + 0x18u);
+    st->mic_alloc_fail = read32(ctx, SCRATCH + 0x1Cu);
+}
+
+void cyw43439_bt_sco_hci_clear_stats(cyw43439_bt_write32_fn write32, void *ctx) {
+    for (uint32_t o = 0x10u; o <= 0x1Cu; o += 4u) write32(ctx, SCRATCH + o, 0);
+}
+
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {
+    {   /* already fully installed (re-apply while live): leave the running hooks and their state untouched */
+        uint32_t n = 0;
+        for (; n < SCO_HCI_NPATCHES && verify_patch(read32, ctx, &sco_hci_patches[n]); n++) {}
+        if (n == SCO_HCI_NPATCHES) return CYW43439_SCO_FIX_OK;
+    }
     for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {            /* 1. check everything before writing anything */
         int r = check_patch(read32, ctx, &sco_hci_patches[i]);
         if (r != CYW43439_SCO_FIX_OK) return (cyw43439_sco_fix_result_t)r;

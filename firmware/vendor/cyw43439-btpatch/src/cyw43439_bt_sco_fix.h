@@ -126,6 +126,23 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all(cyw43439_bt_read32_fn read32
                                                     cyw43439_sco_pool_size_t size);
 
 /* cyw43 bindings (link cyw43439_bt_sco_fix_cyw43.c): pass &cyw43_state.cyw43_ll. */
+/* Diagnostics for the SCO-over-HCI hooks. The counters live in controller RAM (patch RAM 0xD6010..0xD601C) and are
+ * only reachable over the backplane: poll at <= 1 Hz while audio runs. */
+typedef struct {
+    bool     active;          /* all hooks still installed; FALSE after a controller reset (patchram is volatile) */
+    uint32_t tx_overflow;     /* host SCO packets dropped because the controller's playback ring was full */
+    uint32_t tx_underrun;     /* 7.5 ms intervals in which the playback ring held less than one frame (audible gap) */
+    uint32_t mic_skipped;     /* mic frames not forwarded because the host-bound HCI ring was nearly full */
+    uint32_t mic_alloc_fail;  /* mic frames lost because the controller was out of message buffers */
+} cyw43439_sco_hci_stats_t;
+
+bool cyw43439_bt_sco_hci_is_active(cyw43439_bt_read32_fn read32, void *ctx);
+void cyw43439_bt_sco_hci_read_stats(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_stats_t *st);
+void cyw43439_bt_sco_hci_clear_stats(cyw43439_bt_write32_fn write32, void *ctx);
+bool cyw43439_bt_sco_hci_is_active_cyw43(void *cyw43_ll);
+void cyw43439_bt_sco_hci_read_stats_cyw43(void *cyw43_ll, cyw43439_sco_hci_stats_t *st);
+void cyw43439_bt_sco_hci_clear_stats_cyw43(void *cyw43_ll);
+
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll);
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);
 

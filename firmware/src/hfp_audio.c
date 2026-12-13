@@ -237,9 +237,6 @@ bool pl_hfp_audio_available(void) {
 
 bool pl_hfp_audio_open(bool allow_wideband) {
     if (!pl_hfp_audio_available()) return false;
-#if PL_BOARD_HAS_CYW43
-    allow_wideband = false; // cyw43439-btpatch hooks assume CVSD (60-byte packets); mSBC untested
-#endif
     s_allow_wideband = allow_wideband;
     dispatch(PL_HFP_AUDIO_EV_OPEN);
     return true;
