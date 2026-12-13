@@ -51,17 +51,28 @@ static void apply_patch(const char *why) {
 }
 #endif
 
+#if PL_BOARD_HAS_VOICE
+static bool s_hci_up;  // the controller is not powered before the first HCI_STATE_WORKING: no backplane reads
+#endif
+
 void pl_bt_transport_on_hci_working(void) {
 #if PL_BOARD_HAS_VOICE
     apply_patch("boot");
+    s_hci_up = true;
 #endif
 }
 
 #if PL_BOARD_HAS_VOICE
+#ifdef PL_DEBUG_REMOTE
+// Probe state right after a debug force-reset, reported on the next recovery line
+// (the immediate log line is gone before a one-shot console reader attaches).
+static const char *s_forced_probe;
+static uint32_t s_forced_hooks;
+#endif
 bool pl_bt_transport_voice_poll(void) {
     static uint64_t last_us;
     uint64_t now = time_us_64();
-    if (now - last_us < 1000000u) return false;
+    if (!s_hci_up || now - last_us < 1000000u) return false;
     last_us = now;
     CYW43_THREAD_ENTER
     cyw43439_sco_poll_t p = cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
@@ -69,6 +80,19 @@ bool pl_bt_transport_voice_poll(void) {
     if (p == CYW43439_SCO_POLL_RESET_RECOVERED) {
         pl_log("BT: cyw43 SCO controller reset, hooks re-applied (resets=%lu)\r\n",
                (unsigned long)cyw43439_bt_sco_reset_count());
+#ifdef PL_DEBUG_REMOTE
+        if (s_forced_probe) {
+            cyw43439_sco_hci_diag_t d2;
+            CYW43_THREAD_ENTER
+            cyw43439_bt_sco_hci_read_diag_cyw43(&cyw43_state.cyw43_ll, &d2);
+            CYW43_THREAD_EXIT
+            pl_log("BT: force-reset result: probe_after_force=%s hooks_after_force=0x%02lx -> recovered probe=%s hooks=0x%02lx %s resets=%lu\r\n",
+                   s_forced_probe, (unsigned long)s_forced_hooks, cyw43439_sco_state_str(probe_state()),
+                   (unsigned long)d2.hooks_mask, d2.hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL ? "hooks OK" : "hooks MISMATCH",
+                   (unsigned long)cyw43439_bt_sco_reset_count());
+            s_forced_probe = NULL;
+        }
+#endif
         return true;
     }
     if (p == CYW43439_SCO_POLL_RECOVER_FAILED) {
@@ -99,10 +123,14 @@ bool pl_bt_transport_voice_poll(void) {
 #ifdef PL_DEBUG_REMOTE
 int pl_bt_transport_debug_force_reset(void) {
     if (pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) return -1;  // refuse with a SCO link / setup in flight
+    cyw43439_sco_hci_diag_t d;
     CYW43_THREAD_ENTER
     cyw43439_bt_sco_debug_force_reset_cyw43(&cyw43_state.cyw43_ll);
+    cyw43439_bt_sco_hci_read_diag_cyw43(&cyw43_state.cyw43_ll, &d);
     CYW43_THREAD_EXIT
-    pl_log("BT: cyw43 SCO debug_force_reset done, probe=%s\r\n", cyw43439_sco_state_str(probe_state()));
+    s_forced_hooks = d.hooks_mask;
+    s_forced_probe = cyw43439_sco_state_str(probe_state());
+    pl_log("BT: cyw43 SCO debug_force_reset done, probe=%s hooks=0x%02lx\r\n", s_forced_probe, (unsigned long)s_forced_hooks);
     return 0;
 }
 #endif
