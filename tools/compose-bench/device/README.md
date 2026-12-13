@@ -122,3 +122,20 @@ Drive: static Cover scene, `RBENCH` on, `STAGEDMA 0` then `STAGEDMA 1` (a few se
 (blocked ~= n, spins large); `wait/n` ~0 and `fetch/n` ~3us => compute inflated by contention
 (compare `gap/n` ON vs OFF; OFF has no gap). `fetch` ON minus the OFF copy cost is the real saving.
 `STAGEDMA ?` also prints the same `sdp=` totals for the frame in flight (last frame once idle).
+
+## Cover transition FPS (bead pico-link-u4vc.9)
+
+Custom board, `-DPICO_BOARD=pico_link_hw -DPL_DEBUG_REMOTE=ON`. `-DPL_BLIT_CRC=ON` for the
+identity run only (it recomposes every frame on the CPU, so its periods are meaningless).
+
+1. Flash (`flash.sh`), then send `cdc_sender.py --raw "XFADE 1"` with no reader running.
+2. `cdc_reader.py --out capture.log` in the background.
+3. `art_cycle.py --interval 4 --count 34`. The Cover view appears after ~30 s without input
+   (the first 7 or so swaps happen before it and give no transition).
+4. `xfade_stats.py capture.log`.
+
+`XFADE 1|0|?` toggles the RAM-only Settings > Debug row; `?` also prints the phase, slot, last
+end reason and the prefetch counters. Lines: `xf:` one per frame (`t` = time into the
+transition, `per` = frame start to frame start, `c` compose, `b` blit, `r` UI render, `hit`/`miss`
+of the prefetch), `xfs:` one per transition, `xff:` end frame vs the transition's p=1 compose
+and `xfc:` per-frame audit of the stream-DMA prefetch against CPU copies (both `PL_BLIT_CRC`).

@@ -420,11 +420,13 @@ static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, ui
 }
 
 #ifdef PL_XFADE
-static bool s_dma666_high_priority;
+static bool s_rows666_ramp;
 
-void st7789_set_dma666_high_priority(bool on) {
-    s_dma666_high_priority = on;
+void st7789_set_rows666_ramp(bool on) {
+    s_rows666_ramp = on;
 }
+#else
+#define s_rows666_ramp false
 #endif
 
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
@@ -437,7 +439,10 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     const uint16_t end = (uint16_t)(y + h);
 
     // First strip before CS goes low.
-    uint16_t rows = h < ST7789_STRIP666_ROWS ? h : ST7789_STRIP666_ROWS;
+    // With the ramp the strips are 1,1,2,4,8,8... rows: the wire is idle while
+    // the first one is composed, so it is one row instead of eight.
+    uint16_t next_rows = s_rows666_ramp ? 1u : ST7789_STRIP666_ROWS;
+    uint16_t rows = h < next_rows ? h : next_rows;
     bool ok = fill_strip666(fill, ctx, y, rows, s_strip666[0], stats);
 
     st7789_ensure_colmod(ST7789_COLMOD_666);
@@ -454,9 +459,6 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     channel_config_set_dreq(&c, spi_get_dreq(s_spi, true));
     channel_config_set_read_increment(&c, true);
     channel_config_set_write_increment(&c, false);
-#ifdef PL_XFADE
-    channel_config_set_high_priority(&c, s_dma666_high_priority);
-#endif
 
     // CPU composes the next strip while DMA sends the current one. SCK pauses
     // between strips are harmless: CS and the window stay put.
@@ -469,7 +471,10 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
         if (next >= end) {
             break;
         }
-        rows = (uint16_t)(end - next) < ST7789_STRIP666_ROWS ? (uint16_t)(end - next) : ST7789_STRIP666_ROWS;
+        rows = (uint16_t)(end - next) < next_rows ? (uint16_t)(end - next) : next_rows;
+        if (s_rows666_ramp && next_rows < ST7789_STRIP666_ROWS) {
+            next_rows = (uint16_t)(next_rows * 2u);
+        }
         sending ^= 1u;
         ok &= fill_strip666(fill, ctx, next, rows, s_strip666[sending], stats);
         pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);

@@ -1450,10 +1450,10 @@ int main(void) {
                         uint32_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
                         (void)pl_stage_dma_stats(&h0, &m0);
 #endif
-                        st7789_set_dma666_high_priority(true);
                         pl_stage_dma_set_stream(true);
+                        st7789_set_rows666_ramp(true);
                         const bool xf_ok = st7789_blit_rows666(0, PANEL_HEIGHT, ui_fill_xfade, ui, &st);
-                        st7789_set_dma666_high_priority(false);
+                        st7789_set_rows666_ramp(false);
                         pl_stage_dma_quiesce();
                         pl_stage_dma_set_stream(false);
                         if (!xf_ok) {

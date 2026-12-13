@@ -155,12 +155,10 @@ typedef struct {
 } st7789_blit666_stats_t;
 
 #ifdef PL_XFADE
-// Gives the SPI TX channel of st7789_blit_rows666 high DMA priority (bead
-// pico-link-u4vc.9). The DMA engine has one read port: a memory-to-memory
-// channel reading PSRAM (~160 ns a word) alternates with it and starves the
-// SPI FIFO, stretching a 24.6 ms frame to 34 ms. High priority serves every
-// pending SPI request first. Sticky; the caller clears it.
-void st7789_set_dma666_high_priority(bool on);
+// st7789_blit_rows666 starts with 1,1,2,4 row strips before the full ones (bead
+// pico-link-u4vc.9): 0.3 ms off the gap before the first byte. Sticky; the
+// cover transition blit sets and clears it.
+void st7789_set_rows666_ramp(bool on);
 #endif
 
 // Sends full-width rows `y..y+h` as 18-bit (COLMOD 0x66) in one window, `fill`
