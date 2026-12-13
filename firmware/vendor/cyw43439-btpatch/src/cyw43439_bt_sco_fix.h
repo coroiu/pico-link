@@ -47,12 +47,17 @@ extern "C" {
 /* Library version. Runtime getter: cyw43439_btpatch_version(). */
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
-#define CYW43439_BTPATCH_VERSION_PATCH 3
-#define CYW43439_BTPATCH_VERSION       "0.3.3"
+#define CYW43439_BTPATCH_VERSION_PATCH 4
+#define CYW43439_BTPATCH_VERSION       "0.3.4"
 const char *cyw43439_btpatch_version(void);
 
 /*
  * ORDERING CONTRACT (read this before calling anything below)
+ *  0. DO NOT CALL ANYTHING THAT TOUCHES THE BACKPLANE (apply*, probe, poll, read_stats, read_diag, core_ready,
+ *     debug_force_reset) BEFORE THE FIRST HCI_STATE_WORKING. Measured on hardware: a backplane read between
+ *     cyw43_arch_init() and the first BT power-on hard-faults (UsageFault, then a watchdog boot loop) - the cyw43
+ *     bus is not usable until BTstack first powers HCI on. The NOT_READY / ERR_NOT_READY / CORE_DOWN / valid==false
+ *     results can NOT protect that window (the call faults before it can answer); gate on your own "HCI up" flag.
  *  1. Apply only AFTER the BT firmware (and Infineon's RAM patch) is downloaded and the BT core is running
  *     (e.g. btstack HCI_STATE_WORKING), and BEFORE the first SCO/eSCO link is set up.
  *  2. Call from the cyw43 async context: inside CYW43_THREAD_ENTER/EXIT (or from a btstack/cyw43 callback
@@ -101,7 +106,13 @@ typedef enum {
     CYW43439_SCO_FIX_ERR_VERIFY    = -3,  /* readback after install did not match; patch may be partial          */
 } cyw43439_sco_fix_result_t;
 
-/* True when the BT core answers on the backplane (ROM vector table readable: initial SP in RAM, odd reset vector in ROM).
+/* NOTE: only call this after the first HCI_STATE_WORKING (see ordering contract 0); it cannot guard the pre-power window.
+ * Measured: after the first power-on it stays true across BTstack HCI_POWER_OFF/ON (the BT core is NOT reset by an HCI
+ * power cycle on CYW43, and the patch survives it - the next apply returns OK "already applied"). It goes false only
+ * when the chip itself loses power (WL_REG_ON toggle). Practical meaning: poll()'s reset recovery is for a genuine
+ * controller crash (the rare silent reset), not for HCI power cycling.
+ *
+ * True when the BT core answers on the backplane (ROM vector table readable: initial SP in RAM, odd reset vector in ROM).
  * Before the first HCI_STATE_WORKING / while HCI is powered off the window reads as garbage or zeros: this is how the
  * library tells "controller not up" from "up but unpatched". Firmware-independent. Cheap (2 reads). */
 bool cyw43439_bt_sco_core_ready(cyw43439_bt_read32_fn read32, void *ctx);

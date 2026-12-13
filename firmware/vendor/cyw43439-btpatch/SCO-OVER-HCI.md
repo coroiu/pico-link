@@ -86,7 +86,11 @@ cyw43439_bt_sco_hci_clear_stats_cyw43(&cyw43_state.cyw43_ll);
 cyw43439_bt_sco_hci_is_active_cyw43(&cyw43_state.cyw43_ll);        // cheap liveness only
 ```
 
-**Ordering contract.** Apply only after the BT firmware is loaded and running (BTstack `HCI_STATE_WORKING`) and before the
+**Ordering contract.** Never touch the backplane (apply, probe, poll, stats, diag) before the first `HCI_STATE_WORKING`: a read between
+`cyw43_arch_init()` and the first BT power-on hard-faults the RP2350 (measured; the cyw43 bus is not up yet), so the "not ready"
+results cannot protect that window - gate on your own HCI-up flag. After first power-on, `core_ready` stayed true across
+`HCI_POWER_OFF/ON`: the BT core is not reset by an HCI power cycle on CYW43 and the patch survives it, so `poll`'s recovery covers a real
+controller crash (and a chip power toggle), not HCI power cycling. Apply only after the BT firmware is loaded and running (BTstack `HCI_STATE_WORKING`) and before the
 first SCO/eSCO link; call from the cyw43 async context (`CYW43_THREAD_ENTER/EXIT`, or a callback already on it) - the
 `*_cyw43` wrappers take no lock themselves; re-apply after any BT-core reset or firmware reload; re-applying while live
 returns OK. An unknown firmware build returns `ERR_SIGNATURE` and writes nothing. Use `cyw43439_sco_fix_result_str(r)` for
