@@ -475,6 +475,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     int fr = pl_bt_transport_debug_force_reset();
                     pl_log("debug-remote: SCOFORCERESET -> %s\r\n",
                            fr == 0 ? "done" : (fr == -1 ? "refused (SCO not off)" : "unsupported"));
+                } else if (strcmp(s_line, "BTCYCLE") == 0) {
+                    int cr = pl_bt_transport_debug_btcycle();
+                    pl_log("debug-remote: BTCYCLE -> %s\r\n", cr == 0 ? "started" : (cr == -1 ? "refused" : "unsupported"));
+                } else if (strcmp(s_line, "CORESAMPLE") == 0) {
+                    pl_bt_transport_debug_core_sample("manual");
                 } else if (strncmp(s_line, "VOICE ", 6) == 0) {
                     const char *arg = s_line + 6;
                     bool known = true;

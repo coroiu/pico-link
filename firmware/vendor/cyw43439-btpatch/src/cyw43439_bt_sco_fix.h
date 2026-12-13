@@ -47,8 +47,8 @@ extern "C" {
 /* Library version. Runtime getter: cyw43439_btpatch_version(). */
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
-#define CYW43439_BTPATCH_VERSION_PATCH 2
-#define CYW43439_BTPATCH_VERSION       "0.3.2"
+#define CYW43439_BTPATCH_VERSION_PATCH 3
+#define CYW43439_BTPATCH_VERSION       "0.3.3"
 const char *cyw43439_btpatch_version(void);
 
 /*
@@ -97,8 +97,15 @@ typedef enum {
     CYW43439_SCO_FIX_OK = 0,
     CYW43439_SCO_FIX_ERR_SIGNATURE = -1,  /* hook-site signature mismatch: wrong/unknown firmware; nothing written */
     CYW43439_SCO_FIX_ERR_SLOT_BUSY = -2,  /* patchram slot 51 already in use by something else; nothing written  */
+    CYW43439_SCO_FIX_ERR_NOT_READY = -4,  /* BT core not up (not powered / firmware not loaded yet): nothing written; retry later */
     CYW43439_SCO_FIX_ERR_VERIFY    = -3,  /* readback after install did not match; patch may be partial          */
 } cyw43439_sco_fix_result_t;
+
+/* True when the BT core answers on the backplane (ROM vector table readable: initial SP in RAM, odd reset vector in ROM).
+ * Before the first HCI_STATE_WORKING / while HCI is powered off the window reads as garbage or zeros: this is how the
+ * library tells "controller not up" from "up but unpatched". Firmware-independent. Cheap (2 reads). */
+bool cyw43439_bt_sco_core_ready(cyw43439_bt_read32_fn read32, void *ctx);
+bool cyw43439_bt_sco_core_ready_cyw43(void *cyw43_ll);
 
 /* Human-readable text for a result code ("ok", "unknown firmware (signature mismatch)", ...). Never NULL. */
 const char *cyw43439_sco_fix_result_str(cyw43439_sco_fix_result_t r);
@@ -156,6 +163,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all(cyw43439_bt_read32_fn read32
 /* Diagnostics for the SCO-over-HCI hooks. The counters live in controller RAM (patch RAM 0xD6010..0xD601C) and are
  * only reachable over the backplane: poll at <= 1 Hz while audio runs. */
 typedef struct {
+    bool     valid;           /* FALSE = BT core not up, nothing below is meaningful (all zero). "active == false" with valid == true means: up, but hooks gone (reset) */
     bool     active;          /* all hooks still installed; FALSE after a controller reset (patchram is volatile) */
     uint32_t tx_overflow;     /* host SCO packets dropped because the controller's playback ring was full */
     uint32_t tx_underrun;     /* 7.5 ms intervals in which the playback ring held less than one frame (audible gap) */
@@ -177,6 +185,7 @@ typedef enum {
     CYW43439_SCO_STATE_APPLIED              = 2, /* pool fix + all SCO-over-HCI hooks installed                                               */
     CYW43439_SCO_STATE_PARTIAL              = 3, /* some of our hooks installed, not all (interrupted apply)                                  */
     CYW43439_SCO_STATE_SLOT_BUSY            = 4, /* a patchram slot we need holds someone else's patch                                        */
+    CYW43439_SCO_STATE_CORE_DOWN            = 5, /* BT core not up yet (not powered / firmware not loaded); nothing can be said about the patch */
 } cyw43439_sco_state_t;
 cyw43439_sco_state_t cyw43439_bt_sco_probe(cyw43439_bt_read32_fn read32, void *ctx);
 const char *cyw43439_sco_state_str(cyw43439_sco_state_t s);
@@ -186,6 +195,7 @@ cyw43439_sco_state_t cyw43439_bt_sco_probe_cyw43(void *cyw43_ll);
 typedef enum {
     CYW43439_SCO_POLL_NONE            = 0, /* hooks live (or nothing was ever applied): nothing to do                              */
     CYW43439_SCO_POLL_RESET_RECOVERED = 1, /* controller had reset; hooks re-applied OK, stats cleared. Host MUST drop/redo SCO.     */
+    CYW43439_SCO_POLL_NOT_READY       = 3, /* BT core not up (pre-HCI_STATE_WORKING, or HCI powered off): nothing done; stays armed, recovers when it returns */
     CYW43439_SCO_POLL_RECOVER_FAILED  = 2, /* controller had reset and re-apply failed (see cyw43439_bt_sco_last_error()); retry later */
 } cyw43439_sco_poll_t;
 /* poll() cost/safety: when the hooks are live it does 18 four-byte backplane reads (value/target/enable per hook) and
@@ -210,6 +220,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_last_error(void); /* result of the mos
  * SCO-OVER-HCI.md). They stay 0 with the shipped stubs. */
 #define CYW43439_SCO_HOOKS_MASK_FULL 0xBFu
 typedef struct {
+    bool     valid;              /* FALSE = BT core not up: hooks_mask etc. are 0 and mean nothing */
     uint32_t hooks_mask;
     uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
     uint32_t resets_recovered;   /* same as cyw43439_bt_sco_reset_count() */
@@ -221,13 +232,17 @@ void cyw43439_bt_sco_hci_read_diag_cyw43(void *cyw43_ll, cyw43439_sco_hci_diag_t
 /* DEBUG ONLY. Simulates the symptom of a controller reset (patchram enable bits of all our slots cleared, exactly what
  * a restart leaves) so a consumer can prove poll() -> RESET_RECOVERED. It is NOT a real BT-core reset: SCO state is
  * untouched. Call only with NO SCO link up (disabling the hooks under live audio can wedge the controller). */
-void cyw43439_bt_sco_debug_force_reset(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx);
-void cyw43439_bt_sco_debug_force_reset_cyw43(void *cyw43_ll);
+/* Returns the probe state read back right afterwards (expect CYW43439_SCO_STATE_NOT_APPLIED), so proof needs no second read. */
+cyw43439_sco_state_t cyw43439_bt_sco_debug_force_reset(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx);
+cyw43439_sco_state_t cyw43439_bt_sco_debug_force_reset_cyw43(void *cyw43_ll);
 
 /* Optional log sink: apply/verify failures name the hook and step ("hci:tx check: signature mismatch"). The string is
  * only valid during the call. Pass NULL to disable. */
 typedef void (*cyw43439_sco_log_fn)(const char *msg, void *user);
 void cyw43439_bt_sco_set_log_callback(cyw43439_sco_log_fn fn, void *user);
+/* 0 = failures only (default); 1 = verbose: also "pool fix installed", "hci:<hook> installed", "already applied",
+ * "reset detected: recovered (#n)" / "recover failed: <reason>", "core not ready". */
+void cyw43439_bt_sco_set_log_level(int level);
 
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll);
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);

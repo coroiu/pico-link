@@ -64,6 +64,7 @@ static const uint32_t STUB_WORDS[STUB_NWORDS] = {
 
 /* Size-dependent value of STUB_WORDS[3] (`movw r2,#size`). */
 void cyw43439_bt_sco_log(const char *msg);
+void cyw43439_bt_sco_logv(const char *msg);
 static uint32_t stub_word3_for_size(cyw43439_sco_pool_size_t size) {
     switch (size) {
         case CYW43439_SCO_POOL_1CONN: return 0xF241B912u; /* movw r2,#0x1000 */
@@ -78,6 +79,8 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
     cyw43439_bt_write32_fn write32,
     void                  *ctx,
     cyw43439_sco_pool_size_t size) {
+
+    if (!cyw43439_bt_sco_core_ready(read32, ctx)) { cyw43439_bt_sco_log("core not ready (BT not up)"); return CYW43439_SCO_FIX_ERR_NOT_READY; }
 
     /* 1. Slot 51 already enabled? Then it must be ours (idempotent re-apply) - not a collision with another patch.
      *    NOTE: once enabled, a backplane read of the hook site returns the PATCHED word (patchram is applied in
@@ -118,6 +121,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
         cyw43439_bt_sco_log("pool: readback verify failed");
         return CYW43439_SCO_FIX_ERR_VERIFY;
     }
+    cyw43439_bt_sco_logv("pool fix installed");
     return CYW43439_SCO_FIX_OK;
 }
 
@@ -128,6 +132,7 @@ const char *cyw43439_sco_fix_result_str(cyw43439_sco_fix_result_t r) {
         case CYW43439_SCO_FIX_OK:            return "ok";
         case CYW43439_SCO_FIX_ERR_SIGNATURE: return "unsupported firmware (hook-site signature mismatch, nothing written)";
         case CYW43439_SCO_FIX_ERR_SLOT_BUSY: return "patchram slot in use by another patch (nothing written)";
+        case CYW43439_SCO_FIX_ERR_NOT_READY: return "BT core not up yet (nothing written)";
         case CYW43439_SCO_FIX_ERR_VERIFY:    return "readback mismatch after install (patch may be partial)";
         default:                             return "unknown error";
     }
@@ -143,3 +148,12 @@ int cyw43439_bt_sco_fix_state(cyw43439_bt_read32_fn read32, void *ctx) {
 static cyw43439_sco_log_fn s_log; static void *s_log_user;
 void cyw43439_bt_sco_set_log_callback(cyw43439_sco_log_fn fn, void *user) { s_log = fn; s_log_user = user; }
 void cyw43439_bt_sco_log(const char *msg) { if (s_log) s_log(msg, s_log_user); }
+
+static int s_log_level;
+void cyw43439_bt_sco_set_log_level(int level) { s_log_level = level; }
+void cyw43439_bt_sco_logv(const char *msg) { if (s_log_level > 0) cyw43439_bt_sco_log(msg); }
+
+bool cyw43439_bt_sco_core_ready(cyw43439_bt_read32_fn read32, void *ctx) {
+    uint32_t sp = read32(ctx, 0), rv = read32(ctx, 4);
+    return sp >= 0x200000u && sp < 0x230000u && (rv & 1u) && rv < 0x90000u;
+}

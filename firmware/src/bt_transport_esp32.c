@@ -50,6 +50,13 @@ bool pl_bt_transport_voice_poll(void) {
 int pl_bt_transport_debug_force_reset(void) {
     return -2;
 }
+int pl_bt_transport_debug_btcycle(void) {
+    return -2;
+}
+void pl_bt_transport_debug_core_sample(const char *tag) {
+    (void)tag;
+}
+void pl_bt_transport_debug_core_sample_boot(void) {}
 #endif
 
 void pl_bt_transport_early(void) {

@@ -32,4 +32,10 @@ bool pl_bt_transport_voice_poll(void);
 // so the next poll proves recovery. 0 = done, -1 = refused (SCO link not OFF),
 // -2 = unsupported transport. Core 0 / BTstack context only.
 int pl_bt_transport_debug_force_reset(void);
+// q3ww: log one core_ready/probe sample (raw SP/reset-vector words, hci state, timestamp). cyw43 only.
+void pl_bt_transport_debug_core_sample(const char *tag);
+// q3ww: start the 100 ms boot sampler (cyw43, BTstack context).
+void pl_bt_transport_debug_core_sample_boot(void);
+// q3ww: full BT power cycle (HCI_POWER_OFF then ON) with the sampler running. 0 ok, -1 refused, -2 unsupported.
+int pl_bt_transport_debug_btcycle(void);
 #endif

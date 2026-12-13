@@ -2031,6 +2031,9 @@ void pl_bt_init(struct PlUi *ui) {
 #if !PL_BOARD_HAS_CYW43
     pl_bt_ctrl_watch_arm(&s_ctrl_watch, time_us_64());
 #endif
+#ifdef PL_DEBUG_REMOTE
+    pl_bt_transport_debug_core_sample_boot();
+#endif
     hci_power_control(HCI_POWER_ON);
 }
 
