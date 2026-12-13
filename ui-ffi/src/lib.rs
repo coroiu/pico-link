@@ -53,7 +53,7 @@ use alloc::vec::Vec;
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
 use pico_link_core::render::art_layer::{ArtFormat, ArtPixels};
-use pico_link_core::app::{VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable};
+use pico_link_core::app::{VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable, XfadeArm};
 use pico_link_core::render::damage::MAX_DAMAGE_RECTS;
 use pico_link_core::render::idle_view::IdleArt;
 use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
@@ -1134,6 +1134,12 @@ pub const PL_RENDER_ABI_VERSION: u32 = 4;
 /// (full-panel damage, every row composed, art over 3/4 of the panel).
 /// Advisory: C may ignore it. Valid until the next mutation of `ui`.
 pub const PL_RENDER_FLAG_BUFFER_CANDIDATE: u32 = 1;
+/// `PlRenderOut.flags` bit 1: a Cover transition is armed. Call
+/// [`pl_ui_xfade_prepare`] now and, if it returns true, do not blit this frame.
+pub const PL_RENDER_FLAG_XFADE_START: u32 = 2;
+/// `PlRenderOut.flags` bit 2: the cover shown wants pre-composing. Blit this
+/// frame, then call [`pl_ui_xfade_prepare`].
+pub const PL_RENDER_FLAG_XFADE_PREP: u32 = 4;
 
 /// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
 /// windows mixed with 16-bit ones on one frame.
@@ -1268,10 +1274,11 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     let px = raw.as_ptr();
     let px_len = raw.len();
     let (art_y, art_h) = ui.app.composed_rows().unwrap_or((0, 0));
-    let flags = match pico_link_core::render::delivery::classify(panel, &damage[..damage_len], ui.app.composed_rows(), ui.app.art_placement()) {
+    let delivery = match pico_link_core::render::delivery::classify(panel, &damage[..damage_len], ui.app.composed_rows(), ui.app.art_placement()) {
         pico_link_core::render::delivery::FrameDelivery::BufferCandidate => PL_RENDER_FLAG_BUFFER_CANDIDATE,
         pico_link_core::render::delivery::FrameDelivery::Streamed => 0,
     };
+    let flags = delivery | xfade_flags(&ui.app);
 
     // SAFETY: caller contract -- `out` is valid, writable storage.
     unsafe {
@@ -1362,6 +1369,195 @@ pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u
     // SAFETY: caller contract -- `cap` writable, unaliased bytes.
     let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
     ui.app.compose_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
+}
+
+/// The `PlRenderOut.flags` bits of an armed Cover transition.
+fn xfade_flags(app: &App) -> u32 {
+    match app.xfade_armed() {
+        Some(XfadeArm::Start) => PL_RENDER_FLAG_XFADE_START,
+        Some(XfadeArm::PrepOnly) => PL_RENDER_FLAG_XFADE_PREP,
+        None => 0,
+    }
+}
+
+// --- Cover transition (bead `pico-link-u4vc.8`) ---
+
+/// Installs the Cover transition's slot region and makes the Debug "Cover
+/// transition" row available. `buf` holds `len` >= `6 * width * height` bytes,
+/// 4-aligned. False (not installed) if it does not fit.
+///
+/// # Safety
+///
+/// `ui` null or live. `buf` null or `len` writable bytes that stay valid and
+/// are used by nothing else for the rest of the program.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_install(ui: *mut PlUi, buf: *mut u8, len: usize) -> bool {
+    if ui.is_null() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    // SAFETY: caller contract -- exclusive and valid for `'static`.
+    let region = unsafe { core::slice::from_raw_parts_mut(buf, len) };
+    ui.app.xfade_install(region)
+}
+
+/// Pre-composes the armed cover (see `PL_RENDER_FLAG_XFADE_START`/`_PREP`).
+/// Call in the same superloop iteration as the render that armed it. False if
+/// nothing was armed or the art is gone.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_prepare(ui: *mut PlUi) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let art = np_idle_art(&ui.np, ui.np_view);
+    ui.app.xfade_prepare(art)
+}
+
+/// Call once per iteration, before reading [`pl_ui_dirty`]: true when a
+/// transition frame is due at `now_us`. A finished (or, with the display off,
+/// cancelled) transition marks the UI dirty. The idle now-playing view is lit
+/// at [`PlDisplayPower::Dim`], so only Off cancels.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_step(ui: *mut PlUi, now_us: u64) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    if ui.idle.display_power() == DisplayPower::Off {
+        ui.app.xfade_power_lost();
+        return false;
+    }
+    ui.app.xfade_step(now_us)
+}
+
+/// Whether the frame [`pl_ui_xfade_step`] announced is still wanted (a render
+/// since may have ended the transition).
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_due(ui: *const PlUi) -> bool {
+    // SAFETY: caller contract.
+    unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.xfade_due())
+}
+
+/// [`pl_ui_compose_rows666`] for the due transition frame: the same bytes
+/// layout, 0 when no frame is due or the request does not fit.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or `cap` writable bytes that do not overlap
+/// the framebuffer or the slot region.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_rows666_xfade(u32::from(y0), u32::from(rows), out)
+}
+
+/// The transition's blit failed: end it and repaint.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_cancel(ui: *mut PlUi) {
+    // SAFETY: caller contract.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.xfade_cancel();
+    }
+}
+
+/// Transition state, for logging.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlXfadeInfo {
+    /// 0 idle, 1 armed, 2 running.
+    pub phase: u8,
+    /// Why the last one ended: 0 none, 1 end, 2 input, 3 view, 4 power, 5 blit
+    /// failed, 6 prepare failed, 7 toggled off, 8 newer art.
+    pub last_reason: u8,
+    /// Frames stepped by the current or last transition.
+    pub frames: u16,
+    /// Time into the current or last transition.
+    pub elapsed_us: u32,
+    pub p_q15: u16,
+    pub dxo: u8,
+    /// Slot holding the displayed cover, 0xFF none.
+    pub cur_slot: u8,
+}
+
+/// Writes the transition state to `out`.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_info(ui: *const PlUi, out: *mut PlXfadeInfo) {
+    // SAFETY: caller contract.
+    let (Some(ui), false) = (unsafe { ui.as_ref() }, out.is_null()) else { return };
+    let i = ui.app.xfade_info();
+    let info = PlXfadeInfo {
+        phase: i.phase,
+        last_reason: i.last_reason as u8,
+        frames: i.frames,
+        elapsed_us: i.elapsed_us,
+        p_q15: i.p_q15,
+        dxo: i.dxo,
+        cur_slot: i.cur_slot.unwrap_or(0xFF),
+    };
+    // SAFETY: caller contract.
+    unsafe { out.write(info) };
+}
+
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the Debug
+/// "Cover transition" toggle.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_set_xfade(ui: *mut PlUi, on: bool) {
+    // SAFETY: caller contract.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.set_debug_xfade(on);
+    }
+}
+
+/// Debug builds only: rows of the last transition's end frame, which must equal
+/// [`pl_ui_compose_rows666`] of the frame that followed it.
+///
+/// # Safety
+///
+/// As [`pl_ui_xfade_rows666`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_debug_final_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_rows666_xfade_final(u32::from(y0), u32::from(rows), out)
 }
 
 /// What core 1 needs to compose the frame just rendered (bead `pico-link-naq0`,
@@ -9895,6 +10091,170 @@ mod tests {
             let out = render_out(ui);
             assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
             assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Streams a 240x240 RGB565 image of `value` into `buf` as transfer `xfer`
+    /// and commits it.
+    unsafe fn np_commit_cover(ui: *mut PlUi, buf: &mut [u8], xfer: u8, value: u16) {
+        unsafe {
+            let mut begin = np_fx("put-art-begin.bin");
+            begin[8] = xfer;
+            begin[10..12].copy_from_slice(&240u16.to_le_bytes());
+            begin[12..14].copy_from_slice(&240u16.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, begin.as_ptr(), begin.len(), &mut act), 0);
+            let chunk: Vec<u8> = value.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..buf.len().div_ceil(2048) {
+                let n = (buf.len() - i * 2048).min(2048);
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), n, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            let mut end = np_fx("put-art-end.bin");
+            end[4] = xfer;
+            assert_eq!(pl_ui_np_put(ui, end.as_ptr(), end.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, u16::from(xfer), buf.as_ptr(), buf.len(), PL_ART_FORMAT_RGB565));
+        }
+    }
+
+    fn xfade_region() -> &'static mut [u8] {
+        let words = vec![0u32; 6 * 240 * 240 / 4].leak();
+        // SAFETY: u32 to u8 is always valid.
+        unsafe { words.align_to_mut::<u8>().1 }
+    }
+
+    unsafe fn xfade_info(ui: *const PlUi) -> PlXfadeInfo {
+        let mut info = PlXfadeInfo { phase: 9, last_reason: 9, frames: 9, elapsed_us: 9, p_q15: 9, dxo: 9, cur_slot: 9 };
+        unsafe { pl_ui_xfade_info(ui, &mut info) };
+        info
+    }
+
+    /// A 240x240 Cover view with the toggle On and its first cover prepared.
+    unsafe fn ui_in_cover(art: &mut [u8]) -> *mut PlUi {
+        let ui = new_ui_240();
+        unsafe {
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            let region = xfade_region();
+            assert!(!pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len() - 1), "too small");
+            assert!(pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len()));
+            pl_ui_debug_set_xfade(ui, true);
+            tick_in_view(ui, 1);
+            render_out(ui);
+            np_commit_cover(ui, art, 9, 0xF800);
+            tick_in_view(ui, 2);
+            let out = render_out(ui);
+            assert_eq!(out.flags & (PL_RENDER_FLAG_XFADE_START | PL_RENDER_FLAG_XFADE_PREP), PL_RENDER_FLAG_XFADE_PREP);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(!pl_ui_xfade_step(ui, 2 * SEC));
+        }
+        ui
+    }
+
+    #[test]
+    fn xfade_flags_follow_the_armed_state_and_frames_run_to_the_end() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            tick_in_view(ui, 3);
+            let out = render_out(ui);
+            assert_eq!(out.flags & (PL_RENDER_FLAG_XFADE_START | PL_RENDER_FLAG_XFADE_PREP), PL_RENDER_FLAG_XFADE_START);
+            assert!(pl_ui_xfade_prepare(ui));
+            let mut strip = vec![0u8; 8 * 240 * 3];
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), 0, "no frame before a step");
+            assert!(pl_ui_xfade_step(ui, 3 * SEC));
+            assert!(pl_ui_xfade_due(ui));
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
+            assert_eq!(pl_ui_xfade_rows666(ui, 236, 8, strip.as_mut_ptr(), strip.len()), 0, "off the panel");
+            assert!(pl_ui_xfade_step(ui, 3 * SEC + 250_000));
+            let i = xfade_info(ui);
+            assert_eq!((i.phase, i.frames, i.elapsed_us, i.dxo), (2, 2, 250_000, 26));
+            assert!(!pl_ui_xfade_step(ui, 3 * SEC + 500_000));
+            assert!(pl_ui_dirty(ui));
+            let i = xfade_info(ui);
+            assert_eq!((i.phase, i.last_reason, i.cur_slot), (0, 1, 1));
+            render_out(ui);
+            let mut normal = vec![0u8; 8 * 240 * 3];
+            assert_eq!(pl_ui_compose_rows666(ui, 0, 8, normal.as_mut_ptr(), normal.len()), normal.len());
+            assert_eq!(pl_ui_xfade_debug_final_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
+            assert_eq!(strip, normal);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Through the real idle tier (no forced view): the Cover view is lit at
+    /// `Dim`, and a transition must run there.
+    #[test]
+    fn xfade_runs_in_the_real_idle_view_which_is_lit_at_dim() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            (*ui).app.set_idle_view(false);
+            // Lease touches are stamped with the last tick's clock.
+            pl_ui_tick(ui, 3 * SEC);
+            pl_ui_np_touch(ui);
+            run_until(ui, 3, 80);
+            assert!((*ui).idle.in_view() && (*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "lit at the dim level");
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            render_out(ui);
+            pl_ui_xfade_prepare(ui);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 80 * SEC);
+            assert_eq!(render_out(ui).flags & PL_RENDER_FLAG_XFADE_START, PL_RENDER_FLAG_XFADE_START);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(pl_ui_xfade_step(ui, 80 * SEC), "Dim is not Off");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn xfade_step_cancels_when_the_display_is_off() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            tick_in_view(ui, 3);
+            render_out(ui);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(pl_ui_xfade_step(ui, 3 * SEC));
+            // Ask for the backlight off, leaving the transition as it was.
+            (*ui).idle = IdlePolicy::new(Some(core::time::Duration::from_secs(1)), None);
+            for t in [10, 20] {
+                (*ui).idle.tick(pico_link_core::platform::Instant::from_micros(t * SEC), false, true, true, false);
+            }
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off);
+            assert!(!pl_ui_xfade_step(ui, 3 * SEC + 1000));
+            assert_eq!((xfade_info(ui).phase, xfade_info(ui).last_reason), (0, 4));
+            pl_ui_xfade_cancel(ui);
+            assert_eq!(xfade_info(ui).last_reason, 4, "cancel with nothing running is a no-op");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn xfade_functions_are_null_safe() {
+        unsafe {
+            let null = core::ptr::null_mut::<PlUi>();
+            let mut buf = [0u8; 16];
+            assert!(!pl_ui_xfade_install(null, buf.as_mut_ptr(), 16));
+            assert!(!pl_ui_xfade_prepare(null));
+            assert!(!pl_ui_xfade_step(null, 0));
+            assert!(!pl_ui_xfade_due(null));
+            assert_eq!(pl_ui_xfade_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
+            assert_eq!(pl_ui_xfade_debug_final_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
+            pl_ui_xfade_cancel(null);
+            pl_ui_debug_set_xfade(null, true);
+            assert_eq!(xfade_info(null).phase, 9, "out untouched");
+            let ui = new_ui();
+            assert!(!pl_ui_xfade_install(ui, core::ptr::null_mut(), 0));
+            pl_ui_xfade_info(ui, core::ptr::null_mut());
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 1, core::ptr::null_mut(), 0), 0);
             pl_ui_destroy(ui);
         }
     }

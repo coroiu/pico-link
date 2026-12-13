@@ -791,6 +791,58 @@ pub(super) fn rows666_src(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'
     rows666_loop!(ground, art, src, out, w, width, y0, len)
 }
 
+/// The UI over one full panel row whose [`ART_KEY`] pixels already hold art
+/// in `out` (the cover transition's blended covers): UI pixels expanded, lift
+/// keys resolved from `ground`, art left alone. Same bytes as [`rows666`] for
+/// a Cover row whose art layer produced that art.
+pub(super) fn row666_over(ground: GroundRef<'_>, ui: &[u16], y: u32, out: &mut [u8]) {
+    const KEYS: u64 = (ART_KEY as u64) * 0x0001_0001_0001_0001;
+    // Span of lift keys (`lo > hi` = none).
+    let mut lifts = (usize::MAX, 0usize);
+    // SAFETY: any four initialised u16 are a valid u64; `align_to` only hands
+    // out the aligned middle of the slice.
+    let (head, quads, tail) = unsafe { ui.align_to::<u64>() };
+    over_span(ui, 0, head.len(), out, &mut lifts);
+    // Cover is mostly art: one compare skips four pixels.
+    let mut at = 0;
+    while let Some(skip) = quads[at..].iter().position(|&q| q != KEYS) {
+        let from = at + skip;
+        let len = quads[from..].iter().position(|&q| q == KEYS).unwrap_or(quads.len() - from);
+        at = from + len;
+        over_span(ui, head.len() + 4 * from, head.len() + 4 * at, out, &mut lifts);
+    }
+    over_span(ui, ui.len() - tail.len(), ui.len(), out, &mut lifts);
+    // Lift keys are the ground's, one run at a time: `resolve666` would also
+    // overwrite art keys inside its range.
+    let (lo, hi) = lifts;
+    let lift = |s: u16| s != ART_KEY && is_key(s);
+    let mut x = lo;
+    while x <= hi {
+        let end = ui[x..=hi].iter().position(|&s| !lift(s)).map_or(hi + 1, |n| x + n);
+        if end > x {
+            ground.resolve666(y, x as u32, end as u32, ui, out);
+        }
+        x = end + 1;
+    }
+}
+
+/// Expands the UI pixels of columns `from..to` and widens `lifts` to the lift
+/// keys among them.
+#[inline(never)]
+fn over_span(ui: &[u16], from: usize, to: usize, out: &mut [u8], lifts: &mut (usize, usize)) {
+    let (mut lo, mut hi) = *lifts;
+    for (i, (&s, o)) in ui[from..to].iter().zip(out[3 * from..3 * to].chunks_exact_mut(3)).enumerate() {
+        if s != ART_KEY {
+            expand666(s, o);
+            if is_key(s) {
+                lo = lo.min(from + i);
+                hi = from + i;
+            }
+        }
+    }
+    *lifts = (lo, hi);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
