@@ -1084,7 +1084,30 @@ uint32_t pl_bt_rejected_inbound_count(void) {
 // packet dumping) to the console via pl_log, the serialised path.
 static void pl_bt_dump_reset(void) {}
 static void pl_bt_dump_packet(uint8_t packet_type, uint8_t in, uint8_t *packet, uint16_t len) {
+#ifdef PL_HCI_SYNC_DUMP
+    // Voice-link diagnosis (p0vt): dump only the synchronous-connection HCI
+    // traffic (Setup_Synchronous_Connection cmd, Sync Connection Complete /
+    // Connection Request / Disconnection Complete events).
+    uint16_t op = 0;
+    bool want = false;
+    if (packet_type == HCI_COMMAND_DATA_PACKET && len >= 3) {
+        op = (uint16_t)(packet[0] | (packet[1] << 8));
+        want = (op == 0x0428 || op == 0x0429 || op == 0x043D);
+    } else if (packet_type == HCI_EVENT_PACKET && len >= 2) {
+        uint8_t ev = packet[0];
+        want = (ev == 0x2C || ev == 0x04 || ev == 0x05 || ev == 0x2D);
+    }
+    if (want) {
+        char b[130];
+        size_t n = 0;
+        for (uint16_t i = 0; i < len && n + 3 < sizeof(b); i++) {
+            n += (size_t)snprintf(b + n, sizeof(b) - n, "%02x", packet[i]);
+        }
+        pl_log("HCIX: %s t=%u %s\r\n", in ? "rx" : "tx", (unsigned)packet_type, b);
+    }
+#else
     (void)packet_type; (void)in; (void)packet; (void)len;
+#endif
 }
 static void pl_bt_dump_message(int log_level, const char *format, va_list argptr) {
     char buf[160];

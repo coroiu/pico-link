@@ -216,6 +216,20 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
         hci_event_disconnection_complete_get_connection_handle(packet) == s_sco) {
         sco_gone();
     }
+#if PL_BOARD_HAS_CYW43
+    // p0vt: some headsets (WH-1000XM4, CVSD) refuse every CVSD eSCO setting
+    // and only accept legacy SCO (HV3, 30 B packets, link_type 0). The
+    // cyw43439-btpatch SCO-over-HCI hooks only carry eSCO 60 B links: a legacy
+    // link comes up but moves no data (tx=0 rx=0, tx_under climbing). Drop it
+    // at once so the voice session fails fast instead of spiralling.
+    if (packet_type == HCI_EVENT_PACKET && hci_event_packet_get_type(packet) == HCI_EVENT_SYNCHRONOUS_CONNECTION_COMPLETE &&
+        hci_event_synchronous_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS &&
+        hci_event_synchronous_connection_complete_get_link_type(packet) == 0x00) {
+        hci_con_handle_t h = hci_event_synchronous_connection_complete_get_handle(packet);
+        pl_log("hfp_audio: legacy SCO link handle=0x%04x unsupported by the controller patch, dropping\r\n", h);
+        gap_disconnect(h);
+    }
+#endif
 }
 
 void pl_hfp_audio_init(void) {
