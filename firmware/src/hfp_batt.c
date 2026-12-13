@@ -5,9 +5,11 @@
 // advertise HF indicators, codec negotiation and eSCO S4 (AG features are
 // exchanged once per SLC, so audio features must be there from the start), no
 // voice recognition, in-band ring or 3-way, and never drive the GSM model.
+#include <stdio.h>
 #include <string.h>
 
 #include "btstack.h"
+#include "pico/time.h"
 #include "bt.h"
 #include "hfp_audio.h"
 #include "hfp_batt.h"
@@ -35,6 +37,8 @@ static btstack_packet_callback_registration_t s_hci_cb;
 static bool s_a2dp_up;           // A2DP signaling currently up to s_addr
 static bool s_line_has_battery;  // current AT line carried the Apple battery key
 static unsigned s_open_tries;
+static unsigned s_n_slc_ok, s_n_slc_fail, s_n_released;
+static uint8_t s_last_slc_fail;
 static btstack_timer_source_t s_retry_timer;
 static bool s_retry_armed;
 
@@ -227,18 +231,28 @@ static void hfp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             s_connecting = false;
             if (status != ERROR_CODE_SUCCESS) {
                 pl_log("hfp_batt: SLC failed status=0x%02x\r\n", status);
+                s_n_slc_fail++;
+                s_last_slc_fail = status;
                 s_no_hfp = status == SDP_SERVICE_NOT_FOUND;
+                if (!s_no_hfp && s_a2dp_up) {
+                    // Async failure (not "headset has no HFP"): retry, bounded
+                    // by the same budget as a synchronous open failure.
+                    s_open_tries++;
+                    if (pl_hfp_batt_may_retry(s_open_tries)) arm_retry();
+                }
                 break;
             }
             s_slc_handle = hfp_subevent_service_level_connection_established_get_acl_handle(packet);
             memcpy(s_addr, addr, 6);
             s_have_addr = true;
             s_no_hfp = false;
+            s_n_slc_ok++;
             pl_log("hfp_batt: SLC up handle=0x%04x\r\n", s_slc_handle);
             break;
         }
         case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_RELEASED: {
             hci_con_handle_t h = hfp_subevent_service_level_connection_released_get_acl_handle(packet);
+            s_n_released++;
             if (h == s_slc_handle && s_slc_handle != HCI_CON_HANDLE_INVALID) {
                 slc_gone("released");
             } else if (s_connecting && h == acl_handle_for(s_addr)) {
@@ -387,3 +401,51 @@ void pl_hfp_batt_on_a2dp_released(void) {
         reap_step();
     }
 }
+
+#ifdef PL_DEBUG_REMOTE
+// Lossless tap of BTstack's own HFP log lines: the console drops lines in the
+// connect burst, this ring is printed 1 Hz until the SLC is up.
+#define TAP_N 64
+#define TAP_W 60
+static char s_tap[TAP_N][TAP_W];
+static uint32_t s_tap_ms[TAP_N];
+static unsigned s_tap_head, s_tap_printed;
+void pl_hfp_batt_tap(const char *msg) {
+    if (strstr(msg, "hfp.c") == NULL && strstr(msg, "hfp_ag.c") == NULL) return;
+    const char *p = strstr(msg, ": ");
+    p = p != NULL ? p + 2 : msg;
+    unsigned idx = s_tap_head++ % TAP_N;
+    unsigned o = 0;
+    const hfp_connection_t *c = s_have_addr ? get_hfp_connection_context_for_bd_addr(s_addr, HFP_ROLE_AG) : NULL;
+    if (c != NULL) {
+        o = (unsigned)snprintf(s_tap[idx], 18, "[%d,%d,%d,%d,%d]", (int)c->state, (int)c->command, (int)c->ok_pending,
+                               (int)c->send_error, (int)c->codecs_state);
+        if (o > 17u) o = 17u;
+    }
+    for (unsigned q = 0; p[q] != 0 && o < TAP_W - 1; q++, o++) s_tap[idx][o] = (p[q] == '\r' || p[q] == '\n') ? '|' : p[q];
+    s_tap[idx][o] = 0;
+    s_tap_ms[idx] = (uint32_t)(time_us_64() / 1000u);
+}
+static void tap_dump(void) {
+    // 16-entry window advancing 10 per call (6 overlap): the console drops
+    // lines in the burst, the overlap lets a later pass repeat them.
+    unsigned from = s_tap_printed;
+    if (s_tap_head - from > TAP_N) from = s_tap_head - TAP_N;
+    unsigned to = s_tap_head < from + 16u ? s_tap_head : from + 16u;
+    for (unsigned k = from; k < to; k++) {
+        pl_log("hfp_tap: %u %lu %s\r\n", k, (unsigned long)s_tap_ms[k % TAP_N], s_tap[k % TAP_N]);
+    }
+    if (to - from >= 16u) s_tap_printed = from + 10u;
+}
+// 1 Hz diagnostic (called from the voice state line): one-off logs are lost in
+// the console flood, this survives. Shows where the AG state machine sits.
+void pl_hfp_batt_debug_line(void) {
+    const hfp_connection_t *c = s_have_addr ? get_hfp_connection_context_for_bd_addr(s_addr, HFP_ROLE_AG) : NULL;
+    pl_log("hfp_batt: dbg a2dp=%d slc=0x%04x conn=%d nohfp=%d tries=%u reap=%d/%d ok=%u fail=%u(0x%02x) rel=%u ctx=%d st=%d cmd=%d cid=0x%x feat=0x%x\r\n",
+           (int)s_a2dp_up, (unsigned)s_slc_handle, (int)s_connecting, (int)s_no_hfp, s_open_tries, (int)s_reap_pending,
+           (int)s_reap_issued, s_n_slc_ok, s_n_slc_fail, (unsigned)s_last_slc_fail, s_n_released, c != NULL,
+           c != NULL ? (int)c->state : -1, c != NULL ? (int)c->command : -1, c != NULL ? (unsigned)c->rfcomm_cid : 0u,
+           c != NULL ? (unsigned)c->remote_supported_features : 0u);
+    if (s_a2dp_up && s_slc_handle == HCI_CON_HANDLE_INVALID) tap_dump();
+}
+#endif

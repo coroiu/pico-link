@@ -717,4 +717,43 @@ elif STOCK9 in src9:
     print(f"APPLIED: 09-tinyusb-rp2040-ep0-no-endpoint-control -> {f9}")
 else:
     sys.exit("FAIL: patch 09 anchor not found in rp2040_usb.c (neither stock nor patched).")
+
+# --- 10: HFP AG run-loop re-entrancy guard (bead pico-link-f8f8) -------------
+# hfp_ag_run_for_context() sends a response (hfp_ag_send_ok -> rfcomm_send)
+# and only afterwards clears hfp_connection->command / advances ->state.
+# On this stack the send re-enters hfp_ag_run_for_context() synchronously
+# (measured: state stays at W4_NOTIFY_ON_CODECS for the whole burst), so ONE
+# AT+BAC was answered with FIVE "OK"s. A headset that treats each OK as the
+# reply to its next command (Sony WH-1000XM4) consumed the extras as replies
+# to CIND=?/CIND?/CMER/..., raced ahead, and the AG state machine never saw
+# those commands -- the SLC never came up and no voice was offered. The
+# nested call is skipped; the outer call has just sent, so it re-requests
+# RFCOMM can-send-now itself and the next step runs from the event loop.
+f10 = sdk / "lib/btstack/src/classic/hfp_ag.c"
+if not f10.exists():
+    sys.exit(f"FAIL: not found: {f10}\nIs PICO_SDK_PATH correct? (got {sdk})")
+src10 = f10.read_text()
+STOCK10 = "static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){\n\n\tbtstack_assert(hfp_connection != NULL);"
+MARK10 = "pl_hfp_ag_run_active"
+PATCHED10 = """// pico-link (bead pico-link-f8f8): re-entrancy guard, see
+// firmware/sdk-patches/README.md (patch 10).
+static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection);
+static const hfp_connection_t * pl_hfp_ag_run_active;
+static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){
+    if (pl_hfp_ag_run_active == hfp_connection) return;
+    pl_hfp_ag_run_active = hfp_connection;
+    hfp_ag_run_for_context_impl(hfp_connection);
+    pl_hfp_ag_run_active = NULL;
+}
+
+static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection){
+
+\tbtstack_assert(hfp_connection != NULL);"""
+if MARK10 in src10:
+    print("ok: 10-btstack-hfp-ag-run-reentrancy already applied")
+elif STOCK10 in src10:
+    f10.write_text(src10.replace(STOCK10, PATCHED10, 1))
+    print(f"APPLIED: 10-btstack-hfp-ag-run-reentrancy -> {f10}")
+else:
+    sys.exit("FAIL: patch 10 anchor not found in hfp_ag.c (neither stock nor patched).")
 PY

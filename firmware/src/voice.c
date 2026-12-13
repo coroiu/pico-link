@@ -478,6 +478,7 @@ static void tick(btstack_timer_source_t *ts) {
             last_us = now;
             pl_log("voice: st want=%d phase=%d link=%d err=%d avail=%d hfp=%d\r\n", (int)s_want, (int)s_phase,
                    (int)s_link_up, (int)s_error, (int)pl_hfp_audio_available(), (int)pl_hfp_audio_state());
+            pl_hfp_batt_debug_line();
         }
     }
 #endif

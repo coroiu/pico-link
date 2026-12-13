@@ -29,6 +29,7 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#include "hfp_batt.h"
 #include "bt_transport.h"
 #include "board.h"
 #include "bt_ctrl_watch_logic.h"
@@ -1089,6 +1090,9 @@ static void pl_bt_dump_message(int log_level, const char *format, va_list argptr
     char buf[160];
     (void)log_level;
     vsnprintf(buf, sizeof(buf), format, argptr);
+#ifdef PL_DEBUG_REMOTE
+    pl_hfp_batt_tap(buf);
+#endif
     pl_log("BTSTACK: %s\r\n", buf);
 }
 static const hci_dump_t s_pl_bt_dump = {

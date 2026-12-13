@@ -377,3 +377,27 @@ continuing is genuinely recoverable. Here it is not.
 If this ever fires, the right change is a BREADCRUMB -- record `status ^ handled`
 to the watchdog scratch registers before dying -- not a counter. Do not silence
 it.
+
+## 10-btstack-hfp-ag-run-reentrancy.patch
+
+`lib/btstack/src/classic/hfp_ag.c`, `hfp_ag_run_for_context()`. Measured on the
+Pimoroni board with a Sony WH-1000XM4 (bead pico-link-f8f8): the AG answered ONE
+`AT+BAC=1,2` with FIVE `OK`s. The function sends the response (`hfp_ag_send_ok`
+-> `rfcomm_send`) and only afterwards clears `hfp_connection->command` and
+advances `->state`; the send re-enters `hfp_ag_run_for_context()` synchronously
+(a tap on BTstack's own HFP log showed `state` still W4_NOTIFY_ON_CODECS and
+`command` still BAC on all five sends), and each nested call sends another OK.
+
+The XM4 treats every OK as the reply to its next queued command, so it raced
+ahead through `CIND=?`, `CIND?`, `CMER`, `NREC`, `CLIP`, `XAPL`, `VGS` while the
+AG, whose single `command` slot was overwritten by each, never sent the
+indicator lists. The AG stuck in W4_RETRIEVE_INDICATORS, the SLC never came up,
+`pl_hfp_audio_available()` stayed false and the device showed no voice/mic
+support. (The XM3 tolerates the extra OKs.)
+
+The patch skips a nested call for the same connection. The outer call has just
+sent, so it clears `command` and re-requests RFCOMM can-send-now itself and the
+next step runs from the event loop. Enforced by CMake (marker
+`pl_hfp_ag_run_active`).
+
+Bead: pico-link-f8f8.

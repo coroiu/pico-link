@@ -24,6 +24,10 @@ void pl_hfp_batt_on_a2dp_released(void);
 // ACL handle of the established SLC, or HCI_CON_HANDLE_INVALID (0xffff).
 // For hfp_audio.c.
 uint16_t pl_hfp_batt_slc_handle(void);
+#ifdef PL_DEBUG_REMOTE
+void pl_hfp_batt_debug_line(void);
+void pl_hfp_batt_tap(const char *msg);
+#endif
 // The connected headset turned out to have no HFP service (SDP).
 bool pl_hfp_batt_headset_lacks_hfp(void);
 #endif

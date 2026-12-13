@@ -184,6 +184,25 @@ if(_pl_patch7_pos EQUAL -1)
         "See firmware/sdk-patches/README.md (patch 07).")
 endif()
 message(STATUS "pico-link: vendored SDK patch 07 (audio_device.c ISO-IN ISR re-arm) is applied")
+
+# Bead pico-link-f8f8: patch 10 (hfp_ag.c) -- HFP AG run-loop re-entrancy
+# guard. Without it a headset that pipelines AT commands (Sony WH-1000XM4)
+# never completes the HFP service-level connection, so no voice is offered.
+set(_pl_hfp_ag_c "${PICO_SDK_PATH}/lib/btstack/src/classic/hfp_ag.c")
+if(NOT EXISTS "${_pl_hfp_ag_c}")
+    message(FATAL_ERROR "Cannot find ${_pl_hfp_ag_c} -- is PICO_SDK_PATH right?")
+endif()
+file(READ "${_pl_hfp_ag_c}" _pl_hfp_ag_c_src)
+string(FIND "${_pl_hfp_ag_c_src}" "pl_hfp_ag_run_active" _pl_patch10_pos)
+if(_pl_patch10_pos EQUAL -1)
+    message(FATAL_ERROR
+        "pico-sdk is MISSING a vendored patch (marker pl_hfp_ag_run_active in hfp_ag.c).\n"
+        "  Run:  tools/apply-sdk-patches.sh\n"
+        "Without it the HFP AG answers one AT command with several OKs and the\n"
+        "WH-1000XM4 never completes the HFP service-level connection.\n"
+        "See firmware/sdk-patches/README.md (patch 10).")
+endif()
+message(STATUS "pico-link: vendored SDK patch 10 (hfp_ag.c run-loop re-entrancy guard) is applied")
 # ---------------------------------------------------------------------------
 
 # --- Board capabilities ------------------------------------------------------
