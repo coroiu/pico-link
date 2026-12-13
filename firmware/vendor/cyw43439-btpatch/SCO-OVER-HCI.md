@@ -110,6 +110,9 @@ if (cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT)
 `poll` acts only after a successful apply in this boot; it returns `RECOVER_FAILED` (see `cyw43439_bt_sco_last_error()`) and
 retries on the next call if the re-apply failed. It cannot restore anything *else* a reset wiped (e.g. Infineon's own RAM patch
 if the whole firmware was lost; if the core came back unpatched by the vendor too, `probe` reports `UNSUPPORTED_FIRMWARE`).
+`poll` debounces: when the hooks look gone it re-reads once before declaring a reset, so a transient bad read (e.g. during SCO teardown) is
+counted in `glitches_filtered` instead of triggering a re-apply. For the last real recovery `read_diag` also gives `last_reset_hooks_seen`,
+`last_reset_tx_active_before` (nonzero = playback was running) and `last_reset_polls_ok_before`, so a consumer can log what the loss looked like.
 `cyw43439_bt_sco_hci_read_diag_cyw43()` returns `hooks_mask` (which of the six hooks + bit 7 pool fix are installed),
 `resets_recovered`, and the flight-recorder words (0 unless the experimental stubs are in use, see below). After a reset the
 mask is 0: the whole core restarts, hooks do not fail one at a time, so the library cannot tell you *which hook* was running.
@@ -175,7 +178,28 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   hook-side memory/state fault is the leading suspect, but a link-quality or peer cause is not excluded.
   (4) Which hook was executing is not recorded; the experimental flight-recorder stubs below were written to answer that
   and are unvalidated.
-* Underruns: 0 to ~40 per 20 s run (a start-up transient while the playback ring first fills), 0 overflows.
+* **`tx_underrun` at SCO start is expected.** The controller starts consuming the playback ring on the first 7.5 ms interval
+  after the link is up, before the host's first SCO packet has arrived, so each SCO start typically adds about 1 (more for a
+  slow first `SCO_CAN_SEND_NOW` round trip; 0 to ~40 per 20 s run was seen early on). It never grows in steady state. The patch
+  does not tune it: it is host-side. To reduce it, queue the first packets as soon as the SCO connection completes instead of
+  waiting for the first can-send event, and keep the host pump ahead (the ring unit is 60 B; ~2 packets of lead is enough). Judge
+  audio health by whether the counter *keeps rising* during a call, not by its absolute value.
+
+## Why this is not a `.hcd` rampatch
+
+Other Broadcom/Infineon rampatches are `.hcd` files: HCI vendor commands (`Write_RAM` 0xFC4C, then `Launch_RAM` 0xFC4E) that the host
+sends during controller bring-up. That route is not available here:
+
+* **pico-sdk has no hook for it.** On the CYW43439 the SDK downloads the BT firmware over the SDIO backplane
+  (`cybt_fw_download()`), not over HCI, and its BTstack chipset driver leaves `init`/`next_command` empty, so there is no
+  init-script stage to plug a patch into.
+* **The running firmware rejects the commands.** Tested on hardware after bring-up: `Write_RAM` and `Read_RAM` (0xFC4D) return
+  status 0x12 (invalid parameters) for every address (patch RAM, SRAM, 0) and length tried, and `Launch_RAM` returns 0x0C
+  (command disallowed). The opcodes are recognised but refused, which looks like the minidriver-only (download-mode)
+  command set. That is an inference; it was not tested during the firmware download itself, which the SDK does not expose.
+
+So this library patches over the backplane, after the BT core is running (hence the ordering contract above), and the patch is
+re-applied after a controller reset.
 
 ## Porting to another firmware build
 

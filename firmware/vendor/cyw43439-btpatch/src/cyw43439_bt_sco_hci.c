@@ -109,7 +109,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32
 
 int cyw43439_bt_sco_fix_state(cyw43439_bt_read32_fn read32, void *ctx);
 
-static uint32_t s_notready_logged;
+static uint32_t s_notready_logged, s_prev_tx_active, s_prev_polls_ok, s_glitches_filtered, s_det_mask, s_det_polls_ok, s_det_tx_active;
 static bool s_armed;                 /* a full apply succeeded this boot: poll() may recover */
 static uint32_t s_resets;
 static cyw43439_sco_fix_result_t s_last_err;
@@ -166,7 +166,24 @@ cyw43439_sco_poll_t cyw43439_bt_sco_poll(cyw43439_bt_read32_fn read32, cyw43439_
     if (!s_armed) return CYW43439_SCO_POLL_NONE;
     if (!cyw43439_bt_sco_core_ready(read32, ctx)) { if (s_notready_logged++ == 0) cyw43439_bt_sco_logv("poll: core not ready"); return CYW43439_SCO_POLL_NOT_READY; }
     s_notready_logged = 0;
-    if (hooks_enabled(read32, ctx)) return CYW43439_SCO_POLL_NONE;
+    if (hooks_enabled(read32, ctx)) {                            /* healthy: remember the state just before a possible loss */
+        s_prev_tx_active = read32(ctx, SCRATCH + 0x20u);
+        s_prev_polls_ok++;
+        return CYW43439_SCO_POLL_NONE;
+    }
+    /* Debounce: a single failed read (transient backplane glitch, mid-teardown read) must not trigger a re-apply. Look again;
+     * a real reset is persistent (patchram stays wiped), a glitch is not. */
+    if (hooks_enabled(read32, ctx)) { s_glitches_filtered++; return CYW43439_SCO_POLL_NONE; }
+    {   /* record what we saw at the moment of detection (consumer-visible via read_diag) */
+        uint32_t m = 0;
+        for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {
+            const sco_hci_patch_t *p = &sco_hci_patches[i];
+            if ((read32(ctx, PR_ENABLE + 4u * (p->slot / 32u)) & (1u << (p->slot % 32u))) && read32(ctx, PR_VALUE + 4u * p->slot) == p->hook_word) m |= 1u << i;
+        }
+        s_det_mask = m;
+        s_det_polls_ok = s_prev_polls_ok; s_prev_polls_ok = 0;
+        s_det_tx_active = s_prev_tx_active;
+    }
     cyw43439_sco_fix_result_t r = cyw43439_bt_sco_apply_all(read32, write32, ctx, size);   /* a reset wiped patchram: full apply */
     if (r != CYW43439_SCO_FIX_OK) { cyw43439_bt_sco_logv(r == CYW43439_SCO_FIX_ERR_NOT_READY ? "reset detected: core not ready, retrying" : "reset detected: recover failed"); s_armed = true; return CYW43439_SCO_POLL_RECOVER_FAILED; }   /* stay armed: retry next poll */
     cyw43439_bt_sco_hci_clear_stats(write32, ctx);
@@ -191,6 +208,10 @@ void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw4
     d->flight_tx_stage = read32(ctx, SCRATCH + 0x34u);
     d->flight_prod_heartbeat = read32(ctx, SCRATCH + 0x3Cu);
     d->resets_recovered = s_resets;
+    d->glitches_filtered = s_glitches_filtered;
+    d->last_reset_hooks_seen = s_det_mask;
+    d->last_reset_tx_active_before = s_det_tx_active;
+    d->last_reset_polls_ok_before = s_det_polls_ok;
 }
 
 cyw43439_sco_state_t cyw43439_bt_sco_debug_force_reset(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {

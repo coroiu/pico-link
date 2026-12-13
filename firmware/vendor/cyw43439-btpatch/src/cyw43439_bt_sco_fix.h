@@ -47,8 +47,8 @@ extern "C" {
 /* Library version. Runtime getter: cyw43439_btpatch_version(). */
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
-#define CYW43439_BTPATCH_VERSION_PATCH 4
-#define CYW43439_BTPATCH_VERSION       "0.3.4"
+#define CYW43439_BTPATCH_VERSION_PATCH 5
+#define CYW43439_BTPATCH_VERSION       "0.3.5"
 const char *cyw43439_btpatch_version(void);
 
 /*
@@ -235,6 +235,12 @@ typedef struct {
     uint32_t hooks_mask;
     uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
     uint32_t resets_recovered;   /* same as cyw43439_bt_sco_reset_count() */
+    /* Recovery record, to tell a real crash from a false positive. poll() re-reads once before declaring a reset, so a single
+     * transient bad read is filtered (counted in glitches_filtered) and never re-applies. For the last REAL recovery: */
+    uint32_t glitches_filtered;           /* transient bad reads that cleared on the immediate re-read */
+    uint32_t last_reset_hooks_seen;       /* hooks_mask observed at detection (0 = whole patch gone = core restart; partial = odd) */
+    uint32_t last_reset_tx_active_before; /* controller's TX-active flag at the last healthy poll before the loss (nonzero = SCO playback was running) */
+    uint32_t last_reset_polls_ok_before;  /* consecutive healthy polls before the loss (how long it was stable) */
 } cyw43439_sco_hci_diag_t;
 void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_diag_t *d);
 void cyw43439_bt_sco_hci_read_diag_cyw43(void *cyw43_ll, cyw43439_sco_hci_diag_t *d);

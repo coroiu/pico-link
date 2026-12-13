@@ -161,6 +161,18 @@ void pl_bt_transport_on_hci_working(void) {
 static const char *s_forced_probe;
 static uint32_t s_forced_hooks;
 #endif
+// One compact line: the library's recovery record (real crash vs false positive).
+static void log_recovery_record(const char *tag) {
+    cyw43439_sco_hci_diag_t r;
+    CYW43_THREAD_ENTER
+    cyw43439_bt_sco_hci_read_diag_cyw43(&cyw43_state.cyw43_ll, &r);
+    CYW43_THREAD_EXIT
+    pl_log("BT: sco %s rec hooks_seen=0x%02lx tx_before=%lu ok_before=%lu glitch=%lu resets=%lu\r\n", tag,
+           (unsigned long)r.last_reset_hooks_seen, (unsigned long)r.last_reset_tx_active_before,
+           (unsigned long)r.last_reset_polls_ok_before, (unsigned long)r.glitches_filtered,
+           (unsigned long)r.resets_recovered);
+}
+
 bool pl_bt_transport_voice_poll(void) {
     static uint64_t last_us;
     uint64_t now = time_us_64();
@@ -173,6 +185,7 @@ bool pl_bt_transport_voice_poll(void) {
     if (p == CYW43439_SCO_POLL_RESET_RECOVERED) {
         pl_log("BT: cyw43 SCO controller reset, hooks re-applied (resets=%lu)\r\n",
                (unsigned long)cyw43439_bt_sco_reset_count());
+        log_recovery_record("recovered");
 #ifdef PL_DEBUG_REMOTE
         if (s_forced_probe) {
             cyw43439_sco_hci_diag_t d2;
@@ -192,6 +205,7 @@ bool pl_bt_transport_voice_poll(void) {
         cyw43439_sco_fix_result_t e = cyw43439_bt_sco_last_error();
         pl_log("BT: cyw43 SCO controller reset, re-apply FAILED result=%d (%s)\r\n", (int)e,
                cyw43439_sco_fix_result_str(e));
+        log_recovery_record("FAILED");
         return true;
     }
 #ifdef PL_DEBUG_REMOTE
@@ -209,8 +223,8 @@ bool pl_bt_transport_voice_poll(void) {
         } else {
             pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu hooks=0x%02lx %s\r\n",
                    (unsigned long)st.tx_overflow, (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped,
-                   (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.hooks_mask,
-                   dg.hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL ? "hooks OK" : "hooks MISMATCH");
+                   (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.glitches_filtered,
+                   (unsigned long)dg.hooks_mask, dg.hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL ? "hooks OK" : "hooks MISMATCH");
         }
     }
 #endif
