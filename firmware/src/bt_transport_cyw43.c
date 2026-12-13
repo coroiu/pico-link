@@ -221,7 +221,7 @@ bool pl_bt_transport_voice_poll(void) {
         if (!st.valid || !dg.valid) {
             pl_log("voice: hci invalid (BT core not up) resets=%lu\r\n", (unsigned long)dg.resets_recovered);
         } else {
-            pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu hooks=0x%02lx %s\r\n",
+            pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu glitch=%lu hooks=0x%02lx %s\r\n",
                    (unsigned long)st.tx_overflow, (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped,
                    (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.glitches_filtered,
                    (unsigned long)dg.hooks_mask, dg.hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL ? "hooks OK" : "hooks MISMATCH");
