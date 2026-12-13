@@ -86,6 +86,30 @@ cyw43439_bt_sco_hci_clear_stats_cyw43(&cyw43_state.cyw43_ll);
 cyw43439_bt_sco_hci_is_active_cyw43(&cyw43_state.cyw43_ll);        // cheap liveness only
 ```
 
+**Ordering contract.** Apply only after the BT firmware is loaded and running (BTstack `HCI_STATE_WORKING`) and before the
+first SCO/eSCO link; call from the cyw43 async context (`CYW43_THREAD_ENTER/EXIT`, or a callback already on it) - the
+`*_cyw43` wrappers take no lock themselves; re-apply after any BT-core reset or firmware reload; re-applying while live
+returns OK. An unknown firmware build returns `ERR_SIGNATURE` and writes nothing. Use `cyw43439_sco_fix_result_str(r)` for
+log text and the read-only `cyw43439_bt_sco_probe_cyw43()` to tell *unsupported firmware* / *not applied* / *applied* /
+*partial* / *slot busy* apart (`cyw43439_sco_state_str()`). `CYW43439_BTPATCH_VERSION` / `cyw43439_btpatch_version()` give
+the library version.
+
+**One-call recovery.**
+
+```c
+cyw43439_bt_sco_set_reset_callback(on_reset, NULL);              // optional
+// ~1 Hz, in the cyw43 context, while a SCO link is up:
+if (cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT) == CYW43439_SCO_POLL_RESET_RECOVERED)
+    /* patch re-applied, stats cleared; the controller lost the HCI link state, so drop and redo SCO */;
+```
+
+`poll` acts only after a successful apply in this boot; it returns `RECOVER_FAILED` (see `cyw43439_bt_sco_last_error()`) and
+retries on the next call if the re-apply failed. It cannot restore anything *else* a reset wiped (e.g. Infineon's own RAM patch
+if the whole firmware was lost; if the core came back unpatched by the vendor too, `probe` reports `UNSUPPORTED_FIRMWARE`).
+`cyw43439_bt_sco_hci_read_diag_cyw43()` returns `hooks_mask` (which of the six hooks + bit 7 pool fix are installed),
+`resets_recovered`, and the flight-recorder words (0 unless the experimental stubs are in use, see below). After a reset the
+mask is 0: the whole core restarts, hooks do not fail one at a time, so the library cannot tell you *which hook* was running.
+
 A silent controller reset (see the open issue below) shows up as `active == false` (or, equivalently, the
 patchram enable bitmap at `0x310204` reading 0). The vendor stack does not report it to the host, so poll
 `active` about once a second while a SCO link is up, and recover with: `hci reset` / re-init, then
@@ -120,7 +144,8 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
 
 * **One SCO link, channel 0.** The fill gate reads channel 0's TX ring; a second simultaneous SCO link
   is untested.
-* **Peers.** Only the WH-1000XM3 was exercised end to end. A WF-1000XM4 pipelines its HFP AT commands,
+* **Peers.** Only the WH-1000XM3 was exercised end to end (CVSD and transparent mSBC, single link). No second
+  headset has been tested, nor mSBC-to-CVSD fallback negotiation. A WF-1000XM4 pipelines its HFP AT commands,
   which BTstack's AG state machine does not handle (it repeats `OK` after `AT+BAC`); that is a BTstack
   issue, independent of this patch, and the SLC never completed in the test.
 * **Mic cleanliness by ear** was not assessed.
@@ -139,6 +164,13 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   `HCI_EVENT_SCO_CAN_SEND_NOW` / no inbound SCO for >1 s while the link is "up") and re-run
   `cyw43439_bt_sco_apply_all_cyw43()` plus a reconnect. Earlier harness runs also showed the controller
   stopping after the USB console driving a run was closed; that was not reproduced in the runs above.
+  What is known: (1) the symptom is a silent whole-core restart (patchram wiped, handle table back to its idle value,
+  counters frozen); the vendor firmware gives the host no event. (2) It did not recur in 8 later runs (3 CVSD, 5 mSBC) with
+  the shipped hooks. (3) One *reproducible* trigger was found and fixed during development and is not in any release: handing
+  the ROM a frame consumer whose queue was never initialised makes the core reset at once, with the same signature. So a
+  hook-side memory/state fault is the leading suspect, but a link-quality or peer cause is not excluded.
+  (4) Which hook was executing is not recorded; the experimental flight-recorder stubs below were written to answer that
+  and are unvalidated.
 * Underruns: 0 to ~40 per 20 s run (a start-up transient while the playback ring first fills), 0 overflows.
 
 ## Porting to another firmware build
@@ -165,7 +197,10 @@ installs a counter stub per function; compare which fire). Then put the new addr
 `tools/patch/flight/*.flight.S` are copies of the `tx` and `prod` stubs with stage markers (patch RAM `0xD6C30` prod stage,
 `0xD6C34` tx stage, `0xD6C3C` prod heartbeat) intended to show where a hook was when the controller reset itself. They are
 **not** used by the library and have **not** been run over the air; use them to chase the open reset issue (swap them in for
-`sco_tx.S`/`sco_rx_prod.S`, regenerate, then read the three words after a reset if patch RAM survives it).
+`sco_tx.S`/`sco_rx_prod.S`, regenerate, then read the three words after a reset if patch RAM survives it - unknown; if the
+core restart clears patch RAM they will read 0 and the recorder is useless for the reset case, in which case poll
+`cyw43439_bt_sco_hci_read_diag_cyw43()` *while the link is up* and keep the last non-zero reading). Treat them as
+experimental until someone has run them over the air.
 
 ## Regenerating the stubs
 

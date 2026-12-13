@@ -116,3 +116,22 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
     }
     return CYW43439_SCO_FIX_OK;
 }
+
+const char *cyw43439_btpatch_version(void) { return CYW43439_BTPATCH_VERSION; }
+
+const char *cyw43439_sco_fix_result_str(cyw43439_sco_fix_result_t r) {
+    switch (r) {
+        case CYW43439_SCO_FIX_OK:            return "ok";
+        case CYW43439_SCO_FIX_ERR_SIGNATURE: return "unsupported firmware (hook-site signature mismatch, nothing written)";
+        case CYW43439_SCO_FIX_ERR_SLOT_BUSY: return "patchram slot in use by another patch (nothing written)";
+        case CYW43439_SCO_FIX_ERR_VERIFY:    return "readback mismatch after install (patch may be partial)";
+        default:                             return "unknown error";
+    }
+}
+
+/* Read-only: 1 = pool fix installed (ours), 0 = free + original signature, -1 = unsupported firmware, -2 = slot busy. */
+int cyw43439_bt_sco_fix_state(cyw43439_bt_read32_fn read32, void *ctx) {
+    if (read32(ctx, BITMAP_ADDR) & (1u << BITMAP_BIT))
+        return (read32(ctx, TARGET_ADDR) == TARGET_WORD && read32(ctx, VALUE_ADDR) == PATCH_VALUE) ? 1 : -2;
+    return read32(ctx, HOOK_SITE_ADDR) == HOOK_SITE_EXPECT ? 0 : -1;
+}

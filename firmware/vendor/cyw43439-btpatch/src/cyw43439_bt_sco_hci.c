@@ -93,8 +93,79 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32
     return CYW43439_SCO_FIX_OK;
 }
 
+int cyw43439_bt_sco_fix_state(cyw43439_bt_read32_fn read32, void *ctx);
+
+static bool s_armed;                 /* a full apply succeeded this boot: poll() may recover */
+static uint32_t s_resets;
+static cyw43439_sco_fix_result_t s_last_err;
+static cyw43439_sco_reset_cb s_cb;
+static void *s_cb_user;
+
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx,
                                                     cyw43439_sco_pool_size_t size) {
     cyw43439_sco_fix_result_t r = cyw43439_bt_sco_fix_apply(read32, write32, ctx, size);
-    return r != CYW43439_SCO_FIX_OK ? r : cyw43439_bt_sco_hci_apply(read32, write32, ctx);
+    if (r == CYW43439_SCO_FIX_OK) r = cyw43439_bt_sco_hci_apply(read32, write32, ctx);
+    if (r == CYW43439_SCO_FIX_OK) s_armed = true; else s_last_err = r;
+    return r;
+}
+
+cyw43439_sco_state_t cyw43439_bt_sco_probe(cyw43439_bt_read32_fn read32, void *ctx) {
+    int pf = cyw43439_bt_sco_fix_state(read32, ctx);
+    if (pf == -1) return CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE;
+    if (pf == -2) return CYW43439_SCO_STATE_SLOT_BUSY;
+    uint32_t inst = 0;
+    for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {
+        const sco_hci_patch_t *p = &sco_hci_patches[i];
+        uint32_t bm = read32(ctx, PR_ENABLE + 4u * (p->slot / 32u));
+        if (bm & (1u << (p->slot % 32u))) {
+            if (read32(ctx, PR_TARGET + 4u * p->slot) != (p->site >> 2) || read32(ctx, PR_VALUE + 4u * p->slot) != p->hook_word)
+                return CYW43439_SCO_STATE_SLOT_BUSY;
+            inst++;
+        } else if (read32(ctx, p->site) != p->site_expect) {
+            return CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE;
+        }
+    }
+    if (pf == 1 && inst == SCO_HCI_NPATCHES) return CYW43439_SCO_STATE_APPLIED;
+    return (pf == 1 || inst) ? CYW43439_SCO_STATE_PARTIAL : CYW43439_SCO_STATE_NOT_APPLIED;
+}
+
+const char *cyw43439_sco_state_str(cyw43439_sco_state_t s) {
+    switch (s) {
+        case CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE: return "unsupported firmware (patch is a no-op)";
+        case CYW43439_SCO_STATE_NOT_APPLIED:          return "supported firmware, patch not applied";
+        case CYW43439_SCO_STATE_APPLIED:              return "applied";
+        case CYW43439_SCO_STATE_PARTIAL:              return "partially applied";
+        case CYW43439_SCO_STATE_SLOT_BUSY:            return "patchram slot held by another patch";
+        default:                                      return "unknown";
+    }
+}
+
+void cyw43439_bt_sco_set_reset_callback(cyw43439_sco_reset_cb cb, void *user) { s_cb = cb; s_cb_user = user; }
+uint32_t cyw43439_bt_sco_reset_count(void) { return s_resets; }
+cyw43439_sco_fix_result_t cyw43439_bt_sco_last_error(void) { return s_last_err; }
+
+cyw43439_sco_poll_t cyw43439_bt_sco_poll(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx,
+                                         cyw43439_sco_pool_size_t size) {
+    if (!s_armed || hooks_enabled(read32, ctx)) return CYW43439_SCO_POLL_NONE;
+    cyw43439_sco_fix_result_t r = cyw43439_bt_sco_apply_all(read32, write32, ctx, size);   /* a reset wiped patchram: full apply */
+    if (r != CYW43439_SCO_FIX_OK) { s_armed = true; return CYW43439_SCO_POLL_RECOVER_FAILED; }   /* stay armed: retry next poll */
+    cyw43439_bt_sco_hci_clear_stats(write32, ctx);
+    s_resets++;
+    if (s_cb) s_cb(s_cb_user);
+    return CYW43439_SCO_POLL_RESET_RECOVERED;
+}
+
+void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_diag_t *d) {
+    uint32_t m = 0;
+    for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {
+        const sco_hci_patch_t *p = &sco_hci_patches[i];
+        if ((read32(ctx, PR_ENABLE + 4u * (p->slot / 32u)) & (1u << (p->slot % 32u))) &&
+            read32(ctx, PR_VALUE + 4u * p->slot) == p->hook_word) m |= 1u << i;
+    }
+    if (cyw43439_bt_sco_fix_state(read32, ctx) == 1) m |= 1u << 7;
+    d->hooks_mask = m;
+    d->flight_prod_stage = read32(ctx, SCRATCH + 0x30u);
+    d->flight_tx_stage = read32(ctx, SCRATCH + 0x34u);
+    d->flight_prod_heartbeat = read32(ctx, SCRATCH + 0x3Cu);
+    d->resets_recovered = s_resets;
 }

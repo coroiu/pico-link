@@ -24,28 +24,29 @@ bool pl_bt_transport_init(void) {
 #endif
 
 #if PL_BOARD_HAS_VOICE
-static unsigned long s_resets;
+// BTstack's run loop is the cyw43 async context worker, so the lock is already
+// held (it is recursive); ENTER/EXIT keeps the lib's contract explicit.
+static cyw43439_sco_state_t probe_state(void) {
+    CYW43_THREAD_ENTER
+    cyw43439_sco_state_t st = cyw43439_bt_sco_probe_cyw43(&cyw43_state.cyw43_ll);
+    CYW43_THREAD_EXIT
+    return st;
+}
 
-static cyw43439_sco_fix_result_t apply_patch(const char *why) {
-    // BTstack's run loop is the cyw43 async context worker, so the lock is
-    // already held (it is recursive); ENTER/EXIT keeps the lib's contract
-    // explicit.
+static void apply_patch(const char *why) {
+    pl_log("BT: cyw43439-btpatch v%s probe(before %s)=%s\r\n", cyw43439_btpatch_version(), why,
+           cyw43439_sco_state_str(probe_state()));
     CYW43_THREAD_ENTER
     cyw43439_sco_fix_result_t r = cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
     CYW43_THREAD_EXIT
-    pl_log("BT: cyw43 SCO apply_all (%s) result=%d (%s)\r\n", why, (int)r,
-           r == CYW43439_SCO_FIX_OK              ? "OK"
-           : r == CYW43439_SCO_FIX_ERR_SIGNATURE ? "ERR_SIGNATURE"
-           : r == CYW43439_SCO_FIX_ERR_SLOT_BUSY ? "ERR_SLOT_BUSY"
-           : r == CYW43439_SCO_FIX_ERR_VERIFY    ? "ERR_VERIFY"
-                                                 : "?");
-    return r;
+    pl_log("BT: cyw43 SCO apply_all (%s) result=%d (%s)\r\n", why, (int)r, cyw43439_sco_fix_result_str(r));
+    pl_log("BT: cyw43 SCO probe(after)=%s\r\n", cyw43439_sco_state_str(probe_state()));
 }
 #endif
 
 void pl_bt_transport_on_hci_working(void) {
 #if PL_BOARD_HAS_VOICE
-    (void)apply_patch("boot");
+    apply_patch("boot");
 #endif
 }
 
@@ -55,25 +56,30 @@ bool pl_bt_transport_voice_poll(void) {
     uint64_t now = time_us_64();
     if (now - last_us < 1000000u) return false;
     last_us = now;
-    cyw43439_sco_hci_stats_t st;
     CYW43_THREAD_ENTER
-    cyw43439_bt_sco_hci_read_stats_cyw43(&cyw43_state.cyw43_ll, &st);
+    cyw43439_sco_poll_t p = cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
     CYW43_THREAD_EXIT
-    if (!st.active) {
-        // Controller reset behind our back: the patchram hooks are gone.
-        pl_log("BT: cyw43 SCO patch inactive (controller reset), re-applying\r\n");
-        bool ok = apply_patch("recover") == CYW43439_SCO_FIX_OK;
-        CYW43_THREAD_ENTER
-        cyw43439_bt_sco_hci_clear_stats_cyw43(&cyw43_state.cyw43_ll);
-        CYW43_THREAD_EXIT
-        s_resets++;
-        (void)ok;
+    if (p == CYW43439_SCO_POLL_RESET_RECOVERED) {
+        pl_log("BT: cyw43 SCO controller reset, hooks re-applied (resets=%lu)\r\n",
+               (unsigned long)cyw43439_bt_sco_reset_count());
+        return true;
+    }
+    if (p == CYW43439_SCO_POLL_RECOVER_FAILED) {
+        cyw43439_sco_fix_result_t e = cyw43439_bt_sco_last_error();
+        pl_log("BT: cyw43 SCO controller reset, re-apply FAILED result=%d (%s)\r\n", (int)e,
+               cyw43439_sco_fix_result_str(e));
         return true;
     }
 #ifdef PL_DEBUG_REMOTE
-    pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu\r\n", (unsigned long)st.tx_overflow,
-           (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped, (unsigned long)st.mic_alloc_fail,
-           (unsigned long)s_resets);
+    cyw43439_sco_hci_stats_t st;
+    cyw43439_sco_hci_diag_t dg;
+    CYW43_THREAD_ENTER
+    cyw43439_bt_sco_hci_read_stats_cyw43(&cyw43_state.cyw43_ll, &st);
+    cyw43439_bt_sco_hci_read_diag_cyw43(&cyw43_state.cyw43_ll, &dg);
+    CYW43_THREAD_EXIT
+    pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu hooks=0x%02lx\r\n",
+           (unsigned long)st.tx_overflow, (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped,
+           (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.hooks_mask);
 #endif
     return false;
 }

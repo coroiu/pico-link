@@ -655,14 +655,9 @@ if(NOT PL_BOARD_HAS_CYW43 OR PL_CYW43_VOICE)
     endif()
 endif()
 if(PL_BOARD_HAS_CYW43 AND PL_CYW43_VOICE)
-    # Upstream STATIC lib cannot see pico/cyw43 headers (v0.3.0 INTERFACE target would also work), so
-    # compile its three sources as part of pico_link instead of add_subdirectory.
-    set(PL_BTPATCH_DIR ${CMAKE_CURRENT_LIST_DIR}/vendor/cyw43439-btpatch/src)
-    target_sources(pico_link PRIVATE
-        ${PL_BTPATCH_DIR}/cyw43439_bt_sco_fix.c
-        ${PL_BTPATCH_DIR}/cyw43439_bt_sco_hci.c
-        ${PL_BTPATCH_DIR}/cyw43439_bt_sco_fix_cyw43.c)
-    target_include_directories(pico_link PRIVATE ${PL_BTPATCH_DIR})
+    # Consume upstream as intended: add_subdirectory + INTERFACE target (sources compile inside pico_link).
+    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/vendor/cyw43439-btpatch ${CMAKE_CURRENT_BINARY_DIR}/cyw43439-btpatch)
+    target_link_libraries(pico_link cyw43439_bt_sco)
 endif()
 
 if(NOT PL_BOARD_HAS_CYW43)

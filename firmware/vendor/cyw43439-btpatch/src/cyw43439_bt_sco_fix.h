@@ -44,6 +44,28 @@
 extern "C" {
 #endif
 
+/* Library version. Runtime getter: cyw43439_btpatch_version(). */
+#define CYW43439_BTPATCH_VERSION_MAJOR 0
+#define CYW43439_BTPATCH_VERSION_MINOR 3
+#define CYW43439_BTPATCH_VERSION_PATCH 1
+#define CYW43439_BTPATCH_VERSION       "0.3.1"
+const char *cyw43439_btpatch_version(void);
+
+/*
+ * ORDERING CONTRACT (read this before calling anything below)
+ *  1. Apply only AFTER the BT firmware (and Infineon's RAM patch) is downloaded and the BT core is running
+ *     (e.g. btstack HCI_STATE_WORKING), and BEFORE the first SCO/eSCO link is set up.
+ *  2. Call from the cyw43 async context: inside CYW43_THREAD_ENTER/EXIT (or from a btstack/cyw43 callback
+ *     already running on that context). The *_cyw43 wrappers do raw cyw43_ll backplane transfers and do NOT
+ *     take the lock themselves.
+ *  3. The patch lives in BT-core RAM: after ANY BT-core reset or firmware reload it is gone and must be
+ *     applied again (cyw43439_bt_sco_poll_cyw43() does this for you). The reset also drops the HCI link
+ *     state, so the host must tear down and re-establish SCO.
+ *  4. Applying while the patch is already live is a harmless no-op returning OK (running counters kept).
+ *  5. Unknown firmware: the call returns ERR_SIGNATURE and writes NOTHING. Slot owned by someone else:
+ *     ERR_SLOT_BUSY, nothing written. Neither is fatal; the controller simply stays unpatched.
+ */
+
 /*
  * Backplane word accessors into BT-core memory.
  *
@@ -75,6 +97,9 @@ typedef enum {
     CYW43439_SCO_FIX_ERR_SLOT_BUSY = -2,  /* patchram slot 51 already in use by something else; nothing written  */
     CYW43439_SCO_FIX_ERR_VERIFY    = -3,  /* readback after install did not match; patch may be partial          */
 } cyw43439_sco_fix_result_t;
+
+/* Human-readable text for a result code ("ok", "unknown firmware (signature mismatch)", ...). Never NULL. */
+const char *cyw43439_sco_fix_result_str(cyw43439_sco_fix_result_t r);
 
 /*
  * Apply the SCO buffer-pool fix.
@@ -110,10 +135,10 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply_cyw43(void *cyw43_ll,
 
 /*
  * SCO/eSCO voice OVER HCI (mic + playback). Requires the pool fix (apply it first, or use
- * cyw43439_bt_sco_apply_all). Installs five patchram hooks (slots 52,55,56,57,61; stubs at patch RAM
+ * cyw43439_bt_sco_apply_all). Installs six patchram hooks (slots 52,55,56,57,58,61; stubs at patch RAM
  * 0xD7400-0xD7F00, scratch 0xD6C00-0xD6C7F) so the controller (1) accepts host->controller SCO packets
  * instead of raising Hardware_Error and (2) delivers decoded voice to the host as 60-byte HCI SCO
- * packets (2 per 7.5 ms), with correct Number_Of_Completed_Packets flow control. Call after BT bring-up,
+ * packets (CVSD: 2 per 7.5 ms; mSBC: 1 x 60-byte frame), with correct Number_Of_Completed_Packets flow control. Call after BT bring-up,
  * from the cyw43 context, like the pool fix; re-apply after any controller reset. Same result codes.
  * Host side: BTstack with ENABLE_SCO_OVER_HCI, HCI_HOST_SCO_PACKET_LEN 120 (see README).
  */
@@ -142,6 +167,48 @@ void cyw43439_bt_sco_hci_clear_stats(cyw43439_bt_write32_fn write32, void *ctx);
 bool cyw43439_bt_sco_hci_is_active_cyw43(void *cyw43_ll);
 void cyw43439_bt_sco_hci_read_stats_cyw43(void *cyw43_ll, cyw43439_sco_hci_stats_t *st);
 void cyw43439_bt_sco_hci_clear_stats_cyw43(void *cyw43_ll);
+
+/* ---- Read-only state probe (no writes): tells "unsupported firmware" apart from "not applied" / "applied". ---- */
+typedef enum {
+    CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE = 0, /* hook-site signature mismatch: not the pico-sdk 2.1.1 BT firmware; apply is a no-op error */
+    CYW43439_SCO_STATE_NOT_APPLIED          = 1, /* supported firmware, patch absent (never applied, or lost to a controller reset)           */
+    CYW43439_SCO_STATE_APPLIED              = 2, /* pool fix + all SCO-over-HCI hooks installed                                               */
+    CYW43439_SCO_STATE_PARTIAL              = 3, /* some of our hooks installed, not all (interrupted apply)                                  */
+    CYW43439_SCO_STATE_SLOT_BUSY            = 4, /* a patchram slot we need holds someone else's patch                                        */
+} cyw43439_sco_state_t;
+cyw43439_sco_state_t cyw43439_bt_sco_probe(cyw43439_bt_read32_fn read32, void *ctx);
+const char *cyw43439_sco_state_str(cyw43439_sco_state_t s);
+cyw43439_sco_state_t cyw43439_bt_sco_probe_cyw43(void *cyw43_ll);
+
+/* ---- One-call reset recovery ---- */
+typedef enum {
+    CYW43439_SCO_POLL_NONE            = 0, /* hooks live (or nothing was ever applied): nothing to do                              */
+    CYW43439_SCO_POLL_RESET_RECOVERED = 1, /* controller had reset; hooks re-applied OK, stats cleared. Host MUST drop/redo SCO.     */
+    CYW43439_SCO_POLL_RECOVER_FAILED  = 2, /* controller had reset and re-apply failed (see cyw43439_bt_sco_last_error()); retry later */
+} cyw43439_sco_poll_t;
+/* Optional: called from inside poll() right after a successful recovery (same context as the poll call). */
+typedef void (*cyw43439_sco_reset_cb)(void *user);
+void cyw43439_bt_sco_set_reset_callback(cyw43439_sco_reset_cb cb, void *user);
+/* Call at ~1 Hz while a SCO link is up (cheap: 3 backplane words per hook when live). Only acts after a successful
+ * cyw43439_bt_sco_apply_all*() / hci_apply*() in this boot. */
+cyw43439_sco_poll_t cyw43439_bt_sco_poll(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx,
+                                         cyw43439_sco_pool_size_t size);
+cyw43439_sco_poll_t cyw43439_bt_sco_poll_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);
+uint32_t cyw43439_bt_sco_reset_count(void);                 /* resets detected+recovered since boot */
+cyw43439_sco_fix_result_t cyw43439_bt_sco_last_error(void); /* result of the most recent failed (re-)apply */
+
+/* ---- Reset diagnostics ----
+ * hooks_mask: bit i = SCO-over-HCI hook i (table order in cyw43439_bt_sco_hci_data.h) still installed; bit 7 = pool fix.
+ * After a controller reset it reads 0 (patchram is volatile) - the hooks do not die one by one; the whole core restarts.
+ * flight_*: last-stage markers written by the EXPERIMENTAL instrumented stubs in tools/patch/flight/ (see
+ * SCO-OVER-HCI.md). They stay 0 with the shipped stubs. */
+typedef struct {
+    uint32_t hooks_mask;
+    uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
+    uint32_t resets_recovered;   /* same as cyw43439_bt_sco_reset_count() */
+} cyw43439_sco_hci_diag_t;
+void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_diag_t *d);
+void cyw43439_bt_sco_hci_read_diag_cyw43(void *cyw43_ll, cyw43439_sco_hci_diag_t *d);
 
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll);
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);
