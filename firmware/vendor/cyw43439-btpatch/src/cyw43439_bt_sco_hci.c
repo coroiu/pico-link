@@ -25,14 +25,22 @@
 #define SCRATCH    0xD6C00u   /* stub counters/flags (zeroed on apply)         */
 #define SCRATCH_N  32u        /* words: 0xD6C00..0xD6C7F                       */
 
+void cyw43439_bt_sco_log(const char *msg);
+static void log_hook(const char *step, const char *name, const char *why) {
+    char b[96]; unsigned n = 0;
+    const char *parts[] = {"hci:", name, " ", step, ": ", why};
+    for (unsigned i = 0; i < 6; i++) for (const char *c = parts[i]; *c && n < sizeof b - 1; c++) b[n++] = *c;
+    b[n] = 0; cyw43439_bt_sco_log(b);
+}
+
 static int check_patch(cyw43439_bt_read32_fn rd, void *ctx, const sco_hci_patch_t *p) {
     uint32_t bm = rd(ctx, PR_ENABLE + 4u * (p->slot / 32u));
     if (bm & (1u << (p->slot % 32u))) {  /* slot enabled: must already be ours (idempotent re-apply) */
         if (rd(ctx, PR_TARGET + 4u * p->slot) != (p->site >> 2) || rd(ctx, PR_VALUE + 4u * p->slot) != p->hook_word)
-            return CYW43439_SCO_FIX_ERR_SLOT_BUSY;
+            { log_hook("check", p->name, "slot held by another patch"); return CYW43439_SCO_FIX_ERR_SLOT_BUSY; }
         return CYW43439_SCO_FIX_OK;      /* the site now reads PATCHED (patchram is applied in the memory view): no signature check */
     }
-    if (rd(ctx, p->site) != p->site_expect) return CYW43439_SCO_FIX_ERR_SIGNATURE;   /* only meaningful while the slot is free */
+    if (rd(ctx, p->site) != p->site_expect) { log_hook("check", p->name, "signature mismatch"); return CYW43439_SCO_FIX_ERR_SIGNATURE; }   /* only meaningful while the slot is free */
     return CYW43439_SCO_FIX_OK;
 }
 
@@ -89,7 +97,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32
     for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++)              /* 3. install; the producer is last so credits only flow once all else is live */
         install_patch(read32, write32, ctx, &sco_hci_patches[i]);
     for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++)              /* 4. verify */
-        if (!verify_patch(read32, ctx, &sco_hci_patches[i])) return CYW43439_SCO_FIX_ERR_VERIFY;
+        if (!verify_patch(read32, ctx, &sco_hci_patches[i])) { log_hook("verify", sco_hci_patches[i].name, "readback mismatch"); return CYW43439_SCO_FIX_ERR_VERIFY; }
     return CYW43439_SCO_FIX_OK;
 }
 
@@ -168,4 +176,12 @@ void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw4
     d->flight_tx_stage = read32(ctx, SCRATCH + 0x34u);
     d->flight_prod_heartbeat = read32(ctx, SCRATCH + 0x3Cu);
     d->resets_recovered = s_resets;
+}
+
+void cyw43439_bt_sco_debug_force_reset(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {
+    uint32_t clr[2] = {0, 0};
+    for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) clr[sco_hci_patches[i].slot / 32u] |= 1u << (sco_hci_patches[i].slot % 32u);
+    clr[51 / 32u] |= 1u << (51 % 32u);   /* pool fix slot */
+    for (uint32_t w = 0; w < 2; w++)
+        if (clr[w]) write32(ctx, PR_ENABLE + 4u * w, read32(ctx, PR_ENABLE + 4u * w) & ~clr[w]);
 }

@@ -482,7 +482,8 @@ static void tick(btstack_timer_source_t *ts) {
     }
 #endif
 
-    if (pl_hfp_audio_state() == PL_HFP_AUDIO_ON && pl_bt_transport_voice_poll()) {
+    // Polled idle too (self-limited to ~1 Hz): a reset is caught while idle.
+    if (pl_bt_transport_voice_poll() && pl_hfp_audio_state() == PL_HFP_AUDIO_ON) {
         // Controller reset: the SCO link died with it; the patch is re-applied.
         pl_log("voice: controller reset during SCO, dropping the voice link\r\n");
         pl_hfp_audio_close();

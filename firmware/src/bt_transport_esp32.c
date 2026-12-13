@@ -46,6 +46,11 @@ void pl_bt_transport_on_hci_working(void) {}
 bool pl_bt_transport_voice_poll(void) {
     return false;
 }
+#ifdef PL_DEBUG_REMOTE
+int pl_bt_transport_debug_force_reset(void) {
+    return -2;
+}
+#endif
 
 void pl_bt_transport_early(void) {
     // IO0 stays released (high = normal boot); board_early_init.c did that.

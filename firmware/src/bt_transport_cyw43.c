@@ -21,6 +21,7 @@ bool pl_bt_transport_init(void) {
 
 #if PL_BOARD_HAS_VOICE
 #include "cyw43439_bt_sco_fix.h"
+#include "hfp_audio.h"
 #endif
 
 #if PL_BOARD_HAS_VOICE
@@ -33,7 +34,13 @@ static cyw43439_sco_state_t probe_state(void) {
     return st;
 }
 
+static void btpatch_log(const char *msg, void *user) {
+    (void)user;
+    pl_log("btpatch: %s\r\n", msg);
+}
+
 static void apply_patch(const char *why) {
+    cyw43439_bt_sco_set_log_callback(btpatch_log, NULL);
     pl_log("BT: cyw43439-btpatch v%s probe(before %s)=%s\r\n", cyw43439_btpatch_version(), why,
            cyw43439_sco_state_str(probe_state()));
     CYW43_THREAD_ENTER
@@ -77,14 +84,35 @@ bool pl_bt_transport_voice_poll(void) {
     cyw43439_bt_sco_hci_read_stats_cyw43(&cyw43_state.cyw43_ll, &st);
     cyw43439_bt_sco_hci_read_diag_cyw43(&cyw43_state.cyw43_ll, &dg);
     CYW43_THREAD_EXIT
-    pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu hooks=0x%02lx\r\n",
-           (unsigned long)st.tx_overflow, (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped,
-           (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.hooks_mask);
+    // Idle polls run at 1 Hz too; print the line every 10 s then to spare the console.
+    static unsigned idle_n;
+    if (pl_hfp_audio_state() == PL_HFP_AUDIO_ON || (idle_n++ % 10u) == 0u) {
+        pl_log("voice: hci tx_ovf=%lu tx_under=%lu mic_skip=%lu mic_alloc=%lu resets=%lu hooks=0x%02lx %s\r\n",
+               (unsigned long)st.tx_overflow, (unsigned long)st.tx_underrun, (unsigned long)st.mic_skipped,
+               (unsigned long)st.mic_alloc_fail, (unsigned long)dg.resets_recovered, (unsigned long)dg.hooks_mask,
+               dg.hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL ? "hooks OK" : "hooks MISMATCH");
+    }
 #endif
     return false;
 }
+
+#ifdef PL_DEBUG_REMOTE
+int pl_bt_transport_debug_force_reset(void) {
+    if (pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) return -1;  // refuse with a SCO link / setup in flight
+    CYW43_THREAD_ENTER
+    cyw43439_bt_sco_debug_force_reset_cyw43(&cyw43_state.cyw43_ll);
+    CYW43_THREAD_EXIT
+    pl_log("BT: cyw43 SCO debug_force_reset done, probe=%s\r\n", cyw43439_sco_state_str(probe_state()));
+    return 0;
+}
+#endif
 #else
 bool pl_bt_transport_voice_poll(void) {
     return false;
 }
+#ifdef PL_DEBUG_REMOTE
+int pl_bt_transport_debug_force_reset(void) {
+    return -2;
+}
+#endif
 #endif

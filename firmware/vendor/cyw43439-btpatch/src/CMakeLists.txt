@@ -8,7 +8,9 @@
 # cyw43 driver; enable it with -DCYW43439_BT_SCO_FIX_CYW43=ON and make sure the
 # cyw43 driver's headers/library are linked into your target.
 
-add_library(cyw43439_bt_sco_fix STATIC
+# EXCLUDE_FROM_ALL: only built if you link it explicitly. It is NOT needed with the INTERFACE target below, and
+# CYW43439_BT_SCO_FIX_CYW43 must stay OFF when you use cyw43439_bt_sco (the binding is already part of that target).
+add_library(cyw43439_bt_sco_fix STATIC EXCLUDE_FROM_ALL
     cyw43439_bt_sco_fix.c
     cyw43439_bt_sco_hci.c
 )

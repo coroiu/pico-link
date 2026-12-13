@@ -63,6 +63,7 @@ static const uint32_t STUB_WORDS[STUB_NWORDS] = {
 };
 
 /* Size-dependent value of STUB_WORDS[3] (`movw r2,#size`). */
+void cyw43439_bt_sco_log(const char *msg);
 static uint32_t stub_word3_for_size(cyw43439_sco_pool_size_t size) {
     switch (size) {
         case CYW43439_SCO_POOL_1CONN: return 0xF241B912u; /* movw r2,#0x1000 */
@@ -85,6 +86,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
     if (bitmap & (1u << BITMAP_BIT)) {
         if (read32(ctx, TARGET_ADDR) != TARGET_WORD ||
             read32(ctx, VALUE_ADDR)  != PATCH_VALUE) {
+            cyw43439_bt_sco_log("pool: slot 51 held by another patch");
             return CYW43439_SCO_FIX_ERR_SLOT_BUSY;
         }
         if (read32(ctx, STUB_ADDR + 4u * 3u) == stub_word3_for_size(size)) {
@@ -93,6 +95,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
         /* ours but a different pool size: fall through and rewrite the stub */
     } else if (read32(ctx, HOOK_SITE_ADDR) != HOOK_SITE_EXPECT) {
         /* 2. Free slot: verify the hook-site signature so we never patch an unknown firmware. */
+        cyw43439_bt_sco_log("pool: hook-site signature mismatch (unsupported firmware)");
         return CYW43439_SCO_FIX_ERR_SIGNATURE;
     }
 
@@ -112,6 +115,7 @@ cyw43439_sco_fix_result_t cyw43439_bt_sco_fix_apply(
         read32(ctx, TARGET_ADDR) != TARGET_WORD ||
         !(read32(ctx, BITMAP_ADDR) & (1u << BITMAP_BIT)) ||
         read32(ctx, STUB_ADDR + 4u * 3u) != stub_word3_for_size(size)) {
+        cyw43439_bt_sco_log("pool: readback verify failed");
         return CYW43439_SCO_FIX_ERR_VERIFY;
     }
     return CYW43439_SCO_FIX_OK;
@@ -135,3 +139,7 @@ int cyw43439_bt_sco_fix_state(cyw43439_bt_read32_fn read32, void *ctx) {
         return (read32(ctx, TARGET_ADDR) == TARGET_WORD && read32(ctx, VALUE_ADDR) == PATCH_VALUE) ? 1 : -2;
     return read32(ctx, HOOK_SITE_ADDR) == HOOK_SITE_EXPECT ? 0 : -1;
 }
+
+static cyw43439_sco_log_fn s_log; static void *s_log_user;
+void cyw43439_bt_sco_set_log_callback(cyw43439_sco_log_fn fn, void *user) { s_log = fn; s_log_user = user; }
+void cyw43439_bt_sco_log(const char *msg) { if (s_log) s_log(msg, s_log_user); }

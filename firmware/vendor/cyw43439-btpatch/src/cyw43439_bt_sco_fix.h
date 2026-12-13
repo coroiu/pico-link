@@ -47,8 +47,8 @@ extern "C" {
 /* Library version. Runtime getter: cyw43439_btpatch_version(). */
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
-#define CYW43439_BTPATCH_VERSION_PATCH 1
-#define CYW43439_BTPATCH_VERSION       "0.3.1"
+#define CYW43439_BTPATCH_VERSION_PATCH 2
+#define CYW43439_BTPATCH_VERSION       "0.3.2"
 const char *cyw43439_btpatch_version(void);
 
 /*
@@ -62,7 +62,9 @@ const char *cyw43439_btpatch_version(void);
  *     applied again (cyw43439_bt_sco_poll_cyw43() does this for you). The reset also drops the HCI link
  *     state, so the host must tear down and re-establish SCO.
  *  4. Applying while the patch is already live is a harmless no-op returning OK (running counters kept).
- *  5. Unknown firmware: the call returns ERR_SIGNATURE and writes NOTHING. Slot owned by someone else:
+ *  5. CYW43_THREAD_ENTER/EXIT is recursive (pico async_context uses a recursive mutex): adding it when you are
+ *     already on the cyw43/BTstack async context is harmless, so wrap every call if unsure.
+ *  6. Unknown firmware: the call returns ERR_SIGNATURE and writes NOTHING. Slot owned by someone else:
  *     ERR_SLOT_BUSY, nothing written. Neither is fatal; the controller simply stays unpatched.
  */
 
@@ -186,6 +188,9 @@ typedef enum {
     CYW43439_SCO_POLL_RESET_RECOVERED = 1, /* controller had reset; hooks re-applied OK, stats cleared. Host MUST drop/redo SCO.     */
     CYW43439_SCO_POLL_RECOVER_FAILED  = 2, /* controller had reset and re-apply failed (see cyw43439_bt_sco_last_error()); retry later */
 } cyw43439_sco_poll_t;
+/* poll() cost/safety: when the hooks are live it does 18 four-byte backplane reads (value/target/enable per hook) and
+ * no writes. It is safe at any time after a successful apply - in A2DP, idle or SCO - and also catches a reset
+ * while idle (the patch is gone either way). Call it from a ~1 Hz timer; no need to gate it on SCO being up. */
 /* Optional: called from inside poll() right after a successful recovery (same context as the poll call). */
 typedef void (*cyw43439_sco_reset_cb)(void *user);
 void cyw43439_bt_sco_set_reset_callback(cyw43439_sco_reset_cb cb, void *user);
@@ -198,10 +203,12 @@ uint32_t cyw43439_bt_sco_reset_count(void);                 /* resets detected+r
 cyw43439_sco_fix_result_t cyw43439_bt_sco_last_error(void); /* result of the most recent failed (re-)apply */
 
 /* ---- Reset diagnostics ----
+ * Healthy value: hooks_mask == CYW43439_SCO_HOOKS_MASK_FULL (0xBF: hooks 0-5 + pool fix). 0 after a reset.
  * hooks_mask: bit i = SCO-over-HCI hook i (table order in cyw43439_bt_sco_hci_data.h) still installed; bit 7 = pool fix.
  * After a controller reset it reads 0 (patchram is volatile) - the hooks do not die one by one; the whole core restarts.
  * flight_*: last-stage markers written by the EXPERIMENTAL instrumented stubs in tools/patch/flight/ (see
  * SCO-OVER-HCI.md). They stay 0 with the shipped stubs. */
+#define CYW43439_SCO_HOOKS_MASK_FULL 0xBFu
 typedef struct {
     uint32_t hooks_mask;
     uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
@@ -209,6 +216,18 @@ typedef struct {
 } cyw43439_sco_hci_diag_t;
 void cyw43439_bt_sco_hci_read_diag(cyw43439_bt_read32_fn read32, void *ctx, cyw43439_sco_hci_diag_t *d);
 void cyw43439_bt_sco_hci_read_diag_cyw43(void *cyw43_ll, cyw43439_sco_hci_diag_t *d);
+
+/* ---- Debug helpers ---- */
+/* DEBUG ONLY. Simulates the symptom of a controller reset (patchram enable bits of all our slots cleared, exactly what
+ * a restart leaves) so a consumer can prove poll() -> RESET_RECOVERED. It is NOT a real BT-core reset: SCO state is
+ * untouched. Call only with NO SCO link up (disabling the hooks under live audio can wedge the controller). */
+void cyw43439_bt_sco_debug_force_reset(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx);
+void cyw43439_bt_sco_debug_force_reset_cyw43(void *cyw43_ll);
+
+/* Optional log sink: apply/verify failures name the hook and step ("hci:tx check: signature mismatch"). The string is
+ * only valid during the call. Pass NULL to disable. */
+typedef void (*cyw43439_sco_log_fn)(const char *msg, void *user);
+void cyw43439_bt_sco_set_log_callback(cyw43439_sco_log_fn fn, void *user);
 
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply_cyw43(void *cyw43_ll);
 cyw43439_sco_fix_result_t cyw43439_bt_sco_apply_all_cyw43(void *cyw43_ll, cyw43439_sco_pool_size_t size);

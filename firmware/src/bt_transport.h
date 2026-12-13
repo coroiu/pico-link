@@ -26,3 +26,10 @@ void pl_bt_transport_on_hci_working(void);
 // volatile) it re-applies the patch and returns true so the caller drops and
 // recovers the voice link. Other transports: no-op, false.
 bool pl_bt_transport_voice_poll(void);
+
+#ifdef PL_DEBUG_REMOTE
+// Debug: simulate a cyw43 controller reset (clears the patch's patchram enables)
+// so the next poll proves recovery. 0 = done, -1 = refused (SCO link not OFF),
+// -2 = unsupported transport. Core 0 / BTstack context only.
+int pl_bt_transport_debug_force_reset(void);
+#endif
