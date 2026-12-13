@@ -93,6 +93,8 @@ mod radio_fixtures;
 mod telemetry_fixtures;
 mod ui_state;
 mod voice;
+mod xfade_state;
+pub use xfade_state::{XfadeArm, XfadeEnd, XfadeInfo};
 #[cfg(test)]
 mod mic_boost_tests;
 #[cfg(test)]
@@ -249,6 +251,8 @@ pub struct App {
     /// What lies behind the UI and what the last frame left for the blit-time
     /// compositor; see `backdrop_state.rs`.
     backdrop: backdrop_state::BackdropState,
+    /// The Cover transition; see `xfade_state.rs`.
+    xfade: xfade_state::XfadeState,
     /// The aurora screensaver's bookkeeping; see `saver_state.rs`.
     saver: saver_state::SaverState,
     /// The global congestion-cushion policy's shared mailbox -- bead
@@ -511,6 +515,7 @@ impl App {
             np_art_capable: false,
             panel_art666: false,
             backdrop: backdrop_state::BackdropState::new(),
+            xfade: xfade_state::XfadeState::new(),
             cushion_policy,
             abr_floor,
             presets,
@@ -1302,6 +1307,8 @@ impl App {
         if intents.is_empty() {
             return;
         }
+        // A press ends a running Cover transition before it is acted on.
+        self.xfade_finish(XfadeEnd::Input);
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
         for intent in intents {
             // Sync before EACH dispatch, not once before the loop: a single
@@ -1331,6 +1338,8 @@ impl App {
         // forcing a `refresh_stack` call here; it's gone, because nothing
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
+        // The Debug page may have switched the Cover transition off.
+        self.xfade_sync_toggle();
         self.dirty = true;
     }
 
@@ -1350,6 +1359,9 @@ impl App {
     /// (nothing changed -> no rows) instead of repainting all 240/320 rows.
     /// False (blanked, or unknown) keeps the full repaint.
     pub fn handle_wake_input_from(&mut self, intents: &[NavIntent], panel_content_valid: bool) {
+        if !intents.is_empty() {
+            self.xfade_finish(XfadeEnd::Input);
+        }
         if self.on_home_status_face() {
             for &intent in intents {
                 self.apply_volume_intent(intent);
@@ -1558,6 +1570,7 @@ impl App {
     }
 
     fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        self.xfade_leave();
         self.update_backdrop(art.as_ref(), false);
         let now = Instant::from_micros(self.now_us);
         let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now)).with_silenced(self.silenced_chrome());
@@ -1787,6 +1800,8 @@ impl App {
         let split = content.as_ref().is_some_and(|c| c.field_source(w, h, art.as_ref()).is_some());
         self.update_backdrop(art.as_ref(), split);
         self.backdrop.set_idle_frame(content.is_some() && self.panel_art666, placement);
+        // Before painting: a transition ended here repaints this frame whole.
+        self.xfade_evaluate(art.as_ref());
         let damage = if let Some(content) = &content {
             let (keys, damage) = content
                 .render_bands(&mut self.framebuffer, art.as_ref(), self.backdrop.backdrop(), self.idle_view_keys)
@@ -1880,6 +1895,8 @@ mod idle_meter_tests;
 mod idle_bar_tests;
 #[cfg(test)]
 mod volume_toast_tests;
+#[cfg(test)]
+mod xfade_tests;
 
 #[cfg(test)]
 mod tests;

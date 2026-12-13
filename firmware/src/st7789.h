@@ -154,6 +154,13 @@ typedef struct {
 #endif
 } st7789_blit666_stats_t;
 
+#ifdef PL_XFADE
+// st7789_blit_rows666 starts with 1,1,2,4 row strips before the full ones (bead
+// pico-link-u4vc.9): 0.3 ms off the gap before the first byte. Sticky; the
+// cover transition blit sets and clears it.
+void st7789_set_rows666_ramp(bool on);
+#endif
+
 // Sends full-width rows `y..y+h` as 18-bit (COLMOD 0x66) in one window, `fill`
 // producing them strip by strip while DMA sends the previous strip. Blocks
 // until the wire is idle. The 16-bit paths switch COLMOD back themselves.

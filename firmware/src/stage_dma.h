@@ -29,6 +29,12 @@ bool pl_stage_dma_init(void);
 void pl_stage_dma_quiesce(void);
 void pl_stage_dma_quiesce_and_invalidate(void);
 
+#ifdef PL_XFADE
+// Routes the prefetch of PSRAM rows through the XIP streaming FIFO (see
+// stage_dma.c). Sticky; the cover transition blit sets and clears it.
+void pl_stage_dma_set_stream(bool on);
+#endif
+
 // Debug: "STAGEDMA 0|1|?" (text after "STAGEDMA "), run-time A/B switch and hit/miss counters.
 bool pl_stage_dma_command(const char *arg);
 

@@ -74,6 +74,7 @@ pub mod chrome;
 #[cfg(any(test, feature = "compose-oracle"))]
 pub mod compose_oracle;
 pub mod confirm;
+pub mod cover_xfade;
 pub mod ctx;
 pub mod damage;
 pub mod delivery;
