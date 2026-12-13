@@ -9,6 +9,7 @@
 #include "hardware/regs/addressmap.h"
 #include "hardware/structs/xip_aux.h"
 #include "hardware/structs/xip_ctrl.h"
+#include "hardware/sync.h"
 #endif
 #include "pico/stdlib.h"
 
@@ -44,6 +45,9 @@ static volatile bool s_stream;
 void pl_stage_dma_set_stream(bool on) { s_stream = on; }
 
 static void __not_in_flash_func(stage_start_stream)(uint8_t *dst, const uint8_t *src, size_t n) {
+    // IRQs off while arming: a flash lockout landing between the stream start and the
+    // DMA trigger would see an idle channel and turn XIP off under a half-armed stream.
+    const uint32_t irq = save_and_disable_interrupts();
     // The DMA of the previous row has finished (core waits), so the engine is idle;
     // drop anything left in the FIFO before pointing it elsewhere.
     xip_ctrl_hw->stream_ctr = 0;
@@ -54,6 +58,7 @@ static void __not_in_flash_func(stage_start_stream)(uint8_t *dst, const uint8_t 
     xip_ctrl_hw->stream_addr = (uint32_t)src - (XIP_NOCACHE_NOALLOC_BASE - XIP_BASE);
     xip_ctrl_hw->stream_ctr = (uint32_t)(n / 4u);
     dma_channel_configure((uint)s_ch, &s_cfg_stream, dst, &xip_aux_hw->stream, (uint32_t)(n / 4u), true);
+    restore_interrupts(irq);
 }
 #endif
 
