@@ -31,11 +31,14 @@ describe("Home hero", () => {
     expect(screen.getByTestId("home-hero").className).not.toContain("field-c-ink4");
   });
 
-  it("idle: a dimmed dash, and what to check", () => {
-    show(live({ receivedMs: 90_000 }));
-    expect(t("home-hero")).toBe("–");
-    expect(t("home-unit")).toBe("idle");
-    expect(screen.getByTestId("home-hero").className).toContain("field-c-ink4");
+  it.each([
+    ["LDAC", {}],
+    ["aptX HD", { codecWord: "aptX HD", kbps: 576, kbpsIsLive: false, kbpsAdaptive: false }],
+  ])("idle on %s: says nothing is playing, no number, and what to check", (codec, over) => {
+    show(live({ ...over, receivedMs: 90_000 }));
+    expect(t("home-hero")).toBe("Nothing playing");
+    expect(screen.queryByTestId("home-unit")).toBeNull();
+    expect(t("home-eyebrow-label")).toBe(codec);
     expect(t("home-hint")).toContain("choose Pico Link as this computer's sound output");
   });
 

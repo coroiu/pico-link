@@ -8,6 +8,8 @@ interface OutMeterProps {
   snapshotRef: React.RefObject<HomeSnapshot | null>;
   ballistics: OutLevelBallistics;
   clock: ClockOffsetEstimator;
+  /** Nothing is playing: show the empty (unlit) meter instead of blanking it. */
+  resting?: boolean;
 }
 
 interface Colors {
@@ -54,7 +56,7 @@ function zoneColor(colors: Colors, index: number): string {
  * driven directly via refs from a `requestAnimationFrame` loop -- no
  * per-frame React render.
  */
-export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
+export function OutMeter({ snapshotRef, ballistics, clock, resting = false }: OutMeterProps) {
   const segRefsL = React.useRef<Array<HTMLDivElement | null>>([]);
   const segRefsR = React.useRef<Array<HTMLDivElement | null>>([]);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -73,7 +75,7 @@ export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
       const right = linkOk ? computeChannelView(query, query.displayedPeakR, query.holdR) : { live: false, filled: 0, holdIndex: null };
       const live = left.live || right.live;
 
-      if (rootRef.current) rootRef.current.style.visibility = live ? "visible" : "hidden";
+      if (rootRef.current) rootRef.current.style.visibility = live || resting ? "visible" : "hidden";
 
       for (const [channel, refs] of [
         [left, segRefsL.current],
@@ -83,7 +85,7 @@ export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
           const el = refs[i];
           if (!el) continue;
           if (!channel.live) {
-            el.style.background = "transparent";
+            el.style.background = resting ? colors.divider : "transparent";
             continue;
           }
           // As on the device, the peak-hold cap keeps its segment's zone colour.
@@ -95,7 +97,7 @@ export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [snapshotRef, ballistics, clock]);
+  }, [snapshotRef, ballistics, clock, resting]);
 
   return (
     <div ref={rootRef} className="field-meter pl-home-meter" aria-hidden="true" data-testid="out-meter">

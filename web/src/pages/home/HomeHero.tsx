@@ -10,7 +10,7 @@ import { voiceQualityLine } from "./voiceText";
 
 const IDLE_HINT = (
   <>
-    Nothing is playing. If you expected sound, choose <b>Pico Link</b> as this computer's sound output.
+    If you expected sound, choose <b>Pico Link</b> as this computer's sound output.
   </>
 );
 export const VOICE_HINT = "The microphone is live. Music plays in mono at lower quality until you turn voice off.";
@@ -106,7 +106,6 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
   const voice = text.voice?.state === "on" || text.voice?.state === "starting" ? text.voice : null;
   // Not `kbpsIsLive`: only LDAC reports a live rate, the other codecs carry their nominal one.
   const idle = !voice && !soundFlowing(text);
-  const dim = silenced !== null || idle;
   // The device's order: a silencing condition takes the eyebrow over the codec.
   const codec = voice ? (voice.state === "on" ? voice.codec : "") : text.codecWord || "–";
   const eyebrow = silenced?.text ?? codec;
@@ -168,17 +167,24 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
         <div className={`pl-home-words ${silenced ? "field-c-ink4" : ""}`} data-testid="home-hero">
           {voice.state === "on" ? voiceQualityLine(voice.codec) : "Starting mic…"}
         </div>
+      ) : idle ? (
+        // As tall as the number, so nothing below moves when music starts or stops.
+        <div className="pl-home-idle">
+          <span className="pl-home-idle-words" data-testid="home-hero">
+            Nothing playing
+          </span>
+        </div>
       ) : (
         <div className="pl-home-num">
-          <span className={`pl-home-kbps ${dim ? "field-c-ink4" : ""}`} data-testid="home-hero">
-            {idle ? "–" : text.kbps}
+          <span className={`pl-home-kbps ${silenced ? "field-c-ink4" : ""}`} data-testid="home-hero">
+            {text.kbps}
           </span>
           <span className="pl-home-unit" data-testid="home-unit">
-            {idle ? "idle" : "kbps"}
+            kbps
           </span>
         </div>
       )}
-      <OutMeter snapshotRef={snapshotRef} ballistics={ballistics} clock={clock} />
+      <OutMeter snapshotRef={snapshotRef} ballistics={ballistics} clock={clock} resting={idle} />
       <p className={`pl-home-foot ${silenced ? "field-c-warn" : ""}`} data-testid="home-hint">
         {foot}
       </p>

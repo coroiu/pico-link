@@ -1,7 +1,8 @@
 // Dev-only (`import.meta.env.DEV`): `?fake=1&home=<knob>[,<knob>...]` bends the golden fake snapshot into Home states
 // no other fake reaches, so each can be screenshot headlessly (bead pico-link-d5fv). Knobs:
 //   nolink       no headphones connected (NOT CONNECTED / Pair headphones)
-//   idle         linked, nothing streaming (dimmed dash, "idle")
+//   idle         linked, nothing streaming ("Nothing playing")
+//   aptx         the link runs aptX HD (no live rate) instead of LDAC
 //   mute         muted by the computer          mutehp   muted on the headphones
 //   vol0         volume at 0, not muted
 //   faults       one live audible fault, one live concealed, one recent concealed (ages fixed: 4 s, 6 s, 50 s)
@@ -9,7 +10,7 @@
 // CompanionApp reaches this file only through a dynamic import behind `import.meta.env.DEV`, so it is not in the shipped bundle.
 import type { HomeSnapshot } from "../proto/telemetry";
 
-export const HOME_KNOBS = ["nolink", "idle", "mute", "mutehp", "vol0", "faults", "chipdown"] as const;
+export const HOME_KNOBS = ["nolink", "idle", "aptx", "mute", "mutehp", "vol0", "faults", "chipdown"] as const;
 export type HomeKnob = (typeof HOME_KNOBS)[number];
 
 export function parseHomeKnobs(value: string | null): HomeKnob[] {
@@ -26,6 +27,12 @@ export function applyHomeKnobs(snapshot: HomeSnapshot, knobs: readonly HomeKnob[
     s.volumePresent = false;
     s.deviceName = "";
     s.voice = undefined;
+  }
+  if (has("aptx")) {
+    s.codecWord = "aptX HD";
+    s.kbps = 576;
+    s.kbpsIsLive = false;
+    s.kbpsAdaptive = false;
   }
   if (has("idle")) {
     s.kbpsIsLive = false;

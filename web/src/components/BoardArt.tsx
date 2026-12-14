@@ -33,8 +33,16 @@ function pico2w(big: boolean) {
       <rect x="0" y="14" width="12" height="16" rx="1.5" fill="#b9bcc2" />
       <rect x="0" y="17" width="3" height="10" fill="#7d8088" />
       <rect x="3" y="1" width="102" height="42" rx="2.5" fill="#1d7a4c" stroke="#125a36" strokeWidth="1" />
-      <rect x="95.5" y="6" width="9" height="32" fill="#27905b" />
-      <path d="M103 9h-5v5h4v5h-4v5h4v5h-4v5h4v5h-4v6" fill="none" stroke="#d9c27a" strokeWidth="1.1" />
+      {/* The antenna: a copper-free notch at the far end, between the two mounting holes, with its parts. */}
+      <path d="M94 12.5h10.5v19H94l5-5.5v-8z" fill="#2f9963" />
+      {[
+        [92.2, 18],
+        [92.2, 23],
+        [102, 18],
+        [102, 23],
+      ].map(([x, y]) => (
+        <rect key={`${x}-${y}`} x={x} y={y} width="1.6" height="3" rx=".3" fill="#cfd1d6" />
+      ))}
       {pins.map((x) => (
         <g key={x}>
           <circle cx={x} cy="3.6" r="1.35" fill="#e3c66b" />
@@ -64,8 +72,8 @@ function pico2w(big: boolean) {
       {[17, 22, 27].map((cy) => (
         <circle key={cy} cx="67" cy={cy} r="1.2" fill="#e3c66b" />
       ))}
-      <rect x="73" y="10" width="18" height="24" rx="1.2" fill="#c9ccd2" stroke="#8d9098" strokeWidth=".8" />
-      <rect x="75" y="12" width="14" height="20" rx=".6" fill="none" stroke="#a9acb3" strokeWidth=".6" />
+      <rect x="71" y="10" width="18" height="24" rx="1.2" fill="#c9ccd2" stroke="#8d9098" strokeWidth=".8" />
+      <rect x="73" y="12" width="14" height="20" rx=".6" fill="none" stroke="#a9acb3" strokeWidth=".6" />
       <rect x="11" y="33.5" width="5" height="3.6" rx=".6" fill="#0f3d25" />
     </>
   );
