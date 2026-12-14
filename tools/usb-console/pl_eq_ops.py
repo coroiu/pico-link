@@ -761,7 +761,7 @@ def main() -> int:
         p.add_argument("--poll-timeout", type=float, default=3.0)
         p.add_argument("--poll-interval", type=float, default=0.05)
         if addr:
-            p.add_argument("--addr", required=True, help="BD_ADDR, e.g. 94:DB:56:54:7C:F2")
+            p.add_argument("--addr", required=True, help="BD_ADDR, e.g. 02:00:00:00:00:FE")
         p.set_defaults(func=func, **defaults)
         return p
 
