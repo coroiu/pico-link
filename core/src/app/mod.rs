@@ -105,6 +105,7 @@ mod fallback_tests;
 pub use saver_state::SaverStepInterval;
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;
+pub use radio::RADIO_SNAPSHOT_MAX_LEN;
 pub use telemetry::HOME_SNAPSHOT_LEN;
 pub use fault::{FaultEntry, FaultGlyphClass, FaultKey, FaultLog, FaultSeverity, FaultValue};
 pub use model::{
