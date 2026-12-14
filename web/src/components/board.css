@@ -1,0 +1,83 @@
+/* Board illustration and its light. The art keeps its own PCB colours; only the light uses state tokens. */
+.pl-board {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+}
+.pl-board svg {
+  display: block;
+}
+.pl-board .pl-led {
+  position: absolute;
+}
+.pl-board .pl-led:not(.pl-led--solid) {
+  background: #0f3d25;
+}
+.pl-led {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--field-ink-4);
+}
+.pl-led.pl-led--solid {
+  background: var(--field-ok);
+  box-shadow: 0 0 8px var(--field-ok);
+}
+.pl-led.pl-led--slow {
+  animation: pl-led-slow 1s steps(1) infinite;
+}
+.pl-led.pl-led--fast {
+  animation: pl-led-slow 0.25s steps(1) infinite;
+}
+.pl-led.pl-led--idle {
+  animation: pl-led-idle 2s steps(1) infinite;
+}
+.pl-led.pl-led--voice {
+  animation: pl-led-voice 2s steps(1) infinite;
+}
+@keyframes pl-led-slow {
+  0% {
+    background: var(--field-ok);
+    box-shadow: 0 0 8px var(--field-ok);
+  }
+  50% {
+    background: var(--field-ink-4);
+    box-shadow: none;
+  }
+}
+@keyframes pl-led-idle {
+  0% {
+    background: var(--field-ink-4);
+    box-shadow: none;
+  }
+  5% {
+    background: var(--field-ok);
+    box-shadow: 0 0 8px var(--field-ok);
+  }
+}
+@keyframes pl-led-voice {
+  0%,
+  10% {
+    background: var(--field-ink-4);
+    box-shadow: none;
+  }
+  5%,
+  15% {
+    background: var(--field-ok);
+    box-shadow: 0 0 8px var(--field-ok);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pl-led {
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  .pl-led {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}

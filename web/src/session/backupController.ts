@@ -1,7 +1,7 @@
 // Per-session owner of the Backup / Restore flow (UX spec sec 8). Thin: the
-// state machine is `home/settings/restoreFlow.ts`; this runs the S6 session
+// state machine is `pages/dongle/restoreFlow.ts`; this runs the S6 session
 // functions (`session/backup.ts`) and dispatches their outcomes. The flow
-// store is passed in (HomeApp keeps it across reconnects so a held file
+// store is passed in (CompanionApp keeps it across reconnects so a held file
 // survives a replug); the controller itself is created and stopped with the
 // session, beside `LibraryController`, so tab switches never kill a restore.
 import { parseBackupFile, serializeBackupFile, backupFileName } from "../proto/backupFile";
@@ -11,9 +11,9 @@ import type { BackupFailure, BackupOptions, RestorePlanSummary } from "./backup"
 import type { Session } from "./session";
 import { createStore } from "./store";
 import type { Store } from "./store";
-import { backupCardReducer, plansEqual, restoreReducer } from "../home/settings/restoreFlow";
-import type { BackupCardEvent, BackupCardState, HeldBackup, RestoreEvent, RestoreState } from "../home/settings/restoreFlow";
-import type { FailurePhase } from "../home/settings/backupCopy";
+import { backupCardReducer, plansEqual, restoreReducer } from "../pages/dongle/restoreFlow";
+import type { BackupCardEvent, BackupCardState, HeldBackup, RestoreEvent, RestoreState } from "../pages/dongle/restoreFlow";
+import type { FailurePhase } from "../pages/dongle/backupCopy";
 
 /** A real backup is about 2 KB; anything above this is not one. */
 export const MAX_BACKUP_FILE_BYTES = 64 * 1024;

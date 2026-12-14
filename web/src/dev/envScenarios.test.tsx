@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HomeApp } from "../home/HomeApp";
+import { CompanionApp } from "../app/CompanionApp";
 import { parseEnvScenario, UNPLUG_AFTER_MS } from "./envScenarios";
 import { parseScenario } from "./backupScenarios";
 
@@ -15,7 +15,7 @@ afterEach(() => {
 function open(query: string) {
   window.history.replaceState(null, "", `/?${query}`);
   vi.stubGlobal("navigator", { usb: { getDevices: async () => [] } });
-  render(<HomeApp />);
+  render(<CompanionApp />);
 }
 
 describe("dev env knobs (pico-link-e5td.3)", () => {
@@ -38,14 +38,14 @@ describe("dev env knobs (pico-link-e5td.3)", () => {
 
   it("fakeEnv=unplugged shows Home, then the unplugged overlay", async () => {
     open("fake=1&fakeEnv=unplugged");
-    expect(await screen.findByText("Pico Link · USB")).toBeInTheDocument();
+    expect(await screen.findByTestId("dongle-card")).toHaveTextContent("USB");
     expect(screen.queryByTestId("unplugged-overlay")).not.toBeInTheDocument();
     expect(await screen.findByTestId("unplugged-overlay", {}, { timeout: UNPLUG_AFTER_MS + 3000 })).toBeInTheDocument();
   }, 10000);
 
-  it("fakeBackup=cards shows the Screen and Codec cards", async () => {
+  it("fakeBackup=cards shows the Codec card and no screen settings", async () => {
     open("fakeBackup=cards");
-    expect(await screen.findByTestId("screen-card", {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByTestId("codec-card")).toBeInTheDocument();
+    expect(await screen.findByTestId("codec-card", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByTestId("screen-card")).toBeNull();
   });
 });

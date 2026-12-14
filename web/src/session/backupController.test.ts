@@ -4,7 +4,7 @@ import type { Session } from "./session";
 import { FakeBackupDevice } from "../transport/fakeBackup";
 import { HOST_OP_RESTORE_APPLY, HOST_OP_RESTORE_ABORT, OpError, encodeRestoreAbortRequest } from "../proto/ops";
 import { FAST, MIGRATE, fakeDevice, goldenFileText, planPayload, startSession } from "../test/backupHarness";
-import type { RestoreState } from "../home/settings/restoreFlow";
+import type { RestoreState } from "../pages/dongle/restoreFlow";
 
 const sessions: Session[] = [];
 afterEach(async () => {

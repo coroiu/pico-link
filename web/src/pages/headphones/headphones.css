@@ -1,0 +1,61 @@
+/* Headphones page styles. */
+/* Devices tab. Rows are separated by hairlines inside a card; no card inside a card. */
+.field-dev-row {
+  padding-block: 12px;
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-dev-row:first-child {
+  border-top: 0;
+}
+/* The four connect steps: state is carried by the bar AND the label weight, not colour alone. */
+.field-dev-step {
+  border-top: 4px solid var(--field-lift-active);
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-dev-step[data-state="done"] {
+  border-top-color: var(--field-accent);
+}
+.field-dev-step[data-state="now"] {
+  border-top-color: var(--field-accent);
+  color: var(--field-ink-1);
+  font-weight: 700;
+}
+.field-dev-failed {
+  background: var(--field-lift-alert);
+  border-color: var(--field-err);
+}
+.field-dev-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 15px;
+  width: 18px;
+  flex-shrink: 0;
+}
+.field-dev-bars span {
+  width: 3px;
+  background: var(--field-ink-4);
+  opacity: 0.5;
+}
+.field-dev-bars span[data-on] {
+  background: var(--field-ink-1);
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  .field-dev-step[data-state="done"],
+  .field-dev-step[data-state="now"] {
+    border-top-color: Highlight;
+  }
+  .field-dev-step {
+    border-top-color: GrayText;
+  }
+  .field-dev-bars span {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-dev-bars span[data-on] {
+    background: CanvasText;
+  }
+}

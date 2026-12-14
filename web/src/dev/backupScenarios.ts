@@ -2,7 +2,7 @@
 // Backup / Restore UI against a scripted `FakeBackupDevice`, so every state
 // of the UX spec (sec 5-6) can be screenshotted headlessly. `auto` says how
 // far the page should drive the flow by itself on load (a one-shot headless
-// load cannot click). Not part of the shipped bundle: HomeApp reaches this
+// load cannot click). Not part of the shipped bundle: CompanionApp reaches this
 // file only through a dynamic import behind `import.meta.env.DEV`.
 import { BACKUP_FAKE_OP_MASK, FakeBackupDevice } from "../transport/fakeBackup";
 import type { FakeBackupOptions } from "../transport/fakeBackup";

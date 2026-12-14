@@ -1,0 +1,346 @@
+/* App shell, gate and the controller-down banner. Field tokens come from index.css. */
+.field-home-down {
+  flex-direction: row;
+}
+.field-home-down-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.field-home-down-title::before {
+  background: var(--field-warn);
+}
+@media (forced-colors: active) {
+  .field-home-down {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Shell: sidebar from 821 px, top bar and bottom tabs below (the breakpoint lives in Shell.tsx). */
+.pl-shell {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 100svh;
+}
+.pl-shell--compact {
+  display: block;
+}
+.pl-skip {
+  position: absolute;
+  top: -60px;
+  left: 8px;
+  z-index: 50;
+  padding: 8px 12px;
+  border-radius: var(--field-r-control);
+  background: var(--field-accent);
+  color: var(--field-on-accent);
+  font-weight: 600;
+}
+.pl-skip:focus {
+  top: 8px;
+}
+.pl-wordmark {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.pl-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: 100svh;
+  padding: 22px 14px 16px;
+  border-right: 1px solid var(--field-lift-hair);
+}
+.pl-side > .pl-wordmark {
+  padding-inline: 10px;
+}
+.pl-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pl-nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--field-r-control);
+  color: var(--field-ink-3);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+.pl-nav button:hover:not(:disabled) {
+  background: var(--field-lift-panel);
+  color: var(--field-ink-1);
+}
+.pl-nav button[aria-current="page"] {
+  background: var(--field-lift-active);
+  color: var(--field-ink-1);
+}
+.pl-nav button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--field-accent);
+}
+.pl-nav button:disabled,
+.pl-tabs button:disabled,
+.pl-dcard:disabled {
+  opacity: 0.35;
+}
+.pl-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--field-accent);
+}
+.pl-nav .pl-pip {
+  margin-left: auto;
+}
+.pl-dcard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: auto;
+  padding: 12px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+  text-align: left;
+}
+.pl-dcard:hover:not(:disabled) {
+  background: var(--field-lift-active);
+}
+.pl-dcard-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--field-ink-3);
+  font-size: 12px;
+}
+.pl-main {
+  width: 100%;
+  max-width: 1120px;
+  min-width: 0;
+  padding: 28px clamp(16px, 4vw, 48px) 120px;
+}
+.pl-main:focus,
+.pl-gate:focus {
+  outline: none !important;
+}
+.pl-deskpill {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -36px;
+}
+.pl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 62vw;
+  min-height: 36px;
+  padding-inline: 12px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: 999px;
+  color: var(--field-ink-2);
+  font-family: var(--field-mono);
+  font-size: 12px;
+}
+.pl-pill:hover {
+  background: var(--field-lift-panel);
+}
+.pl-pill b {
+  overflow: hidden;
+  color: var(--field-ink-1);
+  font-family: var(--field-font);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-pill-detail {
+  white-space: nowrap;
+}
+.pl-pill-mic {
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: var(--field-err);
+  color: var(--field-on-state);
+  font-family: var(--field-font);
+  font-weight: 700;
+}
+.pl-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 52px;
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--field-lift-hair);
+  background: var(--field-ground-base);
+}
+.pl-tabs {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--field-lift-hair);
+  background: var(--field-ground-base);
+}
+.pl-tabs button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 60px;
+  color: var(--field-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+.pl-tabs button[aria-current="page"] {
+  color: var(--field-ink-1);
+}
+.pl-tabs button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: 28%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--field-accent);
+}
+.pl-tabs .pl-pip {
+  position: absolute;
+  top: 10px;
+  left: calc(50% + 10px);
+}
+.pl-shell--compact .pl-main {
+  padding: 18px 16px 110px;
+}
+.pl-shell--compact .field-title {
+  font-size: 24px;
+}
+
+/* Gate */
+.pl-gate {
+  max-width: 600px;
+  margin-inline: auto;
+  padding: clamp(28px, 8vh, 88px) 20px 120px;
+}
+.pl-gate-title {
+  margin: 22px 0 10px;
+  font-size: clamp(26px, 5vw, 36px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.pl-lead {
+  max-width: 52ch;
+  color: var(--field-ink-3);
+  font-size: 16px;
+  line-height: 1.55;
+}
+.pl-lead b,
+.pl-gate .field-text b {
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+.pl-btn-big {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding-inline: 22px;
+  font-size: 16px;
+}
+.pl-steps3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 28px;
+}
+.pl-steps3 li {
+  padding: 12px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+  color: var(--field-ink-2);
+  font-size: 13px;
+}
+.pl-steps3 span {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--field-accent);
+  font-family: var(--field-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.pl-steps3 b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--field-ink-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+.pl-install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--field-lift-hair);
+  color: var(--field-ink-3);
+  font-size: 14px;
+}
+.pl-install .pl-install-link {
+  padding-inline: 0;
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .pl-steps3 {
+    grid-template-columns: 1fr;
+  }
+}
+@media (pointer: coarse) {
+  .pl-pill {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .pl-nav button[aria-current="page"],
+  .pl-tabs button[aria-current="page"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .pl-pip {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .pl-dcard,
+  .pl-pill,
+  .pl-steps3 li {
+    border-color: CanvasText;
+  }
+}

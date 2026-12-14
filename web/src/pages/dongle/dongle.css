@@ -1,0 +1,243 @@
+/* Dongle page styles. */
+/* R4 Settings (bead pico-link-e5td.7): SettingsTab, CodecCard, SoftwareCard, ControllerCard, Advanced.
+   Backup and restore stay Iris until R5. `field` sits on each card, not on the Settings root. `field-sc` scopes the
+   in-panel button rules to these cards. No card inside a card: Advanced is the one panel, its sections are groups. */
+/* Software card: labels ink-3, values mono ink-1. */
+.field-kv dt {
+  font-size: 13px;
+  color: var(--field-ink-3);
+}
+.field-kv dd {
+  font-family: var(--field-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--field-ink-1);
+}
+.field-kv .field-kv-status {
+  color: var(--field-ink-3);
+}
+.field-kv .field-kv-update {
+  color: var(--field-accent);
+}
+.field-kv dd.field-kv-warn {
+  color: var(--field-warn);
+}
+/* Advanced: one panel; the summary is a 44 px hit; inner sections are groups (hairline rule, no fill). */
+.field-adv {
+  padding: 4px 16px;
+}
+.field-adv > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.field-adv > div > .field-group:first-child {
+  margin-block-start: 4px;
+}
+/* The Controller card is a panel on its own, and a group inside Advanced. */
+.field-controller {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  padding: 16px;
+}
+.field-adv .field-controller {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--field-lift-hair);
+  border-radius: 0;
+  padding: 16px 0;
+}
+.field-adv .field-group:last-child,
+.field-adv .field-controller:last-child {
+  padding-block-end: 12px;
+}
+.field-confirm {
+  position: relative;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--field-r-control);
+  background: var(--field-lift-active-in-panel);
+}
+.field-confirm::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--field-accent);
+}
+.field-confirm-title {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-progress {
+  appearance: none;
+  height: 4px;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--field-lift-hair);
+  accent-color: var(--field-accent);
+}
+.field-progress::-webkit-progress-bar {
+  background: var(--field-lift-hair);
+}
+.field-progress::-webkit-progress-value {
+  background: var(--field-accent);
+}
+.field-progress::-moz-progress-bar {
+  background: var(--field-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .pl-btn {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-controller,
+  .field-adv,
+  .field-confirm {
+    border: 1px solid CanvasText;
+  }
+  .field-adv .field-controller {
+    border-width: 1px 0 0;
+  }
+  .field-confirm::before {
+    background: Highlight;
+  }
+  .field-group {
+    border-top-color: GrayText;
+  }
+  .field-progress {
+    appearance: auto;
+    accent-color: Highlight;
+  }
+}
+/* end R4 */
+
+/* R5 Backup (bead pico-link-e5td.8): BackupCard, RestoreCard and RestoreReview (every restore state). `field field-card
+   field-sc` is on both cards, which reuses R4's in-panel button rules (ink-1 labels only). Alerts inside a panel are
+   tinted rows, not cards. Nothing here animates, so reduced motion only has to stop the spinner. */
+.field-bk-board,
+.field-bk-status {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+}
+.field-bk-ic-ok {
+  color: var(--field-ok);
+}
+.field-bk-ic-warn {
+  color: var(--field-warn);
+}
+.field-bk-ic-err {
+  color: var(--field-err);
+}
+.field-bk-err {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-err-text);
+}
+/* Dragging a file over the restore card: dashed accent edge and the in-panel lift. Same border width, so nothing moves. */
+.field-bk-drag {
+  border: 1px dashed var(--field-accent);
+  background:
+    linear-gradient(var(--field-lift-active-in-panel), var(--field-lift-active-in-panel)),
+    var(--field-lift-panel);
+}
+/* Headings that take programmatic focus keep showing no ring (they did before R5). */
+.field-bk-h:focus-visible {
+  outline: none;
+}
+.field-bk-file {
+  font-family: var(--field-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--field-ink-2);
+}
+.field-bk-h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-bk-list {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.field-bk-row {
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-bk-row:first-child {
+  border-top: 0;
+}
+.field-bk-dt,
+.field-bk-sub {
+  color: var(--field-ink-3);
+}
+.field-bk-row dd {
+  color: var(--field-ink-1);
+}
+.field-bk-warn {
+  color: var(--field-warn);
+}
+.field-bk-warnline {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-warn);
+}
+/* Alert rows: the message is ink-1, the edge and tint carry the tone. */
+.field-bk-msg {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+  overflow-wrap: break-word;
+}
+.field-bk-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--field-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.field-bk-check {
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--field-ink-1);
+}
+.field-bk-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--field-accent);
+}
+@media (max-width: 480px) {
+  .field-bk-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-bk-actions > .pl-btn {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .animate-spin {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-bk-msg.field-alert {
+    border: 1px solid CanvasText;
+  }
+  .field-bk-drag {
+    border-color: Highlight;
+  }
+  .field-bk-row {
+    border-top-color: GrayText;
+  }
+  [data-testid="backup-card"] .pl-btn,
+  [data-testid="restore-card"] .pl-btn {
+    border: 1px solid ButtonText;
+  }
+}
+/* end R5 */

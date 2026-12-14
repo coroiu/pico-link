@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Button } from "../components/ui/button";
-import { THEME_NAMES, useTheme } from "../theme/ThemeProvider";
 import { FakeTransport } from "../transport/fake";
 import { isWebUsbSupported, WebUsbTransport } from "../transport/webusb";
 import { emptyHomeSnapshot } from "../proto/telemetry";
@@ -69,7 +68,6 @@ function statusLine(status: SessionState): string {
  * screenshot it via headless Chrome.
  */
 export function DevPage() {
-  const { theme, setTheme } = useTheme();
   const [session, setSession] = React.useState<Session>(() => new Session(new FakeTransport({ snapshot: () => goldenSnapshot(performance.now()) })));
   const status = useStore(session.statusStore);
   const [debug, setDebug] = React.useState<HomeSnapshot>(emptyHomeSnapshot());
@@ -110,13 +108,6 @@ export function DevPage() {
     <div className="field field-page min-h-svh p-6 flex flex-col gap-6">
       <header className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Pico Link web companion -- dev</h1>
-        <div className="flex gap-2" role="group" aria-label="theme">
-          {THEME_NAMES.map((name) => (
-            <Button key={name} variant={theme === name ? "default" : "outline"} size="sm" onClick={() => setTheme(name)} data-testid={`theme-${name}`}>
-              {name}
-            </Button>
-          ))}
-        </div>
       </header>
 
       <div className="flex items-center gap-2">

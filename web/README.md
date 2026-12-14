@@ -43,13 +43,25 @@ the page hardware-optional:
   Stub only; the session layer (chooser, reconnect, single-flight queue,
   pacing) is `pico-link-jyhk.11`.
 
-`src/dev/DevPage.tsx` is the current (only) route: it runs against
-`FakeTransport`, decodes the Home telemetry snapshot with the typed decoder
-in `src/proto/telemetry.ts`, and shows a theme switcher plus a minimal debug
-readout. This is the page's headless run mode -- screenshot it with headless
-Chrome and zoom-inspect, per the repo's `CLAUDE.md` rendering-verification
-rule. No Home visuals live here yet; that's `pico-link-jyhk.12`, pending
-Uma's design.
+`?dev` opens `src/dev/DevPage.tsx` (raw telemetry readout over `FakeTransport`). The app itself runs without
+hardware with `?fake=1`; see the knobs in `src/app/demo.ts`, `src/dev/` and `?tab=home|headphones|sound|dongle`.
+
+## Layout
+
+Design of record: `.planning/design/2026-12-14-web-redesign.md`.
+
+- `src/app/` -- the shell and everything that is not one destination: `CompanionApp` (session lifecycle and
+  routing), `Shell` (sidebar / bottom tabs, dongle card, status pill), `Gate`, `UnpluggedDialog`,
+  `ControllerDownBanner`, `appContext` (`useApp()`, what every page gets), `wizard/` (update / install).
+- `src/pages/<home|headphones|sound|dongle>/` -- one directory per destination: its page component, its
+  stylesheet and everything only it uses. Pages take no props; they read `useApp()`.
+- `src/components/` -- shared: `ui/` (`Card`, `Alert`, `Segmented`, `Switch`, `Stepper`, `Dialog`, `PageHead`,
+  `useToast`, `button`), `BoardArt` (the only board illustration) and `boardLed`, `Icon`.
+
+Styles: tokens and cross-page classes in `src/index.css`, shell and gate in `app/shell.css`, primitives in
+`components/ui/ui.css`, everything else in the page's own stylesheet.
+
+The web never configures anything that belongs to the screen (brightness, screensaver, on-screen alerts, views).
 
 ## Wire protocol
 
@@ -61,19 +73,8 @@ emits, JS asserts" rule, nothing here is a second source of truth -- once
 assert against those committed fixtures instead of only round-tripping
 locally encoded test data.
 
-## Theming
+## Theme
 
-Three themes selected by `data-theme` on `<html>` (`src/theme/
-ThemeProvider.tsx`): `device` (default), `light`, `dark`. All theme colours
-live in one place, `src/index.css`, as CSS custom properties consumed
-through Tailwind's `@theme inline` -- swapping the palette (see
-`pico-link-5ful`, the palette is being redesigned) is a one-file change.
-`device`'s values are currently hand-converted from `core/src/render/
-theme.rs`'s Rgb565 palette (see the comment above `:root` in `index.css`); a
-fixture-exported source of truth is a follow-up.
-
-The meter canvas (`src/dev/MeterCanvas.tsx`) reads colours via
-`getComputedStyle` at draw time, so it repaints correctly on a theme switch
-without React state in the hot path -- meters and (later) the EQ curve
-always draw on canvas via `requestAnimationFrame`, never through React state
-at 30Hz (design requirement).
+Dark Field only. Colours are CSS custom properties on `:root` in `src/index.css`
+(`.planning/design/2026-12-09-field-web-tokens.md`). Canvases (the meter, the EQ curve) read them with
+`getComputedStyle` at draw time and draw on `requestAnimationFrame`, never through React state at 30 Hz.

@@ -6,7 +6,7 @@
 //   vol0         volume at 0, not muted
 //   faults       one live audible fault, one live concealed, one recent concealed (ages fixed: 4 s, 6 s, 50 s)
 //   chipdown     the Bluetooth controller chip is not responding (Repair alert)
-// HomeApp reaches this file only through a dynamic import behind `import.meta.env.DEV`, so it is not in the shipped bundle.
+// CompanionApp reaches this file only through a dynamic import behind `import.meta.env.DEV`, so it is not in the shipped bundle.
 import type { HomeSnapshot } from "../proto/telemetry";
 
 export const HOME_KNOBS = ["nolink", "idle", "mute", "mutehp", "vol0", "faults", "chipdown"] as const;

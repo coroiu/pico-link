@@ -113,7 +113,7 @@ interface ActivePreview {
  * This class does not run its own polling timer for `library_rev` changes
  * -- unlike `Session`'s telemetry loop, there is no `setInterval` inside
  * this file driving `checkForLibraryChange()`. A caller (the dev page,
- * `HomeApp`, or a test) is expected to invoke it on the same cadence it
+ * `CompanionApp`, or a test) is expected to invoke it on the same cadence it
  * already reads `session.snapshotRef` (design section 6: "the page polls
  * at 30Hz already"), which keeps this class synchronously testable without
  * fake timers for the read path. The preview keepalive (a genuine

@@ -1,6 +1,5 @@
 import * as React from "react";
 import type { HomeSnapshot } from "../proto/telemetry";
-import { useTheme } from "../theme/ThemeProvider";
 import { levelToSegmentCount, METER_SEGMENT_COUNT, segmentZone } from "../meter/segments";
 
 interface MeterColors {
@@ -62,19 +61,15 @@ const DRAWN_HEIGHT = METER_SEGMENT_COUNT * SEGMENT_HEIGHT + (METER_SEGMENT_COUNT
  * still a debug meter, not Home's full visual design per Uma's pass,
  * jyhk.12).
  *
- * Theme colours are read via `getComputedStyle` once per theme change (a
- * `useTheme()`-triggered re-render), cached in a ref for the rAF loop to
- * read -- review follow-up on pico-link-jyhk.11: "MeterCanvas calls
- * getComputedStyle per frame - cache on theme change."
+ * Colours are read via `getComputedStyle` once on mount, not per frame.
  */
 export function MeterCanvas({ snapshotRef }: { snapshotRef: React.RefObject<HomeSnapshot | null> }) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const { theme } = useTheme();
   const colorsRef = React.useRef<MeterColors>(FALLBACK_COLORS);
 
   React.useEffect(() => {
     colorsRef.current = readMeterColors();
-  }, [theme]);
+  }, []);
 
   React.useEffect(() => {
     const canvas = canvasRef.current;

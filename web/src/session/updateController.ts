@@ -3,7 +3,7 @@
 // with `FakePicoboot`.
 import { applyPicked, assertImageMatchesSelection, identifyImageBoard, prepareImage, UpdateError } from "../update/flash";
 import type { UpdateProgress } from "../update/flash";
-import { UPDATE_COPY } from "../home/settings/updateCopy";
+import { UPDATE_COPY } from "../pages/dongle/updateCopy";
 import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";

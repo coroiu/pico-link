@@ -3,7 +3,7 @@
 // imports this (dynamically, so the fake ESP32 and its images stay out of the main bundle).
 import { PackageController, type BoardContext } from "../session/packageController";
 import type { UpdateController } from "../session/updateController";
-import type { UpdateControllers } from "../home/update/wizardModel";
+import type { UpdateControllers } from "../app/wizard/wizardModel";
 import { buildFakeEspController, parseEspScenario } from "./fakeEsp";
 import { buildFakePackage, parsePkgScenario } from "./fakePackage";
 
