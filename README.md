@@ -41,7 +41,8 @@ off-the-shelf boards, see [Hardware](#hardware).*
   [Hardware](#hardware) for what works on which board).
 - **Now playing with album art**, sent from your Mac by an optional helper. On
   the custom board, new art arrives with an animated transition in the Cover and
-  Split views.
+  Split views. The idle view defaults to Split with the level meter and status
+  bar on (Settings > Now playing).
 - **Screensaver**: black, dim or an animated aurora.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
   backup and firmware updates from the browser.

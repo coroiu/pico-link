@@ -2150,11 +2150,11 @@ pub struct PlAbrFloorPayload {
 pub struct PlNowPlayingSettingsPayload {
     pub packed: u8,
     pub view_percent: u8,
-    /// `1` when the Cover view's level meter is On (bead pico-link-3ij0);
-    /// any other value, including `0` for never stored, is Off.
+    /// Level meter flag (bead pico-link-3ij0): `0` Off, `1` On. Any other
+    /// value (`0xFF` = no record) keeps core's default, On.
     pub level_meter: u8,
-    /// `1` when the idle views' status bar is On (bead
-    /// pico-link-24wp.26.6), read like `level_meter`.
+    /// The idle views' status bar flag (bead pico-link-24wp.26.6), read like
+    /// `level_meter`.
     pub status_bar: u8,
 }
 
@@ -6126,6 +6126,11 @@ mod tests {
 
     use super::*;
 
+    /// Cover, no meter, no status bar: what these tests draw unless they say.
+    fn bare() -> pico_link_core::NowPlayingSettings {
+        pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, level_meter: false, status_bar: false, ..pico_link_core::NowPlayingSettings::default() }
+    }
+
     /// Creates a fresh `PlUi` for one test. Freed by the caller via
     /// `pl_ui_destroy` -- these tests exercise real FFI entry points, so
     /// they follow the real ownership contract rather than reaching into
@@ -6133,6 +6138,8 @@ mod tests {
     fn new_ui() -> *mut PlUi {
         let ui = pl_ui_create(16, 16, test_arena(), TEST_ARENA_LEN);
         assert!(!ui.is_null(), "pl_ui_create(16, 16) unexpectedly returned null");
+        // SAFETY: just created, non-null.
+        unsafe { &mut *ui }.app.set_now_playing_settings(bare());
         ui
     }
 
@@ -6140,6 +6147,8 @@ mod tests {
     fn new_ui_240() -> *mut PlUi {
         let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
         assert!(!ui.is_null());
+        // SAFETY: just created, non-null.
+        unsafe { &mut *ui }.app.set_now_playing_settings(bare());
         ui
     }
 
@@ -6548,7 +6557,7 @@ mod tests {
     fn np_view_with_status_bar() -> *mut PlUi {
         let ui = new_ui();
         unsafe {
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar: true, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar: true, ..bare() });
             pl_ui_tick(ui, 0);
             np_start_playing(ui);
             run_until(ui, 0, 31);
@@ -6617,7 +6626,7 @@ mod tests {
     fn np_view_settled(status_bar: bool) -> *mut PlUi {
         let ui = new_ui();
         unsafe {
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar, ..bare() });
             pl_ui_tick(ui, 0);
             np_start_playing(ui);
             run_until(ui, 0, 31);
@@ -9256,7 +9265,7 @@ mod tests {
             let mut a = PlNpAction::default();
             // The tick owns the wanted size now: make the active view want the tile.
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..pico_link_core::NowPlayingSettings::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             assert_eq!(pl_ui_np_set_art_wanted(ui, TILE, TILE, &mut a), 0);
             let (c, a) = np_art_begin(ui);
             assert_eq!(c, 0);
@@ -9987,7 +9996,7 @@ mod tests {
             // Art arriving mid-view: placeholder first, then the image.
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             tick_in_view(ui, 1);
             let field = tile_pixel(ui);
             assert_ne!(field, ART_PX, "placeholder field before art arrives");
@@ -10013,7 +10022,7 @@ mod tests {
             let mut buf = art_buf();
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             tick_in_view(ui, 1);
             np_commit_art(ui, &mut buf);
             tick_in_view(ui, 2);
@@ -10054,7 +10063,7 @@ mod tests {
             let mut buf = art_buf();
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             tick_in_view(ui, 1);
             np_commit_art(ui, &mut buf);
             tick_in_view(ui, 2);
@@ -10067,12 +10076,12 @@ mod tests {
             np_commit_art(ui, &mut buf);
             tick_in_view(ui, 4);
             assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: TILE, h: TILE }));
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
             tick_in_view(ui, 5);
             assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
             assert!((*ui).np_art_view().is_none());
             // Art Off: nothing wanted, text layout.
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { album_art: false, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { album_art: false, ..bare() });
             tick_in_view(ui, 6);
             assert_eq!((*ui).np.art_wanted(), None);
             pl_ui_destroy(ui);
@@ -10086,7 +10095,7 @@ mod tests {
             let mut buf = art_buf();
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            let split = |status_bar| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, status_bar, ..Default::default() };
+            let split = |status_bar| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, status_bar, ..bare() };
             // (art_req_seq, art_w, art_h) as the helper reads them.
             let requested = |ui: *mut PlUi| {
                 let mut st = [0u8; STATUS_LEN];
@@ -10140,7 +10149,7 @@ mod tests {
             }
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             tick_in_view(ui, 1);
             np_commit_art(ui, buf);
             tick_in_view(ui, 2);
@@ -10154,7 +10163,7 @@ mod tests {
             let ui = new_ui_240();
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { level_meter: true, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { level_meter: true, ..bare() });
             tick_in_view(ui, 1);
             render_out(ui);
             // Not tick_in_view: pl_ui_tick would drop and retake the view.
@@ -10256,7 +10265,7 @@ mod tests {
             pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
             np_start_playing(ui);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
             let region = xfade_region();
             assert!(!pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len() - 1), "too small");
             assert!(pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len()));
@@ -10394,7 +10403,7 @@ mod tests {
             assert_eq!(np_put(ui, "put-track.bin").0, 0);
             assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..Default::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
             tick_in_view(ui, 1);
             assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
             render_out(ui);
@@ -10536,7 +10545,7 @@ mod tests {
             assert_eq!(np_put(ui, "put-hello.bin").0, 0);
             assert_eq!(np_put(ui, "put-track.bin").0, 0);
             pl_ui_np_set_art_capable(ui, true);
-            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..pico_link_core::NowPlayingSettings::default() });
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
             assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, core::ptr::null_mut()), 0);
             let (c, a) = np_put(ui, "put-art-begin-888.bin");
             assert_eq!((c, a.kind, a.total_len), (0, PL_NP_ACTION_OPEN_RX, 76_800));
@@ -10713,7 +10722,7 @@ mod tests {
                         np_start_playing(ui);
                         assert_eq!(np_put(ui, "put-state-paused.bin").0, 0);
                         pl_ui_np_set_art_capable(ui, art);
-                        (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style, album_art: art, ..Default::default() });
+                        (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style, album_art: art, ..bare() });
                         tick_view_ms(ui, 1, true);
                         let mut buf = vec![];
                         if let Some(want) = (*ui).app.idle_art_wanted() {
