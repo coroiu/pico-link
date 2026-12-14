@@ -73,6 +73,15 @@ uint32_t pl_bt_rx_events(void);
 // Link supervision timeout in effect, 0.625 ms units; 0 = disabled.
 uint16_t pl_bt_supervision_slots(void);
 
+// Bead pico-link-g40i.5, for reboot.c. Thread context. Starts disconnecting
+// every ACL (any state) on the run loop, and from then on refuses new connects,
+// in or out. Irreversible: only a reset follows.
+void pl_bt_reboot_disconnect(void);
+// ACL links still held; -1 until the run loop has serviced the request.
+int pl_bt_reboot_links_left(void);
+// ACL links there were when it did.
+int pl_bt_reboot_links_dropped(void);
+
 // Pushes Event::LinkStateChanged{state: Idle} -- the disconnected
 // counterpart of pl_bt_push_link_state_connected above. Bead
 // pico-link-4vb.5: before this, nothing in firmware told core when a
@@ -406,6 +415,13 @@ uint32_t pl_bt_scan_mode_changes(void);
 // debug report (pl_a2dp_report), same idiom as pl_bt_scan_mode_changes
 // above. Safe from any context -- reads a single counter.
 uint32_t pl_bt_rejected_inbound_count(void);
+
+// Bead pico-link-g40i.5: HCI connection collision (SDK patch 12) and orphan
+// ACL counters, same report.
+extern volatile uint32_t pl_hci_collision_ignored;
+uint32_t pl_bt_orphan_acl_count(void);
+uint32_t pl_bt_orphan_cleared_count(void);
+uint32_t pl_bt_local_acl_exists_count(void);
 
 // True while a GAP inquiry runs (bead pico-link-t2js: the host lease is
 // suspended then). Any context.

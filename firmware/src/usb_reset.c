@@ -10,12 +10,11 @@
 
 #include "tusb.h"
 
-#include "pico/bootrom.h"
 #include "pico/stdio_usb/reset_interface.h"
-#include "hardware/watchdog.h"
 #include "device/usbd_pvt.h"
 
 #include "esp_updater.h"
+#include "reboot.h"
 #include "usb_config_itf.h"
 #include "usb_np_itf.h"
 #include "usb_pump.h"
@@ -53,7 +52,7 @@ static uint16_t resetd_open(uint8_t __unused rhport, tusb_desc_interface_t const
 // FLASH-boot branches below are UNCONDITIONAL -- see usb_reset.h for why
 // gating them on PICO_STDIO_USB_RESET_INTERFACE_SUPPORT_* silently compiled
 // them out in this project's build.
-static bool resetd_control_xfer_cb(uint8_t __unused rhport, uint8_t stage, tusb_control_request_t const * request) {
+static bool resetd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const * request) {
     // Bead pico-link-l60 telemetry: logged for EVERY setup-stage control
     // transfer on this interface (not just the ones we recognize), so a
     // hardware run can tell "picotool never asked" (M2) apart from
@@ -74,15 +73,17 @@ static bool resetd_control_xfer_cb(uint8_t __unused rhport, uint8_t stage, tusb_
 
     if (request->wIndex == itf_num) {
         if (request->bRequest == RESET_REQUEST_BOOTSEL) {
-            // No activity LED wired on this board.
-            int gpio = -1;
-            bool active_low = false;
-            rom_reset_usb_boot_extra(gpio, (request->wValue & 0x7f) | 0u, active_low);
-            // does not return, otherwise we'd return true
+            // ACK now (without it the host times out with EIO); the superloop
+            // drops the links and resets at least 100 ms later (reboot.c), so
+            // the status packet gets out.
+            tud_control_status(rhport, request);
+            pl_reboot_request_bootsel(request->wValue & 0x7f);
+            return true;
         }
 
         if (request->bRequest == RESET_REQUEST_FLASH) {
-            watchdog_reboot(0, 0, PICO_STDIO_USB_RESET_RESET_TO_FLASH_DELAY_MS);
+            tud_control_status(rhport, request);
+            pl_reboot_request(PL_REBOOT_TO_FLASH);
             return true;
         }
     }

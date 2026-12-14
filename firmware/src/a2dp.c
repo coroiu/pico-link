@@ -101,6 +101,7 @@
 
 #include "bt.h"
 #include "bt_wedge_logic.h"
+#include "acl_retry_logic.h"
 #include "panic_recorder.h"
 #include "board.h"
 #if !PL_BOARD_HAS_CYW43
@@ -261,13 +262,6 @@ _Static_assert(
 // this same hardware (a2dp.c's own PL_A2DP_MAX_ENCODE_DWELL_US
 // falsifier), i.e. several orders of magnitude more budget than this adds.
 #define PL_A2DP_LEVEL_PUSH_INTERVAL_MS 50
-
-// Bead pico-link-648: delay before the single bounded 0x0b retry. Measured
-// on hardware (bead comments, 2026-09-01): the stale ACL cleared itself
-// about 1s after the 0x0b failure. Rounded up for margin, still well
-// inside the couple of seconds a fresh boot's auto-reconnect can afford to
-// spend.
-#define PL_A2DP_RECONNECT_RETRY_DELAY_MS 1500
 
 // Bead pico-link-4vb.2 (bug 3): how long the wizard's plain-success screen
 // stays up before auto-dismissing to Home. "A couple of seconds" per the
@@ -503,7 +497,7 @@ typedef struct {
     btstack_timer_source_t media_timer;
     bool timer_armed;
 
-    // Bead pico-link-648: bounded single retry for
+    // Bead pico-link-648, widened by g40i.5: bounded backoff retry for
     // ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS (0x0b) at
     // A2DP_SUBEVENT_SIGNALING_CONNECTION_ESTABLISHED. Measured on hardware:
     // after a short-gap reboot the headset still holds the old ACL, HCI
@@ -513,13 +507,13 @@ typedef struct {
     // HCI_EVENT_CONNECTION_COMPLETE with status=0x00 on a fresh handle
     // follows about a second later with nothing on our side asking for it
     // (most likely the headset's own auto-reconnect re-paging us). This
-    // timer waits out that window once, then reissues establish_stream on
-    // the (by then) cleared ACL. reconnect_retry_used caps it at exactly
-    // one attempt per connect() call -- a second 0x0b after the retry is
-    // reported to the UI as a real failure, same as any other status.
+    // timer waits, then reissues establish_stream. acl_retry_logic.h bounds
+    // the schedule per connect() call; past it, 0x0b is reported as a real
+    // failure.
     btstack_timer_source_t reconnect_retry_timer;
     bool reconnect_retry_armed; // true iff reconnect_retry_timer is currently added to the run loop
-    bool reconnect_retry_used;  // true once this connect() attempt has already spent its one retry
+    bool reconnect_window_open; // true once this connect() attempt has seen a 0x0b
+    uint32_t reconnect_window_start_ms;
     // Bead pico-link-cz0.6 code review: the exact status that armed the
     // retry above, so the STREAM_ESTABLISHED cascade-suppression check
     // (below) can confirm the cascaded failure is really the SAME failure
@@ -3473,12 +3467,9 @@ static uint32_t pl_a2dp_failure_reason_for_status(uint8_t status) {
     }
 }
 
-// Bead pico-link-648. Extracted from pl_a2dp_connect() (below) so the
-// 0x0b retry handler can reissue establish_stream WITHOUT going through
-// pl_a2dp_connect()'s own reset of reconnect_retry_used -- that reset is
-// what caps this at exactly one retry per connect() call; calling it again
-// from the retry path itself would turn "one retry" into "retry forever
-// against a headset that keeps saying 0x0b".
+// Bead pico-link-648. Extracted from pl_a2dp_connect() (below) so the 0x0b
+// retry handler can reissue establish_stream WITHOUT resetting the retry
+// window, which is what bounds the retries.
 static void pl_a2dp_establish_stream_now(const uint8_t *addr) {
     bd_addr_t local_addr;
     memcpy(local_addr, addr, 6);
@@ -3529,29 +3520,46 @@ static void pl_a2dp_reconnect_retry_cancel(void) {
 static void pl_a2dp_reconnect_retry_handler(btstack_timer_source_t *ts) {
     (void)ts;
     s_ctx.reconnect_retry_armed = false;
-    pl_log("a2dp: 0x0b retry firing, reissuing establish_stream (single bounded retry)\r\n");
+    pl_log("a2dp: 0x0b retry firing, reissuing establish_stream\r\n");
     // Bead pico-link-0cq2: reissues against the ATTEMPT's own address --
     // `connect_addr` may by now hold a different, already-COMMITTED
     // session's address (see `pl_a2dp_ctx_t`'s doc comment).
     pl_a2dp_establish_stream_now(s_ctx.pending_addr);
 }
 
-// Bead pico-link-648: arms the one bounded retry. Marks
-// reconnect_retry_used so a second 0x0b (from this retry itself, or any
-// later failure before the next fresh connect()) is reported to the UI as
-// a real failure instead of retrying again.
-static void pl_a2dp_reconnect_retry_arm(uint8_t status) {
-    s_ctx.reconnect_retry_used = true;
-    pl_log(
-        "a2dp: 0x0b (ACL connection already exists) -- arming single bounded retry in %ums\r\n",
-        (unsigned)PL_A2DP_RECONNECT_RETRY_DELAY_MS
-    );
+static void pl_a2dp_reconnect_retry_set(uint32_t delay_ms) {
     btstack_run_loop_remove_timer(&s_ctx.reconnect_retry_timer); // safe even if not currently added
     btstack_run_loop_set_timer_handler(&s_ctx.reconnect_retry_timer, pl_a2dp_reconnect_retry_handler);
-    btstack_run_loop_set_timer(&s_ctx.reconnect_retry_timer, PL_A2DP_RECONNECT_RETRY_DELAY_MS);
+    btstack_run_loop_set_timer(&s_ctx.reconnect_retry_timer, delay_ms);
     btstack_run_loop_add_timer(&s_ctx.reconnect_retry_timer);
     s_ctx.reconnect_retry_armed = true;
+}
+
+// Arms the next 0x0b retry. False once the schedule is spent: report it.
+static bool pl_a2dp_reconnect_retry_arm(uint8_t status) {
+    uint32_t now = btstack_run_loop_get_time_ms();
+    if (!s_ctx.reconnect_window_open) {
+        s_ctx.reconnect_window_open = true;
+        s_ctx.reconnect_window_start_ms = now;
+    }
+    uint32_t elapsed = now - s_ctx.reconnect_window_start_ms;
+    uint32_t delay = pl_acl_retry_delay_ms(elapsed, pl_bt_supervision_slots());
+    if (delay == 0) {
+        pl_log("a2dp: 0x0b still after %lu ms -- giving up\r\n", (unsigned long)elapsed);
+        return false;
+    }
+    pl_log("a2dp: 0x0b (ACL connection already exists) -- retry in %lu ms (%lu ms so far)\r\n",
+           (unsigned long)delay, (unsigned long)elapsed);
+    pl_a2dp_reconnect_retry_set(delay);
     s_ctx.reconnect_retry_armed_status = status;
+    return true;
+}
+
+void pl_a2dp_on_acl_up(const uint8_t *addr) {
+    if (s_ctx.reconnect_retry_armed && memcmp(s_ctx.pending_addr, addr, 6) == 0) {
+        pl_log("a2dp: ACL up while waiting to retry -- proceeding\r\n");
+        pl_a2dp_reconnect_retry_set(PL_ACL_RETRY_AFTER_INBOUND_MS);
+    }
 }
 
 // Bead pico-link-4vb.2 (bug 3): cancels the wizard-dismiss timer if it's
@@ -3769,12 +3777,10 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 }
                 // Bead pico-link-648: 0x0b means the stale ACL from before
                 // a reboot is still up on the headset's side -- see this
-                // field's doc comment on pl_a2dp_ctx_t. Retry exactly
-                // once; a second 0x0b (reconnect_retry_used already true)
-                // falls through to the normal failure report below, same
-                // as every other status.
-                if (status == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS && !s_ctx.reconnect_retry_used) {
-                    pl_a2dp_reconnect_retry_arm(status);
+                // field's doc comment on pl_a2dp_ctx_t. Retry until the
+                // schedule runs out, then fall through to the normal failure
+                // report below, same as every other status.
+                if (status == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS && pl_a2dp_reconnect_retry_arm(status)) {
                     break;
                 }
                 // Bead pico-link-0cq2: reports failure against the
@@ -5070,11 +5076,10 @@ void pl_a2dp_poll_stream_status(struct PlUi *ui) {
 
 void pl_a2dp_connect(const uint8_t *addr, uint16_t seq) {
     // Bead pico-link-648: a fresh top-level connect attempt gets its own
-    // single retry budget, and supersedes any retry still armed from a
-    // previous attempt (e.g. the user backed out and reconnected inside
-    // the retry's ~1.5s window).
+    // retry window, and supersedes any retry still armed from a previous
+    // attempt (e.g. the user backed out and reconnected inside it).
     pl_a2dp_reconnect_retry_cancel();
-    s_ctx.reconnect_retry_used = false;
+    s_ctx.reconnect_window_open = false;
     // Bead pico-link-chc3 (C1), ADA DESIGN v2 rule 1: a fresh attempt is
     // IN_FLIGHT by construction -- this is what un-suppresses every
     // pl_a2dp_emit_* wrapper above for it (cid still 0 until
@@ -5181,6 +5186,11 @@ void pl_a2dp_disconnect(void) {
     // Bead pico-link-648: a user-initiated disconnect must not let a
     // pending 0x0b retry fire later and reopen a session the user just
     // closed.
+    if (s_ctx.reconnect_retry_armed && s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT) {
+        // Waiting to retry: no BTstack event is coming to conclude it.
+        pl_a2dp_emit_connect_failed(s_ctx.pending_addr, PL_FAILURE_REASON_RADIO_ERROR, s_ctx.attempt.cid,
+                                    s_ctx.attempt.seq);
+    }
     pl_a2dp_reconnect_retry_cancel();
     if (s_ctx.a2dp_cid == 0) {
         pl_log("a2dp: disconnect requested, no active a2dp_cid, no-op\r\n");
@@ -5650,6 +5660,11 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         "bt: scan_connectable=%d scan_discoverable=0 scan_mode_changes=%lu rejected_inbound=%lu\r\n",
         (int)pl_bt_scan_connectable(), (unsigned long)pl_bt_scan_mode_changes(),
         (unsigned long)pl_bt_rejected_inbound_count()
+    );
+    pl_log(
+        "bt: collision_ignored=%lu orphan_acl=%lu orphan_cleared=%lu local_acl_exists=%lu\r\n",
+        (unsigned long)pl_hci_collision_ignored, (unsigned long)pl_bt_orphan_acl_count(),
+        (unsigned long)pl_bt_orphan_cleared_count(), (unsigned long)pl_bt_local_acl_exists_count()
     );
 }
 

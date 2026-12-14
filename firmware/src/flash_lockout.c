@@ -133,6 +133,8 @@ static uint32_t s_probe_timeout_count;
 static uint32_t s_probe_start_us;
 static uint32_t s_probe_irq_off_at;
 static uint32_t s_probe_irqoff_us;
+static uint32_t s_probe_start_at;
+static uint32_t s_probe_park_us;
 #define PL_IS_PROBE() s_probe
 #else
 #define PL_IS_PROBE() false
@@ -174,6 +176,9 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
         }
 #if PL_BOOTSEL_SAMPLER
         const uint32_t start_us = timer_hw->timerawl;
+        if (s_probe) {
+            s_probe_start_at = start_us;
+        }
 #endif
         const bool parked = multicore_lockout_start_timeout_us(PL_FLASH_LOCKOUT_TIMEOUT_US);
 #if PL_BOOTSEL_SAMPLER
@@ -238,6 +243,11 @@ static int pl_flash_helper_exit_safe_zone(uint32_t timeout_ms) {
             s_timeout_count++;
             pl_panic_record_flash_lockout_end_timeout();
         }
+#if PL_BOOTSEL_SAMPLER
+        if (s_probe) {
+            s_probe_park_us = timer_hw->timerawl - s_probe_start_at;
+        }
+#endif
     }
     return PICO_OK;
 }
@@ -290,6 +300,10 @@ uint32_t pl_xip_off_last_start_us(void) {
 
 uint32_t pl_xip_off_last_irqoff_us(void) {
     return s_probe_irqoff_us;
+}
+
+uint32_t pl_xip_off_last_park_us(void) {
+    return s_probe_park_us;
 }
 #endif
 

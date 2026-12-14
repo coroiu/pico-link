@@ -19,6 +19,7 @@
 #include "hci_transport_h4.h"
 
 #include "hardware/gpio.h"
+#include "hardware/structs/sio.h"
 #include "pico/async_context_threadsafe_background.h"
 #include "pico/time.h"
 
@@ -41,6 +42,13 @@ static void en_release(void) {
     gpio_set_dir(PL_BOARD_PIN_ESP_EN, GPIO_IN);
     gpio_disable_pulls(PL_BOARD_PIN_ESP_EN);
 }
+
+void pl_bt_transport_radio_kill(void) {
+    // en_assert() as bare SIO writes (board_early_init.c made EN SIO).
+    sio_hw->gpio_clr = 1u << PL_BOARD_PIN_ESP_EN;
+    sio_hw->gpio_oe_set = 1u << PL_BOARD_PIN_ESP_EN;
+}
+void pl_bt_transport_log_boot_state(void) {}
 
 void pl_bt_transport_on_hci_working(void) {}
 bool pl_bt_transport_voice_poll(void) {

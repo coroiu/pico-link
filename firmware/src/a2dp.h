@@ -138,6 +138,10 @@ void pl_a2dp_service_cancel(void);
 // run-loop/IRQ context, right before gap_disconnect tears down A's ACL.
 void pl_a2dp_prepare_switch(void);
 
+// An ACL came up with `addr` (either side paged). While a 0x0b retry is waiting
+// for that address, this brings it forward. Run-loop context.
+void pl_a2dp_on_acl_up(const uint8_t *addr);
+
 // True while a connect attempt is paging/negotiating (or waiting on its one
 // 0x0b retry). Run-loop/IRQ context.
 bool pl_a2dp_attempt_in_flight(void);

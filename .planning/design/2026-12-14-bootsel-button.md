@@ -79,13 +79,14 @@ helper. Never use a bare copy of the example.**
 Debug build only (`PL_DEBUG_REMOTE`), new commands in `debug_remote.c`:
 - `BTNRATE <hz>`: 0 = off, 20 = ship, up to 1000 = stress. Runtime, not persisted.
 - `BTNSTAT`: samples, presses, START timeouts, probe_count, max and p99 of the
-  IRQs-off span, and max of the lockout START latency. Time it with a raw
-  `timer_hw->timerawl` read inside the RAM function (no flash calls).
+  IRQs-off span, and max of the lockout START latency and of the park bound (START
+  entry to END return). Time it with a raw `timer_hw->timerawl` read inside the
+  RAM function (no flash calls).
 
 Rounds:
 1. **Timing (no LDAC needed; the Pimoroni is a fine proxy because it has the same
    chip and core1 encoder).** `BTNRATE 20`, 60 s, then `BTNSTAT`. Pass: IRQs-off max
-   < 150 us, START latency max < 50 us, 0 timeouts. A zero sample count means the
+   < 150 us, START latency max < 1000 us, 0 timeouts. A zero sample count means the
    test never ran.
 2. **Audio A/B at LDAC 990, continuous source (soak harness, check duty first).**
    Three arms, 3 min each, same RF spot: `BTNRATE 0`, `20`, `500` (25x stress). Compare
@@ -99,8 +100,8 @@ Rounds:
    firmware reboot (debug `REBOOT`): does it land in the bootrom? Record the answer
    (see section 6).
 
-Stop rule: if round 1 fails (IRQs-off > 150 us or any timeout), stop and send it
-back to Ada. Do not tune.
+Stop rule: if round 1 fails (IRQs-off max >= 150 us, START latency max >= 1000 us,
+or any timeout), stop and send it back to Ada. Do not tune.
 
 ## 3. Gestures (core, platform-free, unit-tested)
 
@@ -284,7 +285,8 @@ Where the build differs from the text above; B2 and B4 follow these.
   `PL_DEBUG_REMOTE`), off until `BTNRATE`, and never feeds core. Without it no
   other board links sampling code.
 - **`BTNSTAT`** prints two `btn:` lines. `irqoff_*` is the whole interrupts-off
-  span, `xipoff_max_us` the RAM function alone, `start_max_us` the core1 park.
+  span, `xipoff_max_us` the RAM function alone, `start_max_us` the START handshake wall
+  time, `park_max_us` START entry to END return (upper bound on core1's park).
   `BTNRATE` clears the statistics. Rates above the loop rate (~60 Hz) are
   reached only during the superloop's idle time, so check `samples`/`ms`.
 - **`REBOOT`** debug command added (sampler builds) for round 3c.

@@ -154,9 +154,10 @@ python3 tools/usb-console/cdc_sender.py --bootsel
 ```
 
 **`--bootsel`: unattended flashing, with a real limit.** It sends the
-`BOOTSEL` protocol line, which the firmware logs and then answers with
-`reset_usb_boot(0, 0)` — the board drops into the `RP2350` mass-storage
-bootloader without anyone touching it. This exists because the vendor
+`BOOTSEL` protocol line; the firmware disconnects any Bluetooth link first and
+then drops into the `RP2350` mass-storage bootloader, up to about 0.6 s later,
+without anyone touching it (`firmware/src/reboot.h`; `REBOOT` restarts the
+firmware the same way, and `PANIC` exercises the crash path). This exists because the vendor
 CONTROL-transfer route (`picotool reboot`/`picotool load`, bead
 pico-link-d74) STALLs on a healthy board and forces a physical unplug;
 `BOOTSEL` over CDC rides the bulk data path instead, a different endpoint
