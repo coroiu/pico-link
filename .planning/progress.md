@@ -1,11 +1,11 @@
 # Progress
 
-## 2026-12-13 — Unreleased: Pimoroni/CYW43 headset mic (HFP) with btpatch (bd-pico-link-06yd)
+## 2026-12-14 — v0.16.0: Pimoroni/CYW43 headset mic (HFP) with btpatch (bd-pico-link-06yd)
 
 - The Pimoroni (CYW43) board now supports the headset microphone over HFP (mSBC and CVSD eSCO), via the vendored cyw43439-btpatch SCO hooks.
 - The USB mic enumerates by default on that board (`PL_USB_MIC` default ON): the host sees a NEW input device (USB descriptor change, 10 interfaces). Expect a re-enumeration on first plug after upgrade.
 - A fresh pico-sdk checkout needs `tools/apply-sdk-patches.sh` run before building.
-- Not supported: WH-1000XM4-style headsets that accept only legacy SCO (HV3) CVSD; the link is dropped at once. mSBC works; XM3 verified.
+- WH-1000XM4: mSBC (over eSCO, its normal pick) works. Only its CVSD fallback fails: it accepts CVSD only as legacy SCO (HV3), which the patched controller cannot carry, so the firmware drops that link at once. XM3 verified (mSBC and CVSD).
 - Controller Hardware_Error events on CYW43 voice builds are now counted and logged (rate-limited) instead of rebooting the stack.
 
 ## 2026-12-13 — v0.15.0: animated Cover transition (opt-in)

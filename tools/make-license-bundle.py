@@ -146,7 +146,8 @@ def main() -> None:
          [sdk / "src/rp2_common/cmsis/stub/CMSIS/LICENSE.txt"]),
         ("TinyUSB", "MIT. Modified by firmware/sdk-patches.", [sdk / "lib/tinyusb/LICENSE"]),
         ("BTstack (BlueKitchen GmbH)",
-         "BlueKitchen's licence, then the supplementary licence Raspberry Pi grants for its products.",
+         "BlueKitchen's licence, then the supplementary licence Raspberry Pi grants for its products. "
+         "Modified by firmware/sdk-patches.",
          [sdk / "lib/btstack/LICENSE", sdk / "src/rp2_common/pico_btstack/LICENSE.RP"]),
         ("SBC codec (from Android Bluedroid, in BTstack)",
          "Apache-2.0. Copyright (C) 1999-2012 Broadcom Corporation; 2014 The Android Open Source Project; "
@@ -156,6 +157,9 @@ def main() -> None:
         ("cyw43-driver and CYW43439 radio firmware (Pimoroni Pico Plus 2 W build only)",
          "Used under LICENSE.RP, for Raspberry Pi semiconductor devices.",
          [sdk / "lib/cyw43-driver/LICENSE.RP"]),
+        ("cyw43439-btpatch (Pimoroni Pico Plus 2 W build only)",
+         "Apache-2.0. Copyright (c) 2026 Andreas Coroiu. https://github.com/coroiu/cyw43439-btpatch",
+         [repo("firmware/vendor/cyw43439-btpatch/LICENSE"), repo(APACHE)]),
         ("libldac (Sony)", "Apache-2.0.",
          [repo("firmware/vendor/libldac/NOTICE"), repo("firmware/vendor/libldac/LICENSE")]),
         ("aptX and aptX HD encoders (The Android Open Source Project)",
