@@ -407,6 +407,10 @@ uint32_t pl_bt_scan_mode_changes(void);
 // above. Safe from any context -- reads a single counter.
 uint32_t pl_bt_rejected_inbound_count(void);
 
+// True while a GAP inquiry runs (bead pico-link-t2js: the host lease is
+// suspended then). Any context.
+bool pl_bt_inquiry_active(void);
+
 #if PL_BOARD_HAS_STATUS_LED
 // True once HCI_STATE_WORKING was seen: before that the CYW43 (and so the
 // onboard LED behind it) must not be touched.

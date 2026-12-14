@@ -38,17 +38,24 @@ export const INFO_FEATURE_VOICE = 1 << 0;
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
 /** The board has one configurable hardware button: `SET_BUTTON_MAP` and the GET_LIBRARY button-map tail. */
 export const INFO_FEATURE_HW_BUTTON = 1 << 2;
+/** The board has no screen: the headless Raspberry Pi Pico 2 W. */
+export const INFO_FEATURE_HEADLESS = 1 << 3;
 
 /**
- * What GET_INFO says about the board's identity. There is no board id on the wire; the only evidence is
- * `features` (info_ver 4, firmware v0.8.0+). Every firmware since then sets VOICE on the custom board only
- * (`PL_BOARD_HAS_CYW43 ? 0 : VOICE`), and ESP_UPDATER (v0.10.0+) likewise. So VOICE or ESP_UPDATER = custom;
- * a features word with neither = a CYW43 board (Pimoroni); no features word (firmware before v0.8.0) = unknown.
+ * What GET_INFO says about the board's identity. There is no board id on the wire; the evidence is `features`
+ * (info_ver 4, firmware v0.8.0+) and, for one case, the version:
+ * - HEADLESS: the Pico 2 W.
+ * - ESP_UPDATER (v0.10.0+): the custom board.
+ * - VOICE without ESP_UPDATER: the custom board on v0.8/v0.9; on v0.16.0+ the CYW43 boards set VOICE too.
+ * - otherwise a CYW43 board with a screen (Pimoroni); no features word (before v0.8.0) = unknown.
  */
-export type BoardKind = "custom" | "other" | "unknown";
-export function boardKindFromFeatures(features: number | undefined): BoardKind {
+export type BoardKind = "custom" | "other" | "pico2w" | "unknown";
+export function boardKindFromFeatures(features: number | undefined, version?: string): BoardKind {
   if (features === undefined) return "unknown";
-  return (features & (INFO_FEATURE_VOICE | INFO_FEATURE_ESP_UPDATER)) !== 0 ? "custom" : "other";
+  if ((features & INFO_FEATURE_HEADLESS) !== 0) return "pico2w";
+  if ((features & INFO_FEATURE_ESP_UPDATER) !== 0) return "custom";
+  if ((features & INFO_FEATURE_VOICE) !== 0 && /^v0\.[89]\./.test((version ?? "").trim())) return "custom";
+  return "other";
 }
 
 /** The v2 op_mask's bit-per-HOST_OP contract (design section 8: "bit N = op N"). */

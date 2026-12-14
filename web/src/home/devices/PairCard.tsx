@@ -1,7 +1,9 @@
+import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { LibraryDevice } from "../../proto/library";
 import type { RadioController, RadioState } from "../../session/radio";
 import type { RunOp } from "./DevicesTab";
+import { SearchWarnDialog } from "./SearchWarnDialog";
 import { DEVICES_COPY as C } from "./devicesCopy";
 import type { radioGates } from "./devicesCopy";
 
@@ -14,6 +16,8 @@ interface PairCardProps {
   run: RunOp;
   /** Nothing is saved yet: this is first-time setup. */
   first: boolean;
+  /** Audio is being sent to the headphones: ask before a search stops it. */
+  playing: boolean;
 }
 
 function SignalBars({ bars }: { bars: number }) {
@@ -27,11 +31,13 @@ function SignalBars({ bars }: { bars: number }) {
 }
 
 /** Search for headphones and pair one. The search is never restarted by itself. */
-export function PairCard({ radio, state, devices, gates, pending, run, first }: PairCardProps) {
-  const { snapshot, ownScanSeq } = state;
+export function PairCard({ radio, state, devices, gates, pending, run, first, playing }: PairCardProps) {
+  const { snapshot, ownScanSeq, scanPending } = state;
+  const [asking, setAsking] = React.useState(false);
   // The dongle claims the scan (`scanOwner`) before the inquiry reports `discovering`, so either means searching.
-  const searching = snapshot.discovering || snapshot.scanOwner === "host";
-  const hostSearch = snapshot.scanOwner === "host";
+  const searching = scanPending || snapshot.discovering || snapshot.scanOwner === "host";
+  const hostSearch = scanPending || snapshot.scanOwner === "host";
+  const search = () => run(() => radio.startScan(), { searching: true });
   const searched = ownScanSeq !== null && ownScanSeq === snapshot.scanSeq;
   // The dongle's list stays on it after a search ends, so results remain pickable.
   const results = snapshot.scan;
@@ -50,11 +56,11 @@ export function PairCard({ radio, state, devices, gates, pending, run, first }: 
           <p className="field-text mb-3">{C.pairHelp}</p>
           <div className="flex flex-wrap items-center gap-3">
             {hostSearch ? (
-              <Button variant="outline" disabled={pending} onClick={() => run(() => radio.stopScan())}>
+              <Button variant="outline" disabled={pending} onClick={() => run(() => radio.stopScan(), { searching: true })}>
                 {C.stop}
               </Button>
             ) : (
-              <Button disabled={pending || searching || gates.searchBlocked} onClick={() => run(() => radio.startScan())}>
+              <Button disabled={pending || searching || gates.searchBlocked} onClick={() => (playing ? setAsking(true) : search())}>
                 {searched || results.length > 0 ? C.searchAgain : C.search}
               </Button>
             )}
@@ -66,6 +72,15 @@ export function PairCard({ radio, state, devices, gates, pending, run, first }: 
           </div>
         </>
       )}
+      {asking ? (
+        <SearchWarnDialog
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            search();
+          }}
+        />
+      ) : null}
       {!snapshot.pairedFull && results.length > 0 ? (
         <ul className="mt-3 flex flex-col" data-testid="scan-results">
           {results.map((entry) => {

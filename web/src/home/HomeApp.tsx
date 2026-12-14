@@ -23,7 +23,7 @@ import { DevicesTab } from "./devices/DevicesTab";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
-import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER } from "../proto/info";
+import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS } from "../proto/info";
 import { SettingsTab } from "./settings/SettingsTab";
 import { ControllerCard } from "./settings/ControllerCard";
 import { expectsPackageDisconnect } from "../session/packageController";
@@ -302,6 +302,8 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
           library: demoLibrary(radioDemo),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
+          // DEMO: `?headless=1` is a board without a screen (Pico 2 W).
+          headless: new URLSearchParams(window.location.search).get("headless") === "1",
           onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
         });
       fakeDevice.setScanCandidates(DEMO_SCAN);
@@ -336,7 +338,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   const boardCtx: BoardContext = {
     connected: ready,
     espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
-    board: boardKindFromFeatures(status.info?.features),
+    board: boardKindFromFeatures(status.info?.features, status.info?.version),
     version: status.info?.version,
   };
   const boardCtxRef = React.useRef(boardCtx);
@@ -457,6 +459,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
                 ctx={wizardCtx}
                 manifest={manifest}
                 controllerDown={controllerDown}
+                headless={((status.info?.features ?? 0) & INFO_FEATURE_HEADLESS) !== 0}
                 esp={fake || wizardCtx.espSupported ? controllers.esp : undefined}
                 onOpenWizard={(from) => wizard.open(from)}
                 onFile={wizard.loadFile}

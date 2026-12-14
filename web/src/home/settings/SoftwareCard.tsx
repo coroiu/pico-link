@@ -21,13 +21,15 @@ export interface SoftwareView {
 /** Pure: what the card says for a board context, the release list and the controller-down flag. */
 export function softwareView(ctx: BoardContext, manifest: FirmwareManifest | null, controllerDown: boolean): SoftwareView {
   const update = updateAvailable(ctx, manifest);
-  const target = manifest ? (ctx.board === "other" ? manifest.boards.pimoroni_plus2w?.version : manifest.boards.pico_link_hw?.version) : undefined;
+  const rpOnly = ctx.board === "other" || ctx.board === "pico2w";
+  const boardId = ctx.board === "other" ? "pimoroni_plus2w" : ctx.board === "pico2w" ? "pico2_w" : "pico_link_hw";
+  const target = manifest?.boards[boardId]?.version;
   const release = target ?? undefined;
   const version = !ctx.connected ? C.notConnected : known(ctx.version) ? vv(ctx.version.trim()) : C.firmwareUnknown;
   const status = update && release ? C.available(vv(release)) : !ctx.connected ? "" : !release ? C.releaseUnknown : known(ctx.version) && vv(ctx.version.trim()) === vv(release) ? C.latest : "";
-  const board = ctx.board === "custom" || ctx.espSupported ? C.board.custom : ctx.board === "other" ? C.board.other : C.board.unknown;
+  const board = ctx.board === "custom" || ctx.espSupported ? C.board.custom : ctx.board === "other" ? C.board.other : ctx.board === "pico2w" ? C.board.pico2w : C.board.unknown;
   const custom = ctx.espSupported || ctx.board === "custom";
-  const chip = controllerDown ? C.chipDown : custom ? C.chipUnchecked : ctx.board === "other" ? C.chipBuiltIn : C.chipUnknown;
+  const chip = controllerDown ? C.chipDown : custom ? C.chipUnchecked : rpOnly ? C.chipBuiltIn : C.chipUnknown;
   const button = controllerDown ? C.btnRepair : update && release ? C.btnUpdate(vv(release)) : custom ? C.btnCheck : C.btnCheckUpdates;
   return { version, status, update, board, chip, button, repair: controllerDown };
 }

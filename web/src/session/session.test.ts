@@ -240,6 +240,25 @@ describe("Session", () => {
     expect(session.statusStore.getSnapshot().phase).toBe("lost");
   });
 
+  it("survives polls that stall for less than the grace time", async () => {
+    const inner = new FakeTransport({ snapshot: () => emptyHomeSnapshot() });
+    let stalled = false;
+    const flaky: Transport = {
+      open: () => inner.open(),
+      controlIn: (bReq, wValue, len) => (stalled ? Promise.reject(new TransportError("stall")) : inner.controlIn(bReq, wValue, len)),
+      controlOut: (bReq, wValue, bytes) => inner.controlOut(bReq, wValue, bytes),
+      close: () => inner.close(),
+      onDisconnect: (cb) => inner.onDisconnect(cb),
+    };
+    const session = new Session(flaky, { pollIntervalMs: 5 });
+    await session.start();
+    stalled = true;
+    await sleep(100);
+    expect(session.statusStore.getSnapshot().phase).toBe("ready");
+    stalled = false;
+    await session.stop();
+  });
+
   it("transitions to lost after repeated consecutive poll failures, even with no disconnect event", async () => {
     // Review fix-first (pico-link-jyhk.11): a transport that never fires
     // `onDisconnect` but fails every poll (e.g. a stale/half-closed WebUSB
@@ -259,7 +278,7 @@ describe("Session", () => {
       close: () => inner.close(),
       onDisconnect: (cb) => inner.onDisconnect(cb),
     };
-    const session = new Session(flaky, { pollIntervalMs: 5 });
+    const session = new Session(flaky, { pollIntervalMs: 5, pollFailureGraceMs: 0 });
 
     await session.start();
     await sleep(15);

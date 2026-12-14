@@ -26,6 +26,7 @@ import struct
 BOARDS = {
     "pimoroni_plus2w": "pico_link.uf2",
     "pico_link_hw": "pico_link-hw.uf2",
+    "pico2_w": "pico_link-pico2w.uf2",
 }
 # Made by tools/make-license-bundle.py; the web must serve it beside the UF2s.
 LICENSES = "pico-link-licenses.txt"

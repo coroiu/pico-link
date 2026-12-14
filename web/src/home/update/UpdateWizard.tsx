@@ -8,7 +8,7 @@ import type { BoardId } from "../../update/binaryInfo";
 import * as C from "./wizardCopy";
 import type { BoardLine, RowStatus, WizardAction, WizardActionArg, WizardActionId, WizardDispatch, WizardProgress, WizardRow, WizardView } from "./wizardTypes";
 
-const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W" };
+const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W", pico2_w: "Raspberry Pi Pico 2 W" };
 
 const ROW_MARK: Record<RowStatus, string> = { pending: "○", active: "●", done: "✓", skipped: "–", needsYou: "!", failed: "×" };
 const ROW_STATUS_TEXT: Record<RowStatus, string> = { pending: "not started", active: "in progress", done: "done", skipped: "skipped", needsYou: "needs you", failed: "failed" };

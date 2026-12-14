@@ -25,6 +25,8 @@
 #include "pico/time.h"
 
 #include "board.h"
+#include "bt.h"
+#include "host_lease_logic.h"
 #include "esp_updater.h"
 #include "esp_updater_logic.h"
 #include "pico_link_ui.h"
@@ -431,7 +433,6 @@ void pl_config_itf_poll_radio(struct PlUi *ui) {
 // iteration of slop, never a correctness hazard" reasoning as
 // s_telemetry_last_poll_us above -- ending a preview one iteration late
 // or early is not a safety issue.
-#define PL_HOST_PREVIEW_LEASE_US (2ull * 1000ull * 1000ull) // 2s, design sec 7
 
 static volatile uint64_t s_last_host_setup_us;
 // True once pl_ui_host_lease_expired has already been called for the
@@ -450,6 +451,8 @@ static void stamp_host_setup(void) {
 }
 
 void pl_config_itf_poll_preview_lease(struct PlUi *ui) {
+    static pl_host_lease_t s_lease;
+    pl_host_lease_track(&s_lease, pl_bt_inquiry_active(), time_us_64());
     if (s_reset_lease_pending) {
         s_reset_lease_pending = false;
         pl_ui_host_lease_expired(ui);
@@ -461,7 +464,7 @@ void pl_config_itf_poll_preview_lease(struct PlUi *ui) {
     if (last == 0 || s_preview_lease_notified) {
         return;
     }
-    if ((time_us_64() - last) > PL_HOST_PREVIEW_LEASE_US) {
+    if (pl_host_lease_lapsed(&s_lease, last, time_us_64())) {
         pl_ui_host_lease_expired(ui);
         s_preview_lease_notified = true;
     }
@@ -685,7 +688,7 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
             // info_ver 4 append (bead pico-link-1q4u.19).
             reply.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) | (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER) |
-                             (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0);
+                             (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0) | (PL_BOARD_HAS_DISPLAY ? 0 : PL_CFG_FEATURE_HEADLESS);
             // info_ver 5 append (bead pico-link-jyhk.29).
             reply.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
             reply.radio_max_len = PL_CFG_RADIO_MAX_LEN;

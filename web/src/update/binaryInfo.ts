@@ -49,11 +49,12 @@ export async function readBoardName(read: ReadMem): Promise<string | null> {
   return null;
 }
 
-export type BoardId = "pimoroni_plus2w" | "pico_link_hw";
+export type BoardId = "pimoroni_plus2w" | "pico_link_hw" | "pico2_w";
 
 export function boardFromName(name: string | null): BoardId | null {
   if (!name) return null;
   if (name.startsWith("pimoroni_pico_plus2")) return "pimoroni_plus2w";
   if (name === "pico_link_hw") return "pico_link_hw";
+  if (name === "pico2_w") return "pico2_w";
   return null;
 }

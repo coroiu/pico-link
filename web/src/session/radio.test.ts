@@ -74,7 +74,7 @@ describe("RadioController.checkForRadioChange / refreshRadio", () => {
 describe("RadioController fetch errors", () => {
   it("retries on the next check after a failed read, even at the same radio_rev", async () => {
     const { session, transport } = await startedSession();
-    const controller = new RadioController(session);
+    const controller = new RadioController(session, { stallToleranceMs: 0 });
     await vi.waitFor(() => expect(session.snapshotRef.current).not.toBeNull());
     await controller.checkForRadioChange();
     expect(controller.store.getSnapshot().phase).toBe("ready");
@@ -92,6 +92,53 @@ describe("RadioController fetch errors", () => {
     expect(controller.store.getSnapshot().phase).toBe("error");
     await controller.checkForRadioChange();
     expect(controller.store.getSnapshot().phase).toBe("ready");
+    await session.stop();
+  });
+});
+
+/** Makes every request fail, as EP0 does while the dongle searches, until `release()`. */
+function stall(transport: FakeTransport) {
+  let stalled = false;
+  const controlIn = transport.controlIn.bind(transport);
+  const controlOut = transport.controlOut.bind(transport);
+  vi.spyOn(transport, "controlIn").mockImplementation((r, v, l) => (stalled ? Promise.reject(new Error("stall")) : controlIn(r, v, l)));
+  vi.spyOn(transport, "controlOut").mockImplementation((r, v, b) => (stalled ? Promise.reject(new Error("stall")) : controlOut(r, v, b)));
+  return {
+    begin: () => (stalled = true),
+    release: () => (stalled = false),
+  };
+}
+
+describe("RadioController during a search's stalls", () => {
+  it("keeps the page's state and retries an op until the dongle answers", async () => {
+    const { session, transport } = await startedSession();
+    const controller = new RadioController(session);
+    await controller.refreshRadio();
+    const stalls = stall(transport);
+
+    stalls.begin();
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().phase).toBe("ready");
+
+    const op = controller.startScan();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(controller.store.getSnapshot().scanPending).toBe(true);
+    stalls.release();
+    expect((await op).kind).toBe("done");
+    await session.stop();
+  });
+
+  it("gives up once the stall outlasts the tolerance", async () => {
+    const { session, transport } = await startedSession();
+    const controller = new RadioController(session, { stallToleranceMs: 40 });
+    await controller.refreshRadio();
+    stall(transport).begin();
+    expect((await controller.startScan()).kind).toBe("failed");
+    expect(controller.store.getSnapshot().scanPending).toBe(false);
+    await controller.refreshRadio();
+    await new Promise((r) => setTimeout(r, 50));
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().phase).toBe("error");
     await session.stop();
   });
 });

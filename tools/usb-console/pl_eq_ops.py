@@ -38,7 +38,7 @@ Usage:
 Device management (design section 13: GET_RADIO 0x08, HOST_OP 7-13):
   python3 pl_eq_ops.py info                 # GET_INFO: radio fields and op_mask bits 7-13
   python3 pl_eq_ops.py radio [--watch SEC]  # scan list, connect progress, last outcome
-  python3 pl_eq_ops.py scan [--abandon]     # --abandon exits at once: the 2 s lease must cancel the scan
+  python3 pl_eq_ops.py scan [--abandon]     # --abandon exits at once: the lease lapses 2 s after the inquiry
   python3 pl_eq_ops.py scan-stop
   python3 pl_eq_ops.py connect --addr ADDR [--cancel-after SEC]   # pairs (from the scan list) or switches
   python3 pl_eq_ops.py cancel --addr ADDR
@@ -583,7 +583,11 @@ def follow_radio(dev, seconds: float, done=lambda _radio: False) -> dict | None:
     last_rev = None
     radio = None
     while time.monotonic() < deadline:
-        radio = read_radio(dev)
+        try:
+            radio = read_radio(dev)
+        except usb.core.USBError:
+            time.sleep(0.1)  # EP0 stalls while an inquiry runs (pico-link-t2js)
+            continue
         if radio and radio["radio_rev"] != last_rev:
             last_rev = radio["radio_rev"]
             print(format_radio(radio))
@@ -642,7 +646,7 @@ def cmd_scan(args) -> int:
     if status.get("state") != 1:
         return 1
     if args.abandon:
-        print("leaving the scan running: the lease should cancel it in ~2 s (check with `radio`)")
+        print("leaving the scan running: it ends with the inquiry, the lease lapses 2 s later (check with `radio`)")
         return 0
     seen = []
 

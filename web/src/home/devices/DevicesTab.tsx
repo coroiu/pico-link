@@ -17,8 +17,16 @@ interface DevicesTabProps {
   onUpdate: () => void;
 }
 
+/** Levels arrive only while audio is sent; one this fresh means something is playing. */
+const LEVEL_FRESH_MS = 2000;
+
+function audioPlaying(text: HomeSnapshot): boolean {
+  if (text.voice?.state === "on") return true;
+  return text.linkConnected && text.levelPresent && text.uptimeMs - text.receivedMs < LEVEL_FRESH_MS;
+}
+
 /** Runs one radio action, then re-reads what it can change; its refusal, if any, is shown on the page. */
-export type RunOp = (op: () => Promise<RadioOpOutcome>) => void;
+export type RunOp = (op: () => Promise<RadioOpOutcome>, options?: { searching: boolean }) => void;
 
 /**
  * Headphone management: connect progress, the saved headphones and pairing a
@@ -35,20 +43,21 @@ export function DevicesTab({ radio, library, text, onUpdate }: DevicesTabProps) 
   // Leaving the tab ends a search this page started, so it does not compete with audio unseen.
   React.useEffect(
     () => () => {
-      const { discovering, scanOwner } = radio.store.getSnapshot().snapshot;
-      if (discovering && scanOwner === "host") void radio.stopScan();
+      const { snapshot, scanPending } = radio.store.getSnapshot();
+      if (scanPending || (snapshot.discovering && snapshot.scanOwner === "host")) void radio.stopScan();
     },
     [radio],
   );
 
-  const run: RunOp = (op) => {
+  const run: RunOp = (op, options) => {
     setPending(true);
     setError(null);
     void (async () => {
       try {
         const outcome = await op();
         setError(opErrorText(outcome));
-        await library.refreshLibrary();
+        // A search changes nothing saved, and the dongle stalls reads while it runs.
+        if (!options?.searching) await library.refreshLibrary();
       } finally {
         setPending(false);
       }
@@ -81,7 +90,7 @@ export function DevicesTab({ radio, library, text, onUpdate }: DevicesTabProps) 
   const first = snap.devices.length === 0;
 
   const paired = <PairedList key="paired" radio={radio} library={library} devices={snap.devices} gates={gates} radioState={state.snapshot} text={text} pending={pending} run={run} />;
-  const pair = <PairCard key="pair" radio={radio} state={state} devices={snap.devices} gates={gates} pending={pending} run={run} first={first} />;
+  const pair = <PairCard key="pair" radio={radio} state={state} devices={snap.devices} gates={gates} pending={pending} run={run} first={first} playing={audioPlaying(text)} />;
 
   return (
     <div className="field" data-testid="devices-tab">

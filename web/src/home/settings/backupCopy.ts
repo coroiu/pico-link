@@ -75,6 +75,7 @@ export const COPY = {
   partialTitle: "Restore partly finished",
   partialRepeat: "Restore the same file again to finish. It's safe to repeat: anything already restored is skipped, and nothing is duplicated or deleted.",
   pairingHow: "On the dongle, open Devices, select the headphones and press A. Put them in pairing mode, then press A again. Their effect and settings come back as soon as they pair.",
+  pairingHowHeadless: "Open the Devices tab, put the headphones in pairing mode, search and pair them. Their effect and settings come back as soon as they pair.",
   noneInBackup: "none in this backup",
   settingsSame: "already the same",
   errorTitle: "Restore stopped",

@@ -29,6 +29,8 @@ interface SettingsTabProps {
   manifest?: FirmwareManifest | null;
   /** The device reports its Bluetooth chip as not responding. */
   controllerDown?: boolean;
+  /** GET_INFO says the board has no screen: screen-only settings are hidden. */
+  headless?: boolean;
   /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown (in Advanced) only when the board offers it. */
   esp?: EspController;
   /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no Software card. */
@@ -89,7 +91,7 @@ function AdvancedSection({ props }: { props: SettingsTabProps }) {
 
 /** The Settings view (UX spec sec 1-3): the dongle's screen, then Backup and restore. */
 export function SettingsTab(props: SettingsTabProps) {
-  const { controller, library, editorOpen, onGoEffects } = props;
+  const { controller, library, editorOpen, onGoEffects, headless } = props;
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -121,7 +123,7 @@ export function SettingsTab(props: SettingsTabProps) {
   return (
     <div data-testid="settings-tab">
       <h1 className="field field-title mb-4">{COPY.settingsTitle}</h1>
-      {library.brightnessAvailable() && snap?.brightness !== undefined ? (
+      {!headless && library.brightnessAvailable() && snap?.brightness !== undefined ? (
         <div className="mb-4">
           <ScreenCard library={library} brightness={snap.brightness} />
         </div>
@@ -148,6 +150,7 @@ export function SettingsTab(props: SettingsTabProps) {
             boardEmpty={effects.length === 0 && devices.length === 0}
             editorOpen={editorOpen}
             loading={loading}
+            headless={headless}
             maxEffects={snap?.maxEffects ?? 8}
             maxDevices={snap?.maxDevices ?? 8}
             onGoEffects={onGoEffects}

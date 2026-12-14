@@ -416,6 +416,14 @@ at pairing time). No web auto-rescan: SCAN_START never restarts a running
 inquiry, and the page must not re-issue it on a timer (Uma: an explicit
 Rescan button).
 
+Amendment 2026-12-14 (bead pico-link-t2js, measured on a Pico 2 W): EP0
+requests STALL while a GAP inquiry runs, and audio to the headphones pauses
+for the whole inquiry (about 10 s) and then recovers. So C suspends the lease
+while an inquiry runs and counts the 2 s from its end (host_lease_logic.h). A
+page that is gone still loses the lease, after the inquiry ends by itself. The
+web keeps the session and the Devices tab through the errors, and asks before
+searching while audio is streaming.
+
 ### 13.7 Concurrency with the device UI
 
 Rule (same as preview precedence, sec 7): the person holding the dongle wins.

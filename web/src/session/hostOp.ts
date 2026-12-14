@@ -12,6 +12,11 @@ export interface HostOpTiming {
   opStatusPollMs: number;
   opStatusTimeoutMs: number;
   now: () => number;
+  /**
+   * Keep trying a stalled request for this long (the dongle stalls everything while it searches). A stalled
+   * HOST_OP never reached it, so sending it again is safe. Default 0: the first error rejects.
+   */
+  stallToleranceMs?: number;
 }
 
 interface Channel {
@@ -48,7 +53,7 @@ async function initSeq(session: Session, channel: Channel): Promise<void> {
   await channel.seqInit;
 }
 
-/** Sends one `HOST_OP` and polls `GET_OP_STATUS` until the reply for this `seq` and `op` arrives. Transport errors reject. */
+/** Sends one `HOST_OP` and polls `GET_OP_STATUS` until the reply for this `seq` and `op` arrives. Transport errors reject once `stallToleranceMs` is spent. */
 export async function sendHostOp(session: Session, op: number, build: (seq: number) => Uint8Array, timing: HostOpTiming): Promise<OpStatus | "timeout"> {
   const channel = channelFor(session);
   await initSeq(session, channel);
@@ -56,13 +61,35 @@ export async function sendHostOp(session: Session, op: number, build: (seq: numb
   channel.nextSeq = (seq + 1) & 0xff;
 
   return session.enqueueCommand(async () => {
-    await session.transport.controlOut(PL_CFG_REQ_HOST_OP, 0, build(seq));
-    const deadline = timing.now() + timing.opStatusTimeoutMs;
+    const started = timing.now();
+    const pause = () => new Promise((resolve) => setTimeout(resolve, timing.opStatusPollMs));
+    /** Rethrows unless the error can still be a passing stall. */
+    const tolerate = async (error: unknown) => {
+      if (session.statusStore.getSnapshot().phase !== "ready" || timing.now() - started >= (timing.stallToleranceMs ?? 0)) throw error;
+      await pause();
+    };
+    const request = build(seq);
     for (;;) {
-      const status = await readStatus(session);
+      try {
+        await session.transport.controlOut(PL_CFG_REQ_HOST_OP, 0, request);
+        break;
+      } catch (error) {
+        await tolerate(error);
+      }
+    }
+    let deadline = timing.now() + timing.opStatusTimeoutMs;
+    for (;;) {
+      let status: OpStatus | null;
+      try {
+        status = await readStatus(session);
+      } catch (error) {
+        await tolerate(error);
+        deadline = timing.now() + timing.opStatusTimeoutMs;
+        continue;
+      }
       if (status && status.seq === seq && status.op === op && status.state !== "none") return status;
       if (timing.now() >= deadline) return "timeout" as const;
-      await new Promise((resolve) => setTimeout(resolve, timing.opStatusPollMs));
+      await pause();
     }
   });
 }

@@ -40,6 +40,10 @@ describe("FlashGuard", () => {
     expect(() => g.check("write", 0x10000100, 256)).not.toThrow();
     expect(() => g.check("erase", 0x103ff000, 4096)).not.toThrow();
   });
+  it("refuses the 4 MB board's persist store, which sits inside the app range", () => {
+    const g = new FlashGuard();
+    for (const addr of [0x103fc000, 0x103fd000, 0x103fe000]) expect(() => g.check("erase", addr, 4096)).toThrow(/persist store/);
+  });
   it("refuses the persist store, both sectors, any overlap", () => {
     for (const [a, l] of [[PERSIST_STORE_START, 4096], [PERSIST_STORE_START + 4096, 4096], [PERSIST_STORE_START - 4096, 3 * 4096], [0x10ffe000, 256]] as const) {
       expect(() => g.check("erase", a, Math.max(l, 4096))).toThrow(GuardError);
@@ -192,7 +196,8 @@ describe("board name and sources", () => {
   it("maps SDK board names", () => {
     expect(boardFromName("pimoroni_pico_plus2_w_rp2350")).toBe("pimoroni_plus2w");
     expect(boardFromName("pico_link_hw")).toBe("pico_link_hw");
-    expect(boardFromName("pico2_w")).toBeNull();
+    expect(boardFromName("pico2_w")).toBe("pico2_w");
+    expect(boardFromName("usbpods_universal")).toBeNull();
     expect(boardFromName(null)).toBeNull();
   });
   it("hosted image must match its sha256 and size", async () => {

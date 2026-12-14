@@ -1,6 +1,6 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
-import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
+import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
@@ -65,6 +65,8 @@ export interface FakeTransportOptions {
    * 2 W): the feature bit, op 24 and the GET_LIBRARY button-map tail.
    */
   hwButton?: boolean;
+  /** A board without a screen: the HEADLESS feature bit. Needs `enableLibrary` or `enableRadio`. */
+  headless?: boolean;
   /**
    * DEMO: adds `GET_RADIO` and ops 7..13 (see `fakeRadio.ts`). Telemetry's
    * revisions and link fields then follow this model instead of `snapshot`.
@@ -246,7 +248,8 @@ export class FakeTransport implements Transport {
   }
 
   private infoInput(): DeviceInfoInput {
-    const base = this.baseInfoInput();
+    const base = { ...this.baseInfoInput() };
+    if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
     if (!this.options.hwButton || !base.v2) return base;
     return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
   }

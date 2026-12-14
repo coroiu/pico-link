@@ -125,7 +125,8 @@
 // pl_ui_host_lease_expired once ~2s have passed with no iface-6 SETUP at all
 // (ends a host preview and cancels a host-owned scan, section 13.6) --
 // telemetry's own 30Hz poll is therefore the keepalive, no new traffic
-// needed to hold either.
+// needed to hold either. A running GAP inquiry suspends the lease, because
+// EP0 stalls the page then (host_lease_logic.h, bead pico-link-t2js).
 #ifndef PICO_LINK_USB_CONFIG_ITF_H
 #define PICO_LINK_USB_CONFIG_ITF_H
 
@@ -341,6 +342,9 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // GET_LIBRARY button-map tail. Set it, and op_mask bit 24, only where
 // PL_BOARD_HAS_BOOTSEL_BUTTON.
 #define PL_CFG_FEATURE_HW_BUTTON (1u << 2)
+// The board has no display: the web page is its only user interface, hides
+// screen-only settings and identifies the board (headless Pico 2 W) by it.
+#define PL_CFG_FEATURE_HEADLESS (1u << 3)
 
 // Bitmask of supported telemetry pages, bit N == page N. Only Home (page
 // 0) exists today.

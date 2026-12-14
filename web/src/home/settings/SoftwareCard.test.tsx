@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SoftwareCard, softwareView } from "./SoftwareCard";
 import type { BoardContext } from "../../session/packageController";
 import type { FirmwareManifest } from "../../update/sources";
+import { SOFTWARE_COPY } from "./softwareCopy";
 
 afterEach(cleanup);
 
@@ -66,5 +67,17 @@ describe("Software card states", () => {
 
   it("release list not loaded: says so instead of 'latest'", () => {
     expect(softwareView(custom("v0.2.0"), null, false).status).toBe("latest release not loaded");
+  });
+});
+
+describe("softwareView on a Pico 2 W", () => {
+  it("names the board, claims no separate chip and compares against its own image", () => {
+    const img = (version: string) => ({ file: "x.uf2", sha256: "0".repeat(64), size: 1, version });
+    const manifest = { release: "v0.18.0", boards: { pico2_w: img("v0.18.0"), pico_link_hw: img("v0.99.0") } };
+    const view = softwareView({ connected: true, espSupported: false, board: "pico2w", version: "v0.17.0" }, manifest, false);
+    expect(view.board).toBe("Raspberry Pi Pico 2 W");
+    expect(view.status).toContain("0.18.0");
+    expect(view.status).not.toContain("0.99.0");
+    expect(view.chip).toBe(SOFTWARE_COPY.chipBuiltIn);
   });
 });

@@ -83,6 +83,11 @@ jobs:
             debug_remote: "OFF"
             uf2_name: pico_link-hw.uf2
             board_args: "-DPICO_BOARD=pico_link_hw"
+          # Stock Raspberry Pi Pico 2 W, headless (no screen; web companion only).
+          - name: pico2w
+            debug_remote: "OFF"
+            uf2_name: pico_link-pico2w.uf2
+            board_args: "-DPICO_BOARD=pico2_w"
     steps:
       - uses: actions/checkout@v4
 
@@ -322,7 +327,7 @@ jobs:
         run: |
           ls -la
           shopt -s nullglob
-          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 pico-link-licenses.txt esp32-* > SHA256SUMS
+          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-pico2w.uf2 pico_link-debug.uf2 pico-link-licenses.txt esp32-* > SHA256SUMS
 
       - name: Release notes
         id: notes
@@ -332,6 +337,7 @@ jobs:
             echo
             echo "- \`pico_link.uf2\` - Pimoroni Pico Plus 2 W, release build (PL_DEBUG_REMOTE off)"
             echo "- \`pico_link-hw.uf2\` - Pico Link board (pico-link-hw), release build. Expects the ESP32 to run the 3 Mbaud HCI controller; this file does not update the ESP32."
+            echo "- \`pico_link-pico2w.uf2\` - stock Raspberry Pi Pico 2 W without a screen, release build. Set up and controlled from the web companion only."
             echo "- \`pico_link-debug.uf2\` - Pimoroni debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
             echo "- \`firmware-manifest.json\` - read by the web installer"
             echo
@@ -351,6 +357,7 @@ jobs:
           files: |
             dist/pico_link.uf2
             dist/pico_link-hw.uf2
+            dist/pico_link-pico2w.uf2
             dist/pico_link-debug.uf2
             dist/firmware-manifest.json
             dist/pico-link-licenses.txt

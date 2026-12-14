@@ -47,6 +47,8 @@ export interface RadioState {
   outcome: WatchedOutcome | undefined;
   /** `scan_seq` of the last scan this page started; `null` if none. */
   ownScanSeq: number | null;
+  /** This page asked for a search and has not seen it end (the dongle can stall every request meanwhile). */
+  scanPending: boolean;
 }
 
 /** `word` is `scan_seq` for `SCAN_START`, `attempt_seq` for `CONNECT` (`0` = already connected), else `0`. */
@@ -64,12 +66,14 @@ export interface RadioControllerOptions {
   opStatusTimeoutMs?: number;
   /** Injectable for tests; defaults to `performance.now`. */
   now?: () => number;
+  /** How long the dongle may stall requests (it does while searching) before that counts as an error. Default 15000ms. */
+  stallToleranceMs?: number;
 }
 
 const REQUIRED_OPS = [HOST_OP_SCAN_START, HOST_OP_SCAN_STOP, HOST_OP_CONNECT, HOST_OP_DISCONNECT, HOST_OP_FORGET, HOST_OP_SET_DEVICE_QUALITY];
 
 function initialState(): RadioState {
-  return { phase: "unavailable", snapshot: emptyRadioSnapshot(), outcome: undefined, ownScanSeq: null };
+  return { phase: "unavailable", snapshot: emptyRadioSnapshot(), outcome: undefined, ownScanSeq: null, scanPending: false };
 }
 
 /**
@@ -82,7 +86,9 @@ export class RadioController {
   readonly store: Store<RadioState> = createStore<RadioState>(initialState());
 
   private readonly session: Session;
-  private readonly timing: { opStatusPollMs: number; opStatusTimeoutMs: number; now: () => number };
+  private readonly timing: { opStatusPollMs: number; opStatusTimeoutMs: number; now: () => number; stallToleranceMs: number };
+  private failingSince: number | null = null;
+  private scanPendingSince = 0;
   private lastKnownRev: number | null = null;
   private refreshing: Promise<void> | null = null;
   /** Attempt seqs seen in flight or returned by `connect()`, with their last seen step. */
@@ -95,6 +101,7 @@ export class RadioController {
       opStatusPollMs: options.opStatusPollMs ?? 15,
       opStatusTimeoutMs: options.opStatusTimeoutMs ?? 3_000,
       now: options.now ?? (() => performance.now()),
+      stallToleranceMs: options.stallToleranceMs ?? 15_000,
     };
   }
 
@@ -118,6 +125,8 @@ export class RadioController {
       if (this.store.getSnapshot().phase !== "unavailable") this.store.set(initialState());
       return;
     }
+    // Never keep claiming a search whose end was not seen.
+    if (this.store.getSnapshot().scanPending && this.timing.now() - this.scanPendingSince >= this.timing.stallToleranceMs) this.setScanPending(false);
     const rev = this.session.snapshotRef.current?.extras?.radioRev;
     if (rev === undefined) return;
     if (this.lastKnownRev !== null && rev === this.lastKnownRev) return;
@@ -154,8 +163,11 @@ export class RadioController {
         return;
       }
       this.lastKnownRev = snapshot.radioRev;
+      this.failingSince = null;
+      const { ownScanSeq, scanPending } = this.store.getSnapshot();
+      const scanOver = snapshot.scanSeq === ownScanSeq && !snapshot.discovering && snapshot.scanOwner !== "host";
       if (snapshot.attempt) this.watched.set(snapshot.attempt.seq, snapshot.attempt.step ?? this.watched.get(snapshot.attempt.seq));
-      this.store.set({ ...this.store.getSnapshot(), phase: "ready", snapshot, outcome: this.outcomeFor(snapshot) });
+      this.store.set({ ...this.store.getSnapshot(), phase: "ready", snapshot, outcome: this.outcomeFor(snapshot), scanPending: scanPending && !scanOver });
     } catch {
       this.fetchFailed();
     }
@@ -164,7 +176,16 @@ export class RadioController {
   private fetchFailed(): void {
     // Forget the revision, so the next check retries even if it has not moved.
     this.lastKnownRev = null;
-    this.store.set({ ...this.store.getSnapshot(), phase: "error" });
+    this.failingSince ??= this.timing.now();
+    const current = this.store.getSnapshot();
+    // A page that already shows the dongle's state keeps showing it through a passing stall.
+    if (current.phase === "ready" && this.timing.now() - this.failingSince < this.timing.stallToleranceMs) return;
+    this.store.set({ ...current, phase: "error" });
+  }
+
+  private setScanPending(scanPending: boolean): void {
+    if (scanPending) this.scanPendingSince = this.timing.now();
+    this.store.set({ ...this.store.getSnapshot(), scanPending });
   }
 
   private outcomeFor(snapshot: RadioSnapshot): WatchedOutcome | undefined {
@@ -176,13 +197,25 @@ export class RadioController {
 
   async startScan(): Promise<RadioOpOutcome> {
     this.dismissOutcome();
+    // The sequence is not known yet: an older search's snapshot must not end this one.
+    this.store.set({ ...this.store.getSnapshot(), ownScanSeq: null });
+    this.setScanPending(true);
     const result = await this.runOp(HOST_OP_SCAN_START, encodeScanStartRequest);
-    if (result.kind === "done") this.store.set({ ...this.store.getSnapshot(), ownScanSeq: result.word });
+    if (result.kind !== "done") {
+      this.setScanPending(false);
+      return result;
+    }
+    const current = this.store.getSnapshot();
+    const { snapshot } = current;
+    const scanOver = snapshot.scanSeq === result.word && !snapshot.discovering && snapshot.scanOwner !== "host";
+    this.store.set({ ...current, ownScanSeq: result.word, scanPending: current.scanPending && !scanOver });
     return result;
   }
 
-  stopScan(): Promise<RadioOpOutcome> {
-    return this.runOp(HOST_OP_SCAN_STOP, encodeScanStopRequest);
+  async stopScan(): Promise<RadioOpOutcome> {
+    const result = await this.runOp(HOST_OP_SCAN_STOP, encodeScanStopRequest);
+    if (result.kind === "done") this.setScanPending(false);
+    return result;
   }
 
   async connect(addr: string): Promise<RadioOpOutcome> {

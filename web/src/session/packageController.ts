@@ -16,6 +16,7 @@ import type { Store } from "./store";
 import type { EspController } from "./espController";
 import type { UpdateController } from "./updateController";
 import type { FirmwareManifest } from "../update/sources";
+import type { BoardKind } from "../proto/info";
 
 /** What the page knows about the connected board right now. */
 export interface BoardContext {
@@ -23,8 +24,8 @@ export interface BoardContext {
   connected: boolean;
   /** GET_INFO says the board has the ESP32 updater (custom board). */
   espSupported: boolean;
-  /** What GET_INFO implies about the board; absent = unknown. Only "other" may be told it has no Bluetooth chip. */
-  board?: "custom" | "other" | "unknown";
+  /** What GET_INFO implies about the board; absent = unknown. Only "other" and "pico2w" may be told they have no Bluetooth chip. */
+  board?: BoardKind;
   /** GET_INFO version string of the running firmware. */
   version?: string;
   /**

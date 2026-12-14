@@ -21,7 +21,7 @@ afterEach(async () => {
   session = null;
 });
 
-async function mount(devices: LibraryDevice[], options: FakeTransportOptions = {}) {
+async function mount(devices: LibraryDevice[], options: FakeTransportOptions = {}, text = emptyHomeSnapshot()) {
   const transport = new FakeTransport({ enableLibrary: true, enableRadio: true, library: { ...emptyLibrarySnapshot(1), presetsReady: true, devices }, ...options });
   transport.setScanCandidates([FOUND]);
   session = new Session(transport);
@@ -30,7 +30,7 @@ async function mount(devices: LibraryDevice[], options: FakeTransportOptions = {
   const radio = new RadioController(session);
   await library.refreshLibrary();
   await radio.refreshRadio();
-  render(<DevicesTab radio={radio} library={library} text={emptyHomeSnapshot()} onUpdate={() => undefined} />);
+  render(<DevicesTab radio={radio} library={library} text={text} onUpdate={() => undefined} />);
   return { transport, radio, library };
 }
 
@@ -81,13 +81,37 @@ describe("DevicesTab first-time pairing", () => {
   });
 });
 
+describe("DevicesTab search while audio plays", () => {
+  const playing = { ...emptyHomeSnapshot(), linkConnected: true, levelPresent: true, uptimeMs: 5000, receivedMs: 4900 };
+
+  it("asks first, and only searches when told to", async () => {
+    const { radio } = await mount([CANS], {}, playing);
+    fireEvent.click(button("Search"));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Pause the audio to search?");
+    fireEvent.click(button("Cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(radio.store.getSnapshot().ownScanSeq).toBeNull();
+
+    fireEvent.click(button("Search"));
+    fireEvent.click(button("Search anyway"));
+    await waitFor(() => expect(radio.store.getSnapshot().ownScanSeq).not.toBeNull());
+  });
+
+  it("does not ask when the last level is old", async () => {
+    await mount([CANS], {}, { ...playing, uptimeMs: 60_000 });
+    fireEvent.click(button("Search"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
+  });
+});
+
 describe("DevicesTab search", () => {
   it("is searching, not empty-handed, before the inquiry has started", async () => {
     let t = 0;
     const { radio } = await mount([], { radioScript: { now: () => t, startDelayMs: 500, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } });
     fireEvent.click(button("Search"));
     expect(await screen.findByTestId("pair-searching")).toHaveTextContent("Searching...");
-    expect(radio.store.getSnapshot().snapshot).toMatchObject({ discovering: false, scanOwner: "host" });
+    await waitFor(() => expect(radio.store.getSnapshot().snapshot).toMatchObject({ discovering: false, scanOwner: "host" }));
     expect(screen.queryByTestId("pair-nothing")).toBeNull();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 

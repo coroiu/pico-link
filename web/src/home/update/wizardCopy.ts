@@ -66,6 +66,7 @@ export const PHASE = {
   starting: "Starting...",
   downloading: (v: string) => `Downloading ${v}...`,
   g1: { text: "Restarting the board into update mode. A few seconds.", hint: "The board's screen is off or frozen during this step. That is normal." },
+  g1Headless: { text: "Restarting the board into update mode. A few seconds.", hint: "The board's light stops during this step. That is normal." },
   needContinue: { text: "The board is in update mode, but Chrome needs your OK to talk to it. In the list, pick RP2350 Boot.", hint: undefined },
   needConfirm: { text: "The installed firmware could not be identified. Choose your board.", hint: undefined },
   rp: { preparing: "Checking the board...", erasing: "Erasing the old firmware...", writing: "Writing the new firmware...", verifying: "Checking what was written...", finalizing: "Activating...", rebooting: "Restarting..." },
@@ -110,7 +111,7 @@ export const TITLE = {
 export const BODY = {
   finish: "The board started in its Bluetooth updater because an update was interrupted. Bluetooth is off until it is finished. What was already written is not written again.",
   unfinished: { firmware: "The main firmware step was interrupted. Continuing starts it again; that is safe to repeat.", controller: "The main firmware is installed. The Bluetooth chip step did not finish." },
-  start: { bootsel: "Blank or new board, or you held BOOTSEL (Pimoroni) / the knob (Pico Link board) while plugging in.", running: "It shows its normal screen, but this page is not connected to it." },
+  start: { bootsel: "Blank or new board, or you held BOOTSEL (Pico 2 W, Pimoroni) / the knob (Pico Link board) while plugging in.", running: "It is running normally, but this page is not connected to it." },
   unsupported: "Alternative without WebUSB: hold BOOTSEL while plugging the board in and drag the .uf2 onto the RP2350 drive. Your pairings are kept that way too.",
 };
 

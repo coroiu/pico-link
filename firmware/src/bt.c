@@ -184,6 +184,13 @@ static uint64_t s_switch_deadline_us;
 // outstanding, started by the heartbeat once the page resolves.
 static bool s_scan_deferred;
 
+// Set while the controller runs a GAP inquiry (pl_bt_inquiry_active).
+static volatile bool s_inquiry_active;
+
+bool pl_bt_inquiry_active(void) {
+    return s_inquiry_active;
+}
+
 // Forward declarations: pl_bt_push_connect_succeeded/_failed (below) hook
 // the switch state machine's terminal-outcome edge, but pl_bt_any_acl_up/
 // pl_bt_update_scan_mode aren't defined until later in this file.
@@ -757,7 +764,9 @@ static void pl_bt_handle_read_local_version_complete(const uint8_t *params, uint
 // heartbeat timer).
 static void pl_bt_start_scan_radio(void) {
     pl_log("BT: starting GAP inquiry (%d.%ds)\r\n", (PL_INQUIRY_DURATION_UNITS * 128) / 100, (PL_INQUIRY_DURATION_UNITS * 128) % 100);
-    gap_inquiry_start(PL_INQUIRY_DURATION_UNITS);
+    if (gap_inquiry_start(PL_INQUIRY_DURATION_UNITS) == 0) {
+        s_inquiry_active = true;
+    }
 }
 
 // Used only from pl_bt_packet_handler (IRQ context) where pushing the UI
@@ -1272,6 +1281,7 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
 
         case GAP_EVENT_INQUIRY_COMPLETE:
             pl_log("BT: inquiry complete\r\n");
+            s_inquiry_active = false;
             // An older inquiry ending must not end the scan core is waiting
             // for, which has not started yet.
             if (s_scan_deferred) {

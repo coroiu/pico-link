@@ -14,6 +14,10 @@ export const FLASH_PAGE = 256;
 export const PERSIST_STORE_START = 0x10ffd000;
 export const PERSIST_STORE_END = 0x10fff000;
 
+/** The same store on the 4 MB Pico 2 W (flash size - 12 KB), with the sector below it. Inside the app range. */
+export const PERSIST_STORE_4MB_START = 0x103fc000;
+export const PERSIST_STORE_4MB_END = 0x103ff000;
+
 export interface AddrRange {
   start: number;
   /** Exclusive. */
@@ -39,7 +43,10 @@ export class FlashGuard {
   private readonly forbidden: readonly AddrRange[];
   constructor(
     allowed: readonly AddrRange[] = ALLOWED_RANGES,
-    forbidden: readonly AddrRange[] = [{ start: PERSIST_STORE_START, end: PERSIST_STORE_END, name: "persist store" }],
+    forbidden: readonly AddrRange[] = [
+      { start: PERSIST_STORE_START, end: PERSIST_STORE_END, name: "persist store" },
+      { start: PERSIST_STORE_4MB_START, end: PERSIST_STORE_4MB_END, name: "persist store (4 MB board)" },
+    ],
   ) {
     this.allowed = allowed;
     this.forbidden = forbidden;
