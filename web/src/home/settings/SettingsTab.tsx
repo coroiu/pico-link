@@ -4,6 +4,7 @@ import type { LibraryController } from "../../session/library";
 import { BackupCard } from "./BackupCard";
 import { ScreenCard } from "./ScreenCard";
 import { CodecCard } from "./CodecCard";
+import { ButtonCard } from "./ButtonCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
@@ -123,6 +124,11 @@ export function SettingsTab(props: SettingsTabProps) {
       {library.brightnessAvailable() && snap?.brightness !== undefined ? (
         <div className="mb-4">
           <ScreenCard library={library} brightness={snap.brightness} />
+        </div>
+      ) : null}
+      {library.buttonAvailable() && snap?.buttonMap ? (
+        <div className="mb-4">
+          <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} />
         </div>
       ) : null}
       {library.deviceCodecAvailable() && devices.some((d) => d.codecs || d.codecPin) ? (

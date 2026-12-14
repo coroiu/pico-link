@@ -8,6 +8,7 @@
 // (`core/src/app/host_op_fixtures.rs`); do not hand-edit them without
 // re-running that check.
 import { BLOB_LEN } from "./library";
+import type { ButtonMap } from "./library";
 
 export const OP_PROTO = 1;
 
@@ -30,6 +31,8 @@ export const HOST_OP_SET_BRIGHTNESS = 21;
 /** Headset microphone on/off (bead pico-link-1q4u.14). */
 export const HOST_OP_SET_VOICE_MODE = 22;
 export const HOST_OP_SET_DEVICE_CODEC = 23;
+/** The hardware button's action per gesture. */
+export const HOST_OP_SET_BUTTON_MAP = 24;
 /** Codec ids in the automatic preference order, with the dongle's own names. */
 export const CODECS = [
   { id: 2, name: "LDAC" },
@@ -125,6 +128,14 @@ export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8A
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_BRIGHTNESS, seq, 0);
   out[REQ_HEADER_LEN] = percent;
+  return out;
+}
+
+/** Body `single, double, hold` (action ids, `library.ts`'s `ButtonMap`). */
+export function encodeSetButtonMapRequest(seq: number, map: ButtonMap): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 3);
+  writeReqHeader(out, HOST_OP_SET_BUTTON_MAP, seq, 0);
+  out.set([map.single, map.double, map.hold], REQ_HEADER_LEN);
   return out;
 }
 

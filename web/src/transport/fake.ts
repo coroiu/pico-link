@@ -1,10 +1,10 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
-import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_VOICE } from "../proto/info";
+import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -61,6 +61,11 @@ export interface FakeTransportOptions {
   /** Seeds the emulated library (only meaningful with `enableLibrary: true`). Defaults to an empty, `presetsReady: true` library. */
   library?: LibrarySnapshot;
   /**
+   * With `enableLibrary`: a board with one configurable button (headless Pico
+   * 2 W): the feature bit, op 24 and the GET_LIBRARY button-map tail.
+   */
+  hwButton?: boolean;
+  /**
    * DEMO: adds `GET_RADIO` and ops 7..13 (see `fakeRadio.ts`). Telemetry's
    * revisions and link fields then follow this model instead of `snapshot`.
    */
@@ -72,6 +77,10 @@ export interface FakeTransportOptions {
   /** If true, every controlIn/controlOut rejects with a stall (design: "stalls"). */
   stalled?: boolean;
 }
+
+/** `core::app::hw_button::ButtonMap::default()`: Play/pause, Voice mode, Pair new. */
+const DEFAULT_BUTTON_MAP = { single: 1, double: 3, hold: 4 };
+const MAX_BUTTON_ACTION = 7;
 
 interface HostPreview {
   effectId: number;
@@ -103,6 +112,7 @@ export class FakeTransport implements Transport {
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
     this.library = options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true };
+    if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
     this.radio = new FakeRadio(
       {
@@ -236,6 +246,12 @@ export class FakeTransport implements Transport {
   }
 
   private infoInput(): DeviceInfoInput {
+    const base = this.baseInfoInput();
+    if (!this.options.hwButton || !base.v2) return base;
+    return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
+  }
+
+  private baseInfoInput(): DeviceInfoInput {
     const info = this.options.info ?? DEFAULT_INFO;
     if ((!this.options.enableLibrary && !this.options.enableRadio) || info.v2) return info;
     const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: (this.options.enableLibrary ? LIBRARY_OP_MASK : 0) | (this.options.enableRadio ? RADIO_OP_MASK : 0), libraryMaxLen: 1536 };
@@ -349,6 +365,21 @@ export class FakeTransport implements Transport {
       }
       case HOST_OP_SET_BRIGHTNESS: {
         this.library = { ...this.library, brightness: req[4] };
+        bumpRev();
+        done();
+        return;
+      }
+      case HOST_OP_SET_BUTTON_MAP: {
+        const [single, double, hold] = req.subarray(4, 7);
+        if (!this.options.hwButton) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (req.length < 7 || [single, double, hold].some((a) => a > MAX_BUTTON_ACTION)) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        this.library = { ...this.library, buttonMap: { single, double, hold } };
         bumpRev();
         done();
         return;

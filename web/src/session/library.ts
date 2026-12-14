@@ -17,8 +17,8 @@ import { sendHostOp } from "./hostOp";
 import { createStore } from "./store";
 import type { Store } from "./store";
 import { decodeLibrarySnapshot, encodePresetBlob } from "../proto/library";
-import type { LibrarySnapshot, Preset } from "../proto/library";
-import { INFO_FEATURE_VOICE, opMaskSupports } from "../proto/info";
+import type { ButtonMap, LibrarySnapshot, Preset } from "../proto/library";
+import { INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE, opMaskSupports } from "../proto/info";
 import {
   encodeAssignRequest,
   encodeDeleteEffectRequest,
@@ -28,10 +28,12 @@ import {
   encodeSaveEffectRequest,
   encodeSetBrightnessRequest,
   encodeSetDeviceCodecRequest,
+  encodeSetButtonMapRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_BRIGHTNESS,
   HOST_OP_SET_DEVICE_CODEC,
+  HOST_OP_SET_BUTTON_MAP,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -211,6 +213,23 @@ export class LibraryController {
   /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
   async setBrightness(percent: number): Promise<OpOutcome> {
     const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the board advertises a configurable hardware button. */
+  buttonAvailable(): boolean {
+    return ((this.session.statusStore.getSnapshot().info?.features ?? 0) & INFO_FEATURE_HW_BUTTON) !== 0 && this.opAvailable(HOST_OP_SET_BUTTON_MAP);
+  }
+
+  /** `true` when the board can run the voice mode action (it has a headset mic). */
+  voiceBoard(): boolean {
+    return ((this.session.statusStore.getSnapshot().info?.features ?? 0) & INFO_FEATURE_VOICE) !== 0;
+  }
+
+  /** Stores the button's actions, then re-reads the library, which carries them. */
+  async setButtonMap(map: ButtonMap): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_BUTTON_MAP, (seq) => encodeSetButtonMapRequest(seq, map));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
   }

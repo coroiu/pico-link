@@ -1132,6 +1132,10 @@ body {
 .field-fx .field-input:disabled {
   opacity: 0.5;
 }
+.field-sc select option {
+  background: var(--field-dialog-surface);
+  color: var(--field-ink-1);
+}
 .field-fx-name {
   min-height: 40px;
   font-size: 18px;
