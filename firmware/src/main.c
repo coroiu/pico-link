@@ -1259,6 +1259,7 @@ int main(void) {
         // "further down").
         uint64_t library_start_us = time_us_64();
         pl_config_itf_poll_library(ui);
+        pl_config_itf_poll_radio(ui);
         pl_loop_prof_record(PL_LOOP_PHASE_EQ_MGMT, time_us_64() - library_start_us);
 
         uint64_t telemetry_start_us = time_us_64();
