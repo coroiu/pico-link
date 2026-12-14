@@ -684,7 +684,8 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             // info_ver 3 append (bead pico-link-vu67.7).
             reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
             // info_ver 4 append (bead pico-link-1q4u.19).
-            reply.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) | (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER);
+            reply.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) | (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER) |
+                             (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0);
             // info_ver 5 append (bead pico-link-jyhk.29).
             reply.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
             reply.radio_max_len = PL_CFG_RADIO_MAX_LEN;

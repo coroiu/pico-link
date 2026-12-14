@@ -386,6 +386,8 @@ bool pl_bt_enqueue_np_settings_write(void);
 bool pl_bt_enqueue_brightness_write(void);
 // Bead pico-link-0o7o: the same for the audio-warnings write.
 bool pl_bt_enqueue_audio_warnings_write(void);
+// Bead pico-link-g40i.4: the same for the button-map write.
+bool pl_bt_enqueue_button_map_write(void);
 
 // Bead pico-link-oevr: current page-scan state and transition count, for
 // a2dp.c's periodic debug report (pl_a2dp_report) to print -- so a

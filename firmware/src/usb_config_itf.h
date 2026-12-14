@@ -363,7 +363,9 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      /* bead pico-link-1q4u.14: SET_VOICE_MODE (core rejects it where there is no voice). */ \
      (1u << 22) | \
      /* bead pico-link-2tc2.13: SET_DEVICE_CODEC. */ \
-     (1u << 23))
+     (1u << 23) | \
+     /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
+     (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so

@@ -28,6 +28,9 @@
 #if PL_BOARD_HAS_STATUS_LED
 #include "status_led.h"
 #endif
+#if PL_BOOTSEL_SAMPLER
+#include "bootsel_button.h"
+#endif
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -968,6 +971,20 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-g40i.4: push the PL:S:11 button map into core. No record
+    // leaves core's defaults. All boards: a restored backup carries it.
+    {
+        uint8_t map[3];
+        if (pl_persist_boot_button_map(map)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_BUTTON_MAP_LOADED,
+                .payload = {.button_map = {.single = map[0], .double_press = map[1], .hold = map[2]}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
     // core -- persist-only, nothing to apply on the C side. No-op (core keeps
     // its defaults) if pl_persist_boot_np_settings() returns false.
@@ -1813,8 +1830,11 @@ int main(void) {
         pl_persist_service();
 #endif
         pl_flash_clk_poll();
+#if PL_BOOTSEL_SAMPLER
+        pl_bootsel_button_service(ui, frame_start_us);
+#endif
 #if PL_BOARD_HAS_STATUS_LED && !defined(PL_DIAG_SKIP_BT)
-        pl_status_led_service(frame_start_us);
+        pl_status_led_service(frame_start_us, pl_ui_led_base(ui), pl_ui_take_led_cue(ui));
 #endif
         pl_wdt_mark(PL_WDT_CP_REPORT);
 
@@ -1997,7 +2017,11 @@ int main(void) {
         if (frame_elapsed_us < frame_budget_us) {
             sleep_phase_us = (uint32_t)(frame_budget_us - frame_elapsed_us);
             // Bead pico-link-24wp.28: drains art chunks while it waits.
+#if PL_BOOTSEL_SAMPLER
+            pl_bootsel_button_wait(ui, frame_start_us + frame_budget_us);
+#else
             pl_np_itf_idle_wait(ui, frame_start_us + frame_budget_us);
+#endif
         }
         pl_loop_prof_record(PL_LOOP_PHASE_SLEEP, sleep_phase_us);
     }

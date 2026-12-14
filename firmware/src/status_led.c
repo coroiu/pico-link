@@ -7,20 +7,17 @@
 #include "a2dp.h"
 #include "board.h"
 #include "bt.h"
+#include "status_led_logic.h"
 
-void pl_status_led_service(uint64_t now_us) {
+void pl_status_led_service(uint64_t now_us, uint8_t base, uint8_t cue) {
     static bool s_on;
+    static pl_led_cue_state_t s_cue;
     if (!pl_bt_status_radio_up()) {
         return;
     }
-    bool on;
-    if (pl_a2dp_media_streaming()) {
-        on = true; // no LED traffic on the radio bus while audio flows
-    } else if (pl_bt_status_connected()) {
-        on = now_us % 2000000u >= 100000u;
-    } else {
-        on = now_us % 1000000u < 500000u;
-    }
+    // While audio flows the status pattern is solid, so it costs no LED
+    // traffic on the radio bus; a cue or voice writes a few times.
+    const bool on = pl_led_level(&s_cue, cue, base, pl_a2dp_media_streaming(), pl_bt_status_connected(), now_us);
     if (on != s_on) {
         s_on = on;
         cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);

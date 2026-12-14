@@ -37,6 +37,7 @@
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
 #endif
+#include "media_keys.h"
 #include "persist.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
@@ -1465,6 +1466,8 @@ typedef enum {
     PL_BT_PENDING_SET_BRIGHTNESS,
     // Bead pico-link-0o7o: same idiom for the PL:S:10 audio-warnings write.
     PL_BT_PENDING_SET_AUDIO_WARNINGS,
+    // Bead pico-link-g40i.4: same idiom for the PL:S:11 button-map write.
+    PL_BT_PENDING_SET_BUTTON_MAP,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1539,6 +1542,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_BRIGHTNESS";
         case PL_BT_PENDING_SET_AUDIO_WARNINGS:
             return "SET_AUDIO_WARNINGS";
+        case PL_BT_PENDING_SET_BUTTON_MAP:
+            return "SET_BUTTON_MAP";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
@@ -1876,6 +1881,9 @@ static void pl_bt_pending_service(void) {
             case PL_BT_PENDING_SET_AUDIO_WARNINGS:
                 pl_persist_execute_pending_audio_warnings_write();
                 break;
+            case PL_BT_PENDING_SET_BUTTON_MAP:
+                pl_persist_execute_pending_button_map_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
                 // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
                 // here so a2dp.c's attempt state is only ever mutated from
@@ -1937,6 +1945,10 @@ bool pl_bt_enqueue_brightness_write(void) {
 
 bool pl_bt_enqueue_audio_warnings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_AUDIO_WARNINGS, NULL);
+}
+
+bool pl_bt_enqueue_button_map_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_BUTTON_MAP, NULL);
 }
 
 bool pl_bt_enqueue_np_settings_write(void) {
@@ -2393,6 +2405,18 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_persist_request_audio_warnings(on);
             break;
         }
+        case PL_COMMAND_TAG_SET_BUTTON_MAP: {
+            // Persist-only: core has already applied it.
+            const uint8_t map[3] = {command.payload.button_map.single, command.payload.button_map.double_press,
+                                    command.payload.button_map.hold};
+            pl_log("BT: PL_CMD_SET_BUTTON_MAP %u,%u,%u\r\n", map[0], map[1], map[2]);
+            pl_persist_request_button_map(map);
+            break;
+        }
+        case PL_COMMAND_TAG_HOST_MEDIA_KEY:
+            pl_log("BT: PL_CMD_HOST_MEDIA_KEY usage=0x%04x\r\n", (unsigned)command.payload.host_media_key.usage);
+            pl_media_keys_push_tap(command.payload.host_media_key.usage);
+            break;
         case PL_COMMAND_TAG_SET_SCREEN_BRIGHTNESS: {
             // Bead pico-link-3eic: persist-only (core drives the backlight).
             uint8_t percent = command.payload.screen_brightness.percent;

@@ -57,6 +57,21 @@ uint32_t pl_flash_lockout_timeout_count(void);
 // Flash erase/program operations entered since boot, BTstack's included.
 uint32_t pl_flash_lockout_write_count(void);
 
+// Runs `fn(arg)` with XIP safe to disturb: core1 parked and core0 interrupts
+// off, through the same flash_safe_execute() path as a flash write, but not
+// counted as one. For the BOOTSEL button read (bootsel_button.c). Thread
+// context only. Returns a pico error code; on PICO_ERROR_TIMEOUT `fn` did not
+// run. `fn` and everything it touches must be in SRAM.
+int pl_xip_off_execute(void (*fn)(void *), void *arg);
+
+// pl_xip_off_execute diagnostics: how many ran, how many timed out waiting for
+// core1, and for the last one the core1 park latency and the whole
+// interrupts-off span.
+uint32_t pl_xip_off_count(void);
+uint32_t pl_xip_off_timeout_count(void);
+uint32_t pl_xip_off_last_start_us(void);
+uint32_t pl_xip_off_last_irqoff_us(void);
+
 // Diagnostics: how many times the REAL multicore-lockout handshake ran
 // (as opposed to the single-core interrupts-only fallback). Zero until G3
 // launches core1 and calls pl_flash_lockout_core1_init() -- exists so a

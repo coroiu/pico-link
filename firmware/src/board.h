@@ -126,6 +126,8 @@
 #define PL_BOARD_HAS_BUTTONS 0
 #define PL_BOARD_HAS_PSRAM 0
 #define PL_BOARD_HAS_STATUS_LED 1
+// BOOTSEL is the one button (bootsel_button.c, pico-link-g40i.4).
+#define PL_BOARD_HAS_BOOTSEL_BUTTON 1
 #else
 #define PL_BOARD_NAME "pimoroni_pico_plus2_w_rp2350"
 #endif
@@ -175,6 +177,18 @@
 #define PL_BOARD_HAS_BUTTONS 1
 #define PL_BOARD_HAS_PSRAM 1
 #define PL_BOARD_HAS_STATUS_LED 0
+#endif
+
+#ifndef PL_BOARD_HAS_BOOTSEL_BUTTON
+#define PL_BOARD_HAS_BOOTSEL_BUTTON 0
+#endif
+
+// Whether bootsel_button.c is built: on a board that has the button, or as a
+// debug-only timing probe elsewhere (CMake option PL_BOOTSEL_PROBE).
+#if PL_BOARD_HAS_BOOTSEL_BUTTON || defined(PL_BOOTSEL_PROBE)
+#define PL_BOOTSEL_SAMPLER 1
+#else
+#define PL_BOOTSEL_SAMPLER 0
 #endif
 
 // Rust UI heap arena (pico-link-24wp.22, .planning/design/2026-12-06-rust-heap-per-board.md).

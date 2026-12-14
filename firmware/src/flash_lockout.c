@@ -94,12 +94,17 @@
 
 #include "flash_lockout.h"
 
+#include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "pico/assert.h"
 #include "pico/flash.h"
 #include "pico/multicore.h"
 #include "pico/platform.h"
 
+#include "board.h"
+#if PL_BOOTSEL_SAMPLER
+#include "hardware/structs/timer.h"
+#endif
 #include "panic_recorder.h"
 #include "stage_dma.h"
 
@@ -118,6 +123,20 @@ static uint32_t s_saved_irq;
 static uint32_t s_timeout_count;
 static uint32_t s_active_count;
 static uint32_t s_write_count;
+
+#if PL_BOOTSEL_SAMPLER
+// Set only inside pl_xip_off_execute, which masks every context that could
+// write flash for its duration, so a real write never sees it true.
+static bool s_probe;
+static uint32_t s_probe_count;
+static uint32_t s_probe_timeout_count;
+static uint32_t s_probe_start_us;
+static uint32_t s_probe_irq_off_at;
+static uint32_t s_probe_irqoff_us;
+#define PL_IS_PROBE() s_probe
+#else
+#define PL_IS_PROBE() false
+#endif
 
 static bool pl_flash_helper_core_init_deinit(bool init) {
     if (get_core_num() == 1) {
@@ -150,8 +169,19 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
     // core1 has run pl_flash_lockout_core1_init(). False for every build
     // and every boot until then -- including this one.
     if (multicore_lockout_victim_is_initialized(1)) {
-        s_active_count++;
-        if (!multicore_lockout_start_timeout_us(PL_FLASH_LOCKOUT_TIMEOUT_US)) {
+        if (!PL_IS_PROBE()) {
+            s_active_count++;
+        }
+#if PL_BOOTSEL_SAMPLER
+        const uint32_t start_us = timer_hw->timerawl;
+#endif
+        const bool parked = multicore_lockout_start_timeout_us(PL_FLASH_LOCKOUT_TIMEOUT_US);
+#if PL_BOOTSEL_SAMPLER
+        if (s_probe) {
+            s_probe_start_us = timer_hw->timerawl - start_us;
+        }
+#endif
+        if (!parked) {
             // START timeout is benign (ADR sec 7.1): core1 never entered
             // multicore_lockout_handler, lockout_in_progress latches
             // nothing (multicore_lockout_start_block_until sets it to the
@@ -159,11 +189,24 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
             // interrupts. Count it, skip the write, keep the RAM-staged
             // value -- the caller (flash_safe_execute) skips the mutation
             // function entirely when enter_safe_zone returns non-PICO_OK.
+#if PL_BOOTSEL_SAMPLER
+            if (s_probe) {
+                s_probe_timeout_count++;
+                return PICO_ERROR_TIMEOUT;
+            }
+#endif
             s_timeout_count++;
             return PICO_ERROR_TIMEOUT;
         }
     }
     s_saved_irq = save_and_disable_interrupts();
+#if PL_BOOTSEL_SAMPLER
+    if (s_probe) {
+        s_probe_irq_off_at = timer_hw->timerawl;
+        s_probe_count++;
+        return PICO_OK;
+    }
+#endif
     s_write_count++;
     return PICO_OK;
 }
@@ -171,6 +214,11 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
 static int pl_flash_helper_exit_safe_zone(uint32_t timeout_ms) {
     (void)timeout_ms;
     hard_assert(get_core_num() == 0);
+#if PL_BOOTSEL_SAMPLER
+    if (s_probe) {
+        s_probe_irqoff_us = timer_hw->timerawl - s_probe_irq_off_at;
+    }
+#endif
     restore_interrupts_from_disabled(s_saved_irq);
     if (multicore_lockout_victim_is_initialized(1)) {
         if (!multicore_lockout_end_timeout_us(PL_FLASH_LOCKOUT_TIMEOUT_US)) {
@@ -208,6 +256,42 @@ flash_safety_helper_t *get_flash_safety_helper(void) {
 void pl_flash_lockout_core1_init(void) {
     multicore_lockout_victim_init();
 }
+
+#if PL_BOOTSEL_SAMPLER
+// Flash writes (BTstack link keys, persist.c) run from the async_context IRQ at
+// the lowest priority. One preempting this thread-context call between the
+// core1 park and the interrupts-off (or between restore and un-park) would
+// start a second lockout while one is in progress: hard_assert in pico-sdk. So
+// that priority level is masked (BASEPRI, not PRIMASK: the lockout handshake's
+// timeouts need the alarm IRQ, and USB keeps running) for the whole call.
+int pl_xip_off_execute(void (*fn)(void *), void *arg) {
+    hard_assert(get_core_num() == 0 && __get_current_exception() == 0);
+    uint32_t basepri;
+    pico_default_asm_volatile("mrs %0, basepri" : "=r"(basepri));
+    pico_default_asm_volatile("msr basepri_max, %0\n isb" ::"r"((uint32_t)PICO_LOWEST_IRQ_PRIORITY) : "memory");
+    s_probe = true;
+    const int rc = flash_safe_execute(fn, arg, 0);
+    s_probe = false;
+    pico_default_asm_volatile("msr basepri, %0\n isb" ::"r"(basepri) : "memory");
+    return rc;
+}
+
+uint32_t pl_xip_off_count(void) {
+    return s_probe_count;
+}
+
+uint32_t pl_xip_off_timeout_count(void) {
+    return s_probe_timeout_count;
+}
+
+uint32_t pl_xip_off_last_start_us(void) {
+    return s_probe_start_us;
+}
+
+uint32_t pl_xip_off_last_irqoff_us(void) {
+    return s_probe_irqoff_us;
+}
+#endif
 
 uint32_t pl_flash_lockout_timeout_count(void) {
     return s_timeout_count;

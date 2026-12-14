@@ -270,3 +270,26 @@ Where the build differs from the text above; B2 and B4 follow these.
   restores the default (the key 7 rule). Max image 1107.
 - Numbers: host op 24, event tag 34, command tags 22 (`SetButtonMap`) and 23
   (`HostMediaKey`), feature bit 2 (defined, not yet set), op_mask bit 24.
+
+## 12. Implementation notes (B2, firmware)
+
+- **A nesting race the design missed.** Every flash write runs from the
+  async_context IRQ (lowest priority), and the probe is the only thread-context
+  `flash_safe_execute` caller. Such an IRQ landing between the core1 park and the
+  interrupts-off (or between restore and un-park) would start a second lockout:
+  `hard_assert` in pico-sdk. `pl_xip_off_execute` therefore masks that priority
+  with BASEPRI for the whole call. PRIMASK is not used: the handshake timeouts
+  need the alarm IRQ, and USB keeps running.
+- **Probe on other boards** is a CMake option, `PL_BOOTSEL_PROBE` (needs
+  `PL_DEBUG_REMOTE`), off until `BTNRATE`, and never feeds core. Without it no
+  other board links sampling code.
+- **`BTNSTAT`** prints two `btn:` lines. `irqoff_*` is the whole interrupts-off
+  span, `xipoff_max_us` the RAM function alone, `start_max_us` the core1 park.
+  `BTNRATE` clears the statistics. Rates above the loop rate (~60 Hz) are
+  reached only during the superloop's idle time, so check `samples`/`ms`.
+- **`REBOOT`** debug command added (sampler builds) for round 3c.
+- **PL:S:11 is persisted on every board**, so a restored backup round-trips.
+- DMA audit: pico2_w's only DMA is the CYW43 PIO SPI, synchronous and
+  SRAM-sourced at run time (the radio firmware download from flash is inside a
+  synchronous call too). Probe boards: the stage DMA is quiesced by the lockout
+  helper, 565/666 blits are waited for, core1 compose streams from SRAM.

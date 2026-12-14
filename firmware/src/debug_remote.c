@@ -30,6 +30,10 @@
 #include "media_keys.h"
 #include "pl_prio.h"
 #include "board.h"
+#if PL_BOOTSEL_SAMPLER
+#include "hardware/watchdog.h"
+#include "bootsel_button.h"
+#endif
 #ifdef PL_CORE1_COMPOSE_SYNTH
 #include "st7789.h"
 #endif
@@ -914,6 +918,18 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     const unsigned long ms = strtoul(s_line + 8, NULL, 10);
                     st7789_c1_debug_stall((uint32_t)ms);
                     pl_log("debug-remote: C1STALL %lu ms armed\r\n", ms);
+#endif
+#if PL_BOOTSEL_SAMPLER
+                } else if (strncmp(s_line, "BTNRATE ", 8) == 0) {
+                    const long hz = strtol(s_line + 8, NULL, 10);
+                    pl_bootsel_button_set_rate(hz > 0 ? (uint32_t)hz : 0u);
+                } else if (strcmp(s_line, "BTNSTAT") == 0) {
+                    pl_bootsel_button_log_stats();
+                } else if (strcmp(s_line, "REBOOT") == 0) {
+                    // Plain reboot, for "does a reboot with the button held
+                    // land in the bootrom?" (design sec 2 round 3c).
+                    pl_log("debug-remote: REBOOT\r\n");
+                    watchdog_reboot(0, 0, 0);
 #endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;

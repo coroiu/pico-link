@@ -604,6 +604,21 @@ if(PICO_BOARD STREQUAL "pico2_w")
     target_sources(pico_link PRIVATE src/status_led.c)
 endif()
 
+# Bead pico-link-g40i.4: the BOOTSEL button sampler. Built for pico2_w, where
+# it is the board's button; PL_BOOTSEL_PROBE adds it to another CYW43 board as a
+# timing instrument only (BTNRATE/BTNSTAT, no button actions, off until BTNRATE).
+option(PL_BOOTSEL_PROBE "Debug: BOOTSEL sampling timing probe on a board without the button (needs PL_DEBUG_REMOTE; pico-link-g40i.4)" OFF)
+if(PL_BOOTSEL_PROBE)
+    if(NOT PL_DEBUG_REMOTE OR NOT PL_BOARD_HAS_CYW43 OR PICO_BOARD STREQUAL "pico2_w")
+        message(FATAL_ERROR "PL_BOOTSEL_PROBE needs PL_DEBUG_REMOTE=ON and a CYW43 board other than pico2_w")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_BOOTSEL_PROBE=1)
+endif()
+if(PICO_BOARD STREQUAL "pico2_w" OR PL_BOOTSEL_PROBE)
+    set(PL_BOOTSEL_SAMPLER ON)
+    target_sources(pico_link PRIVATE src/bootsel_button.c)
+endif()
+
 # Bead pico-link-yw8j.2 (E0): debug-only per-chunk EP0 timing split for iface-7 art
 # chunks (SETUP->ACK, ACK->next SETUP, worker runs, dropped worker runs), one
 # "usb-np: e0 ..." line at ART_END. Default OFF; OFF builds are byte-identical.
@@ -1259,6 +1274,19 @@ add_custom_command(TARGET pico_link POST_BUILD
     COMMENT "pico-link-nli.9: verifying libldac is not resident in flash"
     VERBATIM
 )
+
+# Bead pico-link-g40i.4: the BOOTSEL read runs with XIP unusable.
+if(PL_BOOTSEL_SAMPLER)
+add_custom_command(TARGET pico_link POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        -DELF_FILE=$<TARGET_FILE:pico_link>
+        -DNM=${CMAKE_NM}
+        -DOBJDUMP=${CMAKE_OBJDUMP}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_bootsel_not_in_flash.cmake
+    COMMENT "pico-link-g40i.4: verifying the BOOTSEL read is not resident in flash"
+    VERBATIM
+)
+endif()
 
 # Bead pico-link-24wp.9, design sec 4 task 3: the PSRAM QMI direct-mode code
 # must run from SRAM (direct mode turns XIP off). Name-prefix check, same
