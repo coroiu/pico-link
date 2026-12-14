@@ -301,7 +301,25 @@ void pl_bt_drain_events(struct PlUi *ui) {
 // producer contexts under a critical section (see its doc comment above),
 // not because neither calls into Rust any more.
 
+#if PL_BOARD_HAS_STATUS_LED
+// What the status LED shows. Written by both producer contexts, read by the
+// superloop; plain flags, a stale read only delays a blink change.
+static volatile bool s_status_radio_up;
+static volatile bool s_status_connected;
+
+bool pl_bt_status_radio_up(void) {
+    return s_status_radio_up;
+}
+
+bool pl_bt_status_connected(void) {
+    return s_status_connected;
+}
+#endif
+
 static void pl_bt_push_link_state(enum PlLinkState state) {
+#if PL_BOARD_HAS_STATUS_LED
+    s_status_connected = state == PL_LINK_STATE_CONNECTED;
+#endif
     struct PlEvent event = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_LINK_STATE_CHANGED,
@@ -1168,6 +1186,9 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                 // CYW43: SCO buffer-pool fix (pico-sdk #1461), re-applied on
                 // every WORKING (the patch lives in BT-core RAM).
                 pl_bt_transport_on_hci_working();
+#if PL_BOARD_HAS_STATUS_LED
+                s_status_radio_up = true;
+#endif
                 hci_send_cmd(&hci_read_local_version_information);
 
                 // Bead pico-link-4vb.7 (T3), design section 5.2: NOW it's
@@ -2508,6 +2529,15 @@ void pl_bt_debug_connect(const uint8_t *addr) {
 // in thread context (via debug_remote.c's superloop poll), so it only
 // enqueues; pl_bt_pending_service (IRQ context, the heartbeat handler)
 // makes the real a2dp_source_disconnect() call.
+// Debug-only rescan, the same work as PL_COMMAND_TAG_START_SCAN. Results are
+// the "BT: inquiry result" lines.
+void pl_bt_debug_scan(void) {
+    pl_log("BT: debug-remote SCAN\r\n");
+    pl_bt_push_devices_cleared();
+    pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
+    pl_bt_pending_push(PL_BT_PENDING_START_SCAN, NULL);
+}
+
 void pl_bt_debug_disconnect(void) {
     pl_log("BT: debug-remote DISCONNECT\r\n");
     pl_bt_pending_push(PL_BT_PENDING_DISCONNECT, NULL);
