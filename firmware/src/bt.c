@@ -37,6 +37,7 @@
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
 #endif
+#include "media_keys.h"
 #include "persist.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
@@ -301,7 +302,25 @@ void pl_bt_drain_events(struct PlUi *ui) {
 // producer contexts under a critical section (see its doc comment above),
 // not because neither calls into Rust any more.
 
+#if PL_BOARD_HAS_STATUS_LED
+// What the status LED shows. Written by both producer contexts, read by the
+// superloop; plain flags, a stale read only delays a blink change.
+static volatile bool s_status_radio_up;
+static volatile bool s_status_connected;
+
+bool pl_bt_status_radio_up(void) {
+    return s_status_radio_up;
+}
+
+bool pl_bt_status_connected(void) {
+    return s_status_connected;
+}
+#endif
+
 static void pl_bt_push_link_state(enum PlLinkState state) {
+#if PL_BOARD_HAS_STATUS_LED
+    s_status_connected = state == PL_LINK_STATE_CONNECTED;
+#endif
     struct PlEvent event = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_LINK_STATE_CHANGED,
@@ -1168,6 +1187,9 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                 // CYW43: SCO buffer-pool fix (pico-sdk #1461), re-applied on
                 // every WORKING (the patch lives in BT-core RAM).
                 pl_bt_transport_on_hci_working();
+#if PL_BOARD_HAS_STATUS_LED
+                s_status_radio_up = true;
+#endif
                 hci_send_cmd(&hci_read_local_version_information);
 
                 // Bead pico-link-4vb.7 (T3), design section 5.2: NOW it's
@@ -1444,6 +1466,8 @@ typedef enum {
     PL_BT_PENDING_SET_BRIGHTNESS,
     // Bead pico-link-0o7o: same idiom for the PL:S:10 audio-warnings write.
     PL_BT_PENDING_SET_AUDIO_WARNINGS,
+    // Bead pico-link-g40i.4: same idiom for the PL:S:11 button-map write.
+    PL_BT_PENDING_SET_BUTTON_MAP,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1518,6 +1542,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_BRIGHTNESS";
         case PL_BT_PENDING_SET_AUDIO_WARNINGS:
             return "SET_AUDIO_WARNINGS";
+        case PL_BT_PENDING_SET_BUTTON_MAP:
+            return "SET_BUTTON_MAP";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
@@ -1855,6 +1881,9 @@ static void pl_bt_pending_service(void) {
             case PL_BT_PENDING_SET_AUDIO_WARNINGS:
                 pl_persist_execute_pending_audio_warnings_write();
                 break;
+            case PL_BT_PENDING_SET_BUTTON_MAP:
+                pl_persist_execute_pending_button_map_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
                 // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
                 // here so a2dp.c's attempt state is only ever mutated from
@@ -1916,6 +1945,10 @@ bool pl_bt_enqueue_brightness_write(void) {
 
 bool pl_bt_enqueue_audio_warnings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_AUDIO_WARNINGS, NULL);
+}
+
+bool pl_bt_enqueue_button_map_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_BUTTON_MAP, NULL);
 }
 
 bool pl_bt_enqueue_np_settings_write(void) {
@@ -2372,6 +2405,18 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_persist_request_audio_warnings(on);
             break;
         }
+        case PL_COMMAND_TAG_SET_BUTTON_MAP: {
+            // Persist-only: core has already applied it.
+            const uint8_t map[3] = {command.payload.button_map.single, command.payload.button_map.double_press,
+                                    command.payload.button_map.hold};
+            pl_log("BT: PL_CMD_SET_BUTTON_MAP %u,%u,%u\r\n", map[0], map[1], map[2]);
+            pl_persist_request_button_map(map);
+            break;
+        }
+        case PL_COMMAND_TAG_HOST_MEDIA_KEY:
+            pl_log("BT: PL_CMD_HOST_MEDIA_KEY usage=0x%04x\r\n", (unsigned)command.payload.host_media_key.usage);
+            pl_media_keys_push_tap(command.payload.host_media_key.usage);
+            break;
         case PL_COMMAND_TAG_SET_SCREEN_BRIGHTNESS: {
             // Bead pico-link-3eic: persist-only (core drives the backlight).
             uint8_t percent = command.payload.screen_brightness.percent;
@@ -2508,6 +2553,15 @@ void pl_bt_debug_connect(const uint8_t *addr) {
 // in thread context (via debug_remote.c's superloop poll), so it only
 // enqueues; pl_bt_pending_service (IRQ context, the heartbeat handler)
 // makes the real a2dp_source_disconnect() call.
+// Debug-only rescan, the same work as PL_COMMAND_TAG_START_SCAN. Results are
+// the "BT: inquiry result" lines.
+void pl_bt_debug_scan(void) {
+    pl_log("BT: debug-remote SCAN\r\n");
+    pl_bt_push_devices_cleared();
+    pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
+    pl_bt_pending_push(PL_BT_PENDING_START_SCAN, NULL);
+}
+
 void pl_bt_debug_disconnect(void) {
     pl_log("BT: debug-remote DISCONNECT\r\n");
     pl_bt_pending_push(PL_BT_PENDING_DISCONNECT, NULL);

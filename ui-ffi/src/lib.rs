@@ -2166,6 +2166,24 @@ pub struct PlAudioWarningsPayload {
     pub on: u8,
 }
 
+/// Payload of `PlEventTag::ButtonMapLoaded` and `PlCommandTag::SetButtonMap`:
+/// the action id of each gesture (`0..=7`). C stores the three bytes opaque
+/// (`PL:S:11`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlButtonMapPayload {
+    pub single: u8,
+    pub double_press: u8,
+    pub hold: u8,
+}
+
+/// Payload of `PlCommandTag::HostMediaKey`: one HID Consumer-page usage to tap.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlHostMediaKeyPayload {
+    pub usage: u16,
+}
+
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
 /// `PlCommandTag::SetScreenBrightness` (bead `pico-link-3eic`): the global
 /// screen brightness percent. C stores it opaque (`PL:S:5`).
@@ -2213,6 +2231,16 @@ pub const PL_HOME_SNAPSHOT_LEN: usize = 200;
 #[allow(dead_code)]
 const HOME_SNAPSHOT_LEN_MATCHES_CORE: () =
     assert!(PL_HOME_SNAPSHOT_LEN == pico_link_core::app::HOME_SNAPSHOT_LEN);
+
+/// The largest `GET_RADIO` snapshot [`pl_ui_radio`] can write, in bytes --
+/// sizes C's publish buffer and is reported as `GET_INFO`'s `radio_max_len`.
+/// A checked literal for the same cbindgen reason as
+/// [`PL_HOME_SNAPSHOT_LEN`].
+pub const PL_RADIO_SNAPSHOT_MAX_LEN: usize = 540;
+
+#[allow(dead_code)]
+const RADIO_SNAPSHOT_MAX_LEN_MATCHES_CORE: () =
+    assert!(PL_RADIO_SNAPSHOT_MAX_LEN == pico_link_core::app::RADIO_SNAPSHOT_MAX_LEN);
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PresetLoaded` (bead
 /// `pico-link-ryw.5`, design sec 2.2/3.2). Pushed either at boot (C's
@@ -3087,6 +3115,9 @@ pub enum PlEventTag {
     /// Bead `pico-link-0o7o`: C's persisted "Audio warnings" flag
     /// (`PL:S:10`). Purely additive. See [`PlAudioWarningsPayload`].
     AudioWarningsLoaded = 33,
+    /// The persisted hardware-button map (`PL:S:11`). Purely additive. See
+    /// [`PlButtonMapPayload`].
+    ButtonMapLoaded = 34,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3127,6 +3158,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             27 => Ok(PlEventTag::BatteryChanged),
             28 => Ok(PlEventTag::ScreenBrightnessLoaded),
             33 => Ok(PlEventTag::AudioWarningsLoaded),
+            34 => Ok(PlEventTag::ButtonMapLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3275,6 +3307,7 @@ pub union PlEventPayload {
     pub screen_brightness: PlScreenBrightnessPayload,
     /// See [`PlAudioWarningsPayload`].
     pub audio_warnings: PlAudioWarningsPayload,
+    pub button_map: PlButtonMapPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -3816,6 +3849,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.now_playing_settings };
             Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent, level_meter: payload.level_meter, status_bar: payload.status_bar }
         }
+        PlEventTag::ButtonMapLoaded => {
+            // SAFETY: `tag` says this union holds `button_map`, three `u8`s with
+            // no invalid bit patterns.
+            let payload = unsafe { event.payload.button_map };
+            Event::ButtonMapLoaded { single: payload.single, double: payload.double_press, hold: payload.hold }
+        }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
             // `u8`, so any bit pattern is sound.
@@ -4064,6 +4103,10 @@ pub enum PlCommandTag {
     /// Bead `pico-link-0o7o`: save "Audio warnings". Persist-only; drained
     /// from `App::take_audio_warnings_to_save`. See [`PlAudioWarningsPayload`].
     SetAudioWarnings = 21,
+    /// Persist the hardware-button map. See [`PlButtonMapPayload`].
+    SetButtonMap = 22,
+    /// Tap a media key on the USB host. See [`PlHostMediaKeyPayload`].
+    HostMediaKey = 23,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4267,6 +4310,7 @@ pub union PlCommandPayload {
     pub screen_brightness: PlScreenBrightnessPayload,
     /// See [`PlAudioWarningsPayload`].
     pub audio_warnings: PlAudioWarningsPayload,
+    pub button_map: PlButtonMapPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
     /// See [`PlDeletePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
@@ -4278,6 +4322,7 @@ pub union PlCommandPayload {
     pub set_voice_mode: PlSetVoiceModePayload,
     pub adjust_volume: PlAdjustVolumePayload,
     pub set_device_codec: PlSetDeviceCodecPayload,
+    pub host_media_key: PlHostMediaKeyPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -4451,6 +4496,11 @@ fn pl_command_from(command: Command) -> PlCommand {
             tag: PlCommandTag::AssignPreset,
             payload: PlCommandPayload { assign_preset: PlAssignPresetPayload { addr, preset_id } },
         },
+        Command::HostMediaKey { usage } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::HostMediaKey,
+            payload: PlCommandPayload { host_media_key: PlHostMediaKeyPayload { usage } },
+        },
         Command::SetVoiceMode { on } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetVoiceMode,
@@ -4553,6 +4603,15 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetAudioWarnings,
             payload: PlCommandPayload { audio_warnings: PlAudioWarningsPayload { on: u8::from(on) } },
+        };
+    }
+    // The hardware-button map save latch, same shape.
+    if let Some(map) = ui.app.take_button_map_to_save() {
+        let [single, double_press, hold] = map.to_wire();
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetButtonMap,
+            payload: PlCommandPayload { button_map: PlButtonMapPayload { single, double_press, hold } },
         };
     }
     // Bead pico-link-3eic: the brightness save latch, same shape.
@@ -5087,6 +5146,91 @@ pub unsafe extern "C" fn pl_ui_host_op(ui: *mut PlUi, request: *const u8, in_len
     // least `out_cap` bytes of valid, writable storage.
     let out = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
     ui.app.host_op_status(out)
+}
+
+// --- The headless board's one button (design
+// `.planning/design/2026-12-14-bootsel-button.md`) ---
+
+/// [`pl_ui_take_led_cue`] values, mirroring `pico_link_core::app`'s.
+pub const PL_LED_CUE_NONE: u8 = 0;
+pub const PL_LED_CUE_ACK_SINGLE: u8 = 1;
+pub const PL_LED_CUE_ACK_DOUBLE: u8 = 2;
+pub const PL_LED_CUE_ACK_HOLD: u8 = 3;
+pub const PL_LED_CUE_REJECT: u8 = 4;
+/// `PL_LED_CUE_VALUE_BASE | n`: show the value `n` as `n` inversions.
+pub const PL_LED_CUE_VALUE_BASE: u8 = 0x10;
+
+/// [`pl_ui_led_base`] values.
+pub const PL_LED_BASE_STATUS: u8 = 0;
+pub const PL_LED_BASE_PAIRING: u8 = 1;
+pub const PL_LED_BASE_VOICE: u8 = 2;
+
+#[allow(dead_code)]
+const LED_WIRE_MATCHES_CORE: () = {
+    use pico_link_core::app as core_app;
+    assert!(PL_LED_CUE_NONE == core_app::LED_CUE_NONE);
+    assert!(PL_LED_CUE_ACK_SINGLE == core_app::LED_CUE_ACK_SINGLE);
+    assert!(PL_LED_CUE_ACK_DOUBLE == core_app::LED_CUE_ACK_DOUBLE);
+    assert!(PL_LED_CUE_ACK_HOLD == core_app::LED_CUE_ACK_HOLD);
+    assert!(PL_LED_CUE_REJECT == core_app::LED_CUE_REJECT);
+    assert!(PL_LED_CUE_VALUE_BASE == core_app::LED_CUE_VALUE_BASE);
+    assert!(PL_LED_BASE_STATUS == core_app::LedBase::Status as u8);
+    assert!(PL_LED_BASE_PAIRING == core_app::LedBase::Pairing as u8);
+    assert!(PL_LED_BASE_VOICE == core_app::LedBase::Voice as u8);
+};
+
+/// One raw sample of the hardware button, about every 50 ms, with the same
+/// clock [`pl_ui_tick`] takes. `usb_mounted` gates the media-key actions.
+/// Gestures and what they do are decided by `core`; drain
+/// [`pl_ui_poll_command`] and [`pl_ui_take_led_cue`] afterwards. A no-op if
+/// `ui` is null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_button_sample(ui: *mut PlUi, pressed: bool, usb_mounted: bool, now_us: u64) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    ui.app.button_sample(pressed, usb_mounted, now_us);
+}
+
+/// Takes the pending one-shot LED cue (`PL_LED_CUE_*`), `PL_LED_CUE_NONE` if
+/// there is none or `ui` is null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_take_led_cue(ui: *mut PlUi) -> u8 {
+    if ui.is_null() {
+        return PL_LED_CUE_NONE;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    ui.app.take_led_cue().map_or(PL_LED_CUE_NONE, pico_link_core::app::LedCue::to_wire)
+}
+
+/// The steady LED pattern to show under any cue (`PL_LED_BASE_*`);
+/// `PL_LED_BASE_STATUS` means the board's ordinary link status.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_led_base(ui: *const PlUi) -> u8 {
+    if ui.is_null() {
+        return PL_LED_BASE_STATUS;
+    }
+    // SAFETY: caller contract above.
+    let ui = &*ui;
+    ui.app.led_base() as u8
 }
 
 /// Clears any active host preview/scan lease (`ui-ffi`'s wrapper over
@@ -6143,6 +6287,44 @@ mod tests {
         ui
     }
 
+    #[test]
+    fn button_map_loads_and_saves_and_a_press_crosses_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_push_event(
+                ui,
+                PlEvent {
+                    version: PL_EVENT_ABI_VERSION,
+                    tag: PlEventTag::ButtonMapLoaded as u32,
+                    payload: PlEventPayload { button_map: PlButtonMapPayload { single: 2, double_press: 0, hold: 99 } },
+                },
+            );
+            assert_eq!((*ui).app.button_map().to_wire(), [2, 0, 0], "an unknown id loads as none");
+            assert!((*ui).app.take_button_map_to_save().is_none(), "a boot load never saves");
+
+            // Double is unmapped, so a single press fires on release.
+            pl_ui_button_sample(ui, false, true, 0);
+            pl_ui_button_sample(ui, true, true, 50_000);
+            pl_ui_button_sample(ui, false, true, 100_000);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::HostMediaKey as u32);
+            assert_eq!(command.payload.host_media_key.usage, 0x00B5);
+            assert_eq!(pl_ui_take_led_cue(ui), PL_LED_CUE_ACK_SINGLE);
+            assert_eq!(pl_ui_take_led_cue(ui), PL_LED_CUE_NONE);
+            assert_eq!(pl_ui_led_base(ui), PL_LED_BASE_STATUS);
+
+            // SetButtonMap (host op 24) reaches C as a persist command.
+            let request = [1u8, 24, 1, 0, 1, 3, 4];
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::SetButtonMap as u32);
+            let map = command.payload.button_map;
+            assert_eq!([map.single, map.double_press, map.hold], [1, 3, 4]);
+            pl_ui_destroy(ui);
+        }
+    }
+
     /// A 240x240 ui: the art layouts only exist on a real-sized panel.
     fn new_ui_240() -> *mut PlUi {
         let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
@@ -6771,10 +6953,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (AudioWarningsLoaded = 33).
+            // One past the highest legal PlEventTag (ButtonMapLoaded = 34).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::AudioWarningsLoaded as u32 + 1,
+            tag: PlEventTag::ButtonMapLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -7585,13 +7767,13 @@ mod tests {
             PlEventTag::MicLevelChanged,
             PlEventTag::StreamStatusChanged,
             PlEventTag::ControllerState,
-            PlEventTag::AudioWarningsLoaded,
+            PlEventTag::ButtonMapLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(34u32).is_err());
+        assert!(PlEventTag::try_from(35u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 

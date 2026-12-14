@@ -213,6 +213,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_NP_FLAG_ABSENT 0xFFu
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
 #define PL_PERSIST_AUDIO_WARNINGS_VERSION 1u
+#define PL_PERSIST_BUTTON_MAP_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -665,6 +666,13 @@ static uint8_t s_audio_warnings_pending_on;
 static volatile bool s_audio_warnings_write_enqueued;
 static uint8_t s_audio_warnings; // 0 = Off or no PL:S:10 record
 
+// Bead pico-link-g40i.4: PL:S:11. The whole record, [version, single, double,
+// hold]; version 0 = no record.
+static bool s_button_map_pending;
+static uint8_t s_button_map_pending_ids[3];
+static volatile bool s_button_map_write_enqueued;
+static uint8_t s_button_map[4];
+
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
 // forced-Release build (CMAKE_BUILD_TYPE unset -> NDEBUG defined) silently
@@ -977,6 +985,18 @@ void pl_persist_init(void) {
         uint8_t on;
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_AUDIO_WARNINGS, PL_PERSIST_AUDIO_WARNINGS_VERSION, "audio warnings", &on)) {
             s_audio_warnings = on;
+        }
+    }
+
+    // --- Bead pico-link-g40i.4: load PL:S:11 (button map), same way. ---
+    {
+        uint8_t rec[4];
+        int len = s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BUTTON_MAP), rec, sizeof(rec));
+        if (len == (int)sizeof(rec) && rec[0] == PL_PERSIST_BUTTON_MAP_VERSION) {
+            memcpy(s_button_map, rec, sizeof(rec));
+            pl_log("persist: loaded PL:S:11 button map=%u,%u,%u\r\n", rec[1], rec[2], rec[3]);
+        } else {
+            pl_log("persist: no PL:S:11 button map record -- using default\r\n");
         }
     }
 
@@ -1937,6 +1957,13 @@ void pl_persist_service(void) {
             s_audio_warnings_write_enqueued = false;
         }
     }
+    if (s_button_map_pending && !s_button_map_write_enqueued) {
+        // Bead pico-link-g40i.4: user-initiated, same as the block above.
+        s_button_map_write_enqueued = true;
+        if (!pl_bt_enqueue_button_map_write()) {
+            s_button_map_write_enqueued = false;
+        }
+    }
 }
 
 // Bead pico-link-ryw.6. See persist.h's doc comment on
@@ -2573,6 +2600,43 @@ void pl_persist_execute_pending_audio_warnings_write(void) {
         pl_log("persist: wrote audio warnings=%u\r\n", (unsigned)on);
     }
     s_audio_warnings_write_enqueued = false;
+}
+
+// Bead pico-link-g40i.4. See persist.h's doc comment.
+bool pl_persist_boot_button_map(uint8_t map[3]) {
+    if (s_button_map[0] == 0) {
+        return false;
+    }
+    memcpy(map, &s_button_map[1], 3);
+    return true;
+}
+
+void pl_persist_request_button_map(const uint8_t map[3]) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    memcpy(s_button_map_pending_ids, map, sizeof(s_button_map_pending_ids));
+    s_button_map_pending = true;
+    restore_interrupts(irq_state);
+}
+
+void pl_persist_execute_pending_button_map_write(void) {
+    if (!s_button_map_pending) {
+        s_button_map_write_enqueued = false;
+        return;
+    }
+
+    uint8_t rec[4] = {PL_PERSIST_BUTTON_MAP_VERSION};
+    uint32_t irq_state = save_and_disable_interrupts();
+    memcpy(&rec[1], s_button_map_pending_ids, sizeof(s_button_map_pending_ids));
+    s_button_map_pending = false;
+    restore_interrupts(irq_state);
+
+    // An unchanged map costs no flash write.
+    if (memcmp(rec, s_button_map, sizeof(rec)) != 0) {
+        s_tlv_impl->store_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_BUTTON_MAP), rec, sizeof(rec));
+        memcpy(s_button_map, rec, sizeof(rec));
+        pl_log("persist: wrote button map=%u,%u,%u\r\n", rec[1], rec[2], rec[3]);
+    }
+    s_button_map_write_enqueued = false;
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.

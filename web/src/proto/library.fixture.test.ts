@@ -8,7 +8,7 @@
 // `decodePresetBlob` actually reads the 80-byte v2 blob, not just the
 // header/name that the JSON golden already covers.
 import { describe, expect, it } from "vitest";
-import { decodeLibrarySnapshot, decodePresetBlob, EFFECT_RECORD_LEN } from "./library";
+import { decodeLibrarySnapshot, decodePresetBlob, EFFECT_RECORD_LEN, encodeLibrarySnapshotForTest } from "./library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot } from "./library";
 import { libraryFixtureBytes, libraryFixtureJson, libraryFixtureNames } from "../test/fixtures";
 
@@ -104,6 +104,16 @@ describe("decodeLibrarySnapshot vs fixtures/library/library-*.bin+json", () => {
     expect(preset.bands).toEqual([]);
     expect(preset.preamp).toEqual({ kind: "auto" });
     expect(preset.eqLocked).toBe(false);
+  });
+
+  it("reads the button-map tail, and leaves it out when a reply has none", () => {
+    expect(decodeLibrarySnapshot(libraryFixtureBytes("library-button-map.bin"))!.buttonMap).toEqual({ single: 2, double: 0, hold: 7 });
+    expect(decodeLibrarySnapshot(libraryFixtureBytes("library-golden.bin"))!.buttonMap).toBeUndefined();
+  });
+
+  it("round-trips the button-map tail byte for byte", () => {
+    const bytes = libraryFixtureBytes("library-button-map.bin");
+    expect(encodeLibrarySnapshotForTest(decodeLibrarySnapshot(bytes)!)).toEqual(new Uint8Array(bytes));
   });
 
   it("rejects an unknown lib_proto", () => {

@@ -60,6 +60,7 @@ use super::model::{BoardId, PairedDevice, PlatformInfo, MAX_PAIRED_DEVICES};
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{PresetStore, BLOB_LEN, MAX_PRESETS};
 use crate::np_settings::NowPlayingSettings;
+use super::hw_button::ButtonMap;
 use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, ScreensaverMode};
 
 pub(crate) const BACKUP_PROTO: u8 = 1;
@@ -89,6 +90,9 @@ pub(crate) const KEY_SCREENSAVER: u8 = 6;
 /// "Audio warnings": one byte `1`, written only when On, so absent (every
 /// older image, and every image with it Off) reads back as Off.
 pub(crate) const KEY_AUDIO_WARNINGS: u8 = 7;
+/// Hardware button map, three action ids `[single, double, hold]`, written only
+/// when not the default, so absent reads back as the default.
+pub(crate) const KEY_BUTTON_MAP: u8 = 8;
 /// The longest timeout, in seconds, a pre-aurora reader accepts in key 1.
 const LEGACY_MAX_TIMEOUT_S: u16 = 300;
 
@@ -101,10 +105,10 @@ pub(crate) const DEVICE_FLAG_BONDED: u8 = 1 << 0;
 const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
-/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
-/// + effects + devices. 1102 B with keys 6 and 7 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1, 2+1, 2+7, 2+1, 2+3)
+/// + effects + devices. 1107 B with keys 6, 7 and 8 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3 + 5) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -129,6 +133,7 @@ pub(crate) struct BackupSource<'a> {
     pub np: NowPlayingSettings,
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
+    pub button_map: ButtonMap,
     pub presets: &'a PresetStore,
     pub paired: &'a [PairedDevice],
 }
@@ -209,6 +214,9 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     push_setting(&mut settings, KEY_SCREENSAVER, &ss);
     if src.audio_warnings {
         push_setting(&mut settings, KEY_AUDIO_WARNINGS, &[1]);
+    }
+    if src.button_map != ButtonMap::default() {
+        push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
     }
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
@@ -305,6 +313,8 @@ pub(crate) struct BackupImage {
     pub brightness: Option<ScreenBrightness>,
     /// Not an `Option`: an absent key means Off (see [`KEY_AUDIO_WARNINGS`]).
     pub audio_warnings: bool,
+    /// Not an `Option`: an absent key means the default (see [`KEY_BUTTON_MAP`]).
+    pub button_map: ButtonMap,
     pub effects: Vec<BackupEffect>,
     pub devices: Vec<BackupDevice>,
     /// Unknown sections + unknown settings keys + record tails skipped.
@@ -351,6 +361,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         np: None,
         brightness: None,
         audio_warnings: false,
+        button_map: ButtonMap::default(),
         effects: Vec::new(),
         devices: Vec::new(),
         skipped_unknown: 0,
@@ -452,6 +463,10 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 Some(_) => return Err(BackupError::InvalidSetting(key)),
                 None => return Err(BackupError::Malformed),
             },
+            KEY_BUTTON_MAP => {
+                let b = value.get(..3).ok_or(BackupError::Malformed)?;
+                img.button_map = ButtonMap::try_from_wire([b[0], b[1], b[2]]).ok_or(BackupError::InvalidSetting(key))?;
+            }
             KEY_SCREENSAVER => {
                 if value.len() < 5 {
                     return Err(BackupError::Malformed);

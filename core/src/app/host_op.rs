@@ -78,6 +78,7 @@
 use alloc::vec::Vec;
 
 use super::events::Command;
+use super::hw_button::ButtonMap;
 use super::voice::VoiceRequest;
 use super::App;
 use crate::dsp::preset::{Band, Preamp, Preset, MAX_NAME_BYTES};
@@ -184,6 +185,8 @@ pub(crate) enum HostOpCode {
     SetVoiceMode = 22,
     /// Op 23.
     SetDeviceCodec = 23,
+    /// Hardware button map: body `single, double, hold` (action ids).
+    SetButtonMap = 24,
 }
 
 impl HostOpCode {
@@ -212,6 +215,7 @@ impl HostOpCode {
             21 => Some(Self::SetBrightness),
             22 => Some(Self::SetVoiceMode),
             23 => Some(Self::SetDeviceCodec),
+            24 => Some(Self::SetButtonMap),
             _ => None,
         }
     }
@@ -500,7 +504,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -528,6 +532,7 @@ impl App {
             HostOpCode::SetBrightness => self.host_op_set_brightness(seq, op_byte, body),
             HostOpCode::SetVoiceMode => self.host_op_set_voice_mode(seq, op_byte, body),
             HostOpCode::SetDeviceCodec => self.host_op_set_device_codec(seq, op_byte, body),
+            HostOpCode::SetButtonMap => self.host_op_set_button_map(seq, op_byte, body),
         }
     }
 
@@ -677,6 +682,16 @@ impl App {
         if brightness != self.screen_brightness() {
             self.request_screen_brightness(brightness);
         }
+        HostOpStatus::done(seq, op)
+    }
+
+    /// Reject, never default: an unknown action id changes nothing.
+    fn host_op_set_button_map(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let map = body.get(..3).and_then(|b| ButtonMap::try_from_wire([b[0], b[1], b[2]]));
+        let Some(map) = map else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        self.request_button_map(map);
         HostOpStatus::done(seq, op)
     }
 

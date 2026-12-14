@@ -5,6 +5,7 @@
 #ifndef PL_BT_H
 #define PL_BT_H
 
+#include "board.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -265,6 +266,9 @@ void pl_bt_debug_connect(const uint8_t *addr);
 // shipping build.
 void pl_bt_debug_disconnect(void);
 
+// Debug-only: start a GAP inquiry (headless boards have no scan button).
+void pl_bt_debug_scan(void);
+
 // Bead pico-link-chc3, testability follow-up: debug-only injection of
 // Command::CancelConnect exactly as core/src/render/wizard.rs's own
 // NavIntent::Back handler produces it -- lets an unattended hardware test
@@ -382,6 +386,8 @@ bool pl_bt_enqueue_np_settings_write(void);
 bool pl_bt_enqueue_brightness_write(void);
 // Bead pico-link-0o7o: the same for the audio-warnings write.
 bool pl_bt_enqueue_audio_warnings_write(void);
+// Bead pico-link-g40i.4: the same for the button-map write.
+bool pl_bt_enqueue_button_map_write(void);
 
 // Bead pico-link-oevr: current page-scan state and transition count, for
 // a2dp.c's periodic debug report (pl_a2dp_report) to print -- so a
@@ -400,5 +406,13 @@ uint32_t pl_bt_scan_mode_changes(void);
 // debug report (pl_a2dp_report), same idiom as pl_bt_scan_mode_changes
 // above. Safe from any context -- reads a single counter.
 uint32_t pl_bt_rejected_inbound_count(void);
+
+#if PL_BOARD_HAS_STATUS_LED
+// True once HCI_STATE_WORKING was seen: before that the CYW43 (and so the
+// onboard LED behind it) must not be touched.
+bool pl_bt_status_radio_up(void);
+// True while the A2DP link to the headphones is up.
+bool pl_bt_status_connected(void);
+#endif
 
 #endif // PL_BT_H

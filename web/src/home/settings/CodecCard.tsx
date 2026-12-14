@@ -1,16 +1,15 @@
 import * as React from "react";
-import { Button } from "../../components/ui/button";
 import type { LibraryDevice } from "../../proto/library";
-import { CODECS } from "../../proto/ops";
 import type { LibraryController } from "../../session/library";
 import { COPY } from "./backupCopy";
+import { CodecButtons } from "./CodecButtons";
 
 interface CodecCardProps {
   library: LibraryController;
   devices: LibraryDevice[];
 }
 
-/** Per-headphone codec choice (bead pico-link-2tc2.13), the same list the dongle's picker shows. */
+/** Per-headphone codec choice (bead pico-link-2tc2.13). */
 export function CodecCard({ library, devices }: CodecCardProps) {
   const [pending, setPending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
@@ -35,31 +34,12 @@ export function CodecCard({ library, devices }: CodecCardProps) {
       <p className="field-text mb-3">{COPY.codecHelp}</p>
       {devices
         .filter((d) => d.codecs || d.codecPin)
-        .map((d) => {
-          const pin = d.codecPin ?? 0;
-          // A pin the headphones no longer offer stays visible, but cannot be picked.
-          const offered = (id: number) => ((d.codecs ?? 0) & (1 << id)) !== 0;
-          const options = [{ id: 0, name: COPY.codecAutomatic as string }, ...CODECS.filter((c) => offered(c.id) || c.id === pin)];
-          return (
-            <div key={d.addr} className="mt-3">
-              <p className="field-text field-sc-name mb-1">{d.name || d.addr}</p>
-              <div className="flex flex-wrap gap-2" role="group" aria-label={`Codec for ${d.name || d.addr}`}>
-                {options.map((o) => (
-                  <Button
-                    key={o.id}
-                    size="sm"
-                    variant={o.id === pin ? "default" : "outline"}
-                    aria-pressed={o.id === pin}
-                    disabled={pending || (o.id !== 0 && !offered(o.id))}
-                    onClick={() => void pick(d.addr, o.id)}
-                  >
-                    {o.name}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+        .map((d) => (
+          <div key={d.addr} className="mt-3">
+            <p className="field-text field-sc-name mb-1">{d.name || d.addr}</p>
+            <CodecButtons device={d} disabled={pending} onPick={(codecId) => void pick(d.addr, codecId)} />
+          </div>
+        ))}
       {failed ? (
         <p className="field-error mt-2" role="alert">
           {COPY.codecFailed}

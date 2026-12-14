@@ -32,6 +32,9 @@ const OFF_MAX_EFFECTS = 11;
 const OFF_MAX_DEVICES = 12;
 const OFF_BRIGHTNESS = 13;
 
+/** After the last device record, counted in `len`: `[single, double, hold]`. */
+const BUTTON_MAP_LEN = 3;
+
 const FLAG_PRESETS_READY = 1 << 0;
 const DEVICE_FLAG_CONNECTED = 1 << 0;
 
@@ -310,6 +313,13 @@ export interface LibraryDevice {
   codecs?: number;
 }
 
+/** The hardware button's action id per gesture (`core::app::hw_button::ButtonAction`). */
+export interface ButtonMap {
+  single: number;
+  double: number;
+  hold: number;
+}
+
 export interface LibrarySnapshot {
   libraryRev: number;
   presetsReady: boolean;
@@ -319,6 +329,8 @@ export interface LibrarySnapshot {
   devices: LibraryDevice[];
   /** Global screen brightness percent; absent when the firmware does not report it. */
   brightness?: number;
+  /** The button-map tail; absent when the firmware does not send one. */
+  buttonMap?: ButtonMap;
 }
 
 function formatAddr(bytes: Uint8Array): string {
@@ -385,7 +397,8 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
   }
 
   const brightness = view.getUint8(OFF_BRIGHTNESS);
-  return { libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}) };
+  const buttonMap = view.getUint16(OFF_LEN, true) >= devicesEnd + BUTTON_MAP_LEN && u8.byteLength >= devicesEnd + BUTTON_MAP_LEN ? { single: u8[devicesEnd], double: u8[devicesEnd + 1], hold: u8[devicesEnd + 2] } : undefined;
+  return { libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
 }
 
 function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): string {
@@ -395,7 +408,7 @@ function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): 
 
 /** Test/`FakeTransport` helper: the inverse of `decodeLibrarySnapshot`. */
 export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array {
-  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN;
+  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (input.buttonMap ? BUTTON_MAP_LEN : 0);
   const u8 = new Uint8Array(len);
   const view = new DataView(u8.buffer);
 
@@ -428,6 +441,8 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
     u8.set(nameBytes, off + 10);
     off += DEVICE_RECORD_LEN;
   }
+
+  if (input.buttonMap) u8.set([input.buttonMap.single, input.buttonMap.double, input.buttonMap.hold], off);
 
   return u8;
 }

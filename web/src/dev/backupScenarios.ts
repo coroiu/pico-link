@@ -17,6 +17,7 @@ import { BACKUP_GOLDEN_B64 } from "./backupGoldenImage";
 export const SCENARIOS = [
   "idle",
   "cards",
+  "button",
   "old",
   "review",
   "reviewMixed",
@@ -108,6 +109,7 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
   switch (scenario) {
     case "idle":
     case "cards":
+    case "button":
     case "old":
       auto = "none";
       break;
@@ -160,6 +162,8 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
       break;
   }
   if (scenario === "old") base.withoutBackupOps = true;
+  // `button`: the headless board with one configurable button.
+  if (scenario === "button") base.hwButton = true;
   // The two ops the cards need are not in the backup fake's default mask.
   if (scenario === "cards") {
     const opMask = BACKUP_FAKE_OP_MASK | (1 << HOST_OP_SET_BRIGHTNESS) | (1 << HOST_OP_SET_DEVICE_CODEC);

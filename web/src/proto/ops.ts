@@ -8,6 +8,7 @@
 // (`core/src/app/host_op_fixtures.rs`); do not hand-edit them without
 // re-running that check.
 import { BLOB_LEN } from "./library";
+import type { ButtonMap } from "./library";
 
 export const OP_PROTO = 1;
 
@@ -30,6 +31,8 @@ export const HOST_OP_SET_BRIGHTNESS = 21;
 /** Headset microphone on/off (bead pico-link-1q4u.14). */
 export const HOST_OP_SET_VOICE_MODE = 22;
 export const HOST_OP_SET_DEVICE_CODEC = 23;
+/** The hardware button's action per gesture. */
+export const HOST_OP_SET_BUTTON_MAP = 24;
 /** Codec ids in the automatic preference order, with the dongle's own names. */
 export const CODECS = [
   { id: 2, name: "LDAC" },
@@ -41,6 +44,19 @@ export const BRIGHTNESS_PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10] as 
 
 /** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
 export const RESTORE_CHUNK_MAX = 1000;
+
+/**
+ * Ops 7..13 -- design section 13.3's device-management table
+ * (`core/src/app/host_op_radio.rs`). Each is gated by its own `op_mask` bit;
+ * op 13 (`CONNECT_CANCEL`) may be absent where 7..12 are present.
+ */
+export const HOST_OP_SCAN_START = 7;
+export const HOST_OP_SCAN_STOP = 8;
+export const HOST_OP_CONNECT = 9;
+export const HOST_OP_DISCONNECT = 10;
+export const HOST_OP_FORGET = 11;
+export const HOST_OP_SET_DEVICE_QUALITY = 12;
+export const HOST_OP_CONNECT_CANCEL = 13;
 
 const FLAG_PREVIEW_BYPASS = 1 << 0;
 
@@ -115,6 +131,14 @@ export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8A
   return out;
 }
 
+/** Body `single, double, hold` (action ids, `library.ts`'s `ButtonMap`). */
+export function encodeSetButtonMapRequest(seq: number, map: ButtonMap): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 3);
+  writeReqHeader(out, HOST_OP_SET_BUTTON_MAP, seq, 0);
+  out.set([map.single, map.double, map.hold], REQ_HEADER_LEN);
+  return out;
+}
+
 /** `codecId: 0` means Automatic. */
 export function encodeSetDeviceCodecRequest(seq: number, addr: string, codecId: number): Uint8Array {
   const out = new Uint8Array(REQ_HEADER_LEN + 7);
@@ -142,6 +166,58 @@ export function encodeParseApoRequest(seq: number, name: string, apoText: string
   out[4] = nameBytes.length;
   out.set(nameBytes, 5);
   out.set(textBytes, 5 + nameBytes.length);
+  return out;
+}
+
+export function encodeScanStartRequest(seq: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN);
+  writeReqHeader(out, HOST_OP_SCAN_START, seq, 0);
+  return out;
+}
+
+export function encodeScanStopRequest(seq: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN);
+  writeReqHeader(out, HOST_OP_SCAN_STOP, seq, 0);
+  return out;
+}
+
+/** `addr` resolved by core against `paired`/the scan list -- design sec 13.3's `CONNECT` semantics. Result payload (`OpStatus.effectId`) carries `attempt_seq`. */
+export function encodeConnectRequest(seq: number, addr: string): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  writeReqHeader(out, HOST_OP_CONNECT, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  return out;
+}
+
+/** `addr` is an intent guard only -- design sec 13.3: core rejects `NOT_CONNECTED` unless it equals `connected_addr`. */
+export function encodeDisconnectRequest(seq: number, addr: string): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  writeReqHeader(out, HOST_OP_DISCONNECT, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  return out;
+}
+
+export function encodeForgetRequest(seq: number, addr: string): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  writeReqHeader(out, HOST_OP_FORGET, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  return out;
+}
+
+/** `ldacQuality`: 1..3, `4` = Adaptive -- design sec 13.3. `0` ("never chosen") is a stored-only value; a host can never request it (rejected `INVALID_REQUEST`). */
+export function encodeSetDeviceQualityRequest(seq: number, addr: string, ldacQuality: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 7);
+  writeReqHeader(out, HOST_OP_SET_DEVICE_QUALITY, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  out[REQ_HEADER_LEN + 6] = ldacQuality;
+  return out;
+}
+
+/** Cancels a host-started connect attempt to `addr` (core: a no-op if there is none, `DEVICE_BUSY` if the dongle owns it). */
+export function encodeConnectCancelRequest(seq: number, addr: string): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  writeReqHeader(out, HOST_OP_CONNECT_CANCEL, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
   return out;
 }
 

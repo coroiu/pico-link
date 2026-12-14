@@ -25,6 +25,12 @@
 
 #include "board.h"
 #include "bt_transport.h"
+#if PL_BOARD_HAS_STATUS_LED
+#include "status_led.h"
+#endif
+#if PL_BOOTSEL_SAMPLER
+#include "bootsel_button.h"
+#endif
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -489,8 +495,10 @@ int main(void) {
     // running yet (no USB/radio IRQs, core1 not launched, no flash writes)
     // and QMI direct mode briefly disables XIP. Failure just disables art.
     // See psram.h / .planning/design/2026-12-06-psram-bringup.md D3.
+#if PL_BOARD_HAS_PSRAM
     pl_psram_init();
     pl_psram_log_boot_result();
+#endif
     // After PSRAM: the JEDEC read also exercises the SDK's M1 save/restore.
     pl_flash_clk_boot_log();
 
@@ -588,12 +596,16 @@ int main(void) {
     // evidence pointed back here, not at BT at all. One fill call, no hold
     // sleep -- the multi-second colour-hold loop is still gone (a real
     // simplification, not the bug), just not the fill itself.
+#if PL_BOARD_HAS_DISPLAY
     st7789_init(spi1);
     pl_log("st7789_init OK (SPI1, DC=%d CS=%d SCK=%d MOSI=%d RST=%d BL=%d, %d Hz)\r\n",
            ST7789_PIN_DC, ST7789_PIN_CS, ST7789_PIN_SCK, ST7789_PIN_MOSI, ST7789_PIN_RST, ST7789_PIN_BL,
            ST7789_INIT_BAUDRATE_HZ);
     st7789_init_and_fill(spi1, 0x0000); // black -- the Rust UI's first render replaces this immediately
     pl_log("st7789_init_and_fill OK -- panel out of reset, backlight on\r\n");
+#else
+    pl_log("headless board: no display, buttons or PSRAM\r\n");
+#endif
 
 #ifdef PL_DIAG_COLOR_TEST
     // Reusable diagnostic (off by default -- enable with a real CMake
@@ -786,7 +798,9 @@ int main(void) {
         // so rebooting would loop forever. Serviced halt instead: red panel,
         // keep draining the log so this message is readable, keep USB up
         // (tud_task runs on the worker IRQ) so BOOTSEL reflash still works.
-        st7789_diag_fill_window(0, 0, PANEL_WIDTH - 1, PANEL_HEIGHT - 1, 0xF800);
+        if (PL_BOARD_HAS_DISPLAY) {
+            st7789_diag_fill_window(0, 0, PANEL_WIDTH - 1, PANEL_HEIGHT - 1, 0xF800);
+        }
         PlHeapStats hs = {0};
         pl_ui_heap_stats(&hs);
         pl_log("pl_ui_create FAILED (arena=%lu bytes passed, need >= %lu) -- halting, log still serviced\r\n",
@@ -818,8 +832,10 @@ int main(void) {
     // No joystick means no Left/Right: core edits value rows with the knob.
     pl_ui_set_input_caps(ui, PL_BOARD_HAS_DPAD ? 0u : PL_INPUT_CAP_KNOB_ONLY);
 
+#if PL_BOARD_HAS_BUTTONS
     pl_link_input_init();
     pl_log("pl_link_input_init OK\r\n");
+#endif
 
     // T2 of the media-keys epic (pico-link-47z.2) -- the USB HID
     // consumer-control ring/drain/safety-timeout. No AVRCP wiring yet
@@ -950,6 +966,20 @@ int main(void) {
                 .version = PL_EVENT_ABI_VERSION,
                 .tag = PL_EVENT_TAG_AUDIO_WARNINGS_LOADED,
                 .payload = {.audio_warnings = {.on = boot_audio_warnings}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
+    // Bead pico-link-g40i.4: push the PL:S:11 button map into core. No record
+    // leaves core's defaults. All boards: a restored backup carries it.
+    {
+        uint8_t map[3];
+        if (pl_persist_boot_button_map(map)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_BUTTON_MAP_LOADED,
+                .payload = {.button_map = {.single = map[0], .double_press = map[1], .hold = map[2]}},
             };
             pl_ui_push_event(ui, event);
         }
@@ -1087,7 +1117,9 @@ int main(void) {
         }
         prev_frame_start_us = frame_start_us;
 
-        if (gpio_get(PL_INPUT_PIN_X) == 0 && gpio_get(PL_INPUT_PIN_Y) == 0) {
+        // Gated on buttons: pl_link_input_init never ran without them, so
+        // both pins would read low and reset into BOOTSEL.
+        if (PL_BOARD_HAS_BUTTONS && gpio_get(PL_INPUT_PIN_X) == 0 && gpio_get(PL_INPUT_PIN_Y) == 0) {
             xy_held_frames++;
             if (xy_held_frames >= xy_held_frames_for_reset) {
                 reset_usb_boot(0, 0);
@@ -1099,12 +1131,14 @@ int main(void) {
 
         pl_wdt_mark(PL_WDT_CP_INPUT_POLL);
         uint64_t input_start_us = time_us_64();
-        size_t n = pl_link_input_poll(intents, 8);
+        size_t n = PL_BOARD_HAS_BUTTONS ? pl_link_input_poll(intents, 8) : 0;
         if (n > 0) {
             pl_ui_input(ui, intents, n);
         }
-        bool up_held, down_held;
-        pl_link_input_vertical_held(&up_held, &down_held);
+        bool up_held = false, down_held = false;
+        if (PL_BOARD_HAS_BUTTONS) {
+            pl_link_input_vertical_held(&up_held, &down_held);
+        }
         pl_ui_set_vertical_held(ui, up_held, down_held);
         // Bead pico-link-p1r: attribute the input-poll phase. Does not
         // include the X+Y BOOTSEL-hold GPIO reads above -- two gpio_get()
@@ -1259,6 +1293,7 @@ int main(void) {
         // "further down").
         uint64_t library_start_us = time_us_64();
         pl_config_itf_poll_library(ui);
+        pl_config_itf_poll_radio(ui);
         pl_loop_prof_record(PL_LOOP_PHASE_EQ_MGMT, time_us_64() - library_start_us);
 
         uint64_t telemetry_start_us = time_us_64();
@@ -1281,9 +1316,13 @@ int main(void) {
         // (the meter and fault strip must keep drawing, just dimmer) --
         // only Off skips rendering. The backlight itself always tracks
         // core's requested permille exactly, independent of display_on.
-        bool display_on = pl_ui_display_power(ui) != PL_DISPLAY_POWER_OFF;
+        // Headless: never render or blit. Core still ticks, so the model,
+        // commands and persistence behave as on a screen board.
+        bool display_on = PL_BOARD_HAS_DISPLAY && pl_ui_display_power(ui) != PL_DISPLAY_POWER_OFF;
         uint16_t backlight_permille = pl_ui_backlight_permille(ui);
-        st7789_set_backlight_permille(backlight_permille);
+        if (PL_BOARD_HAS_DISPLAY) {
+            st7789_set_backlight_permille(backlight_permille);
+        }
         {
             // pl_ui_idle_status: bits 0-1 tier, bit 2 lease, bits 3-4 playback.
             static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
@@ -1791,6 +1830,12 @@ int main(void) {
         pl_persist_service();
 #endif
         pl_flash_clk_poll();
+#if PL_BOOTSEL_SAMPLER
+        pl_bootsel_button_service(ui, frame_start_us);
+#endif
+#if PL_BOARD_HAS_STATUS_LED && !defined(PL_DIAG_SKIP_BT)
+        pl_status_led_service(frame_start_us, pl_ui_led_base(ui), pl_ui_take_led_cue(ui));
+#endif
         pl_wdt_mark(PL_WDT_CP_REPORT);
 
         // M3 acceptance evidence: a MEASURED byte rate, not just "it
@@ -1972,7 +2017,11 @@ int main(void) {
         if (frame_elapsed_us < frame_budget_us) {
             sleep_phase_us = (uint32_t)(frame_budget_us - frame_elapsed_us);
             // Bead pico-link-24wp.28: drains art chunks while it waits.
+#if PL_BOOTSEL_SAMPLER
+            pl_bootsel_button_wait(ui, frame_start_us + frame_budget_us);
+#else
             pl_np_itf_idle_wait(ui, frame_start_us + frame_budget_us);
+#endif
         }
         pl_loop_prof_record(PL_LOOP_PHASE_SLEEP, sleep_phase_us);
     }

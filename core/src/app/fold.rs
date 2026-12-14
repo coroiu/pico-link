@@ -7,6 +7,7 @@ use crate::render::Instant;
 
 use super::events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 use super::fault::{FaultKey, FaultValue};
+use super::hw_button::ButtonMap;
 use super::model::{decay_peak, truncate_device_name, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, DeviceEntry, OutLevelSample, ScanOwner, OUT_LEVEL_HOLD_DURATION};
 use super::radio_actions;
 use super::screen_id::ScreenId;
@@ -60,6 +61,9 @@ impl App {
             }
             Event::AudioWarningsLoaded { on } => {
                 self.set_audio_warnings(on == 1);
+            }
+            Event::ButtonMapLoaded { single, double, hold } => {
+                self.set_button_map(ButtonMap::from_wire([single, double, hold]));
             }
             Event::ScreenBrightnessLoaded { percent } => {
                 self.set_screen_brightness(crate::power::ScreenBrightness::from_wire(percent));
@@ -459,6 +463,7 @@ impl App {
         if !scanning {
             self.on_scan_ended_if_applicable();
         }
+        self.pair_new_on_discovering(scanning);
         self.mark_model_changed();
     }
 

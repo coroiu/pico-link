@@ -292,6 +292,8 @@ static uint64_t s_telemetry_last_gen_us;
 // same set_status pattern as above (usb_config_itf.c:59-63 in the module's
 // original numbering), so configd_control_xfer_cb's SETUP handler (which
 // runs as the excluded IRQ) can never observe a torn buffer/length pair.
+static void generate_radio(struct PlUi *ui);
+
 static void publish_telemetry(const uint8_t *buf, size_t len) {
     size_t copy_len = (len > PL_CONFIG_TELEMETRY_BUF_LEN) ? PL_CONFIG_TELEMETRY_BUF_LEN : len;
     uint32_t irq_state = save_and_disable_interrupts();
@@ -315,6 +317,10 @@ void pl_config_itf_poll_telemetry(struct PlUi *ui) {
         return;
     }
     s_telemetry_last_gen_us = now_us;
+
+    // Page 0 carries radio_rev; publish the matching radio snapshot first so a
+    // host that reads GET_RADIO because the rev moved never gets an older one.
+    generate_radio(ui);
 
     uint8_t page = s_telemetry_requested_page;
     uint8_t tmp[PL_CONFIG_TELEMETRY_BUF_LEN];
@@ -379,6 +385,44 @@ void pl_config_itf_poll_library(struct PlUi *ui) {
     publish_library(tmp, written);
 }
 
+// --- bead pico-link-jyhk.29: GET_RADIO (0x08) -- design section 13.4 ---
+static uint8_t s_radio_buf[PL_CFG_RADIO_MAX_LEN];
+static volatile uint16_t s_radio_len;
+static volatile uint64_t s_radio_last_poll_us; // stamped by the GET_RADIO SETUP
+static uint64_t s_radio_last_gen_us;           // thread context only
+
+_Static_assert(PL_CFG_RADIO_MAX_LEN <= PL_CONFIG_LIBRARY_BUF_LEN, "radio snapshot must fit the shared reply buffer");
+
+// Publishes a fresh snapshot if core's radio_rev moved (pl_ui_radio returns 0
+// when unchanged, which leaves the published bytes in place).
+static void generate_radio(struct PlUi *ui) {
+    uint8_t tmp[PL_CFG_RADIO_MAX_LEN];
+    size_t written = pl_ui_radio(ui, tmp, sizeof(tmp));
+    if (written == 0 || written > sizeof(tmp)) {
+        return;
+    }
+    uint32_t irq_state = save_and_disable_interrupts();
+    memcpy(s_radio_buf, tmp, written);
+    s_radio_len = (uint16_t)written;
+    restore_interrupts(irq_state);
+}
+
+void pl_config_itf_poll_radio(struct PlUi *ui) {
+    uint64_t now_us = time_us_64();
+
+    uint64_t last_poll_us = s_radio_last_poll_us;
+    if (last_poll_us == 0 || (now_us - last_poll_us) > PL_TELEMETRY_POLL_RECENCY_US) {
+        return;
+    }
+
+    if ((now_us - s_radio_last_gen_us) < PL_TELEMETRY_GEN_INTERVAL_US) {
+        return;
+    }
+    s_radio_last_gen_us = now_us;
+
+    generate_radio(ui);
+}
+
 // --- bead pico-link-jyhk.21: preview lease -- design section 7 ---
 //
 // Stamped by configd_control_xfer_cb on EVERY iface-6 SETUP (all seven
@@ -390,7 +434,7 @@ void pl_config_itf_poll_library(struct PlUi *ui) {
 #define PL_HOST_PREVIEW_LEASE_US (2ull * 1000ull * 1000ull) // 2s, design sec 7
 
 static volatile uint64_t s_last_host_setup_us;
-// True once pl_ui_host_preview_end has already been called for the
+// True once pl_ui_host_lease_expired has already been called for the
 // CURRENT idle period -- reset to false by every fresh SETUP stamp, so a
 // long idle stretch calls it exactly once, not every superloop iteration.
 static volatile bool s_preview_lease_notified;
@@ -454,6 +498,9 @@ static void configd_init(void) {
     s_library_len = 0;
     s_library_last_poll_us = 0;
     s_library_last_gen_us = 0;
+    s_radio_len = 0;
+    s_radio_last_poll_us = 0;
+    s_radio_last_gen_us = 0;
     s_op_status_len = 0;
     s_backup_len = 0;
     s_reset_lease_pending = false;
@@ -637,7 +684,11 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             // info_ver 3 append (bead pico-link-vu67.7).
             reply.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
             // info_ver 4 append (bead pico-link-1q4u.19).
-            reply.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) | (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER);
+            reply.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) | (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER) |
+                             (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0);
+            // info_ver 5 append (bead pico-link-jyhk.29).
+            reply.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
+            reply.radio_max_len = PL_CFG_RADIO_MAX_LEN;
 
             memcpy(s_reply_buf, &reply, sizeof(reply));
             uint16_t xfer_len = (uint16_t)sizeof(reply);
@@ -664,6 +715,22 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
             // A short (possibly zero-length) reply before the first
             // successful generation is a legal control transfer, not a
             // stall -- same "self-heals" reasoning as GET_TELEMETRY.
+            return tud_control_xfer(rhport, request, s_reply_buf, xfer_len);
+        }
+
+        if (request->bRequest == PL_CFG_REQ_GET_RADIO &&
+            request->bmRequestType_bit.direction == TUSB_DIR_IN) {
+            // Same published-snapshot shape as GET_LIBRARY; a short reply
+            // before the first generation is legal.
+            s_radio_last_poll_us = time_us_64();
+
+            uint16_t reply_len = s_radio_len;
+            memcpy(s_reply_buf, s_radio_buf, reply_len);
+
+            uint16_t xfer_len = reply_len;
+            if (xfer_len > request->wLength) {
+                xfer_len = request->wLength;
+            }
             return tud_control_xfer(rhport, request, s_reply_buf, xfer_len);
         }
 

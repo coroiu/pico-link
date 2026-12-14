@@ -1,12 +1,16 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
-import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_VOICE } from "../proto/info";
+import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
-import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
+import { encodeRadioSnapshotForTest } from "../proto/radio";
+import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
+import { FakeRadio, RADIO_OP_MASK } from "./fakeRadio";
+import type { FakeRadioScript } from "./fakeRadio";
+import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_RADIO, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
 import type { Transport, Unsubscribe } from "./types";
 
 const DEFAULT_INFO: DeviceInfoInput = {
@@ -56,11 +60,27 @@ export interface FakeTransportOptions {
   enableLibrary?: boolean;
   /** Seeds the emulated library (only meaningful with `enableLibrary: true`). Defaults to an empty, `presetsReady: true` library. */
   library?: LibrarySnapshot;
+  /**
+   * With `enableLibrary`: a board with one configurable button (headless Pico
+   * 2 W): the feature bit, op 24 and the GET_LIBRARY button-map tail.
+   */
+  hwButton?: boolean;
+  /**
+   * DEMO: adds `GET_RADIO` and ops 7..13 (see `fakeRadio.ts`). Telemetry's
+   * revisions and link fields then follow this model instead of `snapshot`.
+   */
+  enableRadio?: boolean;
+  /** With `enableRadio`: play scans and connects forward in time. */
+  radioScript?: FakeRadioScript;
   /** Injected reply latency in ms (design section 3: "injectable latency"). */
   latencyMs?: number;
   /** If true, every controlIn/controlOut rejects with a stall (design: "stalls"). */
   stalled?: boolean;
 }
+
+/** `core::app::hw_button::ButtonMap::default()`: Play/pause, Voice mode, Pair new. */
+const DEFAULT_BUTTON_MAP = { single: 1, double: 3, hold: 4 };
+const MAX_BUTTON_ACTION = 7;
 
 interface HostPreview {
   effectId: number;
@@ -86,11 +106,57 @@ export class FakeTransport implements Transport {
   private nextEffectId: number;
   private lastStatus: OpStatus | null = null;
   private hostPreview: HostPreview | null = null;
+  private radio: FakeRadio;
+  private readonly seededConnectedAddr: string | null;
 
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
     this.library = options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true };
+    if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
+    this.radio = new FakeRadio(
+      {
+        get: () => this.library,
+        setDevices: (devices) => {
+          this.library = { ...this.library, devices, libraryRev: this.library.libraryRev + 1 };
+        },
+      },
+      options.radioScript,
+    );
+    this.seededConnectedAddr = this.radio.connectedAddr();
+  }
+
+  /** Test/dev-page hook: what the next `SCAN_START` finds. */
+  setScanCandidates(entries: RadioScanEntry[]): void {
+    this.radio.setCandidates(entries);
+  }
+
+  /** Test/dev-page hook: override radio state, e.g. a dongle-owned wizard or attempt. */
+  patchRadio(partial: Partial<RadioSnapshot>): void {
+    this.radio.patch(partial);
+  }
+
+  /** Test/dev-page hook: conclude the in-flight connect attempt. */
+  resolveConnectAttempt(result: ConnectOutcomeResult, reason?: ConnectFailureReason): void {
+    this.radio.resolve(result, reason);
+  }
+
+  currentLibrarySnapshotForTest(): LibrarySnapshot {
+    return this.library;
+  }
+
+  /** The telemetry a real dongle would report for the radio model's state. */
+  private radioTelemetry(snapshot: HomeSnapshot): HomeSnapshot {
+    const radio = this.radio.snapshot();
+    const connected = this.library.devices.find((d) => d.connected);
+    const extras = snapshot.extras ?? { libraryRev: 0, hostPreviewActive: false, deviceEditorOpen: false, deviceEditorEffectId: 0, presetsReady: this.library.presetsReady, codecFallbackReason: 0, radioRev: 0, batteryPercent: null };
+    // While the seeded headphones stay connected the caller's own link fields stand.
+    const link = connected
+      ? connected.addr === this.seededConnectedAddr
+        ? {}
+        : { linkConnected: true, deviceName: connected.name }
+      : { linkConnected: false, deviceName: "", codecWord: "", kbps: 0, kbpsAdaptive: false, kbpsIsLive: false, levelPresent: false, volumePresent: false, fxPresetName: "" };
+    return { ...snapshot, ...link, extras: { ...extras, radioRev: radio.radioRev, libraryRev: this.library.libraryRev } };
   }
 
   async open(): Promise<void> {
@@ -139,7 +205,8 @@ export class FakeTransport implements Transport {
     }
 
     if (bRequest === PL_CFG_REQ_GET_TELEMETRY && wValue === TELEMETRY_PAGE_HOME) {
-      const snapshot = this.options.snapshot ? this.options.snapshot() : emptyHomeSnapshot();
+      let snapshot = this.options.snapshot ? this.options.snapshot() : emptyHomeSnapshot();
+      if (this.options.enableRadio) snapshot = this.radioTelemetry(snapshot);
       const bytes = encodeHomeSnapshotForTest(snapshot);
       return sliceView(bytes, length);
     }
@@ -149,7 +216,11 @@ export class FakeTransport implements Transport {
       return sliceView(bytes, length);
     }
 
-    if (bRequest === PL_CFG_REQ_GET_OP_STATUS && this.options.enableLibrary) {
+    if (bRequest === PL_CFG_REQ_GET_RADIO && this.options.enableRadio) {
+      return sliceView(encodeRadioSnapshotForTest(this.radio.snapshot()), length);
+    }
+
+    if (bRequest === PL_CFG_REQ_GET_OP_STATUS && (this.options.enableLibrary || this.options.enableRadio)) {
       const status: OpStatus = this.lastStatus ?? { opProto: 1, seq: 0, op: 0, state: "none", error: OpError.None, effectId: 0, libraryRev: this.library.libraryRev, persistedSeq: 0, line: 0, band: 0, value: 0, payload: new Uint8Array(0) };
       const bytes = encodeOpStatusForTest(status);
       return sliceView(bytes, length);
@@ -167,7 +238,7 @@ export class FakeTransport implements Transport {
       throw new TransportError("stall (fake)");
     }
 
-    if (bRequest === PL_CFG_REQ_HOST_OP && this.options.enableLibrary) {
+    if (bRequest === PL_CFG_REQ_HOST_OP && (this.options.enableLibrary || this.options.enableRadio)) {
       this.handleHostOp(bytes);
       return;
     }
@@ -175,9 +246,15 @@ export class FakeTransport implements Transport {
   }
 
   private infoInput(): DeviceInfoInput {
+    const base = this.baseInfoInput();
+    if (!this.options.hwButton || !base.v2) return base;
+    return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
+  }
+
+  private baseInfoInput(): DeviceInfoInput {
     const info = this.options.info ?? DEFAULT_INFO;
-    if (!this.options.enableLibrary || info.v2) return info;
-    const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: LIBRARY_OP_MASK, libraryMaxLen: 1536 };
+    if ((!this.options.enableLibrary && !this.options.enableRadio) || info.v2) return info;
+    const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: (this.options.enableLibrary ? LIBRARY_OP_MASK : 0) | (this.options.enableRadio ? RADIO_OP_MASK : 0), libraryMaxLen: 1536 };
     const features = (this.options.micBoost ? INFO_FEATURE_VOICE : 0) | (this.options.espUpdater ? INFO_FEATURE_ESP_UPDATER : 0);
     return { ...info, v2, ...(this.options.micBoost || this.options.espUpdater ? { features } : {}) };
   }
@@ -292,6 +369,21 @@ export class FakeTransport implements Transport {
         done();
         return;
       }
+      case HOST_OP_SET_BUTTON_MAP: {
+        const [single, double, hold] = req.subarray(4, 7);
+        if (!this.options.hwButton) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (req.length < 7 || [single, double, hold].some((a) => a > MAX_BUTTON_ACTION)) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        this.library = { ...this.library, buttonMap: { single, double, hold } };
+        bumpRev();
+        done();
+        return;
+      }
       case HOST_OP_PARSE_APO: {
         const nameLen = req[4];
         const name = new TextDecoder().decode(req.subarray(5, 5 + nameLen));
@@ -301,8 +393,11 @@ export class FakeTransport implements Transport {
         done({ payload });
         return;
       }
-      default:
-        rejected(OpError.UnknownOp);
+      default: {
+        const result = this.options.enableRadio ? this.radio.handle(op, req) : { ok: false as const, error: OpError.UnknownOp };
+        if (result.ok) done({ effectId: result.word });
+        else rejected(result.error);
+      }
     }
   }
 

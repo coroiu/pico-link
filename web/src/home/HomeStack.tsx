@@ -18,10 +18,14 @@ interface HomeStackProps {
   onEditFx: () => void;
   /** Sends the microphone switch; resolves `false` if the dongle refused. Omitted when the firmware can't take it. */
   onSetVoice?: (on: boolean) => Promise<boolean>;
+  /** Opens the Devices tab. Omitted when the firmware can't manage headphones from the page. */
+  onOpenDevices?: () => void;
 }
 
 /** `NO_LINK_HELP` (core/src/render/hero.rs:111), with the board named because the page is not on it. */
 export const NO_LINK_HINT = "Press A on the Pico Link to pick a saved pair, or to put a new one in pairing mode.";
+/** The same hint when this page can do it, which is the only way on a Pico Link without a screen. */
+export const NO_LINK_PAGE_HINT = "Connect a saved pair, or pair a new one, from this page.";
 
 /**
  * The device Home hierarchy at browser resolution (device truth:
@@ -33,7 +37,7 @@ export const NO_LINK_HINT = "Press A on the Pico Link to pick a saved pair, or t
  * line, the OUT meter, and the fault strip below a rule. Every text slot
  * reserves its height so nothing shifts when it goes empty <-> non-empty.
  */
-export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSetVoice }: HomeStackProps) {
+export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSetVoice, onOpenDevices }: HomeStackProps) {
   const compact = useIsCompact();
   const silenced = computeBanner(text);
   const linked = text.linkConnected;
@@ -47,7 +51,7 @@ export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSe
   const qualifier = !linked || silenced ? "" : voiceCodec ? "VOICE" : text.kbpsAdaptive ? "ADAPTIVE" : "";
   const heroBig = "text-[clamp(48px,10vw,140px)] font-extrabold leading-[0.92] tracking-[-0.02em]";
   const heroWords = "text-[clamp(32px,6vw,72px)] font-extrabold leading-[1] tracking-[-0.02em]";
-  const hint = !linked ? NO_LINK_HINT : (silenced?.help ?? "");
+  const hint = !linked ? (onOpenDevices ? NO_LINK_PAGE_HINT : NO_LINK_HINT) : (silenced?.help ?? "");
 
   let hero: React.ReactNode;
   if (!linked) {
@@ -85,6 +89,11 @@ export function HomeStack({ snapshotRef, ballistics, clock, text, onEditFx, onSe
         <div className={`mt-2.5 min-h-[1.6em] max-w-[34em] text-[clamp(14px,1.4vw,17px)] ${silenced ? "field-c-warn" : "field-home-fx"}`} data-testid="home-hint">
           {hint}
         </div>
+        {!linked && onOpenDevices ? (
+          <button type="button" className="field-btn field-btn--primary mt-2 cursor-pointer" onClick={onOpenDevices} data-testid="home-open-devices">
+            Open Devices
+          </button>
+        ) : null}
         <div className="min-h-[1.6em] text-[clamp(15px,1.5vw,19px)] field-home-fx" data-testid="home-fx">
           {text.linkConnected && text.fxPresetName ? (
             <>

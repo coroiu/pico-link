@@ -18,6 +18,8 @@ import { ControllerDownBanner } from "./ControllerDownBanner";
 import { EffectsTab } from "./effects/EffectsTab";
 import { MiniLiveStrip } from "./effects/MiniLiveStrip";
 import { LibraryController } from "../session/library";
+import { RadioController } from "../session/radio";
+import { DevicesTab } from "./devices/DevicesTab";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
@@ -137,9 +139,26 @@ function goldenLibrary(): LibrarySnapshot {
       },
       { id: 2, persistedSeq: 1, preset: { name: "Bright", crossfeed: "off", preamp: { kind: "auto" }, eqLocked: false, bands: [{ kind: "highShelf", freqHalfHz: 16000, gainCdb: 300, qMilli: 700 }] } },
     ],
-    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Studio Headphones" }],
+    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Studio Headphones", codecs: 0b1_1110 }],
   };
 }
+
+/** DEMO: the golden library with the paired list `?radio=` asks for. */
+function demoLibrary(kind: string | null): LibrarySnapshot {
+  const library = goldenLibrary();
+  const office = { addr: "02:00:00:00:01:02", presetId: 0, connected: false, name: "Office Speaker", codecs: 0b1010 };
+  if (kind === "empty") return { ...library, devices: [] };
+  if (kind === "full") return { ...library, devices: [...library.devices, office, ...Array.from({ length: 6 }, (_, i) => ({ ...office, addr: `02:00:00:00:02:0${i}`, name: `Spare ${i + 1}` }))] };
+  return { ...library, devices: [...library.devices, office] };
+}
+
+/** DEMO: what `?fake=1` finds when it searches. The last one refuses to pair. */
+const DEMO_SCAN = [
+  { addr: "02:00:00:00:01:01", bars: 4, alreadyPaired: false, name: "WH-1000XM4" },
+  { addr: "02:00:00:00:01:02", bars: 3, alreadyPaired: true, name: "Office Speaker" },
+  { addr: "02:00:00:00:01:03", bars: 1, alreadyPaired: false, name: "Kitchen Radio" },
+];
+const DEMO_RADIO_SCRIPT = { foundEveryMs: 900, scanMs: 10_000, stepMs: 1200, fail: { "02:00:00:00:01:03": 2 as const } };
 
 /**
  * The real Home app (design of record: UMA DESIGN on pico-link-jyhk.8, mock
@@ -160,7 +179,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   const initialTab = React.useMemo<HomeTab>(() => {
     if (typeof window === "undefined") return "home";
     const t = new URLSearchParams(window.location.search).get("tab");
-    return t === "fx" ? "fx" : t === "settings" || (t === null && fakeBackup !== null) ? "settings" : "home";
+    return t === "fx" || t === "dev" ? t : t === "settings" || (t === null && fakeBackup !== null) ? "settings" : "home";
   }, [fakeBackup]);
 
   const [session, setSession] = React.useState<Session | null>(null);
@@ -170,6 +189,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   const [chooserCancelled, setChooserCancelled] = React.useState(false);
   const [text, setText] = React.useState<HomeSnapshot>(emptyHomeSnapshot());
   const [library, setLibrary] = React.useState<LibraryController | null>(null);
+  const [radio, setRadio] = React.useState<RadioController | null>(null);
   const managerRef = React.useRef<WebUsbSessionManager | null>(null);
   // The restore flow state outlives sessions (a replug can resume it); the
   // controller is per session, like `LibraryController`.
@@ -196,6 +216,10 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
     controller.start();
     setLibrary(controller);
     return () => controller.stop();
+  }, [session]);
+
+  React.useEffect(() => {
+    setRadio(session ? new RadioController(session) : null);
   }, [session]);
 
   React.useEffect(() => {
@@ -265,19 +289,24 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
           });
         }
       }
-      const fakeSession = new Session(
-        new FakeTransport({
+      // DEMO: `?radio=empty|full|busy` picks the paired-headphones state; `?radio=none` is firmware without device management.
+      const radioDemo = new URLSearchParams(window.location.search).get("radio");
+      const fakeDevice = new FakeTransport({
+          enableRadio: radioDemo !== "none",
+          radioScript: DEMO_RADIO_SCRIPT,
           snapshot: () => {
             const snap = goldenSnapshot(performance.now(), false, voice);
             return bend ? bend(snap) : snap;
           },
           enableLibrary: !noLib,
-          library: goldenLibrary(),
+          library: demoLibrary(radioDemo),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
           onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
-        }),
-      );
+        });
+      fakeDevice.setScanCandidates(DEMO_SCAN);
+      if (radioDemo === "busy") fakeDevice.patchRadio({ deviceWizardOpen: true });
+      const fakeSession = new Session(fakeDevice);
       setSession(fakeSession);
       void fakeSession.start();
       return () => void fakeSession.stop();
@@ -334,9 +363,10 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
       // the same cadence the page already reads `snapshotRef` on, not its
       // own timer.
       if (library) void library.checkForLibraryChange();
+      if (radio) void radio.checkForRadioChange();
     }, TEXT_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [session, library]);
+  }, [session, library, radio]);
 
   const onConnect = React.useCallback(() => {
     setChooserCancelled(false);
@@ -410,7 +440,12 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
           ) : tab === "home" ? (
             <>
               {controllerDown ? <ControllerDownBanner onRepair={() => wizard.open("banner")} /> : null}
-              <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} />
+              <HomeStack snapshotRef={session.snapshotRef} ballistics={session.ballistics} clock={session.clock} text={text} onEditFx={() => setTab("fx")} onSetVoice={onSetVoice} onOpenDevices={radio?.opsAvailable() ? () => setTab("dev") : undefined} />
+            </>
+          ) : tab === "dev" ? (
+            <>
+              {controllerDown ? <ControllerDownBanner onRepair={() => wizard.open("banner")} /> : null}
+              {radio && library ? <DevicesTab radio={radio} library={library} text={text} onUpdate={() => wizard.open("connect")} /> : null}
             </>
           ) : tab === "settings" ? (
             backup && library ? (

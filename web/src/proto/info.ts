@@ -36,6 +36,8 @@ export const INFO_WIRE_LEN_V4 = 54;
 export const INFO_FEATURE_VOICE = 1 << 0;
 /** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
+/** The board has one configurable hardware button: `SET_BUTTON_MAP` and the GET_LIBRARY button-map tail. */
+export const INFO_FEATURE_HW_BUTTON = 1 << 2;
 
 /**
  * What GET_INFO says about the board's identity. There is no board id on the wire; the only evidence is
