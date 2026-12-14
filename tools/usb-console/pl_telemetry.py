@@ -157,10 +157,9 @@ def find_device(vid, pid):
         sys.exit(2)
 
     devs = candidate_devices(vid, pid, backend)
-    if not devs and (vid is not None or pid is not None):
-        devs = candidate_devices(None, None, backend)
+    # No wider search when the board is absent: we write to what we return.
     if not devs:
-        print("No USB devices found at all (check cabling/permissions).", file=sys.stderr)
+        print(f"Board not found ({vid:#06x}:{pid:#06x}); check cabling, or pass --vid/--pid.", file=sys.stderr)
         sys.exit(1)
     if len(devs) > 1:
         print("Multiple candidate devices found:", file=sys.stderr)

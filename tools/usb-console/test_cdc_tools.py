@@ -15,6 +15,9 @@ import usb.util
 import cdc_reader
 import cdc_rw
 import cdc_sender
+import pl_eq_import
+import pl_eq_ops
+import pl_telemetry
 
 HERE = Path(__file__).resolve().parent
 
@@ -142,6 +145,17 @@ class DeviceSelectionTest(unittest.TestCase):
                 self.assertEqual(self.searched(tool), [(0x2E8A, 0x000C)])
                 self.assertEqual(self.searched(tool, "--vid", "0x1234"), [(0x1234, None)])
                 self.assertEqual(self.searched(tool, "--list"), [(None, None)])
+
+
+    def test_control_tools_never_widen_the_search(self):
+        for tool in (pl_eq_ops, pl_eq_import, pl_telemetry):
+            with self.subTest(tool.__name__), mock.patch.object(
+                tool, "get_backend", return_value=object()
+            ), mock.patch.object(tool, "candidate_devices", return_value=[]) as find, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as e:
+                    tool.find_device(0x2E8A, 0x000C)
+                self.assertEqual(e.exception.code, 1)
+                self.assertEqual([c.args[:2] for c in find.call_args_list], [(0x2E8A, 0x000C)])
 
 
 class HardWallTest(unittest.TestCase):
