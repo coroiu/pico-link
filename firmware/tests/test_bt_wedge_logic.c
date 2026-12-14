@@ -56,6 +56,7 @@ int main(void) {
 
     // No false triggers.
     in = WEDGED; in.streaming = false;      CHECK(fresh(in, false) == 0); // paused / idle
+    in = WEDGED; in.inquiring = true;       CHECK(fresh(in, false) == 0); // 29.4 s search
     in = WEDGED; in.tx_queued = 0;          CHECK(fresh(in, false) == 0); // nothing to send
     in = WEDGED; in.acl_present = false;    CHECK(fresh(in, false) == 0); // disconnected
     CHECK(fresh(WEDGED, true) == 0);        // congested: a grant now and then

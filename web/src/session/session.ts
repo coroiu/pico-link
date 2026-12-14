@@ -39,7 +39,7 @@ export interface SessionOptions {
   hiddenPollMs?: number;
   /**
    * Polls must have failed for this long, as well as MAX_CONSECUTIVE_POLL_FAILURES times, before the session
-   * counts as lost. The dongle stalls every request while it searches for headphones (about 10 s).
+   * counts as lost. The dongle stalls every request while it searches for headphones (up to about 30 s).
    */
   pollFailureGraceMs?: number;
   /** Injectable for tests; defaults to `performance.now`. */
@@ -60,7 +60,7 @@ const DEFAULTS: Required<Omit<SessionOptions, "now" | "visibilityDocument">> = {
   rttWindowSize: 30,
   rttBackoffThresholdMs: 20,
   hiddenPollMs: 250,
-  pollFailureGraceMs: 15_000,
+  pollFailureGraceMs: 40_000,
 };
 
 /**

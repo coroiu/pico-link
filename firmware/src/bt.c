@@ -44,6 +44,7 @@
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
+#include "voice.h"
 #include "volume.h"
 #include "voice_ui.h"
 #include "watchdog_sup.h"
@@ -1881,6 +1882,18 @@ static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
     pl_bt_switch_begin_wait();
 }
 
+// A pick ends the search, running or still waiting: a page does not complete
+// under an inquiry.
+static void pl_bt_end_search(void) {
+    if (s_scan_gate.wanted) {
+        pl_scan_gate_drop(&s_scan_gate);
+        pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
+    }
+    if (s_inquiry_active) {
+        pl_bt_cancel_scan_radio();
+    }
+}
+
 // Bead pico-link-sfw6, design sec 2: turns a Connect that arrives while the
 // radio is occupied into a break-before-make switch. Called from
 // pl_bt_pending_service's PL_BT_PENDING_CONNECT case below (run-loop/IRQ
@@ -1895,10 +1908,7 @@ static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
     if (s_rebooting) {
         return;
     }
-    if (s_scan_gate.wanted) {
-        pl_scan_gate_drop(&s_scan_gate);
-        pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
-    }
+    pl_bt_end_search();
     if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
         if (pl_a2dp_adopt_in_flight(addr, seq)) {
             if (s_switch_state == PL_BT_SWITCH_PAGING) {
@@ -1913,10 +1923,6 @@ static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
         // is on its way down.
         if (pl_a2dp_adopt_if_connected(addr, seq)) {
             return;
-        }
-        // A pick ends the search: a page does not complete under an inquiry.
-        if (s_inquiry_active) {
-            pl_bt_cancel_scan_radio();
         }
         if (!pl_a2dp_attempt_in_flight() && pl_a2dp_session_idle() && !pl_bt_hci_connection_exists()) {
             s_switch_state = PL_BT_SWITCH_NONE;
@@ -2028,6 +2034,10 @@ static void pl_bt_scan_service(void) {
     if (PL_SCAN_QUIETS_MEDIA && (s_inquiry_active || (s_scan_gate.wanted && !page_pending))) {
         quiet = pl_a2dp_media_hold(PL_A2DP_HOLD_SCAN, true);
     }
+    // Nor under a voice link.
+    if (pl_voice_active() || pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) {
+        quiet = false;
+    }
     switch (pl_scan_gate_step(&s_scan_gate, now, page_pending || s_inquiry_active, quiet)) {
         case PL_SCAN_GATE_START:
             pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
@@ -2047,10 +2057,11 @@ static void pl_bt_scan_service(void) {
     }
 }
 
-// A scan asked for on the run loop. A running inquiry already serves it.
+// A scan asked for on the run loop. A running inquiry is ended and run again:
+// it has already reported what it found, and core has just cleared that.
 static void pl_bt_request_scan(void) {
-    if (s_inquiry_active && !s_inquiry_cancel) {
-        return;
+    if (s_inquiry_active) {
+        pl_bt_cancel_scan_radio();
     }
     pl_scan_gate_want(&s_scan_gate);
     pl_bt_scan_service();
@@ -2082,6 +2093,7 @@ static void pl_bt_pending_service(void) {
                 pl_bt_cancel_scan_radio();
                 break;
             case PL_BT_PENDING_RECONNECT:
+                pl_bt_end_search();
                 if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
                     pl_a2dp_prepare_switch();
                 }

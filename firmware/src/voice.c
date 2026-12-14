@@ -15,6 +15,7 @@
 #include "pico/time.h"
 
 #include "a2dp.h"
+#include "bt.h"
 #include "bt_transport.h"
 #include "hfp_audio.h"
 #include "hfp_batt.h"
@@ -427,6 +428,7 @@ static void begin(void) {
     s_live = false;
     if (!s_link_up || !pl_hfp_audio_available()) error = PL_VOICE_ERR_NO_HEADSET;
     if (pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) error = PL_VOICE_ERR_BUSY;
+    if (pl_bt_inquiry_active()) error = PL_VOICE_ERR_BUSY;
 #ifdef PL_DEBUG_REMOTE
     if (pl_hfp_loopback_active()) error = PL_VOICE_ERR_BUSY;
 #endif

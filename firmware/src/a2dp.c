@@ -5251,6 +5251,7 @@ void pl_a2dp_wedge_poll(uint64_t now_us) {
     bool acl_can_send;
     pl_bt_wedge_input_t in = {
         .streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING,
+        .inquiring = pl_bt_inquiry_active(),
         .tx_queued = pl_a2dp_tx_count(),
         .acl_present = pl_bt_acl_probe(&buf_reserved, &acl_can_send),
         .grants = s_ctx.grants,

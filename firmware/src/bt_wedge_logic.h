@@ -22,6 +22,7 @@
 
 typedef struct {
     bool streaming;      // media state is STREAMING
+    bool inquiring;      // a GAP inquiry is running (ESP32 boards stream under it)
     uint32_t tx_queued;  // sealed packets waiting for a grant
     bool acl_present;    // an ACL connection exists, incl. one being torn down
     bool buf_reserved;   // hci_is_packet_buffer_reserved()
@@ -57,7 +58,7 @@ static inline uint32_t pl_bt_wedge_blocked_ms(const pl_bt_wedge_state_t *st) {
 // Feed one sample. True once the path has been blocked, with no grant, for
 // the whole threshold.
 static inline bool pl_bt_wedge_step(pl_bt_wedge_state_t *st, uint64_t now_us, const pl_bt_wedge_input_t *in) {
-    bool blocked = in->streaming && in->tx_queued > 0 && in->acl_present &&
+    bool blocked = in->streaming && !in->inquiring && in->tx_queued > 0 && in->acl_present &&
                    (in->buf_reserved || !in->acl_can_send);
     if (!blocked) {
         st->timing = false;

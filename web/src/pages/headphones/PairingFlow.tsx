@@ -68,7 +68,7 @@ function SignalBars({ bars }: { bars: number }) {
 }
 
 function Flow({ radio, library, firstRun }: { radio: RadioController; library: LibraryController; firstRun: boolean }) {
-  const { text, headless, closeFlow, navigate } = useApp();
+  const { text, headless, board, closeFlow, navigate } = useApp();
   const state = useStore(radio.store);
   const lib = useStore(library.store);
   const { pending, error, run } = useRadioRun(library);
@@ -95,7 +95,9 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
   // The dongle claims the scan (`scanOwner`) before the inquiry reports `discovering`, so either means searching.
   const searching = scanPending || snapshot.discovering || snapshot.scanOwner === "host";
   const results = [...snapshot.scan].sort((a, b) => b.bars - a.bars);
-  const playing = audioPlaying(text);
+  // The custom board keeps streaming while it searches.
+  const searchPauses = board !== "custom";
+  const playing = searchPauses && audioPlaying(text);
 
   const attempt = target && snapshot.attempt?.addr === target.addr ? snapshot.attempt : undefined;
   const outcome = target && state.outcome?.addr === target.addr ? state.outcome : undefined;
@@ -223,7 +225,7 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
             </li>
             <li>
               <b>Search</b>
-              <span>Searches for up to 30 seconds.{connected ? " Sound to your current headphones pauses while it searches." : ""}</span>
+              <span>Searches for up to 30 seconds.{connected && searchPauses ? " Sound to your current headphones pauses while it searches." : ""}</span>
             </li>
           </ol>
           <div className="mt-5 flex flex-wrap items-center gap-3">
