@@ -298,7 +298,7 @@ export interface LibraryEffect {
 }
 
 export interface LibraryDevice {
-  /** `"94:DB:56:54:7C:F2"` -- colon-separated uppercase hex, matching the fixture JSON's `addr` string. */
+  /** `"02:00:00:00:00:FE"` -- colon-separated uppercase hex, matching the fixture JSON's `addr` string. */
   addr: string;
   /** `0` means Off. */
   presetId: number;

@@ -239,7 +239,7 @@ fn parse_apo_request(seq: u8, host_name: &str, text: &str) -> Vec<u8> {
 }
 
 fn addr(last_byte: u8) -> [u8; 6] {
-    [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+    [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
 }
 
 fn new_preset_blob(name: &str) -> [u8; BLOB_LEN] {
@@ -311,7 +311,7 @@ fn emit_request_delete() {
 fn emit_request_assign() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
-    let device_addr = addr(0xF2);
+    let device_addr = addr(0xFE);
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
 
@@ -469,7 +469,7 @@ fn emit_status_delete_success() {
 fn emit_status_assign_success() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
-    let device_addr = addr(0xF2);
+    let device_addr = addr(0xFE);
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
     app.host_op(&assign_request(1, device_addr, id));

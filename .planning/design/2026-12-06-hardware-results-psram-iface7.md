@@ -92,7 +92,7 @@ Heap (first measurement on hardware): arena=196608 used=119728 peak=119936 nonfb
 
 ## Round 6: idle-view Cover on hardware (bead pico-link-fu1j, main 45edb3e, build D' = PL_DEBUG_REMOTE=ON only)
 
-Flashed via CDC BOOTSEL (boot_id 28f26961 after; no prior id read). Pimoroni Pico Plus 2 W, LDAC 990 kbps to 94:DB:56:54:7C:F2, host playing a looped synthetic tone to Pico Link Speaker.
+Flashed via CDC BOOTSEL (boot_id 28f26961 after; no prior id read). Pimoroni Pico Plus 2 W, LDAC 990 kbps to 02:00:00:00:00:FE, host playing a looped synthetic tone to Pico Link Speaker.
 
 - 8uzg logging confirmed: `ui: tier=.. np=.. lease=..`, `ui: np lease acquired/expired`, `ui: backlight=`, `ui: blit1 y=0 h=240 bytes=115200`, `UI DUMP` (tier, lease, frames, 8-frame ring) all present.
 - No button needed: NP settings default is VIEW STYLE Cover, ALBUM ART On, IDLE VIEW 30 sec ("no PL:S:4 record -- using default"). Split needs one `A` on VIEW STYLE (Home -> Settings -> NOW PLAYING); `NAV UP/DOWN/SELECT` debug commands can drive that, not exercised here.

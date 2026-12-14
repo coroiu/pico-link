@@ -366,7 +366,7 @@ mod tests {
     use crate::power::{ScreensaverMode, ScreensaverTimeout};
 
     fn addr(b: u8) -> [u8; 6] {
-        [0x94, 0xDB, 0x56, 0x54, 0x7C, b]
+        [0x02, 0x00, 0x00, 0x00, 0x00, b]
     }
 
     fn np(home_block: bool) -> NowPlayingSettings {

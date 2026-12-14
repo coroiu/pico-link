@@ -745,7 +745,7 @@ mod tests {
     }
 
     fn addr(last_byte: u8) -> [u8; 6] {
-        [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+        [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
     }
 
     /// A neutral [`HomeSnapshotExtras`] for every test in this module that
@@ -808,9 +808,9 @@ mod tests {
         let mut presets = PresetStore::new();
         let preset_id = presets.create(Preset::new("Warm"));
 
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Test Headphones".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
-        model.connected_addr = Some(addr(0xF2));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
+        model.paired.push(PairedDevice { addr: addr(0xFE), name: "Test Headphones".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
+        model.connected_addr = Some(addr(0xFE));
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0xFE), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(660);
 
         let now = Instant::from_micros(2_000_000);
@@ -1060,9 +1060,9 @@ mod tests {
         let mut presets = PresetStore::new();
         let preset_id = presets.create(Preset::new("Warm"));
 
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
-        model.connected_addr = Some(addr(0xF2));
-        model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
+        model.paired.push(PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
+        model.connected_addr = Some(addr(0xFE));
+        model.connected_codec = Some(ConnectedCodec { addr: addr(0xFE), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
         model.ldac_live_kbps = Some(660);
         model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
         let received_at = Instant::from_micros(12_345_000);

@@ -109,8 +109,8 @@ void pl_bt_push_preset_deleted(uint16_t id) { (void)id, s_preset_deleted_echoes+
 // --- Fixtures: schema 1 as written by shipped firmware. ---
 // M5 (0322a42): address only, slot 0, no name, preset_id 0, flags 0.
 static const uint8_t FIX_M5_DEVICE[51] = {
-    0x94, 0xdb, 0x56, 0x54, 0x7c, 0xf2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0xaa, 0x29};
+    0x02, 0x00, 0x00, 0x00, 0x00, 0xfe, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0x6d, 0x4e};
 // "WH-1000XM4", Adaptive, LDAC seen=0, volume 0, flags 0, mru 7, preset 1.
 static const uint8_t FIX_DEVICE[51] = {
     0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 'W', 'H', '-', '1', '0', '0', '0', 'X', 'M', '4', 0, 0, 0, 0,
@@ -358,7 +358,7 @@ static void put_dev(uint8_t slot, const uint8_t addr[6], uint8_t codec, uint8_t 
 }
 
 static void duplicate_slots_merge_on_load(void) {
-    uint8_t a[6] = {0x94, 0xdb, 0x56, 0x54, 0x7c, 0xf2};
+    uint8_t a[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xfe};
     uint8_t b[6] = {9, 9, 9, 9, 9, 9};
     put_marker(1);
     put_dev(0, a, 4, 0, 0, 0x01, 5, "");            // older: pin + ldac_seen

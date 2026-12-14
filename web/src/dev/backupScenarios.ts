@@ -95,7 +95,7 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
     ...emptyLibrarySnapshot(1),
     presetsReady: true,
     effects: [{ id: 1, persistedSeq: 1, preset: WARM }],
-    devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 1, connected: true, name: "Sony WH-1000XM5" }],
+    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Sony WH-1000XM5" }],
   };
   // `cards`: the Screen and Codec cards, which show only when the board reports a brightness and per-device codec lists.
   const cardsLib: LibrarySnapshot = { ...lib, brightness: 70, devices: lib.devices.map((d) => ({ ...d, codecPin: 0, codecs: 0b11110 })) };

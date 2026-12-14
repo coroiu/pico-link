@@ -173,7 +173,7 @@ Firmware: cross-compile the .uf2 (no host tests for bt.c). Required console line
 `BT: switch start target=.. handle=..`, `BT: switch ACL down, paging ..`,
 `BT: switch timeout waiting for ACL down`, `BT: switch end outcome=..`.
 
-## 8. Hardware check for Andreas (about 2 min, A = 94:DB:56:54:7C:F2 + any second paired headset B)
+## 8. Hardware check for Andreas (about 2 min, A = 02:00:00:00:00:FE + any second paired headset B)
 
 1. A playing. Devices -> A on B's row. Expect: wizard "Disconnecting" briefly, then
    connecting steps, then success. B plays, and Home shows B's codec. Console: scan

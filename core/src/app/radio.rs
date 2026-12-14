@@ -556,7 +556,7 @@ mod tests {
     use crate::app::model::{ConnectAttempt, ConnectOutcome, DeviceEntry, PairedDevice, ScanOwner};
 
     fn addr(last_byte: u8) -> [u8; 6] {
-        [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+        [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
     }
 
     #[test]
@@ -730,12 +730,12 @@ mod tests {
             connecting: true,
             scan_owner: ScanOwner::Device,
             scan_seq: 11,
-            attempt: Some(ConnectAttempt { seq: 42, addr: addr(0xF2), initiator: ConnectInitiator::Device, step: Some(ConnectStep::NegotiatingCodec), retries: 1 }),
+            attempt: Some(ConnectAttempt { seq: 42, addr: addr(0xFE), initiator: ConnectInitiator::Device, step: Some(ConnectStep::NegotiatingCodec), retries: 1 }),
             last_outcome: Some(ConnectOutcome { seq: 41, addr: addr(0xF1), result: ConnectOutcomeResult::Failed, reason: Some(ConnectFailureReason::Timeout) }),
             ..Default::default()
         };
-        model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true });
-        model.discovered.push(DeviceEntry { addr: addr(0xF2), name: "Pixel Buds".to_string(), rssi: -55, class_of_device: 0x04 << 8 });
+        model.paired.push(PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true });
+        model.discovered.push(DeviceEntry { addr: addr(0xFE), name: "Pixel Buds".to_string(), rssi: -55, class_of_device: 0x04 << 8 });
 
         let bytes = encode_radio_snapshot(&model, true, 9);
 
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(&bytes[10..12], &42u16.to_le_bytes(), "attempt_seq");
         assert_eq!(bytes[12], 1, "initiator: device");
         assert_eq!(bytes[13], 4, "step: negotiating codec");
-        assert_eq!(&bytes[14..20], &addr(0xF2));
+        assert_eq!(&bytes[14..20], &addr(0xFE));
         assert_eq!(bytes[20], 1, "retries");
         assert_eq!(bytes[21], 0, "reserved");
         assert_eq!(&bytes[22..24], &41u16.to_le_bytes(), "outcome_seq");
@@ -768,7 +768,7 @@ mod tests {
 
         // Scan record.
         let rec = &bytes[36..36 + SCAN_RECORD_LEN];
-        assert_eq!(&rec[0..6], &addr(0xF2));
+        assert_eq!(&rec[0..6], &addr(0xFE));
         assert_eq!(rec[6], 3, "-55 dBm is >= -60, 3 bars");
         assert_eq!(rec[7], 0b0000_0001, "already_paired");
         assert_eq!(rec[8], 10, "name_len");

@@ -57,7 +57,7 @@ fn main() {
     let out_dir: PathBuf = env::args().nth(1).map_or_else(|| env::temp_dir().join("pico-link-ldac-quality-screenshots"), PathBuf::from);
     std::fs::create_dir_all(&out_dir).expect("failed to create output directory");
 
-    let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
+    let addr = [0x02, 0x00, 0x00, 0x00, 0x00, 0xFE];
 
     // === Device page's QUALITY row, four states (design §9 "For Tess" 4/5) ===
 
@@ -135,7 +135,7 @@ fn main() {
     // therefore the picker beneath it, are reachable) and is now
     // disconnected with a fixed pick already chosen.
     fn open_picker(ldac_quality: u8, adaptive_live_kbps: Option<u32>, connected: bool) -> App {
-        let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
+        let addr = [0x02, 0x00, 0x00, 0x00, 0x00, 0xFE];
         let mut app = App::new(240, 240);
         let seq_for_test_1005 = app.seed_connect_attempt_for_test(addr);
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1005 });

@@ -347,7 +347,7 @@ stated in the report (per `pico-link-4vb.3`'s lesson):
    line must have advanced — a non-zero pixel delta in the elapsed-line region.
    This is the single test that would catch a broken gate, so it is mandatory.
 2. **Event-driven repaint under the gate.** From Home, connect to the WH-1000XM3
-   (94:DB:56:54:7C:F2) via the debug console and photograph before/after: the
+   (02:00:00:00:00:FE) via the debug console and photograph before/after: the
    hero must go `NO LINK` → `LDAC` **with no button press**.
 3. **Scan-list fill.** Enter the wizard, photograph during scanning as devices
    appear. Rows must appear without input.

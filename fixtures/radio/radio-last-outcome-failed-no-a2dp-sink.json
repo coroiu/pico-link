@@ -9,7 +9,7 @@
   "scan_owner": "none",
   "scan_seq": 0,
   "attempt": null,
-  "last_outcome": {"seq": 21, "addr": "94:DB:56:54:7C:04", "result": "failed", "reason": "Can't play audio"},
+  "last_outcome": {"seq": 21, "addr": "02:00:00:00:00:04", "result": "failed", "reason": "Can't play audio"},
   "scan_total_audio": 0,
   "scan": [
     

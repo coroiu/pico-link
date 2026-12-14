@@ -516,7 +516,7 @@ been burned by exactly that reading (`zero readings are not passes`).
 5. **A/B in the same RF environment**, per the standing project rule — one arm cannot
    distinguish "we caused it" from "already true".
 6. **Sink compatibility:** a mid-stream frames-per-packet change is legal LDAC and is what
-   every Android phone does, but we have exactly one test sink (`94:DB:56:54:7C:F2`).
+   every Android phone does, but we have exactly one test sink (`02:00:00:00:00:FE`).
    Listen for artefacts *at the step*, not just after it.
 
 ---

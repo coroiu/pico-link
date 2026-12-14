@@ -70,7 +70,7 @@ pub fn fixture_name(scene: &str, width: u32) -> String {
     }
 }
 
-const HEADSET: [u8; 6] = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
+const HEADSET: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0xFE];
 
 fn upsert(addr: [u8; 6], name: &str, mru_seq: u32, preset_id: u8, bonded: bool) -> Event {
     Event::PairedDeviceUpserted(PairedDevice {
