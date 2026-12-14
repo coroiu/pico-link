@@ -1,5 +1,5 @@
 // Pure decision logic for the import flow (file / paste / drop), separated
-// from `EffectsTab`'s network calls so the "same name -> offer Replace"
+// from `SoundProfiles`' network calls so the "same name -> offer Replace"
 // branch (UMA DESIGN section 3, ADA DESIGN section 4's `PARSE_APO`) is
 // testable without a `LibraryController`.
 import type { OpError } from "../../proto/ops";
@@ -34,13 +34,13 @@ export function canImportCopy(effectCount: number, maxEffects: number): boolean 
 }
 
 const OP_ERROR_MESSAGES: Partial<Record<OpError, string>> = {
-  4: "8 of 8 effects: delete one first",
-  5: "That effect no longer exists.",
-  6: "Someone else changed this effect first. Reload and try again.",
+  4: "8 of 8 profiles: delete one first",
+  5: "That profile no longer exists.",
+  6: "Someone else changed this profile first. Reload and try again.",
   7: "The device's own editor is open. Close it there first.",
-  8: "That name is already used by another effect.",
+  8: "That name is already used by another profile.",
   9: "That name isn't valid.",
-  10: "This effect's data is from a newer firmware version.",
+  10: "This profile's data is from a newer firmware version.",
   11: "Too many bands (the dongle holds up to 10).",
   12: "Unsupported band type.",
   13: "Gain is out of range.",

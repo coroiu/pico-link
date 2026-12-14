@@ -145,8 +145,9 @@ export class LibraryController {
     this.opts = { ...DEFAULTS, ...options };
     this.now = options.now ?? (() => performance.now());
     this.visibilityDocument = options.visibilityDocument ?? (typeof document !== "undefined" ? document : undefined);
-    this.setIntervalFn = options.setIntervalFn ?? setInterval;
-    this.clearIntervalFn = options.clearIntervalFn ?? clearInterval;
+    // Wrapped, not stored bare: a browser throws "Illegal invocation" when a native timer is called as a method of this object.
+    this.setIntervalFn = options.setIntervalFn ?? (((...args: Parameters<typeof setInterval>) => setInterval(...args)) as typeof setInterval);
+    this.clearIntervalFn = options.clearIntervalFn ?? ((id) => clearInterval(id));
   }
 
   /** Registers the visibility handler that pauses/resumes the preview keepalive. Call once, after the session is ready. */
