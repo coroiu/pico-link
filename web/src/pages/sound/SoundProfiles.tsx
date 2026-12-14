@@ -457,7 +457,7 @@ export function SoundProfiles({ library }: { library: LibraryController }) {
 
   if (!opsOk) {
     return (
-      <Card title="Sound profiles need newer firmware" data-testid="profiles-firmware-gate">
+      <Card title="This function needs newer firmware" data-testid="profiles-firmware-gate">
         <p className="field-text">This dongle's firmware doesn't support editing sound profiles from the page yet. Update the firmware to edit them here.</p>
       </Card>
     );

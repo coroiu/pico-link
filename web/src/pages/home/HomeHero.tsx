@@ -3,6 +3,7 @@ import type { ClockOffsetEstimator } from "../../session/clock";
 import type { OutLevelBallistics } from "../../meter/ballistics";
 import { micLive, soundFlowing, type HomeSnapshot, type VolumeSource } from "../../proto/telemetry";
 import type { ConnectStep } from "../../proto/radio";
+import type { RadioActivity } from "../../app/radioActivity";
 import { BatteryGlyph } from "./BatteryGlyph";
 import { OutMeter } from "./OutMeter";
 import { computeBanner, volumeToPercent } from "./volume";
@@ -27,11 +28,14 @@ const STEPS: { step: ConnectStep; name: string }[] = [
   { step: "negotiatingCodec", name: "Codec" },
 ];
 
-/** A connection in progress, as `GET_RADIO` reports it. `name` is the pair being connected to. */
-export interface HeroAttempt {
-  name: string;
-  step: ConnectStep | undefined;
-  onCancel?: () => void;
+
+const ATTEMPT_EYEBROW = { connecting: "Connecting", pairing: "Pairing with", switching: "Switching to" } as const;
+
+function searchHint(by: "device" | "host", headless: boolean): string {
+  const lead = "Put the new headphones in pairing mode";
+  if (by === "host") return `${lead}.`;
+  if (headless) return `${lead}, close to the Pico Link. It pairs with the closest pair by itself. Press the button to stop.`;
+  return `${lead}, then pick them on the Pico Link's screen.`;
 }
 
 interface HomeHeroProps {
@@ -41,7 +45,14 @@ interface HomeHeroProps {
   ballistics: OutLevelBallistics;
   clock: ClockOffsetEstimator;
   controllerDown: boolean;
-  attempt?: HeroAttempt;
+  /** Searching, pairing or connecting, as `GET_RADIO` reports it. */
+  activity?: RadioActivity;
+  /** Cancels the attempt in `activity`, when this page may. */
+  onCancel?: () => void;
+  /** A board without a screen: pairing from it is one button press. */
+  headless?: boolean;
+  /** This board's radio cannot search while it plays. */
+  searchPausesSound?: boolean;
   /** Saved pairs; null while unknown. */
   saved: number | null;
   /** This page can connect and pair (firmware with the radio ops). */
@@ -50,7 +61,7 @@ interface HomeHeroProps {
 }
 
 /** Who is connected, in which codec, how fast, and whether sound is flowing. */
-export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown, attempt, saved, canManage, onEditSound }: HomeHeroProps) {
+export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown, activity, onCancel, headless, searchPausesSound, saved, canManage, onEditSound }: HomeHeroProps) {
   if (controllerDown) {
     return (
       <Words eyebrow="Bluetooth is off" words="Chip not responding">
@@ -58,17 +69,31 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
       </Words>
     );
   }
-  if (attempt) {
-    // The first step of a switch drops the old pair; the name is already the new one.
-    const switching = attempt.step === "disconnecting";
+  if (activity?.kind === "searching") {
+    return (
+      <Words eyebrow="Pairing" words="Searching for headphones">
+        {searchHint(activity.by, !!headless)}
+        {searchPausesSound && text.linkConnected ? " Sound is paused while it searches, for up to 30 seconds." : null}
+      </Words>
+    );
+  }
+  if (activity?.kind === "choosing") {
+    return (
+      <Words eyebrow="Pairing" words="Pairing on the Pico Link">
+        Finish on the Pico Link's screen.
+      </Words>
+    );
+  }
+  if (activity?.kind === "attempt") {
+    const { mode, name, attempt } = activity;
     const at = STEPS.findIndex((s) => s.step === attempt.step);
     return (
       <section className="pl-home-hero" aria-live="polite" data-testid="home-hero-section">
         <p className="field-eyebrow" data-testid="home-eyebrow-label">
-          {switching ? "Switching to" : "Connecting"}
+          {ATTEMPT_EYEBROW[mode]}
         </p>
         <h2 className="pl-home-words" data-testid="home-hero">
-          {attempt.name}
+          {name}
         </h2>
         <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2">
           <ol className="pl-home-steps field-mono" aria-label="Connection steps">
@@ -78,12 +103,17 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
               </li>
             ))}
           </ol>
-          {attempt.onCancel ? (
-            <button type="button" className="pl-home-link" onClick={attempt.onCancel}>
+          {onCancel ? (
+            <button type="button" className="pl-home-link" onClick={onCancel}>
               Cancel
             </button>
           ) : null}
         </div>
+        {mode === "pairing" ? (
+          <p className="pl-home-foot max-w-[52ch]" data-testid="home-hint">
+            Keep the headphones in pairing mode until they are connected.
+          </p>
+        ) : null}
       </section>
     );
   }

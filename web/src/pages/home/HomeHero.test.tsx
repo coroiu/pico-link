@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ClockOffsetEstimator } from "../../session/clock";
 import { OutLevelBallistics } from "../../meter/ballistics";
 import { emptyHomeSnapshot } from "../../proto/telemetry";
+import type { ConnectStep } from "../../proto/radio";
+import type { RadioActivity } from "../../app/radioActivity";
 import type { HomeSnapshot } from "../../proto/telemetry";
 import { applyHomeKnobs, parseHomeKnobs } from "../../dev/homeKnobs";
 import { HomeHero, NO_LINK_HINT, VOICE_HINT } from "./HomeHero";
@@ -14,6 +16,10 @@ function live(over: Partial<HomeSnapshot> = {}): HomeSnapshot {
 
 function show(text: HomeSnapshot, over: Partial<React.ComponentProps<typeof HomeHero>> = {}) {
   return render(<HomeHero snapshotRef={{ current: text }} ballistics={new OutLevelBallistics()} clock={new ClockOffsetEstimator()} text={text} controllerDown={false} saved={2} canManage onEditSound={() => {}} {...over} />);
+}
+
+function attempt(mode: "connecting" | "pairing" | "switching", step: ConnectStep): RadioActivity {
+  return { kind: "attempt", mode, name: "Aster H9", attempt: { seq: 1, addr: "02:00:00:00:00:01", initiator: "device", step, retries: 0 } };
 }
 
 const t = (id: string) => screen.getByTestId(id).textContent;
@@ -99,7 +105,7 @@ describe("Home hero", () => {
 
   it("connecting: the pair's name, the steps, Cancel", () => {
     const onCancel = vi.fn();
-    show(live({ linkConnected: false }), { attempt: { name: "Aster H9", step: "settingUpAudio", onCancel } });
+    show(live({ linkConnected: false }), { activity: attempt("connecting", "settingUpAudio"), onCancel });
     expect(t("home-hero")).toBe("Aster H9");
     expect(screen.getByRole("list", { name: "Connection steps" }).querySelector("[aria-current=step]")!.textContent).toBe("Audio");
     screen.getByRole("button", { name: "Cancel" }).click();
@@ -107,9 +113,28 @@ describe("Home hero", () => {
   });
 
   it("a switch names the new pair while the old one is dropped", () => {
-    show(live(), { attempt: { name: "Aster H9", step: "disconnecting" } });
+    show(live(), { activity: attempt("switching", "disconnecting") });
     expect(t("home-eyebrow-label")).toBe("Switching to");
     expect(t("home-hero")).toBe("Aster H9");
+  });
+
+  it("a new pair is being paired with, and says to leave it in pairing mode", () => {
+    show(live({ linkConnected: false }), { activity: attempt("pairing", "pairing") });
+    expect(t("home-eyebrow-label")).toBe("Pairing with");
+    expect(t("home-hint")).toContain("pairing mode");
+  });
+
+  it("searching from the button: says so instead of 'Nothing playing', and that sound is paused", () => {
+    show(live({ receivedMs: 90_000 }), { activity: { kind: "searching", by: "device" }, headless: true, searchPausesSound: true });
+    expect(t("home-hero")).toBe("Searching for headphones");
+    expect(t("home-hint")).toContain("Press the button to stop.");
+    expect(t("home-hint")).toContain("Sound is paused while it searches, for up to 30 seconds.");
+    expect(screen.getByTestId("home-hero-section").textContent).not.toContain("sound output");
+  });
+
+  it("searching with nothing connected, on a screen board: no pause to mention", () => {
+    show(live({ linkConnected: false }), { activity: { kind: "searching", by: "device" }, searchPausesSound: true });
+    expect(t("home-hint")).toBe("Put the new headphones in pairing mode, then pick them on the Pico Link's screen.");
   });
 
   it("chip down says so", () => {

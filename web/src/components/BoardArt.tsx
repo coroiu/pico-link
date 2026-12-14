@@ -84,9 +84,11 @@ function pimoroni(big: boolean) {
     <>
       <rect x="0" y="19" width="7" height="14" rx="1.5" fill="#d9dadf" />
       <rect x="4" y="3" width="100" height="46" rx="2" fill="#1e4472" stroke="#16335a" strokeWidth="1" />
-      <rect x="8.5" y="19" width="15" height="15" rx="1.5" fill="#b3a078" stroke="#8a7a58" strokeWidth=".7" transform="rotate(-12 16 26.5)" />
-      <circle cx="16" cy="26.5" r="4.3" fill="#2a2a2e" />
-      <circle cx="16" cy="26.5" r="2" fill="#0e0e10" />
+      {/* The joystick sits on its corner: the silkscreen outline, then the clipped-square body. */}
+      <path d="M15.5 16l10 10-10 10-10-10z" fill="none" stroke="#c8d3e6" strokeWidth=".5" />
+      <rect x="10" y="20.5" width="11" height="11" rx="1.5" fill="#b3a078" stroke="#8a7a58" strokeWidth=".7" transform="rotate(45 15.5 26)" />
+      <circle cx="15.5" cy="26" r="3.9" fill="#2a2a2e" />
+      <circle cx="15.5" cy="26" r="1.9" fill="#0e0e10" />
       <rect x="27" y="1" width="47" height="50" rx="1.5" fill="#0b0b0e" stroke="#2c2c33" strokeWidth=".8" />
       <Screen href={screenPimoroni} x={29.5} y={5} w={42} h={42} />
       <rect x="75" y="6" width="5" height="40" rx="1" fill="#2c6d74" />

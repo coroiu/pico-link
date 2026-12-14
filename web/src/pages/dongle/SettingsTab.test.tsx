@@ -45,7 +45,7 @@ const review = async () => screen.findByTestId("restore-review");
 describe("SettingsTab gates and idle", () => {
   it("old firmware shows the gate and no backup cards", async () => {
     await mount(fakeDevice({ withoutBackupOps: true }));
-    expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("Backup needs newer firmware");
+    expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("This function needs newer firmware");
     expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("Update its firmware, then reload this page.");
     expect(screen.queryByTestId("backup-card")).toBeNull();
   });

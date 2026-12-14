@@ -31,6 +31,7 @@ import { Shell } from "./Shell";
 import { Gate } from "./Gate";
 import { UnpluggedDialog } from "./UnpluggedDialog";
 import { useBoardLed } from "./useBoardLed";
+import { useRadioActivity } from "./radioActivity";
 import { HomePage } from "../pages/home/HomePage";
 import { HeadphonesPage } from "../pages/headphones/HeadphonesPage";
 import { PairingFlow } from "../pages/headphones/PairingFlow";
@@ -170,7 +171,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           });
         }
       }
-      // DEMO: `?radio=empty|full|busy` picks the paired-headphones state; `?radio=none` is firmware without device management.
+      // DEMO: `?radio=empty|full|busy|search|pair|switch` picks the paired-headphones or radio state; `?radio=none` is firmware without device management.
       const radioDemo = new URLSearchParams(window.location.search).get("radio");
       const fakeDevice = new FakeTransport({
           enableRadio: radioDemo !== "none",
@@ -190,6 +191,12 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
         });
       fakeDevice.setScanCandidates(DEMO_SCAN);
       if (radioDemo === "busy") fakeDevice.patchRadio({ deviceWizardOpen: true });
+      // As the board's button leaves it: a search, then a connect to a new pair (or a switch).
+      if (radioDemo === "search") fakeDevice.patchRadio({ discovering: true, scanOwner: "device" });
+      if (radioDemo === "pair" || radioDemo === "switch") {
+        const step = radioDemo === "pair" ? "pairing" : "disconnecting";
+        fakeDevice.patchRadio({ connecting: true, scan: DEMO_SCAN, attempt: { seq: 1, addr: DEMO_SCAN[0].addr, initiator: "device", step, retries: 0 } });
+      }
       const fakeSession = new Session(fakeDevice);
       setSession(fakeSession);
       void fakeSession.start();
@@ -299,6 +306,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   useFirstRun(library, radio, ready && text.extras !== undefined && !controllerDown, startFirstRun);
 
   const led = useBoardLed(text, radio, ready);
+  const activity = useRadioActivity(radio, library, text);
   const hasUpdate = updateAvailable(wizardCtx, manifest);
   const version = status.info?.version;
 
@@ -371,6 +379,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
               attention={hasUpdate || controllerDown}
               text={text}
               controllerDown={controllerDown}
+              activity={activity}
             >
               {content}
             </Shell>

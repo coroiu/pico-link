@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useApp } from "../../app/appContext";
+import { useRadioActivity } from "../../app/radioActivity";
 import { ControllerDownBanner } from "../../app/ControllerDownBanner";
 import { Alert } from "../../components/ui/Alert";
 import { PageHead } from "../../components/ui/PageHead";
@@ -9,7 +10,7 @@ import { createStore, useStore } from "../../session/store";
 import { failureText, radioGates } from "../headphones/devicesCopy";
 import { ConnectionCard } from "./ConnectionCard";
 import { DongleCard } from "./DongleCard";
-import { HomeHero, type HeroAttempt } from "./HomeHero";
+import { HomeHero } from "./HomeHero";
 import { QualityCard } from "./QualityCard";
 import { SoundCard } from "./SoundCard";
 import { SwitchCard } from "./SwitchCard";
@@ -18,7 +19,7 @@ import "./home.css";
 
 /** Home: "is it working, and how well?", and the few things a person changes while listening. */
 export function HomePage() {
-  const { session, text, library, radio, headless, led, navigate, openPairing, controllerDown, openWizard } = useApp();
+  const { session, text, library, radio, board, headless, led, navigate, openPairing, controllerDown, openWizard } = useApp();
   const none = React.useMemo(() => ({ radio: createStore<RadioState | null>(null), library: createStore<LibraryState | null>(null) }), []);
   const radioState = useStore<RadioState | null>(radio?.store ?? none.radio);
   const lib = useStore<LibraryState | null>(library?.store ?? none.library)?.snapshot ?? null;
@@ -30,14 +31,9 @@ export function HomePage() {
   const devices = lib?.devices ?? [];
   // Telemetry says whether there is a link; the library says whose.
   const current = linked ? devices.find((d) => d.connected) : undefined;
-  const nameOf = (addr: string) => devices.find((d) => d.addr === addr)?.name || radioSnap?.scan.find((e) => e.addr === addr)?.name || "Headphones";
-
-  let attempt: HeroAttempt | undefined;
-  const running = radioSnap?.attempt;
-  if (radio && running) {
-    const cancellable = running.initiator === "host" && radio.cancelAvailable();
-    attempt = { name: nameOf(running.addr), step: running.step, onCancel: cancellable ? () => void radio.cancelConnect(running.addr) : undefined };
-  }
+  const activity = useRadioActivity(radio, library, text);
+  const running = activity?.kind === "attempt" ? activity.attempt : undefined;
+  const onCancel = radio && running?.initiator === "host" && radio.cancelAvailable() ? () => void radio.cancelConnect(running.addr) : undefined;
   const outcome = canManage ? radioState?.outcome : undefined;
   const failure = outcome?.result === "failed" ? failureText(outcome.reason, outcome.step) : undefined;
 
@@ -49,21 +45,22 @@ export function HomePage() {
         )
     : undefined;
 
-  const settled = linked && !attempt;
+  const settled = linked && !running;
   const ldac = linked && text.codecWord === "LDAC";
 
   return (
     <div className="field" data-testid="home-page">
       <PageHead title="Home" hidden />
       {controllerDown ? <ControllerDownBanner onRepair={() => openWizard("banner")} /> : null}
-      {gates?.dongleOwns && !controllerDown ? (
+      {/* Only while the hero has nothing to say: it names a search or a connect itself. */}
+      {gates?.dongleOwns && !activity && !controllerDown ? (
         <div className="mb-5" data-testid="home-dongle-busy">
           <Alert tone="warn" title="The dongle is in use from its own buttons">
             Connecting and searching from this page wait until that is done.
           </Alert>
         </div>
       ) : null}
-      {failure && radio && !attempt ? (
+      {failure && radio && !running ? (
         <div className="mb-5">
           <Alert
             tone="error"
@@ -85,7 +82,11 @@ export function HomePage() {
         ballistics={session.ballistics}
         clock={session.clock}
         controllerDown={controllerDown}
-        attempt={attempt}
+        activity={activity}
+        onCancel={onCancel}
+        headless={headless}
+        // Only the CYW43 boards suspend the stream to search; the custom board's ESP32 does not.
+        searchPausesSound={board !== "custom"}
         saved={lib ? devices.length : null}
         canManage={canManage}
         onEditSound={() => navigate("sound")}

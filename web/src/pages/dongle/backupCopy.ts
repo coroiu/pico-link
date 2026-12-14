@@ -27,7 +27,7 @@ export const COPY = {
   buttonBootNote: "Hold while plugging in to update or recover firmware.",
   buttonFailed: "The dongle did not accept the change. Try again.",
   sectionTitle: "Backup and restore",
-  gateTitle: "Backup needs newer firmware",
+  gateTitle: "This function needs newer firmware",
   gateBody: "This dongle's firmware can't back up or restore yet. Update its firmware, then reload this page.",
   loading: "Loading the dongle's sound profiles and headphones...",
   backupTitle: "Back up this board",

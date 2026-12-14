@@ -10,7 +10,7 @@ import type { RadioOpOutcome } from "../../session/radio";
 export const DEVICES_COPY = {
   title: "Headphones",
   codecAutomatic: "Automatic",
-  gateTitle: "Headphones needs newer firmware",
+  gateTitle: "This function needs newer firmware",
   gateBody: "This Pico Link's firmware can't pair or switch headphones from this page. Update it, then reload.",
   gateButton: "Install or update firmware",
   loading: "Reading the dongle's headphones...",
