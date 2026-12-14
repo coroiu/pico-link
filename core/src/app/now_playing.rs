@@ -458,6 +458,8 @@ pub struct NowPlaying {
     helper_nonce: Option<u32>,
     host: Option<HostName>,
     last_seen: Option<Instant>,
+    /// `last_seen` of the last helper that left (RAM only).
+    departed_seen: Option<Instant>,
     /// The incoming (newest) track: wire validation and status follow it.
     track: Option<Track>,
     staged: Option<Staged>,
@@ -491,6 +493,7 @@ impl NowPlaying {
             helper_nonce: None,
             host: None,
             last_seen: None,
+            departed_seen: None,
             track: None,
             staged: None,
             play: PlayState::NoSession,
@@ -611,7 +614,7 @@ impl NowPlaying {
     #[allow(clippy::type_complexity)]
     fn drawn(
         &self,
-    ) -> (Option<Track>, Option<ReadyArt>, PlayState, Option<Instant>, Option<Anchor>, Option<u32>, Option<ArtWanted>, Option<HostName>, bool, bool) {
+    ) -> (Option<Track>, Option<ReadyArt>, PlayState, Option<Instant>, Option<Anchor>, Option<u32>, Option<ArtWanted>, Option<HostName>, bool, bool, Option<Instant>) {
         (
             self.shown().copied(),
             self.ready_art(),
@@ -623,6 +626,7 @@ impl NowPlaying {
             self.host,
             self.helper_nonce.is_some(),
             self.last_seen.is_some(),
+            self.departed_seen,
         )
     }
 
@@ -653,6 +657,17 @@ impl NowPlaying {
 
     fn lease_alive(&self, now: Instant) -> bool {
         self.last_seen.is_some_and(|t| now.saturating_duration_since(t) <= HELPER_LEASE)
+    }
+
+    /// The latest SETUP from a helper (one that said HELLO), present or gone;
+    /// `None` if there has been none since boot.
+    #[must_use]
+    pub fn helper_last_seen(&self) -> Option<Instant> {
+        if self.helper_nonce.is_some() {
+            self.last_seen
+        } else {
+            self.departed_seen
+        }
     }
 
     #[must_use]
@@ -788,6 +803,9 @@ impl NowPlaying {
 
     fn drop_helper(&mut self) -> NpAction {
         let a = self.clear_track();
+        if self.helper_nonce.is_some() {
+            self.departed_seen = self.last_seen;
+        }
         self.helper_nonce = None;
         self.host = None;
         self.last_seen = None;

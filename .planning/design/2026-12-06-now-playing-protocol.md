@@ -289,7 +289,8 @@ packet; the failure mode is missing chunks, which the bitmap catches.
   play_state = stopped / no session (track gaps). See decision D2.
 - Immediate clear, no lease wait: CLEAR, USB bus reset (driver reset hook),
   suspend (host asleep), unmount.
-- Settings LAST SEEN: device-side timestamp of the last iface-7 SETUP, RAM only.
+- Settings LAST SEEN: device-side timestamp of the last iface-7 SETUP from a
+  helper that said HELLO, RAM only; kept after it leaves and shown as an age.
   Nothing from this protocol is ever written to flash (privacy; also no
   write-amplification from a 1 Hz source).
 

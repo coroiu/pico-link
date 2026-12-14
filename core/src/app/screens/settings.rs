@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
@@ -854,15 +855,39 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
-/// `(helper host or "None", "now"/"never")`. The model keeps no history, so
-/// LAST SEEN can only say `now` (lease alive) or `never` (no helper).
-fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, &'static str) {
+/// `(helper host or "None", LAST SEEN)`. LAST SEEN is `now` while the lease
+/// is alive, then the age of the last helper's last SETUP.
+fn np_helper_rows(model: &ModelHandle, now: Instant) -> (String, String) {
     let model = model.borrow();
     let helper = &model.now_playing;
     match helper.host_name() {
-        Some(host) if helper.helper_present(now) => (String::from(host), "now"),
-        _ => (String::from("None"), "never"),
+        Some(host) if helper.helper_present(now) => (String::from(host), String::from("now")),
+        _ => {
+            let age = helper.helper_last_seen().map(|t| now.saturating_duration_since(t).as_secs());
+            (String::from("None"), age.map_or_else(|| String::from("never"), age_label))
+        }
     }
+}
+
+/// An age in seconds as one coarse unit, rounded down.
+fn age_label(secs: u64) -> String {
+    match secs {
+        0..=59 => String::from("<1 min ago"),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86_399 => format!("{} hr ago", secs / 3600),
+        86_400..=172_799 => String::from("1 day ago"),
+        _ => format!("{} days ago", secs / 86_400),
+    }
+}
+
+/// Time until [`age_label`] next changes.
+fn age_label_changes_in(secs: u64) -> Duration {
+    let unit = match secs {
+        0..=3599 => 60,
+        3600..=86_399 => 3600,
+        _ => 86_400,
+    };
+    Duration::from_secs(unit - secs % unit)
 }
 
 fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRow> {
@@ -897,8 +922,8 @@ fn next_of<T: Copy + PartialEq>(all: &[T], current: T) -> T {
 pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>, model: &ModelHandle) -> Screen {
     let np = state.borrow().np;
     let (helper, last_seen) = np_helper_rows(model, Instant::from_micros(0));
-    let rows = np_rows(np, &helper, last_seen);
-    let projection_key = np_key(np, &helper, last_seen);
+    let rows = np_rows(np, &helper, &last_seen);
+    let projection_key = np_key(np, &helper, &last_seen);
     let state_for_activate = Rc::clone(state);
     let list = FieldList::new(rows).on_activate_key(move |key| {
         if key == NP_BRIGHT_KEY {
@@ -949,9 +974,9 @@ impl Widget for NowPlayingView {
     fn sync(&mut self, ctx: &RenderCtx) {
         let np = self.state.borrow().np;
         let (helper, last_seen) = np_helper_rows(&self.model, ctx.now());
-        let key = np_key(np, &helper, last_seen);
+        let key = np_key(np, &helper, &last_seen);
         if key != self.projection_key {
-            self.list.set_rows(np_rows(np, &helper, last_seen));
+            self.list.set_rows(np_rows(np, &helper, &last_seen));
             self.projection_key = key;
         }
     }
@@ -981,7 +1006,13 @@ impl Widget for NowPlayingView {
     }
 
     fn redraw_after(&self, ctx: &RenderCtx) -> Option<Duration> {
-        self.list.redraw_after(ctx)
+        let model = self.model.borrow();
+        let helper = &model.now_playing;
+        let age = helper
+            .helper_last_seen()
+            .filter(|_| !helper.helper_present(ctx.now()))
+            .map(|t| age_label_changes_in(ctx.now().saturating_duration_since(t).as_secs()));
+        [self.list.redraw_after(ctx), age].into_iter().flatten().min()
     }
 
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
@@ -1115,6 +1146,48 @@ mod now_playing_page_tests {
         app.mark_dirty();
         let settled: Vec<_> = app.render().pixels().map(|p| p.1).collect();
         assert!(first == settled, "first frame must equal the settled frame");
+    }
+
+    #[test]
+    fn last_seen_ages_after_the_helper_leaves() {
+        let mut app = app_with_helper();
+        let model = |app: &App| app.model_now_playing_for_test();
+        let mut src = model(&app);
+        // A status read after HELLO counts; the lease then runs out.
+        src.touch(Instant::from_micros(10_000_000));
+        let _ = src.tick(Instant::from_micros(14_000_000));
+        // A later read with no HELLO is not a helper.
+        src.touch(Instant::from_micros(60_000_000));
+        assert_eq!(src.helper_last_seen(), Some(Instant::from_micros(10_000_000)));
+        app.sync_now_playing_from(&src);
+        app.tick(14_000_000);
+        open_np_page(&mut app);
+        app.handle_input(vec![NavIntent::Down; 8]); // scroll Last seen into view
+        let _ = app.render();
+        assert!(!app.dirty());
+        app.tick(69_999_999);
+        assert!(!app.dirty(), "the label has not changed yet");
+        app.tick(70_000_000);
+        assert!(app.dirty(), "<1 min ago becomes 1 min ago");
+        assert!(app.render().damage.rects().len() > 0);
+    }
+
+    #[test]
+    fn age_labels_and_their_next_change() {
+        let cases = [
+            (0, "<1 min ago", 60),
+            (59, "<1 min ago", 1),
+            (60, "1 min ago", 60),
+            (3599, "59 min ago", 1),
+            (3600, "1 hr ago", 3600),
+            (86_399, "23 hr ago", 1),
+            (86_400, "1 day ago", 86_400),
+            (172_800, "2 days ago", 86_400),
+        ];
+        for (secs, label, next) in cases {
+            assert_eq!(age_label(secs), label, "{secs}");
+            assert_eq!(age_label_changes_in(secs), Duration::from_secs(next), "{secs}");
+        }
     }
 
     #[test]

@@ -203,6 +203,8 @@ fn generate_bar(out_dir: &Path, w: u32, h: u32) {
 
 const ART666_NAMES: [&str; 2] = ["cover_art_666", "split_art_666"];
 const NAMES: [&str; 5] = ["idle_playing", "idle_paused", "idle_no_title", "idle_muted", "settings_now_playing"];
+/// LAST SEEN after the helper left.
+const LEFT_NAME: &str = "settings_now_playing_left";
 /// Art goldens (bead pico-link-24wp.24). Fixture art is synthetic and
 /// deterministic: never a real cover.
 const ART_NAMES: [&str; 8] =
@@ -268,6 +270,13 @@ fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
     assert_eq!(app.current_screen_title(), "Now playing");
     home_fixtures::save_zoomed_png(&mut app, out_dir, NAMES[4]);
+    // Three minutes after the helper's last SETUP.
+    app.with_now_playing(|np, _| {
+        let _ = np.link_lost();
+    });
+    app.tick(180_000_000);
+    app.handle_input(vec![NavIntent::Down; 8]); // scroll Last seen into view
+    home_fixtures::save_zoomed_png(&mut app, out_dir, LEFT_NAME);
     generate_art(out_dir, w, h);
     generate_art666(out_dir, w, h);
     generate_meter(out_dir, w, h);
@@ -311,7 +320,7 @@ fn committed_idle_view_screenshots_match_a_fresh_render() {
     for (w, h, sub) in home_fixtures::PANELS {
         let fresh_dir = if update { repo_dir.join(sub) } else { tmp_root.join(sub) };
         generate(&fresh_dir, w, h);
-        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).chain(&METER_NAMES).chain(&SPLIT_METER_NAMES).chain(&BAR_NAMES).copied() {
+        for name in NAMES.iter().chain(&ART_NAMES).chain(&ART666_NAMES).chain(&METER_NAMES).chain(&SPLIT_METER_NAMES).chain(&BAR_NAMES).copied().chain([LEFT_NAME]) {
             let committed = std::fs::read(repo_dir.join(sub).join(format!("{name}.png")));
             let fresh = std::fs::read(fresh_dir.join(format!("{name}.png"))).unwrap();
             if committed.ok().as_deref() != Some(fresh.as_slice()) {
