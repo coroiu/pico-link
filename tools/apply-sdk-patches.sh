@@ -761,7 +761,7 @@ else:
 # Backport of upstream BTstack be7469f189, f1a2ef6a50 and 76a5b563c3. When we
 # page a headset while it pages us, both use one hci_connection_t; stock code
 # frees it on the Connection Exists completion of our page, and the incoming
-# link then completes into nothing. 11 is taken by an unmerged branch.
+# link then completes into nothing.
 # The two globals are weak so that a build without firmware/src/bt.c's
 # definitions (an older branch against this shared SDK) still links.
 f12 = sdk / "lib/btstack/src/hci.c"
@@ -839,4 +839,42 @@ else:
         src12 = src12.replace(stock, patched, 1)
     f12.write_text(src12)
     print(f"APPLIED: 12-btstack-hci-connection-collision -> {f12}")
+# --- 11: audio_device.c accepts a UAC1 function (bead pico-link-tn0q) --------
+# TinyUSB 0.18.0's audio class driver is UAC2-only: audiod_open() rejects any
+# AC interface whose bInterfaceProtocol is not 0x20, and three lookups read the
+# class-specific AC header's wTotalLength at the UAC2 offset (6). UAC1 has no
+# bCategory byte, so its wTotalLength sits at offset 5. For a UAC2 descriptor
+# (bcdADC 0x0200) the patched code reads exactly what stock does, so this is
+# applied unconditionally. Upstream UAC1 support is TinyUSB 0.20.0 (PR #3270);
+# upgrading replaces this patch.
+f11 = sdk / "lib/tinyusb/src/class/audio/audio_device.c"
+src11 = f11.read_text()
+MARK11 = "pl_ac_total_len"
+STOCK11_PROTO = """  // Verify version is correct - this check can be omitted
+  TU_VERIFY(itf_desc->bInterfaceProtocol == AUDIO_INT_PROTOCOL_CODE_V2);"""
+PATCHED11_PROTO = """  // Verify version is correct - this check can be omitted
+  // pico-link (bead pico-link-tn0q), patch 11: also accept UAC1 (protocol 0).
+  TU_VERIFY(itf_desc->bInterfaceProtocol == AUDIO_INT_PROTOCOL_CODE_V2 ||
+            itf_desc->bInterfaceProtocol == 0x00);"""
+STOCK11_DECL = "static bool audiod_get_interface(uint8_t rhport, tusb_control_request_t const *p_request);\n"
+PATCHED11_DECL = """// pico-link (bead pico-link-tn0q), patch 11: wTotalLength of a class-specific
+// AC header. UAC2 (bcdADC >= 0x0200) has bCategory before it (offset 6), UAC1
+// does not (offset 5).
+static inline uint16_t pl_ac_total_len(uint8_t const *cs_ac) {
+  return tu_unaligned_read16(cs_ac + (tu_unaligned_read16(cs_ac + 3) < 0x0200 ? 5 : 6));
+}
+
+""" + STOCK11_DECL
+STOCK11_LEN = "((audio_desc_cs_ac_interface_t const *) p_desc)->wTotalLength"
+if MARK11 in src11:
+    print("ok: 11-tinyusb-audio-uac1-header already applied")
+elif (src11.count(STOCK11_PROTO) == 1 and src11.count(STOCK11_DECL) == 1
+      and src11.count(STOCK11_LEN) == 3):
+    src11 = src11.replace(STOCK11_PROTO, PATCHED11_PROTO, 1)
+    src11 = src11.replace(STOCK11_DECL, PATCHED11_DECL, 1)
+    src11 = src11.replace(STOCK11_LEN, "pl_ac_total_len(p_desc)")
+    f11.write_text(src11)
+    print(f"APPLIED: 11-tinyusb-audio-uac1-header -> {f11}")
+else:
+    sys.exit("FAIL: audio_device.c matches neither the stock nor the patched form (11).")
 PY
