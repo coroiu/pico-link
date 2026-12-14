@@ -384,6 +384,43 @@ describe("UpdateController, chip package", () => {
     expect(touched(fake)).toBe(false);
   });
 
+  it("a later board pick overrides an earlier chip pick", async () => {
+    const first = new FakePicoboot();
+    first.numGpios = 30;
+    first.installBoardName(PIMORONI);
+    const blank = new FakePicoboot();
+    let current = first;
+    const env: UpdateEnv = {
+      runningDevice: () => dev,
+      requestBootsel: async () => {},
+      chooseRunning: async () => dev,
+      findBootrom: async () => dev,
+      chooseBootrom: async () => dev,
+      openPicoboot: async () => current,
+    };
+    const c = new UpdateController(env, { bootromPollMs: 1, bootromPollTries: 3, fetchFn: await fakeRelease(release()) });
+    await c.refreshLatest();
+    await c.start(true);
+    expect(c.state.getSnapshot()).toEqual(PICO2_ON_PIM);
+    current = blank;
+    await c.chooseChip("pico2_w");
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "needConfirm" });
+    await c.confirmAndInstall("pimoroni_plus2w");
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w" });
+    expect(written(blank)).toBe(4096);
+  });
+
+  it("a file naming no board, said to be for the Pico 2 W, can be installed over the Pimoroni build", async () => {
+    const { c, fake } = await on(PIMORONI, 30);
+    c.loadFile("x.uf2", patternUf2(4096));
+    await c.start();
+    await c.confirmAndInstall("pico2_w");
+    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, keep: null });
+    expect(touched(fake)).toBe(false);
+    await c.chooseChip("pico2_w");
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w" });
+  });
+
   it.each([null, 0])("an unreadable chip (%s) behaves as before", async (gpios) => {
     const { c, fake } = await on(PIMORONI, gpios);
     await c.start(true);

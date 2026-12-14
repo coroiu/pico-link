@@ -281,6 +281,8 @@ export class UpdateController {
   /** Click handler for "Install anyway" after `needConfirm`. */
   async confirmAndInstall(board: BoardId): Promise<void> {
     this.chosen = board;
+    // This answer is newer than any chip pick, which must not override it.
+    this.chipChoice = null;
     await this.continueInBootsel();
   }
 
@@ -363,8 +365,9 @@ export class UpdateController {
   }
 
   private chipPrompt(held: Held, e: ChipMismatchError): UpdateState {
-    // Only offer what can really be written: the release's images, or the one board the chosen file names.
-    const have = held.source === "latest" ? (Object.keys(held.images) as BoardId[]) : held.imageBoard ? [held.imageBoard] : [];
+    // Only offer what can really be written: the release's images, or the board the chosen file is for (the one it
+    // names, else the one the user said).
+    const have = held.source === "latest" ? (Object.keys(held.images) as BoardId[]) : [e.board];
     return {
       kind: "needChip",
       chip: e.chip,
