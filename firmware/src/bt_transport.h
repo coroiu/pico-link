@@ -8,13 +8,25 @@
 
 #include <stdbool.h>
 
-// Very early in main(), before USB/UI init. CYW43: no-op. ESP32: will reset the
-// controller and stamp the time so init can overlap its boot with other work.
+// Very early in main(), before USB/UI init. CYW43: drives WL_REG_ON low and
+// stamps the time. ESP32: resets the controller and stamps the time so init can
+// overlap its boot with other work.
 void pl_bt_transport_early(void);
 
 // Bring the controller and BTstack's run loop up (everything before pl_bt_init).
 // Returns false on failure; the caller halts. Logs its own progress.
 bool pl_bt_transport_init(void);
+
+// Kill the radio/controller so it drops its link at once: CYW43 drives
+// WL_REG_ON low, ESP32 asserts EN. SIO register writes only, so it is safe in
+// a fault handler or with interrupts off. A no-op (CYW43) until
+// pl_bt_transport_early has claimed the pin. The controller is unusable
+// afterwards: call only on the way into a reset (bead pico-link-g40i.5).
+void pl_bt_transport_radio_kill(void);
+
+// Log what the boot found/did with the radio power pin (V3 instrument). No-op
+// on ESP32.
+void pl_bt_transport_log_boot_state(void);
 
 // Called by bt.c each time HCI reaches HCI_STATE_WORKING (on the BTstack run
 // loop). CYW43: applies the SCO buffer-pool fix (pico-sdk #1461) -- the patch

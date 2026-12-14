@@ -33,6 +33,7 @@
 #include "bt_transport.h"
 #include "board.h"
 #include "bt_ctrl_watch_logic.h"
+#include "bt_orphan_logic.h"
 #if PL_BOARD_HAS_VOICE
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
@@ -956,6 +957,25 @@ static void pl_bt_disconnect_all_open_acl(void) {
     }
 }
 
+// --- Reboot teardown (bead pico-link-g40i.5, see reboot.h) ---
+
+static bool s_rebooting; // run-loop context only
+static volatile int s_reboot_links_left = -1;
+static volatile int s_reboot_links_dropped;
+
+static int pl_bt_count_acl(void) {
+    int n = 0;
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type == BD_ADDR_TYPE_ACL) {
+            n++;
+        }
+    }
+    return n;
+}
+
 // Sets connectable = !any_acl_up() && switch.state == NONE, discoverable =
 // always off. Idempotent (gap_connectable_control/gap_discoverable_control
 // no-op on an unchanged value, hci.c:5824) -- safe to call redundantly from
@@ -1065,6 +1085,9 @@ static bool pl_bt_other_acl_exists(const bd_addr_t addr) {
 #endif
 
 static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
+    if (s_rebooting) {
+        return 0; // the headset re-paging the link we just dropped
+    }
     uint8_t codec_id, ldac_quality;
     bool known_to_persist = pl_persist_get_device_settings(addr, &codec_id, &ldac_quality);
 
@@ -1164,6 +1187,87 @@ static void pl_bt_hw_error_ignored(uint8_t code) {
     }
 }
 #endif
+
+// --- HCI connection collision and orphan ACLs (bead pico-link-g40i.5) ---
+//
+// Read by SDK patch 12's hunk in hci.c (weak there, so these win). The patch
+// ignores the Page Timeout / Connection Exists completion of our own page when
+// the peer's incoming request has taken over the same hci_connection_t.
+#ifdef PL_DEBUG_COLLPATCH_OFF
+volatile bool pl_hci_collision_patch_enabled = false; // A/B: orphan recovery alone
+#else
+volatile bool pl_hci_collision_patch_enabled = true;
+#endif
+volatile uint32_t pl_hci_collision_ignored;
+
+// Whatever still leaves the controller with a link the host does not know is
+// disconnected here (bt_orphan_logic.h). All run-loop context.
+static pl_orphan_t s_orphan;
+static btstack_timer_source_t s_orphan_timer;
+static uint32_t s_orphan_acl;
+static uint32_t s_orphan_cleared;
+static uint32_t s_local_acl_exists;
+
+uint32_t pl_bt_orphan_acl_count(void) {
+    return s_orphan_acl;
+}
+
+uint32_t pl_bt_orphan_cleared_count(void) {
+    return s_orphan_cleared;
+}
+
+uint32_t pl_bt_local_acl_exists_count(void) {
+    return s_local_acl_exists;
+}
+
+static void pl_bt_orphan_send(void);
+
+static void pl_bt_orphan_timer_handler(btstack_timer_source_t *ts) {
+    (void)ts;
+    pl_bt_orphan_send();
+}
+
+// gap_disconnect cannot be used: it rejects a handle the host does not know.
+// hci_send_cmd passes HCI_Disconnect straight to the controller.
+static void pl_bt_orphan_send(void) {
+    btstack_run_loop_remove_timer(&s_orphan_timer); // no-op if not armed
+    switch (pl_orphan_step(&s_orphan, hci_can_send_command_packet_now())) {
+        case PL_ORPHAN_SEND:
+            s_orphan.tries = 0;
+            hci_send_cmd(&hci_disconnect, s_orphan.handle, ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION);
+            break;
+        case PL_ORPHAN_WAIT:
+            btstack_run_loop_set_timer_handler(&s_orphan_timer, pl_bt_orphan_timer_handler);
+            btstack_run_loop_set_timer(&s_orphan_timer, PL_ORPHAN_RETRY_MS);
+            btstack_run_loop_add_timer(&s_orphan_timer);
+            break;
+        case PL_ORPHAN_GIVE_UP:
+            pl_log("bt: orphan handle=0x%04x -- cannot send disconnect, giving up\r\n", s_orphan.handle);
+            s_orphan.tries = 0;
+            break;
+        case PL_ORPHAN_IDLE:
+            break;
+    }
+}
+
+static bool pl_bt_has_acl_struct(void) {
+    return pl_bt_count_acl() != 0;
+}
+
+// Our own controller refused Create_Connection with 0x0b: it holds an ACL.
+static void pl_bt_on_local_acl_exists(void) {
+    if (pl_bt_has_acl_struct()) {
+        return; // a link the host knows about
+    }
+    s_local_acl_exists++;
+    if (s_orphan.pending) {
+        pl_log("bt: resending disconnect for orphan handle=0x%04x\r\n", s_orphan.handle);
+        s_orphan.tries = 0;
+        pl_bt_orphan_send();
+    } else {
+        pl_log("bt: controller holds an ACL of unknown handle\r\n");
+    }
+}
 
 static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
@@ -1317,7 +1421,9 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             bd_addr_t addr;
             reverse_bd_addr(&packet[5], addr);
             uint16_t handle = little_endian_read_16(packet, 3);
-            if (status == ERROR_CODE_SUCCESS && packet[11] == 1u) {
+            // hci.c has already processed the event, so the lookup is current.
+            pl_conn_kind_t kind = pl_conn_classify(status, packet[11], hci_connection_for_handle(handle) != NULL);
+            if (kind == PL_CONN_UP && packet[11] == 1u) {
                 // A new ACL starts at the default until told otherwise.
                 s_supervision_slots = HCI_LINK_SUPERVISION_TIMEOUT_DEFAULT;
             }
@@ -1329,12 +1435,34 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             // Bead pico-link-oevr, Q4: a failed CONNECTION_COMPLETE
             // (status != 0, e.g. 0x0b ACL_CONNECTION_ALREADY_EXISTS) must
             // not turn scan off -- no ACL actually came up.
-            if (status == 0) {
+            if (kind == PL_CONN_ORPHAN) {
+                // Not a link to anyone above HCI: drop it and tell no one.
+                s_orphan_acl++;
+                pl_log("bt: ORPHAN ACL handle=0x%04x -- disconnecting\r\n", handle);
+                pl_orphan_found(&s_orphan, handle, btstack_run_loop_get_time_ms());
+                pl_bt_orphan_send();
+            } else if (kind == PL_CONN_UP) {
+                pl_orphan_handle_reused(&s_orphan, handle);
                 pl_bt_update_scan_mode();
                 pl_bt_push_remote_link_up(addr);
+                if (packet[11] == 1u) {
+                    pl_a2dp_on_acl_up(addr);
+                }
             }
             break;
         }
+
+        // Bead pico-link-g40i.5 V0: a 0x0b from our own controller arrives
+        // here (Command Status), one from the peer as Connection Complete.
+        case HCI_EVENT_COMMAND_STATUS:
+            if (hci_event_command_status_get_command_opcode(packet) == hci_create_connection.opcode &&
+                hci_event_command_status_get_status(packet) != 0) {
+                pl_log("BT: Create_Connection command status=0x%02x\r\n", hci_event_command_status_get_status(packet));
+                if (hci_event_command_status_get_status(packet) == ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS) {
+                    pl_bt_on_local_acl_exists();
+                }
+            }
+            break;
 
         // Authentication of the peer is starting, with a stored key or a new
         // pairing. Plain HCI events, so the same on CYW43 and on the ESP32
@@ -1363,6 +1491,12 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                 "BT: HCI_EVENT_DISCONNECTION_COMPLETE status=0x%02x handle=0x%04x reason=0x%02x\r\n", status, handle,
                 reason
             );
+            uint32_t orphan_ms;
+            if (pl_orphan_disconnected(&s_orphan, status, handle, btstack_run_loop_get_time_ms(), &orphan_ms)) {
+                s_orphan_cleared++;
+                btstack_run_loop_remove_timer(&s_orphan_timer);
+                pl_log("bt: orphan cleared in %lu ms\r\n", (unsigned long)orphan_ms);
+            }
             pl_bt_update_scan_mode();
             break;
         }
@@ -1641,6 +1775,61 @@ static void pl_bt_switch_begin_wait(void) {
     pl_bt_disconnect_all_open_acl();
 }
 
+static btstack_timer_source_t s_reboot_poll_timer;
+static btstack_context_callback_registration_t s_reboot_callback;
+
+static void pl_bt_reboot_poll(btstack_timer_source_t *ts) {
+    s_reboot_links_left = pl_bt_count_acl();
+    btstack_run_loop_set_timer(ts, 10);
+    btstack_run_loop_add_timer(ts);
+}
+
+static void pl_bt_reboot_on_run_loop(void *context) {
+    (void)context;
+    s_rebooting = true;
+    // Cancels the attempt in flight and its timers (the 0x0b retry included);
+    // nothing may page again between the disconnect and the reset.
+    pl_a2dp_prepare_switch();
+    s_switch_has_target = false;
+    s_switch_state = PL_BT_SWITCH_NONE;
+    s_reboot_links_dropped = pl_bt_count_acl();
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type != BD_ADDR_TYPE_ACL) {
+            continue;
+        }
+        if (connection->state == SENT_CREATE_CONNECTION) {
+            if (hci_can_send_command_packet_now()) {
+                hci_send_cmd(&hci_create_connection_cancel, connection->address);
+            }
+        } else if (connection->con_handle != HCI_CON_HANDLE_INVALID) {
+            uint8_t status = gap_disconnect(connection->con_handle);
+            pl_log("BT: reboot gap_disconnect handle=0x%04x status=0x%02x\r\n", connection->con_handle, status);
+        }
+    }
+    btstack_run_loop_set_timer_handler(&s_reboot_poll_timer, pl_bt_reboot_poll);
+    pl_bt_reboot_poll(&s_reboot_poll_timer);
+}
+
+void pl_bt_reboot_disconnect(void) {
+#ifdef PL_DIAG_SKIP_BT
+    s_reboot_links_left = 0; // no BTstack in this build
+#else
+    s_reboot_callback.callback = pl_bt_reboot_on_run_loop;
+    btstack_run_loop_execute_on_main_thread(&s_reboot_callback);
+#endif
+}
+
+int pl_bt_reboot_links_left(void) {
+    return s_reboot_links_left;
+}
+
+int pl_bt_reboot_links_dropped(void) {
+    return s_reboot_links_dropped;
+}
+
 // Breaks whatever is up and pages `addr` once the radio is idle. A second
 // call while still waiting overwrites the target: last press wins.
 static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
@@ -1666,6 +1855,9 @@ static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
 // Bead pico-link-drqr: the last choice wins. "Occupied" includes an attempt
 // still in flight, which is preempted unless it already targets `addr`.
 static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
+    if (s_rebooting) {
+        return;
+    }
     if (s_scan_deferred) {
         s_scan_deferred = false;
         pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
@@ -2004,6 +2196,12 @@ static void pl_bt_wdt_heartbeat_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_WDT_BTSTACK_HEARTBEAT_MS);
     btstack_run_loop_add_timer(ts);
     pl_wdt_kick(PL_WDT_BTSTACK);
+    // Logged on the edge: the periodic "bt:" line can be lost in a backlog.
+    static uint32_t s_collisions_logged;
+    if (pl_hci_collision_ignored != s_collisions_logged) {
+        s_collisions_logged = pl_hci_collision_ignored;
+        pl_log("bt: HCI connection collision ignored (n=%lu)\r\n", (unsigned long)s_collisions_logged);
+    }
     pl_bt_pending_service();
     // Bead pico-link-chc3, design C4: services any cancel armed this tick
     // (or an earlier one) by pl_bt_pending_service above -- same "no BTstack

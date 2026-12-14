@@ -2,15 +2,59 @@
 // and the CYW43 HCI transport. Moved verbatim out of main.c (pico-link-6r79.1).
 #include "bt_transport.h"
 
+#include "hardware/gpio.h"
+#include "hardware/structs/io_bank0.h"
+#include "hardware/structs/pads_bank0.h"
+#include "hardware/structs/sio.h"
 #include "pico/cyw43_arch.h"
 #include "pico/time.h"
 
 #include "board.h"
 #include "usb_pump.h"
 
-void pl_bt_transport_early(void) {}
+// Bead pico-link-g40i.5 (.planning/design/2026-12-14-stale-link-after-reboot.md):
+// no reset drops the radio by itself, and the pico port's cyw43_hal_pin_* never
+// set FUNCSEL, so without this WL_REG_ON first moves 1-2 s into boot.
+#define PL_WL_REG_ON_PIN CYW43_DEFAULT_PIN_WL_REG_ON
+#define PL_CYW43_OFF_MIN_MS 100u
+
+static uint64_t s_reg_on_low_at_us;
+static uint32_t s_reg_on_off_ms;
+// The pad as reset left it, read before gpio_init (V3: did ISO latch it high?).
+static uint32_t s_boot_pad, s_boot_ctrl, s_boot_level;
+
+void pl_bt_transport_early(void) {
+    s_boot_pad = pads_bank0_hw->io[PL_WL_REG_ON_PIN];
+    s_boot_ctrl = io_bank0_hw->io[PL_WL_REG_ON_PIN].ctrl;
+    // The reset value has the input disabled, so the level has to be read by
+    // enabling it and un-isolating; no function is selected, so nothing drives,
+    // and the pin's capacitance holds the level for these few cycles.
+    hw_set_bits(&pads_bank0_hw->io[PL_WL_REG_ON_PIN], PADS_BANK0_GPIO0_IE_BITS);
+    hw_clear_bits(&pads_bank0_hw->io[PL_WL_REG_ON_PIN], PADS_BANK0_GPIO0_ISO_BITS);
+    busy_wait_at_least_cycles(8);
+    s_boot_level = (sio_hw->gpio_in >> PL_WL_REG_ON_PIN) & 1u;
+    gpio_init(PL_WL_REG_ON_PIN); // input, output latch 0, SIO; clears ISO
+    gpio_set_dir(PL_WL_REG_ON_PIN, GPIO_OUT);
+    s_reg_on_low_at_us = time_us_64();
+}
+
+void pl_bt_transport_radio_kill(void) {
+    // Output latch only: the pin is SIO-driven once early() has run.
+    sio_hw->gpio_clr = 1u << PL_WL_REG_ON_PIN;
+}
+
+void pl_bt_transport_log_boot_state(void) {
+    pl_log("BT: WL_REG_ON held low %lu ms before cyw43_arch_init; at reset pad=0x%08lx (ISO=%lu) "
+           "funcsel=%lu level=%lu\r\n",
+           (unsigned long)s_reg_on_off_ms, (unsigned long)s_boot_pad,
+           (unsigned long)((s_boot_pad & PADS_BANK0_GPIO0_ISO_BITS) != 0),
+           (unsigned long)(s_boot_ctrl & IO_BANK0_GPIO0_CTRL_FUNCSEL_BITS), (unsigned long)s_boot_level);
+}
 
 bool pl_bt_transport_init(void) {
+    busy_wait_until(from_us_since_boot(s_reg_on_low_at_us + PL_CYW43_OFF_MIN_MS * 1000u));
+    s_reg_on_off_ms = (uint32_t)((time_us_64() - s_reg_on_low_at_us) / 1000u);
+    pl_bt_transport_log_boot_state();
     if (cyw43_arch_init()) {
         pl_log("cyw43_arch_init FAILED -- halting\r\n");
         return false;

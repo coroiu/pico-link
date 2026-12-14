@@ -401,3 +401,25 @@ next step runs from the event loop. Enforced by CMake (marker
 `pl_hfp_ag_run_active`).
 
 Bead: pico-link-f8f8.
+
+## 12-btstack-hci-connection-collision.patch
+
+`lib/btstack/src/hci.c`. Backport of upstream BTstack be7469f189 (2025-01-22),
+f1a2ef6a50 (2025-10-24) and 76a5b563c3 (2025-10-27), which postdate the SDK's
+snapshot. Number 11 is taken by an unmerged branch.
+
+When we page a headset while it pages us, both use one `hci_connection_t`. The
+controller fails our page with 0x0b, stock code frees the struct, and the
+incoming link then completes OK into nothing. The controller keeps that link, so
+every later connect fails with 0x0b until the radio is reset (stock Pico 2 W,
+bead pico-link-g40i.5). The patch ignores Page Timeout and Connection Exists
+while the struct is accepting an incoming request, and marks an accepted link as
+slave.
+
+`pl_hci_collision_ignored` counts the event; `pl_hci_collision_patch_enabled`
+is cleared only by a `PL_DEBUG_COLLPATCH_OFF` build. Both are weak in `hci.c` and
+defined in `firmware/src/bt.c`. Enforced by CMake.
+
+Drop this patch when the SDK carries BTstack 1.8 or later.
+
+Bead: pico-link-g40i.5.

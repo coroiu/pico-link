@@ -50,9 +50,9 @@ pl_esp_boot_t pl_esp_updater_boot_decision(void);
 // reset hook.
 void pl_esp_updater_on_bus_gone(void);
 
-// Thread context. Sets the flag and reboots via the watchdog ~100 ms out; spins
-// until it fires, so never returns.
-void pl_esp_updater_request_entry(void) __attribute__((noreturn));
+// Thread context. Sets the flag and requests a reboot (reboot.h): the reset
+// follows within about 0.5 s, from the superloop.
+void pl_esp_updater_request_entry(void);
 
 // True once pl_esp_updater_main() has started: selects the updater USB
 // descriptors in usb_descriptors.c.

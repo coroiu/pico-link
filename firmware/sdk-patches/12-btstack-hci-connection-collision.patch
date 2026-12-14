@@ -1,0 +1,50 @@
+--- a/lib/btstack/src/hci.c	2026-12-14 18:18:26
++++ b/lib/btstack/src/hci.c	2026-12-14 18:18:26
+@@ -3641,6 +3641,11 @@
+ }
+ 
+ #endif
++
++// pico-link (bead pico-link-g40i.5): see firmware/sdk-patches/README.md
++// (patch 12). Overridden by firmware/src/bt.c.
++__attribute__((weak)) volatile uint32_t pl_hci_collision_ignored;
++__attribute__((weak)) volatile bool pl_hci_collision_patch_enabled = true;
+ 
+ static void event_handler(uint8_t *packet, uint16_t size){
+ 
+@@ -3843,9 +3848,25 @@
+             if (conn) {
+                 switch (conn->state){
+                     // expected states
+-                    case ACCEPTED_CONNECTION_REQUEST:
+                     case SENT_CREATE_CONNECTION:
+                         break;
++                    // pico-link patch 12: Page Timeout or Connection Exists
++                    // after an incoming connection request is a connection
++                    // collision => ignore event.
++                    case RECEIVED_CONNECTION_REQUEST:
++                    case ACCEPTED_CONNECTION_REQUEST:
++                        switch (packet[2]) {
++                            case ERROR_CODE_PAGE_TIMEOUT:
++                            case ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS:
++                                if (pl_hci_collision_patch_enabled) {
++                                    pl_hci_collision_ignored++;
++                                    return;
++                                }
++                                break;
++                            default:
++                                break;
++                        }
++                        break;
+                     // unexpected state -> ignore
+                     default:
+                         // don't forward event to app
+@@ -7295,6 +7316,8 @@
+                 if (connection->address_type == BD_ADDR_TYPE_ACL){
+                     log_info("sending hci_accept_connection_request");
+                     connection->state = ACCEPTED_CONNECTION_REQUEST;
++                    // pico-link patch 12: a collided struct still says master
++                    connection->role = HCI_ROLE_SLAVE;
+                     hci_send_cmd(&hci_accept_connection_request, connection->address, hci_stack->master_slave_policy);
+                     return true;
+                 }

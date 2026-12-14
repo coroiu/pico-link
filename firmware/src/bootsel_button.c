@@ -53,6 +53,7 @@ static struct {
     uint32_t irqoff_max_us;
     uint32_t xip_off_max_us;
     uint32_t start_max_us;
+    uint32_t park_max_us;
     uint32_t hist[PL_BOOTSEL_HIST_BUCKETS];
     bool was_pressed;
 } s_stats;
@@ -114,6 +115,10 @@ void pl_bootsel_button_service(struct PlUi *ui, uint64_t now_us) {
     if (start_us > s_stats.start_max_us) {
         s_stats.start_max_us = start_us;
     }
+    const uint32_t park_us = pl_xip_off_last_park_us();
+    if (park_us > s_stats.park_max_us) {
+        s_stats.park_max_us = park_us;
+    }
     s_stats.hist[irqoff_us < PL_BOOTSEL_HIST_BUCKETS ? irqoff_us : PL_BOOTSEL_HIST_BUCKETS - 1u]++;
 #endif
 
@@ -161,8 +166,8 @@ void pl_bootsel_button_log_stats(void) {
            (unsigned long)((time_us_64() - s_stats.since_us) / 1000u), (unsigned long)s_stats.samples,
            (unsigned long)s_stats.presses, (unsigned long)(pl_xip_off_timeout_count() - s_stats.timeouts_at_reset),
            (unsigned long)(pl_xip_off_count() - s_stats.probes_at_reset));
-    pl_log("btn: irqoff_max_us=%lu irqoff_p99_us=%lu xipoff_max_us=%lu start_max_us=%lu\r\n",
+    pl_log("btn: irqoff_max_us=%lu irqoff_p99_us=%lu xipoff_max_us=%lu start_max_us=%lu park_max_us=%lu\r\n",
            (unsigned long)s_stats.irqoff_max_us, (unsigned long)p99_us, (unsigned long)s_stats.xip_off_max_us,
-           (unsigned long)s_stats.start_max_us);
+           (unsigned long)s_stats.start_max_us, (unsigned long)s_stats.park_max_us);
 }
 #endif
