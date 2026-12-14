@@ -153,6 +153,14 @@ python3 tools/usb-console/cdc_sender.py --connect AABBCCDDEEFF
 python3 tools/usb-console/cdc_sender.py --bootsel
 ```
 
+**It checks that something is listening** (pico-link-007). A release build
+takes the bytes and ignores them, so the sender first asks `VOL GET` and waits
+for an answer. With none it warns (release build if the board is printing;
+dead console TX or stopped firmware if it is silent), sends anyway and exits 3.
+For `BOOTSEL`/`REBOOT` success means the board left the bus. `--no-confirm`
+skips both checks. The warning cannot prove the cause; it only says that
+nothing confirmed the commands.
+
 **`--bootsel`: unattended flashing, with a real limit.** It sends the
 `BOOTSEL` protocol line; the firmware disconnects any Bluetooth link first and
 then drops into the `RP2350` mass-storage bootloader, up to about 0.6 s later,
@@ -182,6 +190,9 @@ whole run, and writes the given raw lines after `--send-after` seconds.
 python3 tools/usb-console/cdc_rw.py --duration 8 "PSRAM TEST" "UI DUMP"
 python3 tools/usb-console/cdc_rw.py --duration 5      # read only
 ```
+
+A hard wall (`--max-seconds`, default `--duration` + 10) exits 75 if a USB call
+hangs, so the tool cannot keep holding the interface.
 
 Same one-tool-on-the-bus rule as the others. The firmware also logs
 `INPUT n=.. up=.. down=.. ...` lines (one per superloop drain, not per detent)
