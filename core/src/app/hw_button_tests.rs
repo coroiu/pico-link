@@ -354,6 +354,33 @@ fn pair_new_below_the_floor_rejects_and_keeps_the_link() {
 }
 
 #[test]
+fn pair_new_ends_the_search_early_once_there_is_a_candidate() {
+    let mut rig = Rig::with_paired(&[A]);
+    rig.connected(A);
+    rig.start_pairing();
+    rig.discover(NEW, -50, HEADPHONES);
+    rig.hold(false, 8_000);
+    assert_eq!(rig.commands(), vec![], "neighbours still have time to answer");
+    rig.hold(false, 2_500);
+    assert_eq!(rig.commands(), vec![Command::CancelScan]);
+    rig.hold(false, 1_000);
+    assert_eq!(rig.commands(), vec![], "asked once");
+    rig.scanning(false);
+    Rig::connect_seq(&rig.commands(), NEW);
+}
+
+#[test]
+fn pair_new_keeps_searching_while_there_is_no_candidate() {
+    let mut rig = Rig::with_paired(&[A]);
+    rig.connected(A);
+    rig.start_pairing();
+    rig.discover(NEW, -71, HEADPHONES);
+    rig.hold(false, 28_000);
+    assert_eq!(rig.commands(), vec![]);
+    assert_eq!(rig.app.led_base(), LedBase::Pairing);
+}
+
+#[test]
 fn the_floor_itself_is_accepted() {
     let devices = [DeviceEntry { addr: NEW, name: String::new(), rssi: -70, class_of_device: HEADPHONES }];
     assert!(crate::app::radio_actions::pick_new_headphones(&devices, None).is_some());
@@ -424,7 +451,7 @@ fn a_scan_that_never_runs_times_out() {
     rig.long();
     rig.commands();
     rig.cue();
-    rig.hold(false, 21_000);
+    rig.hold(false, 41_000);
     assert_eq!(rig.commands(), vec![Command::CancelScan]);
     assert_eq!(rig.cue(), Some(LedCue::Reject));
     assert_eq!(rig.app.led_base(), LedBase::Status);

@@ -223,7 +223,7 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
             </li>
             <li>
               <b>Search</b>
-              <span>Takes about 10 seconds.{connected ? " Sound to your current headphones pauses while it searches." : ""}</span>
+              <span>Searches for up to 30 seconds.{connected ? " Sound to your current headphones pauses while it searches." : ""}</span>
             </li>
           </ol>
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -249,7 +249,7 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
         <div key="found">
           <Heading>{view === "scan" ? "Searching..." : "Which ones are yours?"}</Heading>
           <p className="field-body mt-2 mb-4" role="status" data-testid="pair-searching">
-            {view === "scan" ? `Found so far: ${results.length}. You can pick as soon as yours shows up. This page may pause for about 10 seconds.` : `${results.length} found, strongest signal first.`}
+            {view === "scan" ? `Found so far: ${results.length}. You can pick as soon as yours shows up. This page may pause for up to 30 seconds.` : `${results.length} found, strongest signal first.`}
           </p>
           {view === "scan" ? <div className="pl-searchbar" aria-hidden="true" /> : null}
           {results.length > 0 ? found : <p className="field-card field-body py-7 text-center">Listening for headphones in pairing mode...</p>}

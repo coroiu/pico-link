@@ -66,7 +66,7 @@ export interface RadioControllerOptions {
   opStatusTimeoutMs?: number;
   /** Injectable for tests; defaults to `performance.now`. */
   now?: () => number;
-  /** How long the dongle may stall requests (it does while searching) before that counts as an error. Default 15000ms. */
+  /** How long the dongle may stall requests (it does while searching) before that counts as an error. Default 40000ms: one search lasts about 30s. */
   stallToleranceMs?: number;
 }
 
@@ -101,7 +101,7 @@ export class RadioController {
       opStatusPollMs: options.opStatusPollMs ?? 15,
       opStatusTimeoutMs: options.opStatusTimeoutMs ?? 3_000,
       now: options.now ?? (() => performance.now()),
-      stallToleranceMs: options.stallToleranceMs ?? 15_000,
+      stallToleranceMs: options.stallToleranceMs ?? 40_000,
     };
   }
 

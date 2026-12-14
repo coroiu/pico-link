@@ -34,6 +34,7 @@
 #include "board.h"
 #include "bt_ctrl_watch_logic.h"
 #include "bt_orphan_logic.h"
+#include "bt_scan_gate.h"
 #if PL_BOARD_HAS_VOICE
 #include "hfp_audio.h"
 #include "hfp_audio_logic.h"
@@ -47,10 +48,12 @@
 #include "voice_ui.h"
 #include "watchdog_sup.h"
 
-// One inquiry scan runs for INQUIRY_DURATION_UNITS * 1.28s -- 8 units is
-// BTstack's own gap_inquiry.c example's INQUIRY_INTERVAL, long enough for
-// nearby headphones in pairing mode to be found in one pass.
-#define PL_INQUIRY_DURATION_UNITS 8
+// One inquiry runs for INQUIRY_DURATION_UNITS * 1.28s (29.4s): the search
+// window the user has to get headphones into pairing mode. A pick or a cancel
+// ends it early.
+#define PL_INQUIRY_DURATION_UNITS 23
+// An inquiry still running this long after its start lost its completion.
+#define PL_INQUIRY_MAX_US (35ull * 1000ull * 1000ull)
 
 // Bead pico-link-ufh: the BTstack heartbeat's period. A dedicated timer,
 // not a reuse of a2dp.c's media timer -- that one only exists while a
@@ -122,7 +125,7 @@ static btstack_timer_source_t s_wdt_heartbeat_timer;
 // head == tail -- the same head/tail discipline as input.c). Sized for a
 // full inquiry burst, not just a single result: GAP_EVENT_INQUIRY_RESULT
 // can report the same or additional devices repeatedly over the whole
-// ~10s inquiry window (PL_INQUIRY_DURATION_UNITS above), and the superloop
+// ~30s inquiry window (PL_INQUIRY_DURATION_UNITS above), and the superloop
 // only drains once per frame -- if a render+blit stalls the loop (SPI blit
 // time, see pico-link-14l), several results can pile up before the next
 // drain. 31 usable slots covers a burst well beyond the handful of nearby
@@ -181,12 +184,14 @@ static bd_addr_t s_switch_target;
 static uint16_t s_switch_target_seq;
 static uint64_t s_switch_deadline_us;
 
-// Bead pico-link-drqr: a scan requested while an outbound page is still
-// outstanding, started by the heartbeat once the page resolves.
-static bool s_scan_deferred;
+// A requested scan waits here until the radio can take it: an outbound page
+// has resolved (bead pico-link-drqr) and A2DP media is quiet (below).
+static pl_scan_gate_t s_scan_gate;
 
 // Set while the controller runs a GAP inquiry (pl_bt_inquiry_active).
 static volatile bool s_inquiry_active;
+static bool s_inquiry_cancel; // its end has been asked for
+static uint64_t s_inquiry_since_us;
 
 bool pl_bt_inquiry_active(void) {
     return s_inquiry_active;
@@ -194,38 +199,25 @@ bool pl_bt_inquiry_active(void) {
 
 // --- Inquiry vs live A2DP stream (bead pico-link-g40i.13) ---
 //
-// MEASURED on a stock Pico 2 W, 2026-12-14, n=3: starting a GAP inquiry while
-// A2DP media is STREAMING kills the CYW43439 BT controller within ~1 s. The
-// signature is unambiguous -- hci_can_send_acl_packet_now() goes false and
-// never recovers, pl_bt_rx_events() freezes (no further inquiry results, and
-// no GAP_EVENT_INQUIRY_COMPLETE ever arrives), and cyw43439_bt_sco_poll() then
-// reports "reset detected: patch re-applied" with hooks_seen=0x00, i.e. the
-// controller restarted underneath a host that still believes the ACL is up.
-// Nothing on the host side clears it (HCI commands are stuck too), so
-// pl_a2dp_wedge_poll reboots the board 30 s later (bt_wedge_logic.h).
-//
-// That reboot is what made this a BOOT LOOP rather than a one-off dropout:
-// every boot starts an inquiry at HCI_STATE_WORKING, and when the USB host is
-// playing audio the auto-reconnected stream reaches STREAMING inside that same
-// 10.24 s inquiry window, so the next cycle recreates the exact condition.
-// Measured period ~30 s, which is PL_BT_WEDGE_MIN_MS.
-//
-// Whether the controller crash belongs to the stock CYW43439 firmware or is
-// provoked by our own patchram hooks (vendor/cyw43439-btpatch) is NOT
-// established; the A/B that would settle it is a PL_CYW43_VOICE=OFF build.
-// Either way the two states must not overlap, which is what these two guards
-// enforce: pl_bt_start_scan_radio never starts an inquiry while media is
-// streaming, and pl_bt_scan_service cancels one that is already running when
-// media starts streaming (the boot ordering above).
-static uint32_t s_scan_vs_stream_refused;
-static uint32_t s_scan_vs_stream_cancelled;
+// MEASURED on a stock Pico 2 W: a GAP inquiry while A2DP media is STREAMING
+// kills the CYW43439 BT controller within ~1 s (hci_can_send_acl_packet_now()
+// goes false for good, HCI RX freezes, the controller restarts underneath the
+// host) and pl_a2dp_wedge_poll reboots the board 30 s later. So media is
+// suspended before an inquiry and held until it ends, and a stream that starts
+// anyway cuts the inquiry short. Whether the crash belongs to the stock
+// firmware or to our patchram hooks is not established. CYW43 only: the ESP32
+// controller was never seen to do it.
+#define PL_SCAN_QUIETS_MEDIA PL_BOARD_HAS_CYW43
 
-uint32_t pl_bt_scan_vs_stream_refused(void) {
-    return s_scan_vs_stream_refused;
+static uint32_t s_scan_gave_up;
+static uint32_t s_scan_interrupted;
+
+uint32_t pl_bt_scan_gave_up(void) {
+    return s_scan_gave_up;
 }
 
-uint32_t pl_bt_scan_vs_stream_cancelled(void) {
-    return s_scan_vs_stream_cancelled;
+uint32_t pl_bt_scan_interrupted(void) {
+    return s_scan_interrupted;
 }
 
 // Forward declarations: pl_bt_push_connect_succeeded/_failed (below) hook
@@ -233,6 +225,7 @@ uint32_t pl_bt_scan_vs_stream_cancelled(void) {
 // pl_bt_update_scan_mode aren't defined until later in this file.
 static bool pl_bt_any_acl_up(void);
 static void pl_bt_update_scan_mode(void);
+static void pl_bt_request_scan(void);
 
 typedef struct {
     struct PlEvent event;
@@ -800,21 +793,15 @@ static void pl_bt_handle_read_local_version_complete(const uint8_t *params, uint
 // and, as of pico-link-ouw, pl_bt_pending_service (also IRQ context, via the
 // heartbeat timer).
 static void pl_bt_start_scan_radio(void) {
-    // Bead pico-link-g40i.13 guard 1 -- see the s_scan_vs_stream_* comment
-    // above. Deliberately does NOT re-arm s_scan_deferred: a scan refused
-    // because audio is playing must not fire by surprise minutes later when
-    // the track ends. The caller already pushed PL_DISCOVERY_STATE_SCANNING,
-    // so push IDLE back to end the scan in the UI and on the web.
-    if (pl_a2dp_media_streaming()) {
-        s_scan_vs_stream_refused++;
-        pl_log("BT: media streaming -- refusing GAP inquiry (n=%lu)\r\n", (unsigned long)s_scan_vs_stream_refused);
+    pl_log("BT: starting GAP inquiry (%d.%02ds)\r\n", (PL_INQUIRY_DURATION_UNITS * 128) / 100, (PL_INQUIRY_DURATION_UNITS * 128) % 100);
+    if (gap_inquiry_start(PL_INQUIRY_DURATION_UNITS) != 0) {
+        pl_log("BT: inquiry refused by the stack\r\n");
         pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
         return;
     }
-    pl_log("BT: starting GAP inquiry (%d.%ds)\r\n", (PL_INQUIRY_DURATION_UNITS * 128) / 100, (PL_INQUIRY_DURATION_UNITS * 128) % 100);
-    if (gap_inquiry_start(PL_INQUIRY_DURATION_UNITS) == 0) {
-        s_inquiry_active = true;
-    }
+    s_inquiry_active = true;
+    s_inquiry_cancel = false;
+    s_inquiry_since_us = time_us_64();
 }
 
 // Used only from pl_bt_packet_handler (IRQ context) where pushing the UI
@@ -825,22 +812,20 @@ static void pl_bt_start_scan_radio(void) {
 static void pl_bt_start_scan(void) {
     pl_bt_push_devices_cleared();
     pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
-    pl_bt_start_scan_radio();
+    pl_bt_request_scan();
 }
 
-// Does the actual radio work for a scan cancel -- see pl_bt_start_scan_radio's
-// doc comment; same split for the same reason (pico-link-ouw).
-//
-// pico-link-znb.2 (E1, MVP-blocking): stops an in-flight GAP inquiry.
-// gap_inquiry_stop() itself triggers GAP_EVENT_INQUIRY_COMPLETE (same as a
-// natural timeout), so pl_bt_packet_handler's existing
-// GAP_EVENT_INQUIRY_COMPLETE case pushes PL_DISCOVERY_STATE_IDLE (bead
-// pico-link-88xs -- was PL_LINK_STATE_IDLE; inquiry-complete no longer
-// touches the link axis at all) -- no separate push needed here. Compiled
-// but its runtime effect is UNVERIFIED (board is wedged, see pico-link-icb;
-// this bead may not block on hardware).
+// Does the radio work for a scan cancel. gap_inquiry_stop() ends in
+// GAP_EVENT_INQUIRY_COMPLETE, the same as a natural timeout. It is refused in
+// the moment before the controller acknowledges the start, so
+// pl_bt_scan_service repeats it until the inquiry is gone.
 static void pl_bt_cancel_scan_radio(void) {
-    pl_log("BT: cancelling GAP inquiry\r\n");
+    if (s_inquiry_active) {
+        if (!s_inquiry_cancel) {
+            pl_log("BT: cancelling GAP inquiry\r\n");
+        }
+        s_inquiry_cancel = true;
+    }
     gap_inquiry_stop();
 }
 
@@ -1388,7 +1373,11 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                 // HCI_STATE_WORKING.
                 pl_bt_update_scan_mode();
 
-                pl_bt_start_scan();
+                // With saved headphones a boot only reconnects them: nobody
+                // asked for a search, and it would hold their audio back.
+                if (boot_device_count == 0) {
+                    pl_bt_start_scan();
+                }
             }
             break;
 
@@ -1433,9 +1422,10 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
         case GAP_EVENT_INQUIRY_COMPLETE:
             pl_log("BT: inquiry complete\r\n");
             s_inquiry_active = false;
+            s_inquiry_cancel = false;
             // An older inquiry ending must not end the scan core is waiting
             // for, which has not started yet.
-            if (s_scan_deferred) {
+            if (s_scan_gate.wanted) {
                 break;
             }
             // Bead pico-link-88xs: was pl_bt_push_link_state(PL_LINK_STATE_IDLE),
@@ -1905,8 +1895,8 @@ static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
     if (s_rebooting) {
         return;
     }
-    if (s_scan_deferred) {
-        s_scan_deferred = false;
+    if (s_scan_gate.wanted) {
+        pl_scan_gate_drop(&s_scan_gate);
         pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
     }
     if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
@@ -1923,6 +1913,10 @@ static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
         // is on its way down.
         if (pl_a2dp_adopt_if_connected(addr, seq)) {
             return;
+        }
+        // A pick ends the search: a page does not complete under an inquiry.
+        if (s_inquiry_active) {
+            pl_bt_cancel_scan_radio();
         }
         if (!pl_a2dp_attempt_in_flight() && pl_a2dp_session_idle() && !pl_bt_hci_connection_exists()) {
             s_switch_state = PL_BT_SWITCH_NONE;
@@ -1994,33 +1988,72 @@ static void pl_bt_switch_service(void) {
     }
 }
 
+// A stream went live under an inquiry (the headset started it, or a START was
+// already on the air). Ends the inquiry now and runs it again once the stream
+// is suspended. Run-loop context.
+void pl_bt_on_stream_started(void) {
+    if (!PL_SCAN_QUIETS_MEDIA || !s_inquiry_active || s_inquiry_cancel) {
+        return;
+    }
+    s_scan_interrupted++;
+    // Re-arm before the stop: it can report completion synchronously.
+    bool again = pl_scan_gate_interrupted(&s_scan_gate);
+    pl_log("BT: stream started during inquiry (n=%lu rerun=%d)\r\n", (unsigned long)s_scan_interrupted, (int)again);
+    (void)pl_a2dp_media_hold(PL_A2DP_HOLD_SCAN, true);
+    pl_bt_cancel_scan_radio();
+}
+
+// Owns PL_A2DP_HOLD_SCAN: taken while an inquiry runs or is about to, released
+// otherwise, whatever path ended it. Run-loop context, every heartbeat.
 static void pl_bt_scan_service(void) {
-    // Bead pico-link-g40i.13 guard 2 -- see the s_scan_vs_stream_* comment
-    // above. This is the one the boot loop needs: the inquiry starts first
-    // (HCI_STATE_WORKING) and the auto-reconnected stream reaches STREAMING
-    // inside its window. Run-loop context (the BTstack heartbeat), so
-    // gap_inquiry_stop() is safe to call from here. GAP_EVENT_INQUIRY_COMPLETE
-    // clears s_inquiry_active and pushes PL_DISCOVERY_STATE_IDLE as usual.
-    if (s_inquiry_active && pl_a2dp_media_streaming()) {
-        s_scan_vs_stream_cancelled++;
-        pl_log("BT: media started streaming -- cancelling GAP inquiry (n=%lu)\r\n",
-               (unsigned long)s_scan_vs_stream_cancelled);
-        s_scan_deferred = false;
-        pl_bt_cancel_scan_radio();
+    if (s_rebooting) {
         return;
     }
-    if (!s_scan_deferred || pl_bt_outbound_page_pending()) {
+    uint64_t now = time_us_64();
+    if (s_inquiry_active) {
+        if (now - s_inquiry_since_us > PL_INQUIRY_MAX_US) {
+            pl_log("BT: inquiry never completed, abandoning it\r\n");
+            pl_bt_cancel_scan_radio();
+            s_inquiry_active = false;
+            s_inquiry_cancel = false;
+            pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
+        } else if (s_inquiry_cancel) {
+            pl_bt_cancel_scan_radio();
+        } else if (pl_a2dp_media_streaming()) {
+            pl_bt_on_stream_started();
+        }
+    }
+    bool page_pending = pl_bt_outbound_page_pending();
+    bool quiet = true;
+    if (PL_SCAN_QUIETS_MEDIA && (s_inquiry_active || (s_scan_gate.wanted && !page_pending))) {
+        quiet = pl_a2dp_media_hold(PL_A2DP_HOLD_SCAN, true);
+    }
+    switch (pl_scan_gate_step(&s_scan_gate, now, page_pending || s_inquiry_active, quiet)) {
+        case PL_SCAN_GATE_START:
+            pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
+            pl_bt_start_scan_radio();
+            break;
+        case PL_SCAN_GATE_GIVE_UP:
+            s_scan_gave_up++;
+            pl_log("BT: media would not suspend, scan abandoned (n=%lu)\r\n", (unsigned long)s_scan_gave_up);
+            pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
+            break;
+        default:
+            break;
+    }
+    // During a switch the old stream is being torn down; keep it quiet.
+    if (!s_inquiry_active && !s_scan_gate.wanted && s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
+        (void)pl_a2dp_media_hold(PL_A2DP_HOLD_SCAN, false);
+    }
+}
+
+// A scan asked for on the run loop. A running inquiry already serves it.
+static void pl_bt_request_scan(void) {
+    if (s_inquiry_active && !s_inquiry_cancel) {
         return;
     }
-    if (pl_a2dp_media_streaming()) {
-        // Keep waiting rather than starting into a live stream; guard 1 would
-        // refuse it anyway, and refusing from here would clear a deferral the
-        // page-pending path still owns.
-        return;
-    }
-    s_scan_deferred = false;
-    pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
-    pl_bt_start_scan_radio();
+    pl_scan_gate_want(&s_scan_gate);
+    pl_bt_scan_service();
 }
 
 // Drains every request currently queued and makes the real BTstack call for
@@ -2039,20 +2072,11 @@ static void pl_bt_pending_service(void) {
         );
         switch (entry.tag) {
             case PL_BT_PENDING_START_SCAN:
-                // Bead pico-link-drqr: a scan that preempted an
-                // auto-reconnect arrives while its page is still running.
-                // Wait it out rather than depend on the controller accepting
-                // an inquiry mid-page (BTstack drops a rejected one silently).
-                s_scan_deferred = pl_bt_outbound_page_pending();
-                if (s_scan_deferred) {
-                    pl_log("BT: page outstanding, deferring inquiry\r\n");
-                } else {
-                    pl_bt_start_scan_radio();
-                }
+                pl_bt_request_scan();
                 break;
             case PL_BT_PENDING_CANCEL_SCAN:
-                if (s_scan_deferred) {
-                    s_scan_deferred = false;
+                if (s_scan_gate.wanted) {
+                    pl_scan_gate_drop(&s_scan_gate);
                     pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
                 }
                 pl_bt_cancel_scan_radio();

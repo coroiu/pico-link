@@ -32,9 +32,9 @@ pub enum Command {
     /// Tap one HID Consumer-page usage on the USB host (play/pause, next).
     HostMediaKey { usage: u16 },
     /// User-initiated: stop an in-flight inquiry scan. Needed because the
-    /// inquiry scan runs a fixed 10.24s with nothing else to interrupt it:
+    /// inquiry scan runs a fixed 29.4s with nothing else to interrupt it:
     /// without this, B does nothing during that window and, in the
-    /// zero-results case, the screen is empty for the whole 10.24s --
+    /// zero-results case, the screen is empty for the whole 29.4s --
     /// exactly when a user reaches for a button, gets nothing, and
     /// concludes the device is frozen.
     CancelScan,

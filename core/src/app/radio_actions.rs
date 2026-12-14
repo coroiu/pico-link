@@ -216,8 +216,12 @@ pub(crate) fn set_quality(commands: &Rc<RefCell<VecDeque<Command>>>, addr: Devic
 
 /// Auto-pick ignores anything weaker, to avoid grabbing a neighbour's headset.
 pub(crate) const PAIR_NEW_RSSI_FLOOR_DBM: i8 = -70;
-/// A scan that has not ended by now never will (the inquiry runs 10.24 s).
-pub(crate) const PAIR_NEW_SCAN_TIMEOUT_US: u64 = 20_000_000;
+/// A scan that has not ended by now never will (the inquiry runs 29.4 s, after
+/// up to 3 s of suspending the audio).
+pub(crate) const PAIR_NEW_SCAN_TIMEOUT_US: u64 = 40_000_000;
+/// Nobody picks in the button flow, so it ends the search itself once there is
+/// a candidate and the neighbours have had this long to answer.
+pub(crate) const PAIR_NEW_PICK_AFTER_US: u64 = 10_000_000;
 
 /// The hardware button's "pair new headphones" flow: scan, pick, connect.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -226,7 +230,7 @@ pub(crate) enum PairNew {
     Idle,
     /// `running` once C reports the inquiry started, so an unrelated earlier
     /// "not discovering" report cannot end it.
-    Scanning { scan_seq: u16, started_us: u64, running: bool },
+    Scanning { scan_seq: u16, started_us: u64, running: bool, ending: bool },
     Connecting { seq: u16, addr: DeviceAddr },
 }
 
@@ -265,7 +269,7 @@ impl App {
         self.auto_reconnect.clear();
         start_scan(&self.model, &self.commands, ScanOwner::Device);
         let scan_seq = self.model.borrow().scan_seq;
-        self.button.pair_new = PairNew::Scanning { scan_seq, started_us: now_us, running: false };
+        self.button.pair_new = PairNew::Scanning { scan_seq, started_us: now_us, running: false, ending: false };
         self.mark_model_changed();
         true
     }
@@ -281,13 +285,18 @@ impl App {
         true
     }
 
+    fn has_pair_candidate(&self) -> bool {
+        let model = self.model.borrow();
+        pick_new_headphones(&model.discovered, model.connected_addr).is_some_and(|d| model.paired.len() < MAX_PAIRED_DEVICES || model.paired.iter().any(|p| p.addr == d.addr))
+    }
+
     /// Every discovery report, from [`App::set_discovering`].
     pub(crate) fn pair_new_on_discovering(&mut self, scanning: bool) {
-        let PairNew::Scanning { scan_seq, started_us, running } = self.button.pair_new else {
+        let PairNew::Scanning { scan_seq, started_us, running, ending } = self.button.pair_new else {
             return;
         };
         if scanning {
-            self.button.pair_new = PairNew::Scanning { scan_seq, started_us, running: true };
+            self.button.pair_new = PairNew::Scanning { scan_seq, started_us, running: true, ending };
             return;
         }
         if !running {
@@ -322,12 +331,17 @@ impl App {
     pub(crate) fn poll_pair_new(&mut self, now_us: u64) {
         match self.button.pair_new {
             PairNew::Idle => {}
-            PairNew::Scanning { scan_seq, started_us, .. } => {
+            PairNew::Scanning { scan_seq, started_us, running, ending } => {
+                let elapsed = now_us.saturating_sub(started_us);
                 if self.model.borrow().scan_seq != scan_seq {
                     self.button.pair_new = PairNew::Idle;
-                } else if now_us.saturating_sub(started_us) >= PAIR_NEW_SCAN_TIMEOUT_US {
+                } else if elapsed >= PAIR_NEW_SCAN_TIMEOUT_US {
                     self.cancel_pair_new();
                     self.button.cue = Some(LedCue::Reject);
+                } else if running && !ending && elapsed >= PAIR_NEW_PICK_AFTER_US && self.has_pair_candidate() {
+                    // The end of the scan does the pick.
+                    cancel_scan(&self.commands);
+                    self.button.pair_new = PairNew::Scanning { scan_seq, started_us, running, ending: true };
                 }
             }
             PairNew::Connecting { seq, .. } => {
