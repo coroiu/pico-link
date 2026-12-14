@@ -121,6 +121,7 @@
 #include "persist.h"
 #include "pl_prio.h"
 #include "sdp_register.h"
+#include "starve_logic.h"
 #include "tusb_config.h" // CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX
 #include "usb_audio.h"
 #include "usb_pump.h"
@@ -636,9 +637,9 @@ typedef struct {
     // (pl_a2dp_report) consumer. Plain volatile, no formatting here. ---
     //
     // Bead pico-link-rzqd (Ada's design, comment on the bead, 2026-09-23):
-    // underrun_events is now EDGE-counted -- incremented once per
-    // starvation EPISODE (the pl_a2dp_fill() call where silent_ticks was
-    // still 0, i.e. the transition into starved), not once per poll. Under
+    // underrun_events is EDGE-counted -- incremented once per starvation
+    // EPISODE (starve_logic.h: from the first starved call until the ring
+    // is back at half its target fill), not once per poll. Under
     // PL_ENCODER_ON_CORE1 the fill loop is called from core1's tight
     // superloop (~50k+/s while parked in a starved tick, no WFE -- see
     // pl_a2dp_core1_entry's doc comment), so per-poll counting inflated
@@ -649,10 +650,10 @@ typedef struct {
     // counter -- it is the diagnostic that wants every trip of the
     // ring-empty break, not just the episode boundary.
     volatile uint32_t underrun_events;
-    // Cumulative wall-clock microseconds spent in COMPLETED starvation
-    // episodes (added when an episode ends, i.e. the tick silent_ticks
+    // Cumulative wall-clock microseconds spent in COMPLETED starved
+    // streaks (added when a streak ends, i.e. the tick silent_ticks
     // drops back to 0 -- see pl_a2dp_fill's doc comment at the bottom of
-    // its body). An episode still in progress is not yet reflected here;
+    // its body). A streak still in progress is not yet reflected here;
     // this is a coarse diagnostic (feeds pl_a2dp_report only), not a
     // real-time signal, so that lag is acceptable.
     volatile uint32_t starved_us;
@@ -2022,27 +2023,22 @@ static void pl_a2dp_fill(void) {
     // for the acceptance-criterion rate this feeds.
     s_ctx.enc_frames_total += frames_this_tick;
 
-    // Bead pico-link-rzqd: edge-count underrun_events (once per starvation
-    // EPISODE) instead of once per call -- see that field's doc comment on
-    // pl_a2dp_ctx_t. silent_ticks == 0 here means this call is the FIRST
-    // starved tick since the last non-starved one, i.e. the entry edge;
-    // silent_ticks is still the pre-increment value at this point. Track
-    // the episode's start timestamp locally (this function's own private
-    // static, single-writer in both builds -- whichever context calls
-    // pl_a2dp_fill) so starved_us can be folded in once the episode ends,
-    // below.
-    static uint64_t s_starve_episode_start_us;
+    // Beads pico-link-rzqd and c533: underrun_events counts starvation
+    // EPISODES, starved_us the time in starved streaks -- see starve_logic.h.
+    // silent_ticks is the pre-increment value here. s_starve is private to
+    // whichever context calls pl_a2dp_fill (single-writer in both builds).
+    static pl_starve_state_t s_starve;
+    pl_starve_result_t starve = pl_starve_step(
+        &s_starve, starved, s_ctx.silent_ticks, pl_pcm_fill_bytes(),
+        pl_starve_end_fill_bytes(pl_pcm_target_fill_bytes()), time_us_64()
+    );
+    if (starve.new_episode) {
+        s_ctx.underrun_events++;
+    }
+    s_ctx.starved_us += starve.streak_us;
     if (starved) {
-        if (s_ctx.silent_ticks == 0) {
-            s_ctx.underrun_events++;
-            s_starve_episode_start_us = time_us_64();
-        }
         s_ctx.silent_ticks++;
     } else {
-        if (s_ctx.silent_ticks != 0) {
-            // Episode just ended: fold its duration into starved_us.
-            s_ctx.starved_us += (uint32_t)(time_us_64() - s_starve_episode_start_us);
-        }
         s_ctx.silent_ticks = 0;
     }
 
@@ -2107,7 +2103,7 @@ static void pl_a2dp_fill(void) {
 // Single-writer (this function, core0's 0xFF IRQ context, same as every
 // other s_ctx write in this function), single-reader-never (nothing else
 // touches it), so a plain static needs no volatile/lock, same as
-// s_starve_episode_start_us below.
+// s_starve in pl_a2dp_fill.
 static uint64_t s_last_grant_us;
 // Bead pico-link-pvsy: 32-bit copy the thread-context report can read without
 // tearing, so grant age stays live when grants stop. 0 = none this stream.
