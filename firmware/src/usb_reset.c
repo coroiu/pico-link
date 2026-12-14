@@ -10,12 +10,11 @@
 
 #include "tusb.h"
 
-#include "pico/bootrom.h"
 #include "pico/stdio_usb/reset_interface.h"
-#include "hardware/watchdog.h"
 #include "device/usbd_pvt.h"
 
 #include "esp_updater.h"
+#include "reboot.h"
 #include "usb_config_itf.h"
 #include "usb_np_itf.h"
 #include "usb_pump.h"
@@ -74,15 +73,13 @@ static bool resetd_control_xfer_cb(uint8_t __unused rhport, uint8_t stage, tusb_
 
     if (request->wIndex == itf_num) {
         if (request->bRequest == RESET_REQUEST_BOOTSEL) {
-            // No activity LED wired on this board.
-            int gpio = -1;
-            bool active_low = false;
-            rom_reset_usb_boot_extra(gpio, (request->wValue & 0x7f) | 0u, active_low);
-            // does not return, otherwise we'd return true
+            // ACKed now; the superloop drops the links and resets (reboot.h).
+            pl_reboot_request_bootsel(request->wValue & 0x7f);
+            return true;
         }
 
         if (request->bRequest == RESET_REQUEST_FLASH) {
-            watchdog_reboot(0, 0, PICO_STDIO_USB_RESET_RESET_TO_FLASH_DELAY_MS);
+            pl_reboot_request(PL_REBOOT_TO_FLASH);
             return true;
         }
     }

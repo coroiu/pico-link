@@ -956,6 +956,25 @@ static void pl_bt_disconnect_all_open_acl(void) {
     }
 }
 
+// --- Reboot teardown (bead pico-link-g40i.5, see reboot.h) ---
+
+static bool s_rebooting; // run-loop context only
+static volatile int s_reboot_links_left = -1;
+static volatile int s_reboot_links_dropped;
+
+static int pl_bt_count_acl(void) {
+    int n = 0;
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type == BD_ADDR_TYPE_ACL) {
+            n++;
+        }
+    }
+    return n;
+}
+
 // Sets connectable = !any_acl_up() && switch.state == NONE, discoverable =
 // always off. Idempotent (gap_connectable_control/gap_discoverable_control
 // no-op on an unchanged value, hci.c:5824) -- safe to call redundantly from
@@ -1065,6 +1084,9 @@ static bool pl_bt_other_acl_exists(const bd_addr_t addr) {
 #endif
 
 static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
+    if (s_rebooting) {
+        return 0; // the headset re-paging the link we just dropped
+    }
     uint8_t codec_id, ldac_quality;
     bool known_to_persist = pl_persist_get_device_settings(addr, &codec_id, &ldac_quality);
 
@@ -1332,9 +1354,21 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             if (status == 0) {
                 pl_bt_update_scan_mode();
                 pl_bt_push_remote_link_up(addr);
+                if (packet[11] == 1u) {
+                    pl_a2dp_on_acl_up(addr);
+                }
             }
             break;
         }
+
+        // Bead pico-link-g40i.5 V0: a 0x0b from our own controller arrives
+        // here (Command Status), one from the peer as Connection Complete.
+        case HCI_EVENT_COMMAND_STATUS:
+            if (hci_event_command_status_get_command_opcode(packet) == hci_create_connection.opcode &&
+                hci_event_command_status_get_status(packet) != 0) {
+                pl_log("BT: Create_Connection command status=0x%02x\r\n", hci_event_command_status_get_status(packet));
+            }
+            break;
 
         // Authentication of the peer is starting, with a stored key or a new
         // pairing. Plain HCI events, so the same on CYW43 and on the ESP32
@@ -1641,6 +1675,61 @@ static void pl_bt_switch_begin_wait(void) {
     pl_bt_disconnect_all_open_acl();
 }
 
+static btstack_timer_source_t s_reboot_poll_timer;
+static btstack_context_callback_registration_t s_reboot_callback;
+
+static void pl_bt_reboot_poll(btstack_timer_source_t *ts) {
+    s_reboot_links_left = pl_bt_count_acl();
+    btstack_run_loop_set_timer(ts, 10);
+    btstack_run_loop_add_timer(ts);
+}
+
+static void pl_bt_reboot_on_run_loop(void *context) {
+    (void)context;
+    s_rebooting = true;
+    // Cancels the attempt in flight and its timers (the 0x0b retry included);
+    // nothing may page again between the disconnect and the reset.
+    pl_a2dp_prepare_switch();
+    s_switch_has_target = false;
+    s_switch_state = PL_BT_SWITCH_NONE;
+    s_reboot_links_dropped = pl_bt_count_acl();
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type != BD_ADDR_TYPE_ACL) {
+            continue;
+        }
+        if (connection->state == SENT_CREATE_CONNECTION) {
+            if (hci_can_send_command_packet_now()) {
+                hci_send_cmd(&hci_create_connection_cancel, connection->address);
+            }
+        } else if (connection->con_handle != HCI_CON_HANDLE_INVALID) {
+            uint8_t status = gap_disconnect(connection->con_handle);
+            pl_log("BT: reboot gap_disconnect handle=0x%04x status=0x%02x\r\n", connection->con_handle, status);
+        }
+    }
+    btstack_run_loop_set_timer_handler(&s_reboot_poll_timer, pl_bt_reboot_poll);
+    pl_bt_reboot_poll(&s_reboot_poll_timer);
+}
+
+void pl_bt_reboot_disconnect(void) {
+#ifdef PL_DIAG_SKIP_BT
+    s_reboot_links_left = 0; // no BTstack in this build
+#else
+    s_reboot_callback.callback = pl_bt_reboot_on_run_loop;
+    btstack_run_loop_execute_on_main_thread(&s_reboot_callback);
+#endif
+}
+
+int pl_bt_reboot_links_left(void) {
+    return s_reboot_links_left;
+}
+
+int pl_bt_reboot_links_dropped(void) {
+    return s_reboot_links_dropped;
+}
+
 // Breaks whatever is up and pages `addr` once the radio is idle. A second
 // call while still waiting overwrites the target: last press wins.
 static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
@@ -1666,6 +1755,9 @@ static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
 // Bead pico-link-drqr: the last choice wins. "Occupied" includes an attempt
 // still in flight, which is preempted unless it already targets `addr`.
 static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
+    if (s_rebooting) {
+        return;
+    }
     if (s_scan_deferred) {
         s_scan_deferred = false;
         pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);

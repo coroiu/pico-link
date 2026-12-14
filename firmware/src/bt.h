@@ -73,6 +73,15 @@ uint32_t pl_bt_rx_events(void);
 // Link supervision timeout in effect, 0.625 ms units; 0 = disabled.
 uint16_t pl_bt_supervision_slots(void);
 
+// Bead pico-link-g40i.5, for reboot.c. Thread context. Starts disconnecting
+// every ACL (any state) on the run loop, and from then on refuses new connects,
+// in or out. Irreversible: only a reset follows.
+void pl_bt_reboot_disconnect(void);
+// ACL links still held; -1 until the run loop has serviced the request.
+int pl_bt_reboot_links_left(void);
+// ACL links there were when it did.
+int pl_bt_reboot_links_dropped(void);
+
 // Pushes Event::LinkStateChanged{state: Idle} -- the disconnected
 // counterpart of pl_bt_push_link_state_connected above. Bead
 // pico-link-4vb.5: before this, nothing in firmware told core when a

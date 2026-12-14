@@ -22,6 +22,7 @@
 
 #include "esp_rom_proxy_logic.h"
 #include "esp_updater_logic.h"
+#include "reboot.h"
 #include "pico_link_ui.h"
 #include "st7789.h"
 #include "usb_pump.h"
@@ -146,13 +147,8 @@ pl_esp_boot_t pl_esp_updater_boot_decision(void) {
 
 void pl_esp_updater_request_entry(void) {
     pl_esp_upd_flag_set(s_entry_flag);
-    watchdog_reboot(0, 0, 100);
-    // The superloop's pl_wdt_service() feeds the hardware watchdog every pass,
-    // which would keep postponing this 100 ms reboot forever; spin here so
-    // nothing feeds it (panic_recorder.c does the same after its reboot).
-    while (true) {
-        tight_loop_contents();
-    }
+    // Returns: the superloop drops the links and resets (reboot.h).
+    pl_reboot_request(PL_REBOOT_TO_FLASH);
 }
 
 bool pl_esp_updater_active(void) {
@@ -623,6 +619,7 @@ static void reboot_to_normal(void) {
     // the normal firmware's own EN pulse finds it in a known state.
     px_release_esp32();
     // The entry flag was consumed at boot, so this lands in normal firmware.
+    // Not pl_reboot_request: updater mode has no superloop or Bluetooth link.
     watchdog_reboot(0, 0, 10);
     while (true) {
         tight_loop_contents();

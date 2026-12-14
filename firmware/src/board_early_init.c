@@ -85,6 +85,9 @@ static void pl_board_early_init(void) {
         busy_wait_at_least_cycles(PL_KNOB_SAMPLE_GAP_CYCLES);
     }
     if (held) {
+        // A software reset does not reset the ESP32: hold EN low (output latch
+        // is already 0) so it drops any link for the whole bootloader stay.
+        gpio_set_dir(PL_BOARD_PIN_ESP_EN, GPIO_OUT);
         // No activity LED on this board. Does not return.
         rom_reset_usb_boot(0, 0);
     }

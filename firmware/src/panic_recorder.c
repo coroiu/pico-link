@@ -70,6 +70,8 @@
 #include "pico/bootrom.h"
 #include "pico/platform/sections.h"
 
+#include "bt_transport.h"
+
 // For pl_wdt_subsys_name() only (the WDT breadcrumb case below) -- no
 // circular dependency: watchdog_sup.h does not include this file.
 #include "usb_pump.h"
@@ -128,6 +130,9 @@ pl_panic_arm_record_and_reboot(uint32_t magic, uint32_t address, uint32_t diag, 
     // PL_PANIC_WATCHDOG_TIMEOUT_MS regardless of what happens below --
     // including if the code below itself panics, hangs, or faults.
     watchdog_enable(PL_PANIC_WATCHDOG_TIMEOUT_MS, /*pause_on_debug=*/false);
+    // Drop the radio now, so the peer's supervision timer starts at the moment
+    // of the crash (register writes only -- cannot hang or fault).
+    pl_bt_transport_radio_kill();
 
     // Step 2 -- the panic-in-progress flag IS the retry counter: it is read
     // before anything else is touched, and a non-zero value means a
@@ -190,6 +195,7 @@ void pl_panic_record_rust(const uint8_t *msg, uintptr_t len) {
 // separate, narrower entry point: scratch[0..2] only, plain
 // watchdog_reboot(0, 0, ...) (pc=0 -> regular flash boot, not BOOTSEL).
 void __attribute__((noreturn)) pl_panic_record_watchdog_stale(uint32_t subsys, uint32_t stale_ms) {
+    pl_bt_transport_radio_kill();
     watchdog_hw->scratch[0] = PL_PANIC_MAGIC_WDT;
     watchdog_hw->scratch[1] = subsys;
     watchdog_hw->scratch[2] = stale_ms;
@@ -201,6 +207,7 @@ void __attribute__((noreturn)) pl_panic_record_watchdog_stale(uint32_t subsys, u
 }
 
 void __attribute__((noreturn)) pl_panic_record_bt_wedge(uint32_t blocked_ms, const char *msg, uintptr_t len) {
+    pl_bt_transport_radio_kill();
     pl_panic_record_message((const uint8_t *)msg, len);
     watchdog_hw->scratch[0] = PL_PANIC_MAGIC_BT_WEDGE;
     watchdog_hw->scratch[1] = 0;

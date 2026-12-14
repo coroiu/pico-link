@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "pico/bootrom.h"
 #include "pico/stdio.h"
 #include "pico/stdlib.h"
 
@@ -31,7 +30,6 @@
 #include "pl_prio.h"
 #include "board.h"
 #if PL_BOOTSEL_SAMPLER
-#include "hardware/watchdog.h"
 #include "bootsel_button.h"
 #endif
 #ifdef PL_CORE1_COMPOSE_SYNTH
@@ -41,6 +39,7 @@
 #include "hfp_loopback.h"
 #include "voice.h"
 #include "bt_transport.h"
+#include "reboot.h"
 #endif
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
@@ -449,13 +448,17 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // a different endpoint and code path, same structural
                     // reason tools/usb-console/cdc_reader.py's direct-USB
                     // read works where the tty and control paths don't.
-                    // Log BEFORE resetting -- reset_usb_boot() is noreturn,
-                    // so this is the last thing a capture will show, and
-                    // it's what distinguishes "rebooted to BOOTSEL on
-                    // purpose" from "the board just vanished/crashed".
-                    pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
-                    reset_usb_boot(0, 0);
-                    // unreachable -- reset_usb_boot() does not return.
+                    // The reset happens up to ~0.5 s later, from the
+                    // superloop, after the links are dropped (reboot.h).
+                    // "rebooted on purpose" vs "vanished/crashed" shows here.
+                    pl_log("debug-remote: BOOTSEL\r\n");
+                    pl_reboot_request(PL_REBOOT_TO_BOOTSEL);
+                } else if (strcmp(s_line, "REBOOT") == 0) {
+                    pl_log("debug-remote: REBOOT\r\n");
+                    pl_reboot_request(PL_REBOOT_TO_FLASH);
+                } else if (strcmp(s_line, "PANIC") == 0) {
+                    // Bead pico-link-g40i.5 V2: exercise the crash path.
+                    panic("debug-remote PANIC");
 #ifdef PL_XFADE
                 } else if (strncmp(s_line, "XFADE ", 6) == 0) {
                     // Bead pico-link-u4vc.9: cover transition state; 0|1 overrides it (A/B).
@@ -925,17 +928,13 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_bootsel_button_set_rate(hz > 0 ? (uint32_t)hz : 0u);
                 } else if (strcmp(s_line, "BTNSTAT") == 0) {
                     pl_bootsel_button_log_stats();
-                } else if (strcmp(s_line, "REBOOT") == 0) {
-                    // Plain reboot, for "does a reboot with the button held
-                    // land in the bootrom?" (design sec 2 round 3c).
-                    pl_log("debug-remote: REBOOT\r\n");
-                    watchdog_reboot(0, 0, 0);
 #endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
                 } else if (strcmp(s_line, "SYSINFO") == 0) {
                     log_sysinfo();
+                    pl_bt_transport_log_boot_state();
                 } else if (strncmp(s_line, "RBENCH ", 7) == 0) {
                     long n = strtol(s_line + 7, NULL, 10);
                     s_rbench_remaining = (n > 0 && n <= 1000) ? (uint32_t)n : 0;

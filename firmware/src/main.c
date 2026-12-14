@@ -20,7 +20,6 @@
 #include "btstack.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
-#include "pico/bootrom.h"
 #include "pico/stdlib.h"
 
 #include "board.h"
@@ -54,6 +53,7 @@
 #include "bt.h"
 #include "dsp.h"
 #include "psram.h"
+#include "reboot.h"
 #include "usb_np_itf.h"
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"
@@ -1122,8 +1122,7 @@ int main(void) {
         if (PL_BOARD_HAS_BUTTONS && gpio_get(PL_INPUT_PIN_X) == 0 && gpio_get(PL_INPUT_PIN_Y) == 0) {
             xy_held_frames++;
             if (xy_held_frames >= xy_held_frames_for_reset) {
-                reset_usb_boot(0, 0);
-                // does not return
+                pl_reboot_request(PL_REBOOT_TO_BOOTSEL); // pl_reboot_service below does it
             }
         } else {
             xy_held_frames = 0;
@@ -1998,6 +1997,7 @@ int main(void) {
         // design doc's "Where the feed lives" section.
         pl_wdt_mark(PL_WDT_CP_WDT_SERVICE);
         uint64_t wdt_service_start_us = time_us_64();
+        pl_reboot_service(); // bead pico-link-g40i.5
         pl_wdt_service();
         pl_wdt_report();
         // Bead pico-link-p1r.

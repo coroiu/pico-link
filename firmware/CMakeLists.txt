@@ -520,6 +520,7 @@ add_executable(pico_link
     # fault-model.md: the audio fault evaluator -- see fault.h's module doc.
     src/fault.c
     src/usb_reset.c
+    src/reboot.c
     src/watchdog_sup.c
     src/persist.c
     # Bead pico-link-nli.2 (G1): the multicore flash-write lockout -- see
