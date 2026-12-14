@@ -36,7 +36,7 @@ Sidebar on desktop (>= 821 px), bottom tab bar on phones.
 | **Home** | "Is it working, and how well?" | Headphone name, battery, codec, bitrate hero, L/R meter, volume and mute state. Cards: Quality (LDAC), Sound (profile in use), Headset microphone (voice mode), Switch headphones, Connection (alerts in plain words), and on a board without a screen: On the dongle (what the light is doing, what the button does). |
 | **Headphones** | "Which pairs, and how does each behave?" | Saved pairs (n of 8). Per pair: connect / disconnect, codec, LDAC quality, sound profile, forget. Pair new headphones (a focused flow, not a card). |
 | **Sound** | "How does it sound?" | Sound profiles (n of 8): curve, bands, preamp, crossfeed, mic boost, who uses it, live preview, new / import / duplicate / delete. |
-| **Dongle** | "The board itself." | Identity and update state; Button and light (boards with the button); Audio (buffer, lowest Adaptive quality); Screen (boards with one); Backup and restore; Software and Advanced. |
+| **Dongle** | "The board itself." | Identity and update state; Button and light (boards with the button); Audio (buffer, lowest Adaptive quality); Backup and restore; Software and Advanced. |
 
 Outside the four: the gate (connect, unsupported browser, open elsewhere, firmware too old, install
 on a blank board), first-run setup, the update flow, and the unplugged dialog. A status pill
@@ -115,7 +115,7 @@ the few a person changes while listening.
 | Codec card in Settings | Per pair, on Headphones |
 | Fault strip rows (glyph, name, count) | Connection card: plain sentence, advice, technical line |
 | Effects tab: side lists + editor | Sound: list then editor (two panes on desktop, list -> detail on phones) |
-| Settings: Screen, Button, Codec, Backup, Software, Advanced | Dongle: identity + update, Button and light, Audio, Screen, Backup, Software |
+| Settings: Screen, Button, Codec, Backup, Software, Advanced | Dongle: identity + update, Button and light, Audio, Backup, Software |
 | Connect screen: one paragraph | Connect + the three steps + "works without this page" |
 | No light legend, no "choose Pico Link as output" hint | Both |
 
@@ -133,7 +133,6 @@ Shown in the prototype with "Mark what needs new firmware" switched on.
 | Saved LDAC quality per pair | op 12 sets it, GET_LIBRARY does not report it | `g40i.3` comment: add it to the device record. Until then the control shows only this session's pick. |
 | Blink its light (identify) | does not exist | small new host op raising an LED cue. Optional. |
 | Reset dongle (erase pairs, profiles, settings) | does not exist | new host op; needs an Ada design (flash erase + reboot). Optional for v1; hide the row until then. |
-| Screensaver from the page | device-only (`PL:S:0`, `PL:S:9`) | new ops; screen boards only. Optional; hide until then. |
 | Earbuds / speaker icon in scan results | scan record has name, bars, already-paired only | either add device class to GET_RADIO or use one icon. Recommend one icon. |
 | "No skips or slowdowns since it connected" | faults carry first/last seen, not link-up time | page can track link-up while open; otherwise word it "recently". Copy decision, no firmware. |
 | Mic boost shown as +3 dB steps | levels 0-6 exist; the dB mapping is my assumption | check against core before copy is final. |
@@ -157,13 +156,12 @@ Fern first: confirm the shell/component split and whether the new UI is built be
 | W2 | Home: hero states + Quality, Sound, Microphone, Switch headphones, Connection, On the dongle | Ruby | W1 |
 | W3 | Headphones page, pairing flow, first-run setup | Ruby | W1 |
 | W4 | Sound: list/detail, editor, new/import dialog (port `EffectsTab` logic) | Ruby | W1 |
-| W5 | Dongle: identity, Button and light, Audio, Screen, Backup/restore, Software; update flow entry points | Ruby | W1 |
+| W5 | Dongle: identity, Button and light, Audio, Backup/restore, Software; update flow entry points | Ruby | W1 |
 | W6 | Proof: fake-device screenshots at 360 / 1280 in both themes for every state in sec 3, Tab-order pass, reduced motion, forced colours, contrast re-measure for any new stack | Tess | W2-W5 |
 | W7 | Switch the default, delete the old tabs and `SettingsTab` composition, update README | Ruby | W6 + Andreas |
 | F1 | `g40i.3` as filed, plus saved LDAC quality in GET_LIBRARY | Ruby | |
 | F2 | Identify op (blink) | Ruby | optional |
 | F3 | Factory reset: design, then op | Ada, Ruby | optional |
-| F4 | Screensaver ops | Ruby | optional |
 
 W2-W5 are independent after W1. Audio settings in W5 ship hidden until F1's op_mask bits are set.
 
@@ -181,3 +179,9 @@ shortened (search 3.6 s for "about 10"). It was checked in headless Chrome only 
 1280 and 360 px, a scripted click-through of the main flows with 0 script errors, no horizontal
 overflow, no duplicate ids); not on a phone, not with a screen reader, and not by hand in a
 windowed browser.
+
+## Ruling (Andreas, 2026-12-14)
+
+The web never configures anything that pertains to the screen (brightness, screensaver, on-screen
+alerts, views). Those are set on the device. The Screen section is removed; any screen-setting
+mention above is superseded.
