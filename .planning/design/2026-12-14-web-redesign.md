@@ -185,3 +185,7 @@ windowed browser.
 The web never configures anything that pertains to the screen (brightness, screensaver, on-screen
 alerts, views). Those are set on the device. The Screen section is removed; any screen-setting
 mention above is superseded.
+
+Decisions (Andreas, 2026-12-14): names accepted; NO ?ui=2 flag, replace the app directly (on a branch,
+merged when complete); dark Field only, drop the light theme; firmware extras: F1 only. Also remove
+every screen setting from the web (brightness included). Implementation approved.
