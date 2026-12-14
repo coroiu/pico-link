@@ -524,8 +524,8 @@ function vHero() {
     return '<section class="hero" aria-live="polite"><p class="eyebrow">Connecting</p><div class="hero-words">' + esc(an.name) + '</div><div style="margin-top:14px" class="row wrap">' + stepDots(a.step) + '<button class="btn sm" id="att-cancel" data-act="attempt-cancel">Cancel</button></div></section>';
   }
   if (!h) {
-    return '<section class="hero"><p class="eyebrow">Not connected</p><div class="hero-words">' + (S.hps.length ? "Headphones are off" : "Pair headphones") + '</div><p class="ink3" style="margin-top:10px;max-width:56ch">' +
-      (S.hps.length ? "Turn them on and Pico Link reconnects by itself. Or pick a saved pair below." : "No headphones are saved on this dongle yet.") + "</p></section>";
+    return '<section class="hero"><p class="eyebrow">Not connected</p><div class="hero-words">' + (S.hps.length ? "Headphones not connected" : "Pair headphones") + '</div><p class="ink3" style="margin-top:10px;max-width:56ch">' +
+      (S.hps.length ? "Pico Link reconnects by itself when they are on and nearby. Or pick a saved pair below." : "No headphones are saved on this dongle yet.") + "</p></section>";
   }
   var c = codecOf(h), top = '<div class="row wrap" style="gap:6px 14px"><h2>' + esc(h.name) + "</h2>" + battery(h.battery) + "</div>";
   if (S.voice === "on" || S.voice === "starting")
