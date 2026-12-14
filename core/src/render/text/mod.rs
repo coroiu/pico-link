@@ -254,7 +254,8 @@ impl Face {
     }
 
     /// Greedy word wrap into at most `lines` lines; the last one is ellipsized
-    /// if the rest does not fit. A single over-long word is not broken.
+    /// if the rest does not fit. A single over-long word is not broken but
+    /// ellipsized, so every line fits `max`.
     #[must_use]
     pub fn wrap(&self, text: &str, max: u32, lines: usize) -> Vec<String> {
         if lines == 0 {
@@ -277,7 +278,12 @@ impl Face {
         out.push(current);
         if out.len() > lines {
             let rest = out.split_off(lines - 1).join(" ");
-            out.push(self.ellipsize(&rest, max).into_owned());
+            out.push(rest);
+        }
+        for line in &mut out {
+            if self.width(line) > max {
+                *line = self.ellipsize(line, max).into_owned();
+            }
         }
         out
     }

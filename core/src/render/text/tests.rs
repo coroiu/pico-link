@@ -209,6 +209,19 @@ fn wrap_breaks_on_words_and_ellipsizes_the_last_line() {
 }
 
 #[test]
+fn wrap_ellipsizes_an_over_long_word_on_any_line() {
+    let f = face(Role::Heading);
+    let word = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    for text in [word.to_string(), format!("Forget {word}?"), format!("{word} now"), format!("a {word} b c d")] {
+        for lines in 1..=3 {
+            let out = f.wrap(&text, 158, lines);
+            assert!(out.iter().all(|l| f.width(l) <= 158), "{lines} {out:?}");
+            assert!(out.iter().any(|l| l.ends_with('…')), "{lines} {out:?}");
+        }
+    }
+}
+
+#[test]
 fn blend_reaches_the_source_at_full_alpha_in_both_directions() {
     let black = [0, 0, 0];
     assert_eq!(blend565(0xFFFF, black, 255), 0);
