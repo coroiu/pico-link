@@ -99,7 +99,7 @@ pub(crate) const SCAN_RECORD_LEN: usize = 6 + 1 + 1 + 1 + DEVICE_NAME_CAP + 1;
 /// The largest a [`encode_radio_snapshot`] payload can ever be: header +
 /// [`MAX_SCAN_LIST_ITEMS`] scan records (design sec 13.4: "Max 36 + 12 x 42
 /// = 540 B").
-pub(crate) const RADIO_SNAPSHOT_MAX_LEN: usize = HEADER_LEN + MAX_SCAN_LIST_ITEMS * SCAN_RECORD_LEN;
+pub const RADIO_SNAPSHOT_MAX_LEN: usize = HEADER_LEN + MAX_SCAN_LIST_ITEMS * SCAN_RECORD_LEN;
 
 // --- Fixed byte offsets, header only (scan record offsets are computed) -
 

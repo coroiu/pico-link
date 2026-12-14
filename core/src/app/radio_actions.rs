@@ -31,8 +31,12 @@ use core::cell::RefCell;
 
 use super::codec_pref::{codec_name, effective_codec};
 use super::events::Command;
-use super::model::{ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ScanOwner};
-use super::{DeviceAddr, ModelHandle};
+use super::hw_button::LedCue;
+use super::model::{
+    is_audio_sink, truncate_device_name, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, DeviceEntry,
+    ScanOwner, MAX_PAIRED_DEVICES,
+};
+use super::{App, DeviceAddr, ModelHandle};
 
 /// SCAN_START (design sec 13.3, op 7). Clears the previous scan's results,
 /// claims [`ScanOwner`] for `origin`, bumps [`BtModel::scan_seq`], and
@@ -208,4 +212,139 @@ pub(crate) fn set_codec(
 /// SetDeviceLdacQuality`]'s doc comment.
 pub(crate) fn set_quality(commands: &Rc<RefCell<VecDeque<Command>>>, addr: DeviceAddr, ldac_quality: u8) {
     commands.borrow_mut().push_back(Command::SetDeviceLdacQuality { addr, ldac_quality });
+}
+
+/// Auto-pick ignores anything weaker, to avoid grabbing a neighbour's headset.
+pub(crate) const PAIR_NEW_RSSI_FLOOR_DBM: i8 = -70;
+/// A scan that has not ended by now never will (the inquiry runs 10.24 s).
+pub(crate) const PAIR_NEW_SCAN_TIMEOUT_US: u64 = 20_000_000;
+
+/// The hardware button's "pair new headphones" flow: scan, pick, connect.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PairNew {
+    #[default]
+    Idle,
+    /// `running` once C reports the inquiry started, so an unrelated earlier
+    /// "not discovering" report cannot end it.
+    Scanning { scan_seq: u16, started_us: u64, running: bool },
+    Connecting { seq: u16, addr: DeviceAddr },
+}
+
+impl PairNew {
+    pub(crate) fn active(self) -> bool {
+        self != PairNew::Idle
+    }
+}
+
+/// The strongest audio device in range other than the connected one. An
+/// unknown class is not audio here (unlike the pick list, nobody is looking),
+/// and an RSSI of 0 means the controller reported none.
+pub(crate) fn pick_new_headphones(discovered: &[DeviceEntry], connected: Option<DeviceAddr>) -> Option<&DeviceEntry> {
+    discovered
+        .iter()
+        .filter(|d| d.class_of_device != 0 && is_audio_sink(d.class_of_device))
+        .filter(|d| d.rssi != 0 && d.rssi >= PAIR_NEW_RSSI_FLOOR_DBM && Some(d.addr) != connected)
+        // `max_by_key` returns the last of equals; reversed, the first seen wins.
+        .rev()
+        .max_by_key(|d| d.rssi)
+}
+
+impl App {
+    /// Starts the flow. `false` if the radio or the device screen is busy.
+    pub(crate) fn start_pair_new(&mut self, now_us: u64) -> bool {
+        {
+            let model = self.model.borrow();
+            let busy = model.attempt.is_some_and(|a| a.initiator != ConnectInitiator::AutoReconnect);
+            if model.store_status.is_none() || model.discovering || busy {
+                return false;
+            }
+        }
+        if self.wizard_open() {
+            return false;
+        }
+        self.auto_reconnect.clear();
+        start_scan(&self.model, &self.commands, ScanOwner::Device);
+        let scan_seq = self.model.borrow().scan_seq;
+        self.button.pair_new = PairNew::Scanning { scan_seq, started_us: now_us, running: false };
+        self.mark_model_changed();
+        true
+    }
+
+    /// Cancels a running flow; `false` if there was none.
+    pub(crate) fn cancel_pair_new(&mut self) -> bool {
+        match core::mem::take(&mut self.button.pair_new) {
+            PairNew::Idle => return false,
+            PairNew::Scanning { .. } => cancel_scan(&self.commands),
+            PairNew::Connecting { addr, .. } => cancel_connect(&self.model, &self.commands, addr),
+        }
+        self.mark_model_changed();
+        true
+    }
+
+    /// Every discovery report, from [`App::set_discovering`].
+    pub(crate) fn pair_new_on_discovering(&mut self, scanning: bool) {
+        let PairNew::Scanning { scan_seq, started_us, running } = self.button.pair_new else {
+            return;
+        };
+        if scanning {
+            self.button.pair_new = PairNew::Scanning { scan_seq, started_us, running: true };
+            return;
+        }
+        if !running {
+            return;
+        }
+        self.button.pair_new = PairNew::Idle;
+        let pick = {
+            let model = self.model.borrow();
+            // Someone else scanned or connected meanwhile: theirs stands.
+            if model.scan_seq != scan_seq || model.attempt.is_some() {
+                return;
+            }
+            pick_new_headphones(&model.discovered, model.connected_addr)
+                .filter(|d| model.paired.len() < MAX_PAIRED_DEVICES || model.paired.iter().any(|p| p.addr == d.addr))
+                .map(|d| {
+                    let known = model.paired.iter().find(|p| p.addr == d.addr).map(|p| &p.name);
+                    let name = if d.name.is_empty() { known.unwrap_or(&d.name) } else { &d.name };
+                    (d.addr, truncate_device_name(name))
+                })
+        };
+        let Some((addr, name)) = pick else {
+            self.button.cue = Some(LedCue::Reject);
+            return;
+        };
+        connect(&self.model, &self.commands, addr, name, ConnectInitiator::Device);
+        if let Some(attempt) = self.model.borrow().attempt {
+            self.button.pair_new = PairNew::Connecting { seq: attempt.seq, addr };
+        }
+    }
+
+    /// Ends a flow that concluded, was superseded, or never got going.
+    pub(crate) fn poll_pair_new(&mut self, now_us: u64) {
+        match self.button.pair_new {
+            PairNew::Idle => {}
+            PairNew::Scanning { scan_seq, started_us, .. } => {
+                if self.model.borrow().scan_seq != scan_seq {
+                    self.button.pair_new = PairNew::Idle;
+                } else if now_us.saturating_sub(started_us) >= PAIR_NEW_SCAN_TIMEOUT_US {
+                    self.cancel_pair_new();
+                    self.button.cue = Some(LedCue::Reject);
+                }
+            }
+            PairNew::Connecting { seq, .. } => {
+                let (in_flight, failed) = {
+                    let model = self.model.borrow();
+                    (
+                        model.attempt.is_some_and(|a| a.seq == seq),
+                        model.last_outcome.is_some_and(|o| o.seq == seq && o.result == ConnectOutcomeResult::Failed),
+                    )
+                };
+                if !in_flight {
+                    self.button.pair_new = PairNew::Idle;
+                    if failed {
+                        self.button.cue = Some(LedCue::Reject);
+                    }
+                }
+            }
+        }
+    }
 }

@@ -174,6 +174,17 @@ fn addr(last_byte: u8) -> [u8; 6] {
     [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
 }
 
+/// The button-map tail a `GET_LIBRARY` reply ends with, after the records
+/// (here there are none): `single, double, hold`.
+#[test]
+fn emit_library_button_map() {
+    let mut bytes = encode_library_snapshot(&PresetStore::new(), &[], None, true, &BTreeMap::new(), 1);
+    super::library::append_button_map(&mut bytes, [2, 0, 7]);
+    let snap = decode_library_snapshot(&bytes).expect("an older-shaped decode ignores the tail");
+    check_or_write_bytes("library-button-map.bin", &bytes);
+    check_or_write_text("library-button-map.json", &snapshot_json(&bytes, &snap));
+}
+
 #[test]
 fn emit_library_empty() {
     let presets = PresetStore::new();
@@ -264,5 +275,5 @@ fn header_constants_match_this_proto() {
     assert_eq!(LIBRARY_PROTO, 1);
     assert_eq!(EFFECT_RECORD_LEN, 84);
     assert_eq!(DEVICE_RECORD_LEN, 42);
-    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1022);
+    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1025);
 }
