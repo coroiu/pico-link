@@ -44,13 +44,15 @@ fn no_compositor_key_reaches_the_panel() {
 /// level reading goes stale, the meter: never the rest of the card.
 #[test]
 fn a_progress_tick_on_home_repaints_only_the_cards_progress_rows() {
-    for (w, h) in [(320, 240), (240, 240)] {
+    // "FX Meetings" does not fit beside the codec row on the narrow face, which
+    // therefore spreads out.
+    for (w, h, meter, progress) in [(320, 240, 119, 199), (240, 240, 108, 203)] {
         let (mut app, art) = field_scenes::scene("a_home", w, h);
         let view = || art.as_ref().map(field_scenes::Art::view);
         let _ = app.render_with_art(view());
         app.tick(1_000_001);
         let damage = app.render_with_art(view()).damage;
         let rows: Vec<(i32, u32)> = damage.rects().iter().map(|r| (r.top_left.y, r.size.height)).collect();
-        assert_eq!(rows, [(114, 10), (199, 23)], "{w}x{h}");
+        assert_eq!(rows, [(meter, 10), (progress, 23)], "{w}x{h}");
     }
 }
