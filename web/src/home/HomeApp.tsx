@@ -307,7 +307,7 @@ export function HomeApp({ fakeControllers }: { /** Test seam: a prebuilt fake co
   const boardCtx: BoardContext = {
     connected: ready,
     espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
-    board: boardKindFromFeatures(status.info?.features),
+    board: boardKindFromFeatures(status.info?.features, status.info?.version),
     version: status.info?.version,
   };
   const boardCtxRef = React.useRef(boardCtx);
