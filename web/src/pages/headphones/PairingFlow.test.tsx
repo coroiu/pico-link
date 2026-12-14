@@ -33,6 +33,12 @@ async function mount(devices: LibraryDevice[], options: FakeTransportOptions = {
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
+/** A button can show up while it is still disabled by the action that revealed it, and a click then does nothing. */
+async function clickWhenEnabled(name: string) {
+  const found = await screen.findByRole("button", { name });
+  await waitFor(() => expect(found).toBeEnabled());
+  fireEvent.click(button(name));
+}
 
 describe("PairingFlow", () => {
   it("searches, pairs, shows the steps and ends saved and connected", async () => {
@@ -41,7 +47,7 @@ describe("PairingFlow", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pair your first headphones");
 
     fireEvent.click(button("Search for headphones"));
-    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
+    await clickWhenEnabled("Pair Fresh Buds");
     expect(await screen.findByTestId("connect-progress")).toHaveTextContent("Connecting to Fresh Buds");
 
     await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
@@ -58,22 +64,21 @@ describe("PairingFlow", () => {
   it("marks the failed step and retries", async () => {
     const { transport, radio } = await mount([]);
     fireEvent.click(button("Search for headphones"));
-    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
+    await clickWhenEnabled("Pair Fresh Buds");
     await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
     transport.resolveConnectAttempt("failed", ConnectFailureReason.Timeout);
     await radio.refreshRadio();
     expect(await screen.findByTestId("connect-outcome")).toHaveTextContent("The headphones did not respond.");
     expect(screen.getByTestId("step-connecting")).toHaveAttribute("data-status", "failed");
-    await waitFor(() => expect(button("Try again")).toBeEnabled());
-    fireEvent.click(button("Try again"));
+    await clickWhenEnabled("Try again");
     expect(await screen.findByTestId("connect-progress")).toBeInTheDocument();
   });
 
   it("goes back to the list when the connect is cancelled", async () => {
     await mount([]);
     fireEvent.click(button("Search for headphones"));
-    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await clickWhenEnabled("Pair Fresh Buds");
+    await clickWhenEnabled("Cancel");
     expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
   });
 
