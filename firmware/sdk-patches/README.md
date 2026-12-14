@@ -401,3 +401,17 @@ next step runs from the event loop. Enforced by CMake (marker
 `pl_hfp_ag_run_active`).
 
 Bead: pico-link-f8f8.
+
+## 11-tinyusb-audio-uac1-header.patch
+
+`lib/tinyusb/src/class/audio/audio_device.c`. Stock 0.18.0 cannot drive a UAC1
+function: `audiod_open()` rejects an AC interface whose `bInterfaceProtocol` is
+not `0x20`, and three lookups (AS interface, entity, endpoint) read the
+class-specific AC header's `wTotalLength` through the UAC2 struct (offset 6;
+UAC1 has it at offset 5, having no `bCategory`). The patch accepts protocol
+`0x00` and picks the offset from `bcdADC`. A UAC2 descriptor is read exactly as
+before, so it is applied unconditionally. Only the `PL_USB_UAC1` build uses the
+UAC1 path. Upstream UAC1 support is TinyUSB 0.20.0; upgrading replaces this
+patch. Enforced by CMake (marker `pl_ac_total_len`).
+
+Bead: pico-link-tn0q.

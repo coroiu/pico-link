@@ -185,6 +185,19 @@ if(_pl_patch7_pos EQUAL -1)
 endif()
 message(STATUS "pico-link: vendored SDK patch 07 (audio_device.c ISO-IN ISR re-arm) is applied")
 
+# Bead pico-link-tn0q: patch 11 (audio_device.c) -- TinyUSB 0.18.0's audio
+# driver is UAC2-only. Without it a PL_USB_UAC1 build enumerates but the host
+# gets no audio function. Inert for the UAC2 build, but required by both so
+# the two never compile against different SDK sources.
+string(FIND "${_pl_audio_device_c_src}" "pl_ac_total_len" _pl_patch11_pos)
+if(_pl_patch11_pos EQUAL -1)
+    message(FATAL_ERROR
+        "pico-sdk is MISSING a vendored patch (marker pl_ac_total_len in audio_device.c).\n"
+        "  Run:  tools/apply-sdk-patches.sh\n"
+        "See firmware/sdk-patches/README.md (patch 11).")
+endif()
+message(STATUS "pico-link: vendored SDK patch 11 (audio_device.c UAC1 header) is applied")
+
 # Bead pico-link-f8f8: patch 10 (hfp_ag.c) -- HFP AG run-loop re-entrancy
 # guard. Without it a headset that pipelines AT commands (Sony WH-1000XM4)
 # never completes the HFP service-level connection, so no voice is offered.
