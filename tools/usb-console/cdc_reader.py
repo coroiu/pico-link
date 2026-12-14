@@ -130,10 +130,10 @@ def describe(dev):
     return f"{dev.idVendor:#06x}:{dev.idProduct:#06x} {manu!r} / {prod!r} (serial {serial})"
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default: try {DEFAULT_VID:#06x}, then any)")
-    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default: try {DEFAULT_PID:#06x}, then any)")
+    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default {DEFAULT_VID:#06x} if neither --vid nor --pid is given)")
+    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default {DEFAULT_PID:#06x} if neither --vid nor --pid is given)")
     ap.add_argument("--list", action="store_true", help="enumerate candidate devices and exit")
     ap.add_argument("--duration", type=float, default=None, help="capture for N seconds then exit (default: run until Ctrl-C)")
     ap.add_argument("--out", type=str, default=None, help="also append raw captured bytes to this file")
@@ -178,7 +178,7 @@ def main():
             "running, in the first stall window, not at analysis time. 0 disables."
         ),
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.max_seconds is not None and args.max_seconds > 0:
         def _hard_wall(limit=args.max_seconds):
@@ -200,10 +200,11 @@ def main():
         sys.exit(2)
 
     vid, pid = args.vid, args.pid
+    # With no filter, only the board: an unfiltered search takes whatever
+    # USB device enumerates first. --list still shows everything.
+    if vid is None and pid is None and not args.list:
+        vid, pid = DEFAULT_VID, DEFAULT_PID
     devs = candidate_devices(vid, pid, backend)
-    if not devs and vid is None and pid is None:
-        # Fall back to the known default before giving up.
-        devs = candidate_devices(DEFAULT_VID, DEFAULT_PID, backend)
 
     if args.list:
         if not devs:

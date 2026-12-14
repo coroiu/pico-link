@@ -356,8 +356,8 @@ def main(argv=None):
             "NOT a substitute for physical BOOTSEL on a wedged or panicking board."
         ),
     )
-    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default: try {DEFAULT_VID:#06x}, then any)")
-    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default: try {DEFAULT_PID:#06x}, then any)")
+    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default {DEFAULT_VID:#06x} if neither --vid nor --pid is given)")
+    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default {DEFAULT_PID:#06x} if neither --vid nor --pid is given)")
     ap.add_argument("--list", action="store_true", help="enumerate candidate devices and exit")
     ap.add_argument("--delay", type=float, default=0.3, help="seconds to sleep between commands (default 0.3 -- gives a frame or two to render)")
     ap.add_argument("--quiet", action="store_true", help="suppress the banner/per-command echo")
@@ -386,9 +386,11 @@ def main(argv=None):
         sys.exit(2)
 
     vid, pid = args.vid, args.pid
+    # With no filter, only the board: an unfiltered search takes whatever
+    # USB device enumerates first. --list still shows everything.
+    if vid is None and pid is None and not args.list:
+        vid, pid = DEFAULT_VID, DEFAULT_PID
     devs = candidate_devices(vid, pid, backend)
-    if not devs and vid is None and pid is None:
-        devs = candidate_devices(DEFAULT_VID, DEFAULT_PID, backend)
 
     if args.list:
         if not devs:

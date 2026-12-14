@@ -125,7 +125,7 @@ tty:
 1. Pass `--vid`/`--pid` explicitly — firmware descriptors will change once
    the C-first / TinyUSB firmware lands (ADR
    `.planning/decisions/2026-08-27-usb-device-stack-returns-to-tinyusb.md`),
-   and auto-detection assumes the pico-sdk default `0x2e8a:0x000a`.
+   and without them the tools only look for `0x2e8a:0x000c`.
 2. If `claim_interface` itself fails (not just `detach_kernel_driver`,
    which is expected to fail and is handled), something else likely has the
    interface open — check `lsof /dev/cu.usbmodem*` and close it. Do not fall

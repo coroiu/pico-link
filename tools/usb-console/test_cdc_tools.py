@@ -12,6 +12,7 @@ from unittest import mock
 import usb.core
 import usb.util
 
+import cdc_reader
 import cdc_rw
 import cdc_sender
 
@@ -123,6 +124,24 @@ class SenderTest(unittest.TestCase):
         board = FakeBoard("release")
         code, _ = self.run_sender(board, "--no-confirm", "UP")
         self.assertEqual((code, board.sent), (0, ["NAV UP"]))
+
+
+class DeviceSelectionTest(unittest.TestCase):
+    def searched(self, tool, *argv):
+        with mock.patch.object(tool, "get_backend", return_value=object()), mock.patch.object(
+            tool, "candidate_devices", return_value=[]
+        ) as find, contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.suppress(SystemExit):
+                tool.main(list(argv))
+        return [c.args[:2] for c in find.call_args_list]
+
+    def test_no_filter_means_only_the_board(self):
+        for tool in (cdc_sender, cdc_reader):
+            with self.subTest(tool.__name__):
+                # One search, never a wider one after the board is not found.
+                self.assertEqual(self.searched(tool), [(0x2E8A, 0x000C)])
+                self.assertEqual(self.searched(tool, "--vid", "0x1234"), [(0x1234, None)])
+                self.assertEqual(self.searched(tool, "--list"), [(None, None)])
 
 
 class HardWallTest(unittest.TestCase):
