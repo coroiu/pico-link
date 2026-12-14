@@ -24,7 +24,7 @@ off-the-shelf boards, see [Hardware](#hardware).*
   also in the firmware for headphones that offer them, but have not had a
   listening check yet.
 - **The link, on screen.** Codec, live bitrate, stereo output meter, volume,
-  headphone battery where the headphones report it. Turn on **Audio warnings**
+  headphone battery where the headphones report it. Turn on **Show alerts**
   in Settings (off by default) to also get a fault panel that names the problem
   (`Air congested`, `Buffer starved`, ...).
 - **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
@@ -54,7 +54,7 @@ code on a desktop, with made-up names, tracks and artwork.
 | | |
 |--|--|
 | ![Home: LDAC adaptive at 990 kbps with output meter, effect and now-playing card](docs/images/screen_home.png) | ![Home with the fault panel: air congested, buffer overflow, buffer starved](docs/images/screen_fault.png) |
-| Home: codec, bitrate, meter and track | With Audio warnings on: what is degrading |
+| Home: codec, bitrate, meter and track | With Show alerts on: what is degrading |
 | ![Headphones list: connected, saved, needs pairing, and Pair new headphones](docs/images/screen_devices.png) | ![Pairing scan listing four nearby audio devices with signal strength](docs/images/screen_pair.png) |
 | Saved headphones | Pairing a new pair |
 | ![Headphone page: codec, quality, effect, sample rate and address](docs/images/screen_device.png) | ![Effect editor: crossfeed, EQ band, frequency, gain and Q](docs/images/screen_effect.png) |

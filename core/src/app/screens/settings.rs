@@ -47,7 +47,7 @@ const ROW_BRIGHTNESS_KEY: ListItemKey = ListItemKey::from_u64(5);
 /// Bead `pico-link-pq40`: the DEBUG row (opens the RAM-only Debug sub-page).
 const ROW_DEBUG_KEY: ListItemKey = ListItemKey::from_u64(6);
 
-/// Bead `pico-link-0o7o`: the "Audio warnings" On/Off row (toggles in place).
+/// Bead `pico-link-0o7o`: the "Show alerts" On/Off row (toggles in place).
 const ROW_AUDIO_WARNINGS_KEY: ListItemKey = ListItemKey::from_u64(7);
 
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
@@ -74,7 +74,7 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
         FieldRow::action("Brightness").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
         FieldRow::action("Screensaver").with_value(saver_summary(current), Tone::Primary).with_key(ROW_MODE_KEY),
         FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
-        FieldRow::action("Audio warnings").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
+        FieldRow::action("Show alerts").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
         FieldRow::action("Debug").with_key(ROW_DEBUG_KEY),
     ]
 }
