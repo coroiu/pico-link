@@ -8,6 +8,9 @@ while no reader is attached, so responses to a separate send are lost.
 
   python3 cdc_rw.py --duration 8 "PSRAM TEST" "UI DUMP"
   python3 cdc_rw.py --duration 5            # read only
+
+A hard wall (--max-seconds, default --duration + 10) kills the process with
+exit 75 if a USB call never returns, so the interface is not held forever.
 """
 import argparse
 import sys
@@ -16,8 +19,10 @@ import time
 import usb.core
 import usb.util
 
+import hardwall
 
-def main():
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("commands", nargs="*", help="raw protocol lines to send (LF appended)")
     ap.add_argument("--duration", type=float, default=6.0, help="total seconds to read")
@@ -26,7 +31,14 @@ def main():
     ap.add_argument("--vid", type=lambda x: int(x, 0), default=0x2E8A)
     ap.add_argument("--pid", type=lambda x: int(x, 0), default=0x000C)
     ap.add_argument("--iface", type=int, default=3, help="CDC-Data interface number")
-    a = ap.parse_args()
+    ap.add_argument(
+        "--max-seconds",
+        type=float,
+        default=None,
+        help="hard wall-clock self-kill, exit 75 (default: --duration + 10; 0 disables)",
+    )
+    a = ap.parse_args(argv)
+    hardwall.arm(a.duration + 10.0 if a.max_seconds is None else a.max_seconds)
 
     dev = usb.core.find(idVendor=a.vid, idProduct=a.pid)
     if dev is None:

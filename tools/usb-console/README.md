@@ -125,7 +125,7 @@ tty:
 1. Pass `--vid`/`--pid` explicitly — firmware descriptors will change once
    the C-first / TinyUSB firmware lands (ADR
    `.planning/decisions/2026-08-27-usb-device-stack-returns-to-tinyusb.md`),
-   and auto-detection assumes the pico-sdk default `0x2e8a:0x000a`.
+   and without them the tools only look for `0x2e8a:0x000c`.
 2. If `claim_interface` itself fails (not just `detach_kernel_driver`,
    which is expected to fail and is handled), something else likely has the
    interface open — check `lsof /dev/cu.usbmodem*` and close it. Do not fall
@@ -152,6 +152,14 @@ python3 tools/usb-console/cdc_sender.py --connect AABBCCDDEEFF
 # Reboot the board into the USB bootloader over CDC (pico-link-vu4)
 python3 tools/usb-console/cdc_sender.py --bootsel
 ```
+
+**It checks that something is listening** (pico-link-007). A release build
+takes the bytes and ignores them, so the sender first asks `VOL GET` and waits
+for an answer. With none it warns (release build if the board is printing;
+dead console TX or stopped firmware if it is silent), sends anyway and exits 3.
+For `BOOTSEL`/`REBOOT` success means the board left the bus. `--no-confirm`
+skips both checks. The warning cannot prove the cause; it only says that
+nothing confirmed the commands.
 
 **`--bootsel`: unattended flashing, with a real limit.** It sends the
 `BOOTSEL` protocol line; the firmware disconnects any Bluetooth link first and
@@ -182,6 +190,9 @@ whole run, and writes the given raw lines after `--send-after` seconds.
 python3 tools/usb-console/cdc_rw.py --duration 8 "PSRAM TEST" "UI DUMP"
 python3 tools/usb-console/cdc_rw.py --duration 5      # read only
 ```
+
+A hard wall (`--max-seconds`, default `--duration` + 10) exits 75 if a USB call
+hangs, so the tool cannot keep holding the interface.
 
 Same one-tool-on-the-bus rule as the others. The firmware also logs
 `INPUT n=.. up=.. down=.. ...` lines (one per superloop drain, not per detent)

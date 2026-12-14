@@ -75,6 +75,16 @@ pl_bt_debug_connect). Expect this to often end in a clean BTstack refusal
 against a device the board was never (or is no longer) paired with -- that
 is a valid, informative result, not a bug in this channel.
 
+Confirmation (bead pico-link-007). A release build has no command parser but
+still enumerates and takes the bytes, so a successful write proves nothing.
+Before sending, this tool asks `VOL GET` (read-only) and waits for the
+firmware's answer. With no answer it warns, still sends, and exits 3. For
+BOOTSEL/REBOOT the proof is the device leaving the bus instead. --no-confirm
+skips both checks.
+
+Exit codes: 0 confirmed (or --no-confirm), 1 no usable device, 2 usage,
+3 sent or partly sent but nothing shows it was acted on, 75 --max-seconds.
+
 Requires: `pip3 install pyusb` and libusb (`brew install libusb`). No sudo.
 """
 from __future__ import annotations
@@ -82,6 +92,8 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+
+import hardwall
 
 try:
     import usb.core
@@ -102,6 +114,18 @@ DEFAULT_PID = 0x000C
 
 CDC_DATA_CLASS = 0x0A
 CDC_COMM_CLASS = 0x02
+
+EXIT_UNCONFIRMED = 3
+
+# VOL GET changes nothing, and its "vol c0" answer goes through the firmware's
+# priority slot (pl_prio.h), which log congestion cannot drop. Only
+# debug_remote.c prints either marker.
+PROBE_LINE = "VOL GET"
+ACK_MARKERS = (b"debug-remote:", b"vol c0 ")
+STALE_DRAIN_SECS = 0.3
+REBOOT_LINES = ("BOOTSEL", "REBOOT")
+# The firmware drops Bluetooth first, so the reset lands up to ~0.6 s later.
+REBOOT_WAIT_SECS = 5.0
 
 _SHORTHAND = {
     "UP": "NAV UP",
@@ -186,6 +210,64 @@ def find_cdc_data_interface(dev):
     return None, None, None
 
 
+def read_chunk(dev, in_ep):
+    """One short bulk IN read; b"" when nothing arrived."""
+    try:
+        return bytes(dev.read(in_ep.bEndpointAddress, 512, timeout=100))
+    except usb.core.USBError as e:
+        # ETIMEDOUT: macOS 60, Linux 110.
+        if isinstance(e, usb.core.USBTimeoutError) or e.errno in (60, 110):
+            return b""
+        raise
+
+
+def probe_parser(dev, in_ep, out_ep, timeout):
+    """Ask the firmware to answer one command. Returns (answered, bytes_seen),
+    where bytes_seen counts console output received after the question."""
+    # Throw away backlog so an old answer is not taken for this one.
+    end = time.monotonic() + STALE_DRAIN_SECS
+    while time.monotonic() < end and read_chunk(dev, in_ep):
+        pass
+
+    dev.write(out_ep.bEndpointAddress, (PROBE_LINE + "\n").encode("ascii"), timeout=1000)
+    seen, tail = 0, b""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        chunk = read_chunk(dev, in_ep)
+        seen += len(chunk)
+        window = tail + chunk
+        if any(marker in window for marker in ACK_MARKERS):
+            return True, seen
+        tail = window[-32:]  # a marker can straddle two reads
+    return False, seen
+
+
+def unconfirmed_message(bytes_seen):
+    if bytes_seen:
+        return (
+            f"WARNING: no answer to {PROBE_LINE}, but the board is printing ({bytes_seen} bytes).\n"
+            "Most likely a release build (no PL_DEBUG_REMOTE): it accepts commands and\n"
+            "nothing acts on them. Flash a -DPL_DEBUG_REMOTE=ON build (physical BOOTSEL)."
+        )
+    return (
+        f"WARNING: no answer to {PROBE_LINE} and no console output at all, so nothing shows\n"
+        "these commands are acted on. Either the console TX is dead (pico-link-007; commands\n"
+        "may still work, look at the screen) or the firmware is not running."
+    )
+
+
+def wait_until_gone(dev, backend, timeout):
+    """True once `dev` (this bus address) has left the bus."""
+    identity = (dev.bus, dev.address)
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        present = candidate_devices(dev.idVendor, dev.idProduct, backend)
+        if all((d.bus, d.address) != identity for d in present):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def candidate_devices(vid, pid, backend):
     kwargs = {"backend": backend}
     if vid is not None:
@@ -205,7 +287,7 @@ def describe(dev):
     return f"{dev.idVendor:#06x}:{dev.idProduct:#06x} {manu!r} / {prod!r} (serial {serial})"
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("commands", nargs="*", help="commands to send: UP/DOWN/LEFT/RIGHT/SELECT/BACK/X/Y/JUMP:<n>")
     ap.add_argument("--raw", action="append", default=[], help="send a raw protocol line verbatim (repeatable, interleaved in order given after positional commands)")
@@ -274,12 +356,29 @@ def main():
             "NOT a substitute for physical BOOTSEL on a wedged or panicking board."
         ),
     )
-    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default: try {DEFAULT_VID:#06x}, then any)")
-    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default: try {DEFAULT_PID:#06x}, then any)")
+    ap.add_argument("--vid", type=lambda s: int(s, 0), default=None, help=f"USB vendor ID (default {DEFAULT_VID:#06x} if neither --vid nor --pid is given)")
+    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None, help=f"USB product ID (default {DEFAULT_PID:#06x} if neither --vid nor --pid is given)")
     ap.add_argument("--list", action="store_true", help="enumerate candidate devices and exit")
     ap.add_argument("--delay", type=float, default=0.3, help="seconds to sleep between commands (default 0.3 -- gives a frame or two to render)")
     ap.add_argument("--quiet", action="store_true", help="suppress the banner/per-command echo")
-    args = ap.parse_args()
+    ap.add_argument(
+        "--no-confirm",
+        action="store_true",
+        help="send without checking that anything is acting on the commands (exit 0 once written)",
+    )
+    ap.add_argument(
+        "--confirm-timeout",
+        type=float,
+        default=2.0,
+        help="seconds to wait for the firmware to answer before warning (default 2)",
+    )
+    ap.add_argument(
+        "--max-seconds",
+        type=float,
+        default=None,
+        help="hard wall-clock self-kill, exit 75 (default: computed from the commands; 0 disables)",
+    )
+    args = ap.parse_args(argv)
 
     backend = get_backend()
     if backend is None:
@@ -287,9 +386,11 @@ def main():
         sys.exit(2)
 
     vid, pid = args.vid, args.pid
+    # With no filter, only the board: an unfiltered search takes whatever
+    # USB device enumerates first. --list still shows everything.
+    if vid is None and pid is None and not args.list:
+        vid, pid = DEFAULT_VID, DEFAULT_PID
     devs = candidate_devices(vid, pid, backend)
-    if not devs and vid is None and pid is None:
-        devs = candidate_devices(DEFAULT_VID, DEFAULT_PID, backend)
 
     if args.list:
         if not devs:
@@ -354,6 +455,22 @@ def main():
 
     iface_num = data_iface.bInterfaceNumber
 
+    in_ep = None
+    if not args.no_confirm:
+        in_ep = next(
+            (ep for ep in data_iface if usb.util.endpoint_direction(ep.bEndpointAddress) == usb.util.ENDPOINT_IN),
+            None,
+        )
+        if in_ep is None:
+            print(f"No bulk IN endpoint on {describe(dev)}; use --no-confirm to send blind.", file=sys.stderr)
+            sys.exit(1)
+
+    max_seconds = args.max_seconds
+    if max_seconds is None:
+        max_seconds = 15.0 + args.confirm_timeout + len(lines) * (max(args.delay, 0) + 1.0)
+    hardwall.arm(max_seconds)
+
+    status = 0
     try:
         try:
             if dev.is_kernel_driver_active(iface_num):
@@ -369,17 +486,49 @@ def main():
         if not args.quiet:
             print(f"# direct-USB CDC sender -- claimed iface {iface_num} on {describe(dev)}", file=sys.stderr)
 
-        for i, line in enumerate(lines):
-            payload = (line + "\n").encode("ascii")
-            dev.write(out_ep.bEndpointAddress, payload, timeout=1000)
-            if not args.quiet:
-                print(f"# sent: {line}", file=sys.stderr)
-            if i < len(lines) - 1 and args.delay > 0:
-                time.sleep(args.delay)
+        try:
+            answered = True
+            if in_ep is not None:
+                answered, bytes_seen = probe_parser(dev, in_ep, out_ep, args.confirm_timeout)
+                if not answered:
+                    print(unconfirmed_message(bytes_seen), file=sys.stderr)
+
+            for i, line in enumerate(lines):
+                payload = (line + "\n").encode("ascii")
+                dev.write(out_ep.bEndpointAddress, payload, timeout=1000)
+                if not args.quiet:
+                    print(f"# sent: {line}", file=sys.stderr)
+                if i < len(lines) - 1 and args.delay > 0:
+                    time.sleep(args.delay)
+        except usb.core.USBError as e:
+            # A release build never reads its CDC input, so after 256 bytes
+            # (counted across runs) writes start timing out.
+            print(
+                f"ERROR: USB transfer failed, not everything was sent: {e}\n"
+                "If it is a timeout, the board is not reading its input: a release build\n"
+                "(no PL_DEBUG_REMOTE) or a hung main loop.",
+                file=sys.stderr,
+            )
+            status = EXIT_UNCONFIRMED
+        else:
+            if in_ep is not None and any(line in REBOOT_LINES for line in lines):
+                # Leaving the bus is better proof than any console line, and
+                # works with a dead console TX.
+                if wait_until_gone(dev, backend, REBOOT_WAIT_SECS):
+                    if not args.quiet:
+                        print("# confirmed: the board left the bus", file=sys.stderr)
+                else:
+                    print(
+                        f"ERROR: the board did not reboot within {REBOOT_WAIT_SECS:.0f}s. "
+                        "Use physical BOOTSEL.",
+                        file=sys.stderr,
+                    )
+                    status = EXIT_UNCONFIRMED
+            elif not answered:
+                status = EXIT_UNCONFIRMED
     finally:
-        # After --bootsel the board drops off the bus up to ~0.6 s later (it
-        # disconnects Bluetooth first), usually after this has run; if it is
-        # already gone, release/dispose below can throw, which is expected.
+        # After --bootsel the board has dropped off the bus, so release/dispose
+        # below can throw, which is expected.
         try:
             usb.util.release_interface(dev, iface_num)
         except Exception:
@@ -390,6 +539,9 @@ def main():
             pass
         if not args.quiet:
             print("# released interface, no tty was ever opened", file=sys.stderr)
+
+    if status:
+        sys.exit(status)
 
 
 if __name__ == "__main__":
