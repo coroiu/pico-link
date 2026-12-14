@@ -86,6 +86,9 @@ pub(crate) const KEY_BRIGHTNESS: u8 = 5;
 /// Wins over [`KEY_DISPLAY`] (which carries a legacy projection of it) when
 /// present; absent from older images.
 pub(crate) const KEY_SCREENSAVER: u8 = 6;
+/// "Audio warnings": one byte `1`, written only when On, so absent (every
+/// older image, and every image with it Off) reads back as Off.
+pub(crate) const KEY_AUDIO_WARNINGS: u8 = 7;
 /// The longest timeout, in seconds, a pre-aurora reader accepts in key 1.
 const LEGACY_MAX_TIMEOUT_S: u16 = 300;
 
@@ -99,9 +102,9 @@ const DEVICE_FLAG_CODEC_SHIFT: u8 = 1;
 const DEVICE_FLAG_CODEC_MASK: u8 = 0b111;
 
 /// Largest image: header + settings (4 + entries sized 2+3, 2+1, 2+1, 2+2, 2+1)
-/// + effects + devices. 1099 B with key 6 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
+/// + effects + devices. 1102 B with keys 6 and 7 (design sec 4.1 said 1080 from a 46-byte device record; the listed fields sum to 47).
 pub(crate) const BACKUP_MAX_LEN: usize =
-    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
+    HEADER_LEN + (4 + 5 + 3 + 3 + 4 + 3 + 9 + 3) + (4 + 2 + MAX_PRESETS * EFFECT_REC_LEN) + (4 + 2 + MAX_PAIRED_DEVICES * DEVICE_REC_LEN);
 
 /// IEEE 802.3 CRC-32 (reflected, poly 0xEDB88320, init/xorout 0xFFFFFFFF).
 /// Bitwise: images are about 1 KB and this runs on a user action.
@@ -125,6 +128,7 @@ pub(crate) struct BackupSource<'a> {
     pub abr_floor: AbrFloor,
     pub np: NowPlayingSettings,
     pub brightness: ScreenBrightness,
+    pub audio_warnings: bool,
     pub presets: &'a PresetStore,
     pub paired: &'a [PairedDevice],
 }
@@ -203,6 +207,9 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     ss[5] = speed;
     ss[6] = connected;
     push_setting(&mut settings, KEY_SCREENSAVER, &ss);
+    if src.audio_warnings {
+        push_setting(&mut settings, KEY_AUDIO_WARNINGS, &[1]);
+    }
     push_section(&mut out, SECTION_SETTINGS, &settings);
 
     // EFFECTS (id-ascending, PresetStore::iter's order)
@@ -296,6 +303,8 @@ pub(crate) struct BackupImage {
     pub abr_floor: Option<AbrFloor>,
     pub np: Option<NowPlayingSettings>,
     pub brightness: Option<ScreenBrightness>,
+    /// Not an `Option`: an absent key means Off (see [`KEY_AUDIO_WARNINGS`]).
+    pub audio_warnings: bool,
     pub effects: Vec<BackupEffect>,
     pub devices: Vec<BackupDevice>,
     /// Unknown sections + unknown settings keys + record tails skipped.
@@ -341,6 +350,7 @@ pub(crate) fn decode_backup(bytes: &[u8]) -> Result<BackupImage, BackupError> {
         abr_floor: None,
         np: None,
         brightness: None,
+        audio_warnings: false,
         effects: Vec::new(),
         devices: Vec::new(),
         skipped_unknown: 0,
@@ -437,6 +447,11 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 }
                 img.brightness = Some(b);
             }
+            KEY_AUDIO_WARNINGS => match value.first() {
+                Some(&v @ (0 | 1)) => img.audio_warnings = v == 1,
+                Some(_) => return Err(BackupError::InvalidSetting(key)),
+                None => return Err(BackupError::Malformed),
+            },
             KEY_SCREENSAVER => {
                 if value.len() < 5 {
                     return Err(BackupError::Malformed);

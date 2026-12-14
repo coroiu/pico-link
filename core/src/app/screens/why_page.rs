@@ -243,7 +243,7 @@ impl WhyPageView {
     fn new(model: &ModelHandle, now: Instant, mut order: Vec<FaultKey>) -> Self {
         let model_ref = model.borrow();
         for key in FaultKey::ALL {
-            if model_ref.fault_log.entry(key).is_some() && !order.contains(&key) {
+            if model_ref.shown_faults().entry(key).is_some() && !order.contains(&key) {
                 order.push(key);
             }
         }
@@ -280,7 +280,7 @@ impl Widget for WhyPageView {
         self.now = ctx.now();
         let model = self.model.borrow();
         for key in FaultKey::ALL {
-            if model.fault_log.entry(key).is_some() && !self.order.contains(&key) {
+            if model.shown_faults().entry(key).is_some() && !self.order.contains(&key) {
                 self.order.push(key);
             }
         }
@@ -373,7 +373,7 @@ mod tests {
         // The page FREEZES its block ordering on entry -- a key that
         // fires for the first time while the page is open appends at the
         // BOTTOM rather than jumping to the top.
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         let model = Rc::new(RefCell::new(model));
         // Seeded order simulates the page already open, frozen on entry.
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn why_page_does_not_reorder_already_present_keys_on_a_refresh() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         model.fault_log.record(FaultKey::BufStarved, Instant::from_micros(1_000_000), None, 1);
         let model = Rc::new(RefCell::new(model));
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn why_page_screen_is_identified() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         let model = Rc::new(RefCell::new(model));
         let screen = build_why_page_screen(&model, Vec::new());
@@ -444,7 +444,7 @@ mod tests {
         // tests above): a mix of a valueless key (AirCongested) and a
         // valued one (BufOverflow) must build cleanly with no line 3 for
         // the former and one for the latter.
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::AirCongested, Instant::from_micros(0), None, 3);
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(1), Some(FaultValue::Count(14)), 14);
         let model = Rc::new(RefCell::new(model));
@@ -458,7 +458,7 @@ mod tests {
     /// repaint.
     #[test]
     fn a_live_fault_count_bump_is_reflected_with_no_pop_or_repush() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), Some(FaultValue::Count(1)), 1);
         let model = Rc::new(RefCell::new(model));
         let mut app = crate::app::App::new(240, 240);

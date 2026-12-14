@@ -163,6 +163,7 @@ impl App {
             abr_floor: self.abr_floor.borrow().current,
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
+            audio_warnings: self.model.borrow().audio_warnings,
         }
     }
 
@@ -438,6 +439,10 @@ impl App {
         }
         if let Some(v) = applied.brightness {
             self.request_screen_brightness(v);
+            settings_done += 1;
+        }
+        if let Some(v) = applied.audio_warnings {
+            self.request_audio_warnings(v);
             settings_done += 1;
         }
         if let Some(v) = applied.cushion {

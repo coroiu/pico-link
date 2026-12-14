@@ -27,6 +27,8 @@ const KEY_BRIGHTNESS = 5;
 // 7 bytes now: [mode (disconnected type), secs, bright, reserved, speed, connected type]. Older
 // images carry 5 or 6 bytes with a scope at [4]; they migrate to one type per link state.
 const KEY_SCREENSAVER = 6;
+/** "Audio warnings", present only when On. */
+const KEY_AUDIO_WARNINGS = 7;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
 const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
@@ -101,6 +103,8 @@ export interface BackupImage {
   npSettings: number | null;
   /** Screen brightness percent; absent from images older than the setting. */
   brightness: number | null;
+  /** 1 when "Audio warnings" is On; null otherwise (absent means Off). */
+  audioWarnings: number | null;
   effects: BackupEffect[];
   devices: BackupDevice[];
   /** Unknown sections + unknown settings keys + lists with a newer record tail. */
@@ -137,6 +141,7 @@ export function decodeBackupImage(bytes: Uint8Array): BackupImage {
     abrFloor: null,
     npSettings: null,
     brightness: null,
+    audioWarnings: null,
     effects: [],
     devices: [],
     skippedUnknown: 0,
@@ -218,6 +223,10 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty brightness setting");
         img.brightness = value[0]!;
         break;
+      case KEY_AUDIO_WARNINGS:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty audio_warnings setting");
+        img.audioWarnings = value[0]!;
+        break;
       case KEY_SCREENSAVER:
         // Wins over key 1 (written first); the bright/speed bytes are not summarised here.
         if (value.length < 5) throw new BackupDecodeError("malformed", "screensaver setting too short");
@@ -283,7 +292,7 @@ export interface BackupSummary {
   effects: { sourceId: number; name: string }[];
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
   /** Which settings keys the image carries (absent ones are left untouched on restore). */
-  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number };
+  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number };
   skippedUnknown: number;
 }
 
@@ -296,6 +305,7 @@ export function summariseBackup(img: BackupImage): BackupSummary {
   if (img.abrFloor !== null) settings.abrFloor = img.abrFloor;
   if (img.npSettings !== null) settings.npSettings = img.npSettings;
   if (img.brightness !== null) settings.brightness = img.brightness;
+  if (img.audioWarnings !== null) settings.audioWarnings = img.audioWarnings;
   return {
     board: img.sourceBoard,
     sourceLocalAddr: img.sourceLocalAddr,

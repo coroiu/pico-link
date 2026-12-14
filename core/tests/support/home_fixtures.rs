@@ -267,6 +267,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1_000_000);
+    app.set_audio_warnings(true);
     app.handle_event(Event::FaultRaised { key: FaultKey::BufStarved, value: None::<FaultValue>, count: 9 });
     app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 3 });
     app.handle_event(Event::FaultRaised { key: FaultKey::BufOverflow, value: None, count: 14 });
@@ -327,6 +328,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     app.tick(1_000_000);
     feed_track(&mut app, NP_TITLE, NP_ARTIST, 2);
     app.handle_event(Event::LevelsChanged { peak_l: 90, peak_r: 45, rms_l: 26, rms_r: 40 });
+    app.set_audio_warnings(true);
     app.handle_event(Event::FaultRaised { key: FaultKey::BufStarved, value: None::<FaultValue>, count: 9 });
     app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 3 });
     app.handle_event(Event::FaultRaised { key: FaultKey::BufOverflow, value: None, count: 14 });

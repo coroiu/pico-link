@@ -708,6 +708,30 @@ impl App {
         self.mark_model_changed();
     }
 
+    /// Seeds "Audio warnings" from the boot load; never marks a save.
+    pub fn set_audio_warnings(&mut self, on: bool) {
+        self.model.borrow_mut().audio_warnings = on;
+        self.mark_model_changed();
+    }
+
+    /// A user change from outside the Settings row (restore): set and stage a
+    /// save.
+    pub(crate) fn request_audio_warnings(&mut self, on: bool) {
+        {
+            let mut model = self.model.borrow_mut();
+            model.audio_warnings = on;
+            model.audio_warnings_save_pending = true;
+        }
+        self.mark_model_changed();
+    }
+
+    /// Drains the "Audio warnings" persist latch -- `Some` at most once per
+    /// change.
+    pub fn take_audio_warnings_to_save(&mut self) -> Option<bool> {
+        let mut model = self.model.borrow_mut();
+        core::mem::take(&mut model.audio_warnings_save_pending).then_some(model.audio_warnings)
+    }
+
     /// Drains the brightness "persist" latch -- `Some` at most once per change.
     pub fn take_screen_brightness_to_save(&mut self) -> Option<ScreenBrightness> {
         let mut state = self.display_settings.borrow_mut();
@@ -1006,6 +1030,7 @@ impl App {
             abr_floor: self.abr_floor.borrow().current,
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
+            audio_warnings: self.model.borrow().audio_warnings,
             presets: &presets,
             paired: &model.paired,
         }))

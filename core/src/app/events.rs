@@ -573,6 +573,9 @@ pub enum Event {
     /// The persisted global screen brightness (percent byte), decoded by
     /// [`crate::power::ScreenBrightness::from_wire`].
     ScreenBrightnessLoaded { percent: u8 },
+    /// C's persisted "Audio warnings" flag (`1` = On) finished loading at
+    /// boot (bead `pico-link-0o7o`).
+    AudioWarningsLoaded { on: u8 },
     /// An ACL link to `addr` came up (bead `pico-link-sqht`) -- direction
     /// unknown (C pushes it for every successful `CONNECTION_COMPLETE`).
     /// `core` acts only when it is a paired device paging us with no connect

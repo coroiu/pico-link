@@ -169,6 +169,7 @@ fn connecting(w: u32, h: u32) -> App {
 /// first seen.
 fn faulted(w: u32, h: u32, faults: &[(FaultKey, u16)]) -> App {
     let mut app = connected(w, h);
+    app.set_audio_warnings(true);
     for (at, &(key, count)) in (1_000_000..).zip(faults) {
         app.tick(at);
         app.handle_event(Event::FaultRaised { key, value: None, count });

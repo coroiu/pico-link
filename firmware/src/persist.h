@@ -412,6 +412,12 @@ bool pl_persist_boot_brightness(uint8_t *percent);
 void pl_persist_request_brightness(uint8_t percent);
 void pl_persist_execute_pending_brightness_write(void);
 
+// Bead pico-link-0o7o: same three-call shape for PL:S:10, the "Audio
+// warnings" flag (1 = On). No record means Off.
+bool pl_persist_boot_audio_warnings(uint8_t *on);
+void pl_persist_request_audio_warnings(uint8_t on);
+void pl_persist_execute_pending_audio_warnings_write(void);
+
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
 // (ORDERING) for the full rationale and the one carve-out
@@ -611,6 +617,9 @@ typedef enum {
 // screensaver extras PL:S:0 has no room for. Written with PL:S:0, only when
 // changed; absent means (0, 0) = Auto / Always.
 #define PL_PERSIST_INDEX_SAVER_EXTRAS 9u
+// Bead pico-link-0o7o: PL:S:10, the "Audio warnings" flag. A new record: no
+// schema bump, absent means core's default (Off).
+#define PL_PERSIST_INDEX_AUDIO_WARNINGS 10u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

@@ -42,6 +42,7 @@ fn fixture(knob_only: bool) -> App {
     connect_link(&mut app);
     app.handle_event(Event::ConnectSucceeded { addr: DGX_ADDR, degraded: false, seq: 0 });
     app.handle_event(Event::VoiceStateChanged(VoiceState::Off));
+    app.set_audio_warnings(true);
     app.model.borrow_mut().fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
     drain(&mut app);
     app

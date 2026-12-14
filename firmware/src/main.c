@@ -921,6 +921,20 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-0o7o: push the PL:S:10 audio-warnings flag into core.
+    // Nothing is pushed while Off, core's default.
+    {
+        uint8_t boot_audio_warnings;
+        if (pl_persist_boot_audio_warnings(&boot_audio_warnings)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_AUDIO_WARNINGS_LOADED,
+                .payload = {.audio_warnings = {.on = boot_audio_warnings}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
     // core -- persist-only, nothing to apply on the C side. No-op (core keeps
     // its defaults) if pl_persist_boot_np_settings() returns false.

@@ -81,6 +81,7 @@ pub(crate) struct ImportSettingsState {
     pub abr_floor: AbrFloor,
     pub np: NowPlayingSettings,
     pub brightness: ScreenBrightness,
+    pub audio_warnings: bool,
 }
 
 /// Everything the plan reads from the live model.
@@ -123,6 +124,7 @@ pub(crate) struct ImportApplied {
     pub abr_floor: Option<AbrFloor>,
     pub np: Option<NowPlayingSettings>,
     pub brightness: Option<ScreenBrightness>,
+    pub audio_warnings: Option<bool>,
     pub effect_writes: u8,
     pub device_writes: u8,
     /// `(destination preset id, image effect index)` per queued `SavePreset`,
@@ -207,6 +209,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.abr_floor.is_some_and(|v| v != s.abr_floor),
         image.np.is_some_and(|v| v != s.np),
         image.brightness.is_some_and(|v| v != s.brightness),
+        image.audio_warnings != s.audio_warnings,
     ];
     small(changed.iter().filter(|c| **c).count())
 }
@@ -343,6 +346,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         abr_floor: plan.image.abr_floor.filter(|v| *v != settings.abr_floor),
         np: plan.image.np.filter(|v| *v != settings.np),
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
+        audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
         effect_writes,
         device_writes,
         effect_targets,
@@ -376,11 +380,12 @@ mod tests {
             abr_floor: AbrFloor::Kbps246,
             np: np(false),
             brightness: ScreenBrightness::P50,
+            audio_warnings: false,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default() }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -392,6 +397,7 @@ mod tests {
             abr_floor: s.abr_floor,
             np: s.np,
             brightness: s.brightness,
+            audio_warnings: s.audio_warnings,
             presets,
             paired,
         })
@@ -518,6 +524,34 @@ mod tests {
         assert_eq!(out.commands[3], Command::ImportDevice { addr: addr(2), name: "Buds".to_string(), codec_id: 0, ldac_quality: 4, preset_id: 0 });
         assert_eq!((out.effect_writes, out.device_writes), (2, 2));
         assert!(out.display.is_some() && out.cushion.is_some() && out.abr_floor.is_some() && out.np.is_some());
+    }
+
+    /// Bead `pico-link-0o7o`: "Audio warnings" round-trips as key 7; an image
+    /// without the key (older firmware, or Off) restores as Off.
+    #[test]
+    fn audio_warnings_round_trip_and_an_absent_key_means_off() {
+        let (presets, paired) = source();
+        let off = image(&presets, &paired);
+        let on_settings = ImportSettingsState { audio_warnings: true, ..settings_a() };
+        let on = encode_backup(&BackupSource {
+            platform: None,
+            display: on_settings.display,
+            cushion: on_settings.cushion,
+            abr_floor: on_settings.abr_floor,
+            np: on_settings.np,
+            brightness: on_settings.brightness,
+            audio_warnings: true,
+            presets: &presets,
+            paired: &paired,
+        });
+        for (bytes, expected) in [(&on, true), (&off, false)] {
+            let dest_state = ImportSettingsState { audio_warnings: !expected, ..settings_a() };
+            let plan = plan_import(bytes, &dest(dest_state, &presets, &paired)).unwrap();
+            assert_eq!(plan.settings_changed, 1);
+            let mut live = PresetStore::new();
+            let applied = apply_import(&plan, &dest_state, &mut live, &[]).unwrap();
+            assert_eq!(applied.audio_warnings, Some(expected));
+        }
     }
 
     #[test]
