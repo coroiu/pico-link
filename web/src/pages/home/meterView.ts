@@ -11,7 +11,7 @@ import type { LevelQuery } from "../../meter/ballistics";
 export interface MeterChannelView {
   /** `false` means draw nothing for this channel at all (stale/no data). */
   live: boolean;
-  /** Count of lit segments, quietest-first, 0..=48. */
+  /** Count of lit segments, quietest-first, 0..=32. */
   filled: number;
   /** Index (0-based) of the peak-hold marker segment, or `null` if the hold is at zero. */
   holdIndex: number | null;

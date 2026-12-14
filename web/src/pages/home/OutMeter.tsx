@@ -44,13 +44,13 @@ function zoneColor(colors: Colors, index: number): string {
 
 /**
  * The Home OUT level meter (design of record: UMA DESIGN on
- * pico-link-jyhk.8, mock `.meter`): a horizontal 48-segment bar per channel,
+ * pico-link-jyhk.8, mock `.meter`): a horizontal 32-segment bar per channel,
  * quietest segment at the left, a peak-hold cap in its zone colour, and
  * "absent, never frozen" staleness (`computeChannelView`'s `live` flag) --
  * the whole column blanks rather than showing a stuck last reading.
  *
  * Per the design's hot-path rule ("meters ... never through React state at
- * 30Hz"), the 48+48 segment `<div>`s are created once by React and then
+ * 30Hz"), the 32+32 segment `<div>`s are created once by React and then
  * driven directly via refs from a `requestAnimationFrame` loop -- no
  * per-frame React render.
  */

@@ -15,7 +15,7 @@ describe("computeChannelView", () => {
   it("is live and maps peak to a segment count when fresh", () => {
     const view = computeChannelView(query({ stale: false }), 255, 0);
     expect(view.live).toBe(true);
-    expect(view.filled).toBe(48);
+    expect(view.filled).toBe(32);
   });
 
   it("has no hold marker when hold is zero", () => {
@@ -25,6 +25,6 @@ describe("computeChannelView", () => {
 
   it("places the hold marker at the segment the hold value lights", () => {
     const view = computeChannelView(query({ stale: false }), 0, 255);
-    expect(view.holdIndex).toBe(47);
+    expect(view.holdIndex).toBe(31);
   });
 });
