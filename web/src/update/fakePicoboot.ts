@@ -1,7 +1,7 @@
 // Byte-level fake of the RP2350 bootrom PICOBOOT interface, for tests. Models
 // NOR flash (writes can only clear bits; an un-erased write corrupts), keeps an
 // op log, and can inject faults.
-import { PICOBOOT_MAGIC, PC_EXCLUSIVE_ACCESS, PC_FLASH_ERASE, PC_READ, PC_REBOOT2, PC_WRITE } from "./picoboot";
+import { PICOBOOT_MAGIC, PC_EXCLUSIVE_ACCESS, PC_EXIT_XIP, PC_FLASH_ERASE, PC_OTP_READ, PC_READ, PC_REBOOT2, PC_WRITE } from "./picoboot";
 import type { PicobootLink } from "./picoboot";
 import { FLASH_BASE, PERSIST_STORE_START } from "./guard";
 import { writeBoardInfo } from "./testUf2";
@@ -14,10 +14,14 @@ export class FakePicoboot implements PicobootLink {
   readonly flash = new Uint8Array(FAKE_FLASH_SIZE).fill(0xff);
   readonly ops: FakeOp[] = [];
   rebooted = false;
+  /** OTP NUM_GPIOS: 48 = RP2350B, 30 = RP2350A, null = the bootrom refuses the OTP read. */
+  numGpios: number | null = 48;
   /** Flip a bit in written data at this absolute address (verify-failure injection). */
   corruptWriteAt: number | null = null;
   /** Fail the write command covering this address (cable pulled mid-write). */
   failWriteAt: number | null = null;
+  /** As the real bootrom: flash reads are zeros until EXIT_XIP (or an erase) has run. */
+  private flashReadable = false;
   private queue: Uint8Array[] = [];
   private pendingWrite: { addr: number; len: number } | null = null;
 
@@ -51,7 +55,12 @@ export class FakePicoboot implements PicobootLink {
         this.ops.push({ op: "exclusive" });
         this.queue.push(new Uint8Array(0));
         break;
+      case PC_EXIT_XIP:
+        this.flashReadable = true;
+        this.queue.push(new Uint8Array(0));
+        break;
       case PC_FLASH_ERASE:
+        this.flashReadable = true;
         if (a0 % 4096 || a1 % 4096) throw new Error("fake: unaligned erase");
         this.ops.push({ op: "erase", addr: a0, len: a1 });
         this.flash.fill(0xff, a0 - FLASH_BASE, a0 - FLASH_BASE + a1);
@@ -66,7 +75,11 @@ export class FakePicoboot implements PicobootLink {
         // The real bootrom stalls a flash READ that does not start on a page.
         if (a0 % 256) throw new Error("fake: stall, unaligned read (BAD_ALIGNMENT)");
         this.ops.push({ op: "read", addr: a0, len: a1 });
-        this.queue.push(this.flash.slice(a0 - FLASH_BASE, a0 - FLASH_BASE + a1));
+        this.queue.push(this.flashReadable ? this.flash.slice(a0 - FLASH_BASE, a0 - FLASH_BASE + a1) : new Uint8Array(a1));
+        break;
+      case PC_OTP_READ:
+        if (this.numGpios === null) throw new Error("fake: stall, OTP read not permitted");
+        this.queue.push(Uint8Array.of(this.numGpios, 0));
         break;
       case PC_REBOOT2:
         this.ops.push({ op: "reboot" });

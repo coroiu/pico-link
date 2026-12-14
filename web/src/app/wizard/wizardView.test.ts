@@ -91,6 +91,8 @@ const CASES: Case[] = [
   { name: "G1 restarting into update mode", entry: "run", input: { pkg: fw(), rp: { kind: "restarting" } }, expect: { screen: "run", rows: "+>..", gap: "G1", board: "accent", progress: "indet", primary: null, busy: true } },
   { name: "G1 fallback needContinue", entry: "run", input: { pkg: fw(), rp: { kind: "needContinue" } }, expect: { screen: "run", rows: "+?..", gap: "G1", board: "accent", progress: null, primary: "allowBootrom", actions: ["allowBootrom", "restartWithoutUpdating"], busy: true } },
   { name: "needConfirm board", entry: "run", input: { pkg: fw(), rp: { kind: "needConfirm", why: "board", boards: ["pico_link_hw", "pimoroni_plus2w"] } }, expect: { screen: "run", rows: "+?..", primary: "confirmBoard", actions: ["confirmBoard", "restartWithoutUpdating"], board: "accent" } },
+  { name: "needChip, one right image", entry: "run", input: { pkg: fw(), ctx: PIM, rp: { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" } }, expect: { screen: "run", rows: "+?.", primary: "chipSwitch", actions: ["chipSwitch", "chipKeep", "restartWithoutUpdating"], board: "accent", hint: true } },
+  { name: "needChip, nothing to switch to", entry: "run", input: { rp: { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: [], keep: "pimoroni_plus2w" }, ctx: NO_SESSION, intent: { file: true } }, expect: { screen: "run", rows: "?.", primary: "restartWithoutUpdating", actions: ["restartWithoutUpdating", "chipKeep"] } },
   { name: "G2 updating: erasing", entry: "run", input: { pkg: fw(), rp: prog("erasing") }, expect: { screen: "run", rows: "+>..", gap: "G2", progress: "det", actions: [], busy: true, writing: true, closable: false, board: "accent" } },
   { name: "G2 updating: writing", entry: "run", input: { pkg: fw(), rp: prog("writing") }, expect: { screen: "run", gap: "G2", progress: "det", writing: true } },
   { name: "G2 updating: verifying", entry: "run", input: { pkg: fw(), rp: prog("verifying") }, expect: { screen: "run", gap: "G2", progress: "det", writing: true } },
@@ -249,7 +251,7 @@ describe("wizardView table", () => {
       if (i.intent.recoveryRun) espRec.add(i.esp.kind);
     }
     const pkgKinds = ["idle", "preparing", "firmware", "switching", "controller", "resume", "done", "failed"];
-    const rpKinds = ["idle", "ready", "downloading", "restarting", "needContinue", "needConfirm", "updating", "done", "failed"];
+    const rpKinds = ["idle", "ready", "downloading", "restarting", "needContinue", "needConfirm", "needChip", "updating", "done", "failed"];
     const espKinds = ["idle", "entering", "needAllow", "recovery", "identifying", "result", "failed", "updating", "updated"];
     expect([...pkg].sort()).toEqual([...pkgKinds].sort());
     expect([...rp].sort()).toEqual([...rpKinds].sort());

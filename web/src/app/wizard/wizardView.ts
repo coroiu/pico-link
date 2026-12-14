@@ -222,10 +222,24 @@ function rpPart(i: Pre): RpPart {
       };
     case "needConfirm":
       return {
-        ...base, status: "needsYou", phase: { text: C.PHASE.needConfirm.text }, progress: null, flow: "updateMode",
+        ...base, status: "needsYou", phase: { text: C.PHASE.needConfirm.text, ...(s.chip ? { hint: C.CHIP.fact[s.chip] } : {}) }, progress: null, flow: "updateMode",
         confirm: { why: s.why, boards: s.boards },
         actions: [act("confirmBoard", "primary"), s.why === "board" ? act("restartWithoutUpdating", "secondary") : act("rpDismiss", "secondary")],
       };
+    case "needChip": {
+      const only = s.switchTo.length === 1 ? s.switchTo[0] : null;
+      const actions: WizardAction[] = [];
+      if (s.switchTo.length > 0) actions.push(act("chipSwitch", "primary", C.CHIP.switchLabel(only)));
+      if (s.keep) actions.push(act("chipKeep", "secondary", C.CHIP.keepLabel(s.keep)));
+      // Nothing here to switch to: restarting (to install the right file) is then the recommended way.
+      if (s.switchTo.length > 0) actions.push(act("restartWithoutUpdating", "tertiary"));
+      else actions.unshift(act("restartWithoutUpdating", "primary"));
+      return {
+        ...base, status: "needsYou", phase: { ...C.CHIP.warning(s), tone: "warn" }, progress: null, flow: "updateMode",
+        confirm: s.switchTo.length > 1 ? { why: "chip", boards: s.switchTo } : null,
+        actions,
+      };
+    }
     case "updating":
       return { ...base, phase: { text: C.PHASE.rp[s.progress.phase] }, progress: det(s.progress.done, s.progress.total), gap: "G2", flow: "updateMode", writing: true };
     case "done":

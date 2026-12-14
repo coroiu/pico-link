@@ -203,6 +203,16 @@ export class WizardModel {
         if (arg === undefined) return;
         return rp.confirmAndInstall(arg);
       },
+      chipSwitch: (arg) => {
+        const s = rp.state.getSnapshot();
+        if (s.kind !== "needChip") return;
+        const to = s.switchTo.length === 1 ? s.switchTo[0] : arg;
+        return to && s.switchTo.includes(to) ? rp.chooseChip(to) : undefined;
+      },
+      chipKeep: () => {
+        const s = rp.state.getSnapshot();
+        return s.kind === "needChip" && s.keep ? rp.chooseChip(s.keep) : undefined;
+      },
       restartWithoutUpdating: () => rp.restartWithoutUpdating(),
       rpResume: () => rp.resume(),
       rpDismiss: () => rp.reset(),

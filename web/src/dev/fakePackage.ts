@@ -13,7 +13,7 @@ import { UpdaterLink } from "../update/esp/updaterLink";
 import { fakeRelease } from "../update/testRelease";
 import { patternUf2 } from "../update/testUf2";
 
-export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume", "halfwritten", "repair", "writing", "chipwriting", "chipreboot", "chipstuck", "mainonly"] as const;
+export const PKG_SCENARIOS = ["idle", "firmware", "switching", "controller", "done", "current", "unapproved", "pimoroni", "failed", "resume", "halfwritten", "repair", "writing", "chipwriting", "chipreboot", "chipstuck", "mainonly", "chipa", "chipb"] as const;
 export type PkgScenario = (typeof PKG_SCENARIOS)[number];
 
 export function parsePkgScenario(v: string | null): PkgScenario | null {
@@ -38,10 +38,12 @@ export interface FakePackage {
 const never = <T>(): Promise<T> => new Promise<T>(() => {});
 
 export async function buildFakePackage(scenario: PkgScenario): Promise<FakePackage> {
-  const pimoroni = scenario === "pimoroni";
+  // chipa: a Pico 2 W (RP2350A) running the Pimoroni build. chipb: an RP2350B running the Pico 2 W build.
+  const pimoroni = scenario === "pimoroni" || scenario === "chipa";
   const fake = new FakePicoboot();
-  fake.installBoardName(pimoroni ? "pimoroni_pico_plus2_w_rp2350" : "pico_link_hw");
-  const fetchFn = await fakeRelease({ pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350") });
+  fake.installBoardName(scenario === "chipb" ? "pico2_w" : pimoroni ? "pimoroni_pico_plus2_w_rp2350" : "pico_link_hw");
+  if (scenario === "chipa") fake.numGpios = 30;
+  const fetchFn = await fakeRelease({ pico_link_hw: patternUf2(8192, false, "pico_link_hw"), pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350"), pico2_w: patternUf2(8192, false, "pico2_w") });
   const dev = {} as USBDevice;
   const chooserCalls = { running: 0, bootrom: 0, updater: 0 };
   const hold = scenario === "firmware";
@@ -81,7 +83,8 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
   let rec: PackageRecord | null = scenario === "resume" ? { release: "v0.2.0", stage: "controller" } : null;
   const storage: PackageStorage = { load: () => rec, save: (r) => void (rec = r), clear: () => void (rec = null) };
   const pkg = new PackageController(rp, esp, storage);
-  const old: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.1.0" };
+  const rpOnly = pimoroni || scenario === "chipb";
+  const old: BoardContext = { connected: true, espSupported: !rpOnly, board: scenario === "chipb" ? "pico2w" : pimoroni ? "other" : "custom", version: "v0.1.0" };
   const fresh: BoardContext = { connected: true, espSupported: !pimoroni, board: pimoroni ? "other" : "custom", version: "v0.2.0" };
   // Gap scenarios (W3, review carry-over 4): the board is off the bus while the step runs, so no session.
   const away: BoardContext = { connected: false, espSupported: scenario !== "mainonly", board: scenario === "mainonly" ? "other" : "custom" };
@@ -123,7 +126,8 @@ export async function buildFakePackage(scenario: PkgScenario): Promise<FakePacka
         return;
       }
       void pkg.start(old).then(async () => {
-        if (scenario === "firmware") return;
+        // The chip warnings are the state to show; the board has not come back.
+        if (scenario === "firmware" || scenario === "chipa" || scenario === "chipb") return;
         // The board re-enumerates running the new firmware.
         rp.boardReturned();
         esp.boardReturned();

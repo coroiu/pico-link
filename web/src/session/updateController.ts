@@ -1,13 +1,15 @@
 // Firmware-update flow owner (bead pico-link-zj1c.1, design sec 8). Pure of
 // WebUSB: every hardware touch goes through `UpdateEnv`, so tests drive it
 // with `FakePicoboot`.
-import { applyPicked, assertImageMatchesSelection, identifyImageBoard, prepareImage, UpdateError } from "../update/flash";
+import { applyPicked, assertImageMatchesSelection, ChipMismatchError, identifyImageBoard, prepareImage, UpdateError } from "../update/flash";
 import type { UpdateProgress } from "../update/flash";
 import { UPDATE_COPY } from "../pages/dongle/updateCopy";
 import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";
 import type { BoardId } from "../update/binaryInfo";
+import { fitsChip } from "../update/chip";
+import type { ChipPackage } from "../update/chip";
 import { BOARD_LABELS, fetchHostedImage, fetchManifest, ImageFetchError } from "../update/sources";
 import type { FirmwareManifest, HostedImage } from "../update/sources";
 import { parseUf2, Uf2Error } from "../update/uf2";
@@ -51,7 +53,12 @@ export type UpdateState =
    * The user must say which board it is: the installed firmware could not be
    * identified (`board`), or the chosen file names no known board (`file`).
    */
-  | { kind: "needConfirm"; why: "board" | "file"; boards: BoardId[] }
+  | { kind: "needConfirm"; why: "board" | "file"; boards: BoardId[]; chip?: ChipPackage }
+  /**
+   * The chip does not match the firmware about to be written (or the installed one). The user picks a `switchTo`
+   * board (firmware that fits the chip), `keep` (write the other one anyway), or restarts without updating.
+   */
+  | { kind: "needChip"; chip: ChipPackage; installed: BoardId | null; switchTo: BoardId[]; keep: BoardId | null }
   /** `board` is set once the board has been identified or chosen. */
   | { kind: "updating"; progress: UpdateProgress; board?: BoardId }
   | { kind: "done"; board: BoardId }
@@ -94,6 +101,8 @@ export class UpdateController {
    * it. Never overrides an identified one.
    */
   private chosen: BoardId | null = null;
+  /** The user's answer to `needChip`. */
+  private chipChoice: BoardId | null = null;
   /** The board of the last write attempt. */
   private target: BoardId | null = null;
   /** The hosted release, once `refreshLatest` has found one. */
@@ -120,6 +129,7 @@ export class UpdateController {
   private hold(held: Held | null): void {
     this.held = held;
     this.chosen = null;
+    this.chipChoice = null;
     this.target = null;
   }
 
@@ -138,7 +148,7 @@ export class UpdateController {
    */
   boardReturned(): void {
     const s = this.state.getSnapshot();
-    if (s.kind === "needContinue" || s.kind === "needConfirm" || s.kind === "failed") this.reset();
+    if (s.kind === "needContinue" || s.kind === "needConfirm" || s.kind === "needChip" || s.kind === "failed") this.reset();
     else if (s.kind === "done") {
       this.hold(null);
       this.state.set({ kind: "idle", notice: UPDATE_COPY.updated });
@@ -274,6 +284,12 @@ export class UpdateController {
     await this.continueInBootsel();
   }
 
+  /** The user's answer to `needChip`; `applyPicked` checks it against the board again. */
+  async chooseChip(board: BoardId): Promise<void> {
+    this.chipChoice = board;
+    await this.continueInBootsel();
+  }
+
   /** REBOOT2 normal, no erase/write: gets a board out of update mode. */
   async restartWithoutUpdating(): Promise<void> {
     let dev: USBDevice | null = await this.env.findBootrom();
@@ -304,15 +320,17 @@ export class UpdateController {
     let client: PicobootClient | null = null;
     let board: BoardId | undefined;
     let unidentified = false;
+    let chip: ChipPackage | null = null;
     try {
       const link = await this.env.openPicoboot(device);
       client = new PicobootClient(link, new FlashGuard());
       this.state.set({ kind: "updating", progress: { phase: "preparing", done: 0, total: 1 } });
       await applyPicked(
         client,
-        (installed) => {
+        (installed, pkg) => {
           unidentified = installed === null;
-          const picked = this.pick(held, installed);
+          chip = pkg;
+          const picked = this.pick(held, installed, pkg);
           board = this.target = picked.board;
           return picked;
         },
@@ -321,29 +339,49 @@ export class UpdateController {
           if (progress.phase === "erasing") this.chosen = this.target;
           this.state.set({ kind: "updating", progress, board });
         },
-        { confirmUnknownInstalled: this.chosen !== null },
+        { confirmUnknownInstalled: this.chosen !== null, chipChoice: this.chipChoice ?? undefined },
       );
       this.state.set({ kind: "done", board: this.target as BoardId });
       this.hold(null);
     } catch (e) {
       if (e instanceof UpdateError && e.kind === "confirm") {
         const boards = held.source === "latest" ? held.images : BOARD_LABELS;
-        this.state.set({ kind: "needConfirm", why: unidentified ? "board" : "file", boards: Object.keys(boards) as BoardId[] });
+        this.state.set({ kind: "needConfirm", why: unidentified ? "board" : "file", boards: Object.keys(boards) as BoardId[], ...(chip ? { chip } : {}) });
+        return;
+      }
+      if (e instanceof ChipMismatchError) {
+        this.state.set(this.chipPrompt(held, e));
         return;
       }
       const sector0 = e instanceof UpdateError ? e.sector0Written : false;
       const msg = e instanceof UpdateError || e instanceof GuardError ? e.message : `Update stopped: ${String(e)}`;
-      const reason = e instanceof UpdateError && e.kind !== "confirm" ? e.kind : "other";
+      const reason = e instanceof UpdateError && e.kind !== "confirm" && e.kind !== "chip" ? e.kind : "other";
       this.fail(msg, sector0, reason, true);
     } finally {
       await client?.close().catch(() => {});
     }
   }
 
-  private pick(held: Held, installed: BoardId | null): { image: Uf2Image; board: BoardId } {
+  private chipPrompt(held: Held, e: ChipMismatchError): UpdateState {
+    // Only offer what can really be written: the release's images, or the one board the chosen file names.
+    const have = held.source === "latest" ? (Object.keys(held.images) as BoardId[]) : held.imageBoard ? [held.imageBoard] : [];
+    return {
+      kind: "needChip",
+      chip: e.chip,
+      installed: e.installed,
+      switchTo: have.filter((b) => fitsChip(b, e.chip)),
+      keep: fitsChip(e.board, e.chip) ? null : e.board,
+    };
+  }
+
+  private pick(held: Held, installed: BoardId | null, chip: ChipPackage | null): { image: Uf2Image; board: BoardId } {
     // A file that names no board needs the user's word even on an identified
     // one; `applyPicked` then refuses an answer that contradicts the board.
-    const board = held.source === "file" && !held.imageBoard ? this.chosen : (installed ?? this.chosen);
+    let board = held.source === "file" && !held.imageBoard ? this.chosen : (installed ?? this.chosen);
+    // A file that fits the chip when the installed firmware does not is the way out of that setup.
+    const file = held.source === "file" ? held.imageBoard : null;
+    if (chip && installed && file && !fitsChip(installed, chip) && fitsChip(file, chip)) board = file;
+    if (this.chipChoice) board = this.chipChoice;
     if (!board) throw new UpdateError("The board could not be identified.", "confirm", false);
     const image = held.source === "file" ? held.image : held.images[board];
     if (!image && held.source === "latest" && held.rejected[board]) throw new UpdateError(`${held.rejected[board]}`, "board", false);

@@ -58,7 +58,7 @@ export interface BoardLine { text: string; tone: "ink" | "accent" | "muted" | "w
 
 export type WizardActionId =
   | "start" | "chooseBootsel" | "chooseRunning" | "allowBootrom" | "confirmBoard"
-  | "restartWithoutUpdating" | "rpResume" | "rpDismiss" | "allowUpdater" | "finish"
+  | "chipSwitch" | "chipKeep" | "restartWithoutUpdating" | "rpResume" | "rpDismiss" | "allowUpdater" | "finish"
   | "continueResume" | "discard" | "retryStart" | "retryController" | "connect"
   | "fileStart" | "chooseFile" | "refreshRelease" | "done" | "close";
 
@@ -74,17 +74,17 @@ export interface WizardView {
   /** null on the unsupported screen: no board is meaningful there. */
   boardLine: BoardLine | null;
   rows: WizardRow[];
-  phase: { text: string; hint?: string } | null;
+  phase: { text: string; hint?: string; tone?: "warn" } | null;
   progress: WizardProgress;
   failure: { message: string; boardState: string } | null;
-  confirm: { why: "board" | "file"; boards: BoardId[] } | null;
+  confirm: { why: "board" | "file" | "chip"; boards: BoardId[] } | null;
   actions: WizardAction[];
   busy: boolean;
   writing: boolean;
   closable: boolean;
 }
 
-/** `confirmBoard` is the only action that takes an argument: the board the user picked. */
+/** `confirmBoard` and `chipSwitch` take an argument: the board the user picked. */
 export type WizardActionArg = BoardId;
 
 /**
@@ -97,7 +97,7 @@ export type WizardDispatch = (id: WizardActionId, arg?: WizardActionArg) => void
 /** Every action id, for the exhaustiveness test and for `Record`-style tables. */
 export const WIZARD_ACTION_IDS: readonly WizardActionId[] = [
   "start", "chooseBootsel", "chooseRunning", "allowBootrom", "confirmBoard",
-  "restartWithoutUpdating", "rpResume", "rpDismiss", "allowUpdater", "finish",
+  "chipSwitch", "chipKeep", "restartWithoutUpdating", "rpResume", "rpDismiss", "allowUpdater", "finish",
   "continueResume", "discard", "retryStart", "retryController", "connect",
   "fileStart", "chooseFile", "refreshRelease", "done", "close",
 ];

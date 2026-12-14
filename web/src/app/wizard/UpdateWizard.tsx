@@ -8,8 +8,6 @@ import type { BoardId } from "../../update/binaryInfo";
 import * as C from "./wizardCopy";
 import type { BoardLine, RowStatus, WizardAction, WizardActionArg, WizardActionId, WizardDispatch, WizardProgress, WizardRow, WizardView } from "./wizardTypes";
 
-const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W", pico2_w: "Raspberry Pi Pico 2 W" };
-
 const ROW_MARK: Record<RowStatus, string> = { pending: "○", active: "●", done: "✓", skipped: "–", needsYou: "!", failed: "×" };
 const ROW_STATUS_TEXT: Record<RowStatus, string> = { pending: "not started", active: "in progress", done: "done", skipped: "skipped", needsYou: "needs you", failed: "failed" };
 
@@ -84,10 +82,10 @@ function StepRow({ row, expanded, view }: { row: WizardRow; expanded: boolean; v
   );
 }
 
-function Phase({ phase }: { phase: { text: string; hint?: string } }) {
+function Phase({ phase }: { phase: NonNullable<WizardView["phase"]> }) {
   return (
     <div data-testid="wizard-phase">
-      <p className="field-text">{phase.text}</p>
+      <p className={phase.tone === "warn" ? "field-note" : "field-text"}>{phase.text}</p>
       {phase.hint ? <p className="field-hint">{phase.hint}</p> : null}
     </div>
   );
@@ -106,8 +104,8 @@ export function FailureBlock({ failure }: { failure: { message: string; boardSta
 
 const ConfirmContext = React.createContext<{ picked: BoardId | null; pick: (b: BoardId) => void }>({ picked: null, pick: () => {} });
 
-/** The board-confirm choice (rp.needConfirm). The picked board travels as the `confirmBoard` action's argument. */
-export function ConfirmBlock({ confirm }: { confirm: { why: "board" | "file"; boards: BoardId[] } }) {
+/** A board choice (rp.needConfirm / rp.needChip). The picked board travels as the action's argument. */
+export function ConfirmBlock({ confirm }: { confirm: NonNullable<WizardView["confirm"]> }) {
   const { picked, pick } = React.useContext(ConfirmContext);
   return (
     <fieldset className="field-options" data-testid="wizard-confirm" data-why={confirm.why}>
@@ -115,7 +113,7 @@ export function ConfirmBlock({ confirm }: { confirm: { why: "board" | "file"; bo
       {confirm.boards.map((b) => (
         <label key={b} className="field-option">
           <input type="radio" name="wizard-board" checked={picked === b} onChange={() => pick(b)} />
-          {BOARD_NAME[b]}
+          {C.BOARD_NAME[b]}
         </label>
       ))}
     </fieldset>
@@ -124,7 +122,7 @@ export function ConfirmBlock({ confirm }: { confirm: { why: "board" | "file"; bo
 
 const ROLE_VARIANT = { primary: "default", secondary: "outline", tertiary: "ghost" } as const;
 
-export function Actions({ actions, dispatch, picked, onFile }: { actions: WizardAction[]; dispatch: WizardDispatch; picked: BoardId | null; onFile?: (file: File) => void }) {
+export function Actions({ actions, dispatch, picked, pickNeeded, onFile }: { actions: WizardAction[]; dispatch: WizardDispatch; picked: BoardId | null; pickNeeded?: boolean; onFile?: (file: File) => void }) {
   const primaryRef = React.useRef<HTMLButtonElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
   const primaryId = actions.find((a) => a.role === "primary")?.id ?? null;
@@ -136,7 +134,7 @@ export function Actions({ actions, dispatch, picked, onFile }: { actions: Wizard
   const go = (id: WizardActionId) => {
     // The picker opens straight from the click (user activation); the file's bytes reach the model through onFile.
     if (id === "chooseFile") fileRef.current?.click();
-    const arg: WizardActionArg | undefined = id === "confirmBoard" && picked ? picked : undefined;
+    const arg: WizardActionArg | undefined = (id === "confirmBoard" || id === "chipSwitch") && picked ? picked : undefined;
     void dispatch(id, arg);
   };
   return (
@@ -159,7 +157,7 @@ export function Actions({ actions, dispatch, picked, onFile }: { actions: Wizard
           ref={a.role === "primary" ? primaryRef : undefined}
           variant={ROLE_VARIANT[a.role]}
           className={`field-btn field-btn--${a.role}`}
-          disabled={a.disabled || (a.id === "confirmBoard" && picked === null)}
+          disabled={a.disabled || ((a.id === "confirmBoard" || (a.id === "chipSwitch" && pickNeeded)) && picked === null)}
           onClick={() => go(a.id)}
           data-testid={`wizard-action-${a.id}`}
           data-role={a.role}
@@ -245,6 +243,8 @@ export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dis
   const [picked, setPicked] = React.useState<BoardId | null>(null);
   const ctx = React.useMemo(() => ({ picked, pick: setPicked }), [picked]);
   if (view.screen.kind === "hidden") return null;
+  // A pick from an earlier question does not count for a list it is not in.
+  const chosen = picked && view.confirm?.boards.includes(picked) ? picked : null;
   return (
     <ConfirmContext.Provider value={ctx}>
       <section
@@ -262,7 +262,7 @@ export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dis
         <div className="sr-only" role="status" aria-live="polite" data-testid="wizard-live">
           {view.phase?.text ?? ""}
         </div>
-        <Actions actions={view.actions} dispatch={dispatch} picked={picked} onFile={onFile} />
+        <Actions actions={view.actions} dispatch={dispatch} picked={chosen} pickNeeded={view.confirm?.why === "chip"} onFile={onFile} />
       </section>
     </ConfirmContext.Provider>
   );

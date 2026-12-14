@@ -6,7 +6,10 @@
 // never reboots on any mismatch.
 import { FLASH_BASE, FLASH_SECTOR } from "./guard";
 import { boardFromName, readBoardName } from "./binaryInfo";
+import { chipFromNumGpios, fitsChip } from "./chip";
+import type { ChipPackage } from "./chip";
 import type { BoardId } from "./binaryInfo";
+import { OTP_ROW_NUM_GPIOS } from "./picoboot";
 import type { PicobootClient } from "./picoboot";
 import type { Uf2Image } from "./uf2";
 
@@ -20,13 +23,27 @@ export interface UpdateProgress {
 }
 
 export class UpdateError extends Error {
-  readonly kind: "image" | "board" | "verify" | "confirm";
+  readonly kind: "image" | "board" | "verify" | "confirm" | "chip";
   /** True once sector 0 has been written: the board holds a complete image. */
   readonly sector0Written: boolean;
-  constructor(message: string, kind: "image" | "board" | "verify" | "confirm", sector0Written: boolean) {
+  constructor(message: string, kind: UpdateError["kind"], sector0Written: boolean) {
     super(message);
     this.kind = kind;
     this.sector0Written = sector0Written;
+  }
+}
+
+/** The image and the chip do not go together: nothing was written, and the user decides (see `ApplyOptions.chipChoice`). */
+export class ChipMismatchError extends UpdateError {
+  readonly chip: ChipPackage;
+  /** What was about to be written. */
+  readonly board: BoardId;
+  readonly installed: BoardId | null;
+  constructor(chip: ChipPackage, board: BoardId, installed: BoardId | null) {
+    super("The firmware does not match the chip on this board.", "chip", false);
+    this.chip = chip;
+    this.board = board;
+    this.installed = installed;
   }
 }
 
@@ -72,6 +89,19 @@ export async function identifyInstalledBoard(client: PicobootClient): Promise<{ 
   return { name, board: boardFromName(name) };
 }
 
+/**
+ * The chip package, or null when it cannot be read (the flash then goes on exactly as without this check).
+ * A refused command leaves the endpoints halted, so the interface is reset again before returning.
+ */
+export async function readChipPackage(client: PicobootClient): Promise<ChipPackage | null> {
+  try {
+    return chipFromNumGpios((await client.readOtpRow(OTP_ROW_NUM_GPIOS)) & 0xff);
+  } catch {
+    await client.begin();
+    return null;
+  }
+}
+
 function equal(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -83,6 +113,11 @@ const PROGRESS_STEP = 64 * 1024;
 export interface ApplyOptions {
   /** The user confirmed installing onto a board whose current firmware could not be identified. */
   confirmUnknownInstalled?: boolean;
+  /**
+   * The board the user picked after being told it does not match the chip (to keep it anyway, or to switch to the
+   * one that does). It never lifts any other check.
+   */
+  chipChoice?: BoardId;
 }
 
 /** Writes a known image for a known board. */
@@ -98,10 +133,10 @@ export async function applyImage(
   await applyPicked(client, () => ({ image, board: expectedBoard }), onProgress, options);
 }
 
-/** Chooses what to write once the installed board is known (null = unidentified). May throw `UpdateError`. */
-export type ImagePicker = (installed: BoardId | null) => { image: Uf2Image; board: BoardId };
+/** Chooses what to write once the installed board (null = unidentified) and the chip are known. May throw `UpdateError`. */
+export type ImagePicker = (installed: BoardId | null, chip: ChipPackage | null) => { image: Uf2Image; board: BoardId };
 
-/** Reads the installed board, asks `pick`, checks the answer, and only then erases. */
+/** Reads the chip and the installed board, asks `pick`, checks the answer, and only then erases. */
 export async function applyPicked(
   client: PicobootClient,
   pick: ImagePicker,
@@ -110,18 +145,29 @@ export async function applyPicked(
 ): Promise<void> {
   onProgress({ phase: "preparing", done: 0, total: 1 });
   await client.begin();
+  const chip = await readChipPackage(client);
   await client.exclusiveAccess();
+  await client.exitXip();
 
   const installed = await identifyInstalledBoard(client);
-  const { image, board } = pick(installed.board);
+  const { image, board } = pick(installed.board, chip);
   const data = prepareImage(image);
   await assertImageMatchesSelection(image, board);
   const total = data.length;
-  if (installed.board !== null && installed.board !== board) {
+  const targetFits = chip === null || fitsChip(board, chip);
+  // The one way past "different board": the installed firmware is the one that is wrong for this chip, the new
+  // one fits it, and the user chose it.
+  const correcting = chip !== null && installed.board !== null && !fitsChip(installed.board, chip) && targetFits;
+  const switching = installed.board !== null && installed.board !== board;
+  if (switching && !correcting) {
     throw new UpdateError(`This image is for a different board than the one connected (${installed.name ?? "unknown"}).`, "board", false);
   }
   if (installed.board === null && !options.confirmUnknownInstalled) {
     throw new UpdateError("The board's current firmware could not be identified (blank or older firmware), so the board type cannot be checked.", "confirm", false);
+  }
+
+  if (chip !== null && (switching || !targetFits) && options.chipChoice !== board) {
+    throw new ChipMismatchError(chip, board, installed.board);
   }
 
   // Erase: sector 0 first, then the remainder.

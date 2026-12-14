@@ -25,7 +25,7 @@ function rig(env: Partial<WizardEnv> = {}, pkgInit: PackageState = { kind: "idle
   const controllers = {
     pkg: { state: pkg, start: rec("pkg.start"), resume: rec("pkg.resume"), reset: rec("pkg.reset"), discardResume: rec("pkg.discardResume") },
     rp: {
-      state: rp, latest, refreshLatest: rec("rp.refreshLatest"), continueInBootsel: rec("rp.continueInBootsel"), confirmAndInstall: rec("rp.confirmAndInstall"),
+      state: rp, latest, refreshLatest: rec("rp.refreshLatest"), continueInBootsel: rec("rp.continueInBootsel"), confirmAndInstall: rec("rp.confirmAndInstall"), chooseChip: rec("rp.chooseChip"),
       restartWithoutUpdating: rec("rp.restartWithoutUpdating"), resume: rec("rp.resume"), reset: rec("rp.reset"), start: rec("rp.start"), startFromBootsel: rec("rp.startFromBootsel"), startFromRunning: rec("rp.startFromRunning"), loadFile: rec("rp.loadFile"),
     },
     esp: { state: esp, continueInUpdater: rec("esp.continueInUpdater"), update: rec("esp.update"), reset: rec("esp.reset") },
@@ -49,6 +49,9 @@ describe("dispatch table: every action id calls exactly its one controller metho
     ["chooseRunning", {}, ["pkg.start"]],
     ["allowBootrom", {}, ["rp.continueInBootsel"]],
     ["confirmBoard", {}, ["rp.confirmAndInstall"]],
+    // Only from a chip warning (its own test below).
+    ["chipSwitch", {}, []],
+    ["chipKeep", {}, []],
     ["restartWithoutUpdating", {}, ["rp.restartWithoutUpdating"]],
     ["rpResume", {}, ["rp.resume"]],
     ["rpDismiss", {}, ["rp.reset"]],
@@ -87,6 +90,21 @@ describe("dispatch table: every action id calls exactly its one controller metho
     expect(r.args[0]).toEqual([CUSTOM]);
     expect(r.args[1]).toEqual([{ connected: false, espSupported: false, board: "unknown" }]);
     expect(r.args[2]).toEqual([{ connected: false, espSupported: false, board: "unknown", runningWithoutSession: true }]);
+  });
+
+  it("chipSwitch / chipKeep pass the board the warning offers, and nothing else", async () => {
+    const r = rig();
+    r.rp.set({ kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" });
+    await r.m.dispatch("chipSwitch");
+    await r.m.dispatch("chipKeep");
+    await r.m.dispatch("chipSwitch", "pico_link_hw");
+    // With one candidate a left-over radio pick is ignored.
+    expect(r.calls).toEqual(["rp.chooseChip", "rp.chooseChip", "rp.chooseChip"]);
+    expect(r.args).toEqual([["pico2_w"], ["pimoroni_plus2w"], ["pico2_w"]]);
+    r.calls.length = 0;
+    r.rp.set({ kind: "needChip", chip: "rp2350b", installed: "pico2_w", switchTo: ["pimoroni_plus2w", "pico_link_hw"], keep: "pico2_w" });
+    await r.m.dispatch("chipSwitch");
+    expect(r.calls).toEqual([]);
   });
 
   it("confirmBoard without a board calls nothing", async () => {

@@ -1,4 +1,6 @@
 // Wizard strings (UX doc sec 3-5). The selector returns finished strings; components stay dumb.
+import type { BoardId } from "../../update/binaryInfo";
+import type { ChipPackage } from "../../update/chip";
 import type { WizardActionId } from "./wizardTypes";
 
 export const vv = (s: string): string => (s === "" || s.startsWith("v") ? s : `v${s}`);
@@ -13,6 +15,8 @@ export const ACTION_LABEL: Record<WizardActionId, string> = {
   chooseRunning: "Running Pico Link",
   allowBootrom: "Allow access",
   confirmBoard: "Install anyway",
+  chipSwitch: "Install the right firmware",
+  chipKeep: "Keep current firmware",
   restartWithoutUpdating: "Restart board without updating",
   rpResume: "Resume",
   rpDismiss: "Close",
@@ -60,6 +64,38 @@ export const START_REASON = {
   unavailable: "Could not reach the release list. Check your connection.",
   retry: "Retry",
 } as const;
+
+export const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W", pico2_w: "Raspberry Pi Pico 2 W" };
+
+const CHIP_FACT: Record<ChipPackage, string> = {
+  rp2350a: "This board has an RP2350A chip, as on a Raspberry Pi Pico 2 W.",
+  rp2350b: "This board has an RP2350B chip, so it is not a Raspberry Pi Pico 2 W.",
+};
+
+const PAIR_AGAIN = "After switching you may need to pair your headphones again.";
+
+/** The chip-mismatch warning (bead pico-link-g40i.15) and its buttons. */
+export const CHIP = {
+  fact: CHIP_FACT,
+  warning(s: { chip: ChipPackage; installed: BoardId | null; keep: BoardId | null; switchTo: BoardId[] }): { text: string; hint: string } {
+    const about = s.keep
+      ? `${s.keep === s.installed ? "It runs" : "You are about to install"} the ${BOARD_NAME[s.keep]} firmware`
+      : `It runs the ${BOARD_NAME[s.installed ?? "pico2_w"]} firmware`;
+    const text = `${CHIP_FACT[s.chip]} ${about}, which is not a supported setup.`;
+    const hint: string[] = [];
+    if (s.chip === "rp2350a") {
+      hint.push(s.switchTo.length ? "The Raspberry Pi Pico 2 W firmware is the right one." : "The right firmware is the Raspberry Pi Pico 2 W one: restart without updating, then install that file.");
+      if (s.keep) hint.push("It has no screen support: if you attached a screen, keep the current firmware.");
+      else hint.push("It has no screen support: if you attached a screen, restart without updating.");
+    } else {
+      hint.push(s.switchTo.length ? "Install the firmware made for your board." : "Restart without updating, then install the file made for your board.");
+    }
+    if (s.switchTo.length) hint.push(PAIR_AGAIN);
+    return { text, hint: hint.join(" ") };
+  },
+  switchLabel: (to: BoardId | null) => (to ? `Install ${BOARD_NAME[to]} firmware` : "Install selected firmware"),
+  keepLabel: (b: BoardId) => `Keep ${BOARD_NAME[b]} firmware`,
+};
 
 export const PHASE = {
   preparing: "Checking the release before the board is touched...",
