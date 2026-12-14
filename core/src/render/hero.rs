@@ -3,8 +3,12 @@
 //!
 //! The top block is a label row, the hero number and a horizontal level
 //! meter; muted, volume, voice and no-link states take the same places.
-//! Below it sit the FX line and the track card, whose place the fault panel
-//! takes while any fault shows.
+//! Below it sits the track card, whose place the fault panel takes while
+//! any fault shows.
+//!
+//! The FX name is right-aligned on the label row. When it does not fit there
+//! it wraps to its own line under the label, and the rest of the face moves
+//! down to make room ([`Layout`]).
 //!
 //! What the top block shows is resolved once into a [`Top`] value, which both
 //! the painter and the paint plan read, so a damage key can only fold what is
@@ -52,18 +56,12 @@ const fn row(panel_y: i32) -> i32 {
     panel_y - CONTENT_TOP
 }
 
-// Top block: baselines and columns, from the mock generator.
+// Top block: columns, from the mock generator.
 const TEXT_X: i32 = 14;
 /// The big digits and the headline start a little left of the text column.
 const NUMBER_X: i32 = 12;
 const HEADLINE_X: i32 = 13;
-const LABEL_BASELINE: i32 = row(50);
-const NUMBER_BASELINE: i32 = row(98);
-const HEADLINE_BASELINE: i32 = row(86);
-const VOICE_HINT_BASELINE: i32 = row(102);
-const METER_TOP: i32 = row(114);
 const VOLUME_BAR_HEIGHT: u32 = 6;
-const HELP_BASELINE: i32 = row(120);
 const NO_LINK_HELP_BASELINE: i32 = row(110);
 const NO_LINK_HELP_PITCH: i32 = 18;
 /// The narrowest face that takes the large no-link headline.
@@ -71,40 +69,100 @@ const LARGE_HEADLINE_MIN_WIDTH: u32 = THUMB_MIN_WIDTH;
 const UNIT_GAP: i32 = 6;
 const PERCENT_GAP: i32 = 4;
 const QUALIFIER_GAP: i32 = 9;
-
-// Paint regions, as `(top, height)` rows of the area. Each becomes a
-// full-width damage band.
-const LABEL_ROWS: (i32, u32) = (row(38), 18);
-const MAIN_ROWS: (i32, u32) = (row(56), 50);
-/// The volume bar or the muted help line, in the meter's place.
-const SLOT_ROWS: (i32, u32) = (row(104), 26);
-const METER_ROWS: (i32, u32) = (METER_TOP, meter::HEIGHT + 1);
-/// The FX line, between the meter and the card.
-const STAT_ROWS: (i32, u32) = (row(124), 16);
-const STAT_BASELINE: i32 = row(135);
-/// The card and everything under it.
-const LOWER_TOP: i32 = row(140);
-/// The card's progress bar, state glyph and times.
-const PROGRESS_ROWS: (i32, u32) = (row(199), 23);
+/// The least space between the codec row and an FX name beside it.
+const FX_GAP: u32 = 12;
+const METER_REGION_HEIGHT: u32 = meter::HEIGHT + 1;
 
 // The track card, from the mock generator.
 const CARD_X: i32 = 8;
-const CARD_HEIGHT: u32 = 90;
 const CARD_RADIUS_16: u16 = 10 * 16;
 const CARD_PAD: i32 = 20;
-const THUMB_TOP: i32 = row(152);
 const THUMB_RADIUS_16: u16 = 5 * 16;
 const THUMB_GAP: i32 = 14;
 /// The narrowest face that has room for the thumbnail.
 const THUMB_MIN_WIDTH: u32 = 260;
-const TITLE_BASELINE: i32 = row(171);
-const ARTIST_BASELINE: i32 = row(189);
-const BAR_TOP: i32 = row(201);
 const BAR_HEIGHT: u32 = 3;
-const GLYPH_TOP: i32 = row(211);
-const TIME_BASELINE: i32 = row(219);
 /// From the state glyph's left edge to the elapsed time.
 const ELAPSED_X: i32 = 13;
+
+/// The vertical positions of the face. Paint regions are `(top, height)` rows
+/// of the area, each a full-width damage band.
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    label_baseline: i32,
+    number_baseline: i32,
+    headline_baseline: i32,
+    voice_hint_baseline: i32,
+    meter_top: i32,
+    help_baseline: i32,
+    label_rows: (i32, u32),
+    main_rows: (i32, u32),
+    /// The volume bar or the muted help line, in the meter's place.
+    slot_rows: (i32, u32),
+    /// The wrapped FX line, under the label row.
+    fx_rows: (i32, u32),
+    fx_baseline: i32,
+    /// The card and everything under it.
+    lower_top: i32,
+    card_height: u32,
+    thumb_top: i32,
+    title_baseline: i32,
+    artist_baseline: i32,
+    bar_top: i32,
+    glyph_top: i32,
+    time_baseline: i32,
+    /// The card's progress bar, state glyph and times.
+    progress_rows: (i32, u32),
+}
+
+/// No FX line, or one that fits on the label row.
+const COMPACT: Layout = Layout {
+    label_baseline: row(50),
+    number_baseline: row(98),
+    headline_baseline: row(86),
+    voice_hint_baseline: row(102),
+    meter_top: row(119),
+    help_baseline: row(120),
+    label_rows: (row(38), 18),
+    main_rows: (row(56), 50),
+    slot_rows: (row(104), 26),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
+    lower_top: row(140),
+    card_height: 90,
+    thumb_top: row(152),
+    title_baseline: row(171),
+    artist_baseline: row(189),
+    bar_top: row(201),
+    glyph_top: row(211),
+    time_baseline: row(219),
+    progress_rows: (row(199), 23),
+};
+
+/// The FX name wrapped under the label: the label moves up, the number and
+/// meter down, and the card starts lower and loses five rows.
+const WRAPPED: Layout = Layout {
+    label_baseline: row(45),
+    number_baseline: row(107),
+    headline_baseline: row(91),
+    voice_hint_baseline: row(108),
+    meter_top: row(126),
+    help_baseline: row(129),
+    label_rows: (row(33), 18),
+    main_rows: (row(65), 49),
+    slot_rows: (row(118), 22),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
+    lower_top: row(147),
+    card_height: 85,
+    thumb_top: row(156),
+    title_baseline: row(175),
+    artist_baseline: row(193),
+    bar_top: row(205),
+    glyph_top: row(215),
+    time_baseline: row(223),
+    progress_rows: (row(203), 23),
+};
 
 const NO_LINK_LABEL: &str = "NOT CONNECTED";
 const NO_LINK_HEADLINE: &str = "Pair headphones";
@@ -113,6 +171,8 @@ const NO_LINK_HELP: &str = "Press A to pick a saved pair, or to put a new one in
 const NO_DEVICE_TITLE: &str = "No headphones";
 const VOLUME_LABEL: &str = "VOLUME";
 const VOLUME_ZERO_LABEL: &str = "VOLUME AT 0";
+const VOICE_QUALIFIER: &str = "VOICE";
+const ADAPTIVE_QUALIFIER: &str = "ADAPTIVE";
 const VOICE_STARTING_TEXT: &str = "Starting mic…";
 const VOICE_STOPPING_TEXT: &str = "Back to music…";
 const VOICE_HINT_TEXT: &str = "Music is mono, lower quality";
@@ -368,6 +428,22 @@ enum Slot {
     Help(Silenced),
     VolumeBar(u8),
     Empty,
+}
+
+/// The letter spacing before glyph `index` of a label-row qualifier: the
+/// mocks track it like the label, 1.2px a glyph.
+fn qualifier_tracking(index: usize) -> u32 {
+    (index as u32 * 6) / 5
+}
+
+/// The drawn width of a label row, unclipped.
+fn label_row_width(label: &str, qualifier: Option<&str>) -> u32 {
+    let caption = face(Role::Caption);
+    let extra = qualifier.map_or(0, |text| {
+        let glyphs: u32 = text.char_indices().map(|(start, ch)| caption.width(&text[start..start + ch.len_utf8()])).sum();
+        QUALIFIER_GAP as u32 + glyphs + qualifier_tracking(text.chars().count().saturating_sub(1))
+    });
+    face(Role::Label).width(label) + extra
 }
 
 /// The top block as drawn at one instant.
@@ -647,12 +723,12 @@ impl HeroStatusView {
         // An A2DP codec fallback says nothing about the voice link.
         let fallback = fallback.as_ref().filter(|_| !self.voice_on());
         let qualifier = if self.voice_on() {
-            Some(String::from("VOICE"))
+            Some(String::from(VOICE_QUALIFIER))
         } else if let Some(reason) = fallback {
             Some(reason.to_uppercase())
         } else {
             let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
-            (adaptive && self.voice.is_none()).then(|| String::from("ADAPTIVE"))
+            (adaptive && self.voice.is_none()).then(|| String::from(ADAPTIVE_QUALIFIER))
         };
         let tone = if switching {
             LabelTone::Quiet
@@ -664,8 +740,49 @@ impl HeroStatusView {
         Top { label: word.clone(), tone, qualifier, main, slot }
     }
 
-    /// Folds the card and the fault strip: everything under `LOWER_TOP`
-    /// except the card's progress.
+    /// The widest the label row gets while the link stays as it is: the codec
+    /// word with its qualifier, or `VOLUME` during a step. Live values and
+    /// passing states do not enter it, so the layout does not move with them.
+    fn resting_row_width(&self) -> u32 {
+        let CodecStatus::Connected { word, fallback, bitrate } = &self.status else {
+            return 0;
+        };
+        let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
+        let reason;
+        let qualifier = if self.voice_on() {
+            Some(VOICE_QUALIFIER)
+        } else if let Some(why) = fallback {
+            reason = why.to_uppercase();
+            Some(reason.as_str())
+        } else {
+            adaptive.then_some(ADAPTIVE_QUALIFIER)
+        };
+        label_row_width(word, qualifier).max(label_row_width(VOLUME_LABEL, None))
+    }
+
+    /// Where everything goes for a face `width` wide showing `top`, and the
+    /// FX text: beside the label in [`COMPACT`], on its own line in
+    /// [`WRAPPED`].
+    ///
+    /// The name wraps when it does not fit beside the resting row, or beside
+    /// a longer muted or volume-zero label.
+    fn arrange(&self, width: u32, top: &Top) -> (&'static Layout, Option<String>) {
+        let Some(line) = self.stat_shown() else {
+            return (&COMPACT, None);
+        };
+        let caption = face(Role::Caption);
+        let suffix = self.stat_suffix.as_deref().unwrap_or_default();
+        let room = width.saturating_sub(2 * TEXT_X as u32);
+        let row = self.resting_row_width().max(label_row_width(&top.label, top.qualifier.as_deref()));
+        if row + FX_GAP + caption.width(line) + caption.width(suffix) <= room {
+            return (&COMPACT, Some(format!("{line}{suffix}")));
+        }
+        let line = caption.ellipsize(line, room.saturating_sub(caption.width(suffix)));
+        (&WRAPPED, Some(format!("{line}{suffix}")))
+    }
+
+    /// Folds the card and the fault strip: everything under
+    /// [`Layout::lower_top`] except the card's progress.
     ///
     /// Takes `now` only to derive the fault strip's tier/visibility and the
     /// track glyph's state.
@@ -738,11 +855,11 @@ fn rows_of(area: Rectangle, (top, height): (i32, u32)) -> Rectangle {
     Rectangle::new(area.top_left + Point::new(0, top), Size::new(area.size.width, height))
 }
 
-fn draw_label_row(c: &mut Canvas<'_>, area: Rectangle, top: &Top) {
-    if !c.needs(rows_of(area, LABEL_ROWS)) {
+fn draw_label_row(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, top: &Top, fx: Option<&str>) {
+    if !c.needs(rows_of(area, layout.label_rows)) {
         return;
     }
-    let at = |x| area.top_left + Point::new(x, LABEL_BASELINE);
+    let at = |x| area.top_left + Point::new(x, layout.label_baseline);
     let right = area.size.width as i32 - TEXT_X;
     let colour = match top.tone {
         LabelTone::Accent => ink::of(c.accent(), ink::PRIMARY),
@@ -755,25 +872,26 @@ fn draw_label_row(c: &mut Canvas<'_>, area: Rectangle, top: &Top) {
     if let Some(qualifier) = &top.qualifier {
         let caption = face(Role::Caption);
         let x = TEXT_X + width + QUALIFIER_GAP;
-        // The mocks track it like the label, 1.2px a glyph.
-        let tracking = |glyphs: usize| (glyphs as u32 * 6) / 5;
-        let room = ((right - x).max(0) as u32).saturating_sub(tracking(qualifier.chars().count()));
+        let room = ((right - x).max(0) as u32).saturating_sub(qualifier_tracking(qualifier.chars().count()));
         let text = caption.ellipsize(qualifier, room);
         let mut pen = x;
         for (i, (start, ch)) in text.char_indices().enumerate() {
             let glyph = &text[start..start + ch.len_utf8()];
-            caption.draw(c, glyph, at(pen + tracking(i) as i32), Anchor::LeftBaseline, ink::of(ink::INK, ink::TERTIARY));
+            caption.draw(c, glyph, at(pen + qualifier_tracking(i) as i32), Anchor::LeftBaseline, ink::of(ink::INK, ink::TERTIARY));
             pen += caption.width(glyph) as i32;
         }
     }
+    if let Some(fx) = fx {
+        face(Role::Caption).draw(c, fx, at(right), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
+    }
 }
 
-fn draw_main(c: &mut Canvas<'_>, area: Rectangle, main: &Main) {
+fn draw_main(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, main: &Main) {
     let at = |x, y| area.top_left + Point::new(x, y);
     let full_width = area.size.width as i32 - 2 * TEXT_X;
     match main {
         Main::Number { digits, unit, dim } => {
-            if !c.needs(rows_of(area, MAIN_ROWS)) {
+            if !c.needs(rows_of(area, layout.main_rows)) {
                 return;
             }
             let percent = *unit == "%";
@@ -782,25 +900,25 @@ fn draw_main(c: &mut Canvas<'_>, area: Rectangle, main: &Main) {
                 (false, true) => (ink::PRIMARY, ink::HALF),
                 (false, false) => (ink::PRIMARY, ink::NAV_VALUE),
             };
-            let width = face(Role::Hero).draw(c, digits, at(NUMBER_X, NUMBER_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, number_alpha)) as i32;
+            let width = face(Role::Hero).draw(c, digits, at(NUMBER_X, layout.number_baseline), Anchor::LeftBaseline, ink::of(ink::INK, number_alpha)) as i32;
             let (role, gap) = if percent { (Role::Title, PERCENT_GAP) } else { (Role::RowLight, UNIT_GAP) };
-            face(role).draw(c, unit, at(NUMBER_X + width + gap, NUMBER_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, unit_alpha));
+            face(role).draw(c, unit, at(NUMBER_X + width + gap, layout.number_baseline), Anchor::LeftBaseline, ink::of(ink::INK, unit_alpha));
         }
         Main::Words { headline, hint, dim } => {
-            if !c.needs(rows_of(area, MAIN_ROWS)) {
+            if !c.needs(rows_of(area, layout.main_rows)) {
                 return;
             }
             let alpha = if *dim { ink::HALF } else { ink::PRIMARY };
-            face(Role::Display).draw(c, headline, at(HEADLINE_X, HEADLINE_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
+            face(Role::Display).draw(c, headline, at(HEADLINE_X, layout.headline_baseline), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
             if let Some(hint) = hint {
                 let small = face(Role::Small);
                 let text = small.ellipsize(hint, full_width.max(0) as u32);
-                small.draw(c, &text, at(TEXT_X, VOICE_HINT_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+                small.draw(c, &text, at(TEXT_X, layout.voice_hint_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
             }
         }
         Main::NoLink => {
             let role = if area.size.width >= LARGE_HEADLINE_MIN_WIDTH { Role::Headline } else { Role::Display };
-            face(role).draw(c, NO_LINK_HEADLINE, at(HEADLINE_X, HEADLINE_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::PRIMARY));
+            face(role).draw(c, NO_LINK_HEADLINE, at(HEADLINE_X, layout.headline_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::PRIMARY));
             let meta = face(Role::Meta);
             let width = (area.size.width as i32 - 40).max(0) as u32;
             for (line, text) in meta.wrap(NO_LINK_HELP, width, 3).iter().enumerate() {
@@ -811,21 +929,21 @@ fn draw_main(c: &mut Canvas<'_>, area: Rectangle, main: &Main) {
     }
 }
 
-fn draw_slot(c: &mut Canvas<'_>, area: Rectangle, slot: Slot) {
-    if !c.needs(rows_of(area, SLOT_ROWS)) {
+fn draw_slot(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, slot: Slot) {
+    if !c.needs(rows_of(area, layout.slot_rows)) {
         return;
     }
     let width = (area.size.width as i32 - 2 * TEXT_X).max(0) as u32;
     match slot {
-        Slot::Meter(rows) => draw_meter(c, area.top_left + Point::new(TEXT_X, METER_TOP), area.size.width, rows),
+        Slot::Meter(rows) => draw_meter(c, area.top_left + Point::new(TEXT_X, layout.meter_top), area.size.width, rows),
         Slot::Help(why) => {
             let small = face(Role::Small);
             let [long, short] = why.help();
             let text = small.ellipsize(if small.width(long) <= width { long } else { short }, width);
-            small.draw(c, &text, area.top_left + Point::new(TEXT_X, HELP_BASELINE), Anchor::LeftBaseline, ink::of(ink::WARN, ink::VOLUME));
+            small.draw(c, &text, area.top_left + Point::new(TEXT_X, layout.help_baseline), Anchor::LeftBaseline, ink::of(ink::WARN, ink::VOLUME));
         }
         Slot::VolumeBar(percent) => {
-            let track = Rectangle::new(area.top_left + Point::new(TEXT_X, METER_TOP), Size::new(width, VOLUME_BAR_HEIGHT));
+            let track = Rectangle::new(area.top_left + Point::new(TEXT_X, layout.meter_top), Size::new(width, VOLUME_BAR_HEIGHT));
             c.fill_rrect(track, 3 * 16, Paint::Ink(ink::of(ink::INK, ink::percent(14))));
             let fill = (width * u32::from(percent) + 50) / 100;
             if fill > 0 {
@@ -838,9 +956,9 @@ fn draw_slot(c: &mut Canvas<'_>, area: Rectangle, slot: Slot) {
 
 /// The card's lift, hairline, thumbnail and two text lines, and its progress
 /// when the track has one.
-fn draw_card(c: &mut Canvas<'_>, area: Rectangle, track: &TrackBlock, glyph: Icon) {
+fn draw_card(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, track: &TrackBlock, glyph: Icon) {
     let at = |x, y| area.top_left + Point::new(x, y);
-    let card = Rectangle::new(at(CARD_X, LOWER_TOP), Size::new((area.size.width as i32 - 2 * CARD_X).max(0) as u32, CARD_HEIGHT));
+    let card = Rectangle::new(at(CARD_X, layout.lower_top), Size::new((area.size.width as i32 - 2 * CARD_X).max(0) as u32, layout.card_height));
     if !c.needs(card) {
         return;
     }
@@ -851,7 +969,7 @@ fn draw_card(c: &mut Canvas<'_>, area: Rectangle, track: &TrackBlock, glyph: Ico
     let thumbnail = c.thumbnail().filter(|_| area.size.width >= THUMB_MIN_WIDTH);
     let x = match thumbnail {
         Some(pixels) => {
-            c.image565(Rectangle::new(at(CARD_PAD, THUMB_TOP), Size::new_equal(THUMB_SIDE)), pixels, THUMB_RADIUS_16);
+            c.image565(Rectangle::new(at(CARD_PAD, layout.thumb_top), Size::new_equal(THUMB_SIDE)), pixels, THUMB_RADIUS_16);
             CARD_PAD + THUMB_SIDE as i32 + THUMB_GAP
         }
         None => CARD_PAD,
@@ -862,25 +980,25 @@ fn draw_card(c: &mut Canvas<'_>, area: Rectangle, track: &TrackBlock, glyph: Ico
         let f = face(role);
         f.draw(c, &f.ellipsize(text, width), at(x, baseline), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
     };
-    line(c, Role::Row, &track.title, TITLE_BASELINE, ink::PRIMARY);
+    line(c, Role::Row, &track.title, layout.title_baseline, ink::PRIMARY);
     if let Some(artist) = &track.artist {
-        line(c, Role::Meta, artist, ARTIST_BASELINE, ink::percent(62));
+        line(c, Role::Meta, artist, layout.artist_baseline, ink::percent(62));
     }
 
-    c.icon(glyph, at(x, GLYPH_TOP), Anchor::LeftBaseline, ink::of(ink::INK, ink::ROW_VALUE));
+    c.icon(glyph, at(x, layout.glyph_top), Anchor::LeftBaseline, ink::of(ink::INK, ink::ROW_VALUE));
     let Some((elapsed, total)) = track.seconds() else {
         return;
     };
-    let bar = Rectangle::new(at(x, BAR_TOP), Size::new(width, BAR_HEIGHT));
+    let bar = Rectangle::new(at(x, layout.bar_top), Size::new(width, BAR_HEIGHT));
     c.fill_rrect(bar, 24, Paint::Ink(ink::of(ink::INK, ink::TRACK)));
     let fill = ((u64::from(elapsed) * u64::from(width) + u64::from(total) / 2) / u64::from(total)) as u32;
     if fill > 0 {
         c.fill_rrect(Rectangle::new(bar.top_left, Size::new(fill, BAR_HEIGHT)), 24, Paint::Ink(ink::of(ink::INK, ink::PRIMARY)));
     }
     let mono = face(Role::Mono);
-    mono.draw(c, &clock(elapsed), at(x + ELAPSED_X, TIME_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+    mono.draw(c, &clock(elapsed), at(x + ELAPSED_X, layout.time_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
     let remaining = format!("-{}", clock(total - elapsed));
-    mono.draw(c, &remaining, at(x + width as i32, TIME_BASELINE), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
+    mono.draw(c, &remaining, at(x + width as i32, layout.time_baseline), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
 }
 
 /// A fault's freshness. A retired key is not in [`visible_fault_keys`] at all.
@@ -995,22 +1113,20 @@ impl HeroStatusView {
     /// [`Widget::render`], on a canvas already clipped to `area`.
     fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) {
         let top = self.top(ctx.now());
-        draw_label_row(clipped, area, &top);
-        draw_main(clipped, area, &top.main);
-        draw_slot(clipped, area, top.slot);
+        let (layout, fx) = self.arrange(area.size.width, &top);
+        let (beside, wrapped) = if *layout == COMPACT { (fx.as_deref(), None) } else { (None, fx.as_deref()) };
+        draw_label_row(clipped, area, layout, &top, beside);
+        draw_main(clipped, area, layout, &top.main);
+        draw_slot(clipped, area, layout, top.slot);
 
-        if let Some(stat_line) = self.stat_shown().filter(|_| clipped.needs(rows_of(area, STAT_ROWS))) {
-            let caption = face(Role::Caption);
-            let width = (area.size.width as i32 - 2 * TEXT_X).max(0) as u32;
-            let suffix = self.stat_suffix.as_deref().unwrap_or_default();
-            let mut text = caption.ellipsize(stat_line, width.saturating_sub(caption.width(suffix))).into_owned();
-            text.push_str(suffix);
-            caption.draw(clipped, &text, area.top_left + Point::new(TEXT_X, STAT_BASELINE), Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
+        if let Some(fx) = wrapped.filter(|_| clipped.needs(rows_of(area, layout.fx_rows))) {
+            let at = area.top_left + Point::new(TEXT_X, layout.fx_baseline);
+            face(Role::Caption).draw(clipped, fx, at, Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
         }
 
         // Below the top block: the card, or the fault panel in its place.
         if let Some(track) = self.card(ctx.now()) {
-            draw_card(clipped, area, track, self.track_glyph(track, ctx.now()));
+            draw_card(clipped, area, layout, track, self.track_glyph(track, ctx.now()));
         }
         if let Some(panel) = self.fault_panel(ctx.now()) {
             draw_fault_panel(clipped, area, &panel);
@@ -1036,11 +1152,16 @@ impl Widget for HeroStatusView {
     /// age, so a tick that lights nothing new costs nothing.
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
         let top = self.top(ctx.now());
+        let (layout, fx) = self.arrange(area.size.width, &top);
         let mut plan = PaintPlan::new(area);
-        plan.push(area, PaintKey::of(FRAME_KEY_SEED).fold(u64::from(self.no_link())));
+        plan.push(area, PaintKey::of(FRAME_KEY_SEED).fold(u64::from(self.no_link())).fold(u64::from(*layout == WRAPPED)));
 
-        let label = PaintKey::of(LABEL_KEY_SEED).fold_str(&top.label).fold(top.tone as u64).fold_opt_str(top.qualifier.as_deref());
-        plan.push(rows_of(area, LABEL_ROWS), label);
+        let label = PaintKey::of(LABEL_KEY_SEED)
+            .fold_str(&top.label)
+            .fold(top.tone as u64)
+            .fold_opt_str(top.qualifier.as_deref())
+            .fold_opt_str(fx.as_deref().filter(|_| *layout == COMPACT));
+        plan.push(rows_of(area, layout.label_rows), label);
 
         let main = PaintKey::of(MAIN_KEY_SEED);
         let main = match &top.main {
@@ -1048,7 +1169,7 @@ impl Widget for HeroStatusView {
             Main::Words { headline, hint, dim } => main.fold(1).fold_str(headline).fold_opt_str(*hint).fold(u64::from(*dim)),
             Main::NoLink => main.fold(2),
         };
-        plan.push(rows_of(area, MAIN_ROWS), main);
+        plan.push(rows_of(area, layout.main_rows), main);
 
         let slot = PaintKey::of(SLOT_KEY_SEED);
         let slot = match top.slot {
@@ -1057,27 +1178,24 @@ impl Widget for HeroStatusView {
             Slot::VolumeBar(percent) => slot.fold(2).fold(u64::from(percent)),
             Slot::Empty => slot.fold(3),
         };
-        plan.push(rows_of(area, SLOT_ROWS), slot);
+        plan.push(rows_of(area, layout.slot_rows), slot);
 
         let meter = PaintKey::of(METER_PAINT_KEY_SEED);
         let meter = match top.slot {
             Slot::Meter([left, right]) => right.fold_into(left.fold_into(meter.fold(1))),
             _ => meter.fold(0),
         };
-        plan.push(rows_of(area, METER_ROWS), meter);
+        plan.push(rows_of(area, (layout.meter_top, METER_REGION_HEIGHT)), meter);
 
-        let mut stat = PaintKey::of(STAT_KEY_SEED).fold_opt_str(self.stat_shown());
-        if self.stat_shown().is_some() {
-            stat = stat.fold_opt_str(self.stat_suffix.as_deref());
-        }
-        plan.push(rows_of(area, STAT_ROWS), stat);
+        let wrapped = fx.as_deref().filter(|_| *layout == WRAPPED);
+        plan.push(rows_of(area, layout.fx_rows), PaintKey::of(STAT_KEY_SEED).fold_opt_str(wrapped));
 
-        let lower = (LOWER_TOP, area.size.height.saturating_sub(LOWER_TOP as u32));
+        let lower = (layout.lower_top, area.size.height.saturating_sub(layout.lower_top as u32));
         plan.push(rows_of(area, lower), self.lower_paint_key(ctx.now()));
         // The drawn seconds only, never the position in ms.
         let seconds = self.card(ctx.now()).and_then(TrackBlock::seconds);
         let progress = seconds.map_or(0, |(elapsed, total)| (u64::from(total) << 32 | u64::from(elapsed)) + 1);
-        plan.push(rows_of(area, PROGRESS_ROWS), PaintKey::of(PROGRESS_KEY_SEED).fold(progress));
+        plan.push(rows_of(area, layout.progress_rows), PaintKey::of(PROGRESS_KEY_SEED).fold(progress));
         plan
     }
     /// The status line: the device's name, the volume (hidden while the
@@ -1164,6 +1282,13 @@ mod tests {
     }
 
     // --- What the top block shows --------------------------------------
+
+    impl HeroStatusView {
+        /// The same link with an FX line.
+        fn clone_with_fx(&self, name: &str) -> Self {
+            Self::new(self.device_name.clone(), self.status.clone()).with_stat_line(name)
+        }
+    }
 
     fn connected(bitrate: BitrateStatus) -> HeroStatusView {
         HeroStatusView::new("Sony WH-1000XM5", CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate })
@@ -1479,7 +1604,7 @@ mod tests {
 
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1000));
-        assert_eq!(changed(&view, &t0, &view, &t1), [rows_of(AREA, METER_ROWS)]);
+        assert_eq!(changed(&view, &t0, &view, &t1), [rows_of(AREA, (COMPACT.meter_top, METER_REGION_HEIGHT))]);
         assert_partial_equals_full(&view, &t0, &view, &t1);
     }
 
@@ -1811,7 +1936,7 @@ mod tests {
     #[test]
     fn no_track_draws_no_card() {
         let fb = on_ground(&nominal(), &test_ctx());
-        assert!(fb.pixels().filter(|p| p.0.y >= LOWER_TOP).all(|p| !is_ink(p.1)));
+        assert!(fb.pixels().filter(|p| p.0.y >= COMPACT.lower_top).all(|p| !is_ink(p.1)));
     }
 
     #[test]
@@ -1821,15 +1946,123 @@ mod tests {
     }
 
     #[test]
-    fn the_fx_line_stays_put_above_the_card_and_never_shows_without_a_link() {
+    fn the_fx_name_stands_on_the_label_row_and_never_shows_without_a_link() {
         let plain = connected(BitrateStatus::Kbps { kbps: 909, adaptive: false });
-        let rows = differing_rows(&plain, &nominal(), &test_ctx());
-        assert!(!rows.is_empty() && rows.iter().all(|&y| (row(124)..row(140)).contains(&y)), "{rows:?}");
+        let rows = differing_rows(&plain, &plain.clone_with_fx("FX Meetings"), &test_ctx());
+        assert!(!rows.is_empty() && rows.iter().all(|&y| (row(38)..row(56)).contains(&y)), "{rows:?}");
 
         let unlinked = HeroStatusView::new("", CodecStatus::NoLink);
         let with_fx = HeroStatusView::new("", CodecStatus::NoLink).with_stat_line("FX Meetings");
         assert!(differing_rows(&unlinked, &with_fx, &test_ctx()).is_empty());
         assert_eq!(unlinked.paint_plan(AREA, &test_ctx()), with_fx.paint_plan(AREA, &test_ctx()));
+    }
+
+    // --- Where the FX name goes ----------------------------------------
+
+    const LONG_FX: &str = "FX Late Night Warm1";
+
+    fn adaptive(kbps: u32) -> HeroStatusView {
+        connected(BitrateStatus::Kbps { kbps, adaptive: true })
+    }
+
+    fn placed(view: &HeroStatusView, width: u32) -> &'static Layout {
+        view.arrange(width, &top(view)).0
+    }
+
+    #[test]
+    fn a_name_that_does_not_fit_beside_the_row_wraps() {
+        assert_eq!(placed(&adaptive(990).with_stat_line("FX XM3"), 240), &COMPACT);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 240), &WRAPPED);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 320), &COMPACT);
+        assert_eq!(placed(&fallback().with_stat_line("FX XM3"), 240), &WRAPPED);
+        let voice = connected(BitrateStatus::Idle { adaptive: false }).with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" }));
+        assert_eq!(placed(&voice.with_stat_line(LONG_FX).with_stat_suffix(" \u{b7} mic +12"), 240), &WRAPPED);
+        assert_eq!(placed(&nominal().with_stat_line("x"), 240), &COMPACT);
+    }
+
+    #[test]
+    fn a_wrapped_name_stands_alone_between_the_label_and_the_number() {
+        let plain = adaptive(990);
+        let view = adaptive(990).with_stat_line(LONG_FX);
+        let fb = on_ground(&view, &test_ctx());
+        let mut without = on_ground(&view, &test_ctx());
+        Canvas::flat(&mut without, |c| c.clear(rows_of(AREA, (WRAPPED.fx_baseline - 9, 12))));
+        let inked = |fb: &FrameBuffer565, rows: core::ops::Range<i32>| fb.pixels().any(|p| rows.contains(&p.0.y) && is_ink(p.1));
+        let band = WRAPPED.fx_baseline - 9..WRAPPED.fx_baseline + 3;
+        assert!(inked(&fb, band.clone()) && !inked(&without, band));
+        // A clear row above and below the line.
+        assert!(!inked(&fb, WRAPPED.fx_baseline - 12..WRAPPED.fx_baseline - 10));
+        assert!(!inked(&fb, WRAPPED.fx_baseline + 4..WRAPPED.fx_baseline + 8));
+        assert_eq!(placed(&plain, 240), &COMPACT, "no FX line, no wrap");
+    }
+
+    #[test]
+    fn live_values_and_passing_states_never_move_the_layout() {
+        let now = Instant::from_micros(0);
+        let step = Some(Instant::from_micros(1_500_000));
+        for name in ["FX XM3", "FX Meetings", "FX Night Warm", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
+            for width in [240, 320] {
+                let resting = placed(&adaptive(990).with_stat_line(name), width);
+                let others = [
+                    adaptive(330).with_stat_line(name),
+                    connected(BitrateStatus::Idle { adaptive: true }).with_stat_line(name),
+                    adaptive(990).with_stat_line(name).with_volume(volume(62, false, HeroVolumeSource::Host)).with_volume_step(step),
+                    adaptive(990).with_stat_line(name).with_voice(Some(HeroVoice::Starting)),
+                ];
+                for other in others {
+                    assert_eq!(other.arrange(width, &other.top(now)).0, resting, "{name} at {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_muted_label_too_long_for_the_name_wraps_it() {
+        let view = adaptive(990).with_stat_line("FX Meetings");
+        assert_eq!(placed(&view, 240), &COMPACT);
+        let muted = view.with_volume(volume(42, true, HeroVolumeSource::Other));
+        assert_eq!(placed(&muted, 240), &WRAPPED);
+        assert_eq!(placed(&muted, 320), &COMPACT);
+    }
+
+    #[test]
+    fn a_name_beside_the_codec_row_keeps_its_gap() {
+        for view in [adaptive(990), connected(BitrateStatus::Kbps { kbps: 909, adaptive: false }), fallback()] {
+            for name in ["FX XM3", "FX Meetings", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
+                let with_fx = view.clone_with_fx(name);
+                if placed(&with_fx, 240) != &COMPACT {
+                    continue;
+                }
+                let t = top(&with_fx);
+                let row_end = TEXT_X + label_row_width(&t.label, t.qualifier.as_deref()) as i32;
+                let (a, b) = (on_ground(&view, &test_ctx()), on_ground(&with_fx, &test_ctx()));
+                let first = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).map(|(x, _)| x.0.x).min().unwrap();
+                assert!(first >= row_end + FX_GAP as i32 - 1, "{name}: FX at {first}, row ends {row_end}");
+            }
+        }
+    }
+
+    /// Repainting only the damaged rows gives the same frame as a full paint,
+    /// across every move of the FX name and of the layout.
+    #[test]
+    fn moving_the_fx_name_damages_every_row_that_changes() {
+        let muted = volume(42, true, HeroVolumeSource::Other);
+        let card = || Some(track(true, 83_000));
+        let faces = [
+            adaptive(990).with_track(card()),
+            adaptive(990).with_track(card()).with_stat_line("FX XM3"),
+            adaptive(990).with_track(card()).with_stat_line("FX Meetings"),
+            adaptive(990).with_track(card()).with_stat_line("FX Meetings").with_volume(muted),
+            adaptive(990).with_track(card()).with_stat_line(LONG_FX),
+            adaptive(990).with_track(card()).with_stat_line(LONG_FX).with_volume(muted),
+            HeroStatusView::new("", CodecStatus::NoLink),
+        ];
+        let ctx = test_ctx();
+        for old in &faces {
+            for new in &faces {
+                assert_partial_equals_full(old, &ctx, new, &ctx);
+            }
+        }
     }
 
     #[test]
@@ -1862,8 +2095,8 @@ mod tests {
         stream.progress = None;
         let fb = on_ground(&nominal().with_track(Some(stream)), &test_ctx());
         // Only the state glyph is left on the progress rows, inside the card.
-        let bar = |y| (BAR_TOP..BAR_TOP + BAR_HEIGHT as i32).contains(&y);
-        let lift = fb.pixels().find(|p| p.0 == Point::new(120, BAR_TOP - 2)).unwrap().1;
+        let bar = |y| (COMPACT.bar_top..COMPACT.bar_top + BAR_HEIGHT as i32).contains(&y);
+        let lift = fb.pixels().find(|p| p.0 == Point::new(120, COMPACT.bar_top - 2)).unwrap().1;
         assert!(fb.pixels().filter(|p| bar(p.0.y) && (CARD_PAD..220).contains(&p.0.x)).all(|p| p.1 == lift));
     }
 
@@ -1888,7 +2121,7 @@ mod tests {
         for level in [None, Some(out_level_at(Instant::from_micros(100_000)))] {
             let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(level);
             let b = nominal().with_track(Some(track(true, 11_000))).with_out_level(level);
-            assert_eq!(changed(&a, &ctx, &b, &ctx), [rows_of(AREA, PROGRESS_ROWS)]);
+            assert_eq!(changed(&a, &ctx, &b, &ctx), [rows_of(AREA, COMPACT.progress_rows)]);
             assert_partial_equals_full(&a, &ctx, &b, &ctx);
             // A change within one second moves nothing.
             let same_second = nominal().with_track(Some(track(true, 10_900))).with_out_level(level);

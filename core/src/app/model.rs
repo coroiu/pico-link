@@ -387,6 +387,11 @@ pub struct BtModel {
     /// transition -- `core`'s log just reflects whatever C tells it
     /// ("faults are a view, never a second source of truth").
     pub fault_log: FaultLog,
+    /// Settings > "Audio warnings" (bead `pico-link-0o7o`), default Off.
+    /// Off hides every [`FaultKey`](super::FaultKey) notice; [`Self::fault_log`]
+    /// keeps recording either way.
+    pub audio_warnings: bool,
+    pub(crate) audio_warnings_save_pending: bool,
     /// The optional host helper's now-playing state (bead
     /// `pico-link-24wp.4`; ADR 2026-12-06). Fed by the iface-6 `NP_PUT`
     /// path (`pico-link-24wp.18`); read by Home's track block. Default
@@ -447,6 +452,18 @@ pub struct BtModel {
     /// the same "tell a stale attempt from a fresh one" reason
     /// [`BtModel::scan_seq`] documents.
     pub(crate) attempt_seq_counter: u16,
+}
+
+impl BtModel {
+    /// The fault log as the UI shows it: empty while audio warnings are off.
+    #[must_use]
+    pub fn shown_faults(&self) -> FaultLog {
+        if self.audio_warnings {
+            self.fault_log
+        } else {
+            FaultLog::default()
+        }
+    }
 }
 
 /// Who currently owns the running GAP inquiry, if anyone -- design sec

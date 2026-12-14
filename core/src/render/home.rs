@@ -402,7 +402,7 @@ impl HomeView {
         // retirement/ordering are all derived at RENDER time from
         // `RenderCtx::now` (design §6.3) -- this builder only hands the raw
         // log across.
-        .with_fault_log(model.fault_log)
+        .with_fault_log(model.shown_faults())
     }
 
     #[allow(clippy::too_many_arguments)] // Mirrors every other screen builder in this crate that threads the wizard's shared Rcs through -- see `build_devices_screen`.
@@ -429,7 +429,7 @@ impl HomeView {
                 snapshot.discovering,
                 snapshot.connecting,
                 snapshot.connected_addr,
-                snapshot.fault_log,
+                snapshot.shown_faults(),
                 snapshot.controller_unresponsive,
             )
         };
@@ -560,7 +560,7 @@ impl Widget for HomeView {
         self.discovering = model.discovering;
         self.connecting = model.connecting;
         self.connected_addr = model.connected_addr;
-        self.fault_log = model.fault_log;
+        self.fault_log = model.shown_faults();
         self.controller_down = model.controller_unresponsive;
         self.hero = Self::project_hero(&model, &self.presets.borrow(), ctx.now(), self.display_settings.borrow().np.home_block);
         // The menu face's right values: the connected headphones and their
@@ -909,7 +909,7 @@ mod tests {
     // while the fault strip is non-empty ---
 
     fn home_view_with_one_fault() -> HomeView {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(crate::app::FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         let model = Rc::new(RefCell::new(model));
         let home_face = Rc::new(RefCell::new(HomeFace::default()));

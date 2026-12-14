@@ -1442,6 +1442,8 @@ typedef enum {
     PL_BT_PENDING_SET_NP_SETTINGS,
     // Bead pico-link-3eic: same idiom for the PL:S:5 brightness write.
     PL_BT_PENDING_SET_BRIGHTNESS,
+    // Bead pico-link-0o7o: same idiom for the PL:S:10 audio-warnings write.
+    PL_BT_PENDING_SET_AUDIO_WARNINGS,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1514,6 +1516,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_NP_SETTINGS";
         case PL_BT_PENDING_SET_BRIGHTNESS:
             return "SET_BRIGHTNESS";
+        case PL_BT_PENDING_SET_AUDIO_WARNINGS:
+            return "SET_AUDIO_WARNINGS";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
@@ -1848,6 +1852,9 @@ static void pl_bt_pending_service(void) {
             case PL_BT_PENDING_SET_BRIGHTNESS:
                 pl_persist_execute_pending_brightness_write();
                 break;
+            case PL_BT_PENDING_SET_AUDIO_WARNINGS:
+                pl_persist_execute_pending_audio_warnings_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
                 // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
                 // here so a2dp.c's attempt state is only ever mutated from
@@ -1905,6 +1912,10 @@ bool pl_bt_enqueue_abr_floor_write(void) {
 // Bead pico-link-24wp.23. See bt.h's doc comment.
 bool pl_bt_enqueue_brightness_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_BRIGHTNESS, NULL);
+}
+
+bool pl_bt_enqueue_audio_warnings_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_AUDIO_WARNINGS, NULL);
 }
 
 bool pl_bt_enqueue_np_settings_write(void) {
@@ -2354,6 +2365,13 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             break;
         }
 
+        case PL_COMMAND_TAG_SET_AUDIO_WARNINGS: {
+            // Persist-only: core has already applied it.
+            uint8_t on = command.payload.audio_warnings.on;
+            pl_log("BT: PL_CMD_SET_AUDIO_WARNINGS on=%u\r\n", (unsigned)on);
+            pl_persist_request_audio_warnings(on);
+            break;
+        }
         case PL_COMMAND_TAG_SET_SCREEN_BRIGHTNESS: {
             // Bead pico-link-3eic: persist-only (core drives the backlight).
             uint8_t percent = command.payload.screen_brightness.percent;

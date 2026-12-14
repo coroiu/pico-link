@@ -47,6 +47,9 @@ const ROW_BRIGHTNESS_KEY: ListItemKey = ListItemKey::from_u64(5);
 /// Bead `pico-link-pq40`: the DEBUG row (opens the RAM-only Debug sub-page).
 const ROW_DEBUG_KEY: ListItemKey = ListItemKey::from_u64(6);
 
+/// Bead `pico-link-0o7o`: the "Audio warnings" On/Off row (toggles in place).
+const ROW_AUDIO_WARNINGS_KEY: ListItemKey = ListItemKey::from_u64(7);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -64,13 +67,14 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> Vec<FieldRow> {
+fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool) -> Vec<FieldRow> {
     vec![
         FieldRow::action("Buffer").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC min").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
         FieldRow::action("Brightness").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
         FieldRow::action("Screensaver").with_value(saver_summary(current), Tone::Primary).with_key(ROW_MODE_KEY),
         FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
+        FieldRow::action("Audio warnings").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
         FieldRow::action("Debug").with_key(ROW_DEBUG_KEY),
     ]
 }
@@ -101,7 +105,7 @@ fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> Stri
     }
 }
 
-fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str) -> PaintKey {
+fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
         .fold_str(np_summary)
         .fold(u64::from(brightness.to_wire()))
@@ -109,6 +113,7 @@ fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightnes
         .fold(u64::from(current.timeout.as_secs()))
         .fold(u64::from(cushion.to_wire()))
         .fold(u64::from(abr_floor.to_wire()))
+        .fold(u64::from(audio_warnings))
 }
 
 /// The Settings screen's two rows -- `IDLE SCREEN` (mode) and `IDLE AFTER`
@@ -130,7 +135,8 @@ pub(crate) fn build_settings_screen(
         let abr_floor = abr_floor_state.borrow().current;
         let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
         let brightness = state.borrow().brightness;
-        (settings_rows(current, brightness, cushion, abr_floor, &summary), settings_projection_key(current, brightness, cushion, abr_floor, &summary))
+        let warnings = model.borrow().audio_warnings;
+        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
@@ -149,6 +155,12 @@ pub(crate) fn build_settings_screen(
             let state = Rc::clone(&state_for_activate);
             let model = Rc::clone(&model_for_activate);
             return Action::PushView(Box::new(move || build_now_playing_screen(&state, &model)));
+        }
+        if key == ROW_AUDIO_WARNINGS_KEY {
+            let mut m = model_for_activate.borrow_mut();
+            m.audio_warnings = !m.audio_warnings;
+            m.audio_warnings_save_pending = true;
+            return Action::None;
         }
         if key == ROW_DEBUG_KEY {
             let state = Rc::clone(&state_for_activate);
@@ -214,9 +226,10 @@ impl Widget for SettingsView {
         let abr_floor = self.abr_floor_state.borrow().current;
         let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
         let brightness = self.state.borrow().brightness;
-        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary);
+        let warnings = self.model.borrow().audio_warnings;
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings);
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings));
             self.projection_key = key;
         }
     }
@@ -578,7 +591,7 @@ mod tests {
     /// position and default.
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper", false);
         assert_eq!(rows[0].label, "Buffer");
         assert_eq!(rows[0].value(), Some("Low latency"));
         assert_eq!(rows[1].label, "LDAC min");
@@ -675,7 +688,7 @@ mod tests {
     /// live pick (or a `CushionPolicyLoaded` boot seed) with no rebuild.
     #[test]
     fn settings_rows_reflects_a_stable_cushion_policy() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper", false);
         assert_eq!(rows[0].value(), Some("Stable"));
     }
 
@@ -684,7 +697,7 @@ mod tests {
     /// as the BUFFER row above, bead `pico-link-d42g.4` (F4).
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper");
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper", false);
         assert_eq!(rows[1].label, "LDAC min");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }
@@ -1113,7 +1126,6 @@ mod now_playing_page_tests {
 // ---- Debug sub-page (bead pico-link-pq40) -------------------------------
 
 const DEBUG_BUFFERED_KEY: ListItemKey = ListItemKey::from_u64(0);
-const DEBUG_XFADE_KEY: ListItemKey = ListItemKey::from_u64(1);
 const DEBUG_PROJECTION_SEED: u64 = 62;
 
 /// A Debug toggle row's value: `n/a` when the firmware was built without the
@@ -1126,46 +1138,32 @@ fn debug_toggle_label(available: bool, on: bool) -> &'static str {
     }
 }
 
-/// `(available, on)` of each Debug toggle, in row order.
-#[derive(Debug, Clone, Copy)]
-struct DebugToggles {
-    buffered: (bool, bool),
-    xfade: (bool, bool),
+/// `(available, on)` of the buffered-frame toggle.
+fn debug_buffered_of(s: &DisplaySettingsState) -> (bool, bool) {
+    (s.debug_buffered_available, s.debug_buffered)
 }
 
-impl DebugToggles {
-    fn of(s: &DisplaySettingsState) -> Self {
-        Self { buffered: (s.debug_buffered_available, s.debug_buffered), xfade: (s.debug_xfade_available, s.debug_xfade) }
-    }
+fn debug_rows((available, on): (bool, bool)) -> Vec<FieldRow> {
+    let tone = if available { Tone::Primary } else { Tone::Secondary };
+    vec![FieldRow::action("Buffered frame")
+        .with_value(debug_toggle_label(available, on), tone)
+        .with_verb(Verb::Select)
+        .with_key(DEBUG_BUFFERED_KEY)]
 }
 
-fn debug_rows(t: DebugToggles) -> Vec<FieldRow> {
-    let row = |name: &'static str, (available, on): (bool, bool), key: ListItemKey| {
-        let tone = if available { Tone::Primary } else { Tone::Secondary };
-        FieldRow::action(name).with_value(debug_toggle_label(available, on), tone).with_verb(Verb::Select).with_key(key)
-    };
-    vec![row("Buffered frame", t.buffered, DEBUG_BUFFERED_KEY), row("Cover transition", t.xfade, DEBUG_XFADE_KEY)]
-}
-
-fn debug_key(t: DebugToggles) -> PaintKey {
-    PaintKey::of(DEBUG_PROJECTION_SEED)
-        .fold(u64::from(t.buffered.0))
-        .fold(u64::from(t.buffered.1))
-        .fold(u64::from(t.xfade.0))
-        .fold(u64::from(t.xfade.1))
+fn debug_key((available, on): (bool, bool)) -> PaintKey {
+    PaintKey::of(DEBUG_PROJECTION_SEED).fold(u64::from(available)).fold(u64::from(on))
 }
 
 /// The DEBUG sub-page. RAM-only toggles: nothing here is persisted, on the
 /// wire, or in a backup; every flag resets on boot.
 pub(crate) fn build_debug_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
-    let toggles = DebugToggles::of(&state.borrow());
+    let toggles = debug_buffered_of(&state.borrow());
     let state_for_activate = Rc::clone(state);
     let list = FieldList::new(debug_rows(toggles)).on_activate_key(move |key| {
         let mut s = state_for_activate.borrow_mut();
         if key == DEBUG_BUFFERED_KEY && s.debug_buffered_available {
             s.debug_buffered = !s.debug_buffered;
-        } else if key == DEBUG_XFADE_KEY && s.debug_xfade_available {
-            s.debug_xfade = !s.debug_xfade;
         }
         Action::None
     });
@@ -1193,7 +1191,7 @@ impl Widget for DebugView {
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
-        let toggles = DebugToggles::of(&self.state.borrow());
+        let toggles = debug_buffered_of(&self.state.borrow());
         let key = debug_key(toggles);
         if key != self.projection_key {
             self.list.set_rows(debug_rows(toggles));
@@ -1538,5 +1536,27 @@ mod screensaver_page_tests {
         assert_eq!(app.current_screen_title(), "Speed");
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Normal -> Fast -> Faster
         assert_eq!(app.take_display_settings_to_save().expect("saved").saver_speed, SaverSpeed::Faster);
+    }
+
+    /// Bead `pico-link-0o7o`: default Off; A toggles in place and stages a
+    /// save; the strip and `why?` follow the setting while the log is kept.
+    #[test]
+    fn audio_warnings_row_toggles_and_gates_the_shown_faults() {
+        use crate::app::FaultKey;
+        use crate::Event;
+
+        let mut app = App::new(240, 240);
+        app.handle_event(Event::FaultRaised { key: FaultKey::AirCongested, value: None, count: 1 });
+        assert!(app.model().fault_log.entry(FaultKey::AirCongested).is_some(), "recorded while Off");
+        assert!(app.model().shown_faults().entry(FaultKey::AirCongested).is_none(), "hidden by default");
+        assert!(app.take_audio_warnings_to_save().is_none());
+
+        app.set_audio_warnings(true);
+        assert!(app.model().shown_faults().entry(FaultKey::AirCongested).is_some());
+        assert!(app.take_audio_warnings_to_save().is_none(), "a boot load never saves");
+
+        app.request_audio_warnings(false);
+        assert_eq!(app.take_audio_warnings_to_save(), Some(false));
+        assert!(app.take_audio_warnings_to_save().is_none());
     }
 }

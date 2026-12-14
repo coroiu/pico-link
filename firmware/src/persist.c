@@ -210,6 +210,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_NP_LEVEL_METER_VERSION 1u
 #define PL_PERSIST_NP_STATUS_BAR_VERSION 1u
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
+#define PL_PERSIST_AUDIO_WARNINGS_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -657,6 +658,10 @@ static uint8_t s_brightness_pending_percent;
 static volatile bool s_brightness_write_enqueued;
 static bool s_brightness_loaded;
 static uint8_t s_brightness;
+static bool s_audio_warnings_pending;
+static uint8_t s_audio_warnings_pending_on;
+static volatile bool s_audio_warnings_write_enqueued;
+static uint8_t s_audio_warnings; // 0 = Off or no PL:S:10 record
 
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
@@ -962,6 +967,14 @@ void pl_persist_init(void) {
         if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_BRIGHTNESS, PL_PERSIST_BRIGHTNESS_VERSION, "brightness", &percent)) {
             s_brightness_loaded = true;
             s_brightness = percent;
+        }
+    }
+
+    // --- Bead pico-link-0o7o: load PL:S:10 (audio warnings), same way. ---
+    {
+        uint8_t on;
+        if (pl_persist_load_u8_setting(PL_PERSIST_INDEX_AUDIO_WARNINGS, PL_PERSIST_AUDIO_WARNINGS_VERSION, "audio warnings", &on)) {
+            s_audio_warnings = on;
         }
     }
 
@@ -1915,6 +1928,13 @@ void pl_persist_service(void) {
             s_brightness_write_enqueued = false;
         }
     }
+    if (s_audio_warnings_pending && !s_audio_warnings_write_enqueued) {
+        // Bead pico-link-0o7o: user-initiated, same as the block above.
+        s_audio_warnings_write_enqueued = true;
+        if (!pl_bt_enqueue_audio_warnings_write()) {
+            s_audio_warnings_write_enqueued = false;
+        }
+    }
 }
 
 // Bead pico-link-ryw.6. See persist.h's doc comment on
@@ -2517,6 +2537,40 @@ void pl_persist_execute_pending_brightness_write(void) {
         pl_log("persist: wrote brightness=%u\r\n", (unsigned)percent);
     }
     s_brightness_write_enqueued = false;
+}
+
+// Bead pico-link-0o7o. See persist.h's doc comment.
+bool pl_persist_boot_audio_warnings(uint8_t *on) {
+    *on = s_audio_warnings;
+    return s_audio_warnings != 0;
+}
+
+void pl_persist_request_audio_warnings(uint8_t on) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_audio_warnings_pending_on = on;
+    s_audio_warnings_pending = true;
+    restore_interrupts(irq_state);
+}
+
+void pl_persist_execute_pending_audio_warnings_write(void) {
+    if (!s_audio_warnings_pending) {
+        s_audio_warnings_write_enqueued = false;
+        return;
+    }
+
+    uint8_t on;
+    uint32_t irq_state = save_and_disable_interrupts();
+    on = s_audio_warnings_pending_on;
+    s_audio_warnings_pending = false;
+    restore_interrupts(irq_state);
+
+    // Toggling back to the stored value costs no flash write.
+    if (on != s_audio_warnings) {
+        pl_persist_store_u8_setting(PL_PERSIST_INDEX_AUDIO_WARNINGS, PL_PERSIST_AUDIO_WARNINGS_VERSION, on);
+        s_audio_warnings = on;
+        pl_log("persist: wrote audio warnings=%u\r\n", (unsigned)on);
+    }
+    s_audio_warnings_write_enqueued = false;
 }
 
 // Bead pico-link-24wp.23. See persist.h's doc comment.

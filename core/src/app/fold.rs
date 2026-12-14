@@ -58,6 +58,9 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
+            Event::AudioWarningsLoaded { on } => {
+                self.set_audio_warnings(on == 1);
+            }
             Event::ScreenBrightnessLoaded { percent } => {
                 self.set_screen_brightness(crate::power::ScreenBrightness::from_wire(percent));
             }

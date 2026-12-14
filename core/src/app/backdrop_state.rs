@@ -231,7 +231,11 @@ impl App {
                 Some(layer)
             }
         };
-        Compositor { backdrop: &self.backdrop.current, art: layer, resolve: Resolve::Keys }.compose_rows666(fb, width, y0, rows, out)
+        let n = Compositor { backdrop: &self.backdrop.current, art: layer, resolve: Resolve::Keys }.compose_rows666(fb, width, y0, rows, out);
+        if n != 0 {
+            self.xfade_overlay(y0, rows, out);
+        }
+        n
     }
 
     /// What composing the frame just rendered needs, so it can be done without

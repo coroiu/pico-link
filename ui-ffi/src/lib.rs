@@ -1382,9 +1382,7 @@ fn xfade_flags(app: &App) -> u32 {
 
 // --- Cover transition (bead `pico-link-u4vc.8`) ---
 
-/// Installs the Cover transition's slot region and makes the Debug "Cover
-/// transition" row available. `buf` holds `len` >= `6 * width * height` bytes,
-/// 4-aligned. False (not installed) if it does not fit.
+/// Installs the Cover transition's slot region, which turns the transition on.
 ///
 /// # Safety
 ///
@@ -1454,8 +1452,38 @@ pub unsafe extern "C" fn pl_ui_xfade_due(ui: *const PlUi) -> bool {
     unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.xfade_due())
 }
 
-/// [`pl_ui_compose_rows666`] for the due transition frame: the same bytes
-/// layout, 0 when no frame is due or the request does not fit.
+/// The panel rect a running transition's frames cover: the whole panel for
+/// Cover, the art tile for Split.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlXfadeWindow {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// Fills `*out` and returns true while a transition runs; `out` is untouched
+/// otherwise. A window narrower than the panel also means that rows sent
+/// through [`pl_ui_compose_rows666`] meanwhile carry the transition's tile.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_window(ui: *const PlUi, out: *mut PlXfadeWindow) -> bool {
+    // SAFETY: caller contract.
+    let (Some(ui), false) = (unsafe { ui.as_ref() }, out.is_null()) else { return false };
+    let Some((x, y, w, h)) = ui.app.xfade_window() else { return false };
+    let n = |v: u32| u16::try_from(v).unwrap_or(0);
+    // SAFETY: caller contract.
+    unsafe { *out = PlXfadeWindow { x: n(x), y: n(y), w: n(w), h: n(h) } };
+    true
+}
+
+/// Panel rows `y0..y0+rows` of the due transition frame, 18-bit as
+/// [`pl_ui_compose_rows666`] writes them but only the columns of
+/// [`pl_ui_xfade_window`]. 0 when no frame is due or the request does not fit.
 ///
 /// # Safety
 ///
@@ -1528,7 +1556,7 @@ pub unsafe extern "C" fn pl_ui_xfade_info(ui: *const PlUi, out: *mut PlXfadeInfo
     unsafe { out.write(info) };
 }
 
-/// Whether the Debug "Cover transition" toggle is on and available.
+/// Whether the Cover transition is on (debug remote).
 ///
 /// # Safety
 ///
@@ -1539,8 +1567,8 @@ pub unsafe extern "C" fn pl_ui_debug_xfade(ui: *const PlUi) -> bool {
     unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.debug_xfade())
 }
 
-/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the Debug
-/// "Cover transition" toggle.
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the
+/// transition override (`XFADE 0|1`, for A/B measurement).
 ///
 /// # Safety
 ///
@@ -2128,6 +2156,14 @@ pub struct PlNowPlayingSettingsPayload {
     /// `1` when the idle views' status bar is On (bead
     /// pico-link-24wp.26.6), read like `level_meter`.
     pub status_bar: u8,
+}
+
+/// Payload of `PlEventTag::AudioWarningsLoaded` and
+/// `PlCommandTag::SetAudioWarnings` (bead `pico-link-0o7o`): `1` = On.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlAudioWarningsPayload {
+    pub on: u8,
 }
 
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
@@ -3048,6 +3084,9 @@ pub enum PlEventTag {
     /// The Bluetooth controller chip is unresponsive, or came up. Purely
     /// additive. See [`PlControllerStatePayload`].
     ControllerState = 32,
+    /// Bead `pico-link-0o7o`: C's persisted "Audio warnings" flag
+    /// (`PL:S:10`). Purely additive. See [`PlAudioWarningsPayload`].
+    AudioWarningsLoaded = 33,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3087,6 +3126,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             26 => Ok(PlEventTag::PlatformInfo),
             27 => Ok(PlEventTag::BatteryChanged),
             28 => Ok(PlEventTag::ScreenBrightnessLoaded),
+            33 => Ok(PlEventTag::AudioWarningsLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3233,6 +3273,8 @@ pub union PlEventPayload {
     pub now_playing_settings: PlNowPlayingSettingsPayload,
     /// See [`PlScreenBrightnessPayload`].
     pub screen_brightness: PlScreenBrightnessPayload,
+    /// See [`PlAudioWarningsPayload`].
+    pub audio_warnings: PlAudioWarningsPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -3699,7 +3741,8 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // folding this event below -- folding first would make
             // `is_live` trivially true for the very raise being checked.
             let already_live = ui.app.model().fault_log.is_live(core_key, now);
-            let wants_wake = severity == PlFaultSeverity::Audible && fault_key_wakes_display(core_key) && !already_live;
+            // With "Audio warnings" off there is nothing to show, so no wake.
+            let wants_wake = ui.app.model().audio_warnings && severity == PlFaultSeverity::Audible && fault_key_wakes_display(core_key) && !already_live;
             if wants_wake {
                 // Storm-limited: `IdlePolicy::on_fault_wake` applies the
                 // cooldown/session-cap gate and, if granted, both flips
@@ -3772,6 +3815,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // on any value.
             let payload = unsafe { event.payload.now_playing_settings };
             Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent, level_meter: payload.level_meter, status_bar: payload.status_bar }
+        }
+        PlEventTag::AudioWarningsLoaded => {
+            // SAFETY: `tag` says this union holds `audio_warnings`, a single
+            // `u8`, so any bit pattern is sound.
+            let payload = unsafe { event.payload.audio_warnings };
+            Event::AudioWarningsLoaded { on: payload.on }
         }
         PlEventTag::ScreenBrightnessLoaded => {
             // SAFETY: `tag` says this union holds `screen_brightness`, a
@@ -4012,6 +4061,9 @@ pub enum PlCommandTag {
     AdjustVolume = 19,
     /// Per-headphone codec choice: [`PlSetDeviceCodecPayload`]. Additive.
     SetDeviceCodec = 20,
+    /// Bead `pico-link-0o7o`: save "Audio warnings". Persist-only; drained
+    /// from `App::take_audio_warnings_to_save`. See [`PlAudioWarningsPayload`].
+    SetAudioWarnings = 21,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4213,6 +4265,8 @@ pub union PlCommandPayload {
     pub now_playing_settings: PlNowPlayingSettingsPayload,
     /// See [`PlScreenBrightnessPayload`].
     pub screen_brightness: PlScreenBrightnessPayload,
+    /// See [`PlAudioWarningsPayload`].
+    pub audio_warnings: PlAudioWarningsPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
     /// See [`PlDeletePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
@@ -4491,6 +4545,14 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
                     status_bar: u8::from(settings.status_bar),
                 },
             },
+        };
+    }
+    // Bead pico-link-0o7o: the "Audio warnings" save latch, same shape.
+    if let Some(on) = ui.app.take_audio_warnings_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetAudioWarnings,
+            payload: PlCommandPayload { audio_warnings: PlAudioWarningsPayload { on: u8::from(on) } },
         };
     }
     // Bead pico-link-3eic: the brightness save latch, same shape.
@@ -4853,7 +4915,7 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
 ///
 /// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
 /// prepared, `cap` is smaller than the image (never a partial write; the
-/// worst case is `BACKUP_MAX_LEN` = 1090 B, GET_INFO's `backup_max_len`), or
+/// worst case is `BACKUP_MAX_LEN` = 1102 B, GET_INFO's `backup_max_len`), or
 /// the image is the one this `PlUi` already handed back (same "returns 0
 /// when unchanged" contract as [`pl_ui_library`], keyed on
 /// `App::backup_seq`). Additive: a new symbol, no existing signature or
@@ -6700,10 +6762,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (ControllerState = 32).
+            // One past the highest legal PlEventTag (AudioWarningsLoaded = 33).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::ControllerState as u32 + 1,
+            tag: PlEventTag::AudioWarningsLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -6924,7 +6986,7 @@ mod tests {
         // lifetime one. Prove it's NOT cleared, the opposite of
         // `pl_ui_push_event_levels_changed_populates_out_level_and_clears_
         // on_disconnect` above.
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let link_connected = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::LinkStateChanged as u32,
@@ -6966,6 +7028,50 @@ mod tests {
 
     /// Builds an `AudioFault` [`PlEvent`] with the given fields -- shared
     /// by the wake-on-fault tests below (bead pico-link-9eq2.3.1).
+    fn new_ui_with_audio_warnings() -> *mut PlUi {
+        let ui = new_ui();
+        // SAFETY: `ui` is a live pointer from `new_ui`.
+        unsafe { (*ui).app.set_audio_warnings(true) };
+        ui
+    }
+
+    #[test]
+    fn a_fault_with_audio_warnings_off_records_but_never_wakes() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+
+            pl_ui_push_event(ui, audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "warnings off: nothing to show, so no wake");
+            assert!((*ui).app.model().fault_log.entry(pico_link_core::app::FaultKey::BufStarved).is_some(), "still recorded");
+
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn audio_warnings_load_and_save_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            assert!(!(*ui).app.model().audio_warnings, "default Off");
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::AudioWarningsLoaded as u32,
+                payload: PlEventPayload { audio_warnings: PlAudioWarningsPayload { on: 1 } },
+            });
+            assert!((*ui).app.model().audio_warnings);
+            assert!((*ui).app.take_audio_warnings_to_save().is_none(), "a boot load never saves");
+
+            (*ui).app.set_audio_warnings(false);
+            while pl_ui_poll_command(ui).tag as u32 != PlCommandTag::None as u32 {}
+            pl_ui_destroy(ui);
+        }
+    }
+
     fn audio_fault_event(key: PlFaultKey, severity: PlFaultSeverity, count: u16) -> PlEvent {
         PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -7456,6 +7562,7 @@ mod tests {
             PlEventTag::DiscoveryStateChanged,
             PlEventTag::DisplaySettingsLoaded,
             PlEventTag::CushionPolicyLoaded,
+            PlEventTag::AudioWarningsLoaded,
             PlEventTag::AbrFloorLoaded,
             PlEventTag::PresetLoaded,
             PlEventTag::PresetDeleted,
@@ -7469,12 +7576,13 @@ mod tests {
             PlEventTag::MicLevelChanged,
             PlEventTag::StreamStatusChanged,
             PlEventTag::ControllerState,
+            PlEventTag::AudioWarningsLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(33u32).is_err());
+        assert!(PlEventTag::try_from(34u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 
@@ -8032,7 +8140,7 @@ mod tests {
 
     #[test]
     fn pl_ui_push_event_rejects_out_of_range_fault_key() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let mut event = audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1);
         // Writing a union field is safe (only reading requires `unsafe`);
         // this deliberately corrupts `key` to an out-of-range ordinal.
@@ -8046,7 +8154,7 @@ mod tests {
 
     #[test]
     fn pl_ui_push_event_rejects_out_of_range_fault_severity() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let mut event = audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1);
         // Writing a union field is safe (only reading requires `unsafe`);
         // this deliberately corrupts `severity` to an out-of-range ordinal.
@@ -8060,7 +8168,7 @@ mod tests {
 
     #[test]
     fn a_concealed_fault_never_wakes() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
 
         unsafe {
@@ -8083,7 +8191,7 @@ mod tests {
         // key, same setup, only `severity` differs, so the Concealed
         // test's negative result is meaningful rather than "nothing wakes
         // through this path at all".
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
 
         unsafe {
@@ -8100,7 +8208,7 @@ mod tests {
 
     #[test]
     fn a_repeat_of_an_already_live_fault_key_never_re_arms_the_hold() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
         let hold_us = pico_link_core::run::FAULT_WAKE_HOLD.as_micros() as u64;
 
@@ -10181,6 +10289,10 @@ mod tests {
             assert!(pl_ui_xfade_due(ui));
             assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
             assert_eq!(pl_ui_xfade_rows666(ui, 236, 8, strip.as_mut_ptr(), strip.len()), 0, "off the panel");
+            let mut win = PlXfadeWindow::default();
+            assert!(pl_ui_xfade_window(ui, &mut win));
+            assert_eq!(win, PlXfadeWindow { x: 0, y: 0, w: 240, h: 240 });
+            assert!(!pl_ui_xfade_window(ui, core::ptr::null_mut()));
             assert!(pl_ui_xfade_step(ui, 3 * SEC + 250_000));
             let i = xfade_info(ui);
             assert_eq!((i.phase, i.frames, i.elapsed_us, i.dxo), (2, 2, 250_000, 26));
@@ -10260,6 +10372,7 @@ mod tests {
             assert_eq!(pl_ui_xfade_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
             assert_eq!(pl_ui_xfade_debug_final_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
             pl_ui_xfade_cancel(null);
+            assert!(!pl_ui_xfade_window(null, &mut PlXfadeWindow::default()));
             pl_ui_debug_set_xfade(null, true);
             assert_eq!(xfade_info(null).phase, 9, "out untouched");
             let ui = new_ui();

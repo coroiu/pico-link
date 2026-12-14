@@ -402,9 +402,9 @@ void st7789_blit_rect(const uint16_t *fb, uint16_t stride, uint16_t x, uint16_t 
 
 // Composes `rows` rows into `strip`, black if the callback cannot. Returns
 // false in that case.
-static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, uint16_t rows, uint8_t *strip,
-                          st7789_blit666_stats_t *stats) {
-    const size_t want = (size_t)rows * ST7789_WIDTH * 3u;
+static bool fill_strip666_w(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, uint16_t rows, uint16_t width,
+                            uint8_t *strip, st7789_blit666_stats_t *stats) {
+    const size_t want = (size_t)rows * width * 3u;
     pl_wdt_mark(PL_WDT_CP_BLIT_ENTER); // a hang in the compositor reads as BLIT_ENTER
     const uint32_t start_us = time_us_32();
     const size_t got = fill(ctx, y, rows, strip, ST7789_STRIP666_BYTES);
@@ -419,6 +419,12 @@ static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, ui
     return true;
 }
 
+// A full-width strip.
+static bool fill_strip666(st7789_fill_rows666_fn fill, void *ctx, uint16_t y, uint16_t rows, uint8_t *strip,
+                          st7789_blit666_stats_t *stats) {
+    return fill_strip666_w(fill, ctx, y, rows, ST7789_WIDTH, strip, stats);
+}
+
 #ifdef PL_XFADE
 static bool s_rows666_ramp;
 
@@ -430,11 +436,16 @@ void st7789_set_rows666_ramp(bool on) {
 #endif
 
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats) {
+    return st7789_blit_window666(0, ST7789_WIDTH, y, h, fill, ctx, stats);
+}
+
+bool st7789_blit_window666(uint16_t x, uint16_t w, uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx,
+                           st7789_blit666_stats_t *stats) {
     *stats = (st7789_blit666_stats_t){0};
-    if (h == 0) {
+    if (h == 0 || w == 0) {
         return true;
     }
-    assert((uint32_t)y + h <= ST7789_HEIGHT);
+    assert((uint32_t)y + h <= ST7789_HEIGHT && (uint32_t)x + w <= ST7789_WIDTH);
     const uint32_t start_us = time_us_32();
     const uint16_t end = (uint16_t)(y + h);
 
@@ -443,10 +454,10 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     // the first one is composed, so it is one row instead of eight.
     uint16_t next_rows = s_rows666_ramp ? 1u : ST7789_STRIP666_ROWS;
     uint16_t rows = h < next_rows ? h : next_rows;
-    bool ok = fill_strip666(fill, ctx, y, rows, s_strip666[0], stats);
+    bool ok = fill_strip666_w(fill, ctx, y, rows, w, s_strip666[0], stats);
 
     st7789_ensure_colmod(ST7789_COLMOD_666);
-    st7789_set_window(0, y, ST7789_WIDTH - 1, (uint16_t)(end - 1));
+    st7789_set_window(x, y, (uint16_t)(x + w - 1), (uint16_t)(end - 1));
     cs_low();
     dc_low();
     uint8_t ramwr = ST7789_CMD_RAMWR;
@@ -466,7 +477,7 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
     uint16_t next = y;
     for (;;) {
         dma_channel_configure(s_dma_chan, &c, &spi_get_hw(s_spi)->dr, s_strip666[sending],
-                              (uint32_t)rows * ST7789_WIDTH * 3u, true);
+                              (uint32_t)rows * w * 3u, true);
         next = (uint16_t)(next + rows);
         if (next >= end) {
             break;
@@ -476,7 +487,7 @@ bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, vo
             next_rows = (uint16_t)(next_rows * 2u);
         }
         sending ^= 1u;
-        ok &= fill_strip666(fill, ctx, next, rows, s_strip666[sending], stats);
+        ok &= fill_strip666_w(fill, ctx, next, rows, w, s_strip666[sending], stats);
         pl_wdt_mark(PL_WDT_CP_BLIT_DMA_WAIT);
         dma_channel_wait_for_finish_blocking(s_dma_chan);
     }

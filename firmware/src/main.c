@@ -164,7 +164,8 @@ static void chase_release(void *ctx, uint16_t y) {
 #ifdef PL_XFADE
 // Bead pico-link-u4vc.9: the animated Cover transition. Frames are composed by
 // core from two pre-composed covers in PSRAM and streamed like any other 666
-// blit; see .planning/design/2026-12-13-cover-transition.md.
+// blit; see .planning/design/2026-12-13-cover-transition.md. Split (bead
+// pico-link-8033) animates its art tile alone, through a column window.
 static size_t ui_fill_xfade(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
     return pl_ui_xfade_rows666((const struct PlUi *)ctx, y, rows, out, cap);
 }
@@ -189,22 +190,41 @@ static struct {
 #ifdef PL_BLIT_CRC
 static bool s_xf_want_crc;
 static uint32_t s_xf_crc_frames, s_xf_crc_mism;
+static struct PlXfadeWindow s_xf_win; // of the last transition frame
 
 // Debug only: recomposes the frame just sent with the prefetch off (plain CPU
 // copies) and compares it with the CRC of the bytes that went out.
 static void xf_audit_frame(const struct PlUi *ui, uint32_t sent) {
     static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    struct PlXfadeWindow win = {0};
     uint32_t crc = 0;
-    bool full = true;
+    bool full = pl_ui_xfade_window(ui, &win);
     pl_stage_dma_set_enabled(false);
-    for (uint16_t y = 0; y < PANEL_HEIGHT; y++) {
+    for (uint16_t y = win.y; y < win.y + win.h; y++) {
         const size_t got = pl_ui_xfade_rows666(ui, y, 1, s_row, sizeof s_row);
-        full = full && got == sizeof s_row;
+        full = full && got == win.w * 3u;
         crc = st7789_crc32_update(crc, s_row, got);
     }
     pl_stage_dma_set_enabled(true);
     s_xf_crc_frames++;
     s_xf_crc_mism += (full && crc == sent) ? 0u : 1u;
+}
+
+// The end frame of a Split transition against the normal compose's tile. The
+// window of the last running frame is s_xf_win.
+static void xf_check_tile_end(const struct PlUi *ui) {
+    static uint8_t s_full[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    uint32_t crc = 0, xcrc = 0;
+    bool full = true;
+    for (uint16_t y = s_xf_win.y; y < s_xf_win.y + s_xf_win.h; y++) {
+        full = full && pl_ui_compose_rows666(ui, y, 1, s_full, sizeof s_full) == sizeof s_full &&
+               pl_ui_xfade_debug_final_rows666(ui, y, 1, s_row, sizeof s_row) == s_xf_win.w * 3u;
+        crc = st7789_crc32_update(crc, s_full + s_xf_win.x * 3u, s_xf_win.w * 3u);
+        xcrc = st7789_crc32_update(xcrc, s_row, s_xf_win.w * 3u);
+    }
+    pl_log("xff: n=%lu crc=%08lx xcrc=%08lx match=%d\r\n", (unsigned long)s_xf_seq, (unsigned long)crc,
+           (unsigned long)xcrc, (int)(full && xcrc == crc));
 }
 #endif
 #endif
@@ -921,6 +941,20 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-0o7o: push the PL:S:10 audio-warnings flag into core.
+    // Nothing is pushed while Off, core's default.
+    {
+        uint8_t boot_audio_warnings;
+        if (pl_persist_boot_audio_warnings(&boot_audio_warnings)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_AUDIO_WARNINGS_LOADED,
+                .payload = {.audio_warnings = {.on = boot_audio_warnings}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
     // core -- persist-only, nothing to apply on the C side. No-op (core keeps
     // its defaults) if pl_persist_boot_np_settings() returns false.
@@ -1439,11 +1473,29 @@ int main(void) {
                         s_xf_nrec = 0;
                         s_xf_seq++;
 #endif
-                        px_len_ok = false;
+                        struct PlXfadeWindow win = {0};
+                        // Split (window narrower than the panel): the rest of
+                        // this frame (text, field) goes out now, the old cover
+                        // still in the tile (p = 0). The clock starts at the
+                        // first window frame, not before this repaint: started
+                        // here, that frame opened a third of the way through.
+                        if (!(pl_ui_xfade_window(ui, &win) && win.w < PANEL_WIDTH)) {
+                            px_len_ok = false;
+                        }
                         xf_due = false;
                     }
                 } else {
                     xf_due = xf_due && pl_ui_xfade_due(ui);
+                    struct PlXfadeWindow win = {0};
+                    xf_due = xf_due && pl_ui_xfade_window(ui, &win);
+                    const bool xf_tile = xf_due && win.w < PANEL_WIDTH;
+                    // Split damage goes down the normal path below, composed
+                    // with the transition's tile; if it covers the whole tile
+                    // there is nothing left for the window blit.
+                    for (uint16_t i = 0; xf_tile && px_len_ok && i < render_out.rect_count; i++) {
+                        const struct PlDamageRect *r = &render_out.rects[i];
+                        xf_due = xf_due && !(r->y <= win.y && r->y + r->h >= win.y + win.h);
+                    }
                     if (xf_due) {
                         st7789_blit666_stats_t st;
 #ifdef PL_DEBUG_REMOTE
@@ -1452,7 +1504,7 @@ int main(void) {
 #endif
                         pl_stage_dma_set_stream(true);
                         st7789_set_rows666_ramp(true);
-                        const bool xf_ok = st7789_blit_rows666(0, PANEL_HEIGHT, ui_fill_xfade, ui, &st);
+                        const bool xf_ok = st7789_blit_window666(win.x, win.w, win.y, win.h, ui_fill_xfade, ui, &st);
                         st7789_set_rows666_ramp(false);
                         pl_stage_dma_quiesce();
                         pl_stage_dma_set_stream(false);
@@ -1482,8 +1534,11 @@ int main(void) {
 #if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
                         xf_audit_frame(ui, st.crc);
 #endif
-                        // The full transition frame covers any damage of this render.
-                        px_len_ok = false;
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+                        s_xf_win = win;
+#endif
+                        // A full-panel transition frame covers any damage of this render.
+                        px_len_ok = px_len_ok && xf_tile;
                         blit_happened = true;
                     }
                 }
@@ -1565,6 +1620,10 @@ int main(void) {
                 (void)pl_ui_xfade_prepare(ui);
             }
 #if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+            if (s_xf_want_crc && blit_happened && s_xf_win.w < PANEL_WIDTH) {
+                xf_check_tile_end(ui);
+                s_xf_want_crc = false;
+            }
             if (s_xf_want_crc && blit_happened && render_out.rect_count == 1 && render_out.rects[0].y == 0 &&
                 render_out.rects[0].h == PANEL_HEIGHT) {
                 // Debug only: compare what was sent with the transition's end frame.

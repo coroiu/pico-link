@@ -7,6 +7,10 @@
 //! frame reads each output row of both as one DMA chunk. Per frame a row is a
 //! horizontal offset, a per-byte weighted add, and the UI on top.
 //!
+//! Split animates its art tile only (bead `pico-link-8033`): its slots hold
+//! the 8-bit art, and the dither, the rounded corners and the ring are applied
+//! after the blend, at their own panel positions.
+//!
 //! The blend is a linear crossfade (old `1-p`, new `p`; the approved mock is
 //! plus-lighter), over black where only one cover is present.
 
@@ -14,8 +18,10 @@
 // range-checked by construction.
 #![allow(clippy::many_single_char_names, clippy::cast_possible_truncation, clippy::inline_always)]
 
-use super::art_layer::{row666_over, ArtLayer, ArtPlacement, TileFrame, ART_KEY, ROW_SCRATCH};
-use super::backdrop::Backdrop;
+use super::art_layer::{
+    dither_row, expand666, row666_over, span666_over, ArtLayer, ArtPlacement, Framed, KeepProfile, TileFrame, ART_KEY, DITHER_SIDE, ROW_SCRATCH,
+};
+use super::backdrop::{Backdrop, GroundRef};
 use super::stage_dma;
 
 /// How far the covers travel.
@@ -48,6 +54,19 @@ impl XfadeSlots {
     /// Words of the scratch buffer [`compose_rows666`] and [`prep_slot`] need.
     pub(crate) fn scratch_words(&self) -> usize {
         6 * self.w as usize / 4
+    }
+
+    /// The `len` bytes of a slot-pair row at `at`, from the DMA prefetch when
+    /// it is installed, else copied into `scratch`.
+    #[inline(always)]
+    pub(crate) fn pair<'a>(&'a self, at: usize, len: usize, scratch: &'a mut [u32]) -> &'a [u32] {
+        // The DMA's buffer is 4-aligned; anything else goes through `scratch`.
+        if let Some(row) = stage_dma::fetch(self.buf, 0, at, len, len).and_then(words) {
+            return row;
+        }
+        let row = &mut scratch[..len / 4];
+        bytes_mut(row).copy_from_slice(&self.buf[at..at + len]);
+        row
     }
 
     /// Panel width and height the slots hold.
@@ -90,6 +109,152 @@ pub(crate) fn is_cover(p: &ArtPlacement, w: u32, h: u32) -> bool {
     (p.x, p.y, p.w, p.h) == (0, 0, w, h) && p.frame == TileFrame::SQUARE
 }
 
+/// Whether `p` is a Split tile the transition can animate on a `w`x`h` panel:
+/// inside the panel, never darkened, and with slot rows of whole words.
+pub(crate) fn is_tile(p: &ArtPlacement, w: u32, h: u32) -> bool {
+    p.frame == TileFrame::SPLIT
+        && p.keep == KeepProfile::Full
+        && (TRAVEL_PX..w).contains(&p.w)
+        && (3 * p.w) % 4 == 0
+        && p.x + p.w <= w
+        && p.y + p.h <= h
+}
+
+/// Copies the 8-bit art of a `p.w`x`p.h` tile into slot `s`, whose rows are
+/// interleaved at the tile's own width. Through `scratch` (SRAM): source and
+/// slot are both PSRAM.
+pub(crate) fn prep_tile(px: &[u8], p: &ArtPlacement, slots: &mut XfadeSlots, s: usize, scratch: &mut [u32]) {
+    let rw = 3 * p.w as usize;
+    let row = &mut bytes_mut(scratch)[..rw];
+    for (y, src) in px.chunks_exact(rw).take(p.h as usize).enumerate() {
+        row.copy_from_slice(src);
+        let at = y * 2 * rw + (s & 1) * rw;
+        slots.buf[at..at + rw].copy_from_slice(row);
+    }
+}
+
+/// The ordered dither of the normal art path (`(v*8 + t/8) >> 5`, which is
+/// `v + t/64` cut to 6 bits), over blended 8-bit art. `span` starts at panel
+/// column `x`; its phase is the panel's, so it stays put while the art slides.
+/// Bytes already on the 6-bit grid come through unchanged.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
+#[inline(never)]
+fn dither_span(span: &mut [u8], x: u32, y: u32) {
+    let row = dither_row(y);
+    let add = |j: usize| row[(x as usize + j / 3) % DITHER_SIDE] >> 6;
+    let one = |j: usize, b: &mut u8| *b = b.saturating_add(add(j)) & 0xFC;
+    // SAFETY: any four bytes are a valid u32.
+    let (head, body, tail) = unsafe { span.align_to_mut::<u32>() };
+    let (h, done) = (head.len(), head.len() + 4 * body.len());
+    head.iter_mut().enumerate().for_each(|(j, b)| one(j, b));
+    tail.iter_mut().enumerate().for_each(|(j, b)| one(done + j, b));
+    // The pattern repeats every 8 pixels: 24 bytes, six words.
+    let adds: [u32; 6] = core::array::from_fn(|k| u32::from_le_bytes(core::array::from_fn(|i| add(h + 4 * k + i))));
+    for six in body.chunks_mut(adds.len()) {
+        for (w, a) in six.iter_mut().zip(adds) {
+            let v = u32::from_le(*w);
+            let lo = (v & LANES) + (a & LANES);
+            let hi = ((v >> 8) & LANES) + ((a >> 8) & LANES);
+            // A lane that passed 255 saturates.
+            let lo = lo | (((lo >> 8) & 0x0001_0001) * 0xFF);
+            let hi = hi | (((hi >> 8) & 0x0001_0001) * 0xFF);
+            *w = ((lo & 0x00FC_00FC) | ((hi & 0x00FC_00FC) << 8)).to_le();
+        }
+    }
+}
+
+/// Columns `p.x..p.x+p.w` of panel row `y` of a Split transition frame, into
+/// the whole row `out`: the blended tile, its rounded corners and ring held
+/// still over `ground`, then the UI of the whole framebuffer row `ui`. At
+/// `p = 0` and `p = 1` byte for byte the normal path.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
+fn tile_row(pair: &[u32], params: &XfadeParams, p: &ArtPlacement, ground: GroundRef<'_>, ui: &[u16], y: u32, out: &mut [u8]) {
+    let (from, to) = (p.x as usize, (p.x + p.w) as usize);
+    let span = &mut out[3 * from..3 * to];
+    blend_row_masked::<EIGHT>(pair, p.w, params, span);
+    // The frame first, while its pixels still hold the 8-bit blend. What it
+    // writes is on the 6-bit grid, so the dither leaves it alone.
+    for lx in p.edge_columns(y - p.y) {
+        let x = p.x + lx;
+        let at = 3 * x as usize;
+        if ui[x as usize] != ART_KEY {
+            continue;
+        }
+        let art = [out[at].into(), out[at + 1].into(), out[at + 2].into()];
+        match p.framed_with(ground, x, y, || art) {
+            Some(Framed::Edge(v)) => expand666(v, &mut out[at..at + 3]),
+            Some(Framed::Outside) => ground.resolve666(y, x, x + 1, ui, out),
+            None => {}
+        }
+    }
+    // Every other frame pixel was dithered or written by the loop above.
+    dither_span(&mut out[3 * from..3 * to], p.x, y);
+    span666_over(ground, ui, y, from, to, out);
+}
+
+/// Panel rows `y0..y0+rows` of a Split transition frame, the tile's columns
+/// only (`3*p.w` bytes a row). Returns the bytes written, or 0 if anything is
+/// too small or the rows are not the tile's.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compose_window666(
+    slots: &XfadeSlots,
+    params: &XfadeParams,
+    p: &ArtPlacement,
+    backdrop: &Backdrop,
+    fb: &[u16],
+    width: u32,
+    y0: u32,
+    rows: u32,
+    scratch: &mut [u32],
+    out: &mut [u8],
+) -> usize {
+    let w = width as usize;
+    let rw = 3 * p.w as usize;
+    let inside = width == slots.w && y0 >= p.y && y0.checked_add(rows).is_some_and(|end| end <= p.y + p.h) && fb.len() >= w * slots.h as usize;
+    let len = (rows as usize).saturating_mul(rw);
+    // The slot pair, then the row [`tile_row`] draws into, up to the tile's
+    // right edge. Both live in `scratch`, off the stack.
+    let (pair_words, row_bytes) = (2 * rw / 4, 3 * (p.x + p.w) as usize);
+    if !inside || scratch.len() < pair_words + row_bytes.div_ceil(4) {
+        return 0;
+    }
+    let Some(out) = out.get_mut(..len) else { return 0 };
+    let ground = backdrop.ground_ref();
+    let (pair_buf, full) = scratch.split_at_mut(pair_words);
+    let full = &mut bytes_mut(full)[..row_bytes];
+    for (i, out_row) in out.chunks_exact_mut(rw).enumerate() {
+        let y = y0 + i as u32;
+        let pair = slots.pair((y - p.y) as usize * 2 * rw, 2 * rw, pair_buf);
+        tile_row(pair, params, p, ground, &fb[y as usize * w..][..w], y, full);
+        out_row.copy_from_slice(&full[3 * p.x as usize..][..rw]);
+    }
+    len
+}
+
+/// Writes a Split transition's tile over `out`, normally composed whole panel
+/// rows `y0..y0+rows`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn overlay_tile(
+    slots: &XfadeSlots,
+    params: &XfadeParams,
+    p: &ArtPlacement,
+    backdrop: &Backdrop,
+    fb: &[u16],
+    y0: u32,
+    rows: u32,
+    scratch: &mut [u32],
+    out: &mut [u8],
+) {
+    let (w, rw) = (slots.w as usize, 3 * p.w as usize);
+    let ground = backdrop.ground_ref();
+    for y in y0.max(p.y)..y0.saturating_add(rows).min(p.y + p.h) {
+        let pair = slots.pair((y - p.y) as usize * 2 * rw, 2 * rw, scratch);
+        let row = &mut out[(y - y0) as usize * 3 * w..][..3 * w];
+        tile_row(pair, params, p, ground, &fb[y as usize * w..][..w], y, row);
+    }
+}
+
 /// Draws the art of `layer` (rows of the whole panel) into slot `s`, byte for
 /// byte what the normal path writes into [`ART_KEY`] pixels. Composed in
 /// `scratch` (SRAM), then stored in one copy per row.
@@ -106,28 +271,41 @@ pub(crate) fn prep_slot(layer: &ArtLayer<'_>, slots: &mut XfadeSlots, s: usize, 
 
 // SWAR lanes: bytes 0 and 2 of a word, and bytes 1 and 3 shifted down.
 const LANES: u32 = 0x00FF_00FF;
-const ROUND: u32 = 0x0200_0200;
+/// Half of the last bit `M` keeps, in both lanes.
+const fn round<const M: u32>() -> u32 {
+    if M == SIX {
+        0x0200_0200
+    } else {
+        0x0080_0080
+    }
+}
 
-/// Four bytes of `o*wo + n*wn`, rounded to the panel's 6 bits. Inputs are at
-/// most 252 and `wo + wn <= 256`, so a 16-bit lane cannot overflow.
+/// The bytes a blend keeps: Cover's slots are dithered 6-bit already, the
+/// Split tile's are the 8-bit art and are dithered after the blend.
+const SIX: u32 = 0xFCFC_FCFC;
+const EIGHT: u32 = 0xFFFF_FFFF;
+
+/// Four bytes of `o*wo + n*wn`, rounded and masked by `M`. Inputs are at
+/// most 255 and `wo + wn <= 256`, so a 16-bit lane cannot overflow.
 #[inline(always)]
-fn mix_word(o: u32, n: u32, wo: u32, wn: u32) -> u32 {
-    let lo = (o & LANES) * wo + (n & LANES) * wn + ROUND;
-    let hi = ((o >> 8) & LANES) * wo + ((n >> 8) & LANES) * wn + ROUND;
-    ((lo >> 8) & 0x00FC_00FC) | (hi & 0xFC00_FC00)
+fn mix_word<const M: u32>(o: u32, n: u32, wo: u32, wn: u32) -> u32 {
+    let lo = (o & LANES) * wo + (n & LANES) * wn + round::<M>();
+    let hi = ((o >> 8) & LANES) * wo + ((n >> 8) & LANES) * wn + round::<M>();
+    ((lo >> 8) & M & LANES) | (hi & M & !LANES)
 }
 
 /// [`mix_word`] with one source.
 #[inline(always)]
-fn scale_word(v: u32, w: u32) -> u32 {
-    let lo = (v & LANES) * w + ROUND;
-    let hi = ((v >> 8) & LANES) * w + ROUND;
-    ((lo >> 8) & 0x00FC_00FC) | (hi & 0xFC00_FC00)
+fn scale_word<const M: u32>(v: u32, w: u32) -> u32 {
+    let lo = (v & LANES) * w + round::<M>();
+    let hi = ((v >> 8) & LANES) * w + round::<M>();
+    ((lo >> 8) & M & LANES) | (hi & M & !LANES)
 }
 
 #[inline(always)]
-fn mix_byte(o: u8, n: u8, wo: u32, wn: u32) -> u8 {
-    (((u32::from(o) * wo + u32::from(n) * wn + 512) >> 8) & 0xFC) as u8
+fn mix_byte<const M: u32>(o: u8, n: u8, wo: u32, wn: u32) -> u8 {
+    // The word form rounds each lane by 0x200 at 6 bits and at 8.
+    (((u32::from(o) * wo + u32::from(n) * wn + (round::<M>() & 0xFFFF)) >> 8) & M & 0xFF) as u8
 }
 
 // The device target is strict-align (an unaligned word read becomes four byte
@@ -162,9 +340,9 @@ macro_rules! stream {
 
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[inline(never)]
-fn mix_words<const SO: u32, const SN: u32>(o: &[u32], n: &[u32], out: &mut [u32], wo: u32, wn: u32) {
+fn mix_words<const M: u32, const SO: u32, const SN: u32>(o: &[u32], n: &[u32], out: &mut [u32], wo: u32, wn: u32) {
     for ((d, o), n) in out.iter_mut().zip(stream!(SO, o)).zip(stream!(SN, n)) {
-        *d = mix_word(o, n, wo, wn).to_le();
+        *d = mix_word::<M>(o, n, wo, wn).to_le();
         // Keeps the loop from being unrolled, which spills.
         core::hint::black_box(());
     }
@@ -172,9 +350,9 @@ fn mix_words<const SO: u32, const SN: u32>(o: &[u32], n: &[u32], out: &mut [u32]
 
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 #[inline(never)]
-fn scale_words<const S: u32>(v: &[u32], out: &mut [u32], w: u32) {
+fn scale_words<const M: u32, const S: u32>(v: &[u32], out: &mut [u32], w: u32) {
     for (d, v) in out.iter_mut().zip(stream!(S, v)) {
-        *d = scale_word(v, w).to_le();
+        *d = scale_word::<M>(v, w).to_le();
         core::hint::black_box(());
     }
 }
@@ -204,48 +382,48 @@ const _: () = assert!((3 * TRAVEL_PX) % 4 == 2);
 /// `out = old[at_o..]*wo + new[at_n..]*wn` (byte offsets into the slot rows),
 /// scalar up to a word boundary of `out` and after the last whole word.
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
-fn mix_span(old: &[u32], at_o: usize, new: &[u32], at_n: usize, out: &mut [u8], wo: u32, wn: u32) {
+fn mix_span<const M: u32>(old: &[u32], at_o: usize, new: &[u32], at_n: usize, out: &mut [u8], wo: u32, wn: u32) {
     let (ob, nb) = (&bytes(old)[at_o..], &bytes(new)[at_n..]);
     // SAFETY: any four bytes are a valid u32.
     let (head, body, tail) = unsafe { out.align_to_mut::<u32>() };
     for ((d, &o), &n) in head.iter_mut().zip(ob).zip(nb) {
-        *d = mix_byte(o, n, wo, wn);
+        *d = mix_byte::<M>(o, n, wo, wn);
     }
     let done = head.len() + 4 * body.len();
     for ((d, &o), &n) in tail.iter_mut().zip(&ob[done..]).zip(&nb[done..]) {
-        *d = mix_byte(o, n, wo, wn);
+        *d = mix_byte::<M>(o, n, wo, wn);
     }
     let (po, pn) = (at_o + head.len(), at_n + head.len());
     let (o, n) = (&old[po / 4..], &new[pn / 4..]);
     debug_assert_eq!(pn % 4, (po + 2) % 4);
     match po % 4 {
-        0 => mix_words::<0, 2>(o, n, body, wo, wn),
-        1 => mix_words::<1, 3>(o, n, body, wo, wn),
-        2 => mix_words::<2, 0>(o, n, body, wo, wn),
-        _ => mix_words::<3, 1>(o, n, body, wo, wn),
+        0 => mix_words::<M, 0, 2>(o, n, body, wo, wn),
+        1 => mix_words::<M, 1, 3>(o, n, body, wo, wn),
+        2 => mix_words::<M, 2, 0>(o, n, body, wo, wn),
+        _ => mix_words::<M, 3, 1>(o, n, body, wo, wn),
     }
 }
 
 /// `out = row[at..]*w`: a span only one cover reaches.
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
-fn scale_span(row: &[u32], at: usize, out: &mut [u8], w: u32) {
+fn scale_span<const M: u32>(row: &[u32], at: usize, out: &mut [u8], w: u32) {
     let vb = &bytes(row)[at..];
     // SAFETY: any four bytes are a valid u32.
     let (head, body, tail) = unsafe { out.align_to_mut::<u32>() };
     for (d, &v) in head.iter_mut().zip(vb) {
-        *d = mix_byte(v, 0, w, 0);
+        *d = mix_byte::<M>(v, 0, w, 0);
     }
     let done = head.len() + 4 * body.len();
     for (d, &v) in tail.iter_mut().zip(&vb[done..]) {
-        *d = mix_byte(v, 0, w, 0);
+        *d = mix_byte::<M>(v, 0, w, 0);
     }
     let p = at + head.len();
     let v = &row[p / 4..];
     match p % 4 {
-        0 => scale_words::<0>(v, body, w),
-        1 => scale_words::<1>(v, body, w),
-        2 => scale_words::<2>(v, body, w),
-        _ => scale_words::<3>(v, body, w),
+        0 => scale_words::<M, 0>(v, body, w),
+        1 => scale_words::<M, 1>(v, body, w),
+        2 => scale_words::<M, 2>(v, body, w),
+        _ => scale_words::<M, 3>(v, body, w),
     }
 }
 
@@ -253,15 +431,21 @@ fn scale_span(row: &[u32], at: usize, out: &mut [u8], w: u32) {
 /// on the first `dxn` pixels, both in the middle, new only on the last `dxo`.
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 pub(crate) fn blend_row(pair: &[u32], w: u32, p: &XfadeParams, out: &mut [u8]) {
+    blend_row_masked::<SIX>(pair, w, p, out);
+}
+
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
+#[inline(always)]
+fn blend_row_masked<const M: u32>(pair: &[u32], w: u32, p: &XfadeParams, out: &mut [u8]) {
     let rw = 3 * w as usize;
     let old = &pair[usize::from(p.old & 1) * (rw / 4)..][..rw / 4];
     let new = &pair[usize::from(p.new & 1) * (rw / 4)..][..rw / 4];
     let out = &mut out[..rw];
     let (dxo, dxn) = (3 * p.dxo as usize, 3 * p.dxn as usize);
     let (a, b) = (dxn, rw - dxo);
-    scale_span(old, dxo, &mut out[..a], p.wo);
-    mix_span(old, a + dxo, new, 0, &mut out[a..b], p.wo, p.wn);
-    scale_span(new, b - dxn, &mut out[b..], p.wn);
+    scale_span::<M>(old, dxo, &mut out[..a], p.wo);
+    mix_span::<M>(old, a + dxo, new, 0, &mut out[a..b], p.wo, p.wn);
+    scale_span::<M>(new, b - dxn, &mut out[b..], p.wn);
 }
 
 /// The frame fill: rows `y0..y0+rows` of a transition frame into `out` (`3*w`
@@ -293,15 +477,7 @@ pub(crate) fn compose_rows666(
     let ground = backdrop.ground_ref();
     for (i, out_row) in out.chunks_exact_mut(rw).enumerate() {
         let y = y0 + i as u32;
-        let at = y as usize * pair_len;
-        // The DMA's buffer is 4-aligned; anything else goes through `scratch`.
-        let pair: &[u32] = if let Some(row) = stage_dma::fetch(slots.buf, 0, at, pair_len, pair_len).and_then(words) {
-            row
-        } else {
-            let row = &mut scratch[..pair_len / 4];
-            bytes_mut(row).copy_from_slice(&slots.buf[at..at + pair_len]);
-            row
-        };
+        let pair = slots.pair(y as usize * pair_len, pair_len, scratch);
         blend_row(pair, slots.w, p, out_row);
         row666_over(ground, &fb[y as usize * w..][..w], y, out_row);
     }
