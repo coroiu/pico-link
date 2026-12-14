@@ -111,6 +111,7 @@
 #include "codec_negotiate.h"
 #include "codec_sbc.h"
 #include "codec_table.h"
+#include "core1_tick_logic.h"
 #include "drain_servo.h" // pl_drain_servo_* -- bead pico-link-ycm2.7.1, the PI rate-matcher moved here from usb_audio.c
 #include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
 #include "dsp.h"
@@ -121,6 +122,7 @@
 #include "persist.h"
 #include "pl_prio.h"
 #include "sdp_register.h"
+#include "starve_logic.h"
 #include "tusb_config.h" // CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX
 #include "usb_audio.h"
 #include "usb_pump.h"
@@ -636,9 +638,9 @@ typedef struct {
     // (pl_a2dp_report) consumer. Plain volatile, no formatting here. ---
     //
     // Bead pico-link-rzqd (Ada's design, comment on the bead, 2026-09-23):
-    // underrun_events is now EDGE-counted -- incremented once per
-    // starvation EPISODE (the pl_a2dp_fill() call where silent_ticks was
-    // still 0, i.e. the transition into starved), not once per poll. Under
+    // underrun_events is EDGE-counted -- incremented once per starvation
+    // EPISODE (starve_logic.h: from the first starved call until the ring
+    // is back at half its target fill), not once per poll. Under
     // PL_ENCODER_ON_CORE1 the fill loop is called from core1's tight
     // superloop (~50k+/s while parked in a starved tick, no WFE -- see
     // pl_a2dp_core1_entry's doc comment), so per-poll counting inflated
@@ -649,10 +651,10 @@ typedef struct {
     // counter -- it is the diagnostic that wants every trip of the
     // ring-empty break, not just the episode boundary.
     volatile uint32_t underrun_events;
-    // Cumulative wall-clock microseconds spent in COMPLETED starvation
-    // episodes (added when an episode ends, i.e. the tick silent_ticks
+    // Cumulative wall-clock microseconds spent in COMPLETED starved
+    // streaks (added when a streak ends, i.e. the tick silent_ticks
     // drops back to 0 -- see pl_a2dp_fill's doc comment at the bottom of
-    // its body). An episode still in progress is not yet reflected here;
+    // its body). A streak still in progress is not yet reflected here;
     // this is a coarse diagnostic (feeds pl_a2dp_report only), not a
     // real-time signal, so that lag is acceptable.
     volatile uint32_t starved_us;
@@ -2022,27 +2024,22 @@ static void pl_a2dp_fill(void) {
     // for the acceptance-criterion rate this feeds.
     s_ctx.enc_frames_total += frames_this_tick;
 
-    // Bead pico-link-rzqd: edge-count underrun_events (once per starvation
-    // EPISODE) instead of once per call -- see that field's doc comment on
-    // pl_a2dp_ctx_t. silent_ticks == 0 here means this call is the FIRST
-    // starved tick since the last non-starved one, i.e. the entry edge;
-    // silent_ticks is still the pre-increment value at this point. Track
-    // the episode's start timestamp locally (this function's own private
-    // static, single-writer in both builds -- whichever context calls
-    // pl_a2dp_fill) so starved_us can be folded in once the episode ends,
-    // below.
-    static uint64_t s_starve_episode_start_us;
+    // Beads pico-link-rzqd and c533: underrun_events counts starvation
+    // EPISODES, starved_us the time in starved streaks -- see starve_logic.h.
+    // silent_ticks is the pre-increment value here. s_starve is private to
+    // whichever context calls pl_a2dp_fill (single-writer in both builds).
+    static pl_starve_state_t s_starve;
+    pl_starve_result_t starve = pl_starve_step(
+        &s_starve, starved, s_ctx.silent_ticks, pl_pcm_fill_bytes(),
+        pl_starve_end_fill_bytes(pl_pcm_target_fill_bytes()), time_us_64()
+    );
+    if (starve.new_episode) {
+        s_ctx.underrun_events++;
+    }
+    s_ctx.starved_us += starve.streak_us;
     if (starved) {
-        if (s_ctx.silent_ticks == 0) {
-            s_ctx.underrun_events++;
-            s_starve_episode_start_us = time_us_64();
-        }
         s_ctx.silent_ticks++;
     } else {
-        if (s_ctx.silent_ticks != 0) {
-            // Episode just ended: fold its duration into starved_us.
-            s_ctx.starved_us += (uint32_t)(time_us_64() - s_starve_episode_start_us);
-        }
         s_ctx.silent_ticks = 0;
     }
 
@@ -2107,7 +2104,7 @@ static void pl_a2dp_fill(void) {
 // Single-writer (this function, core0's 0xFF IRQ context, same as every
 // other s_ctx write in this function), single-reader-never (nothing else
 // touches it), so a plain static needs no volatile/lock, same as
-// s_starve_episode_start_us below.
+// s_starve in pl_a2dp_fill.
 static uint64_t s_last_grant_us;
 // Bead pico-link-pvsy: 32-bit copy the thread-context report can read without
 // tearing, so grant age stays live when grants stop. 0 = none this stream.
@@ -2810,7 +2807,8 @@ static void pl_a2dp_core1_entry(void) {
         // samples_owed at whatever arm_running left it (0 on a fresh
         // stream), so it correctly trips stop_credit rather than draining
         // the ring. The very next iteration accrues normally, from this
-        // freshly-reset s_enc_last_tick_us.
+        // freshly-reset s_enc_last_tick_us. A flash lockout pause is dropped
+        // the same way, but keeps DSP state (core1_tick_logic.h).
         bool entering_running = !s_enc_was_running;
         s_enc_was_running = true;
         if (entering_running) {
@@ -2818,10 +2816,9 @@ static void pl_a2dp_core1_entry(void) {
             // entering-RUNNING edge" -- covers both a fresh stream start
             // and a resume, same edge as the clock reset just below.
             pl_dsp_rt_reset_state();
-            s_enc_last_tick_us = now;
-        } else {
-            uint32_t elapsed_us = (uint32_t)(now - s_enc_last_tick_us);
-            s_enc_last_tick_us = now;
+        }
+        uint32_t elapsed_us = pl_core1_tick_elapsed_us(&s_enc_last_tick_us, now, entering_running);
+        if (elapsed_us != 0) {
             pl_a2dp_accrue_credit(elapsed_us);
         }
         pl_a2dp_fill();
@@ -4261,6 +4258,19 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             pl_a2dp_core1_quiesce_and_wait();
 #endif
             s_ctx.max_media_payload_size = btstack_min(mtu, (int)PL_A2DP_PAYLOAD_SLOT_BYTES - 1);
+            // Bead pico-link-nrm: warn only -- refusing the stream or falling
+            // back to another codec is an undecided product call.
+            if (!pl_a2dp_self_packet_fits(
+                    s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_self_packet_bytes
+                )) {
+                pl_log(
+                    "a2dp: WARNING SINK MTU TOO SMALL for %s: packets up to %u bytes, sink takes %d -- "
+                    "expect silence and rising pkt_fail\r\n",
+                    s_ctx.codec != NULL ? s_ctx.codec->display_name : "?",
+                    (unsigned)(s_ctx.frame.header_bytes + s_ctx.frame.max_self_packet_bytes),
+                    s_ctx.max_media_payload_size
+                );
+            }
             // Bead pico-link-85v (D6): flush the tx ring here too -- a
             // stale payload surviving into a new stream is an audible
             // artefact (a burst of the previous track with a stale RTP

@@ -74,6 +74,9 @@ typedef struct {
     // maths, same division of responsibility as every other frame_info
     // field.
     uint16_t self_packetising_frames_per_packet;
+    // Bead pico-link-nrm: largest audio bytes one self-packetised packet can
+    // hold; 0 for fixed-size rows. Checked against the negotiated size.
+    uint16_t max_self_packet_bytes;
     uint32_t nominal_bitrate_bps;          // what the panel shows (S2)
     // Bead pico-link-pbv: worst-case wall-clock time one encode() call can
     // take, measured on real hardware plus margin -- NOT a live

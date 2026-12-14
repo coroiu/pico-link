@@ -562,6 +562,9 @@ static bool pl_codec_ldac_init(
     out_frame->header_bytes = 1; // same 1-byte AVDTP media header as SBC -- see a2dp.c's send site comment
     out_frame->rtp_header = true;
     out_frame->max_payload_bytes = 0;
+    // libldac's tx_size: fixed at LDACBT_MTU_REQUIRED (679) minus its header,
+    // whatever larger mtu it is given, and it rejects a smaller one.
+    out_frame->max_self_packet_bytes = PL_LDAC_INIT_MTU - PL_LDAC_TX_HEADER_SIZE;
     // Bead pico-link-371 (hardware capture, 2026-08-30): measured HQ
     // ldacBT_encode cost on real target hardware, 200 iterations,
     // MTU=679: avg=1069us min=1046 max=1814. worst_case_encode_us is this
