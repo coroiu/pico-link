@@ -3,9 +3,13 @@
 // detection macro, which this file keys on:
 //
 //   default, PICO_BOARD=pimoroni_pico_plus2_w_rp2350 (or any other CYW43
-//   board with the same Pico form factor, e.g. pico2_w):
+//   board with the same Pico form factor):
 //     Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3 (240x240 ST7789,
 //     5-way joystick, A/B/X/Y).
+//
+//   PICO_BOARD=pico2_w: stock Raspberry Pi Pico 2 W, headless (no display,
+//     no buttons, no PSRAM; onboard LED status; controlled from the web
+//     companion). See .planning/decisions/2026-12-14-headless-pico2w.md.
 //
 //   PICO_BOARD=pico_link_hw (PICO_LINK_HW, firmware/boards/pico_link_hw.h):
 //     the custom board, github.com/coroiu/pico-link-hw. Pins are copied from
@@ -114,7 +118,17 @@
 
 #else // default: Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3
 
+// The headless Pico 2 W shares this branch so the pin names below still
+// compile; with the capability flags off, nothing drives or reads them.
+#if defined(RASPBERRYPI_PICO2_W)
+#define PL_BOARD_NAME "pico2_w"
+#define PL_BOARD_HAS_DISPLAY 0
+#define PL_BOARD_HAS_BUTTONS 0
+#define PL_BOARD_HAS_PSRAM 0
+#define PL_BOARD_HAS_STATUS_LED 1
+#else
 #define PL_BOARD_NAME "pimoroni_pico_plus2_w_rp2350"
+#endif
 #define PL_BOARD_HAS_CYW43 1
 #define PL_BT_LDAC_MAX_KBPS 0 // unlimited (CYW43 SDIO/SPI transport has the headroom)
 #define PL_BOARD_HAS_DPAD 1
@@ -153,6 +167,14 @@
 #define PL_BOARD_INPUT_PIN_X 19
 #define PL_BOARD_INPUT_PIN_Y 21
 
+#endif
+
+// Every other board has the panel, the buttons and the PSRAM, and no status LED.
+#ifndef PL_BOARD_HAS_DISPLAY
+#define PL_BOARD_HAS_DISPLAY 1
+#define PL_BOARD_HAS_BUTTONS 1
+#define PL_BOARD_HAS_PSRAM 1
+#define PL_BOARD_HAS_STATUS_LED 0
 #endif
 
 // Rust UI heap arena (pico-link-24wp.22, .planning/design/2026-12-06-rust-heap-per-board.md).

@@ -533,6 +533,9 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // main-loop poll.
                     pl_log("debug-remote: CONNECT %s -> dispatched\r\n", s_line + 8);
                     pl_bt_debug_connect(connect_addr);
+                } else if (strcmp(s_line, "SCAN") == 0) {
+                    pl_log("debug-remote: SCAN -> dispatched\r\n");
+                    pl_bt_debug_scan();
                 } else if (strcmp(s_line, "DISCONNECT") == 0) {
                     // Bead pico-link-nb6: mirrors the CONNECT branch above --
                     // no discovered DeviceEntry involved, so this bypasses
