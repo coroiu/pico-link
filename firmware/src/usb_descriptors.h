@@ -53,6 +53,13 @@
 #define PL_USB_MIC 0
 #endif
 
+// 1 = the speaker is a UAC1 function instead of UAC2 (CMake option
+// PL_USB_UAC1, default OFF; .planning/design/2026-12-14-uac1.md). The one
+// switch between the two: code branches on it, never on the board.
+#ifndef PL_USB_UAC1
+#define PL_USB_UAC1 0
+#endif
+
 // Unit numbers are arbitrarily selected, matching the upstream example.
 #define UAC2_ENTITY_CLOCK           0x04
 #define UAC2_ENTITY_INPUT_TERMINAL  0x01
@@ -184,6 +191,44 @@ enum {
     TUD_AUDIO_DESC_STD_AS_ISO_EP(/*_ep*/ _epout, /*_attr*/ (uint8_t) ((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA), /*_maxEPsize*/ _epoutsize, /*_interval*/ 0x01),\
     /* Class-Specific AS Isochronous Audio Data Endpoint Descriptor(4.10.1.2) */\
     TUD_AUDIO_DESC_CS_AS_ISO_EP(/*_attr*/ AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, /*_ctrl*/ AUDIO_CTRL_NONE, /*_lockdelayunit*/ AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_MILLISEC, /*_lockdelay*/ 0x0001)
+
+// --- (1b) UAC1 speaker, PL_USB_UAC1 builds only -- bead pico-link-tn0q ---
+// Written from the USB Audio 1.0 spec, with the shape of the MIT
+// TUD_AUDIO10_* macros of TinyUSB 0.20.0 (src/device/usbd.h, Copyright
+// Ha Thach) -- derived, not copied. Entity IDs are the UAC2 build's (no clock
+// entity in UAC1). Same adaptive ISO OUT, no feedback endpoint. Master-only
+// mute/volume (volume.c uses channel 0 only). No AC interrupt endpoint.
+//
+// The IAD is our own because TUD_AUDIO_DESC_IAD hardcodes bFunctionProtocol
+// 0x20 and Windows picks the class driver from it.
+#define PL_UAC1_SPEAKER_AC_TOTAL_LEN (9 + 12 + 13 + 9) // header, IT, FU, OT
+#define PL_UAC1_SPEAKER_DESC_LEN (8 + 9 + PL_UAC1_SPEAKER_AC_TOTAL_LEN + 9 + 9 + 7 + 11 + 9 + 7)
+
+#define PL_UAC1_SPEAKER_DESCRIPTOR(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize) \
+    /* IAD: class 1, subclass 1, protocol 0 */\
+    8, TUSB_DESC_INTERFACE_ASSOCIATION, _itfnum, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, 0x00,\
+    /* Standard AC interface, no endpoints */\
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, _stridx,\
+    /* AC header: bcdADC 1.00, wTotalLength, one streaming interface */\
+    9, TUSB_DESC_CS_INTERFACE, 0x01, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(PL_UAC1_SPEAKER_AC_TOTAL_LEN), 1, (uint8_t)((_itfnum) + 1),\
+    /* Input terminal: USB streaming, L+R */\
+    12, TUSB_DESC_CS_INTERFACE, 0x02, UAC2_ENTITY_INPUT_TERMINAL, U16_TO_U8S_LE(0x0101), 0, 2, U16_TO_U8S_LE(0x0003), 0, 0,\
+    /* Feature unit: bControlSize 2, mute+volume on master, none on ch1/ch2 */\
+    13, TUSB_DESC_CS_INTERFACE, 0x06, UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL, 2, U16_TO_U8S_LE(0x0003), U16_TO_U8S_LE(0x0000), U16_TO_U8S_LE(0x0000), 0,\
+    /* Output terminal: desktop speaker, fed by the feature unit */\
+    9, TUSB_DESC_CS_INTERFACE, 0x03, UAC2_ENTITY_OUTPUT_TERMINAL, U16_TO_U8S_LE(0x0304), 0, UAC2_ENTITY_FEATURE_UNIT, 0,\
+    /* AS alt 0: zero bandwidth */\
+    9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
+    /* AS alt 1: streaming */\
+    9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 1, 1, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
+    /* AS general: terminal link, delay 1 frame, PCM */\
+    7, TUSB_DESC_CS_INTERFACE, 0x01, UAC2_ENTITY_INPUT_TERMINAL, 1, U16_TO_U8S_LE(0x0001),\
+    /* Type I format: 2 channels, one discrete rate, 48000 */\
+    11, TUSB_DESC_CS_INTERFACE, 0x02, 0x01, 2, _nBytesPerSample, _nBitsUsedPerSample, 1, 0x80, 0xBB, 0x00,\
+    /* ISO OUT, adaptive, 9 bytes (bRefresh 0, bSynchAddress 0) */\
+    9, TUSB_DESC_ENDPOINT, _epout, (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE), U16_TO_U8S_LE(_epoutsize), 1, 0, 0,\
+    /* CS ISO data endpoint: no freq/pitch control, lock delay 1 ms */\
+    7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
 
 // --- (2) Derived from pico_stdio_usb/stdio_usb_descriptors.c (MIT) ---
 // Just the interface descriptor bytes for the driverless-reset vendor

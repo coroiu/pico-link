@@ -3,7 +3,8 @@
 (bead pico-link-1q4u.5): lengths, frozen interface numbers, endpoints, and the
 USB DPRAM the endpoints will take.
 
-Usage: check_usb_descriptors.py path/to/pico_link.elf [--mic | --no-mic]
+Usage: check_usb_descriptors.py path/to/pico_link.elf [--mic | --no-mic | --uac1]
+--uac1 is the PL_USB_UAC1 build (never has the mic).
 Needs arm-none-eabi-nm/objcopy on PATH or in ARM_TOOLCHAIN_BIN.
 """
 import os
@@ -18,6 +19,22 @@ BIN = os.environ.get("ARM_TOOLCHAIN_BIN", "/Applications/ArmGNUToolchain/15.2.re
 # (usb_dpram.h epx_data).
 DPRAM_EPX = 4096 - 0x180
 ISO, BULK = 1, 2
+
+# The whole UAC1 speaker function, IAD through CS endpoint
+# (.planning/design/2026-12-14-uac1.md section 4).
+UAC1_FUNCTION = bytes.fromhex(
+    "080b000201010000"
+    "090400000001010004"
+    "092401" "0001" "2b00" "0101"
+    "0c2402" "01" "0101" "00" "02" "0300" "0000"
+    "0d2406" "02" "01" "02" "0300" "0000" "0000" "00"
+    "092403" "03" "0403" "00" "02" "00"
+    "090401000001020000"
+    "090401010101020000"
+    "072401" "01" "01" "0100"
+    "0b2402" "01" "02" "02" "10" "01" "80bb00"
+    "090501" "09" "c400" "01" "00" "00"
+    "072501" "00" "01" "0100")
 
 
 def tool(name):
@@ -60,7 +77,8 @@ def walk(blob):
 
 def main():
     elf = sys.argv[1]
-    mic = "--no-mic" not in sys.argv[2:]
+    uac1 = "--uac1" in sys.argv[2:]
+    mic = not uac1 and "--no-mic" not in sys.argv[2:]
     cfg = symbol_bytes(elf, "usbd_desc_cfg")
     dev = symbol_bytes(elf, "usbd_desc_device")
 
@@ -89,13 +107,15 @@ def main():
             eps[addr] = (attr & 3, mps)
             declared_eps[cur] += 1
         elif kind == 0x24 and itfs[cur][:2] == (1, 1) and d[2] == 1:
-            ac_headers.append((off, struct.unpack_from("<H", d, 6)[0], len(d)))
+            # UAC1 (bcdADC < 2.00) has no bCategory: wTotalLength moves up one.
+            at = 5 if struct.unpack_from("<H", d, 3)[0] < 0x0200 else 6
+            ac_headers.append((off, struct.unpack_from("<H", d, at)[0], len(d)))
         off += len(d)
 
     for key, (_, _, n) in itfs.items():
         assert declared_eps[key] == n, f"interface {key}: bNumEndpoints {n} != {declared_eps[key]}"
 
-    # Each UAC2 AC header's wTotalLength covers itself plus the unit and
+    # Each AC header's wTotalLength covers itself plus the unit and
     # terminal descriptors (up to the next standard descriptor).
     for start, declared, _ in ac_headers:
         i, span = start, 0
@@ -120,6 +140,13 @@ def main():
         assert itfs[(8, 0)][:2] == (1, 1) and itfs[(8, 0)][2] == 0
         assert itfs[(9, 0)] == (1, 2, 0) and itfs[(9, 1)] == (1, 2, 1)
         assert eps[0x86] == (ISO, 34), eps.get(0x86)
+    elif uac1:
+        assert n_itf == 8 and bcd == 0x0185 and 0x86 not in eps, (n_itf, hex(bcd))
+        assert len(UAC1_FUNCTION) == 112
+        got = cfg[9:9 + len(UAC1_FUNCTION)]
+        diff = [i for i, (x, y) in enumerate(zip(got, UAC1_FUNCTION)) if x != y]
+        assert got == UAC1_FUNCTION, f"UAC1 function differs at offsets {diff}: {got.hex()}"
+        assert itfs[(0, 0)][2] == 0 and 0x85 not in eps, "UAC1 has no status interrupt"
     else:
         assert n_itf == 8 and bcd == 0x0105 and 0x86 not in eps, (n_itf, hex(bcd))
     assert 0x81 not in eps, "feedback endpoint is back"

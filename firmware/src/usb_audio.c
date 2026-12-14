@@ -15,6 +15,7 @@
 #include "tusb.h"
 
 #include "pcm_ring.h"
+#include "uac_req_logic.h"
 #include "usb_audio.h"
 #include "usb_descriptors.h"
 #include "usb_mic.h"
@@ -145,44 +146,56 @@ static bool clock_set_request(uint8_t rhport, audio_control_request_t const *req
 //--------------------------------------------------------------------+
 // Feature unit entity (UAC2_ENTITY_FEATURE_UNIT) -- mute/volume
 //--------------------------------------------------------------------+
+static bool feature_unit_reply(uint8_t rhport, audio_control_request_t const *request, void *data, uint16_t len) {
+    return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, data, len);
+}
+
 static bool feature_unit_get_request(uint8_t rhport, audio_control_request_t const *request) {
     s_fu_get_calls++;
     uint8_t ch = request->bChannelNumber;
-    if (ch >= CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX + 1) {
+    if (!pl_uac_fu_channel_ok(PL_USB_UAC1, ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)) {
         return false;
     }
-    if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->bRequest == AUDIO_CS_REQ_CUR) {
+    pl_uac_op_t op = pl_uac_classify(PL_USB_UAC1, true, request->bRequest);
+    if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && op == PL_UAC_OP_GET_CUR) {
         audio_control_cur_1_t cur = {.bCur = fu_mute[ch]};
-        return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &cur, sizeof(cur));
+        return feature_unit_reply(rhport, request, &cur, sizeof(cur));
     }
     if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME) {
-        if (request->bRequest == AUDIO_CS_REQ_RANGE) {
-            // Bead pico-link-4v2.2 (VT2), design sec 5: bMin=-12700,
-            // bRes=100 gives exactly 127 steps, a BIJECTION with AVRCP's
-            // 0..127 absolute-volume domain (volume.c's canonical
-            // domain), which is what makes the domain round-trip
-            // idempotent (design sec 4.1's termination proof depends on
-            // it). Was bMin=-12800/bRes=256 (51 steps against AVRCP's 128
-            // -- non-bijective). This is a class-specific GET_RANGE
-            // response value, not part of the enumeration descriptor blob
-            // in usb_descriptors.h -- same byte length, same interface
-            // layout, no alt-setting change, so it carries none of that
-            // file's enumeration/alt-setting risk history. VT1
-            // (pico-link-4v2.1) measured macOS sending bCur as an exact
-            // multiple of whatever bRes we declare with no off-grid
-            // values against the OLD range, which is the load-bearing
-            // assumption behind this change -- see that bead's RESULTS
-            // comment.
+        // Bead pico-link-4v2.2 (VT2), design sec 5: bMin=-12700,
+        // bRes=100 gives exactly 127 steps, a BIJECTION with AVRCP's
+        // 0..127 absolute-volume domain (volume.c's canonical
+        // domain), which is what makes the domain round-trip
+        // idempotent (design sec 4.1's termination proof depends on
+        // it). Was bMin=-12800/bRes=256 (51 steps against AVRCP's 128
+        // -- non-bijective). This is a class-specific GET_RANGE
+        // response value, not part of the enumeration descriptor blob
+        // in usb_descriptors.h -- same byte length, same interface
+        // layout, no alt-setting change, so it carries none of that
+        // file's enumeration/alt-setting risk history. VT1
+        // (pico-link-4v2.1) measured macOS sending bCur as an exact
+        // multiple of whatever bRes we declare with no off-grid
+        // values against the OLD range, which is the load-bearing
+        // assumption behind this change -- see that bead's RESULTS
+        // comment. UAC2 answers one RANGE; UAC1 asks for MIN, MAX and
+        // RES separately (uac_req_logic.h's constants).
+        if (op == PL_UAC_OP_GET_RANGE) {
             audio_control_range_2_n_t(1) range = {
                 .wNumSubRanges = tu_htole16(1),
-                .subrange[0] = {.bMin = tu_htole16((int16_t)-12700), .bMax = tu_htole16(0), .bRes = tu_htole16(100)},
+                .subrange[0] = {.bMin = tu_htole16((int16_t)PL_UAC_VOLUME_MIN), .bMax = tu_htole16(PL_UAC_VOLUME_MAX), .bRes = tu_htole16(PL_UAC_VOLUME_RES)},
             };
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &range, sizeof(range));
+            return feature_unit_reply(rhport, request, &range, sizeof(range));
         }
-        if (request->bRequest == AUDIO_CS_REQ_CUR) {
-            audio_control_cur_2_t cur = {.bCur = tu_htole16(fu_volume[ch])};
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &cur, sizeof(cur));
+        int16_t value;
+        switch (op) {
+            case PL_UAC_OP_GET_CUR: value = fu_volume[ch]; break;
+            case PL_UAC_OP_GET_MIN: value = PL_UAC_VOLUME_MIN; break;
+            case PL_UAC_OP_GET_MAX: value = PL_UAC_VOLUME_MAX; break;
+            case PL_UAC_OP_GET_RES: value = PL_UAC_VOLUME_RES; break;
+            default: return false;
         }
+        audio_control_cur_2_t cur = {.bCur = tu_htole16(value)};
+        return feature_unit_reply(rhport, request, &cur, sizeof(cur));
     }
     return false;
 }
@@ -191,7 +204,8 @@ static bool feature_unit_set_request(uint8_t rhport, audio_control_request_t con
     (void)rhport;
     s_fu_set_calls++;
     uint8_t ch = request->bChannelNumber;
-    if (ch >= CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX + 1 || request->bRequest != AUDIO_CS_REQ_CUR) {
+    if (!pl_uac_fu_channel_ok(PL_USB_UAC1, ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX) ||
+        pl_uac_classify(PL_USB_UAC1, false, request->bRequest) != PL_UAC_OP_SET_CUR) {
         return false;
     }
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->wLength == sizeof(audio_control_cur_1_t)) {
@@ -251,6 +265,23 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
     }
     return false;
 }
+
+#if PL_USB_UAC1
+// UAC1 puts the sample rate on the streaming endpoint. We declare one rate and
+// no control, so a conforming host never asks; answer anyway.
+bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
+    if (p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
+        return false;
+    }
+    uint8_t hz[3] = {PL_UAC_SAMPLE_RATE & 0xFF, (PL_UAC_SAMPLE_RATE >> 8) & 0xFF, (PL_UAC_SAMPLE_RATE >> 16) & 0xFF};
+    return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, hz, sizeof(hz));
+}
+
+bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *buf) {
+    (void)rhport;
+    return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf);
+}
+#endif
 
 bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
     (void)rhport;
@@ -460,11 +491,11 @@ void pl_usb_audio_fu_set_volume(uint8_t ch, int16_t raw) {
     if (ch >= CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX + 1) {
         return;
     }
-    if (raw < -12700) {
-        raw = -12700;
+    if (raw < PL_UAC_VOLUME_MIN) {
+        raw = PL_UAC_VOLUME_MIN;
     }
-    if (raw > 0) {
-        raw = 0;
+    if (raw > PL_UAC_VOLUME_MAX) {
+        raw = PL_UAC_VOLUME_MAX;
     }
     fu_volume[ch] = raw;
 }
@@ -484,6 +515,7 @@ bool pl_usb_audio_watch_enabled(void) {
 //--------------------------------------------------------------------+
 // UAC2 status interrupt endpoint (bead pico-link-2ue, VT4a risk gate)
 //--------------------------------------------------------------------+
+#if CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP
 // Fires once the interrupt EP transfer this file scheduled has actually
 // gone out on the wire -- confirms the packet was sent, not just accepted
 // into TinyUSB's buffer. Called from inside the 0xC0 worker IRQ (TinyUSB's
@@ -530,6 +562,15 @@ bool pl_usb_audio_send_fu_status_interrupt(void) {
     }
     return sent;
 }
+#else
+// UAC1: there is no status interrupt. Must report success -- on false, main.c
+// retries the report every frame while the host is ready. The level itself is
+// already stored (pl_usb_audio_fu_set_volume), so the host's next GET_CUR is
+// right.
+bool pl_usb_audio_send_fu_status_interrupt(void) {
+    return true;
+}
+#endif
 
 uint32_t pl_usb_audio_int_sent(void) {
     return s_int_sent;
