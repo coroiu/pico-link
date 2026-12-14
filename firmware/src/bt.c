@@ -192,6 +192,42 @@ bool pl_bt_inquiry_active(void) {
     return s_inquiry_active;
 }
 
+// --- Inquiry vs live A2DP stream (bead pico-link-g40i.13) ---
+//
+// MEASURED on a stock Pico 2 W, 2026-12-14, n=3: starting a GAP inquiry while
+// A2DP media is STREAMING kills the CYW43439 BT controller within ~1 s. The
+// signature is unambiguous -- hci_can_send_acl_packet_now() goes false and
+// never recovers, pl_bt_rx_events() freezes (no further inquiry results, and
+// no GAP_EVENT_INQUIRY_COMPLETE ever arrives), and cyw43439_bt_sco_poll() then
+// reports "reset detected: patch re-applied" with hooks_seen=0x00, i.e. the
+// controller restarted underneath a host that still believes the ACL is up.
+// Nothing on the host side clears it (HCI commands are stuck too), so
+// pl_a2dp_wedge_poll reboots the board 30 s later (bt_wedge_logic.h).
+//
+// That reboot is what made this a BOOT LOOP rather than a one-off dropout:
+// every boot starts an inquiry at HCI_STATE_WORKING, and when the USB host is
+// playing audio the auto-reconnected stream reaches STREAMING inside that same
+// 10.24 s inquiry window, so the next cycle recreates the exact condition.
+// Measured period ~30 s, which is PL_BT_WEDGE_MIN_MS.
+//
+// Whether the controller crash belongs to the stock CYW43439 firmware or is
+// provoked by our own patchram hooks (vendor/cyw43439-btpatch) is NOT
+// established; the A/B that would settle it is a PL_CYW43_VOICE=OFF build.
+// Either way the two states must not overlap, which is what these two guards
+// enforce: pl_bt_start_scan_radio never starts an inquiry while media is
+// streaming, and pl_bt_scan_service cancels one that is already running when
+// media starts streaming (the boot ordering above).
+static uint32_t s_scan_vs_stream_refused;
+static uint32_t s_scan_vs_stream_cancelled;
+
+uint32_t pl_bt_scan_vs_stream_refused(void) {
+    return s_scan_vs_stream_refused;
+}
+
+uint32_t pl_bt_scan_vs_stream_cancelled(void) {
+    return s_scan_vs_stream_cancelled;
+}
+
 // Forward declarations: pl_bt_push_connect_succeeded/_failed (below) hook
 // the switch state machine's terminal-outcome edge, but pl_bt_any_acl_up/
 // pl_bt_update_scan_mode aren't defined until later in this file.
@@ -764,6 +800,17 @@ static void pl_bt_handle_read_local_version_complete(const uint8_t *params, uint
 // and, as of pico-link-ouw, pl_bt_pending_service (also IRQ context, via the
 // heartbeat timer).
 static void pl_bt_start_scan_radio(void) {
+    // Bead pico-link-g40i.13 guard 1 -- see the s_scan_vs_stream_* comment
+    // above. Deliberately does NOT re-arm s_scan_deferred: a scan refused
+    // because audio is playing must not fire by surprise minutes later when
+    // the track ends. The caller already pushed PL_DISCOVERY_STATE_SCANNING,
+    // so push IDLE back to end the scan in the UI and on the web.
+    if (pl_a2dp_media_streaming()) {
+        s_scan_vs_stream_refused++;
+        pl_log("BT: media streaming -- refusing GAP inquiry (n=%lu)\r\n", (unsigned long)s_scan_vs_stream_refused);
+        pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
+        return;
+    }
     pl_log("BT: starting GAP inquiry (%d.%ds)\r\n", (PL_INQUIRY_DURATION_UNITS * 128) / 100, (PL_INQUIRY_DURATION_UNITS * 128) % 100);
     if (gap_inquiry_start(PL_INQUIRY_DURATION_UNITS) == 0) {
         s_inquiry_active = true;
@@ -1948,7 +1995,27 @@ static void pl_bt_switch_service(void) {
 }
 
 static void pl_bt_scan_service(void) {
+    // Bead pico-link-g40i.13 guard 2 -- see the s_scan_vs_stream_* comment
+    // above. This is the one the boot loop needs: the inquiry starts first
+    // (HCI_STATE_WORKING) and the auto-reconnected stream reaches STREAMING
+    // inside its window. Run-loop context (the BTstack heartbeat), so
+    // gap_inquiry_stop() is safe to call from here. GAP_EVENT_INQUIRY_COMPLETE
+    // clears s_inquiry_active and pushes PL_DISCOVERY_STATE_IDLE as usual.
+    if (s_inquiry_active && pl_a2dp_media_streaming()) {
+        s_scan_vs_stream_cancelled++;
+        pl_log("BT: media started streaming -- cancelling GAP inquiry (n=%lu)\r\n",
+               (unsigned long)s_scan_vs_stream_cancelled);
+        s_scan_deferred = false;
+        pl_bt_cancel_scan_radio();
+        return;
+    }
     if (!s_scan_deferred || pl_bt_outbound_page_pending()) {
+        return;
+    }
+    if (pl_a2dp_media_streaming()) {
+        // Keep waiting rather than starting into a live stream; guard 1 would
+        // refuse it anyway, and refusing from here would clear a deferral the
+        // page-pending path still owns.
         return;
     }
     s_scan_deferred = false;

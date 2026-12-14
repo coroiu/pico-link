@@ -420,6 +420,15 @@ uint32_t pl_bt_rejected_inbound_count(void);
 // ACL counters, same report.
 extern volatile uint32_t pl_hci_collision_ignored;
 uint32_t pl_bt_orphan_acl_count(void);
+
+// Bead pico-link-g40i.13: how many times a GAP inquiry was refused because
+// A2DP media was streaming, and how many in-flight inquiries were cancelled
+// because media started streaming under them. See bt.c's s_scan_vs_stream_*
+// comment for the measurement these guards exist for. Reported on the
+// periodic "bt:" line so a run can prove the path was exercised -- a zero
+// here with no reboot is "the condition never arose", not "the fix worked".
+uint32_t pl_bt_scan_vs_stream_refused(void);
+uint32_t pl_bt_scan_vs_stream_cancelled(void);
 uint32_t pl_bt_orphan_cleared_count(void);
 uint32_t pl_bt_local_acl_exists_count(void);
 

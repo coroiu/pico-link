@@ -5666,6 +5666,10 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         (unsigned long)pl_hci_collision_ignored, (unsigned long)pl_bt_orphan_acl_count(),
         (unsigned long)pl_bt_orphan_cleared_count(), (unsigned long)pl_bt_local_acl_exists_count()
     );
+    pl_log(
+        "bt: scan_refused_streaming=%lu scan_cancelled_streaming=%lu\r\n",
+        (unsigned long)pl_bt_scan_vs_stream_refused(), (unsigned long)pl_bt_scan_vs_stream_cancelled()
+    );
 }
 
 // Bead pico-link-auh, section 1: see a2dp.h's doc comment on this
