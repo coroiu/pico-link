@@ -286,7 +286,7 @@ describe("Screen brightness", () => {
 
 describe("Headphone codec", () => {
   it("offers Automatic plus the supported codecs and sends a pick", async () => {
-    const device = { addr: "94:DB:56:54:7C:F2", presetId: 0, connected: true, name: "Cans", codecPin: 0, codecs: (1 << 1) | (1 << 4) };
+    const device = { addr: "02:00:00:00:00:FE", presetId: 0, connected: true, name: "Cans", codecPin: 0, codecs: (1 << 1) | (1 << 4) };
     const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [device] };
     const session = new Session(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true, library }), { now: () => 0, visibilityDocument: undefined });
     await session.start();

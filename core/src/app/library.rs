@@ -356,7 +356,7 @@ mod tests {
     use crate::dsp::Preset;
 
     fn addr(last_byte: u8) -> [u8; 6] {
-        [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+        [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
     }
 
     #[test]
@@ -487,9 +487,9 @@ mod tests {
         let id = presets.create(Preset::new("Warm"));
         let mut seqs = BTreeMap::new();
         seqs.insert(id, 2u16);
-        let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: id, bonded: true }];
+        let paired = alloc::vec![PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: id, bonded: true }];
 
-        let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0xF2)), true, &seqs, 5);
+        let bytes = encode_library_snapshot(&presets, &paired, Some(addr(0xFE)), true, &seqs, 5);
 
         assert_eq!(bytes.len(), HEADER_LEN + EFFECT_RECORD_LEN + DEVICE_RECORD_LEN);
         assert_eq!(EFFECT_RECORD_LEN, 84);
@@ -517,7 +517,7 @@ mod tests {
 
         // Device record.
         let dev = &bytes[14 + EFFECT_RECORD_LEN..14 + EFFECT_RECORD_LEN + DEVICE_RECORD_LEN];
-        assert_eq!(&dev[0..6], &addr(0xF2));
+        assert_eq!(&dev[0..6], &addr(0xFE));
         assert_eq!(&dev[6..8], &id.to_le_bytes(), "preset_id");
         assert_eq!(dev[8], 0b0000_0001, "connected flag");
         assert_eq!(dev[9], 10, "name_len");

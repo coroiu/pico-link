@@ -171,7 +171,7 @@ fn emit_library_fixture(name: &str, presets: &PresetStore, paired: &[PairedDevic
 }
 
 fn addr(last_byte: u8) -> [u8; 6] {
-    [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+    [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
 }
 
 #[test]
@@ -191,9 +191,9 @@ fn emit_library_golden() {
     let id = presets.create(Preset::new("Warm"));
     let mut seqs = BTreeMap::new();
     seqs.insert(id, 2u16);
-    let paired = alloc::vec![PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 3, codecs: 0b1_1110, ldac_quality: 4, preset_id: id, bonded: true }];
+    let paired = alloc::vec![PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 3, codecs: 0b1_1110, ldac_quality: 4, preset_id: id, bonded: true }];
 
-    emit_library_fixture("golden", &presets, &paired, Some(addr(0xF2)), true, &seqs, 5);
+    emit_library_fixture("golden", &presets, &paired, Some(addr(0xFE)), true, &seqs, 5);
 }
 
 #[test]

@@ -470,7 +470,7 @@ def main() -> int:
     p = sub.add_parser("assign", help="HOST_OP ASSIGN (effect-id 0 = Off)")
     add_common_args(p)
     add_op_args(p)
-    p.add_argument("--addr", required=True, help="paired device's BD_ADDR, e.g. 94:DB:56:54:7C:F2")
+    p.add_argument("--addr", required=True, help="paired device's BD_ADDR, e.g. 02:00:00:00:00:FE")
     p.add_argument("--effect-id", type=int, required=True)
     p.set_defaults(func=cmd_assign)
 

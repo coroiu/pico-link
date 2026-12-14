@@ -249,7 +249,7 @@ fn emit_snapshot_fixture_with_extras(name: &str, model: &BtModel, presets: &Pres
 }
 
 fn addr(last_byte: u8) -> [u8; 6] {
-    [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+    [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
 }
 
 #[test]
@@ -262,9 +262,9 @@ fn emit_home_golden() {
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Warm"));
 
-    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
-    model.connected_addr = Some(addr(0xF2));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
+    model.paired.push(PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
+    model.connected_addr = Some(addr(0xFE));
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0xFE), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
     model.ldac_live_kbps = Some(660);
     model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
     model.out_level = Some(sample_out_level(Instant::from_micros(12_345_000)));
@@ -317,8 +317,8 @@ fn emit_home_voice_on() {
     // Bead `pico-link-1q4u.14`: the `172..200` voice append, mic live.
     let mut model = BtModel::default();
     let presets = PresetStore::new();
-    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
-    model.connected_addr = Some(addr(0xF2));
+    model.paired.push(PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
+    model.connected_addr = Some(addr(0xFE));
     model.voice = VoiceState::On(VoiceCodec::Msbc);
     emit_snapshot_fixture("voice-on", &model, &presets, Instant::from_micros(9_000_000), 25);
 }

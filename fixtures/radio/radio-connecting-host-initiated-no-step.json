@@ -8,7 +8,7 @@
   "store_ready": false,
   "scan_owner": "none",
   "scan_seq": 0,
-  "attempt": {"seq": 13, "addr": "94:DB:56:54:7C:02", "initiator": "host", "step": null, "retries": 0},
+  "attempt": {"seq": 13, "addr": "02:00:00:00:00:02", "initiator": "host", "step": null, "retries": 0},
   "last_outcome": null,
   "scan_total_audio": 0,
   "scan": [

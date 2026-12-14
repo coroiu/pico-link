@@ -146,7 +146,7 @@ static void model_write_echo(const model_slot_t *sl) {
 static void test_boot_restore_carries_ldac_quality(void) {
     memset(s_slots, 0, sizeof(s_slots));
     s_slots[0].occupied = true;
-    memcpy(s_slots[0].addr, (uint8_t[6]){0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2}, 6);
+    memcpy(s_slots[0].addr, (uint8_t[6]){0x02, 0x00, 0x00, 0x00, 0x00, 0xFE}, 6);
     s_slots[0].name_len = 0;
     s_slots[0].mru_seq = 3;
     s_slots[0].ldac_quality = 3; // 330 kbps, "most reliable"
@@ -163,7 +163,7 @@ static void test_boot_restore_carries_ldac_quality(void) {
 
 static void test_quality_write_echo_carries_ldac_quality(void) {
     model_slot_t sl = {0};
-    memcpy(sl.addr, (uint8_t[6]){0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2}, 6);
+    memcpy(sl.addr, (uint8_t[6]){0x02, 0x00, 0x00, 0x00, 0x00, 0xFE}, 6);
     sl.name_len = 0;
     sl.mru_seq = 7;
     sl.ldac_quality = 1; // 990 kbps, "best audio"

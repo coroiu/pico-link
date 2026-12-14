@@ -2,7 +2,7 @@
 
 Branch `bd-pico-link-ycm2.7.1` @ `0ca5f0c`, flashed via the press-free
 BOOTSEL iface-4 control transfer. Board: Pico Link Audio Dongle (2e8a:000c),
-LDAC to test headphones (94:DB:56:54:7C:F2). Andreas played music through
+LDAC to test headphones (02:00:00:00:00:FE). Andreas played music through
 "Pico Link Speaker" on macOS for the duration and listened.
 
 ## Files

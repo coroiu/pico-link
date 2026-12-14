@@ -12,6 +12,6 @@
   "last_outcome": null,
   "scan_total_audio": 1,
   "scan": [
-    {"addr": "94:DB:56:54:7C:10", "bars": 4, "already_paired": false, "name": "Cans"}
+    {"addr": "02:00:00:00:00:10", "bars": 4, "already_paired": false, "name": "Cans"}
   ]
 }

@@ -124,7 +124,7 @@ reading any ratio.
 **Congestion:** (a) deterministic stall injection: a second Bluetooth device
 (the Mac's own radio is simplest) pages the dongle every 30s, which reproduces
 the 09-23 foreign-page stall; (b) if Andreas has a 2.4GHz AP, sustained iperf3
-load near the dongle for the "real air" arms. Headphones (94:DB:56:54:7C:F2) at
+load near the dongle for the "real air" arms. Headphones (02:00:00:00:00:FE) at
 a fixed ~3m position throughout.
 
 **Arms (10 min each, interleaved):** A0 main HQ-pinned (control) -> A1 branch

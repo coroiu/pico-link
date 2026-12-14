@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn the_address_row_fits_whole_on_the_narrow_panel() {
         // The widest address there is.
-        for address in ["DD:DD:DD:DD:DD:DD", "94:DB:56:54:7C:F2"] {
+        for address in ["DD:DD:DD:DD:DD:DD", "02:00:00:00:00:FE"] {
             let label = "Address";
             let row = Row { value: Some((address, Tone::Primary)), info: true, ..Row::new(label) };
             let fit = row.fit(NARROW);

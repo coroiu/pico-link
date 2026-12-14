@@ -61,7 +61,7 @@ describe("GET_INFO features byte", () => {
 
 // --- Editor ---------------------------------------------------------------
 
-const ADDR = "94:DB:56:54:7C:F2";
+const ADDR = "02:00:00:00:00:FE";
 let active: { session: Session; library: LibraryController } | null = null;
 
 afterEach(() => {

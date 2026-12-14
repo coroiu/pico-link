@@ -156,13 +156,13 @@ describe("LibraryController.deleteEffect / assign", () => {
   });
 
   it("assigns and unassigns a paired device", async () => {
-    const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 0, connected: true, name: "Buds" }] };
+    const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [{ addr: "02:00:00:00:00:FE", presetId: 0, connected: true, name: "Buds" }] };
     const { session } = await startedSession({ library });
     const controller = new LibraryController(session);
     const created = await controller.saveEffect(WARM);
     if (created.kind !== "queued") throw new Error("expected queued");
 
-    const assigned = await controller.assign("94:DB:56:54:7C:F2", created.effectId);
+    const assigned = await controller.assign("02:00:00:00:00:FE", created.effectId);
     expect(assigned.kind).toBe("done");
 
     await controller.refreshLibrary();

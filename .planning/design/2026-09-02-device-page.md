@@ -97,7 +97,7 @@ acted on; Forget last because physical distance is a safety feature (section
 | 4 | `SAMPLE RATE` | Info | `48 kHz`, or `—` | always |
 | 5 | `USB IN` | Info | `—` in Tier 1 — see §3.4 | always |
 | 6 | `A2DP` | Info | see §3.5 | always |
-| 7 | `ADDRESS` | Info | `94:DB:56:54:7C:F2` | always |
+| 7 | `ADDRESS` | Info | `02:00:00:00:00:FE` | always |
 | 8 | `Forget this device` | Action, destructive | `Trailing::Caret` only | always |
 
 `SIGNAL` is **absent**, not dashed. `USB IN` is **dashed**, not absent. This is
@@ -335,7 +335,7 @@ this page at all.
 
 ### 3.6 `ADDRESS`
 
-`94:DB:56:54:7C:F2`, colons kept — the point of this row is comparing against
+`02:00:00:00:00:FE`, colons kept — the point of this row is comparing against
 what a phone or laptop shows, and every other Bluetooth UI in the world prints
 colons.
 
@@ -452,7 +452,7 @@ it.** A marquee on a diagnosis screen costs a full repaint every frame,
 forever, for a screen the user is staring at while something is wrong.
 
 Nameless devices use the Devices screen's existing label verbatim:
-`(unknown device) 54:7C:F2`.
+`(unknown device) 00:00:FE`.
 
 ---
 
@@ -473,7 +473,7 @@ Left rule at x=12, right rule at x=194.
 | USB IN                               - |     |             dim
 |                                        +-----+
 | A2DP                         Streaming |  X  | drop
-| ADDRESS             94:DB:56:54:7C:F2  |     |             small font
+| ADDRESS             02:00:00:00:00:FE  |     |             small font
 |                                        +-----+
 | Forget this device                     |  Y  |             red
 |                                        |     |
@@ -496,7 +496,7 @@ pinned is LDAC*, and the pin is LDAC:
 | USB IN                               - |     |
 |                                        +-----+
 | A2DP                         Streaming |  X  | drop
-| ADDRESS             94:DB:56:54:7C:F2  |     |
+| ADDRESS             02:00:00:00:00:FE  |     |
 |                                        +-----+
 | Forget this device                     |  Y  |   red
 |                                        |     |
@@ -511,7 +511,7 @@ state, not a contrived one.
 
 ```
 +----------------------------------------+-----+
-| (unknown device) 54:7C:F2              |     |
+| (unknown device) 00:00:FE              |     |
 +----------------------------------------+  A  | pick
 | CODEC                       Automatic >|     |
 | SAMPLE RATE                          - |     |
@@ -519,7 +519,7 @@ state, not a contrived one.
 | USB IN                               - |  B  | back
 | A2DP                                 - |     |
 |                                        +-----+
-| ADDRESS             94:DB:56:54:7C:F2  |  X  | link
+| ADDRESS             02:00:00:00:00:FE  |  X  | link
 | Forget this device                     |     |
 |                                        +-----+
 ```
@@ -554,7 +554,7 @@ are the people who would rather plug in a terminal.
 
 The payoff is small, too: the name comes from the headphones and is usually
 right. The case where it is wrong is the nameless device, and section 13
-already accepted `(unknown device) 54:7C:F2` as a **first-class label, not a
+already accepted `(unknown device) 00:00:FE` as a **first-class label, not a
 placeholder**.
 
 **But the underlying complaint is real and has a cheap answer.** The only
@@ -764,7 +764,7 @@ Headless PNGs **at zoom**, per the project's rendering-verification discipline:
 2. Connected, pinned LDAC, fell back to SBC — `CODEC` trailing is amber.
 3. Paired, not connected — live fields dashed, `CODEC` still showing its pin,
    X labelled `link`.
-4. Nameless device — title reads `(unknown device) 54:7C:F2`.
+4. Nameless device — title reads `(unknown device) 00:00:FE`.
 5. Codec picker with LDAC dim and `not offered`, focus **on** the dim row.
 6. Codec picker for a never-connected device — LDAC reads `not yet known` and
    is activatable.

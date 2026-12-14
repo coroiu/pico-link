@@ -11,8 +11,8 @@ import { emptyHomeSnapshot } from "../../proto/telemetry";
 import { FakeTransport } from "../../transport/fake";
 import type { FakeTransportOptions } from "../../transport/fake";
 
-const CANS: LibraryDevice = { addr: "94:DB:56:54:7C:20", presetId: 0, connected: false, name: "Cans", codecs: 0b1_1110 };
-const FOUND = { addr: "38:18:4C:00:00:01", bars: 3, alreadyPaired: false, name: "Fresh Buds" };
+const CANS: LibraryDevice = { addr: "02:00:00:00:00:20", presetId: 0, connected: false, name: "Cans", codecs: 0b1_1110 };
+const FOUND = { addr: "02:00:00:00:01:01", bars: 3, alreadyPaired: false, name: "Fresh Buds" };
 
 let session: Session | null = null;
 afterEach(async () => {

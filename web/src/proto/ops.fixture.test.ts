@@ -198,7 +198,7 @@ describe("HOST_OP request encoders vs fixtures/host_op/request-*.bin+json", () =
 // `core/src/app/host_op_radio.rs`'s documented body shapes (`decode_addr`'s
 // `ADDR_BODY_LEN` = 6, `SET_QUALITY_BODY_LEN` = 7) instead of a fixture.
 describe("radio HOST_OP request encoders (ops 7..12) vs core/src/app/host_op_radio.rs's body shapes", () => {
-  const ADDR = "94:DB:56:54:7C:F2";
+  const ADDR = "02:00:00:00:00:FE";
   const ADDR_BYTES = new Uint8Array([0x94, 0xdb, 0x56, 0x54, 0x7c, 0xf2]);
 
   it("SCAN_START/SCAN_STOP have no body (header only, 4 bytes)", () => {

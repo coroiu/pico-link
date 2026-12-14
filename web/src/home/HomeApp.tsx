@@ -139,26 +139,26 @@ function goldenLibrary(): LibrarySnapshot {
       },
       { id: 2, persistedSeq: 1, preset: { name: "Bright", crossfeed: "off", preamp: { kind: "auto" }, eqLocked: false, bands: [{ kind: "highShelf", freqHalfHz: 16000, gainCdb: 300, qMilli: 700 }] } },
     ],
-    devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 1, connected: true, name: "Studio Headphones", codecs: 0b1_1110 }],
+    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Studio Headphones", codecs: 0b1_1110 }],
   };
 }
 
 /** DEMO: the golden library with the paired list `?radio=` asks for. */
 function demoLibrary(kind: string | null): LibrarySnapshot {
   const library = goldenLibrary();
-  const office = { addr: "00:1B:66:0A:11:02", presetId: 0, connected: false, name: "Office Speaker", codecs: 0b1010 };
+  const office = { addr: "02:00:00:00:01:02", presetId: 0, connected: false, name: "Office Speaker", codecs: 0b1010 };
   if (kind === "empty") return { ...library, devices: [] };
-  if (kind === "full") return { ...library, devices: [...library.devices, office, ...Array.from({ length: 6 }, (_, i) => ({ ...office, addr: `00:1B:66:0A:11:1${i}`, name: `Spare ${i + 1}` }))] };
+  if (kind === "full") return { ...library, devices: [...library.devices, office, ...Array.from({ length: 6 }, (_, i) => ({ ...office, addr: `02:00:00:00:02:0${i}`, name: `Spare ${i + 1}` }))] };
   return { ...library, devices: [...library.devices, office] };
 }
 
 /** DEMO: what `?fake=1` finds when it searches. The last one refuses to pair. */
 const DEMO_SCAN = [
-  { addr: "38:18:4C:00:00:01", bars: 4, alreadyPaired: false, name: "WH-1000XM4" },
-  { addr: "00:1B:66:0A:11:02", bars: 3, alreadyPaired: true, name: "Office Speaker" },
-  { addr: "A4:77:58:00:00:03", bars: 1, alreadyPaired: false, name: "Kitchen Radio" },
+  { addr: "02:00:00:00:01:01", bars: 4, alreadyPaired: false, name: "WH-1000XM4" },
+  { addr: "02:00:00:00:01:02", bars: 3, alreadyPaired: true, name: "Office Speaker" },
+  { addr: "02:00:00:00:01:03", bars: 1, alreadyPaired: false, name: "Kitchen Radio" },
 ];
-const DEMO_RADIO_SCRIPT = { foundEveryMs: 900, scanMs: 10_000, stepMs: 1200, fail: { "A4:77:58:00:00:03": 2 as const } };
+const DEMO_RADIO_SCRIPT = { foundEveryMs: 900, scanMs: 10_000, stepMs: 1200, fail: { "02:00:00:00:01:03": 2 as const } };
 
 /**
  * The real Home app (design of record: UMA DESIGN on pico-link-jyhk.8, mock

@@ -129,7 +129,7 @@ static bool model_write_device_settings(const uint8_t addr[6], uint8_t field_mas
 
 static void test_field_mask_preset_id_does_not_clobber_codec_settings(void) {
     memset(s_device_slots, 0, sizeof(s_device_slots));
-    uint8_t addr[6] = {0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2};
+    uint8_t addr[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xFE};
     s_device_slots[0] = (model_device_slot_t){.occupied = true, .codec_id = 7, .ldac_quality = 3, .preset_id = 0};
     memcpy(s_device_slots[0].addr, addr, 6);
 
@@ -147,7 +147,7 @@ static void test_field_mask_preset_id_does_not_clobber_codec_settings(void) {
 
 static void test_field_mask_ldac_quality_does_not_clobber_preset_id(void) {
     memset(s_device_slots, 0, sizeof(s_device_slots));
-    uint8_t addr[6] = {0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2};
+    uint8_t addr[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xFE};
     s_device_slots[0] = (model_device_slot_t){.occupied = true, .codec_id = 0, .ldac_quality = 1, .preset_id = 9};
     memcpy(s_device_slots[0].addr, addr, 6);
 
@@ -257,7 +257,7 @@ static void test_delete_preset_does_not_touch_device_record(void) {
     s_next_preset_id = 1;
 
     uint16_t id = model_save_preset(0);
-    uint8_t addr[6] = {0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2};
+    uint8_t addr[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xFE};
     s_device_slots[0] = (model_device_slot_t){.occupied = true, .preset_id = id};
     memcpy(s_device_slots[0].addr, addr, 6);
 
@@ -290,7 +290,7 @@ static void test_forget_device_leaves_preset_store_untouched(void) {
     s_next_preset_id = 1;
 
     uint16_t id = model_save_preset(0);
-    uint8_t addr[6] = {0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2};
+    uint8_t addr[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0xFE};
     s_device_slots[0] = (model_device_slot_t){.occupied = true, .preset_id = id};
     memcpy(s_device_slots[0].addr, addr, 6);
 

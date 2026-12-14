@@ -606,10 +606,10 @@ mod tests {
     #[test]
     fn device_page_rows_address_row_renders_colon_separated_hex() {
         let model = BtModel::default();
-        let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
+        let addr = [0x02, 0x00, 0x00, 0x00, 0x00, 0xFE];
         let rows = device_page_rows(&model, &PresetStore::new(), addr);
         let address_row = rows.iter().find(|r| r.label == "Address").expect("Address row must exist");
-        assert_eq!(address_row.value(), Some("94:DB:56:54:7C:F2"));
+        assert_eq!(address_row.value(), Some("02:00:00:00:00:FE"));
     }
 
     #[test]
