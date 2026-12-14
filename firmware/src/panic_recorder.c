@@ -65,6 +65,7 @@
 #include <stdio.h>
 
 #include "hardware/structs/watchdog.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico.h"
 #include "pico/bootrom.h"
@@ -94,15 +95,27 @@
 // (a handful of scratch writes plus a capped byte copy) always finishes
 // first in the non-recursive case.
 #define PL_PANIC_WATCHDOG_TIMEOUT_MS 500u
-// Reboot delay for the *deliberate* watchdog_reboot() call in step 4 --
-// short, just enough to let the write actually land before reset.
-#define PL_PANIC_REBOOT_DELAY_MS 10u
 
 // --- Tier 2: best-effort -- uninitialized RAM, may be clobbered by bootrom
 // code if the BOOTSEL fallback path is ever taken. Never relied on for
 // recovery; only for the message text on the next normal boot.
 #define PL_PANIC_MSG_CAP 220u
 static char __uninitialized_ram(s_panic_msg)[PL_PANIC_MSG_CAP];
+
+// The end of every funnel below: radio off, then reset at once (delay 0). The
+// kill sits right before the reset, with interrupts off, so the cyw43 driver
+// never runs against an unpowered chip and panics a second time -- which the
+// retry counter would turn into BOOTSEL. Interrupts off covers this core; for
+// a core 1 crash, core 0 only has the instant before the reset. Register writes
+// only.
+static void __attribute__((noreturn)) pl_panic_kill_radio_and_reboot(void) {
+    (void)save_and_disable_interrupts();
+    pl_bt_transport_radio_kill();
+    watchdog_reboot(0, 0, 0);
+    while (true) {
+        tight_loop_contents();
+    }
+}
 
 // --- Recording (step 3) -- no allocation, no locks, no interrupts. ---
 
@@ -130,9 +143,6 @@ pl_panic_arm_record_and_reboot(uint32_t magic, uint32_t address, uint32_t diag, 
     // PL_PANIC_WATCHDOG_TIMEOUT_MS regardless of what happens below --
     // including if the code below itself panics, hangs, or faults.
     watchdog_enable(PL_PANIC_WATCHDOG_TIMEOUT_MS, /*pause_on_debug=*/false);
-    // Drop the radio now, so the peer's supervision timer starts at the moment
-    // of the crash (register writes only -- cannot hang or fault).
-    pl_bt_transport_radio_kill();
 
     // Step 2 -- the panic-in-progress flag IS the retry counter: it is read
     // before anything else is touched, and a non-zero value means a
@@ -148,6 +158,9 @@ pl_panic_arm_record_and_reboot(uint32_t magic, uint32_t address, uint32_t diag, 
         // file has touched; the watchdog armed above is a moot backstop
         // here (reset_usb_boot should not itself hang) but arming it first
         // cost nothing and stays correct if it somehow did.
+        // Radio off too (see pl_panic_kill_radio_and_reboot).
+        (void)save_and_disable_interrupts();
+        pl_bt_transport_radio_kill();
         reset_usb_boot(0, 0);
         while (true) {
             tight_loop_contents();
@@ -168,16 +181,9 @@ pl_panic_arm_record_and_reboot(uint32_t magic, uint32_t address, uint32_t diag, 
     // Step 4 -- reboot. pc=0 means "normal boot", i.e. the regular flash
     // boot path back into our own firmware (see watchdog_reboot()'s doc
     // comment) -- NOT BOOTSEL -- so pl_panic_report_and_clear() gets to run
-    // on the way back up and the record actually gets reported.
-    watchdog_reboot(0, 0, PL_PANIC_REBOOT_DELAY_MS);
-    while (true) {
-        // watchdog_reboot() re-arms the watchdog with the delay above;
-        // spin here rather than returning until it fires. The watchdog
-        // armed in step 1 is still ticking underneath as a backstop if
-        // this loop is somehow reached without watchdog_reboot() having
-        // taken effect.
-        tight_loop_contents();
-    }
+    // on the way back up and the record actually gets reported. The watchdog
+    // armed in step 1 is still the backstop.
+    pl_panic_kill_radio_and_reboot();
 }
 
 void pl_panic_record_rust(const uint8_t *msg, uintptr_t len) {
@@ -195,27 +201,19 @@ void pl_panic_record_rust(const uint8_t *msg, uintptr_t len) {
 // separate, narrower entry point: scratch[0..2] only, plain
 // watchdog_reboot(0, 0, ...) (pc=0 -> regular flash boot, not BOOTSEL).
 void __attribute__((noreturn)) pl_panic_record_watchdog_stale(uint32_t subsys, uint32_t stale_ms) {
-    pl_bt_transport_radio_kill();
     watchdog_hw->scratch[0] = PL_PANIC_MAGIC_WDT;
     watchdog_hw->scratch[1] = subsys;
     watchdog_hw->scratch[2] = stale_ms;
     // scratch[3] deliberately untouched.
-    watchdog_reboot(0, 0, PL_PANIC_REBOOT_DELAY_MS);
-    while (true) {
-        tight_loop_contents();
-    }
+    pl_panic_kill_radio_and_reboot();
 }
 
 void __attribute__((noreturn)) pl_panic_record_bt_wedge(uint32_t blocked_ms, const char *msg, uintptr_t len) {
-    pl_bt_transport_radio_kill();
     pl_panic_record_message((const uint8_t *)msg, len);
     watchdog_hw->scratch[0] = PL_PANIC_MAGIC_BT_WEDGE;
     watchdog_hw->scratch[1] = 0;
     watchdog_hw->scratch[2] = blocked_ms;
-    watchdog_reboot(0, 0, PL_PANIC_REBOOT_DELAY_MS);
-    while (true) {
-        tight_loop_contents();
-    }
+    pl_panic_kill_radio_and_reboot();
 }
 
 // --- Multicore flash-lockout END-handshake timeout (bead pico-link-nli.2)

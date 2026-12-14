@@ -29,6 +29,8 @@
 #include "media_keys.h"
 #include "pl_prio.h"
 #include "board.h"
+#include "bt_transport.h"
+#include "reboot.h"
 #if PL_BOOTSEL_SAMPLER
 #include "bootsel_button.h"
 #endif
@@ -38,8 +40,6 @@
 #if PL_BOARD_HAS_VOICE
 #include "hfp_loopback.h"
 #include "voice.h"
-#include "bt_transport.h"
-#include "reboot.h"
 #endif
 #ifdef PL_PSRAM_TEST
 #include "psram_test.h"

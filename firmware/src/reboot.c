@@ -61,8 +61,8 @@ static void request(pl_reboot_target_t target, uint32_t mask) {
         s_requested = true;
     }
     restore_interrupts(irq);
-    if (first) {
-        (void)add_alarm_in_ms(PL_REBOOT_FALLBACK_MS, reboot_fallback, NULL, true);
+    if (first && add_alarm_in_ms(PL_REBOOT_FALLBACK_MS, reboot_fallback, NULL, true) < 0) {
+        reboot_now(); // no fallback for a stuck superloop: reset without the disconnect
     }
 }
 

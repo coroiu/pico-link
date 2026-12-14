@@ -377,9 +377,9 @@ def main():
             if i < len(lines) - 1 and args.delay > 0:
                 time.sleep(args.delay)
     finally:
-        # After --bootsel the board drops off the bus almost immediately
-        # (reset_usb_boot() is noreturn) -- release/dispose below can throw
-        # once the device is already gone, which is expected, not an error.
+        # After --bootsel the board drops off the bus up to ~0.6 s later (it
+        # disconnects Bluetooth first), usually after this has run; if it is
+        # already gone, release/dispose below can throw, which is expected.
         try:
             usb.util.release_interface(dev, iface_num)
         except Exception:
