@@ -3,17 +3,16 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use embedded_graphics::pixelcolor::raw::{RawData, RawU16};
+use embedded_graphics::pixelcolor::Rgb565;
 
 use crate::input::NavIntent;
 
 use super::{App, ConnectedCodec, DeviceAddr, Event, LinkState, PairedDevice, StoreStatus};
 
-/// Home(1) -> Devices(2): reaching the Devices screen takes two
-/// `Select`s -- centre toggles Home to its menu face (Bluetooth
-/// pre-selected), centre again activates that row.
+/// Home(1) -> Devices(2): one `Select` (A / centre) on the status face.
 pub(in crate::app) fn open_devices(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
 }
 
 /// Home(1) -> Devices(2) -> Wizard(3) -- see `open_devices` above; one
@@ -44,15 +43,22 @@ pub(in crate::app) fn ready_presets(app: &mut App) {
     app.handle_event(Event::PresetStoreLoaded { count: 0, status: StoreStatus::FirstBoot, next_id: 1 });
 }
 
+/// Draws the confirmation on top and lets its dwell pass, so A is armed.
+pub(in crate::app) fn show_confirm(app: &mut App) {
+    app.render();
+    let dwell = u64::try_from(crate::render::confirm::ARM_DWELL.as_micros()).expect("a short dwell");
+    app.tick(app.now_us + dwell);
+}
+
 /// Home(1) -> Effects list(2): `MENU_ROW_EFFECTS` (`render::home`) is index
-/// 1, one `Down` past the menu face's default Bluetooth selection -- see
-/// [`open_devices`]'s doc comment for the first `Select`. Also readies the
+/// 1, one `Down` past the menu face's default Bluetooth selection; Y opens
+/// the menu face. Also readies the
 /// preset store (see [`ready_presets`]) -- every caller of this helper goes
 /// on to either read the effects list or create/import a preset, both of
 /// which need it.
 pub(in crate::app) fn open_effects_list(app: &mut App) {
     ready_presets(app);
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
+    app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face (Bluetooth selected)
     app.handle_input(vec![NavIntent::Down]); // move selection onto the Effects row
     app.handle_input(vec![NavIntent::Select]); // Effects row -> pushes the effects list
 }
@@ -73,13 +79,13 @@ pub(in crate::app) fn open_new_effect_editor(app: &mut App) {
 /// only by [`Event::PairedDeviceUpserted`]/[`Event::PairedDeviceForgotten`].
 /// Shorthand for building one such event in these tests.
 pub(in crate::app) fn upsert(addr: [u8; 6], name: &str, mru_seq: u32) -> Event {
-    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality: 0, preset_id: 0 })
+    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true })
 }
 
 /// Like [`upsert`] but with a real `ldac_quality`, for tests of the
 /// `QUALITY` row/picker's stored-echo behaviour.
 pub(in crate::app) fn upsert_with_quality(addr: [u8; 6], name: &str, mru_seq: u32, ldac_quality: u8) -> Event {
-    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, ldac_quality, preset_id: 0 })
+    Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from(name), mru_seq, codec_id: 0, codecs: 0, ldac_quality, preset_id: 0, bonded: true })
 }
 
 pub(in crate::app) const DGX_ADDR: DeviceAddr = [9, 8, 7, 6, 5, 4];
@@ -92,7 +98,8 @@ pub(in crate::app) fn connect_link(app: &mut App) {
     app.handle_event(Event::CodecChanged(ConnectedCodec {
         addr: DGX_ADDR,
         word: String::from("LDAC"),
-        nominal_bitrate_bps: 909_000,
+        nominal_bitrate_bps: 990_000,
+        sample_rate_hz: 48_000,
     }));
 }
 
@@ -117,26 +124,17 @@ pub(in crate::app) fn assert_no_commands_queued(app: &mut App) {
     assert!(drained.is_empty(), "navigating to Home must not queue any command, got {drained:?}");
 }
 
-/// Renders Home (must be at depth 1, status face) and checks the hero
-/// paints the connected codec word in `TEXT_PRIMARY` (nominal, non-
-/// fallback connection -- see `render::hero`'s own
-/// `nominal_codec_renders_the_hero_word_in_text_primary` for the same
-/// pixel-presence technique) and paints no `STATUS_ERROR` ink anywhere
-/// -- `STATUS_ERROR` is exactly what `CodecStatus::NoLink` uses for the
-/// "NO LINK" word (`render/hero.rs`'s `no_link_renders_the_hero_word_
-/// in_status_error`), so its presence would mean Home rendered
-/// disconnected even though the model says otherwise.
+/// Renders Home (must be at depth 1, status face) and checks the label row
+/// carries accent ink: the codec word of a nominal connection. The no-link
+/// label is neutral ink.
 pub(in crate::app) fn assert_home_hero_renders_connected(app: &mut App) {
-    use crate::render::theme::palette;
-
     assert_eq!(app.navigator_depth(), 1, "hero only renders on Home's status face at the root");
+    app.render();
+    let accent = crate::render::text::blend565(0, app.backdrop().accent(), u8::MAX);
     let fb = app.render();
+    let in_label_row = |p: embedded_graphics::Pixel<Rgb565>| (38..56).contains(&p.0.y) && p.0.x < 180;
     assert!(
-        fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY),
-        "a nominal connected codec word should paint TEXT_PRIMARY ink somewhere"
-    );
-    assert!(
-        !fb.pixels().any(|p| p.1 == palette::STATUS_ERROR),
-        "STATUS_ERROR ink anywhere means Home rendered NO LINK despite a connected model"
+        fb.pixels().any(|p| in_label_row(p) && RawU16::from(p.1).into_inner() == accent),
+        "a connected codec word should paint accent ink on the label row"
     );
 }

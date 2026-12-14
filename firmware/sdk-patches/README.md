@@ -205,6 +205,160 @@ is unchanged, this is measurement only.**
 
 Beads: pico-link-9ziq (F2), rides with pico-link-0gtk.
 
+## 07. ISO-IN (mic) re-arm in TRUE ISR context
+
+`audio_device.c`, `audiod_xfer_isr()`. Patch 04 moved only the **ISO-OUT**
+re-arm into ISR context. The mic's **ISO IN** endpoint (`EP 0x86`, bead
+pico-link-1q4u.5) was still re-armed from `audiod_tx_done_cb()` via
+`audiod_xfer_cb()`, i.e. from `tud_task()` -- on this firmware from inside
+`pl_usb_pump_worker_irq`'s 1 ms timer-pended 0xC0 IRQ, at a phase against the
+USB bus set by our own timer. Patch 04's doc above describes the identical
+mechanism for OUT.
+
+**This one is a behaviour fix with a measured cause, not an experiment.** The
+measurement (bead pico-link-1q4u.11, custom board, n=20+20+10 fresh 6 s
+captures):
+
+  * Device side, sampled in true SOF ISR context: runs of consecutive SOFs
+    with `EP 0x86`'s `USB_BUF_CTRL_AVAIL` **clear** -- the endpoint unarmed at
+    the instant the host is entitled to send an IN token.
+  * Host side, from `IOUSBHostFamily` at default log level (no sudo):
+    `AppleUSBIORequest::complete: ... endpoint 0x86: status 0xe00002ed`
+    (`kIOReturnNotResponding`, a bus transaction error), then
+    `AppleUSBXHCIPipe::abortGated` and an engine reset.
+  * Per-trial those two counts matched **exactly in 17/20 trials and off by
+    one in 3/20**. Zero unarmed SOFs in every one of 23 clean trials. Every
+    trial with a transaction error was audibly damaged; every trial without
+    one was a perfect 96000 samples with zero discontinuities.
+  * Read from the shipping `AppleUSBAudio` binary (720.24): `processRead`
+    resets the engine for any completion status outside {success, underrun
+    `0xe00002e7`, overrun `0xe00002e8`, aborted `0xe00002eb`} -- so
+    `NotResponding` resets and there is no device-side way to make the host
+    tolerate it. The endpoint must simply be armed.
+
+The patch adds an `ep_in` branch to `audiod_xfer_isr()` that replicates
+**only** the branch of `audiod_tx_done_cb()` this project's config actually
+compiles: `!CFG_TUD_AUDIO_ENABLE_ENCODING`,
+`!CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL`, `USE_LINEAR_BUFFER_TX == 1` (always 1 on
+RP2040/RP2350 -- `audio_device.c:100`). Any other configuration is `#if`'d out
+and defers to the unchanged task-context path. Gated by `PL_USB_MIC_XFER_ISR`
+(`firmware/src/tusb_config.h`, default 1; `-DPL_USB_MIC_XFER_ISR=OFF` for the
+A/B control), **separately** from `PL_USB_ISO_XFER_ISR` so the IN half can be
+reverted without also reverting the proven, unrelated OUT fix.
+
+Two deliberate differences from the OUT branch:
+
+  * **On `usbd_edpt_xfer()` failure it returns `false`, not `true`.** Returning
+    `true` would leave the endpoint permanently unarmed -- a dead stream.
+    Returning `false` hands the completion to the unchanged `audiod_xfer_cb()`
+    path, which calls the pre-load callback a second time and so costs exactly
+    one frame of app data. One 16-sample glitch beats a dead stream. Counted
+    in `pl_usb_mic_arm_fail` (`usb_pump`-style extern, defined in
+    `firmware/src/usb_mic.c`, printed as `af=` in `MIC STATUS`).
+  * **It counts its own loads** into `pl_usb_mic_isr_loads` (`il=` in
+    `MIC STATUS`), so "the re-arm actually moved into the ISR" is a reading
+    and not an assumption. `il` reading 0 while `frames` climbs means this
+    patch is absent or the flag is off -- exactly the silent-revert case the
+    CMake `FATAL_ERROR` guard also covers.
+
+Firmware-side consequence, handled in `firmware/src/usb_mic.c`: the mic ring's
+**consumer** now runs in `USBCTRL_IRQ`, which preempts `tud_task()`. So
+`pl_usb_mic_set_alt()` (task context) must not write the ring's tail -- it
+sets `s_flush_req` and the ISR consumer performs the flush before its next
+pull. The ring stays strictly single-producer/single-consumer. Producer side
+is unchanged and safe: `pl_usb_mic_write`/`pl_usb_mic_tick` run at 0xC0 or in
+thread context and cannot preempt the 0x80 USB ISR, while the ISR consumer
+only ever reads up to the producer's last released `head`.
+
+Beads: pico-link-1q4u.11. Design note:
+`.planning/design/2026-12-07-mic-iso-in-isr-arm.md`.
+
+## 08. EP0 OUT data stage as ONE multi-packet DCD transfer (opt-in, default OFF)
+
+`usbd_control.c`. Stock TinyUSB arms the EP0 OUT data stage one 64 B packet at
+a time into `_ctrl_epbuf` and re-arms from `tud_task()` after each packet
+(`data_stage_xact` / `usbd_control_xfer_cb`), so EP0 is unarmed (the host gets
+NAKs) for a worker round trip per packet. Measured on the custom board
+(bead pico-link-yw8j.2, art over iface 7): ~33 worker runs per ~2 KB chunk,
+~4.0 ms SETUP->ACK per chunk, ~380 KB/s.
+
+The RP2040/RP2350 DCD already continues a multi-packet transfer **inside the
+USB ISR** (`hw_endpoint_xfer_continue` copies each 64 B and arms the next) and
+completes **once** with the total length. The patch adds
+`tud_control_xfer_out_direct(rhport, request, buffer, len)`, which arms the
+whole data stage (`wLength` bytes) as one `usbd_edpt_xfer` straight into the
+caller's buffer. In `usbd_control_xfer_cb` a direct completion skips the
+`_ctrl_epbuf` memcpy and is treated as the end of the data stage
+unconditionally.
+
+Design deviation worth knowing: the completion test is NOT
+"total==wLength or xferred%64 != 0". A host that ends early on a multiple of
+64 (e.g. 1024 of 2040 bytes then a ZLP) completes with xferred=1024, which
+that rule would treat as "more data" and re-arm, never reaching the status
+stage. The DCD completes only at remaining==0 or on a short packet/ZLP, so a
+direct completion is always the end of the data stage.
+
+Opt-in per transfer; everything else on EP0 (enumeration, audio SET_CUR, CDC,
+iface 6 web page, BOOTSEL on iface 4, restore chunks) takes the stock path.
+Falls back to stock unless OUT, `wLength > 0` and `len >= wLength`.
+
+Gated by `PL_USB_EP0_OUT_DIRECT` (`firmware/src/tusb_config.h`; CMake option of
+the same name, **default OFF**). OFF compiles `usbd_control.c` to the stock
+code token for token: the release image is byte-identical to a build without
+this patch. CMake checks the patch is applied only when the knob is ON.
+Counters (ON only): `pl_ep0_direct_counts(arms, done, fallbacks)`.
+
+Aborts: a SETUP mid data stage runs `reset_ep0()` in the DCD (aborts the EP0
+OUT buffer, `active=false`), the next request overwrites `_ctrl_xfer`
+(`direct` is cleared by every stock setup path); a bus reset runs
+`usbd_control_reset()` (`tu_varclr`) which clears it too. The partly written
+buffer is never reported complete. A stale EP0-OUT buffer-status bit after the
+abort is absorbed by patch 02 (`pl_ep_inactive_xfer_count`), which must read 0
+in the hardware proof.
+
+Beads: pico-link-yw8j.3 (design: pico-link-yw8j, Ada).
+
+## 09-tinyusb-rp2040-ep0-no-endpoint-control.patch
+
+`rp2040_usb.c`, `_hw_endpoint_xfer_sync()`. **Endpoint 0 has no endpoint
+control register.** `dcd_rp2040.c`'s `hw_endpoint_init()` leaves
+`ep->endpoint_control == NULL` for endpoint 0 (the EP0 buffer offsets are
+fixed in dpram), so the stock double-buffer test
+
+```c
+if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {
+```
+
+dereferences NULL. On RP2350 that reads the bootrom at `0x00000000`, measured
+on the custom board to be `0xF0000000` -- bit 30 (`EP_CTRL_DOUBLE_BUFFERED`)
+reads back SET. The double-buffer branch is therefore ALWAYS taken for EP0:
+`sync_ep_buffer(ep, 1)` reads the unused high half of the EP0 buffer control
+register, sees 0 bytes, treats that as a short packet and sets
+`ep->remaining_len = 0`.
+
+For stock EP0 traffic this is invisible -- `usbd_control.c` arms one packet per
+data-stage transaction, so `remaining_len` is already 0 and the bogus buffer-1
+sync copies 0 bytes. But it ends a MULTI-PACKET EP0 OUT transfer (patch 08)
+after its FIRST 64 B packet. The stack then arms the status-stage ZLP while the
+host is still sending data packets, and the control transfer deadlocks until
+the host times out. Measured on hardware (bead pico-link-yw8j.5) as
+`ch setup=2 arm_ok=2 data=2 ack=0`, with EP0 OUT left `FULL|len=64` and EP0 IN
+left armed with a ZLP. This is why patch 08 passed a read-only code review and
+still failed on silicon: the bug is one level below it, in the DCD.
+
+The patch adds a `ep->endpoint_control != NULL` guard. Gated by
+`PL_USB_EP0_OUT_DIRECT` (same knob as patch 08) so OFF builds stay
+byte-identical; CMake checks it is applied when the knob is ON.
+
+Not patched, deliberately: `hw_endpoint_start_next_buffer()` reads AND writes
+`*ep->endpoint_control` for EP0 too. The read value is discarded on the
+single-buffered path and the write to address 0 is swallowed by the ROM, so
+that NULL access is harmless today and has been exercised by every control
+transfer this firmware has ever done. Left alone rather than changing a proven
+path.
+
+Beads: pico-link-yw8j.5 (fixes pico-link-yw8j.3 on hardware).
+
 ## Deliberately NOT patched: dcd_rp2040.c:333 `panic("Unhandled IRQ")`
 
 Assessed 2026-08-30 and left FATAL on purpose. `if (status ^ handled) panic(...)`
@@ -223,3 +377,27 @@ continuing is genuinely recoverable. Here it is not.
 If this ever fires, the right change is a BREADCRUMB -- record `status ^ handled`
 to the watchdog scratch registers before dying -- not a counter. Do not silence
 it.
+
+## 10-btstack-hfp-ag-run-reentrancy.patch
+
+`lib/btstack/src/classic/hfp_ag.c`, `hfp_ag_run_for_context()`. Measured on the
+Pimoroni board with a Sony WH-1000XM4 (bead pico-link-f8f8): the AG answered ONE
+`AT+BAC=1,2` with FIVE `OK`s. The function sends the response (`hfp_ag_send_ok`
+-> `rfcomm_send`) and only afterwards clears `hfp_connection->command` and
+advances `->state`; the send re-enters `hfp_ag_run_for_context()` synchronously
+(a tap on BTstack's own HFP log showed `state` still W4_NOTIFY_ON_CODECS and
+`command` still BAC on all five sends), and each nested call sends another OK.
+
+The XM4 treats every OK as the reply to its next queued command, so it raced
+ahead through `CIND=?`, `CIND?`, `CMER`, `NREC`, `CLIP`, `XAPL`, `VGS` while the
+AG, whose single `command` slot was overwritten by each, never sent the
+indicator lists. The AG stuck in W4_RETRIEVE_INDICATORS, the SLC never came up,
+`pl_hfp_audio_available()` stayed false and the device showed no voice/mic
+support. (The XM3 tolerates the extra OKs.)
+
+The patch skips a nested call for the same connection. The outer call has just
+sent, so it clears `command` and re-requests RFCOMM can-send-now itself and the
+next step runs from the event loop. Enforced by CMake (marker
+`pl_hfp_ag_run_active`).
+
+Bead: pico-link-f8f8.

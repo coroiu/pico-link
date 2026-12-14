@@ -52,7 +52,8 @@ typedef enum {
     PL_LOOP_PHASE_UI_TICK,
     // pl_ui_render.
     PL_LOOP_PHASE_UI_RENDER,
-    // st7789_blit_framebuffer -- the pico-link-3uq blit-split candidate.
+    // The whole panel transfer (16-bit and composed 18-bit rows) -- the
+    // pico-link-3uq blit-split candidate.
     PL_LOOP_PHASE_BLIT,
     // pl_bt_poll_commands (PL_DIAG_SKIP_BT off only).
     PL_LOOP_PHASE_BT_POLL_CMDS,

@@ -40,25 +40,26 @@ export function MiniLiveStrip({ text, snapshotRef, ballistics, clock, onClickHom
     return () => cancelAnimationFrame(raf);
   }, [snapshotRef, ballistics, clock]);
 
-  const codec = text.linkConnected ? text.codecWord || "–" : "NO LINK";
-  const kbps = text.linkConnected && text.kbpsIsLive ? `${text.kbps}` : "";
+  const voiceCodec = text.linkConnected && text.voice?.state === "on" ? text.voice.codec : null;
+  const codec = !text.linkConnected ? "NO LINK" : (voiceCodec ?? (text.codecWord || "–"));
+  const kbps = text.linkConnected && !voiceCodec && text.kbpsIsLive ? `${text.kbps}` : "";
 
   return (
     <button
       type="button"
       onClick={onClickHome}
       title="Live from the dongle. Click for Home."
-      className="flex items-center gap-2 rounded-md border border-border px-2 py-1 text-xs font-bold"
+      className="field-chip field-mini gap-2 py-1 font-semibold"
       data-testid="mini-live-strip"
     >
-      <b className={text.linkConnected ? "" : "text-destructive"}>{codec}</b>
-      <span className="tabular-nums text-muted-foreground">{kbps}</span>
+      <b className={text.linkConnected ? "" : "field-c-err"}>{codec}</b>
+      <span className="field-mini-kbps tabular-nums">{kbps}</span>
       <div className="flex h-3.5 w-8 flex-col justify-center gap-0.5">
-        <div className="h-1 w-full overflow-hidden rounded-sm bg-border">
-          <div ref={barLRef} className="h-full bg-accent" style={{ width: 0 }} />
+        <div className="h-1 w-full overflow-hidden rounded-sm field-mini-track">
+          <div ref={barLRef} className="field-mini-bar h-full" style={{ width: 0 }} />
         </div>
-        <div className="h-1 w-full overflow-hidden rounded-sm bg-border">
-          <div ref={barRRef} className="h-full bg-accent" style={{ width: 0 }} />
+        <div className="h-1 w-full overflow-hidden rounded-sm field-mini-track">
+          <div ref={barRRef} className="field-mini-bar h-full" style={{ width: 0 }} />
         </div>
       </div>
     </button>

@@ -104,9 +104,9 @@ void pl_persist_init(void);
 // PL_PERSIST_STATUS_RECORD_CORRUPT means the marker was fine but the device
 // record's CRC16 failed (that ONE record is dropped, not the whole store);
 // PL_PERSIST_STATUS_VERSION_MISMATCH means the marker's schema version byte
-// doesn't match this firmware's (our own records are dropped, but BTstack's
-// link-key tags are UNTOUCHED -- separate tag namespace, nothing here ever
-// deletes a BT* tag); PL_PERSIST_STATUS_LOADED means a valid device record
+// doesn't match this firmware's (nothing is deleted; our device/preset
+// records are neither loaded nor written until a firmware that knows that
+// schema runs); PL_PERSIST_STATUS_LOADED means a valid device record
 // was found. Surfaced to the UI (via bt.c's PlEventTag::StoreLoaded) so a
 // reset store never renders identically to a healthy one that just has no
 // device yet.
@@ -155,7 +155,7 @@ uint8_t pl_persist_boot_device_count(void);
 // pico-link-ryw.6, same reasoning: 0 or an id the preset store no longer
 // holds both mean Off, resolved by `core`, never by this module (design
 // `.planning/design/2026-09-25-dsp-effects-stage.md` sec 2.3).
-void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id);
+void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_name[32], uint8_t *out_name_len, uint32_t *out_mru_seq, uint8_t *out_ldac_quality, uint16_t *out_preset_id, bool *out_ldac_seen);
 
 // Stages `addr` (and, optionally, `name`/`name_len`) to be persisted as the
 // last-used device -- called from bt.c's PL_COMMAND_TAG_PERSIST_DEVICE
@@ -289,7 +289,22 @@ void pl_persist_execute_pending_device_settings_write(void);
 // -- callers (main.c) treat false as "use core's own default", same
 // fallback shape as core's `DisplaySettings::from_wire`'s per-field
 // fallback for an invalid mode/timeout byte.
-bool pl_persist_boot_display_settings(uint8_t *mode, uint16_t *timeout_s);
+//
+// Bead pico-link-sube.9: also returns the PL:S:9 screensaver extras
+// (saver_bright, saver_connected, saver_speed). Bead sube.17: `mode` is the saver
+// type while DISCONNECTED and `saver_connected` the type while connected (core's
+// ScreensaverMode wire, 1..3). An absent PL:S:9 (every pre-Aurora board) and
+// v1/v2 records (which stored a scope) are migrated from (mode, scope) here:
+// absent = both types follow `mode`; see pl_persist_migrate_scope. Neither field is range-checked here: core's
+// from_wire is lenient per field.
+bool pl_persist_boot_display_settings(
+    uint8_t *mode, uint16_t *timeout_s, uint8_t *saver_bright, uint8_t *saver_connected, uint8_t *saver_speed
+);
+
+// Migrates an old (type, scope) pair to (disconnected, connected) types; scope
+// 0 Always, 1 Disconnected only, 2 Connected only. Only Aurora was scoped; out
+// of scope it becomes Dim. Pure; exposed for the host test.
+void pl_persist_migrate_scope(uint8_t mode, uint8_t scope, uint8_t *disconnected, uint8_t *connected);
 
 // Stages a display-settings write -- called from bt.c's
 // PL_COMMAND_TAG_SET_DISPLAY_SETTINGS handler (thread context, the
@@ -297,7 +312,12 @@ bool pl_persist_boot_display_settings(uint8_t *mode, uint16_t *timeout_s);
 // pl_persist_request_device_settings above; a SEPARATE staging slot from both
 // the pairing-write slot and the per-device-settings slot (design point 11
 // D9/D11: this is a global, not per-device, record).
-void pl_persist_request_display_settings(uint8_t mode, uint16_t timeout_s);
+//
+// Bead pico-link-sube.9: the extras go to PL:S:9 in the same write, and only
+// when the pair differs from what is stored.
+void pl_persist_request_display_settings(
+    uint8_t mode, uint16_t timeout_s, uint8_t saver_bright, uint8_t saver_connected, uint8_t saver_speed
+);
 
 // Performs the actual flash write for whatever display-settings save is
 // currently staged by pl_persist_request_display_settings -- same calling
@@ -373,6 +393,31 @@ void pl_persist_request_abr_floor(uint8_t floor);
 // pl_persist_execute_pending_cushion_policy_write above.
 void pl_persist_execute_pending_abr_floor_write(void);
 
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings group as one
+// packed byte (pico_link_core::NowPlayingSettings::to_wire), plus PL:S:6,
+// the view brightness percent, PL:S:7, the level meter flag, and PL:S:8, the
+// status bar flag (0 = never written, for all three) -- same
+// contract as pl_persist_boot_abr_floor / _request_ / _execute_pending_
+// above. Returns false (leaving *packed untouched) if never written or
+// invalid; main.c then leaves core on its defaults. The write is
+// user-initiated and deliberately NOT gated on streaming: it may stall audio
+// briefly and that is accepted, never deferred.
+bool pl_persist_boot_np_settings(uint8_t *packed, uint8_t *view_percent, uint8_t *level_meter, uint8_t *status_bar);
+void pl_persist_request_np_settings(uint8_t packed, uint8_t view_percent, uint8_t level_meter, uint8_t status_bar);
+void pl_persist_execute_pending_np_settings_write(void);
+
+// Bead pico-link-3eic: same three-call shape for PL:S:5, the global screen
+// brightness percent. C never interprets the byte.
+bool pl_persist_boot_brightness(uint8_t *percent);
+void pl_persist_request_brightness(uint8_t percent);
+void pl_persist_execute_pending_brightness_write(void);
+
+// Bead pico-link-0o7o: same three-call shape for PL:S:10, the "Audio
+// warnings" flag (1 = On). No record means Off.
+bool pl_persist_boot_audio_warnings(uint8_t *on);
+void pl_persist_request_audio_warnings(uint8_t on);
+void pl_persist_execute_pending_audio_warnings_write(void);
+
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
 // (ORDERING) for the full rationale and the one carve-out
@@ -404,7 +449,10 @@ void pl_persist_execute_pending_abr_floor_write(void);
 // PlEventTag::PairedDeviceUpserted; on STORE_FULL, pushes
 // PlEventTag::PairedStoreFull -- see pl_persist_do_write's doc comment in
 // persist.c.
-pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6]);
+//
+// `ldac_negotiated` sets the record's persisted seen-LDAC bit; false leaves
+// the bit as it was.
+pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6], bool ldac_negotiated);
 
 // Forgets a remembered device (bead pico-link-4vb.6 / T1, design section 6's
 // "Forget" bullet): deletes its PL:D:<slot> tag AND its BTstack link key
@@ -458,6 +506,13 @@ bool pl_persist_forget_device(const uint8_t addr[6]);
 // stored" path, and inventing one would let a pin consume one of
 // PL_PERSIST_DEVICE_SLOTS slots without pairing.
 //
+// NAMED EXCEPTION (bead pico-link-vu67.7, design 2026-12-06-device-state-
+// export-import.md sec 5.2): Command::ImportDevice (a backup restore) is the
+// ONE deliberate path that creates a PL:D slot without pairing -- see
+// pl_persist_request_import_device below. That slot has no link key (a
+// "keyless" remembered device); the echo reports keyless=1 and a later
+// Connect re-pairs it. Nothing else may create a slot without pairing.
+//
 // On an actual write, pushes PlEventTag::PairedDeviceUpserted, same as
 // every other successful write in this file (design point 3's single-writer
 // rule: no echo means no row) -- see pl_persist_do_write's doc comment.
@@ -477,6 +532,14 @@ bool pl_persist_forget_device(const uint8_t addr[6]);
 // mutated on that same async_context, so this is an uncontended same-context
 // read, not a cross-context one.
 bool pl_persist_get_device_settings(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_ldac_quality);
+
+// The codecs `addr` and this board both support (bit = PL_CODEC_ID_*), as
+// just discovered. Echoed to core at once; written with the next record write
+// for that address. async_context only.
+void pl_persist_note_codecs(const uint8_t addr[6], uint8_t codecs);
+
+// The codec pin and supported set for the upsert echo (0/0 when unknown).
+void pl_persist_get_codec_prefs(const uint8_t addr[6], uint8_t *out_codec_id, uint8_t *out_codecs);
 
 // Bead pico-link-ryw.6, design sec 2.3: field-mask bits for
 // pl_persist_request_device_settings/pl_persist_execute_pending_device_
@@ -502,7 +565,7 @@ typedef enum {
 // owns the wire format, same discipline as every PL:S:<i> value byte
 // above). Own version byte (PL_PERSIST_PRESET_VERSION in persist.c), own
 // slot count (PL_PERSIST_PRESET_SLOTS below) -- independent of
-// PL_PERSIST_DEVICE_SLOTS, and loaded/wiped alongside the device slots on a
+// PL_PERSIST_DEVICE_SLOTS, and loaded/frozen alongside the device slots on a
 // PL_PERSIST_SCHEMA_VERSION mismatch (both are "our own records", per this
 // header's module doc).
 #define PL_PERSIST_KIND_PRESET 0x50u // 'P'
@@ -529,6 +592,34 @@ typedef enum {
 // independent-versioning discipline as PL_PERSIST_INDEX_CUSHION_POLICY
 // above.
 #define PL_PERSIST_INDEX_ABR_FLOOR 2u
+// Bead pico-link-24wp.23: PL:S:4, the NOW PLAYING settings byte (PL:S:3 is
+// the preset-id high-water mark below). Own version byte
+// (PL_PERSIST_NP_SETTINGS_VERSION in persist.c).
+#define PL_PERSIST_INDEX_NP_SETTINGS 4u
+// Bead pico-link-3eic: PL:S:5, the global screen brightness percent. Own
+// version byte (PL_PERSIST_BRIGHTNESS_VERSION in persist.c). A new record:
+// no schema bump, absent means core's default (100).
+#define PL_PERSIST_INDEX_BRIGHTNESS 5u
+// Bead pico-link-9tr9: PL:S:6, the idle view's exact brightness percent,
+// which the PL:S:4 byte has no room for. Written together with PL:S:4. A new
+// record: no schema bump, absent means core derives it from PL:S:4.
+#define PL_PERSIST_INDEX_NP_VIEW_PERCENT 6u
+// Bead pico-link-3ij0: PL:S:7, the level meter flag, which the PL:S:4 byte
+// has no room for. Written together with PL:S:4. A new record: no schema
+// bump, absent means core's default (On).
+#define PL_PERSIST_INDEX_NP_LEVEL_METER 7u
+// Bead pico-link-24wp.26.6: PL:S:8, the idle views' status bar flag, stored
+// opaque like PL:S:7.
+#define PL_PERSIST_INDEX_NP_STATUS_BAR 8u
+// Bead pico-link-sube.9 (Aurora S5): PL:S:9, [saver_bright, saver_scope] (+ saver_speed
+// from record version 2, bead sube.15; version 3, bead sube.17, replaces the scope with
+// saver_connected, the type while connected), the
+// screensaver extras PL:S:0 has no room for. Written with PL:S:0, only when
+// changed; absent means (0, 0) = Auto / Always.
+#define PL_PERSIST_INDEX_SAVER_EXTRAS 9u
+// Bead pico-link-0o7o: PL:S:10, the "Audio warnings" flag. A new record: no
+// schema bump, absent means core's default (Off).
+#define PL_PERSIST_INDEX_AUDIO_WARNINGS 10u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in
@@ -595,7 +686,7 @@ void pl_persist_boot_preset_at(uint8_t index, uint16_t *out_id, uint8_t *out_blo
 // store's own load pass -- see persist.c's pl_persist_init for exactly what
 // this reflects (first-boot / loaded / a per-record CRC drop / a
 // PL_PERSIST_SCHEMA_VERSION mismatch, same statuses as the device store,
-// since presets are wiped alongside devices on a schema mismatch -- see
+// since presets are left unloaded alongside devices on a schema mismatch -- see
 // PL_PERSIST_KIND_PRESET's doc comment above).
 pl_persist_status_t pl_persist_preset_boot_status(void);
 
@@ -681,5 +772,33 @@ void pl_persist_request_delete_preset(uint16_t preset_id);
 // more -- see pl_persist_execute_pending_save_preset_write's doc comment on
 // why refusals stopped being invisible).
 void pl_persist_execute_pending_delete_preset_write(void);
+
+
+// Bead pico-link-vu67.7: stages one Command::ImportDevice (a restored
+// backup's device record). THREAD CONTEXT ONLY (the superloop). Queues into a
+// small FIFO (not a single freshest-wins slot: a restore sends several back
+// to back); pl_persist_service() drains it one entry per pending-queue pass.
+// The drained write is the shared RMW core with allow_create_slot = true: an
+// existing slot overwrites ONLY name/ldac_quality/preset_id (mru_seq, key and
+// every other field untouched); a new address creates a slot with the next
+// mru_seq and NO link key. Echoes PairedDeviceUpserted (keyless derived from
+// BTstack's key DB, never forced) or PairedStoreFull. Not streaming-gated:
+// user-initiated, audio may skip. See the NAMED EXCEPTION note above.
+void pl_persist_request_import_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len, uint8_t codec_id, uint8_t ldac_quality, uint16_t preset_id);
+
+// True while an import is queued and not yet written (for tests/diagnostics).
+bool pl_persist_import_pending(void);
+
+// bt.c's pending-queue drain only (cyw43/BTstack async_context): pops and
+// writes ONE queued import entry. Same reentrancy contract as every other
+// write in this file.
+void pl_persist_execute_pending_import_write(void);
+
+// Re-pushes PairedDeviceUpserted for the slot holding `addr` from the live
+// mirror, so core re-reads the keyless flag (derived from the key DB at push
+// time) after a link key may have been dropped (ConnectFailed Rejected).
+// Writes nothing. Returns false if no slot holds `addr`. Safe from the
+// BTstack context.
+bool pl_persist_repush_device(const uint8_t addr[6]);
 
 #endif // PL_PERSIST_H

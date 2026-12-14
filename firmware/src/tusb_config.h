@@ -85,7 +85,8 @@ extern "C" {
 // .planning/design/2026-09-02-media-keys.md.
 #define CFG_TUD_HID    1
 #define CFG_TUD_MIDI   0
-#define CFG_TUD_AUDIO  1
+// Speaker, plus the microphone function where PL_USB_MIC (usb_descriptors.h).
+#define CFG_TUD_AUDIO  (PL_USB_MIC ? 2 : 1)
 // Vendor class is NOT used for the reset interface -- that is a hand-rolled
 // usbd_class_driver_t (pico-sdk's reset_interface.c), registered via
 // usbd_app_driver_get_cb, independent of CFG_TUD_VENDOR.
@@ -105,9 +106,9 @@ extern "C" {
 #define CFG_TUD_HID_EP_BUFSIZE 16
 
 //--------------------------------------------------------------------+
-// Audio class (speaker, stereo, 16-bit, async + explicit feedback)
+// Audio class (speaker, stereo, 16-bit, adaptive, no feedback EP)
 //--------------------------------------------------------------------+
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN TUD_AUDIO_SPEAKER_STEREO_FB_DESC_LEN
+#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN
 
 // M3 scope boundary: a single fixed format/rate is enough to prove
 // enumeration and a clean, measurably-correct stream. Multi-rate switching
@@ -117,38 +118,11 @@ extern "C" {
 #define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX 2
 #define CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX 16
 
-// CFG_TUD_AUDIO_ENABLE_FEEDBACK_FORMAT_CORRECTION is NOT the OS-guessing quirk
-// (quirk_os_guessing.c upstream, which needs a BOS descriptor to host-sniff
-// the OS and would collide with reset_interface.c's BOS ownership when
-// PICO_STDIO_USB_RESET_INTERFACE_SUPPORT_MS_OS_20_DESCRIPTOR is set -- it is
-// not, here, so that collision doesn't even apply). That reasoning is correct
-// about the *quirk* and was wrongly used to justify disabling this flag too.
-// This flag is a plain compile-time switch inside audiod_fb_send
-// (audio_device.c:1187-1214): it converts the feedback value to 10.14 and
-// sends 3 bytes instead of 4. It touches no BOS descriptor and nothing
-// reset_interface.c owns.
-//
-// Full-speed macOS REQUIRES the 3-byte 10.14 feedback format (USB 2.0
-// Sec.5.12.4.2) -- TinyUSB's own compatibility matrix at
-// audio_device.c:1200-1214 lists OSX only in the packetSize==3 rows, never in
-// the packetSize==4 (16.16) rows we were shipping. Confirmed empirically on
-// this device: with this flag at 0 (16.16/4 bytes, the Windows/Linux row),
-// macOS silently discarded the whole alt setting 1 that carries the feedback
-// endpoint and SET_INTERFACE(1, 1) was never issued -- see bead pico-link-icb.
-//
-// The trade this makes: TinyUSB's own uac2_speaker_fb example (see
-// usb_descriptors.c:162, "OS X needs 3 bytes feedback endpoint on FS") only
-// sends 3 bytes when CFG_QUIRK_OS_GUESSING detects OSX at runtime, and keeps
-// sending 4 bytes to Windows (whose UAC2 driver has a documented bug
-// requiring 16.16 -- audio_device.h:501-502). We have no Windows test rig and
-// macOS is the MVP host, so we hardcode 3 bytes unconditionally rather than
-// wire up the quirk sniffer. This is a known, deliberate Windows-compatibility
-// regression. The durable fix, if Windows support is ever needed, is exactly
-// CFG_QUIRK_OS_GUESSING -- an isolated swap in tud_descriptor_configuration_cb
-// that picks the descriptor variant per detected host, not a reason to revert
-// this flag.
-#define CFG_TUD_AUDIO_ENABLE_FEEDBACK_FORMAT_CORRECTION 1
-
+// Bead pico-link-ycm2.7.2 (design comment on pico-link-ycm2.7, sec 1/3/4):
+// no feedback endpoint at all -- the 3-byte-vs-4-byte feedback-format fight
+// between macOS and Windows (pico-link-icb/ycm2.4) disappears structurally
+// because there is nothing to disagree on. Rate matching moved to
+// drain_servo.c servoing the A2DP credit clock (step 1, pico-link-ycm2.7.1).
 #define CFG_TUD_AUDIO_ENABLE_EP_OUT 1
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX \
     TUD_AUDIO_EP_SIZE(CFG_TUD_AUDIO_FUNC_1_MAX_SAMPLE_RATE, CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)
@@ -156,7 +130,7 @@ extern "C" {
 // 4x the max packet size gives ~4ms of slack between audio_task() drains.
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ (4 * CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX)
 
-#define CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP 1
+#define CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP 0
 
 // Bead pico-link-2ue (VT4a): the UAC2 feature-unit status interrupt
 // endpoint, OFF at the top of this bead and measured here. Adds the AC
@@ -173,6 +147,23 @@ extern "C" {
 #define CFG_TUD_AUDIO_FUNC_1_N_AS_INT 1
 
 #define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ 64
+
+//--------------------------------------------------------------------+
+// Audio function 2: microphone, 16 kHz mono 16-bit -- bead pico-link-1q4u.5
+//--------------------------------------------------------------------+
+#if PL_USB_MIC
+#define CFG_TUD_AUDIO_ENABLE_EP_IN 1
+// usb_mic_ring.c picks the 15/16/17-sample frame size itself and must send
+// zeros (not empty packets) when unfed, so TinyUSB's flow control is off.
+#define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL 0
+#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX 0
+#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+#define CFG_TUD_AUDIO_FUNC_2_N_AS_INT 1
+#define CFG_TUD_AUDIO_FUNC_2_CTRL_BUF_SZ 64
+#define CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX TUD_AUDIO_EP_SIZE(16000, 2, 1)
+#define CFG_TUD_AUDIO_FUNC_2_EP_IN_SW_BUF_SZ (4 * CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX)
+#define CFG_TUD_AUDIO_FUNC_2_EP_OUT_SZ_MAX 0
+#endif
 
 // Bead pico-link-2ap.6: EXPERIMENTAL, default OFF. When 1, sdk-patches/
 // 04-tinyusb-audio-iso-out-isr.patch wires audiod's ISO-OUT re-arm
@@ -194,6 +185,35 @@ extern "C" {
 // stock 0.18.0 task-context re-arm, which reintroduces the halving.
 #ifndef PL_USB_ISO_XFER_ISR
 #define PL_USB_ISO_XFER_ISR 1
+#endif
+
+// Bead pico-link-1q4u.11: the same move for the MIC's ISO IN endpoint
+// (sdk-patches/07). MEASURED cause of the intermittent capture breakage: the
+// IN re-arm ran only from tud_task(), i.e. from pl_usb_pump_worker_irq at a
+// phase set by our own 1 ms timer, so the endpoint was periodically still
+// unarmed when the host's next IN token arrived -- the host then logs a
+// transaction error (0xe00002ed, kIOReturnNotResponding) and AppleUSBAudio's
+// processRead tears the engine down. Per-trial transaction errors matched
+// per-trial runs of SOFs with EP 0x86 unarmed exactly in 17/20 trials and off
+// by one in 3/20; zero unarmed SOFs in all 23 clean trials. With this on the
+// re-arm happens microseconds after the completion, inside USBCTRL_IRQ.
+//
+// Gated SEPARATELY from PL_USB_ISO_XFER_ISR so the IN half can be turned off
+// on its own for an A/B control build without also reverting the (proven,
+// unrelated) ISO-OUT fix. See firmware/sdk-patches/README.md (patch 07) and
+// .planning/design/2026-12-07-mic-iso-in-isr-arm.md.
+#ifndef PL_USB_MIC_XFER_ISR
+#define PL_USB_MIC_XFER_ISR 1
+#endif
+
+// Bead pico-link-yw8j.3 (E2): hand an EP0 control-OUT data stage to the DCD as
+// ONE multi-packet transfer so the USB ISR re-arms each 64 B packet, instead of
+// a tud_task() round trip per packet (sdk-patches/08). Opt-in per transfer:
+// only usb_np_itf.c uses it, for ART_CHUNK only; all other EP0 traffic is
+// stock. 0 compiles usbd_control.c to the stock source. DEFAULT OFF until the
+// hardware proof (yw8j.4).
+#ifndef PL_USB_EP0_OUT_DIRECT
+#define PL_USB_EP0_OUT_DIRECT 0
 #endif
 
 #ifdef __cplusplus

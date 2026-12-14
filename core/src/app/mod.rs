@@ -9,17 +9,27 @@
 
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+mod volume_hold;
+mod volume_toast;
+mod backdrop_state;
+mod saver_state;
+#[cfg(test)]
+mod knob_tests;
+#[cfg(test)]
+mod knob_runthrough_tests;
 #[cfg(test)]
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::time::Duration;
 
-use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::audio::{AbrFloor, CushionPolicy};
-use crate::dsp::{import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
+use crate::dsp::{MicBoost, import_preset, EqApoError, EqApoOverride, EqApoSession, ImportError, ImportOutcome, Preset, Program, PresetStore};
+use crate::render::backdrop::Compositor;
+use crate::render::damage::Damage;
+use crate::render::volume_toast::{ToastBody, VolumeToast};
 use crate::render::ListItemKey;
 
 /// What can go wrong dispatching one `EQ BEGIN`/`EQ <line>`/`EQ END`
@@ -40,25 +50,39 @@ pub enum DebugEqCommandError {
     /// ([`EqApoError::NoBands`]) -- session-wide, not one line's fault.
     Finish(EqApoError),
 }
-use crate::power::DisplaySettings;
+use crate::power::{DisplaySettings, ScreenBrightness};
 use crate::render::home::build_home_screen;
 use crate::render::{FrameBuffer565, Instant, Navigator, RenderCtx};
 #[cfg(test)]
 use crate::render::Screen;
 
+#[allow(dead_code)] // decode half is consumed by the import plan (pico-link-vu67.3)
+mod backup;
+pub(crate) mod codec_pref;
+#[cfg(test)]
+mod backup_fixtures;
 mod events;
 mod fault;
 mod fold;
 mod host_op;
+#[allow(dead_code)] // wired by the host ops (pico-link-vu67.4)
+mod import;
+mod host_op_backup;
+#[cfg(test)]
+mod host_op_backup_tests;
 mod host_op_radio;
 mod inspect;
 mod library;
 mod model;
+pub mod now_playing;
 mod radio;
 mod radio_actions;
+mod reconnect;
 mod screen_id;
 mod screens;
 mod telemetry;
+#[cfg(test)]
+mod now_playing_tests;
 #[cfg(test)]
 mod host_op_fixtures;
 #[cfg(test)]
@@ -68,26 +92,37 @@ mod radio_fixtures;
 #[cfg(test)]
 mod telemetry_fixtures;
 mod ui_state;
+mod voice;
+mod xfade_state;
+pub use xfade_state::{XfadeArm, XfadeEnd, XfadeInfo};
+#[cfg(test)]
+mod mic_boost_tests;
+#[cfg(test)]
+mod voice_tests;
+#[cfg(test)]
+mod fallback_tests;
 
+pub use saver_state::SaverStepInterval;
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;
 pub use telemetry::HOME_SNAPSHOT_LEN;
 pub use fault::{FaultEntry, FaultGlyphClass, FaultKey, FaultLog, FaultSeverity, FaultValue};
 pub use model::{
-    BtModel, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ConnectedCodec, DeviceAddr, DeviceEntry, LinkState,
-    OutLevelSample, PairedDevice, ScanOwner,
+    BoardId, BtModel, ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ConnectedCodec, DeviceAddr, DeviceEntry, LinkState,
+    OutLevelSample, PairedDevice, PlatformInfo, ScanOwner, StreamStatus, UsbFormat,
 };
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
 pub use screen_id::{PickerKind, ScreenId, SettingsPickerKind};
-pub(crate) use screens::device_page::build_device_page_screen;
-pub(crate) use screens::devices::build_devices_screen;
+pub(crate) use screens::devices::{build_devices_screen, paired_device_label};
 #[cfg(test)]
 pub(crate) use screens::devices::DEVICES_TITLE;
 pub(crate) use screens::effects::{build_effects_list_screen, resolve_effect_name};
 pub(crate) use screens::ldac_quality::LDAC_QUALITY_ADAPTIVE;
 pub(crate) use screens::settings::build_settings_screen;
 pub(crate) use screens::why_page::build_why_page_screen;
+pub use voice::{MicLevelSample, VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable, VOICE_BACK_GUARD};
+pub(crate) use voice::press_voice_button;
 pub use ui_state::{AbrFloorState, CushionPolicyState, DisplaySettingsState, HomeFace, WizardPhase};
 
 /// Floor applied to [`Widget::redraw_after`]'s returned [`Duration`]
@@ -144,6 +179,8 @@ pub struct App {
     /// itself (the platform seam owns that); this is purely the latest
     /// value C has told it.
     now_us: u64,
+    /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
+    auto_reconnect: reconnect::AutoReconnect,
     /// The next instant, if any, at which some widget on the current
     /// screen says its own appearance would differ purely from elapsed
     /// time -- recomputed by every [`App::render`] call from
@@ -160,6 +197,12 @@ pub struct App {
     /// stack, with no path back to `App` itself -- this is the shared
     /// mailbox between them.
     commands: Rc<RefCell<VecDeque<Command>>>,
+    /// Accumulated knob and d-pad volume change, drained by
+    /// [`App::take_volume_step`].
+    volume_step_percent: i16,
+    volume_hold: volume_hold::VolumeHold,
+    /// The volume toast's clock (invisible until the consumers land).
+    volume_toast_clock: volume_toast::VolumeToastClock,
     /// The pairing wizard's phase -- shared with whatever
     /// `PairingWizardView` widget instance is currently on the navigator's
     /// stack, the same `Rc<RefCell<_>>`-mailbox shape `commands` uses
@@ -190,6 +233,28 @@ pub struct App {
     /// reason (the Settings screen and its pickers are pushed
     /// `Action::PushView` closures with no path back to `App`).
     display_settings: Rc<RefCell<DisplaySettingsState>>,
+    /// `true` while the idle now-playing view owns the panel (bead
+    /// `pico-link-24wp.23`); set by [`App::set_idle_view`] from
+    /// `IdlePolicy::in_view`. [`App::render`] then bypasses the navigator.
+    idle_view_active: bool,
+    /// The last painted `(static, progress)` keys of the idle view; `None`
+    /// forces a full repaint.
+    idle_view_keys: Option<crate::render::idle_view::IdleKeys>,
+    /// Where a frame's row-finality events go (`None`: nowhere).
+    row_sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>,
+    /// Whether the board can hold album art (C: PSRAM up). Off keeps the
+    /// idle view on the text layout and the wanted art size at none.
+    np_art_capable: bool,
+    /// Whether the panel takes 18-bit art next to RGB565 UI. Off (the
+    /// default) composes the art into the framebuffer.
+    panel_art666: bool,
+    /// What lies behind the UI and what the last frame left for the blit-time
+    /// compositor; see `backdrop_state.rs`.
+    backdrop: backdrop_state::BackdropState,
+    /// The Cover transition; see `xfade_state.rs`.
+    xfade: xfade_state::XfadeState,
+    /// The aurora screensaver's bookkeeping; see `saver_state.rs`.
+    saver: saver_state::SaverState,
     /// The global congestion-cushion policy's shared mailbox -- bead
     /// pico-link-8pp1.4 (S3). Same `Rc<RefCell<_>>` shape as
     /// `display_settings` above, for a future Settings row/picker (S4).
@@ -386,6 +451,10 @@ pub struct App {
     /// [`host_op::HostOpStatus::default`]'s all-zero `state == 0` ("none"),
     /// exactly matching a real boot that has never received a `HOST_OP` yet.
     host_op_status: host_op::HostOpStatus,
+    /// Backup/restore session (ops 14..20), `pico-link-vu67.4`.
+    restore: host_op_backup::RestoreState,
+    /// The image the last `BACKUP_PREPARE` published, for C to copy.
+    backup_published: host_op_backup::BackupPublished,
 }
 
 impl App {
@@ -430,11 +499,23 @@ impl App {
             dirty: true,
             model,
             now_us: 0,
+            saver: saver_state::SaverState::new(),
+            auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
             commands,
+            volume_step_percent: 0,
+            volume_hold: volume_hold::VolumeHold::default(),
+            volume_toast_clock: volume_toast::VolumeToastClock::default(),
             wizard_phase,
             home_face,
             display_settings,
+            idle_view_active: false,
+            idle_view_keys: None,
+            row_sink: None,
+            np_art_capable: false,
+            panel_art666: false,
+            backdrop: backdrop_state::BackdropState::new(),
+            xfade: xfade_state::XfadeState::new(),
             cushion_policy,
             abr_floor,
             presets,
@@ -451,6 +532,8 @@ impl App {
             radio_last_bytes: RefCell::new(Vec::new()),
             host_preview: None,
             host_op_status: host_op::HostOpStatus::default(),
+            restore: host_op_backup::RestoreState::default(),
+            backup_published: host_op_backup::BackupPublished::default(),
         }
         // `editor_preset_id` is not stored on `Self` -- see its local
         // binding above. `App` never reads it back after construction
@@ -508,6 +591,153 @@ impl App {
         if state.save_pending {
             state.save_pending = false;
             Some(state.current)
+        } else {
+            None
+        }
+    }
+
+    /// The live NOW PLAYING settings group (bead `pico-link-24wp.23`).
+    #[must_use]
+    pub fn now_playing_settings(&self) -> crate::np_settings::NowPlayingSettings {
+        self.display_settings.borrow().np
+    }
+
+    /// Seeds the NOW PLAYING settings from the boot load (never marks a
+    /// save, same discipline as [`App::set_display_settings`]).
+    pub fn set_now_playing_settings(&mut self, settings: crate::np_settings::NowPlayingSettings) {
+        self.display_settings.borrow_mut().np = settings;
+        self.mark_model_changed();
+    }
+
+    /// Test seam: what a Settings pick does (set + stage a save).
+    #[doc(hidden)]
+    pub fn request_now_playing_settings_for_test(&mut self, settings: crate::np_settings::NowPlayingSettings) {
+        let mut state = self.display_settings.borrow_mut();
+        state.np = settings;
+        state.np_save_pending = true;
+    }
+
+    /// Drains the NOW PLAYING "persist" latch -- `Some` at most once per
+    /// user pick, consumed by `ui-ffi`'s `pl_ui_poll_command` and the
+    /// emulator's storage adapter. A user-initiated write: never deferred.
+    pub fn take_now_playing_settings_to_save(&mut self) -> Option<crate::np_settings::NowPlayingSettings> {
+        let mut state = self.display_settings.borrow_mut();
+        if state.np_save_pending {
+            state.np_save_pending = false;
+            Some(state.np)
+        } else {
+            None
+        }
+    }
+
+    /// Bead `pico-link-pq40`: whether the RAM-only Debug "Buffered frame"
+    /// toggle is on. Always false unless [`Self::set_debug_buffered_available`].
+    #[must_use]
+    pub fn debug_buffered(&self) -> bool {
+        let s = self.display_settings.borrow();
+        s.debug_buffered_available && s.debug_buffered
+    }
+
+    /// Declares that the firmware can buffer frames (compiled in); until
+    /// then the Debug row is inert and reads `n/a`.
+    pub fn set_debug_buffered_available(&mut self, available: bool) {
+        let mut s = self.display_settings.borrow_mut();
+        s.debug_buffered_available = available;
+        if !available {
+            s.debug_buffered = false;
+        }
+    }
+
+    /// The saved global screen brightness (bead `pico-link-3eic`).
+    #[must_use]
+    pub fn screen_brightness(&self) -> ScreenBrightness {
+        self.display_settings.borrow().brightness
+    }
+
+    /// The brightness to drive the backlight with: the highlighted option
+    /// while the Brightness picker is on top (live preview), otherwise the
+    /// saved one. Derived from the navigator, so leaving the picker by any
+    /// route ends the preview.
+    #[must_use]
+    pub fn effective_screen_brightness(&self) -> ScreenBrightness {
+        let screen = self.navigator.current();
+        if screen.id() == Some(ScreenId::SettingsPicker(SettingsPickerKind::Brightness)) {
+            if let Some(percent) = screen.selected_key().and_then(|k| u8::try_from(k.as_u64()).ok()) {
+                return ScreenBrightness::from_wire(percent);
+            }
+        }
+        self.screen_brightness()
+    }
+
+    /// The level highlighted in the VIEW BRIGHT picker while it is on top.
+    #[must_use]
+    pub fn view_bright_preview(&self) -> Option<crate::np_settings::ViewBright> {
+        let screen = self.navigator.current();
+        if screen.id() != Some(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright)) {
+            return None;
+        }
+        u8::try_from(screen.selected_key()?.as_u64()).ok().and_then(crate::np_settings::ViewBright::from_percent)
+    }
+
+    /// The saver brightness highlighted in the SCREENSAVER page's Brightness
+    /// picker while it is on top (`Auto` included; the consumer resolves it
+    /// against the current type).
+    #[must_use]
+    pub fn saver_bright_preview(&self) -> Option<crate::power::SaverBright> {
+        let screen = self.navigator.current();
+        if screen.id() != Some(ScreenId::SettingsPicker(SettingsPickerKind::SaverBright)) {
+            return None;
+        }
+        Some(crate::power::SaverBright::from_wire(u8::try_from(screen.selected_key()?.as_u64()).ok()?))
+    }
+
+    /// Seeds the brightness from the boot load; never marks a save.
+    pub fn set_screen_brightness(&mut self, brightness: ScreenBrightness) {
+        self.display_settings.borrow_mut().brightness = brightness;
+        self.mark_model_changed();
+    }
+
+    /// A user change from outside the picker (web companion, restore): set
+    /// and stage a save.
+    pub(crate) fn request_screen_brightness(&mut self, brightness: ScreenBrightness) {
+        {
+            let mut state = self.display_settings.borrow_mut();
+            state.brightness = brightness;
+            state.brightness_save_pending = true;
+        }
+        self.mark_model_changed();
+    }
+
+    /// Seeds "Audio warnings" from the boot load; never marks a save.
+    pub fn set_audio_warnings(&mut self, on: bool) {
+        self.model.borrow_mut().audio_warnings = on;
+        self.mark_model_changed();
+    }
+
+    /// A user change from outside the Settings row (restore): set and stage a
+    /// save.
+    pub(crate) fn request_audio_warnings(&mut self, on: bool) {
+        {
+            let mut model = self.model.borrow_mut();
+            model.audio_warnings = on;
+            model.audio_warnings_save_pending = true;
+        }
+        self.mark_model_changed();
+    }
+
+    /// Drains the "Audio warnings" persist latch -- `Some` at most once per
+    /// change.
+    pub fn take_audio_warnings_to_save(&mut self) -> Option<bool> {
+        let mut model = self.model.borrow_mut();
+        core::mem::take(&mut model.audio_warnings_save_pending).then_some(model.audio_warnings)
+    }
+
+    /// Drains the brightness "persist" latch -- `Some` at most once per change.
+    pub fn take_screen_brightness_to_save(&mut self) -> Option<ScreenBrightness> {
+        let mut state = self.display_settings.borrow_mut();
+        if state.brightness_save_pending {
+            state.brightness_save_pending = false;
+            Some(state.brightness)
         } else {
             None
         }
@@ -656,6 +886,30 @@ impl App {
         }
     }
 
+    /// The mic boost in force, resolved in [`Self::dsp_program`]'s order
+    /// (editor preview, host preview, the connected device's assignment)
+    /// except that bypass is ignored: X-bypass compares playback only. The
+    /// debug override yields Off.
+    #[must_use]
+    pub fn mic_boost(&self) -> MicBoost {
+        if self.debug_dsp_override.is_some() {
+            return MicBoost::Off;
+        }
+        if let Some((_id, draft, _bypassed)) = self.editor_preview.borrow().as_ref() {
+            return draft.mic_boost;
+        }
+        if let Some((_id, draft, _bypassed)) = self.host_preview.as_ref() {
+            return draft.mic_boost;
+        }
+        let model = self.model.borrow();
+        let presets = self.presets.borrow();
+        model
+            .connected_addr
+            .and_then(|addr| model.paired.iter().find(|d| d.addr == addr))
+            .and_then(|device| presets.resolve(device.preset_id))
+            .map_or(MicBoost::Off, |preset| preset.mic_boost)
+    }
+
     /// Encodes the page-0 Home telemetry snapshot for the web companion's
     /// `GET_TELEMETRY` poll (bead `pico-link-jyhk.3`, "ADA DESIGN" comment
     /// on `pico-link-jyhk.1`, sections 3-4; wire layout owned by
@@ -744,12 +998,7 @@ impl App {
     /// shape [`Self::telemetry_snap_seq`] already uses.
     #[must_use]
     pub fn library_snapshot(&self, buf: &mut [u8]) -> usize {
-        let presets = self.presets.borrow();
-        let model = self.model.borrow();
-        let presets_ready = *self.presets_ready.borrow();
-        let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
-        drop(model);
-        drop(presets);
+        let mut bytes = self.library_body_at_rev_0();
 
         let rev = self.refresh_library_rev(&bytes);
         bytes[library::OFF_LIBRARY_REV..library::OFF_LIBRARY_REV + 2].copy_from_slice(&rev.to_le_bytes());
@@ -761,6 +1010,32 @@ impl App {
         bytes.len()
     }
 
+    /// Encodes the device-state export image (`pico-link-vu67.2`, design
+    /// `2026-12-06-device-state-export-import.md` sec 4/5.1) from the live
+    /// model. Read-only. `None` (NOT_READY) until both the device store
+    /// ([`Event::StoreLoaded`]) and the preset store
+    /// ([`Event::PresetStoreLoaded`]) have folded, because an export from a
+    /// half-loaded model would silently omit devices or effects.
+    #[must_use]
+    pub fn export_backup(&self) -> Option<alloc::vec::Vec<u8>> {
+        let model = self.model.borrow();
+        let presets = self.presets.borrow();
+        if model.store_status.is_none() || !*self.presets_ready.borrow() {
+            return None;
+        }
+        Some(backup::encode_backup(&backup::BackupSource {
+            platform: model.platform,
+            display: self.display_settings.borrow().current,
+            cushion: self.cushion_policy.borrow().current,
+            abr_floor: self.abr_floor.borrow().current,
+            np: self.display_settings.borrow().np,
+            brightness: self.screen_brightness(),
+            audio_warnings: self.model.borrow().audio_warnings,
+            presets: &presets,
+            paired: &model.paired,
+        }))
+    }
+
     /// Encodes the library at the placeholder `library_rev` of `0` (so a
     /// change to the rev field itself can never look like a content
     /// change), runs it through [`Self::refresh_library_rev`], and returns
@@ -768,13 +1043,18 @@ impl App {
     /// page-0 append (design section 8), which needs the fresh rev but not
     /// the library body itself.
     fn current_library_rev(&self) -> u16 {
+        self.refresh_library_rev(&self.library_body_at_rev_0())
+    }
+
+    /// The `GET_LIBRARY` bytes at placeholder rev 0, including the global
+    /// brightness byte, so a brightness change bumps `library_rev`.
+    fn library_body_at_rev_0(&self) -> Vec<u8> {
         let presets = self.presets.borrow();
         let model = self.model.borrow();
         let presets_ready = *self.presets_ready.borrow();
-        let bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
-        drop(model);
-        drop(presets);
-        self.refresh_library_rev(&bytes)
+        let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
+        bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
+        bytes
     }
 
     /// The encode-compare half of [`Self::library_snapshot`]'s rev logic
@@ -993,7 +1273,7 @@ impl App {
             let gone = match self.navigator.id_at(index) {
                 Some(
                     ScreenId::DevicePage(addr)
-                    | ScreenId::Picker(PickerKind::LdacQuality | PickerKind::Effect, addr),
+                    | ScreenId::Picker(PickerKind::LdacQuality | PickerKind::Effect | PickerKind::Codec, addr),
                 ) => !self.model.borrow().paired.iter().any(|d| d.addr == addr),
                 _ => false,
             };
@@ -1036,6 +1316,9 @@ impl App {
     /// same frame.
     pub fn tick(&mut self, now_us: u64) {
         self.now_us = now_us;
+        self.repeat_held_volume();
+        self.poll_auto_reconnect();
+        self.restore_tick(now_us);
         if let Some(due) = self.next_redraw_at {
             if Instant::from_micros(now_us) >= due {
                 self.dirty = true;
@@ -1049,6 +1332,8 @@ impl App {
         if intents.is_empty() {
             return;
         }
+        // A press ends a running Cover transition before it is acted on.
+        self.xfade_finish(XfadeEnd::Input);
         let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
         for intent in intents {
             // Sync before EACH dispatch, not once before the loop: a single
@@ -1056,7 +1341,21 @@ impl App {
             // was not synced yet this frame -- see `Navigator::sync_top`'s
             // doc comment.
             self.navigator.sync_top(&ctx);
+            let was_on_status = self.on_home_status_face();
+            if was_on_status && self.apply_volume_intent(intent) {
+                continue;
+            }
+            self.volume_hold.cancel();
+            let intent = match intent {
+                NavIntent::KnobCw => NavIntent::Down,
+                NavIntent::KnobCcw => NavIntent::Up,
+                other => other,
+            };
             self.navigator.dispatch(intent);
+            // Arms the voice button's back-mash guard (`VOICE_BACK_GUARD`).
+            if intent == NavIntent::Back && !was_on_status && self.on_home_status_face() {
+                self.model.borrow_mut().back_to_status_at = Some(ctx.now());
+            }
         }
         // The Settings screen/its pickers pick up a same-frame change to
         // `display_settings` themselves via `Widget::sync` (bead
@@ -1065,6 +1364,166 @@ impl App {
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
         self.dirty = true;
+    }
+
+    /// The input path for a batch that woke the display. Everything in it is
+    /// dropped (the wake contract), except knob detents and d-pad Up/Down over
+    /// Home's status face, which change the volume at once: the first detent
+    /// or press is never lost.
+    pub fn handle_wake_input(&mut self, intents: &[NavIntent]) {
+        self.handle_wake_input_from(intents, false);
+    }
+
+    /// [`App::handle_wake_input`] with the panel's state at wake time.
+    /// `panel_content_valid` (from
+    /// `IdlePolicy::panel_content_valid_on_wake`, read before the wake) is
+    /// true when the panel was only dimmed: its GRAM still holds the last
+    /// frame we rendered, so the wake renders through the normal damage diff
+    /// (nothing changed -> no rows) instead of repainting all 240/320 rows.
+    /// False (blanked, or unknown) keeps the full repaint.
+    pub fn handle_wake_input_from(&mut self, intents: &[NavIntent], panel_content_valid: bool) {
+        if !intents.is_empty() {
+            self.xfade_finish(XfadeEnd::Input);
+        }
+        if self.on_home_status_face() {
+            for &intent in intents {
+                self.apply_volume_intent(intent);
+            }
+        }
+        self.navigator.wake_top(Instant::from_micros(self.now_us));
+        if panel_content_valid {
+            // Still render once (flag only): damage keys decide the rows.
+            self.dirty = true;
+        } else {
+            self.mark_dirty();
+        }
+    }
+
+    /// In the idle view (bar On or Off, D3), a batch made only of volume
+    /// intents (knob, Up/Down) is applied in place and returns `true`: the
+    /// caller must not wake the display. Anything else returns `false`,
+    /// applies nothing, and the caller wakes as usual. Call before
+    /// [`crate::run::IdlePolicy::on_input`], only while the policy is in view.
+    pub fn view_volume_input(&mut self, intents: &[NavIntent]) -> bool {
+        let volume_only = !intents.is_empty()
+            && intents.iter().all(|i| matches!(i, NavIntent::KnobCw | NavIntent::KnobCcw | NavIntent::Up | NavIntent::Down));
+        if !(volume_only && self.volume_in_view()) {
+            // Whatever else arrived ends a hold, as on Home.
+            self.volume_hold.cancel();
+            return false;
+        }
+        for &intent in intents {
+            self.apply_volume_intent(intent);
+        }
+        true
+    }
+
+    /// Whether a reported volume change must leave the idle view up: any
+    /// reading from any source (D4, D4b). The view is lit at its own level,
+    /// so the mute/zero floor has nothing to raise, and a headphone dial turn
+    /// is shown by the bar or the toast in place. Without this the report
+    /// that follows a knob step, or a mute, would wake the display to Home.
+    #[must_use]
+    pub fn volume_keeps_idle_view(&self) -> bool {
+        self.volume_in_view()
+    }
+
+    /// The idle view is up: volume input is live in it whether or not its
+    /// STATUS BAR is on (D3). Eligibility for the toast is a different
+    /// question, see [`App::volume_on_screen`].
+    fn volume_in_view(&self) -> bool {
+        self.idle_view_active
+    }
+
+    /// Applies `intent` as a volume step if it is one; the caller checks that
+    /// volume input is live (Home's status face, or the idle view with its
+    /// bar). A d-pad press also arms hold-to-repeat.
+    fn apply_volume_intent(&mut self, intent: NavIntent) -> bool {
+        let step = match intent {
+            NavIntent::KnobCw | NavIntent::Up => 1,
+            NavIntent::KnobCcw | NavIntent::Down => -1,
+            _ => return false,
+        };
+        if matches!(intent, NavIntent::Up | NavIntent::Down) {
+            self.volume_hold.press(step);
+        }
+        self.volume_step_percent = self.volume_step_percent.saturating_add(step);
+        true
+    }
+
+    /// The device has a knob and no Left/Right, so value rows are edited
+    /// modally. A board fact: set once, before the first screen is pushed
+    /// (an already open screen keeps what it was built with).
+    pub fn set_knob_only_input(&mut self, knob_only: bool) {
+        self.model.borrow_mut().knob_only_input = knob_only;
+    }
+
+    /// Which d-pad directions are physically held right now. Call every
+    /// iteration, after [`App::handle_input`] and before [`App::tick`]. A
+    /// platform that never calls it gets single steps only.
+    pub fn set_vertical_held(&mut self, up: bool, down: bool) {
+        self.volume_hold.set_held(up, down);
+    }
+
+    fn repeat_held_volume(&mut self) {
+        if !(self.on_home_status_face() || self.volume_in_view()) {
+            self.volume_hold.cancel();
+        } else if let Some(step) = self.volume_hold.tick(self.now_us) {
+            self.volume_step_percent = self.volume_step_percent.saturating_add(step);
+        }
+    }
+
+    /// The knob's and d-pad's volume change since the last call, in percent
+    /// points (positive is louder), or `None` if there is none. The platform
+    /// owns the canonical volume, so it applies the step and reports the result
+    /// back as [`Event::VolumeChanged`]. A latch rather than a queued
+    /// [`Command`] so a fast spin collapses into one step.
+    pub fn take_volume_step(&mut self) -> Option<i16> {
+        let step = core::mem::take(&mut self.volume_step_percent);
+        (step != 0).then_some(step)
+    }
+
+    /// The volume number is already on screen at rest: Home's status face, or
+    /// the idle view with its STATUS BAR on. Deliberately not
+    /// [`App::volume_in_view`], whose meaning is the input policy's.
+    fn volume_on_screen(&self) -> bool {
+        // In the idle view the navigator's Home face underneath is not what is
+        // drawn, so the view's own bar decides.
+        if self.idle_view_active {
+            self.now_playing_settings().status_bar
+        } else {
+            self.on_home_status_face()
+        }
+    }
+
+    /// The toast to draw at `now`, if one is live and the volume is not
+    /// already on screen. The updater is a separate FFI object that never
+    /// renders the `App`, so it needs no case here.
+    fn volume_toast(&self, now: Instant) -> Option<VolumeToast> {
+        // The aurora has no navigator frame to carry a toast.
+        if self.volume_on_screen() || self.saver.active() {
+            return None;
+        }
+        let volume = self.model.borrow().volume?;
+        let phase = self.volume_toast_clock.phase(now)?;
+        Some(VolumeToast { phase, body: ToastBody::of(&volume) })
+    }
+
+    /// When the live toast next changes phase; folded into `next_redraw_at`.
+    fn volume_toast_due(&self, now: Instant) -> Option<Duration> {
+        self.volume_toast(now)?;
+        self.volume_toast_clock.next_boundary(now)
+    }
+
+    /// The reading to show in a navigator screen's status line: only while
+    /// the output is silenced (muted, or exactly 0%).
+    fn silenced_chrome(&self) -> Option<crate::render::VolumeChrome> {
+        let v = self.model.borrow().volume?;
+        (v.muted || v.percent() == 0).then_some(crate::render::VolumeChrome { percent: v.percent(), muted: v.muted })
+    }
+
+    fn on_home_status_face(&self) -> bool {
+        self.navigator.depth() == 1 && *self.home_face.borrow() == HomeFace::Status
     }
 
     /// Whether [`App::render`] would draw something different from the
@@ -1089,6 +1548,7 @@ impl App {
     /// nothing dirty and skip repainting entirely.
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.idle_view_keys = None;
         self.navigator.force_full_damage();
     }
 
@@ -1111,30 +1571,330 @@ impl App {
     /// never fail to draw). The `expect` exists only because
     /// `Result::expect` is how that's asserted at the call site.
     pub fn render(&mut self) -> RenderOutput<'_> {
-        let ctx = RenderCtx::at(Instant::from_micros(self.now_us));
+        self.render_with_art(None)
+    }
+
+    /// Installs the consumer of row-finality events (`None`: the default,
+    /// nobody listens and every frame renders exactly as before).
+    pub fn set_row_sink(&mut self, sink: Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>) {
+        self.row_sink = sink;
+    }
+
+    /// The closing `release(height)` of a frame that painted something.
+    fn close_frame(&self, sink: &mut Option<alloc::boxed::Box<dyn crate::render::finality::RowSink>>, damage: &Damage) {
+        if damage.rects().is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        crate::render::finality::probe::watch_close(self.framebuffer.as_raw_u16());
+        if let Some(sink) = sink.as_mut() {
+            sink.release(u16::try_from(self.framebuffer.height()).unwrap_or(u16::MAX));
+        }
+    }
+
+    fn render_navigator(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        self.xfade_leave();
+        self.update_backdrop(art.as_ref(), false);
+        let now = Instant::from_micros(self.now_us);
+        let ctx = RenderCtx::at(now).with_mic_live(self.mic_live()).with_volume_toast(self.volume_toast(now)).with_silenced(self.silenced_chrome());
         self.navigator.sync_top(&ctx);
+        // R4 (row finality): what the compositor resolves is decided before
+        // the frame renders, so a consumer has its compose description at `open`.
+        #[cfg(any(test, feature = "chase"))]
+        self.finish_navigator_frame();
+        let resolve = self.navigator_resolve();
+        let compositor = Compositor { backdrop: self.backdrop.current(), art: None, resolve };
+        let mut sink = self.row_sink.take();
+        #[cfg(any(test, feature = "chase"))]
+        let damage = {
+            use crate::render::finality::{ComposeFrame, NullSink, RowSink, WithCompose};
+            let keyed = self.panel_art666 && self.backdrop.has_field();
+            let raw = self.framebuffer.as_raw_u16();
+            let compose = keyed.then(|| ComposeFrame {
+                compositor: Compositor { backdrop: self.backdrop.current(), art: None, resolve: crate::render::backdrop::Resolve::Keys },
+                fb: raw.as_ptr(),
+                fb_len: raw.len(),
+                width: self.framebuffer.width(),
+            });
+            let mut with;
+            let sink_dyn: &mut dyn RowSink = match (sink.as_deref_mut(), compose.as_ref()) {
+                (Some(inner), Some(compose)) => {
+                    with = WithCompose { inner, compose };
+                    &mut with
+                }
+                (Some(inner), None) => inner,
+                (None, _) => &mut NullSink,
+            };
+            self.navigator.render_over_sink(&ctx, &compositor, sink_dyn, &mut self.framebuffer).expect("core DrawTarget is Infallible")
+        };
+        #[cfg(not(any(test, feature = "chase")))]
         let damage = self
             .navigator
-            .render(&ctx, &mut self.framebuffer)
+            .render_over_sink(&ctx, &compositor, sink.as_deref_mut().unwrap_or(&mut crate::render::finality::NullSink), &mut self.framebuffer)
             .expect("core DrawTarget is Infallible");
-        self.next_redraw_at = self.navigator.redraw_after(&ctx).map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
+        self.close_frame(&mut sink, &damage);
+        self.row_sink = sink;
+        #[cfg(not(any(test, feature = "chase")))]
+        self.finish_navigator_frame();
+        let toast_due = self.volume_toast_due(now);
+        self.next_redraw_at = [self.navigator.redraw_after(&ctx), toast_due]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|duration| ctx.now() + duration.max(MIN_REDRAW_DELAY));
         self.dirty = false;
         RenderOutput { framebuffer: &self.framebuffer, damage }
     }
 }
 
+impl App {
+    /// Tells the app whether the idle now-playing view owns the panel
+    /// (`IdlePolicy::in_view`, applied by `pl_ui_tick`). Entering forces a
+    /// full paint; leaving forces the navigator's full repaint, since the
+    /// framebuffer no longer holds its pixels.
+    pub fn set_idle_view(&mut self, active: bool) {
+        if active == self.idle_view_active {
+            return;
+        }
+        self.idle_view_active = active;
+        self.idle_view_keys = None;
+        self.backdrop.leave_view();
+        self.dirty = true;
+        if !active {
+            self.navigator.force_full_damage();
+        }
+    }
+
+    /// The framebuffer as raw RGB565, without rendering (test/inspection aid).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn framebuffer_raw(&self) -> &[u16] {
+        self.framebuffer.as_raw_u16()
+    }
+
+    /// Tells the app whether album art can be held (C: PSRAM is up).
+    pub fn set_np_art_capable(&mut self, capable: bool) {
+        if capable != self.np_art_capable {
+            self.np_art_capable = capable;
+            self.idle_view_keys = None;
+            self.dirty = true;
+        }
+    }
+
+    fn idle_layout(&self) -> crate::render::idle_view::IdleLayout {
+        use crate::render::idle_view::IdleLayout;
+        let s = self.now_playing_settings();
+        // The art layouts are designed for a 240-row panel (Cover's band rows,
+        // Split's 160px tile); anything smaller stays text.
+        if !s.album_art || !self.np_art_capable || self.framebuffer.width() < 240 || self.framebuffer.height() < 240 {
+            IdleLayout::Text
+        } else if s.style == crate::np_settings::ViewStyle::Split {
+            IdleLayout::Split
+        } else {
+            IdleLayout::Cover
+        }
+    }
+
+    /// The panel accepts 18-bit (RGB666) rows mixed with RGB565 UI. When set,
+    /// a frame with art or a field ground leaves key pixels in the framebuffer
+    /// and [`Self::composed_rows`] must go through [`Self::compose_rows666`].
+    pub fn set_panel_art666(&mut self, capable: bool) {
+        // A 565 panel cannot show the aurora without banding (`sube.19`).
+        {
+            let mut st = self.display_settings.borrow_mut();
+            if st.aurora_blocked != !capable {
+                st.aurora_blocked = !capable;
+                st.apply_pending = true; // re-arm so the idle policy re-derives its types
+            }
+        }
+        if capable != self.panel_art666 {
+            self.panel_art666 = capable;
+            self.saver.forget_frame();
+            self.idle_view_keys = None;
+            self.backdrop.forget_frame();
+            self.navigator.force_full_damage();
+            self.dirty = true;
+        }
+    }
+
+    /// Whether Aurora is unavailable (the panel was declared RGB565). A
+    /// stored Aurora must then run as Dim; see [`DisplaySettings::without_aurora`].
+    #[must_use]
+    pub fn aurora_blocked(&self) -> bool {
+        self.display_settings.borrow().aurora_blocked
+    }
+
+    /// What [`Self::set_panel_art666`] last said.
+    #[must_use]
+    pub fn panel_art666(&self) -> bool {
+        self.panel_art666
+    }
+
+    /// The one art size the active view wants (Cover: the whole panel; Split:
+    /// its tile), or `None` for no art (ALBUM ART Off, or not art-capable).
+    /// The FFI feeds this to `NowPlaying::set_art_wanted` every tick.
+    #[must_use]
+    pub fn idle_art_wanted(&self) -> Option<crate::app::now_playing::ArtWanted> {
+        use crate::app::now_playing::ArtWanted;
+        use crate::render::idle_view::IdleLayout;
+        let (w, h) = (u16::try_from(self.framebuffer.width()).ok()?, u16::try_from(self.framebuffer.height()).ok()?);
+        match self.idle_layout() {
+            IdleLayout::Text => None,
+            IdleLayout::Cover => Some(ArtWanted { w, h }),
+            IdleLayout::Split => {
+                let np = self.now_playing_settings();
+                let tile = crate::render::idle_art::SplitGeometry::of(u32::from(w), np.status_bar).tile.size;
+                Some(ArtWanted { w: u16::try_from(tile.width).ok()?, h: u16::try_from(tile.height).ok()? })
+            }
+        }
+    }
+
+    /// The art layouts' level meter right now and, while it is drawn, when it
+    /// next needs a look without a new sample (the release ballistic, and
+    /// going stale). Absent, never frozen: stale, paused, muted and volume 0
+    /// draw nothing.
+    fn idle_level_meter(&self, now: Instant, playing: bool) -> (crate::render::idle_view::LevelMeter, Option<Duration>) {
+        use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
+        use crate::render::idle_view::{IdleLayout, LevelMeter};
+        use crate::render::meter::MeterRow;
+        if !self.now_playing_settings().level_meter || self.idle_layout() == IdleLayout::Text {
+            return (LevelMeter::Off, None);
+        }
+        let model = self.model.borrow();
+        let silenced = model.volume.is_some_and(|v| v.muted || v.level == 0);
+        let Some(level) = model.out_level.filter(|_| playing && !silenced) else { return (LevelMeter::Hidden, None) };
+        let age = now.saturating_duration_since(level.received_at);
+        if age >= OUT_LEVEL_STALE_AFTER {
+            return (LevelMeter::Hidden, None);
+        }
+        let channel = |anchor: u8, anchor_at: Instant, hold: u8| MeterRow::from_levels(decay_peak(anchor, now.saturating_duration_since(anchor_at)), hold);
+        let meter = LevelMeter::Live([
+            channel(level.attack_peak_l, level.attack_peak_l_at, level.hold_l),
+            channel(level.attack_peak_r, level.attack_peak_r_at, level.hold_r),
+        ]);
+        (meter, Some(OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age))))
+    }
+
+    /// What the idle view should draw right now, or `None` if the model has
+    /// nothing to show.
+    fn idle_view_content(&self, now: Instant) -> Option<crate::render::idle_view::IdleViewContent> {
+        let model = self.model.borrow();
+        let np = &model.now_playing;
+        let (title, artist) = np.lines();
+        let title = title?;
+        let playing = np.play_state() == crate::app::now_playing::PlayState::Playing;
+        Some(crate::render::idle_view::IdleViewContent {
+            layout: self.idle_layout(),
+            track_id: np.track_id().unwrap_or(0),
+            title: alloc::string::String::from(title),
+            artist: artist.map(alloc::string::String::from),
+            playing,
+            muted: model.volume.is_some_and(|v| v.muted),
+            progress: np.position_ms(now).zip(np.duration_ms()).filter(|&(_, dur)| dur > 0),
+            art666: self.panel_art666,
+            meter: self.idle_level_meter(now, playing).0,
+            bar: self.now_playing_settings().status_bar.then(|| idle_bar_of(&model)),
+            codec: idle_codec_of(&model),
+            toast: self.volume_toast(now),
+            mic_live: model.voice.mic_live(),
+        })
+    }
+
+    /// [`App::render`] with the displayed album image, which the idle view
+    /// draws and the backdrop is built from. The caller (the FFI) must pass
+    /// `Some` only while core's own ready-art state still names that image: a
+    /// stale slice is the caller's bug, and the renderer cannot detect it.
+    pub fn render_with_art(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        if self.saver.active() {
+            return self.render_saver();
+        }
+        if self.idle_view_active {
+            return self.render_idle_view(art);
+        }
+        self.render_navigator(art)
+    }
+
+    fn render_idle_view(&mut self, art: Option<crate::render::idle_view::IdleArt<'_>>) -> RenderOutput<'_> {
+        let now = Instant::from_micros(self.now_us);
+        let content = self.idle_view_content(now);
+        let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
+        let placement = content.as_ref().and_then(|c| c.art_layer(w, h, art.as_ref())).map(|l| l.placement());
+        // With a flat ground (tests) only Split builds a field from its image.
+        let split = content.as_ref().is_some_and(|c| c.field_source(w, h, art.as_ref()).is_some());
+        self.update_backdrop(art.as_ref(), split);
+        self.backdrop.set_idle_frame(content.is_some() && self.panel_art666, placement);
+        // Before painting: a transition ended here repaints this frame whole.
+        self.xfade_evaluate(art.as_ref());
+        let damage = if let Some(content) = &content {
+            let (keys, damage) = content
+                .render_bands(&mut self.framebuffer, art.as_ref(), self.backdrop.backdrop(), self.idle_view_keys)
+                .expect("core DrawTarget is Infallible");
+            self.idle_view_keys = Some(keys);
+            // Album frames paint the bar and toast last: nothing is final early.
+            if !damage.rects().is_empty() {
+                let mut sink = self.row_sink.take();
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.open(&crate::render::finality::FrameOpen {
+                        damage: &damage,
+                        #[cfg(any(test, feature = "chase"))]
+                        compose: None,
+                    });
+                }
+                self.close_frame(&mut sink, &damage);
+                self.row_sink = sink;
+            }
+            damage
+        } else {
+            Damage::none()
+        };
+        let meter_due = content.as_ref().and_then(|c| self.idle_level_meter(now, c.playing).1);
+        let toast_due = self.volume_toast_due(now);
+        let progress_due = content.and_then(|c| c.next_change_in_ms()).map(|ms| Duration::from_millis(u64::from(ms)));
+        self.next_redraw_at = [progress_due, meter_due, toast_due].into_iter().flatten().min().map(|due| now + due.max(MIN_REDRAW_DELAY));
+        self.dirty = false;
+        RenderOutput { framebuffer: &self.framebuffer, damage }
+    }
+}
+
+/// The live codec as the idle views show it.
+fn idle_codec_of(model: &model::BtModel) -> Option<crate::render::idle_view::IdleCodec> {
+    use crate::render::idle_view::IdleCodec;
+    // In voice mode the link is mSBC/CVSD whatever A2DP last negotiated.
+    match model.voice {
+        VoiceState::On(codec) => Some(IdleCodec { word: alloc::string::String::from(codec.word()), kbps: None }),
+        _ => model.connected_codec.as_ref().map(|c| {
+            let live = (c.word == "LDAC").then_some(model.ldac_live_kbps).flatten();
+            let kbps = Some(live.unwrap_or(c.nominal_bitrate_bps / 1000)).filter(|&k| k > 0);
+            IdleCodec { word: c.word.clone(), kbps }
+        }),
+    }
+}
+
+/// The idle views' status bar as the model stands: Home's elements, with the
+/// codec readout where Home has the device name.
+fn idle_bar_of(model: &model::BtModel) -> crate::render::idle_bar::IdleBar {
+    use crate::render::widget::{BatteryChrome, VolumeChrome};
+    crate::render::idle_bar::IdleBar {
+        readout: idle_codec_of(model).map(|c| c.readout()),
+        volume: model.volume.map(|v| VolumeChrome { percent: v.percent(), muted: v.muted }),
+        battery: model.battery.map(BatteryChrome::from_percent),
+        link: Some(crate::render::home::resolve_link_glyph(model.link_state, model.connecting, model.discovering)),
+        mic_live: model.voice.mic_live(),
+    }
+}
+
 /// The result of one [`App::render`] call: the framebuffer that was drawn
-/// into, plus the frame damage rect the damage pass actually painted this
-/// frame -- `Rectangle::zero()` on a frame that changed nothing on screen.
+/// into, plus what the damage pass actually painted this frame -- empty on a
+/// frame that changed nothing on screen.
 ///
 /// `Deref`s to [`FrameBuffer565`] so every existing call site that only
 /// ever wanted the framebuffer itself (`.pixel(..)`, `.pixels()`,
 /// `.size()`, a `DisplaySurface::flush(&output)`) keeps compiling
-/// unchanged -- only a caller that actually needs the rect (the FFI seam)
+/// unchanged -- only a caller that actually needs the damage (the FFI seam)
 /// reads [`Self::damage`] directly.
 pub struct RenderOutput<'a> {
     framebuffer: &'a FrameBuffer565,
-    pub damage: Rectangle,
+    pub damage: Damage,
 }
 
 impl core::ops::Deref for RenderOutput<'_> {
@@ -1150,6 +1910,16 @@ mod test_support;
 
 #[cfg(test)]
 mod invariants;
+
+#[cfg(test)]
+mod idle_meter_tests;
+
+#[cfg(test)]
+mod idle_bar_tests;
+#[cfg(test)]
+mod volume_toast_tests;
+#[cfg(test)]
+mod xfade_tests;
 
 #[cfg(test)]
 mod tests;

@@ -53,3 +53,12 @@ TypeScript**, themed with Tailwind + shadcn/ui (CSS-variable themes; default the
 derived from the device palette). Chosen over Fern's no-framework design for the
 EQ editor's app-grade UI and for theming. Live meters and the EQ curve render on
 canvas outside React's state cycle.
+
+**Amendment 4 (2026-12-09, Andreas; the audit and bead d5fv call it "Amendment 3"):**
+keep mirroring the device as a **soft principle**: the web Home must feel like the web
+version of the board. Same state names, same hierarchy (what is biggest, what is the
+eyebrow, what is the hint), same accent logic, same glyphs and tones. Layout, density,
+controls and web-only extras (vertical L/R meter with peak hold, voice switch card,
+Repair button alert, fault age and live/recent tiers, light theme) diverge freely. A
+device change to Home hierarchy or state names carries a web follow-up bead. Audit:
+`.planning/design/2026-12-10-web-home-vs-board.md`.

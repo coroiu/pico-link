@@ -53,10 +53,13 @@
 
 extern crate alloc;
 
+#[macro_use]
+pub mod prof;
 pub mod app;
 pub mod audio;
 pub mod dsp;
 pub mod input;
+pub mod np_settings;
 pub mod panel;
 pub mod platform;
 pub mod power;
@@ -64,14 +67,18 @@ pub mod render;
 pub mod run;
 
 pub use app::{
-    App, BtModel, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, DeviceEntry, Event, LinkState, PairedDevice,
+    App, SaverStepInterval, BtModel, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, StreamStatus, UsbFormat, DeviceEntry, Event, LinkState, PairedDevice,
     StoreStatus, VolumeSource, VolumeState, WizardPhase,
 };
 pub use audio::{AbrFloor, CushionPolicy};
 pub use input::NavIntent;
 pub use panel::{Button, Edge, PanelOrientation, PANEL};
+pub use np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 pub use power::{
-    DisplaySettings, ScreensaverMode, ScreensaverTimeout, DEFAULT_DEEP_SLEEP_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
-    DIM_BACKLIGHT_PERMILLE,
+    DisplaySettings, SaverBright, SaverSpeed, ScreensaverMode, ScreensaverTimeout, DEFAULT_DEEP_SLEEP_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
+    DIM_BACKLIGHT_PERMILLE, MIN_LIT_PERMILLE, ScreenBrightness,
 };
 pub use run::run;
+
+#[cfg(feature = "staging-probe")]
+pub mod stageprobe;

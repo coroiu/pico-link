@@ -38,7 +38,7 @@
 //! owner, so it's a hand-written fixture backed by a C
 //! `_Static_assert` on the struct's size instead -- see that header's doc
 //! comment. The vertical meter's segment count and colour zones
-//! (`crate::render::theme::VERTICAL_METER_SEGMENT_COUNT` and friends) are
+//! (`crate::render::render::meter::SEGMENTS` and friends) are
 //! deliberately NOT fixture-exported: bead pico-link-5ful is about to
 //! change both, so only the underlying ballistics
 //! ([`super::model::decay_peak`], `RELEASE_RATIO_PER_MS_Q16`) are pinned
@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use super::model::{decay_peak, ConnectedCodec, OutLevelSample, PairedDevice, OUT_LEVEL_HOLD_DURATION, RELEASE_RATIO_PER_MS_Q16};
 use super::telemetry::{decode_home_snapshot, encode_home_snapshot, DecodedFault, HomeSnapshot, HomeSnapshotExtras, HOME_SNAPSHOT_LEN, TELEMETRY_PAGE_HOME, TELEMETRY_PROTO};
-use super::{App, BtModel, FaultKey, FaultValue, VolumeSource, VolumeState};
+use super::{App, BtModel, FaultKey, FaultValue, VoiceCodec, VoiceFailure, VoiceState, VolumeSource, VolumeState};
 use crate::dsp::{Preset, PresetStore};
 use crate::render::hero::{OUT_LEVEL_REFRESH_INTERVAL, OUT_LEVEL_STALE_AFTER};
 use crate::render::Instant;
@@ -185,7 +185,7 @@ fn volume_source_label(source: VolumeSource) -> &'static str {
 fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
     let faults: Vec<String> = snap.faults.iter().map(|f| decoded_fault_json(*f)).collect();
     std::format!(
-        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {}\n}}\n",
+        "{{\n  \"wire_len\": {},\n  \"uptime_ms\": {},\n  \"snap_seq\": {},\n  \"link_connected\": {},\n  \"codec_word\": {},\n  \"kbps\": {},\n  \"kbps_adaptive\": {},\n  \"kbps_is_live\": {},\n  \"device_name\": {},\n  \"fx_preset_name\": {},\n  \"volume_present\": {},\n  \"volume_level\": {},\n  \"volume_muted\": {},\n  \"volume_source\": {},\n  \"level_present\": {},\n  \"peak_l\": {},\n  \"peak_r\": {},\n  \"rms_l\": {},\n  \"rms_r\": {},\n  \"received_ms\": {},\n  \"faults\": [\n    {}\n  ],\n  \"library_rev\": {},\n  \"host_preview_active\": {},\n  \"device_editor_open\": {},\n  \"device_editor_effect_id\": {},\n  \"presets_ready\": {},\n  \"controller_unresponsive\": {},\n  \"codec_fallback_reason\": {},\n  \"radio_rev\": {},\n  \"battery_percent\": {},\n  \"voice_state\": {},\n  \"voice_detail\": {},\n  \"mic_faults\": [\n    {}\n  ]\n}}\n",
         bytes.len(),
         snap.uptime_ms,
         snap.snap_seq,
@@ -212,8 +212,13 @@ fn snapshot_json(bytes: &[u8], snap: &HomeSnapshot) -> String {
         json_bool(snap.device_editor_open),
         snap.device_editor_effect_id,
         json_bool(snap.presets_ready),
+        json_bool(snap.controller_unresponsive),
         snap.codec_fallback_reason,
         snap.radio_rev,
+        snap.battery_percent,
+        snap.voice_state,
+        snap.voice_detail,
+        snap.mic_faults.iter().map(|f| decoded_fault_json(*f)).collect::<Vec<_>>().join(",\n    "),
     )
 }
 
@@ -257,10 +262,10 @@ fn emit_home_golden() {
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Warm"));
 
-    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, ldac_quality: 4, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0xF2));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000 });
-    model.ldac_live_kbps = Some(909);
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
+    model.ldac_live_kbps = Some(660);
     model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
     model.out_level = Some(sample_out_level(Instant::from_micros(12_345_000)));
     model.fault_log.record(FaultKey::BufStarved, Instant::from_micros(1_000_000), Some(FaultValue::Millis(0)), 3);
@@ -284,9 +289,9 @@ fn emit_home_not_ready() {
     let mut model = BtModel::default();
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Bright"));
-    model.paired.push(PairedDevice { addr: addr(0x10), name: "Not Ready Buds".to_string(), mru_seq: 1, ldac_quality: 0, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x10), name: "Not Ready Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x10));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x10), word: "AAC".to_string(), nominal_bitrate_bps: 256_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x10), word: "AAC".to_string(), nominal_bitrate_bps: 256_000, sample_rate_hz: 48_000 });
     emit_snapshot_fixture("not-ready", &model, &presets, Instant::from_micros(500_000), 0);
 }
 
@@ -299,17 +304,56 @@ fn emit_home_muted_sink_volume() {
 }
 
 #[test]
+fn emit_home_battery() {
+    // Bead `pico-link-6cd0.4`: `BtModel::battery` rides the `171..172` byte.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.battery = Some(73);
+    emit_snapshot_fixture("battery", &model, &presets, Instant::from_micros(2_000_000), 10);
+}
+
+#[test]
+fn emit_home_voice_on() {
+    // Bead `pico-link-1q4u.14`: the `172..200` voice append, mic live.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
+    model.connected_addr = Some(addr(0xF2));
+    model.voice = VoiceState::On(VoiceCodec::Msbc);
+    emit_snapshot_fixture("voice-on", &model, &presets, Instant::from_micros(9_000_000), 25);
+}
+
+#[test]
+fn emit_home_controller_down() {
+    // Bead `pico-link-ltvh`: `flags2` bit3, the Bluetooth controller chip is not responding.
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.controller_unresponsive = true;
+    emit_snapshot_fixture("controller-down", &model, &presets, Instant::from_micros(12_000_000), 27);
+}
+
+#[test]
+fn emit_home_voice_failed() {
+    let mut model = BtModel::default();
+    let presets = PresetStore::new();
+    model.voice = VoiceState::Failed(VoiceFailure::DidNotStart);
+    model.fault_log.record(FaultKey::MicStartFailed, Instant::from_micros(2_000_000), None, 1);
+    model.fault_log.record(FaultKey::MicLinkDropped, Instant::from_micros(1_000_000), None, 3);
+    emit_snapshot_fixture("voice-failed", &model, &presets, Instant::from_micros(4_000_000), 26);
+}
+
+#[test]
 fn emit_home_non_ldac() {
     let mut model = BtModel::default();
     let mut presets = PresetStore::new();
     let preset_id = presets.create(Preset::new("Flat"));
-    model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x01), name: "SBC Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x01));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x01), word: "SBC".to_string(), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
     // A leftover live LDAC figure must never leak onto a non-LDAC codec --
     // see `telemetry::tests::encode_connected_non_ldac_never_reports_
     // live_or_adaptive` for the same guard.
-    model.ldac_live_kbps = Some(909);
+    model.ldac_live_kbps = Some(660);
     emit_snapshot_fixture("non-ldac", &model, &presets, Instant::from_micros(3_000_000), 11);
 }
 
@@ -349,9 +393,9 @@ fn emit_home_max_length_multibyte_names() {
     // wire -- pick a name already at/under the 16-byte cap so the wire
     // path here is a plain round trip, not a second truncation.
     let preset_id = presets.create(Preset::new("\u{20AC}\u{20AC}\u{20AC}\u{20AC}\u{20AC}"));
-    model.paired.push(PairedDevice { addr: addr(0x77), name: long_name, mru_seq: 1, ldac_quality: 0, preset_id });
+    model.paired.push(PairedDevice { addr: addr(0x77), name: long_name, mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id, bonded: true });
     model.connected_addr = Some(addr(0x77));
-    model.connected_codec = Some(ConnectedCodec { addr: addr(0x77), word: long_codec_word, nominal_bitrate_bps: 328_000 });
+    model.connected_codec = Some(ConnectedCodec { addr: addr(0x77), word: long_codec_word, nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 });
     emit_snapshot_fixture("max-length-multibyte-names", &model, &presets, Instant::from_micros(6_000_000), 17);
 }
 
@@ -399,7 +443,7 @@ fn header_constants_match_this_proto() {
     // `home-*.bin`'s first four bytes) assumes.
     assert_eq!(TELEMETRY_PROTO, 1);
     assert_eq!(TELEMETRY_PAGE_HOME, 0);
-    assert_eq!(HOME_SNAPSHOT_LEN, 171);
+    assert_eq!(HOME_SNAPSHOT_LEN, 200);
 }
 
 fn sample_out_level(received_at: Instant) -> OutLevelSample {
@@ -555,7 +599,7 @@ fn volume_percent_samples() -> Vec<(u8, u8)> {
 fn emit_constants() {
     let vol_samples = volume_percent_samples();
     let vol_json: Vec<String> = vol_samples.iter().map(|(level, pct)| std::format!("{{\"level\": {level}, \"percent\": {pct}}}")).collect();
-    let fault_key_labels: Vec<&str> = FaultKey::ALL.iter().map(|k| k.name()).collect();
+    let fault_key_labels: Vec<&str> = FaultKey::TELEMETRY.iter().map(|k| k.name()).collect();
 
     let json = std::format!(
         concat!(

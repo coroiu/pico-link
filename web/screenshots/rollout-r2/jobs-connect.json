@@ -1,0 +1,35 @@
+[
+ {
+  "name": "connect-dark",
+  "theme": "dark",
+  "q": "fake=1&nosession=1"
+ },
+ {
+  "name": "connect-light",
+  "theme": "light",
+  "q": "fake=1&nosession=1"
+ },
+ {
+  "name": "connect-390-dark",
+  "theme": "dark",
+  "q": "fake=1&nosession=1",
+  "w": 390,
+  "h": 844,
+  "dpr": 2
+ },
+ {
+  "name": "nochromium-dark",
+  "theme": "dark",
+  "q": "fake=1&nousb=1&nosession=1"
+ },
+ {
+  "name": "busy-dark",
+  "theme": "dark",
+  "q": "fake=1&fakeEnv=busy"
+ },
+ {
+  "name": "oldfw-dark",
+  "theme": "dark",
+  "q": "fake=1&fakeEnv=oldfw"
+ }
+]

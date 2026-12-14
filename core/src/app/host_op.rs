@@ -19,6 +19,13 @@
 //! | 4 | `PREVIEW` | `effect_id` (`u16`, `0` = unsaved draft), `blob[80]`; `flags` bit0 = bypass |
 //! | 5 | `PREVIEW_END` | (none) |
 //! | 6 | `PARSE_APO` | `name_len` (`u8`), `name`, APO text (rest of the transfer) |
+//! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 10 to 100 in steps of 10) |
+//! | 22 | `SET_VOICE_MODE` | `on` (`u8`: `0` or `1`) |
+//! | 23 | `SET_DEVICE_CODEC` | `addr[6], u8 codec_id` (0 = Automatic) |
+//!
+//! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
+//! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
+//! a state (never toggles) and nothing about it is persisted.
 //!
 //! # Semantics kept from the design (section 4)
 //!
@@ -71,6 +78,7 @@
 use alloc::vec::Vec;
 
 use super::events::Command;
+use super::voice::VoiceRequest;
 use super::App;
 use crate::dsp::preset::{Band, Preamp, Preset, MAX_NAME_BYTES};
 use crate::dsp::store::{PresetStore, NO_PRESET_ID};
@@ -108,6 +116,8 @@ const OP_STATUS_HEADER_LEN: usize = 21;
 /// (module doc comment's `PARSE_APO` row; see the payload built in
 /// [`App::host_op`]'s `op 6` arm).
 const MAX_OP_STATUS_PAYLOAD_LEN: usize = BLOB_LEN + 2 + 1 + MAX_NAME_BYTES;
+// RESTORE_PLAN's payload (9 + 8 decisions + 2 token = 19 B) fits under PARSE_APO's, so the bound is unchanged.
+const _: () = assert!(9 + super::model::MAX_PAIRED_DEVICES + 2 <= MAX_OP_STATUS_PAYLOAD_LEN);
 
 /// The largest a [`super::App::host_op_status`] reply can ever be --
 /// [`OP_STATUS_HEADER_LEN`] plus the largest possible payload
@@ -153,6 +163,27 @@ pub(crate) enum HostOpCode {
     /// the mask bit itself is a later bead). Implemented in core now so the
     /// dispatcher and its tests exist ahead of that bit being set.
     ConnectCancel = 13,
+    /// Backup design sec 5, op 14 -- `core/src/app/host_op_backup.rs`.
+    BackupPrepare = 14,
+    /// Op 15.
+    RestoreBegin = 15,
+    /// Op 16.
+    RestoreChunk = 16,
+    /// Op 17.
+    RestorePlan = 17,
+    /// Op 18.
+    RestoreApply = 18,
+    /// Op 19.
+    RestoreAbort = 19,
+    /// Op 20.
+    RestoreStatus = 20,
+    /// Global screen brightness (bead `pico-link-3eic`): body `percent`
+    /// (`u8`: 10 to 100 in steps of 10).
+    SetBrightness = 21,
+    /// Headset microphone on/off (bead `pico-link-1q4u.14`): body `on` (`u8`).
+    SetVoiceMode = 22,
+    /// Op 23.
+    SetDeviceCodec = 23,
 }
 
 impl HostOpCode {
@@ -171,6 +202,16 @@ impl HostOpCode {
             11 => Some(Self::Forget),
             12 => Some(Self::SetDeviceQuality),
             13 => Some(Self::ConnectCancel),
+            14 => Some(Self::BackupPrepare),
+            15 => Some(Self::RestoreBegin),
+            16 => Some(Self::RestoreChunk),
+            17 => Some(Self::RestorePlan),
+            18 => Some(Self::RestoreApply),
+            19 => Some(Self::RestoreAbort),
+            20 => Some(Self::RestoreStatus),
+            21 => Some(Self::SetBrightness),
+            22 => Some(Self::SetVoiceMode),
+            23 => Some(Self::SetDeviceCodec),
             _ => None,
         }
     }
@@ -235,14 +276,14 @@ pub(crate) enum OpError {
     ApoTooLarge = 19,
     /// Design sec 13.3: the device wizard is open, or a device-/
     /// auto-reconnect-initiated attempt is in flight -- "the person
-    /// holding the dongle wins" (sec 13.7). Also `FORGET`'s guard against
+    /// holding the dongle wins" (sec 13.7); `CONNECT`/`SCAN_START` preempt
+    /// an auto-reconnect instead. Also `FORGET`'s guard against
     /// forgetting a device with a connect attempt in flight for it.
     DeviceBusy = 20,
-    /// Design sec 13.3: `CONNECT`/`SCAN_START` while a connect attempt is
-    /// already in flight (distinct from [`Self::DeviceBusy`]'s "someone
-    /// else has the radio" -- this is "the radio itself is busy
-    /// connecting", which blocks a fresh scan or connect regardless of who
-    /// owns the in-flight attempt).
+    /// Design sec 13.3: `CONNECT`/`SCAN_START` while a `Host` connect
+    /// attempt is already in flight (distinct from [`Self::DeviceBusy`]'s
+    /// "someone else has the radio" -- this is "the radio itself is busy
+    /// connecting").
     RadioBusy = 21,
     /// A `DISCONNECT` whose `addr` doesn't equal [`super::model::BtModel::connected_addr`].
     NotConnected = 22,
@@ -250,6 +291,9 @@ pub(crate) enum OpError {
     /// [`super::model::MAX_PAIRED_DEVICES`] (design sec 13.3, same gate as
     /// `devices.rs`'s capacity check).
     PairedFull = 23,
+    /// Restore ops 16/17/18 with no live staged image / plan for them (never
+    /// begun, aborted, lease-expired, or not yet planned).
+    NoSession = 24,
 }
 
 /// Translates a strict-decode failure ([`crate::dsp::Preset::from_wire_checked`])
@@ -260,6 +304,8 @@ fn op_error_from_blob_error(err: PresetBlobError) -> OpError {
         PresetBlobError::TooManyBands { .. } => OpError::BandCount,
         PresetBlobError::ReservedBandKind { .. } => OpError::ReservedBandKind,
         PresetBlobError::InvalidNameUtf8 => OpError::NameInvalid,
+        PresetBlobError::MicBoostOutOfRange { .. } => OpError::GainRange,
+        PresetBlobError::PreampOutOfRange { .. } => OpError::PreampRange,
     }
 }
 
@@ -332,6 +378,24 @@ impl HostOpStatus {
 
     fn done_payload(seq: u8, op: u8, payload: Vec<u8>) -> Self {
         Self { seq, op, state: STATE_DONE, payload, ..Self::default() }
+    }
+
+    /// [`Self::done_payload`] for the sibling backup module.
+    pub(super) fn done_payload_pub(seq: u8, op: u8, payload: Vec<u8>) -> Self {
+        Self::done_payload(seq, op, payload)
+    }
+
+    /// Attaches a payload to a (rejected) status, e.g. `STORE_FULL`'s counts.
+    pub(super) fn set_payload(&mut self, payload: Vec<u8>) {
+        self.payload = payload;
+    }
+
+    /// Restore rejections: `effect_id` = section type, `line` = record index.
+    pub(super) fn set_location(&mut self, section: u16, index: u16, band: u16, value: f32) {
+        self.effect_id = section;
+        self.line = index;
+        self.band = band;
+        self.value = value;
     }
 
     /// Design sec 13.3's `SCAN_START`/`CONNECT` result payloads (`u16
@@ -434,6 +498,12 @@ impl App {
             return HostOpStatus::rejected(seq, op_byte, OpError::UnknownOp);
         };
 
+        // Design sec 5.3: while a restore apply waits for its echoes, other
+        // store-mutating ops are refused.
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness) {
+            return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
+        }
+
         match op {
             HostOpCode::SaveEffect => self.host_op_save(seq, op_byte, body),
             HostOpCode::DeleteEffect => self.host_op_delete(seq, op_byte, body),
@@ -448,6 +518,16 @@ impl App {
             HostOpCode::Forget => self.host_op_forget(seq, op_byte, body),
             HostOpCode::SetDeviceQuality => self.host_op_set_device_quality(seq, op_byte, body),
             HostOpCode::ConnectCancel => self.host_op_connect_cancel(seq, op_byte, body),
+            HostOpCode::BackupPrepare => self.host_op_backup_prepare(seq, op_byte),
+            HostOpCode::RestoreBegin => self.host_op_restore_begin(seq, op_byte, body),
+            HostOpCode::RestoreChunk => self.host_op_restore_chunk(seq, op_byte, body),
+            HostOpCode::RestorePlan => self.host_op_restore_plan(seq, op_byte),
+            HostOpCode::RestoreApply => self.host_op_restore_apply(seq, op_byte, body),
+            HostOpCode::RestoreAbort => self.host_op_restore_abort(seq, op_byte),
+            HostOpCode::RestoreStatus => self.host_op_restore_status(seq, op_byte),
+            HostOpCode::SetBrightness => self.host_op_set_brightness(seq, op_byte, body),
+            HostOpCode::SetVoiceMode => self.host_op_set_voice_mode(seq, op_byte, body),
+            HostOpCode::SetDeviceCodec => self.host_op_set_device_codec(seq, op_byte, body),
         }
     }
 
@@ -583,6 +663,34 @@ impl App {
         let bypass = flags & FLAG_BYPASS != 0;
         self.host_preview = Some((effect_id, preset, bypass));
         HostOpStatus::done_effect(seq, op, effect_id, 0)
+    }
+
+    /// Reject, never default: only the offered percents are accepted.
+    fn host_op_set_brightness(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let Some(&percent) = body.first() else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        let brightness = crate::power::ScreenBrightness::from_wire(percent);
+        if brightness.to_wire() != percent {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        }
+        if brightness != self.screen_brightness() {
+            self.request_screen_brightness(brightness);
+        }
+        HostOpStatus::done(seq, op)
+    }
+
+    fn host_op_set_voice_mode(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let on = match body.first() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        match self.request_voice_mode(on) {
+            VoiceRequest::Accepted => HostOpStatus::done(seq, op),
+            VoiceRequest::Busy => HostOpStatus::rejected(seq, op, OpError::DeviceBusy),
+            VoiceRequest::Unavailable => HostOpStatus::rejected(seq, op, OpError::NotConnected),
+        }
     }
 
     fn host_op_preview_end_request(&mut self, seq: u8, op: u8) -> HostOpStatus {
@@ -1060,7 +1168,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
         let id = app.presets_create_for_test(Preset::new("Warm"));
 
         app.host_op(&assign_request(1, addr, id));
@@ -1082,7 +1190,7 @@ mod tests {
         let mut app = App::new(240, 240);
         ready_presets(&mut app);
         let addr = [9, 8, 7, 6, 5, 4];
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
         app.host_op(&assign_request(1, addr, 999));
         let mut buf = [0u8; 200];
         let n = app.host_op_status(&mut buf);

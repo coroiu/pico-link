@@ -8,6 +8,6 @@
     {"id": 1, "persisted_seq": 2, "preset_name": "Warm"}
   ],
   "devices": [
-    {"addr": "94:DB:56:54:7C:F2", "preset_id": 1, "connected": true, "name": "Pixel Buds"}
+    {"addr": "94:DB:56:54:7C:F2", "preset_id": 1, "connected": true, "codec_pin": 3, "codecs": 30, "name": "Pixel Buds"}
   ]
 }

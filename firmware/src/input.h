@@ -3,33 +3,46 @@
 //
 // Boundary rule (M1b design): debounce is C's job; anything the emulator
 // must be able to reproduce headlessly (auto-repeat, held-direction
-// acceleration into NavIntent::JumpBy) stays in Rust core instead, which is
-// why this module only ever emits discrete press-edge events, never
-// sustained/held state.
+// acceleration) stays in Rust core instead, which is why this module only
+// emits discrete press-edge events, plus the debounced level of Up/Down for
+// core to time repeats against.
 //
 // Pull-UPS, not pull-downs: RP2350 erratum E9 affects pull-downs on GPIO
 // inputs (see CLAUDE.md).
 #ifndef PICO_LINK_INPUT_H
 #define PICO_LINK_INPUT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
+#include "board.h"
 #include "pico_link_ui.h"
 
+// Pin numbers come from board.h. The custom board (PICO_BOARD=pico_link_hw)
+// has no joystick: its encoder push takes the joystick press's place
+// (Select) and the UP/DOWN/LEFT/RIGHT/PRESS names do not exist there.
+#if PL_BOARD_HAS_DPAD
 // Joystick.
-#define PL_INPUT_PIN_UP 2
-#define PL_INPUT_PIN_DOWN 18
-#define PL_INPUT_PIN_LEFT 16
-#define PL_INPUT_PIN_RIGHT 20
-#define PL_INPUT_PIN_PRESS 3
+#define PL_INPUT_PIN_UP PL_BOARD_INPUT_PIN_UP
+#define PL_INPUT_PIN_DOWN PL_BOARD_INPUT_PIN_DOWN
+#define PL_INPUT_PIN_LEFT PL_BOARD_INPUT_PIN_LEFT
+#define PL_INPUT_PIN_RIGHT PL_BOARD_INPUT_PIN_RIGHT
+#define PL_INPUT_PIN_PRESS PL_BOARD_INPUT_PIN_PRESS
+#else
+// Rotary encoder push switch and quadrature channels (rotation emits
+// knob intents, one per detent).
+#define PL_INPUT_PIN_ENC_SW PL_BOARD_INPUT_PIN_ENC_SW
+#define PL_INPUT_PIN_ENC_A PL_BOARD_INPUT_PIN_ENC_A
+#define PL_INPUT_PIN_ENC_B PL_BOARD_INPUT_PIN_ENC_B
+#endif
 // Buttons A/B/X/Y.
-#define PL_INPUT_PIN_A 15
-#define PL_INPUT_PIN_B 17
-#define PL_INPUT_PIN_X 19
-#define PL_INPUT_PIN_Y 21
+#define PL_INPUT_PIN_A PL_BOARD_INPUT_PIN_A
+#define PL_INPUT_PIN_B PL_BOARD_INPUT_PIN_B
+#define PL_INPUT_PIN_X PL_BOARD_INPUT_PIN_X
+#define PL_INPUT_PIN_Y PL_BOARD_INPUT_PIN_Y
 
-// Configures all 9 GPIOs as inputs with internal pull-ups and starts a
-// pico-sdk repeating timer that samples and debounces them every ~1ms in
+// Configures all input GPIOs (9 on the default board, 5 on the custom one)
+// as inputs with internal pull-ups and starts a pico-sdk repeating timer that samples and debounces them every ~1ms in
 // hardware IRQ context, independent of the caller's own loop rate (see
 // pico-link-5am -- sampling used to be driven from the superloop, which
 // meant the debounce needed ~8x the *render* frame time to register a
@@ -49,5 +62,9 @@ void pl_link_input_init(void);
 // already queued are preserved and the newest overflowing ones are dropped
 // with a diagnostic counter bumped internally -- see input.c.
 size_t pl_link_input_poll(PlIntent *out, size_t max);
+
+// The debounced level of the joystick's Up and Down, for pl_ui_set_vertical_held.
+// Both false on a board without a d-pad.
+void pl_link_input_vertical_held(bool *up, bool *down);
 
 #endif // PICO_LINK_INPUT_H

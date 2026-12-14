@@ -37,6 +37,13 @@ pub enum ScreenId {
     /// instead of a device page (there is no device address in scope
     /// here).
     SettingsPicker(SettingsPickerKind),
+    /// The NOW PLAYING sub-page opened from a Settings row (bead
+    /// `pico-link-24wp.23`) -- a singleton, no payload.
+    SettingsNowPlaying,
+    /// The SCREENSAVER sub-page (bead `pico-link-sube.5`) -- a singleton.
+    SettingsScreensaver,
+    /// The RAM-only DEBUG sub-page (bead `pico-link-pq40`) -- a singleton.
+    SettingsDebug,
     /// The DSP effects list -- a singleton, no payload, reached only from
     /// Home's menu-face "Effects" row. Bead `pico-link-ryw.12.4`: this id
     /// is what lets `App::import_preset` tell whether the effects list is
@@ -45,6 +52,9 @@ pub enum ScreenId {
     /// ... move FOCUS to the new/updated row. Anywhere else: nothing on
     /// screen").
     EffectsList,
+    /// A single-select picker pushed from an effect editor row. The editor
+    /// under it keeps the draft.
+    EffectEditorPicker,
     /// The pairing wizard -- a singleton, no payload, reached only from
     /// Devices' "Pair new" row. Added by bead `pico-link-vuou` so
     /// `App::on_wizard_auto_dismiss` can require this screen actually be on
@@ -60,6 +70,8 @@ pub enum ScreenId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKind {
     LdacQuality,
+    /// The device page's `CODEC` picker.
+    Codec,
     /// The device page's `EFFECT` row's picker -- bead `pico-link-ryw.7`.
     Effect,
 }
@@ -67,7 +79,8 @@ pub enum PickerKind {
 /// Which picker a [`ScreenId::SettingsPicker`] identifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPickerKind {
-    ScreensaverMode,
+    /// The SCREENSAVER page's Disconnected type picker (the saver type while no headphones are connected).
+    SaverDisconnected,
     ScreensaverTimeout,
     /// The BUFFER row's picker (bead `pico-link-8pp1.2`, S4) -- picks the
     /// global congestion-cushion policy ([`crate::audio::CushionPolicy`]).
@@ -75,5 +88,19 @@ pub enum SettingsPickerKind {
     /// The LDAC MIN row's picker (bead `pico-link-d42g.4`, F4) -- picks the
     /// global LDAC Adaptive floor ([`crate::audio::AbrFloor`]).
     AbrFloor,
+    /// The BRIGHTNESS row's picker (bead `pico-link-3eic`). While it is on
+    /// top, the highlighted option is previewed on the backlight.
+    Brightness,
+    /// The NOW PLAYING page's VIEW BRIGHT picker (bead `pico-link-9tr9`),
+    /// previewed like `Brightness`.
+    ViewBright,
+    /// The SCREENSAVER page's Brightness picker (bead `pico-link-sube.5`),
+    /// previewed like `ViewBright`.
+    SaverBright,
+    /// The SCREENSAVER page's Show aurora picker.
+    /// The SCREENSAVER page's Connected type picker (the saver type while the headphones are connected).
+    SaverConnected,
+    /// The SCREENSAVER page's Speed picker (bead `pico-link-sube.15`).
+    SaverSpeed,
 }
 

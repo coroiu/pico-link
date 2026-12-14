@@ -1,21 +1,18 @@
-//! `HeroStatusView`: the Home status face's hero widget — design
-//! `.planning/design/2026-08-28-on-device-ui.md` section 6 (layout/fonts/
-//! colour rules), 6.1 (the nine Home states), 6.2 ("the most important
-//! part of this document" — the fallback chain), 6.3 (Muted). Bead
-//! `pico-link-znb.6` (E4).
+//! `HeroStatusView`: the Home status face (design
+//! `.planning/design/2026-12-08-field-impl.md` sections 5.2 and 7).
 //!
-//! One widget owning its own internal layout — device name, hero codec
-//! word, bitrate line, and the bottom stat strip — per the `ConfirmView`
-//! adapter pattern (`confirm.rs`'s module doc): a `Screen`'s widget list
-//! stacks vertically via `Widget::measure`, which only works cleanly for
-//! independent widgets, so a composite status display with its own
-//! internal vertical rhythm is one `Widget` impl, not several stacked
-//! ones.
+//! The top block is a label row, the hero number and a horizontal level
+//! meter; muted, volume, voice and no-link states take the same places.
+//! Below it sits the track card, whose place the fault panel takes while
+//! any fault shows.
 //!
-//! **Scope boundary** (per the bead): this is the widget and its
-//! persistent banner slot only. Wiring it into the Home screen's status
-//! face, the two-face toggle, and driving it from live [`crate::app::
-//! BtModel`] data is `pico-link-znb.8` (E7), which depends on this bead.
+//! The FX name is right-aligned on the label row. When it does not fit there
+//! it wraps to its own line under the label, and the rest of the face moves
+//! down to make room ([`Layout`]).
+//!
+//! What the top block shows is resolved once into a [`Top`] value, which both
+//! the painter and the paint plan read, so a damage key can only fold what is
+//! drawn.
 
 #![allow(
     clippy::cast_possible_wrap,
@@ -24,220 +21,203 @@
 )]
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::draw_target::DrawTargetExt;
-use embedded_graphics::prelude::{Point, Primitive, Size};
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::Drawable;
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
+use embedded_graphics::prelude::{Point, Size};
+use embedded_graphics::primitives::Rectangle;
 
 use crate::app::{FaultGlyphClass, FaultKey, FaultLog, FaultSeverity};
-use crate::panel::{Edge, PANEL};
 use crate::platform::Instant;
 
-use super::chrome::carve_edge;
+use super::backdrop::{Lift, THUMB_SIDE};
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::fault_glyph::{draw_fault_glyph, FaultGlyphShape, FAULT_GLYPH_SIZE};
-use super::framebuffer::FrameBuffer565;
-use super::paint_key::PaintKey;
-use super::theme::{self, font, palette};
-use super::widget::{ChromeContribution, VolumeChrome, Widget};
+use super::meter::{self, draw_meter, MeterRow};
+use super::paint::Paint;
+use super::paint_key::{PaintKey, PaintPlan};
+use super::text::{face, Anchor, Icon, Role};
+use super::theme::ink;
+use super::widget::{BatteryChrome, ChromeContribution, VolumeChrome, Widget};
 
-/// Seed for [`HeroStatusView::paint_key`] -- only needs to differ from
-/// other widgets' own seeds.
-const HERO_PAINT_KEY_SEED: u64 = 14;
+const FRAME_KEY_SEED: u64 = 14;
+const LOWER_KEY_SEED: u64 = 15;
+const PROGRESS_KEY_SEED: u64 = 16;
+const METER_PAINT_KEY_SEED: u64 = 17;
+const LABEL_KEY_SEED: u64 = 18;
+const MAIN_KEY_SEED: u64 = 19;
+const SLOT_KEY_SEED: u64 = 20;
+const STAT_KEY_SEED: u64 = 21;
 
-/// Left rule `L` (px, area-relative) — shared by the device-name line, the
-/// hero codec word, the banner text and the stat strip. Design
-/// `.planning/design/2026-09-01-home-alignment-grid.md` section 3: the
-/// single left rule every left-aligned element on Home now shares with
-/// the title bar's `TITLE_SIDE_MARGIN` (`screen.rs`).
-const LEFT_MARGIN: i32 = 12;
-/// Right rule `R` (px, area-relative) — the device-name truncation budget
-/// ends here. Same design doc, section 3: symmetric with `LEFT_MARGIN` on
-/// the 206px content measure. The bitrate slot no longer anchors to this
-/// rule — see `BITRATE_SLOT_WIDTH`'s doc comment: Andreas overruled the
-/// right-aligned bitrate on 2026-09-02.
-const RIGHT_MARGIN: i32 = 12;
-/// Top padding (px) before the device-name line's first pixel — part of
-/// the uniform 12px frame (design doc section 4).
-const TOP_PADDING: i32 = 12;
-/// Gap (px) between the device-name line and the hero codec word.
-const GAP_NAME_TO_HERO: i32 = 12;
-/// Fixed vertical slot every hero codec word gets, regardless of its own
-/// ink height. Measured off `core/examples/hero_font_probe.rs` against
-/// the real `font::hero()` face (`cargo run -p pico-link-core --example
-/// hero_font_probe`): all-caps codec words ("LDAC", "SBC", "AAC") measure
-/// 25px cap height, but "aptX HD" measures 32px because of the lowercase
-/// `p` descender. Budgeting the 25px cap height would let the one
-/// mixed-case codec name this product actually ships collide with the
-/// bitrate line drawn right below it — see the orchestrator note on bead
-/// `pico-link-znb.6`. Every hero word, of any case mix, gets this same
-/// fixed 32px slot so the bitrate line's position never depends on which
-/// codec is showing. Unchanged by the alignment-grid rework — this
-/// rationale still holds.
-const HERO_SLOT_HEIGHT: i32 = 32;
-/// Gap (px) between the hero slot's bottom and the bitrate line —
-/// deliberately tight: hero + bitrate read as one unit (design doc
-/// section 4).
-const GAP_HERO_TO_BITRATE: i32 = 4;
-/// Width (px) of the bitrate's fixed, `BACKGROUND`-cleared slot. The
-/// original design rule right-aligned every number into a slot like this
-/// one specifically so a digit-count change (e.g. "660 kbps" -> "90 kbps")
-/// never shifted other digits' positions or left stale ink behind — see
-/// `.planning/design/2026-09-01-home-alignment-grid.md` section 3.1.
-/// **Superseded 2026-09-02**: Andreas ruled the bitrate line should be
-/// left-aligned instead ("Yes, put it left, it's not like it changes a
-/// lot."), so the slot now sits at `LEFT_MARGIN` and the anti-jitter
-/// clearing (still real — the slot is still `BACKGROUND`-cleared before
-/// each draw) is the only surviving reason for a fixed-width slot instead
-/// of measuring the text.
-const BITRATE_SLOT_WIDTH: u32 = 120;
-/// Height (px) of the persistent banner bar, when shown.
-const BANNER_HEIGHT: i32 = 20;
-/// Left/right inset (px) for the banner's own text within its bar — now
-/// on the same left rule as everything else.
-const BANNER_TEXT_INSET: i32 = 12;
-/// Banner slot's fixed top y (px, relative to `area.top_left.y`) — design
-/// doc section 4/7: absolute panel y 116. Fixed, not cursor-derived, so
-/// the banner's presence never moves the stat strip below it.
-const BANNER_TOP: i32 = 100;
-/// Stat strip's fixed top y (px, relative to `area.top_left.y`) — design
-/// doc section 4/7: absolute panel y 144. Fixed for the same reason as
-/// `BANNER_TOP`. As of the vertical OUT meter
-/// (`.planning/design/2026-09-03-vertical-out-meter.md`), this slot is no
-/// longer shared with the OUT meter — see [`HeroStatusView::render`]'s
-/// stat-strip comment for how that collision is resolved.
-const STAT_TOP: i32 = 128;
-/// Height (px) of the name row's own band, carved off `Edge::Top` before
-/// anything else (design section 3/4): `TOP_PADDING 12 + line_height(name)
-/// 16 + GAP_NAME_TO_HERO 12`. Derived, not a magic number — carving the
-/// meter strip off the *whole* content instead of below this band would
-/// narrow the device-name budget from 206px to 158px, and "Sony
-/// WH-1000XM5" measures 144px: it would truncate to "Sony WH-1000X...",
-/// losing the model digit that disambiguates two paired Sonys.
-const NAME_BAND_HEIGHT: u32 = (TOP_PADDING + 16 + GAP_NAME_TO_HERO) as u32;
-/// Width (px) of the vertical OUT-meter strip, carved off
-/// `PANEL.button_edge()` immediately inboard of the button rail (design
-/// section 4): `LEAD_GAP 12 + CHANNEL_WIDTH 12 + CHANNEL_GAP 4 +
-/// CHANNEL_WIDTH 12 + TRAIL_GAP 8`.
-const METER_STRIP_WIDTH: u32 = 48;
-/// Gap (px) between the meter strip and the hero/bitrate/banner/stat body
-/// it sits beside (the content-facing side of the strip) — the largest of
-/// the three gap sizes, so Gestalt proximity binds the two meter columns
-/// to each other rather than to the hero body (design section 4).
-const LEAD_GAP: u32 = 12;
-/// Gap (px) between the meter strip and the button rail (the rail-facing
-/// side of the strip) — smaller than `LEAD_GAP`, larger than
-/// `CHANNEL_GAP` (design section 4's gap rhythm: 4 < 8 < 12).
-const TRAIL_GAP: u32 = 8;
-/// Width (px) of one meter channel column.
-const CHANNEL_WIDTH: u32 = 12;
-/// Gap (px) between the L and R meter columns — the smallest of the three
-/// gap sizes (design section 4's gap rhythm).
-const CHANNEL_GAP: u32 = 4;
-/// Inset (px) between the meter block's bottom edge and the content band's
-/// bottom edge (design section 4) — the block itself is exactly
-/// [`super::theme::VERTICAL_METER_GLYPH_HEIGHT`] (174px) tall, bottom-
-/// pinned here and growing upward, so its top lands flush with the hero
-/// codec word's own top rule.
-const METER_BLOCK_BOTTOM_INSET: u32 = 10;
+/// The panel row the content area starts on: the mockups' y are panel rows.
+const CONTENT_TOP: i32 = 24;
+const fn row(panel_y: i32) -> i32 {
+    panel_y - CONTENT_TOP
+}
+
+// Top block: columns, from the mock generator.
+const TEXT_X: i32 = 14;
+/// The big digits and the headline start a little left of the text column.
+const NUMBER_X: i32 = 12;
+const HEADLINE_X: i32 = 13;
+const VOLUME_BAR_HEIGHT: u32 = 6;
+const NO_LINK_HELP_BASELINE: i32 = row(110);
+const NO_LINK_HELP_PITCH: i32 = 18;
+/// The narrowest face that takes the large no-link headline.
+const LARGE_HEADLINE_MIN_WIDTH: u32 = THUMB_MIN_WIDTH;
+const UNIT_GAP: i32 = 6;
+const PERCENT_GAP: i32 = 4;
+const QUALIFIER_GAP: i32 = 9;
+/// The least space between the codec row and an FX name beside it.
+const FX_GAP: u32 = 12;
+const METER_REGION_HEIGHT: u32 = meter::HEIGHT + 1;
+
+// The track card, from the mock generator.
+const CARD_X: i32 = 8;
+const CARD_RADIUS_16: u16 = 10 * 16;
+const CARD_PAD: i32 = 20;
+const THUMB_RADIUS_16: u16 = 5 * 16;
+const THUMB_GAP: i32 = 14;
+/// The narrowest face that has room for the thumbnail.
+const THUMB_MIN_WIDTH: u32 = 260;
+const BAR_HEIGHT: u32 = 3;
+/// From the state glyph's left edge to the elapsed time.
+const ELAPSED_X: i32 = 13;
+
+/// The vertical positions of the face. Paint regions are `(top, height)` rows
+/// of the area, each a full-width damage band.
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    label_baseline: i32,
+    number_baseline: i32,
+    headline_baseline: i32,
+    voice_hint_baseline: i32,
+    meter_top: i32,
+    help_baseline: i32,
+    label_rows: (i32, u32),
+    main_rows: (i32, u32),
+    /// The volume bar or the muted help line, in the meter's place.
+    slot_rows: (i32, u32),
+    /// The wrapped FX line, under the label row.
+    fx_rows: (i32, u32),
+    fx_baseline: i32,
+    /// The card and everything under it.
+    lower_top: i32,
+    card_height: u32,
+    thumb_top: i32,
+    title_baseline: i32,
+    artist_baseline: i32,
+    bar_top: i32,
+    glyph_top: i32,
+    time_baseline: i32,
+    /// The card's progress bar, state glyph and times.
+    progress_rows: (i32, u32),
+}
+
+/// No FX line, or one that fits on the label row.
+const COMPACT: Layout = Layout {
+    label_baseline: row(50),
+    number_baseline: row(98),
+    headline_baseline: row(86),
+    voice_hint_baseline: row(102),
+    meter_top: row(119),
+    help_baseline: row(120),
+    label_rows: (row(38), 18),
+    main_rows: (row(56), 50),
+    slot_rows: (row(104), 26),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
+    lower_top: row(140),
+    card_height: 90,
+    thumb_top: row(152),
+    title_baseline: row(171),
+    artist_baseline: row(189),
+    bar_top: row(201),
+    glyph_top: row(211),
+    time_baseline: row(219),
+    progress_rows: (row(199), 23),
+};
+
+/// The FX name wrapped under the label: the label moves up, the number and
+/// meter down, and the card starts lower and loses five rows.
+const WRAPPED: Layout = Layout {
+    label_baseline: row(45),
+    number_baseline: row(107),
+    headline_baseline: row(91),
+    voice_hint_baseline: row(108),
+    meter_top: row(126),
+    help_baseline: row(129),
+    label_rows: (row(33), 18),
+    main_rows: (row(65), 49),
+    slot_rows: (row(118), 22),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
+    lower_top: row(147),
+    card_height: 85,
+    thumb_top: row(156),
+    title_baseline: row(175),
+    artist_baseline: row(193),
+    bar_top: row(205),
+    glyph_top: row(215),
+    time_baseline: row(223),
+    progress_rows: (row(203), 23),
+};
+
+const NO_LINK_LABEL: &str = "NOT CONNECTED";
+const NO_LINK_HEADLINE: &str = "Pair headphones";
+const NO_LINK_HELP: &str = "Press A to pick a saved pair, or to put a new one in pairing mode.";
+/// The status line's name when there is no link.
+const NO_DEVICE_TITLE: &str = "No headphones";
+const VOLUME_LABEL: &str = "VOLUME";
+const VOLUME_ZERO_LABEL: &str = "VOLUME AT 0";
+const VOICE_QUALIFIER: &str = "VOICE";
+const ADAPTIVE_QUALIFIER: &str = "ADAPTIVE";
+const VOICE_STARTING_TEXT: &str = "Starting mic…";
+const VOICE_STOPPING_TEXT: &str = "Back to music…";
+const VOICE_HINT_TEXT: &str = "Music is mono, lower quality";
+
+/// How long a volume step takes over the number.
+pub(crate) const VOLUME_STEP_SHOWN_FOR: Duration = Duration::from_millis(1500);
+
+/// Host says Playing but no PCM has reached the OUT meter for this long:
+/// the state glyph goes hollow ("the host thinks it plays; nothing arrives").
+pub(crate) const TRACK_NO_PCM_AFTER: Duration = Duration::from_secs(2);
 /// How long a stale OUT-meter reading is still drawn before this widget
-/// treats it as "no PCM" and stops drawing it at all (design section 15:
-/// **absent, never frozen** — the hard constraint this whole feature was
-/// commissioned under, since a still VU meter reads as silence when it
-/// means no data). Bead pico-link-ajj (step D, 2026-09-06): shortened from
-/// 600ms to stay a small multiple (4x) of C's `PL_A2DP_LEVEL_PUSH_INTERVAL_MS`,
-/// which this same bead lowered from 250ms to 50ms -- keeping the same
-/// "one merely-late reading doesn't blank the meter, but a genuinely
-/// stopped stream reads as silence within a couple of frames" ratio at the
-/// new, much faster cadence rather than leaving a stopped stream visibly
-/// frozen for up to 600ms.
+/// treats it as "no PCM" and blanks the meter: **never frozen**, since a
+/// still meter reads as silence when it means no data. A small multiple of
+/// C's `PL_A2DP_LEVEL_PUSH_INTERVAL_MS` (50ms), so one late reading does not
+/// blank it.
 pub(crate) const OUT_LEVEL_STALE_AFTER: Duration = Duration::from_millis(200);
-/// The OUT meter's own repaint cadence while live. Andreas's 2026-09-02
-/// override on this bead: ship at the design's ~4Hz refresh, do not run a
-/// framerate sweep to tune it — this is the one named constant that makes
-/// a future rate change a one-line edit. See
-/// [`HeroStatusView::redraw_after`].
+/// The meter's own repaint cadence while live, between readings (see
+/// [`HeroStatusView::redraw_after`]).
 pub(crate) const OUT_LEVEL_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
-// --- Home fault strip geometry (design `.planning/design/2026-09-07-home-
-// fault-strip.md` §4's fixed absolute-y table, bead `pico-link-9eq2.3.3`).
-// Every constant below is `area`-relative, matching `BANNER_TOP`/`STAT_TOP`
-// above (their own doc comments establish `area.top_left.y` == panel abs
-// y16, the content origin below the title bar) -- so an abs-y from the
-// design table becomes `abs_y - 16` here, exactly the conversion those two
-// constants already use. ---
+// The fault panel, from the mock generator. It takes the card's place.
+const PANEL_X: i32 = 8;
+const PANEL_TOP: i32 = row(150);
+const PANEL_HEIGHT: u32 = 80;
+const PANEL_RADIUS_16: u16 = 10 * 16;
+const FAULT_ROWS: usize = 3;
+const FAULT_BASELINES: [i32; FAULT_ROWS] = [row(172), row(194), row(216)];
+/// The fault marks' own origin column (see [`Icon`]).
+const FAULT_ICON_X: i32 = 19;
+const FAULT_NAME_X: i32 = 36;
+/// From the face's right edge to the count's.
+const FAULT_COUNT_INSET: i32 = 20;
+const FAULT_COUNT_ALPHA: u8 = ink::percent(85);
+/// A fault that stopped recurring keeps its colour at this opacity.
+const FAULT_RECENT_ALPHA: u8 = ink::SECONDARY;
 
-/// The strip's 1px divider rule -- design table abs y174 -> area-relative
-/// `174 - 16`. Drawn (like every row) only while the strip is non-empty
-/// (`has_visible_entry`) -- an empty Home must be pixel-identical to
-/// today's (design §9: "the healthy state occupies zero pixels").
-const FAULT_DIVIDER_Y: i32 = 158;
-/// Height (px) of one fault row's slot -- design's own "unmeasured
-/// assumption" (§4), confirmed here against `font::label()`'s real
-/// `line_height` (`core/examples/fault_strip_probe.rs`, bead
-/// `pico-link-9eq2.3.3`): `helvB08`'s worst-case single-line probe
-/// measures 10px, comfortably inside a 12px slot (8px ink + 4px leading
-/// budgeted; the font gives back 2px more leading than assumed, not less
-/// -- so 12px was never tight). Ship the design's own number.
-const FAULT_ROW_HEIGHT: i32 = 12;
-/// Each row slot's top y (area-relative), **index 0 is row 1 -- the
-/// bottom row, abs y216, the first-seen key** -- through **index 3, row 4,
-/// abs y180**, the design table's fixed slots. `visible_fault_keys`
-/// (below) hands rows out bottom-up in first-seen order, so index 0 always
-/// gets the oldest surviving key.
-const FAULT_ROW_TOP: [i32; 4] = [200, 188, 176, 164];
-/// Glyph column left rule -- design §4: abs x12, same as `LEFT_MARGIN`
-/// (the two coincide by construction; kept as its own named constant so a
-/// future re-tuning of one doesn't silently move the other).
-const FAULT_GLYPH_X: i32 = LEFT_MARGIN;
-/// Name column left rule -- design §4: abs x24.
-const FAULT_NAME_X: i32 = 24;
-/// Count column's right rule -- design §4: abs x145, right-aligned.
-const FAULT_COUNT_RIGHT_X: i32 = 145;
-/// The row cap (design §6.4): at most 4 rows ever, the 4th becoming an
-/// overflow indicator once more than 4 keys are simultaneously visible.
-const FAULT_ROW_CAP: usize = 4;
-
-/// The hero codec word's colour is a reassurance mechanic (design section
-/// 6): steady green means "you got what you asked for", amber means "you
-/// got less than you asked for" (a downgrade, not an error — SBC instead
-/// of LDAC must never read as a failure), red means "no link at all".
-/// [`CodecStatus`] carries enough to derive the colour and the banner
-/// together, so the two can never drift out of sync with each other.
+/// The link as the label row and number show it. The codec word in the
+/// accent means "you got what you asked for"; in WARN it means a downgrade,
+/// which is not an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecStatus {
-    /// No active link. The hero word renders as "NO LINK" in
-    /// [`palette::STATUS_ERROR`] — design section 6's table names
-    /// `STATUS_ERROR` for "no link" in words, and that is what this
-    /// widget renders. Andreas's own design sketch shorthanded this state
-    /// as "`Codec: -`" (quoted verbatim in section 6.2's intro), but a
-    /// bare hyphen does not survive `font::hero()` at hero size: measured
-    /// via `core/examples/hero_font_probe.rs`'s method, the glyph is a
-    /// 9x5px mid-line dash (u8g2's real, present hyphen glyph — not a
-    /// missing-glyph tofu box), which reads as a tiny coloured smudge
-    /// rather than a legible hero word and fails the glance-across-a-room
-    /// requirement the hero is built for (bead `pico-link-znb.6` comment,
-    /// 2026-08-29). "NO LINK" measures 131x25px in `font::hero()`,
-    /// comfortably inside the 240px panel and the `HERO_SLOT_HEIGHT`
-    /// budget, same as every codec word.
-    /// No bitrate line is drawn at all — absent, never frozen and never
-    /// faked (design section 15); a "0 kbps" or a frozen last-known figure
-    /// would both be lies about a link that no longer exists.
+    /// No active link: no number at all, never a frozen or faked one.
     NoLink,
-    /// A connected link. `word` is the codec name (design section 6.1's
-    /// "LDAC"/"SBC"/"AAC"/"aptX HD", ...). `fallback`, when `Some`, is
-    /// *why* the word should read amber ([`palette::STATUS_WARNING`])
-    /// instead of green ([`palette::TEXT_PRIMARY`]) — this is link 1 of
-    /// the design's five-link fallback chain (section 6.2) — and doubles
-    /// as the persistent fallback banner's reason text, which is link 2
-    /// (unless a MUTED or VOLUME 0 banner outranks it — see
-    /// [`HeroStatusView::with_volume`]).
+    /// A connected link. `fallback`, when `Some`, says why the codec word
+    /// reads WARN, and is shown beside it.
     Connected {
         word: String,
         fallback: Option<String>,
@@ -245,20 +225,13 @@ pub enum CodecStatus {
     },
 }
 
-/// The bitrate line's content, for a [`CodecStatus::Connected`] link.
-///
-/// Both variants carry `adaptive` (bead pico-link-7jol.5, design
-/// `.planning/design/2026-09-07-ldac-quality-selector.md` §6 amendment 4):
-/// whether the connected device's LDAC quality is currently set to
-/// Adaptive, which draws a dim `ADAPTIVE` tag after the number (or after
-/// "idle") — see [`HeroStatusView::render`]'s bitrate-line drawing. This is
-/// the *setting*, not a per-frame "did it just step" signal: it stays true
-/// for the whole time Adaptive is selected, tag included through every
-/// rung change (design §6.1: "the digits change, nothing else happens").
+/// The number's content for a [`CodecStatus::Connected`] link. `adaptive`
+/// is the stored quality setting, shown as the `ADAPTIVE` qualifier for as
+/// long as it is selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitrateStatus {
-    /// Host connected but silent. Renders as "idle", **never** "0 kbps" —
-    /// design section 6.1 state 4: a zero reads as broken, not quiet.
+    /// Host connected but silent. Renders as a dimmed dash, never "0 kbps":
+    /// a zero reads as broken, not quiet.
     Idle { adaptive: bool },
     /// A live figure. **Not** snapped to the nominal LDAC ladder
     /// (330/660/909/990) — superseded by bead pico-link-7jol.5: libldac can
@@ -311,19 +284,15 @@ pub struct OutLevelDisplay {
 /// section 4.2), deliberately not `crate::app::VolumeSource` directly:
 /// same "the widget stays decoupled from `BtModel`" shape
 /// [`OutLevelDisplay`]'s doc comment already establishes. This widget's
-/// only use for the source is picking the MUTED banner's remedy text
-/// (section 4.2's table), which only ever distinguishes "the host did
+/// only use for the source is naming where to unmute, which only ever distinguishes "the host did
 /// this" from everything else -- `Sink`/`Device` read identically here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeroVolumeSource {
-    /// The USB host's feature-unit volume (macOS's output slider) --
-    /// drives the `"MUTED  Unmute on Mac"` remedy (see
-    /// `HeroStatusView::render`'s banner match for why it differs
-    /// slightly from the design doc's literal string).
+    /// The USB host's feature-unit volume (the OS output slider) --
+    /// "MUTED ON THE COMPUTER".
     Host,
     /// Anything else (the headphones' own dial today; a future on-device
-    /// control) -- drives the bare `"MUTED"` banner, with no remedy this
-    /// widget can name.
+    /// control) -- "MUTED ON THE HEADPHONES".
     Other,
 }
 
@@ -331,9 +300,9 @@ pub enum HeroVolumeSource {
 /// already in the 0..100 display domain (see
 /// [`crate::app::VolumeState::percent`]; this widget never sees the raw
 /// 0..127 AVRCP level, matching design section 3's "never leak the
-/// transport domain onto the screen" rule). Feeds both the title-bar
-/// element (via [`HeroStatusView::chrome_contribution`]) and this
-/// widget's own MUTED/`VolumeZero` banner logic.
+/// transport domain onto the screen" rule). Feeds both the status
+/// line (via [`HeroStatusView::chrome_contribution`]) and this widget's
+/// muted, volume-zero and volume-step states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeroVolume {
     pub percent: u8,
@@ -341,314 +310,698 @@ pub struct HeroVolume {
     pub source: HeroVolumeSource,
 }
 
-/// Which persistent banner (if any) is currently showing — resolved by
-/// [`HeroStatusView::active_banner`] from `volume`/`CodecStatus::fallback`
-/// per the design's priority rule: **at most one banner, MUTED outranks
-/// VOLUME 0 outranks FALLBACK** (design
-/// `.planning/design/2026-09-07-volume-on-display.md` section 4.1,
-/// superseding the old 2026-08-28 design's two-tier MUTED/FALLBACK
-/// ordering). Not a toast — the entire point, per the design, is that it
-/// persists: glance an hour later and the answer is still there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveBanner<'a> {
-    /// Design section 4: volume muted, from whichever source `HeroVolumeSource`
-    /// carries -- the remedy text depends on it (section 4.2's table).
-    Muted(HeroVolumeSource),
-    /// Design section 4.3: not muted, but at 0% -- reachable essentially
-    /// only from the headphones' own dial (macOS sends `muted` and `0%`
-    /// together, so a host-originated zero is already caught by `Muted`
-    /// above), which is why the remedy names the headphones rather than
-    /// the source that's actually carried.
-    VolumeZero,
-    /// Design section 6.2, link 2 of the fallback chain: states what
-    /// happened and why, so a glance an hour later still explains the
-    /// amber hero word.
-    Fallback(&'a str),
+/// The Home track card's content -- already text-sanitised by
+/// [`crate::app::now_playing::NowPlaying`]; `None` on the view means no
+/// helper / no track / HOME BLOCK off, and Home then draws no card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackBlock {
+    pub title: String,
+    pub artist: Option<String>,
+    /// `true` Playing, `false` Paused (or Stopped inside its grace window).
+    pub playing: bool,
+    /// `(position_ms, duration_ms)` as of the projection instant; `None`
+    /// omits the bar and the times (streams, unknown position).
+    pub progress: Option<(u32, u32)>,
 }
 
-/// The Home status face's hero/status widget: device name, hero codec
-/// word, bitrate line, and the persistent banner slot (design section 6,
-/// 6.2, 6.3). Not focusable — Home has no focusable list (design section
-/// 4's Home exception: Up/Down is volume, centre toggles the menu face,
-/// both handled above this widget by whatever wires it into Home, which
-/// is `pico-link-znb.8`/E7, out of this bead's scope).
+impl TrackBlock {
+    /// `(elapsed, total)` whole seconds: all that the bar and times draw.
+    fn seconds(&self) -> Option<(u32, u32)> {
+        let (pos, dur) = self.progress.filter(|&(_, dur)| dur >= 1000)?;
+        Some((pos.min(dur) / 1000, dur / 1000))
+    }
+
+    /// Time until the elapsed second next changes, while Playing at rate 1.
+    fn until_next_second(&self) -> Option<Duration> {
+        let (pos, dur) = self.progress.filter(|_| self.playing && self.seconds().is_some())?;
+        (pos < dur).then(|| Duration::from_millis(u64::from((1000 - pos % 1000).max(20))))
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour up.
+fn clock(seconds: u32) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// HD voice as the hero draws it (bead `pico-link-1q4u.9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeroVoice {
+    Starting,
+    /// `quality` is the headline ("Voice 16 kHz").
+    On { quality: &'static str },
+    Stopping,
+}
+
+/// The headset microphone's meter reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MicLevelDisplay {
+    pub received_at: Instant,
+    pub attack_peak: u8,
+    pub attack_peak_at: Instant,
+}
+
+/// Why nothing can be heard. Muted outranks volume zero, which outranks the
+/// volume step and a codec fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Silenced {
+    Muted(HeroVolumeSource),
+    /// 0% and not muted: in practice only the headphones' own dial.
+    VolumeZero,
+}
+
+impl Silenced {
+    /// Why this reading is silent, if it is: muted outranks volume zero.
+    pub(crate) fn of(volume: HeroVolume) -> Option<Self> {
+        if volume.muted {
+            Some(Self::Muted(volume.source))
+        } else if volume.percent == 0 {
+            Some(Self::VolumeZero)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Muted(HeroVolumeSource::Host) => "MUTED ON THE COMPUTER",
+            Self::Muted(HeroVolumeSource::Other) => "MUTED ON THE HEADPHONES",
+            Self::VolumeZero => VOLUME_ZERO_LABEL,
+        }
+    }
+
+    /// The remedy: the long form, and the one for a narrow face.
+    fn help(self) -> [&'static str; 2] {
+        match self {
+            Self::Muted(HeroVolumeSource::Host) => ["Unmute on the computer to hear audio.", "Unmute on the computer."],
+            Self::Muted(HeroVolumeSource::Other) => ["Unmute on the headphones to hear audio.", "Unmute on the headphones."],
+            Self::VolumeZero => ["Turn up the headphones to hear audio.", "Turn up the headphones."],
+        }
+    }
+}
+
+/// The label row's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabelTone {
+    Accent,
+    Warn,
+    Quiet,
+}
+
+/// What stands on the number's rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Main {
+    Number { digits: String, unit: &'static str, dim: bool },
+    /// Voice mode and its transitions.
+    Words { headline: &'static str, hint: Option<&'static str>, dim: bool },
+    NoLink,
+}
+
+/// What stands on the meter's rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Meter([MeterRow; 2]),
+    Help(Silenced),
+    VolumeBar(u8),
+    Empty,
+}
+
+/// The letter spacing before glyph `index` of a label-row qualifier: the
+/// mocks track it like the label, 1.2px a glyph.
+fn qualifier_tracking(index: usize) -> u32 {
+    (index as u32 * 6) / 5
+}
+
+/// The drawn width of a label row, unclipped.
+fn label_row_width(label: &str, qualifier: Option<&str>) -> u32 {
+    let caption = face(Role::Caption);
+    let extra = qualifier.map_or(0, |text| {
+        let glyphs: u32 = text.char_indices().map(|(start, ch)| caption.width(&text[start..start + ch.len_utf8()])).sum();
+        QUALIFIER_GAP as u32 + glyphs + qualifier_tracking(text.chars().count().saturating_sub(1))
+    });
+    face(Role::Label).width(label) + extra
+}
+
+/// The top block as drawn at one instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Top {
+    label: String,
+    tone: LabelTone,
+    qualifier: Option<String>,
+    main: Main,
+    slot: Slot,
+}
+
+/// The Home status face's widget. Not focusable: Home has no focusable list.
 pub struct HeroStatusView {
     device_name: String,
     status: CodecStatus,
     volume: Option<HeroVolume>,
+    /// While `now` is before this, the volume takes over the number.
+    volume_step_until: Option<Instant>,
     stat_line: Option<String>,
+    /// Follows `stat_line` and survives its truncation.
+    stat_suffix: Option<String>,
     out_level: Option<OutLevelDisplay>,
     /// The Home fault strip's data source (design
-    /// `.planning/design/2026-09-07-home-fault-strip.md`, bead
-    /// `pico-link-9eq2.3.3`) -- `Copy`, straight pass-through from
-    /// `BtModel::fault_log`, same shape `status`/`volume` already use.
-    /// Freshness tiers and retirement are derived at RENDER time from
-    /// [`RenderCtx::now`] (design §6.3), never stored pre-computed --
-    /// this field is the raw log, nothing more.
+    /// `.planning/design/2026-09-07-home-fault-strip.md`). Freshness tiers
+    /// and retirement are derived at render time.
     fault_log: FaultLog,
+    /// The Home track card, `None` = absent.
+    track: Option<TrackBlock>,
+    /// Status-line battery gauge; the body never draws it.
+    battery: Option<BatteryChrome>,
+    /// `None` outside voice mode and its transitions.
+    voice: Option<HeroVoice>,
+    /// Drawn only in [`HeroVoice::On`].
+    mic_level: Option<MicLevelDisplay>,
 }
 
 impl HeroStatusView {
     #[must_use]
     pub fn new(device_name: impl Into<String>, status: CodecStatus) -> Self {
-        Self { device_name: device_name.into(), status, volume: None, stat_line: None, out_level: None, fault_log: FaultLog::default() }
+        Self {
+            device_name: device_name.into(),
+            status,
+            volume: None,
+            volume_step_until: None,
+            stat_line: None,
+            stat_suffix: None,
+            out_level: None,
+            fault_log: FaultLog::default(),
+            track: None,
+            battery: None,
+            voice: None,
+            mic_level: None,
+        }
     }
 
-    /// The live volume reading (design
-    /// `.planning/design/2026-09-07-volume-on-display.md`), if any --
-    /// `None` (section 6) means nothing connected, or connected but no
-    /// reading has arrived yet, or the sink has no AVRCP absolute volume
-    /// at all; all three render identically (absent). Drives the
-    /// title-bar element (via [`Self::chrome_contribution`]) and the
-    /// MUTED/`VolumeZero` banners, which outrank a simultaneous codec
-    /// fallback banner (the fallback amber hero word stays visible
-    /// underneath regardless — only the *banner text* changes).
+    /// The live volume reading; `None` shows no volume anywhere.
     #[must_use]
     pub fn with_volume(mut self, volume: Option<HeroVolume>) -> Self {
         self.volume = volume;
         self
     }
 
-    /// The bottom stat strip's text (e.g. "USB 48K 24-BIT"). `None` draws
-    /// nothing there — the `LINK`/`SIGNAL` bars this row shows in the
-    /// design sketch are still CUT for Tier 1 (design section 13:
-    /// unconfirmed data, cut entirely rather than dashed or frozen), so
-    /// building the specific field-by-field logic for what remains is
-    /// this widget's caller's job, not this widget's — it just renders
-    /// whatever single line it's handed, uppercase-styled per the design's
-    /// `font::label` stat-label rule. (The `OUT` level meter itself is no
-    /// longer CUT — see [`Self::with_out_level`], bead pico-link-du0: it
-    /// was gated on M3, which is now proven and shipping audio.)
+    /// Shows the volume in the number's place until `until`.
+    #[must_use]
+    pub fn with_volume_step(mut self, until: Option<Instant>) -> Self {
+        self.volume_step_until = until;
+        self
+    }
+
+    /// The headphone battery percent for the status-line gauge.
+    #[must_use]
+    pub fn with_battery(mut self, percent: Option<u8>) -> Self {
+        self.battery = percent.map(BatteryChrome::from_percent);
+        self
+    }
+
+    /// The FX line.
     #[must_use]
     pub fn with_stat_line(mut self, line: impl Into<String>) -> Self {
         self.stat_line = Some(line.into());
         self
     }
 
-    /// The stereo OUT level meter (design section 21 E17/C8, bead
-    /// pico-link-du0) — `None` draws nothing at all, which is the correct
-    /// state whenever there is no live PCM to measure (design section 15:
-    /// absent, never frozen or faked) or the caller couldn't produce a
-    /// reading. `Some` is not a promise the meter actually draws this
-    /// frame, either: [`Widget::render`] separately checks
-    /// [`OutLevelDisplay::received_at`] against [`RenderCtx::now`] and
-    /// still draws nothing if it's gone stale (see
-    /// [`OUT_LEVEL_STALE_AFTER`]'s doc comment) — the caller is not
-    /// expected to re-derive that judgement itself before calling this.
+    /// Appended to the stat line; the line is ellipsised to make room.
+    #[must_use]
+    pub fn with_stat_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.stat_suffix = Some(suffix.into());
+        self
+    }
+
+    /// The OUT level reading. `None`, or a reading older than
+    /// [`OUT_LEVEL_STALE_AFTER`] at render time, leaves the meter blank.
     #[must_use]
     pub fn with_out_level(mut self, level: Option<OutLevelDisplay>) -> Self {
         self.out_level = level;
         self
     }
 
-    /// The Home fault strip's data source (design
-    /// `.planning/design/2026-09-07-home-fault-strip.md`, bead
-    /// `pico-link-9eq2.3.3`) -- a raw [`FaultLog`] snapshot; this widget
-    /// derives every displayed tier, glyph, colour and count from it at
-    /// render time. An empty (default) log draws nothing at all -- the
-    /// strip occupies zero pixels when healthy (design §9).
+    /// A raw [`FaultLog`] snapshot; an empty one draws nothing at all.
     #[must_use]
     pub fn with_fault_log(mut self, log: FaultLog) -> Self {
         self.fault_log = log;
         self
     }
 
-    /// Resolves the design's banner-priority rule (design
-    /// `.planning/design/2026-09-07-volume-on-display.md` section 4.1): at
-    /// most one banner, MUTED outranks VOLUME 0 outranks FALLBACK. The
-    /// fallback banner's text is [`CodecStatus::Connected::fallback`]'s
-    /// reason, so it can never show without the hero word also being
-    /// amber.
-    fn active_banner(&self) -> Option<ActiveBanner<'_>> {
-        if let Some(volume) = &self.volume {
-            if volume.muted {
-                return Some(ActiveBanner::Muted(volume.source));
-            }
-            if volume.percent == 0 {
-                return Some(ActiveBanner::VolumeZero);
-            }
-        }
-        if let CodecStatus::Connected { fallback: Some(reason), .. } = &self.status {
-            return Some(ActiveBanner::Fallback(reason));
-        }
-        None
+    /// The Home track card. `None` draws nothing.
+    #[must_use]
+    pub fn with_track(mut self, track: Option<TrackBlock>) -> Self {
+        self.track = track;
+        self
     }
 
-    /// Whether the codec link is currently in the fallback state (design
-    /// section 6.2, link 1: the amber hero word). Exposed so a caller
-    /// wiring this widget into a `Screen` can fold it into a
-    /// [`ChromeContribution`] itself; also what
-    /// [`Widget::chrome_contribution`] reports below.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Option<HeroVoice>) -> Self {
+        self.voice = voice;
+        self
+    }
+
+    #[must_use]
+    pub fn with_mic_level(mut self, level: Option<MicLevelDisplay>) -> Self {
+        self.mic_level = level;
+        self
+    }
+
+    fn voice_on(&self) -> bool {
+        matches!(self.voice, Some(HeroVoice::On { .. }))
+    }
+
+    fn no_link(&self) -> bool {
+        self.status == CodecStatus::NoLink
+    }
+
+    /// The mic reading the meter draws at `now`, if any.
+    fn live_mic_level(&self, now: Instant) -> Option<MicLevelDisplay> {
+        self.mic_level.filter(|level| self.voice_on() && now.saturating_duration_since(level.received_at) < OUT_LEVEL_STALE_AFTER)
+    }
+
+    /// A track needs a link: without one the no-link help has its rows.
+    fn track_shown(&self) -> Option<&TrackBlock> {
+        self.track.as_ref().filter(|_| !self.no_link())
+    }
+
+    /// Whether the OUT meter has a live (fresh) reading at `now`.
+    fn live_out_level(&self, now: Instant) -> Option<OutLevelDisplay> {
+        self.out_level.filter(|level| now.saturating_duration_since(level.received_at) < OUT_LEVEL_STALE_AFTER)
+    }
+
+    /// Playing, but no PCM for [`TRACK_NO_PCM_AFTER`]: hollow state glyph.
+    fn track_hollow(&self, track: &TrackBlock, now: Instant) -> bool {
+        track.playing
+            && self.out_level.as_ref().map_or(true, |level| now.saturating_duration_since(level.received_at) >= TRACK_NO_PCM_AFTER)
+    }
+
+    /// The track the card shows at `now`: the fault panel takes its place.
+    fn card(&self, now: Instant) -> Option<&TrackBlock> {
+        self.track_shown().filter(|_| !self.fault_log.has_visible_entry(now))
+    }
+
+    /// What the fault panel shows at `now`; `None` when no fault is visible.
+    ///
+    /// Keys are listed first-seen first, so a new one lands below the others
+    /// and never moves them. Past [`FAULT_ROWS`] keys the last row counts the
+    /// rest.
+    fn fault_panel(&self, now: Instant) -> Option<FaultPanel> {
+        let (keys, count) = visible_fault_keys(&self.fault_log, now);
+        if count == 0 {
+            return None;
+        }
+        let named = if count > FAULT_ROWS { FAULT_ROWS - 1 } else { count };
+        let mut rows = [None; FAULT_ROWS];
+        for (slot, key) in rows.iter_mut().zip(keys.into_iter().take(named).flatten()) {
+            let entry = self.fault_log.entry(key).expect("visible_fault_keys only returns populated keys");
+            *slot = Some(FaultRow {
+                key,
+                tier: FaultTier::of(now, entry.last_seen),
+                count: u32::from(entry.count).min(FAULT_COUNT_CAP + 1),
+                last_seen: entry.last_seen,
+            });
+        }
+        Some(FaultPanel { rows, more: count - named })
+    }
+
+    /// The card's state glyph at `now`.
+    fn track_glyph(&self, track: &TrackBlock, now: Instant) -> Icon {
+        if !track.playing {
+            Icon::Pause
+        } else if self.track_hollow(track, now) {
+            Icon::PlayOutline
+        } else {
+            Icon::Play
+        }
+    }
+
+    /// The FX line needs a link too.
+    fn stat_shown(&self) -> Option<&str> {
+        self.stat_line.as_deref().filter(|_| !self.no_link())
+    }
+
+    fn silenced(&self) -> Option<Silenced> {
+        Silenced::of(self.volume?)
+    }
+
+    /// The volume shown in the number's place at `now`.
+    fn volume_step(&self, now: Instant) -> Option<u8> {
+        let live = self.volume_step_until.is_some_and(|until| now < until) && !self.no_link() && self.silenced().is_none();
+        self.volume.filter(|_| live).map(|volume| volume.percent)
+    }
+
+    /// Whether the codec link is in the fallback state.
     #[must_use]
     pub fn is_fallback(&self) -> bool {
         matches!(&self.status, CodecStatus::Connected { fallback: Some(_), .. })
     }
 
-    /// Folds everything [`Self::render`] paints EXCEPT the OUT meter --
-    /// device name, codec status (word/fallback/bitrate), muted, stat
-    /// line. This is [`Self::paint_key`] minus its OUT-sample fold (see
-    /// that method, which now builds on this), factored out so it can
-    /// also serve as [`Self::damage_region_key`] -- the "did anything
-    /// other than the meter change?" question `Screen` asks by comparing
-    /// THIS across frames in its own cache. This method itself holds no
-    /// memory of its own (bead `pico-link-7h5.9`'s postmortem: a widget
-    /// instance does not survive frames, so a widget-local comparison
-    /// would be comparing a freshly-built instance's key against itself
-    /// -- see [`Widget::damage_region_key`]'s doc comment for the full
-    /// reasoning).
-    ///
-    /// Takes `now` (only used to derive the fault strip's tier/visibility
-    /// fold below) rather than a `RenderCtx`, so both call sites
-    /// ([`Self::paint_key`]/[`Self::damage_region_key`]) can pass
-    /// `ctx.now()` without this method depending on the rest of `RenderCtx`.
-    fn body_paint_key(&self, now: Instant) -> PaintKey {
-        let key = PaintKey::of(HERO_PAINT_KEY_SEED).fold_str(&self.device_name);
-        let key = match &self.status {
-            CodecStatus::NoLink => key.fold(0),
-            CodecStatus::Connected { word, fallback, bitrate } => {
-                let key = key.fold(1).fold_str(word);
-                let key = key.fold_opt_str(fallback.as_deref());
-                // `adaptive` is drawn (the `ADAPTIVE` tag) on both arms --
-                // it must be folded on both, not just `Kbps`'s. Folding an
-                // undrawn value is one bug; NOT folding a drawn one
-                // silently freezes the tag on screen (design
-                // `.planning/design/2026-09-07-ldac-quality-selector.md`
-                // §9, "For Ruby" item 1 -- already bitten this project
-                // once, see `damage_keys_must_fold_only_what_is_drawn`).
-                match bitrate {
-                    BitrateStatus::Idle { adaptive } => key.fold(0).fold(u64::from(*adaptive)),
-                    BitrateStatus::Kbps { kbps, adaptive } => key.fold(1).fold(u64::from(*kbps)).fold(u64::from(*adaptive)),
-                }
-            }
-        };
-        // Folds ONLY the banner-relevant bool (`muted || percent == 0`)
-        // plus `source` -- NOT the raw `percent`. This is
-        // `damage_region_key`'s value too (see that method below), which
-        // `Screen` diffs to decide whether a frame can narrow to
-        // `damage_hint`'s meter-only rect or must repaint the WHOLE hero
-        // widget area. The hero body never draws the percent -- only the
-        // title bar does (`Screen::render`, via `ChromeContribution::
-        // volume`) -- so folding it here would make an ordinary,
-        // banner-irrelevant tick (e.g. 40% -> 41%, still unmuted and
-        // nonzero) change this key and force a full hero repaint on every
-        // single volume tick, exactly the ~60/sec-during-a-slider-drag
-        // cost design section 9.2 rejected a hero-body VOL row FOR and
-        // section 2.4/7 sold the title-bar placement as avoiding (a
-        // code-review defect caught by a temporary probe test: percent-only
-        // 40->41 unmuted/nonzero gave `body_paint_key` `equal=false` before
-        // this fix). `source` still must fold -- unlike `Screen`'s
-        // `title_paint_key` (which never shows it), THIS widget's own
-        // banner text depends on it (the MUTED remedy differs by source --
-        // design section 4.2).
-        let key = match &self.volume {
-            None => key.fold(0),
-            Some(volume) => key
-                .fold(1)
-                .fold(u64::from(volume.muted || volume.percent == 0))
-                .fold(match volume.source {
-                    HeroVolumeSource::Host => 0,
-                    HeroVolumeSource::Other => 1,
-                }),
-        };
-        let key = key.fold_opt_str(self.stat_line.as_deref());
-
-        // --- The Home fault strip's fold (design §6.5's rule, bead
-        // `pico-link-9eq2.3.3`): folds ONLY the DERIVED, drawn state --
-        // which key sits in each of up to 4 slots, its tier (Live/Recent
-        // -- NOT `last_seen`), and its displayed count (already
-        // saturated/omitted exactly as `render` draws it) -- plus the
-        // overflow slot's displayed number. Never folds a raw timestamp:
-        // doing so would change this key every microsecond and silently
-        // reinstate full repaints (project note: "damage keys must fold
-        // only what is drawn", already shipped once as a real bug on this
-        // project). `visible_fault_keys`/`FaultTier::of` are the exact
-        // same functions `render` calls, so this can never disagree with
-        // what actually got drawn. ---
-        let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, now);
-        let key = key.fold(u64::try_from(visible_count).expect("visible_count is 0..=6"));
-        let shown = visible_count.min(FAULT_ROW_CAP);
-        let overflow = visible_count > FAULT_ROW_CAP;
-        let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-        let key = visible_keys.iter().take(rows_to_draw).fold(key, |key, slot| match slot {
-            None => key.fold(0),
-            Some(fault_key) => {
-                let entry = self.fault_log.entry(*fault_key).expect("visible_fault_keys only returns populated keys");
-                let tier = FaultTier::of(now, entry.last_seen);
-                key.fold(1)
-                    .fold_str(fault_key.name()) // identifies the key -- unique per key, no private index needed
-                    .fold(u64::from(tier == FaultTier::Live))
-                    .fold(u64::from(entry.count.min(100))) // saturate the fold too -- x99+ and x150 draw identically
-            }
-        });
-        if overflow {
-            key.fold(u64::try_from(visible_count - (FAULT_ROW_CAP - 1)).expect("bounded by visible_count <= 6"))
+    /// The meter's two rules at `now`: left and right, or in voice mode the
+    /// mono host mix and the microphone. The bar is the attack anchor decayed
+    /// to `now`; a missing or stale reading is a blank rule.
+    fn meter_rows(&self, now: Instant) -> [MeterRow; 2] {
+        let out = self.live_out_level(now);
+        let decayed = |peak, at| crate::app::decay_peak(peak, now.saturating_duration_since(at));
+        if self.voice_on() {
+            let host = out.map(|level| {
+                let (peak, hold) = mono_out(&level, now);
+                MeterRow::from_levels(peak, hold)
+            });
+            let mic = self.live_mic_level(now).map(|mic| MeterRow::from_levels(decayed(mic.attack_peak, mic.attack_peak_at), 0));
+            [host.unwrap_or_default(), mic.unwrap_or_default()]
         } else {
-            key.fold(0)
+            out.map_or_else(Default::default, |level| {
+                [
+                    MeterRow::from_levels(decayed(level.attack_peak_l, level.attack_peak_l_at), level.hold_l),
+                    MeterRow::from_levels(decayed(level.attack_peak_r, level.attack_peak_r_at), level.hold_r),
+                ]
+            })
         }
     }
 
-    /// The Home fault strip's own repaint schedule (design §6.5):
-    /// `min(1s, next tier boundary)` while the strip is non-empty, and
-    /// **nothing scheduled at all when it is empty** -- a strip with no
-    /// entries must never keep the render loop ticking. "Next tier
-    /// boundary" is the earliest instant any currently-visible key's
-    /// `Live` window closes (`last_seen + FAULT_LIVE_WINDOW`) or its
-    /// `Recent` window closes into retirement (`last_seen +
-    /// FAULT_RETIRE`) -- whichever is soonest across every row actually
-    /// shown (the overflow slot has no key of its own and needs no
-    /// schedule beyond the rows below it). The `min(1s, ...)` half is the
-    /// count field's own at-most-1Hz update cadence (design §6.5) --
-    /// folded in even when no tier boundary is imminent, so a count that
-    /// ticks without a tier change still gets noticed within a second.
-    fn fault_strip_redraw_after(&self, now: Instant) -> Option<Duration> {
-        let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, now);
-        if visible_count == 0 {
-            return None;
-        }
-        let shown = visible_count.min(FAULT_ROW_CAP);
-        let rows_to_draw = if visible_count > FAULT_ROW_CAP { FAULT_ROW_CAP - 1 } else { shown };
-        let mut earliest: Option<Duration> = None;
-        for key in visible_keys.iter().take(rows_to_draw).flatten() {
-            let entry = self.fault_log.entry(*key).expect("visible_fault_keys only returns populated keys");
-            let boundary = if FaultTier::of(now, entry.last_seen) == FaultTier::Live {
-                entry.last_seen + crate::run::FAULT_LIVE_WINDOW
-            } else {
-                entry.last_seen + crate::run::FAULT_RETIRE
+    /// Resolves what the top block shows at `now`.
+    fn top(&self, now: Instant) -> Top {
+        let CodecStatus::Connected { word, fallback, bitrate } = &self.status else {
+            return Top { label: String::from(NO_LINK_LABEL), tone: LabelTone::Quiet, qualifier: None, main: Main::NoLink, slot: Slot::Empty };
+        };
+        if let Some(percent) = self.volume_step(now) {
+            return Top {
+                label: String::from(VOLUME_LABEL),
+                tone: LabelTone::Accent,
+                qualifier: None,
+                main: Main::Number { digits: percent.to_string(), unit: "%", dim: false },
+                slot: Slot::VolumeBar(percent),
             };
-            let until = boundary.saturating_duration_since(now);
-            earliest = Some(earliest.map_or(until, |e: Duration| e.min(until)));
         }
-        let one_second = Duration::from_secs(1);
-        Some(earliest.map_or(one_second, |e| e.min(one_second)))
+        let silenced = self.silenced();
+        let main = match self.voice {
+            Some(HeroVoice::Starting) => Main::Words { headline: VOICE_STARTING_TEXT, hint: None, dim: true },
+            Some(HeroVoice::Stopping) => Main::Words { headline: VOICE_STOPPING_TEXT, hint: None, dim: true },
+            Some(HeroVoice::On { quality }) => {
+                Main::Words { headline: quality, hint: silenced.is_none().then_some(VOICE_HINT_TEXT), dim: silenced.is_some() }
+            }
+            None => {
+                let (digits, live) = match bitrate {
+                    BitrateStatus::Idle { .. } => (String::from("–"), false),
+                    BitrateStatus::Kbps { kbps, .. } => (kbps.to_string(), true),
+                };
+                Main::Number { digits, unit: "kbps", dim: !live || silenced.is_some() }
+            }
+        };
+        let switching = matches!(self.voice, Some(HeroVoice::Starting | HeroVoice::Stopping));
+        let slot = match silenced {
+            Some(why) => Slot::Help(why),
+            None if switching => Slot::Empty,
+            None => Slot::Meter(self.meter_rows(now)),
+        };
+        if let Some(why) = silenced {
+            return Top { label: String::from(why.label()), tone: LabelTone::Warn, qualifier: None, main, slot };
+        }
+        // An A2DP codec fallback says nothing about the voice link.
+        let fallback = fallback.as_ref().filter(|_| !self.voice_on());
+        let qualifier = if self.voice_on() {
+            Some(String::from(VOICE_QUALIFIER))
+        } else if let Some(reason) = fallback {
+            Some(reason.to_uppercase())
+        } else {
+            let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
+            (adaptive && self.voice.is_none()).then(|| String::from(ADAPTIVE_QUALIFIER))
+        };
+        let tone = if switching {
+            LabelTone::Quiet
+        } else if fallback.is_some() {
+            LabelTone::Warn
+        } else {
+            LabelTone::Accent
+        };
+        Top { label: word.clone(), tone, qualifier, main, slot }
+    }
+
+    /// The widest the label row gets while the link stays as it is: the codec
+    /// word with its qualifier, or `VOLUME` during a step. Live values and
+    /// passing states do not enter it, so the layout does not move with them.
+    fn resting_row_width(&self) -> u32 {
+        let CodecStatus::Connected { word, fallback, bitrate } = &self.status else {
+            return 0;
+        };
+        let (BitrateStatus::Idle { adaptive } | BitrateStatus::Kbps { adaptive, .. }) = *bitrate;
+        let reason;
+        let qualifier = if self.voice_on() {
+            Some(VOICE_QUALIFIER)
+        } else if let Some(why) = fallback {
+            reason = why.to_uppercase();
+            Some(reason.as_str())
+        } else {
+            adaptive.then_some(ADAPTIVE_QUALIFIER)
+        };
+        label_row_width(word, qualifier).max(label_row_width(VOLUME_LABEL, None))
+    }
+
+    /// Where everything goes for a face `width` wide showing `top`, and the
+    /// FX text: beside the label in [`COMPACT`], on its own line in
+    /// [`WRAPPED`].
+    ///
+    /// The name wraps when it does not fit beside the resting row, or beside
+    /// a longer muted or volume-zero label.
+    fn arrange(&self, width: u32, top: &Top) -> (&'static Layout, Option<String>) {
+        let Some(line) = self.stat_shown() else {
+            return (&COMPACT, None);
+        };
+        let caption = face(Role::Caption);
+        let suffix = self.stat_suffix.as_deref().unwrap_or_default();
+        let room = width.saturating_sub(2 * TEXT_X as u32);
+        let row = self.resting_row_width().max(label_row_width(&top.label, top.qualifier.as_deref()));
+        if row + FX_GAP + caption.width(line) + caption.width(suffix) <= room {
+            return (&COMPACT, Some(format!("{line}{suffix}")));
+        }
+        let line = caption.ellipsize(line, room.saturating_sub(caption.width(suffix)));
+        (&WRAPPED, Some(format!("{line}{suffix}")))
+    }
+
+    /// Folds the card and the fault strip: everything under
+    /// [`Layout::lower_top`] except the card's progress.
+    ///
+    /// Takes `now` only to derive the fault strip's tier/visibility and the
+    /// track glyph's state.
+    fn lower_paint_key(&self, now: Instant) -> PaintKey {
+        let key = PaintKey::of(LOWER_KEY_SEED);
+
+        // Progress is its own region, and time enters only as the quantised
+        // glyph state, never a timestamp.
+        let key = match self.card(now) {
+            None => key.fold(0),
+            Some(track) => key
+                .fold(1)
+                .fold_str(&track.title)
+                .fold_opt_str(track.artist.as_deref())
+                .fold(self.track_glyph(track, now) as u64)
+                .fold(u64::from(track.seconds().is_some())),
+        };
+
+        // The panel folds what it draws: never a timestamp, which would change
+        // the key every microsecond and repaint every frame.
+        let Some(panel) = self.fault_panel(now) else {
+            return key.fold(0);
+        };
+        let key = panel.rows.iter().flatten().fold(key.fold(1), |key, row| {
+            key.fold_str(row.key.name()).fold(u64::from(row.tier == FaultTier::Live)).fold(u64::from(row.count))
+        });
+        key.fold(panel.more as u64)
+    }
+
+    /// The card's repaint schedule: the next second while Playing, and the
+    /// instant the glyph goes hollow (no PCM for [`TRACK_NO_PCM_AFTER`]).
+    /// Nothing scheduled when there is no card or it is paused.
+    fn track_redraw_after(&self, now: Instant) -> Option<Duration> {
+        let track = self.card(now)?;
+        let second = track.until_next_second();
+        let hollow = if track.playing && !self.track_hollow(track, now) {
+            self.out_level.as_ref().map(|level| (level.received_at + TRACK_NO_PCM_AFTER).saturating_duration_since(now))
+        } else {
+            None
+        };
+        [second, hollow].into_iter().flatten().min()
+    }
+
+    /// The fault panel's repaint schedule: the next tier boundary of a named
+    /// row, at most a second away so a rising count is seen. Nothing while the
+    /// panel is absent.
+    fn fault_redraw_after(&self, now: Instant) -> Option<Duration> {
+        let panel = self.fault_panel(now)?;
+        let boundary = panel.rows.iter().flatten().map(|row| {
+            let window = match row.tier {
+                FaultTier::Live => crate::run::FAULT_LIVE_WINDOW,
+                FaultTier::Recent => crate::run::FAULT_RETIRE,
+            };
+            (row.last_seen + window).saturating_duration_since(now)
+        });
+        boundary.chain([Duration::from_secs(1)]).min()
     }
 }
 
-/// The OUT meter's own footprint within `area`, as ONE bounding rectangle
-/// (design section 5, section 8) -- shared by [`HeroStatusView::render`]
-/// (as the `ctx.needs(..)` gate for the meter's legend+columns) and
-/// [`HeroStatusView::damage_hint`] (as the narrowed hint it reports), so
-/// the two can never disagree about what the meter actually paints.
-///
-/// It is the meter strip's x-span, carved off `PANEL.button_edge()`
-/// immediately inboard of the button rail exactly as `render` does, but
-/// the FULL height of `area` -- not just the two channel columns' own
-/// y-range below `NAME_BAND_HEIGHT`. That widening is deliberate: the
-/// "OUT" legend renders in the *name row* (see `render`'s legend comment),
-/// sharing the device-name line's y but the meter's x-position, above the
-/// columns' own block. A single rect covering both keeps this hint honest
-/// about everything the meter paints, with no meter-specific carve
-/// anywhere outside this module.
-fn meter_footprint(area: Rectangle) -> Rectangle {
-    let (_name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
-    let (strip, _hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
-    Rectangle::new(Point::new(strip.top_left.x, area.top_left.y), Size::new(strip.size.width, area.size.height))
+/// Voice mode's single OUT column: the louder channel, decayed to `now`, and
+/// the louder hold cap.
+fn mono_out(level: &OutLevelDisplay, now: Instant) -> (u8, u8) {
+    let l = crate::app::decay_peak(level.attack_peak_l, now.saturating_duration_since(level.attack_peak_l_at));
+    let r = crate::app::decay_peak(level.attack_peak_r, now.saturating_duration_since(level.attack_peak_r_at));
+    (l.max(r), level.hold_l.max(level.hold_r))
 }
 
-/// The Home fault strip's freshness tier (design §6.3's table), derived at
-/// render time from `now - last_seen`. `Retired` (`> FAULT_RETIRE`) is not
-/// a variant here -- a retired key is simply absent from
-/// [`visible_fault_keys`]'s result, so there is nothing left for this enum
-/// to represent for it.
+/// `top..top + height` rows of `area`.
+fn rows_of(area: Rectangle, (top, height): (i32, u32)) -> Rectangle {
+    Rectangle::new(area.top_left + Point::new(0, top), Size::new(area.size.width, height))
+}
+
+fn draw_label_row(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, top: &Top, fx: Option<&str>) {
+    if !c.needs(rows_of(area, layout.label_rows)) {
+        return;
+    }
+    let at = |x| area.top_left + Point::new(x, layout.label_baseline);
+    let right = area.size.width as i32 - TEXT_X;
+    let colour = match top.tone {
+        LabelTone::Accent => ink::of(c.accent(), ink::PRIMARY),
+        LabelTone::Warn => ink::of(ink::WARN, ink::PRIMARY),
+        LabelTone::Quiet => ink::of(ink::INK, ink::HALF),
+    };
+    let label = face(Role::Label);
+    let text = label.ellipsize(&top.label, (right - TEXT_X).max(0) as u32);
+    let width = label.draw(c, &text, at(TEXT_X), Anchor::LeftBaseline, colour) as i32;
+    if let Some(qualifier) = &top.qualifier {
+        let caption = face(Role::Caption);
+        let x = TEXT_X + width + QUALIFIER_GAP;
+        let room = ((right - x).max(0) as u32).saturating_sub(qualifier_tracking(qualifier.chars().count()));
+        let text = caption.ellipsize(qualifier, room);
+        let mut pen = x;
+        for (i, (start, ch)) in text.char_indices().enumerate() {
+            let glyph = &text[start..start + ch.len_utf8()];
+            caption.draw(c, glyph, at(pen + qualifier_tracking(i) as i32), Anchor::LeftBaseline, ink::of(ink::INK, ink::TERTIARY));
+            pen += caption.width(glyph) as i32;
+        }
+    }
+    if let Some(fx) = fx {
+        face(Role::Caption).draw(c, fx, at(right), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
+    }
+}
+
+fn draw_main(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, main: &Main) {
+    let at = |x, y| area.top_left + Point::new(x, y);
+    let full_width = area.size.width as i32 - 2 * TEXT_X;
+    match main {
+        Main::Number { digits, unit, dim } => {
+            if !c.needs(rows_of(area, layout.main_rows)) {
+                return;
+            }
+            let percent = *unit == "%";
+            let (number_alpha, unit_alpha) = match (*dim, percent) {
+                (true, _) => (ink::OFF, ink::SEPARATOR),
+                (false, true) => (ink::PRIMARY, ink::HALF),
+                (false, false) => (ink::PRIMARY, ink::NAV_VALUE),
+            };
+            let width = face(Role::Hero).draw(c, digits, at(NUMBER_X, layout.number_baseline), Anchor::LeftBaseline, ink::of(ink::INK, number_alpha)) as i32;
+            let (role, gap) = if percent { (Role::Title, PERCENT_GAP) } else { (Role::RowLight, UNIT_GAP) };
+            face(role).draw(c, unit, at(NUMBER_X + width + gap, layout.number_baseline), Anchor::LeftBaseline, ink::of(ink::INK, unit_alpha));
+        }
+        Main::Words { headline, hint, dim } => {
+            if !c.needs(rows_of(area, layout.main_rows)) {
+                return;
+            }
+            let alpha = if *dim { ink::HALF } else { ink::PRIMARY };
+            face(Role::Display).draw(c, headline, at(HEADLINE_X, layout.headline_baseline), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
+            if let Some(hint) = hint {
+                let small = face(Role::Small);
+                let text = small.ellipsize(hint, full_width.max(0) as u32);
+                small.draw(c, &text, at(TEXT_X, layout.voice_hint_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+            }
+        }
+        Main::NoLink => {
+            let role = if area.size.width >= LARGE_HEADLINE_MIN_WIDTH { Role::Headline } else { Role::Display };
+            face(role).draw(c, NO_LINK_HEADLINE, at(HEADLINE_X, layout.headline_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::PRIMARY));
+            let meta = face(Role::Meta);
+            let width = (area.size.width as i32 - 40).max(0) as u32;
+            for (line, text) in meta.wrap(NO_LINK_HELP, width, 3).iter().enumerate() {
+                let y = NO_LINK_HELP_BASELINE + line as i32 * NO_LINK_HELP_PITCH;
+                meta.draw(c, text, at(TEXT_X, y), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+            }
+        }
+    }
+}
+
+fn draw_slot(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, slot: Slot) {
+    if !c.needs(rows_of(area, layout.slot_rows)) {
+        return;
+    }
+    let width = (area.size.width as i32 - 2 * TEXT_X).max(0) as u32;
+    match slot {
+        Slot::Meter(rows) => draw_meter(c, area.top_left + Point::new(TEXT_X, layout.meter_top), area.size.width, rows),
+        Slot::Help(why) => {
+            let small = face(Role::Small);
+            let [long, short] = why.help();
+            let text = small.ellipsize(if small.width(long) <= width { long } else { short }, width);
+            small.draw(c, &text, area.top_left + Point::new(TEXT_X, layout.help_baseline), Anchor::LeftBaseline, ink::of(ink::WARN, ink::VOLUME));
+        }
+        Slot::VolumeBar(percent) => {
+            let track = Rectangle::new(area.top_left + Point::new(TEXT_X, layout.meter_top), Size::new(width, VOLUME_BAR_HEIGHT));
+            c.fill_rrect(track, 3 * 16, Paint::Ink(ink::of(ink::INK, ink::percent(14))));
+            let fill = (width * u32::from(percent) + 50) / 100;
+            if fill > 0 {
+                c.fill_rrect(Rectangle::new(track.top_left, Size::new(fill, VOLUME_BAR_HEIGHT)), 3 * 16, Paint::Ink(ink::of(ink::INK, ink::PRIMARY)));
+            }
+        }
+        Slot::Empty => {}
+    }
+}
+
+/// The card's lift, hairline, thumbnail and two text lines, and its progress
+/// when the track has one.
+fn draw_card(c: &mut Canvas<'_>, area: Rectangle, layout: &Layout, track: &TrackBlock, glyph: Icon) {
+    let at = |x, y| area.top_left + Point::new(x, y);
+    let card = Rectangle::new(at(CARD_X, layout.lower_top), Size::new((area.size.width as i32 - 2 * CARD_X).max(0) as u32, layout.card_height));
+    if !c.needs(card) {
+        return;
+    }
+    c.fill_rrect(card, CARD_RADIUS_16, Paint::Lift(Lift::Panel));
+    c.stroke_rrect(card, CARD_RADIUS_16, 16, ink::of(ink::INK, ink::HAIRLINE));
+
+    // No cover (art off, or none held) gives the text the whole card.
+    let thumbnail = c.thumbnail().filter(|_| area.size.width >= THUMB_MIN_WIDTH);
+    let x = match thumbnail {
+        Some(pixels) => {
+            c.image565(Rectangle::new(at(CARD_PAD, layout.thumb_top), Size::new_equal(THUMB_SIDE)), pixels, THUMB_RADIUS_16);
+            CARD_PAD + THUMB_SIDE as i32 + THUMB_GAP
+        }
+        None => CARD_PAD,
+    };
+    let width = (area.size.width as i32 - CARD_PAD - x).max(0) as u32;
+
+    let line = |c: &mut Canvas<'_>, role, text: &str, baseline, alpha| {
+        let f = face(role);
+        f.draw(c, &f.ellipsize(text, width), at(x, baseline), Anchor::LeftBaseline, ink::of(ink::INK, alpha));
+    };
+    line(c, Role::Row, &track.title, layout.title_baseline, ink::PRIMARY);
+    if let Some(artist) = &track.artist {
+        line(c, Role::Meta, artist, layout.artist_baseline, ink::percent(62));
+    }
+
+    c.icon(glyph, at(x, layout.glyph_top), Anchor::LeftBaseline, ink::of(ink::INK, ink::ROW_VALUE));
+    let Some((elapsed, total)) = track.seconds() else {
+        return;
+    };
+    let bar = Rectangle::new(at(x, layout.bar_top), Size::new(width, BAR_HEIGHT));
+    c.fill_rrect(bar, 24, Paint::Ink(ink::of(ink::INK, ink::TRACK)));
+    let fill = ((u64::from(elapsed) * u64::from(width) + u64::from(total) / 2) / u64::from(total)) as u32;
+    if fill > 0 {
+        c.fill_rrect(Rectangle::new(bar.top_left, Size::new(fill, BAR_HEIGHT)), 24, Paint::Ink(ink::of(ink::INK, ink::PRIMARY)));
+    }
+    let mono = face(Role::Mono);
+    mono.draw(c, &clock(elapsed), at(x + ELAPSED_X, layout.time_baseline), Anchor::LeftBaseline, ink::of(ink::INK, ink::SECONDARY));
+    let remaining = format!("-{}", clock(total - elapsed));
+    mono.draw(c, &remaining, at(x + width as i32, layout.time_baseline), Anchor::RightBaseline, ink::of(ink::INK, ink::HINT));
+}
+
+/// A fault's freshness. A retired key is not in [`visible_fault_keys`] at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FaultTier {
     Live,
@@ -665,52 +1018,84 @@ impl FaultTier {
     }
 }
 
-/// [`FaultGlyphClass`] (the `app`-layer, wire-matching enum) -> the drawn
-/// primitive shape (design §3's table) -- the one place this crate
-/// translates between the two.
-fn fault_glyph_shape(class: FaultGlyphClass) -> FaultGlyphShape {
+/// The largest count shown as itself.
+const FAULT_COUNT_CAP: u32 = 99;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FaultRow {
+    key: FaultKey,
+    tier: FaultTier,
+    /// Saturated one past [`FAULT_COUNT_CAP`].
+    count: u32,
+    last_seen: Instant,
+}
+
+/// What the fault panel draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FaultPanel {
+    rows: [Option<FaultRow>; FAULT_ROWS],
+    /// Visible keys without a row of their own.
+    more: usize,
+}
+
+fn fault_icon(class: FaultGlyphClass) -> Icon {
     match class {
-        FaultGlyphClass::Filled => FaultGlyphShape::Up,
-        FaultGlyphClass::Starved => FaultGlyphShape::Down,
-        FaultGlyphClass::Neutral => FaultGlyphShape::Square,
+        FaultGlyphClass::Filled => Icon::FaultUp,
+        FaultGlyphClass::Starved => Icon::FaultDown,
+        FaultGlyphClass::Neutral => Icon::FaultSquare,
     }
 }
 
-/// The row's ink colour: severity picks the hue (red/amber), tier picks
-/// full vs `_DIM` (design §3/§6.3's tables combined -- there is no third
-/// axis, so this is a plain 2x2).
-fn fault_row_color(severity: FaultSeverity, tier: FaultTier) -> embedded_graphics::pixelcolor::Rgb565 {
-    match (severity, tier) {
-        (FaultSeverity::Audible, FaultTier::Live) => palette::STATUS_ERROR,
-        (FaultSeverity::Audible, FaultTier::Recent) => palette::STATUS_ERROR_DIM,
-        (FaultSeverity::Concealed, FaultTier::Live) => palette::STATUS_WARNING,
-        (FaultSeverity::Concealed, FaultTier::Recent) => palette::STATUS_WARNING_DIM,
+/// The count column's text; a count of one is not worth saying.
+fn fault_count_text(count: u32) -> Option<String> {
+    match count {
+        0 | 1 => None,
+        n if n > FAULT_COUNT_CAP => Some(format!("×{FAULT_COUNT_CAP}+")),
+        n => Some(format!("×{n}")),
     }
 }
 
-/// Gathers every non-retired key from `log` (design §6.3: `now -
-/// last_seen <= FAULT_RETIRE`), ordered **first-seen ascending** -- index
-/// 0 is the oldest surviving key, which [`HeroStatusView::render`] and
-/// [`fault_strip_paint_fold`] both hand to [`FAULT_ROW_TOP`]'s index 0,
-/// the bottom row (design §6.2: "the first fault of the session sits on
-/// the bottom row ... and stays there. The next new key appears above
-/// it"). A fixed `[Option<FaultKey>; 6]` array, not a `Vec` -- there are
-/// only ever 6 keys, so this needs no allocation on the render hot path
-/// (design §12 Ruby item 1's "no `Vec`, no allocation" rule, extended
-/// here to the render side even though that item was written about
-/// `FaultLog` itself).
-///
-/// **Ordering note** (documented because it is easy to miss): when a key
-/// among the first three retires, the remaining visible keys shift down
-/// to fill its row -- this is NOT a re-sort (the surviving keys' relative
-/// first-seen order is unchanged), it is what "the row is gone" (design
-/// §6.3) necessarily looks like once the rows below it are a fixed,
-/// gap-free stack. What §6.2 forbids is a key changing position RELATIVE
-/// TO OTHER STILL-VISIBLE KEYS because of a new arrival -- that never
-/// happens here, since new keys are only ever appended past the current
-/// end.
-fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; 6], usize) {
-    let mut keys: [Option<FaultKey>; 6] = [None; 6];
+/// The alert lift and its rows: mark and name in the state colour, count at
+/// the right.
+fn draw_fault_panel(c: &mut Canvas<'_>, area: Rectangle, panel: &FaultPanel) {
+    let at = |x, y| area.top_left + Point::new(x, y);
+    let width = (area.size.width as i32 - 2 * PANEL_X).max(0) as u32;
+    let rect = Rectangle::new(at(PANEL_X, PANEL_TOP), Size::new(width, PANEL_HEIGHT));
+    if !c.needs(rect) {
+        return;
+    }
+    c.fill_rrect(rect, PANEL_RADIUS_16, Paint::Lift(Lift::Alert));
+
+    let name = face(Role::Meta);
+    let mono = face(Role::MonoL);
+    for (row, &baseline) in panel.rows.iter().zip(&FAULT_BASELINES) {
+        let Some(row) = row else { continue };
+        let rgb = match row.key.severity() {
+            FaultSeverity::Audible => ink::ERR,
+            FaultSeverity::Concealed => ink::WARN,
+        };
+        let (alpha, count_alpha) = match row.tier {
+            FaultTier::Live => (ink::PRIMARY, FAULT_COUNT_ALPHA),
+            FaultTier::Recent => (FAULT_RECENT_ALPHA, FAULT_RECENT_ALPHA),
+        };
+        c.icon(fault_icon(row.key.glyph()), at(FAULT_ICON_X, baseline), Anchor::LeftBaseline, ink::of(rgb, alpha));
+        name.draw(c, row.key.name(), at(FAULT_NAME_X, baseline), Anchor::LeftBaseline, ink::of(rgb, alpha));
+        if let Some(count) = fault_count_text(row.count) {
+            let right = area.size.width as i32 - FAULT_COUNT_INSET;
+            mono.draw(c, &count, at(right, baseline), Anchor::RightBaseline, ink::of(rgb, count_alpha));
+        }
+    }
+    if panel.more > 0 {
+        let text = format!("+{} more", panel.more);
+        let baseline = FAULT_BASELINES[FAULT_ROWS - 1];
+        name.draw(c, &text, at(FAULT_NAME_X, baseline), Anchor::LeftBaseline, ink::text(ink::SECONDARY));
+    }
+}
+
+/// Every non-retired key of `log`, first-seen ascending. A fixed array: there
+/// are few keys, and this runs on the render path.
+fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; FaultKey::ALL.len()], usize) {
+    let mut keys = [None; FaultKey::ALL.len()];
     let mut count = 0;
     for key in FaultKey::ALL {
         if let Some(entry) = log.entry(key) {
@@ -724,58 +1109,29 @@ fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; 6], u
     (keys, count)
 }
 
-/// Same "Agjpqy" worst-case single-line probe `menu.rs`/`confirm.rs`'s
-/// `line_height` uses — duplicated for the same reason those modules'
-/// doc comments give (no shared home for a helper this small, used by
-/// only one module each).
-fn line_height(font: &FontRenderer) -> i32 {
-    font.get_rendered_dimensions_aligned("Agjpqy", Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(16, |bbox| bbox.size.height as i32)
-}
+impl HeroStatusView {
+    /// [`Widget::render`], on a canvas already clipped to `area`.
+    fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) {
+        let top = self.top(ctx.now());
+        let (layout, fx) = self.arrange(area.size.width, &top);
+        let (beside, wrapped) = if *layout == COMPACT { (fx.as_deref(), None) } else { (None, fx.as_deref()) };
+        draw_label_row(clipped, area, layout, &top, beside);
+        draw_main(clipped, area, layout, &top.main);
+        draw_slot(clipped, area, layout, top.slot);
 
-/// The horizontal pixel footprint `render_aligned` would give `text` in
-/// `font` — duplicated from `screen.rs`'s private `text_width` for the
-/// same "no shared home for a helper this small" reason.
-fn text_width(font: &FontRenderer, text: &str) -> u32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width)
-}
-
-/// Truncates `text` with a trailing "..." so it fits within `max_width`
-/// pixels in `font` — the device name's "truncates with an ellipsis, never
-/// a marquee" rule (design section 6). A full-frame marquee redraw is
-/// retired (see `widget.rs`'s `Widget::render` doc comment: `clipped()` is
-/// "the mechanism the old character-skip marquee code is retired in
-/// favor of"); this widget still calls `target.clipped()` around the
-/// name line as a defensive backstop (belt-and-suspenders against any
-/// width this function's own math gets wrong), but the primary truncation
-/// behaviour — an actual visible "..." rather than a mid-glyph hard cut —
-/// happens here. ASCII "..." rather than a single "…" glyph: the `_tf`
-/// u8g2 font subsets this crate uses are not guaranteed to carry the
-/// Unicode ellipsis codepoint, and `with_ignore_unknown_chars(true)` would
-/// silently drop it if absent.
-fn truncate_to_width(font: &FontRenderer, text: &str, max_width: u32) -> String {
-    const ELLIPSIS: &str = "...";
-    if text_width(font, text) <= max_width {
-        return String::from(text);
-    }
-    if text_width(font, ELLIPSIS) > max_width {
-        return String::new();
-    }
-    let mut end = text.len();
-    while end > 0 {
-        end -= 1;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
+        if let Some(fx) = wrapped.filter(|_| clipped.needs(rows_of(area, layout.fx_rows))) {
+            let at = area.top_left + Point::new(TEXT_X, layout.fx_baseline);
+            face(Role::Caption).draw(clipped, fx, at, Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
         }
-        let candidate = format!("{}{}", &text[..end], ELLIPSIS);
-        if text_width(font, &candidate) <= max_width {
-            return candidate;
+
+        // Below the top block: the card, or the fault panel in its place.
+        if let Some(track) = self.card(ctx.now()) {
+            draw_card(clipped, area, layout, track, self.track_glyph(track, ctx.now()));
+        }
+        if let Some(panel) = self.fault_panel(ctx.now()) {
+            draw_fault_panel(clipped, area, &panel);
         }
     }
-    String::from(ELLIPSIS)
 }
 
 impl Widget for HeroStatusView {
@@ -783,650 +1139,114 @@ impl Widget for HeroStatusView {
         constraints
     }
 
-    /// # Errors
-    ///
-    /// Returns `Infallible`'s uninhabited variant in practice — see
-    /// [`Widget::render`]'s doc comment for why the `Result` return exists
-    /// at all.
-    // `l_block`/`r_block`/`l_col`/`r_col` are the OUT meter's two channel
-    // columns -- the L/R domain vocabulary, same false-positive
-    // clippy::similar_names has on `App::on_levels_changed`.
-    #[allow(clippy::too_many_lines, clippy::similar_names)]
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        let mut clipped = target.clipped(&area);
-
-        // --- Geometry (`.planning/design/2026-09-03-vertical-out-meter.md`
-        // section 4): a name band off `Edge::Top` (full content width, so
-        // the device name keeps its whole 206px budget), then the meter
-        // strip off `PANEL.button_edge()` of the remainder, immediately
-        // inboard of the button rail. Every element below the name row
-        // (hero word, bitrate, banner, stat strip) narrows to `hero_body`'s
-        // width; the name row alone keeps `area`'s full width. Zero left/
-        // right literals here -- both carves follow the orientation knob,
-        // exactly the shape `carve_edge`'s own doc comment and the rail
-        // already establish. ---
-        let (name_band, rest) = carve_edge(area, Edge::Top, NAME_BAND_HEIGHT);
-        let (strip, hero_body) = carve_edge(rest, PANEL.button_edge(), METER_STRIP_WIDTH);
-        let (_trail_gap, s) = carve_edge(strip, PANEL.button_edge(), TRAIL_GAP);
-        let (_lead_gap, pair) = carve_edge(s, PANEL.button_edge().opposite(), LEAD_GAP);
-        // The L/R column split is deliberately NOT wired to the
-        // orientation knob (design section 6): screen-left is screen-left
-        // in both orientations (nothing mirrors the framebuffer when the
-        // panel flips), so L is always the *literal* `Edge::Left` half of
-        // `pair`, never `PANEL.button_edge()` or its opposite. Wiring
-        // channel order to the rail edge would silently swap L/R on a
-        // panel flip -- a bug nobody would catch by looking.
-        let (l_col, remainder) = carve_edge(pair, Edge::Left, CHANNEL_WIDTH);
-        let (_channel_gap, r_col) = carve_edge(remainder, Edge::Left, CHANNEL_GAP);
-        // Each column's meter block is bottom-pinned `METER_BLOCK_BOTTOM_
-        // INSET` above the content band's bottom edge and grows upward --
-        // carving the inset off `Edge::Bottom` and keeping the *rest*
-        // (the top portion) gives exactly that: a 174px-tall,
-        // top-of-`hero_body` -aligned block whose top rule lands flush
-        // with the hero codec word's own top rule (40 + 174 = 214, and the
-        // strip spans content-rel y40..224).
-        let (_l_bottom_pad, l_block) = carve_edge(l_col, Edge::Bottom, METER_BLOCK_BOTTOM_INSET);
-        let (_r_bottom_pad, r_block) = carve_edge(r_col, Edge::Bottom, METER_BLOCK_BOTTOM_INSET);
-        let meter_area = meter_footprint(area);
-        // Shared between the `hero_body`-gated block below and the OUT
-        // meter's own "OUT" legend, which renders at this same row (see
-        // `meter_footprint`'s doc comment) -- hoisted out of the gated
-        // block so both can read it regardless of which `ctx.needs(..)`
-        // fired this frame.
-        let name_y = name_band.top_left.y + TOP_PADDING;
-
-        // --- Everything below is the widget's "body" -- device name,
-        // hero codec word, bitrate, banner, stat strip -- i.e. everything
-        // [`Self::body_paint_key`] folds and the OUT meter does not touch
-        // (bead pico-link-7h5.9, design section 4/8). Gated on
-        // `ctx.needs(hero_body)` so a meter-only repaint (the release
-        // ballistic decaying between publishes with no new sample, or a
-        // fresh publish that only moved the meter) SKIPS rasterising all
-        // of this text -- not merely clips its writes -- which is where
-        // this bead's win actually lives: phase 1's blit is still a
-        // full-width row band (design section 7.1), so nothing here saves
-        // SPI time, only CPU. `hero_body`'s x-range is disjoint from the
-        // meter strip's, so this gate is unaffected by whether the meter
-        // also changed this frame; when the body itself changed,
-        // `Self::damage_hint` returns `None` and `Screen` damages the
-        // whole widget area, so this `needs` call is trivially true. ---
-        if ctx.needs(hero_body) {
-            // --- Device name: truncates with an ellipsis, never a
-            // marquee. Uses `name_band`'s full width -- protected
-            // alongside the hero word by the same "if it crowds, it
-            // loses" ruling, per section 3. ---
-            let name_font = font::name();
-            let name_line_h = line_height(&name_font);
-            let name_max_width = (name_band.size.width as i32 - LEFT_MARGIN - RIGHT_MARGIN).max(0) as u32;
-            let name_text = truncate_to_width(&name_font, &self.device_name, name_max_width);
-            let name_rect = Rectangle::new(
-                Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
-                Size::new(name_max_width, name_line_h as u32),
-            );
-            let mut name_target = clipped.clipped(&name_rect);
-            let _ = name_font.render_aligned(
-                name_text.as_str(),
-                Point::new(name_band.top_left.x + LEFT_MARGIN, name_y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(palette::TEXT_PRIMARY),
-                &mut name_target,
-            );
-
-            // --- Hero codec word: the fixed 32px slot, regardless of
-            // word. Left-aligned on `LEFT_MARGIN`, not centered — design
-            // doc section 3.1: a centred hero moves both its edges the
-            // moment the codec changes, exactly when the change most
-            // needs to be noticed. Narrowed to `hero_body`'s width now
-            // that the meter strip sits beside it, not under it. ---
-            let hero_font = font::hero();
-            let hero_y = name_y + name_line_h + GAP_NAME_TO_HERO;
-            let (hero_text, hero_color) = match &self.status {
-                CodecStatus::NoLink => (String::from("NO LINK"), palette::STATUS_ERROR),
-                CodecStatus::Connected { word, fallback, .. } => {
-                    let color = if fallback.is_some() { palette::STATUS_WARNING } else { palette::TEXT_PRIMARY };
-                    (word.clone(), color)
-                }
-            };
-            let _ = hero_font.render_aligned(
-                hero_text.as_str(),
-                Point::new(hero_body.top_left.x + LEFT_MARGIN, hero_y),
-                VerticalPosition::Top,
-                HorizontalAlignment::Left,
-                FontColor::Transparent(hero_color),
-                &mut clipped,
-            );
-
-            // --- Bitrate line: fixed slot, cleared to BACKGROUND, left-
-            // aligned to `LEFT_MARGIN` (Andreas's ruling, 2026-09-02,
-            // overrides the design doc's original right-aligned/anti-
-            // jitter rule — see .planning/design/2026-09-01-home-
-            // alignment-grid.md section 3) — absent entirely for NoLink,
-            // never a faked/frozen number. ---
-            let value_font = font::value();
-            let value_line_h = line_height(&value_font);
-            let bitrate_y = hero_y + HERO_SLOT_HEIGHT + GAP_HERO_TO_BITRATE;
-            if let CodecStatus::Connected { bitrate, .. } = &self.status {
-                let (bitrate_text, adaptive) = match bitrate {
-                    BitrateStatus::Idle { adaptive } => (String::from("idle"), *adaptive),
-                    BitrateStatus::Kbps { kbps, adaptive } => (format!("{kbps} kbps"), *adaptive),
-                };
-                let slot_rect = Rectangle::new(
-                    Point::new(hero_body.top_left.x + LEFT_MARGIN, bitrate_y),
-                    Size::new(BITRATE_SLOT_WIDTH, value_line_h as u32),
-                );
-                slot_rect.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(&mut clipped)?;
-                let _ = value_font.render_aligned(
-                    bitrate_text.as_str(),
-                    Point::new(slot_rect.top_left.x, bitrate_y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(palette::TEXT_PRIMARY),
-                    &mut clipped,
-                );
-                // Bead pico-link-7jol.5, design §6 amendment 4: a dim,
-                // uppercase `ADAPTIVE` tag ~8px after the number's ink,
-                // inside the SAME `BITRATE_SLOT_WIDTH` slot cleared above
-                // -- never a status colour (this is a mode indicator, not
-                // a fault). Falls back to `AUTO` if the preferred tag
-                // would overrun the slot's remaining width (measured, not
-                // assumed -- design's own instruction). The number's
-                // position is unaffected either way: `TEXT_SECONDARY`
-                // never touches `LEFT_MARGIN`.
-                if adaptive {
-                    const ADAPTIVE_TAG_GAP: i32 = 8;
-                    const ADAPTIVE_TAG: &str = "ADAPTIVE";
-                    const ADAPTIVE_TAG_FALLBACK: &str = "AUTO";
-                    let label_font = font::label();
-                    let number_width = text_width(&value_font, &bitrate_text) as i32;
-                    let remaining = BITRATE_SLOT_WIDTH as i32 - number_width - ADAPTIVE_TAG_GAP;
-                    let tag_text = if text_width(&label_font, ADAPTIVE_TAG) as i32 <= remaining { ADAPTIVE_TAG } else { ADAPTIVE_TAG_FALLBACK };
-                    let label_h = line_height(&label_font);
-                    let tag_y = bitrate_y + (value_line_h - label_h) / 2;
-                    let _ = label_font.render_aligned(
-                        tag_text,
-                        Point::new(slot_rect.top_left.x + number_width + ADAPTIVE_TAG_GAP, tag_y),
-                        VerticalPosition::Top,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
-                    );
-                }
-            }
-
-            // --- Persistent banner slot: at most one, MUTED outranks
-            // FALLBACK (design section 6.2/6.3). Not a toast: no timer,
-            // no auto-dismiss, drawn every render exactly like everything
-            // else on this widget. Fixed y (`BANNER_TOP`, relative to
-            // `area`, not `hero_body` -- it does not move), not cursor-
-            // derived, so showing/hiding it never moves the stat strip
-            // below it. Narrowed to `hero_body`'s width now that the
-            // meter strip sits beside it — measured to still fit: the
-            // MUTED text is 128px, `hero_body`'s text budget is
-            // 158 - 2*12 = 134px, 6px slack. ---
-            if let Some(banner) = self.active_banner() {
-                let banner_y = area.top_left.y + BANNER_TOP;
-                let (text, color) = match banner {
-                    // The old "MUTED  Press Up to raise" string is deleted
-                    // here (bead pico-link-31ey, design section 4.2): Up is
-                    // unbound on Home in Tier 1 (`app.rs`'s
-                    // `home_up_down_are_unbound_on_status_face` test), so it
-                    // promised a remedy that did nothing. Source-selected
-                    // instead -- when Tier 2 device-side volume ships, ALL
-                    // THREE arms below collapse back to
-                    // "... Press Up to raise", because then the remedy
-                    // really is here (design section 4.2's note).
-                    //
-                    // DEVIATION FROM THE DESIGN DOC, measured (design
-                    // section 4.2 explicitly requires measuring rather than
-                    // assuming from character count -- this is that
-                    // measurement): Uma's exact strings both exceed the
-                    // 134px budget in `font::label()` --
-                    // "MUTED  Unmute on the Mac" measures 138px and
-                    // "HEADPHONE VOLUME AT 0" measures 138px, both over by
-                    // 4px (measured via `get_rendered_dimensions_aligned`,
-                    // not estimated). Per the design's own fallback rule
-                    // ("drop the remedy clause before dropping the state
-                    // word"), the two below are the smallest edits that fit:
-                    // dropping "the" from the MUTED remedy (119px) keeps the
-                    // source-selected distinction the whole `HeroVolumeSource`
-                    // plumbing exists for -- collapsing straight to bare
-                    // "MUTED" per the design's literal fallback would have
-                    // thrown that away entirely for a 4px overflow. Dropping
-                    // "AT" from VOLUME 0 (120px) is the same move -- there is
-                    // no separate remedy clause to drop from a one-clause
-                    // banner, so the state word itself is trimmed instead.
-                    ActiveBanner::Muted(HeroVolumeSource::Host) => (String::from("MUTED  Unmute on Mac"), palette::STATUS_WARNING),
-                    ActiveBanner::Muted(HeroVolumeSource::Other) => (String::from("MUTED"), palette::STATUS_WARNING),
-                    ActiveBanner::VolumeZero => (String::from("HEADPHONE VOLUME 0"), palette::STATUS_WARNING),
-                    ActiveBanner::Fallback(reason) => (String::from(reason), palette::STATUS_WARNING),
-                };
-                let banner_rect = Rectangle::new(
-                    Point::new(hero_body.top_left.x, banner_y),
-                    Size::new(hero_body.size.width, BANNER_HEIGHT as u32),
-                );
-                banner_rect.into_styled(PrimitiveStyle::with_fill(palette::SURFACE_ELEVATED)).draw(&mut clipped)?;
-                let banner_text_max_width = (hero_body.size.width as i32 - 2 * BANNER_TEXT_INSET).max(0) as u32;
-                let label_font = font::label();
-                let banner_text = truncate_to_width(&label_font, &text, banner_text_max_width);
-                let banner_mid_y = banner_y + BANNER_HEIGHT / 2;
-                let _ = label_font.render_aligned(
-                    banner_text.as_str(),
-                    Point::new(hero_body.top_left.x + BANNER_TEXT_INSET, banner_mid_y),
-                    VerticalPosition::Center,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(color),
-                    &mut clipped,
-                );
-            }
-
-            // --- Bottom stat strip. Whatever fields the design's data-
-            // dependency table (section 13) says survive Tier 1 — the
-            // LINK/SIGNAL bars are still CUT entirely, not dashed, so
-            // they are simply not part of `stat_line` at all. Fixed y
-            // (`STAT_TOP`, relative to `area`, not `hero_body` -- it does
-            // not move) — occupies the same rows whether or not a banner
-            // is showing; this is the whole point of the fixed grid.
-            // Narrowed to `hero_body`'s width for the same reason the
-            // banner is. **This is also where the OUT meter's old
-            // collision with this slot gets resolved**: the horizontal
-            // meter used to share this exact grid slot with `stat_line`
-            // (a latent collision this module's own prior comment
-            // admitted, papered over only because nothing populated
-            // `stat_line` with live data yet). The vertical meter now
-            // lives entirely inside its own strip beside the rail, a
-            // disjoint rectangle from every text element on Home -- there
-            // is no longer anything to collide with here. ---
-            if let Some(stat_line) = &self.stat_line {
-                let stat_y = area.top_left.y + STAT_TOP;
-                let label_font = font::label();
-                let stat_max_width = (hero_body.size.width as i32 - LEFT_MARGIN - RIGHT_MARGIN).max(0) as u32;
-                // Bead pico-link-ryw.7: no longer forced uppercase --
-                // the FX line ("FX Relaxed", design sec 8) is
-                // deliberately mixed-case. This field is only ever set by
-                // that one live caller today; a future caller that wants
-                // caps can pass already-uppercased text.
-                let stat_text = truncate_to_width(&label_font, stat_line, stat_max_width);
-                let _ = label_font.render_aligned(
-                    stat_text.as_str(),
-                    Point::new(hero_body.top_left.x + LEFT_MARGIN, stat_y),
-                    VerticalPosition::Top,
-                    HorizontalAlignment::Left,
-                    FontColor::Transparent(palette::TEXT_SECONDARY),
-                    &mut clipped,
-                );
-            }
-
-            // --- The Home fault strip (design `.planning/design/2026-09-
-            // 07-home-fault-strip.md`, bead `pico-link-9eq2.3.3`),
-            // bottom-anchored inside `hero_body`, part of the hero
-            // composite rather than a `Screen` sibling (design §12 Fern
-            // item 1). Drawn INSIDE the same `ctx.needs(hero_body)` gate
-            // as everything else above -- there is no independent
-            // damage_hint for the strip, so any change here (a tier
-            // crossing, a new key, a count tick) forces the same
-            // whole-`hero_body` repaint the device name/hero word/banner
-            // already trigger on any change of their own; `paint_key`
-            // below is what makes that repaint actually fire only when
-            // the strip's DRAWN state changes, never merely because time
-            // passed (design §6.5's fold rule). Absent entirely (zero
-            // pixels, no divider) whenever the strip is empty (design §9:
-            // "the healthy state occupies zero pixels" -- empty Home must
-            // be pixel-identical to today's). ---
-            let (visible_keys, visible_count) = visible_fault_keys(&self.fault_log, ctx.now());
-            if visible_count > 0 {
-                let divider_y = area.top_left.y + FAULT_DIVIDER_Y;
-                Rectangle::new(Point::new(hero_body.top_left.x, divider_y), Size::new(hero_body.size.width, 1))
-                    .into_styled(PrimitiveStyle::with_fill(palette::TEXT_SECONDARY))
-                    .draw(&mut clipped)?;
-
-                let label_font = font::label();
-                let shown = visible_count.min(FAULT_ROW_CAP);
-                // Overflow: more than `FAULT_ROW_CAP` visible keys means
-                // rows 1-3 (the three oldest, indices 0..3) are shown as
-                // normal and row 4 (index 3, the top slot) becomes the
-                // "+N MORE" indicator instead of the 4th-oldest key
-                // (design §6.4's sketch 10.5) -- the 3 rows that DO show
-                // are still exactly the first-seen-stable set §6.2
-                // requires; only the 4th slot's CONTENT (key vs overflow
-                // banner) depends on the total count.
-                let overflow = visible_count > FAULT_ROW_CAP;
-                let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-
-                for (row_index, key) in visible_keys.iter().take(rows_to_draw).enumerate() {
-                    let Some(key) = key else { break };
-                    let entry = self.fault_log.entry(*key).expect("visible_fault_keys only returns populated keys");
-                    let tier = FaultTier::of(ctx.now(), entry.last_seen);
-                    let color = fault_row_color(key.severity(), tier);
-                    let row_top = area.top_left.y + FAULT_ROW_TOP[row_index];
-
-                    let glyph_top = Point::new(
-                        hero_body.top_left.x + FAULT_GLYPH_X,
-                        row_top + (FAULT_ROW_HEIGHT - FAULT_GLYPH_SIZE as i32) / 2,
-                    );
-                    draw_fault_glyph(&mut clipped, glyph_top, fault_glyph_shape(key.glyph()), tier == FaultTier::Live, color)?;
-
-                    let row_mid_y = row_top + FAULT_ROW_HEIGHT / 2;
-                    let _ = label_font.render_aligned(
-                        key.name(),
-                        Point::new(hero_body.top_left.x + FAULT_NAME_X, row_mid_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(color),
-                        &mut clipped,
-                    );
-
-                    // Count: `x2`..`x99`, saturating at `x99+`; `x1`
-                    // renders as nothing at all (design §4: "a count of
-                    // one is the default and printing it is noise").
-                    if entry.count > 1 {
-                        let count_text = if entry.count > 99 { String::from("x99+") } else { format!("x{}", entry.count) };
-                        let _ = label_font.render_aligned(
-                            count_text.as_str(),
-                            Point::new(hero_body.top_left.x + FAULT_COUNT_RIGHT_X, row_mid_y),
-                            VerticalPosition::Center,
-                            HorizontalAlignment::Right,
-                            FontColor::Transparent(color),
-                            &mut clipped,
-                        );
-                    }
-                }
-
-                if overflow {
-                    let more = visible_count - (FAULT_ROW_CAP - 1);
-                    let row_top = area.top_left.y + FAULT_ROW_TOP[FAULT_ROW_CAP - 1];
-                    let row_mid_y = row_top + FAULT_ROW_HEIGHT / 2;
-                    let overflow_text = format!("+{more} MORE - PRESS X");
-                    let _ = label_font.render_aligned(
-                        overflow_text.as_str(),
-                        Point::new(hero_body.top_left.x + FAULT_NAME_X, row_mid_y),
-                        VerticalPosition::Center,
-                        HorizontalAlignment::Left,
-                        FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
-                    );
-                }
-            }
-        } // end `if ctx.needs(hero_body)` (bead pico-link-7h5.9)
-
-        // --- Stereo OUT level meter (design section 21 E17/C8, bead
-        // pico-link-du0; moved to the vertical strip beside the rail per
-        // `.planning/design/2026-09-03-vertical-out-meter.md`, bead
-        // pico-link-ky8): a vertical pair of segmented columns, L (screen-
-        // left, always) beside R, in their own disjoint strip. **Absent
-        // whenever there is no live reading, or the last one has gone
-        // stale** — this is the hard constraint the bead was
-        // commissioned under (design section 15): a still meter reads as
-        // silence when it means no data, so a stale reading is simply not
-        // drawn, not frozen and not dashed, and the unlit `DIVIDER`
-        // segments must NOT be left behind as a ghost outline -- that IS
-        // a frozen meter pinned at zero. The `OUT` legend vanishes with
-        // the columns for the same reason -- a label over nothing reads
-        // as broken, not as silent. See `OUT_LEVEL_STALE_AFTER`'s doc
-        // comment for the staleness window and `HeroStatusView::
-        // redraw_after` for how this widget schedules its own repaint to
-        // *notice* staleness with no new event to trigger a rebuild.
-        //
-        // Gated on `ctx.needs(meter_area)` (bead pico-link-7h5.9, design
-        // section 4/8): the SKIP that makes a meter-only repaint actually
-        // cheap, not just narrowly reported. `meter_area` is the exact
-        // rect `Self::damage_hint` reports for this same change, via the
-        // shared `meter_footprint` helper, so the two can never disagree
-        // about what this block paints. ---
-        if ctx.needs(meter_area) {
-            if let Some(level) = &self.out_level {
-                if ctx.now().saturating_duration_since(level.received_at) <= OUT_LEVEL_STALE_AFTER {
-                    let label_font = font::label();
-                    let legend_center_x = pair.top_left.x + pair.size.width as i32 / 2;
-                    let _ = label_font.render_aligned(
-                        "OUT",
-                        Point::new(legend_center_x, name_y),
-                        VerticalPosition::Top,
-                        HorizontalAlignment::Center,
-                        FontColor::Transparent(palette::TEXT_SECONDARY),
-                        &mut clipped,
-                    );
-                    // Release-ballistic decay (bead pico-link-ajj, design
-                    // requirement C; anchored on peak rather than rms as of
-                    // bead pico-link-53c): the bar draws the attack anchor
-                    // decayed to *now* -- NO floor against `level.peak_l`/
-                    // `peak_r`. An earlier version floored at the latest raw
-                    // sample, reasoning that it was a better estimate of
-                    // "the level right now" than continuing to decay past it
-                    // -- that reasoning was wrong and defeats the whole
-                    // ballistic (code review on this bead, confirmed by the
-                    // orchestrator): between publishes `peak_l`/`peak_r` are
-                    // frozen at whatever the last event reported, so the
-                    // `.max()` pinned the displayed value to that constant
-                    // for the sample's entire life, making the release only
-                    // ever move at publish events -- exactly the quantized-to-
-                    // cadence behaviour this bead exists to fix, and worse in
-                    // the loud-then-silence case (silence publishes nothing
-                    // at all, per the deliberate empty-window skip, so the
-                    // bar would sit frozen at the last loud reading until the
-                    // staleness cutoff hides it outright). No floor is
-                    // actually needed: `on_levels_changed` already
-                    // re-anchors correctly from an arbitrarily large gap (its
-                    // own fold-time decay saturates toward 0, it does not
-                    // hold a stale anchor), and a genuinely stale reading is
-                    // never rendered at all -- see the `OUT_LEVEL_STALE_AFTER`
-                    // check just above this block. See `crate::app::
-                    // decay_peak`'s doc comment for why this is computed here,
-                    // at render time, rather than mutated on a schedule.
-                    let displayed_peak_l = crate::app::decay_peak(level.attack_peak_l, ctx.now().saturating_duration_since(level.attack_peak_l_at));
-                    let displayed_peak_r = crate::app::decay_peak(level.attack_peak_r, ctx.now().saturating_duration_since(level.attack_peak_r_at));
-                    theme::draw_vertical_level_meter(&mut clipped, l_block, displayed_peak_l, level.hold_l)?;
-                    theme::draw_vertical_level_meter(&mut clipped, r_block, displayed_peak_r, level.hold_r)?;
-                }
-            }
-        }
-
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |clipped| self.render_clipped(area, ctx, clipped));
         Ok(())
     }
 
-    /// Folds everything [`HeroStatusView::render`] actually reads: the
-    /// device name, the codec status (word/fallback reason/bitrate), the
-    /// muted flag (together with `fallback` this fully determines
-    /// [`Self::active_banner`] -- see that method's own priority rule, so
-    /// there is nothing left of the banner to fold separately), the stat
-    /// line, and the OUT-meter sample.
+    /// One region per element, so a meter tick, a bitrate change or a
+    /// progress step damages only its own rows. The first covers everything
+    /// and changes only when the link comes or goes.
     ///
-    /// **THE TIME-FOLDING TRAP** (design section 3.2, this widget's own
-    /// worked example in section 8): [`Self::redraw_after`] overrides the
-    /// default, so per the mechanical review rule this `paint_key` MUST
-    /// fold the *quantised visual consequence* of time -- never
-    /// `ctx.now()` itself.
-    ///
-    /// CORRECTED 2026-09-06 (coordinator finding, bead pico-link-7h5.5):
-    /// an earlier version of this method reasoned that the continuously-
-    /// decaying release ballistic `render` computes from `attack_peak_*`/
-    /// `attack_peak_*_at` (bead pico-link-ajj) didn't need folding, on the
-    /// theory that a fresh sample arrives on every `Event::LevelsChanged`
-    /// and that alone drives the visible motion. That reasoning was
-    /// backwards: `Self::redraw_after` schedules a repaint every
-    /// `OUT_LEVEL_REFRESH_INTERVAL` *specifically* so the bar keeps
-    /// decaying between publishes, with no new sample and therefore no
-    /// change to `received_at`. With nothing time-derived folded, the
-    /// damage pass saw an unchanged key on every one of those scheduled
-    /// repaints and skipped `render` outright -- the exact "folding
-    /// nothing time-related freezes a time-driven widget" failure this
-    /// bead's own rule warns about, and it made the ballistic invisible
-    /// (the bar only ever stepped at publish cadence, the behaviour bead
-    /// pico-link-ajj was written to eliminate).
-    ///
-    /// The fix: recompute the same decayed value `render` does from
-    /// `ctx.elapsed_since(attack_peak_*_at)`, then quantise it through
-    /// [`theme::vertical_level_dbfs_segment_count`] -- the exact mapping
-    /// [`theme::draw_vertical_level_meter`] uses to choose how many of the
-    /// segments light up. That segment count (0..=`VERTICAL_METER_SEGMENT_COUNT`
-    /// per channel) *is* the quantised visual consequence: it changes
-    /// only at the instant a segment actually lights or extinguishes on
-    /// screen, never merely because `ctx.now()` advanced. The peak-hold
-    /// cap gets the same treatment for scale consistency, though it needs
-    /// no time term of its own -- `render` draws it straight from
-    /// `level.hold_l`/`hold_r` with no decay, so its position cannot move
-    /// without a new sample, which `received_at` already catches.
-    ///
-    /// Also still folded: `level.received_at` (a sample timestamp, not the
-    /// render instant -- it only changes when a new reading actually
-    /// arrives, catching everything a new sample can change) and the
-    /// already-computed boolean `age >= OUT_LEVEL_STALE_AFTER` (the same
-    /// comparison `render` and `redraw_after` both make, catching the
-    /// "stream went silent" transition to absent). Folding `ctx.now()`
-    /// directly would make this widget permanently dirty (a silent no-op
-    /// -- see `PaintKey`'s doc comment); folding nothing time-related at
-    /// all is exactly the bug described above.
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        // Bead pico-link-7h5.9: the non-OUT-meter fold sequence now lives
-        // in `Self::body_paint_key` (identical order and values to what
-        // this method folded inline before this bead -- a pure factor-out,
-        // not a behaviour change), shared with `Self::damage_hint`'s "did
-        // only the meter change?" test.
-        let key = self.body_paint_key(ctx.now());
-        match &self.out_level {
-            None => key.fold(0),
-            Some(level) => {
-                let stale = ctx.elapsed_since(level.received_at) >= OUT_LEVEL_STALE_AFTER;
-                // The bar's actually-drawn value (coordinator finding on
-                // this bead, 2026-09-06): `render` does not draw
-                // `level.peak_l`/`peak_r` at all -- it draws
-                // `crate::app::decay_peak` applied to `attack_peak_*` and
-                // `attack_peak_*_at`, a value that changes continuously
-                // between publishes purely as `ctx.now()` advances (the
-                // release ballistic, bead pico-link-ajj). Folding the raw,
-                // publish-cadence `peak_l`/`peak_r` fields (as this key used
-                // to) folds a value the widget never paints, and folds
-                // nothing that actually tracks the bar's motion between
-                // samples -- exactly the "folding nothing time-related
-                // freezes a time-driven widget" failure this bead's own
-                // rule warns about: `HeroStatusView::redraw_after`
-                // schedules a repaint every `OUT_LEVEL_REFRESH_INTERVAL`
-                // while live, the damage pass would call this `paint_key`,
-                // see no change, and skip `render` -- the decay would only
-                // ever visibly step at publish events again.
-                //
-                // The fix folds the *quantised visual consequence*
-                // instead of `ctx.now()` itself: run the same decayed
-                // value `render` computes through
-                // `theme::vertical_level_dbfs_segment_count`, the exact
-                // mapping `draw_vertical_level_meter` uses to choose how
-                // many of the segments light up. That count only has
-                // `VERTICAL_METER_SEGMENT_COUNT + 1` possible values and
-                // only changes at the instant a segment actually lights or
-                // extinguishes on screen -- an honest, cheap total summary
-                // of what the eye can see, not a proxy for "time passed".
-                let displayed_peak_l = crate::app::decay_peak(level.attack_peak_l, ctx.elapsed_since(level.attack_peak_l_at));
-                let displayed_peak_r = crate::app::decay_peak(level.attack_peak_r, ctx.elapsed_since(level.attack_peak_r_at));
-                let segments_l = theme::vertical_level_dbfs_segment_count(displayed_peak_l);
-                let segments_r = theme::vertical_level_dbfs_segment_count(displayed_peak_r);
-                // The peak-hold cap (`draw_vertical_level_meter`'s `hold`
-                // parameter) is drawn straight from `level.hold_l`/
-                // `hold_r` with no decay applied -- its on-screen position
-                // cannot move without a new sample, so it needs no
-                // time-derived fold, only the same segment-count
-                // quantisation for consistency with the bar it shares a
-                // scale with.
-                let hold_segments_l = theme::vertical_level_dbfs_segment_count(level.hold_l);
-                let hold_segments_r = theme::vertical_level_dbfs_segment_count(level.hold_r);
-                key.fold(1)
-                    .fold(level.received_at.as_micros())
-                    .fold(u64::try_from(segments_l).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(segments_r).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(hold_segments_l).expect("segment count is in 0..=16"))
-                    .fold(u64::try_from(hold_segments_r).expect("segment count is in 0..=16"))
-                    .fold(u64::from(stale))
-            }
-        }
-    }
+    /// The meter folds its drawn segments, never the clock or the sample's
+    /// age, so a tick that lights nothing new costs nothing.
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        let top = self.top(ctx.now());
+        let (layout, fx) = self.arrange(area.size.width, &top);
+        let mut plan = PaintPlan::new(area);
+        plan.push(area, PaintKey::of(FRAME_KEY_SEED).fold(u64::from(self.no_link())).fold(u64::from(*layout == WRAPPED)));
 
-    /// Bead `pico-link-7h5.9` (design section 4/8): the OUT meter's own
-    /// footprint (via the shared `meter_footprint` helper), unconditionally.
-    ///
-    /// This is trustworthy ONLY because `Screen` never narrows to this
-    /// rectangle unless [`Self::damage_region_key`] (below) also proved,
-    /// against `Screen`'s OWN cache, that nothing outside the meter could
-    /// have changed -- see that method's doc comment, and
-    /// [`Widget::damage_hint`]'s, for why that check cannot live here and
-    /// why `Screen` falls back to this widget's whole `area` whenever it
-    /// hasn't been established.
-    fn damage_hint(&self, area: Rectangle, _ctx: &RenderCtx) -> Option<Rectangle> {
-        Some(meter_footprint(area))
-    }
+        let label = PaintKey::of(LABEL_KEY_SEED)
+            .fold_str(&top.label)
+            .fold(top.tone as u64)
+            .fold_opt_str(top.qualifier.as_deref())
+            .fold_opt_str(fx.as_deref().filter(|_| *layout == COMPACT));
+        plan.push(rows_of(area, layout.label_rows), label);
 
-    /// The "did anything other than the meter change?" half of
-    /// [`Self::damage_hint`]'s contract (bead `pico-link-7h5.9`) -- see
-    /// [`Widget::damage_region_key`]'s doc comment for why this value must
-    /// be diffed by `Screen` itself, against its own cache, rather than by
-    /// this widget remembering its own previous value: a `HeroStatusView`
-    /// instance is routinely rebuilt from fresh `BtModel` data far more
-    /// often than once per render, so any widget-local "last frame" memory
-    /// would in practice be comparing a freshly-built instance's key
-    /// against itself.
-    ///
-    /// Exactly [`Self::body_paint_key`] -- the identical value
-    /// [`Self::paint_key`] folds the OUT-sample part onto, so "only the
-    /// OUT-sample part changed" is precisely "this value is unchanged from
-    /// last frame while `paint_key` is not", which is exactly the
-    /// condition `Screen`'s diff evaluates.
-    fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-        self.body_paint_key(ctx.now())
-    }
+        let main = PaintKey::of(MAIN_KEY_SEED);
+        let main = match &top.main {
+            Main::Number { digits, unit, dim } => main.fold(0).fold_str(digits).fold_str(unit).fold(u64::from(*dim)),
+            Main::Words { headline, hint, dim } => main.fold(1).fold_str(headline).fold_opt_str(*hint).fold(u64::from(*dim)),
+            Main::NoLink => main.fold(2),
+        };
+        plan.push(rows_of(area, layout.main_rows), main);
 
-    /// Exposes the fallback state (design section 6.2, link 3: the X-rail
-    /// label switches from "link" to "why?" under fallback) via
-    /// [`ChromeContribution::fallback`] rather than painting the rail
-    /// itself — the rail lives in `ChromeContribution`'s a/b/x/y fields,
-    /// which is `pico-link-znb.5` (E2)'s job, not this widget's. Also
-    /// exposes the title-bar volume element (design
-    /// `.planning/design/2026-09-07-volume-on-display.md` section 10) --
-    /// `None` when this widget has no volume reading, which
-    /// `Screen::render` treats as "draw nothing, reserve no width" per
-    /// that design's section 6.
-    fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+        let slot = PaintKey::of(SLOT_KEY_SEED);
+        let slot = match top.slot {
+            Slot::Meter(_) => slot.fold(0),
+            Slot::Help(why) => slot.fold(1).fold_str(why.label()),
+            Slot::VolumeBar(percent) => slot.fold(2).fold(u64::from(percent)),
+            Slot::Empty => slot.fold(3),
+        };
+        plan.push(rows_of(area, layout.slot_rows), slot);
+
+        let meter = PaintKey::of(METER_PAINT_KEY_SEED);
+        let meter = match top.slot {
+            Slot::Meter([left, right]) => right.fold_into(left.fold_into(meter.fold(1))),
+            _ => meter.fold(0),
+        };
+        plan.push(rows_of(area, (layout.meter_top, METER_REGION_HEIGHT)), meter);
+
+        let wrapped = fx.as_deref().filter(|_| *layout == WRAPPED);
+        plan.push(rows_of(area, layout.fx_rows), PaintKey::of(STAT_KEY_SEED).fold_opt_str(wrapped));
+
+        let lower = (layout.lower_top, area.size.height.saturating_sub(layout.lower_top as u32));
+        plan.push(rows_of(area, lower), self.lower_paint_key(ctx.now()));
+        // The drawn seconds only, never the position in ms.
+        let seconds = self.card(ctx.now()).and_then(TrackBlock::seconds);
+        let progress = seconds.map_or(0, |(elapsed, total)| (u64::from(total) << 32 | u64::from(elapsed)) + 1);
+        plan.push(rows_of(area, layout.progress_rows), PaintKey::of(PROGRESS_KEY_SEED).fold(progress));
+        plan
+    }
+    /// The status line: the device's name, the volume (hidden while the
+    /// number shows it) and the battery; plus the fallback flag.
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        // The status line's name. With no link and nothing to name it
+        // says so; otherwise the screen's own title stands.
+        let title = match (self.device_name.is_empty(), &self.status) {
+            (false, _) => Some(self.device_name.clone()),
+            (true, CodecStatus::NoLink) => Some(String::from(NO_DEVICE_TITLE)),
+            (true, CodecStatus::Connected { .. }) => None,
+        };
         Some(ChromeContribution {
+            title,
             fallback: self.is_fallback(),
-            volume: self.volume.map(|volume| VolumeChrome { percent: volume.percent, muted: volume.muted }),
+            volume: self
+                .volume
+                .filter(|_| self.volume_step(ctx.now()).is_none())
+                .map(|volume| VolumeChrome { percent: volume.percent, muted: volume.muted }),
+            battery: self.battery,
             ..Default::default()
         })
     }
 
-    /// Requests another render before this widget's OUT-meter reading
-    /// would otherwise go stale-but-still-drawn (bead pico-link-du0) —
-    /// the mechanism that lets the "absent, never frozen" rule in
-    /// `render` above actually fire on schedule even when no new
-    /// [`crate::app::Event::LevelsChanged`] arrives to trigger a rebuild
-    /// (e.g. the host stops sending PCM mid-stream). Bounded at
-    /// [`OUT_LEVEL_REFRESH_INTERVAL`] while comfortably live, and at
-    /// exactly the remaining time-to-staleness once close to it, so the
-    /// meter disappears within one frame of going stale rather than up to
-    /// a whole refresh interval late. Returns `None` once already stale
-    /// (this frame already drew it absent; nothing more to schedule) or
-    /// when there's no reading at all.
+    /// The next instant something drawn changes with no new event: the meter
+    /// decaying or going stale, the volume step ending, a fault aging or the
+    /// progress bar stepping.
     fn redraw_after(&self, ctx: &RenderCtx) -> Option<Duration> {
-        let out_level_schedule = self.out_level.as_ref().and_then(|level| {
-            let age = ctx.now().saturating_duration_since(level.received_at);
-            if age >= OUT_LEVEL_STALE_AFTER {
-                None
-            } else {
-                Some(OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age)))
-            }
-        });
-        match (out_level_schedule, self.fault_strip_redraw_after(ctx.now())) {
-            (None, None) => None,
-            (Some(d), None) | (None, Some(d)) => Some(d),
-            (Some(a), Some(b)) => Some(a.min(b)),
-        }
+        let now = ctx.now();
+        let stale_in = |received_at| {
+            let age = now.saturating_duration_since(received_at);
+            (age < OUT_LEVEL_STALE_AFTER).then(|| OUT_LEVEL_REFRESH_INTERVAL.min(OUT_LEVEL_STALE_AFTER.saturating_sub(age)))
+        };
+        let out_level = self.out_level.and_then(|level| stale_in(level.received_at));
+        let mic = self.live_mic_level(now).and_then(|mic| stale_in(mic.received_at));
+        let volume = self.volume_step(now).and(self.volume_step_until).map(|until| until.saturating_duration_since(now));
+        [out_level, mic, volume, self.fault_redraw_after(now), self.track_redraw_after(now)].into_iter().flatten().min()
     }
-
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::render::backdrop::{Backdrop, Compositor, Resolve};
+    use crate::render::damage::Damage;
+    use crate::render::FrameBuffer565;
     use super::*;
+    use crate::render::theme;
     use crate::platform::Instant;
     use crate::render::widget::FocusEvent;
 
-    const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
+    const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 224));
 
     fn test_ctx() -> RenderCtx {
         RenderCtx::at(Instant::from_micros(0))
@@ -1435,14 +1255,14 @@ mod tests {
     fn nominal() -> HeroStatusView {
         HeroStatusView::new(
             "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
+            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 660, adaptive: false } },
         )
         .with_stat_line("USB 48k 24-bit")
     }
 
     fn render(view: &HeroStatusView) -> FrameBuffer565 {
-        let mut fb = FrameBuffer565::new(240, 206);
-        view.render(AREA, &test_ctx(), &mut fb).unwrap();
+        let mut fb = FrameBuffer565::new(240, 224);
+        Canvas::flat(&mut fb, |c| view.render(AREA, &test_ctx(), c)).unwrap();
         fb
     }
 
@@ -1461,136 +1281,21 @@ mod tests {
         assert!(matches!(action, super::super::widget::Action::None));
     }
 
-    // --- Codec word colour: the reassurance mechanic (section 6) ------
+    // --- What the top block shows --------------------------------------
 
-    #[test]
-    fn nominal_codec_renders_the_hero_word_in_text_primary() {
-        let fb = render(&nominal());
-        assert!(
-            fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY),
-            "nominal LDAC should paint TEXT_PRIMARY ink somewhere"
-        );
+    impl HeroStatusView {
+        /// The same link with an FX line.
+        fn clone_with_fx(&self, name: &str) -> Self {
+            Self::new(self.device_name.clone(), self.status.clone()).with_stat_line(name)
+        }
     }
 
-    #[test]
-    fn fallback_codec_renders_the_hero_word_in_status_warning_amber() {
-        let view = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected {
-                word: String::from("SBC"),
-                fallback: Some(String::from("Headphones don't support LDAC")),
-                bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false },
-            },
-        );
-        let fb = render(&view);
-        assert!(
-            fb.pixels().any(|p| p.1 == palette::STATUS_WARNING),
-            "a fallen-back codec must paint the hero word in STATUS_WARNING amber, never red"
-        );
-        assert!(
-            !fb.pixels().any(|p| p.1 == palette::STATUS_ERROR),
-            "a downgrade is not an error -- no STATUS_ERROR ink anywhere for a fallback state"
-        );
+    fn connected(bitrate: BitrateStatus) -> HeroStatusView {
+        HeroStatusView::new("Sony WH-1000XM5", CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate })
     }
 
-    #[test]
-    fn no_link_renders_the_hero_word_in_status_error() {
-        let view = HeroStatusView::new("Sony WH-1000XM5", CodecStatus::NoLink);
-        let fb = render(&view);
-        assert!(
-            fb.pixels().any(|p| p.1 == palette::STATUS_ERROR),
-            "no link should paint the hero word in STATUS_ERROR"
-        );
-    }
-
-    // --- Bitrate: idle vs kbps vs absent for NoLink --------------------
-
-    #[test]
-    fn idle_bitrate_never_renders_a_literal_zero_kbps() {
-        let view = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Idle { adaptive: false } },
-        );
-        // Rendering must not panic on the idle path, and (checked via
-        // chrome_contribution/is_fallback below) must not be mistaken for
-        // a fallback. The literal "0 kbps" text is asserted absent by
-        // construction -- BitrateStatus::Idle's render arm never formats
-        // a number at all, only the "idle" string. This test exists
-        // primarily to exercise that arm without panicking; string
-        // content isn't pixel-inspectable here, so the zoomed PNG capture
-        // (see the bead's verification evidence) is the real check.
-        let _ = render(&view);
-        assert!(!view.is_fallback());
-    }
-
-    #[test]
-    fn no_link_draws_no_bitrate_slot_fill() {
-        // NoLink must never draw the BACKGROUND-clearing fill rectangle
-        // the bitrate slot uses -- there's nothing to prove that would
-        // distinguish "cleared, empty slot" from "never drew a slot" by
-        // pixel color alone (both are BACKGROUND), so this is really
-        // guarded by `render`'s `if let CodecStatus::Connected` gate, and
-        // this test is a smoke test that NoLink renders without panicking
-        // and produces the expected hero-only ink.
-        let view = HeroStatusView::new("", CodecStatus::NoLink);
-        let fb = render(&view);
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_ERROR));
-        assert!(!fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY), "NoLink draws no device-name/bitrate ink in this fixture (empty device name)");
-    }
-
-    // --- Banner priority: MUTED outranks FALLBACK (section 6.2/6.3) ---
-
-    #[test]
-    fn no_banner_by_default() {
-        assert!(nominal().active_banner().is_none());
-    }
-
-    #[test]
-    fn fallback_without_muted_shows_the_fallback_banner() {
-        let view = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected {
-                word: String::from("SBC"),
-                fallback: Some(String::from("Headphones don't support LDAC")),
-                bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false },
-            },
-        );
-        assert_eq!(view.active_banner(), Some(ActiveBanner::Fallback("Headphones don't support LDAC")));
-    }
-
-    /// A muted [`HeroVolume`] reading from `source` -- `percent` is
-    /// nonzero and irrelevant here (MUTED outranks VOLUME 0, so a muted
-    /// reading's percent never reaches the banner logic).
-    fn muted_volume(source: HeroVolumeSource) -> HeroVolume {
-        HeroVolume { percent: 42, muted: true, source }
-    }
-
-    #[test]
-    fn muted_alone_shows_the_muted_banner() {
-        let view = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Host)));
-        assert_eq!(view.active_banner(), Some(ActiveBanner::Muted(HeroVolumeSource::Host)));
-    }
-
-    #[test]
-    fn muted_from_a_non_host_source_shows_the_bare_muted_banner() {
-        let view = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Other)));
-        assert_eq!(view.active_banner(), Some(ActiveBanner::Muted(HeroVolumeSource::Other)));
-    }
-
-    #[test]
-    fn zero_percent_unmuted_shows_the_volume_zero_banner() {
-        let view = nominal().with_volume(Some(HeroVolume { percent: 0, muted: false, source: HeroVolumeSource::Other }));
-        assert_eq!(view.active_banner(), Some(ActiveBanner::VolumeZero));
-    }
-
-    #[test]
-    fn muted_outranks_a_simultaneous_volume_zero_and_fallback() {
-        // The design is explicit: at most one banner, MUTED outranks
-        // VOLUME 0 outranks FALLBACK, and the codec word stays amber
-        // underneath regardless -- so all three signals can be true at
-        // once, and only the *banner* must resolve to Muted; the hero
-        // word's own colour is untouched.
-        let view = HeroStatusView::new(
+    fn fallback() -> HeroStatusView {
+        HeroStatusView::new(
             "Sony WH-1000XM5",
             CodecStatus::Connected {
                 word: String::from("SBC"),
@@ -1598,21 +1303,113 @@ mod tests {
                 bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false },
             },
         )
-        .with_volume(Some(HeroVolume { percent: 0, muted: true, source: HeroVolumeSource::Host }));
-        assert_eq!(
-            view.active_banner(),
-            Some(ActiveBanner::Muted(HeroVolumeSource::Host)),
-            "MUTED must outrank a simultaneous VOLUME 0 and FALLBACK"
-        );
-        assert!(view.is_fallback(), "the hero word must stay amber underneath a MUTED banner");
+    }
+
+    #[allow(clippy::unnecessary_wraps)] // what `with_volume` takes.
+    fn volume(percent: u8, muted: bool, source: HeroVolumeSource) -> Option<HeroVolume> {
+        Some(HeroVolume { percent, muted, source })
+    }
+
+    fn top(view: &HeroStatusView) -> Top {
+        view.top(Instant::from_micros(0))
+    }
+
+    fn number(digits: &str, unit: &'static str, dim: bool) -> Main {
+        Main::Number { digits: String::from(digits), unit, dim }
     }
 
     #[test]
-    fn muted_banner_renders_surface_elevated_and_warning_ink() {
-        let view = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Host)));
-        let fb = render(&view);
-        assert!(fb.pixels().any(|p| p.1 == palette::SURFACE_ELEVATED), "the banner bar itself should paint SURFACE_ELEVATED");
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_WARNING), "the banner text and the hero word both use STATUS_WARNING");
+    fn the_label_row_is_the_codec_word_with_the_adaptive_qualifier() {
+        let t = top(&connected(BitrateStatus::Kbps { kbps: 660, adaptive: true }));
+        assert_eq!((t.label.as_str(), t.tone, t.qualifier.as_deref()), ("LDAC", LabelTone::Accent, Some("ADAPTIVE")));
+        assert_eq!(t.main, number("660", "kbps", false));
+        assert_eq!(t.slot, Slot::Meter(Default::default()), "no reading is a blank meter");
+    }
+
+    #[test]
+    fn a_fallback_is_warn_with_its_reason_never_err() {
+        let t = top(&fallback());
+        assert_eq!((t.label.as_str(), t.tone), ("SBC", LabelTone::Warn));
+        assert_eq!(t.qualifier.as_deref(), Some("HEADPHONES DON'T SUPPORT LDAC"));
+    }
+
+    #[test]
+    fn idle_is_a_dimmed_dash_never_zero_kbps() {
+        assert_eq!(top(&connected(BitrateStatus::Idle { adaptive: false })).main, number("–", "kbps", true));
+    }
+
+    #[test]
+    fn no_link_has_no_number_and_no_meter() {
+        let t = top(&HeroStatusView::new("", CodecStatus::NoLink));
+        assert_eq!((t.label.as_str(), t.main, t.slot), (NO_LINK_LABEL, Main::NoLink, Slot::Empty));
+    }
+
+    #[test]
+    fn muted_names_where_to_unmute_and_replaces_the_meter() {
+        for (source, label) in [(HeroVolumeSource::Host, "MUTED ON THE COMPUTER"), (HeroVolumeSource::Other, "MUTED ON THE HEADPHONES")] {
+            let t = top(&nominal().with_volume(volume(42, true, source)));
+            assert_eq!((t.label.as_str(), t.tone, t.slot), (label, LabelTone::Warn, Slot::Help(Silenced::Muted(source))));
+            assert_eq!(t.main, number("660", "kbps", true));
+        }
+    }
+
+    #[test]
+    fn volume_zero_has_its_own_label_and_muted_outranks_it() {
+        let zero = top(&nominal().with_volume(volume(0, false, HeroVolumeSource::Other)));
+        assert_eq!((zero.label.as_str(), zero.slot), (VOLUME_ZERO_LABEL, Slot::Help(Silenced::VolumeZero)));
+        let view = fallback().with_volume(volume(0, true, HeroVolumeSource::Host));
+        assert_eq!(top(&view).label, "MUTED ON THE COMPUTER");
+        assert!(view.is_fallback());
+    }
+
+    #[test]
+    fn a_volume_step_takes_the_number_then_gives_it_back() {
+        let until = Instant::from_micros(1_500_000);
+        let view = nominal().with_volume(volume(62, false, HeroVolumeSource::Host)).with_volume_step(Some(until));
+        let during = view.top(Instant::from_micros(0));
+        assert_eq!((during.label.as_str(), during.slot), (VOLUME_LABEL, Slot::VolumeBar(62)));
+        assert_eq!(during.main, number("62", "%", false));
+        assert_eq!(view.top(until).label, "LDAC");
+
+        let chrome = |us| view.chrome_contribution(&at(us)).and_then(|c| c.volume);
+        assert_eq!(chrome(0), None, "the status line hides what the number shows");
+        assert!(chrome(1_500_000).is_some());
+        assert!(view.redraw_after(&at(0)).is_some_and(|d| d <= VOLUME_STEP_SHOWN_FOR));
+    }
+
+    #[test]
+    fn a_volume_step_never_covers_a_muted_or_unlinked_face() {
+        let step = Some(Instant::from_micros(1_500_000));
+        let muted = nominal().with_volume(volume(62, true, HeroVolumeSource::Host)).with_volume_step(step);
+        assert_eq!(top(&muted).tone, LabelTone::Warn);
+        let unlinked = HeroStatusView::new("", CodecStatus::NoLink).with_volume(volume(62, false, HeroVolumeSource::Host)).with_volume_step(step);
+        assert_eq!(top(&unlinked).main, Main::NoLink);
+    }
+
+    #[test]
+    fn voice_shows_its_quality_and_meters_the_host_mix_over_the_mic() {
+        let now = Instant::from_micros(0);
+        let view = connected(BitrateStatus::Idle { adaptive: false })
+            .with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" }))
+            .with_mic_level(Some(MicLevelDisplay { received_at: now, attack_peak: 255, attack_peak_at: now }));
+        let t = top(&view);
+        assert_eq!(t.qualifier.as_deref(), Some("VOICE"));
+        assert_eq!(t.main, Main::Words { headline: "Voice 16 kHz", hint: Some(VOICE_HINT_TEXT), dim: false });
+        assert_eq!(t.slot, Slot::Meter([MeterRow::default(), MeterRow::from_levels(255, 0)]));
+        assert_eq!(top(&nominal().with_voice(Some(HeroVoice::Starting))).slot, Slot::Empty);
+    }
+
+    #[test]
+    fn a_fallback_label_paints_warn_and_no_err_ink() {
+        let fb = render(&fallback());
+        let solid = |rgb: [u8; 3]| embedded_graphics::pixelcolor::Rgb565::new(rgb[0] >> 3, rgb[1] >> 2, rgb[2] >> 3);
+        assert!(fb.pixels().any(|p| close(p.1, solid(ink::WARN))));
+        assert!(!fb.pixels().any(|p| close(p.1, solid(ink::ERR))));
+    }
+
+    fn close(a: embedded_graphics::pixelcolor::Rgb565, b: embedded_graphics::pixelcolor::Rgb565) -> bool {
+        use embedded_graphics::prelude::RgbColor;
+        a.r().abs_diff(b.r()) <= 1 && a.g().abs_diff(b.g()) <= 1 && a.b().abs_diff(b.b()) <= 1
     }
 
     // --- ChromeContribution: fallback is exposed, rail is not painted -
@@ -1640,120 +1437,16 @@ mod tests {
     // --- Device name: ellipsis truncation, not marquee, not overflow --
 
     #[test]
-    fn a_long_device_name_truncates_with_an_ellipsis_rather_than_overflowing_its_slot() {
-        // This project has already shipped a sub-row text overflow that
-        // passed weak checks (CLAUDE.md's rendering-verification rule) --
-        // this test asserts the actual truncated string, not just "it
-        // rendered without panicking".
-        let long_name = "Sennheiser Momentum 4 Wireless Over-Ear Headphones Extended Name";
-        let truncated = truncate_to_width(&font::name(), long_name, 224);
-        assert!(truncated.ends_with("..."), "an overflowing name must end in an ellipsis, got {truncated:?}");
-        assert!(truncated.len() < long_name.len(), "the truncated name must be strictly shorter than the source");
-        assert!(
-            text_width(&font::name(), &truncated) <= 224,
-            "the truncated name (with its ellipsis) must actually fit the budget"
-        );
-    }
-
-    #[test]
-    fn a_short_device_name_is_never_truncated() {
-        let short_name = "Sony WH-1000XM5";
-        let result = truncate_to_width(&font::name(), short_name, 224);
-        assert_eq!(result, short_name);
-    }
-
-    #[test]
-    fn rendering_a_long_device_name_does_not_panic_and_stays_left_of_the_right_margin() {
-        let view = HeroStatusView::new(
-            "Sennheiser Momentum 4 Wireless Over-Ear Headphones With An Extremely Long Marketing Name",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
-        );
-        let fb = render(&view);
-        // No ink at all in the rightmost margin column of the name's row
-        // -- if truncation failed, the name would run into (or past) this
-        // column instead of stopping short of it.
-        let name_row_y = TOP_PADDING;
-        let right_edge_x = AREA.size.width as i32 - 2;
-        let overflowed = (0..line_height(&font::name())).any(|dy| {
-            fb.pixel(Point::new(right_edge_x, name_row_y + dy)) == palette::TEXT_PRIMARY
-        });
-        assert!(!overflowed, "a long device name must not paint ink into the right-edge margin column");
-    }
-
-    // --- aptX HD: the descender case that motivated HERO_SLOT_HEIGHT ---
-
-    #[test]
-    fn aptx_hd_hero_word_does_not_collide_with_the_bitrate_line_below_it() {
-        let view = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("aptX HD"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 576, adaptive: false } },
-        );
-        let fb = render(&view);
-        // The bitrate slot is cleared to BACKGROUND immediately before
-        // its text is drawn; if the 32px-descender hero word bled into
-        // that slot's top row, this slot-clear would either not exist
-        // (impossible -- it always runs for a Connected state) or the
-        // hero word's ink would still be visible at the slot's very top
-        // row, since the clear only wipes its own rectangle, not the row
-        // above it. So: assert the row immediately above the bitrate
-        // slot (still inside the hero's 32px budget) is where the
-        // descender is allowed to live, and the bitrate text's own row
-        // (well inside the slot) carries no TEXT_PRIMARY ink outside the
-        // slot's fixed rectangle bounds -- i.e. the two elements don't
-        // smear into one blob. This is a smoke check; the authoritative
-        // check is the zoomed PNG capture named in the bead's DONE
-        // criteria.
-        assert!(fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY), "the hero word + bitrate line should both paint TEXT_PRIMARY ink");
-    }
-
-    // --- Fixed vertical grid: the regression this refactor exists to
-    // prevent (design `.planning/design/2026-09-01-home-alignment-grid.md`
-    // section 4/7) -- the stat strip's y position must never depend on
-    // whether the banner is showing. Before this bead, `hero.rs` walked
-    // an accumulating `cursor_y`, so showing the banner moved the stat
-    // strip down 28px. ---
-
-    /// The set of framebuffer rows (y coordinates) that carry
-    /// `palette::TEXT_SECONDARY` ink -- the stat strip's exclusive color
-    /// in this widget (device name/hero/bitrate use `TEXT_PRIMARY`; the
-    /// banner and a fallen-back hero use `STATUS_WARNING`), so this
-    /// isolates exactly the stat strip's occupied rows.
-    fn stat_strip_ink_rows(fb: &FrameBuffer565) -> alloc::vec::Vec<i32> {
-        let mut rows: alloc::vec::Vec<i32> = fb
-            .pixels()
-            .filter(|p| p.1 == palette::TEXT_SECONDARY)
-            .map(|p| p.0.y)
-            .collect();
-        rows.sort_unstable();
-        rows.dedup();
-        rows
-    }
-
-    #[test]
-    fn stat_strip_occupies_the_same_rows_with_and_without_a_banner() {
-        let without_banner = nominal(); // no fallback, not muted -- no banner
-        let with_banner = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected {
-                word: String::from("SBC"),
-                fallback: Some(String::from("Headphones don't support LDAC")),
-                bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false },
-            },
-        )
-        .with_stat_line("USB 48k 24-bit");
-        assert!(with_banner.active_banner().is_some(), "fixture must actually exercise the banner");
-
-        let fb_without = render(&without_banner);
-        let fb_with = render(&with_banner);
-
-        let rows_without = stat_strip_ink_rows(&fb_without);
-        let rows_with = stat_strip_ink_rows(&fb_with);
-
-        assert!(!rows_without.is_empty(), "the stat strip must render some ink when a stat line is set");
-        assert_eq!(
-            rows_without, rows_with,
-            "the stat strip must occupy the SAME rows whether or not the banner is showing -- its y is a fixed grid slot (STAT_TOP), not derived from a cursor that the banner also advances"
-        );
+    fn the_device_name_goes_to_the_status_line_not_the_body() {
+        let connected = || CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Idle { adaptive: false } };
+        let ctx = RenderCtx::at(Instant::from_micros(0));
+        let title = |view: &HeroStatusView| view.chrome_contribution(&ctx).and_then(|c| c.title);
+        let named = HeroStatusView::new("Sony WH-1000XM5", connected());
+        assert_eq!(title(&named).as_deref(), Some("Sony WH-1000XM5"));
+        assert_eq!(title(&HeroStatusView::new("", CodecStatus::NoLink)).as_deref(), Some(NO_DEVICE_TITLE));
+        assert_eq!(title(&HeroStatusView::new("", connected())), None);
+        let other = HeroStatusView::new("Other", connected());
+        assert!(render(&named).pixels().eq(render(&other).pixels()), "the body must not draw the name");
     }
 
     // --- paint_key (bead pico-link-7h5.5): the time-folding trap -------
@@ -1777,7 +1470,7 @@ mod tests {
     #[test]
     fn paint_key_is_stable_across_calls_with_no_state_change() {
         let view = nominal();
-        assert_eq!(view.paint_key(&test_ctx()), view.paint_key(&test_ctx()));
+        assert_eq!(view.paint_plan(AREA, &test_ctx()), view.paint_plan(AREA, &test_ctx()));
     }
 
     #[test]
@@ -1789,14 +1482,14 @@ mod tests {
         let view = nominal();
         let t0 = RenderCtx::at(Instant::from_micros(0));
         let t1 = RenderCtx::at(Instant::from_micros(10_000_000));
-        assert_eq!(view.paint_key(&t0), view.paint_key(&t1), "advancing the clock alone must not dirty a widget with no live OUT sample");
+        assert_eq!(view.paint_plan(AREA, &t0), view.paint_plan(AREA, &t1), "advancing the clock alone must not dirty a widget with no live OUT sample");
     }
 
     #[test]
     fn paint_key_does_not_change_from_ctx_now_alone_while_the_out_level_is_still_fresh() {
         // Same `OutLevelDisplay`, same `received_at` -- only `ctx.now()`
         // moves, by an amount too small for the release ballistic to
-        // cross even one of `theme::VERTICAL_METER_DBFS_THRESHOLDS`' 32
+        // cross even one of the meter's 32
         // segment boundaries (1ms of decay is well under 1% of any
         // starting value -- see `decay_peak`'s own doc comment for the
         // decay curve). This is the "folding raw now() makes the widget
@@ -1811,91 +1504,43 @@ mod tests {
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1));
         assert_eq!(
-            view.paint_key(&t0),
-            view.paint_key(&t1),
+            view.paint_plan(AREA, &t0),
+            view.paint_plan(AREA, &t1),
             "the paint key must not change purely from ctx.now() advancing by an amount too small to move any segment"
         );
     }
 
     #[test]
-    fn paint_key_changes_exactly_when_the_out_level_crosses_the_stale_threshold() {
-        // The "folding nothing time-related freezes a time-driven widget"
-        // failure mode: the sample's `received_at` never changes, but the
-        // quantised stale boolean must flip once `ctx.now()` crosses
-        // `OUT_LEVEL_STALE_AFTER`, and the key must change with it -- this
-        // is what lets the meter actually go absent on schedule (design
-        // section 15) even with no new event.
+    fn a_meter_going_stale_changes_the_key_with_no_new_sample() {
         let received_at = Instant::from_micros(1_000_000);
         let view = nominal().with_out_level(Some(out_level_at(received_at)));
-        let just_before = RenderCtx::at(received_at + OUT_LEVEL_STALE_AFTER.checked_sub(Duration::from_millis(1)).expect("OUT_LEVEL_STALE_AFTER is well over 1ms"));
-        let just_after = RenderCtx::at(received_at + (OUT_LEVEL_STALE_AFTER + Duration::from_millis(1)));
-        assert_ne!(
-            view.paint_key(&just_before),
-            view.paint_key(&just_after),
-            "crossing the stale threshold with no new sample must still change the paint key"
-        );
+        let before = RenderCtx::at(received_at + Duration::from_millis(1));
+        let after = RenderCtx::at(received_at + OUT_LEVEL_STALE_AFTER);
+        assert_ne!(view.paint_plan(AREA, &before), view.paint_plan(AREA, &after));
     }
 
     #[test]
-    fn paint_key_changes_when_a_new_sample_arrives_even_at_the_same_instant() {
+    fn a_new_sample_that_lights_the_same_segments_costs_nothing() {
         let ctx = test_ctx();
         let a = nominal().with_out_level(Some(out_level_at(Instant::from_micros(0))));
         let b = nominal().with_out_level(Some(out_level_at(Instant::from_micros(1))));
-        assert_ne!(a.paint_key(&ctx), b.paint_key(&ctx), "a new sample's received_at must change the key even under the same render instant");
+        assert_eq!(a.paint_plan(AREA, &ctx), b.paint_plan(AREA, &ctx));
     }
 
     #[test]
-    fn paint_key_changes_when_a_level_value_changes_but_received_at_does_not() {
-        // Mutates `attack_peak_l` (the ballistic anchor `render` actually
-        // decays and draws), not `peak_l`/`rms_l` -- `render` never reads
-        // the latter two at all, so folding them would test nothing about
-        // what's on screen. `test_ctx()` sits at the same instant as
-        // `received_at` (elapsed == 0), so `decay_peak` is a no-op here and
-        // the mutated value passes straight through to the segment count.
+    fn paint_key_changes_when_a_level_or_hold_moves() {
         let received_at = Instant::from_micros(0);
         let a = nominal().with_out_level(Some(out_level_at(received_at)));
-        let mut sample = out_level_at(received_at);
-        sample.attack_peak_l = 255;
-        let b = nominal().with_out_level(Some(sample));
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
+        for change in [|s: &mut OutLevelDisplay| s.attack_peak_l = 255, |s: &mut OutLevelDisplay| s.hold_l = 255] {
+            let mut sample = out_level_at(received_at);
+            change(&mut sample);
+            let b = nominal().with_out_level(Some(sample));
+            assert_ne!(a.paint_plan(AREA, &test_ctx()), b.paint_plan(AREA, &test_ctx()));
+        }
     }
 
-    #[test]
-    fn paint_key_changes_when_the_hold_cap_moves_but_received_at_does_not() {
-        // `render` draws the peak-hold cap straight from `level.hold_l`/
-        // `hold_r` (no decay) -- pins that this key still folds it even
-        // though it needed no time term.
-        let received_at = Instant::from_micros(0);
-        let a = nominal().with_out_level(Some(out_level_at(received_at)));
-        let mut sample = out_level_at(received_at);
-        sample.hold_l = 255;
-        let b = nominal().with_out_level(Some(sample));
-        assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
-    }
-
-    /// THE DELIVERABLE for the coordinator's finding on this bead
-    /// (2026-09-06): the A4 property test
-    /// (`damage_rendered_frame_matches_a_full_frame_render_of_the_same_state_for_every_screen`)
-    /// cannot catch this bug class -- it only ever compares two renders of
-    /// the SAME `ctx.now()`. The actual failure is across two DIFFERENT
-    /// instants with the exact same `OutLevelSample`/`OutLevelDisplay`
-    /// (no new event, no new `received_at`): the release ballistic
-    /// (`crate::app::decay_peak` over `attack_peak_l`/`attack_peak_l_at`,
-    /// bead pico-link-ajj) keeps moving as `ctx.now()` advances, and
-    /// `Self::redraw_after` schedules exactly this kind of no-new-sample
-    /// repaint every `OUT_LEVEL_REFRESH_INTERVAL` while the reading is
-    /// live. If `paint_key` doesn't fold the decayed value's quantised
-    /// segment count, those scheduled repaints see an unchanged key, the
-    /// damage pass skips `render`, and the bar freezes between publishes
-    /// -- silently undoing the whole ballistic.
-    ///
-    /// `anchor = 200` and `elapsed = 1000ms` are chosen from the existing
-    /// `decay_peak_after_one_second_is_roughly_ten_percent` fixture
-    /// (200 -> ~20, comfortably crossing several of
-    /// `theme::VERTICAL_METER_DBFS_THRESHOLDS`' 32 segment boundaries, not
-    /// balanced on the edge of just one) so this test's premise -- that a
-    /// segment boundary is actually crossed -- is pinned by another test,
-    /// not asserted here on faith.
+    /// The release ballistic decays between publishes: the same sample at a
+    /// later instant must repaint, or the damage pass freezes the meter.
     #[test]
     fn paint_key_changes_as_the_release_ballistic_crosses_a_segment_boundary_with_no_new_sample() {
         let received_at = Instant::from_micros(1_000_000);
@@ -1904,50 +1549,53 @@ mod tests {
         sample.attack_peak_l_at = received_at;
         let view = nominal().with_out_level(Some(sample));
 
-        // Same OutLevelDisplay both times -- only ctx.now() moves.
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1000));
-
-        assert_ne!(
-            view.paint_key(&t0),
-            view.paint_key(&t1),
-            "the release ballistic decaying between publishes must change the paint key even though the OutLevelSample itself never changed -- otherwise the damage pass would freeze the bar mid-decay"
-        );
+        assert_ne!(view.paint_plan(AREA, &t0), view.paint_plan(AREA, &t1));
     }
 
-    // --- damage_hint (bead pico-link-7h5.9) -----------------------------
+    // --- paint plan -------------------------------------------------------
 
-    /// The deliverable for THIS bead, not `7h5.5`'s: the test above proves
-    /// the *key* changes across the segment boundary; it says nothing
-    /// about whether a render actually driven through `damage_hint` +
-    /// `ctx.needs` -- the real production pipeline `Screen::render` uses
-    /// -- still updates the meter's pixels. The A4 property test
-    /// (`damage_rendered_frame_matches_a_full_frame_render_of_the_same_
-    /// state_for_every_screen`, `core/src/app.rs`) only ever compares two
-    /// renders at the SAME final instant (its "damage-path" and
-    /// "full-render comparator" both tick forward by the identical
-    /// duration before rendering), so a `damage_hint`/`ctx.needs` bug that
-    /// wrongly narrows or wrongly skips rasterising the meter is exactly
-    /// the class of bug this test exists to catch and A4 cannot: it
-    /// renders at t0, computes the real `damage_hint` for t1, refills the
-    /// hinted rect's background (`Screen`'s own job, done here by hand so
-    /// this test can call `Widget::render` directly without a whole
-    /// `Screen`), renders at t1 through that narrowed `RenderCtx`, and
-    /// checks the result against an independent full render at t1.
-    #[test]
-    fn damage_narrowed_render_still_updates_the_meter_across_a_segment_boundary_with_no_new_sample() {
-        // `Screen::render` always fills BACKGROUND under the damage rect
-        // before calling `Widget::render` (step 6 of the design's damage
-        // pass) -- for a first frame that damage rect is the whole
-        // framebuffer, so this widget never has to self-clear its own
-        // area, only the specific slots it owns (bitrate/banner). Every
-        // `render` call below reproduces that pre-fill by hand so this
-        // widget-level test matches what production actually hands
-        // `render`, rather than a raw, un-filled `FrameBuffer565::new`.
-        fn background_fill(fb: &mut FrameBuffer565, rect: Rectangle) {
-            rect.into_styled(PrimitiveStyle::with_fill(palette::BACKGROUND)).draw(fb).unwrap();
+    /// The rects `Screen` would damage going from `old` at `t0` to `new` at `t1`.
+    fn changed(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) -> alloc::vec::Vec<Rectangle> {
+        let mut out = alloc::vec::Vec::new();
+        new.paint_plan(AREA, t1).changes_since(&old.paint_plan(AREA, t0), |r| out.push(r));
+        out
+    }
+
+    /// `AREA`'s rows of `r`, across the whole framebuffer, as `Screen` damages them.
+    fn row_band(r: Rectangle) -> Rectangle {
+        Rectangle::new(Point::new(0, r.top_left.y), Size::new(240, r.size.height))
+    }
+
+    /// Renders `old` in full, then repaints only the changed row bands with
+    /// `new`, and requires the result to equal a full render of `new`.
+    fn assert_partial_equals_full(old: &HeroStatusView, t0: &RenderCtx, new: &HeroStatusView, t1: &RenderCtx) {
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
+        let comp = Compositor { backdrop: &backdrop, art: None, resolve: Resolve::Keys };
+        let cleared = |view: &HeroStatusView, ctx: &RenderCtx| {
+            let mut fb = FrameBuffer565::new(240, 224);
+            let mut canvas = Canvas::new(&mut fb, &comp);
+            canvas.clear(Rectangle::new(Point::zero(), Size::new(240, 224)));
+            view.render(AREA, ctx, &mut canvas).unwrap();
+            fb
+        };
+        let mut fb = cleared(old, t0);
+        let mut damage = Damage::none();
+        for r in changed(old, t0, new, t1) {
+            damage.push(row_band(r));
         }
+        let mut canvas = Canvas::banded(&mut fb, &comp, &damage);
+        for &band in damage.rects() {
+            canvas.clear(band);
+        }
+        new.render(AREA, t1, &mut canvas).unwrap();
 
+        assert!(fb.as_raw_u16() == cleared(new, t1).as_raw_u16(), "partial repaint differs from full");
+    }
+
+    #[test]
+    fn a_meter_decay_with_no_new_sample_changes_only_the_meter_region_and_repaints_exactly() {
         let received_at = Instant::from_micros(1_000_000);
         let mut sample = out_level_at(received_at);
         sample.attack_peak_l = 200;
@@ -1956,258 +1604,84 @@ mod tests {
 
         let t0 = RenderCtx::at(received_at);
         let t1 = RenderCtx::at(received_at + Duration::from_millis(1000));
-        assert_ne!(view.paint_key(&t0), view.paint_key(&t1), "test premise: the key must actually change between t0 and t1");
-
-        // Frame 0: a full render, exactly like `Screen` gives every widget
-        // on its first frame (`force_full_damage`).
-        let mut fb = FrameBuffer565::new(240, 206);
-        background_fill(&mut fb, AREA);
-        view.render(AREA, &t0, &mut fb).unwrap();
-
-        // `Screen`'s diff, reproduced by hand: key changed, area did not
-        // move -> consult `damage_hint`.
-        let hint = view
-            .damage_hint(AREA, &t1)
-            .expect("a change driven purely by the OUT sample must narrow to the meter strip, not None");
-        background_fill(&mut fb, hint);
-        let ctx1 = t1.with_damage(hint);
-        view.render(AREA, &ctx1, &mut fb).unwrap();
-
-        // Ground truth: an independent, fully undamaged render at t1.
-        let mut fb_full = FrameBuffer565::new(240, 206);
-        background_fill(&mut fb_full, AREA);
-        view.render(AREA, &t1, &mut fb_full).unwrap();
-
-        let damaged_pixels: alloc::vec::Vec<_> = fb.pixels().collect();
-        let full_pixels: alloc::vec::Vec<_> = fb_full.pixels().collect();
-        assert_eq!(
-            damaged_pixels, full_pixels,
-            "a damage-narrowed render at t1 must be pixel-identical to a full render at t1 -- the meter must not freeze mid-decay just because damage_hint narrowed the repaint"
-        );
+        assert_eq!(changed(&view, &t0, &view, &t1), [rows_of(AREA, (COMPACT.meter_top, METER_REGION_HEIGHT))]);
+        assert_partial_equals_full(&view, &t0, &view, &t1);
     }
 
-    // --- damage_region_key / Screen integration (coordinator finding,
-    // bead pico-link-7h5.9): the tests above prove `damage_hint`'s
-    // rectangle and the `ctx.needs`-gated render are correct IN
-    // ISOLATION; they say nothing about whether the mechanism stays safe
-    // once a genuine BODY change (not the OUT sample) is driven through
-    // the real `Screen` diff. A widget-local memory of "my own body key
-    // last frame" cannot answer that soundly, because a `HeroStatusView`
-    // instance does not survive frames in production -- `HomeView::sync`
-    // re-projects it fresh from the live model every frame Home is on top
-    // (bead `pico-link-bgnd` M1, live-widgets design rule 3: a leaf display
-    // widget with no interaction state may be reconstructed from the
-    // projection each sync) -- see `Widget::damage_region_key`'s doc
-    // comment. This test drives the real `Screen::render` with
-    // `force_full_damage: false` on frame 2, deliberately NOT leaning on a
-    // caller-forced full-damage flag (which would paper over this exact
-    // bug, but must not be what makes the MECHANISM itself correct).
-
-    /// Delegates every `Widget` method this test needs to a shared, swappable
-    /// `HeroStatusView` -- `Rc<RefCell<_>>` so the test can hold its own
-    /// handle to swap the widget's content between frames while `Screen`
-    /// keeps the SAME widget slot identity, exactly reproducing the
-    /// "reconstructed-but-in-the-same-slot" shape `HomeView::sync` produces
-    /// in production every time it re-projects `HeroStatusView`.
-    struct HeroSlot(alloc::rc::Rc<core::cell::RefCell<HeroStatusView>>);
-
-    impl Widget for HeroSlot {
-        fn measure(&self, constraints: Size, ctx: &RenderCtx) -> Size {
-            self.0.borrow().measure(constraints, ctx)
-        }
-        fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-            self.0.borrow().render(area, ctx, target)
-        }
-        fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-            self.0.borrow().paint_key(ctx)
-        }
-        fn damage_hint(&self, area: Rectangle, ctx: &RenderCtx) -> Option<Rectangle> {
-            self.0.borrow().damage_hint(area, ctx)
-        }
-        fn damage_region_key(&self, ctx: &RenderCtx) -> PaintKey {
-            self.0.borrow().damage_region_key(ctx)
-        }
-    }
-
-    #[test]
-    fn a_genuine_body_change_damages_the_whole_widget_not_just_the_meter_strip() {
-        let received_at = Instant::from_micros(0);
-        let level = out_level_at(received_at);
-
-        let frame1 = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
-        )
-        .with_out_level(Some(level));
-
-        let inner = alloc::rc::Rc::new(core::cell::RefCell::new(frame1));
-        let slot = HeroSlot(alloc::rc::Rc::clone(&inner));
-        let mut screen = super::super::screen::Screen::new("T", alloc::vec![Box::new(slot) as Box<dyn Widget>]);
-
-        let chrome = super::super::chrome::compute_chrome(Size::new(240, 240));
-        let mut fb = FrameBuffer565::new(240, 240);
-
-        // Frame 1: a real first render -- `Screen`'s own cache is empty,
-        // so this is unconditionally full damage (`cache_miss`) regardless
-        // of the `force_full_damage: true` passed here, matching what
-        // production's very first render of any screen always does. This
-        // is what primes `Screen`'s cache with frame 1's REAL
-        // `damage_region_key`, the value frame 2 below must be diffed
-        // against.
-        screen.render(&chrome, false, &test_ctx(), true, &mut fb).unwrap();
-
-        // Frame 2: ONLY the codec word changes -- a genuine BODY change,
-        // not the OUT sample -- via the shared `Rc<RefCell<_>>`, so
-        // `Screen` sees the SAME widget slot (same index, same area) it
-        // cached frame 1 against, exactly like `HomeView::sync` swapping a
-        // freshly-projected `HeroStatusView` into the same slot in place.
-        // `force_full_damage: false` this time: nothing external should be
-        // required to make this correct.
-        let frame2 = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("SBC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false } },
-        )
-        .with_out_level(Some(level));
-        inner.replace(frame2);
-
-        let damage = screen.render(&chrome, false, &test_ctx(), false, &mut fb).unwrap();
-
-        // The bug this test exists to catch: a widget-local "did only the
-        // meter change?" check that is comparing a freshly-built
-        // instance's key against itself would say "yes" here too (it was
-        // seeded from THIS instance's own construction), wrongly narrowing
-        // `damage` down to `meter_footprint`'s ~48px-wide strip at the
-        // content's button-edge side and leaving the OLD codec word's
-        // stale ink on screen. The correct damage rect must extend into
-        // the hero body's text region, near the content's LEFT edge.
-        assert!(
-            damage.top_left.x <= chrome.content.top_left.x + 20,
-            "a genuine body change (codec word) must damage the hero body's text region near the content's left edge, not just the meter strip -- got damage {damage:?} against content {:?}",
-            chrome.content
-        );
-    }
-
-    #[test]
-    fn paint_key_distinguishes_no_out_level_from_a_present_one() {
-        let without = nominal();
-        let with = nominal().with_out_level(Some(out_level_at(Instant::from_micros(0))));
-        assert_ne!(without.paint_key(&test_ctx()), with.paint_key(&test_ctx()));
-    }
-
-    #[test]
-    fn paint_key_changes_with_the_codec_word_fallback_and_bitrate() {
-        let word_a = nominal();
-        let word_b = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("SBC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
-        );
-        assert_ne!(word_a.paint_key(&test_ctx()), word_b.paint_key(&test_ctx()), "a different codec word must change the key");
-
-        let fallback = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected {
-                word: String::from("LDAC"),
-                fallback: Some(String::from("reason")),
-                bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false },
-            },
-        );
-        assert_ne!(word_a.paint_key(&test_ctx()), fallback.paint_key(&test_ctx()), "a fallback reason must change the key");
-
-        let bitrate = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 328, adaptive: false } },
-        );
-        assert_ne!(word_a.paint_key(&test_ctx()), bitrate.paint_key(&test_ctx()), "a different bitrate must change the key");
-
-        let no_link = HeroStatusView::new("Sony WH-1000XM5", CodecStatus::NoLink);
-        assert_ne!(word_a.paint_key(&test_ctx()), no_link.paint_key(&test_ctx()), "NoLink must differ from Connected");
-    }
-
-    #[test]
-    fn paint_key_changes_with_muted_and_stat_line() {
-        let base = nominal();
-        let muted = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Host)));
-        assert_ne!(base.paint_key(&test_ctx()), muted.paint_key(&test_ctx()));
-
-        let same_muted_different_source = nominal().with_volume(Some(muted_volume(HeroVolumeSource::Other)));
-        assert_ne!(
-            muted.paint_key(&test_ctx()),
-            same_muted_different_source.paint_key(&test_ctx()),
-            "a different source must change the key even with percent/muted unchanged -- the MUTED banner's remedy clause depends on source (design section 4.2)"
-        );
-
-        let no_stat = HeroStatusView::new(
-            "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
-        );
-        assert_ne!(no_stat.paint_key(&test_ctx()), base.paint_key(&test_ctx()), "a stat line vs none must change the key");
-    }
-
-    // --- Code-review regression: `body_paint_key`/`damage_region_key` must
-    // NOT fold the raw percent, only the banner-relevant bool -- folding
-    // the raw percent would force a full hero repaint on every ordinary
-    // volume tick (~60/sec during a slider drag), exactly what design
-    // section 9.2 rejected a hero-body VOL row for and section 2.4/7 sold
-    // the title-bar placement as avoiding. `damage_region_key` is the
-    // value `Screen` actually diffs to decide whether it can narrow to
-    // `damage_hint`'s meter-only rect (bead pico-link-7h5.9) -- see that
-    // method's doc comment. ---
-
-    #[test]
-    fn damage_region_key_is_unchanged_by_a_percent_only_change_with_no_banner_state_change() {
+    fn damaged_rows(old: &HeroStatusView, new: &HeroStatusView) -> u32 {
         let ctx = test_ctx();
-        let at_40 = nominal().with_volume(Some(HeroVolume { percent: 40, muted: false, source: HeroVolumeSource::Host }));
-        let at_41 = nominal().with_volume(Some(HeroVolume { percent: 41, muted: false, source: HeroVolumeSource::Host }));
-        assert_eq!(
-            at_40.damage_region_key(&ctx),
-            at_41.damage_region_key(&ctx),
-            "an ordinary percent-only tick (both unmuted, both nonzero) must NOT change damage_region_key --              folding the raw percent here would force a full hero repaint on every volume tick"
-        );
-        // The same must hold for `paint_key`/`body_paint_key` (what
-        // `damage_region_key` is defined to equal) -- checked directly too
-        // so a future refactor that breaks that equality is caught here,
-        // not only via `damage_region_key`.
-        assert_eq!(at_40.paint_key(&ctx), at_41.paint_key(&ctx));
+        let mut damage = Damage::none();
+        for r in changed(old, &ctx, new, &ctx) {
+            damage.push(row_band(r));
+        }
+        damage.rects().iter().map(|r| r.size.height).sum()
     }
 
     #[test]
-    fn damage_region_key_changes_when_crossing_into_or_out_of_the_banner_state() {
+    fn a_meter_tick_damages_at_most_10_rows() {
+        let mut sample = out_level_at(Instant::from_micros(0));
+        let a = nominal().with_out_level(Some(sample));
+        sample.attack_peak_l = 255;
+        let b = nominal().with_out_level(Some(sample));
+        assert!(damaged_rows(&a, &b) <= 10);
+        assert_partial_equals_full(&a, &test_ctx(), &b, &test_ctx());
+    }
+
+    #[test]
+    fn a_bitrate_change_damages_at_most_52_rows() {
+        let a = connected(BitrateStatus::Kbps { kbps: 990, adaptive: true });
+        let b = connected(BitrateStatus::Kbps { kbps: 660, adaptive: true });
+        assert!((1..=52).contains(&damaged_rows(&a, &b)));
+        assert_partial_equals_full(&a, &test_ctx(), &b, &test_ctx());
+    }
+
+    #[test]
+    fn every_state_change_repaints_exactly() {
+        let until = Some(Instant::from_micros(1));
+        let states = [
+            nominal(),
+            HeroStatusView::new("", CodecStatus::NoLink),
+            fallback(),
+            nominal().with_volume(volume(42, true, HeroVolumeSource::Host)),
+            nominal().with_volume(volume(0, false, HeroVolumeSource::Other)),
+            nominal().with_volume(volume(62, false, HeroVolumeSource::Host)).with_volume_step(until),
+            nominal().with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" })),
+            nominal().with_voice(Some(HeroVoice::Starting)),
+            nominal().with_track(Some(track(true, 10_000))),
+            nominal().with_track(Some(track(false, 200_000))),
+            connected(BitrateStatus::Idle { adaptive: false }).with_track(Some(track(true, 10_000))),
+        ];
+        for old in &states {
+            for new in &states {
+                assert_partial_equals_full(old, &test_ctx(), new, &test_ctx());
+            }
+        }
+    }
+
+    #[test]
+    fn paint_key_changes_with_the_codec_word_fallback_bitrate_and_stat_line() {
+        let base = nominal().paint_plan(AREA, &test_ctx());
+        for other in [
+            fallback(),
+            connected(BitrateStatus::Kbps { kbps: 328, adaptive: false }).with_stat_line("USB 48k 24-bit"),
+            connected(BitrateStatus::Kbps { kbps: 660, adaptive: false }),
+            HeroStatusView::new("Sony WH-1000XM5", CodecStatus::NoLink),
+        ] {
+            assert_ne!(base, other.paint_plan(AREA, &test_ctx()));
+        }
+    }
+
+    #[test]
+    fn a_percent_only_change_without_a_step_damages_nothing_in_the_body() {
         let ctx = test_ctx();
-        let normal = nominal().with_volume(Some(HeroVolume { percent: 41, muted: false, source: HeroVolumeSource::Host }));
-        let zero = nominal().with_volume(Some(HeroVolume { percent: 0, muted: false, source: HeroVolumeSource::Host }));
-        let muted = nominal().with_volume(Some(HeroVolume { percent: 41, muted: true, source: HeroVolumeSource::Host }));
-
-        assert_ne!(normal.damage_region_key(&ctx), zero.damage_region_key(&ctx), "crossing into VOLUME 0 must change the key -- the banner appears");
-        assert_ne!(normal.damage_region_key(&ctx), muted.damage_region_key(&ctx), "crossing into MUTED must change the key -- the banner appears");
+        let at_40 = nominal().with_volume(volume(40, false, HeroVolumeSource::Host));
+        let at_41 = nominal().with_volume(volume(41, false, HeroVolumeSource::Host));
+        assert_eq!(at_40.paint_plan(AREA, &ctx), at_41.paint_plan(AREA, &ctx));
     }
 
-    #[test]
-    fn stat_strip_renders_at_the_fixed_stat_top_slot() {
-        let fb = render(&nominal());
-        let rows = stat_strip_ink_rows(&fb);
-        assert!(!rows.is_empty(), "nominal() sets a stat line, so it must render ink");
-        let first_row = rows[0];
-        assert!(
-            (STAT_TOP..STAT_TOP + 20).contains(&first_row),
-            "stat strip ink must start within the STAT_TOP grid slot, got y={first_row}"
-        );
-    }
-
-    // --- The Home fault strip (design `.planning/design/2026-09-07-home-
-    // fault-strip.md`, bead `pico-link-9eq2.3.3`). `AREA` above (206px
-    // tall) clips the strip's own rows, so these tests use a taller area
-    // matching the design's real content geometry (206 x 224). ---
+    // --- The fault panel ------------------------------------------------
 
     use crate::app::{FaultKey, FaultLog};
-
-    const FAULT_AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(206, 224));
-
-    fn render_at(view: &HeroStatusView, now_us: u64) -> FrameBuffer565 {
-        let mut fb = FrameBuffer565::new(206, 224);
-        let ctx = RenderCtx::at(Instant::from_micros(now_us));
-        view.render(FAULT_AREA, &ctx, &mut fb).unwrap();
-        fb
-    }
 
     #[test]
     fn visible_fault_keys_orders_first_seen_ascending() {
@@ -2240,74 +1714,120 @@ mod tests {
     }
 
     #[test]
-    fn empty_fault_log_renders_pixel_identical_to_no_fault_log_at_all() {
+    fn empty_fault_log_draws_nothing_below_the_top_block() {
         let with_default_log = nominal().with_fault_log(FaultLog::default());
-        let without_call = nominal();
-        assert_eq!(render_at(&with_default_log, 0).pixels().collect::<alloc::vec::Vec<_>>(), render_at(&without_call, 0).pixels().collect::<alloc::vec::Vec<_>>());
+        assert!(differing_rows(&with_default_log, &nominal(), &test_ctx()).is_empty());
+        assert!(nominal().fault_panel(Instant::from_micros(0)).is_none());
     }
 
-    #[test]
-    fn empty_fault_log_draws_no_divider_and_no_strip_ink() {
-        let fb = render_at(&nominal(), 0);
-        // The divider is TEXT_SECONDARY at FAULT_DIVIDER_Y -- but so is the
-        // stat strip a few rows up, so isolate rows AT/BELOW the divider.
-        let divider_or_below = fb.pixels().any(|p| p.1 == palette::TEXT_SECONDARY && p.0.y >= FAULT_DIVIDER_Y);
-        assert!(!divider_or_below, "an empty strip must draw nothing at or below the divider row -- zero pixels, per design §9");
-    }
-
-    #[test]
-    fn a_single_live_fault_draws_status_error_ink() {
+    /// A log with `keys` raised one microsecond apart, in order.
+    fn log_of(keys: &[(FaultKey, u16)]) -> FaultLog {
         let mut log = FaultLog::default();
-        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let fb = render_at(&nominal().with_fault_log(log), 0);
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_ERROR), "a live Audible fault must draw full-brightness STATUS_ERROR ink");
-    }
-
-    #[test]
-    fn a_recent_fault_draws_dim_ink_not_bright_ink() {
-        let mut log = FaultLog::default();
-        log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let now = crate::run::FAULT_LIVE_WINDOW.as_micros() as u64 + 1;
-        let fb = render_at(&nominal().with_fault_log(log), now);
-        assert!(fb.pixels().any(|p| p.1 == palette::STATUS_ERROR_DIM), "a Recent fault must draw STATUS_ERROR_DIM ink");
-        assert!(!fb.pixels().any(|p| p.1 == palette::STATUS_ERROR), "a Recent fault must NOT draw the bright STATUS_ERROR colour");
-    }
-
-    #[test]
-    fn count_of_one_renders_no_count_text_but_count_of_two_does() {
-        let mut one = FaultLog::default();
-        one.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
-        let mut two = FaultLog::default();
-        two.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 2);
-
-        let fb_one = render_at(&nominal().with_fault_log(one), 0);
-        let fb_two = render_at(&nominal().with_fault_log(two), 0);
-        // Both draw glyph + name ink (same STATUS_ERROR pixel count from
-        // those), but only `two` should have MORE ink than `one` -- the
-        // extra pixels are the "x2" count text `one` must not draw.
-        let count_one = fb_one.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
-        let count_two = fb_two.pixels().filter(|p| p.1 == palette::STATUS_ERROR).count();
-        assert!(count_two > count_one, "x2 must draw strictly more ink than the omitted x1 (count_one={count_one}, count_two={count_two})");
-    }
-
-    #[test]
-    fn five_visible_keys_draw_an_overflow_row_and_only_three_key_rows() {
-        let mut log = FaultLog::default();
-        for (i, key) in [FaultKey::EncResync, FaultKey::BufOverflow, FaultKey::AirCongested, FaultKey::AirLinkLost, FaultKey::UsbSupplyLow]
-            .into_iter()
-            .enumerate()
-        {
-            log.record(key, Instant::from_micros(i as u64), None, 1);
+        for (i, &(key, count)) in keys.iter().enumerate() {
+            log.record(key, Instant::from_micros(i as u64), None, count);
         }
-        let (visible, count) = visible_fault_keys(&log, Instant::from_micros(4));
-        assert_eq!(count, 5);
-        // The overflow arithmetic `render`/`body_paint_key` both use.
-        let shown = count.min(FAULT_ROW_CAP);
-        let overflow = count > FAULT_ROW_CAP;
-        let rows_to_draw = if overflow { FAULT_ROW_CAP - 1 } else { shown };
-        assert_eq!(rows_to_draw, 3, "only the 3 oldest keys get a real row when overflowing");
-        assert!(overflow);
-        let _ = visible; // exercised above via visible_fault_keys directly
+        log
+    }
+    fn faulted(keys: &[(FaultKey, u16)]) -> HeroStatusView {
+        nominal().with_fault_log(log_of(keys))
+    }
+    fn named(view: &HeroStatusView, now_us: u64) -> (alloc::vec::Vec<FaultKey>, usize) {
+        let panel = view.fault_panel(Instant::from_micros(now_us)).expect("a visible fault");
+        (panel.rows.iter().flatten().map(|r| r.key).collect(), panel.more)
+    }
+
+    #[test]
+    fn the_panel_stands_on_panel_rows_150_to_230() {
+        let rows = differing_rows(&nominal(), &faulted(&[(FaultKey::BufStarved, 1)]), &test_ctx());
+        assert_eq!((rows.first().copied(), rows.last().copied()), (Some(row(150)), Some(row(229))));
+    }
+
+    #[test]
+    fn a_new_key_lands_below_and_moves_nothing() {
+        let two = [(FaultKey::EncResync, 1), (FaultKey::BufStarved, 1)];
+        assert_eq!(named(&faulted(&two), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufStarved], 0));
+        let three = [two[0], two[1], (FaultKey::AirCongested, 1)];
+        assert_eq!(named(&faulted(&three), 5).0, [FaultKey::EncResync, FaultKey::BufStarved, FaultKey::AirCongested]);
+    }
+
+    #[test]
+    fn past_three_keys_the_third_row_counts_the_rest() {
+        let keys = [FaultKey::EncResync, FaultKey::BufOverflow, FaultKey::AirCongested, FaultKey::AirLinkLost, FaultKey::UsbSupplyLow].map(|k| (k, 1));
+        assert_eq!(named(&faulted(&keys[..3]), 5).1, 0);
+        assert_eq!(named(&faulted(&keys[..4]), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufOverflow], 2));
+        assert_eq!(named(&faulted(&keys), 5), (alloc::vec![FaultKey::EncResync, FaultKey::BufOverflow], 3));
+        let ctx = at(5);
+        assert_ne!(faulted(&keys[..4]).paint_plan(AREA, &ctx), faulted(&keys).paint_plan(AREA, &ctx));
+    }
+
+    /// The panel's mark pixel inside the first row's square, and its bare lift.
+    fn mark_and_lift(view: &HeroStatusView, now_us: u64) -> (embedded_graphics::pixelcolor::Rgb565, embedded_graphics::pixelcolor::Rgb565) {
+        let fb = on_ground(view, &at(now_us));
+        let pixel = |x, y| fb.pixels().find(|p| p.0 == Point::new(x, y)).unwrap().1;
+        let baseline = FAULT_BASELINES[0];
+        (pixel(FAULT_ICON_X + 4, baseline - 4), pixel(FAULT_NAME_X, PANEL_TOP + 4))
+    }
+
+    #[test]
+    fn a_live_fault_is_in_its_state_colour_and_a_recent_one_at_60_percent() {
+        use embedded_graphics::pixelcolor::raw::RawU16;
+        use embedded_graphics::prelude::IntoStorage;
+        let blend = |under: embedded_graphics::pixelcolor::Rgb565, alpha| {
+            embedded_graphics::pixelcolor::Rgb565::from(RawU16::new(crate::render::text::blend565(under.into_storage(), ink::WARN, alpha)))
+        };
+        let view = faulted(&[(FaultKey::AirCongested, 3)]);
+        let (live, lift) = mark_and_lift(&view, 0);
+        assert_eq!(live, blend(lift, ink::PRIMARY));
+        let (recent, lift) = mark_and_lift(&view, crate::run::FAULT_LIVE_WINDOW.as_micros() as u64);
+        assert_eq!(recent, blend(lift, ink::percent(60)));
+        assert_ne!(live, recent);
+    }
+
+    #[test]
+    fn counts_start_at_two_and_saturate_past_99() {
+        assert_eq!(fault_count_text(1), None);
+        assert_eq!(fault_count_text(2).as_deref(), Some("×2"));
+        assert_eq!(fault_count_text(99).as_deref(), Some("×99"));
+        assert_eq!(fault_count_text(100).as_deref(), Some("×99+"));
+        let ctx = at(0);
+        let plan = |count| faulted(&[(FaultKey::BufOverflow, count)]).paint_plan(AREA, &ctx);
+        assert_eq!(plan(100), plan(500), "two counts drawn alike must key alike");
+        assert_ne!(plan(1), plan(2));
+    }
+
+    #[test]
+    fn every_name_clears_the_widest_count_on_the_narrow_face() {
+        let widest = face(Role::MonoL).width("×99+") as i32;
+        // The 240 panel's content width.
+        for key in FaultKey::ALL {
+            let name_right = FAULT_NAME_X + face(Role::Meta).width(key.name()) as i32;
+            assert!(name_right + 4 <= 206 - FAULT_COUNT_INSET - widest, "{}", key.name());
+        }
+    }
+
+    #[test]
+    fn card_to_fault_panel_and_back_repaints_exactly() {
+        let card = nominal().with_track(Some(track(true, 83_000)));
+        let fault = card_faulted();
+        let ctx = at(0);
+        assert_partial_equals_full(&card, &ctx, &fault, &ctx);
+        assert_partial_equals_full(&fault, &ctx, &card, &ctx);
+        // Retirement hands the rows back to the card with no new event.
+        assert_partial_equals_full(&fault, &ctx, &fault, &at(crate::run::FAULT_RETIRE.as_micros() as u64));
+    }
+    fn card_faulted() -> HeroStatusView {
+        nominal().with_track(Some(track(true, 83_000))).with_fault_log(log_of(&[(FaultKey::BufStarved, 9)]))
+    }
+
+    #[test]
+    fn the_headline_face_has_every_glyph_of_the_no_link_headline() {
+        // The face is a subset baked for this one string; a missing glyph is
+        // skipped silently.
+        let headline = face(Role::Headline);
+        for ch in NO_LINK_HEADLINE.chars() {
+            let mut one = [0; 4];
+            assert!(headline.width(ch.encode_utf8(&mut one)) > 0, "no glyph for {ch:?}; update HEADLINE in tools/fontbake/bake.py");
+        }
     }
 
     #[test]
@@ -2318,8 +1838,8 @@ mod tests {
         let ctx_a = RenderCtx::at(Instant::from_micros(0));
         let ctx_b = RenderCtx::at(Instant::from_micros(1_000_000)); // 1s later, still Live (<20s)
         assert_eq!(
-            view.paint_key(&ctx_a),
-            view.paint_key(&ctx_b),
+            view.paint_plan(AREA, &ctx_a),
+            view.paint_plan(AREA, &ctx_b),
             "the fold must not change merely because `now` advanced within the same tier (design §6.5's timestamp-folding trap)"
         );
     }
@@ -2331,7 +1851,7 @@ mod tests {
         let view = nominal().with_fault_log(log);
         let live = RenderCtx::at(Instant::from_micros(0));
         let recent = RenderCtx::at(Instant::from_micros(crate::run::FAULT_LIVE_WINDOW.as_micros() as u64));
-        assert_ne!(view.paint_key(&live), view.paint_key(&recent), "crossing the Live->Recent boundary must change the fold");
+        assert_ne!(view.paint_plan(AREA, &live), view.paint_plan(AREA, &recent), "crossing the Live->Recent boundary must change the fold");
     }
 
     #[test]
@@ -2341,10 +1861,10 @@ mod tests {
         let view = nominal().with_fault_log(log);
         let live = RenderCtx::at(Instant::from_micros(0));
         let retired = RenderCtx::at(Instant::from_micros(crate::run::FAULT_RETIRE.as_micros() as u64));
-        assert_ne!(view.paint_key(&live), view.paint_key(&retired), "retirement (the row disappearing) must change the fold");
+        assert_ne!(view.paint_plan(AREA, &live), view.paint_plan(AREA, &retired), "retirement (the row disappearing) must change the fold");
         assert_eq!(
-            view.paint_key(&retired),
-            nominal().paint_key(&retired),
+            view.paint_plan(AREA, &retired),
+            nominal().paint_plan(AREA, &retired),
             "once retired, the key must fold identically to a view with no fault log at all"
         );
     }
@@ -2376,5 +1896,259 @@ mod tests {
         let ctx = RenderCtx::at(Instant::from_micros(now_us));
         let scheduled = view.redraw_after(&ctx).expect("a live fault must schedule a redraw");
         assert!(scheduled <= Duration::from_millis(500), "must schedule at (or before) the imminent tier boundary, got {scheduled:?}");
+    }
+
+    // --- The track card -------------------------------------------------
+
+    fn track(playing: bool, pos_ms: u32) -> TrackBlock {
+        TrackBlock {
+            title: String::from("Everything In Its Right Place"),
+            artist: Some(String::from("Radiohead")),
+            playing,
+            progress: Some((pos_ms, 255_000)),
+        }
+    }
+    fn at(us: u64) -> RenderCtx {
+        RenderCtx::at(Instant::from_micros(us))
+    }
+    fn is_ink(c: embedded_graphics::pixelcolor::Rgb565) -> bool {
+        use embedded_graphics::prelude::RgbColor;
+        c != embedded_graphics::pixelcolor::Rgb565::BLACK && c != theme::BACKGROUND
+    }
+    /// The view drawn as `Screen` does it: ground cleared first.
+    fn on_ground(view: &HeroStatusView, ctx: &RenderCtx) -> FrameBuffer565 {
+        let mut fb = FrameBuffer565::new(240, 224);
+        Canvas::flat(&mut fb, |c| {
+            c.clear(AREA);
+            view.render(AREA, ctx, c)
+        })
+        .unwrap();
+        fb
+    }
+    /// The rows on which `a` and `b` differ.
+    fn differing_rows(a: &HeroStatusView, b: &HeroStatusView, ctx: &RenderCtx) -> alloc::vec::Vec<i32> {
+        let (a, b) = (on_ground(a, ctx), on_ground(b, ctx));
+        let mut rows: alloc::vec::Vec<i32> = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).map(|(x, _)| x.0.y).collect();
+        rows.dedup();
+        rows
+    }
+
+    #[test]
+    fn no_track_draws_no_card() {
+        let fb = on_ground(&nominal(), &test_ctx());
+        assert!(fb.pixels().filter(|p| p.0.y >= COMPACT.lower_top).all(|p| !is_ink(p.1)));
+    }
+
+    #[test]
+    fn the_card_stands_on_panel_rows_140_to_230() {
+        let rows = differing_rows(&nominal(), &nominal().with_track(Some(track(true, 83_000))), &test_ctx());
+        assert_eq!((rows.first().copied(), rows.last().copied()), (Some(row(140)), Some(row(229))));
+    }
+
+    #[test]
+    fn the_fx_name_stands_on_the_label_row_and_never_shows_without_a_link() {
+        let plain = connected(BitrateStatus::Kbps { kbps: 660, adaptive: false });
+        let rows = differing_rows(&plain, &plain.clone_with_fx("FX Meetings"), &test_ctx());
+        assert!(!rows.is_empty() && rows.iter().all(|&y| (row(38)..row(56)).contains(&y)), "{rows:?}");
+
+        let unlinked = HeroStatusView::new("", CodecStatus::NoLink);
+        let with_fx = HeroStatusView::new("", CodecStatus::NoLink).with_stat_line("FX Meetings");
+        assert!(differing_rows(&unlinked, &with_fx, &test_ctx()).is_empty());
+        assert_eq!(unlinked.paint_plan(AREA, &test_ctx()), with_fx.paint_plan(AREA, &test_ctx()));
+    }
+
+    // --- Where the FX name goes ----------------------------------------
+
+    const LONG_FX: &str = "FX Late Night Warm1";
+
+    fn adaptive(kbps: u32) -> HeroStatusView {
+        connected(BitrateStatus::Kbps { kbps, adaptive: true })
+    }
+
+    fn placed(view: &HeroStatusView, width: u32) -> &'static Layout {
+        view.arrange(width, &top(view)).0
+    }
+
+    #[test]
+    fn a_name_that_does_not_fit_beside_the_row_wraps() {
+        assert_eq!(placed(&adaptive(990).with_stat_line("FX XM3"), 240), &COMPACT);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 240), &WRAPPED);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 320), &COMPACT);
+        assert_eq!(placed(&fallback().with_stat_line("FX XM3"), 240), &WRAPPED);
+        let voice = connected(BitrateStatus::Idle { adaptive: false }).with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" }));
+        assert_eq!(placed(&voice.with_stat_line(LONG_FX).with_stat_suffix(" \u{b7} mic +12"), 240), &WRAPPED);
+        assert_eq!(placed(&nominal().with_stat_line("x"), 240), &COMPACT);
+    }
+
+    #[test]
+    fn a_wrapped_name_stands_alone_between_the_label_and_the_number() {
+        let plain = adaptive(990);
+        let view = adaptive(990).with_stat_line(LONG_FX);
+        let fb = on_ground(&view, &test_ctx());
+        let mut without = on_ground(&view, &test_ctx());
+        Canvas::flat(&mut without, |c| c.clear(rows_of(AREA, (WRAPPED.fx_baseline - 9, 12))));
+        let inked = |fb: &FrameBuffer565, rows: core::ops::Range<i32>| fb.pixels().any(|p| rows.contains(&p.0.y) && is_ink(p.1));
+        let band = WRAPPED.fx_baseline - 9..WRAPPED.fx_baseline + 3;
+        assert!(inked(&fb, band.clone()) && !inked(&without, band));
+        // A clear row above and below the line.
+        assert!(!inked(&fb, WRAPPED.fx_baseline - 12..WRAPPED.fx_baseline - 10));
+        assert!(!inked(&fb, WRAPPED.fx_baseline + 4..WRAPPED.fx_baseline + 8));
+        assert_eq!(placed(&plain, 240), &COMPACT, "no FX line, no wrap");
+    }
+
+    #[test]
+    fn live_values_and_passing_states_never_move_the_layout() {
+        let now = Instant::from_micros(0);
+        let step = Some(Instant::from_micros(1_500_000));
+        for name in ["FX XM3", "FX Meetings", "FX Night Warm", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
+            for width in [240, 320] {
+                let resting = placed(&adaptive(990).with_stat_line(name), width);
+                let others = [
+                    adaptive(330).with_stat_line(name),
+                    connected(BitrateStatus::Idle { adaptive: true }).with_stat_line(name),
+                    adaptive(990).with_stat_line(name).with_volume(volume(62, false, HeroVolumeSource::Host)).with_volume_step(step),
+                    adaptive(990).with_stat_line(name).with_voice(Some(HeroVoice::Starting)),
+                ];
+                for other in others {
+                    assert_eq!(other.arrange(width, &other.top(now)).0, resting, "{name} at {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_muted_label_too_long_for_the_name_wraps_it() {
+        let view = adaptive(990).with_stat_line("FX Meetings");
+        assert_eq!(placed(&view, 240), &COMPACT);
+        let muted = view.with_volume(volume(42, true, HeroVolumeSource::Other));
+        assert_eq!(placed(&muted, 240), &WRAPPED);
+        assert_eq!(placed(&muted, 320), &COMPACT);
+    }
+
+    #[test]
+    fn a_name_beside_the_codec_row_keeps_its_gap() {
+        for view in [adaptive(990), connected(BitrateStatus::Kbps { kbps: 660, adaptive: false }), fallback()] {
+            for name in ["FX XM3", "FX Meetings", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
+                let with_fx = view.clone_with_fx(name);
+                if placed(&with_fx, 240) != &COMPACT {
+                    continue;
+                }
+                let t = top(&with_fx);
+                let row_end = TEXT_X + label_row_width(&t.label, t.qualifier.as_deref()) as i32;
+                let (a, b) = (on_ground(&view, &test_ctx()), on_ground(&with_fx, &test_ctx()));
+                let first = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).map(|(x, _)| x.0.x).min().unwrap();
+                assert!(first >= row_end + FX_GAP as i32 - 1, "{name}: FX at {first}, row ends {row_end}");
+            }
+        }
+    }
+
+    /// Repainting only the damaged rows gives the same frame as a full paint,
+    /// across every move of the FX name and of the layout.
+    #[test]
+    fn moving_the_fx_name_damages_every_row_that_changes() {
+        let muted = volume(42, true, HeroVolumeSource::Other);
+        let card = || Some(track(true, 83_000));
+        let faces = [
+            adaptive(990).with_track(card()),
+            adaptive(990).with_track(card()).with_stat_line("FX XM3"),
+            adaptive(990).with_track(card()).with_stat_line("FX Meetings"),
+            adaptive(990).with_track(card()).with_stat_line("FX Meetings").with_volume(muted),
+            adaptive(990).with_track(card()).with_stat_line(LONG_FX),
+            adaptive(990).with_track(card()).with_stat_line(LONG_FX).with_volume(muted),
+            HeroStatusView::new("", CodecStatus::NoLink),
+        ];
+        let ctx = test_ctx();
+        for old in &faces {
+            for new in &faces {
+                assert_partial_equals_full(old, &ctx, new, &ctx);
+            }
+        }
+    }
+
+    #[test]
+    fn muted_keeps_the_card_and_no_link_or_a_fault_takes_it() {
+        let now = Instant::from_micros(0);
+        let muted = volume(0, true, HeroVolumeSource::Other);
+        assert!(nominal().with_volume(muted).with_track(Some(track(true, 0))).card(now).is_some());
+        assert!(HeroStatusView::new("", CodecStatus::NoLink).with_track(Some(track(true, 0))).card(now).is_none());
+        let mut log = FaultLog::default();
+        log.record(FaultKey::BufStarved, now, None, 1);
+        let faulted = nominal().with_track(Some(track(true, 0))).with_fault_log(log);
+        assert!(faulted.card(now).is_none());
+        assert_eq!(faulted.track_redraw_after(now), None);
+    }
+
+    #[test]
+    fn a_long_title_stays_inside_the_card() {
+        let mut long = track(true, 0);
+        long.title = String::from("An Extremely Long Track Title That Cannot Possibly Fit In The Column");
+        let mut short = long.clone();
+        short.title = String::new();
+        let (a, b) = (on_ground(&nominal().with_track(Some(long)), &test_ctx()), on_ground(&nominal().with_track(Some(short)), &test_ctx()));
+        let right = AREA.size.width as i32 - CARD_PAD;
+        assert!(a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).all(|(x, _)| x.0.x < right));
+    }
+
+    #[test]
+    fn a_track_without_a_position_has_no_bar_or_times() {
+        let mut stream = track(true, 0);
+        stream.progress = None;
+        let fb = on_ground(&nominal().with_track(Some(stream)), &test_ctx());
+        // Only the state glyph is left on the progress rows, inside the card.
+        let bar = |y| (COMPACT.bar_top..COMPACT.bar_top + BAR_HEIGHT as i32).contains(&y);
+        let lift = fb.pixels().find(|p| p.0 == Point::new(120, COMPACT.bar_top - 2)).unwrap().1;
+        assert!(fb.pixels().filter(|p| bar(p.0.y) && (CARD_PAD..220).contains(&p.0.x)).all(|p| p.1 == lift));
+    }
+
+    #[test]
+    fn clock_formats_minutes_and_hours() {
+        assert_eq!([clock(0), clock(83), clock(172), clock(3_725)], ["0:00", "1:23", "2:52", "1:02:05"]);
+    }
+
+    #[test]
+    fn the_glyph_is_filled_hollow_or_paused() {
+        let playing = track(true, 0);
+        let live = nominal().with_track(Some(playing.clone())).with_out_level(Some(out_level_at(Instant::from_micros(0))));
+        let glyph = |view: &HeroStatusView, t: &TrackBlock, us| view.track_glyph(t, Instant::from_micros(us));
+        assert_eq!(glyph(&live, &playing, 0), Icon::Play);
+        assert_eq!(glyph(&live, &playing, 3_000_000), Icon::PlayOutline);
+        assert_eq!(glyph(&live, &track(false, 0), 0), Icon::Pause);
+    }
+
+    #[test]
+    fn a_progress_tick_damages_only_the_progress_rows_with_or_without_a_live_meter() {
+        let ctx = at(100_000);
+        for level in [None, Some(out_level_at(Instant::from_micros(100_000)))] {
+            let a = nominal().with_track(Some(track(true, 10_000))).with_out_level(level);
+            let b = nominal().with_track(Some(track(true, 11_000))).with_out_level(level);
+            assert_eq!(changed(&a, &ctx, &b, &ctx), [rows_of(AREA, COMPACT.progress_rows)]);
+            assert_partial_equals_full(&a, &ctx, &b, &ctx);
+            // A change within one second moves nothing.
+            let same_second = nominal().with_track(Some(track(true, 10_900))).with_out_level(level);
+            assert!(changed(&a, &ctx, &same_second, &ctx).is_empty());
+        }
+    }
+
+    #[test]
+    fn paint_key_ignores_the_clock_while_a_track_plays_in_one_glyph_state() {
+        let v = nominal().with_track(Some(track(true, 10_000)));
+        assert_eq!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(1_900_000)));
+    }
+
+    #[test]
+    fn hollow_transition_is_folded_and_scheduled() {
+        let t0 = Instant::from_micros(0);
+        let v = nominal().with_track(Some(track(true, 10_000))).with_out_level(Some(out_level_at(t0)));
+        assert_ne!(v.paint_plan(AREA, &at(1_000_000)), v.paint_plan(AREA, &at(2_500_000)));
+        let due = v.track_redraw_after(Instant::from_micros(1_500_000)).unwrap();
+        assert!(due <= Duration::from_millis(500), "must wake at the 2s hollow boundary, got {due:?}");
+    }
+
+    #[test]
+    fn a_playing_track_wakes_at_the_next_second_and_a_paused_one_never() {
+        let now = Instant::from_micros(0);
+        assert_eq!(nominal().with_track(Some(track(true, 10_400))).track_redraw_after(now), Some(Duration::from_millis(600)));
+        assert_eq!(nominal().track_redraw_after(now), None);
+        assert_eq!(nominal().with_track(Some(track(false, 10_000))).track_redraw_after(now), None);
     }
 }

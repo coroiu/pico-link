@@ -1,11 +1,10 @@
-//! [`MessageView`]: a shared "nothing to show here" content widget — an
-//! optional large icon, a headline, and an optional subline, all centered
-//! in whatever area it's given.
+//! [`MessageView`]: a shared "nothing to show here" content widget -- a
+//! headline and an optional subline, centred on the Field ground, no card.
 //!
 //! A general framework-level primitive, not tied to any one caller's
 //! content states: a waiting/empty/error state for a list view, or a "this
 //! item was removed" gone state for a detail view, can all reuse this same
-//! widget rather than each hand-rolling their own centered icon/headline/
+//! widget rather than each hand-rolling their own centered headline/
 //! subline layout — three or more call sites is exactly the point past
 //! which "just leave it wherever it happened to be written" stops
 //! being good enough, per the ADR's "shared `MessageView` widget" seam.
@@ -17,34 +16,21 @@
 //! both call sites just need `Widget::render`'s exact signature, which
 //! this type provides either way.
 
-// Identical allow (and rationale) as `pico_link_core::render`/`render::list`: this
-// module does the same `embedded-graphics` `Point`(i32)/`Size`(u32)
-// coordinate math directly (centering math over a widget-supplied area), so
-// the same justification applies — no display this project targets is
-// anywhere near large enough for these conversions to wrap, truncate, or
-// lose a sign in practice.
-#![allow(
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
+#![allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
 
 use alloc::string::String;
 use core::convert::Infallible;
 
 use embedded_graphics::{
-    draw_target::DrawTargetExt,
-    pixelcolor::Rgb565,
     prelude::{Point, Size},
     primitives::Rectangle,
 };
-use u8g2_fonts::types::{FontColor, HorizontalAlignment, VerticalPosition};
 
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
-use super::list::{name_top_offset, username_top_offset};
 use super::paint_key::PaintKey;
-use super::theme::{font, palette};
+use super::text::{face, Anchor, Role};
+use super::theme::{ink, Tone};
 use super::widget::Widget;
 
 /// Seed for [`MessageView::paint_key`] -- only needs to differ from other
@@ -52,62 +38,44 @@ use super::widget::Widget;
 /// against its own previous frame, per [`PaintKey::fold`]'s doc comment).
 const MESSAGE_PAINT_KEY_SEED: u64 = 10;
 
-/// Extra top padding (beyond the label's own baseline offset) before the
-/// first line of the message, so it isn't glued to the chrome's title-bar
-/// boundary (or, for a placeholder screen, the top of the content area).
-const MESSAGE_TOP_PADDING: i32 = 16;
+// Baselines from the area's top, and line pitches: the confirm card's rhythm.
+const HEADLINE_BASELINE: i32 = 62;
+const HEADLINE_PITCH: i32 = 20;
+const SUBLINE_GAP: i32 = 22;
+const SUBLINE_PITCH: i32 = 16;
+/// Blank columns kept on each side.
+const SIDE_MARGIN: u32 = 12;
 
-/// Approximate square footprint (px) of `font::icon_4x()` glyphs — u8g2
-/// scales `open_iconic_all` in even multiples of its ~8px 1x unit, so 4x is
-/// ~32px. Only used to budget vertical space before the headline; a few
-/// pixels of slack either way just changes the gap, not correctness.
-const MESSAGE_ICON_SIZE: i32 = 32;
+/// Headline of the "Bluetooth controller chip is dead or empty" notice (bead
+/// `pico-link-ltvh`), shared by Home, the Headphones list and the pairing
+/// wizard so the wording cannot drift.
+pub const CONTROLLER_DOWN_HEADLINE: &str = "Bluetooth chip not responding";
+/// What to do about it.
+pub const CONTROLLER_DOWN_HINT: &str = "Update it from the web companion: Settings > Bluetooth controller";
 
-/// Gap (px) between the icon (when present) and the headline text.
-const MESSAGE_ICON_GAP: i32 = 12;
+/// The shared controller-down notice.
+#[must_use]
+pub fn controller_down_message() -> MessageView {
+    MessageView::new(CONTROLLER_DOWN_HEADLINE).with_headline_tone(Tone::Warn).with_subline(CONTROLLER_DOWN_HINT)
+}
 
-/// A centered "nothing to show here" (or "here's a stub") message: an
-/// optional large icon, a bold headline, and an optional muted subline.
-///
-/// Every color defaults to the theme's normal reading (icon:
-/// [`palette::BRAND_BRIGHT`], headline: [`palette::TEXT_PRIMARY`]) —
-/// override only what a specific state needs (e.g. an error headline in
-/// [`palette::STATUS_ERROR`]) via the `with_*` builders.
+/// A centred message: a headline and an optional muted subline, each wrapped
+/// to the area.
 pub struct MessageView {
-    icon: Option<char>,
-    icon_color: Rgb565,
     headline: String,
-    headline_color: Rgb565,
+    headline_tone: Tone,
     subline: Option<String>,
 }
 
 impl MessageView {
     #[must_use]
     pub fn new(headline: impl Into<String>) -> Self {
-        Self {
-            icon: None,
-            icon_color: palette::BRAND_BRIGHT,
-            headline: headline.into(),
-            headline_color: palette::TEXT_PRIMARY,
-            subline: None,
-        }
+        Self { headline: headline.into(), headline_tone: Tone::Primary, subline: None }
     }
 
     #[must_use]
-    pub fn with_icon(mut self, icon: char) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    #[must_use]
-    pub fn with_icon_color(mut self, color: Rgb565) -> Self {
-        self.icon_color = color;
-        self
-    }
-
-    #[must_use]
-    pub fn with_headline_color(mut self, color: Rgb565) -> Self {
-        self.headline_color = color;
+    pub fn with_headline_tone(mut self, tone: Tone) -> Self {
+        self.headline_tone = tone;
         self
     }
 
@@ -128,93 +96,45 @@ impl Widget for MessageView {
     /// Returns `Infallible`'s uninhabited variant in practice — see
     /// [`Widget::render`]'s doc comment for why the `Result` return exists
     /// at all.
-    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
-        render_message(area, self.icon, self.icon_color, &self.headline, self.headline_color, self.subline.as_deref(), target);
+    fn render(&self, area: Rectangle, _ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
+        target.with_clip(area, |c| {
+            let center_x = area.top_left.x + area.size.width as i32 / 2;
+            let fits = area.size.width.saturating_sub(2 * SIDE_MARGIN);
+            let mut y = area.top_left.y + HEADLINE_BASELINE;
+
+            let heading = face(Role::Heading);
+            let tone = self.headline_tone.ink(c.accent());
+            for (i, line) in heading.wrap(&self.headline, fits, 2).iter().enumerate() {
+                y = area.top_left.y + HEADLINE_BASELINE + i as i32 * HEADLINE_PITCH;
+                heading.draw(c, line, Point::new(center_x, y), Anchor::CenterBaseline, tone);
+            }
+
+            if let Some(subline) = &self.subline {
+                y += SUBLINE_GAP;
+                let small = face(Role::Small);
+                for line in small.wrap(subline, fits, 3) {
+                    small.draw(c, &line, Point::new(center_x, y), Anchor::CenterBaseline, ink::text(ink::SECONDARY));
+                    y += SUBLINE_PITCH;
+                }
+            }
+        });
         Ok(())
     }
 
-    /// Folds everything [`render_message`] actually reads: the icon (and
-    /// its color), the headline (and its color), and the subline. Nothing
-    /// here is time-driven -- [`MessageView`] does not override
-    /// [`Widget::redraw_after`], so per the mechanical review rule this
-    /// `paint_key` must not fold time either, and it doesn't.
+    /// Folds everything `render` reads. Nothing here is time-driven.
     fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        let key = PaintKey::of(MESSAGE_PAINT_KEY_SEED)
-            .fold(match self.icon {
-                Some(c) => u64::from(u32::from(c)) + 1,
-                None => 0,
-            })
-            .fold_color(self.icon_color)
+        PaintKey::of(MESSAGE_PAINT_KEY_SEED)
             .fold_str(&self.headline)
-            .fold_color(self.headline_color);
-        key.fold_opt_str(self.subline.as_deref())
-    }
-}
-
-/// Draws a centered content message — an optional large icon, a headline,
-/// and an optional subline — into `area`.
-///
-/// Horizontally centered (`HorizontalAlignment::Center`) per the approved
-/// M1 design language: this reads as a deliberate "nothing to show here"
-/// state, not a truncated list row.
-///
-/// Not `pub`: [`MessageView::render`] is the only (and sufficient) public
-/// entry point — every caller either drops a `MessageView` into a
-/// `Screen`'s widget list or calls `Widget::render` on one directly, so
-/// this free function has no reason to be reachable independently.
-fn render_message(
-    area: Rectangle,
-    icon: Option<char>,
-    icon_color: Rgb565,
-    headline: &str,
-    headline_color: Rgb565,
-    subline: Option<&str>,
-    target: &mut FrameBuffer565,
-) {
-    let mut clipped = target.clipped(&area);
-    let center_x = area.top_left.x + area.size.width as i32 / 2;
-
-    let text_top = area.top_left.y
-        + MESSAGE_TOP_PADDING
-        + if icon.is_some() { MESSAGE_ICON_SIZE + MESSAGE_ICON_GAP } else { 0 };
-
-    if let Some(icon_char) = icon {
-        let mut buf = [0_u8; 4];
-        let icon_str: &str = icon_char.encode_utf8(&mut buf);
-        let _ = font::icon_4x().render_aligned(
-            icon_str,
-            Point::new(center_x, area.top_left.y + MESSAGE_TOP_PADDING),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(icon_color),
-            &mut clipped,
-        );
-    }
-
-    let _ = font::name().render_aligned(
-        headline,
-        Point::new(center_x, text_top + name_top_offset()),
-        VerticalPosition::Top,
-        HorizontalAlignment::Center,
-        FontColor::Transparent(headline_color),
-        &mut clipped,
-    );
-
-    if let Some(subline) = subline {
-        let _ = font::username().render_aligned(
-            subline,
-            Point::new(center_x, text_top + username_top_offset()),
-            VerticalPosition::Top,
-            HorizontalAlignment::Center,
-            FontColor::Transparent(palette::TEXT_SECONDARY),
-            &mut clipped,
-        );
+            .fold(self.headline_tone as u64)
+            .fold_opt_str(self.subline.as_deref())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::RgbColor;
     use crate::platform::Instant;
     use crate::render::FrameBuffer565;
 
@@ -222,30 +142,25 @@ mod tests {
         RenderCtx::at(Instant::from_micros(0))
     }
 
-    // Content-area height: screen height minus `chrome::TITLE_BAR_HEIGHT`
-    // (16) and `chrome::HINT_BAR_HEIGHT` (18) on the 240x240 Pico Plus 2 W
-    // panel (Epic B2) -- recomputed, not scaled, from the retired
-    // 320x170 panel's own title/hint subtraction.
     const AREA: Rectangle = Rectangle::new(Point::new(0, 0), Size::new(240, 206));
 
-    #[test]
-    fn a_headline_only_message_draws_ink_in_its_default_color() {
+    fn render(view: &MessageView) -> Vec<Rgb565> {
         let mut fb = FrameBuffer565::new(240, 240);
-        MessageView::new("Waiting for sync...").render(AREA, &test_ctx(), &mut fb).unwrap();
-
-        let any_headline_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
-        assert!(any_headline_ink, "the headline should have drawn something in the default text color");
+        Canvas::flat(&mut fb, |c| view.render(AREA, &test_ctx(), c)).unwrap();
+        fb.pixels().map(|p| p.1).collect()
     }
 
     #[test]
-    fn an_overridden_headline_color_draws_in_that_color_instead() {
-        let mut fb = FrameBuffer565::new(240, 240);
-        MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR).render(AREA, &test_ctx(), &mut fb).unwrap();
+    fn a_headline_only_message_draws_light_ink() {
+        let pixels = render(&MessageView::new("Waiting for sync..."));
+        assert!(pixels.iter().any(|p| p.r() > 24 && p.g() > 48 && p.b() > 24));
+    }
 
-        let any_error_ink = fb.pixels().any(|p| p.1 == palette::STATUS_ERROR);
-        assert!(any_error_ink, "an overridden headline color should be visible");
-        let any_default_ink = fb.pixels().any(|p| p.1 == palette::TEXT_PRIMARY);
-        assert!(!any_default_ink, "the default headline color should not appear when overridden");
+    #[test]
+    fn an_error_headline_draws_red_not_white() {
+        let pixels = render(&MessageView::new("Sync error").with_headline_tone(Tone::Err));
+        assert!(pixels.iter().any(|p| p.r() > 24 && p.g() < 32));
+        assert!(!pixels.iter().any(|p| p.r() > 24 && p.g() > 48 && p.b() > 24));
     }
 
     // --- paint_key (bead pico-link-7h5.5) ---
@@ -264,9 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn paint_key_changes_when_the_headline_color_changes() {
+    fn paint_key_changes_when_the_headline_tone_changes() {
         let a = MessageView::new("Sync error");
-        let b = MessageView::new("Sync error").with_headline_color(palette::STATUS_ERROR);
+        let b = MessageView::new("Sync error").with_headline_tone(Tone::Err);
         assert_ne!(a.paint_key(&test_ctx()), b.paint_key(&test_ctx()));
     }
 
@@ -279,14 +194,8 @@ mod tests {
 
     #[test]
     fn a_subline_is_optional_and_changes_the_rendered_output_when_present() {
-        let mut fb_without = FrameBuffer565::new(240, 240);
-        MessageView::new("Nothing here yet").render(AREA, &test_ctx(), &mut fb_without).unwrap();
-
-        let mut fb_with = FrameBuffer565::new(240, 240);
-        MessageView::new("Nothing here yet").with_subline("Check back later").render(AREA, &test_ctx(), &mut fb_with).unwrap();
-
-        let without: Vec<Rgb565> = fb_without.pixels().map(|p| p.1).collect();
-        let with: Vec<Rgb565> = fb_with.pixels().map(|p| p.1).collect();
+        let without = render(&MessageView::new("Nothing here yet"));
+        let with = render(&MessageView::new("Nothing here yet").with_subline("Check back later"));
         assert_ne!(without, with, "adding a subline must change the rendered output");
     }
 }

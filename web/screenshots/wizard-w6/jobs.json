@@ -1,0 +1,131 @@
+[
+ {
+  "name": "plan-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=idle&wizard=1",
+  "wait": 3500
+ },
+ {
+  "name": "plan-light",
+  "theme": "light",
+  "q": "fake=1&pkg=idle&wizard=1",
+  "wait": 3500
+ },
+ {
+  "name": "running-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=writing&pkgRun=1",
+  "wait": 3500
+ },
+ {
+  "name": "running-light",
+  "theme": "light",
+  "q": "fake=1&pkg=writing&pkgRun=1",
+  "wait": 3500
+ },
+ {
+  "name": "finish-dark",
+  "theme": "dark",
+  "q": "fake=1&esp=recovery&nosession=1",
+  "wait": 3500
+ },
+ {
+  "name": "finish-light",
+  "theme": "light",
+  "q": "fake=1&esp=recovery&nosession=1",
+  "wait": 3500
+ },
+ {
+  "name": "failure-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "wait": 6000
+ },
+ {
+  "name": "failure-light",
+  "theme": "light",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "wait": 6000
+ },
+ {
+  "name": "result-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=done&pkgRun=1",
+  "wait": 6000
+ },
+ {
+  "name": "result-light",
+  "theme": "light",
+  "q": "fake=1&pkg=done&pkgRun=1",
+  "wait": 6000
+ },
+ {
+  "name": "plan-focus-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=idle&wizard=1",
+  "tabs": 5,
+  "shiftTabs": 1,
+  "wait": 3500
+ },
+ {
+  "name": "failure-focus-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "wait": 6000,
+  "tabs": 1,
+  "shiftTabs": 1
+ },
+ {
+  "name": "plan-focus-light",
+  "theme": "light",
+  "q": "fake=1&pkg=idle&wizard=1",
+  "tabs": 5,
+  "shiftTabs": 1,
+  "wait": 3500
+ },
+ {
+  "name": "failure-focus-light",
+  "theme": "light",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "wait": 6000,
+  "tabs": 1,
+  "shiftTabs": 1
+ },
+ {
+  "name": "gap-indeterminate-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=switching&pkgRun=1",
+  "wait": 5000
+ },
+ {
+  "name": "gap-indeterminate-reduced-motion-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=switching&pkgRun=1",
+  "wait": 5000,
+  "reduced": true
+ },
+ {
+  "name": "failure-forced-colors",
+  "theme": "dark",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "wait": 6000,
+  "forced": true,
+  "tabs": 1,
+  "shiftTabs": 1
+ },
+ {
+  "name": "plan-mobile-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=idle&wizard=1",
+  "w": 390,
+  "h": 844
+ },
+ {
+  "name": "failure-mobile-dark",
+  "theme": "dark",
+  "q": "fake=1&pkg=failed&pkgRun=1",
+  "w": 390,
+  "h": 844,
+  "wait": 6000
+ }
+]

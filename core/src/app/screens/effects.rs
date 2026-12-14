@@ -15,22 +15,22 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::convert::Infallible;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::{Point, Size};
 use embedded_graphics::primitives::Rectangle;
-use u8g2_fonts::types::{HorizontalAlignment, VerticalPosition};
-use u8g2_fonts::FontRenderer;
 
+use crate::render::text::{face, Anchor, Role};
+use crate::render::theme::Tone;
 use crate::dsp::preset::{nearest_q_index, q_milli_from_index, Band, BandKind, CrossfeedLevel, Preamp, Q_TABLE};
-use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB};
+use crate::dsp::{Program, Preset, PresetStore, MIN_BOOST_HEADROOM_DB, MicBoost};
 use crate::input::NavIntent;
-use crate::render::theme::{font, palette};
-use crate::render::{
-    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, MenuItem, PaintKey,
+use crate::render::theme::ink;
+use crate::render::{Canvas, 
+    Action, ButtonLabel, ChromeContribution, ConfirmView, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan,
     RenderCtx, Screen, Step, StepBounds, Verb, Widget,
 };
 
 use super::super::{BtModel, Command, ModelHandle, ScreenId};
+use super::picker::{build_picker_view_screen_focused, PickerOption};
 
 /// How many DSP effects the flash store can remember (`PL:P:0`..`PL:P:7`,
 /// design sec 2.2) -- the effects list gates "New effect" on this, the
@@ -39,9 +39,7 @@ use super::super::{BtModel, Command, ModelHandle, ScreenId};
 pub(in crate::app) const MAX_EFFECTS: usize = 8;
 
 /// The sample rate every DSP program in this build is compiled at -- this
-/// project's USB chain is 48k-only today (same "no `sample_rate_hz` seam
-/// yet" honesty rule `ldac_quality.rs` already documents for its own rate
-/// ladder).
+/// project's USB chain is 48k-only today.
 const DSP_FS_HZ: u32 = 48_000;
 
 // --- Resolving a preset id to a display name (used by the device page and
@@ -143,7 +141,7 @@ fn band_kind_word(kind: BandKind) -> &'static str {
 }
 
 fn band_label(index: usize, kind: BandKind) -> String {
-    format!("{} . {}", index + 1, band_kind_word(kind))
+    format!("{} \u{b7} {}", index + 1, band_kind_word(kind))
 }
 
 /// `100 Hz` below 1kHz, `1 kHz`/`1.25 kHz`/`12.5 kHz` above it -- trims a
@@ -367,6 +365,34 @@ const ROW_NAME: ListItemKey = ListItemKey::from_u64(6);
 /// makes it a structural no-op with no extra gating code (see this
 /// function's own doc comment).
 const ROW_PREAMP: ListItemKey = ListItemKey::from_u64(7);
+/// MIC BOOST, in both editors; only on a board with voice.
+const ROW_MIC_BOOST: ListItemKey = ListItemKey::from_u64(8);
+
+fn mic_boost_word(boost: MicBoost) -> &'static str {
+    match boost {
+        MicBoost::Off => "Off",
+        MicBoost::Db3 => "+3 dB",
+        MicBoost::Db6 => "+6 dB",
+        MicBoost::Db9 => "+9 dB",
+        MicBoost::Db12 => "+12 dB",
+        MicBoost::Db15 => "+15 dB",
+        MicBoost::Db18 => "+18 dB",
+    }
+}
+
+/// One rung up or down, clamped at both ends.
+fn step_mic_boost(boost: MicBoost, dir: Step) -> MicBoost {
+    let step = boost.to_wire();
+    match dir {
+        Step::Prev => MicBoost::from_wire(step.saturating_sub(1)),
+        Step::Next => MicBoost::from_wire(step + 1),
+    }
+}
+
+fn mic_boost_row(boost: MicBoost) -> FieldRow {
+    let bounds = StepBounds { prev: boost != MicBoost::Off, next: boost != MicBoost::Db18 };
+    FieldRow::value_row("Mic boost", mic_boost_word(boost), bounds).with_key(ROW_MIC_BOOST)
+}
 
 /// One locked band row's identity key -- `100 + index` keeps every band
 /// row's key distinct from [`ROW_CROSSFEED`]/[`ROW_PREAMP`]/every hand-
@@ -440,7 +466,7 @@ fn format_preamp_exact(preamp_cdb: i16) -> String {
 /// How far the locked editor's band-row VALUE text has to degrade to fit
 /// [`BAND_ROW_VALUE_BUDGET_PX`] -- Uma's design sec 4's ladder: "drop
 /// `dB` on band rows ... then drop `Hz`, then band values in
-/// `font::username`. Never ellipsise a number." Computed ONCE per
+/// a smaller face. Never ellipsise a number." Computed ONCE per
 /// [`locked_editor_rows`] call (not per row -- every band row shares one
 /// font/budget), from the worst-case string the design names: `"10 HS
 /// 19999.5 Hz -29.99 dB Q 65.00"`'s VALUE half, `"19999.5 Hz -29.99 dB Q
@@ -449,46 +475,35 @@ fn format_preamp_exact(preamp_cdb: i16) -> String {
 /// probe's `19999.5`, `GAIN_DB_MAX` `30` minus a hair, `Q_MAX` `65`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BandRowDegrade {
-    /// `"19999.5 Hz -29.99 dB Q 65.00"` at [`font::value`].
+    /// `"19999.5 Hz -29.99 dB Q 65.00"` at `Role::Body`.
     Full,
-    /// `"19999.5 Hz -29.99 Q 65.00"` at [`font::value`] (dropped `dB`).
+    /// `"19999.5 Hz -29.99 Q 65.00"` at `Role::Body` (dropped `dB`).
     NoDb,
-    /// `"19999.5 -29.99 Q 65.00"` at [`font::value`] (dropped `Hz` too).
+    /// `"19999.5 -29.99 Q 65.00"` at `Role::Body` (dropped `Hz` too).
     NoDbNoHz,
-    /// [`Self::NoDbNoHz`]'s text, but at [`ValueFont::Compact`]
-    /// ([`font::username`]) -- the last resort, when even the shortest
+    /// [`Self::NoDbNoHz`]'s text, but at the compact value face
+    /// (`Role::Small`, stepping down by itself) -- the last resort, when even the shortest
     /// text doesn't fit at the normal face.
     NoDbNoHzCompact,
 }
 
-/// The pixel budget a locked band row's VALUE text must fit inside, at
-/// [`font::value`] before any degrade -- Uma's design sec 4: "Ruby must
-/// measure worst case ... within ~182px."
-const BAND_ROW_VALUE_BUDGET_PX: i32 = 182;
-
-/// A single line's rendered pixel width in `font` -- same small private
-/// measuring helper `menu.rs`/`fields.rs` each keep their own copy of
-/// (see either's doc comment for why this isn't shared: each is a small
-/// leaf helper with no other reason to depend on a sibling view module).
-#[allow(clippy::cast_possible_wrap)]
-fn measure_text_width(font: &FontRenderer, text: &str) -> i32 {
-    font.get_rendered_dimensions_aligned(text, Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-        .unwrap_or(None)
-        .map_or(0, |bbox| bbox.size.width as i32)
-}
+/// The pixel budget a locked band row's VALUE text must fit inside before
+/// any degrade: the narrow panel's row less its "10 HS" label (Uma's design
+/// sec 4: "Ruby must measure worst case").
+const BAND_ROW_VALUE_BUDGET_PX: i32 = 124;
 
 fn band_row_degrade() -> BandRowDegrade {
-    let value_font = font::value();
+    let width = |text| i32::try_from(face(Role::Body).width(text)).unwrap_or(i32::MAX);
     let full = "19999.5 Hz -29.99 dB Q 65.00";
-    if measure_text_width(&value_font, full) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(full) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::Full;
     }
     let no_db = "19999.5 Hz -29.99 Q 65.00";
-    if measure_text_width(&value_font, no_db) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(no_db) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::NoDb;
     }
     let no_db_no_hz = "19999.5 -29.99 Q 65.00";
-    if measure_text_width(&value_font, no_db_no_hz) <= BAND_ROW_VALUE_BUDGET_PX {
+    if width(no_db_no_hz) <= BAND_ROW_VALUE_BUDGET_PX {
         return BandRowDegrade::NoDbNoHz;
     }
     BandRowDegrade::NoDbNoHzCompact
@@ -513,43 +528,76 @@ fn format_band_value(band: &Band, degrade: BandRowDegrade) -> String {
 /// row, then one read-only row per band in FILE order. Deliberately NO
 /// NAME row -- design sec 4: "the canned cycle would destroy a
 /// computer-chosen name; rename = re-import."
-fn locked_editor_rows(state: &EditorState) -> Vec<FieldRow> {
-    let mut rows = vec![
-        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
-    ];
+fn locked_editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
+    // A foreign preset (a blob this build cannot represent) is read-only
+    // throughout.
+    let mut rows = vec![if state.draft.foreign {
+        FieldRow::readonly("Crossfeed").with_value(crossfeed_word(state.draft.crossfeed), Tone::Secondary).with_key(ROW_CROSSFEED)
+    } else {
+        FieldRow::value_row("Crossfeed", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED)
+    }];
 
     let preamp_cdb = match state.draft.preamp {
         Preamp::Explicit(v) => v,
         Preamp::Auto => 0, // structurally unreachable for a locked preset -- import always sets Explicit (ryw.12.2's `to_preset`).
     };
-    rows.push(FieldRow::readonly("PREAMP").with_value(format_preamp_exact(preamp_cdb), palette::TEXT_SECONDARY).with_key(ROW_PREAMP));
+    rows.push(FieldRow::readonly("Preamp").with_value(format_preamp_exact(preamp_cdb), Tone::Secondary).with_key(ROW_PREAMP));
 
     let degrade = band_row_degrade();
     for (i, band) in state.draft.bands.iter().enumerate() {
         let mut row = FieldRow::readonly(locked_band_label(i, band.kind))
-            .with_value(format_band_value(band, degrade), palette::TEXT_SECONDARY)
+            .with_value(format_band_value(band, degrade), Tone::Secondary)
             .with_key(locked_band_row_key(i));
         if degrade == BandRowDegrade::NoDbNoHzCompact {
             row = row.with_compact_value();
         }
         rows.push(row);
     }
+    // Locking protects the imported EQ curve; the mic is not part of it.
+    if mic_row && !state.draft.foreign {
+        rows.push(mic_boost_row(state.draft.mic_boost));
+    }
     rows
 }
 
-fn editor_rows(state: &EditorState) -> Vec<FieldRow> {
+/// `mic_row` is whether this board has voice at all. The field itself is
+/// kept and saved either way.
+fn editor_rows(state: &EditorState, mic_row: bool) -> Vec<FieldRow> {
     if state.draft.eq_locked {
-        return locked_editor_rows(state);
+        return locked_editor_rows(state, mic_row);
     }
     let band = state.draft.bands.get(state.band_index).copied().unwrap_or_else(|| band_default(state.band_index.min(BAND_COUNT - 1)));
-    vec![
-        FieldRow::value_row("CROSSFEED", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
-        FieldRow::value_row("BAND", band_label(state.band_index, band.kind), band_index_bounds(state.band_index)).with_key(ROW_BAND),
-        FieldRow::value_row("FREQ", format_freq(band.freq_half_hz), freq_bounds(band.freq_half_hz)).with_key(ROW_FREQ),
-        FieldRow::value_row("GAIN", format_gain_db(band.gain_cdb), gain_bounds(band.gain_cdb)).with_key(ROW_GAIN),
+    let mut rows = vec![
+        FieldRow::value_row("Crossfeed", crossfeed_word(state.draft.crossfeed), crossfeed_bounds(state.draft.crossfeed)).with_key(ROW_CROSSFEED),
+        FieldRow::value_row("Band", band_label(state.band_index, band.kind), band_index_bounds(state.band_index)).with_key(ROW_BAND),
+        FieldRow::value_row("Frequency", format_freq(band.freq_half_hz), freq_bounds(band.freq_half_hz)).with_key(ROW_FREQ),
+        FieldRow::value_row("Gain", format_gain_db(band.gain_cdb), gain_bounds(band.gain_cdb)).with_key(ROW_GAIN),
         FieldRow::value_row("Q", format_q(band.q_milli), q_bounds(band.q_milli)).with_key(ROW_Q),
-        FieldRow::value_row("NAME", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME),
-    ]
+    ];
+    if mic_row {
+        rows.push(mic_boost_row(state.draft.mic_boost));
+    }
+    rows.push(FieldRow::value_row("Name", state.draft.name.clone(), StepBounds { prev: true, next: true }).with_key(ROW_NAME));
+    rows
+}
+
+/// Whether this row's value is short enough to pick from a list: `A` opens
+/// one on both boards. FREQ, GAIN and Q are long ladders and are not.
+fn is_pick_row(key: ListItemKey) -> bool {
+    [ROW_CROSSFEED, ROW_MIC_BOOST, ROW_BAND, ROW_NAME].contains(&key)
+}
+
+/// [`editor_rows`] as this device draws them: with no Left/Right, a pick row
+/// looks like every other row that opens a list.
+fn view_rows(state: &EditorState, mic_row: bool, knob_only: bool) -> Vec<FieldRow> {
+    let mut rows = editor_rows(state, mic_row);
+    if knob_only {
+        rows = rows
+            .into_iter()
+            .map(|row| if row.key().is_some_and(is_pick_row) { row.into_picker_row() } else { row })
+            .collect();
+    }
+    rows
 }
 
 /// Applies one Left/Right press to `state` -- returns whether the draft's
@@ -559,12 +607,22 @@ fn editor_rows(state: &EditorState) -> Vec<FieldRow> {
 /// value change -- it only changes which band's FREQ/GAIN/Q are on
 /// screen (design sec 4.2: "Changing BAND does not move focus").
 fn apply_step(state: &mut EditorState, key: ListItemKey, dir: Step, other_names: &[String]) -> bool {
+    if state.draft.foreign {
+        return false;
+    }
     if key == ROW_CROSSFEED {
         let new = step_crossfeed(state.draft.crossfeed, dir);
         if new == state.draft.crossfeed {
             return false;
         }
         state.draft.crossfeed = new;
+        true
+    } else if key == ROW_MIC_BOOST {
+        let new = step_mic_boost(state.draft.mic_boost, dir);
+        if new == state.draft.mic_boost {
+            return false;
+        }
+        state.draft.mic_boost = new;
         true
     } else if key == ROW_BAND {
         state.band_index = step_band_index(state.band_index, dir);
@@ -617,6 +675,49 @@ fn reset_selected_band(state: &mut EditorState) -> bool {
     true
 }
 
+/// `Y` on the selected row: MIC BOOST goes to Off; a band row restores that
+/// band. Y does nothing elsewhere, nor on a locked band.
+fn y_reset_target(state: &EditorState, selected: Option<ListItemKey>) -> Option<ResetTarget> {
+    if state.draft.foreign {
+        return None;
+    }
+    match selected {
+        Some(ROW_MIC_BOOST) => (state.draft.mic_boost != MicBoost::Off).then_some(ResetTarget::MicBoost),
+        Some(ROW_CROSSFEED | ROW_NAME) | None => None,
+        Some(_) if state.draft.eq_locked => None,
+        Some(_) => state.draft.bands.get(state.band_index).is_some_and(|band| *band != band_default(state.band_index)).then_some(ResetTarget::Band),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetTarget {
+    Band,
+    MicBoost,
+}
+
+/// A linear 0..=255 mic peak (full scale 256) in whole dBFS.
+#[allow(clippy::cast_possible_truncation)] // -48..=0
+fn mic_peak_dbfs(peak: u8) -> i32 {
+    libm::roundf(20.0 * libm::log10f(f32::from(peak) / 256.0)) as i32
+}
+
+/// The footer while MIC BOOST is focused: the playback footer says nothing
+/// true about the mic.
+fn mic_footer_text(model: &BtModel) -> (String, Tone) {
+    if !model.voice.mic_live() {
+        return (String::from("For mic in voice mode (B on Home)"), Tone::Secondary);
+    }
+    if model.mic_limiting {
+        return (String::from("Limiting - try less boost"), Tone::Warn);
+    }
+    let text = match model.mic_level.map(crate::app::MicLevelSample::recent_peak) {
+        None => String::from("Mic live"),
+        Some(0) => String::from("Mic live - silent"),
+        Some(peak) => format!("Mic live - peaks {} dB", mic_peak_dbfs(peak)),
+    };
+    (text, Tone::Secondary)
+}
+
 /// Every OTHER effect's name (i.e. every stored preset's name except
 /// `excluding`), for [`step_name`]'s skip-used rule.
 fn other_effect_names(presets: &PresetStore, excluding: u16) -> Vec<String> {
@@ -628,26 +729,26 @@ fn other_effect_names(presets: &PresetStore, excluding: u16) -> Vec<String> {
 /// 4.6): true only when a device is connected, presumed streaming (a
 /// recent `LevelsChanged` reading), and its resolved `preset_id` is
 /// `assigned_id`.
-fn footer_text(model: &BtModel, bypassed: bool, boost_warning: bool, assigned_id: Option<u16>) -> (String, Rgb565) {
+fn footer_text(model: &BtModel, bypassed: bool, boost_warning: bool, assigned_id: Option<u16>) -> (String, Tone) {
     if bypassed {
-        return (String::from("Bypassed - X to hear the effect"), palette::STATUS_WARNING);
+        return (String::from("Bypassed - X to hear the effect"), Tone::Warn);
     }
     if boost_warning {
-        return (String::from("Too much boost - may distort"), palette::STATUS_WARNING);
+        return (String::from("Too much boost - may distort"), Tone::Warn);
     }
     let Some(addr) = model.connected_addr else {
-        return (String::from("No headphones connected"), palette::TEXT_SECONDARY);
+        return (String::from("No headphones connected"), Tone::Secondary);
     };
     let device_name = model.paired.iter().find(|d| d.addr == addr).map_or_else(|| String::from("device"), |d| d.name.clone());
     let streaming = model.out_level.is_some();
     let in_use = assigned_id.is_some() && model.paired.iter().any(|d| d.addr == addr && Some(d.preset_id) == assigned_id);
     if !streaming {
-        return (String::from("Nothing playing - start audio to hear it"), palette::TEXT_SECONDARY);
+        return (String::from("Nothing playing - start some audio"), Tone::Secondary);
     }
     if in_use {
-        (format!("Playing on {device_name} (in use)"), palette::TEXT_SECONDARY)
+        (format!("Playing on {device_name} (in use)"), Tone::Secondary)
     } else {
-        (format!("Preview on {device_name} - not in use"), palette::TEXT_SECONDARY)
+        (format!("Preview on {device_name} - not in use"), Tone::Secondary)
     }
 }
 
@@ -656,6 +757,142 @@ const EDITOR_PAINT_KEY_SEED: u64 = 61;
 /// Height (px) reserved for the one-line footer at the bottom of the
 /// editor's content area.
 const FOOTER_HEIGHT: u32 = 20;
+/// The footer's left edge, and its baseline down from the strip's top.
+const FOOTER_X: i32 = 10;
+const FOOTER_BASELINE: i32 = 10;
+
+/// The handles a draft change goes out through, shared by the editor and its
+/// pickers so a picked value behaves exactly like a stepped one.
+#[derive(Clone)]
+struct DraftOutput {
+    state: Rc<RefCell<EditorState>>,
+    commands: Rc<RefCell<VecDeque<Command>>>,
+    editor_preset_id: Rc<RefCell<Option<u16>>>,
+    /// The `App`-owned live-preview mailbox -- bead `pico-link-ryw.7`
+    /// review fix, design sec 5.1. Mirrored from [`Self::state`] on every
+    /// mutation; see [`super::super::App`]'s `editor_preview` doc comment.
+    editor_preview: Rc<RefCell<Option<(u16, Preset, bool)>>>,
+}
+
+impl DraftOutput {
+    fn preset_id(&self) -> u16 {
+        self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id")
+    }
+
+    /// Mirrors the current draft/bypassed contents into the preview mailbox
+    /// -- called after every mutation so `App::dsp_program` (design sec 5.1
+    /// rules 1/2) sees the change instantly, independent of
+    /// [`Self::save_now`]'s `SavePreset` round trip.
+    fn sync_preview(&self) {
+        let state = self.state.borrow();
+        *self.editor_preview.borrow_mut() = Some((self.preset_id(), state.draft.clone(), state.bypassed));
+    }
+
+    /// Queues exactly one `SavePreset` for the draft's current contents,
+    /// against the real, Rust-allocated id -- Andreas's ruling: every value
+    /// change saves immediately. Ada's preset-id-allocation contract (bead
+    /// `pico-link-ryw.14`): the id is final from the moment the editor opens
+    /// (see `build_effect_editor_screen`'s doc comment).
+    fn save_now(&self) {
+        let preset_id = self.preset_id();
+        let blob = self.state.borrow().draft.to_wire();
+        self.commands.borrow_mut().push_back(Command::SavePreset { preset_id, blob: blob.to_vec() });
+    }
+
+    /// Runs one edit of the draft; a real change ends bypass, previews and
+    /// saves. Returns whether there was one.
+    fn change(&self, edit: impl FnOnce(&mut EditorState) -> bool) -> bool {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = edit(&mut state);
+            if changed {
+                state.bypassed = false;
+            }
+            changed
+        };
+        if changed {
+            self.sync_preview();
+            self.save_now();
+        }
+        changed
+    }
+}
+
+fn pick_option(key: u64, label: impl Into<String>) -> PickerOption {
+    PickerOption { key: ListItemKey::from_u64(key), label: label.into(), note: None, selectable: true, locked: false }
+}
+
+/// The picker key of the draft's current value.
+type CurrentOf = fn(&EditorState, &[String]) -> u64;
+
+/// The single-select list for one pick row, focused on the current value.
+/// `A` applies and returns to the editor; `B` returns unchanged.
+fn build_editor_picker_screen(row: ListItemKey, out: &DraftOutput, other_names: &[String]) -> Screen {
+    // NAME's candidates are fixed for the picker's life: the current name,
+    // then every canned one no other effect uses.
+    let names: Vec<String> = {
+        let current = out.state.borrow().draft.name.clone();
+        let canned: Vec<String> = (0..=FIXED_NAME_CANDIDATES.len())
+            .map(|i| name_candidate_at(i, other_names))
+            .filter(|name| !other_names.contains(name))
+            .collect();
+        if canned.contains(&current) {
+            canned
+        } else {
+            core::iter::once(current).chain(canned).collect()
+        }
+    };
+
+    let (title, options, current): (&str, Vec<PickerOption>, CurrentOf) = if row == ROW_CROSSFEED {
+        let options = (0..=CrossfeedLevel::Strong.to_wire()).map(|w| pick_option(u64::from(w), crossfeed_word(CrossfeedLevel::from_wire(w)))).collect();
+        ("Crossfeed", options, |s, _| u64::from(s.draft.crossfeed.to_wire()))
+    } else if row == ROW_MIC_BOOST {
+        let options = (0..=MicBoost::Db18.to_wire()).map(|w| pick_option(u64::from(w), mic_boost_word(MicBoost::from_wire(w)))).collect();
+        ("Mic boost", options, |s, _| u64::from(s.draft.mic_boost.to_wire()))
+    } else if row == ROW_BAND {
+        let state = out.state.borrow();
+        let options = state.draft.bands.iter().enumerate().map(|(i, band)| pick_option(i as u64, band_label(i, band.kind))).collect();
+        ("Band", options, |s, _| s.band_index as u64)
+    } else {
+        let options = names.iter().enumerate().map(|(i, name)| pick_option(i as u64, name.clone())).collect();
+        ("Name", options, |s, names| names.iter().position(|n| *n == s.draft.name).map_or(0, |i| i as u64))
+    };
+
+    let focus = ListItemKey::from_u64(current(&out.state.borrow(), &names));
+    let labels: Vec<(ListItemKey, String)> = options.into_iter().map(|o| (o.key, o.label)).collect();
+    let projection = {
+        let state = Rc::clone(&out.state);
+        let names = names.clone();
+        move || {
+            let options = labels.iter().map(|(key, label)| pick_option(key.as_u64(), label.clone())).collect();
+            (options, Some(ListItemKey::from_u64(current(&state.borrow(), &names))))
+        }
+    };
+    let out = out.clone();
+    let on_pick = move |key: ListItemKey| {
+        let picked = key.as_u64();
+        out.change(|state| {
+            let wire = u8::try_from(picked).unwrap_or(0);
+            let index = usize::try_from(picked).unwrap_or(0);
+            if row == ROW_CROSSFEED {
+                let new = CrossfeedLevel::from_wire(wire);
+                core::mem::replace(&mut state.draft.crossfeed, new) != new
+            } else if row == ROW_MIC_BOOST {
+                let new = MicBoost::from_wire(wire);
+                core::mem::replace(&mut state.draft.mic_boost, new) != new
+            } else if row == ROW_BAND {
+                // Moving the band cursor is not a change to the effect.
+                state.band_index = index.min(BAND_COUNT - 1);
+                false
+            } else {
+                let Some(new) = names.get(index) else { return false };
+                core::mem::replace(&mut state.draft.name, new.clone()) != *new
+            }
+        });
+        Action::PopView
+    };
+    build_picker_view_screen_focused(ScreenId::EffectEditorPicker, title, focus, projection, on_pick)
+}
 
 /// The one-screen editor's sole content widget -- owns the draft
 /// ([`EditorState`]), wraps a [`FieldList`] of the six value rows, and
@@ -665,17 +902,9 @@ const FOOTER_HEIGHT: u32 = 20;
 /// [`super::device_page::DevicePageView`]'s `X`).
 struct EffectEditorView {
     list: FieldList,
-    state: Rc<RefCell<EditorState>>,
+    out: DraftOutput,
     model: ModelHandle,
     presets: Rc<RefCell<PresetStore>>,
-    commands: Rc<RefCell<VecDeque<Command>>>,
-    editor_preset_id: Rc<RefCell<Option<u16>>>,
-    /// The `App`-owned live-preview mailbox -- bead `pico-link-ryw.7`
-    /// review fix, design sec 5.1. Mirrored from [`Self::state`] by
-    /// [`Self::sync_preview`] on every mutation; see
-    /// [`super::super::App`]'s `editor_preview` doc comment for the full
-    /// shape.
-    editor_preview: Rc<RefCell<Option<(u16, Preset, bool)>>>,
     rows_key: PaintKey,
 }
 
@@ -685,8 +914,10 @@ impl EffectEditorView {
     // distinct `i16` values fold to distinct `u64`s (same reasoning
     // `Band::pack_kind_gain`'s own cast documents).
     #[allow(clippy::cast_sign_loss)]
-    fn rows_key_of(state: &EditorState) -> PaintKey {
+    fn rows_key_of(state: &EditorState, mic_row: bool) -> PaintKey {
         let mut key = PaintKey::of(EDITOR_PAINT_KEY_SEED)
+            .fold(u64::from(mic_row))
+            .fold(u64::from(state.draft.mic_boost.to_wire()))
             .fold(u64::from(state.draft.crossfeed.to_wire()))
             .fold(u64::from(state.draft.eq_locked));
         if state.draft.eq_locked {
@@ -718,28 +949,30 @@ impl EffectEditorView {
             .fold_str(&state.draft.name)
     }
 
-    /// Mirrors [`Self::state`]'s current draft/bypassed contents into
-    /// [`Self::editor_preview`] -- called after every mutation so
-    /// `App::dsp_program` (design sec 5.1 rules 1/2) sees the change
-    /// instantly, independent of [`Self::save_now`]'s `SavePreset` round
-    /// trip.
-    fn sync_preview(&self) {
-        let state = self.state.borrow();
-        let id = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-        *self.editor_preview.borrow_mut() = Some((id, state.draft.clone(), state.bypassed));
+    fn mic_row(&self) -> bool {
+        self.model.borrow().voice.board_has_voice()
     }
 
-    /// Queues exactly one `SavePreset` for the draft's current contents,
-    /// against [`Self::editor_preset_id`]'s real, Rust-allocated id --
-    /// Andreas's ruling: every value change saves immediately. Ada's
-    /// preset-id-allocation contract (bead `pico-link-ryw.14`): the id is
-    /// final from the moment the editor opens (see `build_effect_editor_
-    /// screen`'s doc comment) -- there is no longer a `Some(0)`
-    /// "allocation pending" state to fall back from.
-    fn save_now(&self) {
-        let preset_id = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-        let blob = self.state.borrow().draft.to_wire();
-        self.commands.borrow_mut().push_back(Command::SavePreset { preset_id, blob: blob.to_vec() });
+    /// The footer for the focused row.
+    fn footer(&self) -> (String, Tone) {
+        let model = self.model.borrow();
+        if self.list.selected_key() == Some(ROW_MIC_BOOST) {
+            return mic_footer_text(&model);
+        }
+        let state = self.out.state.borrow();
+        footer_text(&model, state.bypassed, boost_may_distort(&state.draft), *self.out.editor_preset_id.borrow())
+    }
+
+    fn other_names(&self) -> Vec<String> {
+        other_effect_names(&self.presets.borrow(), self.out.preset_id())
+    }
+
+    /// The focused row, when `A` on it opens a list.
+    fn focused_pick_row(&self) -> Option<ListItemKey> {
+        if self.out.state.borrow().draft.foreign {
+            return None;
+        }
+        self.list.selected_key().filter(|key| is_pick_row(*key))
     }
 }
 
@@ -753,14 +986,25 @@ impl Widget for EffectEditorView {
     }
 
     fn activation(&self) -> Option<Verb> {
-        None // every row is a Value row -- A is always dim/inert here
+        // A short list of values opens a picker. On the rest the list
+        // decides: edit mode on a knob, inert with a d-pad or read-only.
+        if self.focused_pick_row().is_some() {
+            return Some(Verb::Open);
+        }
+        self.list.activation()
+    }
+
+    fn handles_back(&self) -> bool {
+        self.list.handles_back()
     }
 
     fn sync(&mut self, _ctx: &RenderCtx) {
-        let state = self.state.borrow();
-        let key = Self::rows_key_of(&state);
+        let mic_row = self.mic_row();
+        let knob_only = self.model.borrow().knob_only_input;
+        let state = self.out.state.borrow();
+        let key = Self::rows_key_of(&state, mic_row);
         if key != self.rows_key {
-            let rows = editor_rows(&state);
+            let rows = view_rows(&state, mic_row, knob_only);
             drop(state);
             self.list.set_rows(rows);
             self.rows_key = key;
@@ -768,66 +1012,44 @@ impl Widget for EffectEditorView {
     }
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
-        self.list.on_focus(event)
+        match (event, self.focused_pick_row()) {
+            (FocusEvent::Activated, Some(row)) => {
+                let out = self.out.clone();
+                let other_names = self.other_names();
+                Action::PushView(Box::new(move || build_editor_picker_screen(row, &out, &other_names)))
+            }
+            _ => self.list.on_focus(event),
+        }
     }
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
+        let intent = self.list.translate_edit_intent(intent);
         match intent {
             NavIntent::ShortcutX => {
                 {
-                    let mut state = self.state.borrow_mut();
+                    let mut state = self.out.state.borrow_mut();
                     state.bypassed = !state.bypassed;
                 }
-                self.sync_preview();
+                self.out.sync_preview();
                 Action::None
             }
             NavIntent::ShortcutY => {
-                // Bead `pico-link-ryw.12.4`: Y is unlabelled/inert
-                // everywhere in the locked editor (Uma's design sec 4) --
-                // there is no per-band cursor to reset against, and a
-                // locked band has no "default" to reset TO in the first
-                // place.
-                if self.state.borrow().draft.eq_locked {
-                    return Action::None;
-                }
-                let changed = {
-                    let mut state = self.state.borrow_mut();
-                    let on_band_row = self.list.selected_key() != Some(ROW_CROSSFEED) && self.list.selected_key() != Some(ROW_NAME);
-                    if on_band_row {
-                        let changed = reset_selected_band(&mut state);
-                        if changed {
-                            state.bypassed = false;
-                        }
-                        changed
-                    } else {
-                        false
+                let selected = self.list.selected_key();
+                self.out.change(|state| match y_reset_target(state, selected) {
+                    Some(ResetTarget::Band) => reset_selected_band(state),
+                    Some(ResetTarget::MicBoost) => {
+                        state.draft.mic_boost = MicBoost::Off;
+                        true
                     }
-                };
-                if changed {
-                    self.sync_preview();
-                    self.save_now();
-                }
+                    None => false,
+                });
                 Action::None
             }
             NavIntent::Left | NavIntent::Right => {
                 let dir = if intent == NavIntent::Left { Step::Prev } else { Step::Next };
                 let Some(key) = self.list.selected_key() else { return Action::None };
-                let changed = {
-                    let other_names = {
-                        let presets = self.presets.borrow();
-                        let excluding = self.editor_preset_id.borrow().expect("an open editor always has a real, already-allocated id");
-                        other_effect_names(&presets, excluding)
-                    };
-                    let mut state = self.state.borrow_mut();
-                    let changed = apply_step(&mut state, key, dir, &other_names);
-                    if changed {
-                        state.bypassed = false;
-                    }
-                    changed
-                };
-                if changed {
-                    self.sync_preview();
-                    self.save_now();
+                let other_names = self.other_names();
+                if self.out.change(|state| apply_step(state, key, dir, &other_names)) {
                     Action::None
                 } else {
                     self.list.on_intent(intent)
@@ -838,21 +1060,13 @@ impl Widget for EffectEditorView {
     }
 
     fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
-        let state = self.state.borrow();
+        let state = self.out.state.borrow();
         let x_label = if state.bypassed { "on" } else { "off" };
-        // Bead `pico-link-ryw.12.4`: Y is unlabelled/inert everywhere in
-        // the locked editor -- see `on_intent`'s `ShortcutY` arm.
-        let y = if state.draft.eq_locked {
-            ButtonLabel::Inert
+        // Y is labelled only when a press would change something.
+        let y = if y_reset_target(&state, self.list.selected_key()).is_some() {
+            ButtonLabel::Live(String::from("reset"))
         } else {
-            let on_band_row = !matches!(self.list.selected_key(), Some(ROW_CROSSFEED | ROW_NAME) | None);
-            let y_live = on_band_row
-                && state
-                    .draft
-                    .bands
-                    .get(state.band_index)
-                    .is_some_and(|band| *band != band_default(state.band_index));
-            if y_live { ButtonLabel::Live(String::from("reset")) } else { ButtonLabel::Inert }
+            ButtonLabel::Inert
         };
         Some(ChromeContribution {
             title: Some(state.draft.name.clone()),
@@ -870,42 +1084,34 @@ impl Widget for EffectEditorView {
         self.list.selected_key()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         let list_height = area.size.height.saturating_sub(FOOTER_HEIGHT);
         let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
         self.list.render(list_area, ctx, target)?;
 
-        let state = self.state.borrow();
-        let boost_warning = boost_may_distort(&state.draft);
-        let assigned_id = *self.editor_preset_id.borrow();
-        let (text, color) = footer_text(&self.model.borrow(), state.bypassed, boost_warning, assigned_id);
-        let footer_font = font::label();
-        // `list_height` is a content-region height (well under `i32::MAX`
-        // on any display this project targets) -- same "no display this
-        // project targets is anywhere near large enough to wrap" allowance
-        // `render::list`/`render::message` already carry.
+        let (text, tone) = self.footer();
+        // The list footer's type and inset; a warning keeps its state colour.
+        let footer_ink = if tone == Tone::Warn { tone.ink(target.accent()) } else { ink::text(ink::HINT) };
+        let caption = face(Role::Caption);
+        // `list_height` is a content-region height, far under `i32::MAX`.
         #[allow(clippy::cast_possible_wrap)]
-        let footer_y = area.top_left.y + list_height as i32 + 4;
-        let _ = footer_font.render_aligned(
-            text.as_str(),
-            Point::new(area.top_left.x + 12, footer_y),
-            VerticalPosition::Top,
-            HorizontalAlignment::Left,
-            u8g2_fonts::types::FontColor::Transparent(color),
-            target,
-        );
+        let at = area.top_left + Point::new(FOOTER_X, list_height as i32 + FOOTER_BASELINE);
+        let fits = caption.ellipsize(&text, area.size.width.saturating_sub(FOOTER_X.unsigned_abs()));
+        caption.draw(target, &fits, at, Anchor::LeftBaseline, footer_ink);
         Ok(())
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        let state = self.state.borrow();
-        let boost_warning = boost_may_distort(&state.draft);
-        let assigned_id = *self.editor_preset_id.borrow();
-        let (footer, footer_color) = footer_text(&self.model.borrow(), state.bypassed, boost_warning, assigned_id);
-        PaintKey::of(EDITOR_PAINT_KEY_SEED)
-            .fold_key(self.list.paint_key(ctx))
-            .fold_str(&footer)
-            .fold_color(footer_color)
+    /// The list's rows, then the footer strip under it.
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        let list_height = area.size.height.saturating_sub(FOOTER_HEIGHT);
+        let list_area = Rectangle::new(area.top_left, Size::new(area.size.width, list_height));
+        let mut plan = PaintPlan::new(area).with_identity(EDITOR_PAINT_KEY_SEED);
+        plan.append(&self.list.paint_plan(list_area, ctx));
+        let (footer, footer_tone) = self.footer();
+        #[allow(clippy::cast_possible_wrap)]
+        let footer_area = Rectangle::new(area.top_left + Point::new(0, list_height as i32), Size::new(area.size.width, area.size.height - list_height));
+        plan.push(footer_area, PaintKey::of(EDITOR_PAINT_KEY_SEED).fold_str(&footer).fold(footer_tone as u64));
+        plan
     }
 }
 
@@ -932,8 +1138,10 @@ fn build_effect_editor_screen(
     editor_preview: &Rc<RefCell<Option<(u16, Preset, bool)>>>,
 ) -> Screen {
     let state = Rc::new(RefCell::new(EditorState { draft: initial.clone(), band_index: 0, bypassed: false }));
-    let rows = editor_rows(&state.borrow());
-    let list = FieldList::new(rows);
+    let mic_row = model.borrow().voice.board_has_voice();
+    let knob_only = model.borrow().knob_only_input;
+    let rows = view_rows(&state.borrow(), mic_row, knob_only);
+    let list = FieldList::new(rows).with_knob_edit(knob_only);
     // Seed the preview mailbox immediately on push -- design sec 5.1: the
     // stream previews the draft (unbypassed) from the moment the editor
     // opens, not from the first Left/Right press.
@@ -941,13 +1149,15 @@ fn build_effect_editor_screen(
     *editor_preview.borrow_mut() = Some((id, initial.clone(), false));
     let view = EffectEditorView {
         list,
-        state: Rc::clone(&state),
+        out: DraftOutput {
+            state: Rc::clone(&state),
+            commands: Rc::clone(commands),
+            editor_preset_id: Rc::clone(editor_preset_id),
+            editor_preview: Rc::clone(editor_preview),
+        },
         model: Rc::clone(model),
         presets: Rc::clone(presets),
-        commands: Rc::clone(commands),
-        editor_preset_id: Rc::clone(editor_preset_id),
-        editor_preview: Rc::clone(editor_preview),
-        rows_key: EffectEditorView::rows_key_of(&state.borrow()),
+        rows_key: EffectEditorView::rows_key_of(&state.borrow(), mic_row),
     };
     let editor_preset_id_for_exit = Rc::clone(editor_preset_id);
     let editor_preview_for_exit = Rc::clone(editor_preview);
@@ -992,9 +1202,9 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
         .iter()
         .map(|(id, preset)| {
             let count = usage_count(model, id);
-            let mut row = FieldRow::action(preset.name.clone()).with_value(usage_label(count), palette::TEXT_SECONDARY).with_key(effect_row_key(id));
+            let mut row = FieldRow::action(preset.name.clone()).with_value(usage_label(count), Tone::Secondary).with_key(effect_row_key(id));
             if connected_preset_id == Some(id) {
-                row = row.with_leading_glyph(crate::render::theme::icon::CHECK);
+                row = row.with_leading_glyph(crate::render::text::Icon::Check);
             }
             if preset.eq_locked {
                 row = row.with_lock();
@@ -1006,7 +1216,7 @@ fn effects_list_rows(model: &BtModel, presets: &PresetStore) -> Vec<FieldRow> {
     if presets.len() < MAX_EFFECTS {
         rows.push(FieldRow::action("New effect").with_key(NEW_EFFECT_ROW_KEY));
     } else {
-        rows.push(FieldRow::readonly("New effect").with_value("full", palette::TEXT_SECONDARY).with_key(NEW_EFFECT_ROW_KEY));
+        rows.push(FieldRow::disabled("New effect").with_value("full", Tone::Secondary).with_key(NEW_EFFECT_ROW_KEY));
     }
     rows
 }
@@ -1148,34 +1358,29 @@ impl Widget for EffectsListView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(EFFECTS_LIST_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(EFFECTS_LIST_PROJECTION_SEED)
     }
 }
 
 const EFFECTS_LIST_TITLE: &str = "Effects";
 const DELETE_CONFIRM_TITLE: &str = "Delete effect";
 
-fn build_delete_confirm_screen(id: u16, name: &str, usage: usize, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
-    let headline = format!("Delete \"{name}\"?");
-    // `ConfirmView::with_subline` renders one clipped, centered line (no
-    // wrap) -- design sec 6's two-line body is the aspiration, but the
-    // shared widget doesn't wrap, so these stay short enough to fit at
-    // `font::username()` on a 240px panel (measured below).
-    let subline = match usage {
+fn delete_confirm_body(usage: usize) -> String {
+    match usage {
         0 => String::from("No device uses it."),
         1 => String::from("1 device will lose this effect."),
         n => format!("{n} devices will lose this effect."),
-    };
-    let rows = vec![MenuItem::new("Cancel"), MenuItem::new("Delete").with_label_color(palette::STATUS_ERROR)];
-    let view = ConfirmView::new(headline, rows).with_subline(subline).on_activate_index(Verb::Select, move |index| {
-        if index == 1 {
-            commands.borrow_mut().push_back(Command::DeletePreset { preset_id: id });
-        }
+    }
+}
+
+fn build_delete_confirm_screen(id: u16, name: &str, usage: usize, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+    let view = ConfirmView::new(format!("Delete \"{name}\"?"), delete_confirm_body(usage), Verb::Delete, move || {
+        commands.borrow_mut().push_back(Command::DeletePreset { preset_id: id });
         Action::PopView
     });
     Screen::new(DELETE_CONFIRM_TITLE, vec![Box::new(view)])
@@ -1307,9 +1512,9 @@ mod tests {
 
     #[test]
     fn band_labels_number_from_one_and_name_the_fixed_kind() {
-        assert_eq!(band_label(0, BandKind::LowShelf), "1 . low shelf");
-        assert_eq!(band_label(2, BandKind::Peak), "3 . peak");
-        assert_eq!(band_label(4, BandKind::HighShelf), "5 . high shelf");
+        assert_eq!(band_label(0, BandKind::LowShelf), "1 \u{b7} low shelf");
+        assert_eq!(band_label(2, BandKind::Peak), "3 \u{b7} peak");
+        assert_eq!(band_label(4, BandKind::HighShelf), "5 \u{b7} high shelf");
     }
 
     // --- Stepping / bounds ---
@@ -1459,9 +1664,9 @@ mod tests {
         let mut presets = PresetStore::new();
         let id = presets.create(new_effect_preset("Relaxed"));
         let mut model = BtModel::default();
-        model.paired.push(PairedDevice { addr: [1; 6], name: String::from("A"), mru_seq: 1, ldac_quality: 0, preset_id: id });
-        model.paired.push(PairedDevice { addr: [2; 6], name: String::from("B"), mru_seq: 2, ldac_quality: 0, preset_id: id });
-        model.paired.push(PairedDevice { addr: [3; 6], name: String::from("C"), mru_seq: 3, ldac_quality: 0, preset_id: 0 });
+        model.paired.push(PairedDevice { addr: [1; 6], name: String::from("A"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true });
+        model.paired.push(PairedDevice { addr: [2; 6], name: String::from("B"), mru_seq: 2, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true });
+        model.paired.push(PairedDevice { addr: [3; 6], name: String::from("C"), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true });
         let rows = effects_list_rows(&model, &presets);
         let relaxed_row = rows.iter().find(|r| r.label == "Relaxed").unwrap();
         assert_eq!(relaxed_row.value(), Some("2 devices"));
@@ -1491,7 +1696,7 @@ mod tests {
         // preset needs this pushed first -- see `ready_presets`'s doc
         // comment.
         ready_presets(app);
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Down]); // Effects row
         app.handle_input(vec![NavIntent::Select]); // open Effects list
     }
@@ -1608,29 +1813,20 @@ mod tests {
 
         app.handle_input(vec![NavIntent::ShortcutX]); // delete confirm
         assert_eq!(app.current_screen_title(), DELETE_CONFIRM_TITLE);
-        app.handle_input(vec![NavIntent::Down]); // focus "Delete"
+        assert_eq!(app.poll_command(), None);
+        crate::app::test_support::show_confirm(&mut app);
         app.handle_input(vec![NavIntent::Select]);
         assert_eq!(app.poll_command(), Some(Command::DeletePreset { preset_id: 1 }));
         assert_eq!(app.current_screen_title(), EFFECTS_LIST_TITLE, "confirming must pop back to the list");
     }
 
     #[test]
-    fn delete_confirm_subline_fits_the_content_width_at_the_worst_case_count() {
-        // The widest body string this module ever builds -- `MAX_EFFECTS`
-        // (8) devices, the largest usage count possible.
-        let worst = format!("{MAX_EFFECTS} devices will lose this effect.");
-        let width = crate::render::theme::font::username()
-            .get_rendered_dimensions_aligned(worst.as_str(), Point::zero(), VerticalPosition::Top, HorizontalAlignment::Left)
-            .unwrap()
-            .unwrap()
-            .size
-            .width;
+    fn delete_confirm_body_fits_the_card_at_the_worst_case_count() {
         let chrome = crate::render::compute_chrome(Size::new(240, 240));
-        assert!(
-            width <= chrome.content.size.width,
-            "the delete-confirm subline ({width}px) must fit ConfirmView's unwrapped content width ({}px) even at 8 devices",
-            chrome.content.size.width
-        );
+        let fits = crate::render::confirm::text_width(chrome.content.size.width);
+        let worst = delete_confirm_body(MAX_EFFECTS);
+        let lines = face(Role::Small).wrap(&worst, fits, 3);
+        assert_eq!(lines.join(" "), worst, "nothing may be cut off");
     }
 
     // --- Bead pico-link-ryw.12.4: imported presets, focus-follow, locked
@@ -1693,11 +1889,11 @@ mod tests {
         assert_eq!(app.current_screen_title(), "XM3 Harman");
 
         let preset = app.presets_for_test().get(id).unwrap().clone();
-        let rows = editor_rows(&EditorState { draft: preset, band_index: 0, bypassed: false });
+        let rows = editor_rows(&EditorState { draft: preset, band_index: 0, bypassed: false }, false);
 
-        assert!(rows.iter().all(|r| r.label != "NAME"), "a locked editor must have no NAME row");
-        assert_eq!(rows[0].label, "CROSSFEED");
-        assert_eq!(rows[1].label, "PREAMP");
+        assert!(rows.iter().all(|r| r.label != "Name"), "a locked editor must have no NAME row");
+        assert_eq!(rows[0].label, "Crossfeed");
+        assert_eq!(rows[1].label, "Preamp");
         assert_eq!(rows[1].value(), Some("-4.41 dB"));
         assert_eq!(rows.len(), 2 + 10, "CROSSFEED + PREAMP + one row per one of the 10 XM3 bands");
         assert_eq!(rows[2].label, "1 LS");
@@ -1721,14 +1917,13 @@ mod tests {
     #[test]
     fn band_row_degrade_measures_a_real_font_and_picks_a_fitting_level() {
         // Bead `pico-link-ryw.12.4`: actually measuring the worst-case
-        // string against `helvR12` (Uma's design sec 4's own instruction:
-        // "Ruby must measure worst case ... within ~182px") shows even
-        // `NoDb` doesn't fit -- the panel needs `NoDbNoHz`. This is a
+        // string shows not even the shortest text fits beside the label at
+        // the normal face. This is a
         // regression net on the MEASUREMENT, not an assumption: if a
         // future font/budget change moves the answer, this test documents
         // what it moved to rather than silently drifting. Every digit
         // still survives at every level -- see the test above.
-        assert_eq!(band_row_degrade(), BandRowDegrade::NoDbNoHz);
+        assert_eq!(band_row_degrade(), BandRowDegrade::NoDbNoHzCompact);
     }
 
     // --- Headless screenshots, at zoom ---
@@ -1761,8 +1956,8 @@ mod tests {
         let seq_for_test_16 = app.seed_connect_attempt_for_test([7; 6]);
         app.handle_event(Event::ConnectSucceeded { addr: [7; 6], degraded: false, seq: seq_for_test_16 });
         let _ = app.poll_command();
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 1 }));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: [7; 6], word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [7; 6], name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 1, bonded: true }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr: [7; 6], word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         app.handle_event(Event::PresetLoaded { id: 1, blob: new_effect_preset("Relaxed").to_wire().to_vec() });
         app.handle_event(Event::PresetLoaded { id: 2, blob: new_effect_preset("Long session").to_wire().to_vec() });
         open_effects(&mut app);
@@ -1828,11 +2023,11 @@ mod tests {
         let seq_for_test_1030 = app.seed_connect_attempt_for_test(addr);
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1030 });
         let _ = app.poll_command();
-        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: id }));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
-        app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: id, bonded: true }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
+        app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face
         app.handle_input(vec![NavIntent::Up]); // the menu's selection persisted from earlier in this test (Effects) -- force it back to Bluetooth (index 0)
-        app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> Devices
+        app.handle_input(vec![NavIntent::Select]); // Headphones row -> Devices
         app.handle_input(vec![NavIntent::Select]); // the connected device row -> device page
         app.handle_input(vec![NavIntent::Down, NavIntent::Down]); // CODEC -> QUALITY -> EFFECT row
         app.handle_input(vec![NavIntent::Select]); // -> picker
@@ -1841,3 +2036,11 @@ mod tests {
         println!("wrote ryw.12.4 screenshots to {}", out_dir.display());
     }
 }
+
+#[cfg(test)]
+#[path = "effects_mic_tests.rs"]
+mod mic_tests;
+
+#[cfg(test)]
+#[path = "effects_knob_tests.rs"]
+mod knob_edit_tests;

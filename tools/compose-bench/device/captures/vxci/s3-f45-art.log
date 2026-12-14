@@ -1,0 +1,2041 @@
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+usb-pump: packets=0 log_drops=8161 report_dt_us=1009090
+usb-pump-race: pump_ticks_run=61364 pump_ticks_skipped=129 sof_isr=6129drn c=00003574 s=00000000 z=00000915 bd=0000153643 bp=0000155761 dr=0000008161                                                
+0
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000258 n=0000003573                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrctr s=0000000060 u=0000061543 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009090
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3601: render=708us blit=15us total=1010us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+usb-pump: packets=0 log_drops=8161 report_dt_us=1009040
+usb-pump-race: pump_ticks_run=62365 pump_ticks_skipped=137 sof_isr=6229drn c=00003637 s=00000000 z=00000915 bd=0000156144 bp=0000158262 dr=0000008161                                                
+9
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=tel p50=0000050 p95=0000050 p99=0000050 mx=00000060 n=0000003637                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrctr s=0000000061 u=0000062552 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009040
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3661: render=711us blit=15us total=1017us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+usb-pump: packets=0 log_drops=8161 report_dt_us=1008998
+usb-pump-race: pump_ticks_run=63366 pump_ticks_skipped=145 sof_isr=6330drn c=00003700 s=00000000 z=00000915 bd=0000158645 bp=0000160763 dr=0000008161                                                
+8
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=eqm p50=0000050 p95=0000050 p99=0000050 mx=00000250 n=0000007400                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrctr s=0000000062 u=0000063561 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008998
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3721: render=702us blit=15us total=1007us
+
+@@ RBENCH 15
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+usb-pump: packets=0 log_drops=8161 report_dt_us=1009141
+usb-pump-race: pump_ticks_run=64366 pump_ticks_skipped=155 sof_isr=6431drn c=00003952 s=00000000 z=00001103 bd=0000161274 bp=0000169438 dr=0000009618                                                
+8
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shlpf ph=dbg p50=0000050 p95=0000050 p99=0000050 mx=00000567 n=0000003952                                                       
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrctr s=0000000066 u=0000067641 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009141
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3781: render=712us blit=14us total=1038us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-pump: packets=0 log_drops=8161 report_dt_us=1009215
+usb-pump-race: pump_ticks_run=65374 pump_ticks_skipped=156 sof_isr=65327
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009215
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3841: render=692us blit=16us total=979us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-pump: packets=0 log_drops=8161 report_dt_us=1009013
+usb-pump-race: pump_ticks_run=66382 pump_ticks_skipped=157 sof_isr=66336
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009013
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 3901: render=704us blit=17us total=1003us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+debug-remote: RBENCH 15
+rb: n=76 b=1 r=18824 rows=240 rc=1 c666=21695 b666=26041 r666=240 blit=26084 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=8161 report_dt_us=1053653
+usb-pump-race: pump_ticks_run=67434 pump_ticks_skipped=158 sof_isr=67389
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1053653
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+rb: n=78 b=1 r=19096 rows=240 rc=1 c666=21763 b666=26075 r666=240 blit=26116 tier=0 a666=1 t=Pico_Link
+rb: n=79 b=1 r=19202 rows=240 rc=1 c666=21982 b666=26104 r666=240 blit=26146 tier=0 a666=1 t=Pico_Link
+rb: n=80 b=1 r=19058 rows=240 rc=1 c666=21807 b666=26072 r666=240 blit=26113 tier=0 a666=1 t=Pico_Link
+rb: n=81 b=1 r=19014 rows=240 rc=1 c666=22042 b666=26299 r666=240 blit=26339 tier=0 a666=1 t=Pico_Link
+rb: n=82 b=1 r=19057 rows=240 rc=1 c666=21859 b666=26159 r666=240 blit=26201 tierdrn c=00003990 s=00000000 z=00001103 bd=0000170048 bp=0000173132 dr=0000009887                                                
+=0 a666=1 t=Pico_Link
+rb: n=83 b=1 r=19048 rows=240 rc=1 c666=21984 b666=26204 r666=240 blit=26245 tier=0 a666=1 t=Pico_Link
+rlpf ph=btd p50=0000050 p95=0000050 p99=0000050 mx=00000373 n=0000003990                                                       
+b: n=84 b=1 r=19025 rows=240 rc=1 c666=21940 b666=26052 r666=240 blit=26092 tier=0 a666=1 t=Pico_Link
+rb: n=85 b=1 r=18806 rowsctr s=0000000067 u=0000068655 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+=240 rc=1 c666=21925 b666=26182 r666=240 blit=26221 tier=0 a666=1 t=Pico_Link
+frame 3961: render=18806us blit=26221us total=454atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+14us
+rb: n=86 b=1 r=19192 rows=240 rc=1 c666=21819 b666=26060 r666=240 blit=26102 tier=0 a666=1 t=Pico_Link
+rb: n=87 b=1 r=18885 rows=240 rc=1 c666=21919 b666=26171 r666=240 blit=26213 tier=0 a666=1 t=Pico_Link
+rb: n=88 b=1 r=19234 rows=240 rc=1 c666=21881 b666=26180 r666=240 blit=26222 tier=0 a666=1 t=Pico_Link
+rb: n=89 b=1 r=18800 rows=240 rc=1 c666=21925 b666=26030 r666=240 blit=26071 tier=0 a666=1 t=Pico_Link
+rb: n=90 b=1 r=19051 rows=240 rc=1 c666=22039 b666=26149 r666=240 blit=26189 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+usb-pump: packets=0 log_drops=9887 report_dt_us=1013097
+usb-pump-race: pump_ticks_run=68447 pump_ticks_skipped=159 sof_isr=68403
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1013097
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 4021: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+drn c=00004053 s=00000000 z=00001103 bd=0000173509 bp=0000175627 dr=0000009887                                                
+usb-pump: packets=0 log_drops=9887 report_dt_us=1009650
+usb-pump-race: pump_ticks_run=69455 pump_ticks_skipped=160 sof_isr=6941lpf ph=tick p50=0000200 p95=0000200 p99=0000200 mx=00000274 n=0000004053                                                      
+2
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shctr s=0000000068 u=0000069664 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009650
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 4081: render=606us blit=15us total=913us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+
+@@ RBLOG 1
+debug-remote: RBLOG 1
+rb: n=91 b=2 r=753 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=92 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=93 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=94 b=2 r=697 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=95 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+drn c=00004116 s=00000000 z=00001103 bd=0000176467 bp=0000178672 dr=0000009887                                                
+rb: n=96 b=2 r=678 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=9887 reportlpf ph=rend p50=0001000 p95=0001000 p99=0020000 mx=00026091 n=0000003209                                                      
+_dt_us=1009172
+usb-pump-race: pump_ticks_run=70462 pump_ticks_skipped=162 sof_isr=70421
+usb-sof-2ap: sof_streaming=0 got=0 misctr s=0000000069 u=0000070673 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+s_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+all_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009172
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=97 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=98 b=2 r=650 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=99 b=2 r=641 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=100 b=2 r=632 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=101 b=2 r=628 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=102 b=2 r=627 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=103 b=2 r=636 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=104 b=2 r=627 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=105 b=2 r=625 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=106 b=2 r=622 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=107 b=2 r=627 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=108 b=2 r=609 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=109 b=2 r=618 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=110 b=2 r=634 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=111 b=2 r=623 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=112 b=2 r=620 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=113 b=2 r=627 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=114 b=2 r=625 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=115 b=2 r=628 rows=0 rc=0 c666=0 b666=0 r666=0 blit=93 tier=0 a666=1 t=Pico_Link
+rb: n=116 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=117 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=118 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=119 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=31 tier=0 a666=1 t=Pico_Link
+rb: n=120 b=2 r=842 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=121 b=2 r=692 rows=0 rc=0 c666=0 b666=0 r666=0 blit=32 tier=0 a666=1 t=Pico_Link
+frame 4141: render=692us blit=32us total=1007us
+rb: n=122 b=2 r=865 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+
+@@ VOLEV 50 0 1
+debug-remote: VOLEV 50 0 1
+rb: n=123 b=2 r=4036 rows=24 rc=1 c666=2481 b666=3433 r666=24 blit=3471 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+drn c=00004179 s=00000000 z=00001103 bd=0000181467 bp=0000183585 dr=0000009887                                                
+usb-pump: packets=0 log_drops=9887 report_dt_us=1008041
+usb-pump-race: pump_ticks_run=71465 pump_ticks_skipped=167 sof_isr=7142lpf ph=blit p50=0050000 p95=0050000 p99=0050000 mx=00030841 n=0000000102                                                      
+9
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shctr s=0000000070 u=0000071681 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008041
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=7
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 4201: render=0us blit=0us total=0us
+rb: n=124 b=2 r=733 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=125 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=126 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=127 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=128 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=129 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=130 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=131 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=132 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=133 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=134 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=135 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=136 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=137 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=138 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=139 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=140 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=141 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=142 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=143 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=144 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=145 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=146 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=147 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=148 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=149 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=150 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=151 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=152 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=153 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=154 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=155 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=156 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=157 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=158 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=159 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+drn c=00004242 s=00000000 z=00001103 bd=0000187130 bp=0000189336 dr=0000009887                                                
+rb: n=160 b=2 r=768 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=9887 reporlpf ph=btp p50=0000050 p95=0000050 p99=0000100 mx=00000201 n=0000004242                                                       
+t_dt_us=1010005
+usb-pump-race: pump_ticks_run=72470 pump_ticks_skipped=172 sof_isr=72439
+usb-sof-2ap: sof_streaming=0 got=0 mictr s=0000000071 u=0000072692 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+fall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010005
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=161 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=162 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=163 b=2 r=764 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=164 b=2 r=764 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=165 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=166 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=167 b=2 r=771 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=168 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=169 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=170 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=171 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=172 b=2 r=690 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=173 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=174 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=175 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=176 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=177 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=178 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=179 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+frame 4261: render=700us blit=17us total=1043us
+rb: n=180 b=2 r=898 rows=0 rc=0 c666=0 b666=0 r666=0 blit=30 tier=0 a666=1 t=Pico_Link
+rb: n=181 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=182 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=183 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=184 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=97 tier=0 a666=1 t=Pico_Link
+rb: n=185 b=2 r=687 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=186 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=33 tier=0 a666=1 t=Pico_Link
+rb: n=187 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=34 tier=0 a666=1 t=Pico_Link
+rb: n=188 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=34 tier=0 a666=1 t=Pico_Link
+rb: n=189 b=2 r=759 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=190 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=191 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=192 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=193 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=194 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=195 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=196 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=197 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=198 b=2 r=802 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=199 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=200 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=201 b=2 r=915 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=202 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=203 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=204 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=205 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=206 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=207 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=208 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=209 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=210 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=211 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=212 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=213 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=214 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=215 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=216 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=217 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=218 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=219 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=220 b=2 r=772 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=221 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=222 b=2 r=906 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+drn c=00004305 s=00000000 z=00001103 bd=0000195175 bp=0000197381 dr=0000009887                                                
+rb: n=223 b=2 r=758 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=9887 reporlpf ph=aud p50=0000050 p95=0000050 p99=0000100 mx=00000196 n=0000004305                                                       
+t_dt_us=1009028
+usb-pump-race: pump_ticks_run=73473 pump_ticks_skipped=178 sof_isr=73448
+usb-sof-2ap: sof_streaming=0 got=0 mictr s=0000000072 u=0000073701 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+fall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009028
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=224 b=2 r=962 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=225 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=226 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=227 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=228 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=229 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=230 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=231 b=2 r=727 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=232 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=233 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=234 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=235 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=236 b=2 r=709 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=237 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=238 b=2 r=696 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=239 b=2 r=687 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+frame 4321: render=687us blit=17us total=1017us
+rb: n=240 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=241 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=242 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=243 b=2 r=896 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=244 b=2 r=690 rows=0 rc=0 c666=0 b666=0 r666=0 blit=97 tier=0 a666=1 t=Pico_Link
+rb: n=245 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=246 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=247 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=248 b=2 r=769 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=249 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=250 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=251 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=252 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=253 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=254 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=255 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=256 b=2 r=802 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=257 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=258 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=259 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=260 b=2 r=916 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=261 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=262 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=263 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=264 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=265 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=266 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=267 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=268 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=269 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=270 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=271 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=272 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=273 b=2 r=771 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=274 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=275 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=276 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=277 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=278 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=279 b=2 r=769 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+
+@@ VOLEV 64 0 1
+debug-remote: VOLEV 64 0 1
+rb: n=280 b=2 r=4035 rows=24 rc=1 c666=2456 b666=3401 r666=24 blit=3440 tier=0 a666=1 t=Pico_Link
+drn c=00004368 s=00000000 z=00001103 bd=0000202819 bp=0000204937 dr=0000009887                                                
+usb-pump: packets=0 log_drops=9887 report_dt_us=1008006
+usb-pump-race: pump_ticks_run=74477 pump_ticks_skipped=182 sof_isr=7445lpf ph=frm p50=0000050 p95=0000050 p99=0000200 mx=00000238 n=0000004368                                                       
+6
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_shctr s=0000000073 u=0000074709 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008006
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 4381: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=281 b=2 r=831 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=282 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=283 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=284 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=285 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blidrn c=00004557 s=00000000 z=00001230 bd=0000205722 bp=0000213887 dr=0000020139                                                
+lpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000258 n=0000004556                                                       
+t=18 tier=0 a666=1 t=Pico_Link
+rb: n=286 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=28ctr s=0000000076 u=0000077737 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+7 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=9887 report_dt_us=atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+1009921
+usb-pump-race: pump_ticks_run=75481 pump_ticks_skipped=188 sof_isr=75466
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009921
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 drn c=00004620 s=00000000 z=00001286 bd=0000207130 bp=0000215300 dr=0000026772                                                
+live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_rlpf ph=tel p50=0000050 p95=0000050 p99=0000050 mx=00000060 n=0000004620                                                       
+ead=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=ctr s=0000000077 u=0000078746 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=288 b=2 r=909 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=289 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=290 b=2 r=910 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=291 b=2 r=766 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=292 b=2 r=765 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=293 b=2 r=765 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=294 b=2 r=756 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=295 b=2 r=720 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=296 b=2 r=718 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=297 b=2 r=722 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+frame 4441: render=722us blit=18us total=1088us
+rb: n=298 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=299 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=300 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=301 b=2 r=697 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=302 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=303 b=2 r=696 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=304 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=305 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=306 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=307 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=308 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=309 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=310 b=2 r=694 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=311 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=312 b=2 r=687 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=313 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=314 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=315 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=316 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=317 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=318 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=319 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=320 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=321 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=322 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=323 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=324 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=325 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=326 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=327 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=328 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=329 b=2 r=802 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=330 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=331 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=332 b=2 r=903 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=333 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=334 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=335 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=336 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=337 b=2 r=772 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=338 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=339 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=340 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=341 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=342 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=343 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=344 b=2 r=772 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=345 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=346 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=347 b=2 r=768 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=348 b=2 r=771 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=349 b=2 r=761 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=470 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=471 b=2 r=872 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=472 b=2 r=724 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=473 b=2 r=709 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=474 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=475 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=476 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=25450 report_dt_us=1009212
+usb-pump-race: pump_ticks_run=78497 pump_ticks_skipped=200 sof_isr=78494
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009212
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+rb: n=478 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=479 b=2 r=687 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=480 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=481 b=2 r=692 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=482 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=483 b=2 r=690 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=484 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=98 tier=0 a666=1 t=Pico_Link
+rb: n=485 b=2 r=766 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=486 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=487 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=488 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=489 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=490 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=491 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=492 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=493 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=494 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=495 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=496 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=497 b=2 r=811 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=498 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=499 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=500 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=501 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=502 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=503 b=2 r=821 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=504 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=505 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=506 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=507 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=508 b=2 r=905 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=509 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=510 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=511 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=512 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=513 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=514 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=515 b=2 r=893 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=516 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=517 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=518 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=519 b=2 r=769 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=520 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=521 b=2 r=755 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=522 b=2 r=772 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=523 b=2 r=764 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=524 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=525 b=2 r=885 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=526 b=2 r=760 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=527 b=2 r=769 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=528 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=529 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=530 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=531 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=532 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=533 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=534 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=535 b=2 r=696 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=536 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=537 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+frame 4681: render=699us blit=18us total=1062us
+rb: n=538 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+drn c=00004683 s=00000000 z=00001286 bd=0000220886 bp=0000223093 dr=0000027074                                                
+rb: n=539 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=27074 repolpf ph=eqm p50=0000050 p95=0000050 p99=0000050 mx=00000250 n=0000009366                                                       
+rt_dt_us=1009009
+usb-pump-race: pump_ticks_run=79501 pump_ticks_skipped=205 sof_isr=79503
+usb-sof-2ap: sof_streaming=0 got=0 mctr s=0000000078 u=0000079755 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+iss_avail=0 miss_unavail=0 hw_unavail=0 soatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+f_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009009
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=540 b=2 r=816 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=541 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=542 b=2 r=687 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=543 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=544 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=545 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=546 b=2 r=760 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=547 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=34 tier=0 a666=1 t=Pico_Link
+rb: n=548 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=32 tier=0 a666=1 t=Pico_Link
+rb: n=549 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=32 tier=0 a666=1 t=Pico_Link
+rb: n=550 b=2 r=914 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=551 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=552 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=553 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=554 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=555 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=556 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=557 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=558 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=559 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=560 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=561 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=562 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=563 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=564 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=565 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=566 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=567 b=2 r=911 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=568 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=569 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=570 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=571 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=572 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=573 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=574 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=575 b=2 r=765 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=576 b=2 r=754 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=577 b=2 r=765 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=578 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=579 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=580 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=581 b=2 r=719 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=582 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=583 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=584 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=585 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=586 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=587 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=588 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=589 b=2 r=699 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=590 b=2 r=681 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=591 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=96 tier=0 a666=1 t=Pico_Link
+rb: n=592 b=2 r=691 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=593 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+
+@@ VOLEV 64 1 1
+debug-remote: VOLEV 64 1 1
+rb: n=594 b=2 r=3899 rows=24 rc=1 c666=2425 b666=3413 r666=24 blit=3451 tier=0 a666=1 t=Pico_Link
+frame 4741: render=0us blit=0us total=0us
+drn c=00004746 s=00000000 z=00001286 bd=0000228349 bp=0000230468 dr=0000027074                                                
+usb-pump: packets=0 log_drops=27074 report_dt_us=1008090
+usb-pump-race: pump_ticks_run=80507 pump_ticks_skipped=207 sof_isr=805lpf ph=slp p50=0020000 p95=0020000 p99=0020000 mx=00015827 n=0000004745                                                       
+11
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sctr s=0000000079 u=0000080763 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008090
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=595 b=2 r=705 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+frame 4801: render=705us blit=17us total=986us
+rb: n=596 b=2 r=665 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=597 b=2 r=669 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=598 b=2 r=662 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=599 b=2 r=666 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=600 b=2 r=666 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=601 b=2 r=654 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=602 b=2 r=657 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+drn c=00004809 s=00000000 z=00001286 bd=0000231554 bp=0000233761 dr=0000027074                                                
+rb: n=603 b=2 r=652 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=27074 repolpf ph=tot p50=0020000 p95=0020000 p99=0050000 mx=00055717 n=0000004808                                                       
+rt_dt_us=1009921
+usb-pump-race: pump_ticks_run=81517 pump_ticks_skipped=207 sof_isr=81521
+usb-sof-2ap: sof_streaming=0 got=0 mctr s=0000000080 u=0000081773 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+iss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shoratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+tfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009921
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=97 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=604 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=605 b=2 r=758 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=606 b=2 r=732 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=607 b=2 r=745 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=608 b=2 r=735 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=609 b=2 r=739 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=610 b=2 r=736 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=611 b=2 r=739 rows=0 rc=0 c666=0 b666=0 r666=0 blit=31 tier=0 a666=1 t=Pico_Link
+rb: n=612 b=2 r=763 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=613 b=2 r=756 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=614 b=2 r=877 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=615 b=2 r=748 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=616 b=2 r=754 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=617 b=2 r=753 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=618 b=2 r=758 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=619 b=2 r=748 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=620 b=2 r=756 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=621 b=2 r=763 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=622 b=2 r=758 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=623 b=2 r=746 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=624 b=2 r=755 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=625 b=2 r=752 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+
+@@ VOLEV 30 0 1
+debug-remote: VOLEV 30 0 1
+rb: n=626 b=2 r=3992 rows=24 rc=1 c666=2472 b666=3422 r666=24 blit=3461 tier=0 a666=1 t=Pico_Link
+frame 4861: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+drn c=00004872 s=00000000 z=00001286 bd=0000236201 bp=0000238320 dr=0000027074                                                
+usb-pump: packets=0 log_drops=27074 report_dt_us=1007935
+usb-pump-race: pump_ticks_run=82524 pump_ticks_skipped=208 sof_isr=825lpf ph=in p50=0000050 p95=0000050 p99=0000050 mx=00000110 n=0000004872                                                        
+29
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sctr s=0000000081 u=0000082781 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1007935
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=627 b=2 r=833 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=628 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=629 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=630 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=631 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=632 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=633 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=634 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=635 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=636 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=637 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=638 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=639 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=640 b=2 r=895 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=641 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=642 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=643 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=644 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=645 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=646 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=647 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=648 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=649 b=2 r=750 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=650 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=651 b=2 r=766 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=652 b=2 r=753 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=653 b=2 r=744 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+frame 4921: render=744us blit=18us total=1062us
+rb: n=654 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=655 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=656 b=2 r=719 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=657 b=2 r=727 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=658 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=659 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=660 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=661 b=2 r=835 rows=0 rc=0 c666=0 b666=0 r666=0 blit=75 tier=0 a666=1 t=Pico_Link
+rb: n=662 b=2 r=697 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=663 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=664 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=665 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=666 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+drn c=00004935 s=00000000 z=00001286 bd=0000242223 bp=0000244430 dr=0000027074                                                
+rb: n=667 b=2 r=719 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=27074 repolpf ph=dbg p50=0000050 p95=0000050 p99=0000050 mx=00000567 n=0000004935                                                       
+rt_dt_us=1010098
+usb-pump-race: pump_ticks_run=83531 pump_ticks_skipped=211 sof_isr=83539
+usb-sof-2ap: sof_streaming=0 got=0 mctr s=0000000082 u=0000083791 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+iss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shoratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+tfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1010098
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=668 b=2 r=827 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=669 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=670 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=671 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=672 b=2 r=811 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=673 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=33 tier=0 a666=1 t=Pico_Link
+rb: n=674 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=37 tier=0 a666=1 t=Pico_Link
+rb: n=675 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=676 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=677 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=678 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=679 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=680 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=681 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=682 b=2 r=811 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=683 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=684 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=685 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=686 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=687 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=688 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=689 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=690 b=2 r=910 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=691 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=692 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=693 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=694 b=2 r=940 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=695 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=696 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=697 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=698 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=699 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=700 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=701 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=702 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=703 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=704 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=705 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=706 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=707 b=2 r=897 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=708 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=709 b=2 r=759 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=710 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=711 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=712 b=2 r=758 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=713 b=2 r=753 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+frame 4981: render=753us blit=17us total=1083us
+rb: n=714 b=2 r=695 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=715 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=716 b=2 r=711 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=717 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=718 b=2 r=719 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=719 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=720 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=721 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=722 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=723 b=2 r=692 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=724 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=725 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=726 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=727 b=2 r=703 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=728 b=2 r=697 rows=0 rc=0 c666=0 b666=0 r666=0 blit=37 tier=0 a666=1 t=Pico_Link
+rb: n=729 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+drn c=00004998 s=00000000 z=00001286 bd=0000250269 bp=0000252476 dr=0000027074                                                
+rb: n=730 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=27074 repolpf ph=btd p50=0000050 p95=0000050 p99=0000050 mx=00000373 n=0000004998                                                       
+rt_dt_us=1009012
+usb-pump-race: pump_ticks_run=84538 pump_ticks_skipped=213 sof_isr=84548
+usb-sof-2ap: sof_streaming=0 got=0 mctr s=0000000083 u=0000084800 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+iss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shoratr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+tfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009012
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=731 b=2 r=808 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=732 b=2 r=906 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=733 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=734 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=34 tier=0 a666=1 t=Pico_Link
+rb: n=735 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=736 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=737 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=738 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=739 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=740 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=741 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=742 b=2 r=806 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=743 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=744 b=2 r=802 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=745 b=2 r=805 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=746 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=747 b=2 r=802 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=748 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=749 b=2 r=911 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=750 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=751 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=752 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=753 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=754 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=755 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=756 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=757 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=758 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=759 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=760 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=761 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=762 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=763 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=764 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=765 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=766 b=2 r=769 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=767 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=768 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=769 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=770 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=771 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=772 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=773 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+frame 5041: render=717us blit=18us total=1076us
+rb: n=774 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=775 b=2 r=718 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=776 b=2 r=945 rows=0 rc=0 c666=0 b666=0 r666=0 blit=21 tier=0 a666=1 t=Pico_Link
+rb: n=777 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=778 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=779 b=2 r=685 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=780 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=781 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=782 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=783 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=40 tier=0 a666=1 t=Pico_Link
+rb: n=784 b=2 r=724 rows=0 rc=0 c666=0 b666=0 r666=0 blit=76 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=785 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=786 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=74 tier=0 a666=1 t=Pico_Link
+drn c=00005187 s=00000000 z=00001418 bd=0000257787 bp=0000265979 dr=0000037709                                                
+rb: n=787 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=788 b=2 r=769 rows=0 rc=0 c666=0 blpf ph=blit p50=0050000 p95=0050000 p99=0050000 mx=00030841 n=0000000105                                                      
+666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=789 b=2 r=777 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Picctr s=0000000087 u=0000088836 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+o_Link
+rb: n=790 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=791 b=2 r=930 rows=0 rc=0 atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=792 b=2 r=775 rows=0 rc=0 c666=0 b666=0 r666=0 blit=33 tier=0 a666drn c=00005250 s=00000000 z=00001479 bd=0000258043 bp=0000266213 dr=0000045521                                                
+=1 t=Pico_Link
+rb: n=793 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_lpf ph=btp p50=0000050 p95=0000050 p99=0000100 mx=00000201 n=0000005250                                                       
+drops=27074 report_dt_us=1009106
+usb-pump-race: pump_ticks_run=85544 pump_ticks_skipped=216 sof_isr=85557
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8189
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009106
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=794 b=2 r=832 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=795 b=2 r=808 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=796 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=797 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=798 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=799 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=800 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=801 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=802 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=803 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=804 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=805 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=806 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=807 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=808 b=2 r=886 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=809 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=810 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=811 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=812 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=813 b=2 r=768 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=814 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=815 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=816 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=817 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=818 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=819 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=820 b=2 r=772 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=821 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=822 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=823 b=2 r=765 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=824 b=2 r=761 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=825 b=2 r=752 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=826 b=2 r=753 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=827 b=2 r=756 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=828 b=2 r=752 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=829 b=2 r=868 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=830 b=2 r=704 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=831 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=832 b=2 r=710 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=833 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+frame 5101: render=717us blit=17us total=1078us
+rb: n=834 b=2 r=696 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=835 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=836 b=2 r=712 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=837 b=2 r=702 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=838 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=839 b=2 r=700 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=840 b=2 r=701 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=841 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=842 b=2 r=688 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=843 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=40 tier=0 a666=1 t=Pico_Link
+rb: n=844 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=845 b=2 r=722 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=846 b=2 r=723 rows=0 rc=0 c666=0 b666=0 r666=0 blit=76 tier=0 a666=1 t=Pico_Link
+rb: n=847 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=848 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=849 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=850 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=27602 report_dt_us=1009076
+rb: n=981 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=982 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=43460 report_dt_us=1009120
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+rb: n=984 b=2 r=801 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=985 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=986 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=987 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=988 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=989 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=990 b=2 r=785 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=991 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=992 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=993 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=994 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=995 b=2 r=771 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=996 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=997 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=998 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=999 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1000 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1001 b=2 r=885 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=1002 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1003 b=2 r=879 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1004 b=2 r=751 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1005 b=2 r=757 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1006 b=2 r=740 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1007 b=2 r=717 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1008 b=2 r=711 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1009 b=2 r=721 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1010 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1011 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1012 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1013 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+frame 5281: render=714us blit=18us total=1063us
+rb: n=1014 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1015 b=2 r=696 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1016 b=2 r=698 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1017 b=2 r=706 rows=0 rc=0 c666=0 b666=0 r666=0 blit=40 tier=0 a666=1 t=Pico_Link
+rb: n=1018 b=2 r=694 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1019 b=2 r=723 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1020 b=2 r=713 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1021 b=2 r=723 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1022 b=2 r=728 rows=0 rc=0 c666=0 b666=0 r666=0 blit=80 tier=0 a666=1 t=Pico_Link
+rb: n=1023 b=2 r=720 rows=0 rc=0 c666=0 b666=0 r666=0 blit=77 tier=0 a666=1 t=Pico_Link
+rb: n=1024 b=2 r=781 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1025 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1026 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1027 b=2 r=774 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1028 b=2 r=883 rows=0 rc=0 c666=0 b666=0 r666=0 blit=21 tier=0 a666=1 t=Pico_Link
+rb: n=1029 b=2 r=800 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1030 b=2 r=924 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1031 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1032 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1033 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1034 b=2 r=799 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1035 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1036 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=1037 b=2 r=794 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1038 b=2 r=798 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1039 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1040 b=2 r=804 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1041 b=2 r=816 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1042 b=2 r=807 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+
+@@ NAV Y
+ctr s=0000000088 u=0000089854 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+debug-remote: NAV Y -> injected
+rb: n=1043 b=2 r=11592 rows=240 rc=1 c666=25255 b666=29738 r666=240 blit=29782 tier=0 a666=1 t=atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+drn c=00005311 s=00000000 z=00001479 bd=0000271666 bp=0000273924 dr=0000045774                                                
+Pico_Link
+usb-pump: packets=0 log_drops=45774 report_dt_us=1017833
+usb-pump-race: pump_ticks_run=89580 pump_ticks_skipped=225 lpf ph=aud p50=0000050 p95=0000050 p99=0000100 mx=00000196 n=0000005311                                                       
+sof_isr=89602
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1017833
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 5341: render=0us blit=0us total=0us
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+rb: n=1044 b=2 r=572 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+ctr s=0000000089 u=0000090865 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rb: n=1045 b=2 r=642 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=45774 repatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ort_dt_us=1011296
+usb-pump-race: pump_ticks_run=90590 pump_ticks_skipped=226 sof_isr=90613
+usb-sof-2ap: sof_streaming=0 got=0 drn c=00005375 s=00000000 z=00001480 bd=0000274426 bp=0000276634 dr=0000045774                                                
+miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_sholpf ph=frm p50=0000050 p95=0000050 p99=0000200 mx=00000238 n=0000005375                                                       
+rtfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1011296
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=1046 b=2 r=604 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1047 b=2 r=579 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1048 b=2 r=577 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1049 b=2 r=685 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1050 b=2 r=578 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1051 b=2 r=561 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1052 b=2 r=565 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1053 b=2 r=564 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1054 b=2 r=560 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1055 b=2 r=555 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1056 b=2 r=564 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1057 b=2 r=558 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1058 b=2 r=553 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1059 b=2 r=564 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1060 b=2 r=568 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1061 b=2 r=556 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1062 b=2 r=570 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1063 b=2 r=555 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1064 b=2 r=564 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1065 b=2 r=584 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1066 b=2 r=586 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1067 b=2 r=587 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1068 b=2 r=588 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1069 b=2 r=576 rows=0 rc=0 c666=0 b666=0 r666=0 blit=72 tier=0 a666=1 t=Pico_Link
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+rb: n=1070 b=2 r=737 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1071 b=2 r=637 rows=0 rc=0 c666=0 b666=0 r666=0 blit=11 tier=0 a666=1 t=Pico_Link
+frame 5401: render=637us blit=11us total=935us
+rb: n=1072 b=2 r=670 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1073 b=2 r=644 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1074 b=2 r=657 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1075 b=2 r=655 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1076 b=2 r=654 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1077 b=2 r=657 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1078 b=2 r=647 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1079 b=2 r=663 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1080 b=2 r=660 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1081 b=2 r=652 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1082 b=2 r=656 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1083 b=2 r=646 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1084 b=2 r=651 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1085 b=2 r=653 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1086 b=2 r=650 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1087 b=2 r=637 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1088 b=2 r=643 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1089 b=2 r=647 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1090 b=2 r=640 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1091 b=2 r=655 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1092 b=2 r=641 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1093 b=2 r=636 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1094 b=2 r=633 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1095 b=2 r=649 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1096 b=2 r=625 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1097 b=2 r=643 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1098 b=2 r=639 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=1099 b=2 r=631 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1100 b=2 r=627 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1101 b=2 r=602 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1102 b=2 r=620 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1103 b=2 r=617 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1104 b=2 r=577 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1105 b=2 r=610 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1106 b=2 r=573 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1107 b=2 r=576 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+ctr s=0000000090 u=0000091875 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+rb: n=1108 b=2 r=573 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=45774 repatr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ort_dt_us=1009099
+usb-pump-race: pump_ticks_run=91592 pump_ticks_skipped=233 sof_isr=91622
+usb-sof-2ap: sof_streaming=0 got=0 drn c=00005438 s=00000000 z=00001480 bd=0000282570 bp=0000284778 dr=0000045774                                                
+miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_sholpf ph=shr p50=0000050 p95=0000050 p99=0002000 mx=00001354 n=0000005437                                                       
+rtfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009099
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 f
+@@ NAV UP
+lush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=1109 b=2 r=602 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1110 b=2 r=591 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1111 b=2 r=576 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1112 b=2 r=693 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1113 b=2 r=558 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+debug-remote: NAV UP -> injected
+rb: n=1114 b=2 r=6741 rows=68 rc=1 c666=11030 b666=12439 r666=68 blit=12479 tier=0 a666=1 t=Pico_Link
+frame 5461: render=0us blit=0us total=0us
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+rb: n=1115 b=2 r=6838 rows=68 rc=1 c666=10821 b666=11688 r666=68 blit=11745 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+ctr s=0000000091 u=0000092890 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+usb-pump: packets=0 log_drops=45774 report_dt_us=1015758
+usb-pump-race: pump_ticks_run=92603 pump_ticks_skipped=238 sof_isr=926atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+38
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sdrn c=00005501 s=00000000 z=00001480 bd=0000285876 bp=0000287995 dr=0000045774                                                
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitlpf ph=log p50=0000050 p95=0000100 p99=0000200 mx=00000290 n=0000005500                                                       
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1015758
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 5521: render=0us blit=0us total=0us
+
+@@ NAV BACK
+debug-remote: NAV BACK -> injected
+rb: n=1116 b=2 r=19683 rows=240 rc=1 c666=21896 b666=26130 r666=240 blit=26173 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+ctr s=0000000092 u=0000093898 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+usb-pump: packets=0 log_drops=45774 report_dt_us=1007556
+usb-pump-race: pump_ticks_run=93609 pump_ticks_skipped=240 sof_isr=936atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+46
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sdrn c=00005562 s=00000000 z=00001480 bd=0000288514 bp=0000290633 dr=0000045774                                                
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitlpf ph=wdt p50=0000050 p95=0000050 p99=0000200 mx=00000258 n=0000005561                                                       
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1007556
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+
+@@ NAV Y
+debug-remote: NAV Y -> injected
+rb: n=1117 b=2 r=11625 rows=240 rc=1 c666=25201 b666=29690 r666=240 blit=29734 tier=0 a666=1 t=Pico_Link
+frame 5581: render=0us blit=0us total=0us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+
+@@ NAV DOWN
+debug-remote: NAV DOWN -> injected
+rb: n=1118 b=2 r=642 rows=0 rc=0 c666=0 b666=0 r666=0 blit=34 tier=0 a666=1 t=Pico_Link
+ctr s=0000000093 u=0000094901 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+usb-pump: packets=0 log_drops=45774 report_dt_us=1003029
+usb-pump-race: pump_ticks_run=94610 pump_ticks_skipped=242 sof_isr=946atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+49
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sdrn c=00005623 s=00000000 z=00001480 bd=0000291274 bp=0000293393 dr=0000045774                                                
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitlpf ph=tel p50=0000050 p95=0000050 p99=0000050 mx=00000060 n=0000005623                                                       
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1003029
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=1119 b=2 r=615 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+frame 5641: render=615us blit=16us total=818us
+rb: n=1120 b=2 r=644 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1121 b=2 r=649 rows=0 rc=0 c666=0 b666=0 r666=0 blit=28 tier=0 a666=1 t=Pico_Link
+rb: n=1122 b=2 r=664 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1123 b=2 r=658 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1124 b=2 r=655 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1125 b=2 r=657 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1126 b=2 r=666 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1127 b=2 r=650 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1128 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1129 b=2 r=655 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1130 b=2 r=653 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1131 b=2 r=645 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1132 b=2 r=643 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1133 b=2 r=639 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1134 b=2 r=657 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1135 b=2 r=647 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1136 b=2 r=644 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1137 b=2 r=645 rows=0 rc=0 c666=0 b666=0 r666=0 blit=13 tier=0 a666=1 t=Pico_Link
+rb: n=1138 b=2 r=646 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1139 b=2 r=636 rows=0 rc=0 c666=0 b666=0 r666=0 blit=10 tier=0 a666=1 t=Pico_Link
+rb: n=1140 b=2 r=642 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1141 b=2 r=634 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+rb: n=1142 b=2 r=645 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1143 b=2 r=629 rows=0 rc=0 c666=0 b666=0 r666=0 blit=12 tier=0 a666=1 t=Pico_Link
+
+@@ NAV BACK
+debug-remote: NAV BACK -> injected
+rb: n=1144 b=2 r=19692 rows=240 rc=1 c666=22143 b666=26288 r666=240 blit=26332 tier=0 a666=1 t=Pico_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+ctr s=0000000094 u=0000095909 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+usb-pump: packets=0 log_drops=45774 report_dt_us=1008006
+usb-pump-race: pump_ticks_run=95617 pump_ticks_skipped=243 sof_isr=956atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+57
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sdrn c=00005684 s=00000000 z=00001480 bd=0000296142 bp=0000298261 dr=0000045774                                                
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitlpf ph=eqm p50=0000050 p95=0000050 p99=0000050 mx=00000250 n=0000011368                                                       
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008006
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+frame 5701: render=0us blit=0us total=0us
+
+@@ RBLOG 0
+rb: n=1145 b=2 r=824 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1146 b=2 r=784 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1147 b=2 r=754 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1148 b=2 r=754 rows=0 rc=0 c666=0 b666=0 r666=0ctr s=0000000096 u=0000097928 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+ blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1149 b=2 r=746 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb:atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+ n=1150 b=2 r=747 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1151 b=2 r=740 rows=0 rc=0 c666=0 b6drn c=00005810 s=00000000 z=00001556 bd=0000298902 bp=0000307083 dr=0000049159                                                
+66=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1152 b=2 r=764 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Piclpf ph=tot p50=0020000 p95=0020000 p99=0050000 mx=00055717 n=0000005809                                                       
+o_Link
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+rb: n=1153 b=2 r=733 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1154 b=2 r=751 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1155 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1156 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1157 b=2 r=709 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1158 b=2 r=708 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1159 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1160 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1161 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1162 b=2 r=707 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-pump: packets=0 log_drops=45774 report_dt_us=1009933
+usb-pump-race: pump_ticks_run=96625 pump_ticks_skipped=245 sof_isr=96667
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_short_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitrate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1009933
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_connectable=1 scan_discoverable=0 scan_mode_changes=1 rejected_inbound=0
+wdt: USB_TIMER max_stale_ms=0 deadline_ms=100 enabled=1
+wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
+wdt: BTSTACK max_stale_ms=97 deadline_ms=1000 enabled=1
+wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
+wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
+rb: n=1163 b=2 r=762 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1164 b=2 r=949 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+rb: n=1165 b=2 r=719 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1166 b=2 r=714 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1167 b=2 r=715 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1168 b=2 r=718 rows=0 rc=0 c666=0 b666=0 r666=0 blit=14 tier=0 a666=1 t=Pico_Link
+rb: n=1169 b=2 r=716 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1170 b=2 r=720 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1171 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1172 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1173 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1174 b=2 r=773 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1175 b=2 r=778 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1176 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=35 tier=0 a666=1 t=Pico_Link
+frame 5761: render=783us blit=35us total=1120us
+rb: n=1177 b=2 r=790 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1178 b=2 r=787 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1179 b=2 r=796 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1180 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1181 b=2 r=797 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1182 b=2 r=897 rows=0 rc=0 c666=0 b666=0 r666=0 blit=21 tier=0 a666=1 t=Pico_Link
+rb: n=1183 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1184 b=2 r=803 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1185 b=2 r=793 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1186 b=2 r=911 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1187 b=2 r=791 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1188 b=2 r=795 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1189 b=2 r=884 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1190 b=2 r=789 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1191 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1192 b=2 r=786 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1193 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1194 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=16 tier=0 a666=1 t=Pico_Link
+rb: n=1195 b=2 r=760 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1196 b=2 r=792 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1197 b=2 r=788 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1198 b=2 r=780 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1199 b=2 r=767 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1200 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1201 b=2 r=776 rows=0 rc=0 c666=0 b666=0 r666=0 blit=15 tier=0 a666=1 t=Pico_Link
+rb: n=1202 b=2 r=782 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1203 b=2 r=893 rows=0 rc=0 c666=0 b666=0 r666=0 blit=20 tier=0 a666=1 t=Pico_Link
+rb: n=1204 b=2 r=783 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1205 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1206 b=2 r=779 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1207 b=2 r=770 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1208 b=2 r=905 rows=0 rc=0 c666=0 b666=0 r666=0 blit=19 tier=0 a666=1 t=Pico_Link
+rb: n=1209 b=2 r=757 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+rb: n=1210 b=2 r=744 rows=0 rc=0 c666=0 b666=0 r666=0 blit=17 tier=0 a666=1 t=Pico_Link
+rb: n=1211 b=2 r=754 rows=0 rc=0 c666=0 b666=0 r666=0 blit=18 tier=0 a666=1 t=Pico_Link
+usb-pump-logring: backlog_hwm=8192
+frame 5821: render=792us blit=34us total=1134us
+usb-audio: idle (alt 0 / not streaming), total=0 bytes
+ctr s=0000000097 u=0000098937 t=0000000000 e=0000000000 p=0000000000 d=0000000000 c=0000000000 o=0000000000                   
+usb-pump: packets=0 log_drops=50261 report_dt_us=1008852
+usb-pump-race: pump_ticks_run=98641 pump_ticks_skipped=247 sof_isr=986atr pc0=1000394d b0=00001869 pc1=1000ef47 b1=00000342 pc2=1000e6bd b2=00000100                                                
+85
+usb-sof-2ap: sof_streaming=0 got=0 miss_avail=0 miss_unavail=0 hw_unavail=0 sof_pkts=0
+usb-audio-okx: rx_bytes_total=0 rx_sdrn c=00005873 s=00000000 z=00001566 bd=0000307188 bp=0000309307 dr=0000050261                                                
+hort_packets=0
+usb-pump-loss: fifo_shortfall_bytes=0 usb_lost_bytes=0
+usb-pump-logring: backlog_hwm=8192
+a2dp: codec=none bitlpf ph=in p50=0000050 p95=0000050 p99=0000050 mx=00000110 n=0000005873                                                        
+rate=0 fill=0/5760 ovr_frames=0 und=0 report_dt_us=1008852
+a2dp: enc_max_us=0 pkt_sent=0 pkt_fail=0 misaligned=0
+a2dp: cancels_requested=0 cancels_late_success=0 events_suppressed=0 attempt_epoch=0 cancel_teardown_timeouts=0
+a2dp: cancel_done_released=0 cancel_done_prefail=0 cancels_stale=0 remote_sessions=0
+a2dp: enc_mean_us=0 enc_win_max_us=0 enc_count=0
+a2dp: dsp_mean_us=0 dsp_win_max_us=0 dsp_clip=0
+a2dp: tick_count=0 worst_tick_interval_us=0 enc_frames_total=0
+a2dp: frames_per_packet=0 credit_clamped_samples=0 credit_clamp_events=0 flush_frames=0 resync_drops=0 resync_events=0 fill_ema=0 fill_min=4294967295
+a2dp: servo_ppm=0 servo_learned_ppm=0 host_ppm=6
+a2dp: abr_adaptive=0 quality_requested=0 quality_applied=0 abr_steps_down=0 abr_steps_up=0 abr_rail_hits=0 abr_apply_fail=0 abr_q_ema=0.00 live_kbps=0 abr_floor_rung=4 abr_floor_hits=0
+a2dp: stop_credit=0 stop_queue_full=0 stop_ring_empty=0 stop_dwell=0 fill_short_read=0 fb_rail_ticks=0 starved_us=0
+a2dp: uart_tx_blocks=24 uart_rx_blocks=75 uart_tx_bytes=627 uart_rx_bytes=522 ldac_cap_kbps=990
+a2dp: quiesce_timeouts=0 flash_lockout_timeout_count=0 flash_lockout_active_count=0
+a2dp: payloads_sealed=0 tx_depth_max=0 grants=0 spurious_grants=0 dwell_max_us=0
+a2dp: level_push_count=0 level_push_skip_empty=0 level_push_skip_interval=0
+a2dp: stall_episodes=0 max_grant_gap_us=0 stall_gap_over_20ms=0 stall_gap_over_50ms=0 stall_gap_over_100ms=0 fill_ema_peak_bytes=0 max_trim_frames=0
+a2dp: path grant_age_ms=-1 buf_reserved=0 acl=0 acl_can_send=0 send_req=0 tx=0 bt_rx=25 blocked_ms=0 sup_ms=20000
+a2dp: trim_hold_ms=0 trim_hard_band_ms=15 sink_delay_100us=none
+bt: scan_con

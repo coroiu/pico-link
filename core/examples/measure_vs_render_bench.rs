@@ -41,7 +41,7 @@ use embedded_graphics::prelude::Size;
 
 use pico_link_core::app::{App, ConnectedCodec, Event, PairedDevice};
 use pico_link_core::render::hero::{BitrateStatus, CodecStatus, HeroStatusView, OutLevelDisplay};
-use pico_link_core::render::{compute_chrome, FrameBuffer565, RenderCtx, Widget};
+use pico_link_core::render::{compute_chrome, Canvas, FrameBuffer565, RenderCtx, Widget};
 use pico_link_core::platform::Instant;
 
 const ITERS: u32 = 20_000;
@@ -58,8 +58,8 @@ fn home_connected_with_out_level() -> App {
     let addr = [7u8; 6];
     let seq_for_test_1008 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1008 });
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: 0 }));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1);
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app
@@ -109,7 +109,7 @@ fn main() {
     // timed section -- untimed, discarded.
     for _ in 0..200 {
         black_box(view.measure(black_box(content_area.size), &ctx));
-        view.render(content_area, &ctx, &mut fb).expect("core DrawTarget is Infallible");
+        Canvas::flat(&mut fb, |c| view.render(content_area, &ctx, c)).expect("core DrawTarget is Infallible");
     }
 
     // --- 1. HeroStatusView in isolation: measure vs render. ---
@@ -117,7 +117,7 @@ fn main() {
         black_box(view.measure(black_box(content_area.size), &ctx));
     });
     let render_elapsed = time_iters(ITERS, || {
-        view.render(content_area, &ctx, &mut fb).expect("core DrawTarget is Infallible");
+        Canvas::flat(&mut fb, |c| view.render(content_area, &ctx, c)).expect("core DrawTarget is Infallible");
     });
 
     // --- 2. Whole-frame App::render() for the same scenario, for scale. ---

@@ -27,7 +27,12 @@
 
 #define ENABLE_CLASSIC
 #define ENABLE_LOG_ERROR
+// -DPL_BTSTACK_QUIET=1 silences log_info only. Off globally by default;
+// CMakeLists.txt sets it for hfp_ag.c alone on the custom board, whose
+// log_info floods the CDC log ring (pico-link-1q4u.12).
+#if !defined(PL_BTSTACK_QUIET) || !PL_BTSTACK_QUIET
 #define ENABLE_LOG_INFO
+#endif
 // hci_dump_embedded_stdout.c (linked unconditionally by pico_btstack_base)
 // hard-errors at compile time without this.
 #define ENABLE_PRINTF_HEXDUMP
@@ -81,7 +86,7 @@
 // negotiation ahead of L3 adding the LDAC row. Bump it now, not when L3
 // lands, so this bead can be built and reasoned about against its real
 // target shape.
-#define MAX_NR_AVDTP_STREAM_ENDPOINTS 2
+#define MAX_NR_AVDTP_STREAM_ENDPOINTS 4
 #define MAX_NR_AVDTP_CONNECTIONS 1
 // pico-link-4v2.3 (T3), root-caused on hardware: raised from 1 -- one
 // `avrcp_connect()` to a SINGLE peer allocates TWO avrcp_connection_t
@@ -98,13 +103,16 @@
 #define MAX_NR_AVRCP_CONNECTIONS 2
 
 // SDP: four service records at boot (A2DP Source, AVRCP Target, AVRCP
-// Controller, Device ID -- matching a2dp_source_demo.c's
-// a2dp_source_and_avrcp_services_init()), plus enough query buffer space
+// Controller, Device ID; the custom board adds HFP AG below), plus enough query buffer space
 // for one on-demand SDP client query issued against the sink we're
 // connecting to (a2dp_source_establish_stream drives this internally to
 // discover the sink's AVDTP PSM).
 #define ENABLE_SDP
 #define SDP_CLIENT_MAX_ATTRIBUTE_VALUE_SIZE 512
+// One per pl_sdp_register() call (sdp_register.h). Without HAVE_MALLOC an
+// undefined pool is size 0 and every registration fails (pico-link-86r3).
+// Adding a record means raising this.
+#define MAX_NR_SERVICE_RECORD_ITEMS 4
 
 // Flow control + buffer limits to avoid overrunning the cyw43 shared SPI
 // bus. M2's floor of 3 was sized for inquiry-only traffic; sustained A2DP
@@ -138,5 +146,28 @@
 // touch scan state at all; bt.c owns it explicitly, including the initial
 // connectable=1 at pl_bt_init (before any service registration runs).
 #define ENABLE_EXPLICIT_CONNECTABLE_MODE_CONTROL
+
+// Bead pico-link-6cd0.7: HFP AG service-level connection for headphone
+// battery, custom board only (hfp_batt.c). Pimoroni/CYW43 is untouched.
+#include "pico.h"
+#if defined(PICO_LINK_HW) || defined(PL_CYW43_VOICE)
+#undef MAX_NR_L2CAP_CHANNELS
+#define MAX_NR_L2CAP_CHANNELS 8
+#undef MAX_NR_L2CAP_SERVICES
+#define MAX_NR_L2CAP_SERVICES 5 // + RFCOMM
+#undef MAX_NR_SERVICE_RECORD_ITEMS
+#define MAX_NR_SERVICE_RECORD_ITEMS 5 // + HFP AG
+#define MAX_NR_RFCOMM_MULTIPLEXERS 1
+#define MAX_NR_RFCOMM_SERVICES 1
+#define MAX_NR_RFCOMM_CHANNELS 1
+#define MAX_NR_HFP_CONNECTIONS 1
+#define ENABLE_HFP_AT_MESSAGES // hfp_batt.c needs the raw line to validate Apple battery events
+// HD voice (hfp_audio.c): SCO over HCI with mSBC. The SCO link is a second
+// hci_connection_t; bt.c's inbound filter keeps it to one ACL.
+#define ENABLE_SCO_OVER_HCI
+#define ENABLE_HFP_WIDE_BAND_SPEECH
+#undef MAX_NR_HCI_CONNECTIONS
+#define MAX_NR_HCI_CONNECTIONS 2
+#endif
 
 #endif // BTSTACK_CONFIG_H

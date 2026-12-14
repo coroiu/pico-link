@@ -11,6 +11,11 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - "tools/make-firmware-manifest.py"
+      - "tools/make-license-bundle.py"
+      - "licenses/**"
+      - "LICENSE.md"
+      - "NOTICE"
       - ".github/workflows/firmware.yml"
   pull_request:
     paths:
@@ -20,6 +25,11 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - "tools/make-firmware-manifest.py"
+      - "tools/make-license-bundle.py"
+      - "licenses/**"
+      - "LICENSE.md"
+      - "NOTICE"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
     inputs:
@@ -38,6 +48,8 @@ env:
   ARM_TOOLCHAIN_VERSION: "15.2.rel1"
   ARM_TOOLCHAIN_TRIPLE: "arm-none-eabi"
   CBINDGEN_VERSION: "0.29.4"
+  # espressif/idf:v5.4, multi-arch index digest. build.sh checks the commit.
+  ESP_IDF_IMAGE: espressif/idf@sha256:f1e9f69dc052b9afc7801ca884e0ef40c17e014bb05ce73d9c09d29290bd17fb
 
 concurrency:
   group: firmware-${{ github.ref }}
@@ -45,7 +57,11 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: pico-sdk 2.1.1 builds pioasm with the host
+    # compiler, and it lacks an #include <cstdint> that ubuntu-26.04's GCC 15
+    # requires. The firmware itself uses the Arm toolchain pinned above. When
+    # changing this image, change it in the two host-binary cache keys below too.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -53,20 +69,34 @@ jobs:
           - name: release
             debug_remote: "OFF"
             uf2_name: pico_link.uf2
+            board_args: ""
           - name: debug
             debug_remote: "ON"
             uf2_name: pico_link-debug.uf2
+            board_args: ""
+          # The custom board (github.com/coroiu/pico-link-hw). A release build.
+          # No baud/bitrate flags on purpose: the source defaults are the
+          # shipping pair (PL_ESP32_HCI_BAUD 3000000 in bt_transport_esp32.h,
+          # PL_BT_LDAC_MAX_KBPS 990 in board.h), matching the ESP32's 3 Mbaud
+          # controller image.
+          - name: pico-link-hw
+            debug_remote: "OFF"
+            uf2_name: pico_link-hw.uf2
+            board_args: "-DPICO_BOARD=pico_link_hw"
     steps:
       - uses: actions/checkout@v4
 
       - name: Determine firmware version string
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version }}" ]]; then
-            V="${{ inputs.version }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
+            V="$INPUT_VERSION"
           elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            V="${{ github.ref_name }}"
+            V="$REF_NAME"
           else
             V="dev"
           fi
@@ -78,14 +108,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          key: ui-ffi-thumbv8m
+          key: ui-ffi-thumbv8m-ubuntu-24.04
 
       - name: Cache cbindgen
         id: cache-cbindgen
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cbindgen
-          key: cbindgen-${{ env.CBINDGEN_VERSION }}-${{ runner.os }}
+          key: cbindgen-${{ env.CBINDGEN_VERSION }}-ubuntu-24.04
 
       - name: Install cbindgen
         if: steps.cache-cbindgen.outputs.cache-hit != 'true'
@@ -148,6 +178,7 @@ jobs:
       - name: Configure (${{ matrix.name }})
         env:
           PICO_SDK_PATH: /home/runner/.pico-sdk/sdk/${{ env.PICO_SDK_VERSION }}
+          FW_VERSION: ${{ steps.version.outputs.version }}
         run: |
           cmake -S firmware -B firmware/build-${{ matrix.name }} \
             -DCMAKE_BUILD_TYPE=Release \
@@ -155,7 +186,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-g++ \
             -DCMAKE_ASM_COMPILER=/opt/arm-gnu-toolchain/bin/arm-none-eabi-gcc \
             -DPL_DEBUG_REMOTE=${{ matrix.debug_remote }} \
-            -DPL_FW_VERSION_STRING=${{ steps.version.outputs.version }}
+            -DPL_FW_VERSION_STRING="$FW_VERSION" ${{ matrix.board_args }}
 
       - name: Build (${{ matrix.name }})
         env:
@@ -174,35 +205,124 @@ jobs:
           path: dist/${{ matrix.uf2_name }}
           if-no-files-found: error
 
-  release:
+      # One bundle covers every board; one matrix leg makes it (PRs too).
+      - name: Third-party licence bundle
+        if: matrix.name == 'release'
+        env:
+          PICO_SDK_PATH: /home/runner/.pico-sdk/sdk/${{ env.PICO_SDK_VERSION }}
+        run: python3 tools/make-license-bundle.py dist/pico-link-licenses.txt
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'release'
+        with:
+          name: pico-link-licenses.txt
+          path: dist/pico-link-licenses.txt
+          if-no-files-found: error
+
+  # ESP32 HCI controller image for the custom board. Optional to the release:
+  # nothing here can fail or block the RP2350 firmware being published.
+  esp32:
     needs: build
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pico-link-licenses.txt
+          path: bundle
+
+      - name: Build twice and compare
+        run: |
+          build() {
+            docker run --rm -v "$PWD:/repo:ro" -v "$PWD/$2:/out" "$ESP_IDF_IMAGE" \
+              /repo/firmware/esp32-controller/build.sh "$1" /out
+          }
+          build /tmp/a/controller esp32-out
+          build /tmp/elsewhere/b/controller esp32-again
+          for f in esp32-bootloader.bin esp32-partition-table.bin esp32-controller.bin esp32-sdkconfig; do
+            cmp "esp32-out/$f" "esp32-again/$f"
+          done
+          cat esp32-out/esp32-SHA256SUMS
+
+      - name: Licence bundle with the ESP32 section
+        run: |
+          mkdir licences
+          cp bundle/pico-link-licenses.txt licences/licenses-with-esp32.txt
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/licences:/licences" "$ESP_IDF_IMAGE" \
+            python3 /repo/tools/make-license-bundle.py --append-esp32 /licences/licenses-with-esp32.txt
+          sudo cp licences/licenses-with-esp32.txt esp32-out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-controller
+          path: esp32-out/
+          if-no-files-found: error
+
+  release:
+    needs: [build, esp32]
+    # Only `build` gates: a failed `esp32` job must not stop the release.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Determine release tag
         id: tag
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            TAG="$REF_NAME"
           else
-            echo "tag=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            TAG="$INPUT_VERSION"
           fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must be vX.Y.Z (a -suffix marks a prerelease), got: '$TAG'"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
+          pattern: pico*
           path: dist
           merge-multiple: true
+
+      - name: Firmware manifest
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: python3 tools/make-firmware-manifest.py --release "$TAG" dist
+
+      - name: Fetch ESP32 controller
+        id: esp32
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: esp32-controller
+          path: dist-esp32
+
+      - name: Add ESP32 controller (approved images only)
+        if: steps.esp32.outcome == 'success'
+        continue-on-error: true
+        run: python3 tools/make-firmware-manifest.py --add-esp32 dist-esp32 dist
 
       - name: Checksums
         working-directory: dist
         run: |
           ls -la
-          sha256sum pico_link.uf2 pico_link-debug.uf2 > SHA256SUMS
+          shopt -s nullglob
+          sha256sum pico_link.uf2 pico_link-hw.uf2 pico_link-debug.uf2 pico-link-licenses.txt esp32-* > SHA256SUMS
 
       - name: Release notes
         id: notes
@@ -210,10 +330,15 @@ jobs:
           {
             echo "Firmware version: \`${{ steps.tag.outputs.tag }}\`"
             echo
-            echo "- \`pico_link.uf2\` - release build (PL_DEBUG_REMOTE off)"
-            echo "- \`pico_link-debug.uf2\` - debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
+            echo "- \`pico_link.uf2\` - Pimoroni Pico Plus 2 W, release build (PL_DEBUG_REMOTE off)"
+            echo "- \`pico_link-hw.uf2\` - Pico Link board (pico-link-hw), release build. Expects the ESP32 to run the 3 Mbaud HCI controller; this file does not update the ESP32."
+            echo "- \`pico_link-debug.uf2\` - Pimoroni debug build (PL_DEBUG_REMOTE on, adds CDC NavIntent injection for unattended hardware testing)"
+            echo "- \`firmware-manifest.json\` - read by the web installer"
             echo
-            echo "LDAC encoding uses Sony's \`libldac\` (Apache License 2.0); see \`firmware/vendor/libldac/NOTICE\`."
+            echo "- \`pico-link-licenses.txt\` - licences and notices for these binaries (includes Sony's \`libldac\` NOTICE)"
+            if [[ -f dist/esp32-controller.bin ]]; then
+              echo "- \`esp32-*\` - ESP32 Bluetooth controller for the Pico Link board (bootloader 0x1000, partition table 0x8000, app 0x10000)"
+            fi
           } > /tmp/release-notes.md
 
       - uses: softprops/action-gh-release@v2
@@ -225,5 +350,25 @@ jobs:
           prerelease: ${{ contains(steps.tag.outputs.tag, '-') }}
           files: |
             dist/pico_link.uf2
+            dist/pico_link-hw.uf2
             dist/pico_link-debug.uf2
+            dist/firmware-manifest.json
+            dist/pico-link-licenses.txt
             dist/SHA256SUMS
+            dist/esp32-*
+
+  # The web installer serves the release from its own origin, so the site must
+  # be redeployed. A release made with GITHUB_TOKEN fires no `release` event,
+  # but workflow_dispatch is exempt from that rule.
+  redeploy-web:
+    needs: release
+    # Explicit status check: the implicit success() would also look at `esp32`.
+    if: ${{ !cancelled() && needs.release.result == 'success' && !contains(needs.release.outputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run web-pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

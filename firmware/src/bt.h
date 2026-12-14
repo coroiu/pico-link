@@ -63,6 +63,15 @@ void pl_bt_drain_events(struct PlUi *ui);
 // than duplicated.
 void pl_bt_push_link_state_connected(void);
 
+// Bead pico-link-pvsy, inputs for a2dp.c's wedge poll. Run-loop context only.
+// False if there is no ACL connection; one that is being disconnected still
+// counts, since a wedged path never finishes that.
+bool pl_bt_acl_probe(bool *buf_reserved, bool *acl_can_send);
+// Cumulative events received from the controller (RX liveness).
+uint32_t pl_bt_rx_events(void);
+// Link supervision timeout in effect, 0.625 ms units; 0 = disabled.
+uint16_t pl_bt_supervision_slots(void);
+
 // Pushes Event::LinkStateChanged{state: Idle} -- the disconnected
 // counterpart of pl_bt_push_link_state_connected above. Bead
 // pico-link-4vb.5: before this, nothing in firmware told core when a
@@ -113,7 +122,7 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
 // drain time -- see PlCodecChangedPayload's doc comment in
 // pico_link_ui.h. Call only from the signaling codec-configuration
 // handler (a2dp.c), never from the media timer path.
-void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps);
+void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz);
 
 // Pushes Event::VolumeChanged{level, muted, source} (bead pico-link-4v2.5,
 // VT5, design section 7). `level` is volume.c's canonical 0..127 AVRCP-
@@ -122,6 +131,9 @@ void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t nam
 // section 7 excludes it). Call only from volume.c's apply_and_propagate,
 // and only when `emit` is true.
 void pl_bt_push_volume_changed(uint8_t level, bool muted, uint8_t source);
+
+// Bead pico-link-6cd0.7: headphone battery 0..100, or 0xFF = unknown.
+void pl_bt_push_battery_changed(uint8_t percent);
 
 // pl_bt_push_levels_changed used to live here (bead pico-link-du0). Deleted
 // by pico-link-nli.5 (G4) -- see a2dp.c's pl_a2dp_poll_levels and
@@ -174,7 +186,7 @@ void pl_bt_get_connect_target_name(const uint8_t addr[6], uint8_t out_name[32], 
 // meaning Off -- resolved by `core`, never by this module. Safe from IRQ or
 // thread context -- routes through pl_bt_ring_push, same as every other
 // push helper in this header.
-void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id);
+void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id, bool ldac_seen);
 
 // Bead pico-link-4vb.7 (T3), design section 5.1: pushes
 // PlEventTag::PairedDeviceForgotten. Called from persist.c's
@@ -262,7 +274,7 @@ void pl_bt_debug_disconnect(void);
 // wizard screen entirely, so NAV BACK right after a debug CONNECT is a
 // no-op -- see this bead's own hardware-round comment on the board). No
 // address needed: mirrors the real PL_COMMAND_TAG_CANCEL_CONNECT handler's
-// own addr (ignored by pl_a2dp_cancel_connect -- see its doc comment), and
+// own addr (unused -- the target is identified by seq), and
 // pl_bt_debug_disconnect's "there is only ever one" convention. Same
 // context discipline as pl_bt_debug_connect/pl_bt_debug_disconnect above.
 // Compiled only when PL_DEBUG_REMOTE is set; entirely absent from a
@@ -275,11 +287,11 @@ void pl_bt_debug_cancel_connect(void);
 // (see pl_bt_debug_connect above) was allocated, so H4 (a stale cancel
 // against an already-live session, S5's late-success race) can be driven
 // headlessly: `--cancel-connect --seq N` targets a specific debug session's
-// `session_seq` via `pl_a2dp_cancel_connect`'s Match 3, instead of `PL_SEQ_
+// `session_seq` via `pl_a2dp_cancel_connect`'s Match 2, instead of `PL_SEQ_
 // ANY` (which deliberately never matches a live session -- see that
 // function's doc comment). `pl_bt_debug_cancel_connect()` above (no seq,
 // PL_SEQ_ANY) is unchanged and still the right tool for "cancel whatever is
-// HELD/IN_FLIGHT" with no live session in play. Same context discipline as
+// IN_FLIGHT" with no live session in play. Same context discipline as
 // every other debug entry point in this block. Compiled only when
 // PL_DEBUG_REMOTE is set; entirely absent from a shipping build.
 void pl_bt_debug_cancel_connect_seq(uint16_t seq);
@@ -310,6 +322,10 @@ bool pl_bt_enqueue_persist_write(void);
 // See pl_bt_enqueue_persist_write's doc comment above for the return-value
 // contract (pico-link-j5su).
 bool pl_bt_enqueue_device_settings_write(void);
+
+// Bead pico-link-vu67.7: same idiom, for persist.c's ImportDevice drain
+// (pl_persist_execute_pending_import_write).
+bool pl_bt_enqueue_import_device_write(void);
 
 // Bead pico-link-ryw.6: same idiom as pl_bt_enqueue_persist_write above,
 // for persist.c's PL:P preset-save write -- see persist.h's doc comment on
@@ -358,6 +374,14 @@ bool pl_bt_enqueue_cushion_policy_write(void);
 // See pl_bt_enqueue_persist_write's doc comment above for the return-value
 // contract (pico-link-j5su).
 bool pl_bt_enqueue_abr_floor_write(void);
+
+// Bead pico-link-24wp.23: same idiom, for persist.c's PL:S:4 NOW PLAYING
+// settings write (see persist.h's pl_persist_request_np_settings).
+bool pl_bt_enqueue_np_settings_write(void);
+// Bead pico-link-3eic: the same for the screen-brightness write.
+bool pl_bt_enqueue_brightness_write(void);
+// Bead pico-link-0o7o: the same for the audio-warnings write.
+bool pl_bt_enqueue_audio_warnings_write(void);
 
 // Bead pico-link-oevr: current page-scan state and transition count, for
 // a2dp.c's periodic debug report (pl_a2dp_report) to print -- so a

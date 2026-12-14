@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Button } from "../../components/ui/button";
-import type { Band, CrossfeedLevel, Preamp, Preset } from "../../proto/library";
+import type { Band, CrossfeedLevel, MicBoost, Preamp, Preset } from "../../proto/library";
 import { MAX_BANDS } from "../../proto/library";
 import { decodeParseApoResult } from "../../proto/ops";
 import type { OpOutcome, SaveOutcome } from "../../session/library";
@@ -24,6 +24,16 @@ const XFEED_OPTIONS: { level: CrossfeedLevel; label: string }[] = [
   { level: "weak", label: "Light" },
   { level: "medium", label: "Medium" },
   { level: "strong", label: "Strong" },
+];
+
+const MIC_BOOST_OPTIONS: { step: MicBoost; label: string }[] = [
+  { step: 0, label: "Off" },
+  { step: 1, label: "+3" },
+  { step: 2, label: "+6" },
+  { step: 3, label: "+9" },
+  { step: 4, label: "+12" },
+  { step: 5, label: "+15" },
+  { step: 6, label: "+18" },
 ];
 
 const DEFAULT_BANDS: Band[] = [
@@ -72,6 +82,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   React.useEffect(() => library.store.subscribe(() => setLibraryState(library.store.getSnapshot())), [library]);
 
   const opsOk = library.opsAvailable();
+  const micBoostOk = library.micBoostAvailable();
   const snapshot = libraryState.snapshot;
   const effects = snapshot?.effects ?? [];
   const devices = snapshot?.devices ?? [];
@@ -94,14 +105,30 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [pasteText, setPasteText] = React.useState("");
 
-  // Auto-select the first effect once the library loads, if nothing is open.
-  // Depends on `effects[0]?.id`/`effects.length`, not `effects` itself --
-  // `effects` is a fresh array on every snapshot even when its first id is
-  // unchanged, which was tripping exhaustive-deps for no behavioural reason.
-  const firstEffectId = effects[0]?.id;
+  const connectedDevice = devices.find((d) => d.addr === connectedAddr) ?? devices.find((d) => d.connected) ?? null;
+  // A delete does not refresh the library, so the snapshot may still list it.
+  const [deletedId, setDeletedId] = React.useState<number | null>(null);
+  const selectable = effects.filter((e) => e.id !== deletedId);
+  // The connected headphone's effect, unless it is Off or no longer exists.
+  const activeEffectId = selectable.find((e) => e.id === connectedDevice?.presetId)?.id;
+  const firstEffectId = selectable[0]?.id;
+
+  // Auto-select: the active effect, else the first. Until the user touches the
+  // tab the selection is provisional and follows the active effect, which may
+  // arrive after the library. Losing it never moves an existing selection.
+  const touchedRef = React.useRef(false);
+  const markTouched = () => {
+    touchedRef.current = true;
+  };
   React.useEffect(() => {
-    if (selectedId === null && !isNew && firstEffectId !== undefined) setSelectedId(firstEffectId);
-  }, [firstEffectId, selectedId, isNew]);
+    if (isNew || dirty) return;
+    if (selectedId === null) {
+      const target = activeEffectId ?? firstEffectId;
+      if (target !== undefined) setSelectedId(target);
+    } else if (!touchedRef.current && activeEffectId !== undefined && activeEffectId !== selectedId) {
+      setSelectedId(activeEffectId);
+    }
+  }, [activeEffectId, firstEffectId, selectedId, isNew, dirty]);
 
   // Load/refresh the draft when the selection changes, without clobbering in-progress edits.
   React.useEffect(() => {
@@ -137,7 +164,6 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
   // thing that decides whether a send happens while the tab is hidden --
   // this component must never run its own send loop that could bypass that
   // gate (see `LibraryController.previewStart`/`armKeepalive`/`isHidden`).
-  const connectedDevice = devices.find((d) => d.addr === connectedAddr) ?? devices.find((d) => d.connected) ?? null;
   const previewActiveRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -285,7 +311,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   function handleRevert() {
     if (isNew) {
-      setSelectedId(effects[0]?.id ?? null);
+      setSelectedId(null); // auto-select picks again
       setIsNew(false);
       setDraft(null);
       return;
@@ -311,6 +337,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
     const effect = effects.find((e) => e.id === selectedId);
     const outcome = await library.deleteEffect(selectedId, effect?.persistedSeq ?? 0);
     if (outcome.kind === "done") {
+      setDeletedId(selectedId);
       setSelectedId(null);
       setIsNew(false);
       setDraft(null);
@@ -360,7 +387,11 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   async function commitImportedBlob(blob: Uint8Array, overrideName: string | null, replaceId: number | null) {
     const decoded = decodePresetBlob(blob);
-    const preset: Preset = { ...decoded, name: overrideName ?? decoded.name, eqLocked: true };
+    // Replace keeps what an import never carries (core's import::place does
+    // the same for the device's own import path).
+    const replaced = effects.find((e) => e.id === replaceId)?.preset;
+    const kept = replaced ? { crossfeed: replaced.crossfeed, micBoost: replaced.micBoost } : {};
+    const preset: Preset = { ...decoded, ...kept, name: overrideName ?? decoded.name, eqLocked: true };
     const existing = replaceId !== null ? { id: replaceId, baseSeq: effects.find((e) => e.id === replaceId)?.persistedSeq ?? 0 } : undefined;
     const outcome = await library.saveEffect(preset, existing);
     if (outcome.kind === "queued") {
@@ -389,21 +420,21 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   if (!opsOk) {
     return (
-      <div className="mx-auto mt-16 max-w-[520px] text-center text-muted-foreground" data-testid="effects-firmware-gate">
-        <h1 className="mb-2 text-xl text-foreground">Effects need newer firmware</h1>
-        <p>This dongle's firmware doesn't support editing effects from the page yet. Update firmware to edit effects here.</p>
+      <div className="field field-fx mx-auto mt-16 max-w-[520px] text-center" data-testid="effects-firmware-gate">
+        <h1 className="field-section mb-2">Effects need newer firmware</h1>
+        <p className="field-body">This dongle's firmware doesn't support editing effects from the page yet. Update firmware to edit effects here.</p>
       </div>
     );
   }
 
   if (libraryState.phase === "loading" && !snapshot) {
-    return <div className="mx-auto mt-16 text-center text-muted-foreground">Loading effects…</div>;
+    return <div className="field field-fx field-body mx-auto mt-16 text-center">Loading effects…</div>;
   }
 
   if (libraryState.phase === "error" && !snapshot) {
     return (
-      <div className="mx-auto mt-16 max-w-[420px] text-center text-muted-foreground">
-        <p className="mb-3">Couldn't load effects from the dongle.</p>
+      <div className="field field-fx mx-auto mt-16 max-w-[420px] text-center">
+        <p className="field-body mb-3">Couldn't load effects from the dongle.</p>
         <Button variant="outline" onClick={() => void library.refreshLibrary()}>
           Retry
         </Button>
@@ -415,17 +446,22 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
 
   return (
     <div
-      className="relative flex flex-col gap-4 lg:flex-row"
+      className="field field-fx relative flex flex-col gap-4 lg:flex-row"
       onDragOver={(e) => {
         e.preventDefault();
         setDropActive(true);
       }}
       onDragLeave={() => setDropActive(false)}
       onDrop={onDrop}
+      onPointerDownCapture={markTouched}
+      onKeyDownCapture={markTouched}
+      onClickCapture={markTouched}
+      onChangeCapture={markTouched}
+      onDropCapture={markTouched}
       data-testid="effects-tab"
     >
       {dropActive ? (
-        <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center bg-scrim text-lg font-semibold text-foreground">Drop to import as an effect</div>
+        <div className="field-scrim field-fx-drop pointer-events-none fixed inset-0 z-20 flex items-center justify-center text-lg font-semibold">Drop to import as an effect</div>
       ) : null}
 
       <input ref={fileInputRef} type="file" accept=".txt,text/plain" hidden onChange={onFileChosen} data-testid="import-file-input" />
@@ -445,14 +481,14 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
       />
 
       {!hasEditor ? (
-        <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border p-12 text-center text-muted-foreground" data-testid="effects-empty">
+        <div className="field-body field-fx-empty flex flex-1 items-center justify-center p-12 text-center" data-testid="effects-empty">
           No effects yet. New, or drop an AutoEQ file here.
         </div>
       ) : (
         <div className="flex flex-1 flex-col gap-3" data-testid="effects-editor">
           <div className="flex flex-wrap items-center gap-2">
             <input
-              className="min-w-0 flex-1 rounded border border-border bg-transparent px-2 py-1 text-lg font-semibold"
+              className="field-input field-fx-name min-w-0 flex-1 text-lg font-semibold"
               maxLength={32}
               spellCheck={false}
               aria-label="Effect name"
@@ -460,7 +496,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
               onChange={(e) => patchDraft({ name: e.target.value })}
               data-testid="effect-name-input"
             />
-            <span className={`text-xs tabular-nums ${nameCheck?.invalid ? "text-destructive" : "text-muted-foreground"}`} data-testid="effect-name-counter">
+            <span className={`field-fx-count ${nameCheck?.invalid ? "field-c-err" : ""}`} data-testid="effect-name-counter">
               {nameCheck?.reason === "taken" ? "name taken" : nameCheck?.reason === "empty" ? "name required" : `${nameCheck?.byteLength ?? 0} / 16`}
             </span>
             <Button type="button" variant={bypass ? "default" : "outline"} size="sm" aria-pressed={bypass} onClick={() => setBypass((b) => !b)} title="A/B: hear the stream without this effect (key B)">
@@ -469,7 +505,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
             <Button type="button" variant="outline" size="sm" onClick={handleDuplicate}>
               Duplicate
             </Button>
-            <Button type="button" variant="outline" size="sm" className="text-destructive" disabled={isNew} onClick={handleDeleteClick}>
+            <Button type="button" variant="outline" size="sm" className="pl-btn--danger" disabled={isNew} onClick={handleDeleteClick}>
               Delete
             </Button>
             <Button type="button" variant="outline" size="sm" disabled={!dirty} onClick={handleRevert}>
@@ -480,9 +516,9 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
             </Button>
           </div>
 
-          <div className="min-h-[1.4em] text-sm text-muted-foreground" data-testid="effect-status">
+          <div className="field-fx-status min-h-[1.4em] text-sm" data-testid="effect-status">
             {error ? (
-              <span className="text-destructive">
+              <span className="field-error">
                 {error}
                 {errorKind === "conflict" ? (
                   <Button variant="outline" size="sm" className="ml-2" onClick={() => void handleReload()} data-testid="reload-button">
@@ -491,7 +527,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
                 ) : null}
               </span>
             ) : saveMsg ? (
-              <span className="text-success">{saveMsg}</span>
+              <span className="field-fx-saved">{saveMsg}</span>
             ) : (
               <>
                 {connectedDevice ? (
@@ -500,12 +536,12 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
                   // the editor is open, dirty or not (decision on this
                   // bead's review).
                   <>
-                    Previewing on <b className="text-foreground">{connectedDevice.name}</b>
+                    Previewing on <b className="field-fx-strong">{connectedDevice.name}</b>
                   </>
                 ) : (
                   "No headphones connected: you are editing silently"
                 )}
-                {bypass ? <span className="ml-2 text-warning">Bypassed: hearing the stream without this effect</span> : null}
+                {bypass ? <span className="field-c-warn ml-2">Bypassed: hearing the stream without this effect</span> : null}
                 {dirty ? <span className="ml-2">Saving writes flash; audio may hiccup for a moment.</span> : null}
                 {!draft.eqLocked ? <span className="ml-2">Made on the device. Saving here stores exact values, so its band rows become read-only on the device.</span> : null}
               </>
@@ -525,10 +561,25 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
           <PreampLine draft={draft} />
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <BandTable bands={draft.bands} selected={selectedBand} onSelect={setSelectedBand} onChange={patchBand} onRemove={removeBand} onAdd={() => addBand(1000, 0)} />
             <div className="flex flex-col gap-3">
-              <div className="rounded-md border border-border bg-card p-3">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Crossfeed</h3>
+              <BandTable bands={draft.bands} selected={selectedBand} onSelect={setSelectedBand} onChange={patchBand} onRemove={removeBand} onAdd={() => addBand(1000, 0)} />
+              {micBoostOk ? (
+                <div className="field-card field-fx-card" data-testid="mic-boost">
+                  <h3 className="field-eyebrow mb-2">Mic boost</h3>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Mic boost">
+                    {MIC_BOOST_OPTIONS.map((opt) => (
+                      <Button key={opt.step} type="button" size="sm" variant={(draft.micBoost ?? 0) === opt.step ? "default" : "outline"} aria-pressed={(draft.micBoost ?? 0) === opt.step} onClick={() => patchDraft({ micBoost: opt.step })}>
+                        {opt.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="field-hint mt-2">Raises a quiet headset mic in voice mode. A limiter prevents clipping.</p>
+                </div>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-3">
+              <div className="field-card field-fx-card">
+                <h3 className="field-eyebrow mb-2">Crossfeed</h3>
                 <div className="flex gap-1" role="group" aria-label="Crossfeed">
                   {XFEED_OPTIONS.map((opt) => (
                     <Button key={opt.level} type="button" size="sm" variant={draft.crossfeed === opt.level ? "default" : "outline"} aria-pressed={draft.crossfeed === opt.level} onClick={() => patchDraft({ crossfeed: opt.level })}>
@@ -536,16 +587,16 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
                     </Button>
                   ))}
                 </div>
-                <p className="mt-2 text-xs text-muted-foreground">Eases hard-left/right stereo on long listens.</p>
+                <p className="field-hint mt-2">Eases hard-left/right stereo on long listens.</p>
               </div>
 
-              <div className="rounded-md border border-border bg-card p-3">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Preamp</h3>
+              <div className="field-card field-fx-card">
+                <h3 className="field-eyebrow mb-2">Preamp</h3>
                 <PreampControl draft={draft} onChange={(preamp) => patchDraft({ preamp })} />
               </div>
 
-              <div className="rounded-md border border-border bg-card p-3">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Used by</h3>
+              <div className="field-card field-fx-card">
+                <h3 className="field-eyebrow mb-2">Used by</h3>
                 <ul className="flex flex-col gap-1 text-sm" data-testid="used-by-list">
                   {devices.map((d) => {
                     const other = d.presetId && d.presetId !== selectedId ? effects.find((e) => e.id === d.presetId) : undefined;
@@ -560,12 +611,12 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
                         />
                         <span>
                           {d.name}
-                          {other ? <span className="ml-1 text-xs text-muted-foreground">(now {other.preset.name})</span> : null}
+                          {other ? <span className="field-hint ml-1">(now {other.preset.name})</span> : null}
                         </span>
                       </li>
                     );
                   })}
-                  {devices.length === 0 ? <li className="text-muted-foreground">No paired headphones.</li> : null}
+                  {devices.length === 0 ? <li className="field-body">No paired headphones.</li> : null}
                 </ul>
               </div>
             </div>
@@ -577,6 +628,7 @@ export function EffectsTab({ library, connectedAddr }: EffectsTabProps) {
         <ConfirmModals
           modal={modal}
           draft={draft}
+          micBoost={micBoostOk}
           onClose={() => setModal(null)}
           onDiscardAndSwitch={(target) => {
             setModal(null);
@@ -621,11 +673,11 @@ function PreampLine({ draft }: { draft: Preset }) {
   const pre = effectivePreampDb(draft.preamp, draft.bands);
   const over = peak + pre;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" data-testid="preamp-line">
+    <div className="field-hint flex flex-wrap items-center justify-between gap-2" data-testid="preamp-line">
       <span>Drag a point: frequency + gain (Shift: fine). Scroll on it: Q. Double-click empty space: add a band. Arrows nudge, Tab cycles, Delete removes.</span>
       <span className="tabular-nums">
         Peak boost +{peak.toFixed(1)} dB · preamp {pre.toFixed(1)} dB{draft.preamp.kind === "auto" ? " (auto)" : ""}
-        {over > 0.05 ? <span className="ml-2 font-bold text-warning">+{over.toFixed(1)} dB over 0: may clip on loud tracks</span> : null}
+        {over > 0.05 ? <span className="field-fx-clip ml-2">+{over.toFixed(1)} dB over 0: may clip on loud tracks</span> : null}
       </span>
     </div>
   );
@@ -667,10 +719,10 @@ function PreampControl({ draft, onChange }: { draft: Preset; onChange: (p: Pream
             const v = parseFloat(e.target.value);
             if (!Number.isNaN(v)) onChange({ kind: "explicit", cdb: Math.round(v * 100) });
           }}
-          className="w-24 rounded border border-border bg-transparent px-1.5 py-1 text-right tabular-nums"
+          className="field-input field-mono w-24 text-right"
           aria-label="Preamp dB"
         />
-        <span className="text-xs text-muted-foreground">dB</span>
+        <span className="field-hint">dB</span>
       </div>
     </div>
   );
@@ -679,6 +731,7 @@ function PreampControl({ draft, onChange }: { draft: Preset; onChange: (p: Pream
 interface ConfirmModalsProps {
   modal: Modal;
   draft: Preset | null;
+  micBoost: boolean;
   onClose: () => void;
   onDiscardAndSwitch: (target: number | "new") => void;
   onSaveAndSwitch: (target: number | "new") => Promise<void>;
@@ -690,14 +743,14 @@ interface ConfirmModalsProps {
   setPasteText: (v: string) => void;
 }
 
-function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwitch, onConfirmDelete, onImportCopy, onImportReplace, onSubmitPaste, pasteText, setPasteText }: ConfirmModalsProps) {
+function ConfirmModals({ modal, draft, micBoost, onClose, onDiscardAndSwitch, onSaveAndSwitch, onConfirmDelete, onImportCopy, onImportReplace, onSubmitPaste, pasteText, setPasteText }: ConfirmModalsProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-scrim" role="dialog" aria-modal>
-      <div className="w-full max-w-md rounded-md border border-border bg-popover p-4">
+    <div className="field-scrim fixed inset-0 z-30 flex items-center justify-center" role="dialog" aria-modal>
+      <div className="field-dialog w-full max-w-md p-4">
         {modal.kind === "unsavedSwitch" ? (
           <>
-            <h2 className="mb-2 text-lg font-semibold">Unsaved changes</h2>
-            <p className="mb-4 text-sm text-muted-foreground">Save &quot;{draft?.name}&quot; before opening another effect?</p>
+            <h2 className="field-section mb-2">Unsaved changes</h2>
+            <p className="field-text mb-4">Save &quot;{draft?.name}&quot; before opening another effect?</p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => onDiscardAndSwitch(modal.targetId)}>
                 Discard
@@ -708,8 +761,8 @@ function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwi
         ) : null}
         {modal.kind === "deleteConfirm" ? (
           <>
-            <h2 className="mb-2 text-lg font-semibold">Delete &quot;{draft?.name}&quot;?</h2>
-            <p className="mb-4 text-sm text-muted-foreground">
+            <h2 className="field-section mb-2">Delete &quot;{draft?.name}&quot;?</h2>
+            <p className="field-text mb-4">
               {modal.usedByNames.length ? `${modal.usedByNames.join(" and ")} will play without effects (Off). ` : "No headphones use it. "}
               This cannot be undone.
             </p>
@@ -717,7 +770,7 @@ function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwi
               <Button variant="outline" onClick={onClose}>
                 Cancel
               </Button>
-              <Button variant="outline" className="text-destructive" onClick={() => void onConfirmDelete()}>
+              <Button variant="outline" className="pl-btn--danger" onClick={() => void onConfirmDelete()}>
                 Delete
               </Button>
             </div>
@@ -725,8 +778,8 @@ function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwi
         ) : null}
         {modal.kind === "importReplace" ? (
           <>
-            <h2 className="mb-2 text-lg font-semibold">Replace this effect?</h2>
-            <p className="mb-4 text-sm text-muted-foreground">An imported effect with this name exists. Replacing keeps its place, its crossfeed and every headphone that uses it.</p>
+            <h2 className="field-section mb-2">Replace this effect?</h2>
+            <p className="field-text mb-4">An imported effect with this name exists. Replacing keeps its place, its crossfeed{micBoost ? ", its mic boost" : ""} and every headphone that uses it.</p>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => void onImportCopy(modal.collidesWithId, modal.copyName, modal.blob)}>
                 Import as copy
@@ -737,10 +790,10 @@ function ConfirmModals({ modal, draft, onClose, onDiscardAndSwitch, onSaveAndSwi
         ) : null}
         {modal.kind === "pasteText" ? (
           <>
-            <h2 className="mb-2 text-lg font-semibold">Paste Equalizer APO / AutoEQ text</h2>
-            <p className="mb-2 text-sm text-muted-foreground">A ParametricEQ.txt: one Preamp line and up to 10 Filter lines.</p>
+            <h2 className="field-section mb-2">Paste Equalizer APO / AutoEQ text</h2>
+            <p className="field-text mb-2">A ParametricEQ.txt: one Preamp line and up to 10 Filter lines.</p>
             <textarea
-              className="h-40 w-full rounded border border-border bg-transparent p-2 text-sm"
+              className="field-input field-mono h-40 w-full p-2 text-[13px]"
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
               placeholder={"Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.4 dB Q 0.70"}

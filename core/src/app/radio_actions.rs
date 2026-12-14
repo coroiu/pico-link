@@ -29,6 +29,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
 
+use super::codec_pref::{codec_name, effective_codec};
 use super::events::Command;
 use super::model::{ConnectAttempt, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, ScanOwner};
 use super::{DeviceAddr, ModelHandle};
@@ -47,7 +48,15 @@ use super::{DeviceAddr, ModelHandle};
 /// that, nor does it check "already scanning" -- a caller that wants
 /// SCAN_START's idempotent "already discovering with owner Host: no-op"
 /// rule implements that check itself before calling.
+///
+/// The one exception: an in-flight [`ConnectInitiator::AutoReconnect`]
+/// attempt is cancelled first (bead `pico-link-drqr`) -- asking to scan is
+/// an explicit choice, and it wins over the unasked-for boot reconnect.
 pub(crate) fn start_scan(model: &ModelHandle, commands: &Rc<RefCell<VecDeque<Command>>>, origin: ScanOwner) {
+    let auto_reconnect = model.borrow().attempt.filter(|a| a.initiator == ConnectInitiator::AutoReconnect);
+    if let Some(attempt) = auto_reconnect {
+        cancel_connect(model, commands, attempt.addr);
+    }
     {
         let mut model = model.borrow_mut();
         model.discovered.clear();
@@ -80,11 +89,17 @@ pub(crate) fn cancel_scan(commands: &Rc<RefCell<VecDeque<Command>>>) {
 /// `addr` against `paired`/the scan list rather than trusting a caller-
 /// supplied name -- design sec 13.3's CONNECT semantics), same division of
 /// responsibility as [`start_scan`]'s doc comment describes.
+///
+/// Last choice wins: replacing an in-flight attempt needs no
+/// `CancelConnect` from here. The old attempt's echoes are dropped by seq,
+/// and C preempts its radio work when this `Connect` arrives (and, for the
+/// same address, adopts it under the new seq).
 pub(crate) fn connect(model: &ModelHandle, commands: &Rc<RefCell<VecDeque<Command>>>, addr: DeviceAddr, name: String, initiator: ConnectInitiator) {
     let seq = {
         let mut model = model.borrow_mut();
         let seq = model.bump_attempt_seq();
         model.attempt = Some(ConnectAttempt { seq, addr, initiator, step: None, retries: 0 });
+        model.repair_attempt = model.paired.iter().any(|d| d.addr == addr && !d.bonded);
         seq
     };
     commands.borrow_mut().push_back(Command::Connect { addr, name, seq });
@@ -125,6 +140,9 @@ pub(crate) fn cancel_connect(model: &ModelHandle, commands: &Rc<RefCell<VecDeque
     let seq = {
         let mut model = model.borrow_mut();
         if let Some(attempt) = model.attempt.take() {
+            // `LinkStateChanged(Idle)`, C's only echo, deliberately leaves
+            // this flag alone.
+            model.connecting = false;
             model.last_outcome =
                 Some(ConnectOutcome { seq: attempt.seq, addr: attempt.addr, result: ConnectOutcomeResult::Cancelled, reason: None });
             attempt.seq
@@ -149,6 +167,40 @@ pub(crate) fn disconnect(commands: &Rc<RefCell<VecDeque<Command>>>) {
 /// for the single-writer rule this preserves.
 pub(crate) fn forget(commands: &Rc<RefCell<VecDeque<Command>>>, addr: DeviceAddr) {
     commands.borrow_mut().push_back(Command::ForgetDevice { addr });
+}
+
+/// Whether storing `codec_id` for `addr` changes the codec of its live
+/// stream, so that applying it needs a reconnect.
+pub(crate) fn codec_change_needs_reconnect(model: &ModelHandle, addr: DeviceAddr, codec_id: u8) -> bool {
+    let model = model.borrow();
+    if model.connected_addr != Some(addr) {
+        return false;
+    }
+    let target = model.paired.iter().find(|d| d.addr == addr).and_then(|d| effective_codec(codec_id, d.codecs)).and_then(codec_name);
+    target.is_some_and(|name| model.connected_codec.as_ref().is_some_and(|c| c.word != name))
+}
+
+/// SET_DEVICE_CODEC (op 23) / the `CODEC` picker's `A`. Returns `true` when
+/// it started a reconnect, recorded in [`BtModel::attempt`] like
+/// [`connect`]. Callers gate on radio busy first.
+pub(crate) fn set_codec(
+    model: &ModelHandle,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
+    addr: DeviceAddr,
+    codec_id: u8,
+    initiator: ConnectInitiator,
+) -> bool {
+    let seq = if codec_change_needs_reconnect(model, addr, codec_id) {
+        let mut model = model.borrow_mut();
+        let seq = model.bump_attempt_seq();
+        model.attempt = Some(ConnectAttempt { seq, addr, initiator, step: None, retries: 0 });
+        model.repair_attempt = false;
+        seq
+    } else {
+        0
+    };
+    commands.borrow_mut().push_back(Command::SetDeviceCodec { addr, codec_id, seq });
+    seq != 0
 }
 
 /// SET_DEVICE_QUALITY (design sec 13.3, op 12) / the `QUALITY` picker's

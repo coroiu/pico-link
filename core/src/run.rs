@@ -35,7 +35,8 @@
 //! intents = input.poll()                 // every iteration, asleep or not
 //! if intents non-empty:
 //!     last_input = now
-//!     if Asleep: set_power(On); Active; app.mark_dirty(); DROP intents
+//!     if Asleep: set_power(On); Active; app.handle_wake_input(intents)
+//!                (drops all but Home volume input)
 //!     else:      app.handle_input(intents)
 //! else if Active && app.is_at_home_root() && now - last_input >= idle_timeout:
 //!     set_power(Off); Asleep
@@ -54,6 +55,7 @@
 //! Two decisions worth calling out because they are easy to get backwards:
 //!
 //! - The wake-triggering input is **never** forwarded to `app.handle_input`
+//!   (except volume input over Home, which `App::handle_wake_input` applies)
 //!   — the first input after `Asleep` only wakes the display; navigation
 //!   resumes on the *next* poll. This is why waking still calls
 //!   `app.mark_dirty()` directly: the framebuffer's content never changed
@@ -207,7 +209,43 @@ impl FlushErrorTracker {
 enum PowerState {
     Active,
     Asleep,
+    /// The idle now-playing view (bead `pico-link-24wp.23`): content is
+    /// drawn, at the view's own backlight level. Leaves only by input
+    /// (-> `Active`), a fault wake (-> `Active`), or by the pause grace /
+    /// the track going away (-> `Asleep`, brightness never rises).
+    View,
 }
+
+/// What the panel shows right now, as far as the idle policy is concerned
+/// (design `2026-12-10-aurora-screensaver.md` section 3.1). Content identity,
+/// not backlight class: [`DisplayPower`] is derived from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleFace {
+    /// `Active`: the normal UI at full level.
+    Home,
+    /// Home drawn at the saver level (Dim type, or the mute/zero floor).
+    HomeDimmed,
+    /// The idle now-playing view.
+    NowPlaying,
+    /// The animated aurora ground.
+    Aurora,
+    /// Backlight off, nothing drawn.
+    Dark,
+}
+
+/// What the now-playing model says, as far as the idle view cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewPlayback {
+    /// No visible track (no helper, stopped, cleared).
+    #[default]
+    Absent,
+    Paused,
+    Playing,
+}
+
+/// How long a paused track keeps the idle view before it hands over to the
+/// normal screensaver (design 2.2 rule 3). Hardcoded, not a setting.
+pub const VIEW_PAUSE_GRACE: Duration = Duration::from_secs(60);
 
 /// Wake-on-fault constants (design `.planning/design/2026-09-07-audio-
 /// fault-model.md` §7.5, `.planning/design/2026-09-07-home-fault-strip.md`
@@ -335,6 +373,32 @@ pub struct IdlePolicy {
     /// (a real press, or [`IdlePolicy::reset_fault_wake_session`]) — the
     /// session cap ([`FAULT_WAKE_SESSION_CAP`]).
     fault_wake_session_count: u8,
+    /// Idle-view delay (`None` = IDLE VIEW Off) and its backlight level.
+    view_delay: Option<Duration>,
+    view_permille: u16,
+    view_preview: Option<u16>,
+    /// The user's global brightness; scales every level below.
+    brightness: crate::power::ScreenBrightness,
+    playback: ViewPlayback,
+    /// When the current Paused spell began (for [`VIEW_PAUSE_GRACE`]).
+    paused_since: Option<crate::platform::Instant>,
+    /// The headset microphone is live: never dim, blank or leave for the idle
+    /// view -- a dark screen must not hide a hot mic.
+    mic_live: bool,
+    /// Set by [`IdlePolicy::set_playback`] on a not-Playing -> Playing edge,
+    /// consumed by the next [`IdlePolicy::tick`] (decision D2).
+    playing_edge: bool,
+    /// Saver backlight share (Dim and Aurora).
+    saver_bright: crate::power::SaverBright,
+    /// The saver type while the A2DP link is up; `mode` is the type while it
+    /// is down. [`IdlePolicy::mode_now`] picks the one for the current link.
+    connected_mode: crate::power::ScreensaverMode,
+    /// A2DP link up; fed once per frame by [`IdlePolicy::set_headphones_connected`].
+    headphones_connected: bool,
+    /// Set on a View -> Asleep transition: the saver backlight never rises
+    /// above the view level it left, until the next wake (`set_state`
+    /// clears it on every state other than `Asleep`).
+    ceiling_permille: Option<u16>,
 }
 
 impl IdlePolicy {
@@ -355,10 +419,161 @@ impl IdlePolicy {
             fault_hold_until: None,
             fault_wake_last: None,
             fault_wake_session_count: 0,
+            view_delay: None,
+            view_permille: crate::np_settings::ViewBright::P30.permille(),
+            view_preview: None,
+            brightness: crate::power::ScreenBrightness::P100,
+            playback: ViewPlayback::Absent,
+            paused_since: None,
+            playing_edge: false,
+            mic_live: false,
+            saver_bright: crate::power::SaverBright::AUTO,
+            connected_mode: crate::power::ScreensaverMode::Off,
+            headphones_connected: false,
+            ceiling_permille: None,
         }
     }
 
-    /// Overwrites `idle_timeout`, `deep_sleep_timeout` and `mode` in place
+    /// Every `power_state` change goes through here so the backlight
+    /// ceiling can never outlive the `Asleep` spell it was set for.
+    fn set_state(&mut self, state: PowerState) {
+        if state != PowerState::Asleep {
+            self.ceiling_permille = None;
+        }
+        self.power_state = state;
+    }
+
+    /// Sets the saver's brightness. Idempotent; call once per frame (or on a
+    /// settings change).
+    pub fn configure_saver(&mut self, bright: crate::power::SaverBright) {
+        self.saver_bright = bright;
+    }
+
+    /// Sets the saver type per link state (`disconnected`, `connected`).
+    /// [`IdlePolicy::configure`] sets both to the same type.
+    pub fn configure_modes(&mut self, disconnected: crate::power::ScreensaverMode, connected: crate::power::ScreensaverMode) {
+        self.mode = disconnected;
+        self.connected_mode = connected;
+    }
+
+    /// The saver type in effect for the current link state.
+    #[must_use]
+    pub const fn mode_now(&self) -> crate::power::ScreensaverMode {
+        if self.headphones_connected {
+            self.connected_mode
+        } else {
+            self.mode
+        }
+    }
+
+    /// Whether the A2DP link is up (picks the saver type). Call once per
+    /// frame, like [`IdlePolicy::set_mic_live`].
+    pub fn set_headphones_connected(&mut self, connected: bool) {
+        self.headphones_connected = connected;
+    }
+
+    /// What the panel shows now. While `Asleep`, first match wins: the
+    /// mute/zero floor (`HomeDimmed`, whatever the type); then the type for
+    /// the current link state: Aurora (`Aurora`), Dim (`HomeDimmed`), Black
+    /// (`Dark`). A link change while asleep re-picks the face live, no wake.
+    #[must_use]
+    pub fn face(&self) -> IdleFace {
+        use crate::power::ScreensaverMode as M;
+        match self.power_state {
+            PowerState::Active => IdleFace::Home,
+            PowerState::View => IdleFace::NowPlaying,
+            PowerState::Asleep => {
+                if self.dim_floor {
+                    IdleFace::HomeDimmed
+                } else {
+                    match self.mode_now() {
+                        M::Aurora => IdleFace::Aurora,
+                        M::Dim => IdleFace::HomeDimmed,
+                        _ => IdleFace::Dark,
+                    }
+                }
+            }
+        }
+    }
+
+    /// The saver's own backlight level out of 1000, before the global
+    /// brightness: the explicit/Auto share for the current type.
+    fn saver_permille(&self) -> u16 {
+        u16::from(self.saver_bright.resolve_percent(self.mode_now())) * 10
+    }
+
+    /// Configures the idle now-playing view tier: `delay` `None` disables it.
+    /// Idempotent; touches no other state.
+    pub fn configure_view(&mut self, delay: Option<Duration>, permille: u16) {
+        self.view_delay = delay;
+        self.view_permille = permille;
+    }
+
+    /// While `Some`, a fully lit screen is driven at this view level instead
+    /// (the VIEW BRIGHT picker's preview). Idempotent; call once per frame.
+    pub fn set_view_preview(&mut self, permille: Option<u16>) {
+        self.view_preview = permille;
+    }
+
+    /// Reports what the now-playing model currently says. Call once per
+    /// frame, before [`IdlePolicy::tick`].
+    pub fn set_playback(&mut self, now: crate::platform::Instant, playback: ViewPlayback) {
+        if playback == ViewPlayback::Playing && self.playback != ViewPlayback::Playing {
+            self.playing_edge = true;
+        }
+        if playback == ViewPlayback::Paused {
+            if self.playback != ViewPlayback::Paused {
+                self.paused_since = Some(now);
+            }
+        } else {
+            self.paused_since = None;
+        }
+        self.playback = playback;
+    }
+
+    /// While `true` every idle tier is inhibited. Call once per frame.
+    pub fn set_mic_live(&mut self, mic_live: bool) {
+        self.mic_live = mic_live;
+    }
+
+    /// `true` while the aurora owns the panel (S4's `set_saver` input).
+    #[must_use]
+    pub fn saver_active(&self) -> bool {
+        self.face() == IdleFace::Aurora
+    }
+
+    /// `true` while the idle now-playing view owns the panel.
+    #[must_use]
+    pub fn in_view(&self) -> bool {
+        self.power_state == PowerState::View
+    }
+
+    /// The backlight level to apply, out of 1000: the view's own level while
+    /// in the view, otherwise [`DisplayPower::backlight_permille`], scaled by
+    /// the user's brightness.
+    #[must_use]
+    pub fn backlight_permille(&self) -> u16 {
+        let base = match self.face() {
+            IdleFace::Home => self.view_preview.unwrap_or(DisplayPower::On.backlight_permille()),
+            IdleFace::NowPlaying => self.view_permille,
+            IdleFace::Dark => 0,
+            IdleFace::HomeDimmed | IdleFace::Aurora => {
+                // The mute/zero floor keeps its fixed level; Dim and Aurora
+                // use the saver level. Never above the ceiling.
+                let level = if self.dim_floor { crate::power::DIM_BACKLIGHT_PERMILLE } else { self.saver_permille() };
+                self.ceiling_permille.map_or(level, |c| level.min(c))
+            }
+        };
+        self.brightness.scale(base)
+    }
+
+    /// Sets the global brightness. Idempotent; call once per frame.
+    pub fn set_brightness(&mut self, brightness: crate::power::ScreenBrightness) {
+        self.brightness = brightness;
+    }
+
+    /// Overwrites `idle_timeout`, `deep_sleep_timeout` and the saver type (for
+    /// both link states; see [`IdlePolicy::configure_modes`]) in place
     /// -- everything else (`power_state`, `last_input`, the fault-wake
     /// bookkeeping) is left untouched, so applying a settings change
     /// mid-run never resets the idle clock or drops an in-progress fault
@@ -368,6 +583,22 @@ impl IdlePolicy {
         self.idle_timeout = idle_timeout;
         self.deep_sleep_timeout = deep_sleep_timeout;
         self.mode = mode;
+        self.connected_mode = mode;
+    }
+
+    /// Whether the panel is lit but dimmed by the screensaver (`Asleep`
+    /// rendering as [`DisplayPower::Dim`]). Call **before**
+    /// [`IdlePolicy::on_input`]: a wake from this state only raises the
+    /// backlight (the ST7789 keeps GRAM; the app kept rendering while
+    /// dimmed), so the panel still shows the current frame and the wake
+    /// need not force a full repaint -- see
+    /// [`crate::app::App::handle_wake_input_from`]. A wake from `Off` or
+    /// from the idle view (different content) is not this.
+    #[must_use]
+    pub fn panel_content_valid_on_wake(&self) -> bool {
+        // Only a dimmed Home: under the aurora the panel holds aurora rows,
+        // so the wake must repaint in full.
+        self.face() == IdleFace::HomeDimmed
     }
 
     /// The wake half. Call synchronously when a non-empty input batch has
@@ -383,8 +614,8 @@ impl IdlePolicy {
     /// [`IdlePolicy::tick`] call, which every caller is expected to make
     /// once per frame regardless of whether input arrived.
     pub fn on_input(&mut self) -> bool {
-        if self.power_state == PowerState::Asleep {
-            self.power_state = PowerState::Active;
+        if self.power_state != PowerState::Active {
+            self.set_state(PowerState::Active);
             true
         } else {
             false
@@ -463,6 +694,19 @@ impl IdlePolicy {
         let last_input = *self.last_input.get_or_insert(now);
         let mut decision = IdleDecision::default();
 
+        // A live mic holds the display on, and the idle clock restarts when it
+        // closes.
+        if self.mic_live {
+            self.dim_floor = mute_or_zero;
+            self.last_input = Some(now);
+            self.playing_edge = false;
+            if self.power_state != PowerState::Active {
+                self.set_state(PowerState::Active);
+                decision.power_transition = Some(self.display_power());
+            }
+            return decision;
+        }
+
         // The literal mute/zero floor (Andreas's Q1): recorded every tick,
         // independent of `had_input` -- a volume event never itself routes
         // through `had_input`/`on_input` (see `VolumeState::wakes_idle`'s
@@ -487,11 +731,12 @@ impl IdlePolicy {
         // level applied by `display_power()` below, not a `PowerState`
         // promotion (Andreas's Q1 ruling on pico-link-qivj.2 -- muted/zero
         // + idle stays `Asleep`, just rendered as `Dim`).
-        if self.power_state == PowerState::Asleep && fault_hold {
-            self.power_state = PowerState::Active;
+        if self.power_state != PowerState::Active && fault_hold {
+            self.set_state(PowerState::Active);
             decision.power_transition = Some(self.display_power());
         }
 
+        let playing_edge = core::mem::take(&mut self.playing_edge);
         if had_input {
             self.last_input = Some(now);
             // Any real press cancels the fault hold and hands control back
@@ -503,13 +748,56 @@ impl IdlePolicy {
             return decision;
         }
 
-        if let Some(idle_timeout) = self.idle_timeout {
-            if self.power_state == PowerState::Active
-                && at_home_root
-                && !fault_hold
-                && now.saturating_duration_since(last_input) >= idle_timeout
-            {
-                self.power_state = PowerState::Asleep;
+        // Leaving the idle view without input. Brightness never rises without
+        // a press or fault (design 2.2 rule 1), so a playback-driven exit
+        // always lands on Asleep (the dim floor / Off), whatever the
+        // screensaver timeout says. A navigator screen pushed over the view
+        // (e.g. a connection message) is shown, not blanked unseen: wake to it.
+        if self.power_state == PowerState::View {
+            if !at_home_root {
+                self.set_state(PowerState::Active);
+                decision.power_transition = Some(self.display_power());
+            } else {
+                let leave = match self.playback {
+                    ViewPlayback::Playing => false,
+                    ViewPlayback::Paused => self.paused_since.is_some_and(|t| now.saturating_duration_since(t) >= VIEW_PAUSE_GRACE),
+                    ViewPlayback::Absent => true,
+                };
+                if leave {
+                    self.set_state(PowerState::Asleep);
+                    // Brightness never rises without a press: the saver
+                    // stays at or below the view level it came from.
+                    self.ceiling_permille = Some(self.view_permille);
+                    decision.power_transition = Some(self.display_power());
+                }
+            }
+        }
+
+        // A message screen pushed while the saver is up wakes the display to
+        // it (design Q4), for every type including Black. Arming needs Home
+        // root, so a pushed screen can only appear over an `Asleep` panel.
+        if self.power_state == PowerState::Asleep && !at_home_root {
+            self.set_state(PowerState::Active);
+            decision.power_transition = Some(self.display_power());
+        }
+
+        // D2: playback starting while the screen sleeps brings the view up.
+        if self.power_state == PowerState::Asleep && playing_edge && self.view_delay.is_some() && at_home_root && !fault_hold {
+            self.set_state(PowerState::View);
+            decision.power_transition = Some(self.display_power());
+        }
+
+        if self.power_state == PowerState::Active && at_home_root && !fault_hold {
+            let idle = now.saturating_duration_since(last_input);
+            let playing = self.playback == ViewPlayback::Playing;
+            let view_due = playing && self.view_delay.is_some_and(|d| idle >= d);
+            let screensaver_due = self.idle_timeout.is_some_and(|t| idle >= t);
+            if view_due || (screensaver_due && playing && self.view_delay.is_some()) {
+                // The view overrides the screensaver only while Playing.
+                self.set_state(PowerState::View);
+                decision.power_transition = Some(self.display_power());
+            } else if screensaver_due {
+                self.set_state(PowerState::Asleep);
                 decision.power_transition = Some(self.display_power());
             }
         }
@@ -573,7 +861,7 @@ impl IdlePolicy {
         self.fault_wake_last = Some(now);
         self.fault_wake_session_count += 1;
         self.fault_hold_until = Some(now + FAULT_WAKE_HOLD);
-        self.power_state = PowerState::Active;
+        self.set_state(PowerState::Active);
         true
     }
 
@@ -596,15 +884,11 @@ impl IdlePolicy {
     /// relying on catching every [`IdleDecision::power_transition`].
     #[must_use]
     pub fn display_power(&self) -> DisplayPower {
-        match self.power_state {
-            PowerState::Active => DisplayPower::On,
-            PowerState::Asleep => {
-                if self.mode == crate::power::ScreensaverMode::Dim || self.dim_floor {
-                    DisplayPower::Dim
-                } else {
-                    DisplayPower::Off
-                }
-            }
+        match self.face() {
+            IdleFace::Home => DisplayPower::On,
+            // Lit, content drawn.
+            IdleFace::HomeDimmed | IdleFace::NowPlaying | IdleFace::Aurora => DisplayPower::Dim,
+            IdleFace::Dark => DisplayPower::Off,
         }
     }
 }
@@ -637,6 +921,40 @@ impl FrameTiming {
             *self = Self::new();
         }
     }
+}
+
+/// The one per-frame feed between "inputs known" and `app.tick`, shared by
+/// [`Runner::step`] and (S5) `ui-ffi`'s `pl_ui_tick`: drains the settings
+/// apply latch into the policy, feeds it everything it reads from `app`
+/// (view config, preview, playback, brightness, mic, link state), ticks it,
+/// and pushes the idle-view result back into `app`. FFI-only state (helper
+/// lease, art sync) stays in the caller and must run BEFORE this.
+/// `saver_active()` ([`IdlePolicy::face`] == `Aurora`) drives `app.set_saver`.
+pub fn idle_frame(idle: &mut IdlePolicy, app: &mut App, now: crate::platform::Instant, had_input: bool, on_external_power: bool) -> IdleDecision {
+    if let Some(settings) = app.take_display_settings_to_apply() {
+        idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
+        idle.configure_modes(settings.mode, settings.connected_mode);
+        idle.configure_saver(settings.saver_bright);
+    }
+    // Every frame, after the latch: an Aurora on a 565 panel runs as Dim
+    // (`sube.19`). The stored setting is untouched; a caps change re-arms the latch.
+    if app.aurora_blocked() {
+        idle.configure_modes(idle.mode.aurora_as_dim(), idle.connected_mode.aurora_as_dim());
+    }
+    let np = app.now_playing_settings();
+    idle.configure_view(np.idle_view.delay(), np.bright.permille());
+    // The Screensaver page's Brightness picker previews on the lit panel the
+    // same way; Auto resolves against the current type.
+    let saver_preview = app.saver_bright_preview().map(|b| u16::from(b.resolve_percent(idle.mode_now())) * 10);
+    idle.set_view_preview(app.view_bright_preview().map(crate::np_settings::ViewBright::permille).or(saver_preview));
+    idle.set_playback(now, app.idle_view_playback(now));
+    idle.set_brightness(app.effective_screen_brightness());
+    idle.set_mic_live(app.mic_live());
+    idle.set_headphones_connected(app.headphones_connected());
+    let decision = idle.tick(now, had_input, app.is_at_home_root(), on_external_power, app.volume_requires_dim_floor());
+    app.set_idle_view(idle.in_view());
+    app.set_saver_seeded(idle.saver_active(), now.as_micros());
+    decision
 }
 
 /// What one [`Runner::step`] call actually did, for a caller that wants to
@@ -729,9 +1047,14 @@ impl Runner {
         let intents = platform.input().poll();
         let mut outcome = StepOutcome::Idle;
         let had_input = !intents.is_empty();
+        // Read before `on_input` flips the state.
+        let content_valid = self.idle.panel_content_valid_on_wake();
 
         if had_input {
-            if self.idle.on_input() {
+            if self.idle.in_view() && app.view_volume_input(&intents) {
+                // Volume in place, as in `ui-ffi`'s `pl_ui_input`: no wake.
+                outcome = StepOutcome::InputHandled;
+            } else if self.idle.on_input() {
                 // The wake-triggering input only wakes the display — it is
                 // deliberately never forwarded to `app.handle_input` (see
                 // the module doc). `App` never learns it was asleep;
@@ -743,50 +1066,37 @@ impl Runner {
                     Err(error) => self.power_errors.on_err(&error),
                 }
                 self.applied_power = DisplayPower::On;
-                app.mark_dirty();
+                app.handle_wake_input_from(&intents, content_valid);
             } else {
                 app.handle_input(intents);
                 outcome = StepOutcome::InputHandled;
             }
         }
 
-        // A settings change picked on the Settings screen this step: apply
-        // it to the live `IdlePolicy` (so the very next arm decision uses
-        // it) and, separately, persist it if the save latch is set. Two
-        // independent latches on `App` (see `DisplaySettingsState`'s doc
-        // comment) -- `configure` never itself triggers a save, and a save
-        // never re-seeds `configure` a second time.
-        if let Some(settings) = app.take_display_settings_to_apply() {
-            self.idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
-        }
+        let (up, down) = platform.input().vertical_held();
+        app.set_vertical_held(up, down);
+
+        // A settings change picked on the Settings screen this step: persist
+        // it if the save latch is set. (The apply latch is drained by
+        // `idle_frame`; the two latches are independent, see
+        // `DisplaySettingsState`'s doc comment.)
         if let Some(settings) = app.take_display_settings_to_save() {
             let _ = settings.save(platform.storage());
         }
+        if let Some(brightness) = app.take_screen_brightness_to_save() {
+            let _ = brightness.save(platform.storage());
+        }
 
-        // `IdlePolicy::tick` updates `last_input` (if `had_input`) and
-        // evaluates both timeout tiers (if not) -- see its doc comment.
-        // Called every step regardless of `had_input`, mirroring the
-        // module doc's pseudocode. `mute_or_zero` reads
-        // `App::volume_requires_dim_floor` fresh every step -- the
-        // emulator has no volume-event source of its own (see
-        // `.planning/design/2026-09-07-volume-on-display.md` section 5.5),
-        // but this keeps the same shared `IdlePolicy` code path exercised
-        // by both callers, per that section's requirement.
-        let decision = self.idle.tick(
-            frame_start,
-            had_input,
-            app.is_at_home_root(),
-            platform.power().on_external_power(),
-            app.volume_requires_dim_floor(),
-        );
+        // The one shared per-frame idle feed (also what `ui-ffi` will call).
+        // `mute_or_zero` is read fresh inside it, keeping the shared
+        // `IdlePolicy` code path exercised by both callers.
+        let decision = idle_frame(&mut self.idle, app, frame_start, had_input, platform.power().on_external_power());
         // Level-diff, not edge: `IdleDecision::power_transition` still
         // exists for callers that want the "did anything change" signal,
-        // but `Runner::step` now re-derives the target level from
+        // but `Runner::step` re-derives the target level from
         // `display_power()` every step and applies it exactly when it
         // differs from what was last applied -- the only shape that
-        // handles three levels correctly (an On->Dim->Off sequence with
-        // no edge in between the tick that decided Dim and the tick that
-        // decided Off would otherwise be missed).
+        // handles three levels correctly.
         let level = self.idle.display_power();
         if level != self.applied_power {
             match platform.display().set_power(level) {
@@ -1124,6 +1434,145 @@ mod tests {
         assert_eq!(iterations, ITERATIONS + 1, "should_continue is checked once more after the last real iteration");
     }
 
+    /// Makes `app`'s now-playing model a visible Playing track whose helper
+    /// lease is fresh at `at` (the step feed reads playback from the app).
+    fn make_playing(app: &mut App, at: Instant) {
+        use crate::app::now_playing::{MSG_HELLO, MSG_STATE, MSG_TRACK, NP_PROTO};
+        let put = |msg: u8, body: &[u8]| {
+            let mut v = vec![NP_PROTO, msg];
+            v.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+            v.extend_from_slice(body);
+            v
+        };
+        let mut hello = 7u32.to_le_bytes().to_vec();
+        hello.extend([3, b'M', b'a', b'c']);
+        let mut track = 1u32.to_le_bytes().to_vec();
+        track.extend([0, 1, b'T', 1, b'A']);
+        let mut state = 1u32.to_le_bytes().to_vec();
+        state.push(2);
+        state.extend(1000u16.to_le_bytes());
+        state.extend(1000u32.to_le_bytes());
+        state.extend(200_000u32.to_le_bytes());
+        app.with_now_playing(|np, _| {
+            np.put(&put(MSG_HELLO, &hello), at).unwrap();
+            np.put(&put(MSG_TRACK, &track), at).unwrap();
+            np.put(&put(MSG_STATE, &state), at).unwrap();
+        });
+    }
+
+    #[test]
+    fn volume_input_in_the_view_with_a_status_bar_does_not_wake_the_runner() {
+        let mut platform = StubPlatform {
+            display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+            input: QueuedInput(Vec::new()),
+            clock: StubClock,
+            storage: StubStorage,
+            power: RecordingPower::new(false),
+        };
+        let mut app = App::new(240, 240);
+        app.set_now_playing_settings(crate::np_settings::NowPlayingSettings { status_bar: true, ..Default::default() });
+        let t0 = Instant::from_micros(0);
+        let mut runner = Runner::new(t0, None, None);
+        make_playing(&mut app, t0 + Duration::from_secs(30));
+        runner.step(&mut platform, &mut app, t0);
+        let later = t0 + Duration::from_secs(30);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        app.set_idle_view(true);
+
+        platform.input.0.push(vec![NavIntent::KnobCw]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        assert_eq!(app.take_volume_step(), Some(1));
+
+        platform.input.0.push(vec![NavIntent::Select]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(!runner.idle.in_view());
+    }
+
+    /// A Runner already in the playing idle view, bar as given.
+    fn runner_in_view(status_bar: bool) -> (StubPlatform, App, Runner, Instant) {
+        let platform = StubPlatform {
+            display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+            input: QueuedInput(Vec::new()),
+            clock: StubClock,
+            storage: StubStorage,
+            power: RecordingPower::new(false),
+        };
+        let mut app = App::new(240, 240);
+        app.set_now_playing_settings(crate::np_settings::NowPlayingSettings { status_bar, ..Default::default() });
+        app.on_volume_changed(64, false, crate::app::VolumeSource::Host);
+        let t0 = Instant::from_micros(0);
+        let mut runner = Runner::new(t0, None, None);
+        make_playing(&mut app, t0 + Duration::from_secs(30));
+        let mut platform = platform;
+        runner.step(&mut platform, &mut app, t0);
+        let later = t0 + Duration::from_secs(30);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view());
+        app.set_idle_view(true);
+        (platform, app, runner, later)
+    }
+
+    #[test]
+    fn d3_a_knob_detent_in_the_bar_off_view_does_not_wake_the_runner() {
+        let (mut platform, mut app, mut runner, later) = runner_in_view(false);
+        platform.input.0.push(vec![NavIntent::KnobCw]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(runner.idle.in_view(), "the view stays");
+        assert_eq!(app.take_volume_step(), Some(1), "the step is applied, not dropped");
+        assert_eq!(runner.idle.display_power(), DisplayPower::Dim, "still the view's level");
+
+        platform.input.0.push(vec![NavIntent::Select]);
+        runner.step(&mut platform, &mut app, later);
+        assert!(!runner.idle.in_view(), "any other input still wakes");
+    }
+
+    /// The emulator loop has no volume-event idle handling at all: an event
+    /// goes to `App` and never touches `IdlePolicy` (the firmware's
+    /// `pl_ui_event` does, and D4/D4b are tested there). Pin that the view
+    /// survives every reading, so the two paths agree.
+    #[test]
+    fn d4_d4b_every_volume_reading_leaves_the_runner_in_the_view() {
+        use crate::app::VolumeSource::{Device, Host, Sink};
+        for bar in [false, true] {
+            for source in [Host, Sink, Device] {
+                for (level, muted) in [(80, false), (64, true), (0, false)] {
+                    let (mut platform, mut app, mut runner, later) = runner_in_view(bar);
+                    app.on_volume_changed(level, muted, source);
+                    runner.step(&mut platform, &mut app, later + Duration::from_secs(1));
+                    assert!(runner.idle.in_view(), "bar {bar} {source:?} {level} {muted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dimmed_or_blanked_screensaver_still_wakes_on_a_knob_detent_in_the_runner() {
+        for mode in [crate::power::ScreensaverMode::Dim, crate::power::ScreensaverMode::Off] {
+            let mut platform = StubPlatform {
+                display: StubDisplay { flush_count: Rc::new(RefCell::new(0)) },
+                input: QueuedInput(Vec::new()),
+                clock: StubClock,
+                storage: StubStorage,
+                power: RecordingPower::new(false),
+            };
+            let mut app = App::new(240, 240);
+            let t0 = Instant::from_micros(0);
+            let mut runner = Runner::new(t0, Some(Duration::from_secs(10)), None);
+            runner.idle.configure(Some(Duration::from_secs(10)), None, mode);
+            runner.step(&mut platform, &mut app, t0);
+            let asleep = t0 + Duration::from_secs(11);
+            runner.step(&mut platform, &mut app, asleep);
+            assert!(!runner.idle.in_view());
+            assert_ne!(runner.idle.display_power(), DisplayPower::On, "sanity: {mode:?} asleep");
+            platform.input.0.push(vec![NavIntent::KnobCw]);
+            runner.step(&mut platform, &mut app, asleep);
+            assert_eq!(runner.idle.display_power(), DisplayPower::On, "{mode:?}");
+            assert_eq!(app.take_volume_step(), Some(1), "{mode:?}: the first detent is never lost");
+        }
+    }
+
     #[test]
     fn run_stops_when_should_continue_returns_false() {
         let flush_count = Rc::new(RefCell::new(0));
@@ -1380,15 +1829,15 @@ mod tests {
 
         // Iteration 1: no input (fresh render). Iteration 2: no input, but
         // the clock jumps past the timeout first -> Off. Iteration 3: a
-        // `Next` intent arrives while Asleep -> should wake (On) and be
+        // jump intent arrives while Asleep -> should wake (On) and be
         // dropped, NOT reach `app.handle_input`.
-        let RecordingSetup { mut platform, clock, power_calls, flush_count: _, .. } = recording_platform(vec![Vec::new(), Vec::new(), vec![NavIntent::Down]]);
+        let RecordingSetup { mut platform, clock, power_calls, flush_count: _, .. } = recording_platform(vec![Vec::new(), Vec::new(), vec![NavIntent::JumpBy(1)]]);
         let mut app = App::new(240, 240);
-        // Home (the root screen since `pico-link-znb.8`/E7) has no
-        // focusable list on its default status face -- `Down` is
-        // deliberately unbound there (Tier 1 scope boundary: volume is
-        // Tier 2/E16). This test's proof only needs *some* focusable
-        // content whose selection visibly moves on `Down`, decoupled from
+        // Samples the ground as one colour.
+        app.set_field_ground(false);
+        // Home's status face takes `Up`/`Down` as volume, even on a wake, so
+        // this test drives `JumpBy`. Its proof only needs *some* focusable
+        // content whose selection visibly moves, decoupled from
         // whatever Home's own content happens to be -- a plain
         // `VerticalList` screen, the same shape `navigator.rs`'s own
         // tests use, serves that purpose without coupling this run-loop
@@ -1416,20 +1865,20 @@ mod tests {
         assert_eq!(*power_calls.borrow(), vec![crate::platform::DisplayPower::Off, crate::platform::DisplayPower::On], "the waking input must trigger exactly one On, after the earlier Off");
 
         // Row 0's selection-highlight pixel: still selected proves the
-        // `Next` that woke the display was NOT forwarded to the
+        // jump that woke the display was NOT forwarded to the
         // navigator -- if it had been, row 0 would no longer be selected.
-        let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(200, 18));
-        assert_eq!(
+        let row0_still_selected = app.render().pixel(embedded_graphics::prelude::Point::new(195, 32));
+        assert_ne!(
             row0_still_selected,
-            crate::render::theme::palette::SURFACE_ELEVATED,
+            crate::render::theme::BACKGROUND,
             "the wake-triggering intent must be dropped, not delivered to the app"
         );
 
         // A second `run` call (fresh Active/Asleep state, which is exactly
-        // where the first call left off) with one more `Next` proves input
+        // where the first call left off) with one more jump proves input
         // delivery still works normally once Active: this time the intent
         // reaches `app.handle_input` and moves the selection.
-        let RecordingSetup { mut platform, clock: _, power_calls: power_calls2, flush_count: _, .. } = recording_platform(vec![vec![NavIntent::Down]]);
+        let RecordingSetup { mut platform, clock: _, power_calls: power_calls2, flush_count: _, .. } = recording_platform(vec![vec![NavIntent::JumpBy(1)]]);
         let mut iterations2 = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), Some(idle_timeout), None, || {
             iterations2 += 1;
@@ -1437,11 +1886,11 @@ mod tests {
         });
 
         assert!(power_calls2.borrow().is_empty(), "already-Active state must not call set_power again just because a fresh `run` call started");
-        let row0_after_second_next = app.render().pixel(embedded_graphics::prelude::Point::new(200, 18));
-        assert_ne!(
+        let row0_after_second_next = app.render().pixel(embedded_graphics::prelude::Point::new(195, 32));
+        assert_eq!(
             row0_after_second_next,
-            crate::render::theme::palette::SURFACE_ELEVATED,
-            "a Next while Active must reach the app and move the selection"
+            crate::render::theme::BACKGROUND,
+            "a jump while Active must reach the app and move the selection"
         );
     }
 
@@ -1645,6 +2094,7 @@ mod tests {
         app.set_display_settings(crate::power::DisplaySettings {
             mode: crate::power::ScreensaverMode::Dim,
             timeout: crate::power::ScreensaverTimeout::Sec30,
+            ..crate::power::DisplaySettings::default()
         });
 
         // `run`'s own `idle_timeout` param is `None` here -- the point of
@@ -1669,21 +2119,26 @@ mod tests {
     #[test]
     fn picking_a_screensaver_mode_on_the_settings_screen_persists_it_exactly_once() {
         // Drives the real Settings picker through ordinary input, end to
-        // end: Home status -> menu face, Down to Settings, Select opens
+        // end: Y to Home's menu face, Down to Settings, Select opens
         // it (landing on row 0, "BUFFER" -- bead `pico-link-8pp1.2` S4),
-        // Down twice to row 2 ("IDLE SCREEN" -- row 1 is now "LDAC MIN",
-        // bead `pico-link-d42g.4` F4), Select opens the ScreensaverMode
-        // picker, Select picks its first option -- proving `Runner::step`
-        // actually persists a real user pick, not just a hand-built
-        // `DisplaySettings` value.
+        // Down three times to the Screensaver row, Select opens the
+        // Screensaver page, Down + Select opens the Disconnected picker (focused on the
+        // checked default, Black), Down twice (Black -> Dim -> Aurora),
+        // Select picks Aurora -- proving `Runner::step` persists a real,
+        // CHANGED user pick, not just a hand-built `DisplaySettings` value.
         let RecordingSetup { mut platform, storage_sets, .. } = recording_platform(vec![
-            vec![NavIntent::Select],
+            vec![NavIntent::ShortcutY],
             vec![NavIntent::Down],
             vec![NavIntent::Down],
             vec![NavIntent::Select],
             vec![NavIntent::Down],
             vec![NavIntent::Down],
+            vec![NavIntent::Down],
             vec![NavIntent::Select],
+            vec![NavIntent::Down], // Starts after -> Disconnected
+            vec![NavIntent::Select],
+            vec![NavIntent::Down],
+            vec![NavIntent::Down],
             vec![NavIntent::Select],
             Vec::new(),
         ]);
@@ -1692,12 +2147,13 @@ mod tests {
         let mut iterations = 0;
         run(&mut platform, &mut app, Duration::from_millis(0), None, None, || {
             iterations += 1;
-            iterations <= 8
+            iterations <= 13
         });
 
         let sets = storage_sets.borrow();
         assert_eq!(sets.len(), 1, "exactly one save, for the one pick made");
         assert_eq!(sets[0].0, crate::power::DisplaySettings::STORAGE_KEY);
+        assert_eq!(sets[0].1[0], crate::power::ScreensaverMode::Aurora.to_wire(), "the saved payload is the picked Aurora, not the default");
     }
 
     #[test]
@@ -2081,5 +2537,449 @@ mod idle_policy_tests {
         // trigger) -- no press involved.
         policy.reset_fault_wake_session();
         assert!(policy.on_fault_wake(now + FAULT_WAKE_COOLDOWN), "reset_fault_wake_session must clear the cap");
+    }
+    // --- The idle now-playing view tier (bead pico-link-24wp.23) ---
+
+    use super::ViewPlayback;
+
+    const VIEW_AFTER: Duration = Duration::from_secs(30);
+    const IDLE_AFTER: Duration = Duration::from_secs(60);
+
+    /// 30s view delay at 25%, 60s Dim screensaver, one tick at t=0.
+    fn view_policy() -> (IdlePolicy, Instant) {
+        let mut policy = IdlePolicy::new(Some(IDLE_AFTER), None);
+        policy.configure(Some(IDLE_AFTER), None, crate::power::ScreensaverMode::Off);
+        policy.configure_view(Some(VIEW_AFTER), 250);
+        let t0 = Instant::from_micros(0);
+        policy.set_playback(t0, ViewPlayback::Playing);
+        policy.tick(t0, false, true, true, false);
+        (policy, t0)
+    }
+
+    fn step(policy: &mut IdlePolicy, now: Instant, pb: ViewPlayback) {
+        policy.set_playback(now, pb);
+        policy.tick(now, false, true, true, false);
+    }
+
+    #[test]
+    fn the_view_arrives_at_its_own_delay_and_brightness_while_playing() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + Duration::from_millis(29_999), ViewPlayback::Playing);
+        assert!(!p.in_view());
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view());
+        assert_eq!(p.backlight_permille(), 250);
+        assert_eq!(p.display_power(), DisplayPower::Dim, "content stays visible, never Off");
+    }
+
+    #[test]
+    fn the_view_brightness_preview_replaces_the_lit_level_only() {
+        let (mut p, t0) = view_policy();
+        p.set_view_preview(Some(400));
+        assert_eq!(p.backlight_permille(), 400);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert_eq!(p.backlight_permille(), 0, "the screensaver still turns the panel off");
+    }
+
+    #[test]
+    fn without_playback_the_normal_screensaver_runs_and_the_view_never_shows() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Paused);
+        assert!(!p.in_view() && p.display_power() == DisplayPower::On);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off);
+    }
+
+    #[test]
+    fn view_off_leaves_the_screensaver_untouched_even_while_playing() {
+        let (mut p, t0) = view_policy();
+        p.configure_view(None, 250);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Playing);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off);
+    }
+
+    #[test]
+    fn a_view_delay_longer_than_the_screensaver_still_takes_the_screensavers_place_while_playing() {
+        let (mut p, t0) = view_policy();
+        p.configure_view(Some(Duration::from_secs(300)), 250);
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view(), "the screensaver instant hands over to the view, not to Off");
+    }
+
+    #[test]
+    fn paused_keeps_the_view_for_60s_then_hands_to_the_screensaver_without_raising_brightness() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        let paused_at = t0 + Duration::from_secs(40);
+        step(&mut p, paused_at, ViewPlayback::Paused);
+        assert!(p.in_view());
+        step(&mut p, paused_at + Duration::from_secs(59), ViewPlayback::Paused);
+        assert!(p.in_view(), "still inside the grace");
+        step(&mut p, paused_at + Duration::from_secs(60), ViewPlayback::Paused);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::Off, "normal screensaver (Off mode), never Home at full brightness");
+    }
+
+    #[test]
+    fn resuming_within_the_grace_keeps_the_view_and_restarts_the_grace() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Paused);
+        step(&mut p, t0 + Duration::from_secs(80), ViewPlayback::Playing);
+        step(&mut p, t0 + Duration::from_secs(90), ViewPlayback::Paused);
+        step(&mut p, t0 + Duration::from_secs(149), ViewPlayback::Paused);
+        assert!(p.in_view(), "the second pause has its own 60s");
+    }
+
+    #[test]
+    fn a_track_change_is_not_an_event_for_the_policy() {
+        // A track change leaves playback Playing: no state change at all.
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        for i in 1..10u64 {
+            step(&mut p, t0 + VIEW_AFTER + Duration::from_secs(i), ViewPlayback::Playing);
+            assert!(p.in_view());
+            assert_eq!(p.backlight_permille(), 250);
+        }
+    }
+
+    #[test]
+    fn playback_starting_while_asleep_brings_the_view_up_dim_d2() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + IDLE_AFTER, ViewPlayback::Absent);
+        assert_eq!(p.display_power(), DisplayPower::Off);
+        step(&mut p, t0 + Duration::from_secs(70), ViewPlayback::Playing);
+        assert!(p.in_view());
+        assert_eq!(p.backlight_permille(), 250, "at the view's brightness, not 1000");
+    }
+
+    #[test]
+    fn any_input_wakes_the_view_and_is_swallowed_d3() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.on_input(), "swallowed: the caller must not forward the batch");
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
+        assert_eq!(p.backlight_permille(), 1000);
+        assert!(!p.on_input(), "the next input is ordinary");
+    }
+
+    #[test]
+    fn a_fault_wake_shows_home_then_the_view_returns_if_still_playing() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        let wake = t0 + Duration::from_secs(45);
+        assert!(p.on_fault_wake(wake));
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
+        step(&mut p, wake + Duration::from_secs(10), ViewPlayback::Playing);
+        assert!(!p.in_view(), "held on Home for the fault hold");
+        step(&mut p, wake + FAULT_WAKE_HOLD, ViewPlayback::Playing);
+        assert!(p.in_view(), "back to the view once the hold expires");
+    }
+
+    #[test]
+    fn the_view_is_never_entered_away_from_home_root() {
+        let (mut p, t0) = view_policy();
+        p.set_playback(t0 + VIEW_AFTER, ViewPlayback::Playing);
+        p.tick(t0 + VIEW_AFTER, false, false, true, false);
+        assert!(!p.in_view());
+    }
+
+    /// Never-screensaver policy with the view up, helper Playing.
+    fn never_policy() -> (IdlePolicy, Instant) {
+        let mut policy = IdlePolicy::new(None, None);
+        policy.configure(None, None, crate::power::ScreensaverMode::Off);
+        policy.configure_view(Some(VIEW_AFTER), 250);
+        let t0 = Instant::from_micros(0);
+        step(&mut policy, t0, ViewPlayback::Playing);
+        step(&mut policy, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(policy.in_view());
+        (policy, t0)
+    }
+
+    #[test]
+    fn idle_never_helper_gone_mid_view_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250, "got {}", p.backlight_permille());
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn idle_never_track_stop_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        step(&mut p, t0 + Duration::from_secs(40), ViewPlayback::Absent);
+        step(&mut p, t0 + Duration::from_secs(50), ViewPlayback::Absent);
+        assert!(p.backlight_permille() <= 250);
+    }
+
+    #[test]
+    fn idle_never_pause_grace_expiry_does_not_raise_brightness() {
+        let (mut p, t0) = never_policy();
+        let paused_at = t0 + Duration::from_secs(40);
+        step(&mut p, paused_at, ViewPlayback::Paused);
+        step(&mut p, paused_at + Duration::from_secs(59), ViewPlayback::Paused);
+        assert!(p.in_view());
+        step(&mut p, paused_at + Duration::from_secs(60), ViewPlayback::Paused);
+        assert!(!p.in_view());
+        assert!(p.backlight_permille() <= 250);
+        assert_ne!(p.display_power(), DisplayPower::On);
+    }
+
+    #[test]
+    fn helper_restart_returns_the_view_at_its_own_level_with_no_excursion_above_it() {
+        let (mut p, t0) = never_policy();
+        let mut max = p.backlight_permille();
+        for (i, pb) in [ViewPlayback::Absent, ViewPlayback::Absent, ViewPlayback::Playing, ViewPlayback::Playing].into_iter().enumerate() {
+            step(&mut p, t0 + Duration::from_secs(40 + i as u64), pb);
+            max = max.max(p.backlight_permille());
+        }
+        assert!(p.in_view(), "D2 brings the view back when the new helper plays");
+        assert_eq!(p.backlight_permille(), 250);
+        assert!(max <= 250, "excursion to {max}");
+    }
+
+    #[test]
+    fn a_screen_pushed_over_the_view_is_shown_not_blanked_unseen() {
+        let (mut p, t0) = view_policy();
+        step(&mut p, t0 + VIEW_AFTER, ViewPlayback::Playing);
+        assert!(p.in_view());
+        p.set_playback(t0 + Duration::from_secs(35), ViewPlayback::Playing);
+        p.tick(t0 + Duration::from_secs(35), false, false, true, false);
+        assert!(!p.in_view());
+        assert_eq!(p.display_power(), DisplayPower::On);
+    }
+}
+
+/// Truth tables for the screensaver faces (bead `pico-link-sube.4`, design
+/// `2026-12-10-aurora-screensaver.md` section 3).
+#[cfg(test)]
+mod saver_face_tests {
+    use super::{idle_frame, DisplayPower, IdleFace, IdlePolicy, ViewPlayback};
+    use crate::platform::Instant;
+    use crate::power::{DisplaySettings, SaverBright, ScreensaverMode, ScreensaverTimeout};
+    use core::time::Duration;
+
+    const TIMEOUT: Duration = Duration::from_secs(60);
+
+    fn t0() -> Instant {
+        Instant::from_micros(0)
+    }
+
+    /// A policy armed into `Asleep` (at Home, `muted` as given) with the given
+    /// per-link-state types and link state.
+    fn asleep(disconnected: ScreensaverMode, connected: ScreensaverMode, headphones: bool, muted: bool) -> IdlePolicy {
+        let mut p = IdlePolicy::new(Some(TIMEOUT), None);
+        p.configure(Some(TIMEOUT), None, disconnected);
+        p.configure_modes(disconnected, connected);
+        p.configure_saver(SaverBright::AUTO);
+        p.set_headphones_connected(headphones);
+        p.tick(t0(), false, true, true, muted);
+        p.tick(t0() + TIMEOUT, false, true, true, muted);
+        p
+    }
+
+    const ALL_TYPES: [ScreensaverMode; 3] = [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora];
+
+    #[test]
+    fn face_truth_table_disconnected_x_connected_x_headphones_x_muted() {
+        use IdleFace::{Aurora, Dark, HomeDimmed};
+        for disconnected in ALL_TYPES {
+            for connected in ALL_TYPES {
+                for headphones in [false, true] {
+                    for muted in [false, true] {
+                        // The type for the CURRENT link state decides; the other row is inert.
+                        let in_effect = if headphones { connected } else { disconnected };
+                        let expected = if muted {
+                            HomeDimmed
+                        } else {
+                            match in_effect {
+                                ScreensaverMode::Off => Dark,
+                                ScreensaverMode::Dim => HomeDimmed,
+                                ScreensaverMode::Aurora => Aurora,
+                            }
+                        };
+                        let p = asleep(disconnected, connected, headphones, muted);
+                        let ctx = format!("disc={disconnected:?} conn={connected:?} hp={headphones} muted={muted}");
+                        assert_eq!(p.face(), expected, "{ctx}");
+                        let power = match expected {
+                            Dark => DisplayPower::Off,
+                            _ => DisplayPower::Dim,
+                        };
+                        assert_eq!(p.display_power(), power, "{ctx}");
+                        assert_eq!(p.saver_active(), expected == Aurora, "{ctx}");
+                        assert_eq!(p.panel_content_valid_on_wake(), expected == HomeDimmed, "{ctx}");
+                        if expected == Dark {
+                            assert_eq!(p.backlight_permille(), 0, "{ctx}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The reported bug: Aurora while disconnected, Dim while connected must
+    /// give Dim (not Black) with the headphones on.
+    #[test]
+    fn aurora_disconnected_dim_connected_is_dim_with_headphones() {
+        let p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, true, false);
+        assert_eq!(p.face(), IdleFace::HomeDimmed);
+        assert_eq!(p.backlight_permille(), 100, "Dim's Auto level, not Aurora's");
+        assert_eq!(asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, false, false).face(), IdleFace::Aurora);
+    }
+
+    #[test]
+    fn active_is_home_and_never_valid_on_wake() {
+        let p = IdlePolicy::new(Some(TIMEOUT), None);
+        assert_eq!(p.face(), IdleFace::Home);
+        assert!(!p.panel_content_valid_on_wake());
+        assert_eq!(p.backlight_permille(), 1000);
+    }
+
+    #[test]
+    fn the_timeout_gates_every_type_and_never_disables_all_of_them() {
+        for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
+            for timeout in ScreensaverTimeout::ALL {
+                let mut p = IdlePolicy::new(timeout.idle_timeout(), None);
+                p.configure(timeout.idle_timeout(), None, mode);
+                p.tick(t0(), false, true, true, false);
+                match timeout.idle_timeout() {
+                    None => {
+                        p.tick(t0() + Duration::from_secs(100_000), false, true, true, false);
+                        assert_eq!(p.face(), IdleFace::Home, "{mode:?} Never");
+                    }
+                    Some(d) => {
+                        p.tick(t0() + (d - Duration::from_millis(1)), false, true, true, false);
+                        assert_eq!(p.face(), IdleFace::Home, "{mode:?} {timeout:?} early");
+                        p.tick(t0() + d, false, true, true, false);
+                        assert_ne!(p.face(), IdleFace::Home, "{mode:?} {timeout:?} due");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn backlight_levels_per_face() {
+        // Auto: Dim 10%, Aurora 30%.
+        assert_eq!(asleep(ScreensaverMode::Dim, ScreensaverMode::Dim, false, false).backlight_permille(), 100);
+        assert_eq!(asleep(ScreensaverMode::Aurora, ScreensaverMode::Aurora, false, false).backlight_permille(), 300);
+        // Explicit level applies to both, through the global brightness.
+        for (mode, want) in [(ScreensaverMode::Dim, 700), (ScreensaverMode::Aurora, 700)] {
+            let mut p = asleep(mode, mode, false, false);
+            p.configure_saver(SaverBright::from_wire(70));
+            assert_eq!(p.backlight_permille(), want, "{mode:?}");
+            p.set_brightness(crate::power::ScreenBrightness::P50);
+            assert_eq!(p.backlight_permille(), crate::power::ScreenBrightness::P50.scale(700), "{mode:?} scaled by global 50%");
+        }
+        // The mute floor keeps its fixed level whatever the type or saver level.
+        for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
+            let mut p = asleep(mode, mode, false, true);
+            p.configure_saver(SaverBright::from_wire(90));
+            assert_eq!(p.backlight_permille(), crate::power::DIM_BACKLIGHT_PERMILLE, "{mode:?} muted");
+        }
+    }
+
+    #[test]
+    fn the_type_follows_the_link_live_without_a_wake() {
+        // Black while disconnected, Aurora while connected, then back.
+        let mut p = asleep(ScreensaverMode::Off, ScreensaverMode::Aurora, false, false);
+        assert_eq!(p.face(), IdleFace::Dark);
+        assert_eq!(p.backlight_permille(), 0);
+        p.set_headphones_connected(true);
+        p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, true, true, false);
+        assert_eq!(p.face(), IdleFace::Aurora);
+        assert_eq!(p.backlight_permille(), 300, "Aurora's Auto level");
+        assert!(p.saver_active());
+        p.set_headphones_connected(false);
+        p.tick(t0() + TIMEOUT + Duration::from_secs(2), false, true, true, false);
+        assert_eq!(p.face(), IdleFace::Dark);
+        assert_eq!(p.backlight_permille(), 0);
+        assert!(!p.saver_active());
+        // Aurora -> Dim on connect: the backlight level follows the new face too.
+        let mut p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Dim, false, false);
+        assert_eq!((p.face(), p.backlight_permille()), (IdleFace::Aurora, 300));
+        p.set_headphones_connected(true);
+        p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, true, true, false);
+        assert_eq!((p.face(), p.backlight_permille()), (IdleFace::HomeDimmed, 100));
+    }
+
+    #[test]
+    fn wake_from_aurora_swallows_and_is_a_full_repaint() {
+        let mut p = asleep(ScreensaverMode::Aurora, ScreensaverMode::Aurora, false, false);
+        assert!(!p.panel_content_valid_on_wake(), "the N3 trap: aurora rows are on the panel");
+        assert!(p.on_input());
+        assert_eq!(p.face(), IdleFace::Home);
+        // Dim keeps the N3 skip.
+        let p = asleep(ScreensaverMode::Dim, ScreensaverMode::Dim, false, false);
+        assert!(p.panel_content_valid_on_wake());
+    }
+
+    #[test]
+    fn a_pushed_message_wakes_every_type() {
+        for mode in [ScreensaverMode::Off, ScreensaverMode::Dim, ScreensaverMode::Aurora] {
+            let mut p = asleep(mode, mode, false, false);
+            let d = p.tick(t0() + TIMEOUT + Duration::from_secs(1), false, false, true, false);
+            assert_eq!(p.face(), IdleFace::Home, "{mode:?}");
+            assert_eq!(d.power_transition, Some(DisplayPower::On), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_pushed_message_never_arms_the_saver() {
+        let mut p = IdlePolicy::new(Some(TIMEOUT), None);
+        p.configure(Some(TIMEOUT), None, ScreensaverMode::Aurora);
+        p.tick(t0(), false, false, true, false);
+        p.tick(t0() + TIMEOUT * 2, false, false, true, false);
+        assert_eq!(p.face(), IdleFace::Home);
+    }
+
+    #[test]
+    fn view_to_saver_never_raises_the_backlight_until_a_wake() {
+        let mut p = IdlePolicy::new(Some(TIMEOUT), None);
+        p.configure(Some(TIMEOUT), None, ScreensaverMode::Aurora);
+        p.configure_saver(SaverBright::from_wire(100));
+        p.configure_view(Some(Duration::from_secs(30)), 250);
+        p.set_playback(t0(), ViewPlayback::Playing);
+        p.tick(t0(), false, true, true, false);
+        p.tick(t0() + Duration::from_secs(30), false, true, true, false);
+        assert!(p.in_view());
+        assert_eq!(p.backlight_permille(), 250);
+        // Playback ends: View -> Asleep, Aurora at 100% asked, clamped to 250.
+        p.set_playback(t0() + Duration::from_secs(31), ViewPlayback::Absent);
+        p.tick(t0() + Duration::from_secs(31), false, true, true, false);
+        assert_eq!(p.face(), IdleFace::Aurora);
+        assert_eq!(p.backlight_permille(), 250, "clamped to the view level");
+        // A wake clears the ceiling; the next ordinary arm is unclamped.
+        assert!(p.on_input());
+        p.tick(t0() + Duration::from_secs(40), true, true, true, false);
+        p.tick(t0() + Duration::from_secs(40) + TIMEOUT, false, true, true, false);
+        assert_eq!(p.face(), IdleFace::Aurora);
+        assert_eq!(p.backlight_permille(), 1000, "no ceiling after a wake");
+    }
+
+    #[test]
+    fn idle_frame_feeds_settings_and_link_into_the_policy() {
+        use crate::app::App;
+        let mut app = App::new(240, 240);
+        app.set_display_settings(DisplaySettings {
+            mode: ScreensaverMode::Off,
+            connected_mode: ScreensaverMode::Aurora,
+            timeout: ScreensaverTimeout::Min1,
+            saver_bright: SaverBright::from_wire(60),
+            ..DisplaySettings::default()
+        });
+        let mut idle = IdlePolicy::new(None, None);
+        idle_frame(&mut idle, &mut app, t0(), false, true);
+        idle_frame(&mut idle, &mut app, t0() + TIMEOUT, false, true);
+        assert_eq!(idle.face(), IdleFace::Dark, "Black while disconnected");
+        app.set_link_state(crate::LinkState::Connected);
+        idle_frame(&mut idle, &mut app, t0() + TIMEOUT + Duration::from_secs(1), false, true);
+        assert_eq!(idle.face(), IdleFace::Aurora);
+        assert_eq!(idle.backlight_permille(), 600);
     }
 }

@@ -45,6 +45,11 @@ typedef struct {
     // rows agree on 1, so a future codec with a different header shape is
     // a table-row change, not a2dp.c surgery.
     uint8_t header_bytes;
+    // Whether the media packet carries an RTP header (aptX classic does not).
+    bool rtp_header;
+    // Ceiling on encoded audio bytes per media packet, below the negotiated
+    // MTU; 0 == no cap.
+    uint16_t max_payload_bytes;
     // Bead pico-link-i6zn: PACKET framing for a self-packetising row
     // (encoded_frame_bytes == 0 above), reported SEPARATELY from FRAME
     // size because there is no fixed frame size to derive it from. Before
@@ -140,8 +145,14 @@ typedef struct {
 #define PL_CODEC_ID_AUTOMATIC 0u
 #define PL_CODEC_ID_SBC 1u
 #define PL_CODEC_ID_LDAC 2u
-// Next new codec's id is 3, allocated here (not at the call site) and
+#define PL_CODEC_ID_APTX 3u
+#define PL_CODEC_ID_APTX_HD 4u
+// Next new codec's id is 5, allocated here (not at the call site) and
 // permanent from the moment it ships.
+
+// Upper bound on PL_CODECS rows, for per-row arrays (codec_negotiate.h).
+// Must not exceed btstack_config.h's MAX_NR_AVDTP_STREAM_ENDPOINTS.
+#define PL_CODEC_ROWS_MAX 4
 
 // One codec table row. Statically allocated (one instance per codec,
 // defined in that codec's own .c file, e.g. codec_sbc.c's pl_codec_sbc) --
@@ -163,6 +174,13 @@ typedef struct pl_codec {
     uint8_t *configuration; // writable; a2dp_source_create_stream_endpoint's scratch buffer
     uint8_t configuration_len;
 
+    // AVDTP_CODEC_NON_A2DP rows only (NULL otherwise). Given the remote's raw
+    // media codec information (vendor ID onwards), points *out_cfg at the
+    // configuration to send and returns its length, or returns 0 if this row
+    // cannot accept the remote. *out_cfg MUST have static lifetime: BTstack
+    // stores the pointer, it does not copy.
+    uint8_t (*select_config)(const uint8_t *remote_info, uint8_t remote_len, const uint8_t **out_cfg);
+
     // --- assigned at init ---
     uint8_t local_seid; // from a2dp_source_create_stream_endpoint()
 
@@ -170,7 +188,8 @@ typedef struct pl_codec {
     // `configuration`/`configuration_len` here are THIS ROW's own private
     // representation of "what the remote negotiated" -- not necessarily the
     // same bytes as the `configuration`/`configuration_len` fields above
-    // (which are AVDTP-level scratch BTstack owns). For SBC, a2dp.c decodes
+    // (which are AVDTP-level scratch BTstack owns). Vendor rows get the raw
+    // negotiated media codec information. For SBC, a2dp.c decodes
     // BTstack's A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION fields
     // into a private struct and passes a pointer to that; a future codec is
     // free to define its own shape. Returns false if this build cannot

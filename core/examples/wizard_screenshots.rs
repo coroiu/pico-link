@@ -68,8 +68,7 @@ fn save_zoomed_png(app: &mut App, out_dir: &Path, name: &str) {
 /// `start_scan` step any more; every call site below that used to call
 /// `start_scan(&mut app)` right after `open_wizard` had that line deleted.
 fn open_wizard(app: &mut App) {
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected)
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
     app.handle_input(vec![NavIntent::Select]); // "Scan for headphones" row -> pushes the wizard, straight into Scanning
 }
 
@@ -172,7 +171,10 @@ fn main() {
     // --- Phase 3: nothing found ---
     let mut app = App::new(240, 240);
     open_wizard(&mut app);
-    app.handle_event(Event::LinkStateChanged(pico_link_core::LinkState::Idle));
+    // Scan-end is `DiscoveryStateChanged`, not `LinkStateChanged(Idle)`
+    // (bead pico-link-88xs); the old event left the wizard on Scanning.
+    app.handle_event(Event::DiscoveryStateChanged { scanning: true });
+    app.handle_event(Event::DiscoveryStateChanged { scanning: false });
     save_zoomed_png(&mut app, &out_dir, "03_nothing_found");
 
     // --- Phase 4: all four named connecting sub-steps, plus pico-link-

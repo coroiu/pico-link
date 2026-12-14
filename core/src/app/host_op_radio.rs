@@ -26,6 +26,9 @@
 //! "The person holding the dongle wins": [`wizard_open`] or a device-/
 //! auto-reconnect-initiated [`ConnectAttempt`] in flight makes every radio
 //! op [`OpError::DeviceBusy`], **except**:
+//! - `CONNECT` and `SCAN_START`, which preempt an auto-reconnect attempt
+//!   (nobody asked for it, so an explicit choice wins -- bead
+//!   `pico-link-drqr`). The wizard and device-initiated attempts still win.
 //! - `CONNECT`'s `addr == connected_addr` no-op (design sec 13.3: checked
 //!   *before* the busy gate -- asking to connect to the device you're
 //!   already on is never contentious, even mid-wizard).
@@ -50,7 +53,8 @@ use alloc::string::String;
 use super::events::Command;
 use super::host_op::{HostOpStatus, OpError};
 use super::model::{is_audio_sink, truncate_device_name, ConnectInitiator, MAX_PAIRED_DEVICES};
-use super::radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
+use super::codec_pref::CODEC_ID_MAX;
+use super::radio_actions::{cancel_connect, cancel_scan, codec_change_needs_reconnect, connect, disconnect, forget, set_codec, set_quality, start_scan};
 use super::screen_id::ScreenId;
 use super::App;
 use crate::app::model::ScanOwner;
@@ -81,7 +85,7 @@ impl App {
     /// [`super::ui_state::WizardPhase`], because the latter is written
     /// unconditionally regardless of which screen is open (design sec
     /// 13.5).
-    fn wizard_open(&self) -> bool {
+    pub(super) fn wizard_open(&self) -> bool {
         self.navigator.depth() > 0 && self.navigator.id_at(self.navigator.depth() - 1) == Some(ScreenId::PairingWizard)
     }
 
@@ -91,12 +95,17 @@ impl App {
         self.wizard_open() || self.model.borrow().attempt.as_ref().is_some_and(|a| a.initiator != ConnectInitiator::Host)
     }
 
+    /// [`Self::device_busy`] for the two ops that express a new choice
+    /// (`CONNECT`, `SCAN_START`): an auto-reconnect attempt does not block
+    /// them, they preempt it.
+    fn device_busy_for_new_choice(&self) -> bool {
+        self.wizard_open() || self.model.borrow().attempt.as_ref().is_some_and(|a| a.initiator == ConnectInitiator::Device)
+    }
+
     /// Design sec 13.7's narrower `RADIO_BUSY`: a `Host`-initiated attempt
-    /// is already in flight. Only ever reached once [`Self::device_busy`]
-    /// has already returned `false` -- a device-owned attempt is
-    /// `DEVICE_BUSY`, not this.
+    /// is already in flight.
     fn radio_busy(&self) -> bool {
-        self.model.borrow().attempt.is_some()
+        self.model.borrow().attempt.as_ref().is_some_and(|a| a.initiator == ConnectInitiator::Host)
     }
 
     /// Design sec 13.6's generalised host lease: "Sec 7's 2 s SETUP-recency
@@ -117,6 +126,7 @@ impl App {
     /// conclusion or an explicit `CONNECT_CANCEL`.
     pub fn host_lease_expired(&mut self) {
         self.host_preview = None;
+        self.restore_lease_expired();
         let host_scan_running = {
             let model = self.model.borrow();
             model.discovering && model.scan_owner == ScanOwner::Host
@@ -134,7 +144,7 @@ impl App {
         if self.model.borrow().paired.len() >= MAX_PAIRED_DEVICES {
             return HostOpStatus::rejected(seq, op, OpError::PairedFull);
         }
-        if self.device_busy() {
+        if self.device_busy_for_new_choice() {
             return HostOpStatus::rejected(seq, op, OpError::DeviceBusy);
         }
         if self.radio_busy() {
@@ -180,7 +190,7 @@ impl App {
             // module's doc comment.
             return HostOpStatus::done_word(seq, op, 0);
         }
-        if self.device_busy() {
+        if self.device_busy_for_new_choice() {
             return HostOpStatus::rejected(seq, op, OpError::DeviceBusy);
         }
         if self.radio_busy() {
@@ -275,6 +285,32 @@ impl App {
         HostOpStatus::done(seq, op)
     }
 
+    /// `SET_DEVICE_CODEC` (op 23). Storing alone is never gated; a pick that
+    /// reconnects the live stream is gated like `CONNECT`. Done word: the
+    /// reconnect's attempt seq, 0 if none.
+    pub(super) fn host_op_set_device_codec(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let (Some(addr), Some(&codec_id)) = (decode_addr(body), body.get(ADDR_BODY_LEN)) else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        if !self.model.borrow().paired.iter().any(|d| d.addr == addr) {
+            return HostOpStatus::rejected(seq, op, OpError::UnknownDevice);
+        }
+        if codec_id > CODEC_ID_MAX {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        }
+        if codec_change_needs_reconnect(&self.model, addr, codec_id) {
+            if self.device_busy_for_new_choice() {
+                return HostOpStatus::rejected(seq, op, OpError::DeviceBusy);
+            }
+            if self.radio_busy() {
+                return HostOpStatus::rejected(seq, op, OpError::RadioBusy);
+            }
+        }
+        let reconnecting = set_codec(&self.model, &self.commands, addr, codec_id, ConnectInitiator::Host);
+        let attempt_seq = if reconnecting { self.model.borrow().attempt.as_ref().map_or(0, |a| a.seq) } else { 0 };
+        HostOpStatus::done_word(seq, op, attempt_seq)
+    }
+
     /// `CONNECT_CANCEL` (design sec 13.3, op 13; new since the design's
     /// original "reserved" placeholder -- bead `pico-link-jyhk.26`'s
     /// INVESTIGATION comment: C's `PL_COMMAND_TAG_CANCEL_CONNECT` merged
@@ -322,7 +358,8 @@ mod tests {
 
     use super::*;
     use crate::app::model::{DeviceEntry, PairedDevice};
-    use crate::app::test_support::open_wizard;
+    use crate::app::test_support::{open_devices, open_wizard};
+    use crate::input::NavIntent;
     use crate::app::{App, Event, StoreStatus};
     use crate::app::host_op::OP_PROTO;
 
@@ -357,8 +394,11 @@ mod tests {
             addr,
             name: String::from(name),
             mru_seq,
+            codec_id: 0,
+            codecs: 0,
             ldac_quality: 0,
             preset_id: 0,
+            bonded: true,
         }));
     }
 
@@ -449,6 +489,80 @@ mod tests {
         let (_, state, error, _) = run(&mut app, &req(7, 2, &[]));
         assert_eq!(state, 2);
         assert_eq!(error, OpError::RadioBusy as u8);
+    }
+
+    // --- auto-reconnect preemption (bead pico-link-drqr) -----------------
+
+    /// A boot auto-reconnect to `ADDR_A` in flight, its `Connect` drained.
+    fn auto_reconnecting() -> (App, u16) {
+        let mut app = App::new(240, 240);
+        upsert(&mut app, ADDR_B, "Other", 1);
+        upsert(&mut app, ADDR_A, "Headphones", 2);
+        ready(&mut app);
+        let seq = app.model().attempt.expect("auto-reconnect in flight").seq;
+        assert!(matches!(app.poll_command(), Some(Command::Connect { addr: ADDR_A, .. })));
+        (app, seq)
+    }
+
+    #[test]
+    fn connect_preempts_an_auto_reconnect() {
+        let (mut app, auto_seq) = auto_reconnecting();
+        let (_, state, error, attempt_seq) = run(&mut app, &req(9, 1, &ADDR_B));
+        assert_eq!(state, 1, "done: {error}");
+        assert_ne!(attempt_seq, auto_seq);
+        let attempt = app.model().attempt.expect("host attempt recorded");
+        assert_eq!((attempt.addr, attempt.initiator, attempt.seq), (ADDR_B, ConnectInitiator::Host, attempt_seq));
+        assert!(matches!(app.poll_command(), Some(Command::Connect { addr: ADDR_B, .. })));
+    }
+
+    #[test]
+    fn scan_start_preempts_an_auto_reconnect() {
+        let (mut app, auto_seq) = auto_reconnecting();
+        let (_, state, error, _) = run(&mut app, &req(7, 1, &[]));
+        assert_eq!(state, 1, "done: {error}");
+        assert_eq!(app.poll_command(), Some(Command::CancelConnect { addr: ADDR_A, seq: auto_seq }));
+        assert_eq!(app.poll_command(), Some(Command::StartScan));
+        assert_eq!(app.model().attempt, None);
+    }
+
+    #[test]
+    fn a_rejected_connect_leaves_the_auto_reconnect_running() {
+        let (mut app, auto_seq) = auto_reconnecting();
+        let (_, state, error, _) = run(&mut app, &req(9, 1, &[7; 6]));
+        assert_eq!((state, error), (2, OpError::UnknownDevice as u8));
+        assert_eq!(app.model().attempt.map(|a| a.seq), Some(auto_seq));
+        assert!(app.poll_command().is_none());
+    }
+
+    #[test]
+    fn the_wizard_still_wins_over_the_web_during_an_auto_reconnect() {
+        let (mut app, auto_seq) = auto_reconnecting();
+        open_devices(&mut app);
+        // Two paired rows, then "Pair new headphones".
+        app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        assert!(app.wizard_open());
+        assert_ne!(app.model().attempt.map(|a| a.seq), Some(auto_seq), "the wizard's scan cancelled the auto attempt");
+        let (_, state, error, _) = run(&mut app, &req(9, 1, &ADDR_B));
+        assert_eq!((state, error), (2, OpError::DeviceBusy as u8));
+    }
+
+    #[test]
+    fn a_device_initiated_attempt_still_wins_over_the_web() {
+        let mut app = App::new(240, 240);
+        ready(&mut app);
+        upsert(&mut app, ADDR_B, "Other", 1);
+        let _ = app.seed_connect_attempt_for_test(ADDR_A);
+        for (op, body) in [(9, &ADDR_B[..]), (7, &[][..])] {
+            let (_, state, error, _) = run(&mut app, &req(op, op, body));
+            assert_eq!((state, error), (2, OpError::DeviceBusy as u8));
+        }
+    }
+
+    #[test]
+    fn disconnect_does_not_preempt_an_auto_reconnect() {
+        let (mut app, _) = auto_reconnecting();
+        let (_, state, error, _) = run(&mut app, &req(10, 1, &ADDR_A));
+        assert_eq!((state, error), (2, OpError::DeviceBusy as u8));
     }
 
     // --- SCAN_STOP (op 8) -----------------------------------------------
@@ -718,6 +832,24 @@ mod tests {
         let (_, state, ..) = run(&mut app, &req(12, 1, &body));
         assert_eq!(state, 1);
         assert_eq!(app.poll_command(), Some(Command::SetDeviceLdacQuality { addr: ADDR_A, ldac_quality: 4 }));
+    }
+
+    // --- SET_DEVICE_CODEC (op 23) -----------------------------------------
+
+    #[test]
+    fn set_device_codec_stores_the_pin_and_rejects_junk() {
+        let mut app = App::new(240, 240);
+        ready(&mut app);
+        upsert(&mut app, ADDR_A, "", 1);
+        let mut body = ADDR_A.to_vec();
+        body.push(4);
+        let (_, state, ..) = run(&mut app, &req(23, 1, &body));
+        assert_eq!(state, 1);
+        assert_eq!(app.poll_command(), Some(Command::SetDeviceCodec { addr: ADDR_A, codec_id: 4, seq: 0 }));
+        body[6] = 5;
+        let (_, state, error, _) = run(&mut app, &req(23, 2, &body));
+        assert_eq!((state, error), (2, OpError::InvalidRequest as u8));
+        assert_eq!(app.poll_command(), None);
     }
 
     // --- CONNECT_CANCEL (op 13) -------------------------------------------

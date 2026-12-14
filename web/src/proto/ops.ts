@@ -17,14 +17,35 @@ export const HOST_OP_ASSIGN = 3;
 export const HOST_OP_PREVIEW = 4;
 export const HOST_OP_PREVIEW_END = 5;
 export const HOST_OP_PARSE_APO = 6;
+// Backup/restore (bead pico-link-vu67.4; `.planning/design/2026-12-06-backup-wire-protocol.md`).
+export const HOST_OP_BACKUP_PREPARE = 14;
+export const HOST_OP_RESTORE_BEGIN = 15;
+export const HOST_OP_RESTORE_CHUNK = 16;
+export const HOST_OP_RESTORE_PLAN = 17;
+export const HOST_OP_RESTORE_APPLY = 18;
+export const HOST_OP_RESTORE_ABORT = 19;
+export const HOST_OP_RESTORE_STATUS = 20;
+/** Global screen brightness (bead pico-link-3eic). */
+export const HOST_OP_SET_BRIGHTNESS = 21;
+/** Headset microphone on/off (bead pico-link-1q4u.14). */
+export const HOST_OP_SET_VOICE_MODE = 22;
+export const HOST_OP_SET_DEVICE_CODEC = 23;
+/** Codec ids in the automatic preference order, with the dongle's own names. */
+export const CODECS = [
+  { id: 2, name: "LDAC" },
+  { id: 4, name: "aptX HD" },
+  { id: 3, name: "aptX" },
+  { id: 1, name: "SBC" },
+] as const;
+export const BRIGHTNESS_PERCENTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10] as const;
+
+/** Largest data block one RESTORE_CHUNK may carry (the 1 KB mailbox minus the 6 B header+offset). */
+export const RESTORE_CHUNK_MAX = 1000;
 
 /**
- * Ops 7..12 -- design section 13.3's device-management table
- * (`core/src/app/host_op_radio.rs`, bead pico-link-jyhk.26). Op 13
- * (`CONNECT_CANCEL`) is implemented in core but stays unexposed here: its
- * `op_mask` bit is not set by C yet (design sec 13.3's table note; see
- * `core/src/app/host_op.rs`'s `HostOpCode::ConnectCancel` doc comment) --
- * a future bead adds its encoder once that lands.
+ * Ops 7..13 -- design section 13.3's device-management table
+ * (`core/src/app/host_op_radio.rs`). Each is gated by its own `op_mask` bit;
+ * op 13 (`CONNECT_CANCEL`) may be absent where 7..12 are present.
  */
 export const HOST_OP_SCAN_START = 7;
 export const HOST_OP_SCAN_STOP = 8;
@@ -32,6 +53,7 @@ export const HOST_OP_CONNECT = 9;
 export const HOST_OP_DISCONNECT = 10;
 export const HOST_OP_FORGET = 11;
 export const HOST_OP_SET_DEVICE_QUALITY = 12;
+export const HOST_OP_CONNECT_CANCEL = 13;
 
 const FLAG_PREVIEW_BYPASS = 1 << 0;
 
@@ -99,6 +121,30 @@ export function encodePreviewEndRequest(seq: number): Uint8Array {
   return out;
 }
 
+export function encodeSetBrightnessRequest(seq: number, percent: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_BRIGHTNESS, seq, 0);
+  out[REQ_HEADER_LEN] = percent;
+  return out;
+}
+
+/** `codecId: 0` means Automatic. */
+export function encodeSetDeviceCodecRequest(seq: number, addr: string, codecId: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 7);
+  writeReqHeader(out, HOST_OP_SET_DEVICE_CODEC, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  out[REQ_HEADER_LEN + 6] = codecId;
+  return out;
+}
+
+/** Sets a state, never toggles. */
+export function encodeSetVoiceModeRequest(seq: number, on: boolean): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_VOICE_MODE, seq, 0);
+  out[REQ_HEADER_LEN] = on ? 1 : 0;
+  return out;
+}
+
 /** `name` and `apoText` are both encoded as UTF-8; total request size is `5 + name.length + apoText.length` in bytes -- see design section 5's ~1000 B practical limit on `apoText`. */
 export function encodeParseApoRequest(seq: number, name: string, apoText: string): Uint8Array {
   const nameBytes = utf8Encoder.encode(name);
@@ -156,6 +202,14 @@ export function encodeSetDeviceQualityRequest(seq: number, addr: string, ldacQua
   return out;
 }
 
+/** Cancels a host-started connect attempt to `addr` (core: a no-op if there is none, `DEVICE_BUSY` if the dongle owns it). */
+export function encodeConnectCancelRequest(seq: number, addr: string): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  writeReqHeader(out, HOST_OP_CONNECT_CANCEL, seq, 0);
+  out.set(parseAddr(addr), REQ_HEADER_LEN);
+  return out;
+}
+
 // --- GET_OP_STATUS (0x07) -------------------------------------------------
 
 export type OpStatusState = "none" | "done" | "rejected";
@@ -193,6 +247,7 @@ export const OpError = {
   RadioBusy: 21,
   NotConnected: 22,
   PairedFull: 23,
+  NoSession: 24,
 } as const;
 
 export type OpError = (typeof OpError)[keyof typeof OpError];
@@ -306,4 +361,155 @@ export function encodeParseApoResultForTest(result: ParseApoResult): Uint8Array 
   out[copyNameLenOff] = copyName.length;
   out.set(copyName, copyNameLenOff + 1);
   return out;
+}
+
+// --- Backup/restore (ops 14-20) ----------------------------------------------
+
+function emptyRequest(op: number, seq: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN);
+  writeReqHeader(out, op, seq, 0);
+  return out;
+}
+
+export function encodeBackupPrepareRequest(seq: number): Uint8Array {
+  return emptyRequest(HOST_OP_BACKUP_PREPARE, seq);
+}
+
+/** `totalLen` 1..=4096; `crc32` is the IEEE CRC of the whole staged image. */
+export function encodeRestoreBeginRequest(seq: number, totalLen: number, crc32: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 6);
+  const view = new DataView(out.buffer);
+  writeReqHeader(out, HOST_OP_RESTORE_BEGIN, seq, 0);
+  view.setUint16(4, totalLen, true);
+  view.setUint32(6, crc32 >>> 0, true);
+  return out;
+}
+
+export function encodeRestoreChunkRequest(seq: number, offset: number, data: Uint8Array): Uint8Array {
+  if (data.length < 1 || data.length > RESTORE_CHUNK_MAX) throw new RangeError(`RESTORE_CHUNK data must be 1..=${RESTORE_CHUNK_MAX} bytes, got ${data.length}`);
+  const out = new Uint8Array(REQ_HEADER_LEN + 2 + data.length);
+  writeReqHeader(out, HOST_OP_RESTORE_CHUNK, seq, 0);
+  new DataView(out.buffer).setUint16(4, offset, true);
+  out.set(data, 6);
+  return out;
+}
+
+export function encodeRestorePlanRequest(seq: number): Uint8Array {
+  return emptyRequest(HOST_OP_RESTORE_PLAN, seq);
+}
+
+export function encodeRestoreApplyRequest(seq: number, planToken: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 2);
+  writeReqHeader(out, HOST_OP_RESTORE_APPLY, seq, 0);
+  new DataView(out.buffer).setUint16(4, planToken, true);
+  return out;
+}
+
+export function encodeRestoreAbortRequest(seq: number): Uint8Array {
+  return emptyRequest(HOST_OP_RESTORE_ABORT, seq);
+}
+
+export function encodeRestoreStatusRequest(seq: number): Uint8Array {
+  return emptyRequest(HOST_OP_RESTORE_STATUS, seq);
+}
+
+/** BACKUP_PREPARE result payload: `u16 len, u32 crc32, u16 backup_seq`. */
+export interface BackupPrepareResult {
+  len: number;
+  /** IEEE CRC32 of the whole image (not the header's zeroed-field crc). */
+  crc32: number;
+  backupSeq: number;
+}
+
+export function decodeBackupPrepareResult(payload: Uint8Array): BackupPrepareResult | null {
+  if (payload.length < 8) return null;
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  return { len: view.getUint16(0, true), crc32: view.getUint32(2, true), backupSeq: view.getUint16(6, true) };
+}
+
+/** Per image device, in image order: how restore will treat it. */
+export type DeviceDecision = "newKeyless" | "updateBonded" | "updateKeyless";
+
+/** RESTORE_PLAN result payload (13..19 B). */
+export interface RestorePlan {
+  settingsChanged: number;
+  effectsCreate: number;
+  effectsOverwrite: number;
+  devicesNew: number;
+  devicesUpdate: number;
+  devicesNeedPairing: number;
+  skippedUnknown: number;
+  storeFull: number;
+  deviceDecisions: DeviceDecision[];
+  planToken: number;
+}
+
+export function decodeRestorePlan(payload: Uint8Array): RestorePlan | null {
+  if (payload.length < 9) return null;
+  const deviceCount = payload[8]!;
+  if (payload.length < 9 + deviceCount + 2) return null;
+  const deviceDecisions: DeviceDecision[] = [];
+  for (let i = 0; i < deviceCount; i++) {
+    switch (payload[9 + i]) {
+      case 1:
+        deviceDecisions.push("newKeyless");
+        break;
+      case 2:
+        deviceDecisions.push("updateBonded");
+        break;
+      case 3:
+        deviceDecisions.push("updateKeyless");
+        break;
+      default:
+        return null;
+    }
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  return {
+    settingsChanged: payload[0]!,
+    effectsCreate: payload[1]!,
+    effectsOverwrite: payload[2]!,
+    devicesNew: payload[3]!,
+    devicesUpdate: payload[4]!,
+    devicesNeedPairing: payload[5]!,
+    skippedUnknown: payload[6]!,
+    storeFull: payload[7]!,
+    deviceDecisions,
+    planToken: view.getUint16(9 + deviceCount, true),
+  };
+}
+
+/** STORE_FULL (error 4) payload on RESTORE_PLAN: how many to delete / forget before retrying. */
+export interface StoreFullCounts {
+  effectsOver: number;
+  devicesOver: number;
+}
+
+export function decodeStoreFullCounts(payload: Uint8Array): StoreFullCounts | null {
+  if (payload.length < 2) return null;
+  return { effectsOver: payload[0]!, devicesOver: payload[1]! };
+}
+
+export type RestoreState = "idle" | "receiving" | "planned" | "applying" | "complete";
+
+/** RESTORE_STATUS result payload: `u8 state, done, total, failed, failed_kind, failed_index`. */
+export interface RestoreStatus {
+  state: RestoreState;
+  done: number;
+  total: number;
+  failed: number;
+  /** `1` effect, `2` device, `0` none. */
+  failedKind: "none" | "effect" | "device";
+  /** Image index of the FIRST failure. */
+  failedIndex: number;
+}
+
+const RESTORE_STATES: RestoreState[] = ["idle", "receiving", "planned", "applying", "complete"];
+
+export function decodeRestoreStatus(payload: Uint8Array): RestoreStatus | null {
+  if (payload.length < 6) return null;
+  const state = RESTORE_STATES[payload[0]!];
+  if (!state) return null;
+  const kind = payload[4] === 1 ? "effect" : payload[4] === 2 ? "device" : "none";
+  return { state, done: payload[1]!, total: payload[2]!, failed: payload[3]!, failedKind: kind, failedIndex: payload[5]! };
 }

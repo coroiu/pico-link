@@ -1,168 +1,1547 @@
 @import "tailwindcss";
 
-/*
- * Theme tokens. Three themes selected by [data-theme] on <html>: "device"
- * (default), "light", "dark". Palette direction: IRIS (blue-violet on
- * violet-graphite), chosen by Andreas 2026-09-27 -- see
- * `.planning/design/2026-09-27-visual-identity.md` §3/§4/§7 (bead
- * pico-link-5ful, this file done in pico-link-5ful.2). Replaces the
- * Bitwarden-era navy+blue palette this file previously carried
- * (`BRAND` #195dde on a #081021 navy ground).
- *
- * "device" is the dark set, taken verbatim from
- * `core/src/render/theme.rs`'s `palette` module (Iris column) -- same
- * conversion as before: Rgb565::new(r5, g6, b5) -> 8-bit-per-channel hex,
- * r8 = round(r5*255/31), g8 = round(g6*255/63), b8 = round(b5*255/31).
- * These are exactly the hex values already in theme.rs's own doc comments
- * (verified, not re-derived): BACKGROUND #080810, SURFACE #191821,
- * SURFACE_ELEVATED #29283a, BRAND #5a49d6, BRAND_BRIGHT #948aff,
- * TEXT_PRIMARY #f7f7f7, TEXT_SECONDARY #a5a2bd, DIVIDER #313142,
- * METER_SAFE = TEXT_PRIMARY, STATUS_SUCCESS #42db8c, STATUS_ERROR #ff595a,
- * STATUS_WARNING #ffb221, STATUS_ERROR_DIM #843131, STATUS_WARNING_DIM
- * #845d19. "dark" mirrors "device" (no separate non-device dark direction
- * was specified in the design doc; keeping the old slate-blue third theme
- * would leave one palette un-Irised).
- *
- * "light" is the Iris light set from the design doc §4 table, not derived
- * mechanically from the dark set -- text/surface relationships invert, and
- * the error hue is deliberately shifted to crimson (`#c0145e`, not the
- * `#ff595a` hue kept as-is) because the obvious red collapses against
- * warning under deuteranopia (design §5: dE 8 vs dE 38 for crimson).
- *
- * Foreground picks (`*-foreground`, `--on-brand`/`--on-warn`) were chosen by
- * measuring WCAG contrast against each fill, not by convention (checked with
- * a throwaway relative-luminance script against the exact hex pairs below;
- * every text/fill pair here lands >= 4.5:1, matching the ranges design §5
- * states). `--meter-safe/-warn/-err`, `--text-3`, `--on-brand`, `--on-warn`,
- * `--scrim`, `--wash`, `--zero` are web-only tokens (design §4) with no
- * device CSS-var equivalent: the meter's fills can run brighter than body
- * text, `--text-3` is the fault-strip Recent-tier metadata color (was
- * hardcoded `#6d7690`), `--scrim`/`--wash`/`--zero` are modal-backdrop /
- * EQ-band-fill / meter-gridline colors with no on-device analog.
- */
-:root,
-[data-theme="device"],
-[data-theme="dark"] {
-  --background: #080810;
-  --foreground: #f7f7f7;
-  --card: #191821;
-  --card-foreground: #f7f7f7;
-  --popover: #29283a;
-  --popover-foreground: #f7f7f7;
-  --primary: #5a49d6;
-  --primary-foreground: #f7f7f7;
-  --secondary: #29283a;
-  --secondary-foreground: #f7f7f7;
-  --muted: #191821;
-  --muted-foreground: #a5a2bd;
-  --accent: #948aff;
-  --accent-foreground: #080810;
-  --destructive: #ff595a;
-  --destructive-foreground: #080810;
-  --success: #42db8c;
-  --success-foreground: #080810;
-  --warning: #ffb221;
-  --warning-foreground: #080810;
-  --border: #313142;
-  --input: #313142;
-  --ring: #948aff;
-  --radius: 0.5rem;
-
-  /* Web-only extras, design §4/§6. */
-  --text-3: #6e6b85;
-  --meter-safe: #f7f7f7;
-  --meter-warn: #ffb221;
-  --meter-err: #ff595a;
-  --on-brand: #f7f7f7;
-  --on-warn: #080810;
-  --scrim: rgb(8 8 16 / 60%);
-  --wash: rgb(90 73 214 / 15%);
-  --zero: #4a4a5e;
+/* Tailwind v4 leaves buttons with the arrow cursor; show the hand on anything clickable. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  input[type="file"]:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
-[data-theme="light"] {
-  --background: #f6f6f9;
-  --foreground: #15141c;
-  --card: #ffffff;
-  --card-foreground: #15141c;
-  --popover: #ecebf4;
-  --popover-foreground: #15141c;
-  --primary: #5a49d6;
-  --primary-foreground: #ffffff;
-  --secondary: #ecebf4;
-  --secondary-foreground: #15141c;
-  --muted: #ecebf4;
-  --muted-foreground: #5c5a6e;
-  --accent: #4a39c2;
-  --accent-foreground: #ffffff;
-  --destructive: #c0145e;
-  --destructive-foreground: #ffffff;
-  --success: #137a4b;
-  --success-foreground: #ffffff;
-  --warning: #8c5800;
-  --warning-foreground: #ffffff;
-  --border: #d9d7e6;
-  --input: #d9d7e6;
-  --ring: #4a39c2;
-  --radius: 0.5rem;
-
-  /* Web-only extras, design §4/§6. */
-  --text-3: #8f8ca0;
-  --meter-safe: #2b2a36;
-  --meter-warn: #e8a200;
-  --meter-err: #c8175a;
-  --on-brand: #ffffff;
-  --on-warn: #15141c;
-  --scrim: rgb(21 20 28 / 40%);
-  --wash: rgb(90 73 214 / 12%);
-  --zero: #b8b6c6;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-text-3: var(--text-3);
-  --color-meter-safe: var(--meter-safe);
-  --color-meter-warn: var(--meter-warn);
-  --color-meter-err: var(--meter-err);
-  --color-on-brand: var(--on-brand);
-  --color-on-warn: var(--on-warn);
-  --color-scrim: var(--scrim);
-  --color-wash: var(--wash);
-  --color-zero: var(--zero);
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
-}
-
+/* The page base under the fixed Field ground (`.field-page::before`): the ground's own base colour, flat in light. */
 body {
   margin: 0;
-  background: var(--color-background);
-  color: var(--color-foreground);
-  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  background: var(--field-ground-base);
+  color: var(--field-ink-1);
+  font-family: var(--field-font);
 }
 
 #root {
   min-height: 100svh;
+}
+
+/*
+ * FIELD FOR WEB (bead pico-link-hzhp.7, W6). Spec and the measured contrast table:
+ * `.planning/design/2026-12-09-field-web-tokens.md`. The device's Field language as web tokens, scoped to
+ * `.field`. (The Iris token layer that once sat above this block was deleted in R7.)
+ * These rules are deliberately unlayered: they win over Tailwind's layered utilities (the shared Button's
+ * `focus-visible:outline-none` and ring included) without specificity games.
+ *
+ * Geist and Geist Mono: SIL OFL 1.1, self-hosted from `src/assets/fonts/` (licence text beside them in
+ * `OFL.txt`, shipped on the site as `LICENSE.geist`). No font host, no third-party request.
+ */
+@font-face {
+  font-family: "Geist";
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+[data-theme="device"],
+[data-theme="dark"] {
+  --field-ground-base: #0a0a12;
+  --field-tl: #191630;
+  --field-tr: #0b1629;
+  --field-bl: #231323;
+  --field-br: #34231a;
+  --field-ink: #f4f1ea;
+  --field-ink-1: rgb(244 241 234 / 100%); /* primary */
+  --field-ink-2: rgb(244 241 234 / 82%); /* body on lifts */
+  --field-ink-3: rgb(244 241 234 / 60%); /* secondary; the smallest TEXT level */
+  --field-ink-4: rgb(244 241 234 / 40%); /* NON-TEXT only: pending glyphs, dividers (2.9-3.5:1) */
+  --field-lift-panel: rgb(244 241 234 / 6.5%);
+  --field-lift-hair: rgb(244 241 234 / 9%);
+  --field-lift-active: rgb(244 241 234 / 11%);
+  /* A row INSIDE a panel: 6.5% then 4.8% composites to the same 11% lift. Stacking 11% on the panel would be
+     16.8% and drop ink 60% to 4.07:1. */
+  --field-lift-active-in-panel: rgb(244 241 234 / 4.8%);
+  --field-lift-dialog: rgb(244 241 234 / 8%);
+  --field-lift-alert: rgb(255 96 84 / 7%);
+  --field-accent: #ac9fff;
+  --field-on-accent: #0b0a14;
+  --field-warn: #ffba40;
+  --field-err: #ff6054; /* glyphs, edges, tints: UI only */
+  --field-err-text: #ff8a80; /* error TEXT (#ff6054 is 3.7-4.2:1 on the lifts) */
+  --field-ok: #6ede96;
+  --field-on-state: #0b0a14;
+  --field-r-panel: 12px;
+  --field-r-control: 8px;
+  --field-font: "Geist", system-ui, sans-serif;
+  --field-mono: "Geist Mono", ui-monospace, monospace;
+  /* Opaque dialog surface: the 8% dialog lift over the mean of the four corners (page text sits under it). */
+  --field-dialog-surface: #302a36;
+}
+
+/* The scope keeps type only; the tokens above live on the root so canvases and every later step can read them. */
+.field {
+  color: var(--field-ink-1);
+  font-family: var(--field-font);
+  font-weight: 500;
+}
+
+/* Light stays flat: same roles, no field. Secondary ink is 66% (60% is 4.4:1 on the lifts). */
+[data-theme="light"] {
+  --field-ground-base: #f6f6f9;
+  --field-ink: #15141c;
+  --field-ink-1: rgb(21 20 28 / 100%);
+  --field-ink-2: rgb(21 20 28 / 82%);
+  --field-ink-3: rgb(21 20 28 / 66%);
+  --field-ink-4: rgb(21 20 28 / 48%); /* non-text; 40% is 2.5:1, under the 3:1 a glyph needs */
+  --field-lift-panel: rgb(21 20 28 / 5%);
+  --field-lift-hair: rgb(21 20 28 / 9%);
+  --field-lift-active: rgb(21 20 28 / 9%);
+  --field-lift-active-in-panel: rgb(21 20 28 / 4.2%); /* 5% then 4.2% = the 9% lift */
+  --field-lift-dialog: rgb(21 20 28 / 5%);
+  --field-lift-alert: rgb(192 20 94 / 7%);
+  --field-accent: #4a39c2;
+  --field-on-accent: #ffffff;
+  --field-warn: #8c5800;
+  --field-err: #c0145e;
+  --field-err-text: #c0145e;
+  --field-ok: #137a4b; /* glyph only in light: 4.1:1 on the 9% lift, so the word beside it is ink */
+  --field-on-state: #ffffff;
+  --field-dialog-surface: #ebebee;
+}
+
+.field-wizard {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 720px;
+  margin-inline: auto;
+  padding-block-start: 12px; /* the page's <main> already pads the sides and the top */
+}
+
+/* The board line is always directly under the title, whatever the screen renders between them in the DOM. */
+.field-title {
+  order: -2;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--field-ink-1);
+}
+.field-body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--field-ink-3);
+}
+.field-body strong {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-2);
+}
+.field-hint {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--field-ink-3);
+}
+.field-mono {
+  font-family: var(--field-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* State is never colour alone: a filled badge with a mark sits before the words. */
+.field-title--warn::before,
+.field-note::before,
+.field-error::before,
+.field-alert-message::before {
+  content: "!" / "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline-end: 0.5em;
+  border-radius: 9999px;
+  background: var(--field-warn);
+  color: var(--field-on-state);
+  font-family: var(--field-font);
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1.15em;
+  text-align: center;
+  vertical-align: 0.1em;
+}
+.field-error::before,
+.field-alert-message::before {
+  background: var(--field-err);
+}
+.field-note {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--field-warn);
+}
+.field-error {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-err-text);
+}
+
+.field-board {
+  order: -1;
+  margin-block-start: -12px;
+  font-family: var(--field-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--field-ink-3);
+}
+.field-board[data-tone="ink"] {
+  color: var(--field-ink-2);
+}
+.field-board[data-tone="accent"] {
+  color: var(--field-accent);
+}
+.field-board[data-tone="warn"] {
+  color: var(--field-warn);
+}
+
+/* The stepper is one panel lift; rows carry no border. */
+.field-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+}
+.field-step {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: var(--field-r-control);
+}
+.field-step[aria-current="step"] {
+  background: var(--field-lift-active-in-panel);
+}
+.field-step[aria-current="step"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--field-accent);
+}
+/* The mark hangs in the gutter so a note that wraps on a narrow screen lines up under the label. */
+.field-step-head {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  padding-inline-start: 24px;
+}
+.field-step-label {
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--field-ink-3);
+}
+.field-step[data-status="active"] .field-step-label,
+.field-step[data-status="needsYou"] .field-step-label,
+.field-step[data-status="failed"] .field-step-label {
+  color: var(--field-ink-1);
+}
+.field-step[data-status="done"] .field-step-label {
+  color: var(--field-ink-2);
+}
+.field-step-mark {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--field-ink-4); /* a glyph, not text */
+}
+.field-step[data-status="active"] .field-step-mark {
+  color: var(--field-accent);
+}
+.field-step[data-status="done"] .field-step-mark {
+  color: var(--field-ok);
+}
+.field-step[data-status="needsYou"] .field-step-mark {
+  color: var(--field-warn);
+}
+.field-step[data-status="failed"] .field-step-mark {
+  color: var(--field-err);
+}
+.field-step-note {
+  font-size: 13px;
+  color: var(--field-ink-3);
+}
+.field-step-note--warn {
+  color: var(--field-warn);
+}
+.field-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-block-start: 10px;
+  padding-inline-start: 24px;
+  animation: field-enter 150ms ease-out;
+}
+@keyframes field-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.field-track {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--field-lift-hair);
+}
+.field-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--field-accent);
+  transition: width 150ms linear;
+}
+.field-fill--indeterminate {
+  width: 33.333%;
+  animation: field-slide 1.2s linear infinite;
+}
+@keyframes field-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* The alert lift: an ERR tint with an ERR edge. The message is ink, only the badge is red. */
+.field-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border-inline-start: 2px solid var(--field-err);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-alert);
+}
+.field-alert-message {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+  overflow-wrap: break-word;
+}
+
+.field-alert .field-hint {
+  color: var(--field-ink-2); /* 60% is 4.3:1 when the alert sits on an active row */
+}
+
+.field-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.field-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--field-r-control);
+  font-size: 14px;
+  color: var(--field-ink-1);
+  cursor: pointer;
+}
+.field-option:has(input:checked) {
+  background: var(--field-lift-active-in-panel);
+}
+.field-option input {
+  accent-color: var(--field-accent);
+}
+
+.field-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--field-ink-2);
+}
+
+.field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.field-btn {
+  height: 40px;
+  padding-inline: 16px;
+  border: 1px solid transparent;
+  border-radius: var(--field-r-control);
+  font-size: 14px;
+  font-weight: 600;
+}
+.field-btn:disabled {
+  opacity: 0.55;
+}
+.field-btn--primary {
+  background: var(--field-accent);
+  color: var(--field-on-accent);
+}
+.field-btn--secondary {
+  border-color: var(--field-lift-hair);
+  background: var(--field-lift-panel);
+  color: var(--field-ink-1);
+}
+.field-btn--secondary:hover {
+  background: var(--field-lift-active);
+}
+.field-btn--tertiary {
+  background: transparent;
+  color: var(--field-accent);
+  text-underline-offset: 3px;
+}
+.field-btn--tertiary:hover,
+.field-btn--tertiary:focus-visible {
+  background: transparent;
+  text-decoration: underline;
+}
+
+/* One ring for every stop. On the primary button it is accent on accent: the 2px gap is what shows it. */
+.field :focus-visible {
+  outline: 2px solid var(--field-accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-step-body {
+    animation: none;
+  }
+  .field-fill {
+    transition: none;
+  }
+  .field-fill--indeterminate {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Lifts vanish under forced colours, so structure moves to borders. */
+@media (forced-colors: active) {
+  .field-panel,
+  .field-result,
+  .field-alert,
+  .field-step,
+  .field-track,
+  .field-btn {
+    border: 1px solid CanvasText;
+  }
+  .field-step[aria-current="step"],
+  .field-option:has(input:checked) {
+    border: 2px solid Highlight;
+  }
+  .field-step[aria-current="step"]::before,
+  .field-fill {
+    background: Highlight;
+  }
+  .field-title--warn::before,
+  .field-note::before,
+  .field-error::before,
+  .field-alert-message::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+  }
+  .field :focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/*
+ * FIELD FOR WEB, rollout R0 (bead pico-link-e5td.1; plan `.planning/design/2026-12-10-field-web-rollout.md`).
+ * Primitives and shared-Button hooks. NOTHING below is used by any screen yet: every rule is keyed on a class no
+ * markup carries, or on `.field .pl-btn*`, and the only `.field` element that holds a Button (the wizard) also
+ * carries `field-btn`, which the `:not(.field-btn)` guards exclude. Later steps opt screens in.
+ */
+.field-bar {
+  background:
+    linear-gradient(var(--field-lift-panel), var(--field-lift-panel)),
+    radial-gradient(farthest-corner at 0 0, var(--field-tl), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 100% 0, var(--field-tr), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 0 100%, var(--field-bl), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    radial-gradient(farthest-corner at 100% 100%, var(--field-br), transparent 75%) 0 0 / 100vw 100lvh no-repeat,
+    var(--field-ground-base);
+  border-bottom: 1px solid var(--field-lift-hair);
+}
+[data-theme="light"] .field-bar {
+  background: linear-gradient(var(--field-lift-panel), var(--field-lift-panel)), #f6f6f9;
+}
+.field-card {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  padding: 16px;
+}
+.field-group {
+  padding-block: 16px;
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-section {
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-card-title {
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-eyebrow {
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--field-ink-3);
+}
+.field-row {
+  position: relative;
+  border-radius: var(--field-r-control);
+}
+.field-row[aria-current],
+.field-row[data-selected] {
+  background: var(--field-lift-active-in-panel);
+}
+.field-row[aria-current]::before,
+.field-row[data-selected]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--field-accent);
+}
+.field-scrim {
+  background: rgb(0 0 0 / 55%);
+}
+.field-dialog {
+  background: var(--field-dialog-surface);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  color: var(--field-ink-1);
+}
+.field-alert--warn {
+  background: rgb(255 186 64 / 7%);
+  border-inline-start-color: var(--field-warn);
+}
+[data-theme="light"] .field-alert--warn {
+  background: rgb(140 88 0 / 7%);
+}
+.field-input {
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid var(--field-ink-4);
+  border-radius: var(--field-r-control);
+  color: var(--field-ink-1);
+  padding-inline: 10px;
+}
+@media (pointer: coarse) {
+  .field-input {
+    min-height: 44px;
+  }
+}
+.field-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-family: var(--field-mono);
+  font-size: 12px;
+  color: var(--field-ink-2);
+}
+.field-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--field-ink-4);
+}
+.field-dot[data-on] {
+  background: var(--field-ok);
+}
+
+/* Shared Button hooks: scoped to `.field`, so a screen's Buttons turn Field when its root gains the scope. */
+.field .pl-btn--default:not(.field-btn) {
+  background: var(--field-accent);
+  color: var(--field-on-accent);
+  border-radius: var(--field-r-control);
+  font-weight: 600;
+}
+.field .pl-btn--outline:not(.field-btn),
+.field .pl-btn--secondary:not(.field-btn) {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-control);
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+.field .pl-btn--ghost:not(.field-btn) {
+  background: transparent;
+  color: var(--field-accent);
+  font-weight: 600;
+}
+.field .pl-btn--ghost:not(.field-btn):hover,
+.field .pl-btn--ghost:not(.field-btn):focus-visible {
+  text-decoration: underline;
+}
+.field .pl-btn[aria-pressed="true"]:not(.field-btn) {
+  background: var(--field-accent);
+  border-color: var(--field-accent);
+  color: var(--field-on-accent);
+}
+.field .pl-btn--sm:not(.field-btn) {
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .field .pl-btn--sm:not(.field-btn) {
+    min-height: 40px;
+  }
+}
+.field .pl-btn.pl-btn--danger:not(.field-btn) {
+  color: var(--field-err-text);
+}
+
+/*
+ * FIELD FOR WEB, rollout R1 (bead pico-link-e5td.4): the shell. The page ground is one fixed layer owned by
+ * the app root (`field-page`), the top bar is `field field-bar`, the mini strip and the unplugged overlay are
+ * Field. `field` is deliberately NOT on the app root: type and the `.pl-btn` rules move screen by screen.
+ * The ground is `100vw x 100lvh` so it lines up with the bar's own copy of it to the pixel.
+ */
+.field-page {
+  position: relative;
+  isolation: isolate;
+}
+.field-page::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100lvh;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(farthest-corner at 0 0, var(--field-tl), transparent 75%),
+    radial-gradient(farthest-corner at 100% 0, var(--field-tr), transparent 75%),
+    radial-gradient(farthest-corner at 0 100%, var(--field-bl), transparent 75%),
+    radial-gradient(farthest-corner at 100% 100%, var(--field-br), transparent 75%),
+    var(--field-ground-base);
+}
+[data-theme="light"] .field-page::before {
+  background: #f6f6f9;
+}
+.field-tab {
+  color: var(--field-ink-3);
+  border-bottom: 2px solid transparent;
+}
+.field-tab[aria-selected="true"] {
+  color: var(--field-ink-1);
+  border-bottom-color: var(--field-accent);
+}
+.field-update-dot,
+.field-mini-bar {
+  background: var(--field-accent);
+}
+.field-chip--off {
+  color: var(--field-ink-3);
+}
+.field-mic {
+  background: var(--field-err);
+  color: var(--field-on-state);
+}
+.field-dot--on {
+  background: var(--field-ok);
+}
+.field-c-ink2 {
+  color: var(--field-ink-2);
+}
+.field-c-ink4 {
+  color: var(--field-ink-4);
+}
+.field-c-warn {
+  color: var(--field-warn);
+}
+.field-c-err {
+  color: var(--field-err-text);
+}
+.field-c-accent {
+  color: var(--field-accent);
+}
+.field-mini {
+  font-family: var(--field-font);
+  font-size: 12px;
+}
+.field-mini .field-mini-kbps {
+  font-family: var(--field-mono);
+  color: var(--field-ink-3);
+}
+.field-mini-track {
+  background: var(--field-lift-hair);
+}
+@media (forced-colors: active) {
+  .field-bar {
+    border-bottom-color: CanvasText;
+  }
+  .field-tab[aria-selected="true"] {
+    border-bottom-width: 4px; /* 4px vs the 2px of an unselected tab: selected reads without colour */
+    border-bottom-color: Highlight;
+  }
+  /* Background-only marks vanish under forced colours: give each a border and system-colour fills. */
+  .field-dot {
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+  .field-dot[data-on],
+  .field-dot--on {
+    background: Highlight;
+  }
+  .field-mini-track {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-mini-bar {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
+/* R2 Connect (bead pico-link-e5td.5; plan sec 3.2). Connect screens only; everything is keyed on .field-connect or a
+   class only ConnectScreens uses. Buttons are raw <button>s (WebUSB gesture, sec 8.4): class names only. */
+.field-dongle {
+  border: 2px solid var(--field-ink-4);
+  border-radius: var(--field-r-panel);
+}
+.field-dongle-screen {
+  border-radius: 4px;
+  background: var(--field-lift-active);
+}
+.field-connect-body {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--field-ink-3);
+}
+.field-connect-body--strong {
+  color: var(--field-ink-1);
+}
+.field-connect-body b {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-connect .field-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.field-install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  border-top: 1px solid var(--field-lift-hair);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-3);
+}
+/* A 40px hit area inside a sentence: the padding is the target, the text stays on the baseline of the line. */
+.field-connect .field-install-link {
+  min-height: 40px;
+  padding-inline: 0;
+  font-size: 14px;
+  /* WCAG 1.4.1: the link sits in running text and is nearly the sentence colour, so it needs a non-colour cue at rest. */
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .field-dongle,
+  .field-dongle-screen {
+    border-color: CanvasText;
+  }
+  .field-dongle-screen {
+    background: CanvasText;
+  }
+  .field-install {
+    border-top-color: CanvasText;
+  }
+  .field-connect .field-btn--tertiary {
+    color: LinkText;
+    text-decoration: underline;
+  }
+}
+/* end R2 */
+
+/* R3 Home (bead pico-link-e5td.6): HomeStack, OutMeter, FaultStrip, VoiceRow, ControllerDownBanner. `field` sits on
+   HomeStack's root, the voice row and the chip-down banner, so type and the focus ring are Field only here. */
+:root,
+[data-theme="device"],
+[data-theme="dark"],
+[data-theme="light"] {
+  /* The meter canvas reads this by name; forced colours swap it for GrayText (the lit colours keep their own). */
+  --field-meter-unlit: var(--field-lift-hair);
+  --field-meter-safe: var(--field-ink);
+}
+.field-meter {
+  contain: layout paint; /* 30 Hz segment repaints must not invalidate the page */
+}
+.field-meter-seg {
+  background: var(--field-meter-unlit);
+  forced-color-adjust: none;
+}
+.field-home-unit {
+  color: var(--field-ink-3);
+}
+.field-home-fx {
+  color: var(--field-ink-3);
+}
+.field-home-fxlink {
+  color: var(--field-accent);
+  text-underline-offset: 3px;
+}
+.field-home-fxlink:hover,
+.field-home-fxlink:focus-visible {
+  text-decoration: underline;
+}
+.field-home-rule {
+  background: var(--field-lift-hair);
+}
+.field-fault--audible {
+  --fault-tone: var(--field-err);
+  color: var(--field-err-text);
+}
+.field-fault--warn {
+  --fault-tone: var(--field-warn);
+  color: var(--field-warn);
+}
+.field-fault-glyph {
+  color: var(--fault-tone);
+}
+.field-fault-meta {
+  color: var(--field-ink-3);
+}
+.field-fault-count {
+  color: var(--field-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+/* A recent row is no longer dimmed (ERR at 60% opacity is 2.70:1): ink-3 name, full-tone glyph. */
+.field-fault--recent .field-fault-name {
+  color: var(--field-ink-3);
+}
+.field-switch {
+  background: var(--field-ink-4);
+}
+.field-switch[aria-checked="true"] {
+  background: var(--field-err);
+}
+.field-switch::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0; /* 44 px hit height without moving the 24 px track */
+}
+.field-switch-thumb {
+  background: var(--field-ink);
+}
+[data-theme="light"] .field-switch-thumb {
+  background: #fff;
+}
+.field-switch[aria-checked="true"] .field-switch-thumb {
+  background: var(--field-on-state);
+}
+.field-home-caption {
+  color: var(--field-ink-3);
+}
+.field-home-down {
+  flex-direction: row;
+}
+.field-home-down-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.field-home-down-title::before {
+  background: var(--field-warn);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-switch,
+  .field-switch-thumb {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  :root,
+  [data-theme] {
+    --field-meter-unlit: GrayText;
+    --field-meter-safe: CanvasText;
+  }
+  .field-card,
+  .field-home-down {
+    border: 1px solid CanvasText;
+  }
+  .field-switch {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-switch[aria-checked="true"] {
+    background: Highlight;
+  }
+  .field-switch-thumb {
+    background: Canvas;
+  }
+  .field-home-rule {
+    background: GrayText;
+  }
+}
+/* end R3 */
+
+/* R4 Settings (bead pico-link-e5td.7): SettingsTab, ScreenCard, CodecCard, SoftwareCard, ControllerCard, Advanced.
+   Backup and restore stay Iris until R5. `field` sits on each card, not on the Settings root. `field-sc` scopes the
+   in-panel button rules to these cards. No card inside a card: Advanced is the one panel, its sections are groups. */
+.field-sc .pl-btn:not(.pl-btn--sm) {
+  min-height: 40px;
+}
+/* In a panel the shared button is the in-panel lift (ink-1 label 8.45 worst; hover stacks one more lift, ink-1 only). */
+.field-sc .pl-btn--outline:not(.field-btn) {
+  background: var(--field-lift-active-in-panel);
+}
+.field-sc .pl-btn--outline:not(.field-btn):hover {
+  background:
+    linear-gradient(var(--field-lift-active-in-panel), var(--field-lift-active-in-panel)),
+    var(--field-lift-active-in-panel);
+}
+.field-sc .pl-btn[aria-pressed="true"]:not(.field-btn):hover {
+  background: var(--field-accent);
+}
+.field-sc-name {
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+/* Software card: labels ink-3, values mono ink-1. */
+.field-kv dt {
+  font-size: 13px;
+  color: var(--field-ink-3);
+}
+.field-kv dd {
+  font-family: var(--field-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--field-ink-1);
+}
+.field-kv .field-kv-status {
+  color: var(--field-ink-3);
+}
+.field-kv .field-kv-update {
+  color: var(--field-accent);
+}
+.field-kv dd.field-kv-warn {
+  color: var(--field-warn);
+}
+/* Advanced: one panel; the summary is a 44 px hit; inner sections are groups (hairline rule, no fill). */
+.field-adv {
+  padding: 4px 16px;
+}
+.field-adv > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.field-adv > div > .field-group:first-child {
+  margin-block-start: 4px;
+}
+/* The Controller card is a panel on its own, and a group inside Advanced. */
+.field-controller {
+  background: var(--field-lift-panel);
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  padding: 16px;
+}
+.field-adv .field-controller {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--field-lift-hair);
+  border-radius: 0;
+  padding: 16px 0;
+}
+.field-adv .field-group:last-child,
+.field-adv .field-controller:last-child {
+  padding-block-end: 12px;
+}
+.field-confirm {
+  position: relative;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--field-r-control);
+  background: var(--field-lift-active-in-panel);
+}
+.field-confirm::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--field-accent);
+}
+.field-confirm-title {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-progress {
+  appearance: none;
+  height: 4px;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--field-lift-hair);
+  accent-color: var(--field-accent);
+}
+.field-progress::-webkit-progress-bar {
+  background: var(--field-lift-hair);
+}
+.field-progress::-webkit-progress-value {
+  background: var(--field-accent);
+}
+.field-progress::-moz-progress-bar {
+  background: var(--field-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .pl-btn {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-controller,
+  .field-adv,
+  .field-confirm {
+    border: 1px solid CanvasText;
+  }
+  .field-adv .field-controller {
+    border-width: 1px 0 0;
+  }
+  .field-confirm::before {
+    background: Highlight;
+  }
+  .field-group {
+    border-top-color: GrayText;
+  }
+  .field-progress {
+    appearance: auto;
+    accent-color: Highlight;
+  }
+}
+/* end R4 */
+
+/* R6 Effects (bead pico-link-e5td.9): EffectsTab, LibraryPanel, BandTable, CurveEditor. `field field-fx` sits on the
+   tab root and on its gate, loading and error states; the dialogs and the drop overlay live inside it. */
+:root,
+[data-theme="device"],
+[data-theme="dark"],
+[data-theme="light"] {
+  /* The curve canvas reads these by name at draw time and redraws on a theme or forced-colors change. */
+  --field-curve-grid: var(--field-lift-hair);
+  --field-curve-label: var(--field-ink-3);
+  --field-curve-zero: var(--field-ink-4);
+  --field-curve-wash: rgb(172 159 255 / 15%);
+  --field-curve-line: var(--field-accent);
+  --field-curve-line-off: var(--field-ink-3);
+  --field-curve-node: var(--field-on-accent);
+  --field-curve-ink: var(--field-ink);
+  --field-curve-on-sel: var(--field-on-accent);
+  --field-lift-hover-in-panel: rgb(244 241 234 / 2.4%); /* half of the in-panel active lift */
+}
+[data-theme="light"] {
+  --field-curve-wash: rgb(74 57 194 / 15%);
+  --field-lift-hover-in-panel: rgb(21 20 28 / 2.1%);
+}
+.field-fx-card {
+  padding: 12px; /* the Effects side column is tighter than the 16 px panel */
+}
+.field-fx-count {
+  font-family: var(--field-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--field-ink-3);
+}
+.field-fx-usage,
+.field-fx-lock {
+  color: var(--field-ink-3);
+}
+.field-fx-playing {
+  color: var(--field-ok);
+}
+.field-fx-row {
+  min-height: 36px;
+  color: var(--field-ink-1);
+}
+.field-fx-row:hover:not([data-selected]) {
+  background: var(--field-lift-hover-in-panel);
+}
+.field-fx-select {
+  min-height: 32px;
+  max-width: 55%;
+  padding-inline: 6px;
+}
+@media (pointer: coarse) {
+  .field-fx-row {
+    min-height: 44px;
+  }
+  .field-fx-select {
+    min-height: 36px;
+  }
+}
+/* A native popup takes the select's own colours; a transparent select would open light-on-light. */
+.field-fx select option {
+  background: var(--field-dialog-surface);
+  color: var(--field-ink-1);
+}
+.field-fx .field-input:disabled {
+  opacity: 0.5;
+}
+.field-fx-name {
+  min-height: 40px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.field-fx-status {
+  line-height: 1.5;
+  color: var(--field-ink-3);
+}
+.field-fx-strong {
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-fx-saved {
+  color: var(--field-ink-2);
+}
+.field-fx-saved::before {
+  content: "\2713" / "";
+  margin-inline-end: 0.4em;
+  color: var(--field-ok);
+}
+.field-fx-clip {
+  font-weight: 700;
+  color: var(--field-warn);
+}
+.field-fx-clip::before {
+  content: "!" / "";
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline-end: 0.5em;
+  border-radius: 9999px;
+  background: var(--field-warn);
+  color: var(--field-on-state);
+  font-size: 0.8em;
+  line-height: 1.15em;
+  text-align: center;
+  vertical-align: 0.1em;
+}
+.field-fx-empty {
+  border: 1px dashed var(--field-ink-4);
+  border-radius: var(--field-r-panel);
+}
+/* The drop hint sits straight on the page, so its scrim is darker than the dialog scrim in both themes. */
+.field-fx-drop {
+  background: rgb(0 0 0 / 70%);
+  color: #f4f1ea;
+}
+.field-fx-curve {
+  padding: 4px;
+}
+.field-fx-th {
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-fx-th th {
+  font-weight: 600;
+}
+.field-fx-band > td {
+  border-top: 1px solid var(--field-lift-hair);
+}
+/* A table row cannot carry the .field-row bar (an absolutely positioned ::before becomes a phantom cell and shifts the
+   row), so the selected band paints the lift on the row and the 2 px bar as an inset edge on its first cell. */
+.field-fx-band[data-selected] {
+  background: var(--field-lift-active-in-panel);
+}
+.field-fx-band[data-selected] > td:first-child {
+  box-shadow: inset 2px 0 0 var(--field-accent);
+}
+.field-fx-th th,
+.field-fx-band td {
+  padding-inline: 4px;
+}
+/* Fixed layout: the columns are shares of the card, so the table can never be wider than it (390 and 320 px included). */
+.field-fx-table {
+  table-layout: fixed;
+}
+.field-fx-th th:nth-child(1) {
+  width: 8%;
+}
+.field-fx-th th:nth-child(2) {
+  width: 22%;
+}
+.field-fx-th th:nth-child(3) {
+  width: 20%;
+}
+.field-fx-th th:nth-child(4) {
+  width: 21%;
+}
+.field-fx-th th:nth-child(5) {
+  width: 16%;
+}
+.field-fx-th th:nth-child(6) {
+  width: 13%;
+}
+.field-fx-band input.field-fx-cell,
+.field-fx-band select.field-fx-cell {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+/* The spin buttons reserve ~15 px inside every number cell; the cells are exact-entry fields, the arrows keys still step. */
+.field-fx-cell[type="number"] {
+  appearance: textfield;
+}
+.field-fx-cell[type="number"]::-webkit-inner-spin-button,
+.field-fx-cell[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+select.field-fx-cell {
+  padding-inline: 0;
+}
+@media (max-width: 480px) {
+  .field-fx-band td {
+    padding-inline: 2px;
+  }
+  .field-fx-cell {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+}
+.field-fx-num {
+  font-family: var(--field-mono);
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-fx-cell {
+  min-height: 32px;
+  padding-inline: 4px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--field-ink-1);
+  font-family: var(--field-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+select.field-fx-cell {
+  font-family: inherit;
+}
+.field-fx-remove {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 6px;
+  color: var(--field-ink-3);
+}
+.field-fx-remove:hover {
+  color: var(--field-err-text);
+}
+.field-fx input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--field-accent);
+}
+/* Danger does not stack a second lift on hover: it underlines (the label colour is already err-text). */
+.field-fx .pl-btn.pl-btn--danger:hover:not(:disabled) {
+  text-decoration: underline;
+}
+@media (max-width: 360px) {
+  .field-fx-band td {
+    padding-inline: 1px;
+  }
+  .field-fx-cell {
+    padding-inline: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-fx .pl-btn,
+  .field-fx-row,
+  .field-fx-remove {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  :root,
+  [data-theme] {
+    --field-curve-grid: GrayText;
+    --field-curve-label: CanvasText;
+    --field-curve-zero: GrayText;
+    --field-curve-wash: transparent;
+    --field-curve-line: Highlight;
+    --field-curve-line-off: GrayText;
+    --field-curve-node: Canvas;
+    --field-curve-ink: CanvasText;
+    --field-curve-on-sel: HighlightText;
+  }
+  .field-fx .field-input,
+  .field-dialog {
+    border: 1px solid CanvasText;
+  }
+  .field-fx-empty {
+    border-color: GrayText;
+  }
+  .field-fx-row[data-selected],
+  .field-fx-band[data-selected] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .field-fx-row::before {
+    display: none;
+  }
+  .field-fx .pl-btn[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .field-fx-clip::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+  }
+}
+/* end R6 */
+
+/* R5 Backup (bead pico-link-e5td.8): BackupCard, RestoreCard and RestoreReview (every restore state). `field field-card
+   field-sc` is on both cards, which reuses R4's in-panel button rules (ink-1 labels only). Alerts inside a panel are
+   tinted rows, not cards. Nothing here animates, so reduced motion only has to stop the spinner. */
+.field-bk-board,
+.field-bk-status {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+}
+.field-bk-ic-ok {
+  color: var(--field-ok);
+}
+.field-bk-ic-warn {
+  color: var(--field-warn);
+}
+.field-bk-ic-err {
+  color: var(--field-err);
+}
+.field-bk-err {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-err-text);
+}
+/* Dragging a file over the restore card: dashed accent edge and the in-panel lift. Same border width, so nothing moves. */
+.field-bk-drag {
+  border: 1px dashed var(--field-accent);
+  background:
+    linear-gradient(var(--field-lift-active-in-panel), var(--field-lift-active-in-panel)),
+    var(--field-lift-panel);
+}
+/* Headings that take programmatic focus keep showing no ring (they did before R5). */
+.field-bk-h:focus-visible {
+  outline: none;
+}
+.field-bk-file {
+  font-family: var(--field-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--field-ink-2);
+}
+.field-bk-h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-bk-list {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.field-bk-row {
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-bk-row:first-child {
+  border-top: 0;
+}
+.field-bk-dt,
+.field-bk-sub {
+  color: var(--field-ink-3);
+}
+.field-bk-row dd {
+  color: var(--field-ink-1);
+}
+.field-bk-warn {
+  color: var(--field-warn);
+}
+.field-bk-warnline {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-warn);
+}
+/* Alert rows: the message is ink-1, the edge and tint carry the tone. */
+.field-bk-msg {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-1);
+  overflow-wrap: break-word;
+}
+.field-bk-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--field-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.field-bk-check {
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--field-ink-1);
+}
+.field-bk-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--field-accent);
+}
+@media (max-width: 480px) {
+  .field-bk-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-bk-actions > .pl-btn {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-sc .animate-spin {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .field-bk-msg.field-alert {
+    border: 1px solid CanvasText;
+  }
+  .field-bk-drag {
+    border-color: Highlight;
+  }
+  .field-bk-row {
+    border-top-color: GrayText;
+  }
+  [data-testid="backup-card"] .pl-btn,
+  [data-testid="restore-card"] .pl-btn {
+    border: 1px solid ButtonText;
+  }
+}
+/* end R5 */
+
+/* R7: the shared Button on screens that have no scope block of their own (the ?dev page). */
+@media (prefers-reduced-motion: reduce) {
+  .field .pl-btn {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .field .pl-btn:not(.field-btn) {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Devices tab. Rows are separated by hairlines inside a card; no card inside a card. */
+.field-dev-row {
+  padding-block: 12px;
+  border-top: 1px solid var(--field-lift-hair);
+}
+.field-dev-row:first-child {
+  border-top: 0;
+}
+/* The four connect steps: state is carried by the bar AND the label weight, not colour alone. */
+.field-dev-step {
+  border-top: 4px solid var(--field-lift-active);
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--field-ink-3);
+}
+.field-dev-step[data-state="done"] {
+  border-top-color: var(--field-accent);
+}
+.field-dev-step[data-state="now"] {
+  border-top-color: var(--field-accent);
+  color: var(--field-ink-1);
+  font-weight: 700;
+}
+.field-dev-failed {
+  background: var(--field-lift-alert);
+  border-color: var(--field-err);
+}
+.field-dev-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 15px;
+  width: 18px;
+  flex-shrink: 0;
+}
+.field-dev-bars span {
+  width: 3px;
+  background: var(--field-ink-4);
+  opacity: 0.5;
+}
+.field-dev-bars span[data-on] {
+  background: var(--field-ink-1);
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  .field-dev-step[data-state="done"],
+  .field-dev-step[data-state="now"] {
+    border-top-color: Highlight;
+  }
+  .field-dev-step {
+    border-top-color: GrayText;
+  }
+  .field-dev-bars span {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  .field-dev-bars span[data-on] {
+    background: CanvasText;
+  }
 }

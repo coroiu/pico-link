@@ -80,7 +80,7 @@
 //     it runs only while a GET_TELEMETRY SETUP has arrived within the last
 //     second, and at most once every 20ms -- see that function's own
 //     comment. A page that never attaches costs nothing.
-//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 2, see
+//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 4, see
 //     pl_cfg_info_wire_t): a static capability/version handshake -- no Rust
 //     call, no dynamic state. The host calls this once, first, to learn
 //     which proto versions, telemetry pages and HOST_OP ops this firmware
@@ -138,6 +138,16 @@ struct PlUi;
 #define PL_CFG_REQ_GET_LIBRARY    0x05
 #define PL_CFG_REQ_HOST_OP        0x06
 #define PL_CFG_REQ_GET_OP_STATUS  0x07
+// Bead pico-link-vu67.7: GET_BACKUP, IN, wValue = byte offset into the published
+// backup image (.planning/design/2026-12-06-backup-wire-protocol.md).
+#define PL_CFG_REQ_GET_BACKUP     0x09
+// Bead pico-link-zj1c.14 (ESP-2): ENTER_ESP_UPDATER, OUT, wLength 0, wValue must
+// be PL_ESP_UPD_ENTER_WVALUE (esp_updater_logic.h). Reboots the dongle into the
+// ESP32 updater personality (esp_updater.h); the device re-enumerates with a
+// single vendor interface. Stalls on a bad wValue, and on boards/builds where
+// PL_ESP_UPDATER_ENTRY_ALLOWED is 0 (a release Pimoroni build). Handled in C:
+// there is no state for core to own.
+#define PL_CFG_REQ_ENTER_ESP_UPDATER 0x0A
 
 // Matches the DESIGN comment's name_len bound ("name bytes up to 16").
 #define PL_CONFIG_NAME_MAX 16
@@ -266,6 +276,15 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // read buffer without hardcoding core's per-record layout.
 #define PL_CFG_LIBRARY_MAX_LEN 1022
 
+// --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1102; 1536
+// leaves headroom, same as the library buffer) and the max length reported
+// via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
+// given a cap >= PL_CFG_BACKUP_MAX_LEN.
+#define PL_CONFIG_BACKUP_BUF_LEN 1536
+#define PL_CFG_BACKUP_MAX_LEN 1102
+_Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image must fit the publish buffer");
+
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
 
 // Shared OUT mailbox capacity for IMPORT_PRESET (0x01) and HOST_OP (0x06)
@@ -289,13 +308,22 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-#define PL_CFG_INFO_VERSION            2
+#define PL_CFG_INFO_VERSION            4
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
-// bead pico-link-jyhk.21, design section 3/4.
-#define PL_CFG_LIB_PROTO_VERSION 1
+// bead pico-link-jyhk.21, design section 3/4. 2: effect blobs may be v3 (mic
+// boost); the web writes v3 only when it reads >= 2.
+#define PL_CFG_LIB_PROTO_VERSION 2
 #define PL_CFG_OP_PROTO_VERSION  1
+
+// GET_INFO `features` (info_ver 4). Voice: the board has the headset-mic
+// path (voice.c), i.e. no CYW43 radio.
+#define PL_CFG_FEATURE_VOICE (1u << 0)
+// Bead pico-link-zj1c.14: the board has an ESP32 coprocessor and this build can
+// enter ESP32 updater mode (ENTER_ESP_UPDATER above). Set on the custom board only,
+// so the web never offers an ESP32 update on a board without one.
+#define PL_CFG_FEATURE_ESP_UPDATER (1u << 1)
 
 // Bitmask of supported telemetry pages, bit N == page N. Only Home (page
 // 0) exists today.
@@ -307,7 +335,16 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // documented in host_op.rs's module doc (SAVE_EFFECT=1 .. PARSE_APO=6) are
 // supported as of this bead; bit 0 is unused (there is no op 0).
 #define PL_CFG_OP_MASK \
-    ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6))
+    ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | \
+     /* ops 7-13 (scan/connect/forget/...) are deliberately NOT set here: a later bead owns them. */ \
+     /* bead pico-link-vu67.7: backup ops 14-20 (BACKUP_PREPARE .. RESTORE_STATUS). */ \
+     (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | \
+     /* bead pico-link-3eic: SET_BRIGHTNESS. */ \
+     (1u << 21) | \
+     /* bead pico-link-1q4u.14: SET_VOICE_MODE (core rejects it where there is no voice). */ \
+     (1u << 22) | \
+     /* bead pico-link-2tc2.13: SET_DEVICE_CODEC. */ \
+     (1u << 23))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so
@@ -342,6 +379,11 @@ typedef struct __attribute__((packed)) {
     uint16_t mailbox_len;
     uint32_t op_mask;
     uint16_t library_max_len;
+    // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1102). ---
+    uint16_t backup_max_len;
+    // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
+    uint8_t features;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -351,12 +393,17 @@ typedef struct __attribute__((packed)) {
 // telemetry_proto=1, telemetry_page_mask=1, version_len=3, version="dev"
 // then 29 zero bytes); fixtures/telemetry/info-v2.bin is the golden of the
 // full 51-byte v2 struct (lib_proto=1, op_proto=1, mailbox_len=1024,
-// op_mask=PL_CFG_OP_MASK, library_max_len=1022). 51 bytes total
-// (41 + 1+1+2+4+2, no padding: the struct is packed). A layout change here
+// op_mask=PL_CFG_OP_MASK, library_max_len=1022). Those are the first 51
+// bytes (41 + 1+1+2+4+2); info_ver 3 and 4 append 2 and 1 more (54 total,
+// no padding: the struct is packed). A layout change here
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 51, "pl_cfg_info_wire_t size changed -- update fixtures/telemetry/info-v2.bin");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 54, "pl_cfg_info_wire_t size changed -- info_ver 4 is 53 (v3) + u8 features");
+
+// Thread context (main.c's superloop). Acts on an accepted ENTER_ESP_UPDATER:
+// logs and reboots into updater mode. Never returns once it has acted.
+void pl_config_itf_poll_esp_updater_entry(void);
 
 // Returns the TinyUSB class driver for ITF_NUM_CONFIG, for
 // usb_reset.c's usbd_app_driver_get_cb to return alongside resetd.

@@ -1,0 +1,1110 @@
+[
+{
+"name": "home-dark",
+"theme": "dark",
+"q": "fake=1",
+"wait": 3000
+},
+{
+"name": "home-light",
+"theme": "light",
+"q": "fake=1",
+"wait": 3000
+},
+{
+"name": "home-390-dark",
+"theme": "dark",
+"q": "fake=1",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000
+},
+{
+"name": "home-voice-dark",
+"theme": "dark",
+"q": "fake=1&voice=on&battery=15",
+"wait": 3000
+},
+{
+"name": "home-chipdown-dark",
+"theme": "dark",
+"q": "fake=1&pkg=repair",
+"wait": 3000
+},
+{
+"name": "fx-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-390-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-empty-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"wait": 3000
+},
+{
+"name": "fx-dialog-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Paste text')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-gate-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx&nolib=1",
+"wait": 3000
+},
+{
+"name": "settings-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"wait": 3000
+},
+{
+"name": "settings-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"wait": 3000
+},
+{
+"name": "settings-390-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"wait": 3000
+},
+{
+"name": "settings-review-dark",
+"theme": "dark",
+"q": "fakeBackup=reviewMixed",
+"wait": 3000
+},
+{
+"name": "settings-gate-dark",
+"theme": "dark",
+"q": "fake=1&tab=settings",
+"wait": 3000
+},
+{
+"name": "settings-review-light",
+"theme": "light",
+"q": "fakeBackup=reviewMixed",
+"wait": 3000
+},
+{
+"name": "settings-storefull-dark",
+"theme": "dark",
+"q": "fakeBackup=storeFull",
+"wait": 3000
+},
+{
+"name": "settings-applying-dark",
+"theme": "dark",
+"q": "fakeBackup=applying",
+"wait": 3000
+},
+{
+"name": "settings-partial-dark",
+"theme": "dark",
+"q": "fakeBackup=partial",
+"wait": 3000
+},
+{
+"name": "settings-done-dark",
+"theme": "dark",
+"q": "fakeBackup=done",
+"wait": 3000
+},
+{
+"name": "connect-dark",
+"theme": "dark",
+"q": "fake=1&nosession=1",
+"wait": 3000
+},
+{
+"name": "connect-light",
+"theme": "light",
+"q": "fake=1&nosession=1",
+"wait": 3000
+},
+{
+"name": "connect-390-dark",
+"theme": "dark",
+"q": "fake=1&nosession=1",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000
+},
+{
+"name": "nochromium-dark",
+"theme": "dark",
+"q": "fake=1&nousb=1&nosession=1",
+"wait": 3000
+},
+{
+"name": "dev-dark",
+"theme": "dark",
+"q": "dev",
+"wait": 3000
+},
+{
+"name": "settings-390-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000
+},
+{
+"name": "busy-dark",
+"theme": "dark",
+"q": "fake=1&fakeEnv=busy",
+"wait": 3000
+},
+{
+"name": "oldfw-dark",
+"theme": "dark",
+"q": "fake=1&fakeEnv=oldfw",
+"wait": 3000
+},
+{
+"name": "unplugged-dark",
+"theme": "dark",
+"q": "fake=1&fakeEnv=unplugged",
+"wait": 3000
+},
+{
+"name": "settings-cards-dark",
+"theme": "dark",
+"q": "fakeBackup=cards",
+"wait": 3000
+},
+{
+"name": "settings-cards-390-dark",
+"theme": "dark",
+"q": "fakeBackup=cards",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000
+},
+{
+"name": "settings-cards-light",
+"theme": "light",
+"q": "fakeBackup=cards",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "settings-cards-390-light",
+"theme": "light",
+"q": "fakeBackup=cards",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "settings-gate-light",
+"theme": "light",
+"q": "fake=1&tab=settings",
+"wait": 3000
+},
+{
+"name": "settings-gate-390-dark",
+"theme": "dark",
+"q": "fake=1&tab=settings",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"wait": 3000
+},
+{
+"name": "settings-gate-adv-dark",
+"theme": "dark",
+"q": "fake=1&tab=settings&esp=current",
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"wait": 3000
+},
+{
+"name": "controller-idle-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "controller-idle-light",
+"theme": "light",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "controller-result-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','');document.querySelector('[data-testid=controller-check]')?.click()",
+"jsWait": 2500
+},
+{
+"name": "controller-result-light",
+"theme": "light",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','');document.querySelector('[data-testid=controller-check]')?.click()",
+"jsWait": 2500
+},
+{
+"name": "controller-confirm-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','');document.querySelector('[data-testid=controller-check]')?.click();setTimeout(()=>document.querySelector('[data-testid=controller-update]')?.click(),2000)",
+"jsWait": 4000
+},
+{
+"name": "controller-failed-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=failed",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','');document.querySelector('[data-testid=controller-check]')?.click()",
+"jsWait": 6000
+},
+{
+"name": "controller-recovery-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=recovery",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"jsWait": 2000
+},
+{
+"name": "controller-connect-dark",
+"theme": "dark",
+"q": "fake=1&nosession=1&esp=recovery",
+"wait": 3000
+},
+{
+"name": "controller-updating-dark",
+"theme": "dark",
+"q": "fakeBackup=cards&esp=different",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','');document.querySelector('[data-testid=controller-check]')?.click();setTimeout(()=>document.querySelector('[data-testid=controller-update]')?.click(),2000);setTimeout(()=>document.querySelector('[data-testid=controller-update-go]')?.click(),2600)",
+"jsWait": 3300
+},
+{
+"name": "bk-idle-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-idle-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-idle-390-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-cards-dark",
+"theme": "dark",
+"q": "fakeBackup=cards",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-cards-light",
+"theme": "light",
+"q": "fakeBackup=cards",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-cards-390-dark",
+"theme": "dark",
+"q": "fakeBackup=cards",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-old-dark",
+"theme": "dark",
+"q": "fakeBackup=old",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-old-light",
+"theme": "light",
+"q": "fakeBackup=old",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-old-390-dark",
+"theme": "dark",
+"q": "fakeBackup=old",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-review-dark",
+"theme": "dark",
+"q": "fakeBackup=review",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-review-light",
+"theme": "light",
+"q": "fakeBackup=review",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-review-390-dark",
+"theme": "dark",
+"q": "fakeBackup=review",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-reviewMixed-dark",
+"theme": "dark",
+"q": "fakeBackup=reviewMixed",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-reviewMixed-light",
+"theme": "light",
+"q": "fakeBackup=reviewMixed",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-reviewMixed-390-dark",
+"theme": "dark",
+"q": "fakeBackup=reviewMixed",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-emptyBoard-dark",
+"theme": "dark",
+"q": "fakeBackup=emptyBoard",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-emptyBoard-light",
+"theme": "light",
+"q": "fakeBackup=emptyBoard",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-emptyBoard-390-dark",
+"theme": "dark",
+"q": "fakeBackup=emptyBoard",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-editor-dark",
+"theme": "dark",
+"q": "fakeBackup=editor",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-editor-light",
+"theme": "light",
+"q": "fakeBackup=editor",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-editor-390-dark",
+"theme": "dark",
+"q": "fakeBackup=editor",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-newerFirmware-dark",
+"theme": "dark",
+"q": "fakeBackup=newerFirmware",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-newerFirmware-light",
+"theme": "light",
+"q": "fakeBackup=newerFirmware",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-newerFirmware-390-dark",
+"theme": "dark",
+"q": "fakeBackup=newerFirmware",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-upToDate-dark",
+"theme": "dark",
+"q": "fakeBackup=upToDate",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-upToDate-light",
+"theme": "light",
+"q": "fakeBackup=upToDate",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-upToDate-390-dark",
+"theme": "dark",
+"q": "fakeBackup=upToDate",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-storeFull-dark",
+"theme": "dark",
+"q": "fakeBackup=storeFull",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-storeFull-light",
+"theme": "light",
+"q": "fakeBackup=storeFull",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-storeFull-390-dark",
+"theme": "dark",
+"q": "fakeBackup=storeFull",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-deviceBusy-dark",
+"theme": "dark",
+"q": "fakeBackup=deviceBusy",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-deviceBusy-light",
+"theme": "light",
+"q": "fakeBackup=deviceBusy",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-deviceBusy-390-dark",
+"theme": "dark",
+"q": "fakeBackup=deviceBusy",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-invalid-dark",
+"theme": "dark",
+"q": "fakeBackup=invalid",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-invalid-light",
+"theme": "light",
+"q": "fakeBackup=invalid",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-invalid-390-dark",
+"theme": "dark",
+"q": "fakeBackup=invalid",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-applying-dark",
+"theme": "dark",
+"q": "fakeBackup=applying",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-applying-light",
+"theme": "light",
+"q": "fakeBackup=applying",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-applying-390-dark",
+"theme": "dark",
+"q": "fakeBackup=applying",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-done-dark",
+"theme": "dark",
+"q": "fakeBackup=done",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-done-light",
+"theme": "light",
+"q": "fakeBackup=done",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-done-390-dark",
+"theme": "dark",
+"q": "fakeBackup=done",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-partial-dark",
+"theme": "dark",
+"q": "fakeBackup=partial",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-partial-light",
+"theme": "light",
+"q": "fakeBackup=partial",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-partial-390-dark",
+"theme": "dark",
+"q": "fakeBackup=partial",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-conflictOnce-dark",
+"theme": "dark",
+"q": "fakeBackup=conflictOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-conflictOnce-light",
+"theme": "light",
+"q": "fakeBackup=conflictOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-conflictOnce-390-dark",
+"theme": "dark",
+"q": "fakeBackup=conflictOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-noSessionOnce-dark",
+"theme": "dark",
+"q": "fakeBackup=noSessionOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-noSessionOnce-light",
+"theme": "light",
+"q": "fakeBackup=noSessionOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-noSessionOnce-390-dark",
+"theme": "dark",
+"q": "fakeBackup=noSessionOnce",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-transportMidApply-dark",
+"theme": "dark",
+"q": "fakeBackup=transportMidApply",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-transportMidApply-light",
+"theme": "light",
+"q": "fakeBackup=transportMidApply",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')"
+},
+{
+"name": "bk-transportMidApply-390-dark",
+"theme": "dark",
+"q": "fakeBackup=transportMidApply",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=settings-advanced]')?.setAttribute('open','')",
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-x-saved-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=backup-download]').click()",
+"jsWait": 2500
+},
+{
+"name": "bk-x-saved-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=backup-download]').click()",
+"jsWait": 2500
+},
+{
+"name": "bk-x-saved-390-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=backup-download]').click()",
+"jsWait": 2500,
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-x-fileerror-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "(()=>{const dt=new DataTransfer();dt.items.add(new File(['not json'],'bad.json',{type:'application/json'}));document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()",
+"jsWait": 2500
+},
+{
+"name": "bk-x-fileerror-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "(()=>{const dt=new DataTransfer();dt.items.add(new File(['not json'],'bad.json',{type:'application/json'}));document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()",
+"jsWait": 2500
+},
+{
+"name": "bk-x-fileerror-390-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "(()=>{const dt=new DataTransfer();dt.items.add(new File(['not json'],'bad.json',{type:'application/json'}));document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))})()",
+"jsWait": 2500,
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "bk-x-drag-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))",
+"jsWait": 2500
+},
+{
+"name": "bk-x-drag-light",
+"theme": "light",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))",
+"jsWait": 2500
+},
+{
+"name": "bk-x-drag-390-dark",
+"theme": "dark",
+"q": "fakeBackup=idle",
+"wait": 3000,
+"js": "document.querySelector('[data-testid=restore-card]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))",
+"jsWait": 2500,
+"w": 390,
+"h": 844,
+"dpr": 2
+},
+{
+"name": "fx-390-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-empty-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"wait": 3000
+},
+{
+"name": "fx-dialog-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Paste text')?.click()",
+"wait": 3000
+},
+{
+"name": "fx-gate-light",
+"theme": "light",
+"q": "fake=1&tab=fx&nolib=1",
+"wait": 3000
+},
+{
+"name": "fx-delete-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Delete')?.click(),300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-delete-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Delete')?.click(),300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-bypass-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bypass')?.click(),300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-bypass-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bypass')?.click(),300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-dirty-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-nameinvalid-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-unsaved-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>document.querySelector('[data-testid=effect-item-2]')?.click(),300)},300)",
+"jsWait": 1800,
+"wait": 3000
+},
+{
+"name": "fx-clip-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Fixed')?.click();setTimeout(()=>{const i=document.querySelector('[aria-label=\"Preamp dB\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))},200)},300)",
+"jsWait": 1500,
+"wait": 3000
+},
+{
+"name": "fx-drop-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{document.querySelector('[data-testid=effects-tab]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-dirty-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-nameinvalid-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "fx-unsaved-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>document.querySelector('[data-testid=effect-item-2]')?.click(),300)},300)",
+"jsWait": 1800,
+"wait": 3000
+},
+{
+"name": "fx-clip-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Fixed')?.click();setTimeout(()=>{const i=document.querySelector('[aria-label=\"Preamp dB\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))},200)},300)",
+"jsWait": 1500,
+"wait": 3000
+},
+{
+"name": "fx-drop-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{document.querySelector('[data-testid=effects-tab]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))},300)",
+"jsWait": 1200,
+"wait": 3000
+},
+{
+"name": "wiz-plan-dark",
+"theme": "dark",
+"q": "fake=1&pkg=idle&wizard=1",
+"wait": 3000
+},
+{
+"name": "wiz-plan-light",
+"theme": "light",
+"q": "fake=1&pkg=idle&wizard=1",
+"wait": 3000
+},
+{
+"name": "wiz-running-dark",
+"theme": "dark",
+"q": "fake=1&pkg=writing&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-running-light",
+"theme": "light",
+"q": "fake=1&pkg=writing&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-finish-dark",
+"theme": "dark",
+"q": "fake=1&esp=recovery&nosession=1",
+"wait": 3000
+},
+{
+"name": "wiz-finish-light",
+"theme": "light",
+"q": "fake=1&esp=recovery&nosession=1",
+"wait": 3000
+},
+{
+"name": "wiz-failure-dark",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-failure-light",
+"theme": "light",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-result-dark",
+"theme": "dark",
+"q": "fake=1&pkg=done&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-result-light",
+"theme": "light",
+"q": "fake=1&pkg=done&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-plan-focus-dark",
+"theme": "dark",
+"q": "fake=1&pkg=idle&wizard=1",
+"tabs": 5,
+"shiftTabs": 1,
+"wait": 3000
+},
+{
+"name": "wiz-failure-focus-dark",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 3000,
+"tabs": 1,
+"shiftTabs": 1
+},
+{
+"name": "wiz-plan-focus-light",
+"theme": "light",
+"q": "fake=1&pkg=idle&wizard=1",
+"tabs": 5,
+"shiftTabs": 1,
+"wait": 3000
+},
+{
+"name": "wiz-failure-focus-light",
+"theme": "light",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 3000,
+"tabs": 1,
+"shiftTabs": 1
+},
+{
+"name": "wiz-gap-indeterminate-dark",
+"theme": "dark",
+"q": "fake=1&pkg=switching&pkgRun=1",
+"wait": 3000
+},
+{
+"name": "wiz-gap-indeterminate-reduced-motion-dark",
+"theme": "dark",
+"q": "fake=1&pkg=switching&pkgRun=1",
+"wait": 3000,
+"reduced": true
+},
+{
+"name": "wiz-failure-forced-colors",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 3000,
+"forced": true,
+"tabs": 1,
+"shiftTabs": 1
+},
+{
+"name": "wiz-plan-mobile-dark",
+"theme": "dark",
+"q": "fake=1&pkg=idle&wizard=1",
+"w": 390,
+"h": 844,
+"wait": 3000
+},
+{
+"name": "wiz-failure-mobile-dark",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"w": 390,
+"h": 844,
+"wait": 3000
+}
+]

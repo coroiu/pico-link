@@ -75,13 +75,16 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
 
-    const divider = readCssColor("--border", "#313142");
-    const text2 = readCssColor("--muted-foreground", "#a5a2bd");
-    const zero = readCssColor("--zero", "#4a4a5e");
-    const wash = readCssColor("--wash", "rgba(90,73,214,0.15)");
-    const brandBright = readCssColor("--accent", "#948aff");
-    const surface2 = readCssColor("--popover", "#29283a");
-    const fg = readCssColor("--foreground", "#f7f7f7");
+    // Read at draw time (a canvas does not follow the cascade); the effect below redraws on theme and forced-colors changes.
+    const divider = readCssColor("--field-curve-grid", "rgba(244,241,234,0.09)");
+    const text2 = readCssColor("--field-curve-label", "rgba(244,241,234,0.6)");
+    const zero = readCssColor("--field-curve-zero", "rgba(244,241,234,0.4)");
+    const wash = readCssColor("--field-curve-wash", "rgba(172,159,255,0.15)");
+    const brandBright = readCssColor("--field-curve-line", "#ac9fff");
+    const lineOff = readCssColor("--field-curve-line-off", "rgba(244,241,234,0.6)");
+    const surface2 = readCssColor("--field-curve-node", "#0b0a14");
+    const fg = readCssColor("--field-curve-ink", "#f4f1ea");
+    const onAccent = readCssColor("--field-curve-on-sel", "#0b0a14");
 
     ctx.font = "11px system-ui, sans-serif";
     ctx.textBaseline = "middle";
@@ -134,7 +137,7 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = bypass ? text2 : brandBright;
+    ctx.strokeStyle = bypass ? lineOff : brandBright;
     ctx.lineWidth = 2.5;
     ctx.setLineDash(bypass ? [6, 5] : []);
     ctx.stroke();
@@ -151,7 +154,7 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
       ctx.lineWidth = 2;
       ctx.strokeStyle = isSel ? fg : brandBright;
       ctx.stroke();
-      ctx.fillStyle = fg;
+      ctx.fillStyle = isSel ? onAccent : fg;
       ctx.textAlign = "center";
       ctx.font = "bold 11px system-ui, sans-serif";
       ctx.fillText(String(i + 1), x, y + 0.5);
@@ -163,7 +166,16 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
     draw();
     const onResize = () => draw();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    // The canvas holds resolved colours, so a theme switch or a forced-colors toggle needs an explicit redraw.
+    const observer = new MutationObserver(onResize);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const forced = typeof window.matchMedia === "function" ? window.matchMedia("(forced-colors: active)") : null;
+    forced?.addEventListener?.("change", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer.disconnect();
+      forced?.removeEventListener?.("change", onResize);
+    };
   }, [draw]);
 
   const localXY = (e: { clientX: number; clientY: number }): [number, number] => {
@@ -254,7 +266,7 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
   return (
     <div
       ref={wrapRef}
-      className="relative rounded-md border border-border bg-card p-1"
+      className="field-card field-fx-curve relative"
       tabIndex={0}
       role="group"
       aria-label="EQ curve editor"
@@ -274,7 +286,7 @@ export function CurveEditor({ bands, selected, bypass, onSelect, onChangeBand, o
       />
       {readout ? (
         <div
-          className="pointer-events-none absolute rounded border border-border bg-popover px-2 py-1 text-xs tabular-nums text-foreground"
+          className="field-dialog field-mono pointer-events-none absolute px-2 py-1 text-xs"
           style={{ left: Math.min(readout.x + 14, 400), top: Math.max(4, readout.y - 30) }}
         >
           {readout.text}

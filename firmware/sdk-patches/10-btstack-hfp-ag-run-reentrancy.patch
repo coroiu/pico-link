@@ -1,0 +1,18 @@
+--- a/lib/btstack/src/classic/hfp_ag.c
++++ b/lib/btstack/src/classic/hfp_ag.c
+@@ -2262,3 +2262,16 @@
+-static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){
++// pico-link (bead pico-link-f8f8): re-entrancy guard, see
++// firmware/sdk-patches/README.md (patch 10).
++static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection);
++static const hfp_connection_t * pl_hfp_ag_run_active;
++static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){
++    if (pl_hfp_ag_run_active == hfp_connection) return;
++    pl_hfp_ag_run_active = hfp_connection;
++    hfp_ag_run_for_context_impl(hfp_connection);
++    pl_hfp_ag_run_active = NULL;
++}
++
++static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection){
+ 
+ 	btstack_assert(hfp_connection != NULL);

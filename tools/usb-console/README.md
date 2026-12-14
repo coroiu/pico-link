@@ -170,6 +170,22 @@ confirmation the board is stuck, not as a new mystery to chase; go press
 the physical button. Only expect this to work against a board you already
 know is alive (e.g. it's been logging heartbeats).
 
+## Send and read in one process: `cdc_rw.py`
+
+The firmware drops console output while no reader is attached, so running
+`cdc_sender.py` and then `cdc_reader.py` separately loses the response
+(bead pico-link-tq04). `cdc_rw.py` claims the interface once, reads for the
+whole run, and writes the given raw lines after `--send-after` seconds.
+
+```bash
+python3 tools/usb-console/cdc_rw.py --duration 8 "PSRAM TEST" "UI DUMP"
+python3 tools/usb-console/cdc_rw.py --duration 5      # read only
+```
+
+Same one-tool-on-the-bus rule as the others. The firmware also logs
+`INPUT n=.. up=.. down=.. ...` lines (one per superloop drain, not per detent)
+for physical encoder/button edges on every board.
+
 ## Coordinating with a flashing agent
 
 Never run either script while another agent is actively flashing the board
@@ -182,3 +198,28 @@ system_profiler SPUSBDataType 2>/dev/null | grep -A6 "0x2e8a"
 
 If you see product `Pico` / PID `0x0009`, the board is in BOOTSEL mode —
 wait for it to re-enumerate as the CDC device before reading.
+
+## Now-playing test sender: `np_send.py`
+
+Stand-in for the Rust helper (bead pico-link-24wp.20): speaks the iface-7
+now-playing protocol (`.planning/design/2026-12-06-now-playing-protocol.md`) via
+CLASS/INTERFACE control transfers, wIndex 7. pyusb only, no tty. One tool on the
+bus at a time.
+
+```bash
+python3 np_send.py --selftest            # encoders vs fixtures/nowplaying/*.bin, no USB
+python3 np_send.py --dry-run --status --track Song Band --duration 200 --heartbeat 2
+python3 np_send.py --status              # read + pretty-print the 58-byte status
+python3 np_send.py --track "Song" "Band" --duration 200 --position 5 --state playing
+python3 np_send.py --art cover.png --track Song Band   # converted to the art_w x art_h the status asks for
+python3 np_send.py --heartbeat 10        # 1 Hz STATE for 10 s
+python3 np_send.py --clear [--reason 0|1|2]
+python3 np_send.py --demo                # scripted track list, then CLEAR
+```
+
+- `--art` needs Pillow (centre-crop, resize, RGB565 little-endian by default;
+  `--art-byteorder big` if the device turns out to want the other order: the
+  protocol only says "core's storage order"). Do not `pip install` into system
+  Python; use a venv: `python3 -m venv ~/.venvs/np && ~/.venvs/np/bin/pip install pillow pyusb`.
+- iface 7 firmware (24wp P3) is not built yet: only `--selftest` and `--dry-run`
+  are verified; the live paths are unexercised against hardware.

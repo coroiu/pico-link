@@ -276,7 +276,15 @@ void pl_wdt_arm(void) {
     // and disables it again on SUSPENDED/RELEASED/SIGNALING_CONNECTION_RELEASED.
     s_state[PL_WDT_USB_TIMER].enabled = true;
     s_state[PL_WDT_USB_TASK].enabled = true;
+#ifndef PL_DIAG_SKIP_BT
     s_state[PL_WDT_BTSTACK].enabled = true;
+#else
+    // No BTstack run loop in this build (PL_DIAG_SKIP_BT, which every
+    // PICO_BOARD without a CYW43 forces on), so its heartbeat never beats.
+    // Supervising it would report it stale forever, and trip the watchdog
+    // in a build with PL_WDT_OBSERVE_ONLY=OFF.
+    s_state[PL_WDT_BTSTACK].enabled = false;
+#endif
     s_state[PL_WDT_MEDIA].enabled = false;
     // Bead pico-link-nli.4 (G3): same lifecycle as PL_WDT_MEDIA above --
     // a2dp.c enables it only while actually streaming.

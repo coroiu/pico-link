@@ -9,6 +9,7 @@
 #define PICO_LINK_USB_AUDIO_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Call every main-loop iteration, after tud_task(). Drains whatever PCM the
@@ -16,16 +17,11 @@
 // pl_usb_audio_pcm_bytes_total.
 void pl_usb_audio_task(void);
 
-// M4 S1 (bead pico-link-cz0.5.2), design sec 2.1: computes and applies the
-// explicit USB audio feedback value from the PCM ring's own fill level.
-// MUST be called from the same 0xC0 worker IRQ as pl_usb_audio_task(),
-// after it -- see usb_audio.c's doc comment on this function and on
-// tud_audio_feedback_params_cb (AUDIO_FEEDBACK_METHOD_DISABLED tells
-// TinyUSB the application supplies this, not the class driver). This is a
-// hard dependency of M4, not optional instrumentation: without it, the
-// host runs the ISO OUT stream at an uncontrolled rate and the PCM ring
-// overruns within seconds once a consumer (a2dp.c) exists (design sec 2).
-void pl_usb_audio_feedback_task(void);
+// Bead pico-link-ycm2.7.2: pl_usb_audio_feedback_task (step 1's
+// pinned-nominal feedback value, pre-dating the feedback endpoint's
+// removal) is GONE -- there is no feedback endpoint to feed any more. The
+// rate-matching PI loop lives in drain_servo.h/.c, steering the A2DP credit
+// clock; usb_pump.c's 0xC0 worker calls pl_drain_servo_tick() directly.
 
 // True once the host has selected the streaming alternate setting (alt 1)
 // on the audio streaming interface -- i.e. audio is actually flowing, not
@@ -108,14 +104,11 @@ uint32_t pl_usb_audio_clk_get_freq_range(void);
 // specifically.
 uint32_t pl_usb_audio_clk_get_valid(void);
 
-// Bead pico-link-pbv/pico-link-6vv (C2-8): cumulative count of
-// tud_audio_fb_done_cb firings -- one per completed feedback OUT transfer.
-// REPLACES pl_usb_audio_fb_sends()/tud_audio_feedback_interval_isr, which
-// Ada found structurally dead on this TinyUSB version with
-// AUDIO_FEEDBACK_METHOD_DISABLED (see usb_audio.c's doc comment). This is
-// the only counter that answers "is the host actually consuming our
-// feedback" -- pbv's falsifier F4 (reads 0 while streaming) depends on it.
-uint32_t pl_usb_audio_fb_done(void);
+// Bead pico-link-ycm2.7.2: pl_usb_audio_fb_done (tud_audio_fb_done_cb's
+// counter, itself replacing pl_usb_audio_fb_sends()/
+// tud_audio_feedback_interval_isr -- pico-link-pbv/pico-link-6vv C2-8) is
+// REMOVED -- there is no feedback endpoint or feedback transfer to count
+// any more.
 
 // --- Instrumentation (bead pico-link-okx D7/D9) ---
 // rx_bytes_total: cumulative n_bytes_received summed over every completed
@@ -126,13 +119,6 @@ uint32_t pl_usb_audio_fb_done(void);
 uint32_t pl_usb_audio_rx_bytes_total(void);
 uint32_t pl_usb_audio_rx_short_packets(void);
 
-// Bead pico-link-9eq2.3.2, design `.planning/design/2026-09-07-audio-fault-
-// model.md` §6.1: cumulative count of pl_usb_audio_feedback_task ticks on
-// which its output was clamped at PL_FB_MAX_PPM or the integral
-// accumulator was clamped at PL_FB_I_ACCUM_MAX -- "does the feedback loop
-// still have authority to correct drift?" (backs the quiet `FB RAIL` key,
-// fault.c). Thread-context safe, same convention as the rest of this file.
-uint32_t pl_usb_audio_fb_rail_ticks(void);
 // Cumulative count of SET_INTERFACE(streaming, alt=1) calls that found
 // usbd_edpt_busy(EP1 OUT) already true -- the precondition for the
 // EP1-OUT double-arm panic (rp2040_usb.c:108), captured non-fatally at the
@@ -140,31 +126,11 @@ uint32_t pl_usb_audio_fb_rail_ticks(void);
 // is attempted.
 uint32_t pl_usb_audio_ep_out_busy_at_alt1_entry(void);
 
-// --- Instrumentation (bead pico-link-pbv, C6) ---
-// Both read the state pl_usb_audio_feedback_task() already maintains at
-// its own ~1ms cadence -- the finest-grained sampling of ring fill
-// anywhere in this firmware. Safe to call from thread context
-// (pl_a2dp_report); plain aligned reads, no locking needed.
-
-// The EMA fill level pl_usb_audio_feedback_task's P controller already
-// computes (design sec 2.1) -- the correct value to evaluate the
-// closed-loop pass criterion against, not the raw/instantaneous fill.
-int32_t pl_usb_audio_fb_fill_ema(void);
-
-// Bead pico-link-pbv round 2 (C2-9): WINDOWED minimum fill level -- reading
-// this resets the window, so it answers "what was the true minimum fill
-// since the last read" (~1s, pl_a2dp_report's cadence), not "since boot".
-// Round 1's lifetime-minimum version was guaranteed to latch at 0 forever
-// after the first pl_pcm_reset() and falsified nothing -- see usb_audio.c's
-// doc comment.
-uint32_t pl_usb_audio_fill_min(void);
-
-// Bead pico-link-pbv round 2 (C2-9): call from a2dp.c's STREAM_STARTED
-// handler. Seeds the fill EMA to the current ring fill (so the controller
-// starts streaming at its real operating point rather than coasting in
-// from priming) and resets the windowed fill_min so a stale reading can't
-// be attributed to the stream that's about to start.
-void pl_usb_audio_fb_reset(void);
+// Bead pico-link-ycm2.7.1: the fill-EMA/fill-min/reset accessors that used
+// to live here (pl_usb_audio_fb_fill_ema/_fill_min/_fb_reset/_fb_rail_ticks)
+// moved to drain_servo.h as pl_drain_servo_fill_ema/_fill_min/_reset/
+// _rail_ticks -- the PI controller that produced them moved there too (see
+// usb_audio.c's doc comment on pl_usb_audio_feedback_task).
 
 // --- Bead pico-link-4v2.1 (VT1, volume-sync risk gate) ---
 // debug_remote.c's "VOL GET"/"VOL WATCH" console commands read these to
@@ -240,5 +206,100 @@ uint32_t pl_usb_audio_int_sent(void);
 // packet was actually transmitted on the wire, not just accepted into
 // TinyUSB's endpoint buffer.
 uint32_t pl_usb_audio_int_done(void);
+
+// --- USB microphone (bead pico-link-1q4u.5, implemented in usb_mic.c) ---
+// The host sees a second UAC2 function (interfaces 8/9): 16 kHz mono 16-bit.
+// The API exists in every build; with PL_USB_MIC=0 (no mic enumerated) it is
+// inert: never open, accepts nothing.
+//
+// Feeding contract: ONE producer, any core 0 context (thread or IRQ), never
+// blocks. Write 16 kHz samples as they arrive (mSBC frames of 120 are fine);
+// the USB side primes at 15 ms, tracks the producer's clock with 15/16/17
+// sample frames, and drops the oldest audio past 40 ms. When nothing feeds it
+// the host receives zeros. Host mute/gain is applied on this side.
+#define PL_USB_MIC_SAMPLE_RATE 16000u
+
+// True while the host has the mic's streaming alt setting open (an app is
+// recording) and the bus is up.
+bool pl_usb_mic_open(void);
+
+// Returns samples accepted. 0 when the mic is not open (the audio is simply
+// discarded -- nothing stale is queued for the next recording) or while the
+// debug test tone owns the ring.
+size_t pl_usb_mic_write(const int16_t *samples, size_t n);
+
+typedef struct {
+    uint32_t opens;     // times the host selected alt 1
+    uint32_t frames;    // IN packets loaded
+    uint32_t underruns; // ran dry while fed
+    uint32_t trimmed;   // stale samples discarded
+    uint32_t dropped;   // samples refused, ring full
+    bool open;
+    bool muted;         // host mute
+
+    // --- Bead pico-link-1q4u.11: DELIVERY instrumentation -----------------
+    // Everything above this line is ring-level and reads 0 during the
+    // intermittent-capture failure (measured by Tess, n=5 recordings). The
+    // failure is in packet DELIVERY TIMING, which nothing above can see, so
+    // these exist. All of them are zeroed on every alt-1 open EXCEPT opens,
+    // so one recording == one clean window.
+    uint32_t sof_open;    // SOF interrupts seen while alt 1 was selected (denominator)
+    uint32_t sof_got;     // SOFs where a new IN packet had been loaded since the previous SOF
+    uint32_t sof_miss_avail;   // no load AND the EP 0x86 buffer was still armed -> host did not poll
+    uint32_t sof_miss_unavail; // no load AND the buffer was NOT armed -> WE lost the frame
+    uint32_t gap_late;    // inter-load gaps > 1500 us: one USB frame skipped
+    uint32_t gap_late2;   // inter-load gaps > 2500 us: two or more frames skipped
+    uint32_t gap_max_us;  // worst inter-load gap
+    uint32_t pkt15;       // servo emitted a 15-sample frame
+    uint32_t pkt17;       // servo emitted a 17-sample frame (pkt16 = frames - pkt15 - pkt17)
+    uint32_t fill_min;    // ring fill at load time, minimum
+    uint32_t fill_max;    // ring fill at load time, maximum
+    uint32_t double_arm;  // rp2040_usb.c arm-over-armed races on EP 0x86 IN (patch 01)
+    uint32_t inactive;    // stale completions on EP 0x86 IN (patch 02)
+    uint32_t fast_skips;  // usb_pump.c: XFER_COMPLETE-pended tud_task() skipped, pl_usb_mutex held
+
+    // --- Bead pico-link-1q4u.11 round 2: CUMULATIVE, never reset by an open -
+    // WHY: measured 2026-12-07, the host's own words -- IOUSBHostFamily logs
+    // "AppleUSBIORequest::complete: ... endpoint 0x86: status 0xe00002ed
+    // (transaction error)" and AppleUSBAudioStream::processRead resets the
+    // engine for any status outside {Success, Underrun, Overrun, Aborted}.
+    // The reset ABORTS the pipe and re-selects alt 1, so every counter above
+    // is zeroed by the very event we are trying to see. These are not.
+    uint32_t cum_sof;          // SOFs while alt 1, all opens
+    uint32_t cum_miss_avail;   // sof_miss_avail, all opens
+    uint32_t cum_miss_unavail; // sof_miss_unavail, all opens: frames where EP 0x86 could not answer
+    uint32_t unarmed_runs;     // maximal runs of consecutive unarmed SOFs
+    uint32_t unarmed_max;      // longest such run, in SOFs
+    // WHERE in the open the unarmed frames fall. If they sit in the first few
+    // SOFs after alt 1 they are a STREAM-START race (and every engine reset
+    // re-opens alt 1, so the failure is self-sustaining); if they are spread
+    // they are steady-state re-arm latency. Cumulative, all opens.
+    uint32_t unarmed_at_le5;   // unarmed SOF with sof_open <= 5
+    uint32_t unarmed_at_le50;  // 5 < sof_open <= 50
+    uint32_t unarmed_at_gt50;  // sof_open > 50
+    uint32_t unarmed_first;    // sof_open of the first unarmed SOF of THIS open (0 = none)
+    // WHY the re-arm was late. At each unarmed-run start: had
+    // pl_usb_pump_worker_irq dropped a completion-pended run (fast_skips)
+    // since the last load? Cumulative. ug = us since the last load at the
+    // most recent unarmed SOF, i.e. the re-arm latency at the moment of
+    // failure.
+    uint32_t unarmed_with_fs;
+    uint32_t unarmed_no_fs;
+    uint32_t unarmed_gap_us;
+    // Bead pico-link-1q4u.11, THE FIX: frames loaded from true USB ISR
+    // context this open (sdk-patches/07) -- should equal `frames` once the
+    // open is past its first frame, and reads 0 if the patch is missing or
+    // PL_USB_MIC_XFER_ISR is off. arm_fail is cumulative since boot (the
+    // usbd_edpt_xfer failure that falls back to the task-context path).
+    uint32_t isr_loads;
+    uint32_t arm_fail;
+} PlUsbMicStats;
+void pl_usb_mic_stats(PlUsbMicStats *out);
+
+#ifdef PL_DEBUG_REMOTE
+// Feeds a -12 dBFS sine of `hz` into the mic (0 = off), in 120-sample bursts
+// paced by the local clock, i.e. the way SCO audio will arrive.
+void pl_usb_mic_set_test_tone(uint32_t hz);
+#endif
 
 #endif // PICO_LINK_USB_AUDIO_H

@@ -1,0 +1,119 @@
+--- a/lib/tinyusb/src/device/usbd_control.c
++++ b/lib/tinyusb/src/device/usbd_control.c
+@@ -55,8 +55,28 @@
+   uint16_t data_len;
+   uint16_t total_xferred;
+   usbd_control_xfer_cb_t complete_cb;
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++  bool direct; // pico-link patch 08: OUT data stage armed as one multi-packet DCD transfer
++#endif
+ } usbd_control_xfer_t;
+ 
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++// pico-link (bead pico-link-yw8j.3), patch 08. Counters, read via the accessor
++// below. arms = direct transfers started, done = direct completions seen,
++// fallbacks = requests that asked for direct but took the stock path.
++volatile uint32_t pl_ep0_direct_arms, pl_ep0_direct_done, pl_ep0_direct_fallbacks;
++void pl_ep0_direct_counts(uint32_t* arms, uint32_t* done, uint32_t* fallbacks) {
++  *arms = pl_ep0_direct_arms;
++  *done = pl_ep0_direct_done;
++  *fallbacks = pl_ep0_direct_fallbacks;
++}
++// Data stage is complete if this was a direct transfer (see header comment of
++// tud_control_xfer_out_direct) ...
++#define PL_EP0_DIRECT_DONE _ctrl_xfer.direct ||
++#else
++#define PL_EP0_DIRECT_DONE
++#endif
++
+ static usbd_control_xfer_t _ctrl_xfer;
+ 
+ CFG_TUD_MEM_SECTION static struct {
+@@ -79,6 +99,9 @@
+   _ctrl_xfer.request = (*request);
+   _ctrl_xfer.buffer = NULL;
+   _ctrl_xfer.total_xferred = 0;
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++  _ctrl_xfer.direct = false;
++#endif
+   _ctrl_xfer.data_len = 0;
+ 
+   return status_stage_xact(rhport, request);
+@@ -107,6 +130,9 @@
+   _ctrl_xfer.request = (*request);
+   _ctrl_xfer.buffer = (uint8_t*) buffer;
+   _ctrl_xfer.total_xferred = 0U;
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++  _ctrl_xfer.direct = false;
++#endif
+   _ctrl_xfer.data_len = tu_min16(len, request->wLength);
+ 
+   if (request->wLength > 0U) {
+@@ -121,6 +147,35 @@
+   return true;
+ }
+ 
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++// pico-link (bead pico-link-yw8j.3), patch 08. Like tud_control_xfer() for a
++// control-OUT data stage, but the whole stage (wLength bytes) is handed to the
++// DCD as ONE transfer written straight into `buffer`, so the RP2040/RP2350 DCD
++// re-arms each following 64 B packet inside the USB ISR instead of after a
++// tud_task() round trip. `buffer` must stay valid and unread until the control
++// complete callback runs (CONTROL_STAGE_DATA/ACK); it is written from IRQ.
++// Falls back to the stock path unless this is an OUT request with wLength > 0
++// and len >= wLength. A SETUP or bus reset mid stage aborts the DCD transfer
++// (reset_ep0) and the next request overwrites this state; the partly written
++// buffer is never reported as complete.
++bool tud_control_xfer_out_direct(uint8_t rhport, const tusb_control_request_t* request, void* buffer, uint16_t len) {
++  if (request->bmRequestType_bit.direction != TUSB_DIR_OUT || request->wLength == 0U || buffer == NULL ||
++      len < request->wLength) {
++    pl_ep0_direct_fallbacks++;
++    return tud_control_xfer(rhport, request, buffer, len);
++  }
++
++  _ctrl_xfer.request = (*request);
++  _ctrl_xfer.buffer = (uint8_t*) buffer;
++  _ctrl_xfer.total_xferred = 0U;
++  _ctrl_xfer.data_len = request->wLength;
++  _ctrl_xfer.direct = true;
++  pl_ep0_direct_arms++;
++  TU_ASSERT(usbd_edpt_xfer(rhport, EDPT_CTRL_OUT, (uint8_t*) buffer, _ctrl_xfer.data_len));
++  return true;
++}
++#endif
++
+ //--------------------------------------------------------------------+
+ // USBD API
+ //--------------------------------------------------------------------+
+@@ -143,6 +198,9 @@
+   _ctrl_xfer.request = (*request);
+   _ctrl_xfer.buffer = NULL;
+   _ctrl_xfer.total_xferred = 0;
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++  _ctrl_xfer.direct = false;
++#endif
+   _ctrl_xfer.data_len = 0;
+ }
+ 
+@@ -169,6 +227,12 @@
+ 
+   if (_ctrl_xfer.request.bmRequestType_bit.direction == TUSB_DIR_OUT) {
+     TU_VERIFY(_ctrl_xfer.buffer);
++#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
++    // patch 08: the DCD already wrote the bytes into the caller's buffer.
++    if (_ctrl_xfer.direct) {
++      pl_ep0_direct_done++;
++    } else
++#endif
+     memcpy(_ctrl_xfer.buffer, _ctrl_epbuf.buf, xferred_bytes);
+     TU_LOG_MEM(CFG_TUD_LOG_LEVEL, _ctrl_xfer.buffer, xferred_bytes, 2);
+   }
+@@ -178,7 +242,7 @@
+ 
+   // Data Stage is complete when all request's length are transferred or
+   // a short packet is sent including zero-length packet.
+-  if ((_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||
++  if (PL_EP0_DIRECT_DONE (_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||
+       (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {
+     // DATA stage is complete
+     bool is_ok = true;

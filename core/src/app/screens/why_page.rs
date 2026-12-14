@@ -9,14 +9,16 @@ use core::convert::Infallible;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::text::Icon;
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::palette;
-use crate::render::{Action, FieldList, FieldRow, FocusEvent, FrameBuffer565, Instant, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, Instant, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
+use super::super::codec_pref::{fallback_reason, FallbackWhy};
 use super::super::{BtModel, FaultGlyphClass, FaultKey, FaultSeverity, FaultValue, ModelHandle, ScreenId};
 
 /// The `why?` page's fixed title.
-const WHY_PAGE_TITLE: &str = "WHY?";
+const WHY_PAGE_TITLE: &str = "Why?";
 
 /// Seed for [`WhyPageView`]'s own projection key -- see
 /// [`WhyPageView::sync`]'s doc comment. Unrelated to any widget's
@@ -48,20 +50,15 @@ fn relative_time(now: Instant, at: Instant) -> String {
 /// line 3 at all, never a guessed number.
 fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<String> {
     let value = value?;
-    // Every arm below is measured against the why? page's real row budget
-    // (`font::value()`, ~194px -- `core/examples/fault_strip_probe.rs`'s
-    // `measure_why_page_consequence_texts`) and kept under it: `FieldList`
-    // CLIPS an overlong label rather than ellipsising it, which for a full
-    // sentence reads as a confusing mid-word cut rather than the name
-    // truncation this render core uses everywhere else -- so these stay
-    // short by construction, not by luck.
+    // Kept short: on the narrow panel a lone line has 168px and steps down
+    // to a smaller face to fit before `FieldList` ellipsises it.
     Some(match (key, value) {
         (FaultKey::BufStarved, FaultValue::Millis(ms)) => format!("ring dry, min fill {ms}ms"),
         (FaultKey::BufOverflow, FaultValue::Count(frames)) => format!("ring full, {frames} dropped"),
         (FaultKey::UsbSupplyLow, FaultValue::Ratio(q8)) => {
             // q8: 256 == 1.00x nominal -- rendered to 2 decimal places
             // without a float format dependency, matching this codebase's
-            // "no_std + alloc" discipline (u8g2-fonts/core::fmt integer
+            // "no_std + alloc" discipline (core::fmt integer
             // formatting only).
             let whole = u32::from(q8) / 256;
             let frac = (u32::from(q8) % 256) * 100 / 256;
@@ -78,6 +75,22 @@ fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<St
     })
 }
 
+/// The HD voice keys carry no number, only an explanation, broken by hand
+/// to fit a `FieldList` row.
+fn voice_fault_explanation(key: FaultKey) -> &'static [&'static str] {
+    match key {
+        FaultKey::MicStartFailed => &[
+            "The headphones refused",
+            "the microphone link.",
+            "Some only allow it during",
+            "a call from a phone.",
+            "Music is unaffected.",
+        ],
+        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is back.", "B tries again."],
+        _ => &[],
+    }
+}
+
 /// Builds the `why?` page's rows from a live `&BtModel` read plus the
 /// caller's `order` -- shared between [`WhyPageView::new`]'s initial
 /// construction and [`WhyPageView::sync`]'s in-place update, so the two can
@@ -87,6 +100,21 @@ fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<St
 fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow> {
     let mut rows = Vec::new();
     let mut next_key = 0_u64;
+    // The codec fallback, when there is one, leads: it is what the Home
+    // label said, and the one thing here that is a state, not a count.
+    if let (Some(reason), Some(codec)) = (fallback_reason(model), model.connected_codec.as_ref()) {
+        rows.push(
+            FieldRow::readonly("# Codec fallback")
+                .with_label_tone(Tone::Warn)
+                .with_value(codec.word.clone(), Tone::Warn)
+                .with_key(ListItemKey::from_u64(next_key)),
+        );
+        next_key += 1;
+        for line in reason.detail() {
+            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
+            next_key += 1;
+        }
+    }
     for &key in order {
         let Some(entry) = model.fault_log.entry(key) else {
             // Structurally unreachable: every key in `order` was inserted
@@ -99,27 +127,27 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
             continue;
         };
         let glyph_char = match key.glyph() {
-            FaultGlyphClass::Filled => '^',
-            FaultGlyphClass::Starved => 'v',
-            FaultGlyphClass::Neutral => '#',
+            FaultGlyphClass::Filled => Icon::FaultUp,
+            FaultGlyphClass::Starved => Icon::FaultDown,
+            FaultGlyphClass::Neutral => Icon::FaultSquare,
         };
         let color = match key.severity() {
-            FaultSeverity::Audible => palette::STATUS_ERROR,
-            FaultSeverity::Concealed => palette::STATUS_WARNING,
+            FaultSeverity::Audible => Tone::Err,
+            FaultSeverity::Concealed => Tone::Warn,
         };
         // Line 1: glyph, name, TOTAL count -- "no saturation here, show
         // the real number", unlike Home's own `x99+` cap.
         rows.push(
-            FieldRow::readonly(format!("{glyph_char} {}", key.name()))
-                .with_label_color(color)
+            FieldRow::readonly(key.name())
+                .with_leading_glyph(glyph_char)
+                .with_label_tone(color)
                 .with_value(format!("x{}", entry.count), color)
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
-        // Line 2: relative times only, `TEXT_SECONDARY` (readonly's default
-        // label color -- no override needed).
+        // Line 2: relative times only, a readonly row's secondary ink.
         rows.push(
-            FieldRow::readonly(format!("last {} . first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
+            FieldRow::readonly(format!("last {} \u{b7} first {}", relative_time(now, entry.last_seen), relative_time(now, entry.first_seen)))
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
@@ -128,6 +156,10 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
         // never had a value wired (e.g. the USB supply ratio, "absent
         // (`None`) until `pl_usb_supply_q8()` exists") -- absent, never
         // faked.
+        for &line in voice_fault_explanation(key) {
+            rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
+            next_key += 1;
+        }
         if let Some(text) = fault_consequence_text(key, entry.value) {
             rows.push(FieldRow::readonly(text).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
@@ -151,6 +183,8 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
 /// this view reads.
 fn projection_key_of(model: &BtModel, now: Instant, order: &[FaultKey]) -> PaintKey {
     let mut key = PaintKey::of(WHY_PAGE_PROJECTION_SEED).fold(order.len() as u64);
+    key = key.fold_opt_str(fallback_reason(model).map(FallbackWhy::short));
+    key = key.fold_opt_str(model.connected_codec.as_ref().map(|c| c.word.as_str()));
     for &fault_key in order {
         let Some(entry) = model.fault_log.entry(fault_key) else { continue };
         key = key.fold(fault_key as u64);
@@ -209,14 +243,14 @@ impl WhyPageView {
     fn new(model: &ModelHandle, now: Instant, mut order: Vec<FaultKey>) -> Self {
         let model_ref = model.borrow();
         for key in FaultKey::ALL {
-            if model_ref.fault_log.entry(key).is_some() && !order.contains(&key) {
+            if model_ref.shown_faults().entry(key).is_some() && !order.contains(&key) {
                 order.push(key);
             }
         }
         let rows = build_rows(&model_ref, now, &order);
         let projection_key = projection_key_of(&model_ref, now, &order);
         drop(model_ref);
-        let list = FieldList::new(rows);
+        let list = FieldList::new(rows).with_leading_gutter();
         Self { list, model: Rc::clone(model), order, now, projection_key }
     }
 }
@@ -246,7 +280,7 @@ impl Widget for WhyPageView {
         self.now = ctx.now();
         let model = self.model.borrow();
         for key in FaultKey::ALL {
-            if model.fault_log.entry(key).is_some() && !self.order.contains(&key) {
+            if model.shown_faults().entry(key).is_some() && !self.order.contains(&key) {
                 self.order.push(key);
             }
         }
@@ -281,7 +315,7 @@ impl Widget for WhyPageView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
@@ -293,8 +327,8 @@ impl Widget for WhyPageView {
     /// Folds `list`'s own key and nothing else -- `order`/`projection_key`
     /// are a projection, never a pixel this widget draws (same rule
     /// `PickerView::paint_key`'s doc comment states).
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(WHY_PAGE_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(WHY_PAGE_PROJECTION_SEED)
     }
 }
 
@@ -318,6 +352,7 @@ mod tests {
     use core::time::Duration;
 
     use super::*;
+    use crate::render::theme;
 
     // --- `why?` page ---
 
@@ -338,7 +373,7 @@ mod tests {
         // The page FREEZES its block ordering on entry -- a key that
         // fires for the first time while the page is open appends at the
         // BOTTOM rather than jumping to the top.
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         let model = Rc::new(RefCell::new(model));
         // Seeded order simulates the page already open, frozen on entry.
@@ -359,7 +394,7 @@ mod tests {
 
     #[test]
     fn why_page_does_not_reorder_already_present_keys_on_a_refresh() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         model.fault_log.record(FaultKey::BufStarved, Instant::from_micros(1_000_000), None, 1);
         let model = Rc::new(RefCell::new(model));
@@ -377,7 +412,7 @@ mod tests {
 
     #[test]
     fn why_page_screen_is_identified() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), None, 1);
         let model = Rc::new(RefCell::new(model));
         let screen = build_why_page_screen(&model, Vec::new());
@@ -409,7 +444,7 @@ mod tests {
         // tests above): a mix of a valueless key (AirCongested) and a
         // valued one (BufOverflow) must build cleanly with no line 3 for
         // the former and one for the latter.
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::AirCongested, Instant::from_micros(0), None, 3);
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(1), Some(FaultValue::Count(14)), 14);
         let model = Rc::new(RefCell::new(model));
@@ -423,7 +458,7 @@ mod tests {
     /// repaint.
     #[test]
     fn a_live_fault_count_bump_is_reflected_with_no_pop_or_repush() {
-        let mut model = BtModel::default();
+        let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::BufOverflow, Instant::from_micros(0), Some(FaultValue::Count(1)), 1);
         let model = Rc::new(RefCell::new(model));
         let mut app = crate::app::App::new(240, 240);
@@ -433,7 +468,7 @@ mod tests {
 
         model.borrow_mut().fault_log.record(FaultKey::BufOverflow, Instant::from_micros(1_000_000), Some(FaultValue::Count(140)), 140);
         let output = app.render();
-        assert!(output.pixels().any(|p| p.1 != palette::BACKGROUND), "the live model change must actually repaint something");
+        assert!(output.pixels().any(|p| p.1 != theme::BACKGROUND), "the live model change must actually repaint something");
         assert_eq!(app.navigator_depth(), depth_before, "the row must update in place, with no push/pop of the screen itself");
     }
 }

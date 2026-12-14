@@ -149,6 +149,7 @@ fn emit_op_errors() {
         ("RADIO_BUSY", OpError::RadioBusy as u8),
         ("NOT_CONNECTED", OpError::NotConnected as u8),
         ("PAIRED_FULL", OpError::PairedFull as u8),
+        ("NO_SESSION", OpError::NoSession as u8),
     ];
     let ops = [
         ("SAVE_EFFECT", HostOpCode::SaveEffect.wire()),
@@ -166,6 +167,15 @@ fn emit_op_errors() {
         ("FORGET", HostOpCode::Forget.wire()),
         ("SET_DEVICE_QUALITY", HostOpCode::SetDeviceQuality.wire()),
         ("CONNECT_CANCEL", HostOpCode::ConnectCancel.wire()),
+        ("BACKUP_PREPARE", HostOpCode::BackupPrepare.wire()),
+        ("RESTORE_BEGIN", HostOpCode::RestoreBegin.wire()),
+        ("RESTORE_CHUNK", HostOpCode::RestoreChunk.wire()),
+        ("RESTORE_PLAN", HostOpCode::RestorePlan.wire()),
+        ("RESTORE_APPLY", HostOpCode::RestoreApply.wire()),
+        ("RESTORE_ABORT", HostOpCode::RestoreAbort.wire()),
+        ("RESTORE_STATUS", HostOpCode::RestoreStatus.wire()),
+        ("SET_BRIGHTNESS", HostOpCode::SetBrightness.wire()),
+        ("SET_VOICE_MODE", HostOpCode::SetVoiceMode.wire()),
     ];
     let flags = [("BYPASS", FLAG_BYPASS)];
 
@@ -302,7 +312,7 @@ fn emit_request_assign() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
     let device_addr = addr(0xF2);
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0 }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
 
     let req = assign_request(4, device_addr, id);
@@ -428,7 +438,7 @@ fn status_json(op_name: &str, decoded: &(u8, u8, u8, u8, u8, u16, u16, u16, u16,
     )
 }
 
-fn emit_status_fixture(name: &str, op_name: &str, buf: &[u8]) {
+pub(super) fn emit_status_fixture(name: &str, op_name: &str, buf: &[u8]) {
     check_or_write_bytes(&std::format!("status-{name}.bin"), buf);
     let decoded = decode_status(buf);
     check_or_write_text(&std::format!("status-{name}.json"), &status_json(op_name, &decoded));
@@ -460,7 +470,7 @@ fn emit_status_assign_success() {
     let mut app = App::new(240, 240);
     ready_presets(&mut app);
     let device_addr = addr(0xF2);
-    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, ldac_quality: 4, preset_id: 0 }));
+    app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: device_addr, name: "Pixel Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
     let id = app.presets_create_for_test(Preset::new("Warm"));
     app.host_op(&assign_request(1, device_addr, id));
     let mut buf = [0u8; 200];

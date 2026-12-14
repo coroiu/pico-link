@@ -1,0 +1,83 @@
+[
+{
+"name": "wizard-plan-dark",
+"theme": "dark",
+"q": "fake=1&pkg=idle&wizard=1",
+"wait": 3500
+},
+{
+"name": "wizard-plan-light",
+"theme": "light",
+"q": "fake=1&pkg=idle&wizard=1",
+"wait": 3500
+},
+{
+"name": "wizard-running-dark",
+"theme": "dark",
+"q": "fake=1&pkg=writing&pkgRun=1",
+"wait": 3500
+},
+{
+"name": "wizard-running-light",
+"theme": "light",
+"q": "fake=1&pkg=writing&pkgRun=1",
+"wait": 3500
+},
+{
+"name": "wizard-finish-dark",
+"theme": "dark",
+"q": "fake=1&esp=recovery&nosession=1",
+"wait": 3500
+},
+{
+"name": "wizard-finish-light",
+"theme": "light",
+"q": "fake=1&esp=recovery&nosession=1",
+"wait": 3500
+},
+{
+"name": "wizard-failure-dark",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 6000
+},
+{
+"name": "wizard-failure-light",
+"theme": "light",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"wait": 6000
+},
+{
+"name": "wizard-result-dark",
+"theme": "dark",
+"q": "fake=1&pkg=done&pkgRun=1",
+"wait": 6000
+},
+{
+"name": "wizard-result-light",
+"theme": "light",
+"q": "fake=1&pkg=done&pkgRun=1",
+"wait": 6000
+},
+{
+"name": "wizard-gap-indeterminate-dark",
+"theme": "dark",
+"q": "fake=1&pkg=switching&pkgRun=1",
+"wait": 5000
+},
+{
+"name": "wizard-plan-mobile-dark",
+"theme": "dark",
+"q": "fake=1&pkg=idle&wizard=1",
+"w": 390,
+"h": 844
+},
+{
+"name": "wizard-failure-mobile-dark",
+"theme": "dark",
+"q": "fake=1&pkg=failed&pkgRun=1",
+"w": 390,
+"h": 844,
+"wait": 6000
+}
+]

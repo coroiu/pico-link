@@ -2,6 +2,7 @@ use alloc::string::String;
 
 use crate::audio::{AbrFloor, CushionPolicy};
 use crate::power::DisplaySettings;
+use crate::render::volume_toast::ToastBody;
 use crate::render::Instant;
 
 use super::events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
@@ -10,7 +11,7 @@ use super::model::{decay_peak, truncate_device_name, ConnectInitiator, ConnectOu
 use super::radio_actions;
 use super::screen_id::ScreenId;
 use super::ui_state::{HomeFace, PENDING_TIMESTAMP, WizardPhase};
-use super::{App, ConnectedCodec, DeviceAddr, LinkState, PairedDevice};
+use super::{App, ConnectedCodec, DeviceAddr, LinkState, PairedDevice, StreamStatus};
 
 impl App {
     /// Folds one inbound Bluetooth-domain [`Event`] into [`BtModel`] and
@@ -30,18 +31,25 @@ impl App {
             Event::ConnectStepChanged(step, seq) => self.on_connect_step_changed(step, seq),
             Event::ConnectRetrying { attempt, seq } => self.on_connect_retrying(attempt, seq),
             Event::ConnectSucceeded { addr, degraded, seq } => self.on_connect_succeeded(addr, degraded, seq),
+            Event::RemoteLinkUp { addr } => self.on_remote_link_up(addr),
             Event::WizardAutoDismiss => self.on_wizard_auto_dismiss(),
             Event::CodecChanged(codec) => self.set_connected_codec(codec),
+            Event::StreamStatusChanged(status) => self.on_stream_status_changed(status),
+            Event::ControllerState { unresponsive } => self.model.borrow_mut().controller_unresponsive = unresponsive,
             Event::StoreLoaded { status } => self.on_store_loaded(status),
             Event::PairedDeviceUpserted(device) => self.on_paired_device_upserted(device),
             Event::PairedDeviceForgotten { addr } => self.on_paired_device_forgotten(addr),
+            Event::LdacSeen { addr } => self.on_ldac_seen(addr),
             Event::PairedStoreFull => self.on_paired_store_full(),
             Event::LevelsChanged { peak_l, peak_r, rms_l, rms_r } => self.on_levels_changed(peak_l, peak_r, rms_l, rms_r),
             Event::VolumeChanged { level, muted, source } => self.on_volume_changed(level, muted, source),
+            Event::BatteryChanged { percent } => self.on_battery_changed(percent),
+            Event::VoiceStateChanged(state) => self.on_voice_state_changed(state),
+            Event::MicLevelChanged { peak, limiting } => self.on_mic_level_changed(peak, limiting),
             Event::LdacBitrateChanged { kbps } => self.on_ldac_bitrate_changed(kbps),
             Event::FaultRaised { key, value, count } => self.on_fault_raised(key, value, count),
-            Event::DisplaySettingsLoaded { mode, timeout_s } => {
-                self.set_display_settings(DisplaySettings::from_wire(mode, timeout_s));
+            Event::DisplaySettingsLoaded { mode, timeout_s, saver_bright, saver_connected, saver_speed } => {
+                self.set_display_settings(DisplaySettings::from_wire(mode, timeout_s).with_extras(saver_bright, saver_connected, saver_speed));
                 self.mark_model_changed();
             }
             Event::CushionPolicyLoaded { policy } => {
@@ -50,9 +58,20 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
+            Event::AudioWarningsLoaded { on } => {
+                self.set_audio_warnings(on == 1);
+            }
+            Event::ScreenBrightnessLoaded { percent } => {
+                self.set_screen_brightness(crate::power::ScreenBrightness::from_wire(percent));
+            }
+            Event::NowPlayingSettingsLoaded { packed, view_percent, level_meter, status_bar } => {
+                let settings = crate::np_settings::NowPlayingSettings::from_wire(packed).with_view_percent(view_percent);
+                self.set_now_playing_settings(settings.with_level_meter(level_meter).with_status_bar(status_bar));
+            }
             Event::PresetLoaded { id, blob } => self.on_preset_loaded(id, &blob),
             Event::PresetDeleted { id } => self.on_preset_deleted(id),
             Event::PresetStoreLoaded { count, status, next_id } => self.on_preset_store_loaded(count, status, next_id),
+            Event::PlatformInfo(info) => self.model.borrow_mut().platform = Some(info),
         }
         self.stamp_pending_wizard_timestamp();
     }
@@ -204,6 +223,7 @@ impl App {
         // success would, but touch nothing attempt/wizard-shaped: there is
         // no attempt to conclude, and forcing the wizard to `Succeeded`
         // here would pop open a success screen the user never asked for.
+        self.auto_reconnect.clear();
         if seq == 0 {
             self.commands.borrow_mut().push_back(Command::PersistDevice { addr });
             self.model.borrow_mut().connected_addr = Some(addr);
@@ -249,7 +269,9 @@ impl App {
     /// `Event::PairedDeviceUpserted` C pushed ahead of it (its own boot
     /// sequence's `count` records) has already folded into
     /// [`BtModel::paired`] (see [`App::on_paired_device_upserted`]), so the
-    /// target is simply the highest `mru_seq` in that list. Queues the
+    /// target is simply the highest `mru_seq` among the **bonded** devices
+    /// (a keyless one -- a restored backup -- is never paged: the headphones
+    /// do not know us, and the user finds it as `Needs pairing` on Devices). Queues the
     /// exact same [`Command::Connect`] a manual paired-row activation uses.
     /// Does not touch the wizard or rebuild the root screen -- this fires
     /// once at boot, before the user has done anything, and the queued
@@ -260,10 +282,12 @@ impl App {
         let auto_reconnect = {
             let mut model = self.model.borrow_mut();
             model.store_status = Some(status);
-            model.paired.iter().max_by_key(|d| d.mru_seq).map(|device| (device.addr, truncate_device_name(&device.name)))
+            model.paired.iter().filter(|d| d.bonded).max_by_key(|d| d.mru_seq).map(|device| (device.addr, truncate_device_name(&device.name)))
         };
         if let Some((addr, name)) = auto_reconnect {
             radio_actions::connect(&self.model, &self.commands, addr, name, ConnectInitiator::AutoReconnect);
+            let now = self.now_us;
+            self.auto_reconnect.begin(addr, now);
         }
         self.mark_model_changed();
     }
@@ -273,6 +297,7 @@ impl App {
     /// bump), append otherwise. One of exactly two writers of `paired`
     /// (the single-writer rule -- see that event's doc comment).
     fn on_paired_device_upserted(&mut self, device: PairedDevice) {
+        let echo_addr = device.addr;
         {
             let mut model = self.model.borrow_mut();
             if let Some(existing) = model.paired.iter_mut().find(|d| d.addr == device.addr) {
@@ -281,6 +306,7 @@ impl App {
                 model.paired.push(device);
             }
         }
+        self.restore_on_device_upserted(echo_addr);
         self.mark_model_changed();
     }
 
@@ -288,7 +314,20 @@ impl App {
     /// the other of the two writers. A no-op if `addr` isn't currently
     /// known (e.g. a stray/duplicate echo).
     fn on_paired_device_forgotten(&mut self, addr: DeviceAddr) {
-        self.model.borrow_mut().paired.retain(|d| d.addr != addr);
+        {
+            let mut model = self.model.borrow_mut();
+            model.paired.retain(|d| d.addr != addr);
+            model.ldac_seen.retain(|a| *a != addr);
+        }
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::LdacSeen`] into [`BtModel::ldac_seen`].
+    fn on_ldac_seen(&mut self, addr: DeviceAddr) {
+        if self.model.borrow().ldac_seen.contains(&addr) {
+            return;
+        }
+        self.model.borrow_mut().ldac_seen.push(addr);
         self.mark_model_changed();
     }
 
@@ -359,6 +398,9 @@ impl App {
         {
             let mut model = self.model.borrow_mut();
             model.link_state = state;
+            if state == LinkState::Connected {
+                self.auto_reconnect.clear();
+            }
             if state != LinkState::Connected {
                 model.connected_codec = None;
                 // `connected_addr` follows the exact same lifecycle as
@@ -373,6 +415,11 @@ impl App {
                 // the exact same reason -- see `BtModel::ldac_live_kbps`'s
                 // doc comment.
                 model.ldac_live_kbps = None;
+                // `battery` follows the same lifecycle: a stale level
+                // surviving a disconnect or device switch would show the
+                // old headphones' charge on the new ones.
+                model.battery = None;
+                super::voice::clear_voice_on_link_down(&mut model);
                 // Deliberately NOT `model.connecting = false` here --
                 // `connecting` is a third, independent axis (see
                 // `BtModel::connecting`'s doc comment). In the future
@@ -447,12 +494,57 @@ impl App {
         self.mark_model_changed();
     }
 
+    /// Folds one [`Event::StreamStatusChanged`] into [`BtModel::stream_status`].
+    pub fn on_stream_status_changed(&mut self, status: StreamStatus) {
+        if self.model.borrow().stream_status == Some(status) {
+            return;
+        }
+        self.model.borrow_mut().stream_status = Some(status);
+        self.mark_model_changed();
+    }
+
     /// Folds one [`Event::VolumeChanged`] reading into [`BtModel::volume`].
     /// Calls [`App::mark_model_changed`] like every other `BtModel`-mutating
     /// fold, so a future screen can rely on that convention rather than
     /// each one deciding for itself whether a redraw is warranted.
     pub fn on_volume_changed(&mut self, level: u8, muted: bool, source: VolumeSource) {
-        self.model.borrow_mut().volume = Some(VolumeState { level, muted, source });
+        {
+            let mut model = self.model.borrow_mut();
+            let volume = VolumeState { level, muted, source };
+            // A reading that shows the same percent and mute as the current
+            // one is a re-send (a Mac repeats the value on play/pause, with a
+            // different source): keep the old reading and source, so no
+            // hero change, toast, step stamp or repaint.
+            if model.volume.is_some_and(|old| old.is_same_reading(&volume)) {
+                return;
+            }
+            if model.volume.is_some_and(|old| old.percent() != volume.percent()) {
+                model.volume_stepped_at = Some(Instant::from_micros(self.now_us));
+            }
+            // The toast starts when the drawn body changes (percent, mute, or
+            // the words' source), eligible or not; a first reading never does.
+            if model.volume.is_some_and(|old| ToastBody::of(&old) != ToastBody::of(&volume)) {
+                self.volume_toast_clock.note_change(Instant::from_micros(self.now_us));
+            }
+            model.volume = Some(volume);
+        }
+        self.mark_model_changed();
+    }
+
+    /// Folds one [`Event::BatteryChanged`] reading into [`BtModel::battery`].
+    /// A value above 100 is not a percentage and is treated as unknown.
+    /// Marks the model changed only when the value actually differs, so a
+    /// source that re-reports the same level every few seconds costs no
+    /// repaint.
+    pub fn on_battery_changed(&mut self, percent: Option<u8>) {
+        let percent = percent.filter(|p| *p <= 100);
+        {
+            let mut model = self.model.borrow_mut();
+            if model.battery == percent {
+                return;
+            }
+            model.battery = percent;
+        }
         self.mark_model_changed();
     }
 
@@ -479,6 +571,37 @@ impl App {
         let now = Instant::from_micros(self.now_us);
         self.model.borrow_mut().fault_log.record(key, now, value, count);
         self.mark_model_changed();
+    }
+
+    /// Runs `f` against the live [`NowPlaying`](crate::app::now_playing::NowPlaying)
+    /// model with the app clock's `now`, then marks the model changed so
+    /// Home's track block re-projects (bead `pico-link-24wp.4`). The single
+    /// mutation seam the iface-6 feed and the golden fixtures share.
+    pub fn with_now_playing<R>(&mut self, f: impl FnOnce(&mut crate::app::now_playing::NowPlaying, Instant) -> R) -> R {
+        let now = Instant::from_micros(self.now_us);
+        let r = f(&mut self.model.borrow_mut().now_playing, now);
+        self.mark_model_changed();
+        r
+    }
+
+    #[cfg(test)]
+    pub(crate) fn model_now_playing_for_test(&self) -> crate::app::now_playing::NowPlaying {
+        self.model.borrow().now_playing.clone()
+    }
+
+    /// Mirrors the host helper's model (owned by the FFI layer, fed by the
+    /// iface-7 `NP_PUT` path) into the app's own now-playing model -- the one
+    /// Home and the idle view read. A no-op (no dirty) when nothing differs.
+    pub fn sync_now_playing_from(&mut self, src: &crate::app::now_playing::NowPlaying) {
+        // Lease refreshes (`last_seen`) change no pixel: store them (the
+        // lease must stay alive) but only mark dirty when a drawn field moved.
+        let changed = !self.model.borrow().now_playing.drawn_eq(src);
+        if *src != self.model.borrow().now_playing {
+            self.model.borrow_mut().now_playing = src.clone();
+        }
+        if changed {
+            self.mark_model_changed();
+        }
     }
 
     /// Folds one [`Event::LevelsChanged`] reading into
@@ -617,16 +740,23 @@ impl App {
             self.mark_model_changed();
             return;
         }
+        let auto_attempt = self.model.borrow().attempt.is_some_and(|a| a.initiator == ConnectInitiator::AutoReconnect);
         {
             let mut model = self.model.borrow_mut();
             // Design sec 13.5: conclude the radio-session record --
             // `attempt_seq_matches` above already proved `model.attempt`
             // is `Some` with this exact `seq` when `seq != 0`; `seq == 0`
             // falls back to `0` (there was nothing to conclude).
-            let concluded_seq = model.attempt.take().map_or(seq, |a| a.seq);
+            let concluded = model.attempt.take();
+            model.failed_step = concluded.and_then(|a| a.step);
+            let concluded_seq = concluded.map_or(seq, |a| a.seq);
             model.last_outcome = Some(ConnectOutcome { seq: concluded_seq, addr, result: ConnectOutcomeResult::Failed, reason: Some(reason) });
         }
         self.set_connecting(false);
+        if auto_attempt {
+            let outcome_seq = self.model.borrow().last_outcome.map_or(0, |o| o.seq);
+            self.auto_reconnect_attempt_failed(addr, reason, outcome_seq);
+        }
         // Phase 4/5 -> phase 6 (failure outcome). Unconditional (not
         // gated on the wizard currently being open/mid-connect): a stray
         // `ConnectFailed` with the wizard closed or already past this
@@ -667,6 +797,7 @@ impl App {
         // reads -- see `App::preset_persisted_seq`'s doc comment.
         let seq = self.preset_persisted_seq.entry(id).or_insert(0);
         *seq = seq.wrapping_add(1);
+        self.restore_on_preset_loaded(id);
         self.mark_model_changed();
     }
 
@@ -684,6 +815,7 @@ impl App {
         // here on -- drop it rather than let it accumulate forever for an
         // id nothing will ever look up again.
         self.preset_persisted_seq.remove(&id);
+        self.restore_on_preset_deleted(id);
         self.mark_model_changed();
     }
 

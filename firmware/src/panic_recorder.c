@@ -200,6 +200,17 @@ void __attribute__((noreturn)) pl_panic_record_watchdog_stale(uint32_t subsys, u
     }
 }
 
+void __attribute__((noreturn)) pl_panic_record_bt_wedge(uint32_t blocked_ms, const char *msg, uintptr_t len) {
+    pl_panic_record_message((const uint8_t *)msg, len);
+    watchdog_hw->scratch[0] = PL_PANIC_MAGIC_BT_WEDGE;
+    watchdog_hw->scratch[1] = 0;
+    watchdog_hw->scratch[2] = blocked_ms;
+    watchdog_reboot(0, 0, PL_PANIC_REBOOT_DELAY_MS);
+    while (true) {
+        tight_loop_contents();
+    }
+}
+
 // --- Multicore flash-lockout END-handshake timeout (bead pico-link-nli.2)
 // -- see panic_recorder.h's doc comment for why this is fatal-with-no-retry
 // rather than counted-and-skipped like a START timeout. Unlike the watchdog
@@ -437,7 +448,8 @@ void pl_panic_report_and_clear(void) {
     // closes that hole.
     uint32_t magic = watchdog_hw->scratch[0];
     if (magic != PL_PANIC_MAGIC_RUST && magic != PL_PANIC_MAGIC_C && magic != PL_PANIC_MAGIC_HARDFAULT &&
-        magic != PL_PANIC_MAGIC_ASSERT && magic != PL_PANIC_MAGIC_WDT && magic != PL_PANIC_MAGIC_LOCKOUT) {
+        magic != PL_PANIC_MAGIC_ASSERT && magic != PL_PANIC_MAGIC_WDT && magic != PL_PANIC_MAGIC_LOCKOUT &&
+        magic != PL_PANIC_MAGIC_BT_WEDGE) {
         watchdog_hw->scratch[0] = 0;
         watchdog_hw->scratch[1] = 0;
         watchdog_hw->scratch[2] = 0;
@@ -487,6 +499,11 @@ void pl_panic_report_and_clear(void) {
             pl_log("kind: watchdog supervisor -- stale subsystem\r\n");
             pl_log("subsystem: %s (id %lu)\r\n", pl_wdt_subsys_name((pl_wdt_subsys_t)address), (unsigned long)address);
             pl_log("observed staleness: %lums\r\n", (unsigned long)diag);
+            break;
+        case PL_PANIC_MAGIC_BT_WEDGE:
+            pl_log("kind: Bluetooth media path wedged -- rebooted to recover\r\n");
+            pl_log("blocked with no send grant: %lums\r\n", (unsigned long)diag);
+            pl_log("message: %s\r\n", s_panic_msg);
             break;
         case PL_PANIC_MAGIC_LOCKOUT:
             pl_log("kind: flash lockout END handshake timeout (core1 suspect)\r\n");

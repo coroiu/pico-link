@@ -96,6 +96,38 @@ impl App {
         self.model.borrow().volume.is_some_and(|volume| volume.muted || volume.level == 0)
     }
 
+    /// The A2DP link is up (the Home hero's connected predicate), the input
+    /// to the screensaver's Aurora scope. Not "audio is streaming".
+    #[must_use]
+    pub fn headphones_connected(&self) -> bool {
+        self.model.borrow().link_state == crate::app::LinkState::Connected
+    }
+
+    /// `true` while the idle now-playing view owns the panel.
+    #[must_use]
+    pub fn idle_view_active(&self) -> bool {
+        self.idle_view_active
+    }
+
+    /// What the now-playing model says, for the idle view tier (bead
+    /// `pico-link-24wp.23`): Playing only while a visible track plays;
+    /// Paused covers Paused and a just-Stopped track still inside its grace;
+    /// everything else (no helper, no text, grace expired) is Absent.
+    #[must_use]
+    pub fn idle_view_playback(&self, now: crate::platform::Instant) -> crate::run::ViewPlayback {
+        use crate::app::now_playing::PlayState;
+        let model = self.model.borrow();
+        let np = &model.now_playing;
+        if !np.block_visible(now) {
+            return crate::run::ViewPlayback::Absent;
+        }
+        match np.play_state() {
+            PlayState::Playing => crate::run::ViewPlayback::Playing,
+            PlayState::Paused | PlayState::Stopped => crate::run::ViewPlayback::Paused,
+            PlayState::NoSession => crate::run::ViewPlayback::Absent,
+        }
+    }
+
     /// The most recent `now_us` recorded via [`App::tick`]. `0` before the
     /// first tick.
     #[must_use]
@@ -190,6 +222,13 @@ impl App {
     #[cfg(test)]
     pub(crate) fn wizard_selected_index_for_test(&self) -> Option<usize> {
         self.navigator.selected_index_at(2)
+    }
+
+    /// Test-only: the wizard scan list's scroll-top row (see
+    /// [`App::wizard_selected_index_for_test`]).
+    #[cfg(test)]
+    pub(crate) fn wizard_scroll_top_for_test(&self) -> Option<usize> {
+        self.navigator.scroll_top_at(2)
     }
 
     /// Test-only: pushes an arbitrary screen onto the navigator stack, so

@@ -5,13 +5,13 @@ use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::time::Duration;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::Size;
 use embedded_graphics::primitives::Rectangle;
 
+use crate::render::theme::Tone;
 use crate::input::NavIntent;
-use crate::render::theme::icon;
-use crate::render::{Action, FieldList, FieldRow, FocusEvent, FrameBuffer565, ListItemKey, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::text::Icon;
+use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::ScreenId;
 
@@ -23,7 +23,7 @@ pub(crate) struct PickerOption {
     pub key: ListItemKey,
     pub label: String,
     /// The trailing note (e.g. `best audio`, `660 now`, `not offered`).
-    pub note: Option<(String, Rgb565)>,
+    pub note: Option<(String, Tone)>,
     /// `false` -> [`FieldKind::Readonly`](crate::render::fields::FieldKind::Readonly):
     /// focusable, dim, no caret, `A` dead -- an unavailable option cannot be
     /// picked, structurally (the activation gate lives in [`FieldList`], not
@@ -78,15 +78,15 @@ fn options_to_rows(options: &[PickerOption], checked: Option<ListItemKey>) -> Ve
         .iter()
         .map(|option| {
             let checked_here = Some(option.key) == checked;
-            let mut row = if option.selectable { FieldRow::action(option.label.clone()) } else { FieldRow::readonly(option.label.clone()) };
+            let mut row = if option.selectable { FieldRow::action(option.label.clone()) } else { FieldRow::disabled(option.label.clone()) };
             if option.selectable {
                 row = row.with_verb(Verb::Select);
             }
-            if let Some((text, color)) = &option.note {
-                row = row.with_value(text.clone(), *color);
+            if let Some((text, tone)) = &option.note {
+                row = row.with_value(text.clone(), *tone);
             }
             if checked_here {
-                row = row.with_leading_glyph(icon::CHECK);
+                row = row.with_leading_glyph(Icon::Check);
             }
             if option.locked {
                 row = row.with_lock();
@@ -108,7 +108,7 @@ fn projection_key_of(options: &[PickerOption], checked: Option<ListItemKey>) -> 
         key = key.fold(option.key.as_u64());
         key = key.fold_str(&option.label);
         key = match &option.note {
-            Some((text, color)) => key.fold_str(text).fold_color(*color),
+            Some((text, color)) => key.fold_str(text).fold(*color as u64),
             None => key.fold(0),
         };
         key = key.fold(u64::from(option.selectable));
@@ -192,7 +192,7 @@ impl Widget for PickerView {
         self.list.scroll_top()
     }
 
-    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<(), Infallible> {
+    fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
         self.list.render(area, ctx, target)
     }
 
@@ -204,8 +204,8 @@ impl Widget for PickerView {
     /// Folds `list`'s own key and nothing else -- `projection`/
     /// `projection_key` are a projection, never a pixel this widget draws
     /// (same rule `DevicePageView::paint_key`'s doc comment states).
-    fn paint_key(&self, ctx: &RenderCtx) -> PaintKey {
-        PaintKey::of(PICKER_PROJECTION_SEED).fold_key(self.list.paint_key(ctx))
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        self.list.paint_plan(area, ctx).with_identity(PICKER_PROJECTION_SEED)
     }
 }
 
@@ -233,6 +233,26 @@ pub(crate) fn build_picker_view_screen(
     Screen::new(title, vec![Box::new(view)]).with_id(id)
 }
 
+/// [`build_picker_view_screen`] with focus starting on `focus` instead of
+/// row 0 -- for a picker whose highlight has an effect of its own (the
+/// Brightness live preview).
+pub(crate) fn build_picker_view_screen_focused(
+    id: ScreenId,
+    title: impl Into<String>,
+    focus: ListItemKey,
+    projection: impl Fn() -> (Vec<PickerOption>, Option<ListItemKey>) + 'static,
+    on_pick: impl Fn(ListItemKey) -> Action + 'static,
+) -> Screen {
+    let (options, checked) = projection();
+    let projection_key = projection_key_of(&options, checked);
+    let rows = options_to_rows(&options, checked);
+    let on_pick: OnPick = Box::new(on_pick);
+    let mut list = FieldList::new(rows).with_leading_gutter().on_activate_key(on_pick);
+    list.focus_key(focus);
+    let view = PickerView { list, projection: Box::new(projection), projection_key };
+    Screen::new(title, vec![Box::new(view)]).with_id(id)
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::rc::Rc;
@@ -243,7 +263,7 @@ mod tests {
 
     use crate::app::App;
     use crate::input::NavIntent;
-    use crate::render::theme::palette;
+    use crate::render::theme;
 
     use super::*;
 
@@ -259,9 +279,9 @@ mod tests {
 
     fn three_options() -> Vec<PickerOption> {
         vec![
-            PickerOption { key: ListItemKey::from_u64(1), label: String::from("Alpha"), note: Some((String::from("best"), palette::TEXT_SECONDARY)), selectable: true, locked: false },
+            PickerOption { key: ListItemKey::from_u64(1), label: String::from("Alpha"), note: Some((String::from("best"), Tone::Secondary)), selectable: true, locked: false },
             PickerOption { key: ListItemKey::from_u64(2), label: String::from("Beta"), note: None, selectable: true, locked: false },
-            PickerOption { key: ListItemKey::from_u64(3), label: String::from("Gamma"), note: Some((String::from("not offered"), palette::TEXT_SECONDARY)), selectable: false, locked: false },
+            PickerOption { key: ListItemKey::from_u64(3), label: String::from("Gamma"), note: Some((String::from("not offered"), Tone::Secondary)), selectable: false, locked: false },
         ]
     }
 
@@ -350,7 +370,7 @@ mod tests {
 
         *checked.borrow_mut() = Some(ListItemKey::from_u64(2));
         let output = app.render();
-        assert!(output.pixels().any(|p| p.1 != palette::BACKGROUND), "the live projection change must actually repaint something");
+        assert!(output.pixels().any(|p| p.1 != theme::BACKGROUND), "the live projection change must actually repaint something");
         assert_eq!(app.navigator_depth(), depth_before, "the checked row must move in place, with no push/pop of the screen itself");
     }
 

@@ -1,142 +1,121 @@
 // The web device-management session API: `GET_RADIO` refresh driven by
-// telemetry's `radio_rev`, and the scan/connect/disconnect/forget/quality
-// `HOST_OP`s -- per ADA DESIGN on pico-link-jyhk.24 (`.planning/design/
-// 2026-09-27-iface6-eq-management-protocol.md` section 13, this task is its
-// R6). Firmware does not implement 0x08 or ops 7..12 yet (that's this
-// design's R4/R5, C + ui-ffi); every network call here is gated on
-// `DeviceInfo.v2.opMask` (design section 13.3's op bits, same "info_ver
-// v2's op_mask, bit N = op N" contract `LibraryController` already uses)
-// so this never issues a request real hardware can't answer --
-// `FakeTransport({ enableRadio: true })` emulates the device for tests and
-// the dev page.
+// telemetry's `radio_rev`, and the scan/connect/cancel/disconnect/forget/
+// quality `HOST_OP`s -- section 13 of
+// `.planning/design/2026-09-27-iface6-eq-management-protocol.md`.
 //
-// Same "commands jump the queue ahead of the next telemetry poll" discipline
-// as `LibraryController` (`session/library.ts`): every op/refresh goes
-// through `Session.enqueueCommand`.
+// Every call is gated on `DeviceInfo.v2.opMask` (bit N = HOST_OP N), so
+// firmware without ops 7..12 is never sent a request it cannot answer;
+// `FakeTransport({ enableRadio: true })` emulates the device.
+//
+// `DONE` only means queued: outcomes are observed from `GET_RADIO`
+// (attempt, last outcome, scan list) and `GET_LIBRARY` (paired devices).
 import type { Session } from "./session";
+import { sendHostOp } from "./hostOp";
 import { createStore } from "./store";
 import type { Store } from "./store";
-import { decodeRadioSnapshot, emptyRadioSnapshot } from "../proto/radio";
-import type { RadioSnapshot } from "../proto/radio";
+import { decodeRadioSnapshot, emptyRadioSnapshot, RADIO_SNAPSHOT_MAX_LEN } from "../proto/radio";
+import type { ConnectStep, RadioOutcome, RadioSnapshot } from "../proto/radio";
 import { opMaskSupports } from "../proto/info";
 import {
-  decodeOpStatus,
+  encodeConnectCancelRequest,
   encodeConnectRequest,
   encodeDisconnectRequest,
   encodeForgetRequest,
   encodeScanStartRequest,
   encodeScanStopRequest,
   encodeSetDeviceQualityRequest,
+  HOST_OP_CONNECT,
+  HOST_OP_CONNECT_CANCEL,
+  HOST_OP_DISCONNECT,
+  HOST_OP_FORGET,
+  HOST_OP_SCAN_START,
+  HOST_OP_SCAN_STOP,
+  HOST_OP_SET_DEVICE_QUALITY,
   OpError,
 } from "../proto/ops";
-import type { OpStatus } from "../proto/ops";
-import { PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_RADIO, PL_CFG_REQ_HOST_OP } from "../transport/types";
+import { PL_CFG_REQ_GET_RADIO } from "../transport/types";
 
 export type RadioPhase = "unavailable" | "loading" | "ready" | "error";
+
+/** The conclusion of an attempt this page saw, with the last step it saw (the wire drops the step once it concludes). */
+export type WatchedOutcome = RadioOutcome & { step: ConnectStep | undefined };
 
 export interface RadioState {
   phase: RadioPhase;
   snapshot: RadioSnapshot;
+  /** `undefined` until an attempt seen here concludes, and after `dismissOutcome()`. */
+  outcome: WatchedOutcome | undefined;
+  /** `scan_seq` of the last scan this page started; `null` if none. */
+  ownScanSeq: number | null;
 }
 
-/**
- * `RadioOutcome`'s `word` is the reused `effect_id` wire slot -- design sec
- * 13.3: `SCAN_START` returns `scan_seq`, `CONNECT` returns `attempt_seq`,
- * every other op returns `0` (ignored). A caller correlates `word` against
- * the next `GET_RADIO`'s `scanSeq`/`attempt.seq` to know when *this*
- * specific scan/connect has actually progressed, rather than racing a
- * concurrent device- or auto-reconnect-owned one.
- */
+/** `word` is `scan_seq` for `SCAN_START`, `attempt_seq` for `CONNECT` (`0` = already connected), else `0`. */
 export type RadioOpOutcome =
   | { kind: "done"; word: number }
   | { kind: "rejected"; error: OpError }
   | { kind: "timeout" }
+  | { kind: "failed" }
   | { kind: "unavailable" };
 
 export interface RadioControllerOptions {
-  /** How often an in-flight `HOST_OP`'s `GET_OP_STATUS` is repolled. Default 15ms -- same as `LibraryController`. */
+  /** How often an in-flight `HOST_OP`'s status is repolled. Default 15ms. */
   opStatusPollMs?: number;
-  /** How long to wait for a `HOST_OP` to leave `state == none`. Default 3000ms -- same as `LibraryController`. */
+  /** How long to wait for a `HOST_OP` status. Default 3000ms. */
   opStatusTimeoutMs?: number;
   /** Injectable for tests; defaults to `performance.now`. */
   now?: () => number;
 }
 
-const DEFAULTS: Required<Omit<RadioControllerOptions, "now">> = {
-  opStatusPollMs: 15,
-  opStatusTimeoutMs: 3_000,
-};
+const REQUIRED_OPS = [HOST_OP_SCAN_START, HOST_OP_SCAN_STOP, HOST_OP_CONNECT, HOST_OP_DISCONNECT, HOST_OP_FORGET, HOST_OP_SET_DEVICE_QUALITY];
 
-// Design sec 13.4/13.3: op_mask bit N = HOST_OP op N (`opMaskSupports`'s
-// existing contract, `LibraryController`'s `OP_*_BIT` constants use the
-// same numbering space). GET_RADIO itself has no op_mask bit of its own --
-// design sec 13.4's GET_INFO v3 gates it on `radio_proto`/`radio_max_len`
-// instead (a later bead's C/ui-ffi work); this controller gates its own
-// GET_RADIO reads on the same op bits that gate the ops it exists to
-// support, since a build old enough to lack ops 7..12 has no radio session
-// state worth reading either.
-const OP_SCAN_START_BIT = 7;
-const OP_SCAN_STOP_BIT = 8;
-const OP_CONNECT_BIT = 9;
-const OP_DISCONNECT_BIT = 10;
-const OP_FORGET_BIT = 11;
-const OP_SET_DEVICE_QUALITY_BIT = 12;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function initialState(): RadioState {
+  return { phase: "unavailable", snapshot: emptyRadioSnapshot(), outcome: undefined, ownScanSeq: null };
 }
 
 /**
- * Owns the `GET_RADIO`/`HOST_OP`/`GET_OP_STATUS` traffic (ops 7..12) for
- * one `Session`. Construct after the session reaches `"ready"`, same
- * lifecycle as `LibraryController`.
- *
- * Like `LibraryController`, this class runs no polling timer of its own for
- * `radio_rev` changes -- a caller invokes `checkForRadioChange()` on the
- * same cadence it already reads `session.snapshotRef` (design sec 13.4:
- * "the page re-reads GET_RADIO only when radio_rev moves").
+ * Owns the radio traffic for one `Session`; same lifecycle as
+ * `LibraryController`. It runs no timer: the caller invokes
+ * `checkForRadioChange()` on the cadence it already reads
+ * `session.snapshotRef`.
  */
 export class RadioController {
-  readonly store: Store<RadioState> = createStore<RadioState>({ phase: "unavailable", snapshot: emptyRadioSnapshot() });
+  readonly store: Store<RadioState> = createStore<RadioState>(initialState());
 
   private readonly session: Session;
-  private readonly opts: Required<Omit<RadioControllerOptions, "now">>;
-  private readonly now: () => number;
-
+  private readonly timing: { opStatusPollMs: number; opStatusTimeoutMs: number; now: () => number };
   private lastKnownRev: number | null = null;
-  private nextSeq: number | null = null;
-  private seqInitPromise: Promise<void> | null = null;
+  private refreshing: Promise<void> | null = null;
+  /** Attempt seqs seen in flight or returned by `connect()`, with their last seen step. */
+  private readonly watched = new Map<number, ConnectStep | undefined>();
+  private dismissedSeq: number | null = null;
 
   constructor(session: Session, options: RadioControllerOptions = {}) {
     this.session = session;
-    this.opts = { ...DEFAULTS, ...options };
-    this.now = options.now ?? (() => performance.now());
+    this.timing = {
+      opStatusPollMs: options.opStatusPollMs ?? 15,
+      opStatusTimeoutMs: options.opStatusTimeoutMs ?? 3_000,
+      now: options.now ?? (() => performance.now()),
+    };
   }
 
-  /** `true` once `GET_INFO` reports `info_ver >= 2` and every radio op bit (7..12) is set in `op_mask`. */
+  private opSupported(op: number): boolean {
+    const v2 = this.session.statusStore.getSnapshot().info?.v2;
+    return !!v2 && opMaskSupports(v2.opMask, op);
+  }
+
+  /** `true` once the firmware implements every device-management op (7..12). */
   opsAvailable(): boolean {
-    const info = this.session.statusStore.getSnapshot().info;
-    const v2 = info?.v2;
-    if (!v2) return false;
-    return (
-      opMaskSupports(v2.opMask, OP_SCAN_START_BIT) &&
-      opMaskSupports(v2.opMask, OP_SCAN_STOP_BIT) &&
-      opMaskSupports(v2.opMask, OP_CONNECT_BIT) &&
-      opMaskSupports(v2.opMask, OP_DISCONNECT_BIT) &&
-      opMaskSupports(v2.opMask, OP_FORGET_BIT) &&
-      opMaskSupports(v2.opMask, OP_SET_DEVICE_QUALITY_BIT)
-    );
+    return REQUIRED_OPS.every((op) => this.opSupported(op));
   }
 
-  /**
-   * Call on the same cadence the caller already reads
-   * `session.snapshotRef` (design sec 13.4). Compares the latest telemetry
-   * `extras.radioRev` against what this controller already fetched, and
-   * refreshes only on a change (or on the very first call).
-   */
+  /** `true` when a connect in progress can be cancelled (op 13). */
+  cancelAvailable(): boolean {
+    return this.opSupported(HOST_OP_CONNECT_CANCEL);
+  }
+
   async checkForRadioChange(): Promise<void> {
     if (!this.opsAvailable()) {
-      if (this.store.getSnapshot().phase !== "unavailable") this.store.set({ phase: "unavailable", snapshot: emptyRadioSnapshot() });
+      if (this.store.getSnapshot().phase !== "unavailable") this.store.set(initialState());
       return;
     }
     const rev = this.session.snapshotRef.current?.extras?.radioRev;
@@ -145,110 +124,104 @@ export class RadioController {
     await this.refreshRadio();
   }
 
-  /** Unconditionally re-fetches `GET_RADIO` and updates `store`. */
-  async refreshRadio(): Promise<void> {
-    if (!this.opsAvailable()) return;
+  /** Re-fetches `GET_RADIO`. Concurrent callers share one request. */
+  refreshRadio(): Promise<void> {
+    if (!this.opsAvailable()) return Promise.resolve();
+    this.refreshing ??= this.fetchRadio().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  dismissOutcome(): void {
     const current = this.store.getSnapshot();
-    if (current.phase !== "ready") this.store.set({ phase: "loading", snapshot: current.snapshot });
+    if (!current.outcome) return;
+    this.dismissedSeq = current.outcome.seq;
+    this.store.set({ ...current, outcome: undefined });
+  }
+
+  private async fetchRadio(): Promise<void> {
+    const before = this.store.getSnapshot();
+    if (before.phase === "unavailable") this.store.set({ ...before, phase: "loading" });
     try {
       const bytes = await this.session.enqueueCommand(async () => {
-        const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_RADIO, 0, 1536);
+        const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_RADIO, 0, RADIO_SNAPSHOT_MAX_LEN);
         return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
       });
       const snapshot = decodeRadioSnapshot(bytes);
       if (!snapshot) {
-        this.store.set({ phase: "error", snapshot: this.store.getSnapshot().snapshot });
+        this.store.set({ ...this.store.getSnapshot(), phase: "error" });
         return;
       }
       this.lastKnownRev = snapshot.radioRev;
-      this.store.set({ phase: "ready", snapshot });
+      if (snapshot.attempt) this.watched.set(snapshot.attempt.seq, snapshot.attempt.step ?? this.watched.get(snapshot.attempt.seq));
+      this.store.set({ ...this.store.getSnapshot(), phase: "ready", snapshot, outcome: this.outcomeFor(snapshot) });
     } catch {
-      this.store.set({ phase: "error", snapshot: this.store.getSnapshot().snapshot });
+      this.store.set({ ...this.store.getSnapshot(), phase: "error" });
     }
   }
 
-  /** `SCAN_START` (design sec 13.3, op 7) -- `done.word` is the resulting `scan_seq`. Idempotent against an already-running host scan (core's own no-op rule); never restarts an inquiry itself. */
+  private outcomeFor(snapshot: RadioSnapshot): WatchedOutcome | undefined {
+    const last = snapshot.lastOutcome;
+    // A new attempt replaces the old result on screen.
+    if (snapshot.attempt || !last || last.seq === this.dismissedSeq || !this.watched.has(last.seq)) return undefined;
+    return { ...last, step: this.watched.get(last.seq) };
+  }
+
   async startScan(): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeScanStartRequest(seq));
+    this.dismissOutcome();
+    const result = await this.runOp(HOST_OP_SCAN_START, encodeScanStartRequest);
+    if (result.kind === "done") this.store.set({ ...this.store.getSnapshot(), ownScanSeq: result.word });
+    return result;
   }
 
-  /** `SCAN_STOP` (design sec 13.3, op 8). */
-  async stopScan(): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeScanStopRequest(seq));
+  stopScan(): Promise<RadioOpOutcome> {
+    return this.runOp(HOST_OP_SCAN_STOP, encodeScanStopRequest);
   }
 
-  /** `CONNECT` (design sec 13.3, op 9) -- `done.word` is the resulting `attempt_seq` (`0` if `addr` was already `connected_addr`, a no-op). */
   async connect(addr: string): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeConnectRequest(seq, addr));
-  }
-
-  /** `DISCONNECT` (design sec 13.3, op 10). `addr` is an intent guard only -- core rejects `NOT_CONNECTED` unless it equals the live `connected_addr`. */
-  async disconnect(addr: string): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeDisconnectRequest(seq, addr));
-  }
-
-  /** `FORGET` (design sec 13.3, op 11). */
-  async forget(addr: string): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeForgetRequest(seq, addr));
-  }
-
-  /** `SET_DEVICE_QUALITY` (design sec 13.3, op 12). `ldacQuality`: 1..3, `4` = Adaptive. */
-  async setDeviceQuality(addr: string, ldacQuality: number): Promise<RadioOpOutcome> {
-    return this.runOp((seq) => encodeSetDeviceQualityRequest(seq, addr, ldacQuality));
-  }
-
-  // --- HOST_OP / GET_OP_STATUS plumbing (same shape as LibraryController's own) -
-
-  private async ensureSeqInitialized(): Promise<void> {
-    if (this.nextSeq !== null) return;
-    if (!this.seqInitPromise) {
-      this.seqInitPromise = this.session
-        .enqueueCommand(async () => {
-          const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_OP_STATUS, 0, 256);
-          const status = decodeOpStatus(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-          // Same "start at reply.seq + 1" contract `LibraryController` uses
-          // -- both controllers share the one `seq` space `HOST_OP`/
-          // `GET_OP_STATUS` define (design section 4), so a page running
-          // both should really share a single sequencer; kept separate
-          // here (own `nextSeq`) because nothing in either controller
-          // assumes the other's `seq` values, and a shared sequencer is a
-          // cross-controller wiring decision for whichever bead builds the
-          // page that uses both.
-          this.nextSeq = ((status?.seq ?? 0) + 1) & 0xff;
-        })
-        .catch(() => {
-          this.nextSeq = 1;
-        });
+    this.dismissOutcome();
+    const result = await this.runOp(HOST_OP_CONNECT, (seq) => encodeConnectRequest(seq, addr));
+    if (result.kind === "done" && result.word !== 0 && !this.watched.has(result.word)) {
+      this.watched.set(result.word, undefined);
+      // The attempt may have concluded before the refresh inside `runOp` recorded interest in it.
+      const current = this.store.getSnapshot();
+      this.store.set({ ...current, outcome: this.outcomeFor(current.snapshot) });
     }
-    await this.seqInitPromise;
+    return result;
   }
 
-  private async runOp(buildRequest: (seq: number) => Uint8Array): Promise<RadioOpOutcome> {
-    if (!this.opsAvailable()) return { kind: "unavailable" };
-    await this.ensureSeqInitialized();
-    const seq = this.nextSeq!;
-    this.nextSeq = (seq + 1) & 0xff;
+  cancelConnect(addr: string): Promise<RadioOpOutcome> {
+    return this.runOp(HOST_OP_CONNECT_CANCEL, (seq) => encodeConnectCancelRequest(seq, addr));
+  }
 
-    const result = await this.session.enqueueCommand(async () => {
-      await this.session.transport.controlOut(PL_CFG_REQ_HOST_OP, 0, buildRequest(seq));
-      return this.pollStatus(seq);
-    });
+  /** `addr` is an intent guard: the dongle refuses unless it is the connected device. */
+  disconnect(addr: string): Promise<RadioOpOutcome> {
+    return this.runOp(HOST_OP_DISCONNECT, (seq) => encodeDisconnectRequest(seq, addr));
+  }
 
+  forget(addr: string): Promise<RadioOpOutcome> {
+    return this.runOp(HOST_OP_FORGET, (seq) => encodeForgetRequest(seq, addr));
+  }
+
+  /** `ldacQuality`: 1 = 990, 2 = 660, 3 = 330, 4 = Adaptive. */
+  setDeviceQuality(addr: string, ldacQuality: number): Promise<RadioOpOutcome> {
+    return this.runOp(HOST_OP_SET_DEVICE_QUALITY, (seq) => encodeSetDeviceQualityRequest(seq, addr, ldacQuality));
+  }
+
+  private async runOp(op: number, build: (seq: number) => Uint8Array): Promise<RadioOpOutcome> {
+    if (!this.opSupported(op)) return { kind: "unavailable" };
+    let result;
+    try {
+      result = await sendHostOp(this.session, op, build, this.timing);
+    } catch {
+      return { kind: "failed" };
+    }
     if (result === "timeout") return { kind: "timeout" };
+    // A request already in flight may predate this op; wait it out and fetch again.
+    await this.refreshing;
+    await this.refreshRadio();
     if (result.state === "rejected") return { kind: "rejected", error: result.error };
     return { kind: "done", word: result.effectId };
-  }
-
-  private async pollStatus(seq: number): Promise<OpStatus | "timeout"> {
-    const deadline = this.now() + this.opts.opStatusTimeoutMs;
-    for (;;) {
-      const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_OP_STATUS, 0, 256);
-      const status = decodeOpStatus(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-      if (status && status.seq === seq && status.state !== "none") {
-        return status;
-      }
-      if (this.now() >= deadline) return "timeout";
-      await sleep(this.opts.opStatusPollMs);
-    }
   }
 }

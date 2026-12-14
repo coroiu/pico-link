@@ -21,8 +21,10 @@
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/bootrom.h"
-#include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
+
+#include "board.h"
+#include "bt_transport.h"
 
 // btstack.h (above, via btstack_hid.h) and TinyUSB's class/hid/hid_device.h
 // both declare a global `hid_report_type_t` enum with identical member
@@ -41,9 +43,15 @@
 #include "tusb.h"
 
 #include "a2dp.h"
+#include "art_band.h"
 #include "codec_ldac.h"
 #include "bt.h"
 #include "dsp.h"
+#include "psram.h"
+#include "usb_np_itf.h"
+#ifdef PL_PSRAM_TEST
+#include "psram_test.h"
+#endif
 #ifdef PL_DEBUG_REMOTE
 #include "debug_remote.h"
 #endif
@@ -51,9 +59,20 @@
 // -- see that header's module doc for why the include graph stays
 // one-directional (main.c -> fault.c -> {a2dp,usb_audio,pcm_ring}).
 #include "fault.h"
+#include "flash_clk.h"
+#include "stage_dma.h"
+// Bead pico-link-ycm2.7.1.1: independent host-clock-offset reference --
+// see host_clock_ref.h's module doc.
+#include "host_clock_ref.h"
 #include "input.h"
 #include "media_keys.h"
 #include "ldac_bench.h"
+#ifdef PL_DIAG_AAC_BENCH
+#include "aac_bench.h"
+#endif
+#ifdef PL_DIAG_APTX_BENCH
+#include "aptx_bench.h"
+#endif
 #include "panic_recorder.h"
 #include "persist.h"
 #include "pico_link_ui.h"
@@ -62,8 +81,12 @@
 #include "st7789.h"
 #include "usb_audio.h"
 #include "usb_config_itf.h"
+#include "usb_ep0_dbg.h"
 #include "usb_pump.h"
+#include "voice.h"
+#include "voice_ui.h"
 #include "volume.h"
+#include "esp_updater.h"
 #include "watchdog_sup.h"
 
 // The one call in the Rust -> C direction (see pico_link_ui.h's doc comment
@@ -92,6 +115,331 @@ void pl_ui_panic_hook(const uint8_t *msg, uintptr_t len) {
 #define COLOR_GREEN 0x07E0
 #define COLOR_BLUE 0x001F
 
+static size_t ui_fill_rows666(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_ui_compose_rows666((const struct PlUi *)ctx, y, rows, out, cap);
+}
+
+#ifdef PL_CORE1_COMPOSE
+// Runs on CORE 1 (bead pico-link-naq0): the free function, no PlUi, no allocator.
+static size_t __not_in_flash_func(ui_fill_rows666_c1)(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_compose_rows666((const struct PlComposeFrame *)ctx, y, rows, out, cap);
+}
+#endif
+
+#ifdef PL_CHASE
+// Bead pico-link-0t5h: the chase. `open` runs on core 0 inside the render, with
+// the frame's compose description; `release` publishes the watermark. Neither
+// may call pl_ui_*. A frame is chased only when it is ONE full-width rect that
+// the blit-time compositor owns (navigator frame, 666 panel, field): the rest
+// are blitted after the render as before (design 2026-12-10-row-finality.md 7.5).
+static struct PlComposeFrame s_chase_compose;
+static bool s_chase_active;
+static uint32_t s_chase_frames, s_chase_serial;
+
+static void chase_open(void *ctx, const struct PlFrameOpen *f) {
+    (void)ctx;
+    s_chase_active = false;
+    if (!f->has_compose || f->rect_count != 1 || f->rects[0].x != 0 || f->rects[0].w != PANEL_WIDTH ||
+        f->px == NULL || f->stride != PANEL_WIDTH) {
+        s_chase_serial++;
+        return;
+    }
+    s_chase_compose = f->compose;
+    s_chase_active = st7789_chase_begin(f->rects[0].y, f->rects[0].h, ui_fill_rows666_c1, &s_chase_compose, f->px);
+    if (s_chase_active) {
+        s_chase_frames++;
+    } else {
+        s_chase_serial++;
+    }
+}
+
+static void chase_release(void *ctx, uint16_t y) {
+    (void)ctx;
+    if (s_chase_active) {
+        st7789_chase_release(y);
+    }
+}
+#endif
+
+#ifdef PL_XFADE
+// Bead pico-link-u4vc.9: the animated Cover transition. Frames are composed by
+// core from two pre-composed covers in PSRAM and streamed like any other 666
+// blit; see .planning/design/2026-12-13-cover-transition.md. Split (bead
+// pico-link-8033) animates its art tile alone, through a column window.
+static size_t ui_fill_xfade(void *ctx, uint16_t y, uint16_t rows, uint8_t *out, size_t cap) {
+    return pl_ui_xfade_rows666((const struct PlUi *)ctx, y, rows, out, cap);
+}
+static bool s_xf_on;      // installed: PSRAM region handed to core
+static bool s_xf_running; // a transition is between its first prepare and its end
+static uint32_t s_xf_prep_us;
+static uint64_t s_xf_t0_us; // frame-start time of frame 0
+#ifdef PL_DEBUG_REMOTE
+extern bool pl_stage_dma_stats(uint32_t *hits, uint32_t *misses); // Rust (ui-ffi)
+extern void pl_stage_dma_set_enabled(bool on);                      // Rust (ui-ffi)
+// Per-frame records of the running transition, printed after it ends.
+typedef struct {
+    uint32_t t_us, period_us, c_us, b_us, r_us, hit, miss;
+} xf_rec_t;
+#define XF_REC_MAX 64u
+static xf_rec_t s_xf_rec[XF_REC_MAX];
+static uint32_t s_xf_nrec, s_xf_seq;
+static struct {
+    uint32_t seq, frames, ms_us, prep_us, reason, sd, n, next;
+    bool pending;
+} s_xf_dump;
+#ifdef PL_BLIT_CRC
+static bool s_xf_want_crc;
+static uint32_t s_xf_crc_frames, s_xf_crc_mism;
+static struct PlXfadeWindow s_xf_win; // of the last transition frame
+
+// Debug only: recomposes the frame just sent with the prefetch off (plain CPU
+// copies) and compares it with the CRC of the bytes that went out.
+static void xf_audit_frame(const struct PlUi *ui, uint32_t sent) {
+    static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    struct PlXfadeWindow win = {0};
+    uint32_t crc = 0;
+    bool full = pl_ui_xfade_window(ui, &win);
+    pl_stage_dma_set_enabled(false);
+    for (uint16_t y = win.y; y < win.y + win.h; y++) {
+        const size_t got = pl_ui_xfade_rows666(ui, y, 1, s_row, sizeof s_row);
+        full = full && got == win.w * 3u;
+        crc = st7789_crc32_update(crc, s_row, got);
+    }
+    pl_stage_dma_set_enabled(true);
+    s_xf_crc_frames++;
+    s_xf_crc_mism += (full && crc == sent) ? 0u : 1u;
+}
+
+// The end frame of a Split transition against the normal compose's tile. The
+// window of the last running frame is s_xf_win.
+static void xf_check_tile_end(const struct PlUi *ui) {
+    static uint8_t s_full[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+    uint32_t crc = 0, xcrc = 0;
+    bool full = true;
+    for (uint16_t y = s_xf_win.y; y < s_xf_win.y + s_xf_win.h; y++) {
+        full = full && pl_ui_compose_rows666(ui, y, 1, s_full, sizeof s_full) == sizeof s_full &&
+               pl_ui_xfade_debug_final_rows666(ui, y, 1, s_row, sizeof s_row) == s_xf_win.w * 3u;
+        crc = st7789_crc32_update(crc, s_full + s_xf_win.x * 3u, s_xf_win.w * 3u);
+        xcrc = st7789_crc32_update(xcrc, s_row, s_xf_win.w * 3u);
+    }
+    pl_log("xff: n=%lu crc=%08lx xcrc=%08lx match=%d\r\n", (unsigned long)s_xf_seq, (unsigned long)crc,
+           (unsigned long)xcrc, (int)(full && xcrc == crc));
+}
+#endif
+#endif
+
+// Called whenever the state may have left Running: logs the end once.
+static void xf_check_end(const struct PlUi *ui) {
+    if (!s_xf_running) {
+        return;
+    }
+    struct PlXfadeInfo info = {0};
+    pl_ui_xfade_info(ui, &info);
+    if (info.phase == 2u) {
+        return;
+    }
+    s_xf_running = false;
+    const uint32_t dur_us = s_xf_t0_us != 0 ? (uint32_t)(time_us_64() - s_xf_t0_us) : 0u;
+    static const char *const k_reason[] = {"None", "End", "Input", "View", "Power", "BlitFail", "PrepFail", "Toggle", "NewArt"};
+    const char *reason = info.last_reason < 9u ? k_reason[info.last_reason] : "?";
+    pl_log("ui: xfade end=%s frames=%u ms=%lu prep=%lu\r\n", reason, (unsigned)info.frames,
+           (unsigned long)(dur_us / 1000u), (unsigned long)s_xf_prep_us);
+#ifdef PL_DEBUG_REMOTE
+    s_xf_dump.seq = s_xf_seq;
+    s_xf_dump.frames = info.frames;
+    s_xf_dump.ms_us = dur_us;
+    s_xf_dump.prep_us = s_xf_prep_us;
+    s_xf_dump.reason = info.last_reason;
+    s_xf_dump.sd = 0;
+    {
+        uint32_t h = 0, m = 0;
+        s_xf_dump.sd = pl_stage_dma_stats(&h, &m) ? 1u : 0u;
+    }
+    s_xf_dump.n = s_xf_nrec;
+    s_xf_dump.next = 0;
+    s_xf_dump.pending = true;
+#ifdef PL_BLIT_CRC
+    pl_log("xfc: n=%lu frames=%lu mism=%lu\r\n", (unsigned long)s_xf_seq, (unsigned long)s_xf_crc_frames,
+           (unsigned long)s_xf_crc_mism);
+    s_xf_crc_frames = s_xf_crc_mism = 0;
+    s_xf_want_crc = info.last_reason == 1u; // the next full-panel normal frame is the end frame
+#endif
+#endif
+}
+
+#ifdef PL_DEBUG_REMOTE
+// One or two lines per loop iteration: the log ring is small.
+static void xf_dump_step(void) {
+    if (!s_xf_dump.pending) {
+        return;
+    }
+    for (int i = 0; i < 2 && s_xf_dump.next < s_xf_dump.n; i++, s_xf_dump.next++) {
+        const xf_rec_t *r = &s_xf_rec[s_xf_dump.next];
+        pl_log("xf: n=%lu k=%lu t=%lu per=%lu c=%lu b=%lu r=%lu hit=%lu miss=%lu\r\n", (unsigned long)s_xf_dump.seq,
+               (unsigned long)s_xf_dump.next, (unsigned long)r->t_us, (unsigned long)r->period_us,
+               (unsigned long)r->c_us, (unsigned long)r->b_us, (unsigned long)r->r_us, (unsigned long)r->hit,
+               (unsigned long)r->miss);
+    }
+    if (s_xf_dump.next >= s_xf_dump.n) {
+        pl_log("xfs: n=%lu frames=%lu ms=%lu prep=%lu reason=%lu sd=%lu\r\n", (unsigned long)s_xf_dump.seq,
+               (unsigned long)s_xf_dump.frames, (unsigned long)(s_xf_dump.ms_us / 1000u),
+               (unsigned long)s_xf_dump.prep_us, (unsigned long)s_xf_dump.reason, (unsigned long)s_xf_dump.sd);
+        s_xf_dump.pending = false;
+    }
+}
+#endif
+#endif
+
+// Sends the damaged band `y..y+h` of the frame just rendered: rows inside
+// out->art_y..art_y+art_h composed as 18-bit, the rest from the framebuffer as
+// 16-bit. Blocks until the panel has it all. No call may mutate `ui` meanwhile.
+#ifdef PL_DEBUG_REMOTE
+// Debug builds only (bead pico-link-737a): per-frame sums over the bands, read
+// by the "rb:" line below.
+static uint32_t s_m_c666_us, s_m_b666_us, s_m_rows666;
+#ifdef PL_BUFFERED_FRAME
+static uint32_t s_m_bf, s_m_bst_us, s_m_wr_us; // rb: bf / bst / wr
+#endif
+#ifdef PL_BLIT_CRC
+// Per-frame fold of the CRC of what was sent, and (core-1 compose builds) of
+// what core 0's own compose path produces for the same strips.
+static uint32_t s_m_crc, s_m_ref_crc, s_m_wake_us;
+static uint32_t s_a_jobs, s_a_mism, s_a_first_mism_y;
+#endif
+static bool s_m_bench_frame; // true only while an RBENCH frame is being rendered
+#ifdef PL_STAGING_PROBE
+#include "stgprobe.h"
+#endif
+#ifdef PL_STAGE_PROFILE
+extern void pl_stage_dma_prof(uint32_t *out, bool reset); // Rust (ui-ffi, feature stage-profile)
+#endif
+#ifdef PL_ART_PROFILE
+// Bead pico-link-0f36: sub-phase timers inside core (see core/src/prof.rs).
+extern void pl_prof_install(uint32_t (*clock_us)(void));
+extern size_t pl_prof_take(uint32_t *out, size_t cap);
+static uint32_t pl_prof_clock_us(void) {
+    return time_us_32();
+}
+#endif
+#endif
+
+static void ui_blit_band(const struct PlUi *ui, const struct PlRenderOut *out, uint16_t y, uint16_t h) {
+    const pl_art_band_t band = pl_art_band_split(y, h, out->art_y, out->art_h, PANEL_HEIGHT);
+    const uint32_t start_us = time_us_32();
+    if (band.above.h != 0) {
+        st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.above.y, PANEL_WIDTH, band.above.h);
+    }
+    if (!PL_BOARD_LCD_ART666 || band.art.h == 0) {
+        // A band wholly under the art rows is all `below`. The constant lets
+        // the linker drop the 18-bit path and strips.
+        if (band.below.h != 0) {
+            st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
+        }
+        return;
+    }
+    st7789_blit666_stats_t stats;
+#ifdef PL_BUFFERED_FRAME
+    // ju78 J3: buffer only candidate frames (core flag), whole panel, PSRAM up,
+    // and only while compose is not wire-bound (last candidate's compose > 1.25x
+    // wire; the first candidate buffers). Anything else streams, unchanged.
+    static uint32_t s_cand_compose_us = UINT32_MAX;
+    bool buffered = false;
+    uint8_t *const bframe = pl_psram_region(PL_PSRAM_FRAME666);
+    // pq40: runtime gate from Settings > Debug > Buffered frame (RAM-only, default Off).
+    const bool is_cand = pl_ui_debug_buffered(ui) && (out->flags & PL_RENDER_FLAG_BUFFER_CANDIDATE) != 0u && y == 0 && h == PANEL_HEIGHT &&
+                         band.art.y == 0 && band.art.h == PANEL_HEIGHT && bframe != NULL && pl_psram_ok();
+    bool ok = false;
+    if (is_cand) {
+        const uint32_t wire_us = st7789_wire_us((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 3u);
+        if (s_cand_compose_us == UINT32_MAX || s_cand_compose_us > wire_us + wire_us / 4u) {
+            ok = st7789_blit_rows666_buffered(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, bframe,
+                                              PL_PSRAM_FRAME666_SIZE, &stats);
+            buffered = ok;
+        }
+    }
+    if (!buffered) {
+        ok = st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+    }
+    if (is_cand) {
+        s_cand_compose_us = stats.compose_us;
+    }
+#elif defined(PL_CORE1_COMPOSE)
+    struct PlComposeFrame compose_frame;
+    const bool ok = pl_ui_compose_frame(ui, &compose_frame)
+                        ? st7789_blit_rows666_core1(band.art.y, band.art.h, ui_fill_rows666_c1, &compose_frame, &stats)
+                        : st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+#else
+    const bool ok = st7789_blit_rows666(band.art.y, band.art.h, ui_fill_rows666, (void *)ui, &stats);
+#endif
+#ifdef PL_BLIT_CRC
+    s_m_crc = (s_m_crc * 16777619u) ^ stats.crc;
+#ifdef PL_CORE1_COMPOSE
+    {
+        // Audit: the same strips through core 0's own path (pl_ui_compose_rows666,
+        // whole-framebuffer slice), CRC'd the same way.
+        static uint8_t s_ref_strip[ST7789_STRIP666_BYTES] __attribute__((aligned(4)));
+        uint32_t ref = 0;
+        for (uint16_t at = band.art.y; at < band.art.y + band.art.h; at = (uint16_t)(at + ST7789_STRIP666_ROWS)) {
+            uint16_t n = (uint16_t)(band.art.y + band.art.h - at);
+            n = n < ST7789_STRIP666_ROWS ? n : ST7789_STRIP666_ROWS;
+            const size_t got = ui_fill_rows666((void *)ui, at, n, s_ref_strip, sizeof s_ref_strip);
+            ref = st7789_crc32_update(ref, s_ref_strip, got);
+        }
+        s_m_ref_crc = (s_m_ref_crc * 16777619u) ^ ref;
+        s_m_wake_us = stats.wake_us;
+        s_a_jobs++;
+        if (ref != stats.crc) {
+            if (s_a_mism++ == 0) {
+                s_a_first_mism_y = band.art.y;
+            }
+        }
+    }
+#endif
+#endif
+    if (band.below.h != 0) {
+        st7789_blit_rect(out->px, PANEL_WIDTH, 0, band.below.y, PANEL_WIDTH, band.below.h);
+    }
+
+#ifdef PL_DEBUG_REMOTE
+    s_m_c666_us += stats.compose_us;
+    s_m_b666_us += stats.total_us;
+    s_m_rows666 += band.art.h;
+#ifdef PL_BUFFERED_FRAME
+    if (buffered) {
+        s_m_bf = 1;
+        s_m_bst_us += stats.store_us;
+        s_m_wr_us += stats.stream_us;
+    }
+#endif
+    if (ok && s_m_bench_frame) {
+        return; // bench frames only: the "rb:" line replaces this log
+    }
+#endif
+
+    // For the hardware blit-time measurements. Large blits are rare events and
+    // each is logged; the 1 Hz progress band is held to one line a second.
+    static uint32_t s_last_log_us;
+    static uint32_t s_unlogged;
+    const uint32_t now_us = time_us_32();
+    if (!ok || band.art.h >= 64 || now_us - s_last_log_us >= 1000000u) {
+        pl_log("ui: art666 y=%u h=%u compose=%luus blit=%luus frame=%luus rows=%u skipped=%lu%s\r\n",
+               (unsigned)band.art.y, (unsigned)band.art.h, (unsigned long)stats.compose_us,
+               (unsigned long)stats.total_us, (unsigned long)(now_us - start_us), (unsigned)h,
+               (unsigned long)s_unlogged, ok ? "" : " COMPOSE-FAIL");
+        s_last_log_us = now_us;
+        s_unlogged = 0;
+    } else {
+        s_unlogged++;
+    }
+}
+
+// C-owned arena for the Rust allocator, sized per board in board.h. File scope
+// so the ESP32 updater personality (esp_updater.c) can use the same memory.
+static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
+_Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
+               "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
+
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
@@ -107,6 +455,19 @@ int main(void) {
     // whatever backlog didn't get drained before the reset happened.
     pl_log_ring_init();
 
+    // Bead pico-link-zj1c.14: ESP32 updater mode is a separate boot
+    // personality, chosen before PSRAM, audio, BTstack and the ESP32 EN pulse
+    // (pl_bt_transport_early below) so none of them touch the coprocessor. The
+    // flag is consumed here: the next boot is normal firmware unless the web
+    // asks again or an interrupted ESP32 write left its in-progress record set
+    // (bead pico-link-zj1c.19; B at boot escapes). See esp_updater.h.
+    {
+        const pl_esp_boot_t esp_boot = pl_esp_updater_boot_decision();
+        if (esp_boot != PL_ESP_BOOT_NORMAL) {
+            pl_esp_updater_main(s_ui_heap, sizeof s_ui_heap, esp_boot); // never returns
+        }
+    }
+
     // Bead pico-link-okx (F3b): note the recovery explicitly, as the VERY
     // FIRST thing pushed into the ring this boot -- pl_log() is safe to call
     // this early (it only pushes bytes into the ring, see its own doc
@@ -119,6 +480,19 @@ int main(void) {
         pl_log("log-ring: recovered %lu unread byte(s) from the previous session (warm reset)\r\n",
                (unsigned long)pl_log_ring_recovered_backlog_bytes());
     }
+
+#ifndef PL_DIAG_SKIP_BT
+    pl_bt_transport_early();
+#endif
+
+    // Bead pico-link-24wp.9: PSRAM bring-up. MUST be here: nothing else is
+    // running yet (no USB/radio IRQs, core1 not launched, no flash writes)
+    // and QMI direct mode briefly disables XIP. Failure just disables art.
+    // See psram.h / .planning/design/2026-12-06-psram-bringup.md D3.
+    pl_psram_init();
+    pl_psram_log_boot_result();
+    // After PSRAM: the JEDEC read also exercises the SDK's M1 save/restore.
+    pl_flash_clk_boot_log();
 
     // M3: this project now owns TinyUSB's init/task loop (see
     // CMakeLists.txt linking `tinyusb_device`, and tusb_config.h/
@@ -134,6 +508,11 @@ int main(void) {
         .speed = TUSB_SPEED_AUTO,
     };
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
+
+    // Bead pico-link-yw8j.5 (temporary instrument): second shared handler on
+    // USBCTRL_IRQ, after the DCD's, recording EP0 buffer-control state per USB
+    // IRQ. Compiled out unless PL_NP_E0_TIMING.
+    pl_ep0_dbg_init();
 
     // Bead pico-link-okx (D12): turns on the RP2350's SOF hardware
     // interrupt via TinyUSB's public SOF_CONSUMER_USER path (this build's
@@ -169,7 +548,7 @@ int main(void) {
     sleep_ms(1500);
 
     pl_log("\r\n=== pico_link firmware boot ===\r\n");
-    pl_log("board: pimoroni_pico_plus2_w_rp2350\r\n");
+    pl_log("board: " PL_BOARD_NAME "\r\n");
     pl_log("pico-sdk owns main(); ui-ffi (Rust core) linked in over FFI.\r\n");
 
     // Bead pico-link-ufh: classify *why* the board booted (power-on vs. an
@@ -390,15 +769,54 @@ int main(void) {
     pl_log("PL_DIAG_LDAC_BENCH: done, continuing normal boot\r\n");
 #endif
 
+#ifdef PL_DIAG_APTX_BENCH
+    pl_aptx_bench_run();
+#endif
+
     // --- The Rust UI ---
-    struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT);
+#ifdef PL_DIAG_AAC_BENCH
+    pl_aac_bench_run(s_ui_heap, sizeof s_ui_heap);
+#endif
+    struct PlUi *ui = pl_ui_create(PANEL_WIDTH, PANEL_HEIGHT, s_ui_heap, sizeof s_ui_heap);
+#ifdef PL_BUFFERED_FRAME
+    pl_ui_set_debug_buffered_available(ui, true); // no-op on NULL; enables Settings > Debug
+#endif
     if (ui == NULL) {
-        pl_log("pl_ui_create FAILED -- halting\r\n");
+        // The panic record was already cleared above (pl_panic_report_and_clear),
+        // so rebooting would loop forever. Serviced halt instead: red panel,
+        // keep draining the log so this message is readable, keep USB up
+        // (tud_task runs on the worker IRQ) so BOOTSEL reflash still works.
+        st7789_diag_fill_window(0, 0, PANEL_WIDTH - 1, PANEL_HEIGHT - 1, 0xF800);
+        PlHeapStats hs = {0};
+        pl_ui_heap_stats(&hs);
+        pl_log("pl_ui_create FAILED (arena=%lu bytes passed, need >= %lu) -- halting, log still serviced\r\n",
+               (unsigned long)sizeof s_ui_heap,
+               (unsigned long)((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN));
         while (true) {
-            tight_loop_contents();
+            pl_log_ring_drain();
+            sleep_ms(10);
         }
     }
-    pl_log("pl_ui_create OK\r\n");
+    pl_log("pl_ui_create OK (heap arena %lu bytes)\r\n", (unsigned long)sizeof s_ui_heap);
+    // With the capability, art frames leave key pixels in the framebuffer and
+    // those rows are composed at blit time (ui_blit_band). Without it core
+    // composes the art into the framebuffer itself.
+    bool art666_on = PL_BOARD_LCD_ART666;
+    pl_ui_set_panel_caps(ui, art666_on ? PL_PANEL_CAP_ART666 : 0u);
+    pl_log("ui: panel art666=%d\r\n", (int)art666_on);
+    if (art666_on) {
+        // Bead pico-link-u4vc.3: prefetch the next art row by DMA (Rgb888 666 path only).
+        (void)pl_stage_dma_init();
+    }
+#ifdef PL_XFADE
+    {
+        uint8_t *xf = pl_psram_region(PL_PSRAM_XFADE);
+        s_xf_on = art666_on && xf != NULL && pl_psram_ok() && pl_ui_xfade_install(ui, xf, PL_PSRAM_XFADE_SIZE);
+        pl_log("ui: xfade %s\r\n", s_xf_on ? "available" : "off");
+    }
+#endif
+    // No joystick means no Left/Right: core edits value rows with the knob.
+    pl_ui_set_input_caps(ui, PL_BOARD_HAS_DPAD ? 0u : PL_INPUT_CAP_KNOB_ONLY);
 
     pl_link_input_init();
     pl_log("pl_link_input_init OK\r\n");
@@ -432,13 +850,11 @@ int main(void) {
     // either) rather than inventing a different core split, per this
     // bead's 15-minute precondition.
 #ifndef PL_DIAG_SKIP_BT
-    if (cyw43_arch_init()) {
-        pl_log("cyw43_arch_init FAILED -- halting\r\n");
+    if (!pl_bt_transport_init()) {
         while (true) {
             tight_loop_contents();
         }
     }
-    pl_log("cyw43_arch_init OK\r\n");
 
     pl_bt_init(ui);
 
@@ -450,11 +866,21 @@ int main(void) {
     {
         uint8_t boot_display_mode;
         uint16_t boot_display_timeout_s;
-        if (pl_persist_boot_display_settings(&boot_display_mode, &boot_display_timeout_s)) {
+        uint8_t boot_saver_bright;
+        uint8_t boot_saver_connected;
+        uint8_t boot_saver_speed;
+        if (pl_persist_boot_display_settings(
+                &boot_display_mode, &boot_display_timeout_s, &boot_saver_bright, &boot_saver_connected, &boot_saver_speed
+            )) {
             struct PlEvent event = {
                 .version = PL_EVENT_ABI_VERSION,
                 .tag = PL_EVENT_TAG_DISPLAY_SETTINGS_LOADED,
-                .payload = {.display_settings = {.mode = boot_display_mode, .timeout_s = boot_display_timeout_s}},
+                .payload = {.display_settings =
+                                {.mode = boot_display_mode,
+                                 .timeout_s = boot_display_timeout_s,
+                                 .saver_bright = boot_saver_bright,
+                                 .saver_connected = boot_saver_connected,
+                                 .saver_speed = boot_saver_speed}},
             };
             pl_ui_push_event(ui, event);
         }
@@ -501,6 +927,56 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-3eic: push the PL:S:5 brightness into core. No record
+    // (including every pre-existing install) leaves core's 100%.
+    {
+        uint8_t boot_brightness;
+        if (pl_persist_boot_brightness(&boot_brightness)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_SCREEN_BRIGHTNESS_LOADED,
+                .payload = {.screen_brightness = {.percent = boot_brightness}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
+    // Bead pico-link-0o7o: push the PL:S:10 audio-warnings flag into core.
+    // Nothing is pushed while Off, core's default.
+    {
+        uint8_t boot_audio_warnings;
+        if (pl_persist_boot_audio_warnings(&boot_audio_warnings)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_AUDIO_WARNINGS_LOADED,
+                .payload = {.audio_warnings = {.on = boot_audio_warnings}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
+    // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
+    // core -- persist-only, nothing to apply on the C side. No-op (core keeps
+    // its defaults) if pl_persist_boot_np_settings() returns false.
+    {
+        uint8_t boot_np_settings;
+        uint8_t boot_np_view_percent;
+        uint8_t boot_np_level_meter;
+        uint8_t boot_np_status_bar;
+        if (pl_persist_boot_np_settings(&boot_np_settings, &boot_np_view_percent, &boot_np_level_meter, &boot_np_status_bar)) {
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_NOW_PLAYING_SETTINGS_LOADED,
+                .payload = {.now_playing_settings = {.packed = boot_np_settings,
+                                                     .view_percent = boot_np_view_percent,
+                                                     .level_meter = boot_np_level_meter,
+                                                     .status_bar = boot_np_status_bar}},
+            };
+            pl_ui_push_event(ui, event);
+            pl_np_itf_note_settings(boot_np_settings);
+        }
+    }
+
 #ifdef PL_ENCODER_ON_CORE1
     // Bead pico-link-nli.4 (G3, epic pico-link-nli): launch core1 into the
     // LDAC encoder loop, after cyw43/BTstack init per design sec 8 -- core1
@@ -515,7 +991,7 @@ int main(void) {
     pl_log("pl_a2dp_launch_core1 OK -- LDAC encoder running on core1\r\n");
 #endif
 #else
-    pl_log("PL_DIAG_SKIP_BT set -- skipping cyw43_arch_init/pl_bt_init\r\n");
+    pl_log("PL_DIAG_SKIP_BT set -- skipping BT transport init/pl_bt_init\r\n");
 #endif
 
     // Bead pico-link-ufh: arm the hardware watchdog + software supervisor.
@@ -594,6 +1070,14 @@ int main(void) {
     // paint, harmlessly redundant with App::new's dirty:true (core/src/
     // app.rs) but correct even if that ever changed.
     uint64_t last_blit_us = 0;
+    // Bead pico-link-8uzg: edge-triggered console diagnostics for the idle
+    // view / backlight / now-playing lease. All state lives here in the
+    // main loop (never IRQ context); lines are short and self-contained
+    // because the console lags and is not line-atomic. UINT32_MAX / 0xFFFF
+    // force one log of the initial value.
+    uint32_t ui_prev_idle_status = UINT32_MAX;
+    uint16_t ui_prev_backlight = 0xFFFF;
+    bool ui_log_next_blit = false;
 
     while (true) {
         pl_wdt_mark(PL_WDT_CP_LOOP_TOP);
@@ -619,6 +1103,9 @@ int main(void) {
         if (n > 0) {
             pl_ui_input(ui, intents, n);
         }
+        bool up_held, down_held;
+        pl_link_input_vertical_held(&up_held, &down_held);
+        pl_ui_set_vertical_held(ui, up_held, down_held);
         // Bead pico-link-p1r: attribute the input-poll phase. Does not
         // include the X+Y BOOTSEL-hold GPIO reads above -- two gpio_get()
         // calls, cheap enough to not need separate attribution.
@@ -643,6 +1130,12 @@ int main(void) {
         // NOT gated on PL_DEBUG_REMOTE, unlike the block above: this
         // transport exists in release builds. See usb_config_itf.h.
         pl_config_itf_poll(ui);
+        // Bead pico-link-24wp.19: iface-7 now-playing ring drain + status publish.
+        // Thread context, before anything else handles iface-7 data.
+        pl_np_itf_poll(ui);
+#ifdef PL_PSRAM_TEST
+        pl_psram_test_poll(); // bead pico-link-24wp.9, bring-up test hook only
+#endif
         // Bead pico-link-jyhk.21: drains at most one pending HOST_OP per
         // iteration (shares the mailbox pl_config_itf_poll above drains
         // IMPORT_PRESET from -- each call only acts on its own request
@@ -655,6 +1148,7 @@ int main(void) {
         // cost into.
         uint64_t eq_mgmt_start_us = time_us_64();
         pl_config_itf_poll_host_op(ui);
+        pl_config_itf_poll_esp_updater_entry();
         pl_config_itf_poll_preview_lease(ui);
         pl_loop_prof_record(PL_LOOP_PHASE_EQ_MGMT, time_us_64() - eq_mgmt_start_us);
         // T2 of the media-keys epic (pico-link-47z.2): drains
@@ -683,23 +1177,17 @@ int main(void) {
         // hold it gets a silent accepted=false, not an error.
         int16_t fu_cur;
         if (pl_volume_take_fu_report(&fu_cur)) {
+            bool sent = false;
             if (pl_usb_lock_try()) {
                 pl_usb_audio_fu_set_volume(0, fu_cur);
-                bool sent = pl_usb_audio_send_fu_status_interrupt();
+                sent = pl_usb_audio_send_fu_status_interrupt();
                 pl_usb_unlock();
-                if (!sent) {
-                    pl_log("volume: FU status interrupt NOT accepted (TinyUSB busy), cur=%d\r\n", (int)fu_cur);
-                }
-            } else {
-                // 0xC0 worker holds pl_usb_mutex this iteration -- the
-                // latch was already cleared by pl_volume_take_fu_report,
-                // so this specific report is dropped, not retried. Not a
-                // correctness problem: the next accepted volume change (of
-                // which there WILL be one the moment either peer moves
-                // again) re-latches and this consumer runs every frame, so
-                // in practice the lock is free well before the next real
-                // edge fires.
-                pl_log("volume: FU status interrupt SKIPPED (pl_usb_mutex busy), cur=%d\r\n", (int)fu_cur);
+            }
+            // A busy lock or a status interrupt still in flight (a spinning
+            // knob) is retried next frame, so the host gets the final level.
+            // With no host there is nobody to tell.
+            if (!sent && tud_ready()) {
+                pl_volume_retry_fu_report();
             }
         }
 #ifndef PL_DIAG_SKIP_BT
@@ -729,12 +1217,14 @@ int main(void) {
         // ordering closes at the root.
 #ifndef PL_DIAG_SKIP_BT
         pl_a2dp_poll_levels(ui);
+        pl_voice_ui_poll(ui, frame_start_us);
         // Bead pico-link-7jol.5: same cadence/ordering rationale as
         // pl_a2dp_poll_levels above, but this event carries no clock-
         // dependent field, so placement relative to it doesn't matter --
         // kept adjacent purely because both are "poll a live a2dp.c
         // reading, push if changed" calls.
         pl_a2dp_poll_ldac_bitrate(ui);
+        pl_a2dp_poll_stream_status(ui);
         // Bead pico-link-ryw.5, design sec 3.2: pull the active DSP
         // program (core computes it from the connected device's assigned
         // preset) and submit it to core1's engine only when it changed;
@@ -748,6 +1238,11 @@ int main(void) {
             pl_dsp_submit(&dsp_program);
         }
         pl_dsp_service();
+        // Mic boost: independent of the playback program (and of its bypass).
+        float mic_gain;
+        if (pl_ui_take_mic_gain(ui, &mic_gain)) {
+            pl_voice_set_mic_gain(mic_gain);
+        }
 #endif
 
         // Bead pico-link-jyhk.4, ADA DESIGN comment on pico-link-jyhk.1
@@ -787,7 +1282,31 @@ int main(void) {
         // only Off skips rendering. The backlight itself always tracks
         // core's requested permille exactly, independent of display_on.
         bool display_on = pl_ui_display_power(ui) != PL_DISPLAY_POWER_OFF;
-        st7789_set_backlight_permille(pl_ui_backlight_permille(ui));
+        uint16_t backlight_permille = pl_ui_backlight_permille(ui);
+        st7789_set_backlight_permille(backlight_permille);
+        {
+            // pl_ui_idle_status: bits 0-1 tier, bit 2 lease, bits 3-4 playback.
+            static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
+            static const char *const k_pb[] = {"none", "playing", "paused", "?"};
+            uint32_t st = pl_ui_idle_status(ui);
+            if (st != ui_prev_idle_status) {
+                if (ui_prev_idle_status == UINT32_MAX || (st & 3u) != (ui_prev_idle_status & 3u)) {
+                    ui_log_next_blit = true;
+                }
+                if (ui_prev_idle_status == UINT32_MAX || (st & 3u) != (ui_prev_idle_status & 3u) ||
+                    ((st >> 3) & 3u) != ((ui_prev_idle_status >> 3) & 3u)) {
+                    pl_log("ui: tier=%s np=%s lease=%u\r\n", k_tier[st & 3u], k_pb[(st >> 3) & 3u], (unsigned)((st >> 2) & 1u));
+                }
+                if (ui_prev_idle_status != UINT32_MAX && ((st >> 2) & 1u) != ((ui_prev_idle_status >> 2) & 1u)) {
+                    pl_log("ui: np lease %s\r\n", ((st >> 2) & 1u) ? "acquired" : "expired");
+                }
+                ui_prev_idle_status = st;
+            }
+            if (backlight_permille != ui_prev_backlight) {
+                pl_log("ui: backlight=%u\r\n", (unsigned)backlight_permille);
+                ui_prev_backlight = backlight_permille;
+            }
+        }
 
         // Bead pico-link-vxc: the dirty gate. `pl_ui_dirty` is read AFTER
         // pl_ui_tick (above), since tick is what turns a due
@@ -797,6 +1316,30 @@ int main(void) {
         // the dirty flag cannot see (see the CMakeLists.txt option's own
         // comment and .planning/design/2026-09-02-dirty-gate-across-the-
         // ffi-seam.md §5); 0 disables it.
+#ifdef PL_DEBUG_REMOTE
+        // RBENCH (bead pico-link-737a): force the next n frames to repaint whole.
+        const bool m_force = pl_debug_rbench_take();
+        // Bead pico-link-h8zz: RBLOG logs the rb: line of REAL frames without
+        // forcing a repaint (b=2), so partial frames can be measured.
+        const bool m_bench = m_force || pl_debug_rblog_enabled();
+        s_m_bench_frame = m_bench;
+        if (m_force) {
+            pl_ui_debug_mark_dirty(ui);
+        }
+#endif
+#ifdef PL_XFADE
+        // Before needs_paint: the step that ends a transition marks the UI
+        // dirty, so the final normal frame paints in this same iteration.
+        bool xf_due = false;
+        if (s_xf_on) {
+            const uint64_t xf_now_us = time_us_64();
+            xf_due = pl_ui_xfade_step(ui, xf_now_us);
+            if (xf_due && s_xf_t0_us == 0) {
+                s_xf_t0_us = frame_start_us;
+            }
+            xf_check_end(ui);
+        }
+#endif
         uint64_t dirty_gate_now_us = time_us_64();
         bool forced_repaint_due =
             PL_FORCED_REPAINT_MS != 0 && (dirty_gate_now_us - last_blit_us) >= (uint64_t)PL_FORCED_REPAINT_MS * 1000;
@@ -824,7 +1367,12 @@ int main(void) {
         // §3.3 for the full ordering rationale, including why this
         // composes with pico-link-3uq's (unmerged) blit_wait/blit_start
         // split without needing any change there.
-        if (display_on && needs_paint) {
+#ifdef PL_XFADE
+        const bool paint_now = needs_paint || xf_due;
+#else
+        const bool paint_now = needs_paint;
+#endif
+        if (display_on && paint_now) {
             // Bead pico-link-7h5.8: pl_ui_render_ex/PlRenderOut replace
             // pl_ui_render's bare px/px_len pair so the frame's damage rect
             // crosses the FFI seam too -- see design doc
@@ -832,23 +1380,198 @@ int main(void) {
             // blit.md §6/§7. pl_ui_render itself is untouched and stays
             // live until pico-link-7h5.10 retires it.
             struct PlRenderOut render_out = {0};
+#ifdef PL_DEBUG_REMOTE
+            s_m_c666_us = 0;
+            s_m_b666_us = 0;
+#ifdef PL_BUFFERED_FRAME
+            s_m_bf = s_m_bst_us = s_m_wr_us = 0;
+#endif
+            s_m_rows666 = 0;
+#ifdef PL_ART_PROFILE
+            {
+                static bool s_prof_up;
+                uint32_t discard[8];
+                if (!s_prof_up) {
+                    pl_prof_install(pl_prof_clock_us);
+                    s_prof_up = true;
+                }
+                (void)pl_prof_take(discard, 8); // drop whatever ran between frames
+            }
+#endif
+#ifdef PL_BLIT_CRC
+            s_m_crc = 0;
+            s_m_ref_crc = 0;
+#endif
+#ifdef PL_STAGE_PROFILE
+            {
+                uint32_t discard[9];
+                pl_stage_dma_prof(discard, true); // bead pico-link-u4vc.7: per-frame counters restart
+            }
+#endif
+#ifdef PL_STAGING_PROBE
+            pl_stgprobe_frame_begin();
+#endif
+#endif
             render_start_us = time_us_64();
             pl_wdt_mark(PL_WDT_CP_UI_RENDER);
-            pl_ui_render_ex(ui, &render_out);
+#ifdef PL_CHASE
+            {
+                static const struct PlRowSink chase_sink = {.ctx = NULL, .open = chase_open, .release = chase_release};
+                s_chase_active = false;
+                pl_ui_render_chase(ui, &render_out, &chase_sink);
+            }
+#else
+            // A transition frame with a clean UI renders nothing.
+            if (needs_paint) {
+                pl_ui_render_ex(ui, &render_out);
+            }
+#endif
             render_end_us = time_us_64();
             // Bead pico-link-p1r.
-            pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
+            if (needs_paint) {
+                pl_loop_prof_record(PL_LOOP_PHASE_UI_RENDER, render_end_us - render_start_us);
+            }
+#ifdef PL_CHASE
+            // A chased frame: core 1 has been sending released rows during the
+            // render; wait for the tail. Nothing here may mutate `ui` before it.
+            bool chased = false;
+            if (s_chase_active) {
+                st7789_blit666_stats_t chase_stats;
+                s_chase_active = false;
+                const bool chase_ok = st7789_chase_finish(&chase_stats);
+                chased = true;
+#ifdef PL_DEBUG_REMOTE
+                s_m_c666_us += chase_stats.compose_us;
+                s_m_b666_us += chase_stats.total_us;
+                s_m_rows666 += render_out.rect_count ? render_out.rects[0].h : 0u;
+#endif
+                if (!chase_ok) {
+                    pl_log("ui: chase frame lost\r\n");
+                }
+            }
+#endif
 
+#ifdef PL_DEBUG_REMOTE
+            if (needs_paint) {
+                pl_debug_ui_record(&render_out, pl_ui_idle_status(ui) & 3u);
+            }
+#endif
             const uint16_t *px = render_out.px;
             bool px_len_ok =
                 px != NULL && render_out.px_len == (uintptr_t)PANEL_WIDTH * (uintptr_t)PANEL_HEIGHT;
+#ifdef PL_XFADE
+            if (s_xf_on) {
+                xf_check_end(ui); // a render can end a transition
+                if (needs_paint && (render_out.flags & PL_RENDER_FLAG_XFADE_START) != 0u) {
+                    const uint32_t prep_start_us = time_us_32();
+                    if (pl_ui_xfade_prepare(ui)) {
+                        // Do not blit: frame 0 comes next iteration.
+                        s_xf_prep_us = time_us_32() - prep_start_us;
+                        s_xf_running = true;
+                        s_xf_t0_us = 0;
+#ifdef PL_DEBUG_REMOTE
+                        s_xf_nrec = 0;
+                        s_xf_seq++;
+#endif
+                        struct PlXfadeWindow win = {0};
+                        // Split (window narrower than the panel): the rest of
+                        // this frame (text, field) goes out now, the old cover
+                        // still in the tile (p = 0). The clock starts at the
+                        // first window frame, not before this repaint: started
+                        // here, that frame opened a third of the way through.
+                        if (!(pl_ui_xfade_window(ui, &win) && win.w < PANEL_WIDTH)) {
+                            px_len_ok = false;
+                        }
+                        xf_due = false;
+                    }
+                } else {
+                    xf_due = xf_due && pl_ui_xfade_due(ui);
+                    struct PlXfadeWindow win = {0};
+                    xf_due = xf_due && pl_ui_xfade_window(ui, &win);
+                    const bool xf_tile = xf_due && win.w < PANEL_WIDTH;
+                    // Split damage goes down the normal path below, composed
+                    // with the transition's tile; if it covers the whole tile
+                    // there is nothing left for the window blit.
+                    for (uint16_t i = 0; xf_tile && px_len_ok && i < render_out.rect_count; i++) {
+                        const struct PlDamageRect *r = &render_out.rects[i];
+                        xf_due = xf_due && !(r->y <= win.y && r->y + r->h >= win.y + win.h);
+                    }
+                    if (xf_due) {
+                        st7789_blit666_stats_t st;
+#ifdef PL_DEBUG_REMOTE
+                        uint32_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
+                        (void)pl_stage_dma_stats(&h0, &m0);
+#endif
+                        pl_stage_dma_set_stream(true);
+                        st7789_set_rows666_ramp(true);
+                        const bool xf_ok = st7789_blit_window666(win.x, win.w, win.y, win.h, ui_fill_xfade, ui, &st);
+                        st7789_set_rows666_ramp(false);
+                        pl_stage_dma_quiesce();
+                        pl_stage_dma_set_stream(false);
+                        if (!xf_ok) {
+                            pl_ui_xfade_cancel(ui);
+                            xf_check_end(ui);
+                        }
+#ifdef PL_DEBUG_REMOTE
+                        (void)pl_stage_dma_stats(&h1, &m1);
+                        if (s_xf_nrec < XF_REC_MAX) {
+                            static uint64_t s_prev_start_us;
+                            struct PlXfadeInfo info = {0};
+                            pl_ui_xfade_info(ui, &info);
+                            s_xf_rec[s_xf_nrec] = (xf_rec_t){
+                                .t_us = info.elapsed_us,
+                                .period_us = s_xf_nrec == 0 ? 0u : (uint32_t)(frame_start_us - s_prev_start_us),
+                                .c_us = st.compose_us,
+                                .b_us = st.total_us,
+                                .r_us = needs_paint ? (uint32_t)(render_end_us - render_start_us) : 0u,
+                                .hit = h1 - h0,
+                                .miss = m1 - m0,
+                            };
+                            s_xf_nrec++;
+                            s_prev_start_us = frame_start_us;
+                        }
+#endif
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+                        xf_audit_frame(ui, st.crc);
+#endif
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+                        s_xf_win = win;
+#endif
+                        // A full-panel transition frame covers any damage of this render.
+                        px_len_ok = px_len_ok && xf_tile;
+                        blit_happened = true;
+                    }
+                }
+            }
+#endif
 
+#ifdef PL_CHASE
+            if (chased) {
+                blit_happened = true;
+            } else
+#endif
             if (px_len_ok) {
-                if (render_out.version != PL_RENDER_ABI_VERSION) {
+                if (render_out.version != PL_RENDER_ABI_VERSION && art666_on) {
+                    // The framebuffer may hold art key pixels that only a
+                    // matching `art_y`/`art_h` could resolve. Drop the
+                    // capability (marks the UI dirty) and skip this frame;
+                    // the next one is complete in the framebuffer.
+                    art666_on = false;
+                    pl_ui_set_panel_caps(ui, 0u);
+#ifdef PL_XFADE
+                    s_xf_on = false;
+#endif
+                    pl_log("ui: render abi %lu != %lu, art666 off\r\n", (unsigned long)render_out.version,
+                           (unsigned long)PL_RENDER_ABI_VERSION);
+                } else if (render_out.version != PL_RENDER_ABI_VERSION) {
                     // ABI mismatch: degrade to slow-and-correct, never
                     // fast-and-wrong (design doc §6) -- blit the whole
                     // frame rather than trust a `rects` shape this build
                     // was not compiled to read.
+                    if (ui_log_next_blit) {
+                        ui_log_next_blit = false;
+                        pl_log("ui: blit1 full bytes=%lu\r\n", (unsigned long)render_out.px_len * 2ul);
+                    }
                     st7789_blit_framebuffer(spi1, px, (uint32_t)render_out.px_len);
                     blit_happened = true;
                 } else if (render_out.rect_count == 0) {
@@ -863,16 +1586,26 @@ int main(void) {
                     // source pixels stay contiguous (fb + y*stride, count
                     // h*stride) and st7789_blit_rect's phase-1 assert
                     // (x==0 && w==stride) holds. Column clipping is
-                    // pico-link-7h5.11. Only rects[0] is read: core reports
-                    // exactly one bounding rect in phase 1 (design doc
-                    // §5); rect_count > 0 here is therefore always 1.
-                    const struct PlDamageRect *rect = &render_out.rects[0];
+                    // pico-link-7h5.11. Core sends rect_count (<= 4) bands that
+                    // share no rows; each is blitted in turn.
+                    //
                     // ui_tick()/pl_ui_render_ex() must not be called again
-                    // until this DMA completes (st7789_blit_rect blocks
+                    // until this DMA completes (ui_blit_band blocks
                     // until it does) -- Rust can never write while DMA
                     // reads, per the M1b design's no-tearing, no-double-
                     // buffering contract.
-                    st7789_blit_rect(px, (uint16_t)PANEL_WIDTH, 0, rect->y, (uint16_t)PANEL_WIDTH, rect->h);
+                    const bool log_blit = ui_log_next_blit;
+                    ui_log_next_blit = false;
+                    for (uint16_t i = 0; i < render_out.rect_count; i++) {
+                        const struct PlDamageRect *rect = &render_out.rects[i];
+                        if (log_blit) {
+                            const pl_art_band_t band = pl_art_band_split(rect->y, rect->h, render_out.art_y,
+                                                                         render_out.art_h, PANEL_HEIGHT);
+                            pl_log("ui: blit1 y=%u h=%u bytes=%lu\r\n", (unsigned)rect->y, (unsigned)rect->h,
+                                   (unsigned long)(2u * rect->h + band.art.h) * (unsigned long)PANEL_WIDTH);
+                        }
+                        ui_blit_band(ui, &render_out, rect->y, rect->h);
+                    }
                     blit_happened = true;
                 }
             }
@@ -880,6 +1613,37 @@ int main(void) {
                 last_blit_us = time_us_64();
             }
             blit_end_us = time_us_64();
+#ifdef PL_XFADE
+            // The frame is on the panel: pre-composing the cover for the next
+            // transition is invisible here.
+            if (s_xf_on && needs_paint && (render_out.flags & PL_RENDER_FLAG_XFADE_PREP) != 0u) {
+                (void)pl_ui_xfade_prepare(ui);
+            }
+#if defined(PL_DEBUG_REMOTE) && defined(PL_BLIT_CRC)
+            if (s_xf_want_crc && blit_happened && s_xf_win.w < PANEL_WIDTH) {
+                xf_check_tile_end(ui);
+                s_xf_want_crc = false;
+            }
+            if (s_xf_want_crc && blit_happened && render_out.rect_count == 1 && render_out.rects[0].y == 0 &&
+                render_out.rects[0].h == PANEL_HEIGHT) {
+                // Debug only: compare what was sent with the transition's end frame.
+                static uint8_t s_row[PANEL_WIDTH * 3u] __attribute__((aligned(4)));
+                uint32_t xcrc = 0;
+                bool full = true;
+                for (uint16_t y = 0; y < PANEL_HEIGHT; y++) {
+                    const size_t got = pl_ui_xfade_debug_final_rows666(ui, y, 1, s_row, sizeof s_row);
+                    full = full && got == sizeof s_row;
+                    xcrc = st7789_crc32_update(xcrc, s_row, got);
+                }
+                pl_log("xff: n=%lu crc=%08lx xcrc=%08lx match=%d\r\n", (unsigned long)s_xf_seq, (unsigned long)s_m_crc,
+                       (unsigned long)xcrc, (int)(full && xcrc == s_m_crc));
+                s_xf_want_crc = false;
+            }
+#endif
+#endif
+#if defined(PL_DEBUG_REMOTE) && defined(PL_STAGING_PROBE)
+            pl_stgprobe_frame_end();
+#endif
             // Bead pico-link-p1r: the pico-link-3uq blit-split candidate --
             // measured here as one blocking call, matching pico-link-14l's
             // 38.6ms figure (full-frame baseline; pico-link-7h5.8 makes
@@ -891,7 +1655,117 @@ int main(void) {
             if (blit_happened) {
                 pl_loop_prof_record(PL_LOOP_PHASE_BLIT, blit_end_us - render_end_us);
             }
+#ifdef PL_DEBUG_REMOTE
+            {
+                // Debug builds only (bead pico-link-737a): one line per RBENCH frame,
+                // nothing otherwise (the console ring is small).
+                static uint32_t s_m_seq;
+                if (m_bench) {
+                uint32_t m_rows = 0;
+                if (render_out.rects != NULL) {
+                    for (uint16_t i = 0; i < render_out.rect_count; i++) {
+                        m_rows += render_out.rects[i].h;
+                    }
+                }
+                char m_title[20];
+                size_t m_tn = pl_ui_debug_title(ui, (uint8_t *)m_title, sizeof m_title - 1);
+                m_title[m_tn] = '\0';
+                for (size_t i = 0; i < m_tn; i++) {
+                    if (m_title[i] == ' ') {
+                        m_title[i] = '_';
+                    }
+                }
+#ifdef PL_STAGE_PROFILE
+                uint32_t m_sd[9];
+                pl_stage_dma_prof(m_sd, false);
+#endif
+                uint32_t m_as_last = 0, m_as_min = 0, m_as_max = 0;
+                pl_ui_debug_saver_interval(ui, &m_as_last, &m_as_min, &m_as_max);
+                pl_log("rb: n=%lu b=%u r=%lu rows=%lu rc=%u c666=%lu b666=%lu r666=%lu blit=%lu tier=%lu a666=%u t=%s as=%lu/%lu/%lu"
+#ifdef PL_BUFFERED_FRAME
+                       " bf=%lu bst=%lu wr=%lu"
+#endif
+#ifdef PL_STAGE_PROFILE
+                       " sdp=%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu"
+#endif
+#ifdef PL_BLIT_CRC
+                       " crc=%08lx"
+#endif
+                       "\r\n",
+                       (unsigned long)++s_m_seq, m_force ? 1u : 2u, (unsigned long)(render_end_us - render_start_us),
+                       (unsigned long)m_rows, (unsigned)render_out.rect_count, (unsigned long)s_m_c666_us,
+                       (unsigned long)s_m_b666_us, (unsigned long)s_m_rows666, (unsigned long)(blit_end_us - render_end_us),
+                       (unsigned long)(pl_ui_idle_status(ui) & 3u), (unsigned)art666_on, m_title,
+                       (unsigned long)m_as_last, (unsigned long)m_as_min, (unsigned long)m_as_max
+#ifdef PL_BUFFERED_FRAME
+                       , (unsigned long)s_m_bf, (unsigned long)s_m_bst_us, (unsigned long)s_m_wr_us
+#endif
+#ifdef PL_STAGE_PROFILE
+                       , (unsigned long)m_sd[0], (unsigned long)m_sd[1], (unsigned long)m_sd[2], (unsigned long)m_sd[3],
+                       (unsigned long)m_sd[4], (unsigned long)m_sd[5], (unsigned long)m_sd[6], (unsigned long)m_sd[7],
+                       (unsigned long)m_sd[8]
+#endif
+#ifdef PL_BLIT_CRC
+                       , (unsigned long)s_m_crc
+#endif
+                       );
+#ifdef PL_ART_PROFILE
+                {
+                    // Only frames that rebuilt the cover (a fresh art commit).
+                    // ub = update_backdrop, cov = cover (field), bm = block_means
+                    // inside cov, th = thumbnail, draw = render minus ub, k = keys_to_art666
+                    // summed, st = the PSRAM bulk copies inside k, pk = k - st (pack/dither),
+                    // ex = expand666 over the art rect summed. k/st/ex are compose-side.
+                    uint32_t p[8] = {0};
+                    (void)pl_prof_take(p, 8);
+                    if (p[1] != 0) {
+                        const uint32_t r_us = (uint32_t)(render_end_us - render_start_us);
+                        pl_log("ab: n=%lu r=%lu ub=%lu cov=%lu bm=%lu th=%lu draw=%lu k=%lu st=%lu pk=%lu ex=%lu c666=%lu\r\n",
+                               (unsigned long)s_m_seq, (unsigned long)r_us, (unsigned long)p[0], (unsigned long)p[1],
+                               (unsigned long)p[2], (unsigned long)p[3], (unsigned long)(r_us - p[0]), (unsigned long)p[4],
+                               (unsigned long)p[5], (unsigned long)(p[4] - p[5]), (unsigned long)p[6],
+                               (unsigned long)s_m_c666_us);
+                    }
+                }
+#endif
+#ifdef PL_CHASE_AUDIT
+                {
+                    st7789_chase_audit_t au;
+                    st7789_chase_audit_get(&au);
+                    pl_log("ch: n=%lu frames=%lu serial=%lu strips=%lu early=%lu mism=%lu first_frame=%lu first_y=%lu\r\n",
+                           (unsigned long)s_m_seq, (unsigned long)s_chase_frames, (unsigned long)s_chase_serial,
+                           (unsigned long)au.strips_total, (unsigned long)au.strips_early, (unsigned long)au.mismatch,
+                           (unsigned long)au.first_frame, (unsigned long)au.first_y);
+                }
+#endif
+#if defined(PL_CORE1_COMPOSE_SYNTH) && !defined(PL_BLIT_CRC)
+                {
+                    uint32_t syn_blocks, syn_late_max, syn_late_sum;
+                    st7789_c1_synth_stats(&syn_blocks, &syn_late_max, &syn_late_sum);
+                    pl_log("syn: n=%lu blocks=%lu late_max=%lu late_sum=%lu\r\n", (unsigned long)s_m_seq,
+                           (unsigned long)syn_blocks, (unsigned long)syn_late_max, (unsigned long)syn_late_sum);
+                }
+#endif
+#ifdef PL_BLIT_CRC
+                {
+                    uint32_t syn_blocks = 0, syn_late_max = 0, syn_late_sum = 0;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                    st7789_c1_synth_stats(&syn_blocks, &syn_late_max, &syn_late_sum);
+#endif
+                    pl_log("c1: n=%lu wake=%lu crc=%08lx ref=%08lx jobs=%lu mism=%lu first_y=%lu syn=%lu/%lu/%lu\r\n",
+                           (unsigned long)s_m_seq, (unsigned long)s_m_wake_us, (unsigned long)s_m_crc,
+                           (unsigned long)s_m_ref_crc, (unsigned long)s_a_jobs, (unsigned long)s_a_mism,
+                           (unsigned long)s_a_first_mism_y, (unsigned long)syn_blocks, (unsigned long)syn_late_max,
+                           (unsigned long)syn_late_sum);
+                }
+#endif
+                }
+            }
+#endif
         }
+#if defined(PL_XFADE) && defined(PL_DEBUG_REMOTE)
+        xf_dump_step();
+#endif
         // While blanked (display_on == false) or clean (needs_paint ==
         // false): render+blit are skipped entirely. The blanked case is
         // pico-link-i3e's acceptance criterion -- this is what makes the
@@ -916,6 +1790,7 @@ int main(void) {
         // streaming/settle/rate-limit gate).
         pl_persist_service();
 #endif
+        pl_flash_clk_poll();
         pl_wdt_mark(PL_WDT_CP_REPORT);
 
         // M3 acceptance evidence: a MEASURED byte rate, not just "it
@@ -946,6 +1821,18 @@ int main(void) {
             }
             audio_report_start_us = now_us;
             audio_report_start_bytes = bytes_now;
+
+            // Rust UI heap, 1 Hz check, printed only when the peak moved.
+            static uint32_t s_heap_peak_logged = UINT32_MAX;
+            PlHeapStats hs;
+            pl_ui_heap_stats(&hs);
+            if (hs.peak_bytes != s_heap_peak_logged) {
+                s_heap_peak_logged = hs.peak_bytes;
+                pl_log("heap: arena=%lu used=%lu peak=%lu nonfb_peak=%ld fails=%lu\r\n",
+                       (unsigned long)hs.arena_bytes, (unsigned long)hs.used_bytes, (unsigned long)hs.peak_bytes,
+                       (long)hs.peak_bytes - (long)((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 2u),
+                       (unsigned long)hs.fail_count);
+            }
         }
         pl_loop_prof_record(PL_LOOP_PHASE_AUDIO_REPORT, time_us_64() - audio_report_phase_start_us);
 
@@ -998,10 +1885,27 @@ int main(void) {
 
             // Bead pico-link-9eq2.3.2, design sec 5.1/7.1: the fault
             // evaluator runs at this SAME 1Hz thread-context point, BEFORE
-            // pl_a2dp_report below -- it is usb_audio.c's pl_usb_audio_
-            // fill_min()'s sole caller (design sec 5.6.5) and must read it
-            // before pl_a2dp_report needs the cached result.
+            // pl_a2dp_report below -- it is drain_servo.c's pl_drain_servo_
+            // fill_min()'s sole caller (design sec 5.6.5, renamed by bead
+            // pico-link-ycm2.7.1) and must read it before pl_a2dp_report
+            // needs the cached result.
             pl_fault_evaluate(ui, shared_now_us);
+
+            // Bead pico-link-ycm2.7.1.1: poll the independent host-clock
+            // reference at this SAME 1Hz point, BEFORE pl_a2dp_report --
+            // it internally gates itself to a coarser ~10s window (see
+            // host_clock_ref.c), and pl_a2dp_report below reads its cached
+            // ppm via pl_host_clock_ref_ppm() on the same line as
+            // servo_ppm/servo_learned_ppm so the two instruments are
+            // directly comparable. Passes the SOF edge's OWN (count,
+            // timestamp) pair, not shared_now_us -- host_clock_ref.c must
+            // measure elapsed time between two real SOF edges, not
+            // between two arbitrary thread-poll instants (see its module
+            // doc for why that distinction is the whole fix).
+            uint32_t host_clock_sof_count;
+            uint64_t host_clock_sof_time_us;
+            pl_usb_pump_sof_snapshot(&host_clock_sof_count, &host_clock_sof_time_us);
+            pl_host_clock_ref_poll(host_clock_sof_time_us, host_clock_sof_count);
 
             // M4 S1 (bead pico-link-cz0.5.2), design sec 7 -- the a2dp:
             // report line. Thread context only (pl_a2dp_report does no
@@ -1009,7 +1913,7 @@ int main(void) {
             //
             // Bead pico-link-9eq2.3.2: fill_min is now sourced from
             // pl_fault_last_fill_min() (fault.c's cache of this window's
-            // ONE pl_usb_audio_fill_min() read), not a second direct call
+            // ONE pl_drain_servo_fill_min() read), not a second direct call
             // -- see pl_a2dp_report's own doc comment (a2dp.h) for why.
             pl_a2dp_report(shared_report_dt_us, pl_fault_last_fill_min());
 
@@ -1030,6 +1934,12 @@ int main(void) {
         // ONLY, never an IRQ or the 0xC0 worker (see pl_log_ring.h's module
         // doc). Called every iteration, not rate-limited, so the ring stays
         // close to empty between report bursts.
+#ifdef PL_DIAG_APTX_BENCH
+        pl_aptx_bench_report();
+#endif
+#ifdef PL_DIAG_AAC_BENCH
+        pl_aac_bench_report();
+#endif
         pl_wdt_mark(PL_WDT_CP_LOG_DRAIN);
         uint64_t log_drain_start_us = time_us_64();
         pl_log_ring_drain();
@@ -1061,7 +1971,8 @@ int main(void) {
         uint32_t sleep_phase_us = 0;
         if (frame_elapsed_us < frame_budget_us) {
             sleep_phase_us = (uint32_t)(frame_budget_us - frame_elapsed_us);
-            sleep_us(sleep_phase_us);
+            // Bead pico-link-24wp.28: drains art chunks while it waits.
+            pl_np_itf_idle_wait(ui, frame_start_us + frame_budget_us);
         }
         pl_loop_prof_record(PL_LOOP_PHASE_SLEEP, sleep_phase_us);
     }

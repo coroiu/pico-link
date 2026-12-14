@@ -84,28 +84,46 @@
 // monotone maximum across the WHOLE stream, only reset at
 // STREAM_STARTED -- bead pico-link-r44) the current tick's own
 // elapsed_us -- never from PL_A2DP_AUDIO_TIMEOUT_MS.
+#include "hfp_batt.h"
 #include "a2dp.h"
+#ifdef PL_CORE1_COMPOSE
+#include "st7789.h" // core 1 compose job (pico-link-naq0)
+#endif
+#include "a2dp_payload.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pico/time.h"
 
 #include "btstack.h"
 
-#include "ldacBT.h" // LDACBT_SAMPLING_FREQ_048000/LDACBT_CHANNEL_MODE_STEREO -- the AVDTP_CODEC_NON_A2DP arm below
 
 #include "bt.h"
+#include "bt_wedge_logic.h"
+#include "panic_recorder.h"
+#include "board.h"
+#if !PL_BOARD_HAS_CYW43
+#include "bt_transport_esp32.h"
+#endif
 #include "codec_ldac.h"
+#include "codec_negotiate.h"
 #include "codec_sbc.h"
 #include "codec_table.h"
+#include "drain_servo.h" // pl_drain_servo_* -- bead pico-link-ycm2.7.1, the PI rate-matcher moved here from usb_audio.c
+#include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
 #include "dsp.h"
 #include "hardware/sync.h" // __dmb() -- tx ring cross-core barriers, see s_ctx.tx doc comment
 #include "media_keys.h"
 #include "pcm_ring.h"
+#include "voice.h"
 #include "persist.h"
 #include "pl_prio.h"
+#include "sdp_register.h"
+#include "tusb_config.h" // CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX
 #include "usb_audio.h"
 #include "usb_pump.h"
+#include "avrcp_volume_logic.h"
 #include "volume.h" // pl_volume_take_avrcp_desired (T3) / pl_volume_notify_sink, pl_volume_take_fu_report (T4, pico-link-4v2.4)
 #include "watchdog_sup.h"
 
@@ -117,6 +135,10 @@
 // counters themselves already read a harmless zero on a single-core
 // build/boot (flash_lockout.h's own doc comment).
 #include "flash_lockout.h"
+
+#ifdef PL_DIAG_AAC_BENCH
+#include "aac_bench.h"
+#endif
 
 #ifdef PL_ENCODER_ON_CORE1
 // Bead pico-link-nli.4 (G3, epic pico-link-nli): the LDAC encoder moves to
@@ -253,9 +275,9 @@ _Static_assert(
 // enough that Andreas isn't left waiting on a screen he's done with.
 #define PL_A2DP_WIZARD_DISMISS_DELAY_MS 2000
 
-// Bead pico-link-chc3, review fix-first: bounded fallback for a
-// cancel-then-immediate-retry's held connect (see cancel_teardown_armed's
-// doc comment on pl_a2dp_ctx_t). Comfortably longer than a real
+// Bead pico-link-chc3, review fix-first: bounded fallback for a cancel's
+// teardown (see cancel_teardown_armed's doc comment on pl_a2dp_ctx_t).
+// Comfortably longer than a real
 // a2dp_source_disconnect -> SIGNALING_CONNECTION_RELEASED round trip ever
 // takes on hardware (that's normally sub-second), short enough that a user
 // who reconnects into a genuinely wedged teardown isn't left staring at a
@@ -353,9 +375,9 @@ typedef struct {
     // incoming, headset-initiated session is always accepted and reported,
     // never gated by a local attempt at all; see F1/F6 in the design's v2
     // "Findings"). `phase` replaces the old boolean pair: ATT_NONE (no
-    // local attempt live), ATT_HELD (queued behind an outstanding cancel
-    // teardown, replacing v1's `held_connect_pending/addr`), ATT_IN_FLIGHT
-    // (a real establish_stream is out). `cid` is the a2dp_cid this attempt
+    // local attempt live), ATT_IN_FLIGHT (a real establish_stream is out, or
+    // its 0x0b retry is armed). A connect that has to wait for the radio is
+    // held by bt.c's switch state, never here. `cid` is the a2dp_cid this attempt
     // owns once known (0 before signaling establishes). `attempt_epoch` is
     // unchanged: hardware-verification instrumentation only, never crosses
     // the FFI, nothing branches on its value.
@@ -363,7 +385,9 @@ typedef struct {
         uint16_t seq;
         bd_addr_t addr;
         uint16_t cid;
-        enum { PL_A2DP_ATT_NONE, PL_A2DP_ATT_HELD, PL_A2DP_ATT_IN_FLIGHT } phase;
+        enum { PL_A2DP_ATT_NONE, PL_A2DP_ATT_IN_FLIGHT } phase;
+        // The last PL_CONNECT_STEP_* reached by this page.
+        uint32_t step;
     } attempt;
     uint32_t attempt_epoch;
     // `session_seq`: the seq owning whatever `a2dp_cid` is currently live.
@@ -374,6 +398,11 @@ typedef struct {
     // as it stays up, so a later cancel targeting `session_seq` -- the S5
     // late-success race core hasn't seen yet -- can still find it).
     uint16_t session_seq;
+    // True from a SIGNALING_CONNECTION_ESTABLISHED success to its release,
+    // i.e. exactly while `connect_addr` describes the live `a2dp_cid`.
+    // `a2dp_cid` alone is also set for a still-paging attempt, whose peer is
+    // `attempt.addr` and may differ from a stale `connect_addr`.
+    bool session_established;
     // `cancel_cid`: sticky (survives past the teardown it caused) until the
     // NEXT cancel overwrites it; 0 = no cancel armed. An emitted event is
     // suppressed / D3-torn-down iff `cancel_cid != 0 && event_cid ==
@@ -408,7 +437,7 @@ typedef struct {
     // connection -- ADA DESIGN v2 F3). If neither arrives (a wedged stack,
     // or a session that was already dead at the HCI layer when
     // a2dp_source_disconnect was issued), this fires once and forces
-    // recovery instead of holding a connect forever -- see
+    // recovery (pl_a2dp_session_idle stops reporting busy) -- see
     // pl_a2dp_cancel_teardown_timeout_handler. cancel_teardown_timeouts is a
     // falsifiable counter in pl_a2dp_report, same discipline as
     // cancels_requested/cancels_late_success above: it should stay 0 on
@@ -460,20 +489,14 @@ typedef struct {
         uint8_t sbc_min_bitpool_value;
         uint8_t sbc_max_bitpool_value;
 
-        // Bead pico-link-cz0.5.6 (LDAC L3): the vendor-codec counterpart
-        // of the sbc_* fields above, captured from
-        // A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_OTHER_CAPABILITY. "other"
-        // because the field names are generic (any AVDTP_CODEC_NON_A2DP
-        // row could populate them, matched by vendor_id/vendor_codec_id --
-        // see the capability handler below); LDAC is simply the only such
-        // row PL_CODECS has today. Same "first offering remote SEP wins"
-        // rule as SBC, independently -- a remote offering both an SBC SEP
-        // and a vendor SEP populates both halves of this struct in the
-        // same discovery pass, no collision.
-        bool other_offered;
-        uint8_t other_remote_seid;
-        uint8_t other_sampling_frequency_bitmap;
-        uint8_t other_channel_mode_bitmap;
+        // Vendor codec SEPs, one slot per PL_CODECS row.
+        pl_codec_remote_sep_t vendor[PL_CODEC_ROWS_MAX];
+        // Most preferred row the remote offered; set at
+        // CAPABILITIES_COMPLETE, read for "degraded".
+        size_t first_offered_row;
+        // This headphone's stored codec pin, 0 = Automatic; also set at
+        // CAPABILITIES_COMPLETE.
+        uint8_t pinned_codec_id;
     } discovered;
 
     pl_a2dp_media_state_t state;
@@ -949,7 +972,7 @@ typedef struct {
     volatile uint32_t stall_gap_over_50ms;
     volatile uint32_t stall_gap_over_100ms;
 
-    // High-water mark of pl_usb_audio_fb_fill_ema() as read by
+    // High-water mark of pl_drain_servo_fill_ema() as read by
     // pl_a2dp_resync_decide -- design sec 5's "fill_ema peak". Signed in
     // the EMA's own units (bytes) but only ever compared/stored when
     // positive (a negative EMA reading is not a fill level -- see the
@@ -1277,10 +1300,9 @@ static uint16_t s_avrcp_cid;
 // T3: gates "one SET_ABSOLUTE_VOLUME in flight at a time" (design sec 9's
 // explicit constraint -- AVCTP shares the link with A2DP media and this
 // project has a documented crackle history from flooding it). Also 0xFF
-// context only, same reasoning as s_avrcp_cid above.
-static bool s_avrcp_volume_set_in_flight;
-static uint64_t s_avrcp_volume_set_deadline_us;
-#define PL_AVRCP_VOLUME_SET_TIMEOUT_US (1500ull * 1000ull)
+// context only, same reasoning as s_avrcp_cid above. Timeout and bounded
+// retry rules: avrcp_volume_logic.h.
+static pl_avrcp_vol_t s_avrcp_vol;
 
 // T4 (pico-link-4v2.4), design sec 6/9: whether the connected sink actually
 // supports AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED, learned from the
@@ -1323,7 +1345,7 @@ static void pl_a2dp_avrcp_packet_handler(uint8_t packet_type, uint16_t channel, 
         case AVRCP_SUBEVENT_CONNECTION_RELEASED:
             pl_log("avrcp: connection released, cid=%u\r\n", s_avrcp_cid);
             s_avrcp_cid = 0;
-            s_avrcp_volume_set_in_flight = false;
+            pl_avrcp_vol_reset(&s_avrcp_vol);
             s_avrcp_volume_notify_support = PL_AVRCP_VOLUME_NOTIFY_UNKNOWN;
             break;
         default:
@@ -1412,6 +1434,19 @@ static void pl_a2dp_avrcp_target_packet_handler(uint8_t packet_type, uint16_t ch
             return;
     }
 
+#if PL_BOARD_HAS_VOICE
+    // In voice mode play/pause means "hang up"; the host must not see it.
+    static bool s_voice_took_press;
+    if (usage == PL_MEDIA_KEY_USAGE_PLAY_PAUSE) {
+        if (pressed) {
+            s_voice_took_press = pl_voice_call_button();
+        }
+        if (s_voice_took_press) {
+            return;
+        }
+    }
+#endif
+
     if (pressed) {
         pl_media_keys_push_press(usage);
     } else {
@@ -1443,7 +1478,7 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             uint16_t cid = avrcp_subevent_set_absolute_volume_response_get_avrcp_cid(packet);
             uint8_t applied = avrcp_subevent_set_absolute_volume_response_get_absolute_volume(packet);
             pl_log("avrcp: SET_ABSOLUTE_VOLUME response cid=%u applied=%u\r\n", cid, applied);
-            s_avrcp_volume_set_in_flight = false;
+            pl_avrcp_vol_response(&s_avrcp_vol);
             break;
         }
         case AVRCP_SUBEVENT_NOTIFICATION_STATE: {
@@ -1479,7 +1514,15 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             // whether this is actually new or an echo to be absorbed.
             uint8_t volume = avrcp_subevent_notification_volume_changed_get_absolute_volume(packet);
             pl_log("avrcp: VOLUME_CHANGED notification -> absolute_volume=%u\r\n", volume);
-            pl_volume_notify_sink(volume);
+#if PL_BOARD_HAS_VOICE
+            // During voice the volume is HFP's; a headset may report its call
+            // volume here as well.
+            if (!pl_voice_active())
+#endif
+            {
+                pl_avrcp_vol_sink_changed(&s_avrcp_vol);
+                pl_volume_notify_sink(volume);
+            }
             // AVRCP notifications are one-shot per the spec's
             // INTERIM/CHANGED lifecycle -- BTstack's avrcp_controller.c
             // (avrcp_controller_handle_notification, CHANGED_STABLE case)
@@ -1503,38 +1546,49 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
 // (bt.c, cyw43 background IRQ 0xFF -- design sec 2/9's "-> heartbeat (0xFF)
 // -> avrcp_controller_set_absolute_volume" path). Consumes volume.c's
 // outbound AVRCP latch and sends AT MOST one SET_ABSOLUTE_VOLUME, gated on
-// the previous one's response (or a timeout) -- design sec 9's explicit
+// the previous one's response (or a timeout, which re-sends the newest
+// value a bounded number of times) -- design sec 9's explicit
 // "one SET in flight at a time" constraint, since AVCTP shares the link
 // with A2DP media (this project's crackle history).
 void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
-    if (s_avrcp_volume_set_in_flight) {
-        if (now_us < s_avrcp_volume_set_deadline_us) {
-            return; // still waiting for AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE
-        }
-        pl_log("avrcp: SET_ABSOLUTE_VOLUME timed out waiting for response, cid=%u\r\n", s_avrcp_cid);
-        s_avrcp_volume_set_in_flight = false;
+#if PL_BOARD_HAS_VOICE
+    if (pl_voice_volume_service()) {
+        pl_avrcp_vol_reset(&s_avrcp_vol); // voice.c resends on the way out
+        return;
+    }
+#endif
+    if (pl_avrcp_vol_busy(&s_avrcp_vol, now_us)) {
+        return; // still waiting for AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE
     }
 
-    uint8_t level;
-    if (!pl_volume_take_avrcp_desired(&level)) {
-        return; // nothing new since the last tick
+    uint8_t new_level = 0;
+    bool has_new = pl_volume_take_avrcp_desired(&new_level);
+    pl_avrcp_vol_action_t action = pl_avrcp_vol_next(&s_avrcp_vol, has_new, new_level, now_us);
+    if (action == PL_AVRCP_VOL_GIVE_UP) {
+        pl_log("avrcp: SET_ABSOLUTE_VOLUME unconfirmed, not retrying, level=%u cid=%u\r\n", s_avrcp_vol.level, s_avrcp_cid);
     }
+    if (action != PL_AVRCP_VOL_SEND) {
+        return;
+    }
+    uint8_t level = s_avrcp_vol.level;
     if (s_avrcp_cid == 0) {
         // No AVRCP connection right now -- the value is dropped, not
         // queued (design sec 8/9 doesn't call for a retry-on-reconnect;
         // the next real host/sink edge will re-propagate once a
         // connection exists). Logged so this is visible, not silent.
+        pl_avrcp_vol_reset(&s_avrcp_vol);
         pl_log("avrcp: volume SET dropped, no AVRCP connection, level=%u\r\n", level);
         return;
     }
     uint8_t status = avrcp_controller_set_absolute_volume(s_avrcp_cid, level);
+    pl_avrcp_vol_sent(&s_avrcp_vol, status == ERROR_CODE_SUCCESS, now_us);
     if (status != ERROR_CODE_SUCCESS) {
         pl_log("avrcp: avrcp_controller_set_absolute_volume failed status=%u level=%u cid=%u\r\n", status, level, s_avrcp_cid);
         return;
     }
-    s_avrcp_volume_set_in_flight = true;
-    s_avrcp_volume_set_deadline_us = now_us + PL_AVRCP_VOLUME_SET_TIMEOUT_US;
-    pl_log("avrcp: SET_ABSOLUTE_VOLUME sent level=%u cid=%u\r\n", level, s_avrcp_cid);
+    pl_log(
+        "avrcp: SET_ABSOLUTE_VOLUME sent level=%u cid=%u retry=%u\r\n", level, s_avrcp_cid, s_avrcp_vol.retries
+    );
 }
 
 // Bead pico-link-pbv ROUND 3 (R3-4): the one true usable-payload
@@ -1556,9 +1610,8 @@ void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
 // codec row's own header_bytes (codec_table.h), not a hardcoded 1 --
 // SBC's row sets header_bytes=1, reproducing today's behaviour exactly;
 // a future codec with a different header shape changes only its own row.
-static inline uint32_t pl_a2dp_usable_payload(int max_media_payload_size, uint8_t header_bytes) {
-    return max_media_payload_size > (int)header_bytes ? (uint32_t)(max_media_payload_size - (int)header_bytes) : 0u;
-}
+// The row's max_payload_bytes ceiling is applied here too. The function
+// itself lives in a2dp_payload.h so a host test can include it.
 
 // Bead pico-link-nli.3 (G2): the tx ring's depth, DERIVED rather than
 // stored. The old stored `tx_count` was a read-modify-write touched by
@@ -1735,7 +1788,9 @@ static void pl_a2dp_fill(void) {
     // must be the one shared computation -- the single correction point
     // for the reserved header-byte offset (do not hardcode `1` anywhere
     // else, D5/pico-link-cz0.5.6).
-    uint32_t usable_payload = pl_a2dp_usable_payload(s_ctx.max_media_payload_size, s_ctx.frame.header_bytes);
+    uint32_t usable_payload = pl_a2dp_usable_payload(
+        s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_payload_bytes
+    );
 
 #ifndef PL_ENCODER_ON_CORE1
     // Bead pico-link-85v (D4): the dwell budget, derived fresh every call.
@@ -2060,6 +2115,9 @@ static void pl_a2dp_fill(void) {
 // touches it), so a plain static needs no volatile/lock, same as
 // s_starve_episode_start_us below.
 static uint64_t s_last_grant_us;
+// Bead pico-link-pvsy: 32-bit copy the thread-context report can read without
+// tearing, so grant age stays live when grants stop. 0 = none this stream.
+static volatile uint32_t s_last_grant_us32;
 
 static void pl_a2dp_send_media_packet(void) {
     // Bead pico-link-8pp1.1: measure the gap BEFORE any early return below,
@@ -2085,6 +2143,7 @@ static void pl_a2dp_send_media_packet(void) {
         }
     }
     s_last_grant_us = now_us;
+    s_last_grant_us32 = (uint32_t)now_us | 1u;
 
     s_ctx.grants++;
 
@@ -2096,22 +2155,27 @@ static void pl_a2dp_send_media_packet(void) {
     __dmb(); // read-after-acquire: order the tx_count() read above before the slot reads that follow
 
     pl_a2dp_slot_t *slot = &s_ctx.tx[s_ctx.tx_tail];
-    // Bead pico-link-cz0.5.6: byte 0 is the num_frames header content for
-    // BOTH codec rows today (SBC and LDAC each declare header_bytes==1 --
-    // codec_table.h) -- header_bytes governs reservation/offset math
-    // elsewhere in this file, not this byte's content, which is specific
-    // to the shared 1-byte fragmentation/start/last/num_frames format.
-    slot->data[0] = (uint8_t)slot->frames; // (fragmentation<<7)|(start<<6)|(last<<5)|num_frames -- no fragmentation here
-    uint8_t status = a2dp_source_stream_send_media_payload_rtp(
-        s_ctx.a2dp_cid, s_ctx.local_seid, 0, slot->rtp_ts, slot->data, slot->len
-    );
+    // header_bytes == 1 is the shared 1-byte fragmentation/start/last/
+    // num_frames header (SBC, LDAC). A row with no header has audio at
+    // data[0], which must not be overwritten.
+    if (s_ctx.frame.header_bytes == 1) {
+        slot->data[0] = (uint8_t)slot->frames; // (fragmentation<<7)|(start<<6)|(last<<5)|num_frames -- no fragmentation here
+    }
+    uint8_t status;
+    if (s_ctx.frame.rtp_header) {
+        status = a2dp_source_stream_send_media_payload_rtp(
+            s_ctx.a2dp_cid, s_ctx.local_seid, 0, slot->rtp_ts, slot->data, slot->len
+        );
+    } else {
+        status = a2dp_source_stream_send_media_packet(s_ctx.a2dp_cid, s_ctx.local_seid, slot->data, slot->len);
+    }
     if (status == ERROR_CODE_SUCCESS) {
         s_ctx.pkt_sent++;
     } else {
         s_ctx.pkt_fail++;
     }
 
-    // a2dp_source_stream_send_media_payload_rtp copies into an L2CAP
+    // Both send calls copy into an L2CAP
     // buffer synchronously -- the slot is free the instant this call
     // returns (no in-flight retention, no DMA-lifetime hazard). len == 0
     // is this slot's "fresh" sentinel for pl_a2dp_fill's next use of it.
@@ -2156,8 +2220,21 @@ static void pl_a2dp_accrue_credit(uint32_t elapsed_us) {
     // size -- see the clamp's own comment) -- still needed here to
     // update samples_owed/samples_owed_rem_us.
     uint32_t accrued_this_tick = (uint32_t)(owed_us_hz / 1000000u);
-    s_ctx.samples_owed += accrued_this_tick;
     s_ctx.samples_owed_rem_us = (uint32_t)(owed_us_hz % 1000000u);
+
+    // Bead pico-link-ycm2.7.1, design sec 2b: the drain-rate servo's
+    // correction, applied here as accrual = sample_rate * (1 +
+    // servo_ppm/1e6) -- drain_servo.c carries its own fixed-point
+    // remainder across calls (see its doc comment on why that remainder
+    // MUST be carried: a realistic ppm correction is sub-sample-per-tick).
+    // Signed: clamp the combined accrual at 0, not negative -- a negative
+    // servo correction can only ever slow this tick's accrual to nothing,
+    // never make samples_owed go backwards.
+    int64_t total_accrued = (int64_t)accrued_this_tick + pl_drain_servo_accrue_extra_samples(elapsed_us, sample_rate);
+    if (total_accrued < 0) {
+        total_accrued = 0;
+    }
+    s_ctx.samples_owed += (uint32_t)total_accrued;
 
     // Bead pico-link-pbv ROUND 3 (R3-1) / bead pico-link-nzw: clamp the
     // credit to the largest backlog the drain can genuinely retire.
@@ -2226,7 +2303,8 @@ static void pl_a2dp_accrue_credit(uint32_t elapsed_us) {
 // Only the tail owner (core1 under ON, core0's own IRQ under OFF) ever
 // moves pcm_ring's s_tail via pl_pcm_trim_to -- the SPSC/single-writer
 // invariant pcm_ring.h's module doc requires. Only core0 ever touches
-// usb_audio state (pl_usb_audio_fb_fill_ema/_reset) and s_ctx's
+// usb_audio state (pl_usb_audio_streaming) and drain_servo state
+// (pl_drain_servo_fill_ema/_reset) and s_ctx's
 // resync_drops/resync_events/last_resync_us counters -- core1 must not
 // call into a module whose state it does not own (see s_enc_heartbeat's
 // doc comment). No lock: pico_cyw43_arch_threadsafe_background
@@ -2280,7 +2358,7 @@ static volatile uint32_t s_trim_hard_band_bytes = PL_PCM_TRIM_BAND_BYTES;
 // (bt.c) both need to apply this policy in a SHIPPING build, where
 // debug_remote.c is not even compiled in. hard_band_ms is converted to
 // bytes here (192 B/ms, same conversion this file already uses inline at
-// a2dp.c's STREAM_ESTABLISHED jitter_bytes derivation) so decide() below
+// PL_PCM_TARGET_FILL_BYTES's derivation, pcm_ring.h) so decide() below
 // never does unit conversion in its hot path. Clamped to keep the hard
 // band inside the ring's own headroom (design sec 3: target 30ms + hard
 // 70ms + ~64ms EMA ramp lag ~= 164ms < the 32KB ring's 170ms capacity;
@@ -2367,10 +2445,20 @@ void pl_a2dp_debug_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms) {
 // last_resync_us) while a request is outstanding, so decide can never
 // stack a second cut ahead of the first one's COMPLETE.
 static uint64_t s_soft_over_since_us;
+// Bead pico-link-1015: core0-private, same owner as s_soft_over_since_us.
+static pl_pcm_overflow_trim_t s_overflow_trim;
+
+// Publishes one trim request to the tail owner.
+static void pl_a2dp_resync_request(uint64_t now_us) {
+    s_ctx.last_resync_us = now_us;
+    __dmb(); // publish-after-write: order last_resync_us before the request that signals the applier
+    s_trim_req_seq++;
+}
 
 static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
     if (host_silent) {
         s_soft_over_since_us = 0;
+        pl_pcm_overflow_trim_reset(&s_overflow_trim, pl_pcm_overrun_frames());
         return;
     }
     if (s_trim_req_seq != s_ctx.trim_seen_ack) {
@@ -2378,8 +2466,17 @@ static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
         // (or, under ON, not even APPLYed yet). Wait.
         return;
     }
-    int32_t fill_ema = pl_usb_audio_fb_fill_ema();
+    int32_t fill_ema = pl_drain_servo_fill_ema();
     uint32_t target = pl_pcm_target_fill_bytes();
+
+    // Bead pico-link-1015: the ring overflowed since the last look -- trim
+    // now, ahead of the EMA trips and their 2s lockout below. See
+    // pl_pcm_overflow_trim_due (pcm_ring.h).
+    if (pl_pcm_overflow_trim_due(&s_overflow_trim, pl_pcm_overrun_frames(), pl_pcm_fill_bytes(), target, now_us,
+                                 s_ctx.last_resync_us)) {
+        pl_a2dp_resync_request(now_us);
+        return;
+    }
 
     // Bead pico-link-8pp1.1, design sec 5 instrumentation: fill_ema peak,
     // updated whenever this decide loop actually reads a fresh EMA (i.e.
@@ -2404,9 +2501,7 @@ static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
     bool soft_trip = over_soft && (now_us - s_soft_over_since_us) >= (uint64_t)s_trim_hold_ms * 1000u;
 
     if ((over_hard || soft_trip) && (now_us - s_ctx.last_resync_us) > PL_PCM_TRIM_MIN_INTERVAL_US) {
-        s_ctx.last_resync_us = now_us;
-        __dmb(); // publish-after-write: order last_resync_us before the request that signals the applier
-        s_trim_req_seq++;
+        pl_a2dp_resync_request(now_us);
     }
 }
 
@@ -2473,7 +2568,7 @@ static void pl_a2dp_resync_complete(void) {
     if (s_trim_dropped > s_ctx.max_trim_frames) {
         s_ctx.max_trim_frames = s_trim_dropped;
     }
-    pl_usb_audio_fb_reset();
+    pl_drain_servo_reset();
 }
 
 #ifdef PL_ENCODER_ON_CORE1
@@ -2606,6 +2701,9 @@ static void pl_a2dp_core1_entry(void) {
     // comment.
     pl_dsp_rt_core1_init();
     s_enc_last_tick_us = time_us_64();
+#ifdef PL_CORE1_COMPOSE
+    st7789_c1_mark_ready();
+#endif
 
     for (;;) {
         // Bare volatile read of a naturally-aligned enum: cannot tear on
@@ -2649,6 +2747,21 @@ static void pl_a2dp_core1_entry(void) {
             // (whether a fresh stream or a resume) is recognised as the
             // entry edge below. See that branch's doc comment for why.
             s_enc_was_running = false;
+#ifdef PL_CORE1_COMPOSE
+            // No encoder to starve while not RUNNING: finish the whole posted
+            // blit job (pico-link-naq0). The synthetic encoder stand-in, when on,
+            // is polled first, as the real encoder would be.
+            {
+                bool busy = false;
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                busy = st7789_c1_synth_poll();
+#endif
+                busy |= st7789_c1_step();
+                if (busy) {
+                    continue;
+                }
+            }
+#endif
             __wfe();
             continue;
         }
@@ -2718,6 +2831,13 @@ static void pl_a2dp_core1_entry(void) {
             pl_a2dp_accrue_credit(elapsed_us);
         }
         pl_a2dp_fill();
+#ifdef PL_CORE1_COMPOSE
+        // Cooperative sharing (ADR 2026-09-03; design 14.3 seam 3): an encoder
+        // block that was due has just run in pl_a2dp_fill; otherwise spend this
+        // iteration on at most ONE compose strip (0.7-0.85 ms), so encoder
+        // jitter is bounded by one strip against the 170 ms ring.
+        (void)st7789_c1_step();
+#endif
 
         s_enc_heartbeat++;
     }
@@ -2830,9 +2950,8 @@ static void pl_a2dp_core1_arm_running(void) {
     // Bead pico-link-quzf, "Cancel at stream (re)arm -- REQUIRED": drop any
     // resync request left outstanding across SUSPEND/RELEASE by declaring
     // it already-seen, so pl_a2dp_resync_apply() never fires it on this
-    // fresh stream's first RUNNING iteration and trims the priming cushion
-    // (fhf's rule: no trim at STREAM_STARTED -- see the deleted C2-3 trim
-    // below). Safe here because core1 is quiesced: it only applies while
+    // fresh stream's first RUNNING iteration (STREAM_STARTED does its own
+    // trim to the priming target). Safe here because core1 is quiesced: it only applies while
     // RUNNING, and every path into this function passed through a quiesce
     // or boot IDLE first (pl_a2dp_core1_quiesce_and_wait's doc comment).
     s_trim_req_seq = s_trim_ack_seq;
@@ -2855,6 +2974,16 @@ uint32_t pl_a2dp_encoder_quiesce_timeouts(void) {
     return s_enc_quiesce_timeouts;
 }
 #endif // PL_ENCODER_ON_CORE1
+
+// The sink refused the auto-pause: no retry until the host plays again.
+static bool s_auto_pause_rejected;
+
+#if PL_BOARD_HAS_VOICE
+static bool s_voice_hold; // see pl_a2dp_voice_hold
+static bool s_voice_hold_resume; // media was priming/streaming when held
+// The sink refused SUSPEND during this hold: do not ask again.
+static bool s_voice_suspend_rejected;
+#endif
 
 static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_A2DP_AUDIO_TIMEOUT_MS);
@@ -2911,8 +3040,16 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     // evaluator -- see s_ctx.host_silent's own doc comment above. Plain
     // assignment, no new time_us_64() call, no new formula.
     s_ctx.host_silent = host_silent;
+    if (!host_silent) {
+        s_auto_pause_rejected = false;
+    }
 
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
+#if PL_BOARD_HAS_VOICE
+        if (s_voice_hold) {
+            return;
+        }
+#endif
         // Bead pico-link-pbv round 2 (C2-4): prime to the structurally
         // derived cushion (s_ctx.priming_target_bytes, computed at
         // STREAM_ESTABLISHED), not the bare setpoint -- see that field's
@@ -3113,7 +3250,7 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     // already a counted bug signal (underrun_events, incremented in
     // pl_a2dp_fill_sbc_buffer on every starved tick regardless of this
     // branch) -- it must never become a state transition.
-    if (s_ctx.silent_ticks >= PL_A2DP_HOST_SILENT_TICKS && !s_ctx.pause_requested && host_silent) {
+    if (s_ctx.silent_ticks >= PL_A2DP_HOST_SILENT_TICKS && !s_ctx.pause_requested && !s_auto_pause_rejected && host_silent) {
         s_ctx.pause_requested = true;
         s_ctx.auto_resume = true;
         a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
@@ -3154,6 +3291,19 @@ static void pl_a2dp_emit_connect_step(uint32_t step, uint16_t cid, uint16_t seq)
     pl_bt_push_connect_step(step, seq);
 }
 
+// Reports `step` for the local attempt if it is further than the last one.
+static void pl_a2dp_advance_connect_step(uint32_t step) {
+    if (s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT && pl_connect_step_advance(&s_ctx.attempt.step, step)) {
+        pl_a2dp_emit_connect_step(step, s_ctx.attempt.cid, s_ctx.attempt.seq);
+    }
+}
+
+void pl_a2dp_on_authentication_started(const uint8_t *addr) {
+    if (memcmp(s_ctx.attempt.addr, addr, 6) == 0) {
+        pl_a2dp_advance_connect_step(PL_CONNECT_STEP_PAIRING);
+    }
+}
+
 static void pl_a2dp_emit_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t cid, uint16_t seq) {
     if (pl_a2dp_cid_is_cancelled(cid)) {
         s_ctx.events_suppressed++;
@@ -3163,12 +3313,12 @@ static void pl_a2dp_emit_connect_failed(const uint8_t *addr, uint32_t reason, ui
     pl_a2dp_conclude_attempt_if_owner(seq);
 }
 
-static void pl_a2dp_emit_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint16_t cid) {
+static void pl_a2dp_emit_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz, uint16_t cid) {
     if (pl_a2dp_cid_is_cancelled(cid)) {
         s_ctx.events_suppressed++;
         return;
     }
-    pl_bt_push_codec_changed(addr, name, name_len, nominal_bitrate_bps);
+    pl_bt_push_codec_changed(addr, name, name_len, nominal_bitrate_bps, sample_rate_hz);
 }
 
 static void pl_a2dp_emit_link_state_connected(uint16_t cid) {
@@ -3194,6 +3344,22 @@ static void pl_a2dp_emit_connect_succeeded(const uint8_t *addr, bool degraded, u
 // (pl_bt_push_connect_step/_codec_changed). Callers own decoding their own
 // subevent's raw fields into the row-specific `cfg`/`cfg_len` shape first;
 // this function is generic across whatever that shape turns out to be.
+_Static_assert(PL_CODEC_ROWS_MAX <= MAX_NR_AVDTP_STREAM_ENDPOINTS, "one stream endpoint per codec row");
+
+// Degraded: a better codec than the live one was offered by the remote.
+static bool pl_a2dp_codec_degraded(void) {
+    // Getting the codec the user chose is not a downgrade.
+    if (s_ctx.codec != NULL && s_ctx.codec->codec_id == s_ctx.discovered.pinned_codec_id) {
+        return false;
+    }
+    for (size_t i = 0; i <= s_ctx.discovered.first_offered_row && i < PL_CODEC_COUNT; i++) {
+        if (PL_CODECS[i] == s_ctx.codec) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *cfg, uint8_t cfg_len) {
     // Bead pico-link-chc3, ADA DESIGN v2, design C2/rule 4: SBC_CONFIGURATION/
     // OTHER_CONFIGURATION completing for the cid a cancel is tearing down
@@ -3250,6 +3416,9 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
         row->display_name, (unsigned long)s_ctx.format.sample_rate_hz, s_ctx.frame.pcm_frames_per_encoded_frame,
         s_ctx.frame.encoded_frame_bytes, (unsigned long)s_ctx.frame.nominal_bitrate_bps
     );
+    if (s_ctx.session_seq == s_ctx.attempt.seq) {
+        s_ctx.attempt.step = PL_CONNECT_STEP_NEGOTIATING_CODEC;
+    }
     pl_a2dp_emit_connect_step(PL_CONNECT_STEP_NEGOTIATING_CODEC, s_ctx.a2dp_cid, s_ctx.session_seq);
 
     // Bead pico-link-1v5: tells the Home hero which codec is now live and
@@ -3257,7 +3426,7 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
     // device is actually connected. Never called from the media timer
     // path (s_ctx.frame is already fully populated by row->init above, so
     // this reads only settled state).
-    pl_a2dp_emit_codec_changed(s_ctx.connect_addr, row->display_name, (uint8_t)strlen(row->display_name), s_ctx.frame.nominal_bitrate_bps, s_ctx.a2dp_cid);
+    pl_a2dp_emit_codec_changed(s_ctx.connect_addr, row->display_name, (uint8_t)strlen(row->display_name), s_ctx.frame.nominal_bitrate_bps, s_ctx.format.sample_rate_hz, s_ctx.a2dp_cid);
 }
 
 static void pl_a2dp_media_timer_arm(void) {
@@ -3328,20 +3497,6 @@ static void pl_a2dp_establish_stream_now(const uint8_t *addr) {
     pl_persist_request_urgent_flush();
 
     uint8_t status = a2dp_source_establish_stream(local_addr, &s_ctx.a2dp_cid);
-    if (status == ERROR_CODE_COMMAND_DISALLOWED) {
-        // Bead pico-link-chc3 (C5), ADA DESIGN v2 rule 1: a cancel's own
-        // deferred teardown (pl_a2dp_service_cancel) is still outstanding --
-        // BTstack's a2dp_source layer refuses a new establish_stream while
-        // its prior session hasn't fully released (a2dp_source.c:171). Hold
-        // this attempt (ATT_HELD, replacing v1's held_connect_pending/addr)
-        // and reissue it via pl_a2dp_cancel_teardown_done once the teardown
-        // actually completes, instead of reporting a spurious RadioError for
-        // a press that arrived one cycle too soon. `attempt.addr`/`.seq`
-        // were already set by the caller (pl_a2dp_connect) before this call.
-        pl_log("a2dp: establish_stream disallowed (teardown outstanding), holding connect\r\n");
-        s_ctx.attempt.phase = PL_A2DP_ATT_HELD;
-        return;
-    }
     if (status != ERROR_CODE_SUCCESS) {
         pl_log("a2dp: establish_stream rejected, status=0x%02x\r\n", status);
         pl_a2dp_emit_connect_failed(addr, PL_FAILURE_REASON_RADIO_ERROR, s_ctx.attempt.cid, s_ctx.attempt.seq);
@@ -3349,7 +3504,10 @@ static void pl_a2dp_establish_stream_now(const uint8_t *addr) {
     }
     // The out-param above just wrote the real avdtp cid for this attempt.
     s_ctx.attempt.cid = s_ctx.a2dp_cid;
-    pl_a2dp_emit_connect_step(PL_CONNECT_STEP_SETTING_UP_AUDIO, s_ctx.attempt.cid, s_ctx.attempt.seq);
+    // Only queued so far: paging, pairing and signaling are still to come.
+    // Also restarts the steps for the 0x0b retry.
+    s_ctx.attempt.step = PL_CONNECT_STEP_CONNECTING;
+    pl_a2dp_emit_connect_step(PL_CONNECT_STEP_CONNECTING, s_ctx.attempt.cid, s_ctx.attempt.seq);
 }
 
 // Bead pico-link-648: cancels any pending 0x0b retry. Safe to call even
@@ -3414,21 +3572,46 @@ static void pl_a2dp_wizard_dismiss_timer_cancel(void) {
 
 // Bead pico-link-sfw6, design `.planning/design/2026-09-25-device-switch-
 // break-before-make.md` sec 2: bt.c calls this the instant a switch starts
-// (before gap_disconnect on A's ACL), so neither of A's own in-flight
-// timers can fire into B's session -- the 0x0b retry would reissue
-// establish_stream against A's stale pending_addr, and the wizard-dismiss
-// timer would auto-pop Home mid-switch. Same two calls pl_a2dp_connect
-// makes for a fresh top-level attempt; a switch is just a connect attempt
-// that happens to be preceded by a teardown.
+// (before gap_disconnect on A's ACL). Bead pico-link-drqr: any attempt still
+// in flight is preempted -- cancelled exactly as a user cancel would, so its
+// late events are suppressed and a late success is torn down (D3). Neither of
+// A's own timers may fire into B's session either.
 void pl_a2dp_prepare_switch(void) {
+    if (s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT) {
+        pl_a2dp_cancel_connect(PL_SEQ_ANY);
+    }
     pl_a2dp_reconnect_retry_cancel();
     pl_a2dp_wizard_dismiss_timer_cancel();
+}
+
+bool pl_a2dp_attempt_in_flight(void) {
+    // Live only while the current cid is its own, or its 0x0b retry is armed.
+    return s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT &&
+        (s_ctx.reconnect_retry_armed || (s_ctx.attempt.cid != 0 && s_ctx.a2dp_cid == s_ctx.attempt.cid));
+}
+
+// Bead pico-link-drqr -- see a2dp.h's doc comment.
+bool pl_a2dp_adopt_in_flight(const uint8_t *addr, uint16_t seq) {
+    if (!pl_a2dp_attempt_in_flight() || memcmp(s_ctx.attempt.addr, addr, 6) != 0) {
+        return false;
+    }
+    pl_log("a2dp: connect to the device already being connected -- adopting attempt, seq=%u\r\n", (unsigned)seq);
+    bool signaling_up = s_ctx.session_established && s_ctx.session_seq == s_ctx.attempt.seq;
+    if (signaling_up) {
+        s_ctx.session_seq = seq;
+    }
+    s_ctx.attempt.seq = seq;
+    // The new owner learns where the attempt already is. A pending 0x0b
+    // retry will page again, so it is back at the start.
+    uint32_t step = s_ctx.reconnect_retry_armed ? PL_CONNECT_STEP_CONNECTING : s_ctx.attempt.step;
+    pl_a2dp_emit_connect_step(step, s_ctx.attempt.cid, seq);
+    return true;
 }
 
 // Bead pico-link-chc3, ADA DESIGN v2 rule 2 -- see a2dp.h's doc comment for
 // the full contract.
 bool pl_a2dp_adopt_if_connected(const uint8_t *addr, uint16_t seq) {
-    if (s_ctx.a2dp_cid == 0 || memcmp(s_ctx.connect_addr, addr, 6) != 0) {
+    if (!s_ctx.session_established || pl_a2dp_cid_is_cancelled(s_ctx.a2dp_cid) || memcmp(s_ctx.connect_addr, addr, 6) != 0) {
         return false;
     }
     pl_log("a2dp: connect to already-connected device -- adopting session, seq=%u\r\n", (unsigned)seq);
@@ -3439,7 +3622,7 @@ bool pl_a2dp_adopt_if_connected(const uint8_t *addr, uint16_t seq) {
         // this new attempt needs its OWN terminal event, cid-scoped
         // suppression still applies defensively.
         pl_a2dp_emit_connect_succeeded(
-            s_ctx.connect_addr, PL_CODEC_COUNT > 0 && s_ctx.codec != PL_CODECS[0], s_ctx.a2dp_cid, seq
+            s_ctx.connect_addr, pl_a2dp_codec_degraded(), s_ctx.a2dp_cid, seq
         );
     }
     // If the stream hasn't reached STREAM_ESTABLISHED yet, the normal
@@ -3451,12 +3634,12 @@ bool pl_a2dp_adopt_if_connected(const uint8_t *addr, uint16_t seq) {
 
 // Bead pico-link-sfw6: true once the AVDTP/AVRCP session has fully
 // quiesced (a2dp_cid cleared by STREAM_RELEASED/SIGNALING_CONNECTION_
-// RELEASED, design sec 2) -- bt.c's switch heartbeat pages B only once
-// this AND pl_bt_any_acl_up() are both false, so a slot that's merely
-// free at the HCI layer but still mid-AVDTP-teardown can't race a fresh
-// establish_stream.
+// RELEASED, design sec 2) and no cancel is still waiting to be serviced --
+// bt.c's switch heartbeat pages B only once this holds AND no HCI connection
+// is left, so a slot that's merely free at the HCI layer but still
+// mid-AVDTP-teardown can't race a fresh establish_stream.
 bool pl_a2dp_session_idle(void) {
-    return s_ctx.a2dp_cid == 0;
+    return s_ctx.a2dp_cid == 0 && !s_ctx.cancel_disconnect_pending;
 }
 
 static void pl_a2dp_wizard_dismiss_timer_handler(btstack_timer_source_t *ts) {
@@ -3496,14 +3679,13 @@ static void pl_a2dp_cancel_teardown_timer_cancel(void) {
 // Bead pico-link-chc3, review fix-first: fires only if neither the RELEASED
 // nor the ESTABLISHED-failure completion path (pl_a2dp_cancel_teardown_done
 // below) showed up within PL_A2DP_CANCEL_TEARDOWN_TIMEOUT_MS of a cancel's
-// own deferred a2dp_source_disconnect (pl_a2dp_service_cancel). Forces
-// cancel_disconnect_pending closed (best-effort recovery -- the alternative
-// is holding a connect forever) and reissues whatever attempt was HELD
-// while waiting. Kept as ITS OWN counter (cancel_teardown_timeouts) rather
-// than folded into pl_a2dp_cancel_teardown_done's cancel_done_released/
-// _prefail -- it staying 0 is what proves this fallback is never actually
-// needed on healthy hardware, a claim the ADA DESIGN v2 hardware plan reads
-// directly.
+// own deferred a2dp_source_disconnect (pl_a2dp_service_cancel). Closes
+// cancel_disconnect_pending (best-effort recovery); a connect waiting on a
+// session that never goes away is failed by bt.c's switch deadline. Kept as
+// ITS OWN counter (cancel_teardown_timeouts) rather than folded into
+// cancel_done_released/_prefail -- it staying 0 is what proves this fallback
+// is never actually needed on healthy hardware, a claim the ADA DESIGN v2
+// hardware plan reads directly.
 static void pl_a2dp_cancel_teardown_timeout_handler(btstack_timer_source_t *ts) {
     (void)ts;
     s_ctx.cancel_teardown_armed = false;
@@ -3513,14 +3695,6 @@ static void pl_a2dp_cancel_teardown_timeout_handler(btstack_timer_source_t *ts) 
         (unsigned)s_ctx.cancel_cid
     );
     s_ctx.cancel_disconnect_pending = false;
-    if (s_ctx.attempt.phase == PL_A2DP_ATT_HELD) {
-        s_ctx.attempt.phase = PL_A2DP_ATT_NONE;
-        bd_addr_t held_addr;
-        uint16_t held_seq = s_ctx.attempt.seq;
-        memcpy(held_addr, s_ctx.attempt.addr, 6);
-        pl_log("a2dp: teardown timeout, issuing held connect anyway\r\n");
-        pl_a2dp_connect(held_addr, held_seq);
-    }
 }
 
 // Bead pico-link-chc3, review fix-first: arms the one-shot bounded fallback
@@ -3536,19 +3710,19 @@ static void pl_a2dp_cancel_teardown_timer_arm(void) {
 }
 
 // Bead pico-link-chc3, ADA DESIGN v2 rule 7: the shared teardown-completion
-// path -- disarms the bounded fallback above and reissues a HELD attempt,
-// exactly like the old RELEASED-only path did, but now called from THREE
-// places: A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED (the normal case,
+// path -- disarms the bounded fallback above. Called from THREE places:
+// A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED (the normal case,
 // `prefail=false`), the A2DP_SUBEVENT_SIGNALING_CONNECTION_ESTABLISHED
 // failure branch when `cid == cancel_cid` (F3's fix -- a pre-OPEN
 // avdtp_disconnect never emits RELEASED at all, so this is the ONLY
 // completion signal that case ever gets, `prefail=true`), and from
 // pl_a2dp_service_cancel when a2dp_source_disconnect itself reports the
 // connection was already gone (`prefail=true`, same "no RELEASED coming"
-// reasoning). `cancel_cid` is deliberately left untouched -- it is sticky
-// by design (see pl_a2dp_ctx_t's doc comment) so a still-in-flight cancel
-// match against `session_seq` (cancel rule 6, S5 race) keeps working after
-// this call.
+// reasoning). Must not start a new connect: the first two callers are inside
+// BTstack's own event emit, before it has freed the dying AVDTP connection
+// (pool of one). bt.c's switch heartbeat does that. `cancel_cid` is
+// deliberately left untouched -- it is sticky by design (see pl_a2dp_ctx_t's
+// doc comment).
 static void pl_a2dp_cancel_teardown_done(bool prefail) {
     s_ctx.cancel_disconnect_pending = false;
     pl_a2dp_cancel_teardown_timer_cancel();
@@ -3556,14 +3730,6 @@ static void pl_a2dp_cancel_teardown_done(bool prefail) {
         s_ctx.cancel_done_prefail++;
     } else {
         s_ctx.cancel_done_released++;
-    }
-    if (s_ctx.attempt.phase == PL_A2DP_ATT_HELD) {
-        s_ctx.attempt.phase = PL_A2DP_ATT_NONE;
-        bd_addr_t held_addr;
-        uint16_t held_seq = s_ctx.attempt.seq;
-        memcpy(held_addr, s_ctx.attempt.addr, 6);
-        pl_log("a2dp: teardown complete, issuing held connect\r\n");
-        pl_a2dp_connect(held_addr, held_seq);
     }
 }
 
@@ -3584,6 +3750,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             if (status != ERROR_CODE_SUCCESS) {
                 pl_log("a2dp: signaling connection FAILED status=0x%02x\r\n", status);
                 s_ctx.a2dp_cid = 0;
+                s_ctx.session_established = false;
                 // Bead pico-link-chc3, ADA DESIGN v2 F3/rule 7: this is the
                 // teardown-completion point for a pre-OPEN cancel -- BTstack
                 // never emits SIGNALING_CONNECTION_RELEASED for a connection
@@ -3593,8 +3760,12 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 // this call the cancel's 3s bounded timer was the only path
                 // that ever disarmed, which is F3's whole "3/3 cancels hit
                 // cid=0x0000 after a 3s timeout" bug.
-                if (s_ctx.cancel_cid != 0 && cid == s_ctx.cancel_cid) {
+                if (pl_a2dp_cid_is_cancelled(cid)) {
                     pl_a2dp_cancel_teardown_done(true);
+                    // Nothing else may act on a cancelled attempt's failure,
+                    // the 0x0b retry below included.
+                    s_ctx.events_suppressed++;
+                    break;
                 }
                 // Bead pico-link-648: 0x0b means the stale ACL from before
                 // a reboot is still up on the headset's side -- see this
@@ -3619,12 +3790,12 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 //
                 // Code review, bead `pico-link-chc3`: `s_ctx.attempt.seq`
                 // is only meaningful while the attempt is actually
-                // IN_FLIGHT -- once concluded (ATT_NONE) or requeued
-                // behind a cancel (ATT_HELD), the field is stale and can
+                // IN_FLIGHT -- once concluded (ATT_NONE), the field is
+                // stale and can
                 // still hold a nonzero seq from whichever attempt last
                 // occupied it. Emitting that stale seq risks tagging an
                 // unrelated failure as belonging to a since-concluded (or
-                // not-yet-reissued) attempt, which core's `attempt_seq_
+                // unrelated) attempt, which core's `attempt_seq_
                 // matches` would then wrongly accept or reject. Emit the
                 // real seq only while this failure's cid could plausibly
                 // BE that attempt (IN_FLIGHT); otherwise 0, core's
@@ -3662,6 +3833,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
             s_ctx.connect_succeeded_pushed = false;
             s_ctx.a2dp_cid = cid;
+            pl_hfp_batt_on_a2dp_connected(s_ctx.connect_addr);
             // ADA DESIGN v2 rule 3: this session belongs to the local
             // attempt iff one is IN_FLIGHT and either its cid or its addr
             // matches what just established -- otherwise it's a remote/
@@ -3671,6 +3843,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             if (s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT &&
                 (cid == s_ctx.attempt.cid || memcmp(s_ctx.connect_addr, s_ctx.attempt.addr, 6) == 0)) {
                 s_ctx.session_seq = s_ctx.attempt.seq;
+                s_ctx.attempt.cid = cid;
             } else {
                 s_ctx.session_seq = 0;
                 s_ctx.remote_sessions++;
@@ -3683,6 +3856,10 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 pl_log("a2dp: ESTABLISHED for cid already being cancelled -- tearing down defensively, cid=0x%04x\r\n", cid);
                 a2dp_source_disconnect(cid);
                 break;
+            }
+            s_ctx.session_established = true;
+            if (s_ctx.session_seq != 0) {
+                pl_a2dp_advance_connect_step(PL_CONNECT_STEP_SETTING_UP_AUDIO);
             }
             // Fresh discovery pass starting -- clear any capability bits
             // left over from a previous connection attempt.
@@ -3739,6 +3916,17 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             break;
         }
 
+#ifdef PL_DIAG_AAC_BENCH
+        case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_MPEG_AAC_CAPABILITY:
+            pl_aac_bench_note_sink_cap(
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_object_type_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_sampling_frequency_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_channels_bitmap(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_bit_rate(packet),
+                a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_vbr(packet));
+            break;
+#endif
+
         case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_OTHER_CAPABILITY: {
             // Bead pico-link-cz0.5.6 (LDAC L3): BTstack's generic
             // catch-all for any AVDTP_CODEC_NON_A2DP SEP the remote
@@ -3757,29 +3945,32 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
             uint16_t info_len = a2dp_subevent_signaling_media_codec_other_capability_get_media_codec_information_len(packet);
             const uint8_t *info = a2dp_subevent_signaling_media_codec_other_capability_get_media_codec_information(packet);
-            if (info_len < 8 || info == NULL) {
-                break; // too short to carry any vendor codec identity we know
-            }
-            uint32_t vendor_id =
-                (uint32_t)info[0] | ((uint32_t)info[1] << 8) | ((uint32_t)info[2] << 16) | ((uint32_t)info[3] << 24);
-            uint16_t vendor_codec_id = (uint16_t)((uint32_t)info[4] | ((uint32_t)info[5] << 8));
-
-            if (!s_ctx.discovered.other_offered) {
-                for (size_t i = 0; i < PL_CODEC_COUNT; i++) {
-                    pl_codec_t *row = PL_CODECS[i];
-                    if (row->avdtp_codec_type != AVDTP_CODEC_NON_A2DP) {
-                        continue;
-                    }
-                    if (row->vendor_id != vendor_id || row->vendor_codec_id != vendor_codec_id) {
-                        continue;
-                    }
-                    s_ctx.discovered.other_offered = true;
-                    s_ctx.discovered.other_remote_seid = a2dp_subevent_signaling_media_codec_other_capability_get_remote_seid(packet);
-                    s_ctx.discovered.other_sampling_frequency_bitmap = info[6];
-                    s_ctx.discovered.other_channel_mode_bitmap = info[7];
-                    break;
+            // Probe log (pico-link-2tc2.2): every vendor SEP, before any filtering.
+            {
+                static const char hex_digits[] = "0123456789abcdef";
+                char hex[3 * 24 + 1];
+                size_t n = 0;
+                for (uint16_t i = 0; info != NULL && i < info_len && i < 24; i++) {
+                    hex[n++] = ' ';
+                    hex[n++] = hex_digits[info[i] >> 4];
+                    hex[n++] = hex_digits[info[i] & 0x0f];
                 }
+                hex[n] = '\0';
+                uint32_t log_vendor = 0;
+                uint16_t log_codec = 0;
+                if (info != NULL && info_len >= 6) {
+                    log_vendor = (uint32_t)info[0] | ((uint32_t)info[1] << 8) | ((uint32_t)info[2] << 16) |
+                                 ((uint32_t)info[3] << 24);
+                    log_codec = (uint16_t)((uint32_t)info[4] | ((uint32_t)info[5] << 8));
+                }
+                pl_log("a2dp: vendor cap seid=%u vendor=0x%08lx codec=0x%04x len=%u info=%s\r\n",
+                       (unsigned)a2dp_subevent_signaling_media_codec_other_capability_get_remote_seid(packet),
+                       (unsigned long)log_vendor, (unsigned)log_codec, (unsigned)info_len, hex);
             }
+            pl_codec_record_vendor_sep(
+                PL_CODECS, PL_CODEC_COUNT, s_ctx.discovered.vendor,
+                a2dp_subevent_signaling_media_codec_other_capability_get_remote_seid(packet), info, info_len
+            );
             break;
         }
 
@@ -3800,8 +3991,32 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // codec_table.c forbids. Only SBC is wired today; L3 adds an
             // AVDTP_CODEC_NON_A2DP arm here for LDAC.
             bool matched = false;
-            for (size_t i = 0; i < PL_CODEC_COUNT; i++) {
-                pl_codec_t *row = PL_CODECS[i];
+            s_ctx.discovered.first_offered_row = pl_codec_first_offered_row(
+                PL_CODECS, PL_CODEC_COUNT, s_ctx.discovered.vendor, AVDTP_CODEC_SBC, s_ctx.discovered.sbc_offered
+            );
+            uint8_t offered_mask = pl_codec_offered_mask(
+                PL_CODECS, PL_CODEC_COUNT, s_ctx.discovered.vendor, AVDTP_CODEC_SBC, s_ctx.discovered.sbc_offered
+            );
+            pl_persist_note_codecs(s_ctx.connect_addr, offered_mask);
+            uint8_t pin = PL_CODEC_ID_AUTOMATIC;
+            uint8_t unused_quality = 0;
+            pl_persist_get_device_settings(s_ctx.connect_addr, &pin, &unused_quality);
+            s_ctx.discovered.pinned_codec_id = pin;
+            pl_log("a2dp: codec choice pin=%u offered=0x%02x\r\n", (unsigned)pin, (unsigned)offered_mask);
+            // The pinned row is tried first; the normal order follows, so a
+            // pin the remote lacks falls back to Automatic. Step 0 of the
+            // walk is that row (or nothing).
+            pl_codec_t *forced = pl_codec_table_find_by_id(pin);
+#ifdef PL_DIAG_FORCE_CODEC_ID
+            forced = pl_codec_table_find_by_id(PL_DIAG_FORCE_CODEC_ID);
+            pl_log("a2dp: DIAG forced codec id=%u (%s)\r\n", (unsigned)PL_DIAG_FORCE_CODEC_ID,
+                   forced != NULL ? forced->display_name : "no such row");
+#endif
+            for (size_t step = 0; step <= PL_CODEC_COUNT; step++) {
+                pl_codec_t *row = step == 0 ? forced : PL_CODECS[step - 1];
+                if (row == NULL || (step > 0 && row == forced)) {
+                    continue;
+                }
                 if (row->avdtp_codec_type == AVDTP_CODEC_SBC) {
                     if (!s_ctx.discovered.sbc_offered) {
                         continue;
@@ -3830,35 +4045,23 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                     matched = true;
                     break;
                 } else if (row->avdtp_codec_type == AVDTP_CODEC_NON_A2DP) {
-                    // Bead pico-link-cz0.5.6 (LDAC L3): no BTstack
-                    // avdtp_choose_* helper exists for vendor codecs (SBC
-                    // above gets one; LDAC does not), so this project
-                    // implements its own -- trivially, because it only
-                    // ever offers/accepts ONE LDAC configuration
-                    // (48kHz/stereo, codec_ldac.c's doc comment). "Choose"
-                    // therefore degenerates to "does the remote's
-                    // discovered bitmap include our one supported bit",
-                    // not a real intersection-and-pick algorithm. This
-                    // LDAC-shaped glue living behind the AVDTP_CODEC_
-                    // NON_A2DP wire-level-fact arm is the same accepted
-                    // pattern as the SBC arm above (a2dp.c's own doc
-                    // comment on the SBC_CONFIGURATION handler already
-                    // makes this argument for that arm; design sec 4.2's
-                    // rule is about the DISPATCH across PL_CODECS, not
-                    // about a row's own negotiation-shape code living in
-                    // its own arm here).
-                    if (!s_ctx.discovered.other_offered) {
+                    // The row decides whether it accepts the remote and what
+                    // to send; nothing here is codec-specific.
+                    size_t index = 0;
+                    while (index < PL_CODEC_COUNT && PL_CODECS[index] != row) {
+                        index++;
+                    }
+                    if (index >= PL_CODEC_COUNT || row->select_config == NULL || !s_ctx.discovered.vendor[index].offered) {
                         continue;
                     }
-                    if ((s_ctx.discovered.other_sampling_frequency_bitmap & LDACBT_SAMPLING_FREQ_048000) == 0 ||
-                        (s_ctx.discovered.other_channel_mode_bitmap & LDACBT_CHANNEL_MODE_STEREO) == 0) {
-                        pl_log("a2dp: remote OTHER codec does not support 48kHz/stereo, skipping\r\n");
+                    const pl_codec_remote_sep_t *sep = &s_ctx.discovered.vendor[index];
+                    const uint8_t *config = NULL;
+                    uint8_t config_len = row->select_config(sep->info, sep->info_len, &config);
+                    if (config_len == 0) {
+                        pl_log("a2dp: remote %s capabilities not acceptable, skipping\r\n", row->display_name);
                         continue;
                     }
-                    uint8_t status = a2dp_source_set_config_other(
-                        cid, row->local_seid, s_ctx.discovered.other_remote_seid, pl_codec_ldac_negotiated_info,
-                        sizeof(pl_codec_ldac_negotiated_info)
-                    );
+                    uint8_t status = a2dp_source_set_config_other(cid, row->local_seid, sep->remote_seid, config, config_len);
                     if (status != ERROR_CODE_SUCCESS) {
                         pl_log("a2dp: set_config_other FAILED status=0x%02x\r\n", status);
                         continue;
@@ -3938,10 +4141,8 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // Bead pico-link-cz0.5.6 (LDAC L3): the vendor-codec
             // counterpart of SBC_CONFIGURATION above -- forwarded by
             // BTstack's own a2dp.c:754-759, raw bytes only (no
-            // BTstack-native decode for vendor codecs). Field offsets
-            // mirror the capability bytes' own layout (codec_ldac.c's doc
-            // comment): 6/7 are the negotiated single-bit sampling-
-            // frequency/channel-mode selections.
+            // BTstack-native decode for vendor codecs). The row picked by
+            // local_seid decodes them in its init().
             uint16_t cid = a2dp_subevent_signaling_media_codec_other_configuration_get_a2dp_cid(packet);
             if (cid != s_ctx.a2dp_cid) {
                 break;
@@ -3951,25 +4152,17 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
 
             uint16_t info_len = a2dp_subevent_signaling_media_codec_other_configuration_get_media_codec_information_len(packet);
             const uint8_t *info = a2dp_subevent_signaling_media_codec_other_configuration_get_media_codec_information(packet);
-            if (info_len < 8 || info == NULL) {
-                pl_log("a2dp: OTHER_CONFIGURATION too short (%u bytes)\r\n", (unsigned)info_len);
+            // The length is the remote's own; the event copy is truncated
+            // (30 B), so never let a row read past the packet.
+            if (info_len > size - 13) {
+                info_len = (uint16_t)(size - 13);
+            }
+            if (info == NULL || info_len < PL_CODEC_VENDOR_IDENTITY_LEN || info_len > UINT8_MAX) {
+                pl_log("a2dp: OTHER_CONFIGURATION bad length (%u bytes)\r\n", (unsigned)info_len);
                 pl_a2dp_emit_connect_failed(s_ctx.connect_addr, PL_FAILURE_REASON_NO_A2DP_SINK, cid, s_ctx.session_seq);
                 break;
             }
-            // Decoded straight into codec_ldac.h's private shape -- safe
-            // because PL_CODECS has exactly one AVDTP_CODEC_NON_A2DP row
-            // today (LDAC) and the bytes here are what WE sent via
-            // a2dp_source_set_config_other (pl_codec_ldac_negotiated_info,
-            // the CAPABILITIES_COMPLETE handler above), so they cannot be
-            // any other vendor codec's shape. A second vendor row would
-            // need this decode to dispatch on info[0..5]
-            // (vendor_id/vendor_codec_id) first, same as the
-            // OTHER_CAPABILITY handler above already does.
-            pl_codec_ldac_negotiated_t cfg;
-            cfg.sampling_frequency = info[6];
-            cfg.channel_mode = info[7];
-
-            pl_a2dp_finish_codec_negotiation(local_seid, (const uint8_t *)&cfg, sizeof(cfg));
+            pl_a2dp_finish_codec_negotiation(local_seid, info, (uint8_t)info_len);
             break;
         }
 
@@ -4018,7 +4211,13 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                     pl_log("a2dp: suppressing UI failure push -- 0x0b retry already armed for this attempt\r\n");
                     break;
                 }
-                pl_a2dp_emit_connect_failed(s_ctx.connect_addr, PL_FAILURE_REASON_REJECTED, s_ctx.a2dp_cid, s_ctx.session_seq);
+                // The event's own cid, not `s_ctx.a2dp_cid`: BTstack
+                // cascades a cancelled pre-OPEN attempt into here after the
+                // failure branch above has already zeroed that field.
+                pl_a2dp_emit_connect_failed(
+                    s_ctx.connect_addr, PL_FAILURE_REASON_REJECTED,
+                    a2dp_subevent_stream_established_get_a2dp_cid(packet), s_ctx.session_seq
+                );
                 break;
             }
             // Bead pico-link-chc3, design C2 (D3): a STREAM_ESTABLISHED
@@ -4092,7 +4291,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             if (s_ctx.frame.encoded_frame_bytes > 0) {
                 s_ctx.frames_per_packet = btstack_max(
                     1u,
-                    pl_a2dp_usable_payload(s_ctx.max_media_payload_size, s_ctx.frame.header_bytes) /
+                    pl_a2dp_usable_payload(
+                        s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_payload_bytes
+                    ) /
                         s_ctx.frame.encoded_frame_bytes
                 );
             } else if (s_ctx.frame.self_packetising_frames_per_packet > 0) {
@@ -4138,39 +4339,14 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             }
 
             // Bead pico-link-pbv round 2 (C2-4): the priming cushion is
-            // DERIVED, not hand-picked -- one media packet's worth of PCM
-            // bytes (the consumer's own excursion size) plus one ISO
-            // packet (192B, the ~1ms USB audio rate) plus the measured
-            // tick jitter (worst_tick_interval_us, in bytes at 192B/ms).
-            // Floored at PL_PCM_TARGET_FILL_BYTES: on a FRESH connection
-            // (this stream's own media timer hasn't ticked yet, so
-            // worst_tick_interval_us may still read whatever a PRIOR
-            // stream left behind, or 0) the derived value could otherwise
-            // be too small -- the macro is the floor that guarantees a
-            // sane minimum regardless.
+            // DERIVED from the negotiated media packet size -- see
+            // pl_pcm_priming_target_bytes (pcm_ring.h). No tick-jitter term:
+            // this stream's media timer has not ticked yet, so any measured
+            // worst tick here belongs to the previous stream and inflated
+            // the target by ~10ms on every reconnect (pico-link-f7np).
             uint32_t one_packet_bytes =
                 s_ctx.frames_per_packet * (uint32_t)s_ctx.frame.pcm_frames_per_encoded_frame * PL_PCM_FRAME_BYTES;
-            uint32_t one_iso_packet_bytes = 192u;
-            uint32_t jitter_bytes = (s_ctx.worst_tick_interval_us / 1000u) * 192u;
-            uint32_t derived_cushion = one_packet_bytes + one_iso_packet_bytes + jitter_bytes;
-            uint32_t unclamped_priming_target_bytes = btstack_max(derived_cushion, PL_PCM_TARGET_FILL_BYTES);
-
-            // Bead pico-link-r44: worst_tick_interval_us is a monotone
-            // maximum that (as of the STREAM_STARTED reset added by this
-            // same bead) can still carry forward a single prior stall
-            // across a reconnect within the same stream. Left unclamped,
-            // one bad tick makes derived_cushion (and therefore
-            // priming_target_bytes) exceed PL_PCM_RING_CAPACITY -- a level
-            // pl_pcm_fill_bytes() can never reach -- and PRIMING's exit
-            // condition (pl_pcm_fill_bytes() >= priming_target_bytes,
-            // below) is never satisfied. That is a SILENT total stream
-            // failure: no error, no counter, just a connection that never
-            // starts playing audio. Clamp to a quarter of ring capacity
-            // (8192 bytes -- still several times PL_PCM_TARGET_FILL_BYTES)
-            // so priming can always complete, and log loudly when the
-            // clamp actually binds since a silent failure is exactly what
-            // this bug was.
-            s_ctx.priming_target_bytes = btstack_min(unclamped_priming_target_bytes, PL_PCM_RING_CAPACITY / 4u);
+            s_ctx.priming_target_bytes = pl_pcm_priming_target_bytes(one_packet_bytes);
 
             // Bead pico-link-fhf (orchestrator decision on Ada's design
             // sec 7): unify the three consumers of "the target" onto one
@@ -4191,16 +4367,14 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // not rate-limited: fires once per stream, same as the
             // "stream established"/"codec=" lines already here.
             pl_log(
-                "a2dp: frames_per_packet=%lu priming_target_bytes=%lu (one_packet_bytes=%lu jitter_bytes=%lu)\r\n",
+                "a2dp: frames_per_packet=%lu priming_target_bytes=%lu (one_packet_bytes=%lu)\r\n",
                 (unsigned long)s_ctx.frames_per_packet, (unsigned long)s_ctx.priming_target_bytes,
-                (unsigned long)one_packet_bytes, (unsigned long)jitter_bytes
+                (unsigned long)one_packet_bytes
             );
-            if (s_ctx.priming_target_bytes != unclamped_priming_target_bytes) {
+            if (one_packet_bytes > s_ctx.priming_target_bytes) {
                 pl_log(
-                    "a2dp: WARNING priming_target_bytes clamped from %lu to %lu "
-                    "(worst_tick_interval_us=%lu would have deadlocked PRIMING)\r\n",
-                    (unsigned long)unclamped_priming_target_bytes, (unsigned long)s_ctx.priming_target_bytes,
-                    (unsigned long)s_ctx.worst_tick_interval_us
+                    "a2dp: WARNING priming_target_bytes capped at %lu, below one media packet (%lu)\r\n",
+                    (unsigned long)s_ctx.priming_target_bytes, (unsigned long)one_packet_bytes
                 );
             }
 
@@ -4233,7 +4407,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // below, or pl_a2dp_streaming() would already read true and
             // the write would be no different from the deferred path this
             // ruling exists to bypass.
-            pl_persist_save_device_now(s_ctx.connect_addr);
+            // The codec is already negotiated here, and this write happens
+            // anyway, so the seen-LDAC bit costs no extra flash write.
+            pl_persist_save_device_now(s_ctx.connect_addr, s_ctx.codec != NULL && s_ctx.codec->codec_id == PL_CODEC_ID_LDAC);
 
             // Bead pico-link-4vb.2 (bug 2): the link is fully up here --
             // codec configured, AVDTP media channel open -- so this, not
@@ -4255,7 +4431,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             if (!s_ctx.connect_succeeded_pushed) {
                 s_ctx.connect_succeeded_pushed = true;
                 pl_a2dp_emit_link_state_connected(s_ctx.a2dp_cid);
-                pl_a2dp_emit_connect_succeeded(s_ctx.connect_addr, PL_CODEC_COUNT > 0 && s_ctx.codec != PL_CODECS[0], s_ctx.a2dp_cid, s_ctx.session_seq);
+                pl_a2dp_emit_connect_succeeded(s_ctx.connect_addr, pl_a2dp_codec_degraded(), s_ctx.a2dp_cid, s_ctx.session_seq);
 
                 // Bead pico-link-4vb.2 (bug 3): PL_EVENT_TAG_WIZARD_AUTO_DISMISS
                 // had no producer anywhere in firmware -- core already
@@ -4302,6 +4478,18 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // lifecycle -- meaningful only while actually streaming.
             pl_wdt_set_enabled(PL_WDT_ENCODER, true);
 #endif
+            // Bead pico-link-1015: the ring kept filling through the AVDTP
+            // START round trip -- cut that overshoot back to the priming
+            // target here, before anything is played. core0 may move the
+            // tail only because the stream is not yet draining (core1 is
+            // quiesced until arm_running below), hence the state check.
+            // Counted in flush_frames, not resync_drops: it is a stream-
+            // boundary discard.
+            uint32_t start_trim_frames = 0;
+            if (s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+                start_trim_frames = pl_pcm_trim_to(s_ctx.priming_target_bytes);
+                s_ctx.flush_frames += start_trim_frames;
+            }
             s_ctx.state = PL_A2DP_MEDIA_STREAMING;
             s_ctx.silent_ticks = 0;
             s_ctx.pause_requested = false;
@@ -4325,15 +4513,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
 #endif
             // Bead pico-link-r44: reset the tick-jitter high-water mark
             // exactly at the instant real streaming begins, same reasoning
-            // as the credit-clock reset above -- a stall from a PRIOR
-            // stream (or from PRIMING/IDLE) must not carry forward into
-            // this stream's priming_target_bytes derivation at the next
-            // STREAM_ESTABLISHED (a2dp.c's jitter_bytes computation). This
-            // was the field's only writer besides that computation; it
-            // previously never reset at all (see this file's module doc
-            // and worst_tick_interval_us's own field doc, both of which
-            // cited that as the reason NOT to use it in the credit clamp --
-            // stale now that a reset exists here, see those comments).
+            // as the credit-clock reset above -- the report must show this
+            // stream's worst tick, not a prior stream's. Diagnostic only:
+            // the priming target no longer reads it (pico-link-f7np).
             s_ctx.worst_tick_interval_us = 0;
             // Bead pico-link-85v (D7): high-water marks reset at
             // STREAM_STARTED, same reasoning as worst_tick_interval_us
@@ -4350,17 +4532,6 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.abr_last_step_us = 0;
             s_ctx.abr_qfull_snapshot = s_ctx.stop_queue_full;
             s_ctx.abr_up_clean_since_us = 0;
-            // Bead pico-link-pbv round 2 (C2-3): round 1's trim-to-target
-            // here is DELETED -- it discarded exactly the cushion that
-            // keeps one late tick from reaching zero (PRIMING now waits
-            // for the derived priming_target_bytes cushion instead, C2-4
-            // above; there is no overshoot left worth trimming away, and
-            // trimming it destroyed the margin the fix depends on). Prime
-            // to the target and start; do not trim here -- this stays
-            // deleted even after pico-link-fhf wires up the media-timer
-            // trim block above, because the priming cushion is not
-            // overshoot.
-            //
             // Bead pico-link-fhf: reset resync_events and last_resync_us
             // at the same instant, same reasoning as the other high-water/
             // clock resets above -- a trim from a PRIOR stream must not
@@ -4386,7 +4557,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.fill_ema_peak_bytes = 0;
             s_ctx.max_trim_frames = 0;
             s_last_grant_us = 0;
+            s_last_grant_us32 = 0;
             s_soft_over_since_us = 0;
+            pl_pcm_overflow_trim_reset(&s_overflow_trim, pl_pcm_overrun_frames());
 #ifndef PL_ENCODER_ON_CORE1
             // Bead pico-link-quzf, "Cancel at stream (re)arm": the OFF-
             // build twin of pl_a2dp_core1_arm_running's cancel above --
@@ -4409,9 +4582,9 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.last_packet_change_us = time_us_64();
             // Bead pico-link-pbv round 2 (C2-9): seed the feedback loop's
             // EMA to the actual current fill and reset the windowed
-            // fill_min -- see pl_usb_audio_fb_reset's doc comment.
-            pl_usb_audio_fb_reset();
-            pl_log("a2dp: stream started\r\n");
+            // fill_min -- see pl_drain_servo_reset's doc comment.
+            pl_drain_servo_reset();
+            pl_log("a2dp: stream started (start_trim_frames=%lu)\r\n", (unsigned long)start_trim_frames);
             // Bead pico-link-4vb.2 (bug 2): ConnectSucceeded/LinkState
             // (Connected) moved to A2DP_SUBEVENT_STREAM_ESTABLISHED above
             // -- the link is fully up well before the host actually
@@ -4442,7 +4615,11 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // host genuinely still sending (not our own auto-pause), is a
             // real link loss -- an auto-pause-driven suspend (host_silent)
             // is expected behaviour and must not count.
-            if (s_ctx.state == PL_A2DP_MEDIA_STREAMING && !s_ctx.host_silent) {
+            if (s_ctx.state == PL_A2DP_MEDIA_STREAMING && !s_ctx.host_silent
+#if PL_BOARD_HAS_VOICE
+                && !s_voice_hold // our own suspend for SCO
+#endif
+            ) {
                 s_ctx.link_lost_events++;
             }
             // Bead pico-link-85v (D6): flush the tx ring -- rtp_next is
@@ -4514,6 +4691,16 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_enc_state = PL_ENC_STATE_IDLE;
 #endif
             pl_log("a2dp: signaling connection released\r\n");
+            // Only the LIVE session's release may clear the battery: a stale
+            // release for a previous device must not push 0xFF over the new
+            // device's state (read before a2dp_cid is cleared below).
+            if (released_cid == s_ctx.a2dp_cid) {
+                pl_hfp_batt_on_a2dp_released();
+            }
+            // Bead pico-link-drqr: released mid-setup, no other event will
+            // conclude this attempt. Read before session_seq is cleared.
+            bool ended_attempt = s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT &&
+                (released_cid == s_ctx.attempt.cid || s_ctx.session_seq == s_ctx.attempt.seq);
             // Bead pico-link-648: belt-and-suspenders -- if a retry was
             // still armed when the signaling connection went away some
             // other way, don't let it fire into whatever comes next.
@@ -4546,6 +4733,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.connect_succeeded_pushed = false;
             s_ctx.a2dp_cid = 0;
             s_ctx.session_seq = 0;
+            s_ctx.session_established = false;
             s_ctx.codec = NULL;
             s_ctx.state = PL_A2DP_MEDIA_IDLE;
             // Bead pico-link-85v (D6): this handler flushed NOTHING before
@@ -4564,15 +4752,33 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // Bead pico-link-chc3, ADA DESIGN v2 rule 7: only if THIS
             // RELEASED belongs to the cid a cancel is tearing down --
             // cid-scoped, not "any RELEASED clears the pending cancel" (v1's
-            // bug: an unrelated session releasing must not reissue a HELD
-            // attempt that has nothing to do with it). Reissues any HELD
-            // attempt (design C5) now that the ACL state can actually accept
-            // a fresh establish_stream call.
+            // bug: an unrelated session releasing must not complete it).
             if (s_ctx.cancel_cid != 0 && released_cid == s_ctx.cancel_cid) {
                 pl_a2dp_cancel_teardown_done(false);
             }
+            if (ended_attempt) {
+                pl_a2dp_emit_connect_failed(
+                    s_ctx.attempt.addr, PL_FAILURE_REASON_REJECTED, released_cid, s_ctx.attempt.seq
+                );
+            }
             break;
         }
+
+        case A2DP_SUBEVENT_COMMAND_REJECTED:
+            if (a2dp_subevent_command_rejected_get_a2dp_cid(packet) != s_ctx.a2dp_cid ||
+                a2dp_subevent_command_rejected_get_signal_identifier(packet) != AVDTP_SI_SUSPEND) {
+                break;
+            }
+            pl_log("a2dp: sink rejected SUSPEND\r\n");
+            // No STREAM_SUSPENDED will follow, so undo the request here.
+            s_ctx.pause_requested = false;
+            s_ctx.auto_resume = false;
+            s_auto_pause_rejected = true;
+#if PL_BOARD_HAS_VOICE
+            // A voice start then ends on its hold timeout (PL_VOICE_ERR_A2DP).
+            s_voice_suspend_rejected = s_voice_hold;
+#endif
+            break;
 
         case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
             pl_a2dp_send_media_packet();
@@ -4657,32 +4863,35 @@ void pl_a2dp_init(struct PlUi *ui) {
 
     sdp_init();
 
+    // Bead pico-link-6cd0.7: HFP AG SLC for battery level (no-op on CYW43).
+    pl_hfp_batt_init();
+
     memset(s_sdp_a2dp_source_buf, 0, sizeof(s_sdp_a2dp_source_buf));
     a2dp_source_create_sdp_record(
         s_sdp_a2dp_source_buf, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL
     );
-    sdp_register_service(s_sdp_a2dp_source_buf);
+    pl_sdp_register("A2DP source", s_sdp_a2dp_source_buf, sizeof(s_sdp_a2dp_source_buf));
 
     memset(s_sdp_avrcp_target_buf, 0, sizeof(s_sdp_avrcp_target_buf));
     avrcp_target_create_sdp_record(
         s_sdp_avrcp_target_buf, sdp_create_service_record_handle(), AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER, NULL,
         NULL
     );
-    sdp_register_service(s_sdp_avrcp_target_buf);
+    pl_sdp_register("AVRCP target", s_sdp_avrcp_target_buf, sizeof(s_sdp_avrcp_target_buf));
 
     memset(s_sdp_avrcp_controller_buf, 0, sizeof(s_sdp_avrcp_controller_buf));
     avrcp_controller_create_sdp_record(
         s_sdp_avrcp_controller_buf, sdp_create_service_record_handle(), AVRCP_FEATURE_MASK_CATEGORY_MONITOR_OR_AMPLIFIER,
         NULL, NULL
     );
-    sdp_register_service(s_sdp_avrcp_controller_buf);
+    pl_sdp_register("AVRCP controller", s_sdp_avrcp_controller_buf, sizeof(s_sdp_avrcp_controller_buf));
 
     memset(s_sdp_device_id_buf, 0, sizeof(s_sdp_device_id_buf));
     device_id_create_sdp_record(
         s_sdp_device_id_buf, sdp_create_service_record_handle(), DEVICE_ID_VENDOR_ID_SOURCE_BLUETOOTH,
         BLUETOOTH_COMPANY_ID_BLUEKITCHEN_GMBH, 1, 1
     );
-    sdp_register_service(s_sdp_device_id_buf);
+    pl_sdp_register("Device ID", s_sdp_device_id_buf, sizeof(s_sdp_device_id_buf));
 
     gap_set_local_name("Pico Link 00:00:00:00:00:00");
     // Bead pico-link-oevr: gap_discoverable_control(1) used to live here
@@ -4770,6 +4979,38 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]) {
 // Bead pico-link-7jol.5. See a2dp.h's doc comment on pl_a2dp_poll_ldac_
 // bitrate for the push-only-on-change discipline this mirrors from
 // pl_a2dp_poll_levels.
+#if PL_BOARD_HAS_VOICE
+bool pl_a2dp_voice_hold(bool hold) {
+    if (hold && !s_voice_hold) {
+        s_voice_hold_resume = s_ctx.state != PL_A2DP_MEDIA_IDLE;
+    }
+    if (s_voice_hold && !hold) {
+        // The timer is only armed while the stream is still established.
+        if (s_voice_hold_resume && s_ctx.state == PL_A2DP_MEDIA_IDLE && s_ctx.timer_armed) {
+            s_ctx.state = PL_A2DP_MEDIA_PRIMING;
+        }
+        if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
+            s_ctx.flush_frames += pl_pcm_reset(); // drop what piled up while held
+        }
+    }
+    s_voice_hold = hold;
+    if (!hold) {
+        s_voice_suspend_rejected = false;
+    }
+    if (!hold || s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+        return true;
+    }
+    if (!s_ctx.pause_requested && !s_voice_suspend_rejected) {
+        uint8_t status = a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
+        if (status == ERROR_CODE_SUCCESS) {
+            s_ctx.pause_requested = true;
+            s_ctx.auto_resume = true; // SUSPENDED goes back to PRIMING
+        }
+    }
+    return false;
+}
+#endif
+
 void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui) {
     static uint32_t s_last_pushed_kbps;
     static bool s_last_pushed_valid;
@@ -4796,27 +5037,38 @@ void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui) {
     pl_ui_push_event(ui, event);
 }
 
-void pl_a2dp_connect(const uint8_t *addr, uint16_t seq) {
-    // Bead pico-link-chc3, ADA DESIGN v2 rule 1: a cancel's own deferred
-    // teardown (pl_a2dp_service_cancel, called once per heartbeat AFTER
-    // pl_bt_pending_service) may still be outstanding when this fires --
-    // bt.c's PL_BT_PENDING_CANCEL_CONNECT and PL_BT_PENDING_CONNECT can land
-    // in the SAME heartbeat tick (cancel-then-immediate-retry). Hold this as
-    // the new HELD attempt (last press wins, replacing any older held
-    // attempt) rather than clearing cancel_disconnect_pending -- that used
-    // to drop the deferred a2dp_source_disconnect on the prior still-live
-    // cid entirely (D1 violated). The held attempt is reissued by
-    // pl_a2dp_cancel_teardown_done once that teardown actually completes,
-    // or by pl_a2dp_cancel_teardown_timeout_handler's bounded fallback if
-    // it never does.
-    if (s_ctx.cancel_disconnect_pending) {
-        pl_log("a2dp: connect requested while cancel teardown outstanding, holding until it completes\r\n");
-        s_ctx.attempt.phase = PL_A2DP_ATT_HELD;
-        memcpy(s_ctx.attempt.addr, addr, 6);
-        s_ctx.attempt.seq = seq;
-        s_ctx.attempt.cid = 0;
+// See a2dp.h. Same push-only-on-change shape as pl_a2dp_poll_ldac_bitrate.
+void pl_a2dp_poll_stream_status(struct PlUi *ui) {
+    static uint32_t s_last_rate;
+    static uint8_t s_last_usb, s_last_a2dp;
+    static bool s_pushed;
+
+    uint8_t usb = pl_usb_audio_streaming() ? 1u : 0u;
+    uint32_t rate = pl_usb_audio_sample_rate();
+    // Exactly STREAMING: PRIMING also covers an auto-paused stream waiting
+    // for the host, which sends nothing.
+    uint8_t a2dp = pl_a2dp_media_streaming() ? 1u : 0u;
+    if (s_pushed && usb == s_last_usb && rate == s_last_rate && a2dp == s_last_a2dp) {
         return;
     }
+    s_pushed = true;
+    s_last_usb = usb;
+    s_last_rate = rate;
+    s_last_a2dp = a2dp;
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_STREAM_STATUS_CHANGED,
+        .payload = {.stream_status = {
+            .usb_sample_rate_hz = rate,
+            .usb_bits_per_sample = CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+            .usb_streaming = usb,
+            .a2dp_streaming = a2dp,
+        }},
+    };
+    pl_ui_push_event(ui, event);
+}
+
+void pl_a2dp_connect(const uint8_t *addr, uint16_t seq) {
     // Bead pico-link-648: a fresh top-level connect attempt gets its own
     // single retry budget, and supersedes any retry still armed from a
     // previous attempt (e.g. the user backed out and reconnected inside
@@ -4837,44 +5089,23 @@ void pl_a2dp_connect(const uint8_t *addr, uint16_t seq) {
     pl_a2dp_establish_stream_now(addr);
 }
 
-// Bead pico-link-chc3, design C3, ADA DESIGN v2 rule 6: user-initiated
-// abort -- see a2dp.h's doc comment for the full contract. Bookkeeping only
-// (D4): no BTstack call here except arming the deferred teardown for
-// pl_a2dp_service_cancel to act on next heartbeat. `addr` is accepted for
-// the FFI's own symmetry with every other addr-carrying command but not
-// compared against anything -- v2 identifies the target attempt/session by
-// `seq`, not address (see a2dp.h's doc comment on why). `seq == 0` means
-// core had no attempt to cancel (should not happen -- core never emits
-// CancelConnect without one -- but a defensive no-op, not a crash).
-// Debug-only `PL_SEQ_ANY` matches whatever is HELD/IN_FLIGHT, used by
-// bt.c's PL_DEBUG_REMOTE CANCELCONNECT bypass; it never matches
-// `session_seq` (H4's note in the design doc) -- a concluded/live session
-// can only be cancelled by its own real seq.
-void pl_a2dp_cancel_connect(const uint8_t *addr, uint16_t seq) {
-    (void)addr;
+// Bead pico-link-chc3, design C3, ADA DESIGN v2 rule 6: abort -- see
+// a2dp.h's doc comment for the full contract. Bookkeeping only (D4): no
+// BTstack call here except arming the deferred teardown for
+// pl_a2dp_service_cancel to act on next heartbeat. The target is identified
+// by `seq`, not address. `seq == 0` means core had no attempt to cancel
+// (should not happen -- core never emits CancelConnect without one -- but a
+// defensive no-op, not a crash). `PL_SEQ_ANY` (bt.c's debug bypass, and
+// pl_a2dp_prepare_switch's preemption) matches whatever is IN_FLIGHT; it
+// never matches `session_seq` (H4's note in the design doc) -- a
+// concluded/live session can only be cancelled by its own real seq.
+bool pl_a2dp_cancel_connect(uint16_t seq) {
     if (seq == 0) {
         pl_log("a2dp: cancel_connect with seq=0, ignoring\r\n");
-        return;
-    }
-    if (s_ctx.attempt.phase == PL_A2DP_ATT_HELD && (seq == PL_SEQ_ANY || seq == s_ctx.attempt.seq)) {
-        // Match 1 (fixes F4): a HELD attempt is queued behind a cancel's own
-        // teardown, not yet re-issued -- drop it outright, nothing to tear
-        // down on the radio for it.
-        pl_log("a2dp: cancel_connect -- dropping HELD attempt seq=%u\r\n", (unsigned)s_ctx.attempt.seq);
-        s_ctx.attempt.phase = PL_A2DP_ATT_NONE;
-        s_ctx.cancels_requested++;
-        s_ctx.attempt_epoch++;
-        // A retry has a2dp_cid == 0 by construction (no signaling has
-        // succeeded yet) -- cancel a matching one so it can't fire into
-        // whatever comes after this abort.
-        if (s_ctx.a2dp_cid == 0) {
-            pl_a2dp_reconnect_retry_cancel();
-        }
-        pl_a2dp_wizard_dismiss_timer_cancel();
-        return;
+        return false;
     }
     if (s_ctx.attempt.phase == PL_A2DP_ATT_IN_FLIGHT && (seq == PL_SEQ_ANY || seq == s_ctx.attempt.seq)) {
-        // Match 2: the normal case -- a real attempt is out, arm its
+        // Match 1: the normal case -- a real attempt is out, arm its
         // teardown scoped to the cid it owns.
         pl_log(
             "a2dp: cancel_connect -- attempt_epoch=%lu cid=0x%04x seq=%u\r\n", (unsigned long)s_ctx.attempt_epoch,
@@ -4889,10 +5120,10 @@ void pl_a2dp_cancel_connect(const uint8_t *addr, uint16_t seq) {
         }
         pl_a2dp_reconnect_retry_cancel();
         pl_a2dp_wizard_dismiss_timer_cancel();
-        return;
+        return true;
     }
     if (s_ctx.a2dp_cid != 0 && s_ctx.session_seq != 0 && seq == s_ctx.session_seq) {
-        // Match 3: the S5 late-success race core hasn't seen yet -- a
+        // Match 2: the S5 late-success race core hasn't seen yet -- a
         // session already reached ESTABLISHED (owned by `seq`) before this
         // cancel arrived. PL_SEQ_ANY deliberately does NOT match here (see
         // this function's own doc comment) -- only the session's own real
@@ -4905,11 +5136,12 @@ void pl_a2dp_cancel_connect(const uint8_t *addr, uint16_t seq) {
         s_ctx.cancels_requested++;
         s_ctx.cancel_disconnect_pending = true;
         pl_a2dp_cancel_teardown_timer_arm();
-        return;
+        return true;
     }
-    // Match 4: stale/duplicate -- nothing live matches this seq.
+    // Neither matched: stale/duplicate -- nothing live matches this seq.
     s_ctx.cancels_stale++;
     pl_log("a2dp: cancel_connect stale/no-op, seq=%u\r\n", (unsigned)seq);
+    return false;
 }
 
 // Bead pico-link-chc3, design C4: services a cancel armed by
@@ -4932,8 +5164,8 @@ void pl_a2dp_service_cancel(void) {
         pl_a2dp_cancel_teardown_timer_cancel();
         return;
     }
-    pl_log("a2dp: servicing pending cancel, disconnecting cid=0x%04x\r\n", s_ctx.a2dp_cid);
-    uint8_t status = a2dp_source_disconnect(s_ctx.a2dp_cid);
+    pl_log("a2dp: servicing pending cancel, disconnecting cid=0x%04x\r\n", s_ctx.cancel_cid);
+    uint8_t status = a2dp_source_disconnect(s_ctx.cancel_cid);
     s_ctx.cancel_disconnect_pending = false;
     if (status != ERROR_CODE_SUCCESS) {
         // ADA DESIGN v2 rule 7: a2dp_source_disconnect itself reported the
@@ -4987,6 +5219,50 @@ void pl_a2dp_debug_skip_media_ticks(uint32_t ticks) {
 }
 #endif
 #endif
+
+// Bead pico-link-pvsy. Last wedge-poll sample, for the report line.
+static pl_bt_wedge_state_t s_wedge;
+static volatile bool s_wedge_acl, s_wedge_buf_reserved, s_wedge_can_send;
+static volatile uint32_t s_wedge_blocked_ms;
+static volatile uint32_t s_wedge_rx_at_start;
+
+void pl_a2dp_wedge_poll(uint64_t now_us) {
+    bool buf_reserved;
+    bool acl_can_send;
+    pl_bt_wedge_input_t in = {
+        .streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING,
+        .tx_queued = pl_a2dp_tx_count(),
+        .acl_present = pl_bt_acl_probe(&buf_reserved, &acl_can_send),
+        .grants = s_ctx.grants,
+        .supervision_slots = pl_bt_supervision_slots(),
+    };
+    in.buf_reserved = buf_reserved;
+    in.acl_can_send = acl_can_send;
+    bool wedged = pl_bt_wedge_step(&s_wedge, now_us, &in);
+    s_wedge_acl = in.acl_present;
+    s_wedge_buf_reserved = buf_reserved;
+    s_wedge_can_send = acl_can_send;
+    s_wedge_blocked_ms = pl_bt_wedge_blocked_ms(&s_wedge);
+    if (s_wedge.since_us == now_us) {
+        s_wedge_rx_at_start = pl_bt_rx_events();
+    }
+    if (!wedged) {
+        return;
+    }
+    char msg[160];
+    int n = snprintf(
+        msg, sizeof(msg), "buf_reserved=%d acl_can_send=%d send_req=%d tx=%lu grants=%lu rx_while_blocked=%lu sup_ms=%lu",
+        (int)buf_reserved, (int)acl_can_send, (int)s_ctx.send_requested, (unsigned long)in.tx_queued,
+        (unsigned long)in.grants, (unsigned long)(pl_bt_rx_events() - s_wedge_rx_at_start),
+        (unsigned long)pl_bt_supervision_ms(in.supervision_slots)
+    );
+    if (n < 0) {
+        n = 0;
+    } else if ((size_t)n >= sizeof(msg)) {
+        n = (int)sizeof(msg) - 1;
+    }
+    pl_panic_record_bt_wedge(s_wedge_blocked_ms, msg, (uintptr_t)n);
+}
 
 void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // Bead pico-link-pbv round 2 (C2-11): every rate the reader computes
@@ -5125,7 +5401,28 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         "resync_drops=%lu resync_events=%lu fill_ema=%ld fill_min=%lu\r\n",
         (unsigned long)s_ctx.frames_per_packet, (unsigned long)s_ctx.credit_clamped_samples,
         (unsigned long)s_ctx.credit_clamp_events, (unsigned long)s_ctx.flush_frames, (unsigned long)s_ctx.resync_drops,
-        (unsigned long)s_ctx.resync_events, (long)pl_usb_audio_fb_fill_ema(), (unsigned long)fault_fill_min_bytes
+        (unsigned long)s_ctx.resync_events, (long)pl_drain_servo_fill_ema(), (unsigned long)fault_fill_min_bytes
+    );
+    // Bead pico-link-ycm2.7.1, design sec 6's acceptance criteria: servo_ppm
+    // is the live correction pl_a2dp_accrue_credit is currently applying
+    // (sign convention: positive = draining faster, ring running high);
+    // servo_learned_ppm is the carried steady-state snapshot (design sec
+    // 2b's "Required details").
+    //
+    // Bead pico-link-ycm2.7.1.1: host_ppm is the INDEPENDENT measurement --
+    // host SOF rate against this board's own timer, touching neither
+    // pcm_ring nor the servo (see host_clock_ref.h's module doc for the
+    // full reasoning). It reads PL_HOST_CLOCK_PPM_NOT_READY
+    // (INT32_MIN, prints as a conspicuously implausible large negative
+    // number) until the first ~10s window completes. Same sign
+    // convention as servo_ppm/servo_learned_ppm by construction -- a
+    // healthy servo's servo_learned_ppm should converge to approximately
+    // +host_ppm (design sec 6's +/-20ppm agreement bar), NOT -host_ppm;
+    // see host_clock_ref.h for why the signs line up directly instead of
+    // needing a flip.
+    pl_log(
+        "a2dp: servo_ppm=%ld servo_learned_ppm=%ld host_ppm=%ld\r\n",
+        (long)pl_drain_servo_ppm(), (long)pl_drain_servo_learned_ppm(), (long)pl_host_clock_ref_ppm()
     );
     // Bead pico-link-7jol.3, design sec 7: the LDAC ABR controller's
     // observability line. quality_requested and quality_applied are
@@ -5178,9 +5475,21 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         "a2dp: stop_credit=%lu stop_queue_full=%lu stop_ring_empty=%lu stop_dwell=%lu fill_short_read=%lu "
         "fb_rail_ticks=%lu starved_us=%lu\r\n",
         (unsigned long)s_ctx.stop_credit, (unsigned long)s_ctx.stop_queue_full, (unsigned long)s_ctx.stop_ring_empty,
-        (unsigned long)s_ctx.stop_dwell, (unsigned long)s_ctx.fill_short_read, (unsigned long)pl_usb_audio_fb_rail_ticks(),
+        (unsigned long)s_ctx.stop_dwell, (unsigned long)s_ctx.fill_short_read, (unsigned long)pl_drain_servo_rail_ticks(),
         (unsigned long)s_ctx.starved_us
     );
+#if !PL_BOARD_HAS_CYW43
+    // Bead pico-link-6r79.4: HCI UART utilisation (cumulative; diff two
+    // lines for rate). Link capacity ~92160 B/s per direction at 921600 baud.
+    {
+        uint32_t txb, rxb, txby, rxby;
+        pl_hci_uart_stats(&txb, &rxb, &txby, &rxby);
+        pl_log(
+            "a2dp: uart_tx_blocks=%lu uart_rx_blocks=%lu uart_tx_bytes=%lu uart_rx_bytes=%lu ldac_cap_kbps=%d\r\n",
+            (unsigned long)txb, (unsigned long)rxb, (unsigned long)txby, (unsigned long)rxby, (int)PL_BT_LDAC_MAX_KBPS
+        );
+    }
+#endif
     // Bead pico-link-quzf, design doc "Before CMakeLists.txt:322 flips
     // OFF -> ON" step 1: quiesce_timeouts and the flash lockout timeout
     // counters existed with NO call site in this reporter -- nli.9's "both
@@ -5272,13 +5581,33 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // every report window, same cumulative-since-STREAM_STARTED convention
     // as tx_depth_max/dwell_max_us above (all reset at STREAM_STARTED, see
     // that handler's comment).
+    // Bead pico-link-pvsy: the stored figures only move when a grant arrives.
+    // Fold in the still-open gap (while there is something to send) so they
+    // keep climbing through a stall. Printed values only.
+    uint32_t last_grant = s_last_grant_us32;
+    bool streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING;
+    // Read the clock after the stamp so a grant in between cannot underflow.
+    uint32_t grant_age_us = (streaming && last_grant != 0) ? time_us_32() - last_grant : 0u;
+    uint32_t open_gap_us = pl_a2dp_tx_count() > 0 ? grant_age_us : 0u;
+    uint32_t max_gap_us = s_ctx.max_grant_gap_us > open_gap_us ? s_ctx.max_grant_gap_us : open_gap_us;
     pl_log(
         "a2dp: stall_episodes=%lu max_grant_gap_us=%lu stall_gap_over_20ms=%lu stall_gap_over_50ms=%lu "
         "stall_gap_over_100ms=%lu fill_ema_peak_bytes=%lu max_trim_frames=%lu\r\n",
-        (unsigned long)s_ctx.stall_episodes, (unsigned long)s_ctx.max_grant_gap_us,
-        (unsigned long)s_ctx.stall_gap_over_20ms, (unsigned long)s_ctx.stall_gap_over_50ms,
-        (unsigned long)s_ctx.stall_gap_over_100ms, (unsigned long)s_ctx.fill_ema_peak_bytes,
-        (unsigned long)s_ctx.max_trim_frames
+        (unsigned long)(s_ctx.stall_episodes + (open_gap_us > 20000u)), (unsigned long)max_gap_us,
+        (unsigned long)(s_ctx.stall_gap_over_20ms + (open_gap_us > 20000u)),
+        (unsigned long)(s_ctx.stall_gap_over_50ms + (open_gap_us > 50000u)),
+        (unsigned long)(s_ctx.stall_gap_over_100ms + (open_gap_us > 100000u)),
+        (unsigned long)s_ctx.fill_ema_peak_bytes, (unsigned long)s_ctx.max_trim_frames
+    );
+    // grant_age_ms=-1: not streaming, or no grant yet this stream. buf/can_send/
+    // acl/blocked_ms are the last 100 ms wedge-poll sample.
+    pl_log(
+        "a2dp: path grant_age_ms=%ld buf_reserved=%d acl=%d acl_can_send=%d send_req=%d tx=%lu bt_rx=%lu "
+        "blocked_ms=%lu sup_ms=%lu\r\n",
+        (streaming && last_grant != 0) ? (long)(grant_age_us / 1000u) : -1L, (int)s_wedge_buf_reserved,
+        (int)s_wedge_acl, (int)s_wedge_can_send, (int)s_ctx.send_requested, (unsigned long)pl_a2dp_tx_count(),
+        (unsigned long)pl_bt_rx_events(), (unsigned long)s_wedge_blocked_ms,
+        (unsigned long)pl_bt_supervision_ms(pl_bt_supervision_slots())
     );
     // Bead pico-link-8pp1.1: the trim policy currently in effect (design
     // sec 5: arms need this in the log to know which one a given stretch

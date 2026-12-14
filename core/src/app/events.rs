@@ -1,7 +1,7 @@
 use alloc::string::String;
 
 use super::fault::{FaultKey, FaultValue};
-use super::{ConnectedCodec, DeviceAddr, DeviceEntry, LinkState, PairedDevice};
+use super::{ConnectedCodec, DeviceAddr, DeviceEntry, LinkState, PairedDevice, PlatformInfo};
 
 /// A user-initiated action queued by the devices screen for C to poll via
 /// [`App::poll_command`] (`pl_ui_poll_command` in the FFI surface). `core`
@@ -85,6 +85,10 @@ pub enum Command {
     /// the [`Event::PairedDeviceUpserted`] echo this write produces, never
     /// the press itself.
     SetDeviceLdacQuality { addr: DeviceAddr, ldac_quality: u8 },
+    /// Store `addr`'s codec pin (`0` = Automatic). A non-zero `seq` means
+    /// `addr` is connected and the pin changes its codec: C reconnects it as
+    /// the connect attempt `seq`. `0` only stores.
+    SetDeviceCodec { addr: DeviceAddr, codec_id: u8, seq: u16 },
     /// User-initiated: create (`preset_id == 0`) or overwrite (`preset_id`
     /// nonzero) a DSP effects preset with `blob`'s contents -- bead
     /// `pico-link-ryw.5`, design sec 3.2. Andreas's ruling: "every value
@@ -117,6 +121,22 @@ pub enum Command {
     /// check follows the [`Event::PairedDeviceUpserted`] echo this write
     /// produces, never the local press.
     AssignPreset { addr: DeviceAddr, preset_id: u16 },
+    /// Backup restore (bead `pico-link-vu67.6`, design
+    /// `2026-12-06-device-state-export-import.md` sec 5.3): upsert a remembered
+    /// device BY ADDRESS with exactly these final values. If `addr` has a slot,
+    /// C overwrites name/quality/preset_id and keeps `mru_seq` and the link key;
+    /// otherwise C creates a slot **without a link key** and assigns `mru_seq`
+    /// from its own counter. Core resolves every field (an empty backup name or
+    /// a never-chosen quality is replaced by the destination's value before
+    /// this is queued), so C writes verbatim. This is the one named exception
+    /// to `persist.h`'s "no slot without pairing" rule (C side: `pico-link-vu67.5`).
+    /// `name` is at most 32 bytes (decoder-enforced). Echo: one
+    /// [`Event::PairedDeviceUpserted`] per command.
+    /// B on Home, or its web equivalent: enter or leave HD voice mode.
+    SetVoiceMode {
+        on: bool,
+    },
+    ImportDevice { addr: DeviceAddr, name: String, codec_id: u8, ldac_quality: u8, preset_id: u16 },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -168,9 +188,8 @@ pub enum StoreStatus {
     /// The marker was fine but the device record's CRC16 failed -- that
     /// one record was dropped; the store is otherwise intact.
     RecordCorrupt,
-    /// The marker's schema version didn't match this firmware's -- this
-    /// project's own records were dropped, but BTstack's link-key tags
-    /// (a separate namespace) were left untouched.
+    /// The marker's schema version didn't match this firmware's -- nothing
+    /// was deleted; this project's records are not loaded and not written.
     VersionMismatch,
 }
 
@@ -206,6 +225,16 @@ pub struct VolumeState {
 }
 
 impl VolumeState {
+    /// Whether `other` is a re-send of this reading: same percent and mute,
+    /// and a source that is not drawn. The source is drawn only in the
+    /// muted/zero words ("MUTED ON THE COMPUTER"), so there it must match;
+    /// for an ordinary level it is ignored. A re-send must change nothing.
+    #[must_use]
+    pub fn is_same_reading(&self, other: &Self) -> bool {
+        let source_drawn = self.muted || self.percent() == 0;
+        self.percent() == other.percent() && self.muted == other.muted && (!source_drawn || self.source == other.source)
+    }
+
     /// `level` (0..127, the AVRCP absolute-volume domain) converted to the
     /// 0..100 percent domain the display shows -- both peers speak percent,
     /// and 0..127 is an implementation detail that must not leak onto the
@@ -219,6 +248,18 @@ impl VolumeState {
     #[allow(clippy::cast_possible_truncation)]
     pub fn percent(&self) -> u8 {
         ((u32::from(self.level) * 100 + 63) / 127) as u8
+    }
+
+    /// The 0..127 level `delta` percent points away from this reading,
+    /// clamped to 0..=100%. Works in percent so every step moves the
+    /// displayed number by exactly that much: 0..127 is finer than percent,
+    /// so each percent has a level that displays as it. `firmware/src/
+    /// volume_logic.h` is the same arithmetic.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn stepped_level(&self, delta: i16) -> u8 {
+        let percent = (i32::from(self.percent()) + i32::from(delta)).clamp(0, 100) as u32;
+        ((percent * 127 + 50) / 100) as u8
     }
 
     /// Whether this reading, on its own, should wake the display to full
@@ -265,10 +306,10 @@ impl ConnectFailureReason {
         }
     }
 
-    /// Short, user-facing text for this failure -- the same headline copy
-    /// `crate::render::wizard`'s `failure_text` shows on the device, so a
-    /// web client renders the identical message rather than inventing its
-    /// own for the same wire code (`pico-link-jyhk.27`'s `reasons.json`
+    /// Short, user-facing text for this failure, so a web client does not
+    /// invent its own for the same wire code. The device's wizard has room
+    /// for fuller sentences (`crate::render::wizard`'s `failure_text`)
+    /// (`pico-link-jyhk.27`'s `reasons.json`
     /// fixture pins this down byte-for-byte per variant).
     #[must_use]
     pub fn text(self) -> &'static str {
@@ -377,6 +418,8 @@ pub enum Event {
     /// [`BtModel::connected_codec`]; see [`ConnectedCodec`]'s doc comment
     /// for why `core` never derives the name/bitrate itself.
     CodecChanged(ConnectedCodec),
+    /// The USB input format or the A2DP media state changed.
+    StreamStatusChanged(super::StreamStatus),
     /// C's flash-backed store finished loading at boot -- fired exactly
     /// once, after the radio is confirmed up (see `firmware/src/bt.c`'s
     /// `BTSTACK_EVENT_STATE`/`HCI_STATE_WORKING` case; pushed there rather
@@ -412,6 +455,10 @@ pub enum Event {
     /// [`Command::ForgetDevice`]'s doc comment). The other of the two
     /// events allowed to mutate [`BtModel::paired`].
     PairedDeviceForgotten { addr: DeviceAddr },
+    /// `addr`'s flash record says it has negotiated LDAC at least once.
+    /// Follows that device's [`Event::PairedDeviceUpserted`]; see
+    /// [`BtModel::ldac_seen`].
+    LdacSeen { addr: DeviceAddr },
     /// The flash store refused a save because every slot already held a
     /// *different* address ("must never silently evict"). Carries no
     /// payload -- there is nothing more specific to report than "full".
@@ -449,6 +496,12 @@ pub enum Event {
         muted: bool,
         source: VolumeSource,
     },
+    /// The connected headphones' battery level changed (bead
+    /// `pico-link-6cd0.4`) -- pushed by C's HFP battery source via
+    /// `pl_bt_push_battery_changed`. `percent` is `Some(0..=100)` or `None`
+    /// for "unknown" (C pushes `None` on SLC release/disconnect). Folds into
+    /// [`BtModel::battery`].
+    BatteryChanged { percent: Option<u8> },
     /// The LDAC encoder's live effective rate changed -- pushed by C
     /// whenever the connected device's active codec is LDAC and the
     /// applied EQMID's bitrate differs from the last pushed reading
@@ -458,6 +511,15 @@ pub enum Event {
     /// for why this is never snapped to the nominal ladder. Not pushed
     /// (and `ldac_live_kbps` stays `None`) while the connected codec isn't
     /// LDAC, or before the first reading since the current stream started.
+    /// The firmware's HD voice state (bead `pico-link-1q4u.9`). Never sent by
+    /// a board with no voice path, which therefore shows nothing.
+    VoiceStateChanged(super::VoiceState),
+    /// Headset microphone peak, 0..=255 linear. Ignored unless the mic is live.
+    MicLevelChanged {
+        peak: u8,
+        /// The mic boost limiter is holding the level down.
+        limiting: bool,
+    },
     LdacBitrateChanged {
         kbps: u32,
     },
@@ -483,7 +545,13 @@ pub enum Event {
     /// [`DisplaySettings`] itself: `core` decodes with
     /// [`DisplaySettings::from_wire`] (`core` owns the live value, unlike
     /// the LDAC-quality picker, where C owns the device record).
-    DisplaySettingsLoaded { mode: u8, timeout_s: u16 },
+    ///
+    /// `mode` is the saver type while DISCONNECTED; `saver_connected` is the type
+    /// while connected (a [`ScreensaverMode`](crate::power::ScreensaverMode)
+    /// wire, `1..=3`). `saver_bright` / `saver_speed` are the Aurora extras
+    /// (wire `0` = Auto / Normal); each falls back alone, see
+    /// [`DisplaySettings::with_extras`].
+    DisplaySettingsLoaded { mode: u8, timeout_s: u16, saver_bright: u8, saver_connected: u8, saver_speed: u8 },
     /// C's flash-backed store finished loading the global congestion-
     /// cushion policy (`PL:S:1`) at boot -- bead pico-link-8pp1.4 (S3),
     /// design `.planning/design/2026-09-24-congestion-cushion.md` sec 4.
@@ -498,6 +566,22 @@ pub enum Event {
     /// [`crate::audio::AbrFloor::from_wire`], same discipline as
     /// [`Self::CushionPolicyLoaded`] above.
     AbrFloorLoaded { floor: u8 },
+    /// C's flash-backed store finished loading the NOW PLAYING settings
+    /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
+    /// [`crate::np_settings::NowPlayingSettings::from_wire`].
+    NowPlayingSettingsLoaded { packed: u8, view_percent: u8, level_meter: u8, status_bar: u8 },
+    /// The persisted global screen brightness (percent byte), decoded by
+    /// [`crate::power::ScreenBrightness::from_wire`].
+    ScreenBrightnessLoaded { percent: u8 },
+    /// C's persisted "Audio warnings" flag (`1` = On) finished loading at
+    /// boot (bead `pico-link-0o7o`).
+    AudioWarningsLoaded { on: u8 },
+    /// An ACL link to `addr` came up (bead `pico-link-sqht`) -- direction
+    /// unknown (C pushes it for every successful `CONNECTION_COMPLETE`).
+    /// `core` acts only when it is a paired device paging us with no connect
+    /// of ours in flight: if no A2DP link follows within a few seconds it
+    /// pages back (see `reconnect.rs`).
+    RemoteLinkUp { addr: [u8; 6] },
     /// One DSP effects preset the flash store holds -- bead
     /// `pico-link-ryw.5`, design sec 2.2/3.2. Pushed either at boot (C's
     /// `count` x this event ahead of [`Event::PresetStoreLoaded`], same
@@ -533,6 +617,16 @@ pub enum Event {
     /// a fresh id could alias one C already holds for a deleted-then-
     /// reused slot.
     PresetStoreLoaded { count: u16, status: StoreStatus, next_id: u16 },
+    /// Which board this is and its local BD_ADDR (bead `pico-link-vu67.2`),
+    /// pushed once by C at boot. Folds into [`BtModel::platform`];
+    /// informational only (stamped into backup exports).
+    PlatformInfo(PlatformInfo),
+    /// Bead `pico-link-ltvh`: C's HCI bring-up watch (`firmware/src/bt_ctrl_watch_logic.h`)
+    /// found the Bluetooth controller chip silent or never finishing init
+    /// (`unresponsive: true`), or saw it come up (`false`). Pushed on change
+    /// only. Folds into [`BtModel::controller_unresponsive`]. Only boards with a
+    /// separate controller chip (the custom board's ESP32) ever push it.
+    ControllerState { unresponsive: bool },
 }
 
 /// Phase 4's four named connect sub-steps: naming the current one tells

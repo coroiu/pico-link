@@ -9,7 +9,15 @@
 //! Windowed (default): `cargo run --bin desktop --target <host-triple>`
 //!
 //! Headless: `cargo run --bin desktop --target <host-triple> -- --headless
-//! [--dump-png PATH] [--frames N]`. `--dump-png` writes the framebuffer as
+//! [--dump-png PATH] [--frames N]`. All modes take `--panel WxH` (`240x240`
+//! default, or `320x240`). `--battery N` (0..=100) injects a headphone
+//! battery reading at startup (bead `pico-link-6cd0.4`), for screenshots.
+//! `--art-preview cover|split|home|menu|devices|settings [--art666]` shows one
+//! frame with synthetic album art instead of running the app (window until
+//! closed, or `--headless --dump-png PATH`): the idle now-playing view, or a
+//! screen over the art's field. `--art666` composes it as an 18-bit panel
+//! would (see `emulator::art_preview`).
+//! `--dump-png` writes the framebuffer as
 //! a PNG after `N` frames (default 1) and exits — the fast path for
 //! automated/agent verification. Without `--dump-png`, headless mode runs
 //! the loop until an HTTP shutdown, driven entirely over HTTP: `POST
@@ -33,15 +41,19 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pico_link_core::{run, App, DisplaySettings};
+use pico_link_core::app::{Event, StoreStatus};
+use pico_link_core::platform::{Clock, DisplaySurface, Platform};
+use pico_link_core::{run::Runner, App, DisplaySettings, ScreenBrightness};
+use emulator::art_preview::{ArtPreview, PreviewFrame};
+use emulator::xfade_preview::XfadePreview;
 use emulator::desktop::HttpServer;
+use emulator::fake_voice::{FakeVoice, FAKE_VOICE_STATES};
+use emulator::fake_volume::FakeVolume;
+use pico_link_core::input::NavIntent;
 use emulator::platform::{FileStorage, HeadlessSurface, HostPlatform, HttpInput, MinifbSurface, RecordingPowerControl, SharedHeadlessSurface, WindowedInput};
+use emulator::panel_arg::panel_from_args;
 use minifb::{Window, WindowOptions};
 
-/// Pico Plus 2 W + Waveshare Pico-LCD-1.3 panel geometry (Epic B2's
-/// 240x240 retarget). Previously 320x170 (the T-Embed reference panel).
-const WIDTH: u32 = 240;
-const HEIGHT: u32 = 240;
 const WINDOW_SCALE: u32 = 3;
 /// ~30fps: light on CPU for a background/agent-driven headless run.
 const FRAME_BUDGET: Duration = Duration::from_millis(33);
@@ -50,6 +62,22 @@ struct Args {
     headless: bool,
     dump_png: Option<String>,
     frames: u32,
+    /// `--panel WxH`; default 240x240 (Waveshare Pico-LCD-1.3).
+    width: u32,
+    height: u32,
+    /// `--battery N`: headphone battery percent injected at startup.
+    battery: Option<u8>,
+    art_preview: Option<ArtPreview>,
+    /// `--xfade push|scale [PERIOD_MS]`: play the cover transition.
+    xfade: Option<XfadePreview>,
+    /// `--voice STATE`: fake a connected headset with HD voice.
+    voice: Option<String>,
+    /// `--volume PERCENT`: the starting volume (default 50).
+    volume: u8,
+    /// `--knob DETENTS`: turn the knob at startup, positive is clockwise.
+    knob: i16,
+    /// `--knob-only`: no Left/Right, as on the custom board.
+    knob_only: bool,
 }
 
 fn parse_args() -> Args {
@@ -66,11 +94,60 @@ fn parse_args() -> Args {
         .and_then(|i| raw.get(i + 1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
-    Args { headless, dump_png, frames }
+    let (width, height) = panel_from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    let battery = raw
+        .iter()
+        .position(|a| a == "--battery")
+        .and_then(|i| raw.get(i + 1))
+        .map(|s| match s.parse::<u8>() {
+            Ok(p) if p <= 100 => p,
+            _ => {
+                eprintln!("--battery takes 0..=100, got {s:?}");
+                std::process::exit(2);
+            }
+        });
+    let art_preview = ArtPreview::from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    let xfade = XfadePreview::from_args(&raw).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    let voice = raw.iter().position(|a| a == "--voice").and_then(|i| raw.get(i + 1)).cloned();
+    if voice.as_deref().is_some_and(|v| FakeVoice::from_name(v).is_none()) {
+        eprintln!("--voice takes {FAKE_VOICE_STATES}");
+        std::process::exit(2);
+    }
+    let number = |flag: &str, default: i16| {
+        raw.iter().position(|a| a == flag).map_or(default, |i| {
+            raw.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or_else(|| {
+                eprintln!("{flag} takes a number");
+                std::process::exit(2);
+            })
+        })
+    };
+    let volume = u8::try_from(number("--volume", 50).clamp(0, 100)).unwrap_or(50);
+    let knob = number("--knob", 0);
+    let knob_only = raw.iter().any(|a| a == "--knob-only");
+    Args { headless, dump_png, frames, width, height, battery, art_preview, xfade, voice, volume, knob, knob_only }
 }
 
 fn main() {
     let args = parse_args();
+
+    if let Some(preview) = args.xfade {
+        show_xfade(preview, &args);
+        return;
+    }
+
+    if let Some(preview) = args.art_preview {
+        show_art_preview(preview, &args);
+        return;
+    }
 
     println!("Starting desktop emulator ({} mode)...", if args.headless { "headless" } else { "windowed" });
 
@@ -109,6 +186,7 @@ fn main() {
     // own Settings screen still takes effect immediately, exactly like the
     // real device.
     let display_settings = DisplaySettings::load(&kv_storage);
+    let screen_brightness = ScreenBrightness::load(&kv_storage);
     let idle_timeout = display_settings.idle_timeout();
     let deep_sleep_timeout = display_settings.deep_sleep_timeout();
 
@@ -125,8 +203,25 @@ fn main() {
         }
     });
 
-    let mut app = App::new(WIDTH, HEIGHT);
+    let mut app = App::new(args.width, args.height);
     app.set_display_settings(display_settings);
+    app.set_screen_brightness(screen_brightness);
+    app.set_knob_only_input(args.knob_only);
+    // An empty preset store, as the firmware reports at boot: without it
+    // "New effect" stays gated.
+    app.handle_event(Event::PresetStoreLoaded { count: 0, status: StoreStatus::FirstBoot, next_id: 1 });
+    if let Some(percent) = args.battery {
+        app.handle_event(Event::BatteryChanged { percent: Some(percent) });
+    }
+
+    let fake_voice = args.voice.as_deref().and_then(FakeVoice::from_name);
+    if let Some(fake) = &fake_voice {
+        fake.seed(&mut app);
+    }
+
+    let volume = FakeVolume::seed(&mut app, args.volume);
+    let detent = if args.knob < 0 { NavIntent::KnobCcw } else { NavIntent::KnobCw };
+    app.handle_input(vec![detent; usize::from(args.knob.unsigned_abs())]);
 
     // The `PowerControl` capability, shared by both run modes the same way
     // any other capability field would be (only one branch below actually
@@ -141,14 +236,130 @@ fn main() {
         // the loop stops.
         let surface_handle = surface.handle();
         let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, power);
-        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout);
+        run_headless(&mut platform, &mut app, &shutdown_signal, &surface_handle, &args, idle_timeout, deep_sleep_timeout, (fake_voice, volume));
     } else {
-        run_windowed(&mut app, kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout);
+        run_windowed(&mut app, (args.width, args.height), kv_storage, &shutdown_signal, power, idle_timeout, deep_sleep_timeout, (fake_voice, volume));
     }
 
     println!("Emulator closed.");
 }
 
+fn show_art_preview(preview: ArtPreview, args: &Args) {
+    let frame = preview.render(args.width, args.height);
+    if args.headless {
+        let Some(path) = &args.dump_png else {
+            eprintln!("--art-preview --headless needs --dump-png PATH");
+            std::process::exit(2);
+        };
+        let mut surface = HeadlessSurface::new();
+        match &frame {
+            PreviewFrame::Rgb565(fb) => surface.flush(fb).unwrap_or_else(|e| match e {}),
+            PreviewFrame::Rgb888 { width, height, pixels } => surface.present_rgb888(*width, *height, pixels),
+        }
+        surface.save_png(path).expect("failed to save headless PNG");
+        println!("Wrote art preview to {path}");
+        return;
+    }
+    let window = open_window(args.width, args.height);
+    let mut display = MinifbSurface::new(Rc::clone(&window), args.width, args.height, WINDOW_SCALE);
+    while window.borrow().is_open() {
+        let shown = match &frame {
+            PreviewFrame::Rgb565(fb) => display.flush(fb),
+            PreviewFrame::Rgb888 { pixels, .. } => display.present_rgb888(pixels),
+        };
+        shown.expect("failed to update the window");
+    }
+}
+
+/// Holds on a finished cover between transitions in the window.
+const XFADE_HOLD: Duration = Duration::from_millis(900);
+
+/// `--xfade`: headless writes `PATH-NN.png` for steps 0..=N of one transition
+/// (`--dump-png PATH`); windowed loops A -> B -> A at the chosen frame period.
+fn show_xfade(preview: XfadePreview, args: &Args) {
+    let scene = XfadePreview::scene(args.width, args.height);
+    let (w, h) = scene.size();
+    if args.headless {
+        let Some(path) = &args.dump_png else {
+            eprintln!("--xfade --headless needs --dump-png PREFIX (writes PREFIX-00.png ...)");
+            std::process::exit(2);
+        };
+        let mut surface = HeadlessSurface::new();
+        for k in 0..=preview.steps {
+            surface.present_rgb888(w, h, &scene.frame(preview, 0, k));
+            surface.save_png(format!("{path}-{k:02}.png")).expect("failed to save PNG");
+        }
+        println!("Wrote {} frames to {path}-NN.png ({:?}, {} steps)", preview.steps + 1, preview.variant, preview.steps);
+        return;
+    }
+    let window = open_window(w, h);
+    let mut display = MinifbSurface::new(Rc::clone(&window), w, h, WINDOW_SCALE);
+    let period = Duration::from_millis(u64::from(preview.period_ms));
+    println!("{:?}, {} steps, {} ms/step = {} ms per transition. Close the window to stop.", preview.variant, preview.steps, preview.period_ms, u64::from(preview.steps) * u64::from(preview.period_ms));
+    let mut from = 0;
+    while window.borrow().is_open() {
+        let rest = scene.frame(preview, from, 0);
+        let hold_until = std::time::Instant::now() + XFADE_HOLD;
+        while window.borrow().is_open() && std::time::Instant::now() < hold_until {
+            display.present_rgb888(&rest).expect("failed to update the window");
+        }
+        // Compose ahead of the deadline: the host is far faster than the device,
+        // so only the period is under test, not the compose time.
+        let frames: Vec<Vec<u8>> = (1..=preview.steps).map(|k| scene.frame(preview, from, k)).collect();
+        let mut next = std::time::Instant::now();
+        for frame in &frames {
+            next += period;
+            if let Some(wait) = next.checked_duration_since(std::time::Instant::now()) {
+                std::thread::sleep(wait);
+            }
+            display.present_rgb888(frame).expect("failed to update the window");
+        }
+        from ^= 1;
+    }
+}
+
+fn open_window(width: u32, height: u32) -> Rc<RefCell<Window>> {
+    let mut window = Window::new(
+        "Pico Link - Desktop Emulator",
+        (width * WINDOW_SCALE) as usize,
+        (height * WINDOW_SCALE) as usize,
+        WindowOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("Unable to create window: {e}"));
+    window.set_target_fps(60);
+    Rc::new(RefCell::new(window))
+}
+
+/// The fake firmware sides that run between frames.
+type Fakes = (Option<FakeVoice>, FakeVolume);
+
+/// `pico_link_core::run`, plus the fake firmware between frames.
+fn run_with_fake<P: Platform>(
+    platform: &mut P,
+    app: &mut App,
+    idle_timeout: Option<Duration>,
+    deep_sleep_timeout: Option<Duration>,
+    (mut fake, mut volume): Fakes,
+    mut should_continue: impl FnMut() -> bool,
+) where
+    <P::Display as DisplaySurface>::Error: std::fmt::Debug,
+{
+    let mut runner = Runner::new(platform.clock().now(), idle_timeout, deep_sleep_timeout);
+    while should_continue() {
+        let frame_start = platform.clock().now();
+        if let Some(fake) = &mut fake {
+            fake.step(app, frame_start);
+        }
+        volume.step(app);
+        runner.step(platform, app, frame_start);
+        let elapsed = platform.clock().now().saturating_duration_since(frame_start);
+        if let Some(remaining) = FRAME_BUDGET.checked_sub(elapsed) {
+            platform.clock().sleep(remaining);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_headless(
     platform: &mut HostPlatform<SharedHeadlessSurface, HttpInput>,
     app: &mut App,
@@ -157,52 +368,47 @@ fn run_headless(
     args: &Args,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
+    fakes: Fakes,
 ) {
     if let Some(path) = &args.dump_png {
         // Bounded run for automated/agent verification: N frames, then dump
         // and exit.
         let mut frame = 0u32;
-        run(platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || {
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fakes, || {
             frame += 1;
             frame <= args.frames
         });
         surface_handle.lock().unwrap().save_png(path).expect("failed to save headless PNG");
-        println!("Wrote headless screenshot to {path} ({WIDTH}x{HEIGHT}, {} frame(s))", args.frames);
+        println!("Wrote headless screenshot to {path} ({}x{}, {} frame(s))", args.width, args.height, args.frames);
     } else {
         println!("Headless mode running. Drive it over HTTP: POST /api/input (NavIntent JSON), GET /api/screenshot (PNG).");
-        run(platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || !shutdown_signal.load(Ordering::Relaxed));
+        run_with_fake(platform, app, idle_timeout, deep_sleep_timeout, fakes, || !shutdown_signal.load(Ordering::Relaxed));
     }
 }
 
 fn run_windowed(
     app: &mut App,
+    (width, height): (u32, u32),
     storage: FileStorage,
     shutdown_signal: &Arc<std::sync::atomic::AtomicBool>,
     power: RecordingPowerControl,
     idle_timeout: Option<Duration>,
     deep_sleep_timeout: Option<Duration>,
+    fakes: Fakes,
 ) {
-    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back)");
-    println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", WIDTH * WINDOW_SCALE, HEIGHT * WINDOW_SCALE);
+    println!("Controls: Arrow Up/Down (Prev/Next), Enter (Activate), Backspace/Esc (Back), [ ] (Knob)");
+    println!("Window size: {}x{} ({WINDOW_SCALE}x scale)", width * WINDOW_SCALE, height * WINDOW_SCALE);
 
-    let mut window = Window::new(
-        "Pico Link - Desktop Emulator",
-        (WIDTH * WINDOW_SCALE) as usize,
-        (HEIGHT * WINDOW_SCALE) as usize,
-        WindowOptions::default(),
-    )
-    .unwrap_or_else(|e| panic!("Unable to create window: {e}"));
-    window.set_target_fps(60);
-    let window = Rc::new(RefCell::new(window));
+    let window = open_window(width, height);
 
-    let display = MinifbSurface::new(Rc::clone(&window), WIDTH, HEIGHT, WINDOW_SCALE);
+    let display = MinifbSurface::new(Rc::clone(&window), width, height, WINDOW_SCALE);
     let input = WindowedInput::new(Rc::clone(&window));
     let mut platform = HostPlatform::new(display, input, storage, power);
 
     println!("Emulator started!");
 
     let window_for_should_continue = Rc::clone(&window);
-    run(&mut platform, app, FRAME_BUDGET, idle_timeout, deep_sleep_timeout, || {
+    run_with_fake(&mut platform, app, idle_timeout, deep_sleep_timeout, fakes, || {
         window_for_should_continue.borrow().is_open() && !shutdown_signal.load(Ordering::Relaxed)
     });
 }

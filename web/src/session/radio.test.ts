@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Session } from "./session";
 import { RadioController } from "./radio";
+import { LibraryController } from "./library";
 import { FakeTransport } from "../transport/fake";
 import type { FakeTransportOptions } from "../transport/fake";
 import { emptyHomeSnapshot } from "../proto/telemetry";
@@ -9,7 +10,7 @@ import { OpError } from "../proto/ops";
 import { PL_CFG_REQ_GET_RADIO } from "../transport/types";
 
 function snapshotWithRadioRev(rev: number): HomeSnapshot {
-  return { ...emptyHomeSnapshot(), snapSeq: 1, extras: { libraryRev: 0, hostPreviewActive: false, deviceEditorOpen: false, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: rev } };
+  return { ...emptyHomeSnapshot(), snapSeq: 1, extras: { libraryRev: 0, hostPreviewActive: false, deviceEditorOpen: false, deviceEditorEffectId: 0, presetsReady: true, codecFallbackReason: 0, radioRev: rev, batteryPercent: null } };
 }
 
 async function startedSession(fakeOpts: FakeTransportOptions = {}): Promise<{ session: Session; transport: FakeTransport }> {
@@ -39,7 +40,7 @@ describe("RadioController.checkForRadioChange / refreshRadio", () => {
   it("refreshes on the first check and populates the store", async () => {
     const { session } = await startedSession();
     const controller = new RadioController(session);
-    await controller.checkForRadioChange();
+    await controller.refreshRadio();
     const state = controller.store.getSnapshot();
     expect(state.phase).toBe("ready");
     expect(state.snapshot.radioRev).toBe(1);
@@ -106,7 +107,6 @@ describe("RadioController.startScan / stopScan", () => {
     await controller.startScan();
     const outcome = await controller.stopScan();
     expect(outcome.kind).toBe("done");
-    await controller.refreshRadio();
     expect(controller.store.getSnapshot().snapshot.discovering).toBe(false);
     await session.stop();
   });
@@ -201,6 +201,90 @@ describe("RadioController.connect / disconnect / forget / setDeviceQuality", () 
     const controller = new RadioController(session);
     expect(await controller.startScan()).toEqual({ kind: "unavailable" });
     expect(await controller.connect("94:DB:56:54:7C:20")).toEqual({ kind: "unavailable" });
+    await session.stop();
+  });
+});
+
+const CANS = "94:DB:56:54:7C:20";
+const pairedLibrary = (connected: boolean) => ({ libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [{ addr: CANS, presetId: 0, connected, name: "Cans" }] });
+const candidate = { addr: "94:DB:56:54:7C:21", bars: 3, alreadyPaired: false, name: "New" };
+
+describe("RadioController outcomes and cancel", () => {
+  it("reports the outcome of its own attempt once, with the last step seen", async () => {
+    const { session, transport } = await startedSession({ library: pairedLibrary(false) });
+    const controller = new RadioController(session);
+    await controller.connect(CANS);
+    transport.patchRadio({ attempt: { seq: 1, addr: CANS, initiator: "host", step: "settingUpAudio", retries: 0 } });
+    await controller.refreshRadio();
+    transport.resolveConnectAttempt("failed", 2);
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().outcome).toMatchObject({ result: "failed", reason: 2, step: "settingUpAudio" });
+    controller.dismissOutcome();
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().outcome).toBeUndefined();
+    await session.stop();
+  });
+
+  it("ignores an outcome left over from before the page loaded", async () => {
+    const { session, transport } = await startedSession();
+    transport.patchRadio({ lastOutcome: { seq: 9, addr: CANS, result: "failed", reason: 1 } });
+    const controller = new RadioController(session);
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().outcome).toBeUndefined();
+    await session.stop();
+  });
+
+  it("cancels its own attempt", async () => {
+    const { session } = await startedSession({ library: pairedLibrary(false) });
+    const controller = new RadioController(session);
+    await controller.connect(CANS);
+    expect(await controller.cancelConnect(CANS)).toEqual({ kind: "done", word: 0 });
+    expect(controller.store.getSnapshot().snapshot.attempt).toBeUndefined();
+    expect(controller.store.getSnapshot().outcome?.result).toBe("cancelled");
+    await session.stop();
+  });
+
+  it("is DEVICE_BUSY while the dongle's own wizard is open", async () => {
+    const { session, transport } = await startedSession({ library: pairedLibrary(true) });
+    transport.patchRadio({ deviceWizardOpen: true });
+    const controller = new RadioController(session);
+    expect(await controller.startScan()).toEqual({ kind: "rejected", error: OpError.DeviceBusy });
+    expect(await controller.disconnect(CANS)).toEqual({ kind: "rejected", error: OpError.DeviceBusy });
+    await session.stop();
+  });
+
+  it("a scripted scan and pair plays through to a saved, connected device", async () => {
+    let t = 0;
+    const { session, transport } = await startedSession({ radioScript: { now: () => t, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } });
+    transport.setScanCandidates([candidate]);
+    const controller = new RadioController(session);
+    await controller.startScan();
+    expect(controller.store.getSnapshot().snapshot.scan).toHaveLength(0);
+    t = 150;
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().snapshot.scan.map((e) => e.name)).toEqual(["New"]);
+    await controller.connect(candidate.addr);
+    expect(controller.store.getSnapshot().snapshot.discovering).toBe(false);
+    t = 260;
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().snapshot.attempt?.step).toBe("pairing");
+    t = 1000;
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().outcome?.result).toBe("ok");
+    expect(transport.currentLibrarySnapshotForTest().devices).toMatchObject([{ name: "New", connected: true }]);
+    await session.stop();
+  });
+});
+
+describe("shared HOST_OP sequence", () => {
+  it("never hands the library and radio controllers the same seq", async () => {
+    const { session, transport } = await startedSession({ enableLibrary: true, library: pairedLibrary(true) });
+    const radio = new RadioController(session);
+    const library = new LibraryController(session);
+    const spy = vi.spyOn(transport, "controlOut");
+    await Promise.all([radio.disconnect(CANS), library.assign(CANS, 0), radio.forget(CANS)]);
+    const seqs = spy.mock.calls.map((call) => call[2][2]);
+    expect(new Set(seqs).size).toBe(3);
     await session.stop();
   });
 });

@@ -19,6 +19,11 @@ opt-level = "s"
 # escape hatch.
 panic = "abort"
 
+# The render loops run per pixel; at "s" they spill every channel array and
+# cost about twice the frame time on the device.
+[profile.release.package.pico-link-core]
+opt-level = 3
+
 [profile.dev]
 debug = true    # Symbols are nice and they don't increase the size on Flash
 opt-level = "z"

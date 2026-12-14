@@ -468,4 +468,292 @@ elif STOCK6 in src6:
     print(f"APPLIED: 06-tinyusb-audio-device-c-fifo-shortfall -> {f6}")
 else:
     sys.exit("FAIL: audio_device.c's audiod_xfer_isr tu_fifo_write_n call matches neither stock nor patched form.")
+
+# --- 07: ISO-IN (mic) re-arm in TRUE ISR context -------------------------
+# (bead pico-link-1q4u.11). Patch 04 moved only the ISO-OUT re-arm into
+# audiod_xfer_isr; the mic's ISO IN endpoint was still re-armed from
+# audiod_tx_done_cb in tud_task() context, i.e. on this firmware from
+# pl_usb_pump_worker_irq at a phase set by our own 1 ms timer. Measured
+# consequence: runs of SOFs with EP 0x86's USB_BUF_CTRL_AVAIL clear, matching
+# the host's AppleUSBIORequest transaction errors (0xe00002ed) 1:1, which
+# AppleUSBAudio answers by resetting the input engine.
+#
+# This adds an ep_in branch to audiod_xfer_isr, replicating exactly the
+# branch of audiod_tx_done_cb this project's config actually compiles
+# (!CFG_TUD_AUDIO_ENABLE_ENCODING, !CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL,
+# USE_LINEAR_BUFFER_TX == 1 on RP2040/RP2350) and nothing else; any other
+# configuration is #if'd out and defers to the unchanged task-context path.
+# Gated by PL_USB_MIC_XFER_ISR (firmware/src/tusb_config.h, default 1;
+# cmake -B build -DPL_USB_MIC_XFER_ISR=OFF for the A/B control).
+#
+# The IN branch lives inside audiod_xfer_isr, which patch 04d placed inside
+# audio_device.c's `#if CFG_TUD_AUDIO_ENABLE_EP_OUT` block -- harmless here
+# (this project always has an ISO-OUT speaker) but it DOES mean the IN half is
+# only compiled when EP_OUT is also enabled. Deliberate: keeping one function
+# matches upstream #3150's shape and avoids a second dispatch site.
+f7 = sdk / "lib/tinyusb/src/class/audio/audio_device.c"
+src7 = f7.read_text()
+STOCK7 = """bool audiod_xfer_isr(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes) {
+  (void) result;
+#if PL_USB_ISO_XFER_ISR"""
+MARK7 = "pl_usb_mic_isr_loads"
+PATCHED7 = """bool audiod_xfer_isr(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes) {
+  (void) result;
+
+// pico-link (bead pico-link-1q4u.11), patch 07: the ISO-IN half. Re-arms the
+// mic's isochronous IN endpoint HERE, in true USB ISR context, microseconds
+// after the completion -- instead of from audiod_tx_done_cb in tud_task(),
+// which on this firmware runs from a 1 ms timer-pended IRQ whose phase
+// against the bus is arbitrary, leaving the endpoint unarmed at the host's
+// next IN token often enough to cost a host engine reset per few seconds.
+// Replicates ONLY the branch of audiod_tx_done_cb this project compiles.
+#if defined(PL_USB_MIC_XFER_ISR) && PL_USB_MIC_XFER_ISR && CFG_TUD_AUDIO_ENABLE_EP_IN && !CFG_TUD_AUDIO_ENABLE_ENCODING && !CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL && USE_LINEAR_BUFFER_TX
+  if ((ep_addr & TUSB_DIR_IN_MASK) != 0) {
+    for (uint8_t func_id = 0; func_id < CFG_TUD_AUDIO; func_id++) {
+      audiod_function_t *audio = &_audiod_fct[func_id];
+      // ep_in is cleared to 0 on alt 0 (audiod_set_interface), so a stale
+      // completion arriving after teardown matches nothing and falls through
+      // to the unchanged task-context path.
+      if (audio->ep_in == 0 || audio->ep_in != ep_addr) {
+        continue;
+      }
+
+      uint8_t idxItf = 0;
+      uint8_t const *dummy3;
+      uint8_t idx_audio_fct = audiod_get_audio_fct_idx(audio);
+      if (!audiod_get_AS_interface_index(audio->ep_in_as_intf_num, audio, &idxItf, &dummy3)) {
+        return false;
+      }
+      // UAC2: nothing is to be sent on alt 0.
+      if (audio->alt_setting[idxItf] == 0) {
+        return false;
+      }
+
+      // Counts loads taken on THIS path, so "the re-arm really moved into the
+      // ISR" is measurable rather than assumed. Defined in usb_mic.c.
+      { extern volatile uint32_t pl_usb_mic_isr_loads; pl_usb_mic_isr_loads++; }
+
+      // Weak callback: the app loads the next frame into ep_in_ff here.
+      if (!tud_audio_tx_done_pre_load_cb(rhport, idx_audio_fct, audio->ep_in, audio->alt_setting[idxItf])) {
+        return false;
+      }
+
+      uint16_t n_bytes_tx = tu_min16(tu_fifo_count(&audio->ep_in_ff), audio->ep_in_sz);
+      tu_fifo_read_n(&audio->ep_in_ff, audio->lin_buf_in, n_bytes_tx);
+      if (!usbd_edpt_xfer(rhport, audio->ep_in, audio->lin_buf_in, n_bytes_tx)) {
+        // Returning false hands the completion to the unchanged
+        // audiod_xfer_cb() path, which calls the pre-load callback again and
+        // therefore costs ONE frame of app data -- but it is the only way to
+        // get the endpoint armed again at all. Returning true here would
+        // leave it permanently unarmed, i.e. a dead stream. Counted.
+        { extern volatile uint32_t pl_usb_mic_arm_fail; pl_usb_mic_arm_fail++; }
+        return false;
+      }
+
+      (void) tud_audio_tx_done_post_load_cb(rhport, n_bytes_tx, idx_audio_fct, audio->ep_in, audio->alt_setting[idxItf]);
+      return true;
+    }
+  }
+#endif
+
+#if PL_USB_ISO_XFER_ISR"""
+
+if MARK7 in src7:
+    print("ok: 07-tinyusb-audio-device-c-iso-in-isr already applied")
+elif STOCK7 in src7:
+    f7.write_text(src7.replace(STOCK7, PATCHED7, 1))
+    print(f"APPLIED: 07-tinyusb-audio-device-c-iso-in-isr -> {f7}")
+else:
+    sys.exit("FAIL: audio_device.c's audiod_xfer_isr prologue matches neither stock nor patched form (07).")
+
+# --- 08: EP0 OUT data stage as ONE multi-packet transfer (bead pico-link-yw8j.3) ---
+# Stock usbd_control.c arms EP0 OUT one 64 B packet at a time and re-arms from
+# tud_task() after each, so EP0 is unarmed (host NAKs) for a worker round trip
+# per packet. The RP2040/RP2350 DCD already continues a multi-packet transfer
+# inside the USB ISR (hw_endpoint_xfer_continue re-arms the next packet), and
+# completes ONCE with the total length. This adds an opt-in entry,
+# tud_control_xfer_out_direct(), that hands the whole OUT data stage to the DCD
+# straight into the caller's buffer. Everything else on EP0 is stock.
+# Gated by PL_USB_EP0_OUT_DIRECT (default OFF): knob off -> the file compiles to
+# the stock code token for token. A direct completion is by construction the end
+# of the data stage (the DCD only completes at remaining==0 or a short packet /
+# ZLP), so it is NOT subject to the stock "xferred < 64" test.
+f8 = sdk / "lib/tinyusb/src/device/usbd_control.c"
+src8 = f8.read_text()
+MARK8 = "pl_ep0_direct_arms"
+if MARK8 in src8:
+    print("ok: 08-tinyusb-usbd-control-ep0-out-direct already applied")
+else:
+    def rep8(s, stock, patched, count=1):
+        if s.count(stock) != count:
+            sys.exit(f"FAIL: usbd_control.c stock text for patch 08 not found {count}x: {stock[:60]!r}")
+        return s.replace(stock, patched)
+    a = src8
+    a = rep8(a, "  usbd_control_xfer_cb_t complete_cb;\n} usbd_control_xfer_t;\n",
+"""  usbd_control_xfer_cb_t complete_cb;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  bool direct; // pico-link patch 08: OUT data stage armed as one multi-packet DCD transfer
+#endif
+} usbd_control_xfer_t;
+
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+// pico-link (bead pico-link-yw8j.3), patch 08. Counters, read via the accessor
+// below. arms = direct transfers started, done = direct completions seen,
+// fallbacks = requests that asked for direct but took the stock path.
+volatile uint32_t pl_ep0_direct_arms, pl_ep0_direct_done, pl_ep0_direct_fallbacks;
+void pl_ep0_direct_counts(uint32_t* arms, uint32_t* done, uint32_t* fallbacks) {
+  *arms = pl_ep0_direct_arms;
+  *done = pl_ep0_direct_done;
+  *fallbacks = pl_ep0_direct_fallbacks;
+}
+// Data stage is complete if this was a direct transfer (see header comment of
+// tud_control_xfer_out_direct) ...
+#define PL_EP0_DIRECT_DONE _ctrl_xfer.direct ||
+#else
+#define PL_EP0_DIRECT_DONE
+#endif
+""")
+    # clear the flag on every stock request setup
+    a = rep8(a, "  _ctrl_xfer.total_xferred = 0U;\n  _ctrl_xfer.data_len = tu_min16(len, request->wLength);\n",
+"""  _ctrl_xfer.total_xferred = 0U;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  _ctrl_xfer.direct = false;
+#endif
+  _ctrl_xfer.data_len = tu_min16(len, request->wLength);
+""")
+    a = rep8(a, "  _ctrl_xfer.buffer = NULL;\n  _ctrl_xfer.total_xferred = 0;\n  _ctrl_xfer.data_len = 0;\n",
+"""  _ctrl_xfer.buffer = NULL;
+  _ctrl_xfer.total_xferred = 0;
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  _ctrl_xfer.direct = false;
+#endif
+  _ctrl_xfer.data_len = 0;
+""", count=2)
+    a = rep8(a, "//--------------------------------------------------------------------+\n// USBD API\n//--------------------------------------------------------------------+\n",
+"""#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+// pico-link (bead pico-link-yw8j.3), patch 08. Like tud_control_xfer() for a
+// control-OUT data stage, but the whole stage (wLength bytes) is handed to the
+// DCD as ONE transfer written straight into `buffer`, so the RP2040/RP2350 DCD
+// re-arms each following 64 B packet inside the USB ISR instead of after a
+// tud_task() round trip. `buffer` must stay valid and unread until the control
+// complete callback runs (CONTROL_STAGE_DATA/ACK); it is written from IRQ.
+// Falls back to the stock path unless this is an OUT request with wLength > 0
+// and len >= wLength. A SETUP or bus reset mid stage aborts the DCD transfer
+// (reset_ep0) and the next request overwrites this state; the partly written
+// buffer is never reported as complete.
+bool tud_control_xfer_out_direct(uint8_t rhport, const tusb_control_request_t* request, void* buffer, uint16_t len) {
+  if (request->bmRequestType_bit.direction != TUSB_DIR_OUT || request->wLength == 0U || buffer == NULL ||
+      len < request->wLength) {
+    pl_ep0_direct_fallbacks++;
+    return tud_control_xfer(rhport, request, buffer, len);
+  }
+
+  _ctrl_xfer.request = (*request);
+  _ctrl_xfer.buffer = (uint8_t*) buffer;
+  _ctrl_xfer.total_xferred = 0U;
+  _ctrl_xfer.data_len = request->wLength;
+  _ctrl_xfer.direct = true;
+  pl_ep0_direct_arms++;
+  TU_ASSERT(usbd_edpt_xfer(rhport, EDPT_CTRL_OUT, (uint8_t*) buffer, _ctrl_xfer.data_len));
+  return true;
+}
+#endif
+
+//--------------------------------------------------------------------+
+// USBD API
+//--------------------------------------------------------------------+
+""")
+    a = rep8(a, "    TU_VERIFY(_ctrl_xfer.buffer);\n    memcpy(_ctrl_xfer.buffer, _ctrl_epbuf.buf, xferred_bytes);\n",
+"""    TU_VERIFY(_ctrl_xfer.buffer);
+#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+    // patch 08: the DCD already wrote the bytes into the caller's buffer.
+    if (_ctrl_xfer.direct) {
+      pl_ep0_direct_done++;
+    } else
+#endif
+    memcpy(_ctrl_xfer.buffer, _ctrl_epbuf.buf, xferred_bytes);
+""")
+    a = rep8(a, "  if ((_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||\n      (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {",
+"  if (PL_EP0_DIRECT_DONE (_ctrl_xfer.request.wLength == _ctrl_xfer.total_xferred) ||\n      (xferred_bytes < CFG_TUD_ENDPOINT0_SIZE)) {")
+    f8.write_text(a)
+    print(f"APPLIED: 08-tinyusb-usbd-control-ep0-out-direct -> {f8}")
+
+# --- 09: EP0 has no endpoint control register (NULL deref) ---------------
+f9 = sdk / "lib/tinyusb/src/portable/raspberrypi/rp2040/rp2040_usb.c"
+src9 = f9.read_text()
+MARK9 = "patch 09"
+STOCK9 = """  // sync buffer 1 if double buffered
+  if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {"""
+PATCHED9 = """#if defined(PL_USB_EP0_OUT_DIRECT) && PL_USB_EP0_OUT_DIRECT
+  // pico-link (bead pico-link-yw8j.5), patch 09. ENDPOINT 0 HAS NO ENDPOINT
+  // CONTROL REGISTER: dcd_rp2040.c's hw_endpoint_init() leaves
+  // ep->endpoint_control NULL for endpoint 0 because the EP0 buffer offsets
+  // are fixed in dpram. The stock test below therefore dereferences NULL,
+  // which on RP2350 reads the bootrom at 0x00000000. MEASURED on the custom
+  // board (bead pico-link-yw8j.5): that word is 0xF0000000, so
+  // EP_CTRL_DOUBLE_BUFFERED_BITS (bit 30) reads back SET. So the double-buffer
+  // branch is taken for EP0, sync_ep_buffer(ep, 1) reads the unused high half
+  // of the EP0 buffer control register, sees 0 bytes, treats that as a short
+  // packet and sets ep->remaining_len = 0.
+  //
+  // For stock EP0 traffic that is invisible: usbd_control.c arms one packet
+  // per data-stage transaction, so remaining_len is already 0 and the bogus
+  // buffer-1 sync copies 0 bytes. But it ends a MULTI-PACKET EP0 OUT transfer
+  // (patch 08) after its FIRST 64 B packet. The stack then arms the
+  // status-stage ZLP while the host is still sending data, and the control
+  // transfer deadlocks until the host times out. See
+  // firmware/sdk-patches/README.md (patch 09).
+  //
+  // sync buffer 1 if double buffered
+  if (ep->endpoint_control != NULL && ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS)) {
+#else
+  // sync buffer 1 if double buffered
+  if ((*ep->endpoint_control) & EP_CTRL_DOUBLE_BUFFERED_BITS) {
+#endif"""
+if MARK9 in src9:
+    print("ok: 09-tinyusb-rp2040-ep0-no-endpoint-control already applied")
+elif STOCK9 in src9:
+    f9.write_text(src9.replace(STOCK9, PATCHED9, 1))
+    print(f"APPLIED: 09-tinyusb-rp2040-ep0-no-endpoint-control -> {f9}")
+else:
+    sys.exit("FAIL: patch 09 anchor not found in rp2040_usb.c (neither stock nor patched).")
+
+# --- 10: HFP AG run-loop re-entrancy guard (bead pico-link-f8f8) -------------
+# hfp_ag_run_for_context() sends a response (hfp_ag_send_ok -> rfcomm_send)
+# and only afterwards clears hfp_connection->command / advances ->state.
+# On this stack the send re-enters hfp_ag_run_for_context() synchronously
+# (measured: state stays at W4_NOTIFY_ON_CODECS for the whole burst), so ONE
+# AT+BAC was answered with FIVE "OK"s. A headset that treats each OK as the
+# reply to its next command (Sony WH-1000XM4) consumed the extras as replies
+# to CIND=?/CIND?/CMER/..., raced ahead, and the AG state machine never saw
+# those commands -- the SLC never came up and no voice was offered. The
+# nested call is skipped; the outer call has just sent, so it re-requests
+# RFCOMM can-send-now itself and the next step runs from the event loop.
+f10 = sdk / "lib/btstack/src/classic/hfp_ag.c"
+if not f10.exists():
+    sys.exit(f"FAIL: not found: {f10}\nIs PICO_SDK_PATH correct? (got {sdk})")
+src10 = f10.read_text()
+STOCK10 = "static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){\n\n\tbtstack_assert(hfp_connection != NULL);"
+MARK10 = "pl_hfp_ag_run_active"
+PATCHED10 = """// pico-link (bead pico-link-f8f8): re-entrancy guard, see
+// firmware/sdk-patches/README.md (patch 10).
+static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection);
+static const hfp_connection_t * pl_hfp_ag_run_active;
+static void hfp_ag_run_for_context(hfp_connection_t *hfp_connection){
+    if (pl_hfp_ag_run_active == hfp_connection) return;
+    pl_hfp_ag_run_active = hfp_connection;
+    hfp_ag_run_for_context_impl(hfp_connection);
+    pl_hfp_ag_run_active = NULL;
+}
+
+static void hfp_ag_run_for_context_impl(hfp_connection_t *hfp_connection){
+
+\tbtstack_assert(hfp_connection != NULL);"""
+if MARK10 in src10:
+    print("ok: 10-btstack-hfp-ag-run-reentrancy already applied")
+elif STOCK10 in src10:
+    f10.write_text(src10.replace(STOCK10, PATCHED10, 1))
+    print(f"APPLIED: 10-btstack-hfp-ag-run-reentrancy -> {f10}")
+else:
+    sys.exit("FAIL: patch 10 anchor not found in hfp_ag.c (neither stock nor patched).")
 PY

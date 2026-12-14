@@ -549,8 +549,8 @@ dependencies = [
  "image",
  "libm",
  "log",
+ "pico-link-core",
  "serde",
- "u8g2-fonts",
 ]
 
 [[package]]
@@ -798,21 +798,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "u8g2-fonts"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "132e15484caa39440cc9d6317c1f1980a13259234e630db2270ea2a2b1e5c4a2"
-dependencies = [
- "embedded-graphics",
- "embedded-graphics-core",
-]
-
-[[package]]
 name = "ui-ffi"
 version = "0.1.0"
 dependencies = [
  "critical-section",
  "embedded-alloc",
+ "embedded-graphics",
  "pico-link-core",
 ]
 

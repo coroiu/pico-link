@@ -16,6 +16,8 @@
 #include "classic/avdtp.h"
 
 #include "ldacBT.h"
+#include "board.h"
+#include "ldac_cap.h"
 #include "usb_pump.h" // pl_log
 
 // AVDTP media codec capability bytes we advertise for LDAC -- the classic
@@ -40,9 +42,8 @@ static uint8_t s_ldac_capabilities[] = {
 
 // Bead pico-link-cz0.5.6 (design doc trap #2): LDAC's media codec info is
 // EXACTLY 8 bytes against avdtp_stream_endpoint_t::media_codec_info[8]
-// (avdtp.h:634) -- no headroom. Static assert both buffers below (this one
-// and pl_codec_ldac_negotiated_info) match that exactly, so a future edit
-// that grows either one fails the BUILD, not a real headphone.
+// (avdtp.h:634) -- no headroom. Static assert it, so a future edit
+// that grows it fails the BUILD, not a real headphone.
 _Static_assert(sizeof(s_ldac_capabilities) == 8, "LDAC capabilities must be exactly 8 bytes -- avdtp.h:634 media_codec_info[8] has no headroom");
 
 // a2dp_source_create_stream_endpoint's scratch "default configuration"
@@ -51,25 +52,25 @@ _Static_assert(sizeof(s_ldac_capabilities) == 8, "LDAC capabilities must be exac
 // doc comment for why that's fine).
 static uint8_t s_ldac_configuration[8];
 
-// Bead pico-link-cz0.5.6 (design doc trap #1): a2dp_source_set_config_other
-// STORES THE POINTER to media_codec_information (BTstack's
-// a2dp.c:1051, a2dp_config_process_set_other) -- it does not copy it. This
-// buffer therefore MUST have static lifetime; a stack local here would be
-// a use-after-free the instant a2dp.c's CAPABILITIES_COMPLETE handler
-// returns. Non-static so a2dp.c can reference it directly (declared
-// extern in codec_ldac.h) -- content is built once, at compile time,
-// below, since the project only ever offers exactly one LDAC
-// configuration (48kHz/stereo, same constraint as the capabilities
-// above); a2dp.c's AVDTP_CODEC_NON_A2DP arm only needs to check the
-// remote's discovered bitmaps accept this exact configuration before
-// handing this buffer to a2dp_source_set_config_other.
-const uint8_t pl_codec_ldac_negotiated_info[8] = {
+// The one LDAC configuration we offer or accept (48kHz/stereo). Static
+// lifetime: a2dp_source_set_config_other stores the pointer, it does not copy.
+static const uint8_t s_ldac_negotiated_info[8] = {
     0x2D, 0x01, 0x00, 0x00,
     0xAA, 0x00,
     LDACBT_SAMPLING_FREQ_048000,
     LDACBT_CHANNEL_MODE_STEREO,
 };
-_Static_assert(sizeof(pl_codec_ldac_negotiated_info) == 8, "LDAC negotiated media_codec_information must be exactly 8 bytes -- avdtp.h:634 media_codec_info[8] has no headroom");
+
+static uint8_t pl_codec_ldac_select_config(const uint8_t *remote_info, uint8_t remote_len, const uint8_t **out_cfg) {
+    if (remote_len < sizeof(s_ldac_negotiated_info) || memcmp(remote_info, s_ldac_negotiated_info, 6) != 0) {
+        return 0;
+    }
+    if ((remote_info[6] & LDACBT_SAMPLING_FREQ_048000) == 0 || (remote_info[7] & LDACBT_CHANNEL_MODE_STEREO) == 0) {
+        return 0;
+    }
+    *out_cfg = s_ldac_negotiated_info;
+    return sizeof(s_ldac_negotiated_info);
+}
 
 // Bead pico-link-cz0.5.6 / design doc Q4: libldac self-packetises to ITS
 // OWN configured mtu -- it is not told a2dp.c's negotiated AVDTP payload
@@ -111,6 +112,11 @@ typedef struct {
 } pl_ldac_encoder_t;
 
 static pl_ldac_encoder_t s_ldac_encoder;
+
+// Bead pico-link-6r79.4: board bitrate ceiling (PL_BT_LDAC_MAX_KBPS in
+// board.h) as the lowest rung any path may select. 0 on Pimoroni, so every
+// clamp below is a no-op there.
+#define PL_LDAC_MIN_RUNG pl_ldac_min_rung_for_cap(PL_BT_LDAC_MAX_KBPS)
 
 // Bead pico-link-7jol.3: the ABR ladder. PL_LDAC_ADAPTIVE_LADDER_RUNGS is
 // declared in codec_ldac.h (a2dp.c's controller needs it too). See
@@ -200,6 +206,10 @@ static void pl_ldac_quality_to_initial_state(uint8_t ldac_quality_1based, int *o
             *out_adaptive = false;
             break;
     }
+    // Board cap (6r79.4): HQ/SQ cannot be selected; start at MQ (rung 4).
+    if (PL_LDAC_MIN_RUNG >= 4 && (*out_eqmid == LDACBT_EQMID_HQ || *out_eqmid == LDACBT_EQMID_SQ)) {
+        *out_eqmid = LDACBT_EQMID_MQ;
+    }
 }
 
 void pl_codec_ldac_set_quality(uint8_t ldac_quality_1based) { s_pending_ldac_quality = ldac_quality_1based; }
@@ -211,6 +221,9 @@ void pl_codec_ldac_request_rung(int32_t rung) {
         rung = 0;
     } else if (rung > PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1) {
         rung = PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1;
+    }
+    if (rung < PL_LDAC_MIN_RUNG) {
+        rung = PL_LDAC_MIN_RUNG; // board cap
     }
     s_ldac_target_rung = rung;
 }
@@ -272,6 +285,12 @@ static void pl_codec_ldac_apply_pending_tuning(void *state) {
         if (target > floor_rung) {
             target = floor_rung;
         }
+    }
+    // Bead pico-link-6r79.4: THE enforcement point for the board bitrate
+    // cap (PL_BT_LDAC_MAX_KBPS). Applies to pinned AND adaptive, after every
+    // other writer (request_rung, pin_now, debug_pin_rung, floor).
+    if (target < PL_LDAC_MIN_RUNG) {
+        target = PL_LDAC_MIN_RUNG;
     }
     if (target == s_ldac_applied_rung) {
         return;
@@ -339,7 +358,7 @@ static void pl_codec_ldac_apply_pending_tuning(void *state) {
 // maps to EQMIDs for the init()-time path. Kept next to that function so
 // the two mappings can never drift -- see design sec 5.4's "one function"
 // rule (extended to this rung-flavoured sibling).
-static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
+static int32_t pl_ldac_quality_to_rung_uncapped(uint8_t ldac_quality_1based) {
     // Bead pico-link-dge6, secondary fix: the real libldac EQMID table
     // (ldacBT_internal.c's tbl_ldacbt_eqmid_property, ASK THE LIBRARY per
     // bead pico-link-qx8's doctrine) is HQ(0)=990, SQ(1)=660, Q0(2)=492,
@@ -358,6 +377,11 @@ static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
         default:
             return 0;
     }
+}
+
+static int32_t pl_ldac_quality_to_rung(uint8_t ldac_quality_1based) {
+    int32_t rung = pl_ldac_quality_to_rung_uncapped(ldac_quality_1based);
+    return rung < PL_LDAC_MIN_RUNG ? PL_LDAC_MIN_RUNG : rung; // board cap (6r79.4)
 }
 
 // Bead pico-link-d42g (design sec 2/4): maps the PERSISTED wire byte
@@ -409,6 +433,9 @@ void pl_codec_ldac_debug_pin_rung(int32_t rung) {
     } else if (rung > PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1) {
         rung = PL_LDAC_ADAPTIVE_LADDER_RUNGS - 1;
     }
+    if (rung < PL_LDAC_MIN_RUNG) {
+        rung = PL_LDAC_MIN_RUNG; // board cap
+    }
     s_ldac_adaptive = false;
     s_ldac_target_rung = rung;
 }
@@ -446,22 +473,13 @@ static bool pl_codec_ldac_init(
     pl_codec_frame_info_t *out_frame
 ) {
     pl_ldac_encoder_t *enc = (pl_ldac_encoder_t *)state;
-    if (configuration_len != sizeof(pl_codec_ldac_negotiated_t)) {
+    // `configuration` is the raw negotiated media codec information. Normally
+    // exactly what select_config sent; kept as a hard guard.
+    if (configuration_len < sizeof(s_ldac_negotiated_info) || configuration[6] != LDACBT_SAMPLING_FREQ_048000 ||
+        configuration[7] != LDACBT_CHANNEL_MODE_STEREO) {
         return false;
     }
-    pl_codec_ldac_negotiated_t cfg;
-    memcpy(&cfg, configuration, sizeof(cfg));
-
-    // Defensive re-check: a2dp.c's AVDTP_CODEC_NON_A2DP arm (the
-    // CAPABILITIES_COMPLETE walk) already refuses to call
-    // a2dp_source_set_config_other unless the remote's discovered bitmaps
-    // accept exactly this configuration, so this should never trip on a
-    // real negotiation -- kept as a hard guard rather than trusting that
-    // invariant silently, same spirit as codec_sbc.c's configuration_len
-    // check above.
-    if (cfg.sampling_frequency != LDACBT_SAMPLING_FREQ_048000 || cfg.channel_mode != LDACBT_CHANNEL_MODE_STEREO) {
-        return false;
-    }
+    const int channel_mode = configuration[7];
 
     if (enc->handle == NULL) {
         enc->handle = ldacBT_get_handle();
@@ -515,7 +533,7 @@ static bool pl_codec_ldac_init(
     s_ldac_current_kbps = 0;
 
     int status = ldacBT_init_handle_encode(
-        enc->handle, PL_LDAC_INIT_MTU, initial_eqmid, (int)cfg.channel_mode, LDACBT_SMPL_FMT_S16, 48000
+        enc->handle, PL_LDAC_INIT_MTU, initial_eqmid, channel_mode, LDACBT_SMPL_FMT_S16, 48000
     );
     if (status != 0) {
         // Bead pico-link-371 heap finding: this is negotiation-time
@@ -542,6 +560,8 @@ static bool pl_codec_ldac_init(
     // reserved-but-unbuilt before this bead).
     out_frame->encoded_frame_bytes = 0;
     out_frame->header_bytes = 1; // same 1-byte AVDTP media header as SBC -- see a2dp.c's send site comment
+    out_frame->rtp_header = true;
+    out_frame->max_payload_bytes = 0;
     // Bead pico-link-371 (hardware capture, 2026-08-30): measured HQ
     // ldacBT_encode cost on real target hardware, 200 iterations,
     // MTU=679: avg=1069us min=1046 max=1814. worst_case_encode_us is this
@@ -758,6 +778,8 @@ pl_codec_t pl_codec_ldac = {
     .capabilities_len = sizeof(s_ldac_capabilities),
     .configuration = s_ldac_configuration,
     .configuration_len = sizeof(s_ldac_configuration),
+
+    .select_config = pl_codec_ldac_select_config,
 
     .local_seid = 0, // filled in by codec_table.c's pl_codec_table_init()
 

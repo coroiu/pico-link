@@ -3,7 +3,7 @@ name: web companion
 on:
   push:
     branches: [main]
-    paths: ["web/**", "fixtures/telemetry/**", ".github/workflows/web-pages.yml"]
+    paths: ["web/**", "fixtures/telemetry/**", "tools/fetch-firmware-release.py", "firmware/esp32-controller/approved.sha256", ".github/workflows/web-pages.yml"]
   pull_request:
     paths: ["web/**", "fixtures/telemetry/**"]
   workflow_dispatch:
@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# PR runs get their own group so they never cancel a deploy (the post-release one included).
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -31,6 +32,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Also dispatched by firmware.yml after a release.
+      - name: Copy the newest firmware release into the site
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 ../tools/fetch-firmware-release.py dist/firmware
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

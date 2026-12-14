@@ -47,7 +47,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::eqapo::{EqApoError, EqApoLineError, EqApoSession, ParsedDocument};
-use super::preset::{Band, CrossfeedLevel, Preamp, Preset, MAX_NAME_BYTES};
+use super::preset::{Band, CrossfeedLevel, MicBoost, Preamp, Preset, MAX_NAME_BYTES};
 use super::store::PresetStore;
 use super::validate::{validate_band_values, validate_preamp_db, ValidateError};
 
@@ -177,7 +177,7 @@ fn to_preset(doc: &ParsedDocument, host_name: &str) -> Result<Preset, ImportErro
     }
 
     let name = resolve_name(doc, host_name);
-    Ok(Preset { name, crossfeed: CrossfeedLevel::Off, bands, preamp: Preamp::Explicit(preamp_cdb), eq_locked: true })
+    Ok(Preset { name, crossfeed: CrossfeedLevel::Off, bands, preamp: Preamp::Explicit(preamp_cdb), eq_locked: true, mic_boost: MicBoost::Off, foreign: false })
 }
 
 /// Translates [`super::validate::ValidateError`] into this module's own
@@ -251,10 +251,10 @@ fn place(store: &mut PresetStore, candidate: Preset) -> Result<(u16, ImportOutco
         let existing_locked = store.get(existing_id).is_some_and(|p| p.eq_locked);
         if existing_locked {
             // Replace in place: keep the id (device assignments resolve
-            // against it unchanged) and the existing crossfeed (Uma's
-            // design sec 3: "keeping ... its crossfeed setting").
-            let existing_crossfeed = store.get(existing_id).map(|p| p.crossfeed).unwrap_or_default();
-            let replacement = Preset { crossfeed: existing_crossfeed, ..candidate };
+            // against it unchanged), the existing crossfeed (Uma's design
+            // sec 3: "keeping ... its crossfeed setting") and mic boost.
+            let (crossfeed, mic_boost) = store.get(existing_id).map(|p| (p.crossfeed, p.mic_boost)).unwrap_or_default();
+            let replacement = Preset { crossfeed, mic_boost, ..candidate };
             store.update(existing_id, replacement);
             return Ok((existing_id, ImportOutcome::Replaced));
         }
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(first_outcome, ImportOutcome::Created);
 
         // Simulate the user setting crossfeed on the device after import.
-        store.update(first_id, Preset { crossfeed: CrossfeedLevel::Medium, ..store.get(first_id).unwrap().clone() });
+        store.update(first_id, Preset { crossfeed: CrossfeedLevel::Medium, mic_boost: MicBoost::Db6, ..store.get(first_id).unwrap().clone() });
 
         // Re-import the same name with a tweak (different gain on filter 1).
         let retext = text.replace("Gain -1.76 dB", "Gain -1.50 dB");
@@ -410,6 +410,7 @@ mod tests {
         assert_eq!(second_outcome, ImportOutcome::Replaced);
         let replaced = store.get(second_id).unwrap();
         assert_eq!(replaced.crossfeed, CrossfeedLevel::Medium, "replace must preserve the existing crossfeed");
+        assert_eq!(replaced.mic_boost, MicBoost::Db6, "replace must preserve the existing mic boost");
         assert_eq!(replaced.bands[0].gain_cdb, -150, "replace must apply the new values");
         assert_eq!(store.len(), 1, "a replace must not grow the store");
     }

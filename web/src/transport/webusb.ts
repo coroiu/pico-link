@@ -21,6 +21,17 @@ export const PL_USB_PRODUCT_ID = 0x000c;
  * `requestType: "class"` or it silently lands on the wrong endpoint.
  */
 export const PL_CONFIG_INTERFACE_NUMBER = 6;
+/**
+ * bcdDevice major of the ESP32 updater mode (0x0200; normal firmware is 0x01xx).
+ * The updater enumerates under the same VID/PID but has no interface 6, so the
+ * session must not try to open it.
+ */
+export const PL_UPDATER_VERSION_MAJOR = 2;
+
+export function isUpdaterModeDevice(d: USBDevice): boolean {
+  // `deviceVersionMajor` is in the WebUSB spec but not in this project's DOM typings.
+  return (d as USBDevice & { deviceVersionMajor?: number }).deviceVersionMajor === PL_UPDATER_VERSION_MAJOR;
+}
 
 /** True when the browser exposes `navigator.usb` (Chrome/Edge, secure context). */
 export function isWebUsbSupported(): boolean {

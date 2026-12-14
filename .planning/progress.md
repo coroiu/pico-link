@@ -1,5 +1,62 @@
 # Progress
 
+## 2026-12-14 — v0.17.2: idle view defaults to Split, level meter On, status bar On (qdxp)
+
+- Absent records only. C sends 0xFF for a missing PL:S:7/8 flag (0 is a saved Off).
+- Backup decode unchanged: an absent flag byte still means Off.
+
+## 2026-12-14 — v0.17.1: "Audio warnings" setting renamed to "Show alerts" (8ly2)
+
+- Label only; default, persist key and backup key unchanged.
+
+## 2026-12-14 — v0.17.0: Split transition, FX line wrap, Audio warnings setting (qr5f)
+
+- Settings > Audio warnings, default Off (`0o7o`): all eight fault notices are hidden
+  unprompted by default. Behaviour change. Faults are still recorded; web unchanged.
+  Backup key 7 is written only when On, so restoring an older backup turns it Off.
+  Persistence across reboot proven on the custom board.
+- Home: the effect name wraps onto its own line when it does not fit beside the codec
+  (`tzb7`).
+- Max backup image is now 1102 B (core, firmware and web).
+- Not tested with Bluetooth/LDAC streaming; Split transition not checked by eye.
+
+## 2026-12-14 — Cover transition always on, Split too (pico-link-8033, in v0.17.0)
+
+- On by default on 18-bit panels with PSRAM (custom board); the Debug row is removed,
+  `XFADE 0|1` (debug remote) overrides until reboot. Split animates the art tile with a
+  column-window blit. Pimoroni unchanged.
+- Now that it is on for everyone on that board: LDAC under a transition is untested
+  (no antenna board). A transition is ~500 ms of back-to-back blits on core 0 per art change.
+
+## 2026-12-14 — v0.16.0: Pimoroni/CYW43 headset mic (HFP) with btpatch (bd-pico-link-06yd)
+
+- The Pimoroni (CYW43) board now supports the headset microphone over HFP (mSBC and CVSD eSCO), via the vendored cyw43439-btpatch SCO hooks.
+- The USB mic enumerates by default on that board (`PL_USB_MIC` default ON): the host sees a NEW input device (USB descriptor change, 10 interfaces). Expect a re-enumeration on first plug after upgrade.
+- A fresh pico-sdk checkout needs `tools/apply-sdk-patches.sh` run before building.
+- WH-1000XM4: mSBC (over eSCO, its normal pick) works. Only its CVSD fallback fails: it accepts CVSD only as legacy SCO (HV3), which the patched controller cannot carry, so the firmware drops that link at once. XM3 verified (mSBC and CVSD).
+- Controller Hardware_Error events on CYW43 voice builds are now counted and logged (rate-limited) instead of rebooting the stack.
+
+## 2026-12-13 — v0.15.0: animated Cover transition (opt-in)
+
+- Settings > Debug > Cover transition, default Off, RAM-only; custom board only
+  (Pimoroni shows n/a). Epic `u4vc`; design `design/2026-12-13-cover-transition.md`.
+- Device (debug build, no audio): 39.0 fps, 20 frames, ~517 ms; CRC build: end frame and
+  stream-vs-CPU audit all match.
+- Not checked by eye; not tested with Bluetooth/LDAC streaming.
+
+## 2026-12-06 — custom board up, backup/restore merged
+
+`main` @ `68ef652`, pushed. Current state summary lives in CLAUDE.md "Current State".
+
+- Custom board `pico_link_hw` hardware-verified: boot, USB audio + iface 7, PSRAM,
+  encoder, A/B/X/Y, Bluetooth pair/persist/auto-reconnect, LDAC 990 at 3 Mbaud.
+  Display unverified (no panel fitted; MADCTL/orientation/75 MHz SPI unknown).
+- ESP32 HCI at 3 Mbaud: patch + recipe in `.planning/design/2026-12-06-esp32-hci-*`.
+- Spotify helper `helper-v0.1.0` released; Homebrew tap `coroiu/homebrew-pico-link`.
+- `sqht` reconnect retry/backoff merged; backup/restore S1-S7 merged.
+- Next: vu67 S8 (needs both boards), keyless Connect proof, `3col`, `0tek`,
+  `zj1c` (Ada design, blob licence), `2rte`. Forget `TessFakeBuds` on the custom board.
+
 ## 2026-08-31 (night) — LDAC is listenable
 
 `main` @ `1e4734c`, pushed to origin. Board flashed with that exact commit.

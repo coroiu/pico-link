@@ -1,0 +1,162 @@
+[
+{
+"name": "fx-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()"
+},
+{
+"name": "fx-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()"
+},
+{
+"name": "fx-390-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()"
+},
+{
+"name": "fx-390-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"w": 390,
+"h": 844,
+"dpr": 2,
+"js": "document.querySelector('[data-testid=effects-list] button')?.click()"
+},
+{
+"name": "fx-empty-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx"
+},
+{
+"name": "fx-empty-light",
+"theme": "light",
+"q": "fake=1&tab=fx"
+},
+{
+"name": "fx-dialog-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Paste text')?.click()"
+},
+{
+"name": "fx-dialog-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Paste text')?.click()"
+},
+{
+"name": "fx-gate-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx&nolib=1"
+},
+{
+"name": "fx-gate-light",
+"theme": "light",
+"q": "fake=1&tab=fx&nolib=1"
+},
+{
+"name": "fx-delete-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Delete')?.click(),300)",
+"jsWait": 1200
+},
+{
+"name": "fx-delete-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Delete')?.click(),300)",
+"jsWait": 1200
+},
+{
+"name": "fx-bypass-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bypass')?.click(),300)",
+"jsWait": 1200
+},
+{
+"name": "fx-bypass-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click(); setTimeout(()=>[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bypass')?.click(),300)",
+"jsWait": 1200
+},
+{
+"name": "fx-dirty-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200
+},
+{
+"name": "fx-nameinvalid-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200
+},
+{
+"name": "fx-unsaved-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>document.querySelector('[data-testid=effect-item-2]')?.click(),300)},300)",
+"jsWait": 1800
+},
+{
+"name": "fx-clip-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Fixed')?.click();setTimeout(()=>{const i=document.querySelector('[aria-label=\"Preamp dB\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))},200)},300)",
+"jsWait": 1500
+},
+{
+"name": "fx-drop-dark",
+"theme": "dark",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{document.querySelector('[data-testid=effects-tab]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))},300)",
+"jsWait": 1200
+},
+{
+"name": "fx-dirty-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200
+},
+{
+"name": "fx-nameinvalid-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"\");i.dispatchEvent(new Event('input',{bubbles:true}));},300)",
+"jsWait": 1200
+},
+{
+"name": "fx-unsaved-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{const i=document.querySelector('[data-testid=effect-name-input]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,\"Warm 2\");i.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>document.querySelector('[data-testid=effect-item-2]')?.click(),300)},300)",
+"jsWait": 1800
+},
+{
+"name": "fx-clip-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Fixed')?.click();setTimeout(()=>{const i=document.querySelector('[aria-label=\"Preamp dB\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))},200)},300)",
+"jsWait": 1500
+},
+{
+"name": "fx-drop-light",
+"theme": "light",
+"q": "fake=1&tab=fx",
+"js": "document.querySelector('[data-testid=effects-list] button')?.click();setTimeout(()=>{document.querySelector('[data-testid=effects-tab]').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}))},300)",
+"jsWait": 1200
+}
+]

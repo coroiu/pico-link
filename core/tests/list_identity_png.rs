@@ -27,15 +27,15 @@
 use embedded_graphics::prelude::{Point, RgbColor};
 use pico_link_core::platform::Instant;
 use pico_link_core::render::chrome::TITLE_BAR_HEIGHT;
-use pico_link_core::render::theme::palette;
-use pico_link_core::render::{FrameBuffer565, ListItem, ListItemKey, Navigator, RenderCtx, Screen, VerticalList, Widget, ROW_HEIGHT};
+use pico_link_core::render::theme;
+use pico_link_core::render::{FrameBuffer565, ListItem, ListItemKey, Navigator, RenderCtx, Screen, VerticalList, LIST_TOP_PAD, Widget, ROW_HEIGHT};
 
 fn test_ctx() -> RenderCtx {
     RenderCtx::at(Instant::from_micros(0))
 }
 
 fn row_top(index: i32) -> i32 {
-    TITLE_BAR_HEIGHT as i32 + index * ROW_HEIGHT as i32
+    (TITLE_BAR_HEIGHT + LIST_TOP_PAD) as i32 + index * ROW_HEIGHT as i32
 }
 
 fn dump_png(framebuffer: &FrameBuffer565, name: &str) -> std::path::PathBuf {
@@ -52,7 +52,7 @@ fn dump_png(framebuffer: &FrameBuffer565, name: &str) -> std::path::PathBuf {
 /// x sampled clear of the left selection accent bar and of any row's
 /// (proportional-font) text -- mirrors `render_png_dump.rs`'s
 /// `scene_renders_expected_chrome_colors` sampling point.
-const SAMPLE_X: i32 = 200;
+const SAMPLE_X: i32 = 195;
 
 #[test]
 fn selection_highlight_stays_on_the_same_device_row_as_new_devices_are_inserted_around_it() {
@@ -78,9 +78,9 @@ fn selection_highlight_stays_on_the_same_device_row_as_new_devices_are_inserted_
     dump_png(&fb1, "frame1-before-growth");
 
     // Row 1 ("Headphones") must show the selected-row elevated fill.
-    assert_eq!(fb1.pixel(Point::new(SAMPLE_X, row_top(1) + 2)), palette::SURFACE_ELEVATED);
+    assert_ne!(fb1.pixel(Point::new(SAMPLE_X, row_top(1) + 2)), theme::BACKGROUND);
     // Row 2 ("Other Device") must not.
-    assert_eq!(fb1.pixel(Point::new(SAMPLE_X, row_top(2) + 2)), palette::BACKGROUND);
+    assert_eq!(fb1.pixel(Point::new(SAMPLE_X, row_top(2) + 2)), theme::BACKGROUND);
 
     // Frame 2: the list "grows" -- two more devices arrive, one sorting
     // *before* "Headphones" and one landing directly after it, simulating
@@ -104,9 +104,9 @@ fn selection_highlight_stays_on_the_same_device_row_as_new_devices_are_inserted_
     dump_png(&fb2, "frame2-after-growth");
 
     // The highlight must now be on row 2 (Headphones' new position)...
-    assert_eq!(
+    assert_ne!(
         fb2.pixel(Point::new(SAMPLE_X, row_top(2) + 2)),
-        palette::SURFACE_ELEVATED,
+        theme::BACKGROUND,
         "the selection highlight must have followed Headphones to its new row"
     );
     // ...and row 1 (now "Earbuds", a device the user never selected) must
@@ -115,7 +115,7 @@ fn selection_highlight_stays_on_the_same_device_row_as_new_devices_are_inserted_
     // the wrong device).
     assert_eq!(
         fb2.pixel(Point::new(SAMPLE_X, row_top(1) + 2)),
-        palette::BACKGROUND,
+        theme::BACKGROUND,
         "row 1 (Earbuds, never selected by the user) must not show the highlight"
     );
 }

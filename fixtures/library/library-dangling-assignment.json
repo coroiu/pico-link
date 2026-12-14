@@ -8,6 +8,6 @@
     
   ],
   "devices": [
-    {"addr": "94:DB:56:54:7C:02", "preset_id": 42, "connected": false, "name": "Dangling"}
+    {"addr": "94:DB:56:54:7C:02", "preset_id": 42, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Dangling"}
   ]
 }

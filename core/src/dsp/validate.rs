@@ -97,7 +97,7 @@ pub fn validate_preset(preset: &Preset) -> Result<(), ValidateError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::preset::{Band, BandKind, CrossfeedLevel};
+    use super::super::preset::{Band, BandKind, CrossfeedLevel, MicBoost};
     use super::*;
     use alloc::vec;
 
@@ -112,45 +112,45 @@ mod tests {
 
     #[test]
     fn a_preset_within_every_limit_validates() {
-        let preset = Preset { name: "OK".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(3.0, 1000.0, 1.0)], preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "OK".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(3.0, 1000.0, 1.0)], preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert!(validate_preset(&preset).is_ok());
     }
 
     #[test]
     fn too_many_bands_is_rejected() {
         let bands = core::iter::repeat(band(0.0, 1000.0, 1.0)).take(MAX_BANDS + 1).collect();
-        let preset = Preset { name: "Big".into(), crossfeed: CrossfeedLevel::Off, bands, preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "Big".into(), crossfeed: CrossfeedLevel::Off, bands, preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert_eq!(validate_preset(&preset), Err(ValidateError::TooManyBands { band_count: MAX_BANDS + 1 }));
     }
 
     #[test]
     fn gain_over_30db_is_rejected_with_its_1_based_band_index() {
-        let preset = Preset { name: "Loud".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(3.0, 1000.0, 1.0), band(35.0, 500.0, 1.0)], preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "Loud".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(3.0, 1000.0, 1.0), band(35.0, 500.0, 1.0)], preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         let err = validate_preset(&preset).unwrap_err();
         assert!(matches!(err, ValidateError::GainOutOfRange { band_index: 2, .. }), "{err:?}");
     }
 
     #[test]
     fn freq_out_of_range_is_rejected() {
-        let preset = Preset { name: "Hi".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(1.0, 20_000.0, 1.0)], preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "Hi".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(1.0, 20_000.0, 1.0)], preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert!(matches!(validate_preset(&preset).unwrap_err(), ValidateError::FreqOutOfRange { band_index: 1, .. }));
     }
 
     #[test]
     fn q_out_of_range_is_rejected() {
-        let preset = Preset { name: "Sharp".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(1.0, 1000.0, 0.01)], preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "Sharp".into(), crossfeed: CrossfeedLevel::Off, bands: vec![band(1.0, 1000.0, 0.01)], preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert!(matches!(validate_preset(&preset).unwrap_err(), ValidateError::QOutOfRange { band_index: 1, .. }));
     }
 
     #[test]
     fn explicit_preamp_out_of_range_is_rejected() {
-        let preset = Preset { name: "Loud".into(), crossfeed: CrossfeedLevel::Off, bands: vec![], preamp: Preamp::Explicit(1000), eq_locked: false };
+        let preset = Preset { name: "Loud".into(), crossfeed: CrossfeedLevel::Off, bands: vec![], preamp: Preamp::Explicit(1000), eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert!(matches!(validate_preset(&preset).unwrap_err(), ValidateError::PreampOutOfRange { .. }));
     }
 
     #[test]
     fn auto_preamp_never_needs_range_checking() {
-        let preset = Preset { name: "Auto".into(), crossfeed: CrossfeedLevel::Off, bands: vec![], preamp: Preamp::Auto, eq_locked: false };
+        let preset = Preset { name: "Auto".into(), crossfeed: CrossfeedLevel::Off, bands: vec![], preamp: Preamp::Auto, eq_locked: false, mic_boost: MicBoost::Off, foreign: false };
         assert!(validate_preset(&preset).is_ok());
     }
 }

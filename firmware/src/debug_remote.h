@@ -131,6 +131,10 @@
 //                        macOS's own output-volume slider (design sec 6,
 //                        mechanism M2) and whether macOS then writes our FU
 //                        back in response.
+//   MIC BOOST <dB>   -- bead pico-link-1q4u.17 (custom board): forces the
+//   MIC BOOST AUTO      headset mic boost to 0..18 dB over whatever the
+//                        assigned preset says (0 = Off, bit-exact); AUTO
+//                        hands it back. Watch "voice: up peak=pre/post lim=".
 // An unrecognized or malformed line is logged and ignored -- never fatal,
 // never wedges the poll loop. See tools/usb-console/cdc_sender.py for the
 // host-side counterpart.
@@ -138,6 +142,7 @@
 #define PICO_LINK_DEBUG_REMOTE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "pico_link_ui.h"
 
@@ -158,5 +163,16 @@
 //
 // Call from main.c's superloop only.
 size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max);
+
+// Bead pico-link-8uzg: per-frame render damage ring for the "UI DUMP"
+// command. Main-loop context only. `tier` is pl_ui_idle_status() & 3.
+struct PlRenderOut;
+void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier);
+
+// "RBENCH <n>" (bead pico-link-737a; protocol in .planning/design/2026-12-10-compose-speed.md section 5) asks
+// for the next n loop iterations to repaint the whole frame. Returns true
+// (and counts one down) while any remain.
+bool pl_debug_rbench_take(void);
+bool pl_debug_rblog_enabled(void);
 
 #endif // PICO_LINK_DEBUG_REMOTE_H

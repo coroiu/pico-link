@@ -62,6 +62,11 @@ pub enum WizardPhase {
     /// messages/remedies to show, and whether a retry is offered at all
     /// (`reason.retryable()`).
     Failed { addr: [u8; 6], reason: ConnectFailureReason },
+    /// Phase 0 (bead `pico-link-vu67.3`): a keyless remembered device was
+    /// activated on Devices. Nothing is sent yet -- the headphones only
+    /// accept a pairing while in pairing mode, so the screen asks for that
+    /// first and A (`Verb::Pair`) then issues the ordinary connect.
+    RepairPrompt { addr: [u8; 6] },
 }
 
 /// Sentinel `started` value a widget-driven `WizardPhase` transition uses
@@ -139,6 +144,26 @@ pub struct DisplaySettingsState {
     pub(in crate::app) current: DisplaySettings,
     pub(in crate::app) apply_pending: bool,
     pub(in crate::app) save_pending: bool,
+    /// Bead `pico-link-sube.19`: the panel is RGB565 (no 18-bit path), where
+    /// the aurora bands badly. Aurora is then not offered and a stored Aurora
+    /// is shown and run as Dim; `current` is never rewritten, so a backup
+    /// restored onto a 666 board keeps Aurora. Set from the panel caps.
+    pub(in crate::app) aurora_blocked: bool,
+    /// The NOW PLAYING group (bead `pico-link-24wp.23`) rides this same
+    /// mailbox because it already reaches Home and the Settings screen;
+    /// it has its own save latch (its own flash record) and no apply latch
+    /// (`pl_ui_tick` re-reads it every frame).
+    pub(crate) np: crate::np_settings::NowPlayingSettings,
+    pub(in crate::app) np_save_pending: bool,
+    /// Global screen brightness (bead `pico-link-3eic`): its own flash record
+    /// and save latch, no apply latch (`pl_ui_tick` re-reads it every frame).
+    pub(crate) brightness: crate::power::ScreenBrightness,
+    pub(in crate::app) brightness_save_pending: bool,
+    /// Bead `pico-link-pq40`: RAM-only Debug toggles. Never saved, never on
+    /// the wire; reset on boot. `available` is set by C at init when the
+    /// firmware was built with the capability.
+    pub(crate) debug_buffered: bool,
+    pub(crate) debug_buffered_available: bool,
 }
 
 /// Bead pico-link-8pp1.4 (S3). The same `Rc<RefCell<_>>` mailbox shape as
@@ -173,4 +198,16 @@ pub struct CushionPolicyState {
 pub struct AbrFloorState {
     pub(in crate::app) current: AbrFloor,
     pub(in crate::app) save_pending: bool,
+}
+
+impl DisplaySettingsState {
+    /// `current` as the user sees and the saver runs it: Aurora reads as Dim
+    /// on a panel that cannot do it (storage untouched).
+    pub(in crate::app) fn shown(&self) -> DisplaySettings {
+        if self.aurora_blocked {
+            self.current.without_aurora()
+        } else {
+            self.current
+        }
+    }
 }

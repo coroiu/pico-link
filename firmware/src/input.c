@@ -3,8 +3,12 @@
 #include "hardware/gpio.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
+#include "usb_pump.h" // pl_log
 
-#define PL_INPUT_PIN_COUNT 9
+#if !PL_BOARD_HAS_DPAD
+#include "quadrature.h"
+#endif
+
 #define PL_INPUT_SAMPLE_INTERVAL_US 1000 // ~1ms, per the M1b design
 
 typedef struct {
@@ -27,7 +31,8 @@ typedef struct {
 // was re-derived independently from the MEASURED 0x60=identity result.
 // UNVERIFIED ON HARDWARE -- this needs a physical press to confirm; see
 // bead pico-link-d7k.
-static const pl_input_pin_t PINS[PL_INPUT_PIN_COUNT] = {
+static const pl_input_pin_t PINS[] = {
+#if PL_BOARD_HAS_DPAD
     {PL_INPUT_PIN_UP, PL_INTENT_TAG_UP},
     {PL_INPUT_PIN_DOWN, PL_INTENT_TAG_DOWN},
     {PL_INPUT_PIN_LEFT, PL_INTENT_TAG_LEFT},
@@ -35,11 +40,19 @@ static const pl_input_pin_t PINS[PL_INPUT_PIN_COUNT] = {
     // Center joystick press and button A both mean Select -- see
     // pico_link_core::NavIntent::Select's doc comment.
     {PL_INPUT_PIN_PRESS, PL_INTENT_TAG_SELECT},
+#else
+    // Custom board: the encoder push takes the joystick press's role
+    // (Select). Encoder rotation (GPIO22/23) is decoded separately by
+    // quadrature.c into knob intents (see sample_encoder below).
+    {PL_INPUT_PIN_ENC_SW, PL_INTENT_TAG_SELECT},
+#endif
     {PL_INPUT_PIN_A, PL_INTENT_TAG_SELECT},
     {PL_INPUT_PIN_B, PL_INTENT_TAG_BACK},
     {PL_INPUT_PIN_X, PL_INTENT_TAG_SHORTCUT_X},
     {PL_INPUT_PIN_Y, PL_INTENT_TAG_SHORTCUT_Y},
 };
+
+#define PL_INPUT_PIN_COUNT (sizeof(PINS) / sizeof(PINS[0]))
 
 // Per-pin 8-sample shift register: bit 0 (LSB) is the most recent raw
 // sample, 1 = released (line high, since these are active-low with a pull-
@@ -55,9 +68,9 @@ static const pl_input_pin_t PINS[PL_INPUT_PIN_COUNT] = {
 static uint8_t s_history[PL_INPUT_PIN_COUNT];
 // Whether each pin's last *debounced* (not raw) state was "pressed" --
 // this is what edge detection compares against, so a press event fires
-// exactly once per press, not once per still-bouncing sample. Same
-// IRQ-only ownership as s_history above.
-static bool s_debounced_pressed[PL_INPUT_PIN_COUNT];
+// exactly once per press, not once per still-bouncing sample. Written only
+// by the IRQ; pl_link_input_vertical_held reads it from the superloop.
+static volatile bool s_debounced_pressed[PL_INPUT_PIN_COUNT];
 
 static struct repeating_timer s_sample_timer;
 
@@ -88,6 +101,42 @@ static volatile uint8_t s_ring_tail; // consumer-owned (superloop)
 // not something silently swallowed.
 static volatile uint32_t s_ring_drop_count;
 
+// IRQ-context only (producer side of the ring).
+static void ring_push(PlIntentTag tag) {
+    uint8_t head = s_ring_head;
+    uint8_t next_head = (uint8_t)((head + 1) % PL_INPUT_RING_CAPACITY);
+    if (next_head == s_ring_tail) {
+        // Ring full: drop the newest and count it (see s_ring_drop_count).
+        s_ring_drop_count++;
+        return;
+    }
+    s_ring[head].tag = tag;
+    s_ring[head].jump_by = 0; // unused for every tag this module emits
+    s_ring_head = next_head;
+}
+
+#if !PL_BOARD_HAS_DPAD
+// Rotation direction: positive quadrature steps (A leading B in the table in
+// quadrature.c) are clockwise, verified on hardware; flip
+// PL_ENC_POSITIVE_IS_CW to swap. Core decides what a detent means (volume on
+// Home, Down/Up elsewhere).
+#ifndef PL_ENC_POSITIVE_IS_CW
+#define PL_ENC_POSITIVE_IS_CW 1
+#endif
+static pl_quad_t s_quad;
+
+// Sampled at the shared ~1ms rate; the accumulator in pl_quad_feed absorbs
+// contact bounce, so no separate debounce is applied to A/B.
+static void sample_encoder(void) {
+    uint8_t ab = (uint8_t)((gpio_get(PL_INPUT_PIN_ENC_A) ? 2 : 0) | (gpio_get(PL_INPUT_PIN_ENC_B) ? 1 : 0));
+    int d = pl_quad_feed(&s_quad, ab);
+    if (d != 0) {
+        bool cw = (d > 0) == (PL_ENC_POSITIVE_IS_CW != 0);
+        ring_push(cw ? PL_INTENT_TAG_KNOB_CW : PL_INTENT_TAG_KNOB_CCW);
+    }
+}
+#endif
+
 // Called from a hardware alarm IRQ every PL_INPUT_SAMPLE_INTERVAL_US
 // (pico-sdk's default alarm pool), decoupling debounce timing from the
 // superloop's frame rate -- see pico-link-5am. MUST NOT call into Rust:
@@ -112,23 +161,13 @@ static bool sample_and_debounce_callback(struct repeating_timer *t) {
         }
 
         if (now_pressed && !s_debounced_pressed[i]) {
-            uint8_t head = s_ring_head;
-            uint8_t next_head = (uint8_t)((head + 1) % PL_INPUT_RING_CAPACITY);
-            if (next_head == s_ring_tail) {
-                // Ring full -- the superloop hasn't drained in a while.
-                // Drop this intent rather than overwrite an undrained one
-                // (overwriting would corrupt the consumer's view instead of
-                // just losing one event) and count it so the drop is
-                // visible instead of silent.
-                s_ring_drop_count++;
-            } else {
-                s_ring[head].tag = PINS[i].tag;
-                s_ring[head].jump_by = 0; // unused for every tag this module emits
-                s_ring_head = next_head;
-            }
+            ring_push(PINS[i].tag);
         }
         s_debounced_pressed[i] = now_pressed;
     }
+#if !PL_BOARD_HAS_DPAD
+    sample_encoder();
+#endif
     return true; // keep repeating
 }
 
@@ -142,6 +181,16 @@ void pl_link_input_init(void) {
         s_history[i] = 0xFF; // start "confidently released"
         s_debounced_pressed[i] = false;
     }
+#if !PL_BOARD_HAS_DPAD
+    // External pull-ups on the custom board; the internal pull-up is harmless.
+    gpio_init(PL_INPUT_PIN_ENC_A);
+    gpio_set_dir(PL_INPUT_PIN_ENC_A, GPIO_IN);
+    gpio_pull_up(PL_INPUT_PIN_ENC_A);
+    gpio_init(PL_INPUT_PIN_ENC_B);
+    gpio_set_dir(PL_INPUT_PIN_ENC_B, GPIO_IN);
+    gpio_pull_up(PL_INPUT_PIN_ENC_B);
+    pl_quad_init(&s_quad, (uint8_t)((gpio_get(PL_INPUT_PIN_ENC_A) ? 2 : 0) | (gpio_get(PL_INPUT_PIN_ENC_B) ? 1 : 0)));
+#endif
     s_ring_head = 0;
     s_ring_tail = 0;
     s_ring_drop_count = 0;
@@ -151,6 +200,44 @@ void pl_link_input_init(void) {
     // finished -- keeps the sample rate exact regardless of how long the
     // callback itself takes (pico-sdk's add_repeating_timer_us convention).
     add_repeating_timer_us(-PL_INPUT_SAMPLE_INTERVAL_US, sample_and_debounce_callback, NULL, &s_sample_timer);
+}
+
+void pl_link_input_vertical_held(bool *up, bool *down) {
+    *up = false;
+    *down = false;
+    for (size_t i = 0; i < PL_INPUT_PIN_COUNT; i++) {
+        if (PINS[i].tag == PL_INTENT_TAG_UP) *up = s_debounced_pressed[i];
+        if (PINS[i].tag == PL_INTENT_TAG_DOWN) *down = s_debounced_pressed[i];
+    }
+}
+
+// Edge-triggered physical-input log (bead pico-link-tq04). Runs from the
+// superloop drain, never the 1ms timer ISR (pl_log takes a lock). One line
+// per non-empty drain with per-intent counts, so a fast encoder spin yields
+// one line per loop iteration rather than one per detent. Injected
+// debug-remote intents do not pass through here, only physical edges do.
+static void log_drained(const PlIntent *ev, size_t n) {
+    if (n == 0) {
+        return;
+    }
+    unsigned up = 0, down = 0, left = 0, right = 0, sel = 0, back = 0, x = 0, y = 0, cw = 0, ccw = 0, other = 0;
+    for (size_t i = 0; i < n; i++) {
+        switch (ev[i].tag) {
+        case PL_INTENT_TAG_UP: up++; break;
+        case PL_INTENT_TAG_DOWN: down++; break;
+        case PL_INTENT_TAG_LEFT: left++; break;
+        case PL_INTENT_TAG_RIGHT: right++; break;
+        case PL_INTENT_TAG_SELECT: sel++; break;
+        case PL_INTENT_TAG_BACK: back++; break;
+        case PL_INTENT_TAG_SHORTCUT_X: x++; break;
+        case PL_INTENT_TAG_SHORTCUT_Y: y++; break;
+        case PL_INTENT_TAG_KNOB_CW: cw++; break;
+        case PL_INTENT_TAG_KNOB_CCW: ccw++; break;
+        default: other++; break;
+        }
+    }
+    pl_log("INPUT n=%u up=%u down=%u left=%u right=%u select=%u back=%u x=%u y=%u cw=%u ccw=%u other=%u\n",
+           (unsigned)n, up, down, left, right, sel, back, x, y, cw, ccw, other);
 }
 
 // Drains debounced press-edge events already queued by the timer IRQ --
@@ -168,5 +255,6 @@ size_t pl_link_input_poll(PlIntent *out, size_t max) {
         s_ring_tail = (uint8_t)((tail + 1) % PL_INPUT_RING_CAPACITY);
         emitted++;
     }
+    log_drained(out, emitted);
     return emitted;
 }

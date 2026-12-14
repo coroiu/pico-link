@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES_ROOT = path.resolve(HERE, "../../../fixtures");
+export const FIXTURES_ROOT = path.resolve(HERE, "../../../fixtures");
 export const FIXTURES_DIR = path.join(FIXTURES_ROOT, "telemetry");
 export const LIBRARY_FIXTURES_DIR = path.join(FIXTURES_ROOT, "library");
 export const HOST_OP_FIXTURES_DIR = path.join(FIXTURES_ROOT, "host_op");

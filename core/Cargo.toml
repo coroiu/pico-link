@@ -24,7 +24,6 @@ embedded-graphics-framebuf = "0.5.0"
 # plain enum variants, see `input.rs`), so serde's `alloc` feature isn't
 # needed either -- add it if that ever changes.
 serde = { version = "1.0", default-features = false, features = ["derive"] }
-u8g2-fonts = { version = "0.5.2", features = ["embedded_graphics_textstyle"] }
 # `run::run` always logs persistently-failing `DisplaySurface::flush`
 # calls (rate-limited, see `run.rs`'s `FlushErrorTracker`) -- a permanent
 # robustness property, not a diagnostic opt-in like `frame-timing` below,
@@ -38,6 +37,9 @@ log = { version = "0.4", default-features = false }
 libm = { version = "0.2", default-features = false }
 
 [dev-dependencies]
+# Turns the frozen 666 reference compositor on for the integration tests
+# (`tests/compose_oracle.rs`); plain `cargo build` never sees it.
+pico-link-core = { path = ".", features = ["compose-oracle"] }
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 
 [features]
@@ -49,3 +51,38 @@ image = { version = "0.25.6", default-features = false, features = ["png"] }
 # points. Not meant to be a permanent feature -- revisit once the
 # refresh-rate investigation concludes.
 frame-timing = []
+
+# Debug-only per-sub-phase timers of an art-swap frame (bead pico-link-0f36).
+# Off: every `prof!` expands to nothing and the code is unchanged.
+art-profile = []
+
+# Debug-only in-situ PSRAM staging probe + experiment modes (bead pico-link-u4vc.2).
+# Off: every probe call site is compiled out; the code is unchanged.
+staging-probe = []
+
+# Debug-only DWT counters inside the production art-row prefetch (bead pico-link-u4vc.7).
+# Off: every call site is compiled out; the code is unchanged.
+stage-profile = []
+
+# The frozen pre-single-pass 666 compositor, kept as a test oracle (bead
+# pico-link-737a; design 2026-12-10-compose-speed.md 2.4). Never in firmware.
+compose-oracle = []
+
+# Places the 666 compositor kernels in SRAM (`.time_critical.*`) so core 1 can
+# run them without competing with core 0 for the flash XIP cache (bead
+# pico-link-naq0). Firmware only, with PL_CORE1_COMPOSE; off, the code is
+# byte-identical to before.
+sram-compose = ["compose-src"]
+
+# The slice-only compositor entry (`rows666_src`, `Compositor::compose_rows666_src`,
+# `App::compose_frame`) core 1 calls. Not compiled without it (tests excepted), so a
+# build without core-1 compose contains none of this code and its other
+# functions compile exactly as before it existed (pico-link-naq0).
+compose-src = []
+
+# The row-finality chase (bead pico-link-0t5h, design 2026-12-10-row-finality.md
+# and 2026-12-10-chase.md): the compose description in `FrameOpen` and the
+# navigator deciding what the compositor resolves before it renders. Not
+# compiled without it (tests excepted), so the firmware without PL_CHASE is
+# byte-identical to before.
+chase = ["compose-src"]

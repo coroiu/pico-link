@@ -90,6 +90,12 @@ pub trait DisplaySurface {
 /// pin-configuration layer underneath it.
 pub trait InputSource {
     fn poll(&mut self) -> Vec<NavIntent>;
+
+    /// Whether `Up` and `Down` are physically held, as of the last
+    /// [`InputSource::poll`]. Drives hold-to-repeat; the default never does.
+    fn vertical_held(&self) -> (bool, bool) {
+        (false, false)
+    }
 }
 
 /// A monotonic timestamp, expressed as microseconds since some

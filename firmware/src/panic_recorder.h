@@ -66,6 +66,14 @@ void pl_panic_record_watchdog_stale(uint32_t subsys, uint32_t stale_ms) __attrib
 // escalation applies, same as any other panic), never returns.
 void pl_panic_record_flash_lockout_end_timeout(void) __attribute__((noreturn));
 
+// --- Bluetooth media-path wedge (bead pico-link-pvsy) ---
+//
+// "PLBT". Called only from a2dp.c's wedge poll. Like the watchdog breadcrumb:
+// scratch[0..2] only, never scratch[3], never BOOTSEL. `msg` is the evidence
+// line, replayed at the next boot. Never returns.
+#define PL_PANIC_MAGIC_BT_WEDGE 0x504c4254u
+void pl_panic_record_bt_wedge(uint32_t blocked_ms, const char *msg, uintptr_t len) __attribute__((noreturn));
+
 #ifdef __cplusplus
 }
 #endif

@@ -30,8 +30,11 @@ use std::path::PathBuf;
 
 fn main() {
     let out_dir: PathBuf = env::args().nth(1).map_or_else(|| env::temp_dir().join("pico-link-home-screenshots"), PathBuf::from);
-    home_fixtures::generate(&out_dir);
-    for name in home_fixtures::FIXTURE_NAMES {
-        println!("wrote {}", out_dir.join(format!("{name}.png")).display());
+    for (w, h, sub) in home_fixtures::PANELS {
+        let dir = if sub.is_empty() { out_dir.clone() } else { out_dir.join(sub) };
+        home_fixtures::generate(&dir, w, h);
+        for name in home_fixtures::FIXTURE_NAMES {
+            println!("wrote {}", dir.join(format!("{name}.png")).display());
+        }
     }
 }

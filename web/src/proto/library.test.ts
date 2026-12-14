@@ -85,7 +85,7 @@ describe("encodeLibrarySnapshotForTest / decodeLibrarySnapshot round trip", () =
       maxEffects: 8,
       maxDevices: 8,
       effects: [{ id: 3, persistedSeq: 2, preset }],
-      devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 3, connected: true, name: "Pixel Buds" }],
+      devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 3, connected: true, name: "Pixel Buds", codecPin: 4, codecs: 0b11110 }],
     };
     const decoded = decodeLibrarySnapshot(encodeLibrarySnapshotForTest(snap));
     expect(decoded).toEqual(snap);

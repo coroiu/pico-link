@@ -1,5 +1,6 @@
 #include "debug_remote.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -28,9 +29,29 @@
 #include "dsp.h"
 #include "media_keys.h"
 #include "pl_prio.h"
+#include "board.h"
+#ifdef PL_CORE1_COMPOSE_SYNTH
+#include "st7789.h"
+#endif
+#if PL_BOARD_HAS_VOICE
+#include "hfp_loopback.h"
+#include "voice.h"
+#include "bt_transport.h"
+#endif
+#ifdef PL_PSRAM_TEST
+#include "psram_test.h"
+#endif
+#ifdef PL_STAGING_PROBE
+#include "stgprobe.h"
+#endif
+#include "stage_dma.h"
 #include "usb_audio.h"
 #include "usb_pump.h"
 #include "volume.h"
+#include "bt_transport_esp32.h"
+#include "hardware/adc.h"
+#include "hardware/clocks.h"
+#include "hardware/vreg.h"
 
 // Bead pico-link-ryw.11: the longest valid line used to be "NAV JUMP
 // -32768" (15 chars), so 32 was comfortable headroom. An "EQ <Equalizer
@@ -46,6 +67,27 @@
 // line and to how much a host script would plausibly queue between polls
 // at this loop's frame rate.
 #define PL_DEBUG_REMOTE_MAX_BYTES_PER_POLL 256
+
+// Bead pico-link-iu5o: clocks, VREG, die temperature and the baud arithmetic
+// for the sysclk experiment. Read-only; safe at any clock.
+static void log_sysinfo(void) {
+    adc_init();
+    adc_set_temp_sensor_enabled(true);
+    adc_select_input(ADC_TEMPERATURE_CHANNEL_NUM);
+    uint32_t raw = 0;
+    for (int i = 0; i < 16; i++) raw += adc_read();
+    raw /= 16;
+    adc_set_temp_sensor_enabled(false);
+    const float v = (float)raw * 3.3f / 4096.0f;
+    const float t = 27.0f - (v - 0.706f) / 0.001721f;
+    const uint32_t peri = clock_get_hz(clk_peri);
+    uint32_t div = (8u * peri) / (uint32_t)PL_ESP32_HCI_BAUD;
+    uint32_t ibrd = div >> 7, fbrd = ((div & 0x7fu) + 1u) / 2u;
+    const uint32_t uart_actual = (4u * peri) / (64u * ibrd + fbrd);
+    pl_log("sysinfo: sys=%lu peri=%lu usb=%lu vreg_enum=%u temp_raw=%lu temp_c_x10=%ld uart_hci_actual=%lu\r\n",
+           (unsigned long)clock_get_hz(clk_sys), (unsigned long)peri, (unsigned long)clock_get_hz(clk_usb),
+           (unsigned)vreg_get_voltage(), (unsigned long)raw, (long)(t * 10.0f), (unsigned long)uart_actual);
+}
 
 static char s_line[PL_DEBUG_REMOTE_LINE_MAX];
 static size_t s_line_len;
@@ -91,6 +133,11 @@ static bool parse_line(const char *line, PlIntent *out) {
     }
     if (strcmp(line, "NAV Y") == 0) {
         out->tag = PL_INTENT_TAG_SHORTCUT_Y;
+        out->jump_by = 0;
+        return true;
+    }
+    if (strcmp(line, "NAV CW") == 0 || strcmp(line, "NAV CCW") == 0) {
+        out->tag = line[5] == 'W' ? PL_INTENT_TAG_KNOB_CW : PL_INTENT_TAG_KNOB_CCW;
         out->jump_by = 0;
         return true;
     }
@@ -280,6 +327,57 @@ static void log_eq_status(struct PlUi *ui) {
     }
 }
 
+// Bead pico-link-8uzg: last UI_DUMP_N rendered frames (rect_count, rects[0],
+// idle tier), written by the main loop only, read by "UI DUMP" in the same
+// thread context -- no locking needed.
+#define UI_DUMP_N 8
+static struct {
+    uint32_t seq;
+    uint8_t rect_count;
+    uint8_t tier;
+    uint16_t x, y, w, h;
+} s_ui_ring[UI_DUMP_N];
+static uint32_t s_ui_ring_seq;
+
+static uint32_t s_rbench_remaining;
+
+static bool s_rblog;
+bool pl_debug_rblog_enabled(void) {
+    return s_rblog;
+}
+bool pl_debug_rbench_take(void) {
+    if (s_rbench_remaining == 0) {
+        return false;
+    }
+    s_rbench_remaining--;
+    return true;
+}
+
+void pl_debug_ui_record(const struct PlRenderOut *out, uint32_t tier) {
+    uint32_t i = s_ui_ring_seq % UI_DUMP_N;
+    s_ui_ring[i].seq = ++s_ui_ring_seq;
+    s_ui_ring[i].rect_count = (uint8_t)out->rect_count;
+    s_ui_ring[i].tier = (uint8_t)tier;
+    bool have = out->rect_count > 0 && out->rects != NULL;
+    s_ui_ring[i].x = have ? out->rects[0].x : 0;
+    s_ui_ring[i].y = have ? out->rects[0].y : 0;
+    s_ui_ring[i].w = have ? out->rects[0].w : 0;
+    s_ui_ring[i].h = have ? out->rects[0].h : 0;
+}
+
+static void log_ui_dump(struct PlUi *ui) {
+    static const char *const k_tier[] = {"Active", "Screensaver", "View", "Asleep"};
+    uint32_t st = pl_ui_idle_status(ui);
+    pl_log("ui: dump tier=%s lease=%u frames=%lu\r\n", k_tier[st & 3u], (unsigned)((st >> 2) & 1u), (unsigned long)s_ui_ring_seq);
+    uint32_t n = s_ui_ring_seq < UI_DUMP_N ? s_ui_ring_seq : UI_DUMP_N;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t idx = (s_ui_ring_seq - n + k) % UI_DUMP_N;
+        pl_log("ui: f%lu rc=%u r0=%u,%u,%u,%u t=%s\r\n", (unsigned long)s_ui_ring[idx].seq, (unsigned)s_ui_ring[idx].rect_count,
+               (unsigned)s_ui_ring[idx].x, (unsigned)s_ui_ring[idx].y, (unsigned)s_ui_ring[idx].w, (unsigned)s_ui_ring[idx].h,
+               k_tier[s_ui_ring[idx].tier & 3u]);
+    }
+}
+
 size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
     size_t emitted = 0;
 
@@ -354,6 +452,71 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: BOOTSEL -> reset_usb_boot(0, 0)\r\n");
                     reset_usb_boot(0, 0);
                     // unreachable -- reset_usb_boot() does not return.
+#ifdef PL_XFADE
+                } else if (strncmp(s_line, "XFADE ", 6) == 0) {
+                    // Bead pico-link-u4vc.9: cover transition state; 0|1 overrides it (A/B).
+                    const char *arg = s_line + 6;
+                    if (strcmp(arg, "1") == 0 || strcmp(arg, "0") == 0) {
+                        pl_ui_debug_set_xfade(ui, arg[0] == '1');
+                    }
+                    struct PlXfadeInfo xi = {0};
+                    pl_ui_xfade_info(ui, &xi);
+                    pl_log("debug-remote: XFADE on=%d phase=%u cur=%u reason=%u frames=%u elapsed=%lu\r\n",
+                           (int)pl_ui_debug_xfade(ui), (unsigned)xi.phase, (unsigned)xi.cur_slot,
+                           (unsigned)xi.last_reason, (unsigned)xi.frames, (unsigned long)xi.elapsed_us);
+                    (void)pl_stage_dma_command("?");
+#endif
+                } else if (strncmp(s_line, "STAGEDMA ", 9) == 0) {
+                    // Bead pico-link-u4vc.3: A/B switch + counters for the art-row prefetch.
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, pl_stage_dma_command(s_line + 9) ? "ok" : "unrecognized");
+#ifdef PL_STAGING_PROBE
+                } else if (strncmp(s_line, "STGPROBE ", 9) == 0) {
+                    // Bead pico-link-u4vc.2: the probe's own command (mode / ROT / OFF).
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, pl_stgprobe_command(s_line + 9) ? "ok" : "unrecognized");
+#endif
+#ifdef PL_PSRAM_TEST
+                } else if (strncmp(s_line, "PSRAM ", 6) == 0) {
+                    // Bead pico-link-24wp.9: staged only; runs from the
+                    // superloop (pl_psram_test_poll), not under the USB lock.
+                    pl_log("debug-remote: %s -> %s\r\n", s_line,
+                           pl_psram_test_request(s_line + 6) ? "staged" : "busy");
+#endif
+#if PL_BOARD_HAS_VOICE
+                } else if (strncmp(s_line, "SCO ", 4) == 0) {
+                    pl_log("debug-remote: %s -> %s\r\n", s_line,
+                           pl_hfp_loopback_command(s_line + 4) ? "staged" : "unrecognized");
+                } else if (strcmp(s_line, "SCOFORCERESET") == 0) {
+                    int fr = pl_bt_transport_debug_force_reset();
+                    pl_log("debug-remote: SCOFORCERESET -> %s\r\n",
+                           fr == 0 ? "done" : (fr == -1 ? "refused (SCO not off)" : "unsupported"));
+                } else if (strncmp(s_line, "VOICE ", 6) == 0) {
+                    const char *arg = s_line + 6;
+                    bool known = true;
+                    if (strcmp(arg, "ON") == 0) {
+                        pl_voice_start(true);
+                    } else if (strcmp(arg, "ON CVSD") == 0) {
+                        pl_voice_start(false);
+                    } else if (strcmp(arg, "OFF") == 0) {
+                        pl_voice_stop();
+                    } else {
+                        known = false;
+                    }
+                    pl_log("debug-remote: %s -> %s\r\n", s_line, known ? "staged" : "unrecognized");
+                } else if (strncmp(s_line, "MIC BOOST ", 10) == 0) {
+                    const char *arg = s_line + 10;
+                    char *end;
+                    long db = strtol(arg, &end, 10);
+                    if (strcmp(arg, "AUTO") == 0) {
+                        pl_voice_debug_force_mic_gain(0.0f);
+                        pl_log("debug-remote: MIC BOOST AUTO -> UI's value\r\n");
+                    } else if (end != arg && *end == '\0' && db >= 0 && db <= 18) {
+                        // 0 must be exactly 1.0f: the bit-exact path.
+                        pl_voice_debug_force_mic_gain(db == 0 ? 1.0f : powf(10.0f, (float)db / 20.0f));
+                        pl_log("debug-remote: MIC BOOST %ld -> forced\r\n", db);
+                    } else {
+                        pl_log("debug-remote: MIC BOOST requires 0..18 or AUTO\r\n");
+                    }
+#endif
                 } else if (parse_skip_ticks(s_line, &skip_ticks)) {
                     // Bead pico-link-fhf, test A: one-shot injection, not
                     // a NavIntent -- dispatched directly to a2dp.c's
@@ -399,6 +562,52 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // No address, same convention as DISCONNECT above.
                     pl_log("debug-remote: CANCELCONNECT -> dispatched\r\n");
                     pl_bt_debug_cancel_connect();
+                } else if (strcmp(s_line, "MIC STATUS") == 0 || strcmp(s_line, "MIC OFF") == 0 ||
+                           strncmp(s_line, "MIC TONE", 8) == 0) {
+                    // Bead pico-link-1q4u.5: "MIC TONE [hz]" proves the USB
+                    // mic end to end without any Bluetooth. The answer goes
+                    // through slot 4 so log congestion cannot drop it.
+                    if (strcmp(s_line, "MIC OFF") == 0) {
+                        pl_usb_mic_set_test_tone(0);
+                    } else if (strncmp(s_line, "MIC TONE", 8) == 0) {
+                        long hz = (s_line[8] == ' ') ? strtol(s_line + 9, NULL, 10) : 1000;
+                        if (hz < 100 || hz > 7000) {
+                            hz = 1000;
+                        }
+                        pl_usb_mic_set_test_tone((uint32_t)hz);
+                        pl_log("debug-remote: MIC TONE %ld -> on\r\n", hz);
+                    }
+                    PlUsbMicStats mic;
+                    pl_usb_mic_stats(&mic);
+                    pl_prio_publish(
+                        4,
+                        "mic open=%d mute=%d opens=%lu frames=%lu under=%lu trim=%lu drop=%lu "
+                        "S=%lu A=%lu U=%lu ur=%lu ux=%lu e5=%lu e50=%lu g50=%lu u1=%lu",
+                        (int)mic.open,
+                        (int)mic.muted, (unsigned long)mic.opens, (unsigned long)mic.frames,
+                        (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped,
+                        (unsigned long)mic.cum_sof, (unsigned long)mic.cum_miss_avail,
+                        (unsigned long)mic.cum_miss_unavail, (unsigned long)mic.unarmed_runs,
+                        (unsigned long)mic.unarmed_max, (unsigned long)mic.unarmed_at_le5,
+                        (unsigned long)mic.unarmed_at_le50, (unsigned long)mic.unarmed_at_gt50,
+                        (unsigned long)mic.unarmed_first
+                    );
+                    // Bead pico-link-1q4u.11: the delivery half, on its own
+                    // slot so neither line can push the other out. Read it as
+                    // sof_open - got = frames the host polled for and did not
+                    // get; miss_unavail is the half that is OUR fault.
+                    pl_prio_publish(
+                        5,
+                        "micd sof=%lu ma=%lu mu=%lu l1=%lu l2=%lu gx=%lu p17=%lu fs=%lu "
+                        "uf=%lu un=%lu ug=%lu il=%lu af=%lu",
+                        (unsigned long)mic.sof_open,
+                        (unsigned long)mic.sof_miss_avail, (unsigned long)mic.sof_miss_unavail,
+                        (unsigned long)mic.gap_late, (unsigned long)mic.gap_late2,
+                        (unsigned long)mic.gap_max_us, (unsigned long)mic.pkt17,
+                        (unsigned long)mic.fast_skips, (unsigned long)mic.unarmed_with_fs,
+                        (unsigned long)mic.unarmed_no_fs, (unsigned long)mic.unarmed_gap_us,
+                        (unsigned long)mic.isr_loads, (unsigned long)mic.arm_fail
+                    );
                 } else if (strcmp(s_line, "MEDIA PLAYPAUSE") == 0) {
                     // Bead pico-link-47z.2 (T2): exercises the USB HID half
                     // of media keys with NO Bluetooth/AVRCP involved -- see
@@ -529,6 +738,52 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     for (long i = 0; i < n; i++) {
                         pl_media_keys_push_tap(usage);
                     }
+                } else if (strncmp(s_line, "VOLEV ", 6) == 0) {
+                    // Bead pico-link-h8zz (T6 measurement): pushes one
+                    // Event::VolumeChanged{level, muted, source} straight onto
+                    // the UI ring -- the exact event the real sources emit --
+                    // without touching canonical volume state or the peers.
+                    // usage: VOLEV <level 0..127> <muted 0|1> <source 0|1|2>
+                    char *end = NULL;
+                    long lvl = strtol(s_line + 6, &end, 10);
+                    long mut = strtol(end, &end, 10);
+                    long src = strtol(end, &end, 10);
+                    if (lvl < 0 || lvl > 127 || src < 0 || src > 2) {
+                        pl_log("debug-remote: VOLEV usage: <0..127> <0|1> <0..2>\r\n");
+                    } else {
+                        pl_bt_push_volume_changed((uint8_t)lvl, mut != 0, (uint8_t)src);
+                        pl_log("debug-remote: VOLEV %ld %ld %ld\r\n", lvl, mut, src);
+                    }
+                } else if (strncmp(s_line, "SAVER ", 6) == 0) {
+                    // Bead pico-link-sube.9 (Aurora S5): pushes a
+                    // DisplaySettingsLoaded event onto the UI ring (live only,
+                    // NOT persisted) so the saver can be exercised without the
+                    // Settings pages. usage: SAVER <disconnected 1..3> <timeout_s>
+                    // <bright 0|10..100> <connected 1..3> [speed 0..3, default 0 =
+                    // Normal; 1 Slow, 2 Fast, 3 Faster]
+                    char *end = NULL;
+                    long mode = strtol(s_line + 6, &end, 10);
+                    long secs = strtol(end, &end, 10);
+                    long bright = strtol(end, &end, 10);
+                    long connected = strtol(end, &end, 10);
+                    long speed = strtol(end, &end, 10); // absent -> 0 (Normal)
+                    if (mode < 1 || mode > 3 || secs < 0 || secs > 65535 || bright < 0 || bright > 100 || connected < 1 || connected > 3 ||
+                        speed < 0 || speed > 3) {
+                        pl_log("debug-remote: SAVER usage: <disconnected 1..3> <timeout_s> <bright 0|10..100> <connected 1..3> [speed 0..3]\r\n");
+                    } else {
+                        struct PlEvent event = {
+                            .version = PL_EVENT_ABI_VERSION,
+                            .tag = PL_EVENT_TAG_DISPLAY_SETTINGS_LOADED,
+                            .payload = {.display_settings =
+                                            {.mode = (uint8_t)mode,
+                                             .timeout_s = (uint16_t)secs,
+                                             .saver_bright = (uint8_t)bright,
+                                             .saver_connected = (uint8_t)connected,
+                                             .saver_speed = (uint8_t)speed}},
+                        };
+                        pl_ui_push_event(ui, event);
+                        pl_log("debug-remote: SAVER %ld %ld %ld %ld %ld\r\n", mode, secs, bright, connected, speed);
+                    }
                 } else if (strcmp(s_line, "TRIM POLICY GET") == 0) {
                     // Bead pico-link-8pp1.1, design sec 5: the round needs
                     // to confirm which policy is live before/after a
@@ -643,6 +898,31 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     }
                 } else if (strcmp(s_line, "EQ OFF") == 0) {
                     log_eq_result("EQ OFF", pl_ui_debug_eq_command(ui, "OFF", 3));
+#ifdef PL_CORE1_COMPOSE_SYNTH
+                } else if (strncmp(s_line, "C1SYN ", 6) == 0) {
+                    // "C1SYN <block_us> <period_us>": synthetic encoder stand-in on
+                    // core 1 (bead pico-link-naq0). "C1SYN 0 0" turns it off.
+                    char *end = NULL;
+                    const unsigned long b = strtoul(s_line + 6, &end, 10);
+                    const unsigned long p = strtoul(end, NULL, 10);
+                    st7789_c1_synth_set((uint32_t)b, (uint32_t)p);
+                    pl_log("debug-remote: C1SYN block=%lu period=%lu\r\n", b, p);
+                } else if (strncmp(s_line, "C1STALL ", 8) == 0) {
+                    const unsigned long ms = strtoul(s_line + 8, NULL, 10);
+                    st7789_c1_debug_stall((uint32_t)ms);
+                    pl_log("debug-remote: C1STALL %lu ms armed\r\n", ms);
+#endif
+                } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
+                    s_rblog = strtol(s_line + 6, NULL, 10) != 0;
+                    pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
+                } else if (strcmp(s_line, "SYSINFO") == 0) {
+                    log_sysinfo();
+                } else if (strncmp(s_line, "RBENCH ", 7) == 0) {
+                    long n = strtol(s_line + 7, NULL, 10);
+                    s_rbench_remaining = (n > 0 && n <= 1000) ? (uint32_t)n : 0;
+                    pl_log("debug-remote: RBENCH %lu\r\n", (unsigned long)s_rbench_remaining);
+                } else if (strcmp(s_line, "UI DUMP") == 0) {
+                    log_ui_dump(ui);
                 } else if (strcmp(s_line, "EQ STATUS") == 0) {
                     log_eq_status(ui);
                 } else if (strncmp(s_line, "EQ ", 3) == 0) {

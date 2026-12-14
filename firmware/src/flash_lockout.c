@@ -101,6 +101,7 @@
 #include "pico/platform.h"
 
 #include "panic_recorder.h"
+#include "stage_dma.h"
 
 // Per-phase timeout for the real lockout handshake. Corrected 2026-09-03
 // (Ada's ruling, ADR sec 7.1): the original 5s figure could never be
@@ -116,6 +117,7 @@
 static uint32_t s_saved_irq;
 static uint32_t s_timeout_count;
 static uint32_t s_active_count;
+static uint32_t s_write_count;
 
 static bool pl_flash_helper_core_init_deinit(bool init) {
     if (get_core_num() == 1) {
@@ -140,6 +142,10 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
     (void)timeout_ms;  // this module owns its own timeout, see above.
     hard_assert(get_core_num() == 0);
 
+    // Bead pico-link-u4vc.3: no PSRAM-reading prefetch DMA may be in flight while XIP/QMI
+    // is taken over for the write; also drops core's prefetched row.
+    pl_stage_dma_quiesce_and_invalidate();
+
     // Runtime, not compile-time: true only once G3 has launched core1 AND
     // core1 has run pl_flash_lockout_core1_init(). False for every build
     // and every boot until then -- including this one.
@@ -158,6 +164,7 @@ static int pl_flash_helper_enter_safe_zone(uint32_t timeout_ms) {
         }
     }
     s_saved_irq = save_and_disable_interrupts();
+    s_write_count++;
     return PICO_OK;
 }
 
@@ -204,6 +211,10 @@ void pl_flash_lockout_core1_init(void) {
 
 uint32_t pl_flash_lockout_timeout_count(void) {
     return s_timeout_count;
+}
+
+uint32_t pl_flash_lockout_write_count(void) {
+    return s_write_count;
 }
 
 uint32_t pl_flash_lockout_active_count(void) {

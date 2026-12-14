@@ -10,15 +10,14 @@
 //!   shape; already formalized upstream in
 //!   `.planning/decisions/2026-01-21-focus-management-system.md`)
 //!
-//! `Widget::render` takes a concrete `&mut FrameBuffer565` rather than a
-//! generic `&mut impl DrawTarget`. This is deliberate, not a simplification
-//! we'd like to undo later: `embedded_graphics::draw_target::DrawTarget`
-//! has generic methods (`fill_contiguous`, `draw_iter`, ...), so it is not
-//! object-safe, and `Box<dyn Widget>` (needed for a heterogeneous screen
-//! stack) requires every trait method to be dyn-compatible. A widget that
-//! wants real clipping still gets it — it calls
-//! `target.clipped(&some_sub_area)` *inside* its own `render`, using the
-//! `area` it was handed, per `DrawTargetExt::clipped()`.
+//! `Widget::render` takes a concrete `&mut Canvas` rather than a generic
+//! `&mut impl DrawTarget`. This is deliberate:
+//! `embedded_graphics::draw_target::DrawTarget` has generic methods
+//! (`fill_contiguous`, `draw_iter`, ...), so it is not object-safe, and
+//! `Box<dyn Widget>` (needed for a heterogeneous screen stack) requires every
+//! trait method to be dyn-compatible. A widget that wants real clipping calls
+//! [`Canvas::with_clip`] *inside* its own `render`, using the `area` it was
+//! handed.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -31,10 +30,12 @@ use crate::input::NavIntent;
 use crate::panel::Button;
 use crate::platform::OutputRequest;
 
+use crate::platform::Instant;
+
+use super::canvas::Canvas;
 use super::ctx::RenderCtx;
-use super::framebuffer::FrameBuffer565;
 use super::list::ListItemKey;
-use super::paint_key::PaintKey;
+use super::paint_key::{PaintKey, PaintPlan};
 use super::rail::ButtonLabel;
 use super::screen::Screen;
 
@@ -86,17 +87,17 @@ pub enum Action {
 
 /// A status-dot color a [`ChromeContribution`] can ask the chrome to paint
 /// in the title bar — semantic (what the status *means*), not a raw
-/// `Rgb565`, so the mapping to an actual palette color lives in one place
+/// `Rgb565`, so the mapping to an actual colour lives in one place
 /// ([`super::screen::Screen::render`]) instead of every widget picking its
 /// own shade of green/red.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeStatus {
     /// Everything's fine (e.g. a store-backed widget's last background
     /// operation succeeded) — rendered in
-    /// [`super::theme::palette::STATUS_SUCCESS`].
+    /// [`super::theme::Tone::Ok`].
     Success,
     /// Something's wrong (e.g. the last sync failed) — rendered in
-    /// [`super::theme::palette::STATUS_ERROR`].
+    /// [`super::theme::Tone::Err`].
     Error,
     /// Neither good nor bad news yet (e.g. no sync has run, or it
     /// succeeded with no data) — rendered in a muted neutral color,
@@ -119,13 +120,13 @@ pub enum ChromeStatus {
 /// glyph, the chrome should receive the resolved answer, not both inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkGlyph {
-    /// Rendered in [`super::theme::palette::TEXT_SECONDARY`].
+    /// A dim rune.
     Idle,
-    /// Rendered in [`super::theme::palette::STATUS_WARNING`] -- either the
+    /// A warning-coloured rune: either the
     /// link is mid-connect, or a GAP inquiry is currently running
     /// (regardless of link state).
     Busy,
-    /// Rendered in [`super::theme::palette::BRAND_BRIGHT`] -- the A2DP
+    /// An accent rune: the A2DP
     /// link is up, whether or not a scan happens to be running
     /// concurrently (design section 1.1: a scan must never demote this).
     Live,
@@ -136,12 +137,49 @@ pub enum LinkGlyph {
 /// AVRCP level, per design section 3). `muted` is carried separately from
 /// `percent` rather than folded into it (e.g. as a sentinel) because it
 /// changes the rendered *colour*, not just the text -- see
-/// `super::screen::title_paint_key`'s doc comment for why a paint key must
+/// `super::status_bar::status_bar_key`'s doc comment for why a paint key must
 /// fold it independently too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeChrome {
     pub percent: u8,
     pub muted: bool,
+}
+
+/// Colour tier of the title-bar battery gauge (design
+/// `.planning/design/2026-12-07-headphone-battery-ux.md` section 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryTier {
+    /// 21..=100: grey.
+    Normal,
+    /// 11..=20: amber.
+    Low,
+    /// 0..=10: red.
+    Critical,
+}
+
+/// The title-bar battery gauge, already reduced to what is DRAWN: a fill
+/// width (0..=10 px) and a colour tier -- never the raw percent, so 83 -> 81
+/// is the same key and costs no repaint (damage keys fold only what is
+/// drawn).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatteryChrome {
+    pub fill_px: u8,
+    pub tier: BatteryTier,
+}
+
+impl BatteryChrome {
+    /// Reduces a 0..=100 percent (clamped) to the drawn form: fill is
+    /// `ceil(pct/10)`, so 1..=10% shows 1 px and only 0% is empty.
+    #[must_use]
+    pub fn from_percent(percent: u8) -> Self {
+        let percent = percent.min(100);
+        let tier = match percent {
+            0..=10 => BatteryTier::Critical,
+            11..=20 => BatteryTier::Low,
+            _ => BatteryTier::Normal,
+        };
+        Self { fill_px: percent.div_ceil(10), tier }
+    }
 }
 
 /// What a focused widget wants the chrome (title bar + button rail) to
@@ -179,11 +217,18 @@ pub struct ChromeContribution {
     /// derive from `percent`/`muted` (see `Screen::render`), not this
     /// widget's, matching the `status`/`link` fields' own division below.
     pub volume: Option<VolumeChrome>,
+    /// The headphone battery gauge (bead `pico-link-6cd0.5`), drawn
+    /// inboard (left) of the volume with a 10 px gap. `None` draws nothing
+    /// and reserves no width.
+    pub battery: Option<BatteryChrome>,
     /// Overrides the screen's static B-button rail label, if set. **B's
     /// text is always the constant "back"** — only `Navigator` (via
     /// `Screen::render`'s `can_go_back` parameter) decides B's
     /// *liveness*; nothing here or on `Screen` should author B's text.
     pub b: Option<ButtonLabel>,
+    /// A more exact word for "back" where B also does something on the way
+    /// out. Changes the text only, never whether B is live.
+    pub back_verb: Option<&'static str>,
     /// Overrides the screen's static X-button rail label, if set.
     pub x: Option<ButtonLabel>,
     /// Overrides the screen's static Y-button rail label, if set.
@@ -248,7 +293,7 @@ impl ChromeContribution {
 /// The fixed vocabulary for the A button's rail word — see
 /// `.planning/design/2026-09-02-a-button-label-rule.md` §4. Every word is
 /// <= 6 chars, the measured budget for a 34px rail slot in
-/// `font::hint()`. Returned by [`Widget::activation`], which is also what
+/// the rail's `Rail` face. Returned by [`Widget::activation`], which is also what
 /// gates whether A does anything at all — see that method's doc comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
@@ -260,6 +305,14 @@ pub enum Verb {
     Pair,
     /// (Re)starts discovery. Used where the screen has no focused row.
     Scan,
+    /// Enters edit mode on a value row (knob-only devices).
+    Edit,
+    /// Leaves edit mode.
+    Done,
+    /// Confirms removing a remembered device (a [`super::ConfirmView`]).
+    Forget,
+    /// Confirms deleting an effect (a [`super::ConfirmView`]).
+    Delete,
     /// The one sanctioned escape hatch, with exactly one use today: Home's
     /// status face shows `devs` (design section 4's rail table, inside
     /// the already-declared Home exception — this adds zero new Home
@@ -280,6 +333,10 @@ impl Verb {
             Verb::Select => "select",
             Verb::Pair => "pair",
             Verb::Scan => "scan",
+            Verb::Edit => "edit",
+            Verb::Done => "done",
+            Verb::Forget => "forget",
+            Verb::Delete => "delete",
             Verb::Exception(word) => word,
         }
     }
@@ -289,6 +346,10 @@ const _: () = assert!(Verb::Open.as_str().len() <= 6);
 const _: () = assert!(Verb::Select.as_str().len() <= 6);
 const _: () = assert!(Verb::Pair.as_str().len() <= 6);
 const _: () = assert!(Verb::Scan.as_str().len() <= 6);
+const _: () = assert!(Verb::Edit.as_str().len() <= 6);
+const _: () = assert!(Verb::Done.as_str().len() <= 6);
+const _: () = assert!(Verb::Forget.as_str().len() <= 6);
+const _: () = assert!(Verb::Delete.as_str().len() <= 6);
 
 /// A retained-mode UI element. Implementors own their own state (selection
 /// index, scroll offset, ...) and are told their assigned screen-space
@@ -304,15 +365,15 @@ pub trait Widget {
 
     /// Draws into `target`, constrained to `area`. Implementations that
     /// need to guard against overdraw (text overflow, an oversized row)
-    /// should call `target.clipped(&area)` (or a sub-rectangle of it) and
-    /// draw into that, per `DrawTargetExt::clipped()` — this is the *real*
+    /// should draw inside [`Canvas::with_clip`] over `area` (or a
+    /// sub-rectangle of it) — this is the *real*
     /// clipping mechanism the old character-skip marquee code is retired
     /// in favor of.
     ///
     /// # Errors
     ///
     /// Returns `Infallible`'s uninhabited variant in practice: the core's
-    /// `DrawTarget` (`FrameBuffer565`) can never fail to draw. The `Result`
+    /// `DrawTarget` ([`Canvas`]) can never fail to draw. The `Result`
     /// return exists only to match `Drawable`/`DrawTarget`'s signature so
     /// widget impls can use `?` freely when calling into embedded-graphics
     /// primitives.
@@ -320,7 +381,7 @@ pub trait Widget {
         &self,
         area: Rectangle,
         ctx: &RenderCtx,
-        target: &mut FrameBuffer565,
+        target: &mut Canvas<'_>,
     ) -> Result<(), Infallible>;
 
     /// A cheap, total summary of everything that affects this widget's
@@ -328,85 +389,42 @@ pub trait Widget {
     /// contract, the SKIP-not-CLIP framing, and the time trap that must be
     /// respected by any override.
     ///
-    /// Defaults to [`PaintKey::ALWAYS`], which compares unequal to
-    /// everything (including another `ALWAYS`): this is the entire
-    /// migration strategy for the damage-rect render pass (bead
-    /// `pico-link-7h5`) -- every widget is repainted every frame, exactly
-    /// as today, until it opts in to a real key one widget at a time (bead
-    /// `pico-link-7h5.5`). **There is no caller of this method yet**; this
-    /// bead (`pico-link-7h5.3`) only adds the vocabulary.
+    /// The key of the default [`Self::paint_plan`]. Defaults to
+    /// [`PaintKey::ALWAYS`], which compares unequal to everything (including
+    /// another `ALWAYS`): the widget is repainted every frame.
     ///
     /// **Mechanical review rule** (see [`PaintKey`]'s doc comment): every
     /// widget that overrides [`Self::redraw_after`] must fold time into
-    /// its `paint_key`, and no widget that does not override
-    /// `redraw_after` should fold time into its `paint_key`.
+    /// its key, and no widget that does not override `redraw_after` should
+    /// fold time into it.
     fn paint_key(&self, _ctx: &RenderCtx) -> PaintKey {
         PaintKey::ALWAYS
     }
 
-    /// For a widget whose `paint_key` has changed, which sub-rectangle of
-    /// its own `_area` actually needs repainting -- `None` (the default)
-    /// means "all of it". Composite widgets that internally cover only
-    /// part of their area on a given change (e.g. only the OUT meter's
-    /// two columns, not its whole hero region) can narrow this to shrink
-    /// the frame damage rect their change contributes (design section 4).
+    /// What this widget will paint into `area` this frame, as keyed
+    /// regions -- see [`PaintPlan`] for the covering rule. `Screen` diffs it
+    /// against the plan of the last painted frame (never the widget itself,
+    /// which may have been rebuilt since) and repaints the rows of the
+    /// regions that changed.
     ///
-    /// `Screen` only trusts this method's `Some(r)` once it has ALSO
-    /// established, via [`Self::damage_region_key`] compared against its
-    /// own cache, that nothing outside `r` could have changed this frame
-    /// -- see that method's doc comment for why that comparison cannot
-    /// live here, in the widget itself. When `Screen` has not established
-    /// that (the common case for a widget that hasn't opted in via
-    /// `damage_region_key`), it damages this widget's whole `area`
-    /// regardless of what this method returns -- so implementations that
-    /// only narrow via `damage_hint` without also overriding
-    /// `damage_region_key` are dead code, not a partial win.
+    /// Defaults to one region keyed by [`Self::paint_key`]. Override it to
+    /// narrow the damage; [`Self::paint_key`] is then unused.
     ///
-    /// A widget that returns `Some(r)` here still must itself consult
-    /// `ctx.needs(..)` inside its own `render` if it wants to actually
-    /// *skip* rasterising the untouched part; returning `Some(r)` only
-    /// narrows what the *caller* considers damaged, it does not, by
-    /// itself, skip anything -- see [`RenderCtx::needs`] and the
-    /// module-level SKIP-not-CLIP note on [`PaintKey`].
-    fn damage_hint(&self, _area: Rectangle, _ctx: &RenderCtx) -> Option<Rectangle> {
-        None
+    /// `render` is called with the canvas clipped to the damaged rows, which
+    /// span the full panel width: everything this widget draws in those rows
+    /// must be drawn again, changed or not. Use [`Canvas::needs`] to skip.
+    ///
+    /// **A widget that wraps other widgets must forward this** (a switch
+    /// folds which child shows into [`PaintPlan::with_identity`]; a stack
+    /// uses [`PaintPlan::append`]).
+    fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
+        PaintPlan::whole(area, self.paint_key(ctx))
     }
 
-    /// A cheap, total summary of everything OUTSIDE the sub-rectangle
-    /// [`Self::damage_hint`] would report, for widgets that narrow their
-    /// own damage to less than their full area (bead `pico-link-7h5.9`).
-    ///
-    /// **This must be compared across frames by the CALLER (`Screen`,
-    /// via its own [`PaintKey`]-caching mechanism -- the same one that
-    /// already tracks [`Self::paint_key`]), never by the widget itself.**
-    /// As of the live-widgets refactor (bead `pico-link-bgnd`) an
-    /// interactive widget on a long-lived screen (`FieldList`,
-    /// `VerticalList`, and the app-level views wrapping them) *is* the same
-    /// instance across frames, updated in place via `set_rows`/`set_items`
-    /// rather than reconstructed -- but a leaf display widget projected
-    /// fresh from live state each `Widget::sync` call (the motivating case,
-    /// `HeroStatusView`) can still be a brand-new instance every sync. A
-    /// widget-local `Cell` attempting to remember "my own key last frame"
-    /// would, for that leaf case, compare a freshly-constructed instance's
-    /// key against itself the very first time it is asked -- structurally
-    /// always "unchanged", regardless of what actually differs from the
-    /// *previous* instance's last-painted state. `Screen`'s [`PaintSlot`]
-    /// cache is the only thing that's guaranteed to genuinely span frames
-    /// for every widget shape here, exactly the reasoning that already gave
-    /// `paint_key` its own external cache rather than a widget-local one --
-    /// see `pico-link-7h5.9`'s postmortem for the concrete bug this
-    /// prevents (a stale device name/codec word after `damage_hint`
-    /// wrongly narrowed a real body change down to a sub-region).
-    ///
-    /// Defaults to [`PaintKey::ALWAYS`] (never equal to a previous frame's
-    /// value, including another `ALWAYS`) -- the same "opt in one widget
-    /// at a time" migration guarantee `paint_key`'s own default gives:
-    /// until a widget overrides this, `Screen` always treats its
-    /// `damage_hint` as untrustworthy and damages its whole `area`
-    /// instead, exactly today's behaviour.
-    fn damage_region_key(&self, _ctx: &RenderCtx) -> PaintKey {
-        PaintKey::ALWAYS
-    }
+    /// The display has just been woken by input, at `now`. For widgets whose
+    /// input handling depends on how long they have been looked at. A wrapper
+    /// must forward it.
+    fn on_wake(&mut self, _now: Instant) {}
 
     /// Whether this widget can receive focus. Defaults to `false` (e.g.
     /// static labels, dividers).

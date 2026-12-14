@@ -1,0 +1,19 @@
+# cargo-about allow-list for the release tarball's THIRD_PARTY_LICENSES.
+# Generation FAILS if a dependency is under a licence not listed here (copyleft
+# and unknown licences in particular): extending this list is a reviewed change.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+ignore-dev-dependencies = true
+ignore-build-dependencies = false
+# The helper itself is PolyForm Noncommercial; it ships as LICENSE.md.
+private = { ignore = true }

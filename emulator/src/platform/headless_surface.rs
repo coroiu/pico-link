@@ -1,5 +1,5 @@
 //! `HeadlessSurface`: a `DisplaySurface` with no window. It keeps the most
-//! recently flushed framebuffer in RAM (as a flat `Vec<Rgb565>`, not a
+//! recently flushed framebuffer in RAM (as flat RGB888, not a
 //! `FrameBuffer565` clone — see the note below) and exposes PNG encoding
 //! on demand, so an agent driving the emulator headlessly can request a
 //! screenshot without a display server.
@@ -25,7 +25,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
 use pico_link_core::platform::{DisplayPower, DisplaySurface, FrameBuffer565};
-use embedded_graphics::pixelcolor::{IntoStorage, Rgb565};
+use embedded_graphics::pixelcolor::IntoStorage;
 use embedded_graphics::Pixel;
 
 /// Expands one packed Rgb565 raw value (`RRRRRGGGGGGBBBBB`, as produced by
@@ -55,9 +55,8 @@ pub(crate) fn rgb565_raw_to_rgb888(raw: u16) -> [u8; 3] {
 struct CapturedFrame {
     width: u32,
     height: u32,
-    /// Row-major, per `FrameBuffer565::pixels()`'s documented iteration
-    /// order.
-    pixels: Vec<Rgb565>,
+    /// Row-major RGB888.
+    pixels: Vec<[u8; 3]>,
 }
 
 pub struct HeadlessSurface {
@@ -89,6 +88,18 @@ impl HeadlessSurface {
         self.power
     }
 
+    /// Captures an already composed RGB888 frame (3 bytes per pixel,
+    /// row-major), the 18-bit counterpart of `flush`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `pixels` is not exactly `width * height` pixels.
+    pub fn present_rgb888(&mut self, width: u32, height: u32, pixels: &[u8]) {
+        assert_eq!(pixels.len(), width as usize * height as usize * 3);
+        let pixels = pixels.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        self.last_frame = Some(CapturedFrame { width, height, pixels });
+    }
+
     /// Encodes the most recently flushed framebuffer as a PNG, returning
     /// `None` if `flush` has never been called. `On` renders the real
     /// frame; `Off` returns an all-black image of the correct dimensions
@@ -112,20 +123,19 @@ impl HeadlessSurface {
 
         match self.power {
             DisplayPower::On => {
-                for (index, color) in frame.pixels.iter().enumerate() {
+                for (index, &rgb) in frame.pixels.iter().enumerate() {
                     let index = index as u32;
                     let x = index % frame.width;
                     let y = index / frame.width;
-                    image.put_pixel(x, y, image::Rgb(rgb565_raw_to_rgb888(color.into_storage())));
+                    image.put_pixel(x, y, image::Rgb(rgb));
                 }
             }
             DisplayPower::Dim => {
                 let f = crate::platform::dim_factor();
-                for (index, color) in frame.pixels.iter().enumerate() {
+                for (index, &[r, g, b]) in frame.pixels.iter().enumerate() {
                     let index = index as u32;
                     let x = index % frame.width;
                     let y = index / frame.width;
-                    let [r, g, b] = rgb565_raw_to_rgb888(color.into_storage());
                     image.put_pixel(
                         x,
                         y,
@@ -174,7 +184,7 @@ impl DisplaySurface for HeadlessSurface {
     fn flush(&mut self, framebuffer: &FrameBuffer565) -> Result<(), Self::Error> {
         let width = framebuffer.width();
         let height = framebuffer.height();
-        let pixels: Vec<Rgb565> = framebuffer.pixels().map(|Pixel(_, color)| color).collect();
+        let pixels = framebuffer.pixels().map(|Pixel(_, color)| rgb565_raw_to_rgb888(color.into_storage())).collect();
         self.last_frame = Some(CapturedFrame { width, height, pixels });
         Ok(())
     }
@@ -232,6 +242,7 @@ impl DisplaySurface for SharedHeadlessSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::pixelcolor::WebColors;
     use embedded_graphics::prelude::{Point, RgbColor, Size};
     use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};

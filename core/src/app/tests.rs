@@ -66,10 +66,12 @@ fn handle_input_with_no_intents_does_not_mark_dirty() {
 
 #[test]
 fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffer() {
-    use crate::render::theme::palette;
+    use crate::render::theme;
     use embedded_graphics::prelude::Point;
 
     let mut app = App::new(240, 240);
+    // Samples the ground as one colour.
+    app.set_field_ground(false);
     // Home's status face has no focusable list of its own (Up/Down
     // is unbound there in Tier 1 -- see `render::home`'s module doc),
     // so this proof needs the Devices screen's list underneath it.
@@ -79,17 +81,15 @@ fn handle_input_marks_dirty_and_moving_selection_changes_the_rendered_framebuffe
     app.handle_event(upsert([1, 2, 3, 4, 5, 6], "Test Headphones", 1));
     open_devices(&mut app);
 
-    // x=200: past the chip/accent area and these short labels' text,
-    // so it samples the row's plain elevated fill rather than a glyph
-    // pixel, and still inside the 240px-wide (Epic B2) panel.
-    let frame_0 = app.render().pixel(Point::new(200, 18));
-    assert_eq!(frame_0, palette::SURFACE_ELEVATED, "row 0 should start selected");
+    // Inside row 0's selection lift, clear of its text and chevron.
+    let frame_0 = app.render().pixel(Point::new(195, 32));
+    assert_ne!(frame_0, theme::BACKGROUND, "row 0 should start selected");
 
     app.handle_input(vec![NavIntent::Down]);
     assert!(app.dirty(), "moving selection should mark the app dirty");
 
-    let frame_1_row_0 = app.render().pixel(Point::new(200, 18));
-    assert_ne!(frame_1_row_0, palette::SURFACE_ELEVATED, "row 0 should no longer be selected");
+    let frame_1_row_0 = app.render().pixel(Point::new(195, 32));
+    assert_eq!(frame_1_row_0, theme::BACKGROUND, "row 0 should no longer be selected");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_paired_device_upserted_mid_navigation_does_not_reset_the_devices_screens_se
     let mut app = App::new(240, 240);
     // MRU-descending: B (seq 2) sorts above A (seq 1).
     // Upserted BEFORE opening Devices so the screen's very first build
-    // already reflects them -- Home's Bluetooth row always opens
+    // already reflects them -- Home's Headphones row always opens
     // Devices with `(prev_key: None, prev_index: 0)`, so starting
     // selection is row 0 of whatever the model holds at that moment.
     app.handle_event(upsert([1, 1, 1, 1, 1, 1], "Device A", 1));
@@ -219,7 +219,7 @@ fn failed_switch_keeps_established_link() {
     let seq_for_test_7 = app.seed_connect_attempt_for_test(addr_a);
     app.handle_event(Event::ConnectSucceeded { addr: addr_a, degraded: false, seq: seq_for_test_7 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
 
@@ -280,7 +280,7 @@ fn switch_success_follows_new_device() {
     app.handle_event(Event::ConnectSucceeded { addr: addr_b, degraded: false, seq: seq_for_test_11 });
     app.poll_command();
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
 
     assert_eq!(app.model().connected_addr, Some(addr_b));
     assert!(!app.model().connecting);
@@ -327,7 +327,7 @@ fn switch_success_passes_through_disconnecting() {
     let seq_for_test_12 = app.seed_connect_attempt_for_test(addr_a);
     app.handle_event(Event::ConnectSucceeded { addr: addr_a, degraded: false, seq: seq_for_test_12 });
     app.poll_command(); // drain PersistDevice(A)
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_a, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     assert_eq!(app.model().link_state, LinkState::Connected, "A is up before the switch starts");
 
     // The switch starts: firmware pushes ConnectAttemptStarted, then the
@@ -348,7 +348,7 @@ fn switch_success_passes_through_disconnecting() {
     app.handle_event(Event::ConnectSucceeded { addr: addr_b, degraded: false, seq: seq_for_test_13 });
     app.poll_command(); // drain PersistDevice(B)
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr: addr_b, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
 
     assert_eq!(app.model().connected_addr, Some(addr_b));
     assert_eq!(app.model().link_state, LinkState::Connected);
@@ -420,7 +420,7 @@ impl crate::render::Widget for FixedRedrawWidget {
         &self,
         _area: embedded_graphics::primitives::Rectangle,
         _ctx: &crate::render::RenderCtx,
-        _target: &mut FrameBuffer565,
+        _target: &mut crate::render::Canvas<'_>,
     ) -> Result<(), core::convert::Infallible> {
         Ok(())
     }
@@ -526,43 +526,36 @@ fn disconnect_command_round_trips_through_poll_command() {
 // Home has no test-only accessor for "which face is showing" (that's
 // an internal `HomeView`/`HomeFace` implementation detail -- see
 // `render::home`'s module doc), so these prove the toggle
-// black-box, the same way `render_png_dump.rs` proves selection
-// moves: by sampling the menu face's row-0 ("Bluetooth")
-// selection-highlight pixel. The status face never paints
-// `SURFACE_ELEVATED` at this coordinate (the hero widget draws no
-// list-row fill there), so this single pixel distinguishes the two
-// faces unambiguously.
+// black-box, by sampling the menu face's row-0 ("Bluetooth")
+// selection lift. The status face paints nothing of that colour there,
+// so this single pixel distinguishes the two faces unambiguously.
 
-/// x=200, y=18: the same "row 0's selection-highlight fill, clear of
-/// any chip/glyph ink" sample point `handle_input_marks_dirty_and_
-/// moving_selection_changes_the_rendered_framebuffer` and the
-/// `emulator` HTTP/idle-wake e2e tests all use.
-fn menu_face_row0_pixel(app: &mut App) -> embedded_graphics::pixelcolor::Rgb565 {
+/// Whether the menu face's first row is lifted: a pixel inside it, clear of
+/// its label and chevron, against the ground beside the lift.
+fn menu_row0_lifted(app: &mut App) -> bool {
     use embedded_graphics::prelude::Point;
-    app.render().pixel(Point::new(200, 18))
+    let frame = app.render();
+    frame.pixel(Point::new(150, 33)) != frame.pixel(Point::new(2, 33))
 }
 
 #[test]
-fn centre_toggles_home_to_the_menu_face_and_back_without_pushing() {
-    use crate::render::theme::palette;
-
+fn y_toggles_home_to_the_menu_face_and_b_back_without_pushing() {
     let mut app = App::new(240, 240);
     assert_eq!(app.navigator_depth(), 1, "Home starts alone on the stack");
-    assert_ne!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "the status face draws no selected list row");
+    assert!(
+        !menu_row0_lifted(&mut app), "the status face draws no selected list row");
 
-    app.handle_input(vec![NavIntent::Select]); // status -> menu
+    app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
     assert_eq!(app.navigator_depth(), 1, "toggling to the menu face must not push a screen");
-    assert_eq!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
-        "the menu face's Bluetooth row (index 0) is selected by default"
+    assert!(
+        menu_row0_lifted(&mut app),
+        "the menu face's Headphones row (index 0) is selected by default"
     );
 
     app.handle_input(vec![NavIntent::Back]); // menu -> status
     assert_eq!(app.navigator_depth(), 1, "returning to the status face must not pop a screen");
-    assert_ne!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
+    assert!(
+        !menu_row0_lifted(&mut app),
         "back on the menu face must return to the status face, not leave the menu showing"
     );
 }
@@ -581,7 +574,7 @@ fn b_on_the_status_face_is_a_harmless_no_op_and_does_not_leave_home() {
 fn navigator_depth_stays_one_across_many_toggles() {
     let mut app = App::new(240, 240);
     for _ in 0..10 {
-        app.handle_input(vec![NavIntent::Select]); // status -> menu
+        app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
         assert_eq!(app.navigator_depth(), 1);
         app.handle_input(vec![NavIntent::Back]); // menu -> status
         assert_eq!(app.navigator_depth(), 1);
@@ -616,11 +609,10 @@ fn up_and_down_do_nothing_on_homes_status_face_in_tier_1() {
 
 #[test]
 fn a_live_bluetooth_event_does_not_flip_the_face_or_reset_the_navigator() {
-    use crate::render::theme::palette;
-
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Select]); // status -> menu
-    assert_eq!(menu_face_row0_pixel(&mut app), palette::SURFACE_ELEVATED, "menu face showing before the event");
+    app.handle_input(vec![NavIntent::ShortcutY]); // status -> menu
+    assert!(
+        menu_row0_lifted(&mut app), "menu face showing before the event");
 
     // `App::mark_model_changed` runs on every one of these -- proving the
     // menu face (held in `App::home_face`, shared with the never-rebuilt
@@ -631,9 +623,8 @@ fn a_live_bluetooth_event_does_not_flip_the_face_or_reset_the_navigator() {
     app.handle_event(Event::DevicesCleared);
 
     assert_eq!(app.navigator_depth(), 1, "a live Bluetooth event must not push or pop anything");
-    assert_eq!(
-        menu_face_row0_pixel(&mut app),
-        palette::SURFACE_ELEVATED,
+    assert!(
+        menu_row0_lifted(&mut app),
         "a live Bluetooth event must not flip Home back to the status face"
     );
 }
@@ -661,8 +652,7 @@ fn back_from_wizard_success_to_home(degraded: bool) {
     connect_link(&mut app);
     assert_no_commands_queued(&mut app); // sanity: the connect events themselves queue nothing
 
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face
-    app.handle_input(vec![NavIntent::Select]); // Bluetooth row -> pushes Devices
+    app.handle_input(vec![NavIntent::Select]); // Home status -> Devices
     app.handle_input(vec![NavIntent::Select]); // Scan row -> pushes the wizard, straight into Scanning
     assert_eq!(app.navigator_depth(), 3);
     app.poll_command(); // drain StartScan, queued by opening the wizard
@@ -685,17 +675,9 @@ fn back_from_wizard_success_to_home(degraded: bool) {
     assert_no_commands_queued(&mut app);
     assert_link_still_connected(&app);
 
-    // B: Devices -> pop to Home (root). Home's `home_face` is still
-    // `Menu` here (set by the first Select above and untouched by any
-    // pop), so this lands on Home's menu face, not the hero.
+    // B: Devices -> pop to Home (root), still on the status face.
     app.handle_input(vec![NavIntent::Back]);
     assert_eq!(app.navigator_depth(), 1, "second Back should land on Home");
-    assert_no_commands_queued(&mut app);
-    assert_link_still_connected(&app);
-
-    // B: Home menu face -> status face (Home's own local toggle, no
-    // pop -- this is the step that actually makes the hero visible).
-    app.handle_input(vec![NavIntent::Back]);
     assert_no_commands_queued(&mut app);
     assert_link_still_connected(&app);
 
@@ -920,7 +902,7 @@ fn home_menu_selection_survives_a_live_refresh_while_streaming() {
     // while the user was looking at Settings. As of M1, `HomeView` is
     // never rebuilt at all, so there is nothing left to reset it.
     let mut app = App::new(240, 240);
-    app.handle_input(vec![NavIntent::Select]); // Home status -> menu face (Bluetooth selected, row 0)
+    app.handle_input(vec![NavIntent::ShortcutY]); // Home status -> menu face (Bluetooth selected, row 0)
     app.handle_input(vec![NavIntent::Down]); // move to Settings (row 1) -- not activated
     assert_eq!(app.navigator.selected_index_at(0), Some(1), "Down must move the menu's own selection to row 1 before any refresh");
 
@@ -939,7 +921,7 @@ fn home_menu_selection_survives_a_live_refresh_while_streaming() {
 /// must not touch the title bar, which nothing about an OUT-level reading
 /// ever redraws. Fails on pre-M1 `main` (every model event forced
 /// `force_full_damage` via the old `ScreenId::Home` rebuild arm); passes
-/// once `HomeView` forwards `damage_hint`/`damage_region_key` to `hero`
+/// once `HomeView` forwards `paint_plan` to `hero`
 /// (`Widget::sync`, plus `HomeView` never being rebuilt at all).
 #[test]
 fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {
@@ -950,7 +932,7 @@ fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {
     let seq_for_test_1019 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1019 });
     app.handle_event(upsert(addr, "Cans", 1));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.tick(1);
     // Establish a clean baseline frame -- the very first render is always
     // a full-frame cache miss (`Screen::render`'s `cache_miss` branch), so
@@ -959,8 +941,8 @@ fn home_level_event_does_not_damage_the_whole_frame_or_the_title_bar() {
 
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     let output = app.render();
-    let damage = output.damage;
-    let whole_frame = Rectangle::new(Point::zero(), output.size());
+    let damage = output.damage.bounding();
+    let whole_frame = embedded_graphics::primitives::Rectangle::new(Point::zero(), output.size());
 
     assert_ne!(damage, whole_frame, "a live OUT-level reading must not damage the whole frame -- B1's damage forwarding is missing or broken");
     assert!(
@@ -982,7 +964,7 @@ fn home_bitrate_line_shows_the_live_number_and_the_adaptive_tag_when_the_device_
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1020 });
     app.poll_command();
     app.handle_event(upsert_with_quality(addr, "Cans", 1, LDAC_QUALITY_ADAPTIVE));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert_eq!(app.model().ldac_live_kbps, Some(660));
     // Home's own bitrate-line assembly is exercised end to end by
@@ -990,7 +972,7 @@ fn home_bitrate_line_shows_the_live_number_and_the_adaptive_tag_when_the_device_
     // `ADAPTIVE` tag's drawing/damage-key rules; this test asserts the
     // model-level fact those depend on: the live figure actually
     // reaches `BtModel`, and a codec change away from LDAC drops it.
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("SBC"), nominal_bitrate_bps: 328_000, sample_rate_hz: 48_000 }));
     assert_eq!(app.model().ldac_live_kbps, None, "a renegotiation away from LDAC must drop the stale live figure");
 }
 
@@ -1011,7 +993,7 @@ fn ldac_live_kbps_is_cleared_on_disconnect() {
     let seq_for_test_1021 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1021 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert_eq!(app.model().ldac_live_kbps, Some(660));
     app.handle_event(Event::LinkStateChanged(LinkState::Idle));
@@ -1036,7 +1018,7 @@ fn a_scan_while_connected_does_not_wipe_the_connected_model() {
     let seq_for_test_1022 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1022 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
 
@@ -1072,7 +1054,7 @@ fn a_real_disconnect_still_clears_the_connected_model() {
     let seq_for_test_1023 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1023 });
     app.poll_command();
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::LevelsChanged { peak_l: 200, peak_r: 180, rms_l: 120, rms_r: 100 });
     app.handle_event(Event::LdacBitrateChanged { kbps: 660 });
     assert!(app.model().connected_codec.is_some());
@@ -1278,7 +1260,7 @@ fn leaving_the_editor_reverts_dsp_program_to_the_connected_devices_assignment() 
     app.handle_event(Event::PresetLoaded { id: assigned_id, blob: assigned_preset.to_wire().to_vec() });
     let addr: DeviceAddr = [1, 2, 3, 4, 5, 6];
     app.model.borrow_mut().connected_addr = Some(addr);
-    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, ldac_quality: 0, preset_id: assigned_id });
+    app.model.borrow_mut().paired.push(PairedDevice { addr, name: String::from("Cans"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: assigned_id, bonded: true });
 
     let assigned_program = Program::from_preset(&assigned_preset, TEST_DSP_FS_HZ);
     assert_eq!(app.dsp_program(TEST_DSP_FS_HZ), assigned_program, "before any editor opens, rule 3 must resolve the connected device's assignment");
@@ -1338,8 +1320,11 @@ fn debug_eq_override_wins_over_an_assigned_preset_and_an_open_editor() {
         addr,
         name: alloc::string::String::from("Cans"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: assigned_id,
+        bonded: true,
     });
     let assigned_program = Program::from_preset(&assigned_preset, TEST_DSP_FS_HZ);
     assert_eq!(app.dsp_program(TEST_DSP_FS_HZ), assigned_program, "sanity: the assignment resolves before any override");
@@ -1526,8 +1511,11 @@ fn a_refused_saves_truth_echo_drops_the_preset_and_its_id_is_never_reused() {
         addr,
         name: alloc::string::String::from("Cans"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: n_id,
+        bonded: true,
     }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
     let seq_for_test_1026 = app.seed_connect_attempt_for_test(addr);
@@ -1875,4 +1863,176 @@ fn boot_auto_reconnect_records_an_auto_reconnect_initiated_attempt() {
     assert_eq!(attempt.addr, addr);
     assert_eq!(attempt.initiator, ConnectInitiator::AutoReconnect);
     app.expect_connect_command_for_test(addr, "Cans");
+}
+
+// --- Bead `pico-link-drqr`: an explicit choice preempts the boot
+// auto-reconnect ---
+
+const AUTO_ADDR: DeviceAddr = [30; 6];
+const CHOSEN_ADDR: DeviceAddr = [31; 6];
+
+/// Boots with `AUTO_ADDR` as the most recent device, so an auto-reconnect is
+/// in flight (its `Connect` drained, its `Connecting` echo folded). Returns
+/// that attempt's seq.
+fn boot_into_auto_reconnect(app: &mut App) -> u16 {
+    app.handle_event(upsert(CHOSEN_ADDR, "Chosen", 1));
+    app.handle_event(upsert(AUTO_ADDR, "Auto", 2));
+    app.handle_event(Event::StoreLoaded { status: StoreStatus::Loaded });
+    app.handle_event(Event::ConnectAttemptStarted);
+    let attempt = app.model().attempt.expect("auto-reconnect must be in flight");
+    assert_eq!(attempt.initiator, ConnectInitiator::AutoReconnect);
+    app.expect_connect_command_for_test(AUTO_ADDR, "Auto");
+    attempt.seq
+}
+
+#[test]
+fn choosing_another_device_replaces_the_auto_reconnect_and_drops_its_late_events() {
+    let mut app = App::new(240, 240);
+    let auto_seq = boot_into_auto_reconnect(&mut app);
+    open_devices(&mut app);
+    // MRU-descending rows: the auto-reconnect target first, then the other.
+    app.handle_input(vec![NavIntent::Down, NavIntent::Select]);
+
+    let chosen = app.model().attempt.expect("the choice must be recorded");
+    assert_eq!(chosen.addr, CHOSEN_ADDR);
+    assert_eq!(chosen.initiator, ConnectInitiator::Device);
+    assert_ne!(chosen.seq, auto_seq);
+    app.expect_connect_command_for_test(CHOSEN_ADDR, "Chosen");
+    let phase = app.wizard_phase_for_test();
+
+    app.handle_event(Event::ConnectFailed { addr: AUTO_ADDR, reason: ConnectFailureReason::Timeout, seq: auto_seq });
+    app.handle_event(Event::ConnectSucceeded { addr: AUTO_ADDR, degraded: false, seq: auto_seq });
+
+    assert_eq!(app.model().attempt.map(|a| a.seq), Some(chosen.seq), "late auto events must not conclude the choice");
+    assert_eq!(app.model().connected_addr, None);
+    assert!(app.model().connecting);
+    assert_eq!(app.wizard_phase_for_test(), phase);
+    assert_eq!(app.poll_command(), None);
+}
+
+#[test]
+fn starting_a_pairing_scan_cancels_the_auto_reconnect_first() {
+    let mut app = App::new(240, 240);
+    let auto_seq = boot_into_auto_reconnect(&mut app);
+
+    open_devices(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // "Pair new headphones"
+
+    assert_eq!(app.poll_command(), Some(Command::CancelConnect { addr: AUTO_ADDR, seq: auto_seq }));
+    assert_eq!(app.poll_command(), Some(Command::StartScan));
+    assert_eq!(app.model().attempt, None);
+    assert!(!app.model().connecting, "the cancelled attempt must not leave the busy flag set");
+    let outcome = app.model().last_outcome.expect("the cancel must be recorded");
+    assert_eq!((outcome.seq, outcome.result), (auto_seq, ConnectOutcomeResult::Cancelled));
+
+    app.handle_event(Event::ConnectSucceeded { addr: AUTO_ADDR, degraded: false, seq: auto_seq });
+    assert_eq!(app.model().connected_addr, None, "a late auto success must be dropped");
+}
+
+#[test]
+fn starting_a_scan_leaves_a_device_initiated_attempt_alone() {
+    let mut app = App::new(240, 240);
+    let seq = app.seed_connect_attempt_for_test(CHOSEN_ADDR);
+    while app.poll_command().is_some() {}
+
+    open_wizard(&mut app);
+
+    assert_eq!(app.poll_command(), Some(Command::StartScan));
+    assert_eq!(app.poll_command(), None);
+    assert_eq!(app.model().attempt.map(|a| a.seq), Some(seq));
+}
+
+
+// --- Headphone battery (bead pico-link-6cd0.4) ---
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+
+    fn battery(app: &App) -> Option<u8> {
+        app.model().battery
+    }
+
+    #[test]
+    fn battery_event_folds_and_none_clears() {
+        let mut app = App::new(240, 240);
+        assert_eq!(battery(&app), None);
+        app.handle_event(Event::BatteryChanged { percent: Some(80) });
+        assert_eq!(battery(&app), Some(80));
+        app.handle_event(Event::BatteryChanged { percent: None });
+        assert_eq!(battery(&app), None);
+    }
+
+    #[test]
+    fn battery_above_100_is_unknown() {
+        let mut app = App::new(240, 240);
+        app.handle_event(Event::BatteryChanged { percent: Some(101) });
+        assert_eq!(battery(&app), None);
+        app.handle_event(Event::BatteryChanged { percent: Some(100) });
+        assert_eq!(battery(&app), Some(100));
+    }
+
+    #[test]
+    fn battery_cleared_on_disconnect() {
+        let mut app = App::new(240, 240);
+        app.set_link_state(LinkState::Connected);
+        app.handle_event(Event::BatteryChanged { percent: Some(55) });
+        assert_eq!(battery(&app), Some(55));
+        app.set_link_state(LinkState::Idle);
+        assert_eq!(battery(&app), None);
+    }
+}
+
+// --- Bead pico-link-pq40: Settings > Debug > Buffered frame (RAM-only) ---
+
+fn open_debug_page(app: &mut App) {
+    app.handle_input(vec![NavIntent::ShortcutY]); // menu face
+    app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // Settings (menu row 2)
+    app.handle_input(vec![NavIntent::Down; 6]); // Debug is the 7th row
+    app.handle_input(vec![NavIntent::Select]);
+}
+
+#[test]
+fn debug_buffered_is_off_and_inert_until_the_capability_is_declared() {
+    let mut app = App::new(240, 240);
+    assert!(!app.debug_buffered());
+    open_debug_page(&mut app);
+    assert_eq!(app.navigator.current().id(), Some(ScreenId::SettingsDebug));
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(!app.debug_buffered(), "without the capability the row must stay inert");
+}
+
+#[test]
+fn debug_buffered_toggles_in_ram_only_and_never_arms_a_save() {
+    let mut app = App::new(240, 240);
+    app.set_debug_buffered_available(true);
+    assert!(!app.debug_buffered(), "default Off");
+    open_debug_page(&mut app);
+    assert_eq!(app.navigator.current().id(), Some(ScreenId::SettingsDebug));
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(app.debug_buffered());
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(!app.debug_buffered());
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(app.debug_buffered());
+    assert_eq!(app.take_display_settings_to_save(), None);
+    assert_eq!(app.take_cushion_policy_to_save(), None);
+}
+
+// --- Bead pico-link-8033: the cover transition is on wherever its slots are ---
+
+#[test]
+fn xfade_is_on_once_the_slots_are_installed_and_only_the_override_turns_it_off() {
+    let mut app = App::new(240, 240);
+    assert!(!app.debug_xfade(), "no slot region");
+    let region: &'static mut [u32] = alloc::vec![0u32; 6 * 240 * 240 / 4].leak();
+    // SAFETY: u32 to u8 is always valid.
+    assert!(app.xfade_install(unsafe { region.align_to_mut::<u8>().1 }));
+    assert!(app.debug_xfade(), "default On");
+    app.set_debug_xfade(false);
+    assert!(!app.debug_xfade());
+    app.set_debug_xfade(true);
+    assert!(app.debug_xfade());
+    assert_eq!(app.take_display_settings_to_save(), None);
+    assert_eq!(app.take_cushion_policy_to_save(), None);
 }

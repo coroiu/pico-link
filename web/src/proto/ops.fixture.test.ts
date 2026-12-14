@@ -7,6 +7,22 @@
 // checked against anything core emitted.
 import { describe, expect, it } from "vitest";
 import {
+  HOST_OP_BACKUP_PREPARE,
+  HOST_OP_RESTORE_ABORT,
+  HOST_OP_RESTORE_APPLY,
+  HOST_OP_RESTORE_BEGIN,
+  HOST_OP_RESTORE_CHUNK,
+  HOST_OP_RESTORE_PLAN,
+  HOST_OP_RESTORE_STATUS,
+  HOST_OP_SET_BRIGHTNESS,
+  HOST_OP_SET_VOICE_MODE,
+  decodeBackupPrepareResult,
+  decodeRestorePlan,
+  decodeRestoreStatus,
+  decodeStoreFullCounts,
+  encodeRestoreApplyRequest,
+  encodeRestoreBeginRequest,
+  encodeRestoreChunkRequest,
   decodeOpStatus,
   encodeAssignRequest,
   encodeConnectRequest,
@@ -57,9 +73,9 @@ describe("fixtures/host_op/op-errors.json vs ops.ts's tables", () => {
     expect(OP_PROTO).toBe(opErrors.op_proto);
   });
 
-  it("every OpError name/ordinal matches core's fixture exactly (all 24 values)", () => {
+  it("every OpError name/ordinal matches core's fixture exactly (all 25 values)", () => {
     const expectedNames = Object.keys(opErrors.errors);
-    expect(expectedNames).toHaveLength(24);
+    expect(expectedNames).toHaveLength(25);
     for (const name of expectedNames) {
       const camel = name
         .toLowerCase()
@@ -70,7 +86,7 @@ describe("fixtures/host_op/op-errors.json vs ops.ts's tables", () => {
       expect((OpError as Record<string, number>)[camel]).toBe(opErrors.errors[name]);
     }
     // No extra values on our side either.
-    expect(Object.keys(OpError)).toHaveLength(24);
+    expect(Object.keys(OpError)).toHaveLength(25);
   });
 
   it("op codes match", () => {
@@ -292,5 +308,63 @@ describe("decodeOpStatus vs fixtures/host_op/status-*.bin+json", () => {
     const bytes = hostOpFixtureBytes("status-save-success.bin").slice();
     bytes[20] = 5; // claims 5 payload bytes that aren't there
     expect(decodeOpStatus(bytes)).toBeNull();
+  });
+});
+
+describe("backup/restore ops (14-20) vs fixtures", () => {
+  it("op codes match op-errors.json", () => {
+    expect(opErrors.ops.BACKUP_PREPARE).toBe(14);
+    expect(opErrors.ops.RESTORE_STATUS).toBe(20);
+    expect(HOST_OP_BACKUP_PREPARE).toBe(opErrors.ops.BACKUP_PREPARE);
+    expect(HOST_OP_RESTORE_BEGIN).toBe(opErrors.ops.RESTORE_BEGIN);
+    expect(HOST_OP_RESTORE_CHUNK).toBe(opErrors.ops.RESTORE_CHUNK);
+    expect(HOST_OP_RESTORE_PLAN).toBe(opErrors.ops.RESTORE_PLAN);
+    expect(HOST_OP_RESTORE_APPLY).toBe(opErrors.ops.RESTORE_APPLY);
+    expect(HOST_OP_RESTORE_ABORT).toBe(opErrors.ops.RESTORE_ABORT);
+    expect(HOST_OP_RESTORE_STATUS).toBe(opErrors.ops.RESTORE_STATUS);
+    expect(HOST_OP_SET_BRIGHTNESS).toBe(opErrors.ops.SET_BRIGHTNESS);
+    expect(HOST_OP_SET_VOICE_MODE).toBe(opErrors.ops.SET_VOICE_MODE);
+  });
+
+  it("request encoders reproduce the real-handler request fixtures", () => {
+    const begin = hostOpFixtureBytes("request-restore-begin.bin");
+    expect(encodeRestoreBeginRequest(begin[2]!, 325, 0x07c4b6ef)).toEqual(begin);
+    const chunk = hostOpFixtureBytes("request-restore-chunk.bin");
+    expect(encodeRestoreChunkRequest(chunk[2]!, 0, chunk.slice(6))).toEqual(chunk);
+    const apply = hostOpFixtureBytes("request-restore-apply.bin");
+    expect(encodeRestoreApplyRequest(apply[2]!, 0x87f9)).toEqual(apply);
+    expect(() => encodeRestoreChunkRequest(1, 0, new Uint8Array(1001))).toThrow(RangeError);
+    expect(() => encodeRestoreChunkRequest(1, 0, new Uint8Array(0))).toThrow(RangeError);
+  });
+
+  it("status payload decoders on the real status fixtures", () => {
+    const prep = decodeOpStatus(hostOpFixtureBytes("status-backup-prepare.bin"))!;
+    expect(decodeBackupPrepareResult(prep.payload)).toEqual({ len: 325, crc32: 0x07c4b6ef, backupSeq: 1 });
+    const plan = decodeOpStatus(hostOpFixtureBytes("status-restore-plan.bin"))!;
+    expect(decodeRestorePlan(plan.payload)).toEqual({
+      settingsChanged: 2,
+      effectsCreate: 2,
+      effectsOverwrite: 0,
+      devicesNew: 2,
+      devicesUpdate: 0,
+      devicesNeedPairing: 2,
+      skippedUnknown: 0,
+      storeFull: 0,
+      deviceDecisions: ["newKeyless", "newKeyless"],
+      planToken: 0x87f9,
+    });
+    const st = decodeOpStatus(hostOpFixtureBytes("status-restore-status-complete.bin"))!;
+    expect(decodeRestoreStatus(st.payload)).toEqual({ state: "complete", done: 6, total: 6, failed: 0, failedKind: "none", failedIndex: 0 });
+    const sf = decodeOpStatus(hostOpFixtureBytes("status-restore-store-full.bin"))!;
+    expect(sf.error).toBe(OpError.StoreFull);
+    expect(decodeStoreFullCounts(sf.payload)).toEqual({ effectsOver: 2, devicesOver: 0 });
+  });
+
+  it("decoders reject short / malformed payloads", () => {
+    expect(decodeBackupPrepareResult(new Uint8Array(7))).toBeNull();
+    expect(decodeRestorePlan(new Uint8Array(8))).toBeNull();
+    expect(decodeRestorePlan(Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 1, 9, 0, 0))).toBeNull();
+    expect(decodeRestoreStatus(Uint8Array.of(9, 0, 0, 0, 0, 0))).toBeNull();
+    expect(decodeStoreFullCounts(new Uint8Array(1))).toBeNull();
   });
 });

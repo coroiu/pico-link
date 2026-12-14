@@ -163,6 +163,38 @@ uint32_t pl_pcm_misaligned(void) {
     return s_misaligned;
 }
 
+uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes) {
+    uint32_t target = one_packet_bytes + 192u; // plus one ISO packet
+    if (target < PL_PCM_TARGET_FILL_BYTES) {
+        target = PL_PCM_TARGET_FILL_BYTES;
+    }
+    if (target > PL_PCM_RING_CAPACITY / 4u) {
+        target = PL_PCM_RING_CAPACITY / 4u;
+    }
+    return target;
+}
+
+void pl_pcm_overflow_trim_reset(pl_pcm_overflow_trim_t *t, uint32_t overrun_frames) {
+    t->seen_overrun_frames = overrun_frames;
+    t->active = false;
+}
+
+bool pl_pcm_overflow_trim_due(pl_pcm_overflow_trim_t *t, uint32_t overrun_frames, uint32_t fill_bytes,
+                              uint32_t target_bytes, uint64_t now_us, uint64_t last_trim_us) {
+    if (overrun_frames != t->seen_overrun_frames) {
+        t->seen_overrun_frames = overrun_frames;
+        t->active = true;
+    }
+    if (!t->active || now_us - last_trim_us <= PL_PCM_OVERFLOW_TRIM_MIN_INTERVAL_US) {
+        return false;
+    }
+    if (fill_bytes <= target_bytes + PL_PCM_TRIM_BAND_BYTES) {
+        t->active = false;
+        return false;
+    }
+    return true;
+}
+
 void pl_pcm_set_target_fill_bytes(uint32_t target_bytes) {
     s_target_fill_bytes = target_bytes;
 }

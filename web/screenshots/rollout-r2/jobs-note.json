@@ -1,0 +1,23 @@
+[
+ {
+  "name": "connect-note-dark",
+  "theme": "dark",
+  "q": "nosession=1",
+  "js": "navigator.usb.requestDevice=()=>Promise.reject(new DOMException('x','NotFoundError'));document.querySelector('[data-testid=connect-button]').click();"
+ },
+ {
+  "name": "connect-note-light",
+  "theme": "light",
+  "q": "nosession=1",
+  "js": "navigator.usb.requestDevice=()=>Promise.reject(new DOMException('x','NotFoundError'));document.querySelector('[data-testid=connect-button]').click();"
+ },
+ {
+  "name": "connect-note-390-dark",
+  "theme": "dark",
+  "q": "nosession=1",
+  "js": "navigator.usb.requestDevice=()=>Promise.reject(new DOMException('x','NotFoundError'));document.querySelector('[data-testid=connect-button]').click();",
+  "w": 390,
+  "h": 844,
+  "dpr": 2
+ }
+]

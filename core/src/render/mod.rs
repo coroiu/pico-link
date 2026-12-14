@@ -30,18 +30,9 @@
 //! - [`confirm`]: [`ConfirmView`] — a self-contained
 //!   destructive-confirmation screen (headline + a wrapped [`MenuList`]),
 //!   for any "are you sure?" flow.
-//! - [`spacer`]: [`Spacer`] — a fixed-height, non-focusable, non-drawing
-//!   widget that reserves vertical space in a screen's widget stack (the
-//!   device page's 12px top gutter; see
-//!   `.planning/design/2026-09-07-device-page-and-single-select-picker.md`
-//!   §3.3).
 //! - [`screen`]: [`Screen`], one entry in the navigation stack.
 //! - [`navigator`]: [`Navigator`], owning the screen stack.
-//! - [`theme`]: the visual design language — the semantic color palette,
-//!   per-role `u8g2-fonts` accessors, `open_iconic` icon codepoints, and
-//!   the shared chip/selection drawing primitives. `screen`/`list` and
-//!   other views render through this instead of `embedded-graphics`'
-//!   built-in `MonoFont`/`WebColors`.
+//! - [`theme`]: the colour tokens (`ink`, `Tone`) and shared list furniture.
 //!
 //! What's deliberately NOT here yet:
 //! - Any `DisplaySurface`/`InputSource`/`Clock`/`Storage` *implementation*
@@ -71,41 +62,63 @@
 // module-wide rather than re-litigating it at each of the ~dozen sites.
 #![allow(clippy::trivially_copy_pass_by_ref)]
 
+pub mod art_field;
+pub mod aurora;
+pub mod spline_field;
+pub mod stage_dma;
+pub mod art_layer;
+pub mod art_xfade;
+pub mod backdrop;
+pub mod canvas;
 pub mod chrome;
+#[cfg(any(test, feature = "compose-oracle"))]
+pub mod compose_oracle;
 pub mod confirm;
+pub mod cover_xfade;
 pub mod ctx;
-pub mod fault_glyph;
+pub mod damage;
+pub mod delivery;
 pub mod fields;
+pub mod finality;
 pub mod framebuffer;
 pub mod hero;
 pub mod home;
+pub(crate) mod idle_art;
+pub mod idle_bar;
+pub mod idle_view;
 pub mod list;
 pub mod menu;
 pub mod message;
+pub mod meter;
 pub mod navigator;
+pub mod paint;
 pub mod paint_key;
 pub mod rail;
 pub mod screen;
-pub mod spacer;
+pub(crate) mod status_bar;
+pub mod text;
 pub mod theme;
+pub mod updater_screen;
+pub mod volume_toast;
 pub mod widget;
 pub mod wizard;
 
 pub use chrome::{compute_chrome, compute_chrome_for, ChromeLayout};
 pub use confirm::ConfirmView;
 pub use ctx::RenderCtx;
+pub use canvas::Canvas;
 pub use framebuffer::FrameBuffer565;
 pub use crate::platform::Instant;
-pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds, ValueFont};
+pub use fields::{FieldKind, FieldList, FieldRow, Step, StepBounds};
 pub use hero::{BitrateStatus, CodecStatus, HeroStatusView, HeroVolume, HeroVolumeSource};
 pub use home::HOME_TITLE;
-pub use list::{ListItem, ListItemKey, VerticalList, ROW_HEIGHT};
+pub use list::{ListItem, ListItemKey, VerticalList, LIST_TOP_PAD, ROW_HEIGHT};
 pub use menu::{MenuItem, MenuList};
-pub use message::MessageView;
+pub use message::{controller_down_message, MessageView, CONTROLLER_DOWN_HEADLINE, CONTROLLER_DOWN_HINT};
 pub use navigator::Navigator;
-pub use paint_key::PaintKey;
+pub use paint::Paint;
+pub use paint_key::{PaintKey, PaintPlan, PaintRegion};
 pub use rail::{Button, ButtonLabel, ButtonLabels};
 pub use screen::Screen;
-pub use spacer::Spacer;
 pub use widget::{Action, ChromeContribution, ChromeStatus, FocusEvent, Verb, VolumeChrome, Widget};
 pub use wizard::{build_wizard_screen, WIZARD_TITLE};

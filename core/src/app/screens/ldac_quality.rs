@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use crate::render::theme::palette;
+use crate::render::theme::Tone;
 use crate::render::{Action, ListItemKey};
 
 use super::picker::{build_picker_view_screen, PickerOption};
@@ -27,8 +27,8 @@ const LDAC_QUALITY_PICKER_KEYS: [ListItemKey; 4] =
 /// sample-rate dependent (909/606/303 at 44.1kHz), computed here in **one**
 /// place rather than restated at each of the row/picker/Home call sites.
 /// `None` (rate unknown, or disconnected) falls back to the 48kHz set --
-/// this project's USB chain is 48k-only today and there is no
-/// `sample_rate_hz` seam yet, so every call site below passes `None`.
+/// this project's USB chain is 48k-only and LDAC is only configured at 48kHz,
+/// so every call site below passes `None`.
 fn ldac_quality_rates_kbps(sample_rate_hz: Option<u32>) -> [u32; 3] {
     if sample_rate_hz == Some(44_100) {
         [909, 606, 303]
@@ -88,7 +88,7 @@ fn ldac_quality_options(model: &BtModel, addr: DeviceAddr) -> (Vec<PickerOption>
         .map(|i| PickerOption {
             key: LDAC_QUALITY_PICKER_KEYS[i],
             label: format!("{} kbps", rates[i]),
-            note: Some((String::from(NOTES[i]), palette::TEXT_SECONDARY)),
+            note: Some((String::from(NOTES[i]), Tone::Secondary)),
             selectable: true,
             locked: false,
         })
@@ -102,7 +102,7 @@ fn ldac_quality_options(model: &BtModel, addr: DeviceAddr) -> (Vec<PickerOption>
     options.push(PickerOption {
         key: LDAC_QUALITY_PICKER_KEYS[3],
         label: String::from("Adaptive"),
-        note: Some((adaptive_note, palette::TEXT_SECONDARY)),
+        note: Some((adaptive_note, Tone::Secondary)),
         selectable: true,
         locked: false,
     });
@@ -188,7 +188,7 @@ mod tests {
         app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1032 });
         app.poll_command(); // drain PersistDevice
         app.handle_event(upsert(addr, "Cans", 1));
-        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000 }));
+        app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
         open_devices(&mut app);
         app.handle_input(vec![NavIntent::Select]); // connected row -> device page
         assert_eq!(app.current_screen_title(), "Cans");

@@ -52,10 +52,15 @@ use alloc::vec::Vec;
 
 #[cfg(not(test))]
 use embedded_alloc::LlffHeap as Heap;
+use pico_link_core::render::art_layer::{ArtFormat, ArtPixels};
+use pico_link_core::app::{VoiceCodec, VoiceFailure, VoiceState, VoiceUnavailable, XfadeArm};
+use pico_link_core::render::damage::MAX_DAMAGE_RECTS;
+use pico_link_core::render::idle_view::IdleArt;
+use pico_link_core::app::now_playing::{ArtWanted, NowPlaying, NpAction, StatusInputs, ART_CHUNK_LEN, STATUS_LEN, STATUS_REV_RANGE};
 use pico_link_core::platform::DisplayPower;
 use pico_link_core::run::IdlePolicy;
 use pico_link_core::{
-    App, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, DeviceEntry, Event, LinkState, NavIntent, PairedDevice,
+    App, Command, ConnectFailureReason, ConnectStep, ConnectedCodec, StreamStatus, UsbFormat, DeviceEntry, Event, LinkState, NavIntent, PairedDevice,
     StoreStatus, VolumeSource, DEFAULT_IDLE_TIMEOUT,
 };
 
@@ -130,63 +135,145 @@ unsafe impl critical_section::Impl for SingleCoreCriticalSection {
 
 // --- Global allocator ---
 //
-// A single static arena in Rust `.bss`. The M1b bead's design specified 64KB
-// ("sized from the M1 linker map"), but that is smaller than a single
-// 240x240 RGB565 `FrameBuffer565` on its own (240*240*2 = 115,200 bytes) --
-// `App::new`'s very first allocation would fail outright. Measured on real
-// hardware (bd pico-link-cz0.2): flashing with the 64KB arena produced total
-// silence over CDC, including no boot banner, consistent with a HardFault/
-// alloc-error trap during `pl_ui_create` before the firmware got anywhere
-// near its first `printf`. Raised to 192KB here -- comfortably over the
-// 115KB floor with headroom for `Navigator`/`Screen`/`ListItem` allocations
-// -- as an implementation-level correction to a design number that turned
-// out not to match reality, not an architecture change (RP2350 has 520KB
-// SRAM total; 192KB leaves well over half for BTstack/TinyUSB/cyw43 once
-// those land in M2/M3). Flagged to the architect via a LEARNED bead comment
-// rather than silently overridden. `#[cfg(not(test))]`: under `cargo test`
-// this crate links `std`, which already provides a working host allocator --
-// declaring a second `#[global_allocator]` here would hijack the *entire*
-// test binary (including the test harness itself, before any of our test
-// code runs) into using an uninitialized arena. See the crate root's
-// `cfg_attr(not(test), no_std)` comment.
+// The arena is NOT a Rust static any more (pico-link-24wp.22, design
+// `.planning/design/2026-12-06-rust-heap-per-board.md`): C owns a
+// board-sized buffer (`PL_BOARD_UI_HEAP_BYTES` in `board.h`) and hands it to
+// [`pl_ui_create`], so the board geometry lives in exactly one place and the
+// staticlib stays board-agnostic. `CountingHeap` wraps `LlffHeap` and records
+// the peak of `LlffHeap::used()` (not a sum of `layout.size()`: LLFF rounds
+// blocks up, so that would under-count) plus the number of failed
+// allocations, read back through [`pl_ui_heap_stats`].
+// `#[cfg(not(test))]`: under `cargo test` this crate links `std`, whose
+// allocator already works; a second `#[global_allocator]` would hijack the
+// whole test harness into an uninitialised arena.
+
+/// Minimum arena bytes needed on top of the framebuffer (`w*h*2`). A sanity
+/// floor and compile-time tripwire for `board.h`, not the sizing target.
+pub const PL_UI_HEAP_NONFB_MIN: usize = 16 * 1024;
+
+/// Version of [`PlHeapStats`].
+pub const PL_HEAP_STATS_VERSION: u32 = 1;
+
+/// Allocator statistics, filled by [`pl_ui_heap_stats`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlHeapStats {
+    /// [`PL_HEAP_STATS_VERSION`].
+    pub version: u32,
+    /// Bytes of the arena C handed over (0 before the first `pl_ui_create`).
+    pub arena_bytes: u32,
+    /// Bytes in use right now (allocator-rounded).
+    pub used_bytes: u32,
+    /// High-water mark of `used_bytes` since boot.
+    pub peak_bytes: u32,
+    /// Allocations that returned null.
+    pub fail_count: u32,
+}
+
+static HEAP_ARENA_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HEAP_PEAK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static HEAP_FAILS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(not(test))]
+struct CountingHeap {
+    inner: Heap,
+}
+
+#[cfg(not(test))]
+// SAFETY: forwards every call to `LlffHeap`, which upholds the `GlobalAlloc`
+// contract; the extra bookkeeping touches only atomics.
+unsafe impl core::alloc::GlobalAlloc for CountingHeap {
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        use core::sync::atomic::Ordering;
+        let p = self.inner.alloc(layout);
+        if p.is_null() {
+            HEAP_FAILS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            HEAP_PEAK.fetch_max(self.inner.used(), Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
+        self.inner.dealloc(ptr, layout);
+    }
+}
+
 #[cfg(not(test))]
 #[global_allocator]
-static HEAP: Heap = Heap::empty();
+static HEAP: CountingHeap = CountingHeap { inner: Heap::empty() };
 
 #[cfg(not(test))]
-const HEAP_SIZE: usize = 192 * 1024;
-#[cfg(not(test))]
-static mut HEAP_MEM: [core::mem::MaybeUninit<u8>; HEAP_SIZE] = [core::mem::MaybeUninit::uninit(); HEAP_SIZE];
+static HEAP_ARENA_PTR: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-/// Initializes the global allocator's arena. Called exactly once, from the
-/// first [`pl_ui_create`] -- `LlffHeap::init` itself is `unsafe` because
-/// calling it twice (or handing it overlapping memory) would corrupt heap
-/// bookkeeping; the `HEAP_INITIALIZED` latch below is what makes a second
-/// `pl_ui_create` call safe instead of relying on the C caller never doing
-/// that. A no-op under `cargo test` (see the `HEAP` static's doc comment) --
-/// std's own allocator is used instead.
-#[cfg(not(test))]
-static HEAP_INITIALIZED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Checks the arena C passed to [`pl_ui_create`]: non-null, 8-aligned, and at
+/// least `w*h*2 + PL_UI_HEAP_NONFB_MIN` bytes. `false` makes `pl_ui_create`
+/// return null instead of dying later in an alloc-error panic.
+fn arena_ok(heap: *mut u8, heap_len: usize, width: u32, height: u32) -> bool {
+    if heap.is_null() || (heap as usize) % 8 != 0 {
+        return false;
+    }
+    let fb = (width as usize).checked_mul(height as usize).and_then(|px| px.checked_mul(2));
+    match fb.and_then(|fb| fb.checked_add(PL_UI_HEAP_NONFB_MIN)) {
+        Some(min) => heap_len >= min,
+        None => false,
+    }
+}
 
+/// Hands the (already validated) arena to the global allocator. The first call
+/// latches `(heap, heap_len)` and initialises; a later call (after
+/// `pl_ui_destroy`) must pass the identical pair, else returns `false`.
+/// A no-op returning `true` under `cargo test`.
 #[cfg(not(test))]
-fn ensure_heap_initialized() {
+fn ensure_heap_initialized(heap: *mut u8, heap_len: usize) -> bool {
     use core::sync::atomic::Ordering;
-    if HEAP_INITIALIZED.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-        // SAFETY: the `compare_exchange` above guarantees this branch runs
-        // at most once across the process lifetime (single-core superloop,
-        // see the module doc's "Superloop on core0 only"), so `HEAP_MEM` is
-        // handed to the allocator exactly once and never aliased.
+    if HEAP_ARENA_LEN.compare_exchange(0, heap_len, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        HEAP_ARENA_PTR.store(heap as usize, Ordering::Release);
+        // SAFETY: the `compare_exchange` above (0 -> nonzero; `heap_len` is
+        // nonzero because `arena_ok` passed) guarantees this runs at most once
+        // per process (single-core superloop, see the module doc's "Superloop
+        // on core0 only"). The caller guarantees the region is valid, writable,
+        // exclusively ours for the life of the program (pl_ui_create's
+        // contract), and `arena_ok` checked its alignment.
         unsafe {
-            let start = core::ptr::addr_of_mut!(HEAP_MEM).cast::<u8>();
-            HEAP.init(start as usize, HEAP_SIZE);
+            HEAP.inner.init(heap as usize, heap_len);
         }
+        true
+    } else {
+        HEAP_ARENA_LEN.load(Ordering::Acquire) == heap_len && HEAP_ARENA_PTR.load(Ordering::Acquire) == heap as usize
     }
 }
 
 #[cfg(test)]
-fn ensure_heap_initialized() {
-    // No-op under test -- std's allocator is already live, see the `HEAP`
-    // static's doc comment above.
+fn ensure_heap_initialized(_heap: *mut u8, _heap_len: usize) -> bool {
+    // No-op under test -- std's allocator is already live.
+    true
+}
+
+/// Fills `out` with the allocator statistics. Global (no `ui` argument) so it
+/// also works after a failed [`pl_ui_create`]. Null `out` is ignored.
+///
+/// # Safety
+///
+/// `out` must be null or point to writable memory for one [`PlHeapStats`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_heap_stats(out: *mut PlHeapStats) {
+    use core::sync::atomic::Ordering;
+    if out.is_null() {
+        return;
+    }
+    #[cfg(not(test))]
+    let used = HEAP.inner.used();
+    #[cfg(test)]
+    let used = 0usize;
+    let clamp = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+    // SAFETY: caller contract above.
+    out.write(PlHeapStats {
+        version: PL_HEAP_STATS_VERSION,
+        arena_bytes: clamp(HEAP_ARENA_LEN.load(Ordering::Acquire)),
+        used_bytes: clamp(used),
+        peak_bytes: clamp(HEAP_PEAK.load(Ordering::Relaxed)),
+        fail_count: HEAP_FAILS.load(Ordering::Relaxed),
+    });
 }
 
 // --- Panic handling ---
@@ -315,12 +402,8 @@ pub struct PlUi {
     /// -- `PlRenderOut.rects` borrows this, so it must outlive the call and
     /// live somewhere with the same lifetime contract as the framebuffer
     /// pointer (valid until the next `pl_ui_input`/`pl_ui_tick`/
-    /// `pl_ui_render*`). Phase 1 (`pico-link-7h5.6`) only ever needs one
-    /// slot -- `App::render` reports a single bounding `Rectangle` -- but
-    /// this is a fixed-size array rather than a scalar field so a future
-    /// core-side move to multiple damage rects (design section 5) only
-    /// grows how many of these slots get filled, not the FFI shape.
-    last_damage_rects: [PlDamageRect; 1],
+    /// `pl_ui_render*`).
+    last_damage_rects: [PlDamageRect; MAX_DAMAGE_RECTS],
     /// The last [`pico_link_core::dsp::Program`] handed to C by
     /// [`pl_ui_take_dsp_program`], if any -- the "newest wins, pull only
     /// on change" seqlock-style state design sec 3.2 describes ("the
@@ -330,6 +413,9 @@ pub struct PlUi {
     /// (the initial Off program still needs to reach C's engine once, so
     /// its own bypass path is armed correctly at boot).
     last_dsp_program: Option<pico_link_core::dsp::Program>,
+    /// The mic boost [`pl_ui_take_mic_gain`] last handed to C; `None` until
+    /// the first take, which always counts as a change.
+    last_mic_boost: Option<pico_link_core::dsp::MicBoost>,
     /// The `library_rev` [`pl_ui_library`] last returned a nonzero-length
     /// encode for, or `0` if it has never yet published one -- bead
     /// `pico-link-jyhk.20`'s "returns 0 when unchanged" contract (design
@@ -346,6 +432,35 @@ pub struct PlUi {
     /// "never published" sentinel: `App::refresh_library_rev`'s own doc
     /// comment guarantees a real rev is never `0`.
     last_library_rev: core::cell::Cell<u16>,
+    /// The `radio_rev` [`pl_ui_radio`] last returned a nonzero-length
+    /// encode for, or `0` if it has never yet published one -- same
+    /// "returns 0 when unchanged" bookkeeping as [`PlUi::last_library_rev`]
+    /// (design section 13.8, bead `pico-link-jyhk.28`), one call above
+    /// [`pico_link_core::app::App::radio_snapshot`], which -- like
+    /// `library_snapshot` -- always fully re-encodes on every call and has
+    /// no such signal of its own. `Cell`, not a plain field, for the same
+    /// reason as `last_library_rev`: [`pl_ui_radio`] takes `*const PlUi`.
+    /// `0` is a safe "never published" sentinel: `App::refresh_radio_rev`'s
+    /// `.max(1)` guarantees a real rev is never `0`.
+    last_radio_rev: core::cell::Cell<u16>,
+    /// The `backup_seq` [`pl_ui_backup_image`] last copied out, `0` = never
+    /// (a real seq is never `0`). Bead `pico-link-vu67.4`.
+    last_backup_seq: core::cell::Cell<u16>,
+    /// Now-playing model (bead `pico-link-24wp.18`). Lives here, not in
+    /// `App`, so the iface-7 FFI is independent of the Home render's `App`
+    /// plumbing; a later bead moves/shares it once the renderer reads it.
+    np: NowPlaying,
+    /// An abort/other action produced by [`pl_ui_tick`] lease expiry or
+    /// [`pl_ui_np_link`] that C has not yet drained via
+    /// [`pl_ui_np_take_action`]. AbortRx wins over None; never lost.
+    np_pending: NpAction,
+    /// C's displayed-art view (see [`pl_ui_np_art_committed`]). Valid only
+    /// while core's `ready_art` still names the same `xfer_id` (see
+    /// [`PlUi::np_art_view`]).
+    np_view: Option<NpView>,
+    /// Status-read state (protocol sec 4): face size, C-supplied boot id and
+    /// UI flags, the last published snapshot and its `status_rev`.
+    np_status: NpStatusState,
 }
 
 /// Creates a new UI instance rendering into a `width`x`height` framebuffer,
@@ -353,7 +468,15 @@ pub struct PlUi {
 /// `pl_ui_*` call. Initializes the global allocator's arena on the first
 /// call (see [`ensure_heap_initialized`]).
 ///
-/// Returns a null pointer if `width`/`height` would overflow the internal
+/// `heap`/`heap_len` is the C-owned arena the Rust allocator will use for the
+/// life of the program (sized per board in `board.h`): it must be valid,
+/// writable, 8-byte aligned, untouched by C afterwards, and at least
+/// `width*height*2 + PL_UI_HEAP_NONFB_MIN` bytes. After a `pl_ui_destroy` a
+/// later create must pass the identical pair.
+///
+/// Returns a null pointer if the arena is null, misaligned, too small, or
+/// differs from the one latched by an earlier call, or if `width`/`height`
+/// would overflow the internal
 /// pixel-count arithmetic (mirrors [`pico_link_core::render::FrameBuffer565::new`]'s
 /// panic contract, but this boundary never panics across FFI -- see the
 /// module doc).
@@ -380,10 +503,11 @@ pub struct PlUi {
 /// The returned pointer must eventually be passed to exactly one
 /// [`pl_ui_destroy`] call and no other `pl_ui_*` call after that.
 #[no_mangle]
-pub extern "C" fn pl_ui_create(width: u32, height: u32) -> *mut PlUi {
-    ensure_heap_initialized();
-
+pub extern "C" fn pl_ui_create(width: u32, height: u32, heap: *mut u8, heap_len: usize) -> *mut PlUi {
     if width == 0 || height == 0 {
+        return core::ptr::null_mut();
+    }
+    if !arena_ok(heap, heap_len, width, height) || !ensure_heap_initialized(heap, heap_len) {
         return core::ptr::null_mut();
     }
     // `width as usize * height as usize` overflow check, mirroring
@@ -399,9 +523,23 @@ pub extern "C" fn pl_ui_create(width: u32, height: u32) -> *mut PlUi {
         input_since_last_tick: false,
         volume_wake_since_last_tick: false,
         malformed_tag_count: 0,
-        last_damage_rects: [PlDamageRect { x: 0, y: 0, w: 0, h: 0 }; 1],
+        last_damage_rects: [PlDamageRect { x: 0, y: 0, w: 0, h: 0 }; MAX_DAMAGE_RECTS],
         last_dsp_program: None,
+        last_mic_boost: None,
         last_library_rev: core::cell::Cell::new(0),
+        last_radio_rev: core::cell::Cell::new(0),
+        last_backup_seq: core::cell::Cell::new(0),
+        np: NowPlaying::new(),
+        np_pending: NpAction::None,
+        np_view: None,
+        np_status: NpStatusState {
+            face: (u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX)),
+            boot_id: 0,
+            wants_metadata: false,
+            paused_dim: false,
+            rev: 0,
+            last: [0; STATUS_LEN],
+        },
     };
     Box::into_raw(Box::new(ui))
 }
@@ -470,6 +608,9 @@ pub enum PlIntentTag {
     Back = 6,
     ShortcutX = 7,
     ShortcutY = 8,
+    /// One knob detent clockwise; see `NavIntent::KnobCw`.
+    KnobCw = 9,
+    KnobCcw = 10,
 }
 
 impl core::convert::TryFrom<u32> for PlIntentTag {
@@ -491,6 +632,8 @@ impl core::convert::TryFrom<u32> for PlIntentTag {
             6 => Ok(PlIntentTag::Back),
             7 => Ok(PlIntentTag::ShortcutX),
             8 => Ok(PlIntentTag::ShortcutY),
+            9 => Ok(PlIntentTag::KnobCw),
+            10 => Ok(PlIntentTag::KnobCcw),
             _ => Err(()),
         }
     }
@@ -529,6 +672,8 @@ impl core::convert::TryFrom<PlIntent> for NavIntent {
             PlIntentTag::Back => NavIntent::Back,
             PlIntentTag::ShortcutX => NavIntent::ShortcutX,
             PlIntentTag::ShortcutY => NavIntent::ShortcutY,
+            PlIntentTag::KnobCw => NavIntent::KnobCw,
+            PlIntentTag::KnobCcw => NavIntent::KnobCcw,
         })
     }
 }
@@ -539,7 +684,8 @@ impl core::convert::TryFrom<PlIntent> for NavIntent {
 ///
 /// **Idle/wake:** if the display is currently blanked (see
 /// [`pl_ui_display_power`]), this call only wakes it -- the batch is
-/// swallowed, never forwarded to `app.handle_input`, matching
+/// swallowed, never forwarded to `app.handle_input` (except knob detents and
+/// Up/Down over Home, which change the volume at once), matching
 /// `pico_link_core::run::Runner::step`'s wake contract exactly (see
 /// [`IdlePolicy::on_input`]'s doc comment: the wake-triggering input must
 /// never itself navigate). Otherwise forwarded normally. Either way, this
@@ -578,17 +724,54 @@ pub unsafe extern "C" fn pl_ui_input(ui: *mut PlUi, intents: *const PlIntent, co
         }
     }
 
+    // Volume in place: the idle view stays up and the batch is consumed.
+    if ui.idle.in_view() && ui.app.view_volume_input(&mapped) {
+        return;
+    }
+
+    let content_valid = ui.idle.panel_content_valid_on_wake();
     if ui.idle.on_input() {
-        // Was Asleep, now woken: drop this batch entirely (even any
-        // successfully-mapped intents) and mark the app dirty instead, so
-        // the just-woken display gets a fresh flush -- see the doc comment
-        // above.
-        ui.app.mark_dirty();
+        // Was Asleep, now woken: the batch is dropped apart from Home volume
+        // input, and the app marked dirty so the just-woken display
+        // gets a fresh flush -- see the doc comment above.
+        ui.app.handle_wake_input_from(&mapped, content_valid);
         return;
     }
 
     if !mapped.is_empty() {
         ui.app.handle_input(mapped);
+    }
+}
+
+/// Tells core what input the board has (`PL_INPUT_CAP_*` bits; unknown bits
+/// are ignored). Call once after [`pl_ui_create`]. The default is a d-pad
+/// with Left/Right; with [`PL_INPUT_CAP_KNOB_ONLY`] value rows are edited
+/// modally.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_input_caps(ui: *mut PlUi, caps: u32) {
+    // SAFETY: caller contract above.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.set_knob_only_input(caps & PL_INPUT_CAP_KNOB_ONLY != 0);
+    }
+}
+
+/// Which d-pad directions are physically held, for hold-to-repeat. Call every
+/// loop iteration, after [`pl_ui_input`] and before [`pl_ui_tick`]. A no-op if
+/// `ui` is null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_vertical_held(ui: *mut PlUi, up: bool, down: bool) {
+    // SAFETY: caller contract above.
+    if let Some(ui) = ui.as_mut() {
+        ui.app.set_vertical_held(up, down);
     }
 }
 
@@ -631,18 +814,33 @@ pub unsafe extern "C" fn pl_ui_tick(ui: *mut PlUi, now_us: u64) {
     }
     // SAFETY: caller contract above.
     let ui = &mut *ui;
-    // A Settings picker's pick, applied to the live `IdlePolicy` before
-    // this tick's own arm decision -- same "apply latch, drained here"
-    // shape `Runner::step` uses (pico-link-qivj.2, S4/S8).
-    if let Some(settings) = ui.app.take_display_settings_to_apply() {
-        ui.idle.configure(settings.idle_timeout(), settings.deep_sleep_timeout(), settings.mode);
-    }
     let had_input = core::mem::take(&mut ui.input_since_last_tick) || core::mem::take(&mut ui.volume_wake_since_last_tick);
     let now = pico_link_core::platform::Instant::from_micros(now_us);
-    let mute_or_zero = ui.app.volume_requires_dim_floor();
-    // `enter_deep_sleep` is deliberately ignored -- see the doc comment
-    // above for why it can never be `true` here.
-    let _decision = ui.idle.tick(now, had_input, ui.app.is_at_home_root(), true, mute_or_zero);
+    // Helper lease expiry (3 s without an iface-7 SETUP) clears the model,
+    // and the helper's model is mirrored into the app's own now-playing model
+    // (the one Home and the idle view read) BEFORE the idle tier looks at it.
+    let a = ui.np.tick(now);
+    ui.np_note(a);
+    ui.np_sync_view();
+    // The art size the active VIEW STYLE wants (none when ALBUM ART is Off or
+    // the board has no PSRAM). Applied BEFORE the mirror so a size change that
+    // drops the displayed art reaches the renderer in the same tick; a dropped
+    // receive is queued for C like any other abort.
+    let wanted = ui.app.idle_art_wanted();
+    if ui.np.art_wanted() != wanted {
+        if let Ok(a) = ui.np.set_art_wanted(wanted) {
+            ui.np_note(a);
+        }
+        ui.np_sync_view();
+    }
+    ui.app.sync_now_playing_from(&ui.np);
+    // Everything between "inputs known" and `app.tick` -- settings apply latch,
+    // view/saver config, previews, playback, mic, link state, the policy tick and
+    // pushing the result (idle view, saver) back into `app` -- is the shared
+    // `run::idle_frame`, the same function `Runner::step` calls.
+    // `enter_deep_sleep` is deliberately ignored -- see the doc comment above
+    // for why it can never be `true` here. External power is reported `true`.
+    let _decision = pico_link_core::run::idle_frame(&mut ui.idle, &mut ui.app, now, had_input, true);
     ui.app.tick(now_us);
 }
 
@@ -699,7 +897,8 @@ pub unsafe extern "C" fn pl_ui_display_power(ui: *mut PlUi) -> PlDisplayPower {
 
 /// Backlight level, out of 1000 (permille), for [`pl_ui_display_power`]'s
 /// current level -- `On` = 1000, `Dim` = the single
-/// `pico_link_core::power::DIM_BACKLIGHT_PERMILLE` constant, `Off` = 0.
+/// `pico_link_core::power::DIM_BACKLIGHT_PERMILLE` constant, `Off` = 0, all
+/// scaled by the user's `ScreenBrightness` (lit levels never reach 0).
 /// `core` owns this policy entirely; C never hardcodes a level, it only
 /// ever asks this function and applies the result to the backlight PWM
 /// (`st7789_set_backlight_permille`). Same self-healing "fail bright"
@@ -716,7 +915,136 @@ pub unsafe extern "C" fn pl_ui_backlight_permille(ui: *const PlUi) -> u16 {
     }
     // SAFETY: caller contract above.
     let ui = &*ui;
-    ui.idle.display_power().backlight_permille()
+    ui.idle.backlight_permille()
+}
+
+/// Idle tier codes packed into bits 0-1 of [`pl_ui_idle_status`].
+pub const PL_IDLE_TIER_ACTIVE: u32 = 0;
+/// Screensaver: asleep but the panel is still lit (Dim).
+pub const PL_IDLE_TIER_SCREENSAVER: u32 = 1;
+/// The idle now-playing view owns the panel.
+pub const PL_IDLE_TIER_VIEW: u32 = 2;
+/// Asleep with the backlight off.
+pub const PL_IDLE_TIER_ASLEEP: u32 = 3;
+
+/// Bit of [`pl_ui_idle_status`] set while the Aurora saver is drawing (tier 1,
+/// lit and animated), so console logs can tell Aurora from Dim.
+pub const PL_IDLE_ANIMATED_BIT: u32 = 5;
+
+/// Packs the diagnostic idle status: bits 0-1 tier, bit 2 helper lease live,
+/// bits 3-4 playback (0 absent, 1 playing, 2 paused), bit 5 Aurora animated.
+#[must_use]
+fn pack_idle_status(
+    in_view: bool,
+    power: DisplayPower,
+    lease: bool,
+    playback: pico_link_core::run::ViewPlayback,
+    animated: bool,
+) -> u32 {
+    use pico_link_core::run::ViewPlayback;
+    let tier = if in_view {
+        PL_IDLE_TIER_VIEW
+    } else {
+        match power {
+            DisplayPower::On => PL_IDLE_TIER_ACTIVE,
+            DisplayPower::Dim => PL_IDLE_TIER_SCREENSAVER,
+            DisplayPower::Off => PL_IDLE_TIER_ASLEEP,
+        }
+    };
+    let pb = match playback {
+        ViewPlayback::Playing => 1,
+        ViewPlayback::Paused => 2,
+        _ => 0,
+    };
+    tier | (u32::from(lease) << 2) | (pb << 3) | (u32::from(animated) << PL_IDLE_ANIMATED_BIT)
+}
+
+/// Diagnostic snapshot for the console (bead pico-link-8uzg): idle tier,
+/// now-playing helper lease and playback state packed per
+/// [`pack_idle_status`]. Pure read; C polls it once per iteration and logs
+/// only on change. Returns 0 (Active, no lease) for a null `ui`.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_idle_status(ui: *const PlUi) -> u32 {
+    if ui.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract above.
+    let ui = &*ui;
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    pack_idle_status(
+        ui.idle.in_view(),
+        ui.idle.display_power(),
+        ui.np.helper_present(now),
+        ui.app.idle_view_playback(now),
+        ui.idle.saver_active(),
+    )
+}
+
+/// Bead `pico-link-sube.21`: the aurora's measured step interval since the
+/// saver was entered, microseconds. Writes `last`, `min`, `max` to the three
+/// out pointers (all zero before the first step); each may be null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed; each out pointer must be null or valid for a `u32` write.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_saver_interval(ui: *const PlUi, last_us: *mut u32, min_us: *mut u32, max_us: *mut u32) {
+    let v = if ui.is_null() {
+        pico_link_core::SaverStepInterval { last_us: 0, min_us: 0, max_us: 0 }
+    } else {
+        // SAFETY: caller contract above.
+        (*ui).app.saver_step_interval()
+    };
+    // SAFETY: each pointer is null or valid for a write per the contract.
+    if let Some(p) = last_us.as_mut() {
+        *p = v.last_us;
+    }
+    if let Some(p) = min_us.as_mut() {
+        *p = v.min_us;
+    }
+    if let Some(p) = max_us.as_mut() {
+        *p = v.max_us;
+    }
+}
+
+/// Bead `pico-link-pq40`: whether the Debug page's RAM-only "Buffered frame"
+/// toggle is On. False on a null `ui` or until C declares the capability.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_buffered(ui: *const PlUi) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract above.
+    let ui = &*ui;
+    ui.app.debug_buffered()
+}
+
+/// Bead `pico-link-pq40`: C declares (once, at init) that buffered-frame
+/// delivery is compiled in, enabling the Debug row. No-op on null.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed, with no other access in progress.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_debug_buffered_available(ui: *mut PlUi, available: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    ui.app.set_debug_buffered_available(available);
 }
 
 /// Whether [`pl_ui_render_ex`] would currently draw something different from
@@ -797,18 +1125,52 @@ pub struct PlDamageRect {
 /// than trusting a `rects` shape it wasn't built to read -- a version
 /// mismatch degrades to slow-and-correct, never fast-and-wrong (design doc
 /// section 6).
-pub const PL_RENDER_ABI_VERSION: u32 = 1;
+///
+/// Version 2 appended `art_y`/`art_h`. Version 3: `rect_count` may exceed 1.
+/// Version 4 appended `flags`.
+pub const PL_RENDER_ABI_VERSION: u32 = 4;
+
+/// `PlRenderOut.flags` bit 0: the frame is a candidate for buffered delivery
+/// (full-panel damage, every row composed, art over 3/4 of the panel).
+/// Advisory: C may ignore it. Valid until the next mutation of `ui`.
+pub const PL_RENDER_FLAG_BUFFER_CANDIDATE: u32 = 1;
+/// `PlRenderOut.flags` bit 1: a Cover transition is armed. Call
+/// [`pl_ui_xfade_prepare`] now and, if it returns true, do not blit this frame.
+pub const PL_RENDER_FLAG_XFADE_START: u32 = 2;
+/// `PlRenderOut.flags` bit 2: the cover shown wants pre-composing. Blit this
+/// frame, then call [`pl_ui_xfade_prepare`].
+pub const PL_RENDER_FLAG_XFADE_PREP: u32 = 4;
+
+/// [`pl_ui_set_panel_caps`] bit: the panel accepts 18-bit (COLMOD 0x66)
+/// windows mixed with 16-bit ones on one frame.
+pub const PL_PANEL_CAP_ART666: u32 = 1;
+
+/// [`pl_ui_set_input_caps`] bit: a rotary knob and no Left/Right.
+pub const PL_INPUT_CAP_KNOB_ONLY: u32 = 1;
+
+/// [`pl_ui_np_art_committed`] format: native-endian RGB565, 2 bytes per pixel.
+pub const PL_ART_FORMAT_RGB565: u8 = 1;
+/// [`pl_ui_np_art_committed`] format: bytes R, G, B, 3 bytes per pixel.
+pub const PL_ART_FORMAT_RGB888: u8 = 2;
 
 /// The versioned render-out payload [`pl_ui_render_ex`] fills in. `px`
 /// always points at the **whole** framebuffer -- `rects` narrows which part
 /// of it is worth transferring to the panel, it never repackages the pixels
 /// themselves.
 ///
+/// `rects` holds `rect_count` (at most 4) damaged rects, top to bottom, no two
+/// sharing a row; C must send every one of them.
+///
 /// `rect_count == 0` means "nothing to paint this frame" and C must not
 /// blit at all. In practice this is reachable only if C calls
 /// [`pl_ui_render_ex`] without first checking [`pl_ui_dirty`] -- callers
 /// are expected to keep gating on that as today; this is a belt, not the
 /// primary mechanism.
+///
+/// `art_h > 0` means panel rows `art_y..art_y + art_h` are not final in `px`:
+/// any of them that is blitted must be fetched through
+/// [`pl_ui_compose_rows666`] and sent as 18-bit; rows outside go out from `px`
+/// as usual. Always 0 unless [`PL_PANEL_CAP_ART666`] was set.
 ///
 /// `px`/`rects` are both valid only until the next call that mutates `ui`
 /// (`pl_ui_input`/`pl_ui_tick`/`pl_ui_render_ex` again). C must copy out
@@ -821,6 +1183,9 @@ pub struct PlRenderOut {
     pub stride: u16,
     pub rect_count: u16,
     pub rects: *const PlDamageRect,
+    pub art_y: u16,
+    pub art_h: u16,
+    pub flags: u32,
 }
 
 /// Renders the current screen -- unconditionally, every call, regardless of
@@ -834,7 +1199,7 @@ pub struct PlRenderOut {
 /// (pico-link-vxc). This function is what clears the dirty flag
 /// [`pl_ui_dirty`] reports, so C must not call this while the panel is
 /// blanked (it would clear dirty for a frame nobody saw). Additionally
-/// reports the frame damage rect via `out`.
+/// reports the frame damage rects via `out`.
 ///
 /// Writes `*out` unconditionally when `ui` and `out` are both non-null:
 /// on a null `ui`, `out->version` is still set to [`PL_RENDER_ABI_VERSION`]
@@ -843,7 +1208,7 @@ pub struct PlRenderOut {
 /// at all) if `out` itself is null.
 ///
 /// `out->rect_count` is `0` when the just-rendered frame changed nothing
-/// visible (`App::render`'s reported damage rect was empty) -- C must treat
+/// visible (`App::render`'s reported damage was empty) -- C must treat
 /// that as "do not blit," matching [`pl_ui_dirty`]'s gating contract.
 ///
 /// # Safety
@@ -856,6 +1221,8 @@ pub struct PlRenderOut {
 /// copied out (e.g. into a DMA source) before making that next call.
 #[no_mangle]
 pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
+    // Art may have been rewritten in place since the last compose: drop any prefetched row.
+    pico_link_core::render::stage_dma::invalidate();
     if out.is_null() {
         return;
     }
@@ -869,12 +1236,18 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
             (*out).stride = 0;
             (*out).rect_count = 0;
             (*out).rects = core::ptr::null();
+            (*out).art_y = 0;
+            (*out).art_h = 0;
+            (*out).flags = 0;
         }
         return;
     }
     // SAFETY: caller contract above.
     let ui = &mut *ui;
-    let output = ui.app.render();
+    // The displayed album image, only while core's own ready-art state still
+    // names it (see `np_idle_art`); the idle view ignores it otherwise.
+    let art = np_idle_art(&ui.np, ui.np_view);
+    let output = ui.app.render_with_art(art);
     // The framebuffer/panel are 240x240 today and any plausible future
     // panel this project targets stays well under `u16::MAX` -- saturating
     // rather than panicking or wrapping keeps this boundary infallible like
@@ -883,29 +1256,552 @@ pub unsafe extern "C" fn pl_ui_render_ex(ui: *mut PlUi, out: *mut PlRenderOut) {
     // framebuffer size.
     let stride = u16::try_from(output.width()).unwrap_or(u16::MAX);
     let raw = output.as_raw_u16();
-    let damage = output.damage;
-
-    let rect_count = if damage.size.width == 0 || damage.size.height == 0 {
-        0u16
-    } else {
-        ui.last_damage_rects[0] = PlDamageRect {
-            x: u16::try_from(damage.top_left.x).unwrap_or(0),
-            y: u16::try_from(damage.top_left.y).unwrap_or(0),
-            w: u16::try_from(damage.size.width).unwrap_or(u16::MAX),
-            h: u16::try_from(damage.size.height).unwrap_or(u16::MAX),
+    let rects = output.damage.rects();
+    for (slot, rect) in ui.last_damage_rects.iter_mut().zip(rects) {
+        *slot = PlDamageRect {
+            x: u16::try_from(rect.top_left.x).unwrap_or(0),
+            y: u16::try_from(rect.top_left.y).unwrap_or(0),
+            w: u16::try_from(rect.size.width).unwrap_or(u16::MAX),
+            h: u16::try_from(rect.size.height).unwrap_or(u16::MAX),
         };
-        1u16
+    }
+    // Copied out so `output`'s borrow of `ui.app` ends before the accessors below.
+    let panel = embedded_graphics::prelude::Size::new(output.width(), output.height());
+    let mut damage = [embedded_graphics::primitives::Rectangle::zero(); MAX_DAMAGE_RECTS];
+    let damage_len = rects.len().min(MAX_DAMAGE_RECTS);
+    damage[..damage_len].copy_from_slice(&rects[..damage_len]);
+    let rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
+    let px = raw.as_ptr();
+    let px_len = raw.len();
+    let (art_y, art_h) = ui.app.composed_rows().unwrap_or((0, 0));
+    let delivery = match pico_link_core::render::delivery::classify(panel, &damage[..damage_len], ui.app.composed_rows(), ui.app.art_placement()) {
+        pico_link_core::render::delivery::FrameDelivery::BufferCandidate => PL_RENDER_FLAG_BUFFER_CANDIDATE,
+        pico_link_core::render::delivery::FrameDelivery::Streamed => 0,
     };
+    let flags = delivery | xfade_flags(&ui.app);
 
     // SAFETY: caller contract -- `out` is valid, writable storage.
     unsafe {
         (*out).version = PL_RENDER_ABI_VERSION;
-        (*out).px = raw.as_ptr();
-        (*out).px_len = raw.len();
+        (*out).px = px;
+        (*out).px_len = px_len;
         (*out).stride = stride;
         (*out).rect_count = rect_count;
         (*out).rects = if rect_count == 0 { core::ptr::null() } else { ui.last_damage_rects.as_ptr() };
+        (*out).art_y = u16::try_from(art_y).unwrap_or(0);
+        (*out).art_h = u16::try_from(art_h).unwrap_or(0);
+        (*out).flags = flags;
     }
+}
+
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`; bead
+/// `pico-link-737a`): forces the next render to repaint the whole frame, as
+/// the host `compose_bench` does with `App::mark_dirty`. Unreferenced, so the
+/// linker drops it, in release builds.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_mark_dirty(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.mark_dirty();
+}
+
+/// Debug builds only (see `pl_ui_debug_mark_dirty`): copies the current screen's
+/// title (no terminator) into `buf`, returning the bytes written.
+///
+/// # Safety
+///
+/// `ui` null or live; `buf` null or `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_title(ui: *const PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let title = unsafe { &*ui }.app.current_screen_title().as_bytes();
+    let n = title.len().min(cap);
+    // SAFETY: caller contract -- `cap` writable bytes; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(title.as_ptr(), buf, n) };
+    n
+}
+
+/// Tells core what the panel can do (`PL_PANEL_CAP_*` bits; unknown bits are
+/// ignored). Call once after [`pl_ui_create`]. The default is no capability:
+/// art is then composed into the RGB565 framebuffer and `art_h` stays 0.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_set_panel_caps(ui: *mut PlUi, caps: u32) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.set_panel_art666(caps & PL_PANEL_CAP_ART666 != 0);
+}
+
+/// Fills `rows` full-width panel rows starting at `y0` with the frame just
+/// rendered, 3 bytes per pixel (R, G, B, six significant bits in D7..D2).
+/// Returns the bytes written (`rows * width * 3`), or 0 -- writing nothing --
+/// if `ui`/`out` is null, `cap` is too small, the rows leave the panel, or the
+/// frame left nothing to compose (`art_h == 0`, or its art has since been
+/// dropped).
+///
+/// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or `cap` writable bytes that do not overlap
+/// the framebuffer or the displayed art buffer.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_compose_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_rows666(np_idle_art(&ui.np, ui.np_view), u32::from(y0), u32::from(rows), out)
+}
+
+/// The `PlRenderOut.flags` bits of an armed Cover transition.
+fn xfade_flags(app: &App) -> u32 {
+    match app.xfade_armed() {
+        Some(XfadeArm::Start) => PL_RENDER_FLAG_XFADE_START,
+        Some(XfadeArm::PrepOnly) => PL_RENDER_FLAG_XFADE_PREP,
+        None => 0,
+    }
+}
+
+// --- Cover transition (bead `pico-link-u4vc.8`) ---
+
+/// Installs the Cover transition's slot region, which turns the transition on.
+///
+/// # Safety
+///
+/// `ui` null or live. `buf` null or `len` writable bytes that stay valid and
+/// are used by nothing else for the rest of the program.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_install(ui: *mut PlUi, buf: *mut u8, len: usize) -> bool {
+    if ui.is_null() || buf.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    // SAFETY: caller contract -- exclusive and valid for `'static`.
+    let region = unsafe { core::slice::from_raw_parts_mut(buf, len) };
+    ui.app.xfade_install(region)
+}
+
+/// Pre-composes the armed cover (see `PL_RENDER_FLAG_XFADE_START`/`_PREP`).
+/// Call in the same superloop iteration as the render that armed it. False if
+/// nothing was armed or the art is gone.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_prepare(ui: *mut PlUi) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let art = np_idle_art(&ui.np, ui.np_view);
+    ui.app.xfade_prepare(art)
+}
+
+/// Call once per iteration, before reading [`pl_ui_dirty`]: true when a
+/// transition frame is due at `now_us`. A finished (or, with the display off,
+/// cancelled) transition marks the UI dirty. The idle now-playing view is lit
+/// at [`PlDisplayPower::Dim`], so only Off cancels.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_step(ui: *mut PlUi, now_us: u64) -> bool {
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    if ui.idle.display_power() == DisplayPower::Off {
+        ui.app.xfade_power_lost();
+        return false;
+    }
+    ui.app.xfade_step(now_us)
+}
+
+/// Whether the frame [`pl_ui_xfade_step`] announced is still wanted (a render
+/// since may have ended the transition).
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_due(ui: *const PlUi) -> bool {
+    // SAFETY: caller contract.
+    unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.xfade_due())
+}
+
+/// The panel rect a running transition's frames cover: the whole panel for
+/// Cover, the art tile for Split.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlXfadeWindow {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// Fills `*out` and returns true while a transition runs; `out` is untouched
+/// otherwise. A window narrower than the panel also means that rows sent
+/// through [`pl_ui_compose_rows666`] meanwhile carry the transition's tile.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_window(ui: *const PlUi, out: *mut PlXfadeWindow) -> bool {
+    // SAFETY: caller contract.
+    let (Some(ui), false) = (unsafe { ui.as_ref() }, out.is_null()) else { return false };
+    let Some((x, y, w, h)) = ui.app.xfade_window() else { return false };
+    let n = |v: u32| u16::try_from(v).unwrap_or(0);
+    // SAFETY: caller contract.
+    unsafe { *out = PlXfadeWindow { x: n(x), y: n(y), w: n(w), h: n(h) } };
+    true
+}
+
+/// Panel rows `y0..y0+rows` of the due transition frame, 18-bit as
+/// [`pl_ui_compose_rows666`] writes them but only the columns of
+/// [`pl_ui_xfade_window`]. 0 when no frame is due or the request does not fit.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or `cap` writable bytes that do not overlap
+/// the framebuffer or the slot region.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_rows666_xfade(u32::from(y0), u32::from(rows), out)
+}
+
+/// The transition's blit failed: end it and repaint.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_cancel(ui: *mut PlUi) {
+    // SAFETY: caller contract.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.xfade_cancel();
+    }
+}
+
+/// Transition state, for logging.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlXfadeInfo {
+    /// 0 idle, 1 armed, 2 running.
+    pub phase: u8,
+    /// Why the last one ended: 0 none, 1 end, 2 input, 3 view, 4 power, 5 blit
+    /// failed, 6 prepare failed, 7 toggled off, 8 newer art.
+    pub last_reason: u8,
+    /// Frames stepped by the current or last transition.
+    pub frames: u16,
+    /// Time into the current or last transition.
+    pub elapsed_us: u32,
+    pub p_q15: u16,
+    pub dxo: u8,
+    /// Slot holding the displayed cover, 0xFF none.
+    pub cur_slot: u8,
+}
+
+/// Writes the transition state to `out`.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_info(ui: *const PlUi, out: *mut PlXfadeInfo) {
+    // SAFETY: caller contract.
+    let (Some(ui), false) = (unsafe { ui.as_ref() }, out.is_null()) else { return };
+    let i = ui.app.xfade_info();
+    let info = PlXfadeInfo {
+        phase: i.phase,
+        last_reason: i.last_reason as u8,
+        frames: i.frames,
+        elapsed_us: i.elapsed_us,
+        p_q15: i.p_q15,
+        dxo: i.dxo,
+        cur_slot: i.cur_slot.unwrap_or(0xFF),
+    };
+    // SAFETY: caller contract.
+    unsafe { out.write(info) };
+}
+
+/// Whether the Cover transition is on (debug remote).
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_xfade(ui: *const PlUi) -> bool {
+    // SAFETY: caller contract.
+    unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.debug_xfade())
+}
+
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the
+/// transition override (`XFADE 0|1`, for A/B measurement).
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_debug_set_xfade(ui: *mut PlUi, on: bool) {
+    // SAFETY: caller contract.
+    if let Some(ui) = unsafe { ui.as_mut() } {
+        ui.app.set_debug_xfade(on);
+    }
+}
+
+/// Debug builds only: rows of the last transition's end frame, which must equal
+/// [`pl_ui_compose_rows666`] of the frame that followed it.
+///
+/// # Safety
+///
+/// As [`pl_ui_xfade_rows666`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_debug_final_rows666(ui: *const PlUi, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    ui.app.compose_rows666_xfade_final(u32::from(y0), u32::from(rows), out)
+}
+
+/// What core 1 needs to compose the frame just rendered (bead `pico-link-naq0`,
+/// design `.planning/design/2026-12-10-fps-next-lever.md` 14.3): the compositor
+/// (ground, art layer) and where the framebuffer rows are. Filled on core 0 by
+/// [`pl_ui_compose_frame`]; [`pl_compose_rows666`] then needs nothing else, so
+/// core 1 never sees [`PlUi`], the allocator or the app. C treats it as opaque
+/// bytes and only provides the storage.
+///
+/// Valid only between [`pl_ui_render_ex`] and the next call that mutates `ui`.
+#[cfg(any(test, feature = "core1-compose"))]
+#[repr(C)]
+pub struct PlComposeFrame {
+    raw: [u64; 32],
+}
+
+#[cfg(any(test, feature = "core1-compose"))]
+struct ComposeInner {
+    compositor: pico_link_core::render::backdrop::Compositor<'static>,
+    fb: *const u16,
+    fb_len: usize,
+    width: u32,
+}
+
+#[cfg(any(test, feature = "core1-compose"))]
+const _: () = assert!(
+    core::mem::size_of::<ComposeInner>() <= core::mem::size_of::<PlComposeFrame>()
+        && core::mem::align_of::<ComposeInner>() <= core::mem::align_of::<PlComposeFrame>()
+);
+
+/// Fills `out` for composing the frame just rendered. Returns 1 if there is
+/// something to compose (the same condition under which
+/// [`pl_ui_compose_rows666`] writes anything), else 0 and `out` is untouched.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable for one [`PlComposeFrame`].
+#[cfg(any(test, feature = "core1-compose"))]
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_compose_frame(ui: *const PlUi, out: *mut PlComposeFrame) -> u8 {
+    if ui.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &*ui };
+    let Some((compositor, fb, width)) = ui.app.compose_frame(np_idle_art(&ui.np, ui.np_view)) else { return 0 };
+    let inner = ComposeInner {
+        // SAFETY: the borrow ends at the next mutation of `ui`, which the
+        // contract above forbids while `out` is in use.
+        compositor: unsafe { core::mem::transmute::<pico_link_core::render::backdrop::Compositor<'_>, pico_link_core::render::backdrop::Compositor<'static>>(compositor) },
+        fb: fb.as_ptr(),
+        fb_len: fb.len(),
+        width,
+    };
+    // SAFETY: `out` is writable, aligned for `PlComposeFrame` (>= `ComposeInner`'s alignment, asserted above) and big enough.
+    unsafe { out.cast::<ComposeInner>().write(inner) };
+    1
+}
+
+/// [`pl_ui_compose_rows666`] from a [`PlComposeFrame`] alone: the same bytes,
+/// the same 0-on-failure contract. Allocation-free and the only Rust that runs
+/// on core 1; it reads only the `rows` framebuffer rows it is asked for, so
+/// it is sound while core 0 draws in other rows.
+///
+/// # Safety
+///
+/// `frame` null or filled by [`pl_ui_compose_frame`] and still valid; `out`
+/// null or `cap` writable bytes that overlap neither the framebuffer nor the
+/// art buffer; the requested rows not written by anyone meanwhile.
+#[cfg(any(test, feature = "core1-compose"))]
+#[no_mangle]
+#[cfg_attr(feature = "core1-compose", link_section = ".time_critical.pl_c1c_entry")]
+pub unsafe extern "C" fn pl_compose_rows666(frame: *const PlComposeFrame, y0: u16, rows: u16, out: *mut u8, cap: usize) -> usize {
+    if frame.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let f = unsafe { &*frame.cast::<ComposeInner>() };
+    let w = f.width as usize;
+    let (start, len) = (usize::from(y0) * w, usize::from(rows) * w);
+    if start + len > f.fb_len {
+        return 0;
+    }
+    // SAFETY: in bounds of the framebuffer slice `pl_ui_compose_frame` saw;
+    // caller contract that nobody writes these rows meanwhile.
+    let src = unsafe { core::slice::from_raw_parts(f.fb.add(start), len) };
+    // SAFETY: caller contract -- `cap` writable, unaliased bytes.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    f.compositor.compose_rows666_src(src, f.width, u32::from(y0), u32::from(rows), out)
+}
+
+/// What [`PlRowSink::open`] is told, once per frame with damage, before any
+/// release (bead `pico-link-0t5h`, design `2026-12-10-row-finality.md` 2.3).
+/// Valid only for the duration of the callback: copy what is needed.
+///
+/// `has_compose == 1` only for a navigator frame on a 666 panel with a field:
+/// then `compose` holds the compose description (see [`PlComposeFrame`]) and
+/// `px`/`stride` the framebuffer. Anything else is a frame the consumer may
+/// not chase and must blit after the render returns, as before.
+#[cfg(any(test, feature = "chase"))]
+#[repr(C)]
+pub struct PlFrameOpen {
+    pub rect_count: u16,
+    pub has_compose: u8,
+    pub rects: [PlDamageRect; 4],
+    pub px: *const u16,
+    pub px_len: usize,
+    pub stride: u16,
+    pub compose: PlComposeFrame,
+}
+
+/// Receives one frame's row-finality events on the rendering thread (core 0),
+/// inside [`pl_ui_render_chase`]. Callbacks must not call any `pl_ui_*`
+/// function and must not block: an atomic store and a wake.
+///
+/// `open` is called once before the first `release`; `release(y)` says rows
+/// `0..y` are never written again this frame, non-decreasing, and the last
+/// call of every frame with damage is `release(height)`.
+#[cfg(any(test, feature = "chase"))]
+#[repr(C)]
+pub struct PlRowSink {
+    pub ctx: *mut core::ffi::c_void,
+    pub open: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void, frame: *const PlFrameOpen)>,
+    pub release: Option<unsafe extern "C" fn(ctx: *mut core::ffi::c_void, y: u16)>,
+}
+
+#[cfg(any(test, feature = "chase"))]
+const _: () = assert!(MAX_DAMAGE_RECTS == 4, "PlFrameOpen.rects is declared with 4 slots");
+
+#[cfg(any(test, feature = "chase"))]
+struct CSink {
+    ctx: *mut core::ffi::c_void,
+    open: Option<unsafe extern "C" fn(*mut core::ffi::c_void, *const PlFrameOpen)>,
+    release: Option<unsafe extern "C" fn(*mut core::ffi::c_void, u16)>,
+}
+
+#[cfg(any(test, feature = "chase"))]
+impl pico_link_core::render::finality::RowSink for CSink {
+    fn open(&mut self, frame: &pico_link_core::render::finality::FrameOpen<'_>) {
+        let Some(open) = self.open else { return };
+        let mut out = core::mem::MaybeUninit::<PlFrameOpen>::zeroed();
+        let o = out.as_mut_ptr();
+        let rects = frame.damage.rects();
+        // SAFETY: `o` points to zeroed, writable, aligned storage; all-zero is a valid `PlFrameOpen`.
+        unsafe {
+            for (slot, rect) in (*o).rects.iter_mut().zip(rects) {
+                *slot = PlDamageRect {
+                    x: u16::try_from(rect.top_left.x).unwrap_or(0),
+                    y: u16::try_from(rect.top_left.y).unwrap_or(0),
+                    w: u16::try_from(rect.size.width).unwrap_or(u16::MAX),
+                    h: u16::try_from(rect.size.height).unwrap_or(u16::MAX),
+                };
+            }
+            (*o).rect_count = u16::try_from(rects.len().min(MAX_DAMAGE_RECTS)).unwrap_or(0);
+            if let Some(c) = frame.compose {
+                (*o).has_compose = 1;
+                (*o).px = c.fb;
+                (*o).px_len = c.fb_len;
+                (*o).stride = u16::try_from(c.width).unwrap_or(u16::MAX);
+                let inner = ComposeInner {
+                    // SAFETY: the compositor borrows the app's backdrop, which render does not touch,
+                    // and the consumer's copy is used only until the frame is consumed (contract).
+                    compositor: core::mem::transmute::<pico_link_core::render::backdrop::Compositor<'_>, pico_link_core::render::backdrop::Compositor<'static>>(c.compositor),
+                    fb: c.fb,
+                    fb_len: c.fb_len,
+                    width: c.width,
+                };
+                core::ptr::addr_of_mut!((*o).compose).cast::<ComposeInner>().write(inner);
+            }
+            open(self.ctx, o);
+        }
+    }
+
+    fn release(&mut self, y: u16) {
+        if let Some(release) = self.release {
+            // SAFETY: the callback contract in [`PlRowSink`].
+            unsafe { release(self.ctx, y) };
+        }
+    }
+}
+
+/// [`pl_ui_render_ex`] with row-finality events delivered to `sink` while the
+/// frame renders. A null `sink` is exactly [`pl_ui_render_ex`]. `*out` is
+/// filled as there; the callbacks have all run by the time this returns.
+///
+/// # Safety
+///
+/// As [`pl_ui_render_ex`]; `sink` null or pointing to a [`PlRowSink`] whose
+/// callbacks are valid for the duration of the call (they are copied, not
+/// kept).
+#[cfg(any(test, feature = "chase"))]
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_render_chase(ui: *mut PlUi, out: *mut PlRenderOut, sink: *const PlRowSink) {
+    if ui.is_null() || out.is_null() || sink.is_null() {
+        // SAFETY: caller contract, forwarded.
+        unsafe { pl_ui_render_ex(ui, out) };
+        return;
+    }
+    // SAFETY: caller contract.
+    let (ui_ref, sink) = unsafe { (&mut *ui, &*sink) };
+    ui_ref.app.set_row_sink(Some(Box::new(CSink { ctx: sink.ctx, open: sink.open, release: sink.release })));
+    // SAFETY: caller contract, forwarded.
+    unsafe { pl_ui_render_ex(ui, out) };
+    // SAFETY: `ui` is still live (the render does not free it).
+    unsafe { (*ui).app.set_row_sink(None) };
 }
 
 // --- The Bluetooth link surface: one PlEvent union in, one PlCommand union out ---
@@ -1196,6 +2092,19 @@ pub struct PlDiscoveryStateChangedPayload {
 pub struct PlDisplaySettingsPayload {
     pub mode: u8,
     pub timeout_s: u16,
+    /// Aurora S5 (bead pico-link-sube.9): `SaverBright` wire, `0` = Auto,
+    /// `10..=100` = percent; anything else falls back to Auto in core.
+    pub saver_bright: u8,
+    /// Bead pico-link-sube.17: the saver type while the headphones are
+    /// CONNECTED, a `ScreensaverMode` wire (1 Black, 2 Dim, 3 Aurora; anything
+    /// else falls back to Black). `mode` above is the type while DISCONNECTED.
+    /// (Replaced the old `saver_scope` byte in the same slot; C migrates a
+    /// stored scope to this before it ever reaches Rust.) Lives in `PL:S:9`.
+    pub saver_connected: u8,
+    /// `SaverSpeed` wire (bead pico-link-sube.15): `0` = Normal (so a zeroed or
+    /// absent field is the default), 1 Slow, 2 Fast, 3 Faster; anything else
+    /// falls back to Normal. Stored in `PL:S:9` (version 2).
+    pub saver_speed: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::CushionPolicyLoaded`,
@@ -1229,6 +2138,43 @@ pub struct PlAbrFloorPayload {
     pub floor: u8,
 }
 
+/// [`PlEvent`]'s payload when `tag == PlEventTag::NowPlayingSettingsLoaded`,
+/// and [`PlCommand`]'s payload when `tag == PlCommandTag::SetNowPlayingSettings`
+/// (bead pico-link-24wp.23): the NOW PLAYING settings group packed in one
+/// byte (`pico_link_core::NowPlayingSettings::to_wire`/`from_wire`) plus the
+/// exact view brightness percent the byte has no room for (`0` = none stored,
+/// bead pico-link-9tr9). C stores and returns both opaque (`PL:S:4`,
+/// `PL:S:6`); `core` decodes them with fallbacks, never a raw match here.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlNowPlayingSettingsPayload {
+    pub packed: u8,
+    pub view_percent: u8,
+    /// Level meter flag (bead pico-link-3ij0): `0` Off, `1` On. Any other
+    /// value (`0xFF` = no record) keeps core's default, On.
+    pub level_meter: u8,
+    /// The idle views' status bar flag (bead pico-link-24wp.26.6), read like
+    /// `level_meter`.
+    pub status_bar: u8,
+}
+
+/// Payload of `PlEventTag::AudioWarningsLoaded` and
+/// `PlCommandTag::SetAudioWarnings` (bead `pico-link-0o7o`): `1` = On.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlAudioWarningsPayload {
+    pub on: u8,
+}
+
+/// Payload of `PlEventTag::ScreenBrightnessLoaded` and
+/// `PlCommandTag::SetScreenBrightness` (bead `pico-link-3eic`): the global
+/// screen brightness percent. C stores it opaque (`PL:S:5`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlScreenBrightnessPayload {
+    pub percent: u8,
+}
+
 /// `PL_DSP_PRESET_BLOB_LEN` -- the fixed on-wire preset blob buffer width
 /// shared by [`PlPresetLoadedPayload`]/[`PlSavePresetPayload`] (bead
 /// `pico-link-ryw.5`, design sec 2.2/3.2). A literal, not
@@ -1259,7 +2205,7 @@ pub const PL_DSP_PRESET_BLOB_LEN: usize = 80;
 /// every build, so any future append to `core`'s layout that doesn't also
 /// update this literal fails `cargo build`/`cargo test` for this crate,
 /// not silently at the C header.
-pub const PL_HOME_SNAPSHOT_LEN: usize = 171;
+pub const PL_HOME_SNAPSHOT_LEN: usize = 200;
 
 /// Compile-time proof that [`PL_HOME_SNAPSHOT_LEN`] has not drifted from
 /// [`pico_link_core::app::HOME_SNAPSHOT_LEN`] -- see that constant's doc
@@ -1474,6 +2420,29 @@ pub struct PlCodecChangedPayload {
     pub name: [u8; 16],
     pub name_len: u8,
     pub nominal_bitrate_bps: u32,
+    /// The negotiated A2DP sample rate in Hz; 0 if unknown. Appended, no
+    /// [`PL_EVENT_ABI_VERSION`] bump.
+    pub sample_rate_hz: u32,
+}
+
+/// `PlEventTag::StreamStatusChanged`. `usb_sample_rate_hz` and
+/// `usb_bits_per_sample` are ignored while `usb_streaming` is 0.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlStreamStatusPayload {
+    pub usb_sample_rate_hz: u32,
+    pub usb_bits_per_sample: u8,
+    pub usb_streaming: u8,
+    pub a2dp_streaming: u8,
+}
+
+/// `PlEventTag::ControllerState` (bead `pico-link-ltvh`): `unresponsive` is 1
+/// while the Bluetooth controller chip is silent or has not finished HCI
+/// init, 0 once it is up.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlControllerStatePayload {
+    pub unresponsive: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::LevelsChanged`. Bead
@@ -1558,6 +2527,16 @@ pub struct PlVolumeChangedPayload {
     pub level: u8,
     pub muted: u8,
     pub source: u8,
+}
+
+/// [`PlEvent`]'s payload when `tag == PlEventTag::BatteryChanged` (bead
+/// `pico-link-6cd0.4`). `percent` is `0..=100`, or `0xFF` for "unknown"
+/// (C pushes it on SLC release / disconnect). Any other value above 100 is
+/// rejected as malformed in [`pl_ui_push_event`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlBatteryChangedPayload {
+    pub percent: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::LdacBitrateChanged`
@@ -1716,6 +2695,29 @@ pub struct PlPairedDeviceUpsertedPayload {
     /// `ldac_quality`'s own addition was), hence the
     /// [`PL_EVENT_ABI_VERSION`] bump 5 -> 6.
     pub preset_id: u16,
+    /// `0` = a link key exists for this address; non-zero = the record is
+    /// **keyless** (remembered name/settings, no pairing -- a restored
+    /// backup, or a key BTstack dropped). Bead `pico-link-vu67.3`;
+    /// maps to `!PairedDevice::bonded`.
+    ///
+    /// ABI: appended, purely additive, **no [`PL_EVENT_ABI_VERSION`] bump**.
+    /// The polarity is deliberately inverted ("keyless", not "bonded") so a
+    /// C producer that predates this field and designated-initializes the
+    /// payload leaves it zero, which means "has a key" -- today's behaviour.
+    /// A `bonded` field would read zero as "keyless" and silently turn every
+    /// existing device into `Needs pairing` until the C side learns to set it.
+    pub keyless: u8,
+    /// Non-zero = this device has negotiated LDAC at least once
+    /// (`pl_persist_device_record_t::flags` bit 0). Becomes
+    /// [`Event::LdacSeen`] after the upsert. Appended, purely additive, no
+    /// [`PL_EVENT_ABI_VERSION`] bump: zero means "not seen". Never clears
+    /// the bit; only Forget does.
+    pub ldac_seen: u8,
+    /// The pinned codec id, `0` = Automatic. Appended, additive.
+    pub codec_id: u8,
+    /// Bit `id` set for each codec the headphone and this board both
+    /// support; `0` = not known. Appended, additive.
+    pub codecs: u8,
 }
 
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PairedDeviceForgotten`
@@ -1726,6 +2728,29 @@ pub struct PlPairedDeviceUpsertedPayload {
 #[derive(Clone, Copy)]
 pub struct PlPairedDeviceForgottenPayload {
     pub addr: [u8; 6],
+}
+
+/// [`PlEvent`]'s payload when `tag == PlEventTag::RemoteLinkUp` (bead
+/// `pico-link-sqht`): the peer's address, big-endian as BTstack reports it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlRemoteLinkUpPayload {
+    pub addr: [u8; 6],
+}
+
+/// [`PlEvent`]'s payload when `tag == PlEventTag::PlatformInfo` (bead
+/// `pico-link-vu67.2`): which board this is and its local BD_ADDR, pushed once
+/// at boot. `board` is `pico_link_core::app::BoardId`'s wire value (0 unknown,
+/// 1 Pimoroni Pico Plus 2 W, 2 pico-link-hw; unknown values read as 0).
+/// `local_addr` is the controller's BD_ADDR, in the same byte order as every
+/// other address in this ABI. `fw_build` is `0` if unknown. Informational:
+/// it is stamped into backup exports and drives nothing.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPlatformInfoPayload {
+    pub board: u8,
+    pub local_addr: [u8; 6],
+    pub fw_build: u16,
 }
 
 /// Mirrors [`pico_link_core::app::FaultKey`]'s six ordinals exactly (design
@@ -2027,6 +3052,41 @@ pub enum PlEventTag {
     /// as [`Self::PresetLoaded`] above. See [`PlPresetStoreLoadedPayload`]'s
     /// doc comment.
     PresetStoreLoaded = 23,
+    /// Bead pico-link-24wp.23: C's persisted NOW PLAYING settings
+    /// (`PL:S:4`) finished loading at boot. Purely additive, no
+    /// [`PL_EVENT_ABI_VERSION`] bump. See [`PlNowPlayingSettingsPayload`].
+    NowPlayingSettingsLoaded = 24,
+    /// Bead `pico-link-sqht`: an ACL link to a device came up (either
+    /// direction). Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
+    /// [`PlRemoteLinkUpPayload`].
+    RemoteLinkUp = 25,
+    /// Bead `pico-link-vu67.2`: board id + local BD_ADDR, pushed once at
+    /// boot. Purely additive, no [`PL_EVENT_ABI_VERSION`] bump. See
+    /// [`PlPlatformInfoPayload`].
+    PlatformInfo = 26,
+    /// Bead `pico-link-6cd0.4`: the connected headphones' battery level.
+    /// Purely additive -- see [`PlBatteryChangedPayload`];
+    /// [`PL_EVENT_ABI_VERSION`] is unchanged by this tag's addition.
+    BatteryChanged = 27,
+    /// Bead `pico-link-3eic`: C's persisted brightness (`PL:S:5`). Purely
+    /// additive. See [`PlScreenBrightnessPayload`].
+    ScreenBrightnessLoaded = 28,
+    /// Bead `pico-link-1q4u.9`: HD voice state. Purely additive. A board with
+    /// no voice path never pushes it. Push after the link is `Connected`: any
+    /// other link state resets voice. See [`PlVoiceStatePayload`].
+    VoiceStateChanged = 29,
+    /// Headset microphone peak while voice is on. Purely additive. See
+    /// [`PlMicLevelPayload`].
+    MicLevelChanged = 30,
+    /// USB input format and A2DP media state. Purely additive. See
+    /// [`PlStreamStatusPayload`].
+    StreamStatusChanged = 31,
+    /// The Bluetooth controller chip is unresponsive, or came up. Purely
+    /// additive. See [`PlControllerStatePayload`].
+    ControllerState = 32,
+    /// Bead `pico-link-0o7o`: C's persisted "Audio warnings" flag
+    /// (`PL:S:10`). Purely additive. See [`PlAudioWarningsPayload`].
+    AudioWarningsLoaded = 33,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -2061,9 +3121,93 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             21 => Ok(PlEventTag::PresetLoaded),
             22 => Ok(PlEventTag::PresetDeleted),
             23 => Ok(PlEventTag::PresetStoreLoaded),
+            24 => Ok(PlEventTag::NowPlayingSettingsLoaded),
+            25 => Ok(PlEventTag::RemoteLinkUp),
+            26 => Ok(PlEventTag::PlatformInfo),
+            27 => Ok(PlEventTag::BatteryChanged),
+            28 => Ok(PlEventTag::ScreenBrightnessLoaded),
+            33 => Ok(PlEventTag::AudioWarningsLoaded),
+            29 => Ok(PlEventTag::VoiceStateChanged),
+            30 => Ok(PlEventTag::MicLevelChanged),
+            31 => Ok(PlEventTag::StreamStatusChanged),
+            32 => Ok(PlEventTag::ControllerState),
             _ => Err(()),
         }
     }
+}
+
+/// [`PlVoiceStatePayload::state`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceState {
+    /// `detail` is a [`PlVoiceUnavailable`].
+    Unavailable = 0,
+    Off = 1,
+    Starting = 2,
+    /// `detail` is a [`PlVoiceCodec`].
+    On = 3,
+    Stopping = 4,
+    /// `detail` is a [`PlVoiceFailure`].
+    Failed = 5,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceUnavailable {
+    Board = 0,
+    ControllerNoSco = 1,
+    Headset = 2,
+    NoHeadset = 3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceCodec {
+    Msbc = 0,
+    Cvsd = 1,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum PlVoiceFailure {
+    DidNotStart = 0,
+    LinkDropped = 1,
+}
+
+/// `PlEventTag::VoiceStateChanged`. Plain bytes, range-checked on receipt;
+/// `detail` is ignored for states that take none.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlVoiceStatePayload {
+    pub state: u8,
+    pub detail: u8,
+}
+
+/// `PlEventTag::MicLevelChanged`: linear peak, 255 == full scale.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlMicLevelPayload {
+    pub peak: u8,
+    /// Nonzero while the mic boost limiter is holding the level down.
+    /// Appended: the union does not grow, so no ABI version bump.
+    pub limiting: u8,
+}
+
+fn voice_state_from_wire(payload: PlVoiceStatePayload) -> Option<VoiceState> {
+    Some(match (payload.state, payload.detail) {
+        (0, 0) => VoiceState::Unavailable(VoiceUnavailable::Board),
+        (0, 1) => VoiceState::Unavailable(VoiceUnavailable::ControllerNoSco),
+        (0, 2) => VoiceState::Unavailable(VoiceUnavailable::Headset),
+        (0, 3) => VoiceState::Unavailable(VoiceUnavailable::NoHeadset),
+        (1, _) => VoiceState::Off,
+        (2, _) => VoiceState::Starting,
+        (3, 0) => VoiceState::On(VoiceCodec::Msbc),
+        (3, 1) => VoiceState::On(VoiceCodec::Cvsd),
+        (4, _) => VoiceState::Stopping,
+        (5, 0) => VoiceState::Failed(VoiceFailure::DidNotStart),
+        (5, 1) => VoiceState::Failed(VoiceFailure::LinkDropped),
+        _ => return None,
+    })
 }
 
 /// The union of every [`PlEvent`] payload shape. Which field is valid to
@@ -2083,6 +3227,9 @@ pub union PlEventPayload {
     pub connect_retrying: PlConnectRetryingPayload,
     pub connect_succeeded: PlConnectSucceededPayload,
     pub codec_changed: PlCodecChangedPayload,
+    pub stream_status: PlStreamStatusPayload,
+    /// Bead `pico-link-ltvh`. See [`PlControllerStatePayload`].
+    pub controller_state: PlControllerStatePayload,
     pub store_loaded: PlStoreLoadedPayload,
     /// Bead pico-link-4vb.6 (T2). See [`PlPairedDeviceUpsertedPayload`]'s
     /// doc comment.
@@ -2090,6 +3237,10 @@ pub union PlEventPayload {
     /// Bead pico-link-4vb.6 (T2). See [`PlPairedDeviceForgottenPayload`]'s
     /// doc comment.
     pub paired_device_forgotten: PlPairedDeviceForgottenPayload,
+    /// Bead `pico-link-sqht`. See [`PlRemoteLinkUpPayload`].
+    pub remote_link_up: PlRemoteLinkUpPayload,
+    /// Bead `pico-link-vu67.2`. See [`PlPlatformInfoPayload`].
+    pub platform_info: PlPlatformInfoPayload,
     // PlEventTag::PairedStoreFull has no payload of its own -- like
     // DevicesCleared/WizardAutoDismiss above, the union simply isn't read
     // for that tag, so no placeholder member is needed.
@@ -2098,6 +3249,10 @@ pub union PlEventPayload {
     /// Bead pico-link-4v2.5 (VT5). See [`PlVolumeChangedPayload`]'s doc
     /// comment.
     pub volume_changed: PlVolumeChangedPayload,
+    /// Bead `pico-link-6cd0.4`. See [`PlBatteryChangedPayload`]'s doc comment.
+    pub battery_changed: PlBatteryChangedPayload,
+    pub voice_state: PlVoiceStatePayload,
+    pub mic_level: PlMicLevelPayload,
     /// Bead pico-link-7jol.5. See [`PlLdacBitrateChangedPayload`]'s doc
     /// comment.
     pub ldac_bitrate_changed: PlLdacBitrateChangedPayload,
@@ -2114,6 +3269,12 @@ pub union PlEventPayload {
     pub cushion_policy: PlCushionPolicyPayload,
     /// Bead pico-link-d42g.3. See [`PlAbrFloorPayload`]'s doc comment.
     pub abr_floor: PlAbrFloorPayload,
+    /// Bead pico-link-24wp.23. See [`PlNowPlayingSettingsPayload`].
+    pub now_playing_settings: PlNowPlayingSettingsPayload,
+    /// See [`PlScreenBrightnessPayload`].
+    pub screen_brightness: PlScreenBrightnessPayload,
+    /// See [`PlAudioWarningsPayload`].
+    pub audio_warnings: PlAudioWarningsPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -2175,7 +3336,18 @@ pub union PlEventPayload {
 // on every connect-lifecycle event, so a late echo of a cancelled or
 // superseded attempt can be told apart from the attempt it actually belongs
 // to (see `.planning/design/2026-08-30-cancel-connect.md`'s "v2" section).
-pub const PL_EVENT_ABI_VERSION: u32 = 8;
+///
+/// Aurora S5 (bead `pico-link-sube.9`): bumped 8 -> 9. `PlDisplaySettingsPayload`
+/// grew `saver_bright` / `saver_scope` (a non-additive shape change to an
+/// existing tag's payload).
+///
+/// Aurora speed (bead `pico-link-sube.15`): bumped 9 -> 10, `PlDisplaySettingsPayload`
+/// grew `saver_speed`.
+///
+/// Per-link-state saver types (bead `pico-link-sube.17`): bumped 10 -> 11. The
+/// `saver_scope` byte of `PlDisplaySettingsPayload` became `saver_connected`
+/// (same slot, different meaning); `mode` is now the DISCONNECTED type.
+pub const PL_EVENT_ABI_VERSION: u32 = 11;
 
 /// One inbound Bluetooth-domain event, C -> Rust -- the single entry point
 /// replacing the old `pl_ui_set_link_state`/`pl_ui_add_device`/
@@ -2320,7 +3492,25 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 addr: payload.addr,
                 word,
                 nominal_bitrate_bps: payload.nominal_bitrate_bps,
+                sample_rate_hz: payload.sample_rate_hz,
             })
+        }
+        PlEventTag::StreamStatusChanged => {
+            // SAFETY: `tag` says this union holds `stream_status`, whose
+            // fields are all plain integers.
+            let payload = unsafe { event.payload.stream_status };
+            Event::StreamStatusChanged(StreamStatus {
+                usb_in: (payload.usb_streaming != 0).then_some(UsbFormat {
+                    sample_rate_hz: payload.usb_sample_rate_hz,
+                    bits_per_sample: payload.usb_bits_per_sample,
+                }),
+                a2dp_streaming: payload.a2dp_streaming != 0,
+            })
+        }
+        PlEventTag::ControllerState => {
+            // SAFETY: `tag` says this union holds `controller_state`, a plain integer.
+            let payload = unsafe { event.payload.controller_state };
+            Event::ControllerState { unresponsive: payload.unresponsive != 0 }
         }
         PlEventTag::StoreLoaded => {
             // SAFETY: `tag` says this union currently holds `store_loaded`.
@@ -2366,8 +3556,11 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 addr: payload.addr,
                 name,
                 mru_seq: payload.mru_seq,
+                codec_id: payload.codec_id,
+                codecs: payload.codecs,
                 ldac_quality: payload.ldac_quality,
                 preset_id: payload.preset_id,
+                bonded: payload.keyless == 0,
             })
         }
         PlEventTag::PairedDeviceForgotten => {
@@ -2376,6 +3569,22 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             Event::PairedDeviceForgotten { addr: payload.addr }
         }
         PlEventTag::PairedStoreFull => Event::PairedStoreFull,
+        PlEventTag::RemoteLinkUp => {
+            // SAFETY: `tag` says this union holds `remote_link_up`, a plain
+            // `[u8; 6]` with no validity invariant.
+            let payload = unsafe { event.payload.remote_link_up };
+            Event::RemoteLinkUp { addr: payload.addr }
+        }
+        PlEventTag::PlatformInfo => {
+            // SAFETY: `tag` says this union holds `platform_info`, plain
+            // integers with no validity invariant.
+            let payload = unsafe { event.payload.platform_info };
+            Event::PlatformInfo(pico_link_core::app::PlatformInfo {
+                board: pico_link_core::app::BoardId::from_wire(payload.board),
+                local_addr: payload.local_addr,
+                fw_build: payload.fw_build,
+            })
+        }
         PlEventTag::LevelsChanged => {
             // SAFETY: `tag` says this union currently holds
             // `levels_changed`. Reading it is sound regardless of field
@@ -2419,7 +3628,13 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // that half is deferred. A host-sourced or muted/zero reading
             // does neither: section 5.4 outranks 5.3, and a host event is
             // never evidence of a human at the device (section 5.2).
-            if volume.wakes_idle() {
+            if ui.app.model().volume.is_some_and(|old| old.is_same_reading(&volume)) {
+                // A re-send of the current reading (same percent and mute):
+                // no wake, no idle extension; the fold ignores it too.
+            } else if ui.idle.in_view() && ui.app.volume_keeps_idle_view() {
+                // Any reading in the view (D4, D4b): the bar or the toast
+                // shows it in place; the view is lit, so no floor is needed.
+            } else if volume.wakes_idle() {
                 ui.idle.on_input();
                 ui.volume_wake_since_last_tick = true;
             } else if volume.muted || volume.level == 0 {
@@ -2437,6 +3652,34 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
                 ui.idle.on_input();
             }
             Event::VolumeChanged { level: volume.level, muted: volume.muted, source: volume.source }
+        }
+        PlEventTag::BatteryChanged => {
+            // SAFETY: `tag` says this union holds `battery_changed`, a
+            // single plain `u8` with no validity invariant.
+            let payload = unsafe { event.payload.battery_changed };
+            match payload.percent {
+                0..=100 => Event::BatteryChanged { percent: Some(payload.percent) },
+                0xFF => Event::BatteryChanged { percent: None },
+                _ => {
+                    ui.malformed_tag_count += 1;
+                    return;
+                }
+            }
+        }
+        PlEventTag::VoiceStateChanged => {
+            // SAFETY: `tag` says this union holds `voice_state`, two plain
+            // `u8`s.
+            let payload = unsafe { event.payload.voice_state };
+            let Some(state) = voice_state_from_wire(payload) else {
+                ui.malformed_tag_count += 1;
+                return;
+            };
+            Event::VoiceStateChanged(state)
+        }
+        PlEventTag::MicLevelChanged => {
+            // SAFETY: `tag` says this union holds `mic_level`, a plain `u8`.
+            let payload = unsafe { event.payload.mic_level };
+            Event::MicLevelChanged { peak: payload.peak, limiting: payload.limiting != 0 }
         }
         PlEventTag::LdacBitrateChanged => {
             // SAFETY: `tag` says this union currently holds
@@ -2498,7 +3741,8 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // folding this event below -- folding first would make
             // `is_live` trivially true for the very raise being checked.
             let already_live = ui.app.model().fault_log.is_live(core_key, now);
-            let wants_wake = severity == PlFaultSeverity::Audible && fault_key_wakes_display(core_key) && !already_live;
+            // With "Audio warnings" off there is nothing to show, so no wake.
+            let wants_wake = ui.app.model().audio_warnings && severity == PlFaultSeverity::Audible && fault_key_wakes_display(core_key) && !already_live;
             if wants_wake {
                 // Storm-limited: `IdlePolicy::on_fault_wake` applies the
                 // cooldown/session-cap gate and, if granted, both flips
@@ -2539,7 +3783,13 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // any out-of-range value, same as every other malformed-but-
             // memory-safe payload in this union.
             let payload = unsafe { event.payload.display_settings };
-            Event::DisplaySettingsLoaded { mode: payload.mode, timeout_s: payload.timeout_s }
+            Event::DisplaySettingsLoaded {
+                mode: payload.mode,
+                timeout_s: payload.timeout_s,
+                saver_bright: payload.saver_bright,
+                saver_connected: payload.saver_connected,
+                saver_speed: payload.saver_speed,
+            }
         }
         PlEventTag::CushionPolicyLoaded => {
             // SAFETY: `tag` says this union currently holds
@@ -2558,6 +3808,25 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             // `CushionPolicyLoaded` above.
             let payload = unsafe { event.payload.abr_floor };
             Event::AbrFloorLoaded { floor: payload.floor }
+        }
+        PlEventTag::NowPlayingSettingsLoaded => {
+            // SAFETY: `tag` says this union currently holds
+            // `now_playing_settings`, two plain `u8`s; `core` falls back
+            // on any value.
+            let payload = unsafe { event.payload.now_playing_settings };
+            Event::NowPlayingSettingsLoaded { packed: payload.packed, view_percent: payload.view_percent, level_meter: payload.level_meter, status_bar: payload.status_bar }
+        }
+        PlEventTag::AudioWarningsLoaded => {
+            // SAFETY: `tag` says this union holds `audio_warnings`, a single
+            // `u8`, so any bit pattern is sound.
+            let payload = unsafe { event.payload.audio_warnings };
+            Event::AudioWarningsLoaded { on: payload.on }
+        }
+        PlEventTag::ScreenBrightnessLoaded => {
+            // SAFETY: `tag` says this union holds `screen_brightness`, a
+            // plain `u8`; `core` reads any unknown value as 100%.
+            let payload = unsafe { event.payload.screen_brightness };
+            Event::ScreenBrightnessLoaded { percent: payload.percent }
         }
         PlEventTag::PresetLoaded => {
             // SAFETY: `tag` says this union currently holds
@@ -2595,7 +3864,20 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             Event::PresetStoreLoaded { count: payload.count, status: status.into(), next_id: payload.next_id }
         }
     };
+    // One C event, two core events: the seen-LDAC bit rides on the upsert
+    // rather than taking a second slot per device in C's boot-replay ring.
+    let ldac_seen_addr = match &core_event {
+        // SAFETY: a `PairedDeviceUpserted` core event is only built from the
+        // `paired_device_upserted` arm of the union.
+        Event::PairedDeviceUpserted(device) if unsafe { event.payload.paired_device_upserted.ldac_seen } != 0 => {
+            Some(device.addr)
+        }
+        _ => None,
+    };
     ui.app.handle_event(core_event);
+    if let Some(addr) = ldac_seen_addr {
+        ui.app.handle_event(Event::LdacSeen { addr });
+    }
 }
 
 /// Static wake-eligibility table (design §7.5: "Only `Audible` keys with
@@ -2752,6 +4034,36 @@ pub enum PlCommandTag {
     /// queue, same shape as [`Self::SavePreset`]. See
     /// [`PlAssignPresetPayload`]'s doc comment.
     AssignPreset = 14,
+    /// Bead pico-link-24wp.23: persist (`PL:S:4`) the NOW PLAYING settings.
+    /// Like [`SetAbrFloor`](Self::SetAbrFloor), NOT drained from the ordinary
+    /// queue: it comes from `App::take_now_playing_settings_to_save`, checked
+    /// in [`pl_ui_poll_command`]. A user-initiated write -- C stages it
+    /// without a streaming re-check, so it may skip audio rather than
+    /// silently delay. Additive, no [`PL_COMMAND_ABI_VERSION`] bump. See
+    /// [`PlNowPlayingSettingsPayload`].
+    SetNowPlayingSettings = 15,
+    /// Bead pico-link-vu67.6: backup restore upserts a remembered device by
+    /// address (create keyless, or overwrite name/quality/preset keeping
+    /// `mru_seq` and the key). Drained from the ordinary queue. See
+    /// [`PlImportDevicePayload`]. Additive tag; the payload (42 B) is smaller
+    /// than the largest existing member (`save_preset`, 83 B), so
+    /// `sizeof(PlCommandPayload)` is unchanged and [`PL_COMMAND_ABI_VERSION`]
+    /// does not bump. Old C builds hit `default:` in the command switch and
+    /// ignore it; the C handler is S5 (pico-link-vu67.5).
+    ImportDevice = 16,
+    /// Bead `pico-link-3eic`: persist the global screen brightness. See
+    /// [`PlScreenBrightnessPayload`].
+    SetScreenBrightness = 17,
+    /// Bead `pico-link-1q4u.9`: enter or leave HD voice. Purely additive. See
+    /// [`PlSetVoiceModePayload`].
+    SetVoiceMode = 18,
+    /// The volume knob turned: [`PlAdjustVolumePayload`].
+    AdjustVolume = 19,
+    /// Per-headphone codec choice: [`PlSetDeviceCodecPayload`]. Additive.
+    SetDeviceCodec = 20,
+    /// Bead `pico-link-0o7o`: save "Audio warnings". Persist-only; drained
+    /// from `App::take_audio_warnings_to_save`. See [`PlAudioWarningsPayload`].
+    SetAudioWarnings = 21,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -2838,6 +4150,16 @@ pub struct PlSetDeviceLdacQualityPayload {
     pub ldac_quality: u8,
 }
 
+/// `PlCommandTag::SetDeviceCodec`: store `addr`'s codec pin (`0` =
+/// Automatic); a non-zero `seq` also reconnects it as that connect attempt.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlSetDeviceCodecPayload {
+    pub addr: [u8; 6],
+    pub codec_id: u8,
+    pub seq: u16,
+}
+
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::SavePreset` (bead
 /// `pico-link-ryw.5`, design sec 3.2; reallocation contract updated by bead
 /// `pico-link-ryw.14`, [`PL_COMMAND_ABI_VERSION`] 3 -> 4). `preset_id` is
@@ -2883,6 +4205,20 @@ pub struct PlAssignPresetPayload {
     pub preset_id: u16,
 }
 
+/// [`PlCommand`]'s payload when `tag == PlCommandTag::ImportDevice` (bead
+/// pico-link-vu67.6). `name` is `name_len` bytes of UTF-8 (<= 32, may be 0
+/// only when the destination's own name was empty too).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlImportDevicePayload {
+    pub addr: [u8; 6],
+    pub name: [u8; 32],
+    pub name_len: u8,
+    pub ldac_quality: u8,
+    pub preset_id: u16,
+    pub codec_id: u8,
+}
+
 /// The union of every [`PlCommand`] payload shape -- mirrors
 /// [`PlEventPayload`]'s shape (one member per tag that carries data;
 /// `StartScan`/`None` carry none). Kept as a real union rather than a flat
@@ -2892,6 +4228,22 @@ pub struct PlAssignPresetPayload {
 /// 14's "Ada" handoff) have payload shapes `addr` alone can't carry, and
 /// adding them means adding a payload struct + tag variant here, not
 /// reshaping this one.
+/// `PlCommandTag::SetVoiceMode`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlSetVoiceModePayload {
+    /// 1 = enter voice mode, 0 = back to music.
+    pub on: u8,
+}
+
+/// `PlCommandTag::AdjustVolume`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlAdjustVolumePayload {
+    /// Percent points, positive is louder.
+    pub percent_delta: i16,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union PlCommandPayload {
@@ -2909,12 +4261,23 @@ pub union PlCommandPayload {
     pub cushion_policy: PlCushionPolicyPayload,
     /// See [`PlAbrFloorPayload`]'s doc comment. Bead pico-link-d42g.3.
     pub abr_floor: PlAbrFloorPayload,
+    /// See [`PlNowPlayingSettingsPayload`]. Bead pico-link-24wp.23.
+    pub now_playing_settings: PlNowPlayingSettingsPayload,
+    /// See [`PlScreenBrightnessPayload`].
+    pub screen_brightness: PlScreenBrightnessPayload,
+    /// See [`PlAudioWarningsPayload`].
+    pub audio_warnings: PlAudioWarningsPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
     /// See [`PlDeletePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub delete_preset: PlDeletePresetPayload,
     /// See [`PlAssignPresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub assign_preset: PlAssignPresetPayload,
+    /// See [`PlImportDevicePayload`]. Bead pico-link-vu67.6.
+    pub import_device: PlImportDevicePayload,
+    pub set_voice_mode: PlSetVoiceModePayload,
+    pub adjust_volume: PlAdjustVolumePayload,
+    pub set_device_codec: PlSetDeviceCodecPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -2957,7 +4320,15 @@ pub union PlCommandPayload {
 // `PlAddrPayload` onto its own `PlCancelConnectPayload { addr, seq }` -- two
 // non-additive shape changes landing together, same class of bump as every
 // one above.
-pub const PL_COMMAND_ABI_VERSION: u32 = 5;
+///
+/// Aurora S5 (bead `pico-link-sube.9`): bumped 5 -> 6, same reason as
+/// [`PL_EVENT_ABI_VERSION`] 8 -> 9 (`PlDisplaySettingsPayload` grew two bytes).
+///
+/// Aurora speed (bead `pico-link-sube.15`): bumped 6 -> 7, same payload grew `saver_speed`.
+///
+/// Per-link-state saver types (bead `pico-link-sube.17`): bumped 7 -> 8, same
+/// payload change as [`PL_EVENT_ABI_VERSION`] 10 -> 11.
+pub const PL_COMMAND_ABI_VERSION: u32 = 8;
 
 /// One user-initiated command, Rust -> C. See [`PlCommandPayload`]'s doc
 /// comment for the extensibility rationale and [`PL_COMMAND_ABI_VERSION`]
@@ -3080,6 +4451,39 @@ fn pl_command_from(command: Command) -> PlCommand {
             tag: PlCommandTag::AssignPreset,
             payload: PlCommandPayload { assign_preset: PlAssignPresetPayload { addr, preset_id } },
         },
+        Command::SetVoiceMode { on } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetVoiceMode,
+            payload: PlCommandPayload { set_voice_mode: PlSetVoiceModePayload { on: u8::from(on) } },
+        },
+        Command::SetDeviceCodec { addr, codec_id, seq } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetDeviceCodec,
+            payload: PlCommandPayload { set_device_codec: PlSetDeviceCodecPayload { addr, codec_id, seq } },
+        },
+        Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
+            let mut name_buf = [0u8; 32];
+            let len = name.len().min(name_buf.len());
+            name_buf[..len].copy_from_slice(&name.as_bytes()[..len]);
+            let name_len = u8::try_from(len).unwrap_or(u8::MAX);
+            PlCommand {
+                version: PL_COMMAND_ABI_VERSION,
+                tag: PlCommandTag::ImportDevice,
+                payload: PlCommandPayload { import_device: PlImportDevicePayload { addr, name: name_buf, name_len, ldac_quality, preset_id, codec_id } },
+            }
+        }
+    }
+}
+
+/// Encodes the display-settings save as a `SetDisplaySettings` command:
+/// exact mode and seconds plus the two Aurora extras (`PL:S:0` + `PL:S:9`).
+fn display_settings_command(settings: pico_link_core::DisplaySettings) -> PlCommand {
+    let (mode, timeout_s) = settings.to_wire();
+    let [saver_bright, saver_connected, saver_speed] = settings.extras_to_wire();
+    PlCommand {
+        version: PL_COMMAND_ABI_VERSION,
+        tag: PlCommandTag::SetDisplaySettings,
+        payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s, saver_bright, saver_connected, saver_speed } },
     }
 }
 
@@ -3106,12 +4510,7 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
     // routed through `Command`/`poll_command` at all (see
     // `PlCommandTag::SetDisplaySettings`'s doc comment).
     if let Some(settings) = ui.app.take_display_settings_to_save() {
-        let (mode, timeout_s) = settings.to_wire();
-        return PlCommand {
-            version: PL_COMMAND_ABI_VERSION,
-            tag: PlCommandTag::SetDisplaySettings,
-            payload: PlCommandPayload { display_settings: PlDisplaySettingsPayload { mode, timeout_s } },
-        };
+        return display_settings_command(settings);
     }
     // Bead pico-link-8pp1.4 (S3): the cushion-policy save latch, same
     // checked-first-ahead-of-the-ordinary-queue shape as
@@ -3131,6 +4530,45 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetAbrFloor,
             payload: PlCommandPayload { abr_floor: PlAbrFloorPayload { floor: floor.to_wire() } },
+        };
+    }
+    // Bead pico-link-24wp.23: the NOW PLAYING save latch, same shape.
+    if let Some(settings) = ui.app.take_now_playing_settings_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetNowPlayingSettings,
+            payload: PlCommandPayload {
+                now_playing_settings: PlNowPlayingSettingsPayload {
+                    packed: settings.to_wire(),
+                    view_percent: settings.bright.percent(),
+                    level_meter: u8::from(settings.level_meter),
+                    status_bar: u8::from(settings.status_bar),
+                },
+            },
+        };
+    }
+    // Bead pico-link-0o7o: the "Audio warnings" save latch, same shape.
+    if let Some(on) = ui.app.take_audio_warnings_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetAudioWarnings,
+            payload: PlCommandPayload { audio_warnings: PlAudioWarningsPayload { on: u8::from(on) } },
+        };
+    }
+    // Bead pico-link-3eic: the brightness save latch, same shape.
+    if let Some(brightness) = ui.app.take_screen_brightness_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetScreenBrightness,
+            payload: PlCommandPayload { screen_brightness: PlScreenBrightnessPayload { percent: brightness.to_wire() } },
+        };
+    }
+    // The knob's volume step, a latch of its own so a spin coalesces.
+    if let Some(percent_delta) = ui.app.take_volume_step() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::AdjustVolume,
+            payload: PlCommandPayload { adjust_volume: PlAdjustVolumePayload { percent_delta } },
         };
     }
     match ui.app.poll_command() {
@@ -3314,6 +4752,32 @@ pub unsafe extern "C" fn pl_ui_take_dsp_program(ui: *mut PlUi, out: *mut PlDspPr
     true
 }
 
+/// The microphone boost pull, a sibling of [`pl_ui_take_dsp_program`] (the
+/// mic path is independent of the playback program). Returns `true` and
+/// writes the linear gain to `*out_gain` when it differs from the last value
+/// returned; the first call always does. Exactly `1.0` means Off.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed. `out_gain`, if non-null, must point to a writable `float`.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_take_mic_gain(ui: *mut PlUi, out_gain: *mut f32) -> bool {
+    if ui.is_null() || out_gain.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract above.
+    let ui = &mut *ui;
+    let boost = ui.app.mic_boost();
+    if ui.last_mic_boost == Some(boost) {
+        return false;
+    }
+    // SAFETY: `out_gain` is non-null and writable per the caller contract.
+    unsafe { *out_gain = boost.linear() };
+    ui.last_mic_boost = Some(boost);
+    true
+}
+
 /// Encodes the page-0 Home telemetry snapshot into `buf` for the web
 /// companion's `GET_TELEMETRY` control request (bead `pico-link-jyhk.3`,
 /// "ADA DESIGN" comment on `pico-link-jyhk.1`, sections 3-4; wire layout
@@ -3443,6 +4907,106 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
     written
 }
 
+/// Copies the device-state backup image published by the last successful
+/// `BACKUP_PREPARE` host op (op 14) into `buf` -- the source for C's
+/// `GET_BACKUP` (0x09) publish buffer (bead `pico-link-vu67.4`; wire shape in
+/// `.planning/design/2026-12-06-backup-wire-protocol.md`). C calls this from
+/// the superloop after any `pl_ui_host_op` call.
+///
+/// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
+/// prepared, `cap` is smaller than the image (never a partial write; the
+/// worst case is `BACKUP_MAX_LEN` = 1102 B, GET_INFO's `backup_max_len`), or
+/// the image is the one this `PlUi` already handed back (same "returns 0
+/// when unchanged" contract as [`pl_ui_library`], keyed on
+/// `App::backup_seq`). Additive: a new symbol, no existing signature or
+/// struct layout changes.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed. `buf`, if non-null, must point to at least `cap` bytes of
+/// valid, writable storage.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_backup_image(ui: *const PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract above.
+    let ui = unsafe { &*ui };
+    let seq = ui.app.backup_seq();
+    let image = ui.app.backup_image();
+    if seq == 0 || seq == ui.last_backup_seq.get() || image.is_empty() || image.len() > cap {
+        return 0;
+    }
+    // SAFETY: `buf` is non-null and, per the caller contract, points to at
+    // least `cap` >= `image.len()` bytes of valid, writable storage.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, image.len()) };
+    out.copy_from_slice(image);
+    ui.last_backup_seq.set(seq);
+    image.len()
+}
+
+/// Encodes the `GET_RADIO` (0x08) snapshot into `buf` (design section 13.8;
+/// wire layout owned by `pico_link_core::app::radio`, not duplicated
+/// here) -- `ui-ffi`'s wrapper over
+/// [`pico_link_core::app::App::radio_snapshot`]. C is expected to call this
+/// from the superloop on a real `GET_RADIO` SETUP, same publish pattern as
+/// `GET_LIBRARY`/`GET_TELEMETRY`.
+///
+/// Returns the number of bytes written -- `0` if `ui`/`buf` is null, `cap`
+/// is too small to hold the whole snapshot (never a partial write, same
+/// contract as [`pl_ui_library`]), OR the freshly encoded snapshot's
+/// `radio_rev` is unchanged from the last snapshot THIS `PlUi` handed back
+/// through this function (same "returns 0 when unchanged" contract as
+/// [`pl_ui_library`], mirrored here per bead `pico-link-jyhk.28`'s
+/// investigation). That third case is this function's own bookkeeping
+/// ([`PlUi::last_radio_rev`]) layered on top of `radio_snapshot`, which
+/// always fully re-encodes on every call and has no such signal of its
+/// own -- see that method's doc comment. The `radio_rev` field lives at
+/// wire offset 4 (same header shape as `GET_LIBRARY`), read directly out
+/// of the freshly written `buf` rather than re-deriving it, so this can
+/// never drift from what C actually receives.
+///
+/// A caller that always wants the bytes regardless of change should
+/// compare its own last-seen `radio_rev` from a previous successful call
+/// instead of relying on `0` meaning "nothing to see" -- `0` here also
+/// covers the ordinary too-small-buffer failure, exactly as
+/// [`pl_ui_library`]'s `0` does.
+///
+/// `ui` is `*const`, not `*mut`, matching `radio_snapshot`'s own `&self`
+/// contract -- same shape [`pl_ui_library`] uses.
+///
+/// # Safety
+///
+/// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
+/// destroyed. `buf`, if non-null, must point to at least `cap` bytes of
+/// valid, writable storage.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_radio(ui: *const PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() {
+        return 0;
+    }
+    // SAFETY: caller contract above.
+    let ui = unsafe { &*ui };
+    // SAFETY: `buf` is non-null and, per the caller contract, points to at
+    // least `cap` bytes of valid, writable storage.
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, cap) };
+    let written = ui.app.radio_snapshot(out);
+    if written < 6 {
+        // Too small to hold even the header's `radio_rev` field (offset
+        // 4..6) -- `radio_snapshot` already returned `0` for "buffer too
+        // small", but guard defensively rather than reading past what was
+        // actually written.
+        return written;
+    }
+    let rev = u16::from_le_bytes([out[4], out[5]]);
+    if rev == ui.last_radio_rev.get() {
+        return 0;
+    }
+    ui.last_radio_rev.set(rev);
+    written
+}
+
 /// Runs one `HOST_OP` (0x06) request through `ui`'s [`App`], then
 /// immediately encodes the resulting `GET_OP_STATUS` (0x07) reply into
 /// `out` -- `ui-ffi`'s wrapper over
@@ -3525,12 +5089,12 @@ pub unsafe extern "C" fn pl_ui_host_op(ui: *mut PlUi, request: *const u8, in_len
     ui.app.host_op_status(out)
 }
 
-/// Clears any active host preview (`ui-ffi`'s wrapper over
-/// [`pico_link_core::app::App::host_preview_end`]) -- called by C after
+/// Clears any active host preview/scan lease (`ui-ffi`'s wrapper over
+/// [`pico_link_core::app::App::host_lease_expired`]) -- called by C after
 /// ~2s with no `iface-6` SETUP traffic (design section 7's lease), NOT by
 /// the `PREVIEW_END` op itself (`op 5`, handled inside [`pl_ui_host_op`]
 /// via `App::host_op`'s own dispatch). A no-op if there was no active
-/// preview.
+/// preview/scan.
 ///
 /// Does nothing if `ui` is null.
 ///
@@ -3539,13 +5103,490 @@ pub unsafe extern "C" fn pl_ui_host_op(ui: *mut PlUi, request: *const u8, in_len
 /// `ui` must be null or a live pointer from [`pl_ui_create`] not yet
 /// destroyed.
 #[no_mangle]
-pub unsafe extern "C" fn pl_ui_host_preview_end(ui: *mut PlUi) {
+pub unsafe extern "C" fn pl_ui_host_lease_expired(ui: *mut PlUi) {
     if ui.is_null() {
         return;
     }
     // SAFETY: caller contract above.
     let ui = unsafe { &mut *ui };
-    ui.app.host_preview_end();
+    ui.app.host_lease_expired();
+}
+
+/// Deprecated alias for [`pl_ui_host_lease_expired`], kept so the existing
+/// firmware call site keeps building until bead `pico-link-jyhk.29`
+/// switches it over -- `App::host_lease_expired` was generalised (bead
+/// `pico-link-jyhk.26`) to also cover an expired web scan lease (design
+/// section 13.8, R4), not just a host device-wizard preview, so the name
+/// `pl_ui_host_preview_end` no longer describes everything it now does.
+///
+/// # Safety
+///
+/// Same contract as [`pl_ui_host_lease_expired`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_host_preview_end(ui: *mut PlUi) {
+    // SAFETY: caller contract above, forwarded unchanged.
+    unsafe { pl_ui_host_lease_expired(ui) }
+}
+
+// --- Bead pico-link-24wp.18: now-playing (iface 7) FFI ---
+//
+// Design `.planning/design/2026-12-06-now-playing-protocol.md` sec 6/10. C's
+// iface-7 poll feeds raw bytes in; core's strict decoder owns every check.
+// Art memory is C-owned: core never allocates from a wire size and never
+// holds a pointer except the borrowed displayed-art view below.
+//
+// C contract (design sec 6; review F3): every `pl_ui_np_*` call and
+// `pl_ui_tick` run from ONE context, the core-0 superloop; `tud_task` is
+// pumped from that loop only, never from a true IRQ. Call
+// `pl_ui_np_take_action` once per superloop iteration BEFORE handling any
+// iface-7 SETUP (a queued lease abort is dropped if the next `pl_ui_np_put`
+// returns its own action). Receive art only into the NON-displayed buffer;
+// swap buffers only after `pl_ui_np_put` returns ART_COMMITTED, then call
+// `pl_ui_np_art_committed` with the new displayed pointer. After any abort
+// or clear, treat the displayed buffer as not displayed (Rust drops its view).
+
+/// What C must do after a now-playing call. `kind`: 0 none, 1 open rx
+/// (`xfer_id`, `total_len`; C re-checks `total_len` <= its receive buffer),
+/// 2 abort rx, 3 art committed (`xfer_id`, `w`, `h`, `format`, `total_len` = bytes:
+/// swap the receive buffer to displayed, then call
+/// [`pl_ui_np_art_committed`]).
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct PlNpAction {
+    pub kind: u8,
+    /// `PL_ART_FORMAT_*` of the committed image (kind 3), else 0.
+    pub format: u8,
+    pub xfer_id: u16,
+    pub w: u16,
+    pub h: u16,
+    pub total_len: u32,
+    /// Content hash of the committed pixels (kinds 3 and 4), else 0.
+    pub hash: u32,
+}
+
+pub const PL_NP_ACTION_NONE: u8 = 0;
+pub const PL_NP_ACTION_OPEN_RX: u8 = 1;
+pub const PL_NP_ACTION_ABORT_RX: u8 = 2;
+pub const PL_NP_ACTION_ART_COMMITTED: u8 = 3;
+/// Kind 4: ART_END carried the pixels already displayed for this track. C must
+/// NOT swap buffers or call [`pl_ui_np_art_committed`]; the displayed view
+/// stays valid and the receive buffer is simply reused (`xfer_id`, `hash`).
+pub const PL_NP_ACTION_ART_UNCHANGED: u8 = 4;
+
+fn np_action_to_c(a: NpAction) -> PlNpAction {
+    let mut o = PlNpAction::default();
+    match a {
+        NpAction::None => {}
+        NpAction::OpenRx { xfer_id, total_len } => {
+            o.kind = PL_NP_ACTION_OPEN_RX;
+            o.xfer_id = xfer_id;
+            o.total_len = total_len;
+        }
+        NpAction::AbortRx => o.kind = PL_NP_ACTION_ABORT_RX,
+        NpAction::ArtUnchanged { xfer_id, hash } => {
+            o.kind = PL_NP_ACTION_ART_UNCHANGED;
+            o.xfer_id = xfer_id;
+            o.hash = hash;
+        }
+        NpAction::ArtCommitted { xfer_id, w, h, format, len, hash } => {
+            o.hash = hash;
+            o.kind = PL_NP_ACTION_ART_COMMITTED;
+            o.format = format as u8;
+            o.xfer_id = xfer_id;
+            o.w = w;
+            o.h = h;
+            o.total_len = len;
+        }
+    }
+    o
+}
+
+impl PlUi {
+    /// Remember an action produced outside a `put` call (tick/link) until C
+    /// drains it. An abort is never overwritten by a lesser action.
+    /// Drop the borrowed art view unless core still holds that same art
+    /// as ready. Called after every call that can drop or replace it, so a
+    /// reused `xfer_id` can never re-validate a stale pointer.
+    fn np_sync_view(&mut self) {
+        if let Some(view) = self.np_view {
+            if self.np.ready_art().map(|r| r.xfer_id) != Some(view.xfer_id) {
+                self.np_view = None;
+                self.app.art_changed();
+            }
+        }
+    }
+
+    fn np_note(&mut self, a: NpAction) {
+        if a != NpAction::None && self.np_pending != NpAction::AbortRx {
+            self.np_pending = a;
+        }
+    }
+
+    /// The displayed art as pixels, if C has supplied a view for the art core
+    /// currently considers ready. Safe wrapper over the borrowed pointer; for
+    /// the Home renderer bead. `None` after any drop of the ready art.
+    #[must_use]
+    pub fn np_art_view(&self) -> Option<&[u16]> {
+        match np_idle_art(&self.np, self.np_view)?.pixels {
+            ArtPixels::Rgb565(pixels) => Some(pixels),
+            ArtPixels::Rgb888(_) => None,
+        }
+    }
+}
+
+/// C's borrowed displayed-art buffer. `len` is in bytes.
+#[derive(Clone, Copy)]
+struct NpView {
+    xfer_id: u16,
+    ptr: *const u8,
+    len: usize,
+    format: ArtFormat,
+}
+
+impl NpView {
+    /// `None` for an unknown format, a null, misaligned or odd-length buffer.
+    fn new(xfer_id: u16, ptr: *const u8, len: usize, format: u8) -> Option<Self> {
+        let format = match format {
+            PL_ART_FORMAT_RGB565 => ArtFormat::Rgb565,
+            PL_ART_FORMAT_RGB888 => ArtFormat::Rgb888,
+            _ => return None,
+        };
+        let aligned = format != ArtFormat::Rgb565 || (ptr as usize) % core::mem::align_of::<u16>() == 0;
+        (!ptr.is_null() && aligned && len % format.bytes_per_pixel() == 0).then_some(Self { xfer_id, ptr, len, format })
+    }
+
+    /// Whether the buffer holds exactly a `w`x`h` image in its format.
+    fn holds(&self, w: u16, h: u16) -> bool {
+        self.len == usize::from(w) * usize::from(h) * self.format.bytes_per_pixel()
+    }
+
+    /// # Safety
+    ///
+    /// The buffer must be alive and unwritten for `'a`.
+    #[allow(clippy::cast_ptr_alignment)] // `new` rejects an odd RGB565 pointer.
+    unsafe fn pixels<'a>(self) -> ArtPixels<'a> {
+        match self.format {
+            // SAFETY: `new` checked non-null, 2-aligned, even length.
+            ArtFormat::Rgb565 => ArtPixels::Rgb565(unsafe { core::slice::from_raw_parts(self.ptr.cast::<u16>(), self.len / 2) }),
+            // SAFETY: `new` checked non-null.
+            ArtFormat::Rgb888 => ArtPixels::Rgb888(unsafe { core::slice::from_raw_parts(self.ptr, self.len) }),
+        }
+    }
+}
+
+/// The displayed art as an [`IdleArt`], gated on core's OWN ready-art state
+/// (`NowPlaying::ready_art`), never on C's idea of what is displayed: C's
+/// buffer bookkeeping outlives a track change or clear (bead 24wp.19 review),
+/// core's does not. Free function over the two fields so the caller can keep
+/// borrowing `app` mutably at the same time.
+fn np_idle_art(np: &NowPlaying, view: Option<NpView>) -> Option<IdleArt<'_>> {
+    let view = view?;
+    let ready = np.ready_art()?;
+    if ready.xfer_id != view.xfer_id || ready.format != view.format || !view.holds(ready.w, ready.h) {
+        return None;
+    }
+    // SAFETY: C's contract keeps the displayed buffer alive and unwritten until
+    // the next committed swap or the art being dropped (core's `ready_art()`
+    // turning `None`/changing, checked above). The slice is borrowed from `np`
+    // so it cannot outlive the next mutation of the model.
+    let pixels = unsafe { view.pixels() };
+    Some(IdleArt { pixels, w: ready.w, h: ready.h, generation: ready.hash })
+}
+
+/// Deliver one `NP_PUT` control payload (raw bytes from iface 7). Returns 0
+/// on success, else the core error code 1..=10 (publish as `last_put_error`
+/// / `rx_error`); `*out` (if non-null) is always written. Stamps the lease
+/// with the clock of the latest [`pl_ui_tick`]. Never panics.
+///
+/// # Safety
+///
+/// `ui` null or live from [`pl_ui_create`]. `buf` must be non-null with `len`
+/// readable bytes (borrowed for this call); null or `len == 0` returns BAD_LEN. `out` null or writable
+/// for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_put(ui: *mut PlUi, buf: *const u8, len: usize, out: *mut PlNpAction) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = PlNpAction::default() };
+    }
+    if ui.is_null() || (buf.is_null() && len > 0) {
+        return pico_link_core::app::now_playing::NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    // SAFETY: null only with len 0 (empty slice); else `len` readable bytes.
+    let bytes: &[u8] = if buf.is_null() { &[] } else { unsafe { core::slice::from_raw_parts(buf, len) } };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    let (code, action) = match ui.np.put(bytes, now) {
+        Ok(a) => (0, a),
+        Err(e) => (e.code(), NpAction::None),
+    };
+    // A fresh commit replaces the view: C must re-supply the pointer.
+    if matches!(action, NpAction::ArtCommitted { .. }) {
+        ui.np_view = None;
+    }
+    ui.np_sync_view();
+    // A non-None action from this put supersedes a queued lease/link abort
+    // (an OpenRx already aborts any prior receive); otherwise a pending
+    // abort is surfaced here so it is never lost.
+    let action = if action == NpAction::None {
+        core::mem::replace(&mut ui.np_pending, NpAction::None)
+    } else {
+        ui.np_pending = NpAction::None;
+        action
+    };
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = np_action_to_c(action) };
+    }
+    code
+}
+
+/// Validate one `NP_ART_CHUNK` (`index`, `len` bytes at `data`) and copy it
+/// into the C-owned receive buffer `dest` (`dest_cap` bytes) at
+/// `index * 2048`. Returns 0, or a core error code (8 no receive open, 2 bad
+/// index/length or `dest` too small). Re-sending a chunk is harmless. The
+/// copy happens only after core accepted the index and exact length, and
+/// never beyond `dest_cap`.
+///
+/// # Safety
+///
+/// `ui` null or live. `data` null only with `len == 0`, else `len` readable
+/// bytes. `dest` null or `dest_cap` writable bytes, not aliased by `data`,
+/// and not read by anyone else during the call.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_art_chunk(ui: *mut PlUi, index: u16, data: *const u8, len: usize, dest: *mut u8, dest_cap: usize) -> u8 {
+    use pico_link_core::app::now_playing::NpError;
+    if ui.is_null() || dest.is_null() || data.is_null() {
+        return NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let start = usize::from(index) * ART_CHUNK_LEN;
+    match start.checked_add(len) {
+        Some(end) if end <= dest_cap => {}
+        _ => return NpError::BadLen.code(),
+    }
+    // The art buffer is written in place below: drop any prefetched row.
+    pico_link_core::render::stage_dma::invalidate();
+    // SAFETY: caller contract: `data` has `len` readable bytes.
+    let src = unsafe { core::slice::from_raw_parts(data, len) };
+    // Hashed as it streams in (bead ytto): no extra buffer, order independent.
+    if let Err(e) = ui.np.art_chunk_data(index, src) {
+        return e.code();
+    }
+    // SAFETY: bounds checked above against `dest_cap`; `data` has `len`
+    // readable bytes; regions do not overlap per the caller contract.
+    unsafe { core::ptr::copy_nonoverlapping(data, dest.add(start), len) };
+    0
+}
+
+/// C finished swapping: `ptr` (`len_bytes` bytes in `format`, a
+/// `PL_ART_FORMAT_*` value; RGB565 must be 2-byte aligned) is now the displayed
+/// buffer for `xfer_id`; the previous view is dropped. Returns false (view not
+/// stored) on null/misaligned input, an unknown format, or if core's ready art
+/// is not `xfer_id` with exactly that format, length and size.
+///
+/// # Safety
+///
+/// `ui` null or live. `ptr` must stay valid and unwritten until the next
+/// `pl_ui_np_art_committed` or until core drops the art (any `AbortRx`/clear
+/// action, the end of a track change's hold (the previous title+art are kept
+/// together until then, bead cd5x), [`pl_ui_np_set_art_wanted`] change).
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_art_committed(ui: *mut PlUi, xfer_id: u16, ptr: *const u8, len_bytes: usize, format: u8) -> bool {
+    pico_link_core::render::stage_dma::invalidate();
+    if ui.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    ui.np_view = NpView::new(xfer_id, ptr, len_bytes, format).filter(|view| {
+        ui.np.ready_art().is_some_and(|r| r.xfer_id == xfer_id && r.format == view.format && r.len as usize == len_bytes && view.holds(r.w, r.h))
+    });
+    // The model went ready before C's buffer did, so nothing else repaints.
+    ui.app.art_changed();
+    ui.np_view.is_some()
+}
+
+/// C reports whether album art can be held (PSRAM up and both art buffers
+/// present). Until it says yes the idle view stays on the text layout and no
+/// art size is requested. Safe to call every poll.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_set_art_capable(ui: *mut PlUi, capable: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    unsafe { &mut *ui }.app.set_np_art_capable(capable);
+}
+
+/// Tell core which art size the active view wants (`w == 0 || h == 0` = art
+/// off). Writes any resulting action (abort of a mismatched receive) to
+/// `*out`. Returns 0 or error 7 for an oversize/zero-area request.
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or writable for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_set_art_wanted(ui: *mut PlUi, w: u16, h: u16, out: *mut PlNpAction) -> u8 {
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { *out = PlNpAction::default() };
+    }
+    if ui.is_null() {
+        return pico_link_core::app::now_playing::NpError::BadLen.code();
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let wanted = if w == 0 || h == 0 { None } else { Some(ArtWanted { w, h }) };
+    let r = ui.np.set_art_wanted(wanted);
+    ui.np_sync_view();
+    match r {
+        Ok(a) => {
+            if !out.is_null() {
+                // SAFETY: caller contract.
+                unsafe { *out = np_action_to_c(a) };
+            }
+            0
+        }
+        Err(e) => e.code(),
+    }
+}
+
+/// Bus reset / suspend / unmount: clear helper state now (same as lease
+/// expiry). Any abort is queued for [`pl_ui_np_take_action`].
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_link_lost(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let a = ui.np.link_lost();
+    ui.np_note(a);
+    ui.np_sync_view();
+}
+
+/// Drain an action produced by [`pl_ui_tick`] lease expiry or
+/// [`pl_ui_np_link_lost`] (poll once per superloop). Returns true and fills
+/// `*out` if there was one. Core clears the view itself; C must drop any open
+/// receive on `abort` (kind 2).
+///
+/// # Safety
+///
+/// `ui` null or live. `out` null or writable for one [`PlNpAction`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_take_action(ui: *mut PlUi, out: *mut PlNpAction) -> bool {
+    if ui.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let a = core::mem::replace(&mut ui.np_pending, NpAction::None);
+    // SAFETY: caller contract.
+    unsafe { *out = np_action_to_c(a) };
+    a != NpAction::None
+}
+
+/// Device-side inputs to the `NP_GET_STATUS` snapshot that core does not own.
+struct NpStatusState {
+    face: (u16, u16),
+    boot_id: u32,
+    wants_metadata: bool,
+    paused_dim: bool,
+    rev: u16,
+    last: [u8; STATUS_LEN],
+}
+
+/// Sets the status fields only C/the UI knows: `boot_id` (random per boot;
+/// a change tells the helper the device rebooted), `wants_metadata` (HOME
+/// BLOCK or IDLE VIEW on) and `paused_dim` (informational). Call once at
+/// boot and whenever the settings change.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_configure(ui: *mut PlUi, boot_id: u32, wants_metadata: bool, paused_dim: bool) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    ui.np_status.boot_id = boot_id;
+    ui.np_status.wants_metadata = wants_metadata;
+    ui.np_status.paused_dim = paused_dim;
+}
+
+/// Status read for `NP_GET_STATUS` (protocol sec 4). Encodes the 60-byte
+/// snapshot; if any byte other than `status_rev` differs from the last one
+/// published, bumps `status_rev`, copies the snapshot into `buf` and returns
+/// its length. Returns 0 when nothing changed (C keeps serving its previous
+/// copy), when `buf` is null, or when `cap` is under the snapshot length
+/// (nothing is consumed, so a retry with a big enough buffer still
+/// publishes). Stamping the lease for a status read is C calling
+/// [`pl_ui_np_touch`].
+///
+/// # Safety
+///
+/// `ui` null or live. `buf` null or `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_status(ui: *mut PlUi, buf: *mut u8, cap: usize) -> usize {
+    if ui.is_null() || buf.is_null() || cap < STATUS_LEN {
+        return 0;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    let st = &ui.np_status;
+    let mut inp = StatusInputs {
+        boot_id: st.boot_id,
+        status_rev: st.rev,
+        face_w: st.face.0,
+        face_h: st.face.1,
+        wants_metadata: st.wants_metadata,
+        paused_dim: st.paused_dim,
+        helper_present: ui.np.helper_present(now),
+        art666: ui.app.panel_art666(),
+    };
+    let mut snap = [0u8; STATUS_LEN];
+    ui.np.encode_status(&inp, &mut snap);
+    let differs = |a: &[u8; STATUS_LEN], b: &[u8; STATUS_LEN]| (0..STATUS_LEN).any(|i| !STATUS_REV_RANGE.contains(&i) && a[i] != b[i]);
+    if !differs(&snap, &ui.np_status.last) {
+        return 0;
+    }
+    inp.status_rev = ui.np_status.rev.wrapping_add(1);
+    ui.np.encode_status(&inp, &mut snap);
+    ui.np_status.rev = inp.status_rev;
+    ui.np_status.last = snap;
+    // SAFETY: caller contract: `buf` has `cap >= STATUS_LEN` writable bytes.
+    unsafe { core::ptr::copy_nonoverlapping(snap.as_ptr(), buf, STATUS_LEN) };
+    STATUS_LEN
+}
+
+/// Count any iface-7 SETUP (e.g. a status read) toward the helper lease.
+///
+/// # Safety
+///
+/// `ui` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_np_touch(ui: *mut PlUi) {
+    if ui.is_null() {
+        return;
+    }
+    // SAFETY: caller contract.
+    let ui = unsafe { &mut *ui };
+    let now = pico_link_core::platform::Instant::from_micros(ui.app.now_us());
+    ui.np.touch(now);
 }
 
 // --- Bead pico-link-ryw.11: debug-only EQ import over the PL_DEBUG_REMOTE
@@ -3870,6 +5911,50 @@ pub unsafe extern "C" fn pl_ui_import_preset(
     }
 }
 
+// ----- ESP32 updater-mode screen (bead pico-link-zj1c.14, ESP-2) -----------
+//
+// The updater personality (firmware/src/esp_updater.c) runs no PlUi at all: it
+// needs one static screen. `PlUpdaterScreen` is opaque to C; the firmware keeps
+// the phase/pct/text id (set by the browser) and asks for a frame.
+
+/// Opaque handle to the updater-mode screen, from [`pl_updater_screen_create`].
+pub struct PlUpdaterScreen {
+    screen: pico_link_core::render::updater_screen::UpdaterScreen,
+}
+
+/// Creates the updater screen over `heap` (same arena rules as
+/// [`pl_ui_create`]; updater mode never also creates a `PlUi`). Returns null
+/// on a zero size, bad arena or size overflow. Lives until the reboot.
+#[no_mangle]
+pub extern "C" fn pl_updater_screen_create(width: u32, height: u32, heap: *mut u8, heap_len: usize) -> *mut PlUpdaterScreen {
+    if width == 0 || height == 0 || (width as usize).checked_mul(height as usize).is_none() {
+        return core::ptr::null_mut();
+    }
+    if !arena_ok(heap, heap_len, width, height) || !ensure_heap_initialized(heap, heap_len) {
+        return core::ptr::null_mut();
+    }
+    let screen = pico_link_core::render::updater_screen::UpdaterScreen::new(width, height);
+    Box::into_raw(Box::new(PlUpdaterScreen { screen }))
+}
+
+/// Draws the screen for `phase` (`pl_esp_upd_phase_t`), `pct` (0..=100) and
+/// `text_id` (0 = the phase's own text), and returns the full `width*height`
+/// RGB565 frame (stride = `width`), valid until the next call. Null if `scr`
+/// is null.
+///
+/// # Safety
+///
+/// `scr` must be null or a live pointer from [`pl_updater_screen_create`].
+#[no_mangle]
+pub unsafe extern "C" fn pl_updater_screen_render(scr: *mut PlUpdaterScreen, phase: u8, pct: u8, text_id: u8) -> *const u16 {
+    if scr.is_null() {
+        return core::ptr::null();
+    }
+    // SAFETY: caller contract above.
+    let scr = unsafe { &mut *scr };
+    scr.screen.render(phase, pct, text_id).as_ptr()
+}
+
 // --- Tests: pico-link-ptu, checked tag conversion ---
 //
 // Host-only (`#[cfg(test)]`, run via `cargo test -p ui-ffi` -- this crate is
@@ -3881,18 +5966,235 @@ pub unsafe extern "C" fn pl_ui_import_preset(
 // least one out-of-range tag value through `pl_ui_input`/`pl_ui_push_event`
 // and asserts it is rejected gracefully (no panic, no crash, and observably
 // counted) rather than merely "not observed to crash."
+/// Installs the microsecond clock the art-swap sub-phase timers use (bead
+/// `pico-link-0f36`; `art-profile` builds only, never in the shipping library).
+#[cfg(feature = "art-profile")]
+#[no_mangle]
+pub extern "C" fn pl_prof_install(clock_us: extern "C" fn() -> u32) {
+    pico_link_core::prof::set_clock(clock_us);
+}
+
+/// Copies the sub-phase accumulators (microseconds, `pico_link_core::prof::SLOTS`
+/// of them: update_backdrop, cover, block_means, thumbnail, keys_to_art,
+/// staged, expand_art) into `out` and zeroes them. Returns the slot count.
+///
+/// # Safety
+///
+/// `out` null or `cap` writable `u32`s.
+#[cfg(feature = "art-profile")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_prof_take(out: *mut u32, cap: usize) -> usize {
+    let mut acc = [0u32; pico_link_core::prof::SLOTS];
+    pico_link_core::prof::take(&mut acc);
+    if out.is_null() {
+        return 0;
+    }
+    let n = cap.min(acc.len());
+    // SAFETY: caller contract -- `cap` writable u32s; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(acc.as_ptr(), out, n) };
+    n
+}
+
+/// Installs the staging-probe hooks (bead `pico-link-u4vc.2`; `staging-probe` builds only):
+/// SRAM ldm8 copy, DMA start (32-bit: dst, src, bytes), DMA busy. `fallback_clock`
+/// may be null (DWT CYCCNT is used) or a wrapping core-cycle counter.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_install(
+    copy: extern "C" fn(*mut u8, *const u8, usize),
+    start: extern "C" fn(*mut u8, *const u8, usize),
+    busy: extern "C" fn() -> bool,
+    fallback_clock: Option<extern "C" fn() -> u32>,
+) {
+    pico_link_core::stageprobe::set_hooks(copy, start, busy);
+    if let Some(f) = fallback_clock {
+        pico_link_core::stageprobe::set_clock(f);
+    }
+}
+
+/// Installs the art-row prefetch DMA hooks (bead `pico-link-u4vc.3`; see
+/// `core/src/render/stage_dma.rs`). `start(dst, src, bytes)` begins a 32-bit copy, all three
+/// 4-byte aligned; `busy()` says whether it still runs. Returns false, hooks unused, when this
+/// build does not compile the capability (core-1 compose, staging probe): the caller may then
+/// release its channel.
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_install(start: extern "C" fn(*mut u8, *const u8, usize), busy: extern "C" fn() -> bool) -> bool {
+    pico_link_core::render::stage_dma::install(start, busy)
+}
+
+/// Runtime switch for A/B measurement (debug); also drops any prefetched row.
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_set_enabled(on: bool) {
+    pico_link_core::render::stage_dma::set_enabled(on);
+}
+
+/// Drops any prefetched art row and waits out its DMA (see `Engine::invalidate`).
+#[no_mangle]
+pub extern "C" fn pl_stage_dma_invalidate() {
+    pico_link_core::render::stage_dma::invalidate();
+}
+
+/// Hit/miss counters since boot; returns true while hooks are installed and enabled.
+///
+/// # Safety
+///
+/// `hits`/`misses` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_stage_dma_stats(hits: *mut u32, misses: *mut u32) -> bool {
+    let (h, m, on) = pico_link_core::render::stage_dma::stats();
+    // SAFETY: caller contract.
+    unsafe {
+        if !hits.is_null() {
+            *hits = h;
+        }
+        if !misses.is_null() {
+            *misses = m;
+        }
+    }
+    on
+}
+
+/// Prefetch debug counters (bead `pico-link-u4vc.7`; `stage-profile` builds only): writes the 9
+/// slots of `core::render::stage_dma::prof::take` to `out` (9 u32), optionally zeroing them.
+///
+/// # Safety
+///
+/// `out` null or writable for 9 u32.
+#[cfg(feature = "stage-profile")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_stage_dma_prof(out: *mut u32, reset: bool) {
+    let mut v = [0u32; 9];
+    pico_link_core::render::stage_dma::prof_take(&mut v, reset);
+    if !out.is_null() {
+        // SAFETY: caller contract.
+        unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), out, 9) };
+    }
+}
+
+/// Sets the probe mode: negative = off, else `mode` (0 baseline, 1 aligned scratch, 2 aligned +
+/// SRAM ldm8, 3 DMA prefetch, 4 no copy, 6 baseline + second copy), `verify` != 0 compares each row.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_set(mode: i32, verify: i32) {
+    pico_link_core::stageprobe::set_mode(u32::try_from(mode).ok().map(|m| (m, verify != 0)));
+}
+
+/// Current probe mode, or -1 when off.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub extern "C" fn pl_stgprobe_mode() -> i32 {
+    pico_link_core::stageprobe::mode().map_or(-1, |(m, _)| m as i32)
+}
+
+/// Copies and zeroes the probe accumulators (`pico_link_core::stageprobe::SLOTS` `u32`s,
+/// order of `stageprobe::S`). Returns the slot count.
+///
+/// # Safety
+///
+/// `out` null or `cap` writable `u32`s.
+#[cfg(feature = "staging-probe")]
+#[no_mangle]
+pub unsafe extern "C" fn pl_stgprobe_take(out: *mut u32, cap: usize) -> usize {
+    let mut acc = [0u32; pico_link_core::stageprobe::SLOTS];
+    pico_link_core::stageprobe::take(&mut acc);
+    if out.is_null() {
+        return 0;
+    }
+    let n = cap.min(acc.len());
+    // SAFETY: caller contract -- `cap` writable u32s; `n <= cap`.
+    unsafe { core::ptr::copy_nonoverlapping(acc.as_ptr(), out, n) };
+    n
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn idle_status_packs_tier_lease_and_playback() {
+        use pico_link_core::run::ViewPlayback as V;
+        assert_eq!(pack_idle_status(false, DisplayPower::On, false, V::Absent, false), 0);
+        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent, false), PL_IDLE_TIER_SCREENSAVER);
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, false, V::Absent, false), PL_IDLE_TIER_ASLEEP);
+        assert_eq!(pack_idle_status(true, DisplayPower::Dim, true, V::Playing, false), PL_IDLE_TIER_VIEW | 4 | (1 << 3));
+        assert_eq!(pack_idle_status(false, DisplayPower::Off, true, V::Paused, false), PL_IDLE_TIER_ASLEEP | 4 | (2 << 3));
+    }
+
+    #[test]
+    fn idle_status_null_and_fresh_ui() {
+        // SAFETY: null is explicitly allowed.
+        assert_eq!(unsafe { pl_ui_idle_status(core::ptr::null()) }, 0);
+    }
+
     use super::*;
+
+    /// Cover, no meter, no status bar: what these tests draw unless they say.
+    fn bare() -> pico_link_core::NowPlayingSettings {
+        pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, level_meter: false, status_bar: false, ..pico_link_core::NowPlayingSettings::default() }
+    }
 
     /// Creates a fresh `PlUi` for one test. Freed by the caller via
     /// `pl_ui_destroy` -- these tests exercise real FFI entry points, so
     /// they follow the real ownership contract rather than reaching into
     /// `PlUi` by constructing it directly.
     fn new_ui() -> *mut PlUi {
-        let ui = pl_ui_create(16, 16);
+        let ui = pl_ui_create(16, 16, test_arena(), TEST_ARENA_LEN);
         assert!(!ui.is_null(), "pl_ui_create(16, 16) unexpectedly returned null");
+        // SAFETY: just created, non-null.
+        unsafe { &mut *ui }.app.set_now_playing_settings(bare());
         ui
+    }
+
+    /// A 240x240 ui: the art layouts only exist on a real-sized panel.
+    fn new_ui_240() -> *mut PlUi {
+        let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
+        assert!(!ui.is_null());
+        // SAFETY: just created, non-null.
+        unsafe { &mut *ui }.app.set_now_playing_settings(bare());
+        ui
+    }
+
+    // Under test the arena is validated but otherwise unused (std allocator).
+    const TEST_ARENA_LEN: usize = 16 * 16 * 2 + PL_UI_HEAP_NONFB_MIN;
+    fn test_arena() -> *mut u8 {
+        // 8-aligned, never dereferenced.
+        0x2000_0000usize as *mut u8
+    }
+
+    #[test]
+    fn create_rejects_bad_arena_and_accepts_exact_minimum() {
+        let min = TEST_ARENA_LEN;
+        let ui = pl_ui_create(16, 16, test_arena(), min);
+        assert!(!ui.is_null(), "exact minimum arena must work");
+        unsafe { pl_ui_destroy(ui) };
+        assert!(pl_ui_create(16, 16, test_arena(), min - 1).is_null(), "one byte short");
+        assert!(pl_ui_create(16, 16, test_arena(), 0).is_null());
+        assert!(pl_ui_create(16, 16, core::ptr::null_mut(), min).is_null());
+        assert!(pl_ui_create(16, 16, (0x2000_0004usize + 1) as *mut u8, min).is_null(), "misaligned");
+        assert!(pl_ui_create(240, 240, test_arena(), min).is_null(), "arena too small for 240x240");
+    }
+
+    #[test]
+    fn updater_screen_ffi_validates_and_renders() {
+        // Arena rules are pl_ui_create's: too small / null / zero size -> null.
+        assert!(pl_updater_screen_create(240, 240, test_arena(), TEST_ARENA_LEN).is_null());
+        assert!(pl_updater_screen_create(0, 240, test_arena(), TEST_ARENA_LEN).is_null());
+        assert!(pl_updater_screen_create(16, 16, core::ptr::null_mut(), TEST_ARENA_LEN).is_null());
+        assert!(unsafe { pl_updater_screen_render(core::ptr::null_mut(), 0, 0, 0) }.is_null());
+        let scr = pl_updater_screen_create(16, 16, test_arena(), TEST_ARENA_LEN);
+        assert!(!scr.is_null());
+        let px = unsafe { pl_updater_screen_render(scr, 2, 50, 0) };
+        assert!(!px.is_null());
+        // SAFETY: 16x16 frame owned by `scr`, which is still live.
+        let frame = unsafe { core::slice::from_raw_parts(px, 16 * 16) };
+        assert!(frame.iter().any(|p| *p != frame[0]) || frame[0] != 0);
+        drop(unsafe { Box::from_raw(scr) });
+    }
+
+    #[test]
+    fn heap_stats_fills_versioned_struct() {
+        let mut st = PlHeapStats::default();
+        unsafe { pl_ui_heap_stats(&mut st) };
+        assert_eq!(st.version, PL_HEAP_STATS_VERSION);
+        unsafe { pl_ui_heap_stats(core::ptr::null_mut()) };
     }
 
     /// Bead `pico-link-ryw.14`, Ada's preset-id-allocation contract:
@@ -3931,6 +6233,9 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+            flags: 0,
         };
         unsafe { pl_ui_render_ex(ui, &mut out) };
     }
@@ -3944,6 +6249,9 @@ mod tests {
             stride: 0xDEAD,
             rect_count: 0xDEAD,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(core::ptr::null_mut(), &mut out);
@@ -3975,6 +6283,9 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -4000,6 +6311,9 @@ mod tests {
             stride: 0,
             rect_count: 0,
             rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+            flags: 0,
         };
         unsafe {
             pl_ui_render_ex(ui, &mut out);
@@ -4017,11 +6331,11 @@ mod tests {
     #[test]
     fn pl_ui_input_rejects_out_of_range_tag_without_panicking() {
         let ui = new_ui();
-        // 9 is one past PlIntentTag's highest legal discriminant (ShortcutY
-        // = 8); 0xDEAD_BEEF stands in for fully garbage memory (e.g. an
+        // 11 is one past PlIntentTag's highest legal discriminant (KnobCcw
+        // = 10); 0xDEAD_BEEF stands in for fully garbage memory (e.g. an
         // uninitialized or corrupted ring-buffer slot per pico-link-6o2).
         let bad_intents = [
-            PlIntent { tag: 9, jump_by: 0 },
+            PlIntent { tag: 11, jump_by: 0 },
             PlIntent { tag: 0xDEAD_BEEF, jump_by: 0 },
         ];
         unsafe {
@@ -4146,17 +6460,321 @@ mod tests {
         unsafe { pl_ui_destroy(ui) };
     }
 
+    /// Damage rows the next `pl_ui_render_ex` reports (sum of rect heights).
+    fn render_rows(ui: *mut PlUi) -> u32 {
+        let mut out = PlRenderOut {
+            version: 0,
+            px: core::ptr::null(),
+            px_len: 0,
+            stride: 0,
+            rect_count: 0,
+            rects: core::ptr::null(),
+            art_y: 0,
+            art_h: 0,
+            flags: 0,
+        };
+        unsafe { pl_ui_render_ex(ui, &mut out) };
+        (0..usize::from(out.rect_count)).map(|i| u32::from(unsafe { (*out.rects.add(i)).h })).sum()
+    }
+
+    fn asleep_ui(mode: pico_link_core::power::ScreensaverMode) -> *mut PlUi {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            (*ui).idle.configure(Some(pico_link_core::DEFAULT_IDLE_TIMEOUT), None, mode);
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+        }
+        assert!(render_rows(ui) > 0, "sanity: first frame paints");
+        ui
+    }
+
+    #[test]
+    fn wake_from_dim_reports_zero_rows_when_nothing_changed() {
+        let ui = asleep_ui(pico_link_core::power::ScreensaverMode::Dim);
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Dim, "sanity: dimmed");
+        let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, down.as_ptr(), down.len()) };
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+        assert_eq!(render_rows(ui), 0, "the panel kept its content while dimmed: no repaint");
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn wake_from_blank_still_repaints_every_row() {
+        let ui = asleep_ui(pico_link_core::power::ScreensaverMode::Off);
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Off, "sanity: blanked");
+        let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, down.as_ptr(), down.len()) };
+        assert_eq!(render_rows(ui), 16, "a blanked panel may hold stale content: full repaint");
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    /// Drains one command and returns the volume step it carries, if it is one.
+    fn poll_volume_step(ui: *mut PlUi) -> Option<i16> {
+        let command = unsafe { pl_ui_poll_command(ui) };
+        // SAFETY: the tag says which union member Rust wrote.
+        matches!(command.tag, PlCommandTag::AdjustVolume).then(|| unsafe { command.payload.adjust_volume.percent_delta })
+    }
+
+    #[test]
+    fn the_first_knob_detent_while_blanked_changes_volume_and_wakes() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe { pl_ui_tick(ui, 0) };
+        unsafe { pl_ui_tick(ui, idle_timeout_us) };
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::Off, "sanity: asleep");
+
+        let cw = [PlIntent { tag: PlIntentTag::KnobCw as u32, jump_by: 0 }];
+        unsafe { pl_ui_input(ui, cw.as_ptr(), cw.len()) };
+
+        assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+        assert_eq!(poll_volume_step(ui), Some(1));
+        assert_eq!(poll_volume_step(ui), None);
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn d3_a_knob_detent_over_the_bar_off_idle_view_changes_volume_in_place() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active() && !(*ui).app.now_playing_settings().status_bar);
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            let backlight = pl_ui_backlight_permille(ui);
+            let ccw = [PlIntent { tag: PlIntentTag::KnobCcw as u32, jump_by: 0 }];
+            pl_ui_input(ui, ccw.as_ptr(), ccw.len());
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "the view stays");
+            assert_eq!(pl_ui_backlight_permille(ui), backlight);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    fn np_view_with_status_bar() -> *mut PlUi {
+        let ui = new_ui();
+        unsafe {
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar: true, ..bare() });
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+        }
+        ui
+    }
+
+    fn input(ui: *mut PlUi, tags: &[PlIntentTag]) {
+        let intents: Vec<PlIntent> = tags.iter().map(|&tag| PlIntent { tag: tag as u32, jump_by: 0 }).collect();
+        unsafe { pl_ui_input(ui, intents.as_ptr(), intents.len()) };
+    }
+
+    fn report_volume(ui: *mut PlUi, level: u8, source: PlVolumeSource) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: 0, source: source as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    #[test]
+    fn with_the_status_bar_volume_input_and_its_report_keep_the_idle_view() {
+        let ui = np_view_with_status_bar();
+        let backlight = unsafe { pl_ui_backlight_permille(ui) };
+        unsafe {
+            for (n, (tag, step)) in
+                [(PlIntentTag::KnobCw, 1), (PlIntentTag::KnobCcw, -1), (PlIntentTag::Up, 1), (PlIntentTag::Down, -1)].into_iter().enumerate()
+            {
+                input(ui, &[tag]);
+                assert_eq!(poll_volume_step(ui), Some(step));
+                report_volume(ui, 80, PlVolumeSource::Device);
+                pl_ui_tick(ui, 31 * SEC + n as u64 + 1);
+                assert!((*ui).app.idle_view_active() && (*ui).idle.in_view());
+            }
+            // Down to silence: the bar shows it, the view stays.
+            input(ui, &[PlIntentTag::KnobCcw]);
+            report_volume(ui, 0, PlVolumeSource::Device);
+            pl_ui_tick(ui, 32 * SEC);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), backlight);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn with_the_status_bar_every_other_input_still_wakes() {
+        use PlIntentTag::{Back, KnobCw, Left, Right, Select, ShortcutX, ShortcutY};
+        for batch in [&[Select][..], &[Back], &[Left], &[Right], &[ShortcutX], &[ShortcutY], &[KnobCw, Select]] {
+            let ui = np_view_with_status_bar();
+            input(ui, batch);
+            unsafe {
+                pl_ui_tick(ui, 31 * SEC + 1);
+                assert!(!(*ui).app.idle_view_active(), "batch of {}", batch.len());
+                assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+                assert!((*ui).app.is_at_home_root(), "the waking press never navigates");
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    /// A playing idle view with the STATUS BAR off or on, one volume reading
+    /// already known (so the next change can toast) and the first frame drawn.
+    fn np_view_settled(status_bar: bool) -> *mut PlUi {
+        let ui = new_ui();
+        unsafe {
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { status_bar, ..bare() });
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view());
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            report_volume(ui, 64, PlVolumeSource::Host); // the first reading never toasts
+            pl_ui_tick(ui, 31 * SEC + 1);
+            let _ = render_rows(ui);
+            let _ = render_rows(ui);
+        }
+        ui
+    }
+
+    fn report_silenced(ui: *mut PlUi, level: u8, muted: bool, source: PlVolumeSource) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: u8::from(muted), source: source as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    #[test]
+    fn d3_a_knob_step_in_the_bar_off_view_is_applied_reported_and_toasted_in_place() {
+        let ui = np_view_settled(false);
+        unsafe {
+            input(ui, &[PlIntentTag::KnobCw]);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            report_volume(ui, 66, PlVolumeSource::Device); // the platform's echo
+            pl_ui_tick(ui, 31 * SEC + 2);
+            assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "the view stays");
+            assert_eq!(render_rows(ui), 24, "the toast strip, and only the strip");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn d4_a_headphone_dial_change_stays_in_the_view_bar_on_or_off() {
+        for bar in [false, true] {
+            let ui = np_view_settled(bar);
+            unsafe {
+                let backlight = pl_ui_backlight_permille(ui);
+                report_volume(ui, 80, PlVolumeSource::Sink);
+                assert!((*ui).idle.in_view(), "bar {bar}: the event itself must not leave the view");
+                pl_ui_tick(ui, 31 * SEC + 2);
+                assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "bar {bar}");
+                assert_eq!(pl_ui_backlight_permille(ui), backlight, "bar {bar}");
+                if !bar {
+                    assert_eq!(render_rows(ui), 24, "the toast strip");
+                }
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn d4b_a_mute_or_zero_reading_from_any_source_stays_in_the_view() {
+        for bar in [false, true] {
+            for source in [PlVolumeSource::Host, PlVolumeSource::Sink, PlVolumeSource::Device] {
+                for (level, muted) in [(64, true), (0, false), (0, true)] {
+                    let ui = np_view_settled(bar);
+                    unsafe {
+                        let backlight = pl_ui_backlight_permille(ui);
+                        report_silenced(ui, level, muted, source);
+                        let what = format!("bar {bar} level {level} muted {muted}");
+                        // Before any tick: the next tick would re-enter the view on its own and hide a wake.
+                        assert!((*ui).idle.in_view(), "{what}: the event itself must not leave the view");
+                        pl_ui_tick(ui, 31 * SEC + 2);
+                        assert!((*ui).app.idle_view_active() && (*ui).idle.in_view(), "{what}");
+                        if !bar {
+                            let (rows, inside) = toast_rows(ui);
+                            assert!(rows > 0 && inside, "{what}: the amber toast strip draws, rows {rows}");
+                        }
+                        pl_ui_tick(ui, 33 * SEC);
+                        assert!((*ui).idle.in_view(), "{what}: still in the view after the floor tick");
+                        assert_eq!(pl_ui_backlight_permille(ui), backlight, "{what}");
+                        pl_ui_destroy(ui);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_screensaver_dim_or_off_panel_still_wakes_on_a_knob_detent_and_applies_it() {
+        use pico_link_core::power::ScreensaverMode;
+        for (mode, power) in [(ScreensaverMode::Dim, PlDisplayPower::Dim), (ScreensaverMode::Off, PlDisplayPower::Off)] {
+            let ui = asleep_ui(mode);
+            assert!(unsafe { pl_ui_display_power(ui) } == power, "sanity");
+            assert!(!unsafe { (*ui).idle.in_view() });
+            input(ui, &[PlIntentTag::KnobCw]);
+            assert!(unsafe { pl_ui_display_power(ui) } == PlDisplayPower::On);
+            assert_eq!(poll_volume_step(ui), Some(1), "the first detent is never lost");
+            unsafe { pl_ui_destroy(ui) };
+        }
+    }
+
+    #[test]
+    fn a_held_press_repeats_inside_the_idle_view() {
+        let ui = np_view_with_status_bar();
+        input(ui, &[PlIntentTag::Up]);
+        unsafe {
+            pl_ui_set_vertical_held(ui, true, false);
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            pl_ui_tick(ui, 31 * SEC + SEC / 2);
+            assert_eq!(poll_volume_step(ui), Some(1));
+            assert!((*ui).app.idle_view_active());
+            pl_ui_set_vertical_held(ui, false, false);
+            pl_ui_tick(ui, 32 * SEC);
+            assert_eq!(poll_volume_step(ui), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_held_down_press_from_a_blanked_display_steps_then_repeats() {
+        let ui = new_ui();
+        let asleep = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, asleep);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+            let down = [PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 }];
+            pl_ui_input(ui, down.as_ptr(), down.len());
+            pl_ui_set_vertical_held(ui, false, true);
+            pl_ui_tick(ui, asleep + 1);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_tick(ui, asleep + SEC / 2);
+            assert_eq!(poll_volume_step(ui), Some(-1));
+            pl_ui_set_vertical_held(ui, false, false);
+            pl_ui_tick(ui, asleep + SEC);
+            assert_eq!(poll_volume_step(ui), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
     #[test]
     fn pl_ui_push_event_rejects_out_of_range_tag_without_panicking() {
         let ui = new_ui();
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past PresetStoreLoaded = 23, the highest legal PlEventTag
-            // as of bead pico-link-ryw.5 -- moved from 21 (one past the
-            // previous highest, AbrFloorLoaded = 20) when this bead added
-            // tags 21-23.
-            tag: 24,
+            // One past the highest legal PlEventTag (AudioWarningsLoaded = 33).
+            // Derived so adding a tag cannot silently make this "invalid"
+            // value valid.
+            tag: PlEventTag::AudioWarningsLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -4270,7 +6888,7 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::CodecChanged as u32,
             payload: PlEventPayload {
-                codec_changed: PlCodecChangedPayload { addr, name, name_len: 4, nominal_bitrate_bps: 990_000 },
+                codec_changed: PlCodecChangedPayload { addr, name, name_len: 4, nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 },
             },
         };
         let link_connected = PlEvent {
@@ -4377,7 +6995,7 @@ mod tests {
         // lifetime one. Prove it's NOT cleared, the opposite of
         // `pl_ui_push_event_levels_changed_populates_out_level_and_clears_
         // on_disconnect` above.
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let link_connected = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::LinkStateChanged as u32,
@@ -4419,6 +7037,50 @@ mod tests {
 
     /// Builds an `AudioFault` [`PlEvent`] with the given fields -- shared
     /// by the wake-on-fault tests below (bead pico-link-9eq2.3.1).
+    fn new_ui_with_audio_warnings() -> *mut PlUi {
+        let ui = new_ui();
+        // SAFETY: `ui` is a live pointer from `new_ui`.
+        unsafe { (*ui).app.set_audio_warnings(true) };
+        ui
+    }
+
+    #[test]
+    fn a_fault_with_audio_warnings_off_records_but_never_wakes() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+
+            pl_ui_push_event(ui, audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "warnings off: nothing to show, so no wake");
+            assert!((*ui).app.model().fault_log.entry(pico_link_core::app::FaultKey::BufStarved).is_some(), "still recorded");
+
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn audio_warnings_load_and_save_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            assert!(!(*ui).app.model().audio_warnings, "default Off");
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::AudioWarningsLoaded as u32,
+                payload: PlEventPayload { audio_warnings: PlAudioWarningsPayload { on: 1 } },
+            });
+            assert!((*ui).app.model().audio_warnings);
+            assert!((*ui).app.take_audio_warnings_to_save().is_none(), "a boot load never saves");
+
+            (*ui).app.set_audio_warnings(false);
+            while pl_ui_poll_command(ui).tag as u32 != PlCommandTag::None as u32 {}
+            pl_ui_destroy(ui);
+        }
+    }
+
     fn audio_fault_event(key: PlFaultKey, severity: PlFaultSeverity, count: u16) -> PlEvent {
         PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -4495,6 +7157,27 @@ mod tests {
             pl_ui_tick(ui, 2 * idle_timeout_us + 1);
             assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "it must still blank again once a full idle timeout elapses from the wake");
 
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_resent_volume_reading_from_a_sink_does_not_wake_or_change_the_source() {
+        let ui = new_ui();
+        let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
+        unsafe {
+            pl_ui_push_event(ui, volume_event(80, false, PlVolumeSource::Host));
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, idle_timeout_us);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "sanity: asleep");
+
+            pl_ui_push_event(ui, volume_event(80, false, PlVolumeSource::Sink));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "an identical reading must not wake");
+            assert_eq!((*ui).app.model().volume.map(|v| v.source), Some(pico_link_core::app::VolumeSource::Host), "the source must not flip");
+
+            // A real change still wakes.
+            pl_ui_push_event(ui, volume_event(90, false, PlVolumeSource::Sink));
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
             pl_ui_destroy(ui);
         }
     }
@@ -4622,14 +7305,14 @@ mod tests {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_old, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 },
             },
         };
         let upsert_new = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
             payload: PlEventPayload {
-                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0 },
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: addr_new, name, name_len: 3, mru_seq: 2, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 },
             },
         };
         let store_loaded = PlEvent {
@@ -4700,7 +7383,7 @@ mod tests {
         let upsert = PlEvent {
             version: PL_EVENT_ABI_VERSION,
             tag: PlEventTag::PairedDeviceUpserted as u32,
-            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0 } },
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 4, codecs: 0b1_1110 } },
         };
         let forget = PlEvent {
             version: PL_EVENT_ABI_VERSION,
@@ -4721,6 +7404,7 @@ mod tests {
                 assert_eq!(paired[0].addr, addr);
                 assert_eq!(paired[0].name, "XM");
                 assert_eq!(paired[0].mru_seq, 7);
+                assert_eq!((paired[0].codec_id, paired[0].codecs), (4, 0b1_1110));
             }
 
             pl_ui_push_event(ui, forget);
@@ -4729,6 +7413,51 @@ mod tests {
             pl_ui_push_event(ui, store_full);
             assert_eq!(pl_ui_malformed_tag_count(ui), 0, "PairedStoreFull is legal and carries no payload to misread");
             assert_eq!((*ui).app.model().link_state, LinkState::Idle, "none of these tags should touch link_state");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_push_event_maps_keyless_nonzero_to_not_bonded_and_zero_to_bonded() {
+        // Bead pico-link-vu67.3: the appended `keyless` byte is zero from any
+        // C producer that predates it, which must keep meaning "has a key".
+        let ui = new_ui();
+        let mk = |addr: [u8; 6], keyless: u8| PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload {
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless, ldac_seen: 0, codec_id: 0, codecs: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, mk([1; 6], 0));
+            pl_ui_push_event(ui, mk([2; 6], 1));
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            {
+                let model = (*ui).app.model();
+                assert!(model.paired.iter().find(|d| d.addr == [1; 6]).unwrap().bonded);
+                assert!(!model.paired.iter().find(|d| d.addr == [2; 6]).unwrap().bonded);
+            }
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_push_event_folds_the_ldac_seen_byte_and_a_later_zero_does_not_clear_it() {
+        let ui = new_ui();
+        let mk = |ldac_seen: u8| PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload {
+                paired_device_upserted: PlPairedDeviceUpsertedPayload { addr: [1; 6], name: [0u8; 32], name_len: 0, mru_seq: 1, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen, codec_id: 0, codecs: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, mk(0));
+            assert!((*ui).app.model().ldac_seen.is_empty());
+            pl_ui_push_event(ui, mk(1));
+            pl_ui_push_event(ui, mk(0));
+            assert_eq!((*ui).app.model().ldac_seen, [[1u8; 6]]);
             pl_ui_destroy(ui);
         }
     }
@@ -4809,11 +7538,13 @@ mod tests {
             PlIntentTag::Back,
             PlIntentTag::ShortcutX,
             PlIntentTag::ShortcutY,
+            PlIntentTag::KnobCw,
+            PlIntentTag::KnobCcw,
         ];
         for tag in legal {
             assert!(PlIntentTag::try_from(tag as u32).is_ok());
         }
-        assert!(PlIntentTag::try_from(9u32).is_err());
+        assert!(PlIntentTag::try_from(11u32).is_err());
         assert!(PlIntentTag::try_from(u32::MAX).is_err());
     }
 
@@ -4840,20 +7571,143 @@ mod tests {
             PlEventTag::DiscoveryStateChanged,
             PlEventTag::DisplaySettingsLoaded,
             PlEventTag::CushionPolicyLoaded,
+            PlEventTag::AudioWarningsLoaded,
             PlEventTag::AbrFloorLoaded,
             PlEventTag::PresetLoaded,
             PlEventTag::PresetDeleted,
             PlEventTag::PresetStoreLoaded,
+            PlEventTag::NowPlayingSettingsLoaded,
+            PlEventTag::RemoteLinkUp,
+            PlEventTag::PlatformInfo,
+            PlEventTag::BatteryChanged,
+            PlEventTag::ScreenBrightnessLoaded,
+            PlEventTag::VoiceStateChanged,
+            PlEventTag::MicLevelChanged,
+            PlEventTag::StreamStatusChanged,
+            PlEventTag::ControllerState,
+            PlEventTag::AudioWarningsLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
-        // 24 -- one past PresetStoreLoaded = 23, the highest legal
-        // PlEventTag as of bead pico-link-ryw.5 (moved from 21, one past
-        // the previous highest AbrFloorLoaded = 20, when this bead added
-        // tags 21-23).
-        assert!(PlEventTag::try_from(24u32).is_err());
+        // One past the highest legal tag.
+        assert!(PlEventTag::try_from(34u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn voice_state_wire_covers_every_state_and_rejects_the_rest() {
+        let decode = |state, detail| voice_state_from_wire(PlVoiceStatePayload { state, detail });
+        assert_eq!(decode(PlVoiceState::Off as u8, 0), Some(VoiceState::Off));
+        assert_eq!(decode(PlVoiceState::On as u8, PlVoiceCodec::Cvsd as u8), Some(VoiceState::On(VoiceCodec::Cvsd)));
+        assert_eq!(
+            decode(PlVoiceState::Failed as u8, PlVoiceFailure::LinkDropped as u8),
+            Some(VoiceState::Failed(VoiceFailure::LinkDropped))
+        );
+        assert_eq!(
+            decode(PlVoiceState::Unavailable as u8, PlVoiceUnavailable::Headset as u8),
+            Some(VoiceState::Unavailable(VoiceUnavailable::Headset))
+        );
+        assert_eq!(decode(6, 0), None);
+        assert_eq!(decode(3, 2), None);
+        assert_eq!(decode(0, 4), None);
+    }
+
+    #[test]
+    fn set_voice_mode_crosses_the_command_wire() {
+        let command = pl_command_from(Command::SetVoiceMode { on: true });
+        assert!(matches!(command.tag, PlCommandTag::SetVoiceMode));
+        // SAFETY: the tag says `set_voice_mode` is the live union member.
+        assert_eq!(unsafe { command.payload.set_voice_mode.on }, 1);
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_battery_changed() {
+        // Bead pico-link-6cd0.4: 0..=100 folds, 0xFF clears, 101..=254 is malformed.
+        let ui = new_ui();
+        let push = |percent: u8| {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::BatteryChanged as u32,
+                payload: PlEventPayload { battery_changed: PlBatteryChangedPayload { percent } },
+            };
+            unsafe { pl_ui_push_event(ui, ev) };
+        };
+        let battery = || unsafe { (*ui).app.model().battery };
+        push(64);
+        assert_eq!(battery(), Some(64));
+        push(0xFF);
+        assert_eq!(battery(), None);
+        push(64);
+        push(101);
+        assert_eq!(battery(), Some(64), "malformed value must not change the model");
+        assert_eq!(unsafe { pl_ui_malformed_tag_count(ui) }, 1);
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_controller_state() {
+        // Bead pico-link-ltvh: tag 32 is well formed for both values.
+        let ui = new_ui();
+        for unresponsive in [1u8, 0u8] {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::ControllerState as u32,
+                payload: PlEventPayload { controller_state: PlControllerStatePayload { unresponsive } },
+            };
+            unsafe {
+                pl_ui_push_event(ui, ev);
+                assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            }
+        }
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_platform_info() {
+        // Bead pico-link-vu67.2: tag 26 is a well-formed event (not counted
+        // malformed) and an unknown board byte is tolerated, not rejected.
+        let ui = new_ui();
+        for board in [2u8, 200u8] {
+            let ev = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::PlatformInfo as u32,
+                payload: PlEventPayload { platform_info: PlPlatformInfoPayload { board, local_addr: [0x48, 0xAF, 0xF3, 0x6B, 0xDA, 0x0A], fw_build: 7 } },
+            };
+            unsafe {
+                pl_ui_push_event(ui, ev);
+                assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            }
+        }
+        unsafe { pl_ui_destroy(ui) };
+    }
+
+    #[test]
+    fn pl_ui_push_event_decodes_remote_link_up_and_arms_the_page_back() {
+        // Bead pico-link-sqht: tag 25 reaches core as Event::RemoteLinkUp.
+        let ui = new_ui();
+        let addr = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let mut name = [0u8; 32];
+        name[..2].copy_from_slice(b"XM");
+        let upsert = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::PairedDeviceUpserted as u32,
+            payload: PlEventPayload { paired_device_upserted: PlPairedDeviceUpsertedPayload { addr, name, name_len: 2, mru_seq: 7, ldac_quality: 0, preset_id: 0, keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0 } },
+        };
+        let up = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::RemoteLinkUp as u32,
+            payload: PlEventPayload { remote_link_up: PlRemoteLinkUpPayload { addr } },
+        };
+        unsafe {
+            pl_ui_push_event(ui, upsert);
+            pl_ui_push_event(ui, up);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            pl_ui_tick(ui, 6_000_000);
+            let cmd = pl_ui_poll_command(ui);
+            assert!(cmd.tag as u32 == PlCommandTag::Connect as u32, "page-back Connect expected after the grace");
+            pl_ui_destroy(ui);
+        }
     }
 
     #[test]
@@ -5295,7 +8149,7 @@ mod tests {
 
     #[test]
     fn pl_ui_push_event_rejects_out_of_range_fault_key() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let mut event = audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1);
         // Writing a union field is safe (only reading requires `unsafe`);
         // this deliberately corrupts `key` to an out-of-range ordinal.
@@ -5309,7 +8163,7 @@ mod tests {
 
     #[test]
     fn pl_ui_push_event_rejects_out_of_range_fault_severity() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let mut event = audio_fault_event(PlFaultKey::BufStarved, PlFaultSeverity::Audible, 1);
         // Writing a union field is safe (only reading requires `unsafe`);
         // this deliberately corrupts `severity` to an out-of-range ordinal.
@@ -5323,7 +8177,7 @@ mod tests {
 
     #[test]
     fn a_concealed_fault_never_wakes() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
 
         unsafe {
@@ -5346,7 +8200,7 @@ mod tests {
         // key, same setup, only `severity` differs, so the Concealed
         // test's negative result is meaningful rather than "nothing wakes
         // through this path at all".
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
 
         unsafe {
@@ -5363,7 +8217,7 @@ mod tests {
 
     #[test]
     fn a_repeat_of_an_already_live_fault_key_never_re_arms_the_hold() {
-        let ui = new_ui();
+        let ui = new_ui_with_audio_warnings();
         let idle_timeout_us = pico_link_core::DEFAULT_IDLE_TIMEOUT.as_micros() as u64;
         let hold_us = pico_link_core::run::FAULT_WAKE_HOLD.as_micros() as u64;
 
@@ -5393,6 +8247,83 @@ mod tests {
     }
 
     // --- Bead pico-link-8pp1.4 (S3): the cushion-policy FFI seam ---
+
+    // --- Aurora S5 (bead pico-link-sube.9) ---
+
+    #[test]
+    fn display_settings_event_carries_the_aurora_extras_and_the_command_encodes_them() {
+        use pico_link_core::power::{SaverBright, ScreensaverMode, ScreensaverTimeout};
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 1800, saver_bright: 70, saver_connected: 2, saver_speed: 3 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            let got = (*ui).app.display_settings();
+            assert_eq!(got.mode, ScreensaverMode::Aurora);
+            assert_eq!(got.timeout, ScreensaverTimeout::from_secs(1800));
+            assert_eq!(got.extras_to_wire(), [70, 2, 3]);
+            assert_eq!(got.connected_mode, ScreensaverMode::Dim);
+            assert_ne!(got.saver_bright, SaverBright::AUTO);
+
+            let cmd = display_settings_command(got);
+            assert_eq!(cmd.version, PL_COMMAND_ABI_VERSION);
+            let p = cmd.payload.display_settings;
+            assert_eq!((p.mode, p.timeout_s, p.saver_bright, p.saver_connected, p.saver_speed), (3, 1800, 70, 2, 3));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn display_settings_event_with_zero_extras_is_auto_black_normal() {
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 2, timeout_s: 60, saver_bright: 0, saver_connected: 0, saver_speed: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            assert_eq!((*ui).app.display_settings().extras_to_wire(), [0, 1, 0], "an unknown connected type reads as Black (wire 1)");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn tick_applies_the_loaded_saver_settings_through_idle_frame() {
+        let ui = new_ui();
+        let event = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::DisplaySettingsLoaded as u32,
+            payload: PlEventPayload {
+                display_settings: PlDisplaySettingsPayload { mode: 3, timeout_s: 30, saver_bright: 50, saver_connected: 3, saver_speed: 0 },
+            },
+        };
+        unsafe {
+            pl_ui_push_event(ui, event);
+            pl_ui_tick(ui, 1_000_000);
+            assert_eq!((*ui).idle.face(), pico_link_core::run::IdleFace::Home, "active until the timeout");
+            pl_ui_tick(ui, 40_000_000);
+            assert_eq!((*ui).idle.face(), pico_link_core::run::IdleFace::Aurora);
+            assert_eq!(pl_ui_idle_status(ui) & (1 << PL_IDLE_ANIMATED_BIT), 1 << PL_IDLE_ANIMATED_BIT);
+            assert_eq!(pl_ui_idle_status(ui) & 3, PL_IDLE_TIER_SCREENSAVER);
+            assert_eq!(pl_ui_backlight_permille(ui), 500);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_status_animated_bit_is_bit_5() {
+        use pico_link_core::run::ViewPlayback as V;
+        assert_eq!(pack_idle_status(false, DisplayPower::Dim, false, V::Absent, true), PL_IDLE_TIER_SCREENSAVER | 32);
+    }
 
     #[test]
     fn pl_ui_push_event_cushion_policy_loaded_folds_into_the_model() {
@@ -5515,8 +8446,8 @@ mod tests {
     /// not just that the field exists on the wire struct.
     #[test]
     fn preset_store_loaded_next_id_round_trips_and_the_abi_bumps_are_pinned() {
-        assert_eq!(PL_EVENT_ABI_VERSION, 8, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, then 7 -> 8 for chc3's seq fields");
-        assert_eq!(PL_COMMAND_ABI_VERSION, 5, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, then 4 -> 5 for chc3's seq fields");
+        assert_eq!(PL_EVENT_ABI_VERSION, 11, "bumped 6 -> 7 for PlPresetStoreLoadedPayload::next_id, 7 -> 8 for chc3's seq fields, 8 -> 9 for the Aurora display-settings extras, 9 -> 10 for saver_speed, 10 -> 11 for the per-link-state saver types");
+        assert_eq!(PL_COMMAND_ABI_VERSION, 8, "bumped 3 -> 4 for the SavePreset preset_id==0 semantics change, 4 -> 5 for chc3's seq fields, 5 -> 6 for the Aurora display-settings extras, 6 -> 7 for saver_speed, 7 -> 8 for the per-link-state saver types");
 
         let ui = new_ui();
         unsafe {
@@ -5632,6 +8563,46 @@ mod tests {
     }
 
     #[test]
+    fn pl_ui_take_mic_gain_reports_unity_once_then_only_changes() {
+        use pico_link_core::dsp::{MicBoost, Preset};
+
+        let ui = new_ui();
+        let mut gain = 0.0f32;
+        unsafe {
+            assert!(!pl_ui_take_mic_gain(core::ptr::null_mut(), &mut gain));
+            assert!(!pl_ui_take_mic_gain(ui, core::ptr::null_mut()));
+            assert!(pl_ui_take_mic_gain(ui, &mut gain));
+            assert_eq!(gain.to_bits(), 1.0f32.to_bits());
+            assert!(!pl_ui_take_mic_gain(ui, &mut gain));
+
+            let addr = [1u8, 2, 3, 4, 5, 6];
+            let preset = Preset { mic_boost: MicBoost::Db6, ..Preset::new("Mic") };
+            (*ui).app.handle_event(Event::PresetLoaded { id: 1, blob: preset.to_wire().to_vec() });
+            (*ui).app.handle_event(Event::PairedDeviceUpserted(pico_link_core::app::PairedDevice {
+                addr,
+                name: "Cans".into(),
+                mru_seq: 1,
+                codec_id: 0,
+                codecs: 0,
+                ldac_quality: 0,
+                preset_id: 1,
+                bonded: true,
+            }));
+            pl_ui_push_event(
+                ui,
+                PlEvent {
+                    version: PL_EVENT_ABI_VERSION,
+                    tag: PlEventTag::ConnectSucceeded as u32,
+                    payload: PlEventPayload { connect_succeeded: PlConnectSucceededPayload { addr, degraded: 0, seq: 0 } },
+                },
+            );
+            assert!(pl_ui_take_mic_gain(ui, &mut gain));
+            assert_eq!(gain.to_bits(), MicBoost::Db6.linear().to_bits());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
     fn pl_ui_take_dsp_program_maps_crossfeed_coeffs_per_the_ryw5_contract() {
         // Bead pico-link-ryw.5's CONTRACT comment: lo_b0->xfeed_lp_b0,
         // lo_a1->xfeed_lp_a1, hi_b0/hi_b1/hi_a1->xfeed_hs_b0/b1/a1,
@@ -5667,6 +8638,7 @@ mod tests {
                             mru_seq: 1,
                             ldac_quality: 0,
                             preset_id: 7,
+                            keyless: 0, ldac_seen: 0, codec_id: 0, codecs: 0,
                         },
                     },
                 },
@@ -5731,7 +8703,7 @@ mod tests {
 
             ready_ui(ui);
             let open_new_effect_editor = [
-                PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // Home status -> menu face
+                PlIntent { tag: PlIntentTag::ShortcutY as u32, jump_by: 0 }, // Home status -> menu face
                 PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 },   // -> Effects row
                 PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // -> Effects list
                 PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }, // -> "New effect" -> editor
@@ -5957,6 +8929,41 @@ mod tests {
     const STATUS_SAVE_SUCCESS: &[u8] = include_bytes!("../../fixtures/host_op/status-save-success.bin");
     const STATUS_NOT_READY: &[u8] = include_bytes!("../../fixtures/host_op/status-not-ready.bin");
 
+    /// Bead pico-link-vu67.4: BACKUP_PREPARE through the real `pl_ui_host_op`
+    /// publishes an image `pl_ui_backup_image` copies out exactly once per
+    /// prepare (0 when unchanged, 0 when `cap` is too small).
+    #[test]
+    fn pl_ui_backup_image_publishes_once_per_prepare() {
+        let ui = new_ui();
+        unsafe {
+            ready_ui(ui);
+            let store = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::StoreLoaded as u32,
+                payload: PlEventPayload { store_loaded: PlStoreLoadedPayload { status: PlStoreStatus::FirstBoot as u8, count: 0 } },
+            };
+            pl_ui_push_event(ui, store);
+
+            let mut img = [0u8; 1536];
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), 0, "nothing prepared yet");
+
+            let req = [1u8, 14, 9, 0]; // op_proto, BACKUP_PREPARE, seq, flags
+            let mut out = [0u8; 200];
+            let n = pl_ui_host_op(ui, req.as_ptr(), req.len(), out.as_mut_ptr(), out.len());
+            assert!(n >= 21);
+            assert_eq!((out[3], out[20]), (1, 8), "done with an 8-byte payload");
+            let len = usize::from(u16::from_le_bytes([out[21], out[22]]));
+
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), len - 1), 0, "too small never partial");
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), len);
+            assert_eq!(&img[..4], b"PLBK");
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), 0, "unchanged");
+            pl_ui_host_op(ui, req.as_ptr(), req.len(), out.as_mut_ptr(), out.len());
+            assert_eq!(pl_ui_backup_image(ui, img.as_mut_ptr(), img.len()), len, "re-prepare republishes");
+            pl_ui_destroy(ui);
+        }
+    }
+
     #[test]
     fn pl_ui_host_op_null_or_empty_returns_zero_without_touching_state() {
         let ui = new_ui();
@@ -6142,6 +9149,1634 @@ mod tests {
             assert_eq!(fourth, 0, "unchanged again after the settled state must return 0");
 
             pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_radio_null_or_too_small_returns_zero() {
+        let ui = new_ui();
+        unsafe {
+            ready_ui(ui);
+            let mut buf = [0u8; 2048];
+
+            let n = pl_ui_radio(core::ptr::null(), buf.as_mut_ptr(), buf.len());
+            assert_eq!(n, 0, "null ui must return 0");
+
+            let n = pl_ui_radio(ui, core::ptr::null_mut(), buf.len());
+            assert_eq!(n, 0, "null buf must return 0");
+
+            let n = pl_ui_radio(ui, buf.as_mut_ptr(), 2);
+            assert_eq!(n, 0, "a buffer too small for even the header must return 0");
+
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Bead `pico-link-jyhk.28`: a second call with nothing changed must
+    /// return `0` (this crate's own [`PlUi::last_radio_rev`] bookkeeping,
+    /// layered on top of `App::radio_snapshot`'s always-re-encode behaviour
+    /// -- see [`pl_ui_radio`]'s doc comment), and a real mutation (a scan
+    /// start via [`pl_ui_host_op`], op 7 -- design sec 13.3) must make the
+    /// next call publish again with a strictly greater `radio_rev`.
+    #[test]
+    fn pl_ui_radio_returns_zero_when_unchanged_and_republishes_after_a_real_change() {
+        let ui = new_ui();
+        unsafe {
+            ready_ui(ui);
+            let mut buf = [0u8; 2048];
+
+            let first = pl_ui_radio(ui, buf.as_mut_ptr(), buf.len());
+            assert!(first >= 6, "first call must publish a real snapshot");
+            let first_rev = u16::from_le_bytes([buf[4], buf[5]]);
+            assert_ne!(first_rev, 0, "App::refresh_radio_rev never yields 0");
+
+            let second = pl_ui_radio(ui, buf.as_mut_ptr(), buf.len());
+            assert_eq!(second, 0, "an unchanged radio snapshot must return 0 on the second call");
+
+            // SCAN_START's `NOT_READY` gate reads `BtModel::store_status`
+            // (folded from `PlEventTag::StoreLoaded`), a different flag
+            // from `ready_ui`'s `PresetStoreLoaded` (the DSP preset
+            // store's own readiness) -- see `host_op_radio.rs` test
+            // helper `ready`'s doc comment for the same distinction.
+            let store_loaded_event = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::StoreLoaded as u32,
+                payload: PlEventPayload { store_loaded: PlStoreLoadedPayload { status: PlStoreStatus::FirstBoot as u8, count: 0 } },
+            };
+            pl_ui_push_event(ui, store_loaded_event);
+
+            let mut op_out = [0u8; 200];
+            let request: [u8; 4] = [1, 7, 1, 0]; // OP_PROTO=1 (matches REQUEST_SAVE_CREATE above), op 7 (SCAN_START), seq 1, no body.
+            let _ = pl_ui_host_op(ui, request.as_ptr(), request.len(), op_out.as_mut_ptr(), op_out.len());
+            assert_eq!(op_out[3], 1, "the scan start must be accepted (state DONE)");
+
+            let third = pl_ui_radio(ui, buf.as_mut_ptr(), buf.len());
+            assert!(third >= 6, "a real content change must publish again");
+            let third_rev = u16::from_le_bytes([buf[4], buf[5]]);
+            assert_ne!(third_rev, first_rev, "radio_rev must change after a real scan start");
+
+            let fourth = pl_ui_radio(ui, buf.as_mut_ptr(), buf.len());
+            assert_eq!(fourth, 0, "unchanged again after the settled state must return 0");
+
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn pl_ui_host_lease_expired_null_is_a_no_op() {
+        unsafe {
+            pl_ui_host_lease_expired(core::ptr::null_mut());
+        }
+    }
+
+    // --- Bead pico-link-24wp.18: now-playing FFI -----------------------
+
+    fn np_fx(name: &str) -> Vec<u8> {
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/nowplaying").join(name)).expect("fixture")
+    }
+
+    unsafe fn np_put(ui: *mut PlUi, name: &str) -> (u8, PlNpAction) {
+        let b = np_fx(name);
+        let mut a = PlNpAction::default();
+        let code = unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) };
+        (code, a)
+    }
+
+    /// Split's tile on a 240 panel, and its RGB565 byte count.
+    const TILE: u16 = 136;
+    const TILE_LEN: usize = 136 * 136 * 2;
+    const TILE_LEN_U32: u32 = 136 * 136 * 2;
+
+    /// The shared art-begin fixture says 160x160: patch in the tile's size.
+    unsafe fn np_art_begin(ui: *mut PlUi) -> (u8, PlNpAction) {
+        let mut b = np_fx("put-art-begin.bin");
+        b[10..12].copy_from_slice(&TILE.to_le_bytes());
+        b[12..14].copy_from_slice(&TILE.to_le_bytes());
+        let mut a = PlNpAction::default();
+        let code = unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) };
+        (code, a)
+    }
+
+    /// hello + track(1, art follows) + art wanted `TILE` square + art-begin(xfer 9).
+    unsafe fn np_open_rx(ui: *mut PlUi) {
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            let mut a = PlNpAction::default();
+            // The tick owns the wanted size now: make the active view want the tile.
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            assert_eq!(pl_ui_np_set_art_wanted(ui, TILE, TILE, &mut a), 0);
+            let (c, a) = np_art_begin(ui);
+            assert_eq!(c, 0);
+            assert_eq!(a, PlNpAction { kind: PL_NP_ACTION_OPEN_RX, format: 0, xfer_id: 9, w: 0, h: 0, total_len: TILE_LEN_U32, hash: 0 });
+        }
+    }
+
+    /// bead ytto: a second transfer of byte-identical pixels for the same
+    /// track neither swaps the buffer nor marks the app dirty, so nothing
+    /// repaints; changed pixels commit normally with a new generation.
+    #[test]
+    fn np_duplicate_art_commit_is_skipped_without_repaint() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let mut dest = vec![0u8; TILE_LEN];
+            let send = |ui: *mut PlUi, dest: &mut Vec<u8>, byte: u8| {
+                let chunk = vec![byte; 2048];
+                for i in 0..19u16 {
+                    let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                    assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+                }
+            };
+            send(ui, &mut dest, 0xAB);
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!((c, a.kind), (0, PL_NP_ACTION_ART_COMMITTED));
+            let hash = a.hash;
+            assert_ne!(hash, 0);
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            (*ui).app.render(); // clears dirty
+            assert!(!(*ui).app.dirty());
+
+            // Duplicate: xfer 10, same pixels.
+            let mut b = np_fx("put-art-begin.bin");
+            b[8..10].copy_from_slice(&10u16.to_le_bytes());
+            b[10..12].copy_from_slice(&TILE.to_le_bytes());
+            b[12..14].copy_from_slice(&TILE.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut act), 0);
+            let mut other = vec![0u8; TILE_LEN];
+            send(ui, &mut other, 0xAB);
+            let mut e = np_fx("put-art-end.bin");
+            e[4..6].copy_from_slice(&10u16.to_le_bytes());
+            assert_eq!(pl_ui_np_put(ui, e.as_ptr(), e.len(), &mut act), 0);
+            assert_eq!((act.kind, act.xfer_id, act.hash), (PL_NP_ACTION_ART_UNCHANGED, 10, hash));
+            assert!(!(*ui).app.dirty(), "duplicate art must not repaint");
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2), "shown view intact");
+
+            // Real change: different pixels commit and repaint.
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut act), 0);
+            send(ui, &mut other, 0xCD);
+            assert_eq!(pl_ui_np_put(ui, e.as_ptr(), e.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert_ne!(act.hash, hash);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_put_fixtures_ok_and_errors_map_to_codes() {
+        let ui = new_ui();
+        unsafe {
+            for f in ["put-hello.bin", "put-track.bin", "put-state-playing.bin", "put-state-paused.bin", "put-art-none.bin", "put-clear.bin"] {
+                assert_eq!(np_put(ui, f).0, 0, "{f}");
+            }
+            for (f, code) in [
+                ("err-bad-proto.bin", 1),
+                ("err-bad-len-truncated.bin", 2),
+                ("err-unknown-msg.bin", 3),
+                ("err-text-too-long.bin", 4),
+                ("err-track-id-zero.bin", 2),
+            ] {
+                assert_eq!(np_put(ui, f).0, code, "{f}");
+            }
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_put_null_and_garbage_never_panic() {
+        unsafe {
+            assert_ne!(pl_ui_np_put(core::ptr::null_mut(), core::ptr::null(), 0, core::ptr::null_mut()), 0);
+            let ui = new_ui();
+            assert_ne!(pl_ui_np_put(ui, core::ptr::null(), 5, core::ptr::null_mut()), 0);
+            assert_ne!(pl_ui_np_put(ui, core::ptr::null(), 0, core::ptr::null_mut()), 0, "empty buffer is BAD_LEN");
+            let junk = [0xFFu8; 600];
+            assert_ne!(pl_ui_np_put(ui, junk.as_ptr(), junk.len(), core::ptr::null_mut()), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_transfer_copies_into_c_buffer_and_commits() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            // Rejects: out-of-range index, wrong length, undersized dest.
+            let mut dest = vec![0u8; TILE_LEN];
+            let chunk = vec![0xABu8; 2048];
+            assert_eq!(pl_ui_np_art_chunk(ui, 19, chunk.as_ptr(), 2048, dest.as_mut_ptr(), dest.len()), 2);
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 100, dest.as_mut_ptr(), dest.len()), 2);
+            assert_eq!(pl_ui_np_art_chunk(ui, 1, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 3000), 2, "dest too small");
+            assert!(dest.iter().all(|&b| b == 0), "rejected chunks must not write");
+            // Incomplete END is rejected before all chunks arrive.
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 9);
+            // Open again (END reject may have closed it): reopen via begin.
+            let (c, _) = np_art_begin(ui);
+            assert_eq!(c, 0);
+            for i in (0..19u16).rev() {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+            }
+            assert!(dest.iter().all(|&b| b == 0xAB));
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!(c, 0);
+            assert_eq!((a.kind, a.xfer_id, a.w, a.h, a.total_len), (PL_NP_ACTION_ART_COMMITTED, 9, TILE, TILE, TILE_LEN_U32));
+            assert_eq!(a.format, PL_ART_FORMAT_RGB565);
+            // Swap signal: C hands back the (now displayed) buffer.
+            assert!(!pl_ui_np_art_committed(ui, 8, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565), "wrong xfer");
+            assert!(!pl_ui_np_art_committed(ui, 9, dest.as_ptr(), 100, PL_ART_FORMAT_RGB565), "wrong length");
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2));
+            assert_eq!((*ui).np_art_view().unwrap()[0], 0xABAB);
+            // Clear drops the art: the borrowed view must vanish with it.
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            assert!((*ui).np_art_view().is_none());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_chunk_with_no_receive_open_is_xfer_unknown() {
+        let ui = new_ui();
+        unsafe {
+            let mut dest = [0u8; 4096];
+            let chunk = [1u8; 2048];
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, dest.as_mut_ptr(), 4096), 8);
+            assert_eq!(pl_ui_np_art_chunk(ui, 0, chunk.as_ptr(), 2048, core::ptr::null_mut(), 4096), 2);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// C hands the buffer over after core has already gone ready, and may
+    /// drop it with no other model change: both must reach the field ground.
+    #[test]
+    fn np_art_arrival_and_drop_repaint_the_ground() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let mut dest = vec![0u8; TILE_LEN];
+            let chunk = vec![0xABu8; 2048];
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, dest.as_mut_ptr(), dest.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
+            let mut out = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_ex(ui, &mut out);
+            let house = (*ui).app.backdrop().key();
+            assert!(!pl_ui_dirty(ui));
+
+            assert!(pl_ui_np_art_committed(ui, 9, dest.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert!(pl_ui_dirty(ui), "arrival");
+            pl_ui_render_ex(ui, &mut out);
+            assert_ne!((*ui).app.backdrop().key(), house);
+            assert!(!pl_ui_dirty(ui));
+
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            pl_ui_tick(ui, 1_000);
+            assert!(pl_ui_dirty(ui), "drop");
+            pl_ui_render_ex(ui, &mut out);
+            assert_eq!((*ui).app.backdrop().key(), house);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_art_committed_rejects_misaligned_view() {
+        let ui = new_ui();
+        unsafe {
+            np_open_rx(ui);
+            let dest = vec![0u16; TILE_LEN / 2 + 1];
+            let chunk = vec![0u8; 2048];
+            let mut buf = vec![0u8; TILE_LEN];
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").0, 0);
+            let odd = (dest.as_ptr() as *const u8).add(1);
+            assert!(!pl_ui_np_art_committed(ui, 9, odd, TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert!(!pl_ui_np_art_committed(ui, 9, core::ptr::null(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_lease_expiry_through_tick_aborts_open_receive_and_clears() {
+        let ui = new_ui_240();
+        unsafe {
+            pl_ui_tick(ui, 1_000_000);
+            np_open_rx(ui);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a));
+            pl_ui_tick(ui, 3_500_000); // 2.5 s since last SETUP: alive
+            assert!(!pl_ui_np_take_action(ui, &mut a));
+            pl_ui_tick(ui, 4_500_001); // > 3 s: expired
+            assert!(pl_ui_np_take_action(ui, &mut a));
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX);
+            assert!(!pl_ui_np_take_action(ui, &mut a), "drained");
+            assert_eq!((*ui).np.track_id(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_touch_keeps_lease_alive_and_link_lost_aborts() {
+        let ui = new_ui_240();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_open_rx(ui);
+            pl_ui_tick(ui, 2_900_000);
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 5_000_000);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a), "touched at 2.9 s, alive at 5 s");
+            pl_ui_np_link_lost(ui);
+            assert!(pl_ui_np_take_action(ui, &mut a));
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_set_art_wanted_rejects_oversize() {
+        let ui = new_ui();
+        unsafe {
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 400, 400, &mut a), 7);
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 0, 0, &mut a), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_status_publishes_on_change_only_and_bumps_rev() {
+        let ui = new_ui();
+        unsafe {
+            let mut buf = [0xEEu8; 64];
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 10), 0, "short cap consumes nothing");
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!(&buf[..4], &[1, 0, 60, 0]);
+            assert_eq!(u16::from_le_bytes([buf[8], buf[9]]), 1);
+            assert_eq!(buf[STATUS_LEN], 0xEE, "no write past the snapshot");
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), 0, "unchanged");
+            pl_ui_np_configure(ui, 0x1234_5678, true, false);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!(u16::from_le_bytes([buf[8], buf[9]]), 2);
+            assert_eq!(u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]), 0x1234_5678);
+            assert_eq!(buf[19] & 1, 1);
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, &mut a), 0);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!((u16::from_le_bytes([buf[20], buf[21]]), buf[19] & 2), (160, 2));
+            assert_eq!((buf[24], buf[58], buf[59]), (1, 1, 0b110));
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            assert_eq!(pl_ui_np_status(ui, buf.as_mut_ptr(), 64), STATUS_LEN);
+            assert_eq!((buf[24], buf[58], buf[59]), (1, 2, 0b110), "legacy format byte stays 565");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_view_is_not_revalidated_by_a_reused_xfer_id() {
+        let ui = new_ui();
+        unsafe {
+            let chunk = vec![0u8; 2048];
+            let mut buf = vec![0u8; TILE_LEN];
+            let commit = |ui: *mut PlUi, buf: &mut Vec<u8>| {
+                np_open_rx(ui);
+                for i in 0..19u16 {
+                    let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                    assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+                }
+                assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            };
+            commit(ui, &mut buf);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert!((*ui).np_art_view().is_some());
+            assert_eq!(np_put(ui, "put-clear.bin").0, 0);
+            commit(ui, &mut buf); // same xfer_id 9 again
+            assert!((*ui).np_art_view().is_none(), "old pointer must not come back");
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            assert!((*ui).np_art_view().is_some());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn np_stale_lease_abort_does_not_kill_a_new_receive() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_open_rx(ui);
+            pl_ui_tick(ui, 4_000_000); // lease expires, AbortRx queued, not yet taken
+            // helper returns before C drained the action
+            pl_ui_np_touch(ui);
+            let (c, a) = np_put(ui, "put-hello.bin");
+            assert_eq!(c, 0);
+            assert_eq!(a.kind, PL_NP_ACTION_ABORT_RX, "abort surfaces first via put");
+            np_open_rx(ui);
+            let mut a = PlNpAction::default();
+            assert!(!pl_ui_np_take_action(ui, &mut a), "no stale abort left to kill the live receive");
+            pl_ui_destroy(ui);
+        }
+    }
+    // --- Bead pico-link-24wp.23: the idle now-playing view through the real
+    // device path (pl_ui_tick / pl_ui_input / pl_ui_display_power /
+    // pl_ui_backlight_permille), not run.rs ---
+
+    const SEC: u64 = 1_000_000;
+
+    unsafe fn np_start_playing(ui: *mut PlUi) {
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+        }
+    }
+
+    /// Keeps the helper lease alive (it expires after 3 s without a SETUP)
+    /// while time advances in `step_s` strides up to `to_s`.
+    unsafe fn run_until(ui: *mut PlUi, from_s: u64, to_s: u64) {
+        let mut t = from_s;
+        while t < to_s {
+            t = (t + 2).min(to_s);
+            unsafe {
+                pl_ui_tick(ui, t * SEC);
+                pl_ui_np_touch(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn the_global_brightness_scales_the_backlight_through_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::ScreenBrightnessLoaded as u32,
+                payload: PlEventPayload { screen_brightness: PlScreenBrightnessPayload { percent: 50 } },
+            });
+            pl_ui_tick(ui, SEC);
+            assert_eq!(pl_ui_backlight_permille(ui), 209);
+            np_start_playing(ui);
+            run_until(ui, 1, 60);
+            assert_eq!(pl_ui_backlight_permille(ui), 63, "the idle view's 30% stays relative to the user level");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_takes_over_through_pl_ui_tick_at_its_own_delay_and_brightness() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 29);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            run_until(ui, 29, 31);
+            assert!((*ui).app.idle_view_active(), "view must own the panel after IDLE VIEW (30s default)");
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "content stays rendered");
+            assert_eq!(pl_ui_backlight_permille(ui), 300, "VIEW BRIGHT default");
+            let out = (*ui).app.render();
+            assert!(!out.damage.rects().is_empty(), "the first view frame paints");
+
+            // A track change changes content only: no wake, no brightness change.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            run_until(ui, 31, 33);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), 300);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_any_input_wakes_to_home_and_is_swallowed() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            let depth = (*ui).app.navigator_depth();
+            // Select would normally open the Home menu face / push a screen.
+            let intents = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+            pl_ui_input(ui, intents.as_ptr(), intents.len());
+            pl_ui_tick(ui, 31 * SEC + 1);
+            assert!(!(*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On);
+            assert_eq!(pl_ui_backlight_permille(ui), 1000);
+            assert_eq!((*ui).app.navigator_depth(), depth, "the waking input must not navigate");
+            assert!((*ui).app.dirty());
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_pause_hands_to_the_screensaver_after_60s_and_play_brings_it_back_dim() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            np_start_playing(ui);
+            run_until(ui, 0, 31);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(np_put(ui, "put-state-paused.bin").0, 0);
+            // First paused tick at 33s starts the 60s grace.
+            let mut t = 31;
+            while t < 91 {
+                t += 2;
+                pl_ui_tick(ui, t * SEC);
+                pl_ui_np_touch(ui); // lease keep-alive only
+            }
+            assert!((*ui).app.idle_view_active(), "still inside the 60s grace at 91s");
+            t += 2;
+            pl_ui_tick(ui, t * SEC);
+            pl_ui_np_touch(ui);
+            assert_eq!(t, 93);
+            assert!(!(*ui).app.idle_view_active(), "grace over at 93s");
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off, "normal screensaver, never Home at full brightness");
+            // D2: playback starting while asleep brings the view up dim.
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+            pl_ui_tick(ui, 94 * SEC);
+            assert!((*ui).app.idle_view_active());
+            assert_eq!(pl_ui_backlight_permille(ui), 300);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_stays_out_when_nothing_plays() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_tick(ui, 0);
+            pl_ui_tick(ui, 45 * SEC);
+            assert!(!(*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::On, "view tier must not touch the normal 60s screensaver");
+            pl_ui_tick(ui, 60 * SEC);
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off);
+            pl_ui_destroy(ui);
+        }
+    }
+    #[test]
+    fn now_playing_settings_load_and_save_cross_the_seam() {
+        let ui = new_ui();
+        unsafe {
+            let loaded = pico_link_core::NowPlayingSettings {
+                idle_view: pico_link_core::IdleViewDelay::Min2,
+                bright: pico_link_core::ViewBright::P20,
+                level_meter: true,
+                status_bar: true,
+                ..Default::default()
+            };
+            let event = PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::NowPlayingSettingsLoaded as u32,
+                payload: PlEventPayload { now_playing_settings: PlNowPlayingSettingsPayload { packed: loaded.to_wire(), view_percent: 20, level_meter: 1, status_bar: 1 } },
+            };
+            pl_ui_push_event(ui, event);
+            assert_eq!(pl_ui_malformed_tag_count(ui), 0);
+            assert_eq!((*ui).app.now_playing_settings(), loaded);
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32, "a load never stages a save");
+            // The Settings page's pick stages exactly one save command.
+            (*ui).app.set_now_playing_settings(loaded);
+            let picked = pico_link_core::NowPlayingSettings { home_block: false, ..loaded };
+            (*ui).app.request_now_playing_settings_for_test(picked);
+            let cmd = pl_ui_poll_command(ui);
+            assert_eq!(cmd.tag as u32, PlCommandTag::SetNowPlayingSettings as u32);
+            assert_eq!(cmd.payload.now_playing_settings.packed, picked.to_wire());
+            assert_eq!(cmd.payload.now_playing_settings.view_percent, 20);
+            assert_eq!(cmd.payload.now_playing_settings.level_meter, 1);
+            assert_eq!(cmd.payload.now_playing_settings.status_bar, 1);
+            assert_eq!(pl_ui_poll_command(ui).tag as u32, PlCommandTag::None as u32);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    // --- Bead pico-link-murp: a faithful model of firmware/src/main.c's
+    // blit gating (display_on && (dirty || forced), band blit of every rect,
+    // nothing reaches the panel while Off). `panel` is what the glass shows. ---
+
+    const PW: usize = 240;
+
+    struct FwSim {
+        ui: *mut PlUi,
+        panel: Vec<u16>,
+        t_s: u64,
+        blits: Vec<(u16, u16, bool)>, // (y, h, full)
+    }
+
+    impl FwSim {
+        fn new() -> Self {
+            let len = PW * PW * 2 + PL_UI_HEAP_NONFB_MIN;
+            let ui = pl_ui_create(PW as u32, PW as u32, test_arena(), len);
+            assert!(!ui.is_null());
+            Self { ui, panel: vec![0xBEEF; PW * PW], t_s: 0, blits: Vec::new() }
+        }
+
+        /// One superloop iteration: tick, display power, dirty gate, render, blit.
+        fn frame(&mut self, now_us: u64, keep_lease: bool) {
+            unsafe {
+                pl_ui_tick(self.ui, now_us);
+                if keep_lease {
+                    pl_ui_np_touch(self.ui);
+                }
+                let display_on = pl_ui_display_power(self.ui) != PlDisplayPower::Off;
+                if display_on && pl_ui_dirty(self.ui) {
+                    let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0, flags: 0 };
+                    pl_ui_render_ex(self.ui, &mut out);
+                    let px = core::slice::from_raw_parts(out.px, out.px_len);
+                    for i in 0..usize::from(out.rect_count) {
+                        let r = &*out.rects.add(i);
+                        let (y, h) = (r.y as usize, r.h as usize);
+                        self.panel[y * PW..(y + h) * PW].copy_from_slice(&px[y * PW..(y + h) * PW]);
+                        self.blits.push((r.y, r.h, h == PW));
+                    }
+                }
+            }
+        }
+
+        fn run_to(&mut self, to_s: u64, keep_lease: bool) {
+            while self.t_s < to_s {
+                self.t_s += 1;
+                self.frame(self.t_s * SEC, keep_lease);
+            }
+        }
+
+        /// Pixels the panel shows wrongly versus the core framebuffer.
+        fn mismatched_rows(&self) -> usize {
+            unsafe {
+                let fb = (*self.ui).app.framebuffer_raw().to_vec();
+                (0..PW).filter(|&y| fb[y * PW..(y + 1) * PW] != self.panel[y * PW..(y + 1) * PW]).count()
+            }
+        }
+    }
+
+    #[test]
+    fn murp_view_takeover_from_home_reaches_the_panel_whole() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            np_start_playing(sim.ui);
+            sim.run_to(40, true);
+            assert!((*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "panel must show the whole view, not just the progress band");
+            assert!(sim.blits.iter().any(|b| b.2), "a full-panel blit must have happened at takeover");
+        }
+    }
+
+    #[test]
+    fn murp_view_takeover_from_screensaver_off_reaches_the_panel_whole() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            sim.run_to(65, true); // nothing plays: normal screensaver, Off
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::Off);
+            np_start_playing(sim.ui);
+            sim.run_to(70, true);
+            assert!((*sim.ui).app.idle_view_active());
+            sim.run_to(75, true);
+            assert_eq!(sim.mismatched_rows(), 0);
+        }
+    }
+
+    #[test]
+    fn murp_view_exit_to_home_and_wake_from_asleep_repaint_the_whole_panel() {
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, true);
+            np_start_playing(sim.ui);
+            sim.run_to(40, true);
+            assert!((*sim.ui).app.idle_view_active());
+            // Input wakes to Home.
+            let intents = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+            pl_ui_input(sim.ui, intents.as_ptr(), intents.len());
+            sim.run_to(42, true);
+            assert!(!(*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "view exit must repaint Home fully");
+            // Home -> screensaver (Off) -> wake.
+            np_put(sim.ui, "put-clear.bin");
+            sim.run_to(120, false);
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::Off);
+            pl_ui_input(sim.ui, intents.as_ptr(), intents.len());
+            sim.run_to(122, false);
+            assert!(pl_ui_display_power(sim.ui) == PlDisplayPower::On);
+            assert_eq!(sim.mismatched_rows(), 0, "wake from Asleep must repaint the whole panel");
+        }
+    }
+
+    /// What `np_send.py --track T A --heartbeat N` puts on the wire: unknown
+    /// duration (0), position advancing, one state message per second.
+    #[test]
+    fn murp_np_send_heartbeat_with_unknown_duration_paints_text_on_the_panel() {
+        fn put(ui: *mut PlUi, b: &[u8]) {
+            let mut a = PlNpAction::default();
+            assert_eq!(unsafe { pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a) }, 0);
+        }
+        let hello = np_fx("put-hello.bin");
+        let track: Vec<u8> = hex("010212007f39156b000548656c6c6f06417274697374");
+        let state = |pos_s: u32| -> Vec<u8> {
+            let mut v = hex("01030f007f39156b02e803");
+            v.extend_from_slice(&(pos_s * 1000).to_le_bytes());
+            v.extend_from_slice(&0u32.to_le_bytes());
+            v
+        };
+        fn hex(s: &str) -> Vec<u8> {
+            (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+        }
+        let mut sim = FwSim::new();
+        unsafe {
+            sim.frame(0, false);
+            put(sim.ui, &hello);
+            put(sim.ui, &track);
+            put(sim.ui, &state(0));
+            for s in 1..=60u32 {
+                sim.t_s = u64::from(s);
+                sim.frame(u64::from(s) * SEC, false);
+                put(sim.ui, &state(s));
+            }
+            assert!((*sim.ui).app.idle_view_active());
+            assert_eq!(sim.mismatched_rows(), 0, "panel must equal framebuffer");
+            let bg = sim.panel[0];
+            let text_px = sim.panel[..140 * PW].iter().filter(|&&p| p != bg).count();
+            assert!(text_px > 200, "heading/title/artist must be on the panel, got {text_px} non-bg px");
+        }
+    }
+
+    /// Invariant fuzz: whenever the panel is lit and nothing is dirty, the
+    /// glass must equal the framebuffer, through random helper/input/time
+    /// sequences (deterministic LCG).
+    #[test]
+    fn murp_lit_and_clean_panel_always_equals_the_framebuffer() {
+        let files = ["put-hello.bin", "put-track.bin", "put-track-utf8.bin", "put-state-playing.bin", "put-state-paused.bin", "put-clear.bin"];
+        for seed in 1..40u64 {
+            let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = move || {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng
+            };
+            let mut sim = FwSim::new();
+            let mut now = 0u64;
+            for step in 0..400 {
+                match next() % 6 {
+                    0 | 1 => {
+                        let f = files[(next() % files.len() as u64) as usize];
+                        unsafe { np_put(sim.ui, f) };
+                    }
+                    2 => unsafe {
+                        let i = [PlIntent { tag: PlIntentTag::Select as u32, jump_by: 0 }];
+                        pl_ui_input(sim.ui, i.as_ptr(), i.len());
+                    },
+                    _ => {}
+                }
+                now += [100_000, 1_000_000, 5_000_000, 35_000_000][(next() % 4) as usize];
+                unsafe { pl_ui_np_touch(sim.ui) };
+                sim.frame(now, false);
+                unsafe {
+                    let lit = pl_ui_display_power(sim.ui) != PlDisplayPower::Off;
+                    if lit && !pl_ui_dirty(sim.ui) {
+                        assert_eq!(sim.mismatched_rows(), 0, "seed {seed} step {step} t={now} view={}", (*sim.ui).app.idle_view_active());
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Bead pico-link-24wp.24: art in the idle view, through the real
+    // device path. The renderer must gate on core's own ready-art state. ---
+
+    const ART_PX: u16 = 0xABCD;
+
+    /// Split on a 240 panel: a pixel in the middle of the tile.
+    unsafe fn tile_pixel(ui: *mut PlUi) -> u16 {
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 0, art_h: 0, flags: 0 };
+        unsafe {
+            pl_ui_render_ex(ui, &mut out);
+            *out.px.add(82 * 240 + 82)
+        }
+    }
+
+    /// Streams a tile-sized image (every pixel `ART_PX`) into `buf` and commits it.
+    unsafe fn np_commit_art(ui: *mut PlUi, buf: &mut Vec<u8>) {
+        unsafe {
+            np_open_rx(ui);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..19u16 {
+                let len = if i == 18 { TILE_LEN - 18 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+        }
+    }
+
+    fn art_buf() -> Vec<u8> {
+        vec![0u8; TILE_LEN]
+    }
+
+    /// Tick (keeps the lease alive) then force the idle view on, as the tier would.
+    unsafe fn tick_in_view(ui: *mut PlUi, t_s: u64) {
+        unsafe {
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, t_s * SEC);
+            (*ui).app.set_idle_view(true);
+        }
+    }
+
+    #[test]
+    fn idle_view_draws_art_only_while_core_still_holds_it() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            // Art arriving mid-view: placeholder first, then the image.
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            tick_in_view(ui, 1);
+            let field = tile_pixel(ui);
+            assert_ne!(field, ART_PX, "placeholder field before art arrives");
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX, "art arrived mid-view");
+            // Track change drops the art at once: never old art beside a new title.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert!((*ui).np_art_view().is_none(), "core dropped the ready art; the view must not survive");
+            tick_in_view(ui, 3);
+            assert_eq!(tile_pixel(ui), field, "stale pointer must not be drawn after a track change");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// bead cd5x: a TRACK change with art to follow holds the previous
+    /// title+art pair: the borrowed view stays valid and drawn until the new
+    /// art commits or the hold times out, then both go in the same tick.
+    #[test]
+    fn staged_track_keeps_the_art_view() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX);
+            let title_before = (*ui).np.lines().0.map(alloc::string::String::from);
+
+            // TRACK 2, art follows: staged; art view, pixels and title stay.
+            let mut b = np_fx("put-track.bin");
+            b[4..8].copy_from_slice(&2u32.to_le_bytes());
+            b[8] = 1;
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a), 0);
+            assert!((*ui).np.is_staged());
+            assert_eq!(((*ui).np.track_id(), (*ui).np.incoming_track_id()), (Some(1), Some(2)));
+            assert_eq!((*ui).np_art_view().map(<[u16]>::len), Some(TILE_LEN / 2), "the old art is still drawn");
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 2 * SEC + 100_000);
+            (*ui).app.set_idle_view(true);
+            assert_eq!(tile_pixel(ui), ART_PX, "old art still on the glass while staged");
+            assert_eq!((*ui).np.lines().0.map(alloc::string::String::from), title_before);
+
+            // No receive opens: the soft timeout drops title and art together.
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 2 * SEC + 100_000 + 1_500_000);
+            (*ui).app.set_idle_view(true);
+            assert!(!(*ui).np.is_staged());
+            assert_eq!((*ui).np.track_id(), Some(2));
+            assert!((*ui).np_art_view().is_none(), "art goes with the title");
+            assert_ne!(tile_pixel(ui), ART_PX);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn idle_view_falls_back_to_the_placeholder_on_art_none_and_on_a_style_change() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            assert_eq!(tile_pixel(ui), ART_PX);
+            // ART_NONE for the current track.
+            assert_eq!(np_put(ui, "put-art-none.bin").0, 0);
+            tick_in_view(ui, 3);
+            assert_ne!(tile_pixel(ui), ART_PX, "art none -> placeholder");
+            // Style change asks for a different size: the tile image is dropped.
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 4);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: TILE, h: TILE }));
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
+            tick_in_view(ui, 5);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
+            assert!((*ui).np_art_view().is_none());
+            // Art Off: nothing wanted, text layout.
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { album_art: false, ..bare() });
+            tick_in_view(ui, 6);
+            assert_eq!((*ui).np.art_wanted(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn status_bar_toggle_in_split_asks_for_the_art_again_at_the_new_size() {
+        let ui = new_ui_240();
+        unsafe {
+            let mut buf = art_buf();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            let split = |status_bar| pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, status_bar, ..bare() };
+            // (art_req_seq, art_w, art_h) as the helper reads them.
+            let requested = |ui: *mut PlUi| {
+                let mut st = [0u8; STATUS_LEN];
+                let inputs = StatusInputs { boot_id: 0, status_rev: 0, face_w: 240, face_h: 240, wants_metadata: true, helper_present: true, paused_dim: false, art666: false };
+                (*ui).np.encode_status(&inputs, &mut st);
+                let le = |at: usize| u16::from_le_bytes([st[at], st[at + 1]]);
+                (le(32), le(20), le(22))
+            };
+            (*ui).app.set_now_playing_settings(split(false));
+            tick_in_view(ui, 1);
+            np_commit_art(ui, &mut buf);
+            tick_in_view(ui, 2);
+            let (seq, w, h) = requested(ui);
+            assert_eq!((w, h), (TILE, TILE));
+            (*ui).app.set_now_playing_settings(split(true));
+            tick_in_view(ui, 3);
+            assert_eq!(requested(ui), (seq.wrapping_add(1), 124, 124));
+            assert!((*ui).np_art_view().is_none(), "the 136 image does not fit the 124 tile");
+            (*ui).app.set_now_playing_settings(split(false));
+            tick_in_view(ui, 4);
+            assert_eq!(requested(ui), (seq.wrapping_add(2), TILE, TILE));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn a_board_without_art_capability_never_wants_art() {
+        let ui = new_ui_240();
+        unsafe {
+            np_start_playing(ui);
+            tick_in_view(ui, 1);
+            assert_eq!((*ui).np.art_wanted(), None);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    // --- Bead pico-link-x6pg.3: 18-bit art across the FFI. ---
+
+    unsafe fn render_out(ui: *mut PlUi) -> PlRenderOut {
+        let mut out = PlRenderOut { version: 0, px: core::ptr::null(), px_len: 0, stride: 0, rect_count: 0, rects: core::ptr::null(), art_y: 9, art_h: 9, flags: 9 };
+        unsafe { pl_ui_render_ex(ui, &mut out) };
+        out
+    }
+
+    /// A 240x240 ui showing a committed Split tile (x14..150, y14..150).
+    unsafe fn ui_with_split_art(buf: &mut Vec<u8>, caps: Option<u32>) -> *mut PlUi {
+        let ui = new_ui_240();
+        unsafe {
+            if let Some(caps) = caps {
+                pl_ui_set_panel_caps(ui, caps);
+            }
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            tick_in_view(ui, 1);
+            np_commit_art(ui, buf);
+            tick_in_view(ui, 2);
+        }
+        ui
+    }
+
+    #[test]
+    fn a_meter_and_progress_frame_crosses_the_seam_as_two_rects() {
+        unsafe {
+            let ui = new_ui_240();
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { level_meter: true, ..bare() });
+            tick_in_view(ui, 1);
+            render_out(ui);
+            // Not tick_in_view: pl_ui_tick would drop and retake the view.
+            (*ui).app.tick(3 * SEC);
+            (*ui).app.handle_event(pico_link_core::Event::LevelsChanged { peak_l: 200, peak_r: 200, rms_l: 200, rms_r: 200 });
+            let out = render_out(ui);
+            assert_eq!(out.rect_count, 2);
+            let rows: Vec<_> = (0..2).map(|i| &*out.rects.add(i)).map(|r| (r.x, r.y, r.w, r.h)).collect();
+            assert_eq!(rows, [(0, 165, 240, 9), (0, 226, 240, 3)]);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn without_the_capability_art_stays_in_the_framebuffer() {
+        let mut buf = art_buf();
+        let mut rows = vec![0x55u8; 240 * 3];
+        for caps in [None, Some(0), Some(!PL_PANEL_CAP_ART666)] {
+            unsafe {
+                let ui = ui_with_split_art(&mut buf, caps);
+                let out = render_out(ui);
+                assert_eq!((out.version, out.art_y, out.art_h), (PL_RENDER_ABI_VERSION, 0, 0));
+                assert_eq!(*out.px.add(82 * 240 + 82), ART_PX);
+                assert_eq!(pl_ui_compose_rows666(ui, 82, 1, rows.as_mut_ptr(), rows.len()), 0);
+                assert!(rows.iter().all(|&b| b == 0x55));
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_capability_the_art_rows_are_composed() {
+        use pico_link_core::render::art_layer::ART_KEY;
+        let mut buf = art_buf();
+        let mut rows = vec![0u8; 2 * 240 * 3];
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            let out = render_out(ui);
+            // Split's blurred field sends every row through the compositor.
+            assert_eq!((out.art_y, out.art_h), (0, 240));
+            assert_eq!(*out.px.add(82 * 240 + 82), ART_KEY);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len());
+            // ART_PX 0xABCD = (21, 30, 13), widened to six bits in D7..D2.
+            assert_eq!(rows[82 * 3..83 * 3], [43 << 2, 30 << 2, 26 << 2]);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len() - 1), 0, "short cap");
+            assert_eq!(pl_ui_compose_rows666(ui, 239, 2, rows.as_mut_ptr(), rows.len()), 0, "off the panel");
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, core::ptr::null_mut(), rows.len()), 0);
+            assert_eq!(pl_ui_compose_rows666(core::ptr::null(), 82, 2, rows.as_mut_ptr(), rows.len()), 0);
+            // Core drops the art: the borrowed buffer must not be read again.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), 0);
+            tick_in_view(ui, 3);
+            let out = render_out(ui);
+            assert_eq!((out.art_y, out.art_h), (0, 240), "the house field is composed too");
+            assert_eq!(pl_ui_compose_rows666(ui, 82, 2, rows.as_mut_ptr(), rows.len()), rows.len(), "without any art");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Streams a 240x240 RGB565 image of `value` into `buf` as transfer `xfer`
+    /// and commits it.
+    unsafe fn np_commit_cover(ui: *mut PlUi, buf: &mut [u8], xfer: u8, value: u16) {
+        unsafe {
+            let mut begin = np_fx("put-art-begin.bin");
+            begin[8] = xfer;
+            begin[10..12].copy_from_slice(&240u16.to_le_bytes());
+            begin[12..14].copy_from_slice(&240u16.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, begin.as_ptr(), begin.len(), &mut act), 0);
+            let chunk: Vec<u8> = value.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..buf.len().div_ceil(2048) {
+                let n = (buf.len() - i * 2048).min(2048);
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), n, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            let mut end = np_fx("put-art-end.bin");
+            end[4] = xfer;
+            assert_eq!(pl_ui_np_put(ui, end.as_ptr(), end.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, u16::from(xfer), buf.as_ptr(), buf.len(), PL_ART_FORMAT_RGB565));
+        }
+    }
+
+    fn xfade_region() -> &'static mut [u8] {
+        let words = vec![0u32; 6 * 240 * 240 / 4].leak();
+        // SAFETY: u32 to u8 is always valid.
+        unsafe { words.align_to_mut::<u8>().1 }
+    }
+
+    unsafe fn xfade_info(ui: *const PlUi) -> PlXfadeInfo {
+        let mut info = PlXfadeInfo { phase: 9, last_reason: 9, frames: 9, elapsed_us: 9, p_q15: 9, dxo: 9, cur_slot: 9 };
+        unsafe { pl_ui_xfade_info(ui, &mut info) };
+        info
+    }
+
+    /// A 240x240 Cover view with the toggle On and its first cover prepared.
+    unsafe fn ui_in_cover(art: &mut [u8]) -> *mut PlUi {
+        let ui = new_ui_240();
+        unsafe {
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            np_start_playing(ui);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
+            let region = xfade_region();
+            assert!(!pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len() - 1), "too small");
+            assert!(pl_ui_xfade_install(ui, region.as_mut_ptr(), region.len()));
+            pl_ui_debug_set_xfade(ui, true);
+            tick_in_view(ui, 1);
+            render_out(ui);
+            np_commit_cover(ui, art, 9, 0xF800);
+            tick_in_view(ui, 2);
+            let out = render_out(ui);
+            assert_eq!(out.flags & (PL_RENDER_FLAG_XFADE_START | PL_RENDER_FLAG_XFADE_PREP), PL_RENDER_FLAG_XFADE_PREP);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(!pl_ui_xfade_step(ui, 2 * SEC));
+        }
+        ui
+    }
+
+    #[test]
+    fn xfade_flags_follow_the_armed_state_and_frames_run_to_the_end() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            tick_in_view(ui, 3);
+            let out = render_out(ui);
+            assert_eq!(out.flags & (PL_RENDER_FLAG_XFADE_START | PL_RENDER_FLAG_XFADE_PREP), PL_RENDER_FLAG_XFADE_START);
+            assert!(pl_ui_xfade_prepare(ui));
+            let mut strip = vec![0u8; 8 * 240 * 3];
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), 0, "no frame before a step");
+            assert!(pl_ui_xfade_step(ui, 3 * SEC));
+            assert!(pl_ui_xfade_due(ui));
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
+            assert_eq!(pl_ui_xfade_rows666(ui, 236, 8, strip.as_mut_ptr(), strip.len()), 0, "off the panel");
+            let mut win = PlXfadeWindow::default();
+            assert!(pl_ui_xfade_window(ui, &mut win));
+            assert_eq!(win, PlXfadeWindow { x: 0, y: 0, w: 240, h: 240 });
+            assert!(!pl_ui_xfade_window(ui, core::ptr::null_mut()));
+            assert!(pl_ui_xfade_step(ui, 3 * SEC + 250_000));
+            let i = xfade_info(ui);
+            assert_eq!((i.phase, i.frames, i.elapsed_us, i.dxo), (2, 2, 250_000, 26));
+            assert!(!pl_ui_xfade_step(ui, 3 * SEC + 500_000));
+            assert!(pl_ui_dirty(ui));
+            let i = xfade_info(ui);
+            assert_eq!((i.phase, i.last_reason, i.cur_slot), (0, 1, 1));
+            render_out(ui);
+            let mut normal = vec![0u8; 8 * 240 * 3];
+            assert_eq!(pl_ui_compose_rows666(ui, 0, 8, normal.as_mut_ptr(), normal.len()), normal.len());
+            assert_eq!(pl_ui_xfade_debug_final_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
+            assert_eq!(strip, normal);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Through the real idle tier (no forced view): the Cover view is lit at
+    /// `Dim`, and a transition must run there.
+    #[test]
+    fn xfade_runs_in_the_real_idle_view_which_is_lit_at_dim() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            (*ui).app.set_idle_view(false);
+            // Lease touches are stamped with the last tick's clock.
+            pl_ui_tick(ui, 3 * SEC);
+            pl_ui_np_touch(ui);
+            run_until(ui, 3, 80);
+            assert!((*ui).idle.in_view() && (*ui).app.idle_view_active());
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Dim, "lit at the dim level");
+            while !matches!(pl_ui_poll_command(ui).tag, PlCommandTag::None) {}
+            render_out(ui);
+            pl_ui_xfade_prepare(ui);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            pl_ui_np_touch(ui);
+            pl_ui_tick(ui, 80 * SEC);
+            assert_eq!(render_out(ui).flags & PL_RENDER_FLAG_XFADE_START, PL_RENDER_FLAG_XFADE_START);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(pl_ui_xfade_step(ui, 80 * SEC), "Dim is not Off");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn xfade_step_cancels_when_the_display_is_off() {
+        let (mut a, mut b) = (vec![0u8; 240 * 240 * 2], vec![0u8; 240 * 240 * 2]);
+        unsafe {
+            let ui = ui_in_cover(&mut a);
+            np_commit_cover(ui, &mut b, 10, 0x001F);
+            tick_in_view(ui, 3);
+            render_out(ui);
+            assert!(pl_ui_xfade_prepare(ui));
+            assert!(pl_ui_xfade_step(ui, 3 * SEC));
+            // Ask for the backlight off, leaving the transition as it was.
+            (*ui).idle = IdlePolicy::new(Some(core::time::Duration::from_secs(1)), None);
+            for t in [10, 20] {
+                (*ui).idle.tick(pico_link_core::platform::Instant::from_micros(t * SEC), false, true, true, false);
+            }
+            assert!(pl_ui_display_power(ui) == PlDisplayPower::Off);
+            assert!(!pl_ui_xfade_step(ui, 3 * SEC + 1000));
+            assert_eq!((xfade_info(ui).phase, xfade_info(ui).last_reason), (0, 4));
+            pl_ui_xfade_cancel(ui);
+            assert_eq!(xfade_info(ui).last_reason, 4, "cancel with nothing running is a no-op");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn xfade_functions_are_null_safe() {
+        unsafe {
+            let null = core::ptr::null_mut::<PlUi>();
+            let mut buf = [0u8; 16];
+            assert!(!pl_ui_xfade_install(null, buf.as_mut_ptr(), 16));
+            assert!(!pl_ui_xfade_prepare(null));
+            assert!(!pl_ui_xfade_step(null, 0));
+            assert!(!pl_ui_xfade_due(null));
+            assert_eq!(pl_ui_xfade_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
+            assert_eq!(pl_ui_xfade_debug_final_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
+            pl_ui_xfade_cancel(null);
+            assert!(!pl_ui_xfade_window(null, &mut PlXfadeWindow::default()));
+            pl_ui_debug_set_xfade(null, true);
+            assert_eq!(xfade_info(null).phase, 9, "out untouched");
+            let ui = new_ui();
+            assert!(!pl_ui_xfade_install(ui, core::ptr::null_mut(), 0));
+            pl_ui_xfade_info(ui, core::ptr::null_mut());
+            assert_eq!(pl_ui_xfade_rows666(ui, 0, 1, core::ptr::null_mut(), 0), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn only_a_full_cover_art_frame_sets_the_buffer_candidate_flag() {
+        unsafe {
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            let len = 240 * 240 * 2;
+            let mut cover = vec![0u8; len];
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            assert_eq!(np_put(ui, "put-state-playing.bin").0, 0);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Cover, ..bare() });
+            tick_in_view(ui, 1);
+            assert_eq!((*ui).np.art_wanted(), Some(ArtWanted { w: 240, h: 240 }));
+            render_out(ui);
+            let mut begin = np_fx("put-art-begin.bin");
+            begin[10..12].copy_from_slice(&240u16.to_le_bytes());
+            begin[12..14].copy_from_slice(&240u16.to_le_bytes());
+            let mut act = PlNpAction::default();
+            assert_eq!(pl_ui_np_put(ui, begin.as_ptr(), begin.len(), &mut act), 0);
+            assert_eq!(act.kind, PL_NP_ACTION_OPEN_RX);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            for i in 0..len.div_ceil(2048) {
+                let n = (len - i * 2048).min(2048);
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), n, cover.as_mut_ptr(), cover.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, cover.as_ptr(), len, PL_ART_FORMAT_RGB565));
+            tick_in_view(ui, 2);
+            let out = render_out(ui);
+            assert_eq!(out.rect_count, 1);
+            assert_eq!(out.flags, PL_RENDER_FLAG_BUFFER_CANDIDATE, "Cover art commit frame");
+            // The next progress-only frame is partial damage.
+            (*ui).app.tick(4 * SEC);
+            let out = render_out(ui);
+            assert_ne!(out.rect_count, 0, "a frame was produced");
+            assert_eq!(out.flags, 0, "progress frame");
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn split_and_565_and_list_frames_are_never_candidates() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            assert_eq!(render_out(ui).flags, 0, "Split tile is a third of the panel");
+            pl_ui_destroy(ui);
+            let ui = ui_with_split_art(&mut buf, None);
+            assert_eq!(render_out(ui).flags, 0, "565 path");
+            pl_ui_destroy(ui);
+            // A menu walk with the 666 path on: every frame streamed.
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            assert_eq!(render_out(ui).flags, 0, "first frame");
+            for _ in 0..6 {
+                let down = PlIntent { tag: PlIntentTag::Down as u32, jump_by: 0 };
+                pl_ui_input(ui, &down, 1);
+                assert_eq!(render_out(ui).flags, 0, "walk frame");
+            }
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[derive(Default)]
+    struct Seen {
+        opens: u32,
+        releases: Vec<u16>,
+        rect_count: u16,
+        has_compose: u8,
+        compose_rows_ok: bool,
+    }
+    unsafe extern "C" fn seen_open(ctx: *mut core::ffi::c_void, f: *const PlFrameOpen) {
+        let seen = &mut *ctx.cast::<Seen>();
+        seen.opens += 1;
+        seen.rect_count = (*f).rect_count;
+        seen.has_compose = (*f).has_compose;
+        if (*f).has_compose == 1 {
+            let mut strip = vec![0u8; 8 * 240 * 3];
+            // Rows below any release are not final yet; only the call shape is checked here.
+            seen.compose_rows_ok = pl_compose_rows666(core::ptr::addr_of!((*f).compose), 232, 8, strip.as_mut_ptr(), strip.len()) == strip.len();
+        }
+    }
+    unsafe extern "C" fn seen_release(ctx: *mut core::ffi::c_void, y: u16) {
+        (*ctx.cast::<Seen>()).releases.push(y);
+    }
+
+    #[test]
+    fn render_chase_reports_open_and_releases_and_a_null_sink_is_render_ex() {
+        unsafe {
+            let ui = new_ui_240();
+            pl_ui_set_panel_caps(ui, PL_PANEL_CAP_ART666);
+            let mut seen = Seen::default();
+            let sink = PlRowSink { ctx: core::ptr::addr_of_mut!(seen).cast(), open: Some(seen_open), release: Some(seen_release) };
+            let mut out = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_chase(ui, &mut out, &sink);
+            assert_eq!(seen.opens, 1);
+            assert_eq!(out.rect_count, seen.rect_count);
+            assert_eq!(seen.releases.last(), Some(&240));
+            assert!(seen.releases.windows(2).all(|w| w[0] <= w[1]));
+            assert_eq!(out.version, PL_RENDER_ABI_VERSION);
+            // Nothing left installed: a second plain render reports nothing.
+            let before = seen.releases.len();
+            pl_ui_debug_mark_dirty(ui);
+            pl_ui_render_ex(ui, &mut out);
+            assert_eq!(seen.releases.len(), before);
+            // A null sink is render_ex.
+            pl_ui_debug_mark_dirty(ui);
+            let mut a = core::mem::zeroed::<PlRenderOut>();
+            pl_ui_render_chase(ui, &mut a, core::ptr::null());
+            assert_eq!((a.version, a.rect_count, a.px_len), (out.version, out.rect_count, out.px_len));
+            assert_eq!(seen.releases.len(), before);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn the_free_compose_function_matches_the_ui_one_strip_by_strip() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, Some(PL_PANEL_CAP_ART666));
+            let _ = render_out(ui);
+            let mut frame = core::mem::MaybeUninit::<PlComposeFrame>::uninit();
+            assert_eq!(pl_ui_compose_frame(core::ptr::null(), frame.as_mut_ptr()), 0);
+            assert_eq!(pl_ui_compose_frame(ui, frame.as_mut_ptr()), 1);
+            let (mut a, mut b) = (vec![0u8; 8 * 240 * 3], vec![0u8; 8 * 240 * 3]);
+            let mut strips = 0;
+            for y in (0..240u16).step_by(8) {
+                assert_eq!(pl_ui_compose_rows666(ui, y, 8, a.as_mut_ptr(), a.len()), a.len());
+                assert_eq!(pl_compose_rows666(frame.as_ptr(), y, 8, b.as_mut_ptr(), b.len()), b.len());
+                assert_eq!(a, b, "strip at {y}");
+                strips += 1;
+            }
+            assert_eq!(strips, 30);
+            assert_eq!(pl_compose_rows666(frame.as_ptr(), 236, 8, b.as_mut_ptr(), b.len()), 0, "off the panel");
+            assert_eq!(pl_compose_rows666(frame.as_ptr(), 0, 8, b.as_mut_ptr(), b.len() - 1), 0, "short cap");
+            assert_eq!(pl_compose_rows666(core::ptr::null(), 0, 8, b.as_mut_ptr(), b.len()), 0);
+            // A frame with nothing to compose fills nothing.
+            assert_eq!(np_put(ui, "put-track-utf8.bin").0, 0);
+            assert_eq!(pl_ui_compose_frame(ui, frame.as_mut_ptr()), 0);
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn an_rgb888_transfer_commits_and_is_viewed_as_rgb888() {
+        let ui = new_ui();
+        let chunk = [0x5Au8; 2048];
+        let mut buf = vec![0u8; 76_800];
+        unsafe {
+            assert_eq!(np_put(ui, "put-hello.bin").0, 0);
+            assert_eq!(np_put(ui, "put-track.bin").0, 0);
+            pl_ui_np_set_art_capable(ui, true);
+            (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style: pico_link_core::ViewStyle::Split, ..bare() });
+            assert_eq!(pl_ui_np_set_art_wanted(ui, 160, 160, core::ptr::null_mut()), 0);
+            let (c, a) = np_put(ui, "put-art-begin-888.bin");
+            assert_eq!((c, a.kind, a.total_len), (0, PL_NP_ACTION_OPEN_RX, 76_800));
+            for i in 0..38u16 {
+                let len = if i == 37 { 76_800 - 37 * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i, chunk.as_ptr(), len, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            let (c, a) = np_put(ui, "put-art-end.bin");
+            assert_eq!((c, a.kind, a.format, a.total_len), (0, PL_NP_ACTION_ART_COMMITTED, PL_ART_FORMAT_RGB888, 76_800));
+            assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 76_800, PL_ART_FORMAT_RGB565), "format differs from the transfer");
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), 76_800, a.format));
+            assert!(matches!(np_idle_art(&(*ui).np, (*ui).np_view).map(|a| a.pixels), Some(ArtPixels::Rgb888(px)) if px.len() == 76_800));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn art_view_checks_the_format_against_the_buffer() {
+        let buf = [0u16; 8];
+        let p = buf.as_ptr().cast::<u8>();
+        let odd = unsafe { p.add(1) };
+        assert!(NpView::new(1, p, 8, 0).is_none());
+        assert!(NpView::new(1, p, 8, 3).is_none());
+        assert!(NpView::new(1, odd, 8, PL_ART_FORMAT_RGB565).is_none());
+        assert!(NpView::new(1, p, 7, PL_ART_FORMAT_RGB565).is_none());
+        let v = NpView::new(1, odd, 12, PL_ART_FORMAT_RGB888).expect("888 needs no alignment");
+        assert!(v.holds(2, 2) && !v.holds(2, 3));
+        assert!(matches!(unsafe { v.pixels() }, ArtPixels::Rgb888(px) if px.len() == 12));
+        let v = NpView::new(1, p, 8, PL_ART_FORMAT_RGB565).unwrap();
+        assert!(v.holds(2, 2));
+        assert!(matches!(unsafe { v.pixels() }, ArtPixels::Rgb565(px) if px.len() == 4));
+    }
+
+    #[test]
+    fn an_rgb888_view_of_an_rgb565_transfer_is_refused() {
+        let mut buf = art_buf();
+        unsafe {
+            let ui = ui_with_split_art(&mut buf, None);
+            for format in [0, PL_ART_FORMAT_RGB888, 9] {
+                assert!(!pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, format));
+                assert!((*ui).np_art_view().is_none());
+            }
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), TILE_LEN, PL_ART_FORMAT_RGB565));
+            pl_ui_destroy(ui);
+        }
+    }
+
+    // ---- Volume toast, Test N (design 10.3): the consumer narrows. The real
+    // app through the seam C consumes; the summed height of `rects` per step.
+
+    unsafe fn toast_rows(ui: *mut PlUi) -> (u32, bool) {
+        let out = unsafe { render_out(ui) };
+        let rects: Vec<&PlDamageRect> = (0..usize::from(out.rect_count)).map(|i| unsafe { &*out.rects.add(i) }).collect();
+        let rows = rects.iter().map(|r| u32::from(r.h)).sum();
+        (rows, rects.iter().all(|r| r.y + r.h <= 24))
+    }
+
+    #[test]
+    fn a_volume_toast_on_devices_costs_the_strip_and_nothing_else() {
+        for (w, caps) in [(320u32, PL_PANEL_CAP_ART666), (240, 0)] {
+            unsafe {
+                let ui = pl_ui_create(w, 240, test_arena(), (w * 240 * 2) as usize + PL_UI_HEAP_NONFB_MIN);
+                assert!(!ui.is_null());
+                pl_ui_set_panel_caps(ui, caps);
+                pl_ui_tick(ui, 0);
+                input(ui, &[PlIntentTag::Select]); // Home status face -> Devices
+                // The first reading never toasts.
+                report_volume(ui, 64, PlVolumeSource::Host);
+                pl_ui_tick(ui, 1_000);
+                // Settle: the first frame is the whole panel, then nothing.
+                assert_eq!(toast_rows(ui).0, 240, "{w}: first frame");
+                assert_eq!(toast_rows(ui).0, 0, "{w}: settled");
+
+                let mut frames = vec![];
+                // Host 50 -> 56: the toast appears.
+                let t0 = 100 * 1000;
+                pl_ui_tick(ui, t0);
+                report_volume(ui, 71, PlVolumeSource::Host);
+                frames.push(("first (Enter1)", toast_rows(ui), 24));
+                // Motion (T5): each slide step is one 24-row frame, never 240.
+                pl_ui_tick(ui, t0 + 40 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: Enter2 asks for a frame");
+                frames.push(("Enter2", toast_rows(ui), 24));
+                pl_ui_tick(ui, t0 + 80 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: Rest asks for a frame");
+                frames.push(("Rest", toast_rows(ui), 24));
+                // Ticks during the hold repaint nothing.
+                pl_ui_tick(ui, t0 + 500 * 1000);
+                frames.push(("hold", toast_rows(ui), 0));
+                // A second step during the hold: no second slide.
+                report_volume(ui, 77, PlVolumeSource::Host);
+                frames.push(("second step", toast_rows(ui), 24));
+                // A battery change under the toast costs nothing.
+                (*ui).app.handle_event(pico_link_core::Event::BatteryChanged { percent: Some(40) });
+                frames.push(("battery", toast_rows(ui), 0));
+                // Hold end: one exit step, then the status line comes back.
+                pl_ui_tick(ui, t0 + 500 * 1000 + 1_500 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: the hold end asks for a frame");
+                frames.push(("Exit1", toast_rows(ui), 24));
+                pl_ui_tick(ui, t0 + 500 * 1000 + 1_540 * 1000);
+                assert!(pl_ui_dirty(ui), "{w}: the exit end asks for a frame");
+                frames.push(("restore", toast_rows(ui), 24));
+                frames.push(("after", toast_rows(ui), 0));
+                for (name, (rows, inside), want) in frames {
+                    assert_eq!(rows, want, "{w}: {name}");
+                    assert!(inside || want == 0, "{w}: {name}: a rect below the strip");
+                }
+                pl_ui_destroy(ui);
+            }
+        }
+    }
+
+    /// Streams an all-`ART_PX` image of the size the view wants and commits it.
+    unsafe fn commit_art_of_size(ui: *mut PlUi, w: u16, h: u16, buf: &mut Vec<u8>) {
+        unsafe {
+            let len = usize::from(w) * usize::from(h) * 2;
+            *buf = vec![0u8; len];
+            let mut a = PlNpAction::default();
+            assert_eq!(pl_ui_np_set_art_wanted(ui, w, h, &mut a), 0);
+            let mut b = np_fx("put-art-begin.bin");
+            b[10..12].copy_from_slice(&w.to_le_bytes());
+            b[12..14].copy_from_slice(&h.to_le_bytes());
+            assert_eq!(pl_ui_np_put(ui, b.as_ptr(), b.len(), &mut a), 0);
+            let chunk: Vec<u8> = ART_PX.to_le_bytes().iter().copied().cycle().take(2048).collect();
+            let n = len.div_ceil(2048);
+            for i in 0..n {
+                let l = if i == n - 1 { len - i * 2048 } else { 2048 };
+                assert_eq!(pl_ui_np_art_chunk(ui, i as u16, chunk.as_ptr(), l, buf.as_mut_ptr(), buf.len()), 0);
+            }
+            assert_eq!(np_put(ui, "put-art-end.bin").1.kind, PL_NP_ACTION_ART_COMMITTED);
+            assert!(pl_ui_np_art_committed(ui, 9, buf.as_ptr(), len, PL_ART_FORMAT_RGB565));
+        }
+    }
+
+    /// Ticks at `ms` with the idle view held on. Through `pl_ui_tick` once
+    /// (`first`), then the app's own tick: `pl_ui_tick` drops and retakes the
+    /// view, which is a full repaint that would hide what is measured.
+    unsafe fn tick_view_ms(ui: *mut PlUi, ms: u64, first: bool) {
+        unsafe {
+            if first {
+                pl_ui_np_touch(ui);
+                pl_ui_tick(ui, ms * 1000);
+                (*ui).app.set_idle_view(true);
+            } else {
+                (*ui).app.tick(ms * 1000);
+            }
+        }
+    }
+
+    unsafe fn report_muted(ui: *mut PlUi, level: u8) {
+        let ev = PlEvent {
+            version: PL_EVENT_ABI_VERSION,
+            tag: PlEventTag::VolumeChanged as u32,
+            payload: PlEventPayload { volume_changed: PlVolumeChangedPayload { level, muted: 1, source: PlVolumeSource::Host as u8 } },
+        };
+        unsafe { pl_ui_push_event(ui, ev) };
+    }
+
+    /// Test N, album column (design 10.3): bar Off, paused so the only
+    /// deadline is the toast's, art supplied where the layout has art.
+    #[test]
+    fn a_volume_toast_in_the_album_views_costs_the_strip_and_nothing_else() {
+        use pico_link_core::ViewStyle;
+        for (w, caps) in [(320u32, PL_PANEL_CAP_ART666), (240, 0)] {
+            for field in [true, false] {
+                for (look, style, art) in [("cover", ViewStyle::Cover, true), ("split", ViewStyle::Split, true), ("text", ViewStyle::Cover, false)] {
+                    let name = format!("{look} {w} field {field}");
+                    unsafe {
+                        let ui = pl_ui_create(w, 240, test_arena(), (w * 240 * 2) as usize + PL_UI_HEAP_NONFB_MIN);
+                        assert!(!ui.is_null());
+                        pl_ui_set_panel_caps(ui, caps);
+                        (*ui).app.set_field_ground(field);
+                        pl_ui_tick(ui, 0);
+                        np_start_playing(ui);
+                        assert_eq!(np_put(ui, "put-state-paused.bin").0, 0);
+                        pl_ui_np_set_art_capable(ui, art);
+                        (*ui).app.set_now_playing_settings(pico_link_core::NowPlayingSettings { style, album_art: art, ..bare() });
+                        tick_view_ms(ui, 1, true);
+                        let mut buf = vec![];
+                        if let Some(want) = (*ui).app.idle_art_wanted() {
+                            assert!(art, "{name}");
+                            commit_art_of_size(ui, want.w, want.h, &mut buf);
+                        } else {
+                            assert!(!art, "{name}: no art wanted");
+                        }
+                        report_volume(ui, 64, PlVolumeSource::Host); // the first reading never toasts
+                        tick_view_ms(ui, 2, false);
+                        assert_eq!(toast_rows(ui).0, 240, "{name}: first frame");
+                        assert_eq!(toast_rows(ui).0, 0, "{name}: settled");
+
+                        let mut frames = vec![];
+                        tick_view_ms(ui, 100, false);
+                        report_volume(ui, 71, PlVolumeSource::Host);
+                        frames.push(("first (Enter1)", toast_rows(ui), 24));
+                        tick_view_ms(ui, 140, false);
+                        assert!((*ui).app.dirty(), "{name}: Enter2 asks for a frame");
+                        frames.push(("Enter2", toast_rows(ui), 24));
+                        tick_view_ms(ui, 180, false);
+                        assert!((*ui).app.dirty(), "{name}: Rest asks for a frame");
+                        frames.push(("Rest", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600, false);
+                        frames.push(("hold", toast_rows(ui), 0));
+                        report_volume(ui, 77, PlVolumeSource::Host);
+                        frames.push(("second step", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600 + 1_500, false);
+                        assert!((*ui).app.dirty(), "{name}: the hold end asks for a frame");
+                        frames.push(("Exit1", toast_rows(ui), 24));
+                        tick_view_ms(ui, 600 + 1_540, false);
+                        assert!((*ui).app.dirty(), "{name}: the exit end asks for a frame");
+                        frames.push(("restore", toast_rows(ui), 24));
+                        frames.push(("after", toast_rows(ui), 0));
+                        for (step, (rows, inside), want) in frames {
+                            assert_eq!(rows, want, "{name}: {step}");
+                            assert!(inside || want == 0, "{name}: {step}: a rect below the strip");
+                        }
+
+                        // A mute step is a separate case: static_key folds the
+                        // MUTED label with the bar Off (pre-existing, not the
+                        // toast's), so only Cover is bounded (10.3).
+                        tick_view_ms(ui, 6_000, false);
+                        report_muted(ui, 77);
+                        let (rows, _) = toast_rows(ui);
+                        if look == "cover" {
+                            assert!(rows >= 24 && rows <= 24 + 65, "{name}: mute step {rows} rows");
+                        } else {
+                            assert!(rows >= 24, "{name}: mute step {rows} rows");
+                        }
+                        pl_ui_destroy(ui);
+                    }
+                }
+            }
         }
     }
 }

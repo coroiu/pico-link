@@ -29,7 +29,12 @@ export const HOME_SNAPSHOT_LEN = 163;
  * `constants.fixture.test.ts`. A snapshot shorter than this but at least
  * `HOME_SNAPSHOT_LEN` still decodes -- `extras` is `undefined` on it.
  */
-export const HOME_SNAPSHOT_FULL_LEN = 171;
+export const HOME_SNAPSHOT_EXTRAS_LEN = 172;
+/**
+ * The current full page-0 length, with the `pico-link-1q4u.14` voice append
+ * (`172..200`). Shorter snapshots (older firmware) decode without `voice`.
+ */
+export const HOME_SNAPSHOT_FULL_LEN = 200;
 
 const CODEC_WORD_CAP = 8;
 const DEVICE_NAME_CAP = 32;
@@ -69,10 +74,19 @@ const OFF_CODEC_FALLBACK_REASON = OFF_DEVICE_EDITOR_EFFECT_ID + 2;
 // without a separate `GET_RADIO` round trip -- see core/src/app/
 // telemetry.rs's `169..171` table.
 const OFF_RADIO_REV = OFF_CODEC_FALLBACK_REASON + 1;
+// `pico-link-6cd0.4` append (`171..172`): headphone battery percent, 0xFF = absent.
+const OFF_BATTERY = OFF_RADIO_REV + 2;
+const BATTERY_ABSENT = 0xff;
+// `pico-link-1q4u.14` append: voice state + detail, then two mic fault slots.
+const OFF_VOICE_STATE = HOME_SNAPSHOT_EXTRAS_LEN;
+const OFF_VOICE_DETAIL = OFF_VOICE_STATE + 1;
+const OFF_MIC_FAULTS = OFF_VOICE_DETAIL + 1;
 
 const FLAG2_HOST_PREVIEW_ACTIVE = 1 << 0;
 const FLAG2_DEVICE_EDITOR_OPEN = 1 << 1;
 const FLAG2_PRESETS_READY = 1 << 2;
+/** The Bluetooth controller chip is not responding (bead pico-link-ltvh). */
+const FLAG2_CONTROLLER_UNRESPONSIVE = 1 << 3;
 
 const FLAG_ADAPTIVE = 1 << 0;
 const FLAG_KBPS_IS_LIVE = 1 << 1;
@@ -88,7 +102,65 @@ const VALUE_KIND_MILLIS = 3;
 /** `FaultKey::ALL` order (`core/src/app/fault.rs`). Append-only ordinals. */
 export const FAULT_KEYS = ["buf_starved", "buf_overflow", "usb_supply_low", "air_congested", "air_link_lost", "enc_resync"] as const;
 
-export type FaultKey = (typeof FAULT_KEYS)[number];
+/** The two microphone faults, carried separately after the voice bytes. */
+export const MIC_FAULT_KEYS = ["mic_start_failed", "mic_link_dropped"] as const;
+export const ALL_FAULT_KEYS = [...FAULT_KEYS, ...MIC_FAULT_KEYS] as const;
+
+type BaseFaultKey = (typeof FAULT_KEYS)[number];
+type MicFaultKey = (typeof MIC_FAULT_KEYS)[number];
+export type FaultKey = BaseFaultKey | MicFaultKey;
+/** Every base key is present; a mic key only when that fault was raised. */
+export type Faults = Record<BaseFaultKey, DecodedFault | null> & Partial<Record<MicFaultKey, DecodedFault | null>>;
+
+/**
+ * HD voice as the dongle reports it. "Not offered" (Pimoroni, no headset, no
+ * HFP) and older firmware are both an absent value: the page shows nothing.
+ */
+export type VoiceStatus =
+  | { state: "off" }
+  | { state: "starting" }
+  | { state: "on"; codec: "mSBC" | "CVSD" }
+  | { state: "stopping" }
+  | { state: "failed"; reason: "didNotStart" | "linkDropped" };
+
+function decodeVoice(state: number, detail: number): VoiceStatus | undefined {
+  switch (state) {
+    case 1:
+      return { state: "off" };
+    case 2:
+      return { state: "starting" };
+    case 3:
+      return { state: "on", codec: detail === 1 ? "CVSD" : "mSBC" };
+    case 4:
+      return { state: "stopping" };
+    case 5:
+      return { state: "failed", reason: detail === 1 ? "linkDropped" : "didNotStart" };
+    default:
+      return undefined;
+  }
+}
+
+function encodeVoice(voice: VoiceStatus | undefined): [number, number] {
+  switch (voice?.state) {
+    case "off":
+      return [1, 0];
+    case "starting":
+      return [2, 0];
+    case "on":
+      return [3, voice.codec === "CVSD" ? 1 : 0];
+    case "stopping":
+      return [4, 0];
+    case "failed":
+      return [5, voice.reason === "linkDropped" ? 1 : 0];
+    default:
+      return [0, 0];
+  }
+}
+
+/** The microphone could be hearing the user (stays true while stopping). */
+export function micLive(voice: VoiceStatus | undefined): boolean {
+  return voice?.state === "on" || voice?.state === "stopping";
+}
 
 export type FaultValue = { kind: "ratio"; value: number } | { kind: "count"; value: number } | { kind: "millis"; value: number } | { kind: "none" };
 
@@ -144,11 +216,15 @@ export interface HomeSnapshotExtras {
   codecFallbackReason: number;
   /**
    * `GET_RADIO`'s revision counter, as of the `pico-link-jyhk.27`
-   * `169..171` append. `0` on a snapshot exactly `HOME_SNAPSHOT_FULL_LEN`
+   * `169..171` append. `0` on a snapshot exactly `HOME_SNAPSHOT_EXTRAS_LEN`
    * bytes long that predates this append is indistinguishable from "never
    * encoded" -- same convention `libraryRev` follows.
    */
   radioRev: number;
+  /** Headphone battery 0..=100, `null` when absent (`pico-link-6cd0.4`, `171..172`). */
+  batteryPercent: number | null;
+  /** flags2 bit3: the device cannot bring Bluetooth up (blank or dead controller). Absent counts as false. */
+  controllerUnresponsive?: boolean;
 }
 
 export interface HomeSnapshot {
@@ -174,7 +250,9 @@ export interface HomeSnapshot {
   receivedMs: number;
   levelPresent: boolean;
   /** `FAULT_KEYS` order, `null` for a key never raised. */
-  faults: Record<FaultKey, DecodedFault | null>;
+  faults: Faults;
+  /** `undefined` when voice is not offered or the firmware predates it. */
+  voice?: VoiceStatus;
   /** The `163..169` append; `undefined` on a pre-append (163-byte) snapshot. */
   extras: HomeSnapshotExtras | undefined;
 }
@@ -185,6 +263,10 @@ function readFixedStr(view: DataView, lenOff: number, bytesOff: number, cap: num
   const len = Math.min(view.getUint8(lenOff), cap);
   const bytes = new Uint8Array(view.buffer, view.byteOffset + bytesOff, len);
   return utf8Decoder.decode(bytes);
+}
+
+function decodeBattery(raw: number): number | null {
+  return raw <= 100 && raw !== BATTERY_ABSENT ? raw : null;
 }
 
 /**
@@ -220,24 +302,22 @@ export function decodeHomeSnapshot(bytes: ArrayBuffer | Uint8Array): HomeSnapsho
   const rmsR = view.getUint8(OFF_RMS_R);
   const receivedMs = view.getUint32(OFF_RECEIVED_MS, true);
 
-  const faults = {} as Record<FaultKey, DecodedFault | null>;
-  for (let i = 0; i < FAULT_SLOT_COUNT; i++) {
-    const slotOff = OFF_FAULTS + i * FAULT_SLOT_LEN;
-    const count = view.getUint16(slotOff, true);
-    const key = FAULT_KEYS[i];
-    if (count === 0) {
-      faults[key] = null;
-      continue;
-    }
-    const firstSeenMs = view.getUint32(slotOff + 2, true);
-    const lastSeenMs = view.getUint32(slotOff + 6, true);
-    const kind = view.getUint8(slotOff + 10);
-    const value = view.getUint16(slotOff + 11, true);
-    faults[key] = { count, firstSeenMs, lastSeenMs, value: decodeFaultValue(kind, value) };
+  const faults = {} as Faults;
+  FAULT_KEYS.forEach((key, i) => {
+    faults[key] = readFaultSlot(view, OFF_FAULTS + i * FAULT_SLOT_LEN);
+  });
+
+  let voice: VoiceStatus | undefined;
+  if (u8.byteLength >= HOME_SNAPSHOT_FULL_LEN) {
+    voice = decodeVoice(view.getUint8(OFF_VOICE_STATE), view.getUint8(OFF_VOICE_DETAIL));
+    MIC_FAULT_KEYS.forEach((key, i) => {
+      const entry = readFaultSlot(view, OFF_MIC_FAULTS + i * FAULT_SLOT_LEN);
+      if (entry) faults[key] = entry;
+    });
   }
 
   let extras: HomeSnapshotExtras | undefined;
-  if (u8.byteLength >= HOME_SNAPSHOT_FULL_LEN) {
+  if (u8.byteLength >= HOME_SNAPSHOT_EXTRAS_LEN) {
     const flags2 = view.getUint8(OFF_FLAGS2);
     extras = {
       libraryRev: view.getUint16(OFF_LIBRARY_REV, true),
@@ -245,11 +325,13 @@ export function decodeHomeSnapshot(bytes: ArrayBuffer | Uint8Array): HomeSnapsho
       deviceEditorOpen: (flags2 & FLAG2_DEVICE_EDITOR_OPEN) !== 0,
       deviceEditorEffectId: view.getUint16(OFF_DEVICE_EDITOR_EFFECT_ID, true),
       presetsReady: (flags2 & FLAG2_PRESETS_READY) !== 0,
+      controllerUnresponsive: (flags2 & FLAG2_CONTROLLER_UNRESPONSIVE) !== 0,
       codecFallbackReason: view.getUint8(OFF_CODEC_FALLBACK_REASON),
-      // `HOME_SNAPSHOT_FULL_LEN` (171) already equals `OFF_RADIO_REV + 2`,
-      // so this branch (gated on `u8.byteLength >= HOME_SNAPSHOT_FULL_LEN`
+      // `HOME_SNAPSHOT_EXTRAS_LEN` (172) already covers `OFF_BATTERY`,
+      // so this branch (gated on `u8.byteLength >= HOME_SNAPSHOT_EXTRAS_LEN`
       // above) always has the bytes for this field.
       radioRev: view.getUint16(OFF_RADIO_REV, true),
+      batteryPercent: decodeBattery(view.getUint8(OFF_BATTERY)),
     };
   }
 
@@ -274,8 +356,29 @@ export function decodeHomeSnapshot(bytes: ArrayBuffer | Uint8Array): HomeSnapsho
     receivedMs,
     levelPresent: (flags & FLAG_LEVEL_PRESENT) !== 0,
     faults,
+    ...(voice ? { voice } : {}),
     extras,
   };
+}
+
+function readFaultSlot(view: DataView, slotOff: number): DecodedFault | null {
+  const count = view.getUint16(slotOff, true);
+  if (count === 0) return null;
+  return {
+    count,
+    firstSeenMs: view.getUint32(slotOff + 2, true),
+    lastSeenMs: view.getUint32(slotOff + 6, true),
+    value: decodeFaultValue(view.getUint8(slotOff + 10), view.getUint16(slotOff + 11, true)),
+  };
+}
+
+function writeFaultSlot(view: DataView, slotOff: number, entry: DecodedFault): void {
+  view.setUint16(slotOff, entry.count, true);
+  view.setUint32(slotOff + 2, entry.firstSeenMs, true);
+  view.setUint32(slotOff + 6, entry.lastSeenMs, true);
+  const kind = entry.value.kind === "ratio" ? VALUE_KIND_RATIO : entry.value.kind === "count" ? VALUE_KIND_COUNT : entry.value.kind === "millis" ? VALUE_KIND_MILLIS : VALUE_KIND_NONE;
+  view.setUint8(slotOff + 10, kind);
+  view.setUint16(slotOff + 11, entry.value.kind === "none" ? 0 : entry.value.value, true);
 }
 
 function writeFixedStr(u8: Uint8Array, view: DataView, lenOff: number, bytesOff: number, cap: number, s: string) {
@@ -324,16 +427,19 @@ export function encodeHomeSnapshotForTest(input: HomeSnapshot): Uint8Array {
   view.setUint8(OFF_RMS_R, input.rmsR);
   view.setUint32(OFF_RECEIVED_MS, input.receivedMs, true);
 
-  for (let i = 0; i < FAULT_SLOT_COUNT; i++) {
-    const slotOff = OFF_FAULTS + i * FAULT_SLOT_LEN;
-    const entry = input.faults[FAULT_KEYS[i]];
-    if (!entry) continue;
-    view.setUint16(slotOff, entry.count, true);
-    view.setUint32(slotOff + 2, entry.firstSeenMs, true);
-    view.setUint32(slotOff + 6, entry.lastSeenMs, true);
-    const kind = entry.value.kind === "ratio" ? VALUE_KIND_RATIO : entry.value.kind === "count" ? VALUE_KIND_COUNT : entry.value.kind === "millis" ? VALUE_KIND_MILLIS : VALUE_KIND_NONE;
-    view.setUint8(slotOff + 10, kind);
-    view.setUint16(slotOff + 11, entry.value.kind === "none" ? 0 : entry.value.value, true);
+  FAULT_KEYS.forEach((key, i) => {
+    const entry = input.faults[key];
+    if (entry) writeFaultSlot(view, OFF_FAULTS + i * FAULT_SLOT_LEN, entry);
+  });
+
+  if (wireLen >= HOME_SNAPSHOT_FULL_LEN) {
+    const [state, detail] = encodeVoice(input.voice);
+    view.setUint8(OFF_VOICE_STATE, state);
+    view.setUint8(OFF_VOICE_DETAIL, detail);
+    MIC_FAULT_KEYS.forEach((key, i) => {
+      const entry = input.faults[key];
+      if (entry) writeFaultSlot(view, OFF_MIC_FAULTS + i * FAULT_SLOT_LEN, entry);
+    });
   }
 
   if (input.extras !== undefined) {
@@ -342,7 +448,9 @@ export function encodeHomeSnapshotForTest(input: HomeSnapshot): Uint8Array {
     if (input.extras.hostPreviewActive) flags2 |= FLAG2_HOST_PREVIEW_ACTIVE;
     if (input.extras.deviceEditorOpen) flags2 |= FLAG2_DEVICE_EDITOR_OPEN;
     if (input.extras.presetsReady) flags2 |= FLAG2_PRESETS_READY;
+    if (input.extras.controllerUnresponsive) flags2 |= FLAG2_CONTROLLER_UNRESPONSIVE;
     view.setUint8(OFF_FLAGS2, flags2);
+    view.setUint8(OFF_BATTERY, input.extras.batteryPercent ?? BATTERY_ABSENT);
     view.setUint16(OFF_DEVICE_EDITOR_EFFECT_ID, input.extras.deviceEditorEffectId, true);
     view.setUint8(OFF_CODEC_FALLBACK_REASON, input.extras.codecFallbackReason);
     // Bug found on pico-link-jyhk.30: this write was missing entirely --
@@ -359,7 +467,7 @@ export function encodeHomeSnapshotForTest(input: HomeSnapshot): Uint8Array {
 
 /** A snapshot with every field absent/zeroed -- "not ready" (`snapSeq === 0`). */
 export function emptyHomeSnapshot(): HomeSnapshot {
-  const faults = {} as Record<FaultKey, DecodedFault | null>;
+  const faults = {} as Faults;
   for (const key of FAULT_KEYS) faults[key] = null;
   return {
     uptimeMs: 0,

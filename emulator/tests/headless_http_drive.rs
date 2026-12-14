@@ -20,8 +20,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use pico_link_core::render::chrome::TITLE_BAR_HEIGHT;
-use pico_link_core::render::theme::palette;
-use pico_link_core::render::ROW_HEIGHT;
+use pico_link_core::render::theme;
+use pico_link_core::render::{LIST_TOP_PAD, ROW_HEIGHT};
 use pico_link_core::{App, Event, PairedDevice};
 use embedded_graphics::prelude::RgbColor;
 use emulator::desktop::HttpServer;
@@ -107,6 +107,8 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     let mut platform = HostPlatform::new(surface, HttpInput::new(input_queue), kv_storage, RecordingPowerControl::new());
 
     let mut app = App::new(WIDTH, HEIGHT);
+    // Samples the ground as one colour.
+    app.set_field_ground(false);
     // Bead pico-link-4vb.4 (T5): the Devices screen renders `BtModel::paired`
     // now, not scan results -- with nothing remembered, its only row is
     // "Pair new headphones" and Down has nowhere to move the selection to.
@@ -117,8 +119,11 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
         addr: [1, 2, 3, 4, 5, 6],
         name: String::from("Test Headphones"),
         mru_seq: 1,
+        codec_id: 0,
+        codecs: 0,
         ldac_quality: 0,
         preset_id: 0,
+        bonded: true,
     }));
 
     // Pixel coordinates for row 0's and row 1's selection-highlight fill,
@@ -134,27 +139,21 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     // comfortably past both of these short labels' text and well clear of
     // the chip, landing on the plain fill/background every time, and
     // still inside the 240px-wide (Epic B2) panel.
-    let row0_y = TITLE_BAR_HEIGHT + 2;
-    let row1_y = TITLE_BAR_HEIGHT + ROW_HEIGHT + 2;
-    let sample_x = 200;
-    let highlight = palette::SURFACE_ELEVATED;
-    let highlight_rgb8 = image::Rgb([highlight.r() << 3, highlight.g() << 2, highlight.b() << 3]);
+    let row0_y = TITLE_BAR_HEIGHT + LIST_TOP_PAD + 2;
+    let row1_y = row0_y + ROW_HEIGHT;
+    let sample_x = 195;
+    let ground = theme::BACKGROUND;
+    let ground_rgb8 = image::Rgb([ground.r() << 3, ground.g() << 2, ground.b() << 3]);
 
     // --- Navigate from Home (the root screen since `pico-link-znb.8`/E7)
     // to the Devices screen, entirely over HTTP: Home's status face has
     // no focusable list of its own (Up/Down is unbound there in Tier 1 --
     // see `pico_link_core::render::home`'s module doc), so the row-
-    // selection proof below needs Devices' list underneath it. Centre
-    // toggles Home to its menu face (Bluetooth pre-selected), centre
-    // again activates that row, pushing Devices with its own row 0 (the
-    // one paired device seeded above) pre-selected. ---
+    // selection proof below needs Devices' list underneath it. Centre on
+    // the status face pushes Devices, with its own row 0 (the one paired
+    // device seeded above) pre-selected. ---
     let (status, body) = post(addr, "/api/input", b"\"Select\"");
-    assert_eq!(status, 200, "POST /api/input (Select, Home -> menu face) did not succeed: {}", String::from_utf8_lossy(&body));
-    let mut iterations = 0;
-    run_frames(&mut platform, &mut app, &mut iterations, 1);
-
-    let (status, body) = post(addr, "/api/input", b"\"Select\"");
-    assert_eq!(status, 200, "POST /api/input (Select, Bluetooth row -> Devices) did not succeed: {}", String::from_utf8_lossy(&body));
+    assert_eq!(status, 200, "POST /api/input (Select, Home -> Devices) did not succeed: {}", String::from_utf8_lossy(&body));
     let mut iterations = 0;
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
@@ -164,8 +163,8 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
     let before = decode_screenshot(get(addr, "/api/screenshot"));
-    assert_eq!(*before.get_pixel(sample_x, row0_y), highlight_rgb8, "row 0 starts selected");
-    assert_ne!(*before.get_pixel(sample_x, row1_y), highlight_rgb8, "row 1 is not selected before any input");
+    assert_ne!(*before.get_pixel(sample_x, row0_y), ground_rgb8, "row 0 starts selected");
+    assert_eq!(*before.get_pixel(sample_x, row1_y), ground_rgb8, "row 1 is not selected before any input");
 
     // --- Inject NavIntent::Down over HTTP -- the exact wire shape
     // `pico_link_core::input::NavIntent`'s derived `Deserialize` expects for a
@@ -180,14 +179,14 @@ fn injecting_a_navintent_over_http_moves_the_selection_and_is_observable_in_the_
     run_frames(&mut platform, &mut app, &mut iterations, 1);
 
     let after = decode_screenshot(get(addr, "/api/screenshot"));
-    assert_ne!(
+    assert_eq!(
         *after.get_pixel(sample_x, row0_y),
-        highlight_rgb8,
+        ground_rgb8,
         "row 0's highlight must not still be showing after the injected Down moved the selection away"
     );
-    assert_eq!(
+    assert_ne!(
         *after.get_pixel(sample_x, row1_y),
-        highlight_rgb8,
+        ground_rgb8,
         "row 1 must become selected once the HTTP-injected Down reaches the running App"
     );
 }

@@ -8,6 +8,6 @@
     
   ],
   "devices": [
-    {"addr": "94:DB:56:54:7C:01", "preset_id": 0, "connected": false, "name": "SBC Buds"}
+    {"addr": "94:DB:56:54:7C:01", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "SBC Buds"}
   ]
 }

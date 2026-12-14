@@ -185,6 +185,50 @@ pub(crate) fn scan_list_view(devices: &[DeviceEntry]) -> (Vec<DeviceEntry>, usiz
 /// read a transient peak at a glance, short enough not to look stuck.
 pub(in crate::app) const OUT_LEVEL_HOLD_DURATION: Duration = Duration::from_millis(1500);
 
+/// Which hardware this firmware is running on, as C reports it in
+/// [`Event::PlatformInfo`]. Wire values are append-only (they are written
+/// into backup images).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoardId {
+    #[default]
+    Unknown,
+    PimoroniPicoPlus2W,
+    PicoLinkHw,
+}
+
+impl BoardId {
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::PimoroniPicoPlus2W => 1,
+            Self::PicoLinkHw => 2,
+        }
+    }
+
+    /// Any value this build does not know maps to [`Self::Unknown`] (an image
+    /// from a newer board id is still importable; the id is informational).
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::PimoroniPicoPlus2W,
+            2 => Self::PicoLinkHw,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Facts only C knows about this board (bead `pico-link-vu67.2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlatformInfo {
+    pub board: BoardId,
+    /// The local Bluetooth BD_ADDR (the address bonds are made with), in the
+    /// byte order C reports it.
+    pub local_addr: [u8; 6],
+    /// Firmware build number, `0` if unknown.
+    pub fw_build: u16,
+}
+
 /// The Bluetooth-domain state screens read to render themselves --
 /// everything [`App`] knows about the link and the discovered/attempted
 /// devices, folded in one place from [`Event`]s. Kept as one struct (rather
@@ -232,6 +276,11 @@ pub struct BtModel {
     /// yet, and their flash bytes are already reserved; adding model
     /// fields nobody reads would be gold-plating.
     pub paired: Vec<PairedDevice>,
+    /// Paired devices that have negotiated LDAC at least once (persisted by
+    /// C, cleared only by Forget). A capability observation that gates the
+    /// disconnected device page's `QUALITY` row and is **never rendered**.
+    /// Written by [`Event::LdacSeen`]/[`Event::PairedDeviceForgotten`].
+    pub ldac_seen: Vec<DeviceAddr>,
     /// Which [`PairedDevice::addr`] (if any) the live A2DP link is
     /// currently connected to -- lets the Devices screen pin that device
     /// at the top. Set by [`App::on_connect_succeeded`] and cleared by
@@ -254,6 +303,13 @@ pub struct BtModel {
     /// clearing keys off the *link state* rather than a dedicated
     /// disconnect event.
     pub connected_codec: Option<ConnectedCodec>,
+    /// `None` until C first reports. NOT cleared on disconnect: C pushes only
+    /// on change, so a cleared value would stay lost.
+    pub stream_status: Option<StreamStatus>,
+    /// Bead `pico-link-ltvh`: the Bluetooth controller chip is silent or
+    /// never finished HCI init ([`Event::ControllerState`]). Cleared when C
+    /// reports it up. `false` on boards with no separate controller chip.
+    pub controller_unresponsive: bool,
     /// What C's flash-backed store looked like at boot -- `None` until
     /// [`Event::StoreLoaded`] has arrived (i.e. before the radio has
     /// finished powering on).
@@ -264,6 +320,11 @@ pub struct BtModel {
     /// `paired.len() < MAX_PAIRED_DEVICES` before any radio work, so this
     /// exists for the race that gate can't fully close.
     pub store_full: bool,
+    /// Which board this is and its local BD_ADDR, pushed once by C at boot
+    /// ([`Event::PlatformInfo`], bead `pico-link-vu67.2`). `None` until then.
+    /// Informational only: it is stamped into the backup export header and
+    /// never drives behaviour.
+    pub platform: Option<PlatformInfo>,
     /// The most recent live [`Event::LevelsChanged`] reading, if any --
     /// `None` whenever there is no PCM to measure (absent, never frozen or
     /// faked -- see [`OutLevelSample`]'s doc comment for how staleness on
@@ -280,6 +341,28 @@ pub struct BtModel {
     /// volume this most commonly reflects is a USB-side concept, not an
     /// A2DP-link-lifetime one. Populated by [`App::on_volume_changed`].
     pub volume: Option<VolumeState>,
+    /// When the displayed percentage last moved; Home shows the volume in
+    /// the number's place for a moment after it. Not set by the first reading.
+    pub volume_stepped_at: Option<Instant>,
+    /// The connected headphones' battery level, 0..=100, or `None` when
+    /// unknown (bead `pico-link-6cd0.4`, design `.planning/design/2026-12-07-
+    /// headphone-battery.md`). One value: the lowest-earbud rule, if any, is
+    /// applied by the C source. Live state, never persisted; cleared by
+    /// [`App::set_link_state`] on any non-`Connected` state (which also
+    /// covers a device switch) and by a [`Event::BatteryChanged`] with
+    /// `None`. Populated by [`App::on_battery_changed`].
+    pub battery: Option<u8>,
+    /// HD voice (headset microphone) state, as the firmware last reported it.
+    pub voice: super::VoiceState,
+    /// The device has no Left/Right (see `App::set_knob_only_input`).
+    pub knob_only_input: bool,
+    /// The headset microphone level; only populated while the mic is live.
+    pub mic_level: Option<super::MicLevelSample>,
+    /// The firmware's mic boost limiter flag; false unless the mic is live.
+    pub mic_limiting: bool,
+    /// When a Back last landed on Home's status face (the voice button's
+    /// back-mash guard).
+    pub(crate) back_to_status_at: Option<Instant>,
     /// The LDAC encoder's live effective rate, in kbps, if a live figure
     /// has been reported since the current connection came up --
     /// [`Event::LdacBitrateChanged`]'s payload, folded by
@@ -304,6 +387,17 @@ pub struct BtModel {
     /// transition -- `core`'s log just reflects whatever C tells it
     /// ("faults are a view, never a second source of truth").
     pub fault_log: FaultLog,
+    /// Settings > "Audio warnings" (bead `pico-link-0o7o`), default Off.
+    /// Off hides every [`FaultKey`](super::FaultKey) notice; [`Self::fault_log`]
+    /// keeps recording either way.
+    pub audio_warnings: bool,
+    pub(crate) audio_warnings_save_pending: bool,
+    /// The optional host helper's now-playing state (bead
+    /// `pico-link-24wp.4`; ADR 2026-12-06). Fed by the iface-6 `NP_PUT`
+    /// path (`pico-link-24wp.18`); read by Home's track block. Default
+    /// (no helper) renders nothing -- Home is pixel-identical to a build
+    /// without this field.
+    pub now_playing: crate::app::now_playing::NowPlaying,
     /// Who (if anyone) currently owns the running GAP inquiry -- design
     /// `.planning/design/2026-09-27-iface6-eq-management-protocol.md` sec
     /// 13.5/13.7: "the person holding the dongle wins", so a web
@@ -343,11 +437,33 @@ pub struct BtModel {
     /// attempt's own conclusion, so it always answers "what happened to the
     /// last attempt", not "what happened to the currently connected link".
     pub last_outcome: Option<ConnectOutcome>,
+    /// Whether the latest connect attempt **started** against a keyless
+    /// record (bead `pico-link-vu67.3`). Captured in
+    /// [`crate::app::radio_actions::connect`], never looked up at render
+    /// time: the C echo flips [`PairedDevice::bonded`] mid-flow, and the
+    /// wizard's failure copy / `Settings kept` success line must describe
+    /// the attempt as it began. Overwritten by the next attempt.
+    pub repair_attempt: bool,
+    /// The last step reported by the connect attempt that last failed, for
+    /// the wizard's stepper. `None` if it reported none.
+    pub failed_step: Option<ConnectStep>,
     /// Monotonic counter bumped once per [`crate::app::radio_actions::connect`]
     /// call -- the wire's `attempt_seq` (design sec 13.4). Never reset, for
     /// the same "tell a stale attempt from a fresh one" reason
     /// [`BtModel::scan_seq`] documents.
     pub(crate) attempt_seq_counter: u16,
+}
+
+impl BtModel {
+    /// The fault log as the UI shows it: empty while audio warnings are off.
+    #[must_use]
+    pub fn shown_faults(&self) -> FaultLog {
+        if self.audio_warnings {
+            self.fault_log
+        } else {
+            FaultLog::default()
+        }
+    }
 }
 
 /// Who currently owns the running GAP inquiry, if anyone -- design sec
@@ -500,7 +616,7 @@ pub struct OutLevelSample {
 /// continuous release. Expressed as a Q16.16 fixed-point ratio-per-
 /// millisecond (`10^(-1/1000)`, precomputed offline as a constant) rather
 /// than a runtime `powf`/`log10` call: `core` is `no_std` with no `libm`
-/// (same constraint [`crate::render::theme::VERTICAL_METER_DBFS_THRESHOLDS`]
+/// (same constraint the meter's dBFS table
 /// documents), so [`decay_peak`] raises this ratio to the elapsed
 /// millisecond count via integer exponentiation-by-squaring instead.
 pub(crate) const RELEASE_RATIO_PER_MS_Q16: u32 = 65384;
@@ -587,6 +703,11 @@ pub struct PairedDevice {
     /// [`build_single_select_screen`]'s `checked` parameter and the
     /// `QUALITY` row's check both read -- never the local press.
     pub ldac_quality: u8,
+    /// The pinned codec (`codec_pref`'s ids), `0` = Automatic. Stored echo.
+    pub codec_id: u8,
+    /// Bit `id` set for each codec the headphone offered, and this board
+    /// supports, at its last connection. `0` = not known yet.
+    pub codecs: u8,
     /// The assigned DSP effects preset's id (bead `pico-link-ryw.5`, design
     /// `.planning/design/2026-09-25-dsp-effects-stage.md` sec 2.3/3.2):
     /// [`crate::dsp::store::NO_PRESET_ID`] (`0`) means "no preset assigned"
@@ -600,6 +721,15 @@ pub struct PairedDevice {
     /// [`Event::PairedDeviceUpserted`] echo the write it queues eventually
     /// produces.
     pub preset_id: u16,
+    /// Whether a link key for this address exists on the board (bead
+    /// `pico-link-vu67.3`). `false` ("keyless") is a remembered device whose
+    /// name and per-device settings survive but whose pairing does not --
+    /// after a restore onto another board, or a key BTstack dropped. The
+    /// headphones do not know this dongle, so only a pairing they accept
+    /// (pairing mode) brings it back: the Devices row says `Needs pairing`
+    /// and boot auto-reconnect never pages it. Derived by C from the key DB
+    /// on every upsert, never stored.
+    pub bonded: bool,
 }
 
 /// The live A2DP link's negotiated codec, as reported by C over
@@ -630,6 +760,25 @@ pub struct ConnectedCodec {
     /// payload's native unit -- converted to kbps only at render time, see
     /// `render/home.rs`).
     pub nominal_bitrate_bps: u32,
+    /// The negotiated A2DP sample rate in Hz; 0 if unknown.
+    pub sample_rate_hz: u32,
+}
+
+/// The two ends of the audio pipe, as C last reported them
+/// ([`Event::StreamStatusChanged`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamStatus {
+    /// The host's stream format; `None` while it has no stream open.
+    pub usb_in: Option<UsbFormat>,
+    /// Media packets are flowing to the headphones.
+    pub a2dp_streaming: bool,
+}
+
+/// A USB audio stream format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbFormat {
+    pub sample_rate_hz: u32,
+    pub bits_per_sample: u8,
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@
 // pico-sdk's vendored btstack submodule -- BTstack's own example code,
 // not USBPods, so no GPL-3 concern), reworked to push into the ui-ffi
 // devices screen instead of a local device table.
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,9 +29,20 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#include "hfp_batt.h"
+#include "bt_transport.h"
+#include "board.h"
+#include "bt_ctrl_watch_logic.h"
+#if PL_BOARD_HAS_VOICE
+#include "hfp_audio.h"
+#include "hfp_audio_logic.h"
+#endif
 #include "persist.h"
+#include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
+#include "volume.h"
+#include "voice_ui.h"
 #include "watchdog_sup.h"
 
 // One inquiry scan runs for INQUIRY_DURATION_UNITS * 1.28s -- 8 units is
@@ -129,31 +141,47 @@ static btstack_timer_source_t s_wdt_heartbeat_timer;
 // means disconnecting A's ACL, waiting for BTstack to actually free the
 // HCI slot (hci.c frees it only AFTER DISCONNECTION_COMPLETE is emitted to
 // every handler, well after core sees LinkStateChanged(Idle)), then paging
-// B. Run-loop/IRQ context only, same as everything else pico-link-ouw
-// already gates: pl_bt_connect_or_switch runs from pl_bt_pending_service,
-// pl_bt_switch_service runs from the heartbeat right after it.
+// B. Bead pico-link-drqr: the same wait also covers preempting a connect
+// attempt still in flight, and draining the radio after a cancel (then with
+// no target). An ACL page cannot be aborted, so the wait can last a full
+// page timeout. Run-loop/IRQ context only, same as everything else
+// pico-link-ouw already gates: pl_bt_connect_or_switch runs from
+// pl_bt_pending_service, pl_bt_switch_service runs from the heartbeat.
 typedef enum {
     PL_BT_SWITCH_NONE,
-    PL_BT_SWITCH_WAIT_ACL_DOWN,
+    PL_BT_SWITCH_WAIT_IDLE,
     PL_BT_SWITCH_PAGING,
 } pl_bt_switch_state_t;
 
+// Bead pico-link-drqr: BTstack defaults to 0x6000 (15.36s); pl_bt_init
+// shortens it. In 0.625ms baseband slots: 0x2000 = 5.12s.
+#define PL_BT_PAGE_TIMEOUT_SLOTS 0x2000u
+
 // Andreas's ruling (bead comments): B failing must leave the device fully
-// disconnected, never reconnect A. 5s covers a real page timeout
-// (~5.1s, a2dp.c:3287's SIGNALING_CONNECTION_ESTABLISHED status path) with
-// margin against a slot that somehow never frees.
-#define PL_BT_SWITCH_DEADLINE_US 5000000ull
+// disconnected, never reconnect A. Must exceed the page timeout a preempted
+// attempt may still have to run out, with margin for the teardown behind it,
+// against a slot that somehow never frees.
+#define PL_BT_SWITCH_DEADLINE_US 10000000ull
+_Static_assert(
+    PL_BT_SWITCH_DEADLINE_US >= PL_BT_PAGE_TIMEOUT_SLOTS * 625ull + 3000000ull,
+    "switch deadline must outlast the page timeout"
+);
 
 static pl_bt_switch_state_t s_switch_state;
+// Meaningful in WAIT_IDLE: false means drain only (a cancel, nothing to page).
+static bool s_switch_has_target;
 static bd_addr_t s_switch_target;
 // Bead pico-link-chc3, ADA DESIGN v2: the seq of the Connect command that
 // started (or last overwrote) this switch attempt -- threaded into every
 // connect-lifecycle event bt.c itself pushes for the switch's pre-signaling
-// steps (PL_CONNECT_STEP_DISCONNECTING/_CONNECTING, and the ACL-down
-// deadline's own ConnectFailed). 0 for the PL_DEBUG_REMOTE bypass, same
-// convention as everywhere else in this design.
+// steps (PL_CONNECT_STEP_DISCONNECTING/_CONNECTING, and the wait deadline's
+// own ConnectFailed).
 static uint16_t s_switch_target_seq;
 static uint64_t s_switch_deadline_us;
+
+// Bead pico-link-drqr: a scan requested while an outbound page is still
+// outstanding, started by the heartbeat once the page resolves.
+static bool s_scan_deferred;
 
 // Forward declarations: pl_bt_push_connect_succeeded/_failed (below) hook
 // the switch state machine's terminal-outcome edge, but pl_bt_any_acl_up/
@@ -244,6 +272,9 @@ void pl_bt_drain_events(struct PlUi *ui) {
             event.payload.device_discovered.name = entry->name_buf;
         }
         pl_ui_push_event(ui, event);
+        if (event.tag == PL_EVENT_TAG_LINK_STATE_CHANGED) {
+            pl_voice_ui_link_state(event.payload.link_state_changed.state == PL_LINK_STATE_CONNECTED);
+        }
         s_bt_ring_tail = (uint8_t)((tail + 1) % PL_BT_RING_CAPACITY);
     }
 
@@ -425,16 +456,33 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
     };
     memcpy(event.payload.connect_failed.addr, addr, 6);
     pl_bt_ring_push(event, NULL, 0);
+    // Bead pico-link-vu67.7 (Uma, design sec 11): a Rejected connect is the
+    // path on which BTstack drops a stale/unknown link key, so re-push this
+    // device's upsert and let core re-read the keyless flag immediately
+    // (no-op for an address with no PL:D slot).
+    if (reason == PL_FAILURE_REASON_REJECTED) {
+        (void)pl_persist_repush_device(addr);
+    }
     // Bead pico-link-sfw6: see pl_bt_push_connect_succeeded's doc comment
     // above -- same hook, same reasoning. Covers every B-failure path
     // (a2dp.c:3168/3287/3503/3579/3644) with no a2dp.c edits. The
-    // WAIT_ACL_DOWN deadline-timeout path (pl_bt_switch_service) clears
-    // state and updates scan mode itself instead, since it's not PAGING
-    // when it fires.
+    // WAIT_IDLE deadline-timeout path (pl_bt_switch_service) clears state and
+    // updates scan mode itself instead, since it's not PAGING when it fires.
     if (s_switch_state == PL_BT_SWITCH_PAGING) {
         s_switch_state = PL_BT_SWITCH_NONE;
         pl_bt_update_scan_mode();
     }
+}
+
+// Bead pico-link-sqht: an ACL came up (either direction). Core decides
+// whether it matters (a paired device paging us with no A2DP following).
+static void pl_bt_push_remote_link_up(const uint8_t *addr) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_REMOTE_LINK_UP,
+    };
+    memcpy(event.payload.remote_link_up.addr, addr, 6);
+    pl_bt_ring_push(event, NULL, 0);
 }
 
 // Bead pico-link-1v5: pushes Event::CodecChanged. `name`'s bytes are
@@ -442,11 +490,11 @@ void pl_bt_push_connect_failed(const uint8_t *addr, uint32_t reason, uint16_t se
 // (never stored as a pointer), so -- unlike
 // pl_bt_push_device_discovered -- pl_bt_ring_push's separate deferred
 // name-buffer path is not needed; NULL/0 is passed for that parameter.
-void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps) {
+void pl_bt_push_codec_changed(const uint8_t *addr, const char *name, uint8_t name_len, uint32_t nominal_bitrate_bps, uint32_t sample_rate_hz) {
     struct PlEvent event = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_CODEC_CHANGED,
-        .payload = {.codec_changed = {.name_len = name_len, .nominal_bitrate_bps = nominal_bitrate_bps}},
+        .payload = {.codec_changed = {.name_len = name_len, .nominal_bitrate_bps = nominal_bitrate_bps, .sample_rate_hz = sample_rate_hz}},
     };
     memcpy(event.payload.codec_changed.addr, addr, 6);
     if (name_len > sizeof(event.payload.codec_changed.name)) {
@@ -473,6 +521,19 @@ void pl_bt_push_volume_changed(uint8_t level, bool muted, uint8_t source) {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_VOLUME_CHANGED,
         .payload = {.volume_changed = {.level = level, .muted = (uint8_t)(muted ? 1 : 0), .source = source}},
+    };
+    pl_bt_ring_push(event, NULL, 0);
+}
+
+// Bead pico-link-6cd0.7: headphone battery, pushed from hfp_batt.c (custom
+// board only). `percent` is 0..100 or 0xFF for "unknown" (SLC release /
+// disconnect / device switch). Same ring and shape as the volume push above;
+// core accepts it unconditionally (the SLC can precede A2DP Connected).
+void pl_bt_push_battery_changed(uint8_t percent) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_BATTERY_CHANGED,
+        .payload = {.battery_changed = {.percent = percent}},
     };
     pl_bt_ring_push(event, NULL, 0);
 }
@@ -523,14 +584,43 @@ static void pl_bt_push_store_loaded(uint32_t status, uint8_t count) {
 // Event::PairedDeviceUpserted{addr, name, name_len, mru_seq}. See bt.h's
 // doc comment for the two call sites (persist.c's write path, and this
 // file's own boot sequence).
-void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id) {
+void pl_bt_push_paired_device_upserted(const uint8_t addr[6], const uint8_t name[32], uint8_t name_len, uint32_t mru_seq, uint8_t ldac_quality, uint16_t preset_id, bool ldac_seen) {
     struct PlEvent event = {
         .version = PL_EVENT_ABI_VERSION,
         .tag = PL_EVENT_TAG_PAIRED_DEVICE_UPSERTED,
-        .payload = {.paired_device_upserted = {.name_len = name_len, .mru_seq = mru_seq, .ldac_quality = ldac_quality, .preset_id = preset_id}},
+        .payload = {.paired_device_upserted = {.name_len = name_len, .mru_seq = mru_seq, .ldac_quality = ldac_quality, .preset_id = preset_id, .ldac_seen = ldac_seen ? 1 : 0}},
     };
+    // Bead pico-link-vu67.7: keyless is DERIVED from BTstack's link-key DB on
+    // every push (boot replay, every write echo, re-push), never stored and
+    // never forced by a caller. 0 = has a key. A restored device the headphones
+    // have never bonded with reads 1 until a real pairing stores a key.
+    {
+        link_key_t link_key;
+        link_key_type_t link_key_type;
+        bd_addr_t key_addr;
+        memcpy(key_addr, addr, 6);
+        pl_persist_get_codec_prefs(addr, &event.payload.paired_device_upserted.codec_id, &event.payload.paired_device_upserted.codecs);
+        event.payload.paired_device_upserted.keyless = gap_get_link_key_for_bd_addr(key_addr, link_key, &link_key_type) ? 0 : 1;
+    }
     memcpy(event.payload.paired_device_upserted.addr, addr, 6);
     memcpy(event.payload.paired_device_upserted.name, name, sizeof(event.payload.paired_device_upserted.name));
+    pl_bt_ring_push(event, NULL, 0);
+}
+
+// Bead pico-link-vu67.7: pushes Event::PlatformInfo once at HCI_STATE_WORKING
+// (board id, local BD_ADDR, firmware build). Informational: stamped into
+// backup exports. Board ids are core's BoardId wire values (1 = CYW43 boards,
+// the Pimoroni Pico Plus 2 W / stock Pico 2 W; 2 = pico-link-hw).
+#ifndef PL_FW_BUILD
+#define PL_FW_BUILD 0
+#endif
+static void pl_bt_push_platform_info(const uint8_t local_addr[6]) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_PLATFORM_INFO,
+        .payload = {.platform_info = {.board = PL_BOARD_HAS_CYW43 ? 1 : 2, .fw_build = (uint16_t)PL_FW_BUILD}},
+    };
+    memcpy(event.payload.platform_info.local_addr, local_addr, 6);
     pl_bt_ring_push(event, NULL, 0);
 }
 
@@ -723,7 +813,8 @@ static void pl_bt_handle_inquiry_result(const uint8_t *packet) {
 //
 // Recomputes "any ACL up" from BTstack's own connection list on every
 // call rather than tracking a local bool, so this can never drift from
-// ground truth (Q4) -- cheap, since MAX_NR_HCI_CONNECTIONS is 1.
+// ground truth (Q4) -- cheap, since MAX_NR_HCI_CONNECTIONS is tiny (1, or 2
+// with SCO on the custom board, where the inbound filter keeps it to one ACL).
 //
 // Requires ENABLE_EXPLICIT_CONNECTABLE_MODE_CONTROL (btstack_config.h):
 // without it, l2cap_register_service silently re-enables page scan behind
@@ -757,11 +848,51 @@ static uint32_t s_scan_mode_changes;
 static uint32_t s_rejected_inbound_count;
 
 static bool pl_bt_any_acl_up(void) {
+#ifdef PL_DIAG_SKIP_BT
+    // No BTstack in this build (PL_DIAG_SKIP_BT, forced for a board without
+    // CYW43): hci_init never ran, so hci_stack is NULL and
+    // hci_connections_get_iterator() below would read through it --
+    // a bus fault on the first pl_a2dp_report. No stack, no ACL.
+    return false;
+#endif
     btstack_linked_list_iterator_t it;
     hci_connections_get_iterator(&it);
     while (btstack_linked_list_iterator_has_next(&it)) {
         hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
         if (connection->state == OPEN && gap_get_connection_type(connection->con_handle) == GAP_CONNECTION_ACL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Bead pico-link-pvsy: see bt.h.
+static volatile uint32_t s_rx_events;
+static uint16_t s_supervision_slots = HCI_LINK_SUPERVISION_TIMEOUT_DEFAULT;
+
+uint32_t pl_bt_rx_events(void) {
+    return s_rx_events;
+}
+
+uint16_t pl_bt_supervision_slots(void) {
+    return s_supervision_slots;
+}
+
+bool pl_bt_acl_probe(bool *buf_reserved, bool *acl_can_send) {
+    *buf_reserved = false;
+    *acl_can_send = false;
+#ifdef PL_DIAG_SKIP_BT
+    return false; // see pl_bt_any_acl_up
+#endif
+    *buf_reserved = hci_is_packet_buffer_reserved();
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if ((connection->state == OPEN || connection->state == SEND_DISCONNECT ||
+             connection->state == SENT_DISCONNECT) &&
+            gap_get_connection_type(connection->con_handle) == GAP_CONNECTION_ACL) {
+            *acl_can_send = hci_can_send_acl_packet_now(connection->con_handle);
             return true;
         }
     }
@@ -783,6 +914,9 @@ static bool pl_bt_any_acl_up(void) {
 // servicing (pl_bt_pending_service) -- see that case's comment for why
 // user Disconnect needed this fold-in too.
 static void pl_bt_disconnect_all_open_acl(void) {
+#ifdef PL_DIAG_SKIP_BT
+    return; // no BTstack in this build -- see pl_bt_any_acl_up
+#endif
     btstack_linked_list_iterator_t it;
     hci_connections_get_iterator(&it);
     while (btstack_linked_list_iterator_has_next(&it)) {
@@ -831,6 +965,9 @@ static void pl_bt_update_scan_mode(void) {
 // switch.state gate exactly, so this report can never claim connectable
 // during a switch's disconnect/paging window.
 bool pl_bt_scan_connectable(void) {
+#ifdef PL_DIAG_SKIP_BT
+    return false; // radio never started, so never connectable
+#endif
     return !pl_bt_any_acl_up() && s_switch_state == PL_BT_SWITCH_NONE;
 }
 
@@ -884,6 +1021,21 @@ uint32_t pl_bt_scan_mode_changes(void) {
 // close. So either side saying "not known" rejects -- there is no
 // legitimate case where a device should connect that our persisted store
 // doesn't also recognise.
+#if PL_BOARD_HAS_VOICE
+// An ACL to anyone but `addr`, in any state (an outbound page counts).
+static bool pl_bt_other_acl_exists(const bd_addr_t addr) {
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->address_type == BD_ADDR_TYPE_ACL && memcmp(connection->address, addr, 6) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
     uint8_t codec_id, ldac_quality;
     bool known_to_persist = pl_persist_get_device_settings(addr, &codec_id, &ldac_quality);
@@ -892,9 +1044,26 @@ static int pl_bt_connection_filter(bd_addr_t addr, hci_link_type_t link_type) {
     link_key_type_t link_key_type;
     bool has_link_key = gap_get_link_key_for_bd_addr(addr, link_key, &link_key_type);
 
+#if !PL_BOARD_HAS_VOICE
     if (known_to_persist && has_link_key) {
         return 1;
     }
+#else
+    // Two HCI connection slots here (ACL + SCO), so the pool no longer refuses
+    // a second device by itself -- see pl_hfp_audio_inbound_allowed.
+    bool is_acl = link_type == HCI_LINK_TYPE_ACL;
+    bool other_acl = pl_bt_other_acl_exists(addr);
+    bool paired = known_to_persist && has_link_key;
+    if (pl_hfp_audio_inbound_allowed(paired, is_acl, other_acl, !is_acl && pl_hfp_audio_has_hfp_link(addr))) {
+        return 1;
+    }
+    if (paired) {
+        s_rejected_inbound_count++;
+        pl_log("BT: refused inbound connection link_type=%u other_acl=%d (busy or no HFP link)\r\n",
+               (unsigned)link_type, (int)other_acl);
+        return 0;
+    }
+#endif
 
     s_rejected_inbound_count++;
     pl_log(
@@ -910,6 +1079,64 @@ uint32_t pl_bt_rejected_inbound_count(void) {
     return s_rejected_inbound_count;
 }
 
+// Bead pico-link-5ii6: no hci_dump was ever initialised, so BTstack
+// log_error/log_info (H4 errors etc.) went nowhere. Route messages only (no
+// packet dumping) to the console via pl_log, the serialised path.
+static void pl_bt_dump_reset(void) {}
+static void pl_bt_dump_packet(uint8_t packet_type, uint8_t in, uint8_t *packet, uint16_t len) {
+#ifdef PL_HCI_SYNC_DUMP
+    // Voice-link diagnosis (p0vt): dump only the synchronous-connection HCI
+    // traffic (Setup_Synchronous_Connection cmd, Sync Connection Complete /
+    // Connection Request / Disconnection Complete events).
+    uint16_t op = 0;
+    bool want = false;
+    if (packet_type == HCI_COMMAND_DATA_PACKET && len >= 3) {
+        op = (uint16_t)(packet[0] | (packet[1] << 8));
+        want = (op == 0x0428 || op == 0x0429 || op == 0x043D);
+    } else if (packet_type == HCI_EVENT_PACKET && len >= 2) {
+        uint8_t ev = packet[0];
+        want = (ev == 0x2C || ev == 0x04 || ev == 0x05 || ev == 0x2D);
+    }
+    if (want) {
+        char b[130];
+        size_t n = 0;
+        for (uint16_t i = 0; i < len && n + 3 < sizeof(b); i++) {
+            n += (size_t)snprintf(b + n, sizeof(b) - n, "%02x", packet[i]);
+        }
+        pl_log("HCIX: %s t=%u %s\r\n", in ? "rx" : "tx", (unsigned)packet_type, b);
+    }
+#else
+    (void)packet_type; (void)in; (void)packet; (void)len;
+#endif
+}
+static void pl_bt_dump_message(int log_level, const char *format, va_list argptr) {
+    char buf[160];
+    (void)log_level;
+    vsnprintf(buf, sizeof(buf), format, argptr);
+#if defined(PL_DEBUG_REMOTE) && PL_BOARD_HAS_VOICE
+    pl_hfp_batt_tap(buf);
+#endif
+    pl_log("BTSTACK: %s\r\n", buf);
+}
+static const hci_dump_t s_pl_bt_dump = {
+    .reset = pl_bt_dump_reset,
+    .log_packet = pl_bt_dump_packet,
+    .log_message = pl_bt_dump_message,
+};
+
+#if PL_BOARD_HAS_VOICE
+// The SCO-induced error and other Hardware_Errors are indistinguishable by
+// code (the cyw43 reports 0 for the SCO case), so every one is ignored, but
+// counted and logged (first 8, then every 64th) so a real fault is visible.
+static uint32_t s_bt_hw_error_count;
+static void pl_bt_hw_error_ignored(uint8_t code) {
+    uint32_t n = ++s_bt_hw_error_count;
+    if (n <= 8u || (n & 63u) == 0u) {
+        pl_log("BT: controller Hardware_Error 0x%02x ignored (no stack reboot) n=%u\r\n", code, (unsigned)n);
+    }
+}
+#endif
+
 static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
     (void)size;
@@ -919,10 +1146,28 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
     }
 
     uint8_t event = hci_event_packet_get_type(packet);
+    // 0x60..0xFE are BTstack's own synthesized events, not controller RX.
+    if (event < 0x60u || event == 0xFFu) {
+        s_rx_events++;
+    }
     switch (event) {
+        case HCI_EVENT_LINK_SUPERVISION_TIMEOUT_CHANGED:
+            s_supervision_slots = hci_event_link_supervision_timeout_changed_get_link_supervision_timeout(packet);
+            pl_log("BT: link supervision timeout now %u slots\r\n", (unsigned)s_supervision_slots);
+            break;
+
         case BTSTACK_EVENT_STATE:
             if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
                 pl_log("BT: HCI_STATE_WORKING -- radio up\r\n");
+                {
+                    bd_addr_t local_addr;
+                    gap_local_bd_addr(local_addr);
+                    pl_log("BT: local BD_ADDR %s\r\n", bd_addr_to_str(local_addr));
+                    pl_bt_push_platform_info(local_addr);
+                }
+                // CYW43: SCO buffer-pool fix (pico-sdk #1461), re-applied on
+                // every WORKING (the patch lives in BT-core RAM).
+                pl_bt_transport_on_hci_working();
                 hci_send_cmd(&hci_read_local_version_information);
 
                 // Bead pico-link-4vb.7 (T3), design section 5.2: NOW it's
@@ -946,8 +1191,9 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                     uint32_t boot_mru_seq;
                     uint8_t boot_ldac_quality;
                     uint16_t boot_preset_id;
-                    pl_persist_boot_device_at(i, boot_addr, boot_name, &boot_name_len, &boot_mru_seq, &boot_ldac_quality, &boot_preset_id);
-                    pl_bt_push_paired_device_upserted(boot_addr, boot_name, boot_name_len, boot_mru_seq, boot_ldac_quality, boot_preset_id);
+                    bool boot_ldac_seen;
+                    pl_persist_boot_device_at(i, boot_addr, boot_name, &boot_name_len, &boot_mru_seq, &boot_ldac_quality, &boot_preset_id, &boot_ldac_seen);
+                    pl_bt_push_paired_device_upserted(boot_addr, boot_name, boot_name_len, boot_mru_seq, boot_ldac_quality, boot_preset_id, boot_ldac_seen);
                 }
                 pl_bt_push_store_loaded((uint32_t)pl_persist_boot_status(), boot_device_count);
 
@@ -965,6 +1211,19 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             break;
 
         case HCI_EVENT_COMMAND_COMPLETE:
+            // Bead pico-link-5ii6: BTstack issues Read Buffer Size itself
+            // during init; just report what the controller answered.
+            if (hci_event_command_complete_get_command_opcode(packet) == hci_read_buffer_size.opcode) {
+                const uint8_t *bp = hci_event_command_complete_get_return_parameters(packet);
+                // Status(1) ACL_len(2) SCO_len(1) ACL_num(2) SCO_num(2)
+                if (bp[0] == 0 && size >= 3 + 1 + 8) {
+                    pl_log("BT: ACL buffer size %u bytes x %u packets (SCO %u x %u)\r\n",
+                           (unsigned)(bp[1] | (bp[2] << 8)), (unsigned)(bp[4] | (bp[5] << 8)),
+                           (unsigned)bp[3], (unsigned)(bp[6] | (bp[7] << 8)));
+                } else {
+                    pl_log("BT: Read Buffer Size failed status=0x%02x\r\n", bp[0]);
+                }
+            }
             if (hci_event_command_complete_get_command_opcode(packet) == hci_read_local_version_information.opcode) {
                 const uint8_t *params = hci_event_command_complete_get_return_parameters(packet);
                 // Command Complete's return-parameters length is the whole
@@ -976,6 +1235,13 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
                 // pointer arithmetic (event + 5).
                 pl_bt_handle_read_local_version_complete(params, (uint16_t)(size - 5));
             }
+            // Bead pico-link-drqr: on-device proof the controller took it.
+            if (hci_event_command_complete_get_command_opcode(packet) == hci_write_page_timeout.opcode) {
+                pl_log(
+                    "BT: page timeout 0x%04x written, status=0x%02x\r\n", PL_BT_PAGE_TIMEOUT_SLOTS,
+                    hci_event_command_complete_get_return_parameters(packet)[0]
+                );
+            }
             break;
 
         case GAP_EVENT_INQUIRY_RESULT:
@@ -984,6 +1250,11 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
 
         case GAP_EVENT_INQUIRY_COMPLETE:
             pl_log("BT: inquiry complete\r\n");
+            // An older inquiry ending must not end the scan core is waiting
+            // for, which has not started yet.
+            if (s_scan_deferred) {
+                break;
+            }
             // Bead pico-link-88xs: was pl_bt_push_link_state(PL_LINK_STATE_IDLE),
             // which wiped a live, connected model's codec/addr/level/bitrate
             // whenever an inquiry ended while the A2DP link was still up
@@ -1014,6 +1285,10 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             bd_addr_t addr;
             reverse_bd_addr(&packet[5], addr);
             uint16_t handle = little_endian_read_16(packet, 3);
+            if (status == ERROR_CODE_SUCCESS && packet[11] == 1u) {
+                // A new ACL starts at the default until told otherwise.
+                s_supervision_slots = HCI_LINK_SUPERVISION_TIMEOUT_DEFAULT;
+            }
             pl_log(
                 "BT: HCI_EVENT_CONNECTION_COMPLETE status=0x%02x addr=%02x:%02x:%02x:%02x:%02x:%02x handle=0x%04x "
                 "link_type=%u encryption=%u\r\n",
@@ -1024,7 +1299,20 @@ static void pl_bt_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t 
             // not turn scan off -- no ACL actually came up.
             if (status == 0) {
                 pl_bt_update_scan_mode();
+                pl_bt_push_remote_link_up(addr);
             }
+            break;
+        }
+
+        // Authentication of the peer is starting, with a stored key or a new
+        // pairing. Plain HCI events, so the same on CYW43 and on the ESP32
+        // controller.
+        case HCI_EVENT_LINK_KEY_REQUEST:
+        case HCI_EVENT_IO_CAPABILITY_REQUEST:
+        case HCI_EVENT_PIN_CODE_REQUEST: {
+            bd_addr_t addr;
+            reverse_bd_addr(&packet[2], addr);
+            pl_a2dp_on_authentication_started(addr);
             break;
         }
 
@@ -1149,6 +1437,13 @@ typedef enum {
     // addr -- persist.c already has the pending record staged in its own
     // s_abr_floor_pending_floor.
     PL_BT_PENDING_SET_ABR_FLOOR,
+    // Bead pico-link-24wp.23: same idiom for persist.c's PL:S:4 NOW PLAYING
+    // settings write. No payload -- persist.c holds the staged byte.
+    PL_BT_PENDING_SET_NP_SETTINGS,
+    // Bead pico-link-3eic: same idiom for the PL:S:5 brightness write.
+    PL_BT_PENDING_SET_BRIGHTNESS,
+    // Bead pico-link-0o7o: same idiom for the PL:S:10 audio-warnings write.
+    PL_BT_PENDING_SET_AUDIO_WARNINGS,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1157,11 +1452,14 @@ typedef enum {
     // avoids a thread-vs-IRQ race on that state, same reason every other
     // a2dp.c mutator in this table is deferred rather than called inline
     // from pl_bt_poll_commands. Carries the target addr, same as
-    // PL_BT_PENDING_CONNECT/PL_BT_PENDING_FORGET_DEVICE (unused today --
-    // see a2dp.h's doc comment on pl_a2dp_cancel_connect for why -- but
-    // carried for symmetry and in case a future address-scoped cancel needs
-    // it).
+    // PL_BT_PENDING_CONNECT/PL_BT_PENDING_FORGET_DEVICE (unused today -- the
+    // target is identified by seq -- but carried for symmetry and in case a
+    // future address-scoped cancel needs it).
     PL_BT_PENDING_CANCEL_CONNECT,
+    // Bead pico-link-vu67.7: one ImportDevice ring entry (persist.c).
+    PL_BT_PENDING_IMPORT_DEVICE,
+    // Drop and re-page the connected device (a codec change). `seq` applies.
+    PL_BT_PENDING_RECONNECT,
 } pl_bt_pending_tag_t;
 
 typedef struct {
@@ -1214,8 +1512,18 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_CUSHION_POLICY";
         case PL_BT_PENDING_SET_ABR_FLOOR:
             return "SET_ABR_FLOOR";
+        case PL_BT_PENDING_SET_NP_SETTINGS:
+            return "SET_NP_SETTINGS";
+        case PL_BT_PENDING_SET_BRIGHTNESS:
+            return "SET_BRIGHTNESS";
+        case PL_BT_PENDING_SET_AUDIO_WARNINGS:
+            return "SET_AUDIO_WARNINGS";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
+        case PL_BT_PENDING_IMPORT_DEVICE:
+            return "IMPORT_DEVICE";
+        case PL_BT_PENDING_RECONNECT:
+            return "RECONNECT";
         default:
             return "?";
     }
@@ -1249,10 +1557,11 @@ static bool pl_bt_pending_push_seq(pl_bt_pending_tag_t tag, const uint8_t *addr,
         return false;
     }
     s_bt_pending[head].tag = tag;
-    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_FORGET_DEVICE || tag == PL_BT_PENDING_CANCEL_CONNECT) {
+    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_FORGET_DEVICE || tag == PL_BT_PENDING_CANCEL_CONNECT ||
+        tag == PL_BT_PENDING_RECONNECT) {
         memcpy(s_bt_pending[head].addr, addr, sizeof(bd_addr_t));
     }
-    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_CANCEL_CONNECT) {
+    if (tag == PL_BT_PENDING_CONNECT || tag == PL_BT_PENDING_CANCEL_CONNECT || tag == PL_BT_PENDING_RECONNECT) {
         s_bt_pending[head].seq = seq;
     }
     s_bt_pending_head = next_head;
@@ -1271,70 +1580,124 @@ static bool pl_bt_pending_push(pl_bt_pending_tag_t tag, const uint8_t *addr) {
     return pl_bt_pending_push_seq(tag, addr, 0);
 }
 
-// Bead pico-link-sfw6, design sec 2: turns a Connect that arrives while an
-// ACL is up into a break-before-make switch. Called from
+static bool pl_bt_hci_connection_exists(void) {
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    return btstack_linked_list_iterator_has_next(&it);
+}
+
+static bool pl_bt_outbound_page_pending(void) {
+    btstack_linked_list_iterator_t it;
+    hci_connections_get_iterator(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (connection->state == SEND_CREATE_CONNECTION || connection->state == SENT_CREATE_CONNECTION) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void pl_bt_switch_begin_wait(void) {
+    s_switch_state = PL_BT_SWITCH_WAIT_IDLE;
+    s_switch_deadline_us = time_us_64() + PL_BT_SWITCH_DEADLINE_US;
+    pl_bt_update_scan_mode();
+    pl_bt_disconnect_all_open_acl();
+}
+
+// Breaks whatever is up and pages `addr` once the radio is idle. A second
+// call while still waiting overwrites the target: last press wins.
+static void pl_bt_switch_to(const uint8_t *addr, uint16_t seq) {
+    memcpy(s_switch_target, addr, sizeof(bd_addr_t));
+    s_switch_target_seq = seq;
+    s_switch_has_target = true;
+    pl_log(
+        "BT: switch target=%02x:%02x:%02x:%02x:%02x:%02x seq=%u\r\n", addr[0], addr[1], addr[2], addr[3], addr[4],
+        addr[5], (unsigned)seq
+    );
+    pl_bt_push_connect_step(PL_CONNECT_STEP_DISCONNECTING, seq);
+    pl_bt_switch_begin_wait();
+}
+
+// Bead pico-link-sfw6, design sec 2: turns a Connect that arrives while the
+// radio is occupied into a break-before-make switch. Called from
 // pl_bt_pending_service's PL_BT_PENDING_CONNECT case below (run-loop/IRQ
 // context) instead of calling pl_a2dp_connect directly -- state, the
 // prepare-switch cancels, pl_bt_update_scan_mode and gap_disconnect all
 // require that context (pico-link-ouw). `seq` (ADA DESIGN v2, bead
 // pico-link-chc3) is the core-allocated attempt seq riding this Connect.
+//
+// Bead pico-link-drqr: the last choice wins. "Occupied" includes an attempt
+// still in flight, which is preempted unless it already targets `addr`.
 static void pl_bt_connect_or_switch(const uint8_t *addr, uint16_t seq) {
-    // ADA DESIGN v2 rule 2 (fixes F6): a Connect to the device we're
-    // ALREADY connected to must adopt the live session, not tear it down
-    // and re-page it -- pl_bt_connect_or_switch used to treat any ACL-up as
-    // a switch unconditionally, which is what disconnected and re-paged a
-    // headset that paged US first (cold boot, before core's own
-    // auto-reconnect ran). No disconnect, no switch state touched.
-    if (pl_a2dp_adopt_if_connected(addr, seq)) {
-        return;
+    if (s_scan_deferred) {
+        s_scan_deferred = false;
+        pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
     }
-    if (s_switch_state == PL_BT_SWITCH_WAIT_ACL_DOWN) {
-        // A second Connect while still waiting for A's slot to free:
-        // last press wins, same attempt otherwise unchanged.
-        memcpy(s_switch_target, addr, sizeof(bd_addr_t));
-        s_switch_target_seq = seq;
-        pl_log(
-            "BT: switch target overwritten target=%02x:%02x:%02x:%02x:%02x:%02x\r\n", addr[0], addr[1], addr[2],
-            addr[3], addr[4], addr[5]
-        );
-        return;
-    }
-    if (pl_bt_any_acl_up()) {
-        // No ACL up but state == PAGING (an attempt already in flight, no
-        // slot occupied yet) falls through to the plain pl_a2dp_connect
-        // below, same as state == NONE -- both keep today's behaviour
-        // (today's instant 0x56 failure for the in-flight case).
-        memcpy(s_switch_target, addr, sizeof(bd_addr_t));
-        s_switch_target_seq = seq;
-        s_switch_state = PL_BT_SWITCH_WAIT_ACL_DOWN;
-        s_switch_deadline_us = time_us_64() + PL_BT_SWITCH_DEADLINE_US;
-        pl_log(
-            "BT: switch start target=%02x:%02x:%02x:%02x:%02x:%02x\r\n", addr[0], addr[1], addr[2], addr[3], addr[4],
-            addr[5]
-        );
-        pl_bt_push_connect_step(PL_CONNECT_STEP_DISCONNECTING, seq);
+    if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
+        if (pl_a2dp_adopt_in_flight(addr, seq)) {
+            if (s_switch_state == PL_BT_SWITCH_PAGING) {
+                s_switch_target_seq = seq;
+            }
+            return;
+        }
+        // ADA DESIGN v2 rule 2 (fixes F6): a Connect to the device we're
+        // ALREADY connected to must adopt the live session, not tear it down
+        // and re-page it (which is what disconnected and re-paged a headset
+        // that paged US first, on cold boot). Not while waiting: that session
+        // is on its way down.
+        if (pl_a2dp_adopt_if_connected(addr, seq)) {
+            return;
+        }
+        if (!pl_a2dp_attempt_in_flight() && pl_a2dp_session_idle() && !pl_bt_hci_connection_exists()) {
+            s_switch_state = PL_BT_SWITCH_NONE;
+            pl_bt_update_scan_mode();
+            pl_a2dp_connect(addr, seq);
+            return;
+        }
         pl_a2dp_prepare_switch();
-        pl_bt_update_scan_mode();
-        pl_bt_disconnect_all_open_acl();
-        return;
     }
-    pl_a2dp_connect(addr, seq);
+    pl_bt_switch_to(addr, seq);
+}
+
+// Bead pico-link-drqr: the cancel half of the switch state machine. Run-loop/
+// IRQ context.
+static void pl_bt_cancel_connect(uint16_t seq) {
+    bool cancelled = pl_a2dp_cancel_connect(seq);
+    if (s_switch_state == PL_BT_SWITCH_WAIT_IDLE) {
+        // The target has not been paged yet: dropping it is the whole cancel.
+        // The wait carries on draining.
+        if (seq == PL_SEQ_ANY || seq == s_switch_target_seq) {
+            s_switch_has_target = false;
+        }
+    } else if (cancelled) {
+        // Drain: the page behind a cancelled attempt runs on, and if it
+        // succeeds the link it brings up must be torn down (D3). A stale
+        // cancel (nothing matched) must not touch the radio. This also
+        // replaces a PAGING state whose terminal hooks will now never fire.
+        s_switch_has_target = false;
+        pl_bt_switch_begin_wait();
+    }
 }
 
 // Bead pico-link-sfw6, design sec 2: the switch state machine's other
-// half. Called from pl_bt_wdt_heartbeat_handler right after
-// pl_bt_pending_service, same 100ms period and IRQ/run-loop context -- a
-// switch that started this same tick is only serviced starting next tick,
-// which is harmless (gap_disconnect just fired; the ACL cannot be down
-// yet regardless).
+// half. Called from pl_bt_wdt_heartbeat_handler after pl_bt_pending_service
+// and pl_a2dp_service_cancel, same 100ms period and IRQ/run-loop context.
 static void pl_bt_switch_service(void) {
-    if (s_switch_state != PL_BT_SWITCH_WAIT_ACL_DOWN) {
+    if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
         return;
     }
-    if (!pl_bt_any_acl_up() && pl_a2dp_session_idle()) {
+    // A preempted page can still succeed, well after the wait began.
+    pl_bt_disconnect_all_open_acl();
+    if (!pl_bt_hci_connection_exists() && pl_a2dp_session_idle()) {
+        if (!s_switch_has_target) {
+            s_switch_state = PL_BT_SWITCH_NONE;
+            pl_bt_update_scan_mode();
+            return;
+        }
         s_switch_state = PL_BT_SWITCH_PAGING;
         pl_log(
-            "BT: switch ACL down, paging %02x:%02x:%02x:%02x:%02x:%02x\r\n", s_switch_target[0], s_switch_target[1],
+            "BT: switch radio idle, paging %02x:%02x:%02x:%02x:%02x:%02x\r\n", s_switch_target[0], s_switch_target[1],
             s_switch_target[2], s_switch_target[3], s_switch_target[4], s_switch_target[5]
         );
         pl_bt_push_connect_step(PL_CONNECT_STEP_CONNECTING, s_switch_target_seq);
@@ -1342,8 +1705,10 @@ static void pl_bt_switch_service(void) {
         return;
     }
     if (time_us_64() >= s_switch_deadline_us) {
-        pl_log("BT: switch timeout waiting for ACL down\r\n");
-        pl_bt_push_connect_failed(s_switch_target, PL_FAILURE_REASON_RADIO_ERROR, s_switch_target_seq);
+        pl_log("BT: switch timeout waiting for radio idle\r\n");
+        if (s_switch_has_target) {
+            pl_bt_push_connect_failed(s_switch_target, PL_FAILURE_REASON_RADIO_ERROR, s_switch_target_seq);
+        }
         // Andreas's ruling: B failing leaves the device disconnected, no
         // reconnect-A fallback. state = NONE here (not PAGING) is exactly
         // why pl_bt_push_connect_failed's own hook doesn't already do this
@@ -1352,6 +1717,15 @@ static void pl_bt_switch_service(void) {
         s_switch_state = PL_BT_SWITCH_NONE;
         pl_bt_update_scan_mode();
     }
+}
+
+static void pl_bt_scan_service(void) {
+    if (!s_scan_deferred || pl_bt_outbound_page_pending()) {
+        return;
+    }
+    s_scan_deferred = false;
+    pl_bt_push_discovery_state(PL_DISCOVERY_STATE_SCANNING);
+    pl_bt_start_scan_radio();
 }
 
 // Drains every request currently queued and makes the real BTstack call for
@@ -1370,10 +1744,29 @@ static void pl_bt_pending_service(void) {
         );
         switch (entry.tag) {
             case PL_BT_PENDING_START_SCAN:
-                pl_bt_start_scan_radio();
+                // Bead pico-link-drqr: a scan that preempted an
+                // auto-reconnect arrives while its page is still running.
+                // Wait it out rather than depend on the controller accepting
+                // an inquiry mid-page (BTstack drops a rejected one silently).
+                s_scan_deferred = pl_bt_outbound_page_pending();
+                if (s_scan_deferred) {
+                    pl_log("BT: page outstanding, deferring inquiry\r\n");
+                } else {
+                    pl_bt_start_scan_radio();
+                }
                 break;
             case PL_BT_PENDING_CANCEL_SCAN:
+                if (s_scan_deferred) {
+                    s_scan_deferred = false;
+                    pl_bt_push_discovery_state(PL_DISCOVERY_STATE_IDLE);
+                }
                 pl_bt_cancel_scan_radio();
+                break;
+            case PL_BT_PENDING_RECONNECT:
+                if (s_switch_state != PL_BT_SWITCH_WAIT_IDLE) {
+                    pl_a2dp_prepare_switch();
+                }
+                pl_bt_switch_to(entry.addr, entry.seq);
                 break;
             case PL_BT_PENDING_CONNECT:
                 // Bead pico-link-sfw6: was a direct pl_a2dp_connect call --
@@ -1383,6 +1776,12 @@ static void pl_bt_pending_service(void) {
                 pl_bt_connect_or_switch(entry.addr, entry.seq);
                 break;
             case PL_BT_PENDING_DISCONNECT:
+                // Bead pico-link-drqr: a Disconnect also drops a connect still
+                // waiting for the radio, which then needs its terminal event.
+                if (s_switch_state == PL_BT_SWITCH_WAIT_IDLE && s_switch_has_target) {
+                    s_switch_has_target = false;
+                    pl_bt_push_connect_failed(s_switch_target, PL_FAILURE_REASON_RADIO_ERROR, s_switch_target_seq);
+                }
                 // Bead pico-link-sfw6, design sec 6: pl_a2dp_disconnect
                 // alone is AVDTP-only and can leave AVRCP's channel (and
                 // therefore the ACL) up -- fold in the same full-ACL
@@ -1406,6 +1805,11 @@ static void pl_bt_pending_service(void) {
                 // run only from here. Pushes PairedDeviceForgotten itself
                 // on success (persist.c).
                 pl_persist_forget_device(entry.addr);
+                break;
+            case PL_BT_PENDING_IMPORT_DEVICE:
+                // Bead pico-link-vu67.7: same reentrancy contract as
+                // PL_BT_PENDING_PERSIST_WRITE above.
+                pl_persist_execute_pending_import_write();
                 break;
             case PL_BT_PENDING_SET_DEVICE_SETTINGS:
                 // Bead pico-link-7jol.5, generalized by pico-link-ryw.6:
@@ -1441,32 +1845,22 @@ static void pl_bt_pending_service(void) {
                 // PL_BT_PENDING_PERSIST_WRITE above.
                 pl_persist_execute_pending_abr_floor_write();
                 break;
+            case PL_BT_PENDING_SET_NP_SETTINGS:
+                // Bead pico-link-24wp.23: same reentrancy contract as above.
+                pl_persist_execute_pending_np_settings_write();
+                break;
+            case PL_BT_PENDING_SET_BRIGHTNESS:
+                pl_persist_execute_pending_brightness_write();
+                break;
+            case PL_BT_PENDING_SET_AUDIO_WARNINGS:
+                pl_persist_execute_pending_audio_warnings_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
-                // Bead pico-link-chc3, design C3, ADA DESIGN v2: bookkeeping-
-                // only (D4) -- pl_a2dp_cancel_connect makes no BTstack call
-                // itself, it just flips a2dp.c's attempt state from the
-                // same IRQ/run-loop context every other a2dp.c mutator in
-                // this table runs from.
-                pl_a2dp_cancel_connect(entry.addr, entry.seq);
-                // Bead pico-link-chc3, ADA DESIGN v2: if this cancel landed
-                // mid-switch (design sec 2's break-before-make -- B during
-                // the DISCONNECTING/PAGING steps of a device switch, not
-                // just a plain from-idle connect) AND targets this switch's
-                // own attempt (seq match, or PL_SEQ_ANY) -- the switch state
-                // machine's own terminal hooks
-                // (pl_bt_push_connect_succeeded/_failed) will never fire for
-                // this attempt now that a2dp.c has concluded it, so without
-                // this reset s_switch_state would stay PAGING/WAIT_ACL_DOWN
-                // forever and wedge every future switch/connect behind a
-                // dead in-flight marker. Same reset pl_bt_switch_service's
-                // own timeout path already does. Seq-scoped (v1 reset
-                // unconditionally on ANY cancel, which could reset a switch
-                // a stale/unrelated cancel had nothing to do with).
-                if ((s_switch_state == PL_BT_SWITCH_PAGING || s_switch_state == PL_BT_SWITCH_WAIT_ACL_DOWN) &&
-                    (entry.seq == PL_SEQ_ANY || entry.seq == s_switch_target_seq)) {
-                    s_switch_state = PL_BT_SWITCH_NONE;
-                    pl_bt_update_scan_mode();
-                }
+                // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
+                // here so a2dp.c's attempt state is only ever mutated from
+                // the same IRQ/run-loop context as everything else in this
+                // table.
+                pl_bt_cancel_connect(entry.seq);
                 break;
         }
     }
@@ -1486,6 +1880,10 @@ bool pl_bt_enqueue_persist_write(void) {
 // Bead pico-link-7jol.5. See bt.h's doc comment.
 bool pl_bt_enqueue_device_settings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_DEVICE_SETTINGS, NULL);
+}
+
+bool pl_bt_enqueue_import_device_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_IMPORT_DEVICE, NULL);
 }
 
 bool pl_bt_enqueue_save_preset_write(void) {
@@ -1511,6 +1909,19 @@ bool pl_bt_enqueue_abr_floor_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_ABR_FLOOR, NULL);
 }
 
+// Bead pico-link-24wp.23. See bt.h's doc comment.
+bool pl_bt_enqueue_brightness_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_BRIGHTNESS, NULL);
+}
+
+bool pl_bt_enqueue_audio_warnings_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_AUDIO_WARNINGS, NULL);
+}
+
+bool pl_bt_enqueue_np_settings_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_NP_SETTINGS, NULL);
+}
+
 // Bead pico-link-ufh: permanent 100ms btstack_run_loop timer proving the
 // BTstack run loop is still servicing timers at all -- runs whether or not
 // a stream is established, unlike a2dp.c's media timer. Same self-rearm
@@ -1522,26 +1933,54 @@ bool pl_bt_enqueue_abr_floor_write(void) {
 // pico-link-ouw: also the sole consumer of the deferred-action queue above --
 // this is "the run loop" that pl_bt_poll_commands's BTstack calls are
 // deferred onto, at up to PL_WDT_BTSTACK_HEARTBEAT_MS (100ms) latency.
+#if !PL_BOARD_HAS_CYW43
+// Bead pico-link-ltvh: a separate controller chip (the custom board's ESP32)
+// can be blank or dead; BTstack then resends HCI Reset forever and never
+// reaches HCI_STATE_WORKING. Boards with a CYW43 never compile this in.
+static pl_bt_ctrl_watch_t s_ctrl_watch;
+
+static void pl_bt_push_controller_state(bool unresponsive) {
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_CONTROLLER_STATE,
+        .payload = {.controller_state = {.unresponsive = unresponsive ? 1 : 0}},
+    };
+    pl_bt_ring_push(event, NULL, 0);
+}
+
+static void pl_bt_ctrl_watch_poll(void) {
+    uint64_t now_us = time_us_64();
+    if (pl_bt_ctrl_watch_step(&s_ctrl_watch, now_us, hci_get_state() == HCI_STATE_WORKING, s_rx_events)) {
+        pl_log("BT: controller %s\r\n", s_ctrl_watch.flagged ? "NOT RESPONDING (HCI init never completed)" : "responding again");
+        pl_bt_push_controller_state(s_ctrl_watch.flagged);
+    }
+}
+#endif
+
 static void pl_bt_wdt_heartbeat_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_WDT_BTSTACK_HEARTBEAT_MS);
     btstack_run_loop_add_timer(ts);
     pl_wdt_kick(PL_WDT_BTSTACK);
     pl_bt_pending_service();
-    // Bead pico-link-sfw6: the switch state machine's WAIT_ACL_DOWN ->
-    // PAGING advance and 5s deadline check -- right after
-    // pl_bt_pending_service so a switch that just started this same tick
-    // (via PL_BT_PENDING_CONNECT above) is observed starting next tick.
-    pl_bt_switch_service();
     // Bead pico-link-chc3, design C4: services any cancel armed this tick
-    // (or an earlier one) by PL_BT_PENDING_CANCEL_CONNECT's servicing below
-    // -- same "no BTstack call from thread context" reasoning as
-    // pl_bt_switch_service, same 100ms period.
+    // (or an earlier one) by pl_bt_pending_service above -- same "no BTstack
+    // call from thread context" reasoning, same 100ms period. Before the
+    // switch service, which waits for it.
     pl_a2dp_service_cancel();
+    // Bead pico-link-sfw6: the switch state machine's WAIT_IDLE -> PAGING
+    // advance and deadline check.
+    pl_bt_switch_service();
+    pl_bt_scan_service();
     // T3 (pico-link-4v2.3), design sec 9: the "-> pl_bt_wdt_heartbeat_handler
     // (0xFF) -> avrcp_controller_set_absolute_volume" hop. Same context as
     // pl_bt_pending_service above, so it's safe to call a2dp.c's AVRCP API
     // from right here.
     pl_a2dp_avrcp_volume_service(time_us_64());
+    // Bead pico-link-pvsy: may reboot and not return.
+    pl_a2dp_wedge_poll(time_us_64());
+#if !PL_BOARD_HAS_CYW43
+    pl_bt_ctrl_watch_poll();
+#endif
 }
 
 void pl_bt_init(struct PlUi *ui) {
@@ -1587,8 +2026,20 @@ void pl_bt_init(struct PlUi *ui) {
     // "(unknown device)" until a separate remote-name request completed.
     hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
 
+#if PL_BOARD_HAS_VOICE
+    // cyw43 firmware answers any host SCO (PTI 3) packet with Hardware_Error(0)
+    // (ROM transport parser rejects it; cyw43439-btpatch log 2026-12-12). BTstack's
+    // default reaction is a full stack reboot, which drops A2DP/LDAC. Ignore it.
+    hci_set_hardware_error_callback(pl_bt_hw_error_ignored);
+#endif
+    hci_dump_init(&s_pl_bt_dump);
     hci_event_callback_registration.callback = &pl_bt_packet_handler;
     hci_add_event_handler(&hci_event_callback_registration);
+
+    // Bead pico-link-drqr: must come after hci_init (run by cyw43_arch_init),
+    // which sets the default. BTstack writes the stored value to the
+    // controller once it reaches HCI_STATE_WORKING.
+    gap_set_page_timeout(PL_BT_PAGE_TIMEOUT_SLOTS);
 
     // M4 S1 (bead pico-link-cz0.5.2): A2DP Source + AVRCP + SDP + class of
     // device registration MUST happen before hci_power_control(HCI_POWER_ON)
@@ -1622,6 +2073,9 @@ void pl_bt_init(struct PlUi *ui) {
     gap_register_classic_connection_filter(&pl_bt_connection_filter);
 
     pl_log("BT: powering on HCI (async -- BTSTACK_EVENT_STATE/HCI_STATE_WORKING follows)\r\n");
+#if !PL_BOARD_HAS_CYW43
+    pl_bt_ctrl_watch_arm(&s_ctrl_watch, time_us_64());
+#endif
     hci_power_control(HCI_POWER_ON);
 }
 
@@ -1819,6 +2273,40 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             break;
         }
 
+        case PL_COMMAND_TAG_SET_DEVICE_CODEC: {
+            // Stage the pin (written within a heartbeat, long before a
+            // reconnect reaches negotiation); core asks for the reconnect.
+            const uint8_t *addr = command.payload.set_device_codec.addr;
+            uint8_t codec_id = command.payload.set_device_codec.codec_id;
+            uint16_t seq = command.payload.set_device_codec.seq;
+            pl_log(
+                "BT: PL_CMD_SET_DEVICE_CODEC %02x:%02x:%02x:%02x:%02x:%02x codec=%u seq=%u\r\n", addr[0], addr[1], addr[2],
+                addr[3], addr[4], addr[5], (unsigned)codec_id, (unsigned)seq
+            );
+            pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_CODEC_ID, codec_id, 0, 0);
+            if (seq != 0) {
+                pl_bt_push_link_state(PL_LINK_STATE_CONNECTING);
+                if (!pl_bt_pending_push_seq(PL_BT_PENDING_RECONNECT, addr, seq)) {
+                    // Queue full (pico-link-2tc2.14): without this the picker's
+                    // progress screen waits for B forever. Report a retryable
+                    // failure on this seq; the pin is already staged, so a
+                    // retry (or the next connect) still applies it.
+                    pl_bt_push_connect_failed(addr, PL_FAILURE_REASON_RADIO_ERROR, seq);
+                }
+            }
+            break;
+        }
+
+        case PL_COMMAND_TAG_SET_VOICE_MODE:
+            // Never persisted: voice starts only from this or the console.
+            pl_log("BT: PL_CMD_SET_VOICE_MODE on=%u\r\n", (unsigned)command.payload.set_voice_mode.on);
+            pl_voice_ui_command(command.payload.set_voice_mode.on != 0);
+            break;
+
+        case PL_COMMAND_TAG_ADJUST_VOLUME:
+            pl_volume_device_step(command.payload.adjust_volume.percent_delta, time_us_64());
+            break;
+
         case PL_COMMAND_TAG_SET_DISPLAY_SETTINGS: {
             // Bead pico-link-qivj.5 (S11): C only persists -- core owns the
             // live value and applies it itself via pl_ui_tick's own
@@ -1826,8 +2314,14 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             // This handler's only job is staging the flash write.
             uint8_t mode = command.payload.display_settings.mode;
             uint16_t timeout_s = command.payload.display_settings.timeout_s;
-            pl_log("BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u\r\n", (unsigned)mode, (unsigned)timeout_s);
-            pl_persist_request_display_settings(mode, timeout_s);
+            uint8_t saver_bright = command.payload.display_settings.saver_bright;
+            uint8_t saver_connected = command.payload.display_settings.saver_connected;
+            uint8_t saver_speed = command.payload.display_settings.saver_speed;
+            pl_log(
+                "BT: PL_CMD_SET_DISPLAY_SETTINGS mode=%u timeout_s=%u bright=%u connected=%u speed=%u\r\n", (unsigned)mode,
+                (unsigned)timeout_s, (unsigned)saver_bright, (unsigned)saver_connected, (unsigned)saver_speed
+            );
+            pl_persist_request_display_settings(mode, timeout_s, saver_bright, saver_connected, saver_speed);
             break;
         }
 
@@ -1853,6 +2347,36 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_SET_ABR_FLOOR floor=%u\r\n", (unsigned)floor);
             pl_codec_ldac_set_floor(floor);
             pl_persist_request_abr_floor(floor);
+            break;
+        }
+
+        case PL_COMMAND_TAG_SET_NOW_PLAYING_SETTINGS: {
+            // Bead pico-link-24wp.23: persist-only (core applies the setting
+            // itself; C has nothing to apply). Staged at once, written by
+            // the pending-queue drain -- never deferred behind streaming.
+            uint8_t packed = command.payload.now_playing_settings.packed;
+            uint8_t view_percent = command.payload.now_playing_settings.view_percent;
+            uint8_t level_meter = command.payload.now_playing_settings.level_meter;
+            uint8_t status_bar = command.payload.now_playing_settings.status_bar;
+            pl_log("BT: PL_CMD_SET_NOW_PLAYING_SETTINGS packed=0x%02x view=%u meter=%u bar=%u\r\n", (unsigned)packed,
+                   (unsigned)view_percent, (unsigned)level_meter, (unsigned)status_bar);
+            pl_persist_request_np_settings(packed, view_percent, level_meter, status_bar);
+            pl_np_itf_note_settings(packed); // iface-7 wants_metadata flag; applied in the superloop
+            break;
+        }
+
+        case PL_COMMAND_TAG_SET_AUDIO_WARNINGS: {
+            // Persist-only: core has already applied it.
+            uint8_t on = command.payload.audio_warnings.on;
+            pl_log("BT: PL_CMD_SET_AUDIO_WARNINGS on=%u\r\n", (unsigned)on);
+            pl_persist_request_audio_warnings(on);
+            break;
+        }
+        case PL_COMMAND_TAG_SET_SCREEN_BRIGHTNESS: {
+            // Bead pico-link-3eic: persist-only (core drives the backlight).
+            uint8_t percent = command.payload.screen_brightness.percent;
+            pl_log("BT: PL_CMD_SET_SCREEN_BRIGHTNESS percent=%u\r\n", (unsigned)percent);
+            pl_persist_request_brightness(percent);
             break;
         }
 
@@ -1906,6 +2430,22 @@ void pl_bt_poll_commands(struct PlUi *ui) {
                 addr[3], addr[4], addr[5], (unsigned)preset_id
             );
             pl_persist_request_device_settings(addr, PL_PERSIST_DEVICE_FIELD_PRESET_ID, 0, 0, preset_id);
+            break;
+        }
+
+        case PL_COMMAND_TAG_IMPORT_DEVICE: {
+            // Bead pico-link-vu67.7: a restored backup's device. Stage only
+            // (thread context, superloop); persist.c's service enqueues the
+            // write onto the pending queue. Deliberately creates a slot with
+            // no link key -- see persist.h's NAMED EXCEPTION note.
+            const struct PlImportDevicePayload *p = &command.payload.import_device;
+            pl_log(
+                "BT: PL_CMD_IMPORT_DEVICE %02x:%02x:%02x:%02x:%02x:%02x name_len=%u codec=%u quality=%u preset_id=%u\r\n", p->addr[0],
+                p->addr[1], p->addr[2], p->addr[3], p->addr[4], p->addr[5], (unsigned)p->name_len, (unsigned)p->codec_id,
+                (unsigned)p->ldac_quality,
+                (unsigned)p->preset_id
+            );
+            pl_persist_request_import_device(p->addr, p->name, p->name_len, p->codec_id, p->ldac_quality, p->preset_id);
             break;
         }
 
@@ -1980,11 +2520,11 @@ void pl_bt_debug_disconnect(void) {
 // queue), minus the PlCommand indirection -- same relationship
 // pl_bt_debug_connect has to PL_COMMAND_TAG_CONNECT. Passes `PL_SEQ_ANY`
 // (there is no real core-allocated seq to target from this bypass) --
-// matches whatever is HELD/IN_FLIGHT (a2dp.h's pl_a2dp_cancel_connect match
+// matches whatever is IN_FLIGHT (a2dp.h's pl_a2dp_cancel_connect match
 // rules), never a live `session_seq` (H4's note in the design doc). The
 // pending-queue entry needs SOME addr buffer (pl_bt_pending_push_seq's
-// memcpy for this tag), but pl_a2dp_cancel_connect ignores it (see its own
-// doc comment on why), so an all-zero placeholder is fine -- unlike
+// memcpy for this tag), but the cancel is identified by seq alone, so an
+// all-zero placeholder is fine -- unlike
 // pl_bt_debug_connect's addr, this one is never a real BD_ADDR and is never
 // compared against one.
 void pl_bt_debug_cancel_connect(void) {
@@ -1998,8 +2538,8 @@ void pl_bt_debug_cancel_connect(void) {
 // bt.h's doc comment. Identical to pl_bt_debug_cancel_connect above except
 // for the seq it targets: the caller supplies it explicitly (from
 // cdc_sender.py's --cancel-connect --seq N, echoing the seq a prior debug
-// CONNECT logged), so this can hit Match 3 in pl_a2dp_cancel_connect (a live
-// session via `session_seq`) instead of only ever matching HELD/IN_FLIGHT
+// CONNECT logged), so this can hit Match 2 in pl_a2dp_cancel_connect (a live
+// session via `session_seq`) instead of only ever matching IN_FLIGHT
 // via PL_SEQ_ANY.
 void pl_bt_debug_cancel_connect_seq(uint16_t seq) {
     static const bd_addr_t zero_addr = {0, 0, 0, 0, 0, 0};

@@ -389,3 +389,12 @@ describe("WebUsbSessionManager", () => {
     expect(manager.session).toBe(sessions[1]);
   });
 });
+
+describe("updater-mode device", () => {
+  it("is recognised by bcdDevice major 2 only", async () => {
+    const { isUpdaterModeDevice } = await import("../transport/webusb");
+    expect(isUpdaterModeDevice({ deviceVersionMajor: 2 } as unknown as USBDevice)).toBe(true);
+    expect(isUpdaterModeDevice({ deviceVersionMajor: 1 } as unknown as USBDevice)).toBe(false);
+    expect(isUpdaterModeDevice({} as unknown as USBDevice)).toBe(false);
+  });
+});

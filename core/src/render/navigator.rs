@@ -15,14 +15,14 @@ use core::convert::Infallible;
 
 use embedded_graphics::geometry::OriginDimensions;
 use embedded_graphics::prelude::Size;
-use embedded_graphics::primitives::Rectangle;
 
+use super::backdrop::{Backdrop, Compositor, Resolve};
+use super::damage::Damage;
 use super::chrome::compute_chrome;
 use super::ctx::RenderCtx;
 use super::framebuffer::FrameBuffer565;
-use super::screen::Screen;
-#[cfg(test)]
-use super::theme::palette;
+use super::screen::{Screen, Trail};
+use super::theme;
 use super::widget::Action;
 use crate::app::ScreenId;
 use crate::input::NavIntent;
@@ -341,26 +341,19 @@ impl Navigator {
                 self.apply_action(action);
             }
             NavIntent::Back => {
-                // Forward to the focused widget first, purely so it gets a
-                // chance to react as a **side effect** -- e.g. the pairing
-                // wizard's scanning phase queuing `Command::CancelScan`
-                // (design section 9: "B cancels the scan", pico-link-znb.7)
-                // before the screen it's shown on disappears. The
-                // *navigation* decision is unconditional and stays
-                // `Navigator`'s alone: B always pops (or no-ops at the
-                // root), regardless of what the widget returns, so its
-                // `Action` is deliberately discarded rather than run
-                // through `apply_action` -- a widget cannot use `Back` to
-                // push, and cannot prevent the pop. This is safe to add
-                // for every existing widget: every `on_intent` impl in
-                // this crate already matches `NavIntent::Back` as an
-                // explicit no-op returning `Action::None` (see
-                // `list::VerticalList`/`menu::MenuList`), so this forward
-                // changes nothing for them.
+                // The widget always sees B first, for side effects (the
+                // pairing wizard queues `Command::CancelScan`), and its
+                // `Action` is discarded: it cannot use B to push. B then
+                // pops, unless the widget said beforehand that B is its own
+                // (`Widget::handles_back`: Home's menu face, a value row in
+                // edit mode). Asked before forwarding, which clears it.
+                let consumed = self.current().widget_handles_back();
                 let _ = self.current_mut().forward_to_focused(intent);
-                self.pop();
+                if !consumed {
+                    self.pop();
+                }
             }
-            NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY => {
+            NavIntent::Left | NavIntent::Right | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {
                 let action = self.current_mut().forward_to_focused(intent);
                 self.apply_action(action);
             }
@@ -369,7 +362,7 @@ impl Navigator {
 
     /// Renders the current screen into `target`, computing chrome regions
     /// from whatever size `target` happens to be, and returns the frame
-    /// damage rect that was actually (re)painted -- `Rectangle::zero()` if
+    /// [`Damage`] that was actually (re)painted -- empty if
     /// nothing needed repainting this frame.
     ///
     /// No longer clears `target` unconditionally: that whole-framebuffer
@@ -392,7 +385,44 @@ impl Navigator {
     /// Never, in practice: `FrameBuffer565`'s `DrawTarget::Error` is
     /// `Infallible`. The `Result` return exists so this can use `?`
     /// against embedded-graphics `Drawable::draw` calls internally.
-    pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Rectangle, Infallible> {
+    pub fn render(&mut self, ctx: &RenderCtx, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
+        let backdrop = Backdrop::flat(theme::BACKGROUND);
+        self.render_over(ctx, &Compositor { backdrop: &backdrop, art: None, resolve: Resolve::InPlace }, target)
+    }
+
+    /// [`Self::render`] over `compositor`'s ground. With a field ground and
+    /// [`Resolve::Keys`] the framebuffer is left holding key pixels, and the
+    /// caller forces full damage when the backdrop's key changes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the stack always holds the root.
+    pub fn render_over(&mut self, ctx: &RenderCtx, compositor: &Compositor<'_>, target: &mut FrameBuffer565) -> Result<Damage, Infallible> {
+        self.render_over_sink(ctx, compositor, &mut super::finality::NullSink, target)
+    }
+
+    /// [`Self::render_over`], reporting row finality to `sink`: `open` once
+    /// when the frame has damage and early releases (see
+    /// [`super::finality`]). The caller makes the closing `release(height)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the stack always holds the root.
+    pub fn render_over_sink(
+        &mut self,
+        ctx: &RenderCtx,
+        compositor: &Compositor<'_>,
+        sink: &mut dyn super::finality::RowSink,
+        target: &mut FrameBuffer565,
+    ) -> Result<Damage, Infallible> {
         let size = target.size();
         let resized = self.last_size != Some(size);
         self.last_size = Some(size);
@@ -400,7 +430,10 @@ impl Navigator {
 
         let chrome = compute_chrome(size);
         let can_go_back = self.depth() > 1;
-        self.current_mut().render(&chrome, can_go_back, ctx, force_full_damage, target)
+        let (top, below) = self.stack.split_last_mut().expect("navigator stack must never be empty");
+        // The root is Home, which is never a crumb.
+        let parent_title = below.get(1..).and_then(<[Screen]>::last).map(|s| s.title.as_str());
+        top.render_over(&chrome, Trail { can_go_back, parent_title }, ctx, force_full_damage, compositor, sink, target)
     }
 
     /// Delegates to the currently visible screen's
@@ -427,11 +460,17 @@ impl Navigator {
     pub fn sync_top(&mut self, ctx: &RenderCtx) {
         self.current_mut().sync(ctx);
     }
+
+    /// Passes a wake on to the top screen's widgets ([`Widget::on_wake`](super::widget::Widget::on_wake)).
+    pub fn wake_top(&mut self, now: crate::platform::Instant) {
+        self.current_mut().wake(now);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use embedded_graphics::prelude::PointsIter;
     use super::super::widget::Verb;
     use crate::platform::Instant;
     use crate::render::list::{ListItem, VerticalList};
@@ -541,16 +580,15 @@ mod tests {
         let mut nav = Navigator::new(list_screen("List", 3));
 
         nav.render(&test_ctx(), &mut fb).unwrap();
-        // x=20: past the 4px selection accent bar, so this samples the
-        // row's plain elevated fill rather than the accent stripe.
-        let row0_highlighted = fb.pixel(Point::new(20, 18));
-        assert_eq!(row0_highlighted, palette::SURFACE_ELEVATED, "row 0 starts selected");
+        // Inside row 0's selection lift, left of its text.
+        let row0_highlighted = fb.pixel(Point::new(12, 40));
+        assert_ne!(row0_highlighted, theme::BACKGROUND, "row 0 starts selected");
 
         nav.dispatch(NavIntent::Down);
         nav.render(&test_ctx(), &mut fb).unwrap();
-        let row0_after_move = fb.pixel(Point::new(20, 18));
-        assert_ne!(
-            row0_after_move, palette::SURFACE_ELEVATED,
+        let row0_after_move = fb.pixel(Point::new(12, 40));
+        assert_eq!(
+            row0_after_move, theme::BACKGROUND,
             "row 0's stale highlight from the first render must not survive into the second"
         );
     }
@@ -561,10 +599,10 @@ mod tests {
         let mut nav = Navigator::new(list_screen("List", 3));
         nav.render(&test_ctx(), &mut fb).unwrap();
         assert_eq!(fb.size(), Size::new(240, 240));
-        // Sanity: the title bar's surface fill was drawn somewhere, i.e.
-        // rendering actually did something (not just the background clear).
-        let any_title_bar_surface = fb.pixels().any(|p| p.1 == palette::SURFACE);
-        assert!(any_title_bar_surface);
+        // Sanity: the status line drew its title, i.e. rendering did
+        // something beyond the background clear.
+        let title = compute_chrome(fb.size()).title;
+        assert!(title.points().any(|p| fb.pixel(p) != theme::BACKGROUND));
     }
 
     // --- B liveness (pico-link-znb.5 / E2): a navigator fact, not a screen fact ---
@@ -580,13 +618,8 @@ mod tests {
         )
     }
 
-    fn any_pixel_of_color_in_rect(
-        fb: &FrameBuffer565,
-        rect: embedded_graphics::primitives::Rectangle,
-        color: embedded_graphics::pixelcolor::Rgb565,
-    ) -> bool {
-        (rect.top_left.y..rect.top_left.y + rect.size.height as i32)
-            .any(|y| (rect.top_left.x..rect.top_left.x + rect.size.width as i32).any(|x| fb.pixel(Point::new(x, y)) == color))
+    fn ink_count(fb: &FrameBuffer565, rect: embedded_graphics::primitives::Rectangle) -> usize {
+        rect.points().filter(|&p| fb.pixel(p) != theme::BACKGROUND).count()
     }
 
     #[test]
@@ -594,26 +627,34 @@ mod tests {
         let mut nav = Navigator::new(list_screen("root", 3));
         let mut fb = FrameBuffer565::new(240, 240);
         nav.render(&test_ctx(), &mut fb).unwrap();
-        let chrome = compute_chrome(fb.size());
-        let b_rect = b_slot_rect(&chrome);
+        let b_rect = b_slot_rect(&compute_chrome(fb.size()));
         assert!(
-            any_pixel_of_color_in_rect(&fb, b_rect, palette::DIVIDER),
-            "at depth 1 (root, un-poppable) B must render dim"
-        );
-        assert!(
-            !any_pixel_of_color_in_rect(&fb, b_rect, palette::TEXT_SECONDARY),
-            "at depth 1 B must not render live -- there is nothing behind the root to pop back to"
+            ink_count(&fb, b_rect) <= 16,
+            "at depth 1 B is a dot: there is nothing behind the root to pop back to"
         );
 
         nav.push(list_screen("detail", 1));
         let mut fb2 = FrameBuffer565::new(240, 240);
         nav.render(&test_ctx(), &mut fb2).unwrap();
-        let chrome2 = compute_chrome(fb2.size());
-        let b_rect2 = b_slot_rect(&chrome2);
-        assert!(
-            any_pixel_of_color_in_rect(&fb2, b_rect2, palette::TEXT_SECONDARY),
-            "after a push, depth > 1, B must render live"
-        );
+        assert!(ink_count(&fb2, b_rect) > 40, "after a push B must render live");
+    }
+
+    /// The crumb is the screen below's title, unless that screen is Home.
+    #[test]
+    fn the_crumb_appears_only_from_the_third_screen_down() {
+        let title_rows = |nav: &mut Navigator| {
+            let mut fb = FrameBuffer565::new(240, 240);
+            nav.render(&test_ctx(), &mut fb).unwrap();
+            compute_chrome(fb.size()).title.points().map(|p| fb.pixel(p)).collect::<alloc::vec::Vec<_>>()
+        };
+        let mut shallow = Navigator::new(list_screen("root", 1));
+        shallow.push(list_screen("Leaf", 1));
+        let mut deep = Navigator::new(list_screen("root", 1));
+        deep.push(list_screen("Mid", 1));
+        deep.push(list_screen("Leaf", 1));
+        let mut alone = Navigator::new(list_screen("Leaf", 1));
+        assert!(title_rows(&mut shallow) == title_rows(&mut alone), "Home is never a crumb");
+        assert_ne!(title_rows(&mut deep), title_rows(&mut alone));
     }
 
     // --- pico-link-7jol.4: ScreenId / id_at / truncate_to ---
