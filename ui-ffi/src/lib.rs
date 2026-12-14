@@ -2214,6 +2214,16 @@ pub const PL_HOME_SNAPSHOT_LEN: usize = 200;
 const HOME_SNAPSHOT_LEN_MATCHES_CORE: () =
     assert!(PL_HOME_SNAPSHOT_LEN == pico_link_core::app::HOME_SNAPSHOT_LEN);
 
+/// The largest `GET_RADIO` snapshot [`pl_ui_radio`] can write, in bytes --
+/// sizes C's publish buffer and is reported as `GET_INFO`'s `radio_max_len`.
+/// A checked literal for the same cbindgen reason as
+/// [`PL_HOME_SNAPSHOT_LEN`].
+pub const PL_RADIO_SNAPSHOT_MAX_LEN: usize = 540;
+
+#[allow(dead_code)]
+const RADIO_SNAPSHOT_MAX_LEN_MATCHES_CORE: () =
+    assert!(PL_RADIO_SNAPSHOT_MAX_LEN == pico_link_core::app::RADIO_SNAPSHOT_MAX_LEN);
+
 /// [`PlEvent`]'s payload when `tag == PlEventTag::PresetLoaded` (bead
 /// `pico-link-ryw.5`, design sec 2.2/3.2). Pushed either at boot (C's
 /// `count` x this event ahead of [`PlEventTag::PresetStoreLoaded`]) or as
