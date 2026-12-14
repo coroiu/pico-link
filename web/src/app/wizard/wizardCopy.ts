@@ -1,6 +1,5 @@
 // Wizard strings (UX doc sec 3-5). The selector returns finished strings; components stay dumb.
 import type { BoardId } from "../../update/binaryInfo";
-import type { ChipPackage } from "../../update/chip";
 import type { WizardActionId } from "./wizardTypes";
 
 export const vv = (s: string): string => (s === "" || s.startsWith("v") ? s : `v${s}`);
@@ -15,7 +14,7 @@ export const ACTION_LABEL: Record<WizardActionId, string> = {
   chooseRunning: "Running Pico Link",
   allowBootrom: "Allow access",
   confirmBoard: "Install anyway",
-  chipSwitch: "Install firmware for my board",
+  chipSwitch: "Switch to Pico 2 W firmware",
   chipKeep: "Keep current firmware",
   restartWithoutUpdating: "Restart board without updating",
   rpResume: "Resume",
@@ -65,33 +64,18 @@ export const START_REASON = {
   retry: "Retry",
 } as const;
 
-export const BOARD_NAME: Record<BoardId, string> = { pico_link_hw: "Pico Link board", pimoroni_plus2w: "Pimoroni Pico Plus 2 W", pico2_w: "Raspberry Pi Pico 2 W" };
+const MADE_FOR: Record<BoardId, string> = { pimoroni_plus2w: "the Pimoroni Pico Plus 2 W with a screen", pico_link_hw: "the Pico Link board", pico2_w: "the Raspberry Pi Pico 2 W" };
 
-/**
- * The wrong-firmware question (bead pico-link-g40i.15). Plain words only: the user needs to know which button to
- * press, not why the board and the firmware differ.
- */
+/** The one chip warning (bead pico-link-g40i.15): a Pico 2 W with firmware for a board with a screen. */
 export const CHIP = {
-  screen(s: { chip: ChipPackage; installed: BoardId | null; keep: BoardId | null; switchTo: BoardId[] }) {
-    const pico2 = s.chip === "rp2350a";
-    // `keep` is what was about to be written; it differs from `installed` on a blank board.
-    const chosen = s.keep !== null && s.keep !== s.installed;
-    const body = [chosen ? "The firmware you chose is made for a different board." : "It has firmware made for a different board."];
-    if (pico2) {
-      body.push("Do you have a screen attached?");
-      if (s.keep === null) body.push("If you do, press Cancel.");
-      else if (s.switchTo.length === 0) body.push("If you don't, press Cancel and install the Pico 2 W firmware from a file.");
-    } else if (s.switchTo.length > 1) body.push("Which board do you have?");
-    else if (s.switchTo.length === 0) body.push("To change it, press Cancel and install the firmware for your board from a file.");
+  warning(s: { keep: BoardId; canSwitch: boolean; chose: boolean }) {
+    const what = `firmware made for ${MADE_FOR[s.keep]}`;
     return {
-      title: pico2 ? "This looks like a Raspberry Pi Pico 2 W" : "This isn't a Raspberry Pi Pico 2 W",
-      body: body.join(" "),
-      ...(s.switchTo.length > 0 ? { footnote: "You may need to pair your headphones again." } : {}),
-      switchLabel: pico2 ? "No screen: install Pico 2 W firmware" : "Install firmware for my board",
-      keepLabel: pico2 ? `I have a screen: ${chosen ? "install" : "keep"} it` : chosen ? "Install it anyway" : "Keep current firmware",
-      cancelLabel: "Cancel",
+      text: `${s.chose ? `You chose ${what}, for` : `You are running ${what}, on`} a Raspberry Pi Pico 2 W. That is not a supported setup.`,
+      hint: s.canSwitch ? "The Pico 2 W firmware has no screen support." : "To switch, restart without updating and install the Pico 2 W file. It has no screen support.",
     };
   },
+  keepLabel: (chose: boolean) => (chose ? "Install it anyway" : "Keep current firmware"),
 };
 
 export const PHASE = {
@@ -101,11 +85,8 @@ export const PHASE = {
   g1: { text: "Restarting the board into update mode. A few seconds.", hint: "The board's screen is off or frozen during this step. That is normal." },
   g1Headless: { text: "Restarting the board into update mode. A few seconds.", hint: "The board's light stops during this step. That is normal." },
   needContinue: { text: "The board is in update mode, but Chrome needs your OK to talk to it. In the list, pick RP2350 Boot.", hint: undefined },
-  needConfirm: {
-    board: "We couldn't tell which board this is. Which one do you have?",
-    file: "Your file doesn't say which board it is for. Which one do you have?",
-    hint: { rp2350a: "It looks like a Raspberry Pi Pico 2 W.", rp2350b: "It isn't a Raspberry Pi Pico 2 W." },
-  },
+  needConfirm: { text: "The installed firmware could not be identified. Choose your board.", hint: undefined },
+  looksLikePico2: "It looks like a Raspberry Pi Pico 2 W.",
   rp: { preparing: "Checking the board...", erasing: "Erasing the old firmware...", writing: "Writing the new firmware...", verifying: "Checking what was written...", finalizing: "Activating...", rebooting: "Restarting..." },
   rpDone: "Main firmware installed. Activating...",
   restartNoChange: "Restarting without changes",

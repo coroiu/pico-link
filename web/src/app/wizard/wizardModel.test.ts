@@ -92,19 +92,13 @@ describe("dispatch table: every action id calls exactly its one controller metho
     expect(r.args[2]).toEqual([{ connected: false, espSupported: false, board: "unknown", runningWithoutSession: true }]);
   });
 
-  it("chipSwitch / chipKeep pass the board the warning offers, and nothing else", async () => {
+  it("chipSwitch installs the Pico 2 W build, chipKeep what was about to be written", async () => {
     const r = rig();
-    r.rp.set({ kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" });
+    r.rp.set({ kind: "needChip", keep: "pimoroni_plus2w", canSwitch: true, chose: false });
     await r.m.dispatch("chipSwitch");
     await r.m.dispatch("chipKeep");
-    await r.m.dispatch("chipSwitch", "pico_link_hw");
-    // With one candidate a left-over radio pick is ignored.
-    expect(r.calls).toEqual(["rp.chooseChip", "rp.chooseChip", "rp.chooseChip"]);
-    expect(r.args).toEqual([["pico2_w"], ["pimoroni_plus2w"], ["pico2_w"]]);
-    r.calls.length = 0;
-    r.rp.set({ kind: "needChip", chip: "rp2350b", installed: "pico2_w", switchTo: ["pimoroni_plus2w", "pico_link_hw"], keep: "pico2_w" });
-    await r.m.dispatch("chipSwitch");
-    expect(r.calls).toEqual([]);
+    expect(r.calls).toEqual(["rp.chooseChip", "rp.chooseChip"]);
+    expect(r.args).toEqual([["pico2_w"], ["pimoroni_plus2w"]]);
   });
 
   it("confirmBoard without a board calls nothing", async () => {

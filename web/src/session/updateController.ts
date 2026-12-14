@@ -8,7 +8,7 @@ import { FlashGuard, GuardError } from "../update/guard";
 import { PicobootClient } from "../update/picoboot";
 import type { PicobootLink } from "../update/picoboot";
 import type { BoardId } from "../update/binaryInfo";
-import { fitsChip } from "../update/chip";
+import { maySwitch } from "../update/chip";
 import type { ChipPackage } from "../update/chip";
 import { BOARD_LABELS, fetchHostedImage, fetchManifest, ImageFetchError } from "../update/sources";
 import type { FirmwareManifest, HostedImage } from "../update/sources";
@@ -55,10 +55,10 @@ export type UpdateState =
    */
   | { kind: "needConfirm"; why: "board" | "file"; boards: BoardId[]; chip?: ChipPackage }
   /**
-   * The chip does not match the firmware about to be written (or the installed one). The user picks a `switchTo`
-   * board (firmware that fits the chip), `keep` (write the other one anyway), or restarts without updating.
+   * A Pico 2 W is about to get `keep`, firmware for another board. `canSwitch`: the Pico 2 W image is at hand.
+   * `chose`: the user brought that firmware (file or board pick), it is not what the board already runs.
    */
-  | { kind: "needChip"; chip: ChipPackage; installed: BoardId | null; switchTo: BoardId[]; keep: BoardId | null }
+  | { kind: "needChip"; keep: BoardId; canSwitch: boolean; chose: boolean }
   /** `board` is set once the board has been identified or chosen. */
   | { kind: "updating"; progress: UpdateProgress; board?: BoardId }
   | { kind: "done"; board: BoardId }
@@ -365,15 +365,11 @@ export class UpdateController {
   }
 
   private chipPrompt(held: Held, e: ChipMismatchError): UpdateState {
-    // Only offer what can really be written: the release's images, or the board the chosen file is for (the one it
-    // names, else the one the user said).
-    const have = held.source === "latest" ? (Object.keys(held.images) as BoardId[]) : [e.board];
     return {
       kind: "needChip",
-      chip: e.chip,
-      installed: e.installed,
-      switchTo: have.filter((b) => fitsChip(b, e.chip)),
-      keep: fitsChip(e.board, e.chip) ? null : e.board,
+      keep: e.board,
+      canSwitch: held.source === "latest" && held.images.pico2_w !== undefined,
+      chose: held.source === "file" || e.installed !== e.board,
     };
   }
 
@@ -381,9 +377,9 @@ export class UpdateController {
     // A file that names no board needs the user's word even on an identified
     // one; `applyPicked` then refuses an answer that contradicts the board.
     let board = held.source === "file" && !held.imageBoard ? this.chosen : (installed ?? this.chosen);
-    // A file that fits the chip when the installed firmware does not is the way out of that setup.
+    // Where one build may replace another, the file's own board wins over the one on (or said to be) the board.
     const file = held.source === "file" ? held.imageBoard : null;
-    if (chip && installed && file && !fitsChip(installed, chip) && fitsChip(file, chip)) board = file;
+    if (file && board && maySwitch(board, file, chip)) board = file;
     if (this.chipChoice) board = this.chipChoice;
     if (!board) throw new UpdateError("The board could not be identified.", "confirm", false);
     const image = held.source === "file" ? held.image : held.images[board];

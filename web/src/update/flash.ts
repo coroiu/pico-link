@@ -6,7 +6,7 @@
 // never reboots on any mismatch.
 import { FLASH_BASE, FLASH_SECTOR } from "./guard";
 import { boardFromName, readBoardName } from "./binaryInfo";
-import { chipFromNumGpios, fitsChip } from "./chip";
+import { chipFromNumGpios, maySwitch, unsupportedOn } from "./chip";
 import type { ChipPackage } from "./chip";
 import type { BoardId } from "./binaryInfo";
 import { OTP_ROW_NUM_GPIOS } from "./picoboot";
@@ -33,15 +33,13 @@ export class UpdateError extends Error {
   }
 }
 
-/** The image and the chip do not go together: nothing was written, and the user decides (see `ApplyOptions.chipChoice`). */
+/** An unsupported setup: nothing was written, and the user decides (see `ApplyOptions.chipChoice`). */
 export class ChipMismatchError extends UpdateError {
-  readonly chip: ChipPackage;
   /** What was about to be written. */
   readonly board: BoardId;
   readonly installed: BoardId | null;
-  constructor(chip: ChipPackage, board: BoardId, installed: BoardId | null) {
-    super("The firmware does not match the chip on this board.", "chip", false);
-    this.chip = chip;
+  constructor(board: BoardId, installed: BoardId | null) {
+    super("This firmware is not made for the chip on this board.", "chip", false);
     this.board = board;
     this.installed = installed;
   }
@@ -113,10 +111,7 @@ const PROGRESS_STEP = 64 * 1024;
 export interface ApplyOptions {
   /** The user confirmed installing onto a board whose current firmware could not be identified. */
   confirmUnknownInstalled?: boolean;
-  /**
-   * The board the user picked after being told it does not match the chip (to keep it anyway, or to switch to the
-   * one that does). It never lifts any other check.
-   */
+  /** The board the user said to go on with after being warned about the chip. It never lifts any other check. */
   chipChoice?: BoardId;
 }
 
@@ -154,20 +149,15 @@ export async function applyPicked(
   const data = prepareImage(image);
   await assertImageMatchesSelection(image, board);
   const total = data.length;
-  const targetFits = chip === null || fitsChip(board, chip);
-  // The one way past "different board": the installed firmware is the one that is wrong for this chip, the new
-  // one fits it, and the user chose it.
-  const correcting = chip !== null && installed.board !== null && !fitsChip(installed.board, chip) && targetFits;
-  const switching = installed.board !== null && installed.board !== board;
-  if (switching && !correcting) {
+  if (installed.board !== null && installed.board !== board && !maySwitch(installed.board, board, chip)) {
     throw new UpdateError(`This image is for a different board than the one connected (${installed.name ?? "unknown"}).`, "board", false);
   }
   if (installed.board === null && !options.confirmUnknownInstalled) {
     throw new UpdateError("The board's current firmware could not be identified (blank or older firmware), so the board type cannot be checked.", "confirm", false);
   }
 
-  if (chip !== null && (switching || !targetFits) && options.chipChoice !== board) {
-    throw new ChipMismatchError(chip, board, installed.board);
+  if (chip !== null && unsupportedOn(board, chip) && options.chipChoice !== board) {
+    throw new ChipMismatchError(board, installed.board);
   }
 
   // Erase: sector 0 first, then the remainder.

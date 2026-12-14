@@ -91,8 +91,8 @@ const CASES: Case[] = [
   { name: "G1 restarting into update mode", entry: "run", input: { pkg: fw(), rp: { kind: "restarting" } }, expect: { screen: "run", rows: "+>..", gap: "G1", board: "accent", progress: "indet", primary: null, busy: true } },
   { name: "G1 fallback needContinue", entry: "run", input: { pkg: fw(), rp: { kind: "needContinue" } }, expect: { screen: "run", rows: "+?..", gap: "G1", board: "accent", progress: null, primary: "allowBootrom", actions: ["allowBootrom", "restartWithoutUpdating"], busy: true } },
   { name: "needConfirm board", entry: "run", input: { pkg: fw(), rp: { kind: "needConfirm", why: "board", boards: ["pico_link_hw", "pimoroni_plus2w"] } }, expect: { screen: "run", rows: "+?..", primary: "confirmBoard", actions: ["confirmBoard", "restartWithoutUpdating"], board: "accent" } },
-  { name: "needChip, one right image", entry: "run", input: { pkg: fw(), ctx: PIM, rp: { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" } }, expect: { screen: "chip", rows: "", primary: "chipSwitch", actions: ["chipSwitch", "chipKeep", "restartWithoutUpdating"], busy: true } },
-  { name: "needChip, nothing to switch to", entry: "run", input: { rp: { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: [], keep: "pimoroni_plus2w" }, ctx: NO_SESSION, intent: { file: true } }, expect: { screen: "chip", rows: "", primary: "restartWithoutUpdating", actions: ["restartWithoutUpdating", "chipKeep"] } },
+  { name: "needChip", entry: "run", input: { pkg: fw(), ctx: PIM, rp: { kind: "needChip", keep: "pimoroni_plus2w", canSwitch: true, chose: false } }, expect: { screen: "run", rows: "+?.", primary: "chipSwitch", actions: ["chipSwitch", "chipKeep", "restartWithoutUpdating"], board: "accent", hint: true } },
+  { name: "needChip, nothing to switch to", entry: "run", input: { rp: { kind: "needChip", keep: "pimoroni_plus2w", canSwitch: false, chose: true }, ctx: NO_SESSION, intent: { file: true } }, expect: { screen: "run", rows: "?.", primary: "restartWithoutUpdating", actions: ["restartWithoutUpdating", "chipKeep"] } },
   { name: "G2 updating: erasing", entry: "run", input: { pkg: fw(), rp: prog("erasing") }, expect: { screen: "run", rows: "+>..", gap: "G2", progress: "det", actions: [], busy: true, writing: true, closable: false, board: "accent" } },
   { name: "G2 updating: writing", entry: "run", input: { pkg: fw(), rp: prog("writing") }, expect: { screen: "run", gap: "G2", progress: "det", writing: true } },
   { name: "G2 updating: verifying", entry: "run", input: { pkg: fw(), rp: prog("verifying") }, expect: { screen: "run", gap: "G2", progress: "det", writing: true } },
@@ -322,38 +322,27 @@ describe("action dispatch typing", () => {
   });
 });
 
-// Bead pico-link-g40i.15: the wrong-firmware screen is plain words and three buttons.
-describe("wrong-firmware screen", () => {
-  const view = (rp: Extract<UpdateState, { kind: "needChip" }>) => wizardView({ ...BASE, ctx: PIM, pkg: fw(), rp });
-  const A: Extract<UpdateState, { kind: "needChip" }> = { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" };
-  const B: Extract<UpdateState, { kind: "needChip" }> = { kind: "needChip", chip: "rp2350b", installed: "pico2_w", switchTo: ["pimoroni_plus2w", "pico_link_hw"], keep: "pico2_w" };
+// Bead pico-link-g40i.15: the warning sits in the normal update screen.
+describe("wrong-firmware warning", () => {
+  const view = (keep: "pimoroni_plus2w" | "pico_link_hw", chose: boolean) => wizardView({ ...BASE, ctx: PIM, pkg: fw(), rp: { kind: "needChip", keep, canSwitch: true, chose } });
 
-  it("Pico 2 W", () => {
-    const v = view(A);
-    expect(v.screen).toEqual({ kind: "chip", title: "This looks like a Raspberry Pi Pico 2 W", body: "It has firmware made for a different board. Do you have a screen attached?", footnote: "You may need to pair your headphones again." });
-    expect(v.actions.map((a) => a.label)).toEqual(["No screen: install Pico 2 W firmware", "I have a screen: keep it", "Cancel"]);
-    expect([v.boardLine, v.phase, v.rows.length]).toEqual([null, null, 0]);
+  it("running the screen build", () => {
+    const v = view("pimoroni_plus2w", false);
+    expect(v.phase).toEqual({ tone: "warn", text: "You are running firmware made for the Pimoroni Pico Plus 2 W with a screen, on a Raspberry Pi Pico 2 W. That is not a supported setup.", hint: "The Pico 2 W firmware has no screen support." });
+    expect(v.actions.map((a) => a.label)).toEqual(["Switch to Pico 2 W firmware", "Keep current firmware", "Restart board without updating"]);
+    expect(v.boardLine).not.toBeNull();
   });
 
-  it("not a Pico 2 W", () => {
-    const v = view(B);
-    expect(v.screen).toMatchObject({ title: "This isn't a Raspberry Pi Pico 2 W", body: "It has firmware made for a different board. Which board do you have?" });
-    expect(v.actions.map((a) => a.label)).toEqual(["Install firmware for my board", "Keep current firmware", "Cancel"]);
-    expect(v.confirm).toEqual({ why: "chip", boards: B.switchTo });
-  });
-
-  it("never names a chip or says unsupported, in any variant", () => {
-    for (const base of [A, B]) {
-      for (const over of [{}, { keep: null }, { switchTo: [] }, { installed: null }]) {
-        const v = view({ ...base, ...over });
-        expect(JSON.stringify([v.screen, v.actions.map((a) => a.label)])).not.toMatch(/RP2350|chip[^SK"]|unsupported|not a supported/i);
-      }
-    }
+  it("chosen firmware", () => {
+    const v = view("pico_link_hw", true);
+    expect(v.phase?.text).toBe("You chose firmware made for the Pico Link board, for a Raspberry Pi Pico 2 W. That is not a supported setup.");
+    expect(v.actions[1].label).toBe("Install it anyway");
   });
 
   it("Cancel in a .uf2 run never reads as an install", () => {
     const v = wizardView({ ...BASE, ctx: NO_SESSION, intent: { ...INTENT, file: true }, rp: { kind: "idle", rebooting: true, notice: "The board was restarted without changes." } });
     expect(v.screen).toEqual({ kind: "run", title: "Nothing was changed", gap: null });
-    expect(JSON.stringify(v)).not.toMatch(/install/i);
+    expect(v.rows.map((r) => [r.status, r.note])).toEqual([["skipped", "Not installed"], ["active", undefined]]);
+    expect(v.phase?.text).toBe("Restarting without changes");
   });
 });

@@ -52,8 +52,6 @@ export type WizardScreen =
   | { kind: "run"; title: string; gap: GapId | null }
   | { kind: "result"; result: ResultKind; title: string; lines: string[]; tone: "ok" | "warn" }
   | { kind: "fileReady"; name?: string; kb?: number; error?: string }  // a .uf2 was chosen (or refused), waiting for the start click
-  /** The firmware does not suit this board: a plain question and its buttons, nothing else on the page. */
-  | { kind: "chip"; title: string; body: string; footnote?: string }
   | { kind: "unsupported" };
 
 export interface BoardLine { text: string; tone: "ink" | "accent" | "muted" | "warn" }
@@ -76,17 +74,17 @@ export interface WizardView {
   /** null on the unsupported screen: no board is meaningful there. */
   boardLine: BoardLine | null;
   rows: WizardRow[];
-  phase: { text: string; hint?: string } | null;
+  phase: { text: string; hint?: string; tone?: "warn" } | null;
   progress: WizardProgress;
   failure: { message: string; boardState: string } | null;
-  confirm: { why: "board" | "file" | "chip"; boards: BoardId[] } | null;
+  confirm: { why: "board" | "file"; boards: BoardId[] } | null;
   actions: WizardAction[];
   busy: boolean;
   writing: boolean;
   closable: boolean;
 }
 
-/** `confirmBoard` and `chipSwitch` take an argument: the board the user picked. */
+/** `confirmBoard` is the only action that takes an argument: the board the user picked. */
 export type WizardActionArg = BoardId;
 
 /**

@@ -299,12 +299,12 @@ describe("UpdateController, chip package", () => {
   }
   const touched = (fake: FakePicoboot) => fake.ops.some((o) => o.op === "erase" || o.op === "write");
   const written = (fake: FakePicoboot) => fake.ops.filter((o) => o.op === "write").reduce((n, o) => n + o.len, 0);
-  const PICO2_ON_PIM = { kind: "needChip", chip: "rp2350a", installed: "pimoroni_plus2w", switchTo: ["pico2_w"], keep: "pimoroni_plus2w" };
+  const PICO2_ON_PIM = { kind: "needChip", keep: "pimoroni_plus2w", canSwitch: true, chose: false };
 
   it.each([
-    ["pico2_w", 3 * 4096],
-    ["pimoroni_plus2w", 4096],
-  ] as const)("a Pico 2 W running the Pimoroni build is warned before any write, then writes what was picked (%s)", async (pick, bytes) => {
+    ["switch", "pico2_w", 3 * 4096],
+    ["keep", "pimoroni_plus2w", 4096],
+  ] as const)("a Pico 2 W running the Pimoroni build is warned before any write (%s)", async (_n, pick, bytes) => {
     const { c, fake } = await on(PIMORONI, 30);
     await c.start(true);
     expect(c.state.getSnapshot()).toEqual(PICO2_ON_PIM);
@@ -314,13 +314,37 @@ describe("UpdateController, chip package", () => {
     expect(written(fake)).toBe(bytes);
   });
 
-  it("an RP2350B running the Pico 2 W build is offered both RP2350B images", async () => {
-    const { c, fake } = await on("pico2_w", 48);
+  it.each([
+    ["pico2_w", 3 * 4096],
+    ["pimoroni_plus2w", 4096],
+  ] as const)("an RP2350B running %s updates to the same build without a word", async (board, bytes) => {
+    const { c, fake } = await on(board === "pico2_w" ? "pico2_w" : PIMORONI, 48);
     await c.start(true);
-    expect(c.state.getSnapshot()).toEqual({ kind: "needChip", chip: "rp2350b", installed: "pico2_w", switchTo: ["pimoroni_plus2w", "pico_link_hw"], keep: "pico2_w" });
-    await c.chooseChip("pico_link_hw");
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico_link_hw" });
-    expect(written(fake)).toBe(2 * 4096);
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board });
+    expect(written(fake)).toBe(bytes);
+  });
+
+  it.each([
+    [PIMORONI, "pico2_w", 48],
+    ["pico2_w", PIMORONI, 48],
+    [PIMORONI, "pico2_w", 30],
+    ["pico_link_hw", "pico2_w", 30],
+  ] as const)("a file replaces %s with %s (NUM_GPIOS %i) with no refusal and no warning", async (installed, file, gpios) => {
+    const { c, fake } = await on(installed, gpios);
+    c.loadFile("x.uf2", patternUf2(4096, false, file));
+    await c.start();
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: file === "pico2_w" ? "pico2_w" : "pimoroni_plus2w" });
+    expect(written(fake)).toBe(4096);
+  });
+
+  it.each([PIMORONI, "pico2_w"])("a Pimoroni file on a Pico 2 W running %s is warned and can only be installed anyway", async (installed) => {
+    const { c, fake } = await on(installed, 30);
+    c.loadFile("pim.uf2", patternUf2(4096, false, PIMORONI));
+    await c.start();
+    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, canSwitch: false, chose: true });
+    expect(touched(fake)).toBe(false);
+    await c.chooseChip("pimoroni_plus2w");
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w" });
   });
 
   it("a blank board: the pick is checked against the chip too", async () => {
@@ -328,60 +352,47 @@ describe("UpdateController, chip package", () => {
     await c.start(true);
     expect(c.state.getSnapshot()).toMatchObject({ kind: "needConfirm", why: "board", chip: "rp2350a" });
     await c.confirmAndInstall("pimoroni_plus2w");
-    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, installed: null });
+    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, chose: true });
     expect(touched(fake)).toBe(false);
     await c.chooseChip("pico2_w");
     expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w" });
   });
 
-  it("a release without a Pico 2 W image offers only keeping", async () => {
+  it("a release without a Pico 2 W image offers no switch", async () => {
     const { pimoroni_plus2w, pico_link_hw } = release();
     const { c } = await on(PIMORONI, 30, { pimoroni_plus2w, pico_link_hw });
     await c.start(true);
-    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, switchTo: [] });
-  });
-
-  it("a Pico 2 W file on a Pico 2 W running the Pimoroni build is offered, not refused", async () => {
-    const { c, fake } = await on(PIMORONI, 30);
-    c.loadFile("p2.uf2", patternUf2(4096, false, "pico2_w"));
-    await c.start();
-    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, keep: null });
-    expect(touched(fake)).toBe(false);
-    await c.chooseChip("pico2_w");
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w" });
-  });
-
-  it("a Pimoroni file on a Pico 2 W offers only keeping it", async () => {
-    const { c } = await on(PIMORONI, 30);
-    c.loadFile("pim.uf2", patternUf2(4096, false, PIMORONI));
-    await c.start();
-    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, switchTo: [] });
-    await c.chooseChip("pimoroni_plus2w");
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w" });
+    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, canSwitch: false });
   });
 
   it.each([
-    ["the installed firmware fits the chip and the file does not", PIMORONI, 48, "pico2_w"],
-    ["neither fits each other but both fit an RP2350B", PIMORONI, 48, "pico_link_hw"],
-    ["a wrong-for-chip install and a file that is wrong too", "pico2_w", 48, "pico2_w_other"],
+    ["the Pico Link board never takes a Pico 2 W file", "pico_link_hw", 48, "pico2_w"],
+    ["the Pico Link board never takes a Pimoroni file", "pico_link_hw", 48, PIMORONI],
+    ["a Pimoroni never takes a Pico Link file", PIMORONI, 48, "pico_link_hw"],
+    ["a Pico 2 W never takes a Pico Link file", "pico2_w", 30, "pico_link_hw"],
     ["the chip is unreadable", PIMORONI, null, "pico2_w"],
     ["the OTP row holds neither 30 nor 48", PIMORONI, 0, "pico2_w"],
-  ] as const)("the board guard is not weakened: %s", async (_n, installed, gpios, file) => {
-    const { c, fake } = await on(installed === "pico2_w" ? "pico_link_hw" : installed, gpios);
-    c.loadFile("x.uf2", patternUf2(4096, false, file === "pico2_w_other" ? "pimoroni_pico_plus2_w_rp2350_x" : file));
+  ] as const)("the board guard: %s", async (_n, installed, gpios, file) => {
+    const { c, fake } = await on(installed, gpios);
+    c.loadFile("x.uf2", patternUf2(4096, false, file));
     await c.start();
-    const s = c.state.getSnapshot();
-    if (s.kind === "needConfirm") await c.confirmAndInstall("pimoroni_plus2w");
     expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board" });
     expect(touched(fake)).toBe(false);
   });
 
-  it("a chip choice never lets another board's image through", async () => {
+  it("a chip pick never lets another board's image through", async () => {
     const { c, fake } = await on(PIMORONI, 48);
     c.loadFile("x.uf2", patternUf2(4096, false, "pico_link_hw"));
     await c.chooseChip("pico_link_hw");
     expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board" });
     expect(touched(fake)).toBe(false);
+  });
+  it.each([null, 0])("an unreadable chip (%s) behaves as before", async (gpios) => {
+    const { c, fake } = await on(PIMORONI, gpios);
+    await c.start(true);
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w" });
+    // The refused read stalls the endpoints: the interface is reset again before the next command.
+    expect(fake.ops.filter((o) => o.op === "reset")).toHaveLength(gpios === null ? 2 : 1);
   });
 
   it("a later board pick overrides an earlier chip pick", async () => {
@@ -410,23 +421,12 @@ describe("UpdateController, chip package", () => {
     expect(written(blank)).toBe(4096);
   });
 
-  it("a file naming no board, said to be for the Pico 2 W, can be installed over the Pimoroni build", async () => {
-    const { c, fake } = await on(PIMORONI, 30);
+  it("a file naming no board, said to be for the Pico 2 W, installs over the Pimoroni build", async () => {
+    const { c } = await on(PIMORONI, 30);
     c.loadFile("x.uf2", patternUf2(4096));
     await c.start();
     await c.confirmAndInstall("pico2_w");
-    expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, keep: null });
-    expect(touched(fake)).toBe(false);
-    await c.chooseChip("pico2_w");
     expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w" });
-  });
-
-  it.each([null, 0])("an unreadable chip (%s) behaves as before", async (gpios) => {
-    const { c, fake } = await on(PIMORONI, gpios);
-    await c.start(true);
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w" });
-    // The refused read stalls the endpoints: the interface is reset again before the next command.
-    expect(fake.ops.filter((o) => o.op === "reset")).toHaveLength(gpios === null ? 2 : 1);
   });
 
   it("an interrupted switch resumes with the same pick, without asking again", async () => {
