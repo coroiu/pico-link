@@ -141,7 +141,8 @@ an LCD fitted is not a supported combination. Firmware file:
 
 1. Hold **BOOTSEL**, plug the board in, and install the firmware from the web
    companion (or copy the `.uf2` onto the `RP2350` drive).
-2. Open the web companion, connect to the dongle and go to **Devices**.
+2. Open the web companion and connect to the dongle; with no headphones saved
+   it goes straight into pairing.
 3. Put the headphones in pairing mode, search, and pair them. They reconnect on
    their own after that, with no page open.
 
@@ -160,7 +161,7 @@ The onboard LED is the only status on the board:
 
 The **BOOTSEL** button also works as a control button while the dongle runs:
 press, double press and hold each do what you pick on the web companion's
-Settings tab.
+Dongle page.
 
 With a Sony WH-1000XM4, LDAC needs **Priority on sound quality** selected in
 Sony's app. Album art, the screensaver and the other screen features do not
@@ -207,23 +208,28 @@ bootloader, either:
 
 [picolink.coroiu.com](https://picolink.coroiu.com/) runs in a Chromium browser
 on a computer (Chrome, Edge) and talks to the device over WebUSB. A dongle with a
-screen does not need it; pairing, switching, codec choice and effects all work
+screen does not need it; pairing, switching, codec choice and sound profiles all work
 from its own screen. The Pico 2 W has no screen and is set up from this page.
 
-- **Headphones**: search, pair, connect, forget and pick the LDAC quality.
-- **Live view** of the link: codec, bitrate and output meter.
-- **Effects editor**: drag the EQ curve, hear the change on the connected
+- **Home**: codec, bitrate and output meter, plus the things you change while
+  listening: LDAC quality, sound profile, headset microphone and which
+  headphones are connected.
+- **Headphones**: search, pair, connect and forget; per pair, pick the codec,
+  LDAC quality and sound profile.
+- **Sound**: sound profiles. Drag the EQ curve, hear the change on the connected
   headphones, then save it to the dongle. Drop an AutoEQ or Equalizer APO `.txt`
   onto the page to import it.
-- **Backup and restore** of effects, headphone settings and device settings.
-  Bluetooth pairings are not included, so restored headphones need pairing
-  again.
-- **Firmware install and update**, including the ESP32 controller on the custom
-  board.
+- **Dongle**: firmware install and update (including the ESP32 controller on the
+  custom board), audio buffer and lowest Adaptive quality, the button and light
+  on a board without a screen, and backup and restore of sound profiles,
+  headphone settings and device settings. Bluetooth pairings are not included,
+  so restored headphones need pairing again.
 
-![Web companion Home: LDAC adaptive bitrate, effect, microphone switch and stereo output meter](docs/images/web_home.jpg)
+Screen settings (brightness, screensaver, views) are set on the device, not here.
 
-![Web companion effects editor: EQ curve, band table, crossfeed, preamp and mic boost](docs/images/web_effects.jpg)
+![Web companion Home for a Pico 2 W: LDAC adaptive bitrate, output meter, quality, sound profile, microphone, headphone switching and the board's button and light](docs/images/web_home.jpg)
+
+![Web companion Sound page: profile list, EQ curve, band table, preamp, crossfeed and mic boost](docs/images/web_sound.jpg)
 
 *Screenshots use the page's built-in simulated device.*
 

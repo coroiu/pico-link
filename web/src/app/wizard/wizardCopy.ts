@@ -3,7 +3,7 @@ import type { WizardActionId } from "./wizardTypes";
 
 export const vv = (s: string): string => (s === "" || s.startsWith("v") ? s : `v${s}`);
 
-export const KEPT = "Pairings, presets and settings were kept.";
+export const KEPT = "Pairings, sound profiles and settings were kept.";
 
 export const ROW_LABEL = { release: "Check the release", firmware: "Main firmware", controller: "Bluetooth chip", online: "Back online" } as const;
 

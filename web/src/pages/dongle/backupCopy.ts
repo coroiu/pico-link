@@ -48,14 +48,14 @@ export const COPY = {
   mergeSentence: "Nothing on this board is deleted. Sound profiles and headphones that are only on this board stay as they are. Where both have the same profile name or the same headphones, the backup's version is used.",
   audioSentence: "Audio may drop out for a moment while the board saves.",
   backupFirst: "Download a backup of this board first",
-  editorOpen: "The effect editor is open on the dongle. Close it there (press B) to continue.",
+  editorOpen: "A sound profile is being edited on the dongle. Close it there (press B) to continue.",
   cancel: "Cancel",
   replanNotice: "Something changed on the dongle while you were reviewing. Here's the updated list.",
   upToDate: "This board already matches the backup. Nothing to restore.",
   done: "Done",
   storeFullTitle: "This board doesn't have room for this backup.",
   storeFullEffectsHelp: "Delete sound profiles on the Sound page.",
-  storeFullDevicesHelp: "Forget headphones on the Headphones page, or on the dongle: Devices, select them, press X.",
+  storeFullDevicesHelp: "Forget headphones on the Headphones page, or on the dongle: Headphones, select them, press X.",
   storeFullDevicesHelpHeadless: "Forget headphones on the Headphones page.",
   checkAgain: "Check again",
   backingUp: "Saving a backup of this board first...",
@@ -67,7 +67,7 @@ export const COPY = {
   doneTitle: "Restore complete",
   partialTitle: "Restore partly finished",
   partialRepeat: "Restore the same file again to finish. It's safe to repeat: anything already restored is skipped, and nothing is duplicated or deleted.",
-  pairingHow: "On the dongle, open Devices, select the headphones and press A. Put them in pairing mode, then press A again. Their sound profile and settings come back as soon as they pair.",
+  pairingHow: "On the dongle, open Headphones, select the headphones and press A. Put them in pairing mode, then press A again. Their sound profile and settings come back as soon as they pair.",
   pairingHowHeadless: "Put the headphones in pairing mode, then pair them from the Headphones page. Their sound profile and settings come back as soon as they pair.",
   noneInBackup: "none in this backup",
   settingsSame: "already the same",
@@ -199,7 +199,7 @@ export function failureCopy(failure: BackupFailure, phase: FailurePhase, summary
     case "notReady":
       return retry(`The dongle is still starting up. Try again in a few seconds.${nothing}`);
     case "busy":
-      return retry(failure.reason === "editor" ? `The effect editor is open on the dongle. Close it there (press B), then try again.${nothing}` : `The dongle is busy pairing or connecting headphones. Wait for it to finish, then try again.${nothing}`);
+      return retry(failure.reason === "editor" ? `A sound profile is being edited on the dongle. Close it there (press B), then try again.${nothing}` : `The dongle is busy pairing or connecting headphones. Wait for it to finish, then try again.${nothing}`);
     case "noSession":
     case "conflict":
       if (lost) return { text: LOST_DURING, action: "restoreAgain", button: COPY.restoreAgain };

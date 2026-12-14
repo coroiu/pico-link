@@ -3,7 +3,6 @@
 //   busy      the interface cannot be claimed (another tab or app holds the dongle): ConnectScreens `busy`
 //   oldfw     GET_INFO reports a telemetry protocol this page does not speak: ConnectScreens `oldfw`
 //   unplugged Home is shown, then the board drops after a moment: Home dimmed under `UnpluggedOverlay`
-// The Screen and Codec cards are `?fakeBackup=cards` (see `backupScenarios.ts`).
 // CompanionApp reaches this file only through a dynamic import behind `import.meta.env.DEV`, so it is not in the shipped bundle.
 import { FakeTransport } from "../transport/fake";
 import type { FakeTransportOptions } from "../transport/fake";

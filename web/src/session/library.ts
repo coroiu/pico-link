@@ -26,14 +26,12 @@ import {
   encodePreviewEndRequest,
   encodePreviewRequest,
   encodeSaveEffectRequest,
-  encodeSetBrightnessRequest,
   encodeSetDeviceCodecRequest,
   encodeSetButtonMapRequest,
   encodeSetCushionPolicyRequest,
   encodeSetAbrFloorRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
-  HOST_OP_SET_BRIGHTNESS,
   HOST_OP_SET_DEVICE_CODEC,
   HOST_OP_SET_BUTTON_MAP,
   HOST_OP_SET_CUSHION_POLICY,
@@ -208,18 +206,6 @@ export class LibraryController {
   /** The blob this firmware accepts: older firmware never sees v3. A board without a mic still keeps the stored boost. */
   private encodeForDevice(preset: Preset): Uint8Array {
     return encodePresetBlob(this.micBoostStorable() ? preset : { ...preset, micBoost: 0 });
-  }
-
-  /** `true` when the firmware implements the screen-brightness setting. */
-  brightnessAvailable(): boolean {
-    return this.opAvailable(HOST_OP_SET_BRIGHTNESS);
-  }
-
-  /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
-  async setBrightness(percent: number): Promise<OpOutcome> {
-    const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
-    if (outcome.kind === "done") await this.refreshLibrary();
-    return outcome;
   }
 
   /** `true` when the firmware lets the host set "Buffer"; the value is `snapshot.cushionPolicy`. */

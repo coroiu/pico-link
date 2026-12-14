@@ -193,6 +193,10 @@
   border-bottom: 1px solid var(--field-lift-hair);
   background: var(--field-ground-base);
 }
+/* Keyboard focus must not scroll in underneath the fixed tab bar. */
+html:has(.pl-tabs) {
+  scroll-padding-bottom: 84px;
+}
 .pl-tabs {
   position: fixed;
   inset-inline: 0;

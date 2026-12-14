@@ -65,7 +65,7 @@ describe("failureCopy", () => {
   const f = (failure: BackupFailure, phase: C.FailurePhase = "before") => C.failureCopy(failure, phase, null, null);
   it("appends 'Nothing was changed.' before apply, never during", () => {
     expect(f({ kind: "notReady" }).text).toBe("The dongle is still starting up. Try again in a few seconds. Nothing was changed.");
-    expect(f({ kind: "busy", reason: "editor" }).text).toContain("effect editor is open on the dongle. Close it there (press B), then try again. Nothing was changed.");
+    expect(f({ kind: "busy", reason: "editor" }).text).toContain("sound profile is being edited on the dongle. Close it there (press B), then try again. Nothing was changed.");
     expect(f({ kind: "busy", reason: "device" }).text).toContain("busy pairing or connecting headphones");
     expect(f({ kind: "rejected", error: OpError.Conflict }, "during").text).toBe("The dongle refused the restore (error Conflict).");
     expect(f({ kind: "rejected", error: OpError.Conflict }).text).toBe("The dongle refused the restore (error Conflict). Nothing was changed.");

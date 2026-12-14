@@ -23,7 +23,7 @@ describe("dev env knobs (pico-link-e5td.3)", () => {
     expect(parseEnvScenario("busy")).toBe("busy");
     expect(parseEnvScenario("nope")).toBeNull();
     expect(parseEnvScenario(null)).toBeNull();
-    expect(parseScenario("cards")).toBe("cards");
+    expect(parseScenario("idle")).toBe("idle");
   });
 
   it("fakeEnv=busy shows the busy Connect screen", async () => {
@@ -43,8 +43,8 @@ describe("dev env knobs (pico-link-e5td.3)", () => {
     expect(await screen.findByTestId("unplugged-overlay", {}, { timeout: UNPLUG_AFTER_MS + 3000 })).toBeInTheDocument();
   }, 10000);
 
-  it("fakeBackup=cards: the Dongle page has no codec or screen settings", async () => {
-    open("fakeBackup=cards");
+  it("fakeBackup=idle: the Dongle page has no codec or screen settings", async () => {
+    open("fakeBackup=idle");
     expect(await screen.findByTestId("backup-board-line", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByTestId("codec-card")).toBeNull();
     expect(screen.queryByTestId("screen-card")).toBeNull();

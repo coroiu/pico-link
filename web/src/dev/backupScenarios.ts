@@ -4,10 +4,10 @@
 // far the page should drive the flow by itself on load (a one-shot headless
 // load cannot click). Not part of the shipped bundle: CompanionApp reaches this
 // file only through a dynamic import behind `import.meta.env.DEV`.
-import { BACKUP_FAKE_OP_MASK, FakeBackupDevice } from "../transport/fakeBackup";
+import { FakeBackupDevice } from "../transport/fakeBackup";
 import type { FakeBackupOptions } from "../transport/fakeBackup";
 import { HOST_OP_RESTORE_STATUS, OpError, encodeRestoreAbortRequest } from "../proto/ops";
-import { HOST_OP_RESTORE_APPLY, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_DEVICE_CODEC } from "../proto/ops";
+import { HOST_OP_RESTORE_APPLY } from "../proto/ops";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { emptyLibrarySnapshot } from "../proto/library";
 import type { LibrarySnapshot, Preset } from "../proto/library";
@@ -16,7 +16,6 @@ import { BACKUP_GOLDEN_B64 } from "./backupGoldenImage";
 
 export const SCENARIOS = [
   "idle",
-  "cards",
   "button",
   "old",
   "review",
@@ -98,9 +97,7 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
     effects: [{ id: 1, persistedSeq: 1, preset: WARM }],
     devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Sony WH-1000XM5" }],
   };
-  // `cards`: the Screen and Codec cards, which show only when the board reports a brightness and per-device codec lists.
-  const cardsLib: LibrarySnapshot = { ...lib, brightness: 70, devices: lib.devices.map((d) => ({ ...d, codecPin: 0, codecs: 0b11110 })) };
-  const library = scenario === "emptyBoard" ? { ...lib, effects: [], devices: [] } : scenario === "cards" ? cardsLib : lib;
+  const library = scenario === "emptyBoard" ? { ...lib, effects: [], devices: [] } : lib;
   const migrate = planPayload({ settings: 3, create: 1, overwrite: 1, devNew: 2, devUpd: 0, needPair: 2, decisions: [1, 1] });
   const base: FakeBackupOptions = { image, planStatus: { payload: migrate }, latencyMs: 20, library, snapshot: () => makeSnapshot(scenario === "editor") };
   const extra: { failApplyOnce?: "conflict" | "noSession"; stallAfterStatusReads?: number } = {};
@@ -108,7 +105,6 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
   const slow = [Uint8Array.of(3, 1, 7, 0, 0, 0)];
   switch (scenario) {
     case "idle":
-    case "cards":
     case "button":
     case "old":
       auto = "none";
@@ -164,11 +160,6 @@ export function buildScenario(scenario: Scenario, makeSnapshot: (editorOpen: boo
   if (scenario === "old") base.withoutBackupOps = true;
   // `button`: the headless board with one configurable button.
   if (scenario === "button") base.hwButton = true;
-  // The two ops the cards need are not in the backup fake's default mask.
-  if (scenario === "cards") {
-    const opMask = BACKUP_FAKE_OP_MASK | (1 << HOST_OP_SET_BRIGHTNESS) | (1 << HOST_OP_SET_DEVICE_CODEC);
-    base.info = { infoVer: 2, importProto: 1, statusVer: 1, telemetryProto: 1, telemetryPageMask: 1, version: "fake-1.0", v2: { libProto: 1, opProto: 1, mailboxLen: 1024, opMask, libraryMaxLen: 1536 } };
-  }
   return {
     device: new ScenarioDevice(base, extra),
     library,

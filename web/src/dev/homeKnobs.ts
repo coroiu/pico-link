@@ -27,7 +27,10 @@ export function applyHomeKnobs(snapshot: HomeSnapshot, knobs: readonly HomeKnob[
     s.deviceName = "";
     s.voice = undefined;
   }
-  if (has("idle")) s.kbpsIsLive = false;
+  if (has("idle")) {
+    s.kbpsIsLive = false;
+    s.levelPresent = false;
+  }
   if (has("mute") || has("mutehp")) {
     s.volumeMuted = true;
     s.volumeSource = has("mutehp") ? "sink" : "host";
@@ -36,6 +39,7 @@ export function applyHomeKnobs(snapshot: HomeSnapshot, knobs: readonly HomeKnob[
   if (has("faults")) {
     // The page has been open a few seconds; shift the device clock so ages up to a minute are representable (uint32 on the wire).
     s.uptimeMs += 200_000;
+    s.receivedMs += 200_000;
     const at = (ago: number) => s.uptimeMs - ago;
     s.faults.buf_starved = { count: 3, firstSeenMs: at(9000), lastSeenMs: at(4000), value: { kind: "millis", value: 12 } };
     s.faults.air_congested = { count: 1, firstSeenMs: at(6000), lastSeenMs: at(6000), value: { kind: "ratio", value: 90 } };

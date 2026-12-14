@@ -44,7 +44,7 @@ the page hardware-optional:
   pacing) is `pico-link-jyhk.11`.
 
 `?dev` opens `src/dev/DevPage.tsx` (raw telemetry readout over `FakeTransport`). The app itself runs without
-hardware with `?fake=1`; see the knobs in `src/app/demo.ts`, `src/dev/` and `?tab=home|headphones|sound|dongle`.
+hardware with `?fake=1` (`&headless=1` for a Pico 2 W with its button); see the knobs in `src/app/demo.ts`, `src/dev/` and `?tab=home|headphones|sound|dongle`.
 
 ## Layout
 

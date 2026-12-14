@@ -183,8 +183,9 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           library: demoLibrary(radioDemo),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
-          // DEMO: `?headless=1` is a board without a screen (Pico 2 W).
+          // DEMO: `?headless=1` is a board without a screen and with one button (Pico 2 W).
           headless: new URLSearchParams(window.location.search).get("headless") === "1",
+          hwButton: new URLSearchParams(window.location.search).get("headless") === "1",
           onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
         });
       fakeDevice.setScanCandidates(DEMO_SCAN);

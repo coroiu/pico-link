@@ -141,7 +141,7 @@ describe("Restore: review", () => {
     await pickFile();
     await review();
     expect(screen.getByTestId("restore-confirm")).toBeDisabled();
-    expect(screen.getByTestId("restore-editor-open")).toHaveTextContent("The effect editor is open on the dongle. Close it there (press B) to continue.");
+    expect(screen.getByTestId("restore-editor-open")).toHaveTextContent("A sound profile is being edited on the dongle. Close it there (press B) to continue.");
   });
   it("falls back to counts when per-name tags disagree with the plan", async () => {
     await mount(fakeDevice({ library: libraryWith(["Other"], 1) }));
@@ -178,7 +178,7 @@ describe("Restore: store full", () => {
     const sf = await screen.findByTestId("restore-store-full");
     expect(sf).toHaveTextContent("This board doesn't have room for this backup.");
     expect(sf).toHaveTextContent("It holds up to 8 sound profiles and 8 headphones. To make room, delete 2 sound profiles and forget 1 pair of headphones, then try again.");
-    expect(sf).toHaveTextContent("Forget headphones on the Headphones page, or on the dongle: Devices, select them, press X.");
+    expect(sf).toHaveTextContent("Forget headphones on the Headphones page, or on the dongle: Headphones, select them, press X.");
     fireEvent.click(screen.getByTestId("restore-go-effects"));
     expect(onGoEffects).toHaveBeenCalled();
     expect(screen.getByTestId("restore-check-again")).toBeEnabled();

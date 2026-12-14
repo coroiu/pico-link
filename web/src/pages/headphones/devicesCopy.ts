@@ -29,7 +29,7 @@ export const DEVICES_COPY = {
   inUse: "Pico Link is pairing or connecting from its own buttons. This page waits until it is done.",
   forgetBody: "Its pairing and settings are removed. Sound profiles stay.",
   reconnects: "Pico Link reconnects to the most recent pair by itself when it is plugged in.",
-  unknownQuality: "The dongle doesn't report the saved choice to this page yet. Applies at once.",
+  unknownQuality: "This firmware doesn't report the saved choice. Applies at once.",
   appliesAtOnce: "Applies at once.",
   saved: "Saved on the dongle",
 } as const;

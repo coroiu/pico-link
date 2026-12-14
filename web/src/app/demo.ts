@@ -103,7 +103,7 @@ export function goldenLibrary(): LibrarySnapshot {
       },
       { id: 2, persistedSeq: 1, preset: { name: "Bright", crossfeed: "off", preamp: { kind: "auto" }, eqLocked: false, bands: [{ kind: "highShelf", freqHalfHz: 16000, gainCdb: 300, qMilli: 700 }] } },
     ],
-    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Studio Headphones", codecs: 0b1_1110 }],
+    devices: [{ addr: "02:00:00:00:00:FE", presetId: 1, connected: true, name: "Studio Headphones", codecs: 0b1_1110, ldacQuality: 4 }],
   };
 }
 

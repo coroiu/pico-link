@@ -19,7 +19,7 @@ export const SOFTWARE_COPY = {
   btnCheck: "Check Bluetooth chip",
   btnRepair: "Repair Bluetooth",
   btnCheckUpdates: "Check for updates",
-  hint: "Updates the main firmware and the Bluetooth chip, step by step. Pairings, presets and settings are kept.",
+  hint: "Updates the main firmware and the Bluetooth chip, step by step. Pairings, sound profiles and settings are kept.",
   advanced: "Advanced",
   fileTitle: "Install from a file (.uf2)",
   fileBody: "Installs a firmware file you chose on this board, in the update wizard. For a build that is not the latest release.",

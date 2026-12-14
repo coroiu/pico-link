@@ -81,7 +81,10 @@ export function HeadphoneRow({ device: d, effects, radio, library, text, attempt
   const pickQuality = (value: number) =>
     void save(async () => {
       const outcome = await radio.setDeviceQuality(d.addr, value);
-      if (outcome.kind === "done") setSessionPick(value);
+      if (outcome.kind === "done") {
+        setSessionPick(value);
+        await library.refreshLibrary();
+      }
       return outcome;
     });
   const pickCodec = (codecId: number) =>

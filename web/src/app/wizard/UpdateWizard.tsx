@@ -177,17 +177,17 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "plan":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{s.title}</h2>
+          <h1 id="wizard-title" className="field-title">{s.title}</h1>
           <p className="field-body">{s.body}</p>
           {s.note ? <p className="field-note" data-testid="wizard-note">{s.note}</p> : null}
         </>
       );
     case "run":
-      return <h2 id="wizard-title" className="field-title">{s.title}</h2>;
+      return <h1 id="wizard-title" className="field-title">{s.title}</h1>;
     case "result":
       return (
         <>
-          <h2 id="wizard-title" className={s.tone === "warn" ? "field-title field-title--warn" : "field-title"}>{s.title}</h2>
+          <h1 id="wizard-title" className={s.tone === "warn" ? "field-title field-title--warn" : "field-title"}>{s.title}</h1>
           <div className="field-result" data-testid="wizard-result-lines">
             {s.lines.map((l) => (
               <p key={l}>{l}</p>
@@ -198,7 +198,7 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "start":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{C.TITLE.start}</h2>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.start}</h1>
           <p className="field-body"><strong>{C.ACTION_LABEL.chooseBootsel}.</strong> {C.BODY.start.bootsel}</p>
           <p className="field-body"><strong>{C.ACTION_LABEL.chooseRunning}.</strong> {C.BODY.start.running}</p>
           {view.phase ? <p className="field-text" data-testid="wizard-start-reason">{view.phase.text}</p> : null}
@@ -207,21 +207,21 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "finish":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{C.TITLE.finish}</h2>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.finish}</h1>
           <p className="field-body">{C.BODY.finish}</p>
         </>
       );
     case "unfinished":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{C.TITLE.unfinished}</h2>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.unfinished}</h1>
           <p className="field-body">{C.BODY.unfinished[s.stage]}</p>
         </>
       );
     case "fileReady":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{C.TITLE.fileReady}</h2>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.fileReady}</h1>
           <p className="field-body" data-testid="wizard-file-line">
             {s.name !== undefined && s.kb !== undefined ? (view.actions.some((a) => a.id === "fileStart") ? C.FILE.readyConnected(s.name, s.kb) : C.FILE.ready(s.name, s.kb)) : C.FILE.choose}
           </p>
@@ -231,7 +231,7 @@ function ScreenHead({ view }: { view: WizardView }) {
     case "unsupported":
       return (
         <>
-          <h2 id="wizard-title" className="field-title">{C.TITLE.unsupported}</h2>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.unsupported}</h1>
           <p className="field-body">{C.BODY.unsupported}</p>
         </>
       );

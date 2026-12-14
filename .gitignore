@@ -51,8 +51,6 @@ headless_scene.png
 !/xfade-screenshots/
 /captures/
 /fixtures/**/*.png
-/web/screenshots/**/*.png
-/web/screenshots/**/*.jpg
 /tools/compose-bench/device/*.png
 /tools/compose-bench/device/captures/**/*.png
 /tools/compose-bench/device/captures/**/*.jpg
