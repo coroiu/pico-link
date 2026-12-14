@@ -11,7 +11,7 @@ import type { RestorePlanSummary } from "../../session/backup";
 import type { BackupSummary } from "../../proto/backup";
 
 // --- plurals ------------------------------------------------------------------
-export const effects = (n: number): string => (n === 1 ? "1 effect" : `${n} effects`);
+export const effects = (n: number): string => (n === 1 ? "1 sound profile" : `${n} sound profiles`);
 export const headphones = (n: number): string => (n === 1 ? "1 pair of headphones" : `${n} headphones`);
 export const changes = (n: number): string => (n === 1 ? "1 change" : `${n} changes`);
 export const items = (n: number): string => (n === 1 ? "1 item" : `${n} items`);
@@ -19,10 +19,7 @@ export const items = (n: number): string => (n === 1 ? "1 item" : `${n} items`);
 // --- static strings -------------------------------------------------------------
 export const COPY = {
   settingsTitle: "Dongle",
-  codecTitle: "Headphone codec",
-  codecHelp: "Automatic picks the best one both sides support. Changing the codec of connected headphones reconnects them.",
-  codecFailed: "The dongle did not accept the change. Try again.",
-  buttonTitle: "Button",
+  buttonTitle: "The button",
   buttonHelp: "Choose what the button on the dongle does.",
   buttonPress: "Press",
   buttonDouble: "Double press",
@@ -32,15 +29,15 @@ export const COPY = {
   sectionTitle: "Backup and restore",
   gateTitle: "Backup needs newer firmware",
   gateBody: "This dongle's firmware can't back up or restore yet. Update its firmware, then reload this page.",
-  loading: "Loading the dongle's effects and headphones...",
+  loading: "Loading the dongle's sound profiles and headphones...",
   backupTitle: "Back up this board",
-  backupIntro: "Saves your effects, your headphones' names and effect choices, and the dongle's settings (buffering, bitrate floor, Now Playing) to a file on this computer.",
+  backupIntro: "Saves your sound profiles, your headphones' names and profile choices, and the dongle's settings to a file on this computer.",
   backupNotIncluded: "Not included: Bluetooth pairings. Each pairing only works with the board that made it, so after restoring onto another board you pair each pair of headphones once.",
   backupPrivacy: "The file contains your headphones' names and Bluetooth addresses. No keys or passwords.",
   backupButton: "Download backup",
   backupPreparing: "Preparing backup...",
   restoreTitle: "Restore from a backup",
-  restoreIntro: "Adds the effects, headphones and settings from a backup file to this board. Nothing on this board is deleted.",
+  restoreIntro: "Adds the sound profiles, headphones and settings from a backup file to this board. Nothing on this board is deleted.",
   chooseFile: "Choose backup file...",
   chooseAnother: "Choose another file",
   dropHint: "or drop it here",
@@ -48,7 +45,7 @@ export const COPY = {
   staging: "Checking the backup against this board...",
   reviewTitle: "Restore from backup",
   whatChanges: "What changes on this board",
-  mergeSentence: "Nothing on this board is deleted. Effects and headphones that are only on this board stay as they are. Where both have the same effect name or the same headphones, the backup's version is used.",
+  mergeSentence: "Nothing on this board is deleted. Sound profiles and headphones that are only on this board stay as they are. Where both have the same profile name or the same headphones, the backup's version is used.",
   audioSentence: "Audio may drop out for a moment while the board saves.",
   backupFirst: "Download a backup of this board first",
   editorOpen: "The effect editor is open on the dongle. Close it there (press B) to continue.",
@@ -57,8 +54,9 @@ export const COPY = {
   upToDate: "This board already matches the backup. Nothing to restore.",
   done: "Done",
   storeFullTitle: "This board doesn't have room for this backup.",
-  storeFullEffectsHelp: "Delete effects in the Effects tab.",
-  storeFullDevicesHelp: "Forget headphones in the Devices tab, or on the dongle: Devices, select them, press X.",
+  storeFullEffectsHelp: "Delete sound profiles on the Sound page.",
+  storeFullDevicesHelp: "Forget headphones on the Headphones page, or on the dongle: Devices, select them, press X.",
+  storeFullDevicesHelpHeadless: "Forget headphones on the Headphones page.",
   checkAgain: "Check again",
   backingUp: "Saving a backup of this board first...",
   restoreWithoutBackup: "Restore without a backup",
@@ -69,8 +67,8 @@ export const COPY = {
   doneTitle: "Restore complete",
   partialTitle: "Restore partly finished",
   partialRepeat: "Restore the same file again to finish. It's safe to repeat: anything already restored is skipped, and nothing is duplicated or deleted.",
-  pairingHow: "On the dongle, open Devices, select the headphones and press A. Put them in pairing mode, then press A again. Their effect and settings come back as soon as they pair.",
-  pairingHowHeadless: "Open the Devices tab, put the headphones in pairing mode, search and pair them. Their effect and settings come back as soon as they pair.",
+  pairingHow: "On the dongle, open Devices, select the headphones and press A. Put them in pairing mode, then press A again. Their sound profile and settings come back as soon as they pair.",
+  pairingHowHeadless: "Put the headphones in pairing mode, then pair them from the Headphones page. Their sound profile and settings come back as soon as they pair.",
   noneInBackup: "none in this backup",
   settingsSame: "already the same",
   errorTitle: "Restore stopped",
@@ -106,7 +104,7 @@ export const progressText = (done: number, total: number): string => `Restoring.
 export const changesSaved = (total: number): string => `${changes(total)} saved on this board.`;
 
 export function deviceTag(decision: "newKeyless" | "updateBonded" | "updateKeyless", effect: string | null): { tag: string; needsPairing: boolean; effect: string } {
-  const eff = `effect ${effect ?? "Off"}`;
+  const eff = `profile ${effect ?? "Off"}`;
   switch (decision) {
     case "newKeyless":
       return { tag: "added · needs pairing", needsPairing: true, effect: eff };
@@ -132,7 +130,7 @@ export function storeFullDetail(effectsOver: number, devicesOver: number, maxEff
   const parts: string[] = [];
   if (effectsOver > 0) parts.push(`delete ${effects(effectsOver)}`);
   if (devicesOver > 0) parts.push(`forget ${headphones(devicesOver)}`);
-  return `It holds up to ${maxEffects} effects and ${maxDevices} headphones. To make room, ${parts.join(" and ")}, then try again.`;
+  return `It holds up to ${maxEffects} sound profiles and ${maxDevices} headphones. To make room, ${parts.join(" and ")}, then try again.`;
 }
 
 export function partialText(status: RestoreStatus, total: number, summary: RestorePlanSummary | null, loaded: BackupSummary | null): string {
@@ -184,7 +182,7 @@ const PROBLEMS: Partial<Record<OpError, string>> = {
   [OpError.BandCount]: "too many bands",
   [OpError.ReservedBandKind]: "a band type this firmware doesn't know",
   [OpError.NameInvalid]: "a name that isn't allowed",
-  [OpError.NameTaken]: "the same name as another effect in the backup",
+  [OpError.NameTaken]: "the same name as another sound profile in the backup",
   [OpError.InvalidRequest]: "damaged data",
 };
 
@@ -213,7 +211,7 @@ export function failureCopy(failure: BackupFailure, phase: FailurePhase, summary
       let subject = "Something";
       if (failure.section === "effects") {
         const n = loaded?.effects[failure.index]?.name;
-        if (n !== undefined) subject = `The effect "${n}"`;
+        if (n !== undefined) subject = `The sound profile "${n}"`;
       } else if (failure.section === "devices") {
         const n = summary?.devices[failure.index]?.name ?? loaded?.devices[failure.index]?.name;
         if (n !== undefined) subject = `The headphones "${n}"`;

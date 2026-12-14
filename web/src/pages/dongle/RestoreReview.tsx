@@ -83,7 +83,7 @@ export function RestoreReview({ controller, state, libraryEffectNames, boardEmpt
           <h4 className="field-bk-h4 mt-4 mb-1">{COPY.whatChanges}</h4>
           <dl className="field-bk-list" data-testid="restore-list">
             <Row label="Settings">{settingsChanged(plan.plan.settingsChanged)}</Row>
-            <Row label="Effects">
+            <Row label="Sound profiles">
               {summary.effects.length === 0 ? (
                 <span className="field-bk-sub">{COPY.noneInBackup}</span>
               ) : tags ? (

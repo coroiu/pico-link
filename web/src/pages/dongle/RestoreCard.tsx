@@ -17,7 +17,7 @@ interface RestoreCardProps {
   maxEffects: number;
   maxDevices: number;
   onGoEffects: () => void;
-  /** The board has no screen: pairing is done in the Devices tab. */
+  /** The board has no screen: there is nothing to do on the dongle itself. */
   headless?: boolean;
 }
 
@@ -246,6 +246,7 @@ function RestoreCardBody({ controller, libraryEffectNames, boardEmpty, editorOpe
 
 function StoreFull({ controller, state, libraryEffectNames, maxEffects, maxDevices, onGoEffects }: { controller: BackupController; state: Extract<RestoreState, { kind: "storeFull" }>; libraryEffectNames: string[]; maxEffects: number; maxDevices: number; onGoEffects: () => void }) {
   const ref = useFocusOnMount();
+  const headless = React.useContext(Headless);
   void libraryEffectNames;
   return (
     <div data-testid="restore-store-full">
@@ -263,7 +264,7 @@ function StoreFull({ controller, state, libraryEffectNames, maxEffects, maxDevic
             </button>
           </p>
         ) : null}
-        {state.devicesOver > 0 ? <p>{COPY.storeFullDevicesHelp}</p> : null}
+        {state.devicesOver > 0 ? <p>{headless ? COPY.storeFullDevicesHelpHeadless : COPY.storeFullDevicesHelp}</p> : null}
       </div>
       <div className="field-bk-actions mt-4 flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={() => void controller.dismiss()} data-testid="restore-cancel">
