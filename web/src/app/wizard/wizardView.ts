@@ -90,7 +90,7 @@ export function waitKey(i: Pre): GapId | null {
     if (pkg.controller === "updated" || pkg.controller === "current") return espStuck(i) ? null : "G6";
     return "G8";
   }
-  if (i.intent.file && pkg.kind === "idle" && (i.rp.kind === "done" || (i.rp.kind === "idle" && i.rp.rebooting === true))) return "G8";
+  if (i.intent.file && pkg.kind === "idle" && !cancelled(i.rp) && (i.rp.kind === "done" || (i.rp.kind === "idle" && i.rp.rebooting === true))) return "G8";
   return null;
 }
 
@@ -167,7 +167,7 @@ function build(i: Pre, p: Parts): WizardView {
   const writing = p.writing ?? false;
   return {
     screen: p.screen,
-    boardLine: p.screen.kind === "unsupported" ? null : boardLineOf(i, p.flow ?? null, p.late ?? false),
+    boardLine: p.screen.kind === "unsupported" || p.screen.kind === "chip" ? null : boardLineOf(i, p.flow ?? null, p.late ?? false),
     rows: p.rows,
     phase: p.phase ?? null,
     progress: p.progress ?? null,
@@ -222,24 +222,12 @@ function rpPart(i: Pre): RpPart {
       };
     case "needConfirm":
       return {
-        ...base, status: "needsYou", phase: { text: C.PHASE.needConfirm.text, ...(s.chip ? { hint: C.CHIP.fact[s.chip] } : {}) }, progress: null, flow: "updateMode",
+        ...base, status: "needsYou", phase: { text: C.PHASE.needConfirm[s.why], ...(s.chip ? { hint: C.PHASE.needConfirm.hint[s.chip] } : {}) }, progress: null, flow: "updateMode",
         confirm: { why: s.why, boards: s.boards },
         actions: [act("confirmBoard", "primary"), s.why === "board" ? act("restartWithoutUpdating", "secondary") : act("rpDismiss", "secondary")],
       };
-    case "needChip": {
-      const only = s.switchTo.length === 1 ? s.switchTo[0] : null;
-      const actions: WizardAction[] = [];
-      if (s.switchTo.length > 0) actions.push(act("chipSwitch", "primary", C.CHIP.switchLabel(only)));
-      if (s.keep) actions.push(act("chipKeep", "secondary", C.CHIP.keepLabel(s.keep)));
-      // Nothing here to switch to: restarting (to install the right file) is then the recommended way.
-      if (s.switchTo.length > 0) actions.push(act("restartWithoutUpdating", "tertiary"));
-      else actions.unshift(act("restartWithoutUpdating", "primary"));
-      return {
-        ...base, status: "needsYou", phase: { ...C.CHIP.warning(s), tone: "warn" }, progress: null, flow: "updateMode",
-        confirm: s.switchTo.length > 1 ? { why: "chip", boards: s.switchTo } : null,
-        actions,
-      };
-    }
+    case "needChip":
+      return base; // its own screen: `chipView`
     case "updating":
       return { ...base, phase: { text: C.PHASE.rp[s.progress.phase] }, progress: det(s.progress.done, s.progress.total), gap: "G2", flow: "updateMode", writing: true };
     case "done":
@@ -442,7 +430,27 @@ function resultView(i: Pre, result: "both" | "notOffered" | "noUpdater", pkg: Ex
   return build(i, { screen: { kind: "result", result, title, lines, tone: result === "notOffered" ? "warn" : "ok" }, rows, actions: [act("done", "primary")] });
 }
 
+function chipView(i: Pre, s: Extract<Pre["rp"], { kind: "needChip" }>): WizardView {
+  const { title, body, footnote, switchLabel, keepLabel, cancelLabel } = C.CHIP.screen(s);
+  const actions: WizardAction[] = [];
+  if (s.switchTo.length > 0) actions.push(act("chipSwitch", "primary", switchLabel));
+  if (s.keep) actions.push(act("chipKeep", "secondary", keepLabel));
+  // Cancel writes nothing. With nothing to switch to, it is also the way to the right file.
+  if (s.switchTo.length > 0) actions.push(act("restartWithoutUpdating", "tertiary", cancelLabel));
+  else actions.unshift(act("restartWithoutUpdating", "primary", cancelLabel));
+  return build(i, {
+    screen: { kind: "chip", title, body, ...(footnote ? { footnote } : {}) }, rows: [], actions, busy: true,
+    confirm: s.switchTo.length > 1 ? { why: "chip", boards: s.switchTo } : null,
+  });
+}
+
+/** A restart that wrote nothing (`restartWithoutUpdating`): it must never read as an install. */
+function cancelled(s: Pre["rp"]): boolean {
+  return s.kind === "idle" && s.rebooting === true && s.notice !== undefined;
+}
+
 function pkgView(i: WizardInput, pkg: Exclude<PackageState, { kind: "idle" } | { kind: "resume" }>): WizardView {
+  if (pkg.kind === "firmware" && i.rp.kind === "needChip") return chipView(i, i.rp);
   const key = waitKey(i);
   const late = lateOf(i, key);
   const title = C.TITLE.run(targetVersion(i));
@@ -562,6 +570,7 @@ function recoveryView(i: WizardInput): WizardView {
 }
 
 function fileView(i: WizardInput): WizardView {
+  if (i.rp.kind === "needChip") return chipView(i, i.rp);
   const r = rpPart(i);
   const key = waitKey(i);
   const late = lateOf(i, key);
@@ -573,6 +582,9 @@ function fileView(i: WizardInput): WizardView {
       screen: { kind: "result", result: "file", title: C.TITLE.result.file, lines: [C.RESULT.file, C.KEPT], tone: "ok" },
       rows: rowsOf(ids, { firmware: ["done", "Installed"], online: ["done", "Connected"] }), actions: [act("done", "primary")],
     });
+  }
+  if (cancelled(s)) {
+    return build(i, { screen: { kind: "run", title: C.TITLE.cancelled, gap: null }, rows: [], flow: "restarting", phase: { text: C.PHASE.restartNoChange }, actions: [act("done", "primary", C.ACTION_LABEL.close)] });
   }
   const held = s.kind === "done" || (s.kind === "idle" && s.rebooting === true);
   if (held) {

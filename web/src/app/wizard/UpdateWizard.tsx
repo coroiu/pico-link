@@ -85,7 +85,7 @@ function StepRow({ row, expanded, view }: { row: WizardRow; expanded: boolean; v
 function Phase({ phase }: { phase: NonNullable<WizardView["phase"]> }) {
   return (
     <div data-testid="wizard-phase">
-      <p className={phase.tone === "warn" ? "field-note" : "field-text"}>{phase.text}</p>
+      <p className="field-text">{phase.text}</p>
       {phase.hint ? <p className="field-hint">{phase.hint}</p> : null}
     </div>
   );
@@ -226,6 +226,13 @@ function ScreenHead({ view }: { view: WizardView }) {
           {s.error ? <p role="alert" className="field-error" data-testid="wizard-file-error">{s.error}</p> : null}
         </>
       );
+    case "chip":
+      return (
+        <>
+          <h1 id="wizard-title" className="field-title">{s.title}</h1>
+          <p className="field-body" data-testid="wizard-chip-body">{s.body}</p>
+        </>
+      );
     case "unsupported":
       return (
         <>
@@ -258,11 +265,13 @@ export function UpdateWizard({ view, dispatch, onFile }: { view: WizardView; dis
         <ScreenHead view={view} />
         {view.boardLine ? <BoardLineView line={view.boardLine} /> : null}
         <Stepper view={view} />
+        {view.screen.kind === "chip" && view.confirm ? <ConfirmBlock confirm={view.confirm} /> : null}
         {/* Polite live region for phase changes; the visible phase text lives in the expanded row. */}
         <div className="sr-only" role="status" aria-live="polite" data-testid="wizard-live">
           {view.phase?.text ?? ""}
         </div>
         <Actions actions={view.actions} dispatch={dispatch} picked={chosen} pickNeeded={view.confirm?.why === "chip"} onFile={onFile} />
+        {view.screen.kind === "chip" && view.screen.footnote ? <p className="field-hint">{view.screen.footnote}</p> : null}
       </section>
     </ConfirmContext.Provider>
   );
