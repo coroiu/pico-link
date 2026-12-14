@@ -270,6 +270,26 @@ mod tests {
     }
 
     #[test]
+    fn a_long_unbroken_name_stays_inside_the_card() {
+        // Content widths of the 240x240 and 320x240 panels.
+        for width in [206, 286] {
+            let render = |headline: &str| {
+                let view = ConfirmView::new(headline, "Gone.", Verb::Forget, || Action::None);
+                let mut fb = FrameBuffer565::new(width, 216);
+                let area = Rectangle::new(Point::zero(), Size::new(width, 216));
+                Canvas::flat(&mut fb, |c| view.render(area, &at(0), c)).unwrap();
+                fb
+            };
+            let empty = render("");
+            let long = render("Forget WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW?");
+            let inside = CARD_X + 6..width as i32 - CARD_X - 6;
+            for (a, b) in empty.pixels().zip(long.pixels()) {
+                assert!(a.1 == b.1 || inside.contains(&a.0.x), "{width}: headline drew at {:?}", a.0);
+            }
+        }
+    }
+
+    #[test]
     fn the_rail_names_the_verb_and_keep() {
         let view = view(&Rc::new(Cell::new(0)));
         let contribution = view.chrome_contribution(&at(0)).unwrap();
