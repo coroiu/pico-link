@@ -1,7 +1,8 @@
 // USB microphone function (bead pico-link-1q4u.5, design
 // .planning/design/2026-12-07-hd-voice.md sec 1/3.3). Descriptor: TinyUSB's
-// TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR (usb_descriptors.c). Sample ring and IN
-// packet sizing: usb_mic_ring.c.
+// TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR, or PL_UAC1_MIC_DESCRIPTOR in a PL_USB_UAC1
+// build (usb_descriptors.c; .planning/design/2026-12-14-uac1-mic.md). Sample
+// ring and IN packet sizing: usb_mic_ring.c.
 #include "usb_audio.h"
 #include "usb_mic.h"
 
@@ -26,6 +27,7 @@ volatile uint32_t pl_usb_mic_arm_fail;
 #include "hardware/irq.h"
 #include "pico/time.h"
 
+#include "uac_req_logic.h"
 #include "usb_descriptors.h"
 #include "usb_mic_ring.h"
 
@@ -33,13 +35,14 @@ volatile uint32_t pl_usb_mic_arm_fail;
 // descriptor order.
 #define PL_MIC_FUNC 1u
 
-// Entity IDs fixed by TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR. They overlap the
-// speaker's; requests are told apart by interface number first.
+// Entity IDs fixed by TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR (PL_UAC1_MIC_DESCRIPTOR
+// keeps them; it has no clock). They overlap the speaker's; requests are told
+// apart by interface number first.
 #define MIC_ENTITY_INPUT_TERMINAL 0x01
 #define MIC_ENTITY_FEATURE_UNIT   0x02
 #define MIC_ENTITY_CLOCK          0x04
 
-// UAC2 volume units are 1/256 dB.
+// Volume units are 1/256 dB (UAC1 and UAC2 alike).
 #define MIC_VOL_MIN (-30 * 256)
 #define MIC_VOL_MAX 0
 #define MIC_VOL_RES 256
@@ -51,6 +54,10 @@ static int16_t s_volume[2];
 static volatile int32_t s_gain_q15 = PL_MIC_GAIN_UNITY;
 static volatile uint32_t s_opens;
 static volatile uint32_t s_frames;
+// Feature Unit requests answered since boot (not reset on open: a host reads
+// the range at attach, before the first alt 1).
+static volatile uint32_t s_fu_get;
+static volatile uint32_t s_fu_set;
 
 // --- Bead pico-link-1q4u.11: delivery instrumentation ---------------------
 // WHY: Tess measured intermittent capture on 29bff44 with underruns/trimmed/
@@ -252,6 +259,8 @@ void pl_usb_mic_stats(PlUsbMicStats *out) {
         .unarmed_gap_us = s_u_gap_us,
         .isr_loads = pl_usb_mic_isr_loads - s_isr_loads_base,
         .arm_fail = pl_usb_mic_arm_fail,
+        .fu_get = s_fu_get,
+        .fu_set = s_fu_set,
     };
 }
 
@@ -405,6 +414,9 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
 bool pl_usb_mic_get_req(uint8_t rhport, tusb_control_request_t const *p_request) {
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
 
+#if !PL_USB_UAC1
+    // Clock and connector are UAC2 only: the UAC1 descriptor has no clock
+    // entity and no terminal controls.
     if (request->bEntityID == MIC_ENTITY_CLOCK) {
         if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ && request->bRequest == AUDIO_CS_REQ_CUR) {
             audio_control_cur_4_t cur = {(int32_t)tu_htole32(PL_USB_MIC_SAMPLE_RATE)};
@@ -429,34 +441,44 @@ bool pl_usb_mic_get_req(uint8_t rhport, tusb_control_request_t const *p_request)
         audio_desc_channel_cluster_t cluster = {.bNrChannels = 1, .bmChannelConfig = (audio_channel_config_t)0, .iChannelNames = 0};
         return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cluster, sizeof(cluster));
     }
+#endif
 
-    if (request->bEntityID == MIC_ENTITY_FEATURE_UNIT && request->bChannelNumber < 2) {
-        uint8_t ch = request->bChannelNumber;
-        if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->bRequest == AUDIO_CS_REQ_CUR) {
-            audio_control_cur_1_t cur = {.bCur = s_mute[ch]};
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
-        }
-        if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && request->bRequest == AUDIO_CS_REQ_CUR) {
-            audio_control_cur_2_t cur = {.bCur = tu_htole16(s_volume[ch])};
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
-        }
-        if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && request->bRequest == AUDIO_CS_REQ_RANGE) {
-            audio_control_range_2_n_t(1) range = {
-                .wNumSubRanges = tu_htole16(1),
-                .subrange[0] = {.bMin = tu_htole16((int16_t)MIC_VOL_MIN), .bMax = tu_htole16(MIC_VOL_MAX), .bRes = tu_htole16(MIC_VOL_RES)},
-            };
-            return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &range, sizeof(range));
+    if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT ||
+        !pl_uac_fu_channel_ok(PL_USB_UAC1, request->bChannelNumber, 1)) {
+        return false;
+    }
+    uint8_t ch = request->bChannelNumber;
+    pl_uac_op_t op = pl_uac_classify(PL_USB_UAC1, true, request->bRequest);
+    bool served = false;
+    if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && op == PL_UAC_OP_GET_CUR) {
+        audio_control_cur_1_t cur = {.bCur = s_mute[ch]};
+        served = tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
+    } else if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME && op == PL_UAC_OP_GET_RANGE) {
+        audio_control_range_2_n_t(1) range = {
+            .wNumSubRanges = tu_htole16(1),
+            .subrange[0] = {.bMin = tu_htole16((int16_t)MIC_VOL_MIN), .bMax = tu_htole16(MIC_VOL_MAX), .bRes = tu_htole16(MIC_VOL_RES)},
+        };
+        served = tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &range, sizeof(range));
+    } else if (request->bControlSelector == AUDIO_FU_CTRL_VOLUME) {
+        int16_t value;
+        if (pl_uac_fu_volume_value(op, s_volume[ch], MIC_VOL_MIN, MIC_VOL_MAX, MIC_VOL_RES, &value)) {
+            audio_control_cur_2_t cur = {.bCur = tu_htole16(value)};
+            served = tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
         }
     }
-    return false;
+    if (served) {
+        s_fu_get++;
+    }
+    return served;
 }
 
 bool pl_usb_mic_set_req(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t const *buf) {
     (void)rhport;
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
-    // The clock is declared read-only; only the feature unit is settable.
-    if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT || request->bChannelNumber >= 2 ||
-        request->bRequest != AUDIO_CS_REQ_CUR) {
+    // Only the feature unit is settable.
+    if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT ||
+        !pl_uac_fu_channel_ok(PL_USB_UAC1, request->bChannelNumber, 1) ||
+        pl_uac_classify(PL_USB_UAC1, false, request->bRequest) != PL_UAC_OP_SET_CUR) {
         return false;
     }
     uint8_t ch = request->bChannelNumber;
@@ -468,6 +490,7 @@ bool pl_usb_mic_set_req(uint8_t rhport, tusb_control_request_t const *p_request,
     } else {
         return false;
     }
+    s_fu_set++;
     update_gain();
     return true;
 }

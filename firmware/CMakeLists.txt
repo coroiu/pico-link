@@ -1043,15 +1043,15 @@ if(PL_DEBUG_REMOTE)
     target_compile_definitions(pico_link PRIVATE PL_DEBUG_REMOTE=1)
 endif()
 
-# Bead pico-link-1q4u.5: USB microphone (second UAC2 function, ifaces 8/9).
+# Bead pico-link-1q4u.5: USB microphone (second audio function, ifaces 8/9).
 # Fed by HFP SCO: always on the custom board; on CYW43 boards only with the
 # SCO fix (PL_CYW43_VOICE, bead pico-link-06yd).
 # Bead pico-link-tn0q: build the USB speaker as UAC1 instead of UAC2
-# (.planning/design/2026-12-14-uac1.md). No microphone in that build yet, so it
-# also turns the mic's default off. Use a fresh build dir: a cached PL_USB_MIC=ON
-# fails the configure.
-option(PL_USB_UAC1 "USB audio class 1.0 speaker instead of UAC2 (no USB mic, no device-to-host volume)" OFF)
-if(PL_USB_UAC1 OR (PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE))
+# (.planning/design/2026-12-14-uac1.md); the microphone follows the same class
+# version (2026-12-14-uac1-mic.md). Use a fresh build dir: a PL_USB_MIC cached
+# by an older tree (OFF under UAC1) survives.
+option(PL_USB_UAC1 "USB audio class 1.0 instead of UAC2 (no device-to-host volume)" OFF)
+if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
     set(_pl_usb_mic_default OFF)
 else()
     set(_pl_usb_mic_default ON)
@@ -1062,9 +1062,6 @@ if(PL_USB_MIC)
 endif()
 message(STATUS "pico-link: USB mic: ${PL_USB_MIC}")
 if(PL_USB_UAC1)
-    if(PL_USB_MIC)
-        message(FATAL_ERROR "PL_USB_UAC1=ON has no microphone yet: configure with PL_USB_MIC=OFF")
-    endif()
     target_compile_definitions(pico_link PRIVATE PL_USB_UAC1=1)
 endif()
 message(STATUS "pico-link: USB audio class: UAC1=${PL_USB_UAC1}")

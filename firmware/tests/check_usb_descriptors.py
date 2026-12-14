@@ -3,8 +3,8 @@
 (bead pico-link-1q4u.5): lengths, frozen interface numbers, endpoints, and the
 USB DPRAM the endpoints will take.
 
-Usage: check_usb_descriptors.py path/to/pico_link.elf [--mic | --no-mic | --uac1]
---uac1 is the PL_USB_UAC1 build (never has the mic).
+Usage: check_usb_descriptors.py path/to/pico_link.elf [--uac1] [--mic | --no-mic]
+--uac1 is the PL_USB_UAC1 build. The mic is expected unless --no-mic.
 Needs arm-none-eabi-nm/objcopy on PATH or in ARM_TOOLCHAIN_BIN.
 """
 import os
@@ -34,6 +34,22 @@ UAC1_FUNCTION = bytes.fromhex(
     "072401" "01" "01" "0100"
     "0b2402" "01" "02" "02" "10" "01" "80bb00"
     "090501" "09" "c400" "01" "00" "00"
+    "072501" "00" "01" "0100")
+
+# The whole UAC1 microphone function
+# (.planning/design/2026-12-14-uac1-mic.md section 2).
+UAC1_MIC_FUNCTION = bytes.fromhex(
+    "080b080201010000"
+    "09040800000101000a"
+    "092401" "0001" "2900" "0109"
+    "0c2402" "01" "0102" "00" "01" "0000" "0000"
+    "0b2406" "02" "01" "02" "0300" "0000" "00"
+    "092403" "03" "0101" "00" "02" "00"
+    "090409000001020000"
+    "090409010101020000"
+    "072401" "03" "01" "0100"
+    "0b2402" "01" "01" "02" "10" "01" "803e00"
+    "090586" "05" "2200" "01" "00" "00"
     "072501" "00" "01" "0100")
 
 
@@ -75,10 +91,16 @@ def walk(blob):
         i += n
 
 
+def check_function(cfg, at, want, name):
+    got = cfg[at:at + len(want)]
+    diff = [i for i, (x, y) in enumerate(zip(got, want)) if x != y]
+    assert got == want, f"UAC1 {name} function differs at offsets {diff}: {got.hex()}"
+
+
 def main():
     elf = sys.argv[1]
     uac1 = "--uac1" in sys.argv[2:]
-    mic = not uac1 and "--no-mic" not in sys.argv[2:]
+    mic = "--no-mic" not in sys.argv[2:]
     cfg = symbol_bytes(elf, "usbd_desc_cfg")
     dev = symbol_bytes(elf, "usbd_desc_device")
 
@@ -135,20 +157,25 @@ def main():
 
     bcd = struct.unpack_from("<H", dev, 12)[0]
     if mic:
-        assert n_itf == 10 and bcd == 0x0106, (n_itf, hex(bcd))
+        assert n_itf == 10 and bcd == (0x0186 if uac1 else 0x0106), (n_itf, hex(bcd))
         assert iads.count((8, 2)) == 1, iads
         assert itfs[(8, 0)][:2] == (1, 1) and itfs[(8, 0)][2] == 0
         assert itfs[(9, 0)] == (1, 2, 0) and itfs[(9, 1)] == (1, 2, 1)
         assert eps[0x86] == (ISO, 34), eps.get(0x86)
-    elif uac1:
-        assert n_itf == 8 and bcd == 0x0185 and 0x86 not in eps, (n_itf, hex(bcd))
-        assert len(UAC1_FUNCTION) == 112
-        got = cfg[9:9 + len(UAC1_FUNCTION)]
-        diff = [i for i, (x, y) in enumerate(zip(got, UAC1_FUNCTION)) if x != y]
-        assert got == UAC1_FUNCTION, f"UAC1 function differs at offsets {diff}: {got.hex()}"
-        assert itfs[(0, 0)][2] == 0 and 0x85 not in eps, "UAC1 has no status interrupt"
     else:
-        assert n_itf == 8 and bcd == 0x0105 and 0x86 not in eps, (n_itf, hex(bcd))
+        assert n_itf == 8 and bcd == (0x0185 if uac1 else 0x0105) and 0x86 not in eps, (n_itf, hex(bcd))
+    if uac1:
+        assert len(UAC1_FUNCTION) == 112
+        check_function(cfg, 9, UAC1_FUNCTION, "speaker")
+        if mic:
+            assert len(UAC1_MIC_FUNCTION) == 110
+            at, off = None, 0
+            for d in walk(cfg):
+                if d[1] == 11 and d[2] == 8:
+                    at = off
+                off += len(d)
+            check_function(cfg, at, UAC1_MIC_FUNCTION, "mic")
+        assert itfs[(0, 0)][2] == 0 and 0x85 not in eps, "UAC1 has no status interrupt"
     assert 0x81 not in eps, "feedback endpoint is back"
 
     # dcd_rp2040.c hw_endpoint_alloc: round to 64, double for bulk.

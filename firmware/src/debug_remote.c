@@ -584,10 +584,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_usb_mic_stats(&mic);
                     pl_prio_publish(
                         4,
-                        "mic open=%d mute=%d opens=%lu frames=%lu under=%lu trim=%lu drop=%lu "
+                        "mic open=%d mute=%d fg=%lu fs=%lu opens=%lu frames=%lu under=%lu trim=%lu drop=%lu "
                         "S=%lu A=%lu U=%lu ur=%lu ux=%lu e5=%lu e50=%lu g50=%lu u1=%lu",
                         (int)mic.open,
-                        (int)mic.muted, (unsigned long)mic.opens, (unsigned long)mic.frames,
+                        (int)mic.muted, (unsigned long)mic.fu_get, (unsigned long)mic.fu_set,
+                        (unsigned long)mic.opens, (unsigned long)mic.frames,
                         (unsigned long)mic.underruns, (unsigned long)mic.trimmed, (unsigned long)mic.dropped,
                         (unsigned long)mic.cum_sof, (unsigned long)mic.cum_miss_avail,
                         (unsigned long)mic.cum_miss_unavail, (unsigned long)mic.unarmed_runs,

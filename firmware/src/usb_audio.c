@@ -187,12 +187,9 @@ static bool feature_unit_get_request(uint8_t rhport, audio_control_request_t con
             return feature_unit_reply(rhport, request, &range, sizeof(range));
         }
         int16_t value;
-        switch (op) {
-            case PL_UAC_OP_GET_CUR: value = fu_volume[ch]; break;
-            case PL_UAC_OP_GET_MIN: value = PL_UAC_VOLUME_MIN; break;
-            case PL_UAC_OP_GET_MAX: value = PL_UAC_VOLUME_MAX; break;
-            case PL_UAC_OP_GET_RES: value = PL_UAC_VOLUME_RES; break;
-            default: return false;
+        if (!pl_uac_fu_volume_value(op, fu_volume[ch], PL_UAC_VOLUME_MIN, PL_UAC_VOLUME_MAX,
+                                    PL_UAC_VOLUME_RES, &value)) {
+            return false;
         }
         audio_control_cur_2_t cur = {.bCur = tu_htole16(value)};
         return feature_unit_reply(rhport, request, &cur, sizeof(cur));
@@ -267,19 +264,23 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
 }
 
 #if PL_USB_UAC1
-// UAC1 puts the sample rate on the streaming endpoint. We declare one rate and
-// no control, so a conforming host never asks; answer anyway.
+// UAC1 puts the sample rate on the streaming endpoint. We declare one rate per
+// endpoint and no control, so a conforming host never asks; answer anyway, with
+// the rate of the endpoint asked about (wIndex low byte).
+_Static_assert(PL_UAC_MIC_SAMPLE_RATE == PL_USB_MIC_SAMPLE_RATE, "one mic sample rate");
 bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
-    if (p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
+    uint32_t rate = pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex));
+    if (rate == 0 || p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
         return false;
     }
-    uint8_t hz[3] = {PL_UAC_SAMPLE_RATE & 0xFF, (PL_UAC_SAMPLE_RATE >> 8) & 0xFF, (PL_UAC_SAMPLE_RATE >> 16) & 0xFF};
+    uint8_t hz[3] = {(uint8_t)rate, (uint8_t)(rate >> 8), (uint8_t)(rate >> 16)};
     return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, hz, sizeof(hz));
 }
 
 bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *buf) {
     (void)rhport;
-    return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf);
+    return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf,
+                                  pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex)));
 }
 #endif
 
