@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chromeVolumeText, computeBanner, volumeToPercent } from "./volume";
+import { computeBanner, volumeToPercent } from "./volume";
 import { emptyHomeSnapshot } from "../../proto/telemetry";
 import type { HomeSnapshot } from "../../proto/telemetry";
 
@@ -51,19 +51,5 @@ describe("computeBanner", () => {
 
   it("no banner at a normal, unmuted, nonzero volume", () => {
     expect(computeBanner(connected({ volumeLevel: 96, volumeMuted: false }))).toBeNull();
-  });
-});
-
-describe("chromeVolumeText", () => {
-  it("is blank when absent", () => {
-    expect(chromeVolumeText(connected({ volumePresent: false }))).toEqual({ text: "", warn: false });
-  });
-
-  it("reads MUTE, warned, when muted", () => {
-    expect(chromeVolumeText(connected({ volumeMuted: true }))).toEqual({ text: "MUTE", warn: true });
-  });
-
-  it("reads a percent otherwise", () => {
-    expect(chromeVolumeText(connected({ volumeLevel: 100 }))).toEqual({ text: "79%", warn: false });
   });
 });

@@ -9,7 +9,7 @@
 // annotated "needs a telemetry flag"). So the FALLBACK banner tier from
 // hero.rs's `ActiveBanner` is not reachable here; only MUTED and VOLUME 0
 // are implemented, in the same priority order (MUTED outranks VOLUME 0).
-import type { HomeSnapshot, VolumeSource } from "../../proto/telemetry";
+import type { HomeSnapshot } from "../../proto/telemetry";
 
 /**
  * `VolumeState::percent` (events.rs:203): `(level * 100 + 63) / 127`, using
@@ -47,15 +47,4 @@ export function computeBanner(snapshot: HomeSnapshot): HomeBanner | null {
   }
 
   return null;
-}
-
-/** Title-bar volume readout (mock's `#vol`): "" when absent, "MUTE" when muted, else a percent. */
-export function chromeVolumeText(snapshot: HomeSnapshot): { text: string; warn: boolean } {
-  if (!snapshot.volumePresent) return { text: "", warn: false };
-  if (snapshot.volumeMuted) return { text: "MUTE", warn: true };
-  return { text: `${volumeToPercent(snapshot.volumeLevel)}%`, warn: false };
-}
-
-export function isHostVolume(source: VolumeSource): boolean {
-  return source === "host";
 }

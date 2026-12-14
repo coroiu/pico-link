@@ -8,8 +8,6 @@ interface OutMeterProps {
   snapshotRef: React.RefObject<HomeSnapshot | null>;
   ballistics: OutLevelBallistics;
   clock: ClockOffsetEstimator;
-  /** Narrower geometry under the mock's 620px breakpoint. */
-  compact: boolean;
 }
 
 interface Colors {
@@ -48,8 +46,8 @@ function zoneColor(colors: Colors, index: number): string {
 
 /**
  * The Home OUT level meter (design of record: UMA DESIGN on
- * pico-link-jyhk.8, mock `.meter`): a vertical 48-segment bar per channel,
- * quietest segment at the bottom, a distinct-coloured peak-hold marker, and
+ * pico-link-jyhk.8, mock `.meter`): a horizontal 48-segment bar per channel,
+ * quietest segment at the left, a distinct-coloured peak-hold marker, and
  * "absent, never frozen" staleness (`computeChannelView`'s `live` flag) --
  * the whole column blanks rather than showing a stuck last reading.
  *
@@ -58,11 +56,10 @@ function zoneColor(colors: Colors, index: number): string {
  * driven directly via refs from a `requestAnimationFrame` loop -- no
  * per-frame React render.
  */
-export function OutMeter({ snapshotRef, ballistics, clock, compact }: OutMeterProps) {
+export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
   const segRefsL = React.useRef<Array<HTMLDivElement | null>>([]);
   const segRefsR = React.useRef<Array<HTMLDivElement | null>>([]);
-  const labRef = React.useRef<HTMLDivElement | null>(null);
-  const lrRef = React.useRef<HTMLDivElement | null>(null);
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const colorsRef = React.useRef<Colors>(readColors());
 
   React.useEffect(() => {
@@ -78,8 +75,7 @@ export function OutMeter({ snapshotRef, ballistics, clock, compact }: OutMeterPr
       const right = linkOk ? computeChannelView(query, query.displayedPeakR, query.holdR) : { live: false, filled: 0, holdIndex: null };
       const live = left.live || right.live;
 
-      if (labRef.current) labRef.current.style.visibility = live ? "visible" : "hidden";
-      if (lrRef.current) lrRef.current.style.visibility = live ? "visible" : "hidden";
+      if (rootRef.current) rootRef.current.style.visibility = live ? "visible" : "hidden";
 
       for (const [channel, refs] of [
         [left, segRefsL.current],
@@ -106,38 +102,24 @@ export function OutMeter({ snapshotRef, ballistics, clock, compact }: OutMeterPr
     return () => cancelAnimationFrame(raf);
   }, [snapshotRef, ballistics, clock]);
 
-  const colHeight = compact ? 170 : 288;
-  const colWidth = compact ? 22 : 32;
-  const colGap = compact ? 6 : 10;
-
   return (
-    <div className="field-meter grid justify-items-center gap-2 pt-1.5" data-testid="out-meter">
-      <div ref={labRef} className="field-eyebrow">
-        OUT
-      </div>
-      <div className="flex" style={{ gap: colGap, height: colHeight }}>
-        {([segRefsL, segRefsR] as const).map((refs, colIdx) => (
-          <div key={colIdx} className="flex flex-col-reverse gap-px" style={{ width: colWidth, height: colHeight }} data-testid={`meter-col-${colIdx === 0 ? "l" : "r"}`}>
+    <div ref={rootRef} className="field-meter pl-home-meter" aria-hidden="true" data-testid="out-meter">
+      {([segRefsL, segRefsR] as const).map((refs, ch) => (
+        <React.Fragment key={ch}>
+          <span className="field-eyebrow">{ch === 0 ? "L" : "R"}</span>
+          <div className="pl-home-meter-row" data-testid={`meter-row-${ch === 0 ? "l" : "r"}`}>
             {Array.from({ length: METER_SEGMENT_COUNT }, (_, i) => (
               <div
                 key={i}
                 ref={(el) => {
                   refs.current[i] = el;
                 }}
-                className="field-meter-seg flex-1"
+                className="field-meter-seg"
               />
             ))}
           </div>
-        ))}
-      </div>
-      <div ref={lrRef} className="flex" style={{ gap: colGap }}>
-        <span className="field-eyebrow text-center" style={{ width: colWidth }}>
-          L
-        </span>
-        <span className="field-eyebrow text-center" style={{ width: colWidth }}>
-          R
-        </span>
-      </div>
+        </React.Fragment>
+      ))}
     </div>
   );
 }

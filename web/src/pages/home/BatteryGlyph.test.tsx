@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { emptyHomeSnapshot } from "../../proto/telemetry";
 import type { HomeSnapshot } from "../../proto/telemetry";
 import { batteryFillWidth, batteryLabel, batteryTier } from "./BatteryGlyph";
-import { HomeStatus } from "./HomeStatus";
+import { ClockOffsetEstimator } from "../../session/clock";
+import { OutLevelBallistics } from "../../meter/ballistics";
+import { HomeHero } from "./HomeHero";
 
 function snap(batteryPercent: number | null): HomeSnapshot {
   const base = emptyHomeSnapshot();
@@ -11,7 +13,7 @@ function snap(batteryPercent: number | null): HomeSnapshot {
 }
 
 function bar(s: HomeSnapshot) {
-  return render(<HomeStatus text={s} />);
+  return render(<HomeHero snapshotRef={{ current: s }} ballistics={new OutLevelBallistics()} clock={new ClockOffsetEstimator()} text={s} controllerDown={false} saved={1} canManage onEditSound={() => {}} />);
 }
 
 describe("battery helpers", () => {
@@ -34,18 +36,17 @@ describe("battery helpers", () => {
   });
 });
 
-describe("Home status battery", () => {
+describe("Home hero battery", () => {
   it("renders nothing when the headphones report none", () => {
     bar(snap(null));
     expect(screen.queryByTestId("chrome-battery")).toBeNull();
   });
-  it("normal: muted, labelled, before the volume", () => {
+  it("normal: muted, labelled", () => {
     bar(snap(80));
     const b = screen.getByTestId("chrome-battery");
     expect(b).toHaveAttribute("aria-label", "Headphones battery 80%");
     expect(b.querySelector("title")?.textContent).toBe("Headphones battery 80%");
     expect(b.getAttribute("class")).toContain("field-c-ink2");
-    expect(b.parentElement?.firstElementChild).toBe(b);
   });
   it("low is amber, critical is red", () => {
     const { unmount } = bar(snap(15));
@@ -58,23 +59,5 @@ describe("Home status battery", () => {
     bar(snap(0));
     expect(screen.getByTestId("chrome-battery")).toHaveAttribute("aria-label", "Headphones battery 0%");
     expect(screen.queryByTestId("chrome-battery-fill")).toBeNull();
-  });
-});
-
-describe("Home status VOL label (device status_bar.rs:126, not when muted)", () => {
-  const withVolume = (over: Partial<HomeSnapshot>): HomeSnapshot => ({ ...snap(null), volumePresent: true, volumeLevel: 127, ...over });
-  it("labels the percent so it is not read as battery", () => {
-    bar(withVolume({}));
-    expect(screen.getByTestId("home-volume-label").textContent).toBe("VOL");
-    expect(screen.getByTestId("home-volume-label").nextElementSibling).toBe(screen.getByTestId("home-volume"));
-    expect(screen.getByTestId("home-volume").textContent).toBe("100%");
-  });
-  it("no label when muted (reads MUTE) or when there is no volume reading", () => {
-    const { unmount } = bar(withVolume({ volumeMuted: true, volumeSource: "host" }));
-    expect(screen.queryByTestId("home-volume-label")).toBeNull();
-    expect(screen.getByTestId("home-volume").textContent).toBe("MUTE");
-    unmount();
-    bar(snap(null));
-    expect(screen.queryByTestId("home-volume-label")).toBeNull();
   });
 });

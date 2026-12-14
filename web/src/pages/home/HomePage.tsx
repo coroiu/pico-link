@@ -1,35 +1,106 @@
+import * as React from "react";
 import { useApp } from "../../app/appContext";
 import { ControllerDownBanner } from "../../app/ControllerDownBanner";
+import { Alert } from "../../components/ui/Alert";
 import { PageHead } from "../../components/ui/PageHead";
-import { HomeStack } from "./HomeStack";
-import { HomeStatus } from "./HomeStatus";
+import type { RadioState } from "../../session/radio";
+import type { LibraryState } from "../../session/library";
+import { createStore, useStore } from "../../session/store";
+import { failureText, radioGates } from "../headphones/devicesCopy";
+import { ConnectionCard } from "./ConnectionCard";
+import { DongleCard } from "./DongleCard";
+import { HomeHero, type HeroAttempt } from "./HomeHero";
+import { QualityCard } from "./QualityCard";
+import { SoundCard } from "./SoundCard";
+import { SwitchCard } from "./SwitchCard";
+import { VoiceCard } from "./VoiceCard";
 import "./home.css";
 
-/** Home: "is it working, and how well?" */
+/** Home: "is it working, and how well?", and the few things a person changes while listening. */
 export function HomePage() {
-  const { session, text, library, radio, navigate, controllerDown, openWizard } = useApp();
+  const { session, text, library, radio, headless, led, navigate, openPairing, controllerDown, openWizard } = useApp();
+  const none = React.useMemo(() => ({ radio: createStore<RadioState | null>(null), library: createStore<LibraryState | null>(null) }), []);
+  const radioState = useStore<RadioState | null>(radio?.store ?? none.radio);
+  const lib = useStore<LibraryState | null>(library?.store ?? none.library)?.snapshot ?? null;
+
+  const canManage = !!radio?.opsAvailable();
+  const radioSnap = canManage ? radioState?.snapshot : undefined;
+  const gates = radioSnap ? radioGates(radioSnap) : undefined;
+  const linked = !controllerDown && text.linkConnected;
+  const devices = lib?.devices ?? [];
+  // Telemetry says whether there is a link; the library says whose.
+  const current = linked ? devices.find((d) => d.connected) : undefined;
+  const nameOf = (addr: string) => devices.find((d) => d.addr === addr)?.name || radioSnap?.scan.find((e) => e.addr === addr)?.name || "Headphones";
+
+  let attempt: HeroAttempt | undefined;
+  const running = radioSnap?.attempt;
+  if (radio && running) {
+    const cancellable = running.initiator === "host" && radio.cancelAvailable();
+    attempt = { name: nameOf(running.addr), step: running.step, onCancel: cancellable ? () => void radio.cancelConnect(running.addr) : undefined };
+  }
+  const outcome = canManage ? radioState?.outcome : undefined;
+  const failure = outcome?.result === "failed" ? failureText(outcome.reason, outcome.step) : undefined;
+
   const onSetVoice = library?.voiceSwitchAvailable()
     ? (on: boolean) =>
         library.setVoiceMode(on).then(
-          (outcome) => outcome.kind === "done",
+          (result) => result.kind === "done",
           () => false,
         )
     : undefined;
 
+  const settled = linked && !attempt;
+  const ldac = linked && text.codecWord === "LDAC";
+
   return (
-    <div data-testid="home-page">
+    <div className="field" data-testid="home-page">
       <PageHead title="Home" hidden />
       {controllerDown ? <ControllerDownBanner onRepair={() => openWizard("banner")} /> : null}
-      <HomeStatus text={text} />
-      <HomeStack
+      {gates?.dongleOwns && !controllerDown ? (
+        <div className="mb-5" data-testid="home-dongle-busy">
+          <Alert tone="warn" title="The dongle is in use from its own buttons">
+            Connecting and searching from this page wait until that is done.
+          </Alert>
+        </div>
+      ) : null}
+      {failure && radio && !attempt ? (
+        <div className="mb-5">
+          <Alert
+            tone="error"
+            title={failure[0]}
+            actions={
+              <button type="button" className="pl-home-link" onClick={() => radio.dismissOutcome()}>
+                Dismiss
+              </button>
+            }
+          >
+            {failure[1]}
+          </Alert>
+        </div>
+      ) : null}
+
+      <HomeHero
+        text={text}
         snapshotRef={session.snapshotRef}
         ballistics={session.ballistics}
         clock={session.clock}
-        text={text}
-        onEditFx={() => navigate("sound")}
-        onSetVoice={onSetVoice}
-        onOpenDevices={radio?.opsAvailable() ? () => navigate("headphones") : undefined}
+        controllerDown={controllerDown}
+        attempt={attempt}
+        saved={lib ? devices.length : null}
+        canManage={canManage}
+        onEditSound={() => navigate("sound")}
       />
+
+      <div className="pl-home-grid">
+        {settled && ldac && current && radio && library && canManage ? <QualityCard device={current} text={text} radio={radio} library={library} /> : null}
+        {settled && current && library?.opsAvailable() ? <SoundCard device={current} effects={lib?.effects ?? []} library={library} onEdit={() => navigate("sound")} /> : null}
+        {settled && text.voice ? <VoiceCard voice={text.voice} onSetVoice={onSetVoice} /> : null}
+        {!controllerDown && radio && gates && lib ? (
+          <SwitchCard others={devices.filter((d) => d !== current)} saved={devices.length} linked={linked} radio={radio} gates={gates} onManage={() => navigate("headphones")} onPair={openPairing} />
+        ) : null}
+        {!controllerDown ? <ConnectionCard faults={text.faults} nowMs={text.uptimeMs} linked={linked} context={{ ldac, adaptive: text.kbpsAdaptive }} /> : null}
+        {headless ? <DongleCard led={led} buttons={library?.buttonAvailable() ? lib?.buttonMap : undefined} onChange={() => navigate("dongle")} /> : null}
+      </div>
     </div>
   );
 }
