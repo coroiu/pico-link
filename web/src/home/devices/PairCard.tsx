@@ -29,8 +29,9 @@ function SignalBars({ bars }: { bars: number }) {
 /** Search for headphones and pair one. The search is never restarted by itself. */
 export function PairCard({ radio, state, devices, gates, pending, run, first }: PairCardProps) {
   const { snapshot, ownScanSeq } = state;
-  const searching = snapshot.discovering;
-  const hostSearch = searching && snapshot.scanOwner === "host";
+  // The dongle claims the scan (`scanOwner`) before the inquiry reports `discovering`, so either means searching.
+  const searching = snapshot.discovering || snapshot.scanOwner === "host";
+  const hostSearch = snapshot.scanOwner === "host";
   const searched = ownScanSeq !== null && ownScanSeq === snapshot.scanSeq;
   // The dongle's list stays on it after a search ends, so results remain pickable.
   const results = snapshot.scan;

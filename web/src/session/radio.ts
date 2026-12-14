@@ -150,15 +150,21 @@ export class RadioController {
       });
       const snapshot = decodeRadioSnapshot(bytes);
       if (!snapshot) {
-        this.store.set({ ...this.store.getSnapshot(), phase: "error" });
+        this.fetchFailed();
         return;
       }
       this.lastKnownRev = snapshot.radioRev;
       if (snapshot.attempt) this.watched.set(snapshot.attempt.seq, snapshot.attempt.step ?? this.watched.get(snapshot.attempt.seq));
       this.store.set({ ...this.store.getSnapshot(), phase: "ready", snapshot, outcome: this.outcomeFor(snapshot) });
     } catch {
-      this.store.set({ ...this.store.getSnapshot(), phase: "error" });
+      this.fetchFailed();
     }
+  }
+
+  private fetchFailed(): void {
+    // Forget the revision, so the next check retries even if it has not moved.
+    this.lastKnownRev = null;
+    this.store.set({ ...this.store.getSnapshot(), phase: "error" });
   }
 
   private outcomeFor(snapshot: RadioSnapshot): WatchedOutcome | undefined {

@@ -81,6 +81,23 @@ describe("DevicesTab first-time pairing", () => {
   });
 });
 
+describe("DevicesTab search", () => {
+  it("is searching, not empty-handed, before the inquiry has started", async () => {
+    let t = 0;
+    const { radio } = await mount([], { radioScript: { now: () => t, startDelayMs: 500, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } });
+    fireEvent.click(button("Search"));
+    expect(await screen.findByTestId("pair-searching")).toHaveTextContent("Searching...");
+    expect(radio.store.getSnapshot().snapshot).toMatchObject({ discovering: false, scanOwner: "host" });
+    expect(screen.queryByTestId("pair-nothing")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+
+    t = 600;
+    await radio.refreshRadio();
+    expect(radio.store.getSnapshot().snapshot.discovering).toBe(true);
+    expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
+  });
+});
+
 describe("DevicesTab saved headphones", () => {
   it("forgets only after confirming", async () => {
     const { transport } = await mount([CANS]);

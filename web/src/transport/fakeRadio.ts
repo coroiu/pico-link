@@ -16,6 +16,8 @@ const MAX_PAIRED = 8;
 
 export interface FakeRadioScript {
   now?: () => number;
+  /** `SCAN_START` claims the scan at once; `discovering` turns true this much later, as on the dongle. */
+  startDelayMs?: number;
   /** A scan result appears this often. */
   foundEveryMs: number;
   /** The inquiry ends after this long. */
@@ -95,6 +97,7 @@ export class FakeRadio {
     const script = this.script;
     if (!script) return;
     const now = this.now();
+    if (!this.state.discovering && this.state.scanOwner === "host" && now >= this.scanStartedAt) this.commit({ discovering: true });
     if (this.state.discovering && this.state.scanOwner === "host") {
       const elapsed = now - this.scanStartedAt;
       const count = Math.min(this.candidates.length, Math.floor(elapsed / script.foundEveryMs));
@@ -147,7 +150,7 @@ export class FakeRadio {
   }
 
   private stopScan(): void {
-    if (this.state.discovering) this.commit({ discovering: false, scanOwner: "none" });
+    if (this.state.discovering || this.state.scanOwner === "host") this.commit({ discovering: false, scanOwner: "none" });
   }
 
   handle(op: number, req: Uint8Array): FakeRadioResult {
@@ -160,10 +163,11 @@ export class FakeRadio {
         if (this.state.attempt?.initiator === "host") return refuse(OpError.RadioBusy);
         if (this.state.discovering && this.state.scanOwner === "host") return ok(this.state.scanSeq);
         this.scanSeq = (this.scanSeq + 1) & 0xffff;
-        this.scanStartedAt = this.now();
+        const delay = this.script?.startDelayMs ?? 0;
+        this.scanStartedAt = this.now() + delay;
         // Without a script every candidate is listed at once.
         const scan = this.script ? [] : this.listed(this.candidates);
-        this.commit({ attempt: undefined, connecting: false, discovering: true, scanOwner: "host", scanSeq: this.scanSeq, scan, scanTotalAudio: scan.length });
+        this.commit({ attempt: undefined, connecting: false, discovering: delay === 0, scanOwner: "host", scanSeq: this.scanSeq, scan, scanTotalAudio: scan.length });
         return ok(this.scanSeq);
       }
       case HOST_OP_SCAN_STOP: {

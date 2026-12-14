@@ -71,6 +71,31 @@ describe("RadioController.checkForRadioChange / refreshRadio", () => {
   });
 });
 
+describe("RadioController fetch errors", () => {
+  it("retries on the next check after a failed read, even at the same radio_rev", async () => {
+    const { session, transport } = await startedSession();
+    const controller = new RadioController(session);
+    await vi.waitFor(() => expect(session.snapshotRef.current).not.toBeNull());
+    await controller.checkForRadioChange();
+    expect(controller.store.getSnapshot().phase).toBe("ready");
+
+    const read = transport.controlIn.bind(transport);
+    let fail = true;
+    vi.spyOn(transport, "controlIn").mockImplementation((bRequest, wValue, length) => {
+      if (bRequest === PL_CFG_REQ_GET_RADIO && fail) {
+        fail = false;
+        return Promise.reject(new Error("stall"));
+      }
+      return read(bRequest, wValue, length);
+    });
+    await controller.refreshRadio();
+    expect(controller.store.getSnapshot().phase).toBe("error");
+    await controller.checkForRadioChange();
+    expect(controller.store.getSnapshot().phase).toBe("ready");
+    await session.stop();
+  });
+});
+
 describe("RadioController.startScan / stopScan", () => {
   it("starts a scan and surfaces the seeded candidates via a refresh", async () => {
     const { session, transport } = await startedSession();
