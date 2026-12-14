@@ -1,107 +1,179 @@
 # Pico Link
 
-**Hi-res Bluetooth audio for any computer, with a screen that shows you what
-the link is doing.**
+**A USB-to-Bluetooth audio dongle with a screen. Hi-res wireless audio for your
+computer, and you can see what the link is doing.**
 
-Plug Pico Link into a USB port and the computer sees a plain sound card: no
-driver, no app. Pico Link sends that audio to your Bluetooth headphones in
-**LDAC at up to 990 kbps** and shows the codec, the live bitrate and the output
-level on its own display.
+Plug it into a USB port and the computer sees an ordinary sound card. Pico Link
+sends that audio to your Bluetooth headphones, in **LDAC at up to 990 kbps**
+when they support it, and shows the codec, live bitrate and output level on its
+own display. You pair and switch headphones on the device, with no driver or app
+needed on the computer.
 
-![Pico Link on a desk, streaming LDAC at 990 kbps to a pair of WH-1000XM3](docs/images/photo_home.jpg)
+![The Pico Link custom board in its printed case, showing Home: LDAC at 990 kbps, output meter and the current track](docs/images/photo_home.jpg)
 
-Most Bluetooth dongles give you one button, one LED, and no way to tell which
-codec you actually got. Pico Link has a colour screen and real controls, so you
-pair, switch headphones, pick quality and watch the link on the device itself.
+![The same device showing the Split cover view: album art, track, artist, output meter and progress](docs/images/photo_cover.jpg)
 
-- **LDAC up to 990 kbps**, SBC fallback, adaptive bitrate that steps down
-  instead of stuttering when the air gets busy
-- **Live link on screen**: codec, bitrate, stereo meter, volume, and a plain
-  reason when quality drops (`Air congested`, not just a crackle)
-- **Headphones managed on the device**: pair, switch, forget; pairings survive
-  a power cycle and reconnect on their own
-- **Per-headphone EQ**: up to 10-band parametric EQ, crossfeed and preamp,
-  with AutoEQ and Equalizer APO import
-- **Now playing with album art** from your Mac (optional helper)
-- **Free web companion** at **[picolink.coroiu.com](https://picolink.coroiu.com/)**:
-  live view, EQ editor, backup, and firmware install in the browser
+*The custom Pico Link board. You can build the same firmware on two
+off-the-shelf boards, see [Hardware](#hardware).*
 
-**Get it running:** buy the two off-the-shelf boards listed under
-[Hardware](#hardware), plug the screen onto the Pico, and install the firmware
-from [picolink.coroiu.com](https://picolink.coroiu.com/) or the
-[latest release](https://github.com/coroiu/pico-link/releases/latest). No
-soldering.
+## Features
 
-## What it does
-
-- **Driverless USB audio in.** A standard USB Audio Class device; the host just
-  sees a sound card.
-- **LDAC out, with SBC fallback.** Adaptive bitrate steps down when the air
-  gets crowded, or lock a headphone to a fixed quality. LDAC and SBC are the
-  codecs today.
-- **The link, on screen.** Codec, live bitrate, a stereo output meter,
-  headphone volume, and a status strip that says *why* when something degrades.
-  Each headphone has its own page with codec, quality, effect, sample rate and
-  link details.
-- **Headphones managed on the device.** Pair new ones with a guided scan,
-  switch between paired ones, forget old ones, all from the buttons. Pairings
-  are saved the moment you pair and reconnect automatically.
-- **Volume and media keys.** Set volume on the device; it stays in step with
-  the computer and the headphones. The headphones' play/pause and skip buttons
+- **Driverless USB audio in.** USB Audio Class 2, 16-bit / 48 kHz.
+- **LDAC out, with SBC fallback.** Adaptive bitrate steps down when the link
+  gets congested, or you can fix the quality per headphone. aptX and aptX HD are
+  also in the firmware for headphones that offer them, but have not had a
+  listening check yet.
+- **The link, on screen.** Codec, live bitrate, stereo output meter, volume,
+  headphone battery where the headphones report it (custom board; on the
+  Pimoroni board this is on `main` only), and a fault panel that names the
+  problem (`Air congested`, `Buffer starved`, ...).
+- **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
+  survive a power cycle and reconnect on their own.
+- **Volume and media keys.** Volume set on the device stays in step with the
+  computer and the headphones; the headphones' play/pause and skip buttons
   control the computer.
 - **Per-headphone EQ.** Up to 10-band parametric EQ, crossfeed and preamp,
-  processed on the dongle. Effects are presets you assign to headphones, so
-  forgetting a pair never loses your tuning. Import from AutoEQ or Equalizer
-  APO.
-- **Now playing.** With the optional macOS helper running, Pico Link shows the
-  track title, artist and progress, and an idle view with album art (Cover or
-  Split style, with a level meter and an optional status bar).
-- **Display settings.** Screen brightness, and a screensaver that dims or turns
-  the screen off after a timeout you choose.
+  processed on the dongle. Up to 8 effects, assigned to headphones, so
+  forgetting a pair never loses your tuning. Imports AutoEQ and Equalizer APO
+  files.
+- **Headset microphone.** Press B on Home to switch to voice mode; the
+  headphones' mic shows up on the computer as a USB microphone (see
+  [Hardware](#hardware) for which board and release).
+- **Now playing with album art**, sent from your Mac by an optional helper.
+- **Screensaver**: black, dim or an animated aurora.
+- **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
+  backup and firmware updates from the browser.
 
-<table>
-  <tr>
-    <td><img src="docs/images/photo_devices.jpg" alt="Devices screen listing a connected and a paired headphone, plus Pair new headphones"></td>
-    <td><img src="docs/images/photo_device.jpg" alt="Per-device screen showing codec, Adaptive quality, effect and address"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Pair, switch and forget headphones</sub></td>
-    <td align="center"><sub>Per-headphone codec, quality and effect</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/render_split_240.png" alt="Split now-playing view at 240x240: album art, level meter, title, artist and progress"></td>
-    <td><img src="docs/images/render_split_320.png" alt="Split now-playing view at 320x240 on the custom board"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Now playing, 240x240 (emulator render, test artwork)</sub></td>
-    <td align="center"><sub>Now playing, 320x240 custom board (emulator render)</sub></td>
-  </tr>
-</table>
+## On the device
+
+Shown at 320x240, as on the custom board. These are rendered by the device's UI
+code on a desktop, with made-up names, tracks and artwork.
+
+| | |
+|--|--|
+| ![Home: LDAC adaptive at 990 kbps with output meter, effect and now-playing card](docs/images/screen_home.png) | ![Home with the fault panel: air congested, buffer overflow, buffer starved](docs/images/screen_fault.png) |
+| Home: codec, bitrate, meter and track | When something degrades, it says what |
+| ![Headphones list: connected, saved, needs pairing, and Pair new headphones](docs/images/screen_devices.png) | ![Pairing scan listing four nearby audio devices with signal strength](docs/images/screen_pair.png) |
+| Saved headphones | Pairing a new pair |
+| ![Headphone page: codec, quality, effect, sample rate and address](docs/images/screen_device.png) | ![Effect editor: crossfeed, EQ band, frequency, gain and Q](docs/images/screen_effect.png) |
+| Per-headphone codec, quality and effect | Editing an effect with the buttons |
+| ![Split cover view: album art, title, artist, level meter and progress](docs/images/screen_split.png) | ![Voice mode: mSBC, 16 kHz, mic indicator](docs/images/screen_voice.png) |
+| Now playing, Split style | Voice mode |
+| ![Aurora screensaver](docs/images/screen_aurora.png) | |
+| Aurora screensaver | |
+
+The 240x240 board has the same screens in a square layout:
+
+<p>
+  <img src="docs/images/screen_home_240.png" width="320" alt="Home at 240x240">
+  <img src="docs/images/screen_split_240.png" width="320" alt="Split cover view at 240x240">
+</p>
+
+## Hardware
+
+One firmware tree builds for two boards.
+
+### Pimoroni Pico Plus 2 W + Waveshare LCD (the one to build)
+
+| Part | |
+|------|--|
+| [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pico-plus-2-w) | RP2350B, 8 MB PSRAM, 16 MB flash, Raspberry Pi RM2 radio (Bluetooth 5.2 Classic + LE), USB-C |
+| [Waveshare Pico-LCD-1.3](https://www.waveshare.com/wiki/Pico-LCD-1.3) | 240x240 IPS, ST7789, 5-way joystick + 4 buttons |
+
+The LCD plugs onto the Pico's header pins. If your Pico came without headers,
+you need to solder a pair first. Firmware file: `pico_link.uf2`.
+
+The **headset microphone on this board is not in a release yet**: it is on
+`main`, so you have to build from source. It works with mSBC (tried with a
+Sony WH-1000XM3). Headsets that only do legacy SCO with CVSD, such as the
+WH-1000XM4 in that mode, are not supported.
+
+### Pico Link custom board
+
+A purpose-built board, designed in the open at
+[coroiu/pico-link-hw](https://github.com/coroiu/pico-link-hw) (KiCad, BOM and
+OpenSCAD enclosure): knob on the left, screen in the middle, buttons on the
+right.
+
+| | |
+|--|--|
+| MCU | RP2350B, 16 MB flash, 8 MB PSRAM |
+| Bluetooth | ESP32-WROOM-32UE as a Bluetooth Classic HCI controller over UART at 3 Mbaud, external U.FL antenna |
+| Display | 2.4" Crystalfontz ST7789V, used as 320x240 landscape, album art in 18-bit colour |
+| Controls | Rotary encoder with push (volume, scrolling) + A/B/X/Y |
+| USB | USB-C |
+
+Firmware file: `pico_link-hw.uf2`. The ESP32 runs its own small
+[controller image](firmware/esp32-controller/README.md), which the web
+companion can write through the board. The headset microphone is in the
+releases for this board.
+
+**This board is not for sale.** The design files are public under the PolyForm
+Noncommercial licence, so you can have one made, but it is a project rather
+than a kit, and it is young: expect rough edges.
+
+### Why RP2350
+
+LDAC travels over A2DP, which needs Bluetooth Classic (BR/EDR). The ESP32-S3 is
+BLE-only, and the original ESP32 has BR/EDR but no USB device peripheral, so it
+cannot be a sound card on its own. The RP2350 does the USB audio, the screen and
+the application; the radio is the CYW43439 on the Pimoroni board, or an ESP32
+used purely as a Bluetooth controller on the custom board.
+
+## Install and update
+
+**In the browser (easiest):** open
+[picolink.coroiu.com](https://picolink.coroiu.com/) in Chrome or Edge and follow
+the firmware installer. It works on a new or blank board too.
+
+**By hand:** download the `.uf2` for your board from the
+[latest release](https://github.com/coroiu/pico-link/releases/latest), hold
+**BOOTSEL** while plugging the board in, and copy the file onto the `RP2350`
+drive.
+
+| Board | File |
+|-------|------|
+| Pimoroni Pico Plus 2 W | `pico_link.uf2` |
+| Pico Link custom board | `pico_link-hw.uf2` |
+
+(`pico_link-debug.uf2` in a release is a development build; you do not need it.)
+
+Copying a `.uf2` updates the RP2350 only. On the custom board, update the ESP32
+from the web companion.
+
+The custom board's BOOTSEL button faces into the case, so to reach the
+bootloader, either:
+
+- hold the **encoder knob** while plugging in USB (works even if the firmware
+  hangs during boot), or
+- hold **X+Y** for about 2-3 seconds while the firmware is running.
 
 ## Web companion
 
-[picolink.coroiu.com](https://picolink.coroiu.com/) runs in Chrome or Edge
-(WebUSB) with nothing to install.
+[picolink.coroiu.com](https://picolink.coroiu.com/) runs in a Chromium browser
+on a computer (Chrome, Edge) and talks to the device over WebUSB. The dongle
+does not need it; pairing, switching, codec choice and effects all work from its
+own screen.
 
-- **Live view**: the same link status and meter as the device, bigger.
-- **Effects editor**: drag the EQ curve by hand and hear changes live on the
-  connected headphones before saving them to the dongle. Drop a `.txt` export
-  from AutoEQ or Equalizer APO onto the page to import it.
-- **Backup and restore**: save effects and headphone settings to a file and
-  restore them. Link keys are not included,
-  so restored headphones need pairing again.
-- **Firmware install and update**: flash the latest release straight from the
-  browser, even onto a blank board. It updates the RP2350 only; the custom
-  board's ESP32 is not updated this way. Dragging the `.uf2` onto the `RP2350`
-  drive still works too.
+- **Live view** of the link: codec, bitrate and output meter.
+- **Effects editor**: drag the EQ curve, hear the change on the connected
+  headphones, then save it to the dongle. Drop an AutoEQ or Equalizer APO `.txt`
+  onto the page to import it.
+- **Backup and restore** of effects, headphone settings and device settings.
+  Bluetooth pairings are not included, so restored headphones need pairing
+  again.
+- **Firmware install and update**, including the ESP32 controller on the custom
+  board.
 
-![Web companion Home view: live LDAC bitrate and stereo output meter](docs/images/screencap_home.gif)
+![Web companion Home: LDAC adaptive bitrate, effect, microphone switch and stereo output meter](docs/images/web_home.jpg)
 
-![Web companion Effects editor: 10-band parametric EQ curve, band table, crossfeed and preamp](docs/images/screenshot_effects.png)
+![Web companion effects editor: EQ curve, band table, crossfeed, preamp and mic boost](docs/images/web_effects.jpg)
+
+*Screenshots use the page's built-in simulated device.*
 
 ### Linux
 
-Needs a udev rule so the browser can claim the device without root:
+The browser needs a udev rule to open the device without root:
 
 ```sh
 sudo cp tools/udev/70-pico-link.rules /etc/udev/rules.d/
@@ -109,183 +181,120 @@ sudo udevadm control --reload
 sudo udevadm trigger
 ```
 
-Replug the device, then open the web companion in Chrome or Edge. Linux is
-untested on real hardware so far; report back if you try it.
+Replug the device afterwards. This has not been tried on real Linux hardware.
 
 ## Now-playing helper (macOS)
 
-A small background helper sends the current track and album art from your Mac
-to Pico Link. It is optional: everything else works without it.
+An optional background helper that sends the current track and album art from
+your Mac to Pico Link.
 
 ```sh
 brew tap coroiu/pico-link
-brew trust --formula coroiu/pico-link/pico-link-helper   # recent Homebrew only
+brew trust --formula coroiu/pico-link/pico-link-helper   # if your Homebrew asks
 brew install pico-link-helper
 brew services start pico-link-helper
 ```
 
-It reads the system now-playing session on macOS 15.4+ through a third-party
-adapter when that is installed, and otherwise falls back to AppleScript for
-Spotify and Apple Music. `pico-link-helper status` shows what it is doing.
-macOS only for now; Windows and Linux are not supported yet.
-
-## Hardware
-
-Pico Link runs on two boards from one firmware tree.
-
-### Pimoroni Pico Plus 2 W + Waveshare LCD (build this one)
-
-Two off-the-shelf boards. The LCD plugs straight onto the Pico; no soldering.
-
-| Part | |
-|------|--|
-| [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pico-plus-2-w) | RP2350B, 8MB PSRAM, 16MB flash, RM2 radio (Bluetooth 5.2 Classic + LE), USB-C |
-| [Waveshare Pico-LCD-1.3](https://www.waveshare.com/wiki/Pico-LCD-1.3) | 240x240 IPS, ST7789, SPI, 5-way joystick + 4 buttons |
-
-Firmware: `pico_link.uf2`. The joystick navigates; Up/Down sets volume on
-Home. Album art is dithered to 16-bit colour on this panel.
-
-### Pico Link custom board
-
-A purpose-built board designed in the open at
-[coroiu/pico-link-hw](https://github.com/coroiu/pico-link-hw) (KiCad PCB, BOM
-and an OpenSCAD enclosure): an upright desk-clock-style device with the knob on
-the left, screen in the middle and buttons on the right.
-
-| | |
-|--|--|
-| MCU | RP2350B, 16MB flash, 8MB PSRAM |
-| Bluetooth | ESP32-WROOM-32UE as a Bluetooth Classic HCI coprocessor over UART at 3 Mbaud, with an external U.FL antenna |
-| Display | 2.4" Crystalfontz CFAF240320A0-024SN ST7789V, used as 320x240 landscape |
-| Controls | Rotary encoder with push (volume, scrolling) + A/B/X/Y buttons |
-| USB | USB-C |
-
-Firmware: `pico_link-hw.uf2`. Things only this board does:
-
-- **HD voice (experimental).** Press B on Home to switch the headphones into
-  headset mode: their microphone appears on the computer as a USB mic (mSBC
-  wideband, or CVSD), with an optional mic boost in the effect settings. Music
-  plays at call quality while it is on. Needs the ESP32 controller built with
-  SCO support (`firmware/esp32-controller/`).
-- **Album art in 18-bit colour**, against 16-bit on the Pimoroni panel.
-
-**This board is not for sale.** The design files are public under the
-PolyForm Noncommercial licence, so you can have one made yourself, but it is a
-project, not a kit: the display and antenna are fitted by hand, and the ESP32
-needs a custom HCI controller image
-(`.planning/design/2026-12-06-esp32-hci-controller-recipe.md`). Its bring-up is
-recent, so expect rough edges.
-
-### Why RP2350
-
-LDAC rides on A2DP, which needs Bluetooth Classic (BR/EDR). That rules out most
-hobbyist wireless MCUs: the ESP32-S3 is BLE-only, and the original ESP32 has
-BR/EDR but no USB device peripheral, so it can't be a sound card. The RP2350
-does USB audio, the screen and the app; the radio is the CYW43439 on the
-Pimoroni board and an ESP32 acting purely as a Bluetooth controller on the
-custom board.
+It reads the system now-playing session through the bundled
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), and falls
+back to AppleScript for Spotify and Apple Music. `pico-link-helper status` shows
+what it is doing. There is no Windows or Linux version.
 
 ## Status
 
-Working and in daily use: LDAC streaming, adaptive bitrate, on-device pairing
-and device management, EQ and crossfeed, now playing, and the web companion.
-Tested on macOS; Windows and Linux support is in progress.
-
-Hands-free calls (HFP) do not work on the Pimoroni board: the CYW43439 can't
-route SCO audio the way it would need. On the custom board, HD voice (above)
-covers the headset microphone.
-
-## Install
-
-Easiest: open [picolink.coroiu.com](https://picolink.coroiu.com/) in Chrome or
-Edge and use the firmware installer.
-
-By hand: download the `.uf2` for your board from the
-[latest release](https://github.com/coroiu/pico-link/releases/latest)
-(`pico_link.uf2` for Pimoroni, `pico_link-hw.uf2` for the custom board), hold
-**BOOTSEL** while plugging the board in, and copy the file onto the `RP2350`
-drive.
+Built and used on macOS. Windows and Linux hosts are not tested yet. This is a
+hobby project that moves quickly; the
+[releases page](https://github.com/coroiu/pico-link/releases) says what each
+version has and has not been tested for.
 
 ## Building
 
 ### Firmware
 
-Needs pico-sdk 2.1.1, the Arm GNU toolchain and a Rust toolchain (pinned in
-`rust-toolchain.toml`). Apply the vendored SDK patches once, then build:
+You need [pico-sdk](https://github.com/raspberrypi/pico-sdk) 2.1.1 (with its
+submodules), the Arm GNU toolchain (`arm-none-eabi-gcc` with newlib), CMake,
+Python 3 and Rust via `rustup` (the build adds the
+`thumbv8m.main-none-eabi` target itself).
+
+The project needs a few patches to the SDK's TinyUSB and BTstack. The script
+below **edits your SDK checkout in place**, so use a copy if other projects
+share it.
 
 ```sh
-export PICO_SDK_PATH=~/.pico-sdk/sdk/2.1.1
+export PICO_SDK_PATH=~/.pico-sdk/sdk/2.1.1   # wherever your SDK is
 tools/apply-sdk-patches.sh
+
+# Pimoroni Pico Plus 2 W + Waveshare LCD
 cmake -S firmware -B firmware/build -DCMAKE_BUILD_TYPE=Release
 cmake --build firmware/build -j
-```
 
-Hold **BOOTSEL** while plugging the board in and copy
-`firmware/build/pico_link.uf2` onto the `RP2350` drive.
-
-That builds for the Pimoroni Pico Plus 2 W + Waveshare Pico-LCD-1.3. For the
-custom board, pass `PICO_BOARD` in a separate build directory:
-
-```sh
+# Pico Link custom board (separate build directory)
 cmake -S firmware -B firmware/build-hw -DCMAKE_BUILD_TYPE=Release -DPICO_BOARD=pico_link_hw
 cmake --build firmware/build-hw -j
 ```
 
-The custom-board build expects the ESP32 to run the 3 Mbaud HCI controller. For
-an ESP32 on a stock 921600-baud image, add
-`-DPL_ESP32_HCI_BAUD=921600 -DPL_BT_LDAC_MAX_KBPS=330` (921600 baud cannot
-carry LDAC 990). Pin map and per-board settings: `firmware/src/board.h`.
-
-The custom board's BOOTSEL and RESET buttons face into the PCB, so it has
-these ways back into the USB bootloader:
-
-- `picotool reboot -f -u` (USB working, firmware running)
-- hold **X+Y** for about 2-3 s (firmware running)
-- hold the **encoder knob** while plugging in USB (or across any reset). It
-  is checked before the clocks, USB or display start, so it also works for an
-  image that hangs during boot. The knob must stay pressed for the whole
-  check (a few ms to ~50 ms), so a bounce or a glitch does not trigger it.
+Both produce `pico_link.uf2` in their build directory. Per-board pins and
+settings are in [`firmware/src/board.h`](firmware/src/board.h).
 
 ### Desktop emulator
 
-The UI runs on the desktop too, so it can be developed with no hardware:
+The UI runs on the desktop, so it can be worked on without hardware.
 
 ```sh
-cargo run --bin desktop   # windowed emulator
+cargo run --bin desktop                        # window, 240x240
+cargo run --bin desktop -- --panel 320x240     # custom board size
+cargo run --bin desktop -- --headless --frames 5 --dump-png screen.png
 cargo test
 ```
+
+Keys: arrows move, Enter or A select, B / Backspace / Esc go back, X and Y are
+the extra buttons, `[` and `]` turn the knob.
 
 ### Web companion
 
 ```sh
-cd web && npm install && npm run dev
+cd web
+npm install
+npm run dev      # then open http://localhost:5173/?fake=1 for a simulated device
+npm test
 ```
-
-Runs against a simulated device by default. See [`web/README.md`](web/README.md).
 
 ### Helper
 
 ```sh
-cd helper && cargo run -- run --dry-run   # prints what it would send, no USB
+cd helper
+cargo run -- run --dry-run   # macOS: prints what it would send, uses no USB
 ```
 
-## How it's built
+## Repository layout
 
-C owns the firmware (pico-sdk, BTstack, TinyUSB, Sony's libldac), with the
-LDAC encoder and the EQ running on the second core. The display and UI are a
-platform-free Rust `no_std` crate called over a narrow FFI, which is what lets
-the same UI run in the desktop emulator. Architecture decisions live in
-`.planning/decisions/`, designs in `.planning/design/`.
+| Path | |
+|------|--|
+| `firmware/` | C firmware: boot, USB audio, Bluetooth, codecs, DSP, display driver; ESP32 controller build |
+| `core/` | The UI and app logic in `no_std` Rust, platform-free |
+| `ui-ffi/` | The C interface to `core/` |
+| `emulator/` | Desktop emulator (windowed, headless, PNG capture) |
+| `web/` | Web companion (React + TypeScript) |
+| `helper/` | macOS now-playing helper (Rust) |
+| `tools/` | SDK patches script, udev rule, USB console and release tools |
+| `fixtures/` | Shared test data for the wire formats |
+| `.planning/` | [Decisions](.planning/decisions/INDEX.md), [designs](.planning/design/INDEX.md), progress log |
+
+C owns the firmware (pico-sdk, BTstack, TinyUSB, Sony's libldac), with the LDAC
+encoder and the EQ on the second core. The UI is a Rust library called over a
+narrow FFI, which is why the same UI runs in the desktop emulator.
 
 ## Credits and licence
 
-The audio and radio half draws on
 **[USBPods](https://github.com/wasdwasd0105/USBPods-Pico2W)** by wasdwasd0105
-(UAC in, SBC/AAC/LDAC/LHDC out on a Pico 2 W) as a reference for how pico-sdk,
-BTstack, TinyUSB and libldac fit together on this hardware.
+was the reference for how pico-sdk, BTstack, TinyUSB and libldac fit together on
+this hardware.
 
-LDAC encoding uses Sony's Apache-2.0 `libldac`; Bluetooth is BlueKitchen's
-BTstack as distributed with the Pico SDK. Third-party components and their
-licences are listed in [`NOTICE`](NOTICE).
+LDAC encoding uses Sony's Apache-2.0 `libldac` (its NOTICE requires Sony
+certification to ship LDAC in a product), aptX uses the Apache-2.0 encoders from
+the Android Open Source Project, and Bluetooth is BlueKitchen's BTstack as
+distributed with the Pico SDK. See [`NOTICE`](NOTICE) for third-party licences.
 
-Pico Link is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+Pico Link is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md): free for personal,
+non-commercial use.
