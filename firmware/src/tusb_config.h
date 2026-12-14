@@ -108,7 +108,11 @@ extern "C" {
 //--------------------------------------------------------------------+
 // Audio class (speaker, stereo, 16-bit, adaptive, no feedback EP)
 //--------------------------------------------------------------------+
+#if PL_USB_UAC1
+#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN PL_UAC1_SPEAKER_DESC_LEN
+#else
 #define CFG_TUD_AUDIO_FUNC_1_DESC_LEN TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN
+#endif
 
 // M3 scope boundary: a single fixed format/rate is enough to prove
 // enumeration and a clean, measurably-correct stream. Multi-rate switching
@@ -140,7 +144,13 @@ extern "C" {
 // value-changed status packet. See usb_descriptors.h/.c for the descriptor
 // side and usb_audio.c's pl_usb_audio_send_fu_status_interrupt() for the
 // console-triggered send this bead uses to measure whether macOS reacts.
+// UAC1 has no such endpoint: macOS and Windows ignore UAC1 status interrupts
+// (TinyUSB PR 3270), so device-side volume changes are not pushed to the host.
+#if PL_USB_UAC1
+#define CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP 0
+#else
 #define CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP 1
+#endif
 
 // Number of Standard AS Interface Descriptors (one alt-streaming interface
 // here: alt 0 = idle/zero-bandwidth, alt 1 = streaming).
