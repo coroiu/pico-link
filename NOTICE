@@ -18,6 +18,8 @@ Third-party components keep their own licences:
     1.9.2) in web/src/assets/fonts; licence text in OFL.txt beside them and
     served with the site as LICENSE.geist.
   - TinyUSB patches: MIT, per the original file headers.
+  - cyw43439-btpatch (firmware/vendor/cyw43439-btpatch; Pimoroni build):
+    Apache-2.0, Copyright (c) 2026 Andreas Coroiu.
   - pico-sdk, BTstack and cyw43-driver are fetched at build time, not
     vendored here, and are governed by their own licences.
 Released firmware comes with pico-link-licenses.txt, the full texts for

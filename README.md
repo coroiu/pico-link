@@ -24,9 +24,8 @@ off-the-shelf boards, see [Hardware](#hardware).*
   also in the firmware for headphones that offer them, but have not had a
   listening check yet.
 - **The link, on screen.** Codec, live bitrate, stereo output meter, volume,
-  headphone battery where the headphones report it (custom board; on the
-  Pimoroni board this is on `main` only), and a fault panel that names the
-  problem (`Air congested`, `Buffer starved`, ...).
+  headphone battery where the headphones report it, and a fault panel that
+  names the problem (`Air congested`, `Buffer starved`, ...).
 - **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
   survive a power cycle and reconnect on their own.
 - **Volume and media keys.** Volume set on the device stays in step with the
@@ -38,7 +37,7 @@ off-the-shelf boards, see [Hardware](#hardware).*
   files.
 - **Headset microphone.** Press B on Home to switch to voice mode; the
   headphones' mic shows up on the computer as a USB microphone (see
-  [Hardware](#hardware) for which board and release).
+  [Hardware](#hardware) for what works on which board).
 - **Now playing with album art**, sent from your Mac by an optional helper.
 - **Screensaver**: black, dim or an animated aurora.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
@@ -83,10 +82,13 @@ One firmware tree builds for two boards.
 The LCD plugs onto the Pico's header pins. If your Pico came without headers,
 you need to solder a pair first. Firmware file: `pico_link.uf2`.
 
-The **headset microphone on this board is not in a release yet**: it is on
-`main`, so you have to build from source. It works with mSBC (tried with a
-Sony WH-1000XM3). Headsets that only do legacy SCO with CVSD, such as the
-WH-1000XM4 in that mode, are not supported.
+The **headset microphone** works on this board from v0.16.0, with mSBC (HD
+voice) or CVSD. It was tried with a Sony WH-1000XM3 and, for mSBC, a
+WH-1000XM4. One limit: this board cannot carry a legacy SCO link. The
+WH-1000XM4 accepts CVSD only that way, so its CVSD fallback does not work; it
+normally picks mSBC, which does. The custom board's microphone runs on a
+different radio, so results on one board do not carry over to the other. On
+this board the computer sees a new USB microphone input after the upgrade.
 
 ### Pico Link custom board
 
@@ -105,8 +107,8 @@ right.
 
 Firmware file: `pico_link-hw.uf2`. The ESP32 runs its own small
 [controller image](firmware/esp32-controller/README.md), which the web
-companion can write through the board. The headset microphone is in the
-releases for this board.
+companion can write through the board. This board has the headset microphone
+too.
 
 **This board is not for sale.** The design files are public under the PolyForm
 Noncommercial licence, so you can have one made, but it is a project rather
