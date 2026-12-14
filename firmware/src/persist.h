@@ -10,7 +10,8 @@
 // Owns flash-backed storage for BTstack's link-key DB and this project's own
 // device/preset records, ALL through one shared btstack_tlv_flash_bank
 // instance over an 8KB window near (not at) the end of flash --
-// 0x00FFD000-0x00FFF000 on this board's 16MB flash, two 4KB banks. NOT
+// 0x00FFD000-0x00FFF000 on a 16MB part (0x003FD000-0x003FF000 on the 4MB
+// Pico 2 W; the offset derives from PICO_FLASH_SIZE_BYTES), two 4KB banks. NOT
 // pico_flash_bank_instance()'s literal default (the last 8KB,
 // 0x00FFE000-0x01000000): firmware/CMakeLists.txt overrides
 // PICO_FLASH_BANK_STORAGE_OFFSET one sector earlier than that, deliberately
