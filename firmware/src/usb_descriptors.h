@@ -230,6 +230,41 @@ enum {
     /* CS ISO data endpoint: no freq/pitch control, lock delay 1 ms */\
     7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
 
+// --- (1c) UAC1 microphone, PL_USB_UAC1 && PL_USB_MIC -- bead pico-link-a74u ---
+// Same provenance and IAD reasoning as (1b); shape of TinyUSB 0.20.0's
+// TUD_AUDIO10_MIC_ONE_CH_DESCRIPTOR. One discrete rate, 16000 Hz mono, async
+// ISO IN. Master-only mute/volume. The input terminal has no associated
+// terminal (that link is for bidirectional pairs). Entity IDs are the UAC2
+// mic's (.planning/design/2026-12-14-uac1-mic.md section 2).
+#define PL_UAC1_MIC_AC_TOTAL_LEN (9 + 12 + 11 + 9) // header, IT, FU, OT
+#define PL_UAC1_MIC_DESC_LEN (8 + 9 + PL_UAC1_MIC_AC_TOTAL_LEN + 9 + 9 + 7 + 11 + 9 + 7)
+
+#define PL_UAC1_MIC_DESCRIPTOR(_itfnum, _stridx, _epin, _epsize) \
+    /* IAD: class 1, subclass 1, protocol 0 */\
+    8, TUSB_DESC_INTERFACE_ASSOCIATION, _itfnum, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, 0x00,\
+    /* Standard AC interface, no endpoints */\
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, _stridx,\
+    /* AC header: bcdADC 1.00, wTotalLength, one streaming interface */\
+    9, TUSB_DESC_CS_INTERFACE, 0x01, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(PL_UAC1_MIC_AC_TOTAL_LEN), 1, (uint8_t)((_itfnum) + 1),\
+    /* Input terminal: generic microphone, mono */\
+    12, TUSB_DESC_CS_INTERFACE, 0x02, UAC2_ENTITY_INPUT_TERMINAL, U16_TO_U8S_LE(0x0201), 0, 1, U16_TO_U8S_LE(0x0000), 0, 0,\
+    /* Feature unit: bControlSize 2, mute+volume on master, none on ch1 */\
+    11, TUSB_DESC_CS_INTERFACE, 0x06, UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL, 2, U16_TO_U8S_LE(0x0003), U16_TO_U8S_LE(0x0000), 0,\
+    /* Output terminal: USB streaming, fed by the feature unit */\
+    9, TUSB_DESC_CS_INTERFACE, 0x03, UAC2_ENTITY_OUTPUT_TERMINAL, U16_TO_U8S_LE(0x0101), 0, UAC2_ENTITY_FEATURE_UNIT, 0,\
+    /* AS alt 0: zero bandwidth */\
+    9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
+    /* AS alt 1: streaming */\
+    9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 1, 1, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
+    /* AS general: from the output terminal, delay 1 frame, PCM */\
+    7, TUSB_DESC_CS_INTERFACE, 0x01, UAC2_ENTITY_OUTPUT_TERMINAL, 1, U16_TO_U8S_LE(0x0001),\
+    /* Type I format: 1 channel, 16 bit, one discrete rate, 16000 */\
+    11, TUSB_DESC_CS_INTERFACE, 0x02, 0x01, 1, 2, 16, 1, 0x80, 0x3E, 0x00,\
+    /* ISO IN, asynchronous, 9 bytes (bRefresh 0, bSynchAddress 0) */\
+    9, TUSB_DESC_ENDPOINT, _epin, (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ASYNCHRONOUS), U16_TO_U8S_LE(_epsize), 1, 0, 0,\
+    /* CS ISO data endpoint: no freq/pitch control, lock delay 1 ms */\
+    7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
+
 // --- (2) Derived from pico_stdio_usb/stdio_usb_descriptors.c (MIT) ---
 // Just the interface descriptor bytes for the driverless-reset vendor
 // interface -- the class DRIVER (reset_interface.c) is untouched pico-sdk

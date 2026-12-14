@@ -293,6 +293,10 @@ typedef struct {
     // usbd_edpt_xfer failure that falls back to the task-context path).
     uint32_t isr_loads;
     uint32_t arm_fail;
+    // Feature Unit GET and SET requests answered since boot (bead
+    // pico-link-a74u): a stalled or never-sent request leaves them at 0.
+    uint32_t fu_get;
+    uint32_t fu_set;
 } PlUsbMicStats;
 void pl_usb_mic_stats(PlUsbMicStats *out);
 

@@ -26,10 +26,10 @@
 
 #include "esp_updater.h"
 #include "esp_updater_logic.h"
+#include "uac_req_logic.h"
 #include "usb_descriptors.h"
 
 #if PL_USB_UAC1
-_Static_assert(!PL_USB_MIC, "the UAC1 build has no microphone function");
 // Lets picotool and the web updater tell this image from the UAC2 one.
 bi_decl(bi_program_feature("USB audio: UAC1"));
 #endif
@@ -55,6 +55,8 @@ bi_decl(bi_program_feature("USB audio: UAC1"));
 #define EPNUM_AUDIO_INT (0x85)
 // Microphone isochronous IN -- bead pico-link-1q4u.5.
 #define EPNUM_MIC_IN    (0x86)
+_Static_assert(EPNUM_AUDIO_OUT == PL_UAC_SPEAKER_EP && EPNUM_MIC_IN == PL_UAC_MIC_EP,
+    "uac_req_logic.h routes the UAC1 sample rate by these endpoint addresses");
 
 //--------------------------------------------------------------------+
 // Device Descriptor
@@ -147,7 +149,12 @@ const uint8_t *tud_descriptor_device_cb(void) {
 #define USBD_MAX_POWER_MA (250)
 
 #if PL_USB_MIC
+#if PL_USB_UAC1
+#define PL_USB_MIC_DESC_LEN PL_UAC1_MIC_DESC_LEN
+_Static_assert(PL_UAC1_MIC_DESC_LEN == 110, "UAC1 microphone function");
+#else
 #define PL_USB_MIC_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+#endif
 _Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16 + 1) samples per 1 ms frame");
 #else
 #define PL_USB_MIC_DESC_LEN 0
@@ -231,7 +238,11 @@ static const uint8_t usbd_desc_cfg[] = {
 #if PL_USB_MIC
     // Microphone: its own IAD, 16 kHz mono 16-bit, async ISO IN.
     // Interface number, string index, bytes/sample, bits/sample, EP in, EP in size.
+#if PL_USB_UAC1
+    PL_UAC1_MIC_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#else
     TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, 2, 16, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#endif
 #endif
 };
 

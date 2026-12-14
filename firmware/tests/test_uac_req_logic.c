@@ -41,11 +41,34 @@ int main(void) {
 
     uint8_t const hz48000[3] = {0x80, 0xBB, 0x00};
     uint8_t const hz44100[3] = {0x44, 0xAC, 0x00};
-    CHECK(pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz48000));
-    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz44100));
-    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x02, 3, hz48000));
-    CHECK(!pl_uac1_ep_freq_set_ok(0x81, 0x01, 3, hz48000));
-    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 4, hz48000));
+    CHECK(pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz48000, PL_UAC_SAMPLE_RATE));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz44100, PL_UAC_SAMPLE_RATE));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x02, 3, hz48000, PL_UAC_SAMPLE_RATE));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x81, 0x01, 3, hz48000, PL_UAC_SAMPLE_RATE));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 4, hz48000, PL_UAC_SAMPLE_RATE));
+
+    // The rate follows the endpoint: 0x01 speaker 48 kHz, 0x86 mic 16 kHz,
+    // every other address stalls.
+    for (int ep = 0; ep < 256; ep++) {
+        uint32_t want = ep == 0x01 ? 48000u : ep == 0x86 ? 16000u : 0u;
+        CHECK(pl_uac1_ep_rate((uint8_t)ep) == want);
+    }
+    uint8_t const hz16000[3] = {0x80, 0x3E, 0x00};
+    CHECK(pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz16000, pl_uac1_ep_rate(0x86)));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz48000, pl_uac1_ep_rate(0x86)));
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz16000, pl_uac1_ep_rate(0x01)));
+    uint8_t const hz0[3] = {0, 0, 0};
+    CHECK(!pl_uac1_ep_freq_set_ok(0x01, 0x01, 3, hz0, pl_uac1_ep_rate(0x85)));
+
+    // Volume reads: CUR/MIN/MAX/RES answer one value, nothing else does.
+    for (int op = PL_UAC_OP_UNSUPPORTED; op <= PL_UAC_OP_SET_CUR; op++) {
+        int16_t out = 77;
+        bool ok = pl_uac_fu_volume_value((pl_uac_op_t)op, -256, -7680, 0, 256, &out);
+        int16_t want = op == PL_UAC_OP_GET_CUR ? -256 : op == PL_UAC_OP_GET_MIN ? -7680
+            : op == PL_UAC_OP_GET_MAX ? 0 : op == PL_UAC_OP_GET_RES ? 256 : 77;
+        CHECK(ok == (want != 77));
+        CHECK(out == want);
+    }
 
     printf("OK %d checks\n", g_checks);
     return 0;
