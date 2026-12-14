@@ -220,7 +220,7 @@ fn emit_radio_fixture(name: &str, model: &BtModel, device_wizard_open: bool, rad
 }
 
 fn addr(last_byte: u8) -> [u8; 6] {
-    [0x94, 0xDB, 0x56, 0x54, 0x7C, last_byte]
+    [0x02, 0x00, 0x00, 0x00, 0x00, last_byte]
 }
 
 #[test]

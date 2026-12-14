@@ -65,7 +65,7 @@ fn main() {
     // --- Connected device, streaming LDAC: CODEC shows the live codec,
     // SAMPLE RATE/USB IN/A2DP live, ADDRESS in small font, X =
     // drop. ---
-    let addr = [0x94, 0xDB, 0x56, 0x54, 0x7C, 0xF2];
+    let addr = [0x02, 0x00, 0x00, 0x00, 0x00, 0xFE];
     let mut app = App::new(240, 240);
     let seq_for_test_1009 = app.seed_connect_attempt_for_test(addr);
     app.handle_event(Event::ConnectSucceeded { addr, degraded: false, seq: seq_for_test_1009 });

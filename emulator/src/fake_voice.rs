@@ -10,7 +10,7 @@ use pico_link_core::app::{
 use pico_link_core::platform::Instant;
 use pico_link_core::App;
 
-const ADDR: [u8; 6] = [0x94, 0xDB, 0x56, 0x00, 0x00, 0x01];
+const ADDR: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 const SWITCH_TIME: Duration = Duration::from_millis(1200);
 
 /// What `--voice` accepts.

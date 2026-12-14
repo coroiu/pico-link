@@ -187,7 +187,7 @@ applied per pixel against the real backdrop, never pre-mixed into a solid colour
 
 **Golden tests (F1).** The bake tool also writes `core/assets/fonts/golden/`:
 `widths.txt` (Pillow `getlength` for a corpus per role: device names, track titles,
-`Scanning…`, `94:DB:56:54:7C:F2`, digits) and 4-bit masks of three strings per role.
+`Scanning…`, `02:00:00:00:00:FE`, digits) and 4-bit masks of three strings per role.
 Rust asserts `Face::width` equals every line and that drawing onto a black buffer
 reproduces each mask exactly. This is what makes "matches the mock" a test, not a
 squint.

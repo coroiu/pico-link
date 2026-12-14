@@ -37,7 +37,7 @@ export function libraryWith(effectNames: string[], deviceCount = 0): LibrarySnap
     ...emptyLibrarySnapshot(1),
     presetsReady: true,
     effects: effectNames.map((name, i) => ({ id: i + 1, persistedSeq: 1, preset: { name, crossfeed: "off" as const, preamp: { kind: "auto" as const }, eqLocked: false, bands: [] } })),
-    devices: Array.from({ length: deviceCount }, (_, i) => ({ addr: `94:DB:56:54:7C:0${i}`, presetId: 0, connected: false, name: `D${i}` })),
+    devices: Array.from({ length: deviceCount }, (_, i) => ({ addr: `02:00:00:00:00:0${i}`, presetId: 0, connected: false, name: `D${i}` })),
   };
 }
 

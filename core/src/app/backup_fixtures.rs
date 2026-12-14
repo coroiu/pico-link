@@ -117,7 +117,7 @@ fn emit(name: &str, bytes: &[u8]) {
 // --- Builders -----------------------------------------------------------
 
 fn addr(b: u8) -> [u8; 6] {
-    [0x94, 0xDB, 0x56, 0x54, 0x7C, b]
+    [0x02, 0x00, 0x00, 0x00, 0x00, b]
 }
 
 const PIMORONI: PlatformInfo = PlatformInfo { board: BoardId::PimoroniPicoPlus2W, local_addr: [0x2C, 0xCF, 0x67, 0x11, 0x22, 0x34], fw_build: 4242 };
@@ -171,7 +171,7 @@ fn two_effects_two_devices() -> (PresetStore, Vec<PairedDevice>) {
     let warm = presets.create(Preset::new("Warm"));
     let _ = presets.create(Preset::new("Bright"));
     let paired = alloc::vec![
-        PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 9, codec_id: 4, codecs: 0, ldac_quality: 4, preset_id: warm, bonded: true },
+        PairedDevice { addr: addr(0xFE), name: "Pixel Buds".to_string(), mru_seq: 9, codec_id: 4, codecs: 0, ldac_quality: 4, preset_id: warm, bonded: true },
         PairedDevice { addr: addr(0x01), name: "XM5".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 1, preset_id: 0, bonded: true },
     ];
     (presets, paired)
@@ -352,7 +352,7 @@ fn encode_is_deterministic_and_round_trips() {
     assert_eq!(img.effects[0].blob, presets.get(1).unwrap().to_wire());
     // oldest-mru first, preset ref carried
     assert_eq!(img.devices[0].addr, addr(0x01));
-    assert_eq!(img.devices[1].addr, addr(0xF2));
+    assert_eq!(img.devices[1].addr, addr(0xFE));
     assert_eq!(img.devices[1].preset_source_id, 1);
     assert_eq!(img.devices[1].name, "Pixel Buds");
     assert!(img.devices[0].bonded_on_source && img.devices[1].bonded_on_source, "bonded flag exported from PairedDevice.bonded");

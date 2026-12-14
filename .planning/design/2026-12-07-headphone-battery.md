@@ -100,7 +100,7 @@ disconnect. The first `+BIEV` or `+IPHONEACCEV` makes it Some.
 - **A2DP regressions from an extra profile.** Some headsets re-route or pause
   A2DP when HFP comes up, or prefer to treat us as a phone (CoD). Gate this on
   hardware: LDAC 990 must still stream cleanly with the SLC up.
-- **What our headphones actually send is unknown.** 94:DB:56:54:7C:F2 is a Sony
+- **What our headphones actually send is unknown.** 02:00:00:00:00:FE is a Sony
   OUI (WH-1000XM3 per blc7 notes), and there is also an XM4. iOS and Android
   show their battery, which implies `+IPHONEACCEV` and/or `+BIEV`, but that is
   unverified for our AG. If neither arrives, fall back to Sony vendor RFCOMM.

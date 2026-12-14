@@ -383,7 +383,7 @@ def a_menu(W=320, name=None):
     rows = [("Headphones", "WH-1000XM5", "nav"), ("Effects", "Meetings", "nav"), ("Settings", "", "nav")]
     return a_list(W, "Pico Link", rows, 0, dict(A="open", B="back"), pitch=34, name=name)
 def a_device(W=320, name=None):
-    rows = [("Codec", "LDAC", "edit"), ("Quality", "Adaptive", "edit"), ("Effect", "Meetings", "nav"), ("Address", "94:DB:56:54:7C:F2", "off"),
+    rows = [("Codec", "LDAC", "edit"), ("Quality", "Adaptive", "edit"), ("Effect", "Meetings", "nav"), ("Address", "02:00:00:00:00:FE", "off"),
             ("Disconnect", "", None), ("Forget", "", "danger")]
     return a_list(W, "WH-1000XM5", rows, 1, dict(A="edit", B="back"), crumb="Headphones", name=name)
 def a_effect(W=320, name=None):
@@ -564,7 +564,7 @@ def specimen(name):
     for lab, f, t, a, tr in [("HERO 50/600", Ag(50, 600), "990", 1, 0), ("TITLE 20/600", Ag(20, 600), "Everything In Its Right", 1, 0),
                              ("ROW 15/600", Ag(15, 600), "WH-1000XM5  Pixel Buds Pro", 1, 0), ("BODY 14/500", Ag(14, 500), "View brightness  30 sec", .85, 0),
                              ("META 11/500", Ag(11, 500), "Connected · Needs pairing · 4 found", .6, 0),
-                             ("LABEL 11/600 +1.2", Ag(11, 600), "LDAC  VOLUME  NOT CONNECTED", 1, 1.2), ("TIME 10 MONO", Am(10), "1:23  -2:52  ×14  94:DB:56", .7, 0)]:
+                             ("LABEL 11/600 +1.2", Ag(11, 600), "LDAC  VOLUME  NOT CONNECTED", 1, 1.2), ("TIME 10 MONO", Am(10), "1:23  -2:52  ×14  02:00:00", .7, 0)]:
         h = f.size; y += max(h, 12) + 9
         c.text(12, y, t, f, A_HOUSE if "LABEL" in lab else A_T, a, track=tr)
     return c.png(name)

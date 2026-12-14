@@ -463,7 +463,7 @@ lossy (F3) and are supporting evidence only. Start each case from Idle
   `--cancel-connect`, see the note below). Pass: `cancels_stale` +1, stream
   still up (proves F2 is fixed).
 - **H5 headset-initiated reconnect -- NEEDS ANDREAS:** with the board Idle
-  and connectable, Andreas power-cycles the headphones (94:DB:56:54:7C:F2).
+  and connectable, Andreas power-cycles the headphones (02:00:00:00:00:FE).
   Pass: `remote_sessions` +1, report shows LDAC streaming, link Connected,
   Home shows the headset. Repeat once right after an H1 cancel (the v1
   permanent-refusal window) -- same pass criteria.

@@ -35,7 +35,7 @@ persist: loaded PL:S:7 np level meter=1
 persist: loaded PL:S:8 np status bar=1
 persist: loaded PL:S:5 brightness=90
 persist: loaded device slot=0 88:c9:e8:07:e5:fc (mru_seq=88, name_len=10, codec_id=0, ldac_quality=2, preset_id=0)
-persist: loaded device slot=2 94:db:56:54:7c:f2 (mru_seq=298, name_len=10, codec_id=0, ldac_quality=4, preset_id=2)
+persist: loaded device slot=2 02:00:00:00:00:fe (mru_seq=298, name_len=10, codec_id=0, ldac_quality=4, preset_id=2)
 persist: loaded device slot=3 c8:24:78:c0:60:8f (mru_seq=280, name_len=11, codec_id=0, ldac_quality=4, preset_id=8)
 persist: loaded preset slot=0 id=1 blob_len=70
 persist: loaded preset slot=1 id=2 blob_len=80
@@ -135,8 +135,8 @@ BTSTACK: btstack_link_key_db_tlv.c.95: tag 42544c05, addr C8:24:78:C0:60:8F
 BTSTACK: btstack_tlv_flash_bank.c.408: Found tag '42544c06' at position 153
 BTSTACK: btstack_link_key_db_tlv.c.95: tag 42544c06, addr B0:DE:28:C6:F8:10
 BTSTACK: btstack_tlv_flash_bank.c.408: Found tag '42544c07' at position 103
-BTSTACK: btstack_link_key_db_tlv.c.95: tag 42544c07, addr 94:DB:56:54:7C:F2
-BTSTACK: hci.c.581: link key for 94:DB:56:54:7C:F2 available 1, type 4
+BTSTACK: btstack_link_key_db_tlv.c.95: tag 42544c07, addr 02:00:00:00:00:FE
+BTSTACK: hci.c.581: link key for 02:00:00:00:00:FE available 1, type 4
 BTSTACK: btstack_tlv_flash_bank.c.408: Found tag '42544c00' at position 8
 BTSTACK: btstack_link_key_db_tlv.c.95: tag 42544c00, addr 88:C9:E8:07:E5:FC
 BTSTACK: btstack_tlv_flash_bank.c.408: Found tag '42544c05' at position 648
@@ -147,13 +147,13 @@ BTSTACK: hci.c.2976: Treat Cypress/Infineon as Broadcom
 BTSTACK: hci.c.2984: Manufacturer: 0x000f
 BT: HCI Read Local Version Information, raw bytes: 00 0b 00 00 0b 0f 00 10 23
 BT: decoded -- status=0x00 hci_version=0x0b hci_revision=0x0000 lmp_version=0x0b manufacturer=0x000f lmp_subversion=0x2310
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=1)
 BT: servicing deferred CONNECT on the run loop (serviced=1)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0041
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 BT: inquiry result 00:04:4b:ba:02:a0 rssi=-79 cod=0x280424 name="Tv"
 frame 61: render=0us blit=0us total=0us
@@ -702,10 +702,10 @@ wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
 wdt: BTSTACK max_stale_ms=95 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x41 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x41 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -893,13 +893,13 @@ wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
 wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=2)
 BT: servicing deferred CONNECT on the run loop (serviced=2)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0042
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 frame 1261: render=757us blit=43us total=1757us
 usb-audio: streaming rate=48000Hz ch=2 bits=16 measured=192121 B/s (193920 bytes / 1009ms)
@@ -1070,10 +1070,10 @@ wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 @@ NAV DOWN
 debug-remote: NAV DOWN -> injected
 frame 1561: render=10314us blit=3577us total=14710us
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x42 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x42 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -1271,13 +1271,13 @@ wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 frame 1861: render=769us blit=49us total=1229us
 usb-np: put ok/rej=32/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=151
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=3)
 BT: servicing deferred CONNECT on the run loop (serviced=3)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0043
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 usb-audio: streaming rate=48000Hz ch=2 bits=16 measured=191999 B/s (193920 bytes / 1010ms)
 heap: arena=196608 used=129952 peak=132036 nonfb_peak=16836 fails=0
@@ -1456,10 +1456,10 @@ frame 2161: render=760us blit=47us total=1595us
 
 @@ NAV BACK
 debug-remote: NAV BACK -> injected
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x43 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x43 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -1846,13 +1846,13 @@ wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 frame 2761: render=711us blit=48us total=1680us
 usb-np: put ok/rej=46/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=215
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=4)
 BT: servicing deferred CONNECT on the run loop (serviced=4)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0044
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 
 @@ NAV BACK
@@ -2043,10 +2043,10 @@ wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 usb-np: put ok/rej=51/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=238
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x44 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x44 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -2601,13 +2601,13 @@ wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 
 @@ NAV Y
 debug-remote: NAV Y -> injected
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=5)
 BT: servicing deferred CONNECT on the run loop (serviced=5)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0045
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 frame 4021: render=0us blit=0us total=0us
 usb-audio: streaming rate=48000Hz ch=2 bits=16 measured=192076 B/s (194112 bytes / 1010ms)
@@ -2799,10 +2799,10 @@ wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 usb-np: put ok/rej=70/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=327
 frame 4321: render=0us blit=0us total=0us
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x45 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x45 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -3379,13 +3379,13 @@ wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
 debug-remote: NAV BACK -> injected
 usb-np: put ok/rej=84/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=394
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=6)
 BT: servicing deferred CONNECT on the run loop (serviced=6)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0046
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 frame 5281: render=0us blit=0us total=0us
 usb-audio: streaming rate=48000Hz ch=2 bits=16 measured=192069 B/s (194112 bytes / 1010ms)
@@ -3575,10 +3575,10 @@ wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
 wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x46 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x46 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
@@ -4156,13 +4156,13 @@ wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
 wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
-BT: PL_CMD_CONNECT 94:db:56:54:7c:f2
+BT: PL_CMD_CONNECT 02:00:00:00:00:fe
 BT: queued deferred CONNECT from thread context (enqueued=7)
 BT: servicing deferred CONNECT on the run loop (serviced=7)
-BTSTACK: l2cap.c.2546: create channel addr 94:DB:56:54:7C:F2 psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
+BTSTACK: l2cap.c.2546: create channel addr 02:00:00:00:00:FE psm 0x1 mtu 1691 -> local mtu 1691, sec level 0
 BTSTACK: l2cap.c.2511: create channel 2004CAB8, local_cid 0x0047
-BTSTACK: hci.c.7750: Create_connection to 94:DB:56:54:7C:F2
-BTSTACK: hci.c.329: create_connection_for_addr 94:DB:56:54:7C:F2, type fd
+BTSTACK: hci.c.7750: Create_connection to 02:00:00:00:00:FE
+BTSTACK: hci.c.329: create_connection_for_addr 02:00:00:00:00:FE, type fd
 BTSTACK: hci.c.7769: conn state 0
 usb-np: put ok/rej=103/0 chunk ok/rej/drop=16/0/0 stall full/bad=0/0 ring_hwm=2 commits=1 aborts=0 setups=488
 frame 6541: render=0us blit=0us total=0us
@@ -4353,10 +4353,10 @@ wdt: USB_TASK max_stale_ms=0 deadline_ms=250 enabled=1
 wdt: BTSTACK max_stale_ms=96 deadline_ms=1000 enabled=1
 wdt: MEDIA max_stale_ms=0 deadline_ms=500 enabled=0
 wdt: ENCODER max_stale_ms=0 deadline_ms=500 enabled=0
-BTSTACK: hci.c.3840: Connection_complete (status=4) 94:DB:56:54:7C:F2
-BTSTACK: hci.c.2631: Outgoing connection to 94:DB:56:54:7C:F2 failed
-BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=94:db:56:54:7c:f2 handle=0x000b link_type=1 encryption=0
-BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 94:DB:56:54:7C:F2 handle 0xffff psm 0x1 local_cid 0x47 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
+BTSTACK: hci.c.3840: Connection_complete (status=4) 02:00:00:00:00:FE
+BTSTACK: hci.c.2631: Outgoing connection to 02:00:00:00:00:FE failed
+BT: HCI_EVENT_CONNECTION_COMPLETE status=0x04 addr=02:00:00:00:00:fe handle=0x000b link_type=1 encryption=0
+BTSTACK: l2cap.c.1140: L2CAP_EVENT_CHANNEL_OPENED status 0x4 addr 02:00:00:00:00:FE handle 0xffff psm 0x1 local_cid 0x47 remote_cid 0x0 local_mtu 1691, remote_mtu 672, 
 BTSTACK: sdp_client.c.507: SDP Client Connection failed, status 0x04.
 BTSTACK: a2dp.c.510: A2DP signaling connection failed status 0x04
 a2dp: signaling connection FAILED status=0x04
