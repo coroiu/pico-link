@@ -90,10 +90,10 @@ function goldenSnapshot(uptimeMs: number, editorOpen = false, voice?: VoiceStatu
     snapSeq: Math.floor(uptimeMs / 33) + 1,
     linkConnected: true,
     codecWord: "LDAC",
-    kbps: Math.round(660 + wobble * 300),
+    kbps: 990,
     kbpsAdaptive: true,
     kbpsIsLive: true,
-    deviceName: "Sony WH-1000XM5",
+    deviceName: "Studio Headphones",
     fxPresetName: "Warm",
     volumePresent: true,
     volumeLevel: 100,
@@ -137,7 +137,7 @@ function goldenLibrary(): LibrarySnapshot {
       },
       { id: 2, persistedSeq: 1, preset: { name: "Bright", crossfeed: "off", preamp: { kind: "auto" }, eqLocked: false, bands: [{ kind: "highShelf", freqHalfHz: 16000, gainCdb: 300, qMilli: 700 }] } },
     ],
-    devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 1, connected: true, name: "Sony WH-1000XM5" }],
+    devices: [{ addr: "94:DB:56:54:7C:F2", presetId: 1, connected: true, name: "Studio Headphones" }],
   };
 }
 

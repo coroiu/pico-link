@@ -18,7 +18,7 @@ describe("decodeHomeSnapshot / encodeHomeSnapshotForTest round-trip", () => {
       snapSeq: 42,
       linkConnected: true,
       codecWord: "LDAC",
-      kbps: 909,
+      kbps: 660,
       kbpsAdaptive: true,
       kbpsIsLive: true,
       deviceName: "Sony WH-1000XM5",

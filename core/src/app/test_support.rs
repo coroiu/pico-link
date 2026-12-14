@@ -98,7 +98,7 @@ pub(in crate::app) fn connect_link(app: &mut App) {
     app.handle_event(Event::CodecChanged(ConnectedCodec {
         addr: DGX_ADDR,
         word: String::from("LDAC"),
-        nominal_bitrate_bps: 909_000,
+        nominal_bitrate_bps: 990_000,
         sample_rate_hz: 48_000,
     }));
 }

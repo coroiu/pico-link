@@ -204,7 +204,7 @@ pub fn generate(out_dir: &Path, w: u32, h: u32) {
     let addr = [0xEE; 6];
     app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name: String::from("Sony WH-1000XM5"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }));
     app.handle_event(Event::LinkStateChanged(LinkState::Connected));
-    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 909_000, sample_rate_hz: 48_000 }));
+    app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: String::from("LDAC"), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::VolumeChanged { level: 79, muted: false, source: VolumeSource::Sink });
     save_zoomed_png(&mut app, out_dir, FIXTURE_NAMES[4]);
 
