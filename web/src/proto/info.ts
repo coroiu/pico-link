@@ -36,18 +36,23 @@ export const INFO_WIRE_LEN_V4 = 54;
 export const INFO_FEATURE_VOICE = 1 << 0;
 /** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
+/** The board has one configurable hardware button: `SET_BUTTON_MAP` and the GET_LIBRARY button-map tail. */
+export const INFO_FEATURE_HW_BUTTON = 1 << 2;
+/** The board has no screen: the headless Raspberry Pi Pico 2 W. */
+export const INFO_FEATURE_HEADLESS = 1 << 3;
 
 /**
  * What GET_INFO says about the board's identity. There is no board id on the wire; the evidence is `features`
  * (info_ver 4, firmware v0.8.0+) and, for one case, the version:
+ * - HEADLESS: the Pico 2 W.
  * - ESP_UPDATER (v0.10.0+): the custom board.
  * - VOICE without ESP_UPDATER: the custom board on v0.8/v0.9; on v0.16.0+ the CYW43 boards set VOICE too.
- * - otherwise a CYW43 board (Pimoroni); no features word (before v0.8.0) = unknown.
- * This drives what the page shows and offers; the image actually written is chosen by the installed binary-info.
+ * - otherwise a CYW43 board with a screen (Pimoroni); no features word (before v0.8.0) = unknown.
  */
-export type BoardKind = "custom" | "other" | "unknown";
+export type BoardKind = "custom" | "other" | "pico2w" | "unknown";
 export function boardKindFromFeatures(features: number | undefined, version?: string): BoardKind {
   if (features === undefined) return "unknown";
+  if ((features & INFO_FEATURE_HEADLESS) !== 0) return "pico2w";
   if ((features & INFO_FEATURE_ESP_UPDATER) !== 0) return "custom";
   if ((features & INFO_FEATURE_VOICE) !== 0 && /^v0\.[89]\./.test((version ?? "").trim())) return "custom";
   return "other";

@@ -45,6 +45,11 @@
 //! | 12..13 | `max_devices` (`u8`) | [`super::model::MAX_PAIRED_DEVICES`] |
 //! | 13..14 | `brightness` (`u8`) | Global screen brightness percent (10 to 100 in steps of 10); `0` = not reported |
 //!
+//! After the last device record: [`BUTTON_MAP_LEN`] (3) bytes, the hardware
+//! button's action ids `single`, `double`, `hold` ([`append_button_map`]).
+//! A tail, not header bytes, so a host that predates it still parses the rest;
+//! meaningful only with `GET_INFO`'s button feature bit.
+//!
 //! Effect record ([`EFFECT_RECORD_LEN`], 84 B): `id` (`u16`),
 //! `persisted_seq` (`u16`), `blob` (`[u8; 80]` -- [`Preset::to_wire`],
 //! verbatim). Emitted in [`crate::dsp::PresetStore::iter`]'s id-ascending
@@ -90,7 +95,20 @@ pub(crate) const DEVICE_RECORD_LEN: usize = 6 + 2 + 1 + 1 + DEVICE_NAME_CAP;
 /// The largest a [`encode_library_snapshot`] payload can ever be: header +
 /// [`MAX_PRESETS`] effect records + [`MAX_PAIRED_DEVICES`] device records
 /// (design section 3: "Max 14 + 8x84 + 8x42 = 1022 B").
-pub(crate) const LIBRARY_SNAPSHOT_MAX_LEN: usize = HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN;
+pub(crate) const LIBRARY_SNAPSHOT_MAX_LEN: usize =
+    HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN + BUTTON_MAP_LEN;
+
+/// The button-map tail.
+pub(crate) const BUTTON_MAP_LEN: usize = 3;
+
+/// Appends the button-map tail to an [`encode_library_snapshot`] payload and
+/// counts it in `len`.
+#[allow(clippy::cast_possible_truncation)] // <= LIBRARY_SNAPSHOT_MAX_LEN.
+pub(crate) fn append_button_map(bytes: &mut Vec<u8>, map: [u8; BUTTON_MAP_LEN]) {
+    bytes.extend_from_slice(&map);
+    let len = bytes.len() as u16;
+    bytes[OFF_LEN..OFF_LEN + 2].copy_from_slice(&len.to_le_bytes());
+}
 
 // --- Fixed byte offsets, header only (record offsets are computed) -----
 
@@ -223,7 +241,7 @@ pub(crate) fn encode_library_snapshot(presets: &PresetStore, paired: &[PairedDev
 
     buf[OFF_LIB_PROTO] = LIBRARY_PROTO;
     buf[OFF_RESERVED1] = 0;
-    #[allow(clippy::cast_possible_truncation)] // `len` is well under `u16::MAX` (LIBRARY_SNAPSHOT_MAX_LEN is 1022).
+    #[allow(clippy::cast_possible_truncation)] // `len` is well under `u16::MAX` (LIBRARY_SNAPSHOT_MAX_LEN is 1025).
     let len_u16 = len as u16;
     buf[OFF_LEN..OFF_LEN + 2].copy_from_slice(&len_u16.to_le_bytes());
     buf[OFF_LIBRARY_REV..OFF_LIBRARY_REV + 2].copy_from_slice(&library_rev.to_le_bytes());
@@ -443,8 +461,8 @@ mod tests {
         let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
-        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN);
-        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1022, "design section 3's own worked-out ceiling");
+        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN);
+        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1025, "design section 3's 1022 of records plus the button-map tail");
 
         let snap = decode_library_snapshot(&bytes).unwrap();
         assert_eq!(snap.effects.len(), MAX_PRESETS);

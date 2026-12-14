@@ -34,6 +34,17 @@ Usage:
   python3 pl_eq_ops.py rename --id ID --base-seq N --name "New Name"
   python3 pl_eq_ops.py save-apo preset.txt [--name NAME] [--replace-id ID --base-seq N]
   python3 pl_eq_ops.py preview-keepalive   # re-touches the interface (GET_LIBRARY poll) to hold an existing lease
+
+Device management (design section 13: GET_RADIO 0x08, HOST_OP 7-13):
+  python3 pl_eq_ops.py info                 # GET_INFO: radio fields and op_mask bits 7-13
+  python3 pl_eq_ops.py radio [--watch SEC]  # scan list, connect progress, last outcome
+  python3 pl_eq_ops.py scan [--abandon]     # --abandon exits at once: the lease lapses 2 s after the inquiry
+  python3 pl_eq_ops.py scan-stop
+  python3 pl_eq_ops.py connect --addr ADDR [--cancel-after SEC]   # pairs (from the scan list) or switches
+  python3 pl_eq_ops.py cancel --addr ADDR
+  python3 pl_eq_ops.py disconnect --addr ADDR
+  python3 pl_eq_ops.py forget --addr ADDR
+  python3 pl_eq_ops.py quality --addr ADDR --level 1..4   # LDAC quality, 4 = Adaptive
 """
 from __future__ import annotations
 
@@ -62,6 +73,14 @@ ITF_NUM_CONFIG = 6
 REQ_GET_LIBRARY = 0x05
 REQ_HOST_OP = 0x06
 REQ_GET_OP_STATUS = 0x07
+REQ_GET_INFO = 0x04
+REQ_GET_RADIO = 0x08
+
+RADIO_PROTO = 1
+RADIO_HEADER_LEN = 36
+RADIO_REC_LEN = 42
+RADIO_BUF_LEN = 540
+INFO_LEN = 57
 
 BM_REQUEST_TYPE_OUT = 0x21  # host-to-device | class | interface
 BM_REQUEST_TYPE_IN = 0xA1  # device-to-host | class | interface
@@ -80,6 +99,21 @@ OP_ASSIGN = 3
 OP_PREVIEW = 4
 OP_PREVIEW_END = 5
 OP_PARSE_APO = 6
+
+OP_SCAN_START = 7
+OP_SCAN_STOP = 8
+OP_CONNECT = 9
+OP_DISCONNECT = 10
+OP_FORGET = 11
+OP_SET_DEVICE_QUALITY = 12
+OP_CONNECT_CANCEL = 13
+
+SCAN_OWNERS = {0: "none", 1: "device", 2: "host"}
+INITIATORS = {0: "none", 1: "device", 2: "host", 3: "auto_reconnect"}
+STEPS = {0: None, 1: "connecting", 2: "pairing", 3: "setting_up_audio", 4: "negotiating_codec", 5: "disconnecting"}
+OUTCOMES = {0: None, 1: "ok", 2: "ok_degraded", 3: "failed", 4: "cancelled"}
+# core's reason texts (fixtures/radio/reasons.json).
+REASONS = {0: None, 1: "No response", 2: "Pairing refused", 3: "Can't play audio", 4: "Needs a PIN", 5: "Bluetooth error"}
 
 FLAG_BYPASS = 1 << 0
 
@@ -105,6 +139,10 @@ OP_ERROR_NAMES = {
     17: "unknown device",
     18: "parse error",
     19: "APO text too large",
+    20: "device busy (the dongle's user wins)",
+    21: "radio busy",
+    22: "not connected",
+    23: "paired list full",
 }
 
 OP_NAMES = {
@@ -114,6 +152,13 @@ OP_NAMES = {
     OP_PREVIEW: "PREVIEW",
     OP_PREVIEW_END: "PREVIEW_END",
     OP_PARSE_APO: "PARSE_APO",
+    OP_SCAN_START: "SCAN_START",
+    OP_SCAN_STOP: "SCAN_STOP",
+    OP_CONNECT: "CONNECT",
+    OP_DISCONNECT: "DISCONNECT",
+    OP_FORGET: "FORGET",
+    OP_SET_DEVICE_QUALITY: "SET_DEVICE_QUALITY",
+    OP_CONNECT_CANCEL: "CONNECT_CANCEL",
 }
 
 OP_STATUS_HEADER_FMT = "<BBBBBBHHHHHf B"  # trailing payload_len, payload appended separately
@@ -437,6 +482,220 @@ def cmd_preview_end(args) -> int:
     return 0 if status.get("state") == 1 else 1
 
 
+# --- device management (design section 13) -----------------------------------
+
+
+def format_addr(raw: bytes) -> str:
+    return ":".join(f"{b:02X}" for b in raw)
+
+
+def decode_radio(buf: bytes) -> dict | None:
+    """Decodes a GET_RADIO snapshot (core/src/app/radio.rs owns the layout).
+    None if empty (not published yet), truncated or an unknown radio_proto."""
+    if len(buf) < RADIO_HEADER_LEN or buf[0] != RADIO_PROTO:
+        return None
+    length, radio_rev = struct.unpack_from("<HH", buf, 2)
+    flags, owner = buf[6], buf[7]
+    scan_seq, attempt_seq = struct.unpack_from("<HH", buf, 8)
+    outcome_seq = struct.unpack_from("<H", buf, 22)[0]
+    scan_count, rec_len, total_audio = buf[32], buf[33], buf[34]
+    if rec_len != RADIO_REC_LEN or len(buf) < RADIO_HEADER_LEN + scan_count * rec_len:
+        return None
+    attempt = None
+    if attempt_seq:
+        attempt = {
+            "seq": attempt_seq,
+            "addr": format_addr(buf[14:20]),
+            "initiator": INITIATORS.get(buf[12], "?"),
+            "step": STEPS.get(buf[13], "?"),
+            "retries": buf[20],
+        }
+    outcome = None
+    if outcome_seq and buf[24]:
+        outcome = {
+            "seq": outcome_seq,
+            "addr": format_addr(buf[26:32]),
+            "result": OUTCOMES.get(buf[24], "?"),
+            "reason": REASONS.get(buf[25], "?") if buf[24] == 3 else None,
+        }
+    scan = []
+    for i in range(scan_count):
+        rec = buf[RADIO_HEADER_LEN + i * rec_len:][:rec_len]
+        scan.append({
+            "addr": format_addr(rec[0:6]),
+            "bars": rec[6],
+            "already_paired": bool(rec[7] & 1),
+            "name": rec[9:9 + rec[8]].decode("utf-8", errors="replace"),
+        })
+    return {
+        "wire_len": length,
+        "radio_rev": radio_rev,
+        "discovering": bool(flags & 1),
+        "connecting": bool(flags & 2),
+        "device_wizard_open": bool(flags & 4),
+        "paired_full": bool(flags & 8),
+        "store_ready": bool(flags & 16),
+        "scan_owner": SCAN_OWNERS.get(owner, "?"),
+        "scan_seq": scan_seq,
+        "attempt": attempt,
+        "last_outcome": outcome,
+        "scan_total_audio": total_audio,
+        "scan": scan,
+    }
+
+
+def format_radio(radio: dict | None) -> str:
+    if radio is None:
+        return "GET_RADIO: no snapshot yet"
+    on = [k for k in ("discovering", "connecting", "device_wizard_open", "paired_full", "store_ready") if radio[k]]
+    lines = [f"radio_rev={radio['radio_rev']} scan_owner={radio['scan_owner']} scan_seq={radio['scan_seq']} flags={','.join(on) or '-'}"]
+    a = radio["attempt"]
+    if a:
+        lines.append(f"  attempt seq={a['seq']} {a['addr']} by={a['initiator']} step={a['step']} retries={a['retries']}")
+    o = radio["last_outcome"]
+    if o:
+        reason = f" reason={o['reason']}" if o["reason"] else ""
+        lines.append(f"  last outcome seq={o['seq']} {o['addr']} {o['result']}{reason}")
+    if radio["scan"]:
+        lines.append(f"  scan list ({len(radio['scan'])} of {radio['scan_total_audio']} audio sinks):")
+    for d in radio["scan"]:
+        paired = " (paired)" if d["already_paired"] else ""
+        lines.append(f"    {d['addr']} bars={d['bars']} name={d['name']!r}{paired}")
+    return "\n".join(lines)
+
+
+def read_radio(dev) -> dict | None:
+    return decode_radio(bytes(dev.ctrl_transfer(BM_REQUEST_TYPE_IN, REQ_GET_RADIO, 0, ITF_NUM_CONFIG, RADIO_BUF_LEN)))
+
+
+def read_radio_fresh(dev) -> dict | None:
+    """The firmware only publishes while GET_RADIO (or telemetry) is being
+    polled, so the first read after an idle gap may be stale: read twice."""
+    read_radio(dev)
+    time.sleep(0.1)
+    return read_radio(dev)
+
+
+def follow_radio(dev, seconds: float, done=lambda _radio: False) -> dict | None:
+    """Polls every 100 ms (which also holds the 2 s host lease), printing
+    each new radio_rev, until `done` or the deadline."""
+    deadline = time.monotonic() + seconds
+    last_rev = None
+    radio = None
+    while time.monotonic() < deadline:
+        try:
+            radio = read_radio(dev)
+        except usb.core.USBError:
+            time.sleep(0.1)  # EP0 stalls while an inquiry runs (pico-link-t2js)
+            continue
+        if radio and radio["radio_rev"] != last_rev:
+            last_rev = radio["radio_rev"]
+            print(format_radio(radio))
+        if radio and done(radio):
+            break
+        time.sleep(0.1)
+    return radio
+
+
+def run_radio_op(dev, args, op: int, body: bytes) -> dict:
+    """Sends one HOST_OP with a seq that differs from the last published
+    status, so a previous run's reply is never read as this one's."""
+    seq = (get_op_status(dev).get("seq", 0) + 1) & 0xFF
+    send_host_op(dev, op, seq, 0, body)
+    status = poll_op_status(dev, seq, args.poll_timeout, args.poll_interval)
+    if status.get("seq") != seq or status.get("state", 0) == 0:
+        print(f"no GET_OP_STATUS reply for seq={seq}")
+        return {"state": 0}
+    if status["state"] == 1:
+        # SCAN_START and CONNECT return scan_seq / attempt_seq in effect_id.
+        word = f" word={status['effect_id']}" if op in (OP_SCAN_START, OP_CONNECT) else ""
+        print(f"state=done op={status['op_name']} seq={seq}{word}")
+    else:
+        print(format_status(status))
+    return status
+
+
+def decode_info(buf: bytes) -> dict:
+    out = {"len": len(buf), "info_ver": buf[0], "op_mask": struct.unpack_from("<I", buf, 45)[0] if len(buf) >= 49 else 0}
+    if len(buf) >= INFO_LEN:
+        out["radio_proto"], out["radio_max_len"] = struct.unpack_from("<BH", buf, 54)
+    return out
+
+
+def cmd_info(args) -> int:
+    dev = connect(args.vid, args.pid)
+    info = decode_info(bytes(dev.ctrl_transfer(BM_REQUEST_TYPE_IN, REQ_GET_INFO, 0, ITF_NUM_CONFIG, 64)))
+    ops = [n for n in range(7, 14) if info["op_mask"] & (1 << n)]
+    print(f"len={info['len']} info_ver={info['info_ver']} op_mask={info['op_mask']:#010x} radio ops={ops} "
+          f"radio_proto={info.get('radio_proto', '-')} radio_max_len={info.get('radio_max_len', '-')}")
+    return 0 if "radio_proto" in info and len(ops) == 7 else 1
+
+
+def cmd_radio(args) -> int:
+    dev = connect(args.vid, args.pid)
+    radio = read_radio_fresh(dev)
+    print(format_radio(radio))
+    if args.watch:
+        follow_radio(dev, args.watch)
+    return 0 if radio else 1
+
+
+def cmd_scan(args) -> int:
+    dev = connect(args.vid, args.pid)
+    status = run_radio_op(dev, args, OP_SCAN_START, b"")
+    if status.get("state") != 1:
+        return 1
+    if args.abandon:
+        print("leaving the scan running: it ends with the inquiry, the lease lapses 2 s later (check with `radio`)")
+        return 0
+    seen = []
+
+    def finished(radio):
+        if radio["discovering"]:
+            seen.append(True)
+        return bool(seen) and not radio["discovering"]
+
+    follow_radio(dev, args.seconds, finished)
+    return 0
+
+
+def cmd_connect(args) -> int:
+    dev = connect(args.vid, args.pid)
+    status = run_radio_op(dev, args, OP_CONNECT, parse_addr(args.addr))
+    if status.get("state") != 1:
+        return 1
+    attempt_seq = status["effect_id"]
+    if attempt_seq == 0:
+        print("already connected")
+        return 0
+
+    def concluded(radio):
+        o = radio["last_outcome"]
+        return bool(o) and o["seq"] == attempt_seq
+
+    if args.cancel_after is not None:
+        follow_radio(dev, args.cancel_after, concluded)
+        run_radio_op(dev, args, OP_CONNECT_CANCEL, parse_addr(args.addr))
+    radio = follow_radio(dev, args.seconds, concluded)
+    if not radio or not concluded(radio):
+        print("no outcome within the deadline")
+        return 1
+    print(format_radio(radio))
+    return 0 if radio["last_outcome"]["result"] in ("ok", "ok_degraded") else 1
+
+
+def cmd_radio_op(args) -> int:
+    """SCAN_STOP / DISCONNECT / FORGET / SET_DEVICE_QUALITY / CONNECT_CANCEL."""
+    dev = connect(args.vid, args.pid)
+    body = parse_addr(args.addr) if args.op != OP_SCAN_STOP else b""
+    if args.op == OP_SET_DEVICE_QUALITY:
+        body += bytes([args.level])
+    status = run_radio_op(dev, args, args.op, body)
+    time.sleep(0.5)
+    print(format_radio(read_radio_fresh(dev)))
+    return 0 if status.get("state") == 1 else 1
+
+
 def add_common_args(sub):
     sub.add_argument("--vid", type=lambda s: int(s, 0), default=DEFAULT_VID, help=f"USB vendor ID (default {DEFAULT_VID:#06x})")
     sub.add_argument("--pid", type=lambda s: int(s, 0), default=DEFAULT_PID, help=f"USB product ID (default {DEFAULT_PID:#06x})")
@@ -499,6 +758,32 @@ def main() -> int:
     p = sub.add_parser("preview-keepalive", help="touch iface-6 (GET_LIBRARY) to renew an active host-preview lease without changing anything")
     add_common_args(p)
     p.set_defaults(func=cmd_preview_keepalive)
+
+    def radio_parser(name, func, help_text, addr=False, **defaults):
+        p = sub.add_parser(name, help=help_text)
+        add_common_args(p)
+        p.add_argument("--poll-timeout", type=float, default=3.0)
+        p.add_argument("--poll-interval", type=float, default=0.05)
+        if addr:
+            p.add_argument("--addr", required=True, help="BD_ADDR, e.g. 02:00:00:00:00:FE")
+        p.set_defaults(func=func, **defaults)
+        return p
+
+    radio_parser("info", cmd_info, "GET_INFO: radio fields and ops 7-13")
+    p = radio_parser("radio", cmd_radio, "GET_RADIO snapshot")
+    p.add_argument("--watch", type=float, default=0.0, help="keep printing changes for this many seconds")
+    p = radio_parser("scan", cmd_scan, "SCAN_START and follow the scan")
+    p.add_argument("--abandon", action="store_true", help="exit without polling, to test the lease cancel")
+    p.add_argument("--seconds", type=float, default=15.0)
+    radio_parser("scan-stop", cmd_radio_op, "SCAN_STOP", op=OP_SCAN_STOP)
+    p = radio_parser("connect", cmd_connect, "CONNECT (pair or switch) and follow it", addr=True)
+    p.add_argument("--cancel-after", type=float, default=None, help="send CONNECT_CANCEL after this many seconds")
+    p.add_argument("--seconds", type=float, default=30.0)
+    radio_parser("cancel", cmd_radio_op, "CONNECT_CANCEL", addr=True, op=OP_CONNECT_CANCEL)
+    radio_parser("disconnect", cmd_radio_op, "DISCONNECT", addr=True, op=OP_DISCONNECT)
+    radio_parser("forget", cmd_radio_op, "FORGET", addr=True, op=OP_FORGET)
+    p = radio_parser("quality", cmd_radio_op, "SET_DEVICE_QUALITY", addr=True, op=OP_SET_DEVICE_QUALITY)
+    p.add_argument("--level", type=int, choices=range(1, 5), required=True)
 
     args = ap.parse_args()
     return args.func(args)

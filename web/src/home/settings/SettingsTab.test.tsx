@@ -180,7 +180,7 @@ describe("Restore: store full", () => {
     const sf = await screen.findByTestId("restore-store-full");
     expect(sf).toHaveTextContent("This board doesn't have room for this backup.");
     expect(sf).toHaveTextContent("It holds up to 8 effects and 8 headphones. To make room, delete 2 effects and forget 1 pair of headphones, then try again.");
-    expect(sf).toHaveTextContent("Forget headphones on the dongle: Devices, select them, press X.");
+    expect(sf).toHaveTextContent("Forget headphones in the Devices tab, or on the dongle: Devices, select them, press X.");
     fireEvent.click(screen.getByTestId("restore-go-effects"));
     expect(onGoEffects).toHaveBeenCalled();
     expect(screen.getByTestId("restore-check-again")).toBeEnabled();

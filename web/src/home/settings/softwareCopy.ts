@@ -8,7 +8,7 @@ export const SOFTWARE_COPY = {
   latest: "latest",
   available: (v: string) => `${v} available`,
   releaseUnknown: "latest release not loaded",
-  board: { custom: "Pico Link board", other: "Pimoroni Pico Plus 2 W", unknown: "unknown board" },
+  board: { custom: "Pico Link board", other: "Pimoroni Pico Plus 2 W", pico2w: "Raspberry Pi Pico 2 W", unknown: "unknown board" },
   boardLabel: "Board",
   // The page never reads the chip's version on its own: it takes a restart into the updater. So never "up to date" here.
   chipUnchecked: "version not read yet; check it to be sure",

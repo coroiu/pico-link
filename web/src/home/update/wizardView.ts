@@ -24,20 +24,24 @@ function knownVersion(v: string | undefined): v is string {
 
 type Pre = Omit<WizardInput, "waitedMs">;
 
-function isPimoroni(i: Pre): boolean {
-  if (i.ctx.board === "other") return true;
+type RpOnlyBoard = Extract<BoardId, "pimoroni_plus2w" | "pico2_w">;
+
+/** A board with no ESP32 controller (only the main firmware is updated), or null. */
+function rpOnlyBoard(i: Pre): RpOnlyBoard | null {
+  if (i.ctx.board === "other") return "pimoroni_plus2w";
+  if (i.ctx.board === "pico2w") return "pico2_w";
   const b = i.rp.kind === "updating" || i.rp.kind === "done" ? i.rp.board : undefined;
-  return b === "pimoroni_plus2w";
+  return b === "pimoroni_plus2w" || b === "pico2_w" ? b : null;
 }
 
 function boardUnknown(i: Pre): boolean {
-  return i.ctx.board !== "custom" && i.ctx.board !== "other" && !i.ctx.espSupported && !isPimoroni(i);
+  return i.ctx.board !== "custom" && !i.ctx.espSupported && !rpOnlyBoard(i);
 }
 
 function targetVersion(i: Pre, doneRelease?: string): string {
   const m = i.manifest;
   if (!m) return vv(doneRelease ?? "");
-  const b: BoardId = isPimoroni(i) ? "pimoroni_plus2w" : "pico_link_hw";
+  const b: BoardId = rpOnlyBoard(i) ?? "pico_link_hw";
   return vv(m.boards[b]?.version ?? doneRelease ?? m.release);
 }
 const vv = C.vv;
@@ -45,8 +49,8 @@ const vv = C.vv;
 /** Settings-tab dot (E2): the connected board's main firmware is not the release. */
 export function updateAvailable(ctx: BoardContext, manifest: FirmwareManifest | null): boolean {
   if (!ctx.connected || !manifest) return false;
-  if (ctx.board === "other") {
-    const v = manifest.boards.pimoroni_plus2w?.version;
+  if (ctx.board === "other" || ctx.board === "pico2w") {
+    const v = manifest.boards[ctx.board === "pico2w" ? "pico2_w" : "pimoroni_plus2w"]?.version;
     return v !== undefined && knownVersion(ctx.version) && ctx.version.trim() !== v;
   }
   return manifest.boards.pico_link_hw !== undefined && !firmwareIsRelease(ctx, manifest);
@@ -128,7 +132,7 @@ function rowsOf(ids: RowId[], spec: RowSpec): WizardRow[] {
 function rowIds(i: Pre, kind: "pkg" | "file" | "recovery"): RowId[] {
   if (kind === "file") return ["firmware", "online"];
   if (kind === "recovery") return ["controller", "online"];
-  return isPimoroni(i) ? ["release", "firmware", "online"] : ["release", "firmware", "controller", "online"];
+  return rpOnlyBoard(i) ? ["release", "firmware", "online"] : ["release", "firmware", "controller", "online"];
 }
 
 function boardLineOf(i: Pre, flow: Flow, late: boolean): BoardLine {
@@ -137,7 +141,7 @@ function boardLineOf(i: Pre, flow: Flow, late: boolean): BoardLine {
   if (flow === "updateMode") return { text: C.BOARD.updateMode, tone: "accent" };
   if (flow === "updater") return { text: C.BOARD.updater, tone: "accent" };
   if (i.ctx.connected) {
-    const name = i.ctx.board === "other" ? "Pico Plus 2 W" : "Pico Link board";
+    const name = i.ctx.board === "other" ? "Pico Plus 2 W" : i.ctx.board === "pico2w" ? "Pico 2 W" : "Pico Link board";
     return { text: C.BOARD.connected(knownVersion(i.ctx.version) ? vv(i.ctx.version.trim()) : undefined, name), tone: "ink" };
   }
   return { text: C.BOARD.none, tone: "muted" };
@@ -210,7 +214,7 @@ function rpPart(i: Pre): RpPart {
     case "downloading":
       return { ...base, status: "pending", downloading: true, phase: { text: C.PHASE.downloading(vv(s.version)) } };
     case "restarting":
-      return { ...base, phase: C.PHASE.g1, gap: "G1", flow: "restarting" };
+      return { ...base, phase: rpOnlyBoard(i) === "pico2_w" ? C.PHASE.g1Headless : C.PHASE.g1, gap: "G1", flow: "restarting" };
     case "needContinue":
       return {
         ...base, status: "needsYou", phase: { text: C.PHASE.needContinue.text }, progress: null, gap: "G1", flow: "updateMode",
@@ -312,11 +316,11 @@ function planView(i: Pre): WizardView {
   const rowIdsPlan = rowIds(i, "pkg");
   const target = targetVersion(i);
   const installed = knownVersion(ctx.version) ? vv(ctx.version.trim()) : null;
-  const pim = ctx.board === "other";
+  const rpOnly = ctx.board === "other" || ctx.board === "pico2w";
   let variant: PlanVariant;
   if (i.release === "loading") variant = "loading";
   else if (i.release === "unavailable" || !manifest) variant = "unavailable";
-  else if (pim) variant = installed !== null && vv(manifest.boards.pimoroni_plus2w?.version ?? "") === installed ? "pimoroniCurrent" : "pimoroni";
+  else if (rpOnly) variant = installed !== null && vv(manifest.boards[rpOnlyBoard(i) ?? "pimoroni_plus2w"]?.version ?? "") === installed ? "pimoroniCurrent" : "pimoroni";
   else if (i.controllerDown) variant = "repair";
   else if (firmwareIsRelease(ctx, manifest)) variant = "current";
   else variant = "update";

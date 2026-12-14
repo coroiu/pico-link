@@ -2,7 +2,7 @@
 import type { BoardId } from "./binaryInfo";
 import { MANIFEST_NAME, sha256Hex } from "./sources";
 
-const FILES: Record<BoardId, string> = { pimoroni_plus2w: "pico_link.uf2", pico_link_hw: "pico_link-hw.uf2" };
+const FILES: Record<BoardId, string> = { pimoroni_plus2w: "pico_link.uf2", pico_link_hw: "pico_link-hw.uf2", pico2_w: "pico_link-pico2w.uf2" };
 
 export async function fakeRelease(uf2s: Partial<Record<BoardId, Uint8Array>>, opts: { events?: string[]; corrupt?: string } = {}): Promise<typeof fetch> {
   const boards: Record<string, unknown> = {};

@@ -5,8 +5,9 @@
 // telemetry polling and `LibraryController`. No UI state here (S7).
 //
 // Sequence numbers: each op first reads GET_OP_STATUS and uses `last.seq+1`,
-// so this layer never collides with `LibraryController`'s counter (a stale
-// completion can never match).
+// not the per-session counter in `hostOp.ts` (library and radio). The two can
+// hand out the same `seq`; that is safe because both match replies on `seq`
+// AND `op`, and ops 14..20 are only ever sent from here.
 import { backupFileName, buildBackupFile } from "../proto/backupFile";
 import type { BackupFile, LoadedBackup } from "../proto/backupFile";
 import { BACKUP_MAX_LEN, RESTORE_MAX_TOTAL_LEN, crc32 } from "../proto/backup";

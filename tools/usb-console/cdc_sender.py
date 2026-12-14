@@ -23,6 +23,8 @@ Wire protocol (one command per line, LF-terminated):
   DISCONNECT       -- bead pico-link-nb6: tears down the current A2DP
                        connection, if any. No address (there is only ever
                        one). See --disconnect below.
+  SCAN             -- start a GAP inquiry (headless boards have no scan
+                       button); results are the "BT: inquiry result" lines.
   CANCELCONNECT    -- bead pico-link-chc3: injects Command::CancelConnect
                        exactly as the on-device pairing wizard's B button
                        does during Connecting/NotResponding, letting an
@@ -219,6 +221,11 @@ def main():
         ),
     )
     ap.add_argument(
+        "--scan",
+        action="store_true",
+        help="start a Bluetooth inquiry; results appear in the console log. Sent before --connect.",
+    )
+    ap.add_argument(
         "--disconnect",
         action="store_true",
         help=(
@@ -307,6 +314,8 @@ def main():
             lines.append(to_protocol_line(tok))
         for raw in args.raw:
             lines.append(raw.strip())
+        if args.scan:
+            lines.append("SCAN")
         if args.connect is not None:
             lines.append(to_connect_line(args.connect))
         if args.disconnect:

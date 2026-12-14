@@ -29,6 +29,8 @@ pub enum Command {
     /// actually belongs to. Never `0` (see [`super::model::BtModel::
     /// bump_attempt_seq`]'s doc comment).
     Connect { addr: [u8; 6], name: String, seq: u16 },
+    /// Tap one HID Consumer-page usage on the USB host (play/pause, next).
+    HostMediaKey { usage: u16 },
     /// User-initiated: stop an in-flight inquiry scan. Needed because the
     /// inquiry scan runs a fixed 10.24s with nothing else to interrupt it:
     /// without this, B does nothing during that window and, in the
@@ -576,6 +578,9 @@ pub enum Event {
     /// C's persisted "Audio warnings" flag (`1` = On) finished loading at
     /// boot (bead `pico-link-0o7o`).
     AudioWarningsLoaded { on: u8 },
+    /// C's persisted hardware-button map (`PL:S:11`) finished loading at boot:
+    /// the action id of each gesture. An unknown id reads as "none".
+    ButtonMapLoaded { single: u8, double: u8, hold: u8 },
     /// An ACL link to `addr` came up (bead `pico-link-sqht`) -- direction
     /// unknown (C pushes it for every successful `CONNECTION_COMPLETE`).
     /// `core` acts only when it is a paired device paging us with no connect

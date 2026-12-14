@@ -114,12 +114,19 @@
 //     published bytes, same shape as GET_STATUS -- no Rust call from this
 //     SETUP handler.
 //
+// Bead pico-link-jyhk.29 adds device management (design section 13):
+//   0x08 GET_RADIO, IN: the radio snapshot (scan list, connect progress, last
+//     outcome; section 13.4, at most PL_CFG_RADIO_MAX_LEN bytes). Published
+//     like GET_LIBRARY. The writes are HOST_OP ops 7-13.
+//
 // Preview lease (design section 7): C stamps s_last_host_setup_us on EVERY
 // iface-6 SETUP (all seven requests, not just GET_TELEMETRY), and
 // pl_config_itf_poll_preview_lease (thread context) calls
-// pl_ui_host_preview_end once ~2s have passed with no iface-6 SETUP at all
-// -- telemetry's own 30Hz poll is therefore the keepalive, no new traffic
-// needed to hold a preview.
+// pl_ui_host_lease_expired once ~2s have passed with no iface-6 SETUP at all
+// (ends a host preview and cancels a host-owned scan, section 13.6) --
+// telemetry's own 30Hz poll is therefore the keepalive, no new traffic
+// needed to hold either. A running GAP inquiry suspends the lease, because
+// EP0 stalls the page then (host_lease_logic.h, bead pico-link-t2js).
 #ifndef PICO_LINK_USB_CONFIG_ITF_H
 #define PICO_LINK_USB_CONFIG_ITF_H
 
@@ -138,6 +145,7 @@ struct PlUi;
 #define PL_CFG_REQ_GET_LIBRARY    0x05
 #define PL_CFG_REQ_HOST_OP        0x06
 #define PL_CFG_REQ_GET_OP_STATUS  0x07
+#define PL_CFG_REQ_GET_RADIO      0x08
 // Bead pico-link-vu67.7: GET_BACKUP, IN, wValue = byte offset into the published
 // backup image (.planning/design/2026-12-06-backup-wire-protocol.md).
 #define PL_CFG_REQ_GET_BACKUP     0x09
@@ -270,19 +278,25 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // headroom within lib_proto 1, same reasoning as PL_CONFIG_TELEMETRY_BUF_LEN.
 #define PL_CONFIG_LIBRARY_BUF_LEN 1536
 
-// The design's own stated ceiling on a fully-populated GET_LIBRARY
-// snapshot (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
+// Ceiling on a fully-populated GET_LIBRARY snapshot (1022 of records plus
+// the 3-byte button-map tail) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
 // via GET_INFO's `library_max_len` (info_ver 2) so a host can size its own
 // read buffer without hardcoding core's per-record layout.
-#define PL_CFG_LIBRARY_MAX_LEN 1022
+#define PL_CFG_LIBRARY_MAX_LEN 1025
+
+// --- GET_RADIO (0x08) -- bead pico-link-jyhk.29 ---
+// Publish buffer size and GET_INFO's `radio_max_len` (info_ver 5): cbindgen's
+// PL_RADIO_SNAPSHOT_MAX_LEN, compile-time checked against core.
+#define PL_CFG_RADIO_MAX_LEN PL_RADIO_SNAPSHOT_MAX_LEN
+#define PL_CFG_RADIO_PROTO_VERSION 1
 
 // --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
-// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1102; 1536
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1107; 1536
 // leaves headroom, same as the library buffer) and the max length reported
 // via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
 // given a cap >= PL_CFG_BACKUP_MAX_LEN.
 #define PL_CONFIG_BACKUP_BUF_LEN 1536
-#define PL_CFG_BACKUP_MAX_LEN 1102
+#define PL_CFG_BACKUP_MAX_LEN 1107
 _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image must fit the publish buffer");
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
@@ -308,7 +322,7 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-#define PL_CFG_INFO_VERSION            4
+#define PL_CFG_INFO_VERSION            5
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -324,6 +338,13 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // enter ESP32 updater mode (ENTER_ESP_UPDATER above). Set on the custom board only,
 // so the web never offers an ESP32 update on a board without one.
 #define PL_CFG_FEATURE_ESP_UPDATER (1u << 1)
+// The board's one button is configurable: HOST_OP 24 (SetButtonMap) and the
+// GET_LIBRARY button-map tail. Set it, and op_mask bit 24, only where
+// PL_BOARD_HAS_BOOTSEL_BUTTON.
+#define PL_CFG_FEATURE_HW_BUTTON (1u << 2)
+// The board has no display: the web page is its only user interface, hides
+// screen-only settings and identifies the board (headless Pico 2 W) by it.
+#define PL_CFG_FEATURE_HEADLESS (1u << 3)
 
 // Bitmask of supported telemetry pages, bit N == page N. Only Home (page
 // 0) exists today.
@@ -336,7 +357,9 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // supported as of this bead; bit 0 is unused (there is no op 0).
 #define PL_CFG_OP_MASK \
     ((1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | \
-     /* ops 7-13 (scan/connect/forget/...) are deliberately NOT set here: a later bead owns them. */ \
+     /* bead pico-link-jyhk.29: SCAN_START, SCAN_STOP, CONNECT, DISCONNECT, FORGET, */ \
+     /* SET_DEVICE_QUALITY, CONNECT_CANCEL (C side: pico-link-chc3). */ \
+     (1u << 7) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13) | \
      /* bead pico-link-vu67.7: backup ops 14-20 (BACKUP_PREPARE .. RESTORE_STATUS). */ \
      (1u << 14) | (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19) | (1u << 20) | \
      /* bead pico-link-3eic: SET_BRIGHTNESS. */ \
@@ -344,7 +367,9 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      /* bead pico-link-1q4u.14: SET_VOICE_MODE (core rejects it where there is no voice). */ \
      (1u << 22) | \
      /* bead pico-link-2tc2.13: SET_DEVICE_CODEC. */ \
-     (1u << 23))
+     (1u << 23) | \
+     /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
+     (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so
@@ -380,10 +405,13 @@ typedef struct __attribute__((packed)) {
     uint32_t op_mask;
     uint16_t library_max_len;
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
-    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1102). ---
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1107). ---
     uint16_t backup_max_len;
     // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
     uint8_t features;
+    // --- info_ver 5 append (bead pico-link-jyhk.29): GET_RADIO. ---
+    uint8_t radio_proto;
+    uint16_t radio_max_len;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -394,12 +422,13 @@ typedef struct __attribute__((packed)) {
 // then 29 zero bytes); fixtures/telemetry/info-v2.bin is the golden of the
 // full 51-byte v2 struct (lib_proto=1, op_proto=1, mailbox_len=1024,
 // op_mask=PL_CFG_OP_MASK, library_max_len=1022). Those are the first 51
-// bytes (41 + 1+1+2+4+2); info_ver 3 and 4 append 2 and 1 more (54 total,
-// no padding: the struct is packed). A layout change here
+// bytes (41 + 1+1+2+4+2); info_ver 3, 4 and 5 append 2, 1 and 3 more (57
+// total, no padding: the struct is packed; info-v5.bin is that golden). A
+// layout change here
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 54, "pl_cfg_info_wire_t size changed -- info_ver 4 is 53 (v3) + u8 features");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 57, "pl_cfg_info_wire_t size changed -- info_ver 5 is 54 (v4) + u8 radio_proto + u16 radio_max_len");
 
 // Thread context (main.c's superloop). Acts on an accepted ENTER_ESP_UPDATER:
 // logs and reboots into updater mode. Never returns once it has acted.
@@ -435,6 +464,14 @@ void pl_config_itf_poll_telemetry(struct PlUi *ui);
 // from C.
 void pl_config_itf_poll_library(struct PlUi *ui);
 
+// Thread-context only, called from main.c's superloop before
+// pl_config_itf_poll_telemetry. Publishes the GET_RADIO snapshot while a
+// GET_RADIO SETUP has arrived within the last second, at most once every
+// 20ms. (pl_config_itf_poll_telemetry also publishes it, so the snapshot is
+// never older than the radio_rev page 0 advertises.) `pl_ui_radio` is called
+// only from these two.
+void pl_config_itf_poll_radio(struct PlUi *ui);
+
 // Thread-context only (main.c's superloop, unconditional -- like
 // pl_config_itf_poll, NOT gated on PL_DEBUG_REMOTE: this transport must
 // exist in release builds). Drains at most one pending HOST_OP into `ui`
@@ -445,7 +482,7 @@ void pl_config_itf_poll_host_op(struct PlUi *ui);
 // Thread-context only, called from main.c's superloop once per iteration
 // (design section 7's lease): if at least one iface-6 SETUP has ever
 // landed and none has landed for PL_HOST_PREVIEW_LEASE_US, calls
-// `pl_ui_host_preview_end` exactly once per idle period (not every
+// `pl_ui_host_lease_expired` exactly once per idle period (not every
 // iteration -- see this function's own definition for how it avoids
 // repeating the call). A no-op otherwise.
 void pl_config_itf_poll_preview_lease(struct PlUi *ui);

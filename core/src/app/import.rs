@@ -27,6 +27,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::hw_button::ButtonMap;
 use super::backup::{crc32, decode_backup, BackupError, BackupImage};
 use super::events::Command;
 use super::model::{PairedDevice, MAX_PAIRED_DEVICES};
@@ -82,6 +83,7 @@ pub(crate) struct ImportSettingsState {
     pub np: NowPlayingSettings,
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
+    pub button_map: ButtonMap,
 }
 
 /// Everything the plan reads from the live model.
@@ -125,6 +127,7 @@ pub(crate) struct ImportApplied {
     pub np: Option<NowPlayingSettings>,
     pub brightness: Option<ScreenBrightness>,
     pub audio_warnings: Option<bool>,
+    pub button_map: Option<ButtonMap>,
     pub effect_writes: u8,
     pub device_writes: u8,
     /// `(destination preset id, image effect index)` per queued `SavePreset`,
@@ -210,6 +213,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.np.is_some_and(|v| v != s.np),
         image.brightness.is_some_and(|v| v != s.brightness),
         image.audio_warnings != s.audio_warnings,
+        image.button_map != s.button_map,
     ];
     small(changed.iter().filter(|c| **c).count())
 }
@@ -347,6 +351,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         np: plan.image.np.filter(|v| *v != settings.np),
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
+        button_map: Some(plan.image.button_map).filter(|v| *v != settings.button_map),
         effect_writes,
         device_writes,
         effect_targets,
@@ -381,11 +386,12 @@ mod tests {
             np: np(false),
             brightness: ScreenBrightness::P50,
             audio_warnings: false,
+            button_map: ButtonMap::default(),
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, button_map: ButtonMap::default() }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -398,6 +404,7 @@ mod tests {
             np: s.np,
             brightness: s.brightness,
             audio_warnings: s.audio_warnings,
+            button_map: s.button_map,
             presets,
             paired,
         })
@@ -541,6 +548,7 @@ mod tests {
             np: on_settings.np,
             brightness: on_settings.brightness,
             audio_warnings: true,
+            button_map: ButtonMap::default(),
             presets: &presets,
             paired: &paired,
         });
@@ -552,6 +560,48 @@ mod tests {
             let applied = apply_import(&plan, &dest_state, &mut live, &[]).unwrap();
             assert_eq!(applied.audio_warnings, Some(expected));
         }
+    }
+
+    /// The hardware-button map round-trips as key 8; an image without the key
+    /// restores the default, and an unknown action id fails the decode.
+    #[test]
+    fn button_map_round_trips_and_an_absent_key_means_the_default() {
+        use super::super::backup::{decode_backup, BackupError, KEY_BUTTON_MAP};
+        let (presets, paired) = source();
+        let custom = ButtonMap::from_wire([2, 0, 6]);
+        let default_image = image(&presets, &paired);
+        let s = settings_a();
+        let with_map = |map| {
+            encode_backup(&BackupSource {
+                platform: None,
+                display: s.display,
+                cushion: s.cushion,
+                abr_floor: s.abr_floor,
+                np: s.np,
+                brightness: s.brightness,
+                audio_warnings: s.audio_warnings,
+                button_map: map,
+                presets: &presets,
+                paired: &paired,
+            })
+        };
+        assert_eq!(with_map(ButtonMap::default()).len() + 5, with_map(custom).len(), "written only when not the default");
+        for (bytes, expected) in [(with_map(custom), custom), (default_image, ButtonMap::default())] {
+            let other = if expected == custom { ButtonMap::default() } else { custom };
+            let dest_state = ImportSettingsState { button_map: other, ..settings_a() };
+            let plan = plan_import(&bytes, &dest(dest_state, &presets, &paired)).unwrap();
+            assert_eq!(plan.settings_changed, 1);
+            let applied = apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap();
+            assert_eq!(applied.button_map, Some(expected));
+        }
+
+        let mut bad = with_map(custom);
+        let at = bad.windows(5).position(|w| w == [KEY_BUTTON_MAP, 3, 2, 0, 6]).unwrap();
+        bad[at + 2] = 8;
+        bad[8..12].fill(0);
+        let crc = super::super::backup::crc32(&bad);
+        bad[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode_backup(&bad), Err(BackupError::InvalidSetting(KEY_BUTTON_MAP)));
     }
 
     #[test]

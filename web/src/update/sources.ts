@@ -9,6 +9,7 @@ import { parseEsp32Entry, type Esp32Entry } from "./esp/manifest";
 export const BOARD_LABELS: Record<BoardId, string> = {
   pimoroni_plus2w: "Pimoroni Pico Plus 2 W",
   pico_link_hw: "Pico Link board",
+  pico2_w: "Raspberry Pi Pico 2 W",
 };
 
 export interface HostedImage {

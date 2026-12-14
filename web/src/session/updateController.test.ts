@@ -183,7 +183,7 @@ describe("UpdateController, latest release", () => {
     expect(fake.rebooted).toBe(true);
   });
 
-  it.each([null, "pico2_w"])("unidentified board (%s): writes nothing until one is chosen", async (installed) => {
+  it.each([null, "usbpods_universal"])("unidentified board (%s): writes nothing until one is chosen", async (installed) => {
     const { c, fake } = await makeLatest(installed);
     await c.start(true);
     expect(c.state.getSnapshot()).toEqual({ kind: "needConfirm", why: "board", boards: ["pimoroni_plus2w", "pico_link_hw"] });
@@ -215,6 +215,23 @@ describe("UpdateController, latest release", () => {
     await c.resume();
     expect(c.state.getSnapshot()).toEqual({ kind: "done", board });
     expect(written(fake)).toBe(bytes + 2 * 4096);
+  });
+
+  const withPico2 = () => ({ ...images(), pico2_w: patternUf2(3 * 4096, false, "pico2_w") });
+
+  it("installed Pico 2 W: writes the Pico 2 W image and nothing else", async () => {
+    const { c, fake } = await makeLatest("pico2_w", {}, withPico2());
+    await c.start(true);
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w" });
+    expect(written(fake)).toBe(3 * 4096);
+  });
+
+  it("installed Pico 2 W and a release without its image: never falls back to another board's", async () => {
+    const { c, fake } = await makeLatest("pico2_w");
+    await c.start(true);
+    expect(c.state.getSnapshot()).toMatchObject({ kind: "failed", reason: "board" });
+    await c.confirmAndInstall("pico_link_hw");
+    expect(fake.ops.some((o) => o.op === "erase" || o.op === "write")).toBe(false);
   });
 
   it("an identified board the release has no image for is refused before erase", async () => {

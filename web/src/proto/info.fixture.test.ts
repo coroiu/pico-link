@@ -35,3 +35,15 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v1.bin+json", () => {
     expect(decoded!.version.length).toBe(fixture.version_len);
   });
 });
+
+// The 57-byte info_ver 5 reply (radio_proto/radio_max_len appended): no web
+// consumer of the new fields yet, so this pins that the older ones still decode.
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v5.bin", () => {
+  it("still reads v2 fields and features from the longer reply", () => {
+    const decoded = decodeDeviceInfo(fixtureBytes("info-v5.bin"));
+    const fixture = fixtureJson<{ info_ver: number; op_mask: number; features: number }>("info-v5.json");
+    expect(decoded!.infoVer).toBe(fixture.info_ver);
+    expect(decoded!.v2!.opMask).toBe(fixture.op_mask);
+    expect(decoded!.features).toBe(fixture.features);
+  });
+});

@@ -17,7 +17,11 @@ interface RestoreCardProps {
   maxEffects: number;
   maxDevices: number;
   onGoEffects: () => void;
+  /** The board has no screen: pairing is done in the Devices tab. */
+  headless?: boolean;
 }
+
+const Headless = React.createContext(false);
 
 const ICON_OK = (
   <svg viewBox="0 0 14 14" className="mr-1.5 inline h-4 w-4 align-[-2px] field-bk-ic-ok" aria-hidden>
@@ -44,11 +48,12 @@ function useFocusOnMount() {
 }
 
 function PairingBlock({ names }: { names: string[] }) {
+  const headless = React.useContext(Headless);
   if (names.length === 0) return null;
   return (
     <div className="field-alert field-alert--warn field-bk-msg mt-3" data-testid="restore-pairing-after">
       <p>{needsPairingAfter(names)}</p>
-      <p>{COPY.pairingHow}</p>
+      <p>{headless ? COPY.pairingHowHeadless : COPY.pairingHow}</p>
     </div>
   );
 }
@@ -75,7 +80,15 @@ function ErrorBlock({ title, copy, onAction, extra, testId }: { title: string; c
 }
 
 /** "Restore from a backup" (UX spec sec 5): switches on the flow state. */
-export function RestoreCard({ controller, libraryEffectNames, boardEmpty, editorOpen, loading, maxEffects, maxDevices, onGoEffects }: RestoreCardProps) {
+export function RestoreCard(props: RestoreCardProps) {
+  return (
+    <Headless.Provider value={props.headless ?? false}>
+      <RestoreCardBody {...props} />
+    </Headless.Provider>
+  );
+}
+
+function RestoreCardBody({ controller, libraryEffectNames, boardEmpty, editorOpen, loading, maxEffects, maxDevices, onGoEffects }: RestoreCardProps) {
   const state: RestoreState = useStore(controller.flow);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const chooseRef = React.useRef<HTMLButtonElement>(null);

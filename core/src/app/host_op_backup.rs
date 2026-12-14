@@ -164,6 +164,7 @@ impl App {
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
+            button_map: self.button_map(),
         }
     }
 
@@ -443,6 +444,10 @@ impl App {
         }
         if let Some(v) = applied.audio_warnings {
             self.request_audio_warnings(v);
+            settings_done += 1;
+        }
+        if let Some(v) = applied.button_map {
+            self.request_button_map(v);
             settings_done += 1;
         }
         if let Some(v) = applied.cushion {

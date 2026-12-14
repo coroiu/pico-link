@@ -37,6 +37,11 @@ export interface SessionOptions {
   rttBackoffThresholdMs?: number;
   /** How often to re-check `document.hidden` while paused. Default 250ms. */
   hiddenPollMs?: number;
+  /**
+   * Polls must have failed for this long, as well as MAX_CONSECUTIVE_POLL_FAILURES times, before the session
+   * counts as lost. The dongle stalls every request while it searches for headphones (about 10 s).
+   */
+  pollFailureGraceMs?: number;
   /** Injectable for tests; defaults to `performance.now`. */
   now?: () => number;
   /** Injectable for tests; defaults to the global `document` if present. */
@@ -55,6 +60,7 @@ const DEFAULTS: Required<Omit<SessionOptions, "now" | "visibilityDocument">> = {
   rttWindowSize: 30,
   rttBackoffThresholdMs: 20,
   hiddenPollMs: 250,
+  pollFailureGraceMs: 15_000,
 };
 
 /**
@@ -105,6 +111,7 @@ export class Session {
   private lastUptimeMs: number | null = null;
   private lastSnapSeq: number | null = null;
   private lastLevelReceivedMs: number | null = null;
+  private firstPollFailureAt = 0;
   private consecutivePollFailures = 0;
 
   constructor(transport: Transport, options: SessionOptions = {}) {
@@ -234,8 +241,9 @@ export class Session {
         // session") -- swallow and retry next tick, unless they're
         // *consecutive*: a stale device that never fires `disconnect` (e.g.
         // a half-closed handle) would otherwise spin forever.
+        if (this.consecutivePollFailures === 0) this.firstPollFailureAt = start;
         this.consecutivePollFailures += 1;
-        if (this.consecutivePollFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
+        if (this.consecutivePollFailures >= MAX_CONSECUTIVE_POLL_FAILURES && this.now() - this.firstPollFailureAt >= this.opts.pollFailureGraceMs) {
           this.handleDisconnected();
           return;
         }

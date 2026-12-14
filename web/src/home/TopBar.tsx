@@ -5,7 +5,7 @@ import { chromeVolumeText } from "./volume";
 import { BatteryGlyph } from "./BatteryGlyph";
 import { useIsCompact } from "./useIsCompact";
 
-export type HomeTab = "home" | "fx" | "settings";
+export type HomeTab = "home" | "dev" | "fx" | "settings";
 
 interface TopBarProps {
   connected: boolean;
@@ -24,21 +24,25 @@ interface TopBarProps {
 
 /**
  * The device's title bar, grown up (mock's `.topbar`): wordmark, Home/
- * Effects tabs, a USB connection chip, and the volume/BT-glyph/link-dot
+ * Devices/Effects/Settings tabs, a USB connection chip, and the volume/BT-glyph/link-dot
  * cluster the device's own chrome shows. Design of record: UMA DESIGN on
  * pico-link-jyhk.8 section on the top bar; mock's `renderChrome`.
  */
 export function TopBar({ connected, locked = false, updateDot = false, usbLabel, tab, onTabChange, snapshot, mini }: TopBarProps) {
   const compact = useIsCompact();
-  // The mini strip + USB chip + volume cluster need ~860px (820 + the 36px battery glyph) next to the tabs; below that the volume cluster must win.
+  // The mini strip + USB chip + volume cluster need ~940px next to the four tabs; below that the volume cluster must win.
   const mic = micLive(snapshot?.voice);
   // The MIC pill needs another ~60px.
-  const roomForMini = !useIsCompact(mic ? 920 : 860);
+  const roomForMini = !useIsCompact(mic ? 1000 : 940);
+  // The smallest phones: the spacing gives way first, then the battery beside the MIC pill.
+  const tiny = useIsCompact(360);
   // On a phone the pill has to come out of the spacing, or it overlaps the tabs.
-  const tight = compact && mic;
-  const narrow = useIsCompact(380);
-  // The USB chip gives way to the pill just above the compact breakpoint.
-  const crowded = useIsCompact(700) && mic;
+  const belowMicFit = useIsCompact(700);
+  const tight = tiny || (belowMicFit && mic);
+  // Three word tabs, the gear and the volume cluster don't fit a phone beside the wordmark and the VOL label.
+  const narrow = useIsCompact(480);
+  // The USB chip gives way to the tabs (and the pill) just above the compact breakpoint.
+  const crowded = useIsCompact(mic ? 860 : 780);
   const link = connected && (snapshot?.linkConnected ?? false);
   const vol = snapshot ? chromeVolumeText(snapshot) : { text: "", warn: false };
 
@@ -48,22 +52,33 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
       style={{ gap: tight ? 4 : compact ? 10 : 20, padding: tight ? "0 8px" : compact ? "0 12px" : "0 20px" }}
       data-testid="topbar"
     >
-      {mic && narrow ? null : (
+      {narrow ? null : (
         <div className="whitespace-nowrap font-semibold tracking-[0.01em]" style={{ fontSize: compact ? 15 : 17 }}>
           Pico Link
         </div>
       )}
-      <nav className="flex h-full min-w-0 gap-1" role="tablist">
+      <nav className="flex h-full min-w-0 gap-1 overflow-x-auto overflow-y-hidden" role="tablist">
         <button
           role="tab"
           aria-selected={tab === "home"}
           disabled={!connected || locked}
           onClick={() => onTabChange("home")}
           data-testid="tab-home"
-          style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
+          style={{ padding: tiny && mic ? "0 3px" : tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: tiny && mic ? 12.5 : compact ? 13 : 15 }}
           className={`h-full field-tab font-semibold disabled:cursor-default disabled:opacity-35`}
         >
           Home
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "dev"}
+          disabled={!connected || locked}
+          onClick={() => onTabChange("dev")}
+          data-testid="tab-dev"
+          style={{ padding: tiny && mic ? "0 3px" : tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: tiny && mic ? 12.5 : compact ? 13 : 15 }}
+          className={`h-full field-tab font-semibold disabled:cursor-default disabled:opacity-35`}
+        >
+          Devices
         </button>
         <button
           role="tab"
@@ -71,7 +86,7 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
           disabled={!connected || locked}
           onClick={() => onTabChange("fx")}
           data-testid="tab-fx"
-          style={{ padding: tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: compact ? 13 : 15 }}
+          style={{ padding: tiny && mic ? "0 3px" : tight ? "0 4px" : compact ? "0 8px" : "0 14px", fontSize: tiny && mic ? 12.5 : compact ? 13 : 15 }}
           className={`h-full field-tab font-semibold disabled:cursor-default disabled:opacity-35`}
         >
           Effects
@@ -117,7 +132,7 @@ export function TopBar({ connected, locked = false, updateDot = false, usbLabel,
             MIC
           </span>
         ) : null}
-        <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />
+        {tiny && mic ? null : <BatteryGlyph percent={snapshot?.extras?.batteryPercent ?? null} compact={compact} />}
         {vol.text && !vol.warn && !narrow ? (
           <span className="field-eyebrow" data-testid="chrome-volume-label">
             VOL

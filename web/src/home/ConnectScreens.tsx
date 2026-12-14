@@ -38,7 +38,7 @@ export function ConnectScreens({ screen, onConnect, onInstall }: ConnectScreensP
           The companion talks to Pico Link over WebUSB, which only Chromium browsers on a computer support: Chrome, Edge, Opera, Brave.
         </p>
         <p className="field-connect-body field-connect-body--strong mb-3.5">
-          Your dongle does not need this page. Pairing, switching headphones, codec and effects all work from its own screen.
+          A Pico Link with a screen does not need this page: pairing, switching headphones, codec and effects all work on it. One without a screen is set up from this page, in one of those browsers.
         </p>
         {install}
       </div>
@@ -92,7 +92,7 @@ export function ConnectScreens({ screen, onConnect, onInstall }: ConnectScreensP
           Connect
         </button>
       </div>
-      <p className="field-hint mt-5.5">Audio keeps playing while this page is open. It reads status and writes effects, nothing else.</p>
+      <p className="field-hint mt-5.5">Audio keeps playing while this page is open. It manages your headphones and effects, nothing else.</p>
       {install}
     </div>
   );

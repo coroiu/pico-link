@@ -13,13 +13,13 @@
 // always jump ahead of the next telemetry poll, the same as any future
 // IMPORT_PRESET-style command.
 import type { Session } from "./session";
+import { sendHostOp } from "./hostOp";
 import { createStore } from "./store";
 import type { Store } from "./store";
 import { decodeLibrarySnapshot, encodePresetBlob } from "../proto/library";
-import type { LibrarySnapshot, Preset } from "../proto/library";
-import { INFO_FEATURE_VOICE, opMaskSupports } from "../proto/info";
+import type { ButtonMap, LibrarySnapshot, Preset } from "../proto/library";
+import { INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE, opMaskSupports } from "../proto/info";
 import {
-  decodeOpStatus,
   encodeAssignRequest,
   encodeDeleteEffectRequest,
   encodeParseApoRequest,
@@ -28,10 +28,12 @@ import {
   encodeSaveEffectRequest,
   encodeSetBrightnessRequest,
   encodeSetDeviceCodecRequest,
+  encodeSetButtonMapRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_BRIGHTNESS,
   HOST_OP_SET_DEVICE_CODEC,
+  HOST_OP_SET_BUTTON_MAP,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -41,7 +43,7 @@ import {
   OpError,
 } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
-import { PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_HOST_OP } from "../transport/types";
+import { PL_CFG_REQ_GET_LIBRARY } from "../transport/types";
 
 export type LibraryPhase = "unavailable" | "loading" | "ready" | "error";
 
@@ -129,9 +131,6 @@ export class LibraryController {
   private readonly clearIntervalFn: typeof clearInterval;
 
   private lastKnownRev: number | null = null;
-  private nextSeq: number | null = null;
-  private seqInitPromise: Promise<void> | null = null;
-
   private activePreview: ActivePreview | null = null;
   private previewTimer: ReturnType<typeof setInterval> | undefined;
   private visibilityHandler: (() => void) | undefined;
@@ -214,6 +213,23 @@ export class LibraryController {
   /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
   async setBrightness(percent: number): Promise<OpOutcome> {
     const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the board advertises a configurable hardware button. */
+  buttonAvailable(): boolean {
+    return ((this.session.statusStore.getSnapshot().info?.features ?? 0) & INFO_FEATURE_HW_BUTTON) !== 0 && this.opAvailable(HOST_OP_SET_BUTTON_MAP);
+  }
+
+  /** `true` when the board can run the voice mode action (it has a headset mic). */
+  voiceBoard(): boolean {
+    return ((this.session.statusStore.getSnapshot().info?.features ?? 0) & INFO_FEATURE_VOICE) !== 0;
+  }
+
+  /** Stores the button's actions, then re-reads the library, which carries them. */
+  async setButtonMap(map: ButtonMap): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_BUTTON_MAP, (seq) => encodeSetButtonMapRequest(seq, map));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
   }
@@ -396,35 +412,9 @@ export class LibraryController {
 
   // --- HOST_OP / GET_OP_STATUS plumbing -------------------------------
 
-  private async ensureSeqInitialized(): Promise<void> {
-    if (this.nextSeq !== null) return;
-    if (!this.seqInitPromise) {
-      this.seqInitPromise = this.session
-        .enqueueCommand(async () => {
-          const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_OP_STATUS, 0, 256);
-          const status = decodeOpStatus(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-          // Design section 4: "On session start the page reads
-          // GET_OP_STATUS once and starts at reply.seq + 1, so a reload
-          // cannot match a stale completion."
-          this.nextSeq = ((status?.seq ?? 0) + 1) & 0xff;
-        })
-        .catch(() => {
-          this.nextSeq = 1;
-        });
-    }
-    await this.seqInitPromise;
-  }
-
   private async runOp(op: number, buildRequest: (seq: number) => Uint8Array): Promise<OpOutcome> {
     if (!this.opAvailable(op)) return { kind: "unavailable" };
-    await this.ensureSeqInitialized();
-    const seq = this.nextSeq!;
-    this.nextSeq = (seq + 1) & 0xff;
-
-    const result = await this.session.enqueueCommand(async () => {
-      await this.session.transport.controlOut(PL_CFG_REQ_HOST_OP, 0, buildRequest(seq));
-      return this.pollStatus(seq);
-    });
+    const result = await sendHostOp(this.session, op, buildRequest, { ...this.opts, now: this.now });
 
     if (result === "timeout") return { kind: "timeout" };
     if (result.state === "rejected") {
@@ -433,19 +423,6 @@ export class LibraryController {
       return { kind: "rejected", error: result.error };
     }
     return { kind: "done", status: result };
-  }
-
-  private async pollStatus(seq: number): Promise<OpStatus | "timeout"> {
-    const deadline = this.now() + this.opts.opStatusTimeoutMs;
-    for (;;) {
-      const view = await this.session.transport.controlIn(PL_CFG_REQ_GET_OP_STATUS, 0, 256);
-      const status = decodeOpStatus(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-      if (status && status.seq === seq && status.state !== "none") {
-        return status;
-      }
-      if (this.now() >= deadline) return "timeout";
-      await sleep(this.opts.opStatusPollMs);
-    }
   }
 
   private async waitForPersisted(effectId: number, expectedSeq: number, expectedBlob: Uint8Array): Promise<boolean> {

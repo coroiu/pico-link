@@ -85,7 +85,8 @@ The 240x240 board has the same screens in a square layout:
 
 ## Hardware
 
-One firmware tree builds for two boards.
+One firmware tree builds for three boards: two with a screen, and a plain
+Raspberry Pi Pico 2 W without one.
 
 ### Pimoroni Pico Plus 2 W + Waveshare LCD (the one to build)
 
@@ -129,13 +130,49 @@ too.
 Noncommercial licence, so you can have one made, but it is a project rather
 than a kit, and it is young: expect rough edges.
 
+### Raspberry Pi Pico 2 W, without a screen
+
+A stock [Raspberry Pi Pico 2 W](https://www.raspberrypi.com/products/raspberry-pi-pico-2/)
+is a supported board **without a screen only**: there is nothing to solder, and
+everything is set up and controlled from the
+[web companion](https://picolink.coroiu.com/) in Chrome or Edge. A Pico 2 W with
+an LCD fitted is not a supported combination. Firmware file:
+`pico_link-pico2w.uf2`.
+
+1. Hold **BOOTSEL**, plug the board in, and install the firmware from the web
+   companion (or copy the `.uf2` onto the `RP2350` drive).
+2. Open the web companion, connect to the dongle and go to **Devices**.
+3. Put the headphones in pairing mode, search, and pair them. They reconnect on
+   their own after that, with no page open.
+
+Searching again while audio is playing pauses the sound for about 10 seconds;
+the page asks first.
+
+The onboard LED is the only status on the board:
+
+| LED | Meaning |
+|-----|---------|
+| Blinking, once a second | No headphones connected |
+| On, with a short blink every 2 s | Connected |
+| On | Audio is playing |
+| Fast blinking | Pairing from the button |
+| On, with two short blinks every 2 s | Voice mode |
+
+The **BOOTSEL** button also works as a control button while the dongle runs:
+press, double press and hold each do what you pick on the web companion's
+Settings tab.
+
+With a Sony WH-1000XM4, LDAC needs **Priority on sound quality** selected in
+Sony's app. Album art, the screensaver and the other screen features do not
+exist on this board.
+
 ### Why RP2350
 
 LDAC travels over A2DP, which needs Bluetooth Classic (BR/EDR). The ESP32-S3 is
 BLE-only, and the original ESP32 has BR/EDR but no USB device peripheral, so it
 cannot be a sound card on its own. The RP2350 does the USB audio, the screen and
-the application; the radio is the CYW43439 on the Pimoroni board, or an ESP32
-used purely as a Bluetooth controller on the custom board.
+the application; the radio is the CYW43439 on the Pimoroni board and the Pico 2 W,
+or an ESP32 used purely as a Bluetooth controller on the custom board.
 
 ## Install and update
 
@@ -152,6 +189,7 @@ drive.
 |-------|------|
 | Pimoroni Pico Plus 2 W | `pico_link.uf2` |
 | Pico Link custom board | `pico_link-hw.uf2` |
+| Raspberry Pi Pico 2 W (no screen) | `pico_link-pico2w.uf2` |
 
 (`pico_link-debug.uf2` in a release is a development build; you do not need it.)
 
@@ -168,10 +206,11 @@ bootloader, either:
 ## Web companion
 
 [picolink.coroiu.com](https://picolink.coroiu.com/) runs in a Chromium browser
-on a computer (Chrome, Edge) and talks to the device over WebUSB. The dongle
-does not need it; pairing, switching, codec choice and effects all work from its
-own screen.
+on a computer (Chrome, Edge) and talks to the device over WebUSB. A dongle with a
+screen does not need it; pairing, switching, codec choice and effects all work
+from its own screen. The Pico 2 W has no screen and is set up from this page.
 
+- **Headphones**: search, pair, connect, forget and pick the LDAC quality.
 - **Live view** of the link: codec, bitrate and output meter.
 - **Effects editor**: drag the EQ curve, hear the change on the connected
   headphones, then save it to the dongle. Drop an AutoEQ or Equalizer APO `.txt`
@@ -248,9 +287,13 @@ cmake --build firmware/build -j
 # Pico Link custom board (separate build directory)
 cmake -S firmware -B firmware/build-hw -DCMAKE_BUILD_TYPE=Release -DPICO_BOARD=pico_link_hw
 cmake --build firmware/build-hw -j
+
+# Raspberry Pi Pico 2 W, no screen
+cmake -S firmware -B firmware/build-pico2w -DCMAKE_BUILD_TYPE=Release -DPICO_BOARD=pico2_w
+cmake --build firmware/build-pico2w -j
 ```
 
-Both produce `pico_link.uf2` in their build directory. Per-board pins and
+Each produces `pico_link.uf2` in their build directory. Per-board pins and
 settings are in [`firmware/src/board.h`](firmware/src/board.h).
 
 ### Desktop emulator

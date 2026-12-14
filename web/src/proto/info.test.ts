@@ -25,9 +25,10 @@ describe("boardKindFromFeatures", () => {
     expect(m.boardKindFromFeatures(undefined)).toBe("unknown");
     expect(m.boardKindFromFeatures(0)).toBe("other");
     // VOICE alone: the custom board before the ESP updater (v0.8/v0.9), a CYW43 board since v0.16.0.
-    expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE, "v0.9.0")).toBe("custom");
+    expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE, "v0.9.1")).toBe("custom");
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE, "v0.16.0")).toBe("other");
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_VOICE, "dev")).toBe("other");
+    expect(m.boardKindFromFeatures(m.INFO_FEATURE_HEADLESS | m.INFO_FEATURE_VOICE, "v0.18.0")).toBe("pico2w");
     expect(m.boardKindFromFeatures(m.INFO_FEATURE_ESP_UPDATER | m.INFO_FEATURE_VOICE)).toBe("custom");
   });
 });
