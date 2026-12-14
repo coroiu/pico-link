@@ -20,12 +20,19 @@
 
 #include "tusb.h"
 
+#include "pico/binary_info.h"
 #include "pico/stdio_usb/reset_interface.h"
 #include "pico/unique_id.h"
 
 #include "esp_updater.h"
 #include "esp_updater_logic.h"
 #include "usb_descriptors.h"
+
+#if PL_USB_UAC1
+_Static_assert(!PL_USB_MIC, "the UAC1 build has no microphone function");
+// Lets picotool and the web updater tell this image from the UAC2 one.
+bi_decl(bi_program_feature("USB audio: UAC1"));
+#endif
 
 //--------------------------------------------------------------------+
 // Endpoint numbers
@@ -92,10 +99,12 @@ static const tusb_desc_device_t usbd_desc_device = {
     // (bead pico-link-ycm2.7.2), then 0x0106 for builds that add the
     // microphone function (bead pico-link-1q4u.5). PID deliberately NOT bumped -- see
     // .planning/design/2026-09-02-media-keys.md section 2.5.
+    // UAC1 builds set bit 7 (0x0185): Windows keys its cached descriptors and
+    // driver choice on VID+PID+bcdDevice (design sec 7).
 #if PL_USB_MIC
-    .bcdDevice = 0x0106,
+    .bcdDevice = 0x0106 | (PL_USB_UAC1 ? 0x0080 : 0),
 #else
-    .bcdDevice = 0x0105,
+    .bcdDevice = 0x0105 | (PL_USB_UAC1 ? 0x0080 : 0),
 #endif
     .iManufacturer = STRID_MANUFACTURER,
     .iProduct = STRID_PRODUCT,
@@ -144,8 +153,12 @@ _Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16
 #define PL_USB_MIC_DESC_LEN 0
 #endif
 
+#if PL_USB_UAC1
+_Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 112, "UAC1 speaker function");
+#endif
+
 #define USBD_DESC_LEN (TUD_CONFIG_DESC_LEN \
-    + TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN \
+    + CFG_TUD_AUDIO_FUNC_1_DESC_LEN \
     + TUD_CDC_DESC_LEN \
     + TUD_RPI_RESET_DESC_LEN \
     + TUD_HID_DESC_LEN \
@@ -180,9 +193,15 @@ static const uint8_t usbd_desc_cfg[] = {
     // byte-count question -- see usb_descriptors.h's macro doc comment for
     // why (the 3-byte/4-byte macOS-vs-Windows disagreement this used to
     // document disappears structurally once there is no feedback EP).
+#if PL_USB_UAC1
+    PL_UAC1_SPEAKER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
+        CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX),
+#else
     TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
         CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
         EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX, EPNUM_AUDIO_INT),
+#endif
 
     // CDC: interface number, string index, EP notif addr & size, EP data out/in addr & size.
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, STRID_CDC, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
