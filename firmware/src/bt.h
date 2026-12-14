@@ -416,6 +416,13 @@ uint32_t pl_bt_scan_mode_changes(void);
 // above. Safe from any context -- reads a single counter.
 uint32_t pl_bt_rejected_inbound_count(void);
 
+// Bead pico-link-g40i.5: HCI connection collision (SDK patch 12) and orphan
+// ACL counters, same report.
+extern volatile uint32_t pl_hci_collision_ignored;
+uint32_t pl_bt_orphan_acl_count(void);
+uint32_t pl_bt_orphan_cleared_count(void);
+uint32_t pl_bt_local_acl_exists_count(void);
+
 // True while a GAP inquiry runs (bead pico-link-t2js: the host lease is
 // suspended then). Any context.
 bool pl_bt_inquiry_active(void);

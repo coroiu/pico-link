@@ -203,6 +203,24 @@ if(_pl_patch10_pos EQUAL -1)
         "See firmware/sdk-patches/README.md (patch 10).")
 endif()
 message(STATUS "pico-link: vendored SDK patch 10 (hfp_ag.c run-loop re-entrancy guard) is applied")
+
+# Bead pico-link-g40i.5: patch 12 (hci.c) -- HCI connection collision. 11 is
+# taken by an unmerged branch that the shared SDK may already carry.
+set(_pl_hci_c "${PICO_SDK_PATH}/lib/btstack/src/hci.c")
+if(NOT EXISTS "${_pl_hci_c}")
+    message(FATAL_ERROR "Cannot find ${_pl_hci_c} -- is PICO_SDK_PATH right?")
+endif()
+file(READ "${_pl_hci_c}" _pl_hci_c_src)
+string(FIND "${_pl_hci_c_src}" "pl_hci_collision_ignored" _pl_patch12_pos)
+if(_pl_patch12_pos EQUAL -1)
+    message(FATAL_ERROR
+        "pico-sdk is MISSING a vendored patch (marker pl_hci_collision_ignored in hci.c).\n"
+        "  Run:  tools/apply-sdk-patches.sh\n"
+        "Without it, paging a headset while it pages us leaves a link only the\n"
+        "controller knows, and every connect fails with 0x0b until power-off.\n"
+        "See firmware/sdk-patches/README.md (patch 12).")
+endif()
+message(STATUS "pico-link: vendored SDK patch 12 (hci.c connection collision) is applied")
 # ---------------------------------------------------------------------------
 
 # --- Board capabilities ------------------------------------------------------
@@ -598,6 +616,16 @@ message(STATUS "pico-link: fast flash XIP: ${PL_FLASH_FAST_XIP}")
 
 if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
+endif()
+
+# Bead pico-link-g40i.5: boot with SDK patch 12's collision handling disabled,
+# to test the orphan-ACL recovery on its own. Never a shipping configuration.
+option(PL_DEBUG_COLLPATCH_OFF "Debug: disable the HCI collision patch at boot (needs PL_DEBUG_REMOTE; pico-link-g40i.5)" OFF)
+if(PL_DEBUG_COLLPATCH_OFF)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_DEBUG_COLLPATCH_OFF=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_DEBUG_COLLPATCH_OFF)
 endif()
 
 # Stock Pico 2 W, headless (bead pico-link-g40i.1): status on the onboard LED.

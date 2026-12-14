@@ -5661,6 +5661,11 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         (int)pl_bt_scan_connectable(), (unsigned long)pl_bt_scan_mode_changes(),
         (unsigned long)pl_bt_rejected_inbound_count()
     );
+    pl_log(
+        "bt: collision_ignored=%lu orphan_acl=%lu orphan_cleared=%lu local_acl_exists=%lu\r\n",
+        (unsigned long)pl_hci_collision_ignored, (unsigned long)pl_bt_orphan_acl_count(),
+        (unsigned long)pl_bt_orphan_cleared_count(), (unsigned long)pl_bt_local_acl_exists_count()
+    );
 }
 
 // Bead pico-link-auh, section 1: see a2dp.h's doc comment on this

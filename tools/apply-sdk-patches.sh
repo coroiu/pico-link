@@ -756,4 +756,87 @@ elif STOCK10 in src10:
     print(f"APPLIED: 10-btstack-hfp-ag-run-reentrancy -> {f10}")
 else:
     sys.exit("FAIL: patch 10 anchor not found in hfp_ag.c (neither stock nor patched).")
+
+# --- 12: HCI connection collision (bead pico-link-g40i.5) --------------------
+# Backport of upstream BTstack be7469f189, f1a2ef6a50 and 76a5b563c3. When we
+# page a headset while it pages us, both use one hci_connection_t; stock code
+# frees it on the Connection Exists completion of our page, and the incoming
+# link then completes into nothing. 11 is taken by an unmerged branch.
+# The two globals are weak so that a build without firmware/src/bt.c's
+# definitions (an older branch against this shared SDK) still links.
+f12 = sdk / "lib/btstack/src/hci.c"
+if not f12.exists():
+    sys.exit(f"FAIL: not found: {f12}\nIs PICO_SDK_PATH correct? (got {sdk})")
+src12 = f12.read_text()
+MARK12 = "pl_hci_collision_ignored"
+
+STOCK12A = "static void event_handler(uint8_t *packet, uint16_t size){\n"
+PATCHED12A = """// pico-link (bead pico-link-g40i.5): see firmware/sdk-patches/README.md
+// (patch 12). Overridden by firmware/src/bt.c.
+__attribute__((weak)) volatile uint32_t pl_hci_collision_ignored;
+__attribute__((weak)) volatile bool pl_hci_collision_patch_enabled = true;
+
+""" + STOCK12A
+
+STOCK12B = """                    // expected states
+                    case ACCEPTED_CONNECTION_REQUEST:
+                    case SENT_CREATE_CONNECTION:
+                        break;
+                    // unexpected state -> ignore
+                    default:
+                        // don't forward event to app
+                        return;
+                }
+                if (!packet[2]){
+                    conn->state = OPEN;
+                    conn->con_handle = little_endian_read_16(packet, 3);
+"""
+PATCHED12B = """                    // expected states
+                    case SENT_CREATE_CONNECTION:
+                        break;
+                    // pico-link patch 12: Page Timeout or Connection Exists
+                    // after an incoming connection request is a connection
+                    // collision => ignore event.
+                    case RECEIVED_CONNECTION_REQUEST:
+                    case ACCEPTED_CONNECTION_REQUEST:
+                        switch (packet[2]) {
+                            case ERROR_CODE_PAGE_TIMEOUT:
+                            case ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS:
+                                if (pl_hci_collision_patch_enabled) {
+                                    pl_hci_collision_ignored++;
+                                    return;
+                                }
+                                break;
+                            default:
+                                break;
+                        }
+                        break;
+                    // unexpected state -> ignore
+                    default:
+                        // don't forward event to app
+                        return;
+                }
+                if (!packet[2]){
+                    conn->state = OPEN;
+                    conn->con_handle = little_endian_read_16(packet, 3);
+"""
+
+STOCK12C = """                    connection->state = ACCEPTED_CONNECTION_REQUEST;
+                    hci_send_cmd(&hci_accept_connection_request, connection->address, hci_stack->master_slave_policy);
+"""
+PATCHED12C = """                    connection->state = ACCEPTED_CONNECTION_REQUEST;
+                    // pico-link patch 12: a collided struct still says master
+                    connection->role = HCI_ROLE_SLAVE;
+                    hci_send_cmd(&hci_accept_connection_request, connection->address, hci_stack->master_slave_policy);
+"""
+
+if MARK12 in src12:
+    print("ok: 12-btstack-hci-connection-collision already applied")
+else:
+    for stock, patched in ((STOCK12A, PATCHED12A), (STOCK12B, PATCHED12B), (STOCK12C, PATCHED12C)):
+        if src12.count(stock) != 1:
+            sys.exit("FAIL: patch 12 anchor not found once in hci.c (neither stock nor patched).")
+        src12 = src12.replace(stock, patched, 1)
+    f12.write_text(src12)
+    print(f"APPLIED: 12-btstack-hci-connection-collision -> {f12}")
 PY

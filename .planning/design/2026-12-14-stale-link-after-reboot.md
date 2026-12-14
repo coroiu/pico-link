@@ -128,3 +128,172 @@ We are usually master, so gap_set_link_supervision_timeout(0x1F40) (5 s) would s
 - The radio kill inside a fault handler must stay register-only.
 - If V0 shows the radio survives the 20 ms pulse, we need a longer off time, the actual minimum is unknown, and we would have to measure it.
 - F3 lengthens a failing connect to about 25 s in the worst case, so the UI copy must say "Connecting", not hang silently.
+
+
+## 7. Addendum after hardware (Ada, 2026-12-14, desk)
+
+Tess's V0/V2 runs show section 1.2 was wrong for the case that matters. The headphones are not the ones holding the stale link; our own host and controller disagree. F1-F3 stay (V1 passed 6/6, 6/6 and 7/7). This section adds the actual fix.
+
+### 7.1 Mechanism (log + pico-sdk 2.1.1 BTstack v1.6.2-1, hci.c)
+
+1. Boot auto-connect sends Create_Connection. The hci_connection_t is SENT_CREATE_CONNECTION.
+2. The headset pages us at the same moment. Connection_Request for the same address finds that same struct (hci.c:3809) and moves it to RECEIVED_CONNECTION_REQUEST, then hci_run accepts it (ACCEPTED_CONNECTION_REQUEST, hci.c:7296). The role stays MASTER, which is wrong.
+3. The controller fails our outgoing attempt with Connection_Complete status 0x0b. The struct is in ACCEPTED, an "expected" state (hci.c:3846), so hci_handle_connection_failed frees it (hci.c:2617-2641). The 0x0b goes on to L2CAP, and SDP and A2DP fail.
+4. The incoming Connection_Complete arrives with status 0 and handle 12. No struct exists for it, so hci.c forwards it and does nothing else. After that, "acl_handler called with non-registered handle 12".
+5. The controller now holds an ACL that the host does not know. Both basebands keep it alive (the headset set 5 s supervision, and polling satisfies it). Every later Create_Connection gets Command Status 0x0b from our own controller. Log signature: "Outgoing connection ... failed" at hci.c:2631 with no Connection_Complete before it. This lasts until the radio is reset.
+
+This is not reboot-specific. It happens whenever we page a headset while the headset pages us: boot auto-connect, the sqht 120 s reconnect loop, or a user tapping Connect while the headphones power on. The reboot only made the timing likely, because the headset's supervision timer runs out during our boot page.
+
+Upstream already fixed this, after our SDK's snapshot:
+- be7469f189 (2025-01-22, in v1.7): ignore Page Timeout on a struct in RECEIVED/ACCEPTED_CONNECTION_REQUEST.
+- f1a2ef6a50 (2025-10-24): also ignore ACL Connection Already Exists (0x0b) there.
+- 76a5b563c3 (2025-10-27): set role = SLAVE when accepting.
+
+Upstream does not guard the Command Status variant (hci.c:3290). That one needs a Connection_Request to arrive between Create_Connection and its Command Status, a window of a few ms.
+
+### 7.2 Design
+
+Three layers. P1 removes the cause, D detects and recovers from any orphan left over, and E stays deferred until measured.
+
+**P1. Vendored SDK patch 11: backport the three upstream commits** (firmware/sdk-patches/11-btstack-hci-connection-collision.patch, applied by tools/apply-sdk-patches.sh, FATAL_ERROR marker check in firmware/CMakeLists.txt like patch 10).
+
+Hunk A, hci.c event_handler, HCI_EVENT_CONNECTION_COMPLETE. It replaces the state switch at 3844-3853:
+
+    switch (conn->state){
+        // expected states
+        case SENT_CREATE_CONNECTION:
+            break;
+        // pico-link (bead pico-link-g40i.5): backport of upstream BTstack
+        // be7469f189 + f1a2ef6a50, see firmware/sdk-patches/README.md (patch 11).
+        // Page Timeout or Connection Exists after an incoming connection
+        // request is a connection collision => ignore event.
+        case RECEIVED_CONNECTION_REQUEST:
+        case ACCEPTED_CONNECTION_REQUEST:
+            switch (packet[2]) {
+                case ERROR_CODE_PAGE_TIMEOUT:
+                case ERROR_CODE_ACL_CONNECTION_ALREADY_EXISTS:
+                    if (pl_hci_collision_patch_enabled) {
+                        pl_hci_collision_ignored++;
+                        return;
+                    }
+                    break;
+                default:
+                    break;
+            }
+            break;
+        // unexpected state -> ignore and don't forward event to app
+        default:
+            return;
+    }
+
+Hunk A also adds file-scope declarations above event_handler:
+
+    extern volatile uint32_t pl_hci_collision_ignored;   // pico-link patch 11
+    extern volatile bool     pl_hci_collision_patch_enabled;
+
+Both are defined in firmware/src/bt.c. pl_hci_collision_patch_enabled defaults to true, and only a debug-remote command can clear it (see 7.3). Like patch 01, we count the event rather than silence it, so a run can prove the path was exercised. Using RECEIVED_CONNECTION_REQUEST for other statuses follows upstream: success opens the link, and any other failure frees the struct and tells L2CAP, so nothing hangs.
+
+Hunk B, hci.c:7296, hci_run_general_pending_commands, the RECEIVED_CONNECTION_REQUEST case (upstream 76a5b563c3):
+
+    connection->state = ACCEPTED_CONNECTION_REQUEST;
+    connection->role = HCI_ROLE_SLAVE;
+
+Patched flow: the 0x0b is swallowed, so L2CAP keeps our pending SDP channel waiting. The incoming success makes the struct OPEN, and l2cap_handle_connection_success_for_addr (l2cap.c:2627) carries our SDP and A2DP over the headset's link. If the headset also opens AVDTP signalling, BTstack's existing AVDTP collision rule handles it (avdtp.c:904-934, declines incoming while outgoing is active). This is the same path the pico-link-648 "headset re-paged us" recovery already uses.
+
+Boards: BTstack is the host stack on all three boards (the CYW43 boards, and the custom board over HCI UART to the ESP32), so one host patch covers every board. The ESP32 controller may order the events differently. P1 handles either order: a success that arrives first goes to OPEN, and the late 0x0b then hits OPEN, which falls under default and returns. D catches any variant we have not seen.
+
+**D. Orphan-ACL detector and recovery** (firmware/src/bt.c, about 40 lines, controller-agnostic, no SDK change).
+
+Our handler runs after hci.c has processed the event (hci_emit_event at hci.c:4708), so the lookup below is authoritative.
+- On HCI_EVENT_CONNECTION_COMPLETE with status 0 and link_type ACL: if hci_connection_for_handle(handle) == NULL, this is an ORPHAN.
+  - s_orphan_acl++.
+  - Log "bt: ORPHAN ACL handle=0x%04x -- disconnecting".
+  - Remember the handle and address.
+  - Do NOT call pl_bt_update_scan_mode or pl_bt_push_remote_link_up, and do not reset s_supervision_slots. Today all three run for the orphan; gate them on the struct existing.
+- Recovery: send hci_send_cmd(&hci_disconnect, handle, ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION).
+  - Send only when hci_can_send_command_packet_now(). Otherwise re-arm a 10 ms btstack timer, up to 50 tries, then log a give-up.
+  - BTstack does not intercept HCI_Disconnect (no HCI_OPCODE_HCI_DISCONNECT case in hci_send_cmd_packet), so it reaches the controller even though the host has no struct. gap_disconnect cannot be used: it returns "unknown connection" for a handle the host does not know.
+- On HCI_EVENT_DISCONNECTION_COMPLETE for the remembered handle: s_orphan_cleared++ and log "bt: orphan cleared in N ms". The headset gets LMP_detach. The next page, or F3's next 0x0b retry, then succeeds.
+- Local signature, counter only: HCI_EVENT_COMMAND_STATUS for HCI_OPCODE_HCI_CREATE_CONNECTION with status 0x0b, when no hci_connection_t exists for that address.
+  - s_local_acl_exists++.
+  - If a remembered orphan handle for that address is still uncleared, resend the disconnect.
+  - Otherwise log "bt: controller holds an ACL of unknown handle". E handles this case.
+- Report every counter on the periodic "bt:" line: collision_ignored= orphan_acl= orphan_cleared= local_acl_exists=.
+- F3 interplay (Ruby to check): F3's "inbound CONNECTION_COMPLETE success cancels the timer" must ignore orphans. Use the same hci_connection_for_handle test.
+
+**E (deferred, measurement-gated). Controller reset for an orphan whose handle we never saw.** No observed path produces one once P1 and D are in. If local_acl_exists ever rises with no matching orphan handle, design the reset then: either BTstack power OFF/ON, which re-runs HCI_Reset (whether it works on the CYW43 pico transport is unmeasured), or the F1 reboot funnel. Building it now would be speculative.
+
+**Rejected alternatives.**
+- Delaying the boot auto-connect so the headset pages first. It costs reconnect latency on every boot and does nothing for collisions outside boot.
+- Declining the inbound request while our page is pending. It fights the spec, and the headset may then also miss our page.
+- A shorter supervision timeout (F4). Irrelevant to this mechanism.
+- Upgrading the whole BTstack. It is the sustainable end state, but it means a pico-sdk bump with the TinyUSB and cyw43 patches 01-10 riding along. Too big for a release blocker. File it as follow-up debt, and drop patch 11 when the SDK carries BTstack 1.8.x or later.
+
+Quick path vs sustainable: P1 is a three-line backport of upstream code, so the exact code is not ours to maintain long-term. It is the cheap and right fix. D is cheap insurance. Without D, the next unseen collision variant is again "permanent until power cycle".
+
+### 7.3 Reproduce and verify on the device, unattended
+
+Instruments:
+- The counters above.
+- The existing BTSTACK log lines Connection_incoming, Connection_complete and "non-registered handle".
+- New debug-remote command (PL_DEBUG_REMOTE only): COLLPATCH 0|1 sets pl_hci_collision_patch_enabled at runtime, so one build can A/B both layers. Not persisted; it resets to 1 on boot.
+
+Repro (Tess's V2 recipe, made into a loop):
+- Start streaming with an LDAC or SBC listener-free tone. Then send PANIC and wait up to 60 s for A2DP STREAMING. Repeat 10 times.
+- The loop sustains itself: the link that recovers after a collision is headset-initiated (5 s supervision), so the next PANIC lands the headset's page inside our boot page again. Tess saw this 2/2.
+
+Note on COLLPATCH: PANIC reboots the board, so COLLPATCH must be re-sent after each boot before auto-connect fires. Either a boot-time build define PL_DEBUG_COLLPATCH_OFF, or cdc_sender sending it as soon as the console enumerates. Ruby picks one. The build define is simpler and needs no race.
+
+- **VR1, P1 on (default build).** Pass requires all of:
+  - 10/10 cycles stream again within 30 s;
+  - "non-registered handle" appears 0 times;
+  - orphan_acl = 0;
+  - collision_ignored >= 1 summed over the run.
+  If collision_ignored is 0, the run is INCONCLUSIVE, not a pass: no collision happened. Repeat it, or force the headset-initiated state first.
+- **VR2, D alone (P1 disabled).** Pass requires all of:
+  - orphan_acl >= 1;
+  - orphan_cleared == orphan_acl, each within 1 s;
+  - every cycle streams again within 30 s, via F3's next retry;
+  - no permanent 0x0b.
+- **VR3, baseline (optional, Tess already has 2/2).** Pre-fix build, same loop: expect a permanent 0x0b.
+- **Boards.**
+  - Stock Pico 2 W: VR1 + VR2.
+  - Pimoroni Plus 2 W: VR1, 5 cycles.
+  - Custom ESP32 board: VR1, 5 cycles, only when the antenna board is available. Otherwise record it as open.
+- **Host test (CI).** test_bt_orphan_logic.c, as a pure decision function in the style of test_bt_wedge_logic: it covers the classification (known handle vs orphan, success vs failure, ACL vs SCO), the retry bound, and the clear-on-disconnect. A host test that drives the patched SDK hci.c through a mock transport (the pattern of BTstack's own test/gap/hci_test.cpp, written fresh, not copied) would prove P1 deterministically. Cost is about 200 lines. Optional, and Ruby's call after VR1.
+
+### 7.4 iface-4 BOOTSEL: send the ACK
+
+Decision: ACK it.
+
+usb_reset.c resetd_control_xfer_cb returns true at SETUP without tud_control_status. TinyUSB then never runs the status stage, so the host times out (errno 5/EIO). Before F1 that error was unavoidable, because the board reset inside the callback. Now the reset is deferred, so the request can complete properly:
+- In both the BOOTSEL and FLASH branches at CONTROL_STAGE_SETUP, call tud_control_status(rhport, request) and then pl_reboot_request*(). Return true.
+- The reboot funnel must keep a minimum dwell of 20 ms after a request before resetting, even when no ACL is up, so the EP0 IN status ZLP goes out at full speed (1 ms frames). Do not move the request to CONTROL_STAGE_ACK: if the host aborts the status stage, the board would then never reboot, which is a regression from today's 7/7.
+- Tools: cdc_sender's iface-4 path must treat both a clean 0-byte return and errno 5 as success, since older firmware still sends no ACK. The web (webusbPicoboot.ts:34-40) already accepts "ok" and treats a throw as expected, so it needs no change. picotool ignores the result.
+- Verify: 5/5 iface-4 requests return without error, and the board reaches BOOTSEL each time.
+
+### 7.5 Tasks
+
+1. P1 patch 11 + apply script + CMake marker + README entry -> Ruby.
+2. D detector + counters + COLLPATCH / PL_DEBUG_COLLPATCH_OFF + gating the remote_link_up/scan/supervision calls + test_bt_orphan_logic -> Ruby. Rides with 1, same bead.
+3. iface-4 ACK + 20 ms funnel dwell + cdc_sender tolerance -> Ruby. Small; can ride with 1.
+4. VR1/VR2 on the Pico 2 W, VR1 on the Pimoroni, then the custom board -> Tess.
+5. Follow-up bead: SDK/BTstack upgrade to retire patch 11 (debt, P3).
+
+### 7.6 Risks
+
+- After P1, our outgoing SDP rides the headset-initiated link and the headset may also open AVDTP. BTstack declines the inbound AVDTP, and if the headset then gives up, A2DP still comes from our side. VR1 must confirm STREAMING, not just ACL up.
+- The role fix changes which side BTstack thinks is master on collided links. That affects the supervision write (master only) and anything in a2dp.c that reads the role. Grep for gap_get_role / conn->role before merging.
+- If the ESP32 controller resolves collisions some other way (for example by rejecting the incoming request itself), P1 is inert there and D is the safety net. Only the antenna board can show which.
+
+### 7.7 As built
+
+- The SDK patch is number 12, not 11 (11 is taken by the unmerged UAC1 branch).
+- Its two globals are weak in hci.c, so builds without bt.c's definitions still
+  link against the shared SDK.
+- No COLLPATCH console command: the PL_DEBUG_COLLPATCH_OFF build define only.
+- COMMAND_STATUS carries no address, so local_acl_exists counts a Create
+  Connection 0x0b when the host has no ACL struct at all, and resends the
+  disconnect for any uncleared orphan.
+- The 20 ms dwell was already met by reboot.c's 100 ms minimum.
+- cdc_sender has no iface-4 path, so there was nothing to change there.
