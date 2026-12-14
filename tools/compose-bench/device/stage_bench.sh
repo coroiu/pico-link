@@ -21,11 +21,11 @@ OUT="${OUT:-${TMPDIR:-/tmp}/stage-$TAG-$(date +%H%M%S).log}"
 python3 "$U/cdc_reader.py" --quiet --out "$OUT" --max-seconds 900 >/dev/null 2>&1 &
 RP=$!; trap 'kill $RP 2>/dev/null || true' EXIT
 sleep 2
-# The reader holds the bulk IN interface; the sender uses OUT. Per cdc_sender docs they may
+# The reader holds the bulk IN interface; the sender uses OUT (--no-confirm keeps it that way). Per cdc_sender docs they may
 # not run concurrently on macOS (EACCES) -- if send fails, run modes by hand: reader, then sender.
 for m in "${MODES[@]}"; do
   kill $RP 2>/dev/null || true; wait $RP 2>/dev/null || true
-  python3 "$U/cdc_sender.py" --quiet --raw "PSRAM STAGE $m"
+  python3 "$U/cdc_sender.py" --no-confirm --quiet --raw "PSRAM STAGE $m"
   python3 "$U/cdc_reader.py" --quiet --out "$OUT" --max-seconds 120 >/dev/null 2>&1 &
   RP=$!
   for _ in $(seq 120); do grep -q "STAGE done mode=$m" "$OUT" 2>/dev/null && break; sleep 1; done
