@@ -11,7 +11,7 @@ import type { FakeBackupOptions } from "../transport/fakeBackup";
 import { decodeOpStatus, OpError } from "../proto/ops";
 import { parseBackupFile, serializeBackupFile } from "../proto/backupFile";
 
-import { crc32 } from "../proto/backup";
+import { BACKUP_HEADER_LEN, BACKUP_MAX_LEN, crc32, decodeBackupImage } from "../proto/backup";
 import { hostOpFixtureBytes } from "../test/fixtures";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -58,6 +58,31 @@ describe("backupExport", () => {
     const { session } = await start({ image: full });
     const res = await backupExport(session, FAST);
     expect(res.ok).toBe(true);
+    await session.stop();
+  });
+
+  it("downloads an image at BACKUP_MAX_LEN (Audio warnings On)", async () => {
+    // The full 8+8 fixture has Audio warnings Off; append its 3-byte entry
+    // (key 7, len 1, value 1) to the settings section, as core does when On.
+    const settingsEnd = BACKUP_HEADER_LEN + 4 + (full[BACKUP_HEADER_LEN + 2]! | (full[BACKUP_HEADER_LEN + 3]! << 8));
+    const image = new Uint8Array(full.length + 3);
+    image.set(full.subarray(0, settingsEnd), 0);
+    image.set([7, 1, 1], settingsEnd);
+    image.set(full.subarray(settingsEnd), settingsEnd + 3);
+    const view = new DataView(image.buffer);
+    view.setUint16(BACKUP_HEADER_LEN + 2, settingsEnd + 3 - BACKUP_HEADER_LEN - 4, true);
+    view.setUint16(6, image.length, true);
+    view.setUint32(8, 0, true);
+    view.setUint32(8, crc32(image), true);
+    expect(image.length).toBe(BACKUP_MAX_LEN);
+    expect(decodeBackupImage(image).audioWarnings).toBe(1);
+
+    const { session } = await start({ image });
+    const res = await backupExport(session, FAST);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const loaded = await parseBackupFile(serializeBackupFile(res.value));
+    expect(loaded.ok && loaded.imageBytes).toEqual(image);
     await session.stop();
   });
 

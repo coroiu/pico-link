@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1099;
+export const BACKUP_MAX_LEN = 1102;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -291,7 +291,8 @@ export interface BackupSummary {
   fwBuild: number;
   effects: { sourceId: number; name: string }[];
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
-  /** Which settings keys the image carries (absent ones are left untouched on restore). */
+  /** Which settings keys the image carries. Absent ones are left untouched on restore, except
+   * `audioWarnings`: its key is written only when On, so absent restores as Off. */
   settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number };
   skippedUnknown: number;
 }

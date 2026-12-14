@@ -24,8 +24,9 @@ off-the-shelf boards, see [Hardware](#hardware).*
   also in the firmware for headphones that offer them, but have not had a
   listening check yet.
 - **The link, on screen.** Codec, live bitrate, stereo output meter, volume,
-  headphone battery where the headphones report it, and a fault panel that
-  names the problem (`Air congested`, `Buffer starved`, ...).
+  headphone battery where the headphones report it. Turn on **Audio warnings**
+  in Settings (off by default) to also get a fault panel that names the problem
+  (`Air congested`, `Buffer starved`, ...).
 - **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
   survive a power cycle and reconnect on their own.
 - **Volume and media keys.** Volume set on the device stays in step with the
@@ -38,7 +39,9 @@ off-the-shelf boards, see [Hardware](#hardware).*
 - **Headset microphone.** Press B on Home to switch to voice mode; the
   headphones' mic shows up on the computer as a USB microphone (see
   [Hardware](#hardware) for what works on which board).
-- **Now playing with album art**, sent from your Mac by an optional helper.
+- **Now playing with album art**, sent from your Mac by an optional helper. On
+  the custom board, new art arrives with an animated transition in the Cover and
+  Split views.
 - **Screensaver**: black, dim or an animated aurora.
 - **[Web companion](https://picolink.coroiu.com/)**: live view, EQ editor,
   backup and firmware updates from the browser.
@@ -51,7 +54,7 @@ code on a desktop, with made-up names, tracks and artwork.
 | | |
 |--|--|
 | ![Home: LDAC adaptive at 990 kbps with output meter, effect and now-playing card](docs/images/screen_home.png) | ![Home with the fault panel: air congested, buffer overflow, buffer starved](docs/images/screen_fault.png) |
-| Home: codec, bitrate, meter and track | When something degrades, it says what |
+| Home: codec, bitrate, meter and track | With Audio warnings on: what is degrading |
 | ![Headphones list: connected, saved, needs pairing, and Pair new headphones](docs/images/screen_devices.png) | ![Pairing scan listing four nearby audio devices with signal strength](docs/images/screen_pair.png) |
 | Saved headphones | Pairing a new pair |
 | ![Headphone page: codec, quality, effect, sample rate and address](docs/images/screen_device.png) | ![Effect editor: crossfeed, EQ band, frequency, gain and Q](docs/images/screen_effect.png) |

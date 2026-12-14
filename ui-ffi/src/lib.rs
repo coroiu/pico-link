@@ -4547,7 +4547,7 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             },
         };
     }
-    // Bead pico-link-3eic: the brightness save latch, same shape.
+    // Bead pico-link-0o7o: the "Audio warnings" save latch, same shape.
     if let Some(on) = ui.app.take_audio_warnings_to_save() {
         return PlCommand {
             version: PL_COMMAND_ABI_VERSION,
@@ -4555,6 +4555,7 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             payload: PlCommandPayload { audio_warnings: PlAudioWarningsPayload { on: u8::from(on) } },
         };
     }
+    // Bead pico-link-3eic: the brightness save latch, same shape.
     if let Some(brightness) = ui.app.take_screen_brightness_to_save() {
         return PlCommand {
             version: PL_COMMAND_ABI_VERSION,
@@ -4914,7 +4915,7 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
 ///
 /// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
 /// prepared, `cap` is smaller than the image (never a partial write; the
-/// worst case is `BACKUP_MAX_LEN` = 1090 B, GET_INFO's `backup_max_len`), or
+/// worst case is `BACKUP_MAX_LEN` = 1102 B, GET_INFO's `backup_max_len`), or
 /// the image is the one this `PlUi` already handed back (same "returns 0
 /// when unchanged" contract as [`pl_ui_library`], keyed on
 /// `App::backup_seq`). Additive: a new symbol, no existing signature or
