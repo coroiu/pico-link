@@ -68,11 +68,31 @@ static inline void pl_avrcp_vol_sent(pl_avrcp_vol_t *s, bool accepted, uint64_t 
     s->deadline_us = now_us + PL_AVRCP_VOLUME_SET_TIMEOUT_US;
 }
 
-static inline void pl_avrcp_vol_response(pl_avrcp_vol_t *s) {
+// AVRCP response ctypes (BTstack's avrcp_command_type_t).
+#define PL_AVRCP_CTYPE_NOT_IMPLEMENTED 0x08u
+#define PL_AVRCP_CTYPE_ACCEPTED 0x09u
+#define PL_AVRCP_CTYPE_REJECTED 0x0Au
+
+typedef enum {
+    PL_AVRCP_VOL_RSP_OTHER = 0, // interim or unexpected: still unanswered
+    PL_AVRCP_VOL_RSP_ACCEPTED,
+    PL_AVRCP_VOL_RSP_REFUSED,
+} pl_avrcp_vol_response_t;
+
+static inline pl_avrcp_vol_response_t pl_avrcp_vol_response(pl_avrcp_vol_t *s, uint8_t ctype) {
+    pl_avrcp_vol_response_t verdict;
+    if (ctype == PL_AVRCP_CTYPE_ACCEPTED) {
+        verdict = PL_AVRCP_VOL_RSP_ACCEPTED;
+    } else if (ctype == PL_AVRCP_CTYPE_REJECTED || ctype == PL_AVRCP_CTYPE_NOT_IMPLEMENTED) {
+        verdict = PL_AVRCP_VOL_RSP_REFUSED; // the sink answered: re-sending will not help
+    } else {
+        return PL_AVRCP_VOL_RSP_OTHER;
+    }
     // A late response must not discard a newer value that was never sent.
     if (s->state == PL_AVRCP_VOL_IN_FLIGHT || s->retries > 0) {
         s->state = PL_AVRCP_VOL_IDLE;
     }
+    return verdict;
 }
 
 // The headphones changed their own volume: never re-send over it.

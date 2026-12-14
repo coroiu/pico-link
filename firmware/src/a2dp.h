@@ -263,6 +263,19 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]);
 // caller's time_us_64(), used for the in-flight timeout.
 void pl_a2dp_avrcp_volume_service(uint64_t now_us);
 
+// Software volume, thread context, once per superloop frame after
+// pl_volume_service(): publishes the dongle gain and applies what the AVRCP
+// side asked volume.c to do. See swvol_logic.h.
+void pl_a2dp_swvol_service(uint64_t now_us);
+
+// "unknown", "abs" or "sw", and the dongle gain currently aimed for.
+const char *pl_a2dp_swvol_mode_name(uint32_t *target_q16);
+
+#ifdef PL_DEBUG_REMOTE
+// Forces software volume (true) or restarts detection (false).
+void pl_a2dp_swvol_debug_force(bool sw);
+#endif
+
 // The attempt's peer is being authenticated (link key, SSP or PIN request
 // for `addr`): reports PAIRING if the attempt has not got further. Run-loop
 // context only, like every other call into this module from bt.c.

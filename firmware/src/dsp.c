@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+#include "swvol_logic.h"
+
 #include "hardware/sync.h" // __dmb()
 #include "pico/platform.h" // __not_in_flash_func
 
@@ -77,6 +79,13 @@ static volatile uint32_t s_dsp_sum_us;
 static volatile uint32_t s_dsp_count;
 static volatile uint32_t s_dsp_win_max_us;
 static volatile uint32_t s_dsp_clip_count;
+
+// Software volume: core1's gain at the end of the last block, and its window.
+static volatile uint32_t s_vol_gain_q16;
+static bool s_vol_ramp_valid; // false: take the next target without a ramp
+static volatile uint32_t s_vol_sum_us;
+static volatile uint32_t s_vol_count;
+static volatile uint32_t s_vol_win_max_us;
 
 // ---------------------------------------------------------------------
 // core0 API
@@ -245,6 +254,7 @@ void __not_in_flash_func(pl_dsp_rt_reset_state)(void) {
     memset(&s_active_state, 0, sizeof(s_active_state));
     memset(&s_old_state, 0, sizeof(s_old_state));
     s_crossfade_pending = false;
+    s_vol_ramp_valid = false;
 }
 
 void __not_in_flash_func(pl_dsp_rt_apply_pending)(void) {
@@ -329,6 +339,56 @@ void __not_in_flash_func(pl_dsp_rt_record_time)(uint32_t dt_us) {
     if (dt_us > s_dsp_win_max_us) {
         s_dsp_win_max_us = dt_us;
     }
+}
+
+void __not_in_flash_func(pl_dsp_rt_apply_volume)(int16_t *pcm, uint32_t frame_count, uint32_t target_q16) {
+    uint32_t next = target_q16 > PL_SWVOL_UNITY ? PL_SWVOL_UNITY : target_q16;
+    // With no ramp state (stream start) jump straight there: ramping down from
+    // a stale gain would be louder than asked.
+    uint32_t prev = s_vol_ramp_valid ? s_vol_gain_q16 : next;
+    if (next > prev) {
+        uint32_t limit = prev < PL_SWVOL_Q16_LEVEL1 ? PL_SWVOL_Q16_LEVEL1
+                                                    : prev + ((prev * PL_SWVOL_SLEW_Q16) >> 16);
+        if (next > limit) {
+            next = limit;
+        }
+    }
+    s_vol_gain_q16 = next;
+    s_vol_ramp_valid = true;
+    if (prev == PL_SWVOL_UNITY && next == PL_SWVOL_UNITY) {
+        return; // bit-exact bypass
+    }
+
+    int32_t delta = (int32_t)next - (int32_t)prev;
+    for (uint32_t i = 0; i < frame_count; i++) {
+        int32_t g = (int32_t)prev + delta * (int32_t)(i + 1u) / (int32_t)frame_count;
+        // Gain is at most unity, so -32768 * 65536 + 0x8000 still fits.
+        pcm[2u * i] = (int16_t)(((int32_t)pcm[2u * i] * g + 0x8000) >> 16);
+        pcm[2u * i + 1u] = (int16_t)(((int32_t)pcm[2u * i + 1u] * g + 0x8000) >> 16);
+    }
+}
+
+void __not_in_flash_func(pl_dsp_rt_record_volume_time)(uint32_t dt_us) {
+    s_vol_sum_us += dt_us;
+    s_vol_count++;
+    if (dt_us > s_vol_win_max_us) {
+        s_vol_win_max_us = dt_us;
+    }
+}
+
+uint32_t pl_dsp_volume_gain_q16(void) {
+    return s_vol_gain_q16;
+}
+
+void pl_dsp_report_volume_window(uint32_t *mean_us, uint32_t *win_max_us) {
+    uint32_t sum = s_vol_sum_us;
+    uint32_t count = s_vol_count;
+    uint32_t max = s_vol_win_max_us;
+    s_vol_sum_us = 0;
+    s_vol_count = 0;
+    s_vol_win_max_us = 0;
+    *mean_us = count > 0 ? sum / count : 0;
+    *win_max_us = max;
 }
 
 // ---------------------------------------------------------------------

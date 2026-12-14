@@ -13,6 +13,8 @@
 static uint8_t s_level;    // 0..127
 static bool s_muted;
 static uint8_t s_pre_mute; // level to restore on unmute
+static volatile bool s_is_set;
+static bool s_sink_holds_volume;
 
 // --- Inbound latches -- written under save_and_disable_interrupts() from
 // whichever IRQ owns that edge, cleared by pl_volume_service() under the
@@ -92,6 +94,8 @@ void pl_volume_init(void) {
     s_level = 0;
     s_muted = false;
     s_pre_mute = 0;
+    s_is_set = false;
+    s_sink_holds_volume = false;
     s_host_dirty = false;
     s_sink_dirty = false;
     s_avrcp_dirty = false;
@@ -127,10 +131,14 @@ void pl_volume_notify_sink(uint8_t level) {
 // path) -- see volume.h's "SCOPE OF THIS BEAD" doc comment for why T2
 // passes false.
 static void apply_and_propagate(uint8_t new_level, PlVolumeSource source, uint64_t now_us, bool emit) {
+    // Before the equality test: a host that asks for 0 at boot has asked.
+    s_is_set = true;
     if (new_level == s_level) {
         return; // absorbed silently -- design sec 4, rule (a)/(b)
     }
-    if (source != PL_VOLUME_SOURCE_DEVICE && !circuit_breaker_allows(now_us)) {
+    bool breaker_exempt = source == PL_VOLUME_SOURCE_DEVICE ||
+                          (source == PL_VOLUME_SOURCE_HOST && !s_sink_holds_volume);
+    if (!breaker_exempt && !circuit_breaker_allows(now_us)) {
         pl_log(
             "volume: change from source=%d to level=%u DROPPED (breaker cooling down)\r\n",
             (int)source,
@@ -211,6 +219,31 @@ void pl_volume_service(uint64_t now_us) {
 
 void pl_volume_device_step(int delta_percent, uint64_t now_us) {
     apply_and_propagate(pl_volume_step_level(s_level, delta_percent), PL_VOLUME_SOURCE_DEVICE, now_us, true);
+}
+
+void pl_volume_device_set(uint8_t level, uint64_t now_us) {
+    apply_and_propagate(clamp_level(level), PL_VOLUME_SOURCE_DEVICE, now_us, true);
+}
+
+bool pl_volume_is_set(void) {
+    return s_is_set;
+}
+
+bool pl_volume_change_pending(void) {
+    return s_host_dirty || s_avrcp_dirty;
+}
+
+void pl_volume_mark_avrcp(void) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    if (s_is_set) {
+        s_avrcp_desired = s_level;
+        s_avrcp_dirty = true;
+    }
+    restore_interrupts(irq_state);
+}
+
+void pl_volume_set_sink_holds_volume(bool holds) {
+    s_sink_holds_volume = holds;
 }
 
 void pl_volume_retry_fu_report(void) {

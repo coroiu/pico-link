@@ -717,6 +717,19 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                         (unsigned long)pl_usb_audio_int_sent(),
                         (unsigned long)pl_usb_audio_int_done()
                     );
+                } else if (strcmp(s_line, "VOLMODE") == 0) {
+                    // Software volume readout (bead pico-link-31ej). `applied`
+                    // is the gain core1 used last; the meter cannot show it.
+                    uint32_t target = 0;
+                    const char *mode = pl_a2dp_swvol_mode_name(&target);
+                    pl_prio_publish(
+                        4, "vol mode=%s target=%lu applied=%lu lvl=%u set=%d", mode, (unsigned long)target,
+                        (unsigned long)pl_dsp_volume_gain_q16(), (unsigned)pl_volume_level(), (int)pl_volume_is_set()
+                    );
+                } else if (strcmp(s_line, "SWVOL FORCE sw") == 0 || strcmp(s_line, "SWVOL FORCE auto") == 0) {
+                    bool sw = strcmp(s_line, "SWVOL FORCE sw") == 0;
+                    pl_a2dp_swvol_debug_force(sw);
+                    pl_log("debug-remote: SWVOL FORCE %s\r\n", sw ? "sw" : "auto");
                 } else if (strncmp(s_line, "VOL HOSTUP", 10) == 0 || strncmp(s_line, "VOL HOSTDOWN", 12) == 0) {
                     // Bead pico-link-4v2.1 (VT1): pushes n HID Consumer
                     // Volume Increment/Decrement taps through the

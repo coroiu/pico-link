@@ -70,6 +70,8 @@ extern "C" {
 // crossfeed; ryw.2's M0 bench (gate: <=150us/block, stop above 250us) is
 // the hardware check on this margin.
 #define PL_DSP_WORST_CASE_US 300u
+// Worst case of pl_dsp_rt_apply_volume per block, in the same quiesce budget.
+#define PL_SWVOL_WORST_CASE_US 10u
 
 // One a0-normalised biquad in Transposed Direct Form II: a0 is implicitly
 // 1 (already divided through), so the difference equation is
@@ -205,6 +207,21 @@ void pl_dsp_rt_process(int16_t *pcm, uint32_t frame_count);
 // a2dp.c's fill loop, right after pl_dsp_rt_process() returns -- same
 // producer-side timing convention as that loop's own enc_sum_us tracking.
 void pl_dsp_rt_record_time(uint32_t dt_us);
+
+// Software volume (swvol_logic.h): scales `pcm` in place towards
+// `target_q16` (65536 = unity, the most it can be). Exactly bypassed while
+// both the previous and the target gain are unity. A decrease lands within
+// this block; an increase rises by at most one 0.39 dB step per block. The
+// first block after boot or pl_dsp_rt_reset_state() takes the target at once.
+void pl_dsp_rt_apply_volume(int16_t *pcm, uint32_t frame_count, uint32_t target_q16);
+
+void pl_dsp_rt_record_volume_time(uint32_t dt_us);
+
+// Gain at the end of the last block (diagnostic readout).
+uint32_t pl_dsp_volume_gain_q16(void);
+
+// Reads and resets the volume stage's window, like pl_dsp_report_window().
+void pl_dsp_report_volume_window(uint32_t *mean_us, uint32_t *win_max_us);
 
 #ifdef PL_DEBUG_REMOTE
 // Debug-only canned program loader (design sec 1.4), compiled ONLY under

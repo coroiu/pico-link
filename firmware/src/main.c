@@ -1164,6 +1164,23 @@ int main(void) {
         // independent of the debug console; only the "VOL SET" producer
         // is debug-only today.
         pl_volume_service(frame_start_us);
+        // After the service, before the FU report: it can move the level.
+        pl_a2dp_swvol_service(frame_start_us);
+        // Bead pico-link-31ej gate T0: does the host set the volume on attach?
+        {
+            static uint32_t s_sets_at_attach;
+            static bool s_logged;
+            if (!tud_mounted()) {
+                s_sets_at_attach = pl_usb_audio_fu_set_calls();
+                s_logged = false;
+            } else if (!s_logged && pl_usb_audio_fu_set_calls() != s_sets_at_attach) {
+                s_logged = true;
+                pl_log(
+                    "volume: first host FU SET after attach, cur=%d mute=%d at t=%llu us\r\n",
+                    (int)pl_usb_audio_fu_volume(0), (int)pl_usb_audio_fu_mute(0), (unsigned long long)frame_start_us
+                );
+            }
+        }
         // T4 (pico-link-4v2.4), design sec 6 mechanism M1: the outbound
         // half of direction B (headphones -> host). volume.c's loop rule
         // (run just above) sets this latch on ANY accepted change --

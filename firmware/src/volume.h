@@ -114,6 +114,24 @@ void pl_volume_device_step(int delta_percent, uint64_t now_us);
 // stack could not take. IRQ-safe.
 void pl_volume_retry_fu_report(void);
 
+// Sets the canonical level and propagates it like the knob (thread context).
+void pl_volume_device_set(uint8_t level, uint64_t now_us);
+
+// True once a host, sink or device step has set the volume since boot. Until
+// then level 0 means "unknown", not silence. IRQ-safe.
+bool pl_volume_is_set(void);
+
+// True while a host change or an AVRCP send is still queued. IRQ-safe.
+bool pl_volume_change_pending(void);
+
+// Marks the current level pending for AVRCP again, if set. IRQ-safe.
+void pl_volume_mark_avrcp(void);
+
+// Whether the sink holds the volume. While it does not, no sink report reaches
+// this module, so host changes cannot loop and skip the circuit breaker (a
+// dropped decrease would leave the dongle louder than asked). Thread context.
+void pl_volume_set_sink_holds_volume(bool holds);
+
 // --- Debug-only entry point (T2's console surface) ---
 
 // debug_remote.c's "VOL SET n" command: applies the SAME loop rule as the
