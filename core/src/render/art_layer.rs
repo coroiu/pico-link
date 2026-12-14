@@ -104,7 +104,7 @@ pub(super) fn staged_rows<'a>(px: &'a [u8], at: usize, n: usize, stride: usize, 
 }
 
 /// Side of the square, tiling dither threshold matrix.
-pub(super) const DITHER_SIDE: usize = 8;
+pub(crate) const DITHER_SIDE: usize = 8;
 
 /// Ordered-dither thresholds, uniformly spread over `0..=255`, row-major. Only
 /// this table and [`DITHER_SIDE`] define the pattern: to swap it (e.g. for a
@@ -122,7 +122,7 @@ pub(super) const DITHER: [u8; DITHER_SIDE * DITHER_SIDE] = [
     252, 124, 220,  92, 244, 116, 212,  84,
 ];
 
-pub(super) fn dither_row(y: u32) -> &'static [u8] {
+pub(crate) fn dither_row(y: u32) -> &'static [u8] {
     let r = y as usize % DITHER_SIDE;
     &DITHER[r * DITHER_SIDE..(r + 1) * DITHER_SIDE]
 }
@@ -249,7 +249,7 @@ const COVERED: u32 = 16;
 const RING_16: i32 = 16;
 
 /// What a [`TileFrame`] does to one pixel of the art rect.
-enum Framed {
+pub(super) enum Framed {
     /// Outside the rounded corner: the ground shows.
     Outside,
     /// The 565 value of a partly covered or ringed pixel.
@@ -309,6 +309,12 @@ impl ArtPlacement {
             (*head_solid, *head_end, *head_alpha) = (rows.start, rows.end, alpha256(permille));
         }
         self
+    }
+
+    /// First panel column and row of the art.
+    #[must_use]
+    pub const fn top_left(&self) -> (u32, u32) {
+        (self.x, self.y)
     }
 
     /// First panel row of the art.
@@ -438,7 +444,15 @@ impl<'a> ArtLayer<'a> {
     /// The columns (from the art's left edge) of art row `ly` that the frame
     /// may touch.
     fn edge_columns(&self, ly: u32) -> impl Iterator<Item = u32> {
-        let p = self.placement;
+        self.placement.edge_columns(ly)
+    }
+}
+
+impl ArtPlacement {
+    /// The columns (from the art's left edge) of art row `ly` that the frame
+    /// may touch.
+    pub(super) fn edge_columns(self, ly: u32) -> impl Iterator<Item = u32> {
+        let p = self;
         let corner = u32::from(p.frame.radius_16).div_ceil(16).clamp(1, (p.w / 2).max(1));
         let (left, right) = if p.frame == TileFrame::SQUARE {
             (0..0, 0..0)
@@ -451,12 +465,27 @@ impl<'a> ArtLayer<'a> {
         };
         left.chain(right)
     }
+}
+
+impl ArtLayer<'_> {
 
     /// What the frame makes of panel pixel (`x`, `y`) inside the art rect;
     /// `None` where it is plain art.
     #[cfg_attr(feature = "sram-compose", link_section = ".time_critical.pl_c1c_k")]
     fn framed(&self, ground: GroundRef<'_>, x: u32, y: u32) -> Option<Framed> {
         let p = self.placement;
+        p.framed_with(ground, x, y, || self.source(((y - p.y) * p.w + (x - p.x)) as usize))
+    }
+}
+
+impl ArtPlacement {
+    /// What the frame makes of panel pixel (`x`, `y`) inside the art rect,
+    /// `source` being the art's 8-bit sample there; `None` where it is plain
+    /// art.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    pub(super) fn framed_with(self, ground: GroundRef<'_>, x: u32, y: u32, source: impl FnOnce() -> [u32; 3]) -> Option<Framed> {
+        let p = self;
         if p.frame == TileFrame::SQUARE {
             return None;
         }
@@ -475,7 +504,7 @@ impl<'a> ArtLayer<'a> {
         if covered == COVERED && ring == 0 {
             return None;
         }
-        let art = p.keep.shade(y).apply(self.source((ly * p.w + lx) as usize));
+        let art = p.keep.shade(y).apply(source());
         let behind = ground.q11_at(x, y);
         let (full, white) = (u32::from(u8::MAX) * COVERED, u32::from(u8::MAX) << 3);
         let lit = u32::from(p.frame.ring_alpha) * ring;
@@ -485,6 +514,9 @@ impl<'a> ArtLayer<'a> {
         });
         Some(Framed::Edge(unkey(pack565(mixed, dither_row(y)[x as usize % DITHER_SIDE]))))
     }
+}
+
+impl ArtLayer<'_> {
 
     /// The 565 value [`Self::compose_keys565`] writes for an [`ART_KEY`] pixel
     /// at (`x`, `y`); `None` where the ground shows instead.
@@ -797,22 +829,30 @@ pub(super) fn rows666_src(ground: Option<GroundRef<'_>>, art: Option<&ArtLayer<'
 /// a Cover row whose art layer produced that art.
 #[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
 pub(super) fn row666_over(ground: GroundRef<'_>, ui: &[u16], y: u32, out: &mut [u8]) {
+    span666_over(ground, ui, y, 0, ui.len(), out);
+}
+
+/// [`row666_over`] for columns `from..to` of the row only; `ui` and `out` are
+/// still the whole row. The cover transition's Split tile.
+#[cfg_attr(target_os = "none", link_section = ".time_critical.pl_xf")]
+pub(super) fn span666_over(ground: GroundRef<'_>, ui: &[u16], y: u32, from: usize, to: usize, out: &mut [u8]) {
     const KEYS: u64 = (ART_KEY as u64) * 0x0001_0001_0001_0001;
     // Span of lift keys (`lo > hi` = none).
     let mut lifts = (usize::MAX, 0usize);
     // SAFETY: any four initialised u16 are a valid u64; `align_to` only hands
     // out the aligned middle of the slice.
-    let (head, quads, tail) = unsafe { ui.align_to::<u64>() };
-    over_span(ui, 0, head.len(), out, &mut lifts);
+    let (head, quads, tail) = unsafe { ui[from..to].align_to::<u64>() };
+    let first = from + head.len();
+    over_span(ui, from, first, out, &mut lifts);
     // Cover is mostly art: one compare skips four pixels.
     let mut at = 0;
     while let Some(skip) = quads[at..].iter().position(|&q| q != KEYS) {
-        let from = at + skip;
-        let len = quads[from..].iter().position(|&q| q == KEYS).unwrap_or(quads.len() - from);
-        at = from + len;
-        over_span(ui, head.len() + 4 * from, head.len() + 4 * at, out, &mut lifts);
+        let start = at + skip;
+        let len = quads[start..].iter().position(|&q| q == KEYS).unwrap_or(quads.len() - start);
+        at = start + len;
+        over_span(ui, first + 4 * start, first + 4 * at, out, &mut lifts);
     }
-    over_span(ui, ui.len() - tail.len(), ui.len(), out, &mut lifts);
+    over_span(ui, to - tail.len(), to, out, &mut lifts);
     // Lift keys are the ground's, one run at a time: `resolve666` would also
     // overwrite art keys inside its range.
     let (lo, hi) = lifts;

@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-14 — Cover transition always on, Split too (pico-link-8033, not merged)
+
+- On by default on 18-bit panels with PSRAM (custom board); the Debug row is removed,
+  `XFADE 0|1` (debug remote) overrides until reboot. Split animates the art tile with a
+  column-window blit. Pimoroni unchanged.
+- Now that it is on for everyone on that board: LDAC under a transition is untested
+  (no antenna board). A transition is ~500 ms of back-to-back blits on core 0 per art change.
+
 ## 2026-12-14 — v0.16.0: Pimoroni/CYW43 headset mic (HFP) with btpatch (bd-pico-link-06yd)
 
 - The Pimoroni (CYW43) board now supports the headset microphone over HFP (mSBC and CVSD eSCO), via the vendored cyw43439-btpatch SCO hooks.

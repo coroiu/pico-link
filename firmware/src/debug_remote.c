@@ -454,7 +454,7 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // unreachable -- reset_usb_boot() does not return.
 #ifdef PL_XFADE
                 } else if (strncmp(s_line, "XFADE ", 6) == 0) {
-                    // Bead pico-link-u4vc.9: cover transition toggle and state.
+                    // Bead pico-link-u4vc.9: cover transition state; 0|1 overrides it (A/B).
                     const char *arg = s_line + 6;
                     if (strcmp(arg, "1") == 0 || strcmp(arg, "0") == 0) {
                         pl_ui_debug_set_xfade(ui, arg[0] == '1');

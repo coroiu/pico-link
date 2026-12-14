@@ -985,8 +985,8 @@ if(PL_BUFFERED_FRAME)
 endif()
 # u4vc: the animated Cover transition (design 2026-12-13-cover-transition.md):
 # two pre-composed covers in PSRAM, blended into the strips at blit time. ON is
-# a compiled-in capability; the runtime toggle (Settings > Debug > Cover
-# transition) is RAM-only and defaults Off. Default ON unless
+# always on where the panel is 18-bit and PSRAM works (pico-link-8033); the
+# debug remote's XFADE 0 turns it off until reboot. Default ON unless
 # PL_CORE1_COMPOSE/PL_CHASE own the strips and bypass the fill.
 if(PL_CORE1_COMPOSE OR PL_CHASE)
     set(_pl_xf_default OFF)

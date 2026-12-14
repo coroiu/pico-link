@@ -37,8 +37,10 @@ These override the text below.
 - **Motion:** the old cover slides left 0 -> -30 px and fades out. The new cover slides
   in +30 -> 0 px and fades in, drawn over the old one. No scale. 500 ms. Both
   position and opacity use ease-out cubic.
-- **Toggle:** Settings > Debug > "Cover transition". RAM-only, default Off; Off behaves
-  as main. Pimoroni (565) compiles and the row reads `n/a`.
+- **Toggle:** none since 2026-12-14 (bead pico-link-8033): always on where the panel is
+  18-bit and PSRAM works, in both Cover and Split. The v0.15.0 Debug row is gone; the
+  debug remote's `XFADE 0|1` remains as a RAM-only override. Pimoroni (565): none.
+  Sections below that describe the Debug row or "default Off" are superseded.
 - **Andreas's approach is a GO:** two pre-composed art-only frames in PSRAM, then per
   frame a row offset, a per-byte weighted add, and the UI on top. It is wire-bound at
   about 36-38 fps idle with DMA prefetch, and about 32 fps without.
@@ -639,3 +641,19 @@ section 9.
    - Playback: 230 KB read (9.3 ms) plus the overlay; wire-bound.
    - It contradicts the 2026-12-11 no-delay decision, so it needs Andreas's OK and a
      4.1 MB PSRAM region.
+
+## 10. Split view (bead pico-link-8033, 2026-12-14)
+
+Same motion and timing, on the Split art tile only (164x164, 156 under the status bar).
+
+- **Column window:** frames go through `st7789_blit_window666` (80,688 B, ~8.6 ms of wire
+  at 75 MHz, against 16.8 ms for full-width rows). The loop's 16 ms budget paces it.
+- **Slots hold the 8-bit art**, interleaved at the tile's width in the same PSRAM region.
+  Per frame: 8-bit blend, then the rounded corners and ring at fixed positions, then the
+  panel-anchored dither (`v + t/64`, the normal path's), then the UI. p=0 and p=1 are
+  byte-equal to the normal compose, edges included.
+- **Frame 0** is the render's own damage (text, field) with the old cover in the tile.
+- **Damage during a transition** (meter, progress, toast) takes the normal path;
+  `App::compose_rows666` overlays the transition tile, so the new cover never shows early.
+- Cover to Split (or a tile size change) only re-prepares; 565 art is a plain swap.
+- Host-tested only; not measured on the device.
