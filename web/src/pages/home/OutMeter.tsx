@@ -15,10 +15,9 @@ interface Colors {
   safe: string;
   warn: string;
   err: string;
-  brandBright: string;
 }
 
-const FALLBACK: Colors = { divider: "#2b2a35", safe: "#f4f1ea", warn: "#ffba40", err: "#ff6054", brandBright: "#ac9fff" };
+const FALLBACK: Colors = { divider: "#2b2a35", safe: "#f4f1ea", warn: "#ffba40", err: "#ff6054" };
 
 function readColors(): Colors {
   if (typeof document === "undefined") return FALLBACK;
@@ -29,7 +28,6 @@ function readColors(): Colors {
     safe: read("--field-meter-safe", FALLBACK.safe),
     warn: read("--field-warn", FALLBACK.warn),
     err: read("--field-err", FALLBACK.err),
-    brandBright: read("--field-accent", FALLBACK.brandBright),
   };
 }
 
@@ -47,7 +45,7 @@ function zoneColor(colors: Colors, index: number): string {
 /**
  * The Home OUT level meter (design of record: UMA DESIGN on
  * pico-link-jyhk.8, mock `.meter`): a horizontal 48-segment bar per channel,
- * quietest segment at the left, a distinct-coloured peak-hold marker, and
+ * quietest segment at the left, a peak-hold cap in its zone colour, and
  * "absent, never frozen" staleness (`computeChannelView`'s `live` flag) --
  * the whole column blanks rather than showing a stuck last reading.
  *
@@ -88,11 +86,8 @@ export function OutMeter({ snapshotRef, ballistics, clock }: OutMeterProps) {
             el.style.background = "transparent";
             continue;
           }
-          if (channel.holdIndex === i) {
-            el.style.background = i === METER_SEGMENT_COUNT - 1 ? colors.err : colors.brandBright;
-          } else {
-            el.style.background = i < channel.filled ? zoneColor(colors, i) : colors.divider;
-          }
+          // As on the device, the peak-hold cap keeps its segment's zone colour.
+          el.style.background = channel.holdIndex === i || i < channel.filled ? zoneColor(colors, i) : colors.divider;
         }
       }
 
