@@ -1460,12 +1460,12 @@ int main(void) {
                         s_xf_seq++;
 #endif
                         struct PlXfadeWindow win = {0};
-                        if (pl_ui_xfade_window(ui, &win) && win.w < PANEL_WIDTH) {
-                            // Split: the rest of this frame (text, field) goes
-                            // out now, the old cover still in the tile (p = 0).
-                            (void)pl_ui_xfade_step(ui, time_us_64());
-                            s_xf_t0_us = frame_start_us;
-                        } else {
+                        // Split (window narrower than the panel): the rest of
+                        // this frame (text, field) goes out now, the old cover
+                        // still in the tile (p = 0). The clock starts at the
+                        // first window frame, not before this repaint: started
+                        // here, that frame opened a third of the way through.
+                        if (!(pl_ui_xfade_window(ui, &win) && win.w < PANEL_WIDTH)) {
                             px_len_ok = false;
                         }
                         xf_due = false;
