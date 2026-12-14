@@ -1,0 +1,132 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { PairingFlow } from "./PairingFlow";
+import type { LibraryDevice } from "../../proto/library";
+import { ConnectFailureReason } from "../../proto/radio";
+import { emptyHomeSnapshot } from "../../proto/telemetry";
+import type { AppValue } from "../../app/appContext";
+import type { Session } from "../../session/session";
+import type { FakeTransportOptions } from "../../transport/fake";
+import { setup } from "./testApp";
+
+const CANS: LibraryDevice = { addr: "02:00:00:00:00:20", presetId: 0, connected: false, name: "Cans", codecs: 0b1_1110 };
+const FOUND = { addr: "02:00:00:00:01:01", bars: 3, alreadyPaired: false, name: "Fresh Buds" };
+const PLAYING = { ...emptyHomeSnapshot(), linkConnected: true, levelPresent: true, uptimeMs: 5000, receivedMs: 4900 };
+
+let session: Session | null = null;
+afterEach(async () => {
+  cleanup();
+  await session?.stop();
+  session = null;
+});
+
+async function mount(devices: LibraryDevice[], options: FakeTransportOptions = {}, app: Partial<AppValue> = {}, firstRun = false) {
+  const env = await setup(devices, options, app);
+  env.transport.setScanCandidates([FOUND]);
+  session = env.session;
+  const view = render(
+    <env.Wrapper>
+      <PairingFlow firstRun={firstRun} />
+    </env.Wrapper>,
+  );
+  return { ...env, view };
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+
+describe("PairingFlow", () => {
+  it("searches, pairs, shows the steps and ends saved and connected", async () => {
+    const closeFlow = vi.fn();
+    const { transport, radio, library } = await mount([], {}, { closeFlow }, true);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pair your first headphones");
+
+    fireEvent.click(button("Search for headphones"));
+    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
+    expect(await screen.findByTestId("connect-progress")).toHaveTextContent("Connecting to Fresh Buds");
+
+    await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+    transport.resolveConnectAttempt("ok");
+    await radio.refreshRadio();
+    await library.refreshLibrary();
+    expect(await screen.findByTestId("pair-done")).toHaveTextContent("Fresh Buds is connected");
+    expect(screen.getByTestId("pair-done")).toHaveTextContent("choose Pico Link as the output");
+
+    fireEvent.click(button("Open Pico Link"));
+    expect(closeFlow).toHaveBeenCalled();
+  });
+
+  it("marks the failed step and retries", async () => {
+    const { transport, radio } = await mount([]);
+    fireEvent.click(button("Search for headphones"));
+    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
+    await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+    transport.resolveConnectAttempt("failed", ConnectFailureReason.Timeout);
+    await radio.refreshRadio();
+    expect(await screen.findByTestId("connect-outcome")).toHaveTextContent("The headphones did not respond.");
+    expect(screen.getByTestId("step-connecting")).toHaveAttribute("data-status", "failed");
+    await waitFor(() => expect(button("Try again")).toBeEnabled());
+    fireEvent.click(button("Try again"));
+    expect(await screen.findByTestId("connect-progress")).toBeInTheDocument();
+  });
+
+  it("goes back to the list when the connect is cancelled", async () => {
+    await mount([]);
+    fireEvent.click(button("Search for headphones"));
+    fireEvent.click(await screen.findByRole("button", { name: "Pair Fresh Buds" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
+  });
+
+  it("warns before searching while audio plays", async () => {
+    const { radio } = await mount([{ ...CANS, connected: true }], {}, { text: PLAYING });
+    fireEvent.click(button("Search for headphones"));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Sound to Cans stops");
+    fireEvent.click(button("Cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(radio.store.getSnapshot().ownScanSeq).toBeNull();
+
+    fireEvent.click(button("Search for headphones"));
+    fireEvent.click(button("Search anyway"));
+    await waitFor(() => expect(radio.store.getSnapshot().ownScanSeq).not.toBeNull());
+  });
+
+  it("does not warn when the last level is old", async () => {
+    await mount([CANS], {}, { text: { ...PLAYING, uptimeMs: 60_000 } });
+    fireEvent.click(button("Search for headphones"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
+  });
+
+  it("is searching, not empty-handed, before the inquiry has started, and stops on leaving", async () => {
+    let t = 0;
+    const { radio, view } = await mount([], { radioScript: { now: () => t, startDelayMs: 500, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } });
+    fireEvent.click(button("Search for headphones"));
+    expect(await screen.findByTestId("pair-searching")).toHaveTextContent("Found so far: 0");
+    await waitFor(() => expect(radio.store.getSnapshot().snapshot).toMatchObject({ discovering: false, scanOwner: "host" }));
+    expect(screen.queryByTestId("pair-nothing")).toBeNull();
+
+    t = 600;
+    await radio.refreshRadio();
+    expect(await screen.findByRole("button", { name: "Pair Fresh Buds" })).toBeInTheDocument();
+    view.unmount();
+    await waitFor(() => expect(radio.store.getSnapshot().snapshot.scanOwner).toBe("none"));
+  });
+
+  it("says nothing was found once the search ends empty", async () => {
+    let t = 0;
+    const { radio, transport } = await mount([], { radioScript: { now: () => t, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } });
+    transport.setScanCandidates([]);
+    fireEvent.click(button("Search for headphones"));
+    await screen.findByRole("button", { name: "Stop" });
+    await waitFor(() => expect(radio.store.getSnapshot().ownScanSeq).not.toBeNull());
+    t = 2000;
+    await radio.refreshRadio();
+    expect(await screen.findByTestId("pair-nothing")).toHaveTextContent("No headphones found");
+  });
+
+  it("does not trap setup on firmware without device management", async () => {
+    const closeFlow = vi.fn();
+    await mount([], { enableRadio: false }, { closeFlow }, true);
+    expect(closeFlow).toHaveBeenCalled();
+  });
+});
