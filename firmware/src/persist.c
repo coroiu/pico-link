@@ -483,12 +483,8 @@ static bool s_store_frozen;
 // Staged-save state (design point 4's "staged, gated, flushed" split).
 static bool s_pending;
 static uint8_t s_pending_addr[6];
-// Bead pico-link-4vb.7 (T3): optional name for the staged save, threaded
-// through so the pico-link-lmf carve-out in pl_persist_save_device_now
-// doesn't lose the in-flight connect target's name when it falls back to
-// this staged path. s_pending_name_len == 0 means "no name staged, leave
-// whatever is on record" -- same RMW convention pl_persist_do_write already
-// uses for its own name/name_len parameters.
+// Optional name for the staged save. s_pending_name_len == 0 means "no name
+// staged, leave whatever is on record" (pl_persist_do_write's convention).
 static uint8_t s_pending_name[32];
 static uint8_t s_pending_name_len;
 // Sticky for the staged address: a later request for the same device (core's
@@ -1192,11 +1188,8 @@ pl_persist_status_t pl_persist_preset_boot_status(void) {
 }
 
 // Code-review finding (bd-pico-link-cz0.6, 2026-09-01, CONFIRMED): this
-// function has TWO callers in two different contexts -- bt.c:814's
-// PL_COMMAND_TAG_PERSIST_DEVICE handler (thread context, the superloop) and
-// pl_persist_save_device_now()'s pico-link-lmf carve-out below (IRQ /
-// cyw43-BTstack background async_context, when USB audio is already
-// streaming at pairing time). The staging state it writes
+// function is called from thread context (bt.c's PERSIST_DEVICE handler). The
+// staging state it writes
 // (s_pending/s_pending_addr/s_pending_since_us/s_write_enqueued) is plain,
 // non-atomic memory with no lock of its own. On this single core, disabling
 // interrupts for the body is sufficient mutual exclusion between the two
@@ -1209,14 +1202,13 @@ void pl_persist_request_save_device(const uint8_t addr[6], const uint8_t *name, 
     uint32_t irq_state = save_and_disable_interrupts();
     if (!s_pending || memcmp(s_pending_addr, addr, 6) != 0) {
         s_pending_ldac_seen = false;
+        s_pending_name_len = 0;
     }
     memcpy(s_pending_addr, addr, 6);
     if (name != NULL && name_len > 0) {
         uint8_t copy_len = name_len > (uint8_t)sizeof(s_pending_name) ? (uint8_t)sizeof(s_pending_name) : name_len;
         memcpy(s_pending_name, name, copy_len);
         s_pending_name_len = copy_len;
-    } else {
-        s_pending_name_len = 0;
     }
     s_pending = true;
     s_pending_since_us = time_us_64();
@@ -1687,17 +1679,12 @@ pl_persist_write_result_t pl_persist_execute_pending_write(void) {
 // context boundary that does not need crossing, and would only add latency
 // audio would still have to wait on.
 //
-// THE ONE CARVE-OUT (pico-link-lmf, NOT fixed here, deliberately not made
-// worse): if pl_usb_audio_streaming() is already true -- the USB host was
-// already sending isochronous audio to this dongle when the pairing
-// completed -- ISO-OUT is live and a single missed re-arm past this
-// function's blackout is PERMANENT (audio_device.c:759-762), needing a
-// physical unplug to recover. That is a materially worse failure than a
-// delayed/lost device record, so this case falls back to the conservative
-// RAM-staged path instead (pl_persist_request_save_device): the record is
-// NOT written now, only staged, and pl_persist_service()'s normal
-// streaming-gated path picks it up once safe -- same behaviour as before
-// this ruling, for this one case only.
+// Written even while the USB host is streaming (bead pico-link-g40i.13). The
+// old carve-out staged the record until the stream stopped; a host that keeps
+// playing never stops it, so the pairing was lost at the next reboot or
+// overwritten by the next connect (one staging slot). BTstack already writes
+// the link key mid-stream in the same pairing, and the write is user-initiated:
+// audio may skip.
 //
 // # Safety / calling contract
 //
@@ -1716,22 +1703,6 @@ pl_persist_write_result_t pl_persist_save_device_now(const uint8_t addr[6], bool
     uint8_t name[32];
     uint8_t name_len;
     pl_bt_get_connect_target_name(addr, name, &name_len);
-
-    if (pl_usb_audio_streaming()) {
-        pl_log(
-            "persist: USB audio already live at pairing time -- staging %02x:%02x:%02x:%02x:%02x:%02x instead of "
-            "writing now (pico-link-lmf carve-out)\r\n",
-            addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
-        );
-        pl_persist_request_save_device(addr, name_len > 0 ? name : NULL, name_len);
-        s_pending_ldac_seen = s_pending_ldac_seen || ldac_negotiated;
-        // Not a real result -- deferred to the staged path, which does not
-        // yet know whether the store will turn out to be full when it
-        // finally writes. Bead pico-link-4vb.6 (T1) widens the store to 8
-        // slots but doesn't change this carve-out's own behaviour
-        // (pico-link-lmf, still open) -- see this function's doc comment.
-        return PL_PERSIST_WRITE_OK;
-    }
 
     pl_log(
         "persist: writing device record synchronously at pairing time for %02x:%02x:%02x:%02x:%02x:%02x\r\n", addr[0],
@@ -1763,6 +1734,10 @@ bool pl_persist_forget_device(const uint8_t addr[6]) {
     }
 
     s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_DEVICE, (uint8_t)slot));
+    // A save still staged for this device would recreate the record.
+    if (s_pending && memcmp(s_pending_addr, addr, 6) == 0) {
+        s_pending = false;
+    }
     // Design finding 1.4: clear the whole live mirror entry, not just
     // occupied/addr -- a subsequent pl_persist_get_device_settings for this
     // address is already refused via `occupied`, but a fully-zeroed entry

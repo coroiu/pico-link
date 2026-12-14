@@ -85,7 +85,8 @@ static int s_link_keys_dropped, s_upserts, s_preset_loaded_echoes, s_preset_dele
 void gap_drop_link_key_for_bd_addr(uint8_t *a) { (void)a, s_link_keys_dropped++; }
 
 void pl_log(const char *fmt, ...) { (void)fmt; }
-bool pl_usb_audio_streaming(void) { return false; }
+static bool s_usb_streaming;
+bool pl_usb_audio_streaming(void) { return s_usb_streaming; }
 bool pl_a2dp_streaming(void) { return false; }
 bool pl_bt_enqueue_abr_floor_write(void) { return true; }
 bool pl_bt_enqueue_brightness_write(void) { return true; }
@@ -513,6 +514,34 @@ static void saver_extras_v2_record_migrates(void) {
     assert(fake_find(s9)->data[0] == 2);
 }
 
+// pico-link-g40i.13: pairing while the host plays was only staged in RAM (one
+// slot), so it was lost at reboot and the next connect overwrote it.
+static void pairing_while_host_streams_survives_reboot(void) {
+    s_usb_streaming = true;
+    pl_persist_init();
+    uint8_t first[6] = {1, 2, 3, 4, 5, 6}, second[6] = {6, 5, 4, 3, 2, 1};
+    assert(pl_persist_save_device_now(first, true) == PL_PERSIST_WRITE_OK);
+    assert(pl_persist_save_device_now(second, false) == PL_PERSIST_WRITE_OK);
+
+    memset(s_slots, 0, sizeof(s_slots));
+    pl_persist_init();
+    assert(pl_persist_boot_device_count() == 2);
+}
+
+// A staged MRU bump must not bring a forgotten device back.
+static void forget_drops_the_staged_save(void) {
+    pl_persist_init();
+    uint8_t addr[6] = {1, 2, 3, 4, 5, 6};
+    (void)pl_persist_save_device_now(addr, false);
+    pl_persist_request_save_device(addr, NULL, 0);
+    assert(pl_persist_forget_device(addr));
+    (void)pl_persist_execute_pending_write();
+
+    memset(s_slots, 0, sizeof(s_slots));
+    pl_persist_init();
+    assert(pl_persist_boot_device_count() == 0);
+}
+
 int main(void) {
     run("current schema loads, flash untouched", current_schema_loads_unchanged);
     run("downgrade from schema 2 preserves everything", downgrade_from_schema_2);
@@ -529,5 +558,7 @@ int main(void) {
     run("saver extras v1 record still reads", saver_extras_v1_record_still_reads);
     run("saver extras v2 record migrates", saver_extras_v2_record_migrates);
     run("scope migration table", scope_migration_table);
+    run("pairing while host streams survives reboot", pairing_while_host_streams_survives_reboot);
+    run("forget drops the staged save", forget_drops_the_staged_save);
     return 0;
 }
