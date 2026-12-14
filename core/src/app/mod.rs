@@ -65,6 +65,7 @@ mod events;
 mod fault;
 mod fold;
 mod host_op;
+mod hw_button;
 #[allow(dead_code)] // wired by the host ops (pico-link-vu67.4)
 mod import;
 mod host_op_backup;
@@ -103,6 +104,10 @@ mod voice_tests;
 mod fallback_tests;
 
 pub use saver_state::SaverStepInterval;
+pub use hw_button::{
+    ButtonAction, ButtonMap, Gesture, LedBase, LedCue, LED_CUE_ACK_DOUBLE, LED_CUE_ACK_HOLD, LED_CUE_ACK_SINGLE, LED_CUE_NONE,
+    LED_CUE_REJECT, LED_CUE_VALUE_BASE, MEDIA_USAGE_PLAY_PAUSE, MEDIA_USAGE_SCAN_NEXT,
+};
 pub use events::{Command, ConnectFailureReason, ConnectStep, Event, StoreStatus, VolumeSource, VolumeState};
 pub use host_op::MAX_OP_STATUS_LEN;
 pub use radio::RADIO_SNAPSHOT_MAX_LEN;
@@ -164,6 +169,8 @@ pub(crate) type ModelHandle = Rc<RefCell<BtModel>>;
 /// screen, the [`BtModel`] that screen (and any future ones) reads to
 /// render itself, and the single [`FrameBuffer565`] rendered into.
 pub struct App {
+    /// The headless board's one button: recognizer, mapping, LED cue, pair flow.
+    button: hw_button::HwButton,
     navigator: Navigator,
     framebuffer: FrameBuffer565,
     /// Whether the current screen state has changed since the last
@@ -532,6 +539,7 @@ impl App {
             radio_rev: core::cell::Cell::new(0),
             radio_last_bytes: RefCell::new(Vec::new()),
             host_preview: None,
+            button: hw_button::HwButton::default(),
             host_op_status: host_op::HostOpStatus::default(),
             restore: host_op_backup::RestoreState::default(),
             backup_published: host_op_backup::BackupPublished::default(),
@@ -1032,6 +1040,7 @@ impl App {
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
+            button_map: self.button_map(),
             presets: &presets,
             paired: &model.paired,
         }))
@@ -1048,13 +1057,15 @@ impl App {
     }
 
     /// The `GET_LIBRARY` bytes at placeholder rev 0, including the global
-    /// brightness byte, so a brightness change bumps `library_rev`.
+    /// brightness byte and the button-map tail, so a change to either bumps
+    /// `library_rev`.
     fn library_body_at_rev_0(&self) -> Vec<u8> {
         let presets = self.presets.borrow();
         let model = self.model.borrow();
         let presets_ready = *self.presets_ready.borrow();
         let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
         bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
+        library::append_button_map(&mut bytes, self.button_map().to_wire());
         bytes
     }
 
