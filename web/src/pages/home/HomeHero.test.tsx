@@ -9,7 +9,7 @@ import { applyHomeKnobs, parseHomeKnobs } from "../../dev/homeKnobs";
 import { HomeHero, NO_LINK_HINT, VOICE_HINT } from "./HomeHero";
 
 function live(over: Partial<HomeSnapshot> = {}): HomeSnapshot {
-  return { ...emptyHomeSnapshot(), uptimeMs: 100_000, linkConnected: true, codecWord: "LDAC", kbps: 990, kbpsIsLive: true, kbpsAdaptive: true, deviceName: "Sony WH-1000XM5", volumePresent: true, volumeLevel: 100, ...over };
+  return { ...emptyHomeSnapshot(), uptimeMs: 100_000, linkConnected: true, codecWord: "LDAC", kbps: 990, kbpsIsLive: true, kbpsAdaptive: true, levelPresent: true, receivedMs: 100_000, deviceName: "Sony WH-1000XM5", volumePresent: true, volumeLevel: 100, ...over };
 }
 
 function show(text: HomeSnapshot, over: Partial<React.ComponentProps<typeof HomeHero>> = {}) {
@@ -32,11 +32,18 @@ describe("Home hero", () => {
   });
 
   it("idle: a dimmed dash, and what to check", () => {
-    show(live({ kbpsIsLive: false }));
+    show(live({ receivedMs: 90_000 }));
     expect(t("home-hero")).toBe("–");
     expect(t("home-unit")).toBe("idle");
     expect(screen.getByTestId("home-hero").className).toContain("field-c-ink4");
     expect(t("home-hint")).toContain("choose Pico Link as this computer's sound output");
+  });
+
+  it("a codec without a live rate shows its nominal one while sound flows", () => {
+    show(live({ codecWord: "aptX HD", kbps: 576, kbpsIsLive: false, kbpsAdaptive: false, fxPresetName: "Warm" }));
+    expect(t("home-hero")).toBe("576");
+    expect(t("home-unit")).toBe("kbps");
+    expect(t("home-hint")).toBe("Volume 79%, set on this computer · Sound: Warm");
   });
 
   it("not connected is neutral, and never claims the headphones are off", () => {

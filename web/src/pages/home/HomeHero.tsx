@@ -1,7 +1,7 @@
 import type * as React from "react";
 import type { ClockOffsetEstimator } from "../../session/clock";
 import type { OutLevelBallistics } from "../../meter/ballistics";
-import { micLive, type HomeSnapshot, type VolumeSource } from "../../proto/telemetry";
+import { micLive, soundFlowing, type HomeSnapshot, type VolumeSource } from "../../proto/telemetry";
 import type { ConnectStep } from "../../proto/radio";
 import { BatteryGlyph } from "./BatteryGlyph";
 import { OutMeter } from "./OutMeter";
@@ -104,7 +104,8 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
 
   const silenced = computeBanner(text);
   const voice = text.voice?.state === "on" || text.voice?.state === "starting" ? text.voice : null;
-  const idle = !voice && !text.kbpsIsLive;
+  // Not `kbpsIsLive`: only LDAC reports a live rate, the other codecs carry their nominal one.
+  const idle = !voice && !soundFlowing(text);
   const dim = silenced !== null || idle;
   // The device's order: a silencing condition takes the eyebrow over the codec.
   const codec = voice ? (voice.state === "on" ? voice.codec : "") : text.codecWord || "–";

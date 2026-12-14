@@ -493,3 +493,10 @@ export function emptyHomeSnapshot(): HomeSnapshot {
     extras: undefined,
   };
 }
+
+/** Levels arrive only while audio is sent; one this fresh means something is playing (whatever the codec). */
+const LEVEL_FRESH_MS = 2000;
+
+export function soundFlowing(s: HomeSnapshot): boolean {
+  return s.levelPresent && s.uptimeMs - s.receivedMs < LEVEL_FRESH_MS;
+}

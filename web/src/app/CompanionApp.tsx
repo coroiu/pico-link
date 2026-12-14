@@ -295,7 +295,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const openPairing = React.useCallback(() => setRoute((r) => ({ ...r, flow: "pairing" })), []);
   const startFirstRun = React.useCallback(() => setRoute({ page: "home", flow: "firstRun" }), []);
   const closeFlow = React.useCallback(() => setRoute((r) => ({ ...r, flow: null })), []);
-  useFirstRun(library, startFirstRun);
+  // Telemetry has to have said the chip is fine before an empty paired list means anything.
+  useFirstRun(library, radio, ready && text.extras !== undefined && !controllerDown, startFirstRun);
 
   const led = useBoardLed(text, radio, ready);
   const hasUpdate = updateAvailable(wizardCtx, manifest);

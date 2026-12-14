@@ -76,7 +76,9 @@ export function HeadphoneRow({ device: d, effects, radio, library, text, attempt
   const showQuality = offered(LDAC_ID) && (pin === 0 || pin === LDAC_ID);
   // `0` is "never chosen", which the dongle plays (and checks) as 990.
   const reported = d.ldacQuality === undefined ? null : d.ldacQuality || 1;
-  const quality = reported ?? sessionPick ?? liveQuality(d.connected, text);
+  // A pick made here shows until the dongle's saved value moves (it can lag behind the op).
+  React.useEffect(() => setSessionPick(null), [reported]);
+  const quality = sessionPick ?? reported ?? liveQuality(d.connected, text);
 
   const pickQuality = (value: number) =>
     void save(async () => {
