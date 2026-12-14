@@ -1,7 +1,7 @@
 import { Button } from "../../components/ui/button";
 import type { RadioController, RadioState } from "../../session/radio";
-import type { RunOp } from "./DevicesTab";
-import { failureText, STEP_NAMES } from "./devicesCopy";
+import { attemptStatus, failureText, STEP_NAMES } from "./devicesCopy";
+import type { RunOp } from "./useRadioRun";
 import { connectFailureReasonInfo } from "../../proto/radio";
 
 interface ConnectCardProps {
@@ -20,16 +20,6 @@ export function ConnectCard({ radio, state, nameOf, connectBlocked, pending, run
 
   if (attempt) {
     const at = STEP_NAMES.findIndex((s) => s.step === attempt.step);
-    const status =
-      attempt.retries > 0
-        ? "Not responding. Still trying."
-        : attempt.step === "disconnecting"
-          ? "Disconnecting the current headphones..."
-          : attempt.initiator === "autoReconnect"
-            ? "Reconnecting automatically..."
-            : attempt.initiator === "device"
-              ? "Connecting from the dongle..."
-              : "Connecting...";
     return (
       <section className="field-card mb-4" data-testid="connect-progress" aria-label="Connection progress">
         <h2 className="field-card-title mb-3 break-words">{nameOf(attempt.addr)}</h2>
@@ -42,7 +32,7 @@ export function ConnectCard({ radio, state, nameOf, connectBlocked, pending, run
         </ol>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="field-text" role="status">
-            {status}
+            {attemptStatus(attempt)}
           </p>
           {attempt.initiator === "host" && radio.cancelAvailable() ? (
             <Button size="sm" variant="outline" disabled={pending} onClick={() => run(() => radio.cancelConnect(attempt.addr))}>

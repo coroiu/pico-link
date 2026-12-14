@@ -1,13 +1,186 @@
-/* Headphones page styles. */
-/* Devices tab. Rows are separated by hairlines inside a card; no card inside a card. */
-.field-dev-row {
-  padding-block: 12px;
+/* Headphones page and pairing flow. Each saved pair is its own panel; no card inside a card. */
+.pl-hp-slots {
+  color: var(--field-ink-3);
+  font-family: var(--field-mono);
+  font-size: 12px;
+}
+.pl-hp {
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+}
+.pl-hp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+}
+.pl-hp-ico {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--field-lift-active-in-panel);
+  color: var(--field-ink-2);
+}
+.pl-hp[data-current] .pl-hp-ico {
+  color: var(--field-accent);
+}
+.pl-hp-who {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+/* Phones: who on the first line, the two buttons across the second. */
+@media (max-width: 560px) {
+  .pl-hp-who {
+    flex-basis: calc(100% - 52px);
+  }
+  .pl-hp-head .pl-hp-act {
+    flex: 1;
+  }
+}
+.pl-hp-body {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
   border-top: 1px solid var(--field-lift-hair);
 }
-.field-dev-row:first-child {
-  border-top: 0;
+
+.pl-flow {
+  max-width: 640px;
+  margin-inline: auto;
 }
-/* The four connect steps: state is carried by the bar AND the label weight, not colour alone. */
+.pl-flow .field-title {
+  order: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pl-flow .field-title:focus-visible {
+  outline: none;
+}
+.pl-flow .field-body b,
+.pl-flow .field-text b {
+  color: var(--field-ink-1);
+  font-weight: 600;
+}
+.pl-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-block-end: 26px;
+  color: var(--field-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pl-crumbs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pl-crumbs li::before {
+  content: "";
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--field-ink-4);
+  border-radius: 50%;
+}
+.pl-crumbs li[data-state="done"]::before {
+  border-color: var(--field-ok);
+  background: var(--field-ok);
+}
+.pl-crumbs li[data-state="now"] {
+  color: var(--field-ink-1);
+}
+.pl-crumbs li[data-state="now"]::before {
+  border: 5px solid var(--field-accent);
+}
+/* The three things to do before searching, numbered. */
+.pl-prep {
+  display: grid;
+  gap: 14px;
+  margin-block-start: 20px;
+  counter-reset: prep;
+}
+.pl-prep li {
+  position: relative;
+  padding-inline-start: 36px;
+  counter-increment: prep;
+}
+.pl-prep li::before {
+  content: counter(prep);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--field-ink-4);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+.pl-prep b {
+  display: block;
+  color: var(--field-ink-1);
+  font-size: 15px;
+  font-weight: 600;
+}
+.pl-prep span {
+  color: var(--field-ink-3);
+  font-size: 13px;
+}
+.pl-found {
+  padding: 4px;
+  border: 1px solid var(--field-lift-hair);
+  border-radius: var(--field-r-panel);
+  background: var(--field-lift-panel);
+}
+.pl-found button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border-radius: var(--field-r-control);
+  text-align: left;
+}
+.pl-found button:hover:not(:disabled) {
+  background: var(--field-lift-active-in-panel);
+}
+.pl-searchbar {
+  height: 4px;
+  overflow: hidden;
+  margin-block-end: 16px;
+  border-radius: 2px;
+  background: var(--field-lift-hair);
+}
+.pl-searchbar::after {
+  content: "";
+  display: block;
+  width: 33%;
+  height: 100%;
+  background: var(--field-accent);
+  animation: pl-slide 1.2s ease-in-out infinite;
+}
+@keyframes pl-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* The connect in progress on the list: state is carried by the bar AND the label weight, not colour alone. */
 .field-dev-step {
   border-top: 4px solid var(--field-lift-active);
   padding-top: 6px;
@@ -43,7 +216,16 @@
   background: var(--field-ink-1);
   opacity: 1;
 }
+@media (prefers-reduced-motion: reduce) {
+  .pl-searchbar::after {
+    animation: none;
+  }
+}
 @media (forced-colors: active) {
+  .pl-hp,
+  .pl-found {
+    border-color: CanvasText;
+  }
   .field-dev-step[data-state="done"],
   .field-dev-step[data-state="now"] {
     border-top-color: Highlight;

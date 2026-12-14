@@ -1,44 +1,52 @@
-// Strings and rules for the Devices tab. Failure lines follow the dongle's own
+// Strings and rules for the Headphones page and the pairing flow. Failure lines follow the dongle's own
 // (`failure_text` in core/src/render/wizard.rs); the busy gates follow
 // core/src/app/host_op_radio.rs.
 import { OpError } from "../../proto/ops";
 import { ConnectFailureReason } from "../../proto/radio";
-import type { ConnectStep, RadioSnapshot } from "../../proto/radio";
+import type { ConnectStep, RadioAttempt, RadioSnapshot } from "../../proto/radio";
+import type { HomeSnapshot } from "../../proto/telemetry";
 import type { RadioOpOutcome } from "../../session/radio";
 
 export const DEVICES_COPY = {
   title: "Headphones",
   codecAutomatic: "Automatic",
-  gateTitle: "Devices needs newer firmware",
+  gateTitle: "Headphones needs newer firmware",
   gateBody: "This Pico Link's firmware can't pair or switch headphones from this page. Update it, then reload.",
   gateButton: "Install or update firmware",
   loading: "Reading the dongle's headphones...",
   readError: "Couldn't read Bluetooth status from the dongle.",
-  savedTitle: "Your headphones",
-  noneSaved: "No headphones saved yet.",
-  pairTitle: "Pair new headphones",
+  noneTitle: "No headphones saved yet",
+  noneBody: "Put a pair in pairing mode, then search for them from here.",
+  pair: "Pair new headphones",
   firstTitle: "Pair your first headphones",
-  pairHelp: "Put your headphones in pairing mode, then search.",
   full: "8 headphones are saved, which is the most it holds. Forget one to pair another.",
-  search: "Search",
+  search: "Search for headphones",
   searchAgain: "Search again",
-  searching: "Searching... This page may pause for about 10 seconds.",
-  searchWarnTitle: "Pause the audio to search?",
-  searchWarnBody: "Sound to your headphones stops for about 10 seconds while Pico Link searches, then comes back.",
+  searchWarnTitle: "Pause the sound to search?",
   searchAnyway: "Search anyway",
   stop: "Stop",
-  dongleSearching: "The dongle is searching. Pick from its screen.",
-  nothingFound: "No headphones found. Check they are in pairing mode, then search again.",
+  dongleSearching: "Pico Link is searching from its own buttons.",
   inUse: "Pico Link is pairing or connecting from its own buttons. This page waits until it is done.",
-  forgetBody: "Its pairing and settings are removed. Effects stay.",
-  qualityHelp: "Applies at once. The dongle doesn't report the saved choice to this page yet.",
+  forgetBody: "Its pairing and settings are removed. Sound profiles stay.",
+  reconnects: "Pico Link reconnects to the most recent pair by itself when it is plugged in.",
+  unknownQuality: "The dongle doesn't report the saved choice to this page yet. Applies at once.",
+  appliesAtOnce: "Applies at once.",
+  saved: "Saved on the dongle",
 } as const;
 
-export const STEP_NAMES: { step: ConnectStep; name: string }[] = [
-  { step: "connecting", name: "Link" },
-  { step: "pairing", name: "Pair" },
-  { step: "settingUpAudio", name: "Audio" },
-  { step: "negotiatingCodec", name: "Codec" },
+/** Levels arrive only while audio is sent; one this fresh means something is playing. */
+const LEVEL_FRESH_MS = 2000;
+
+export function audioPlaying(text: HomeSnapshot): boolean {
+  if (text.voice?.state === "on") return true;
+  return text.linkConnected && text.levelPresent && text.uptimeMs - text.receivedMs < LEVEL_FRESH_MS;
+}
+
+export const STEP_NAMES: { step: ConnectStep; name: string; note: string }[] = [
+  { step: "connecting", name: "Link", note: "Reaching the headphones" },
+  { step: "pairing", name: "Pair", note: "Exchanging keys, saved on the dongle" },
+  { step: "settingUpAudio", name: "Audio", note: "Opening the audio channel" },
+  { step: "negotiatingCodec", name: "Codec", note: "Agreeing on the best codec" },
 ];
 
 /** `[what happened, what to do about it]`. */
@@ -101,4 +109,13 @@ export function radioGates(radio: RadioSnapshot) {
     disconnectBlocked: wizard || (attempt !== undefined && !hostAttempt),
     searchBlocked: dongleOwns || hostAttempt || radio.pairedFull || !radio.storeReady,
   };
+}
+
+/** What a connect in progress is doing, in words. */
+export function attemptStatus(attempt: RadioAttempt): string {
+  if (attempt.retries > 0) return "Not responding. Still trying.";
+  if (attempt.step === "disconnecting") return "Disconnecting the current headphones...";
+  if (attempt.initiator === "autoReconnect") return "Reconnecting automatically...";
+  if (attempt.initiator === "device") return "Connecting from the dongle...";
+  return "Connecting...";
 }
