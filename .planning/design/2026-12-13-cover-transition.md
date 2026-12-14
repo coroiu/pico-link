@@ -639,3 +639,19 @@ section 9.
    - Playback: 230 KB read (9.3 ms) plus the overlay; wire-bound.
    - It contradicts the 2026-12-11 no-delay decision, so it needs Andreas's OK and a
      4.1 MB PSRAM region.
+
+## 10. Split view (bead pico-link-8033, 2026-12-14)
+
+Same motion and timing, on the Split art tile only (164x164, 156 under the status bar).
+
+- **Column window:** frames go through `st7789_blit_window666` (80,688 B, ~8.6 ms of wire
+  at 75 MHz, against 16.8 ms for full-width rows). The loop's 16 ms budget paces it.
+- **Slots hold the 8-bit art**, interleaved at the tile's width in the same PSRAM region.
+  Per frame: 8-bit blend, then the rounded corners and ring at fixed positions, then the
+  panel-anchored dither (`v + t/64`, the normal path's), then the UI. p=0 and p=1 are
+  byte-equal to the normal compose, edges included.
+- **Frame 0** is the render's own damage (text, field) with the old cover in the tile.
+- **Damage during a transition** (meter, progress, toast) takes the normal path;
+  `App::compose_rows666` overlays the transition tile, so the new cover never shows early.
+- Cover to Split (or a tile size change) only re-prepares; 565 art is a plain swap.
+- Host-tested only; not measured on the device.

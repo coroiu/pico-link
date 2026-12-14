@@ -1454,8 +1454,38 @@ pub unsafe extern "C" fn pl_ui_xfade_due(ui: *const PlUi) -> bool {
     unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.xfade_due())
 }
 
-/// [`pl_ui_compose_rows666`] for the due transition frame: the same bytes
-/// layout, 0 when no frame is due or the request does not fit.
+/// The panel rect a running transition's frames cover: the whole panel for
+/// Cover, the art tile for Split.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlXfadeWindow {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// Fills `*out` and returns true while a transition runs; `out` is untouched
+/// otherwise. A window narrower than the panel also means that rows sent
+/// through [`pl_ui_compose_rows666`] meanwhile carry the transition's tile.
+///
+/// # Safety
+///
+/// `ui` null or live; `out` null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pl_ui_xfade_window(ui: *const PlUi, out: *mut PlXfadeWindow) -> bool {
+    // SAFETY: caller contract.
+    let (Some(ui), false) = (unsafe { ui.as_ref() }, out.is_null()) else { return false };
+    let Some((x, y, w, h)) = ui.app.xfade_window() else { return false };
+    let n = |v: u32| u16::try_from(v).unwrap_or(0);
+    // SAFETY: caller contract.
+    unsafe { *out = PlXfadeWindow { x: n(x), y: n(y), w: n(w), h: n(h) } };
+    true
+}
+
+/// Panel rows `y0..y0+rows` of the due transition frame, 18-bit as
+/// [`pl_ui_compose_rows666`] writes them but only the columns of
+/// [`pl_ui_xfade_window`]. 0 when no frame is due or the request does not fit.
 ///
 /// # Safety
 ///
@@ -10181,6 +10211,10 @@ mod tests {
             assert!(pl_ui_xfade_due(ui));
             assert_eq!(pl_ui_xfade_rows666(ui, 0, 8, strip.as_mut_ptr(), strip.len()), strip.len());
             assert_eq!(pl_ui_xfade_rows666(ui, 236, 8, strip.as_mut_ptr(), strip.len()), 0, "off the panel");
+            let mut win = PlXfadeWindow::default();
+            assert!(pl_ui_xfade_window(ui, &mut win));
+            assert_eq!(win, PlXfadeWindow { x: 0, y: 0, w: 240, h: 240 });
+            assert!(!pl_ui_xfade_window(ui, core::ptr::null_mut()));
             assert!(pl_ui_xfade_step(ui, 3 * SEC + 250_000));
             let i = xfade_info(ui);
             assert_eq!((i.phase, i.frames, i.elapsed_us, i.dxo), (2, 2, 250_000, 26));
@@ -10260,6 +10294,7 @@ mod tests {
             assert_eq!(pl_ui_xfade_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
             assert_eq!(pl_ui_xfade_debug_final_rows666(null, 0, 1, buf.as_mut_ptr(), 16), 0);
             pl_ui_xfade_cancel(null);
+            assert!(!pl_ui_xfade_window(null, &mut PlXfadeWindow::default()));
             pl_ui_debug_set_xfade(null, true);
             assert_eq!(xfade_info(null).phase, 9, "out untouched");
             let ui = new_ui();

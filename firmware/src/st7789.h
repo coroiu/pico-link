@@ -166,6 +166,10 @@ void st7789_set_rows666_ramp(bool on);
 // until the wire is idle. The 16-bit paths switch COLMOD back themselves.
 // Returns false if `fill` came up short on any strip; those rows are black.
 bool st7789_blit_rows666(uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx, st7789_blit666_stats_t *stats);
+// st7789_blit_rows666 into the column window x..x+w: `fill` writes w*3 bytes a
+// row. The cover transition's Split tile (bead pico-link-8033).
+bool st7789_blit_window666(uint16_t x, uint16_t w, uint16_t y, uint16_t h, st7789_fill_rows666_fn fill, void *ctx,
+                           st7789_blit666_stats_t *stats);
 
 #ifdef PL_BUFFERED_FRAME
 // ju78 J3. Phase A (no SPI): `fill` strip by strip into SRAM, then memcpy into
