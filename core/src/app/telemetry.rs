@@ -811,7 +811,7 @@ mod tests {
         model.paired.push(PairedDevice { addr: addr(0xF2), name: "Test Headphones".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
-        model.ldac_live_kbps = Some(909);
+        model.ldac_live_kbps = Some(660);
 
         let now = Instant::from_micros(2_000_000);
         let bytes = encode_home_snapshot(&model, &presets, now, 42, &no_extras());
@@ -820,7 +820,7 @@ mod tests {
         assert!(snap.link_connected);
         assert_eq!(snap.codec_word, "LDAC");
         assert_eq!(snap.device_name, "Test Headphones");
-        assert_eq!(snap.kbps, 909, "the LIVE figure, not the nominal 990 -- same rule project_hero follows");
+        assert_eq!(snap.kbps, 660, "the LIVE figure, not the nominal 990 -- same rule project_hero follows");
         assert!(snap.kbps_is_live);
         assert!(snap.kbps_adaptive, "ldac_quality 4 (Adaptive) on the connected device");
         assert_eq!(snap.fx_preset_name, "Warm");
@@ -839,7 +839,7 @@ mod tests {
         // never leak onto a non-LDAC codec's kbps -- `ldac_live_kbps` is
         // documented as cleared on codec change, but this projection must
         // not depend on that alone.
-        model.ldac_live_kbps = Some(909);
+        model.ldac_live_kbps = Some(660);
 
         let bytes = encode_home_snapshot(&model, &presets, Instant::from_micros(0), 1, &no_extras());
         let snap = decode_home_snapshot(&bytes).unwrap();
@@ -1063,7 +1063,7 @@ mod tests {
         model.paired.push(PairedDevice { addr: addr(0xF2), name: "Pixel Buds".to_string(), mru_seq: 3, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id, bonded: true });
         model.connected_addr = Some(addr(0xF2));
         model.connected_codec = Some(ConnectedCodec { addr: addr(0xF2), word: "LDAC".to_string(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 });
-        model.ldac_live_kbps = Some(909);
+        model.ldac_live_kbps = Some(660);
         model.volume = Some(VolumeState { level: 100, muted: false, source: VolumeSource::Host });
         let received_at = Instant::from_micros(12_345_000);
         model.out_level = Some(sample_out_level(received_at));
@@ -1085,7 +1085,7 @@ mod tests {
         // Link/codec.
         assert_eq!(bytes[12], 1, "link connected");
         assert_eq!(bytes[13], 0b0001_0111, "flags: adaptive | kbps_is_live | volume_present | level_present");
-        assert_eq!(&bytes[14..16], &909u16.to_le_bytes(), "kbps (live, not nominal 990)");
+        assert_eq!(&bytes[14..16], &660u16.to_le_bytes(), "kbps (live, not nominal 990)");
 
         // Codec word "LDAC".
         assert_eq!(bytes[16], 4);
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(snap.codec_word, "LDAC");
         assert_eq!(snap.device_name, "Pixel Buds");
         assert_eq!(snap.fx_preset_name, "Warm");
-        assert_eq!(snap.kbps, 909);
+        assert_eq!(snap.kbps, 660);
         assert!(snap.kbps_adaptive);
         assert!(snap.kbps_is_live);
     }

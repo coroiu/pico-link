@@ -63,7 +63,7 @@ fn main() {
         "1_connected_nominal",
         &HeroStatusView::new(
             "Sony WH-1000XM5",
-            CodecStatus::Connected { word: "LDAC".into(), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
+            CodecStatus::Connected { word: "LDAC".into(), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 990, adaptive: false } },
         )
         .with_stat_line("USB 48k 24-bit"),
     );

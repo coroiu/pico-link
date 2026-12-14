@@ -1255,7 +1255,7 @@ mod tests {
     fn nominal() -> HeroStatusView {
         HeroStatusView::new(
             "Sony WH-1000XM5",
-            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 909, adaptive: false } },
+            CodecStatus::Connected { word: String::from("LDAC"), fallback: None, bitrate: BitrateStatus::Kbps { kbps: 660, adaptive: false } },
         )
         .with_stat_line("USB 48k 24-bit")
     }
@@ -1320,9 +1320,9 @@ mod tests {
 
     #[test]
     fn the_label_row_is_the_codec_word_with_the_adaptive_qualifier() {
-        let t = top(&connected(BitrateStatus::Kbps { kbps: 909, adaptive: true }));
+        let t = top(&connected(BitrateStatus::Kbps { kbps: 660, adaptive: true }));
         assert_eq!((t.label.as_str(), t.tone, t.qualifier.as_deref()), ("LDAC", LabelTone::Accent, Some("ADAPTIVE")));
-        assert_eq!(t.main, number("909", "kbps", false));
+        assert_eq!(t.main, number("660", "kbps", false));
         assert_eq!(t.slot, Slot::Meter(Default::default()), "no reading is a blank meter");
     }
 
@@ -1349,7 +1349,7 @@ mod tests {
         for (source, label) in [(HeroVolumeSource::Host, "MUTED ON THE COMPUTER"), (HeroVolumeSource::Other, "MUTED ON THE HEADPHONES")] {
             let t = top(&nominal().with_volume(volume(42, true, source)));
             assert_eq!((t.label.as_str(), t.tone, t.slot), (label, LabelTone::Warn, Slot::Help(Silenced::Muted(source))));
-            assert_eq!(t.main, number("909", "kbps", true));
+            assert_eq!(t.main, number("660", "kbps", true));
         }
     }
 
@@ -1664,7 +1664,7 @@ mod tests {
         for other in [
             fallback(),
             connected(BitrateStatus::Kbps { kbps: 328, adaptive: false }).with_stat_line("USB 48k 24-bit"),
-            connected(BitrateStatus::Kbps { kbps: 909, adaptive: false }),
+            connected(BitrateStatus::Kbps { kbps: 660, adaptive: false }),
             HeroStatusView::new("Sony WH-1000XM5", CodecStatus::NoLink),
         ] {
             assert_ne!(base, other.paint_plan(AREA, &test_ctx()));
@@ -1947,7 +1947,7 @@ mod tests {
 
     #[test]
     fn the_fx_name_stands_on_the_label_row_and_never_shows_without_a_link() {
-        let plain = connected(BitrateStatus::Kbps { kbps: 909, adaptive: false });
+        let plain = connected(BitrateStatus::Kbps { kbps: 660, adaptive: false });
         let rows = differing_rows(&plain, &plain.clone_with_fx("FX Meetings"), &test_ctx());
         assert!(!rows.is_empty() && rows.iter().all(|&y| (row(38)..row(56)).contains(&y)), "{rows:?}");
 
@@ -2027,7 +2027,7 @@ mod tests {
 
     #[test]
     fn a_name_beside_the_codec_row_keeps_its_gap() {
-        for view in [adaptive(990), connected(BitrateStatus::Kbps { kbps: 909, adaptive: false }), fallback()] {
+        for view in [adaptive(990), connected(BitrateStatus::Kbps { kbps: 660, adaptive: false }), fallback()] {
             for name in ["FX XM3", "FX Meetings", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
                 let with_fx = view.clone_with_fx(name);
                 if placed(&with_fx, 240) != &COMPACT {
