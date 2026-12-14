@@ -60,6 +60,7 @@ static bool pl_codec_aptx_init(
     out_frame->rtp_header = false;
     out_frame->max_payload_bytes = APTX_MAX_PAYLOAD_BYTES;
     out_frame->self_packetising_frames_per_packet = 0;
+    out_frame->max_self_packet_bytes = 0;
     out_frame->nominal_bitrate_bps = 384000;
     // Live max 1640 us on hardware, plus margin (design sec 2.5b).
     out_frame->worst_case_encode_us = 1700;

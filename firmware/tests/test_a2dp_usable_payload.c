@@ -19,6 +19,14 @@ int main(void) {
     // aptX: 6 blocks of 112 B; aptX HD: 4 blocks of 162 B.
     assert(pl_a2dp_usable_payload(1000, 0, 672) / 112 == 6);
     assert(pl_a2dp_usable_payload(1000, 0, 648) / 162 == 4);
+    // Self-packetising fit (LDAC: 661 audio bytes + 1 header byte).
+    assert(pl_a2dp_self_packet_fits(662, 1, 661));
+    assert(!pl_a2dp_self_packet_fits(661, 1, 661));
+    assert(!pl_a2dp_self_packet_fits(0, 1, 661));
+    // An L2CAP MTU of 679, less the 12-byte RTP header, still fits.
+    assert(pl_a2dp_self_packet_fits(679 - 12, 1, 661));
+    // Fixed-size rows declare 0 and always fit.
+    assert(pl_a2dp_self_packet_fits(0, 1, 0));
     puts("ok");
     return 0;
 }

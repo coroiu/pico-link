@@ -4258,6 +4258,19 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             pl_a2dp_core1_quiesce_and_wait();
 #endif
             s_ctx.max_media_payload_size = btstack_min(mtu, (int)PL_A2DP_PAYLOAD_SLOT_BYTES - 1);
+            // Bead pico-link-nrm: warn only -- refusing the stream or falling
+            // back to another codec is an undecided product call.
+            if (!pl_a2dp_self_packet_fits(
+                    s_ctx.max_media_payload_size, s_ctx.frame.header_bytes, s_ctx.frame.max_self_packet_bytes
+                )) {
+                pl_log(
+                    "a2dp: WARNING SINK MTU TOO SMALL for %s: packets up to %u bytes, sink takes %d -- "
+                    "expect silence and rising pkt_fail\r\n",
+                    s_ctx.codec != NULL ? s_ctx.codec->display_name : "?",
+                    (unsigned)(s_ctx.frame.header_bytes + s_ctx.frame.max_self_packet_bytes),
+                    s_ctx.max_media_payload_size
+                );
+            }
             // Bead pico-link-85v (D6): flush the tx ring here too -- a
             // stale payload surviving into a new stream is an audible
             // artefact (a burst of the previous track with a stale RTP

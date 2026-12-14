@@ -135,6 +135,7 @@ static bool pl_codec_sbc_init(
     // inherit a stale non-zero value from s_ctx.frame -- every other field
     // in this struct is likewise set unconditionally by this function.
     out_frame->self_packetising_frames_per_packet = 0;
+    out_frame->max_self_packet_bytes = 0;
     // Nominal bitrate: frame_bytes*8 bits per pcm_frames samples, scaled to
     // the negotiated sample rate. E.g. ~119B/128 samples @ 48kHz -> ~357kbps.
     out_frame->nominal_bitrate_bps =
