@@ -6,7 +6,7 @@ import { MIGRATE, loadedGolden, summaryOf } from "../../test/backupHarness";
 
 describe("plural helpers", () => {
   it("singular and plural", () => {
-    expect([C.effects(1), C.effects(2), C.effects(0)]).toEqual(["1 effect", "2 effects", "0 effects"]);
+    expect([C.effects(1), C.effects(2), C.effects(0)]).toEqual(["1 sound profile", "2 sound profiles", "0 sound profiles"]);
     expect([C.headphones(1), C.headphones(3)]).toEqual(["1 pair of headphones", "3 headphones"]);
     expect([C.changes(1), C.changes(7)]).toEqual(["1 change", "7 changes"]);
     expect([C.items(1), C.items(2)]).toEqual(["1 item", "2 items"]);
@@ -25,8 +25,8 @@ describe("review strings", () => {
   it("settings, device tags, pairing notes", () => {
     expect(C.settingsChanged(0)).toBe("already the same");
     expect(C.settingsChanged(3)).toBe("3 changed");
-    expect(C.deviceTag("newKeyless", null)).toEqual({ tag: "added · needs pairing", needsPairing: true, effect: "effect Off" });
-    expect(C.deviceTag("updateBonded", "Warm")).toEqual({ tag: "updated · stays paired", needsPairing: false, effect: "effect Warm" });
+    expect(C.deviceTag("newKeyless", null)).toEqual({ tag: "added · needs pairing", needsPairing: true, effect: "profile Off" });
+    expect(C.deviceTag("updateBonded", "Warm")).toEqual({ tag: "updated · stays paired", needsPairing: false, effect: "profile Warm" });
     expect(C.deviceTag("updateKeyless", "Warm").tag).toBe("updated · needs pairing");
     expect(C.pairingNote(["XM5"])).toBe("XM5 will need pairing on this board. Pairings can't be copied between boards. Everything else about it is restored, so you only pair once.");
     expect(C.pairingNote(["A", "B"])).toContain("2 headphones will need pairing on this board: A, B.");
@@ -37,7 +37,7 @@ describe("review strings", () => {
     expect(C.progressText(2, 7)).toBe("Restoring... 2 of 7");
   });
   it("store-full detail", () => {
-    expect(C.storeFullDetail(2, 1, 8, 8)).toBe("It holds up to 8 effects and 8 headphones. To make room, delete 2 effects and forget 1 pair of headphones, then try again.");
+    expect(C.storeFullDetail(2, 1, 8, 8)).toBe("It holds up to 8 sound profiles and 8 headphones. To make room, delete 2 sound profiles and forget 1 pair of headphones, then try again.");
     expect(C.storeFullDetail(0, 3, 8, 8)).toContain("To make room, forget 3 headphones, then");
   });
   it("partial text names the failed record", async () => {
@@ -89,14 +89,14 @@ describe("failureCopy", () => {
     const loaded = (await loadedGolden()).summary;
     const plan = summaryOf(MIGRATE);
     const inv = (error: number, section: "effects" | "devices" | null, index: number) => C.failureCopy({ kind: "invalidContent", error: error as never, section, index, band: 0, value: 0 }, "before", plan, loaded);
-    expect(inv(OpError.GainRange, "effects", 1).text).toBe('The effect "Bright" in this backup has a gain outside the allowed range, so it can\'t be restored. Nothing was changed.');
+    expect(inv(OpError.GainRange, "effects", 1).text).toBe('The sound profile "Bright" in this backup has a gain outside the allowed range, so it can\'t be restored. Nothing was changed.');
     expect(inv(OpError.FreqRange, "devices", 0).text).toContain('The headphones "XM5" in this backup has a frequency outside the allowed range');
     expect(inv(OpError.QRange, null, 0).text).toMatch(/^Something in this backup has a Q value/);
     expect(inv(OpError.PreampRange, "effects", 99).text).toMatch(/^Something .* a preamp outside/);
     expect(inv(OpError.BandCount, "effects", 0).text).toContain("too many bands");
     expect(inv(OpError.ReservedBandKind, "effects", 0).text).toContain("a band type this firmware doesn't know");
     expect(inv(OpError.NameInvalid, "effects", 0).text).toContain("a name that isn't allowed");
-    expect(inv(OpError.NameTaken, "effects", 0).text).toContain("the same name as another effect in the backup");
+    expect(inv(OpError.NameTaken, "effects", 0).text).toContain("the same name as another sound profile in the backup");
     expect(inv(OpError.InvalidRequest, null, 0).text).toContain("damaged data");
     expect(inv(OpError.BlobVersion, "effects", 0).text).toContain("newer firmware");
   });

@@ -1,7 +1,14 @@
 /* Dongle page styles. */
-/* R4 Settings (bead pico-link-e5td.7): SettingsTab, CodecCard, SoftwareCard, ControllerCard, Advanced.
-   Backup and restore stay Iris until R5. `field` sits on each card, not on the Settings root. `field-sc` scopes the
-   in-panel button rules to these cards. No card inside a card: Advanced is the one panel, its sections are groups. */
+/* Dongle page: identity, button and light, audio, software, ControllerCard, Advanced. `field-sc` scopes the in-panel
+   button rules to these cards. No card inside a card: Advanced and the controller are groups inside Software. */
+.dg-status {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-2);
+}
+.dg-status--accent {
+  color: var(--field-accent);
+}
 /* Software card: labels ink-3, values mono ink-1. */
 .field-kv dt {
   font-size: 13px;
@@ -22,18 +29,16 @@
 .field-kv dd.field-kv-warn {
   color: var(--field-warn);
 }
-/* Advanced: one panel; the summary is a 44 px hit; inner sections are groups (hairline rule, no fill). */
+/* Advanced: a group at the foot of the Software card; the summary is a 44 px hit. */
 .field-adv {
-  padding: 4px 16px;
+  margin-block-start: 16px;
+  border-top: 1px solid var(--field-lift-hair);
 }
 .field-adv > summary {
   display: flex;
   align-items: center;
   min-height: 44px;
   cursor: pointer;
-}
-.field-adv > div > .field-group:first-child {
-  margin-block-start: 4px;
 }
 /* The Controller card is a panel on its own, and a group inside Advanced. */
 .field-controller {
@@ -49,9 +54,13 @@
   border-radius: 0;
   padding: 16px 0;
 }
+.field-adv .field-group:first-of-type {
+  border-top: 0;
+  padding-block-start: 4px;
+}
 .field-adv .field-group:last-child,
 .field-adv .field-controller:last-child {
-  padding-block-end: 12px;
+  padding-block-end: 0;
 }
 .field-confirm {
   position: relative;
@@ -96,9 +105,11 @@
 }
 @media (forced-colors: active) {
   .field-controller,
-  .field-adv,
   .field-confirm {
     border: 1px solid CanvasText;
+  }
+  .field-adv {
+    border-top-color: CanvasText;
   }
   .field-adv .field-controller {
     border-width: 1px 0 0;

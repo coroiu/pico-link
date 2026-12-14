@@ -2,7 +2,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsTab } from "./SettingsTab";
-import { CodecCard } from "./CodecCard";
 import { FakeTransport } from "../../transport/fake";
 import { BackupController, createFlowStore } from "../../session/backupController";
 import { LibraryController } from "../../session/library";
@@ -44,7 +43,7 @@ async function pickFile(text?: string) {
 const review = async () => screen.findByTestId("restore-review");
 
 describe("SettingsTab gates and idle", () => {
-  it("old firmware shows the gate and no cards", async () => {
+  it("old firmware shows the gate and no backup cards", async () => {
     await mount(fakeDevice({ withoutBackupOps: true }));
     expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("Backup needs newer firmware");
     expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("Update its firmware, then reload this page.");
@@ -56,7 +55,7 @@ describe("SettingsTab gates and idle", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Dongle");
     expect(screen.getByTestId("backup-card")).toHaveTextContent("Not included: Bluetooth pairings.");
     expect(screen.getByTestId("backup-card")).toHaveTextContent("No keys or passwords.");
-    expect(screen.getByTestId("backup-board-line")).toHaveTextContent("This board: 1 effect, 1 pair of headphones.");
+    expect(screen.getByTestId("backup-board-line")).toHaveTextContent("This board: 1 sound profile, 1 pair of headphones.");
     expect(screen.getByTestId("restore-card")).toHaveTextContent("Nothing on this board is deleted.");
     expect(screen.getByTestId("restore-choose")).toHaveTextContent("Choose backup file...");
     expect(screen.getByTestId("restore-card")).toHaveTextContent("or drop it here");
@@ -68,7 +67,7 @@ describe("Backup card", () => {
     const m = await mount(fakeDevice());
     fireEvent.click(screen.getByTestId("backup-download"));
     const saved = await screen.findByTestId("backup-saved");
-    expect(saved).toHaveTextContent(/Saved pico-link-backup-pimoroni_pico_plus2_w-\d{8}\.json: 2 effects, 2 headphones and settings\./);
+    expect(saved).toHaveTextContent(/Saved pico-link-backup-pimoroni_pico_plus2_w-\d{8}\.json: 2 sound profiles, 2 headphones and settings\./);
     expect(m.downloads).toHaveLength(1);
     expect(saved).toHaveAttribute("role", "status");
   });
@@ -115,10 +114,10 @@ describe("Restore: review", () => {
     expect(list).toHaveTextContent("3 changed");
     expect(list).toHaveTextContent("Warm replaces the one on this board");
     expect(list).toHaveTextContent("Bright new");
-    expect(list).toHaveTextContent("XM5 added · needs pairing · effect Off");
-    expect(list).toHaveTextContent("Pixel Buds added · needs pairing · effect Warm");
+    expect(list).toHaveTextContent("XM5 added · needs pairing · profile Off");
+    expect(list).toHaveTextContent("Pixel Buds added · needs pairing · profile Warm");
     expect(screen.getByTestId("restore-pairing-note")).toHaveTextContent("2 headphones will need pairing on this board: XM5, Pixel Buds.");
-    expect(r).toHaveTextContent("Nothing on this board is deleted. Effects and headphones that are only on this board stay as they are.");
+    expect(r).toHaveTextContent("Nothing on this board is deleted. Sound profiles and headphones that are only on this board stay as they are.");
     expect(r).toHaveTextContent("Audio may drop out for a moment while the board saves.");
     expect(screen.getByTestId("restore-backup-first")).toBeChecked();
     expect(screen.getByTestId("restore-confirm")).toHaveTextContent("Restore 7 changes");
@@ -178,8 +177,8 @@ describe("Restore: store full", () => {
     await pickFile();
     const sf = await screen.findByTestId("restore-store-full");
     expect(sf).toHaveTextContent("This board doesn't have room for this backup.");
-    expect(sf).toHaveTextContent("It holds up to 8 effects and 8 headphones. To make room, delete 2 effects and forget 1 pair of headphones, then try again.");
-    expect(sf).toHaveTextContent("Forget headphones in the Devices tab, or on the dongle: Devices, select them, press X.");
+    expect(sf).toHaveTextContent("It holds up to 8 sound profiles and 8 headphones. To make room, delete 2 sound profiles and forget 1 pair of headphones, then try again.");
+    expect(sf).toHaveTextContent("Forget headphones on the Headphones page, or on the dongle: Devices, select them, press X.");
     fireEvent.click(screen.getByTestId("restore-go-effects"));
     expect(onGoEffects).toHaveBeenCalled();
     expect(screen.getByTestId("restore-check-again")).toBeEnabled();
@@ -243,7 +242,7 @@ describe("Restore: device failures", () => {
   it("invalid content names the effect", async () => {
     await mount(fakeDevice({ planStatus: { error: OpError.GainRange, effectId: 2, line: 1 } }));
     await pickFile();
-    expect(await screen.findByTestId("restore-failed")).toHaveTextContent('The effect "Bright" in this backup has a gain outside the allowed range, so it can\'t be restored. Nothing was changed.');
+    expect(await screen.findByTestId("restore-failed")).toHaveTextContent('The sound profile "Bright" in this backup has a gain outside the allowed range, so it can\'t be restored. Nothing was changed.');
     expect(screen.getByTestId("restore-error-action")).toHaveTextContent("Choose another file");
   });
   it("backup-first failure offers Try again and Restore without a backup", async () => {
@@ -261,21 +260,40 @@ describe("Restore: device failures", () => {
 });
 
 
-describe("Headphone codec", () => {
-  it("offers Automatic plus the supported codecs and sends a pick", async () => {
-    const device = { addr: "02:00:00:00:00:FE", presetId: 0, connected: true, name: "Cans", codecPin: 0, codecs: (1 << 1) | (1 << 4) };
-    const library = { libraryRev: 1, presetsReady: true, maxEffects: 8, maxDevices: 8, effects: [], devices: [device] };
-    const session = new Session(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true, library }), { now: () => 0, visibilityDocument: undefined });
+describe("Audio", () => {
+  const connect = async (device: FakeTransport) => {
+    const session = new Session(device, { now: () => 0, visibilityDocument: undefined });
     await session.start();
     sessions.push(session);
-    const controller = new LibraryController(session, { opStatusPollMs: 0 });
-    controllers.push(controller);
-    controller.start();
-    await controller.refreshLibrary();
-    render(<CodecCard library={controller} devices={controller.store.getSnapshot().snapshot!.devices} />);
-    expect(screen.getByRole("button", { name: "Automatic" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", { name: "LDAC" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "aptX HD" }));
-    await waitFor(() => expect(controller.store.getSnapshot().snapshot?.devices[0].codecPin).toBe(4));
+    const library = new LibraryController(session, { opStatusPollMs: 0 });
+    library.start();
+    await library.refreshLibrary();
+    const controller = new BackupController(session, createFlowStore(), { eventTarget: { addEventListener() {}, removeEventListener() {} } });
+    controllers.push(controller, library);
+    render(<SettingsTab controller={controller} library={library} editorOpen={false} onGoEffects={() => {}} />);
+    return library;
+  };
+
+  it("saves Buffer and the lowest Adaptive quality on the dongle", async () => {
+    const library = await connect(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true }));
+    expect(screen.getByRole("button", { name: "Low latency" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Stable" }));
+    await waitFor(() => expect(library.store.getSnapshot().snapshot?.cushionPolicy).toBe(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "198 kbps" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "198 kbps" }));
+    await waitFor(() => expect(library.store.getSnapshot().snapshot?.abrFloor).toBe(3));
+  });
+
+  it("is hidden on firmware without the two ops", async () => {
+    await connect(fakeDevice());
+    expect(screen.queryByTestId("buffer-card")).toBeNull();
+    expect(screen.queryByTestId("floor-card")).toBeNull();
+  });
+
+  it("shows a failed save", async () => {
+    const library = await connect(new FakeTransport({ snapshot: () => homeSnapshot(), enableLibrary: true }));
+    vi.spyOn(library, "setCushionPolicy").mockResolvedValue({ kind: "rejected" } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Stable" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("did not accept");
   });
 });

@@ -1,4 +1,4 @@
-import { Button } from "../../components/ui/button";
+import type * as React from "react";
 import type { BoardContext } from "../../session/packageController";
 import type { FirmwareManifest } from "../../update/sources";
 import { vv } from "../../app/wizard/wizardCopy";
@@ -34,14 +34,11 @@ export function softwareView(ctx: BoardContext, manifest: FirmwareManifest | nul
   return { version, status, update, board, chip, button, repair: controllerDown };
 }
 
-/** The one Software card (UX doc sec 6): versions, an honest chip line, one button that opens the update wizard. */
-export function SoftwareCard({ ctx, manifest, controllerDown, onOpen }: { ctx: BoardContext; manifest: FirmwareManifest | null; controllerDown: boolean; onOpen: (from: "settings" | "banner") => void }) {
+/** Versions and board, with Advanced (`children`) below them. The update flow itself starts from the identity card. */
+export function SoftwareCard({ ctx, manifest, controllerDown, children }: { ctx: BoardContext; manifest: FirmwareManifest | null; controllerDown: boolean; children?: React.ReactNode }) {
   const v = softwareView(ctx, manifest, controllerDown);
   return (
-    <section className="field field-card field-sc" data-testid="software-card" aria-labelledby="software-card-title">
-      <h3 id="software-card-title" className="field-card-title mb-2">
-        {C.title}
-      </h3>
+    <section className="field field-card field-sc" data-testid="software-card" aria-label={C.title}>
       <dl className="field-kv mb-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
         <dt>{C.mainFirmware}</dt>
         <dd data-testid="software-version">
@@ -55,10 +52,8 @@ export function SoftwareCard({ ctx, manifest, controllerDown, onOpen }: { ctx: B
           {v.chip}
         </dd>
       </dl>
-      <p className="field-hint mb-3">{C.hint}</p>
-      <Button onClick={() => onOpen(v.repair ? "banner" : "settings")} data-testid="open-wizard">
-        {v.button}
-      </Button>
+      <p className="field-hint">{C.hint}</p>
+      {children}
     </section>
   );
 }

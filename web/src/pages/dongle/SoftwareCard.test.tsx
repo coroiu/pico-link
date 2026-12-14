@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SoftwareCard, softwareView } from "./SoftwareCard";
+import { IdentityCard } from "./IdentityCard";
 import type { BoardContext } from "../../session/packageController";
 import type { FirmwareManifest } from "../../update/sources";
 import { SOFTWARE_COPY } from "./softwareCopy";
@@ -14,15 +15,21 @@ const custom = (version: string | undefined): BoardContext => ({ connected: true
 const none: BoardContext = { connected: false, espSupported: false };
 
 function show(ctx: BoardContext, m: FirmwareManifest | null, down = false, onOpen = vi.fn()) {
-  render(<SoftwareCard ctx={ctx} manifest={m} controllerDown={down} onOpen={onOpen} />);
+  render(
+    <>
+      <IdentityCard board={ctx.board ?? "unknown"} ctx={ctx} manifest={m} controllerDown={down} onOpen={onOpen} />
+      <SoftwareCard ctx={ctx} manifest={m} controllerDown={down} />
+    </>,
+  );
   return onOpen;
 }
 
-describe("Software card states", () => {
+describe("Identity and Software card states", () => {
   it("current: version, 'latest', and the chip is never called up to date", () => {
     show(custom("v0.2.0"), manifest);
     expect(screen.getByTestId("software-version")).toHaveTextContent("v0.2.0");
     expect(screen.getByTestId("software-status")).toHaveTextContent("latest");
+    expect(screen.getByTestId("identity-status")).toHaveTextContent("Firmware is up to date");
     expect(screen.getByTestId("software-chip")).toHaveTextContent("version not read yet");
     expect(screen.getByTestId("software-chip")).not.toHaveTextContent(/up to date/i);
     expect(screen.getByTestId("open-wizard")).toHaveTextContent("Check Bluetooth chip");

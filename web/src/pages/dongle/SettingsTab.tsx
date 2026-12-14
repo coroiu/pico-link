@@ -2,7 +2,13 @@ import * as React from "react";
 import type { BackupController } from "../../session/backupController";
 import type { LibraryController } from "../../session/library";
 import { BackupCard } from "./BackupCard";
-import { CodecCard } from "./CodecCard";
+import { AudioSection } from "./AudioSection";
+import { IdentityCard } from "./IdentityCard";
+import { LightCard } from "./LightCard";
+import { DONGLE_COPY as D } from "./dongleCopy";
+import { PageHead } from "../../components/ui/PageHead";
+import type { LedPattern } from "../../components/boardLed";
+import type { BoardKind } from "../../proto/info";
 import { ButtonCard } from "./ButtonCard";
 import { RestoreCard } from "./RestoreCard";
 import { COPY } from "./backupCopy";
@@ -24,15 +30,18 @@ interface SettingsTabProps {
   onGoEffects: () => void;
   /** What the page knows about the connected board (GET_INFO version, board kind). Omitted in tests that do not cover the Software card. */
   ctx?: BoardContext;
+  board?: BoardKind;
+  /** What the board's light is doing, for the board drawing. */
+  led?: LedPattern;
   /** The release list the Software card compares against. */
   manifest?: FirmwareManifest | null;
   /** The device reports its Bluetooth chip as not responding. */
   controllerDown?: boolean;
-  /** GET_INFO says the board has no screen: screen-only settings are hidden. */
+  /** GET_INFO says the board has no screen: pairing advice points at the Headphones page. */
   headless?: boolean;
   /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown (in Advanced) only when the board offers it. */
   esp?: EspController;
-  /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no Software card. */
+  /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no identity or Software card. */
   onOpenWizard?: (from: "settings" | "banner") => void;
   /** A .uf2 chosen in Advanced: handed to the wizard, which opens on it. */
   onFile?: (file: File) => void;
@@ -41,15 +50,21 @@ interface SettingsTabProps {
 function SoftwareSection({ props }: { props: SettingsTabProps }) {
   const { ctx, manifest, controllerDown, onOpenWizard } = props;
   if (!onOpenWizard || !ctx) return null;
-  return <SoftwareCard ctx={ctx} manifest={manifest ?? null} controllerDown={controllerDown === true} onOpen={onOpenWizard} />;
+  return (
+    <>
+      <h2 className="field field-section mt-7 mb-3">{D.softwareSection}</h2>
+      <SoftwareCard ctx={ctx} manifest={manifest ?? null} controllerDown={controllerDown === true}>
+        <AdvancedSection props={props} />
+      </SoftwareCard>
+    </>
+  );
 }
 
 function AdvancedSection({ props }: { props: SettingsTabProps }) {
-  const { esp, onFile, manifest, onOpenWizard } = props;
+  const { esp, onFile, manifest } = props;
   const fileRef = React.useRef<HTMLInputElement>(null);
-  if (!onOpenWizard && !esp) return null;
   return (
-    <details className="field field-card field-sc field-adv mt-4" data-testid="settings-advanced">
+    <details className="field-adv" data-testid="settings-advanced">
       <summary className="field-card-title">{S.advanced}</summary>
       <div className="flex flex-col">
         {onFile ? (
@@ -88,9 +103,9 @@ function AdvancedSection({ props }: { props: SettingsTabProps }) {
   );
 }
 
-/** The Settings view (UX spec sec 1-3): the dongle's settings, then Backup and restore. No screen settings on the web. */
+/** The Dongle page: the board itself. Settings that follow headphones or shape the sound live on their own pages. */
 export function SettingsTab(props: SettingsTabProps) {
-  const { controller, library, editorOpen, onGoEffects, headless } = props;
+  const { controller, library, editorOpen, onGoEffects, headless, ctx, board, led, manifest, controllerDown, onOpenWizard } = props;
   const [lib, setLib] = React.useState(library.store.getSnapshot());
   React.useEffect(() => library.store.subscribe(() => setLib(library.store.getSnapshot())), [library]);
   const flow = useStore(controller.flow);
@@ -100,19 +115,6 @@ export function SettingsTab(props: SettingsTabProps) {
     void controller.resume();
   }, [controller]);
 
-  if (!controller.available()) {
-    return (
-      <div className="field mx-auto mt-16 max-w-[520px] text-center" data-testid="backup-firmware-gate">
-        <h2 className="field-section mb-2">{COPY.gateTitle}</h2>
-        <p className="field-body">{COPY.gateBody}</p>
-        <div className="mt-6 text-left">
-          <SoftwareSection props={props} />
-          <AdvancedSection props={props} />
-        </div>
-      </div>
-    );
-  }
-
   const snap = lib.snapshot;
   const loading = !snap || !snap.presetsReady;
   const effects = snap?.effects ?? [];
@@ -121,40 +123,47 @@ export function SettingsTab(props: SettingsTabProps) {
 
   return (
     <div data-testid="settings-tab">
-      <h1 className="field field-title mb-4">{COPY.settingsTitle}</h1>
+      <PageHead title={COPY.settingsTitle} />
+      {onOpenWizard && ctx ? <IdentityCard board={board ?? "unknown"} led={led} ctx={ctx} manifest={manifest ?? null} controllerDown={controllerDown === true} onOpen={onOpenWizard} /> : null}
       {library.buttonAvailable() && snap?.buttonMap ? (
-        <div className="mb-4">
-          <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} />
-        </div>
+        <>
+          <h2 className="field field-section mt-7 mb-3">{D.buttonSection}</h2>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <ButtonCard library={library} map={snap.buttonMap} hasVoice={library.voiceBoard()} />
+            <LightCard hasVoice={library.voiceBoard()} />
+          </div>
+        </>
       ) : null}
-      {library.deviceCodecAvailable() && devices.some((d) => d.codecs || d.codecPin) ? (
-        <div className="mb-4">
-          <CodecCard library={library} devices={devices} />
+      <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} />
+      <h2 className="field field-section mt-7 mb-3">{COPY.sectionTitle}</h2>
+      {controller.available() ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className={wide ? "order-2" : "order-1"}>
+            <BackupCard controller={controller} effectCount={effects.length} deviceCount={devices.length} loading={loading} />
+          </div>
+          <div className={wide ? "order-1 lg:col-span-2" : "order-2"}>
+            <RestoreCard
+              controller={controller}
+              libraryEffectNames={effects.map((e) => e.preset.name)}
+              boardEmpty={effects.length === 0 && devices.length === 0}
+              editorOpen={editorOpen}
+              loading={loading}
+              headless={headless}
+              maxEffects={snap?.maxEffects ?? 8}
+              maxDevices={snap?.maxDevices ?? 8}
+              onGoEffects={onGoEffects}
+            />
+          </div>
         </div>
-      ) : null}
-      <h2 className="field field-section mb-3">{COPY.sectionTitle}</h2>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className={wide ? "order-2" : "order-1"}>
-          <BackupCard controller={controller} effectCount={effects.length} deviceCount={devices.length} loading={loading} />
-        </div>
-        <div className={wide ? "order-1 lg:col-span-2" : "order-2"}>
-          <RestoreCard
-            controller={controller}
-            libraryEffectNames={effects.map((e) => e.preset.name)}
-            boardEmpty={effects.length === 0 && devices.length === 0}
-            editorOpen={editorOpen}
-            loading={loading}
-            headless={headless}
-            maxEffects={snap?.maxEffects ?? 8}
-            maxDevices={snap?.maxDevices ?? 8}
-            onGoEffects={onGoEffects}
-          />
-        </div>
-      </div>
-      <div className="mt-4">
-        <SoftwareSection props={props} />
-      </div>
-      <AdvancedSection props={props} />
+      ) : (
+        <section className="field field-card" data-testid="backup-firmware-gate" aria-labelledby="backup-gate-title">
+          <h3 id="backup-gate-title" className="field-card-title mb-2">
+            {COPY.gateTitle}
+          </h3>
+          <p className="field-text">{COPY.gateBody}</p>
+        </section>
+      )}
+      <SoftwareSection props={props} />
     </div>
   );
 }

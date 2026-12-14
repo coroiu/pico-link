@@ -5,7 +5,7 @@ import "./dongle.css";
 
 /** Dongle: "the board itself". */
 export function DonglePage() {
-  const { backup, library, text, navigate, boardCtx, manifest, controllerDown, headless, esp, webUsb, openWizard, loadFirmwareFile, refreshManifest } = useApp();
+  const { backup, library, text, navigate, boardCtx, manifest, controllerDown, headless, board, led, esp, webUsb, openWizard, loadFirmwareFile, refreshManifest } = useApp();
 
   // The Software card compares against the release list, so this page makes sure it is loaded.
   const listMissing = manifest === null;
@@ -21,6 +21,8 @@ export function DonglePage() {
       editorOpen={text.extras?.deviceEditorOpen ?? false}
       onGoEffects={() => navigate("sound")}
       ctx={boardCtx}
+      board={board}
+      led={led}
       manifest={manifest}
       controllerDown={controllerDown}
       headless={headless}

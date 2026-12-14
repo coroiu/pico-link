@@ -43,9 +43,11 @@ describe("dev env knobs (pico-link-e5td.3)", () => {
     expect(await screen.findByTestId("unplugged-overlay", {}, { timeout: UNPLUG_AFTER_MS + 3000 })).toBeInTheDocument();
   }, 10000);
 
-  it("fakeBackup=cards shows the Codec card and no screen settings", async () => {
+  it("fakeBackup=cards: the Dongle page has no codec or screen settings", async () => {
     open("fakeBackup=cards");
-    expect(await screen.findByTestId("codec-card", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("backup-board-line", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByTestId("codec-card")).toBeNull();
     expect(screen.queryByTestId("screen-card")).toBeNull();
+    expect(screen.queryByText(/brightness|screensaver/i)).toBeNull();
   });
 });
