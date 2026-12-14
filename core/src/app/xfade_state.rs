@@ -79,6 +79,9 @@ pub(super) struct XfadeState {
     /// SRAM row buffer: prep composes in it, frames copy a slot row through it
     /// when the DMA prefetch is off.
     scratch: RefCell<Vec<u32>>,
+    /// Debug-remote override for A/B measurement; the transition is otherwise
+    /// on wherever the slots are installed. RAM-only.
+    off: bool,
     /// Slot holding the art-only frame of the displayed Cover art.
     cur: Option<(u8, SlotTag)>,
     /// Art generation of the last rendered eligible Cover frame.
@@ -100,6 +103,7 @@ impl XfadeState {
         Self {
             slots: None,
             scratch: RefCell::new(Vec::new()),
+            off: false,
             cur: None,
             last_cover_gen: None,
             failed: None,
@@ -130,32 +134,30 @@ impl XfadeState {
 }
 
 impl App {
-    /// Installs the slot region (`6 * width * height` bytes, 4-aligned) and
-    /// makes the Debug row available. False if the region does not fit.
+    /// Installs the slot region (`6 * width * height` bytes, 4-aligned), which
+    /// turns the transition on. False if the region does not fit.
     pub fn xfade_install(&mut self, region: &'static mut [u8]) -> bool {
         let (w, h) = (self.framebuffer.width(), self.framebuffer.height());
         let Some(slots) = XfadeSlots::new(region, w, h) else { return false };
         *self.xfade.scratch.borrow_mut() = vec![0; slots.scratch_words()];
         self.xfade.slots = Some(slots);
-        self.display_settings.borrow_mut().debug_xfade_available = true;
         true
     }
 
-    /// Whether the Debug "Cover transition" toggle is on (and available).
+    /// Whether the transition is on: slots installed and not overridden off.
     #[must_use]
     pub fn debug_xfade(&self) -> bool {
-        let s = self.display_settings.borrow();
-        s.debug_xfade_available && s.debug_xfade
+        self.xfade.slots.is_some() && !self.xfade.off
     }
 
-    /// Sets the Debug toggle from outside the Settings page (debug remote).
+    /// The debug-remote override; `false` disables the transition until reboot.
     pub fn set_debug_xfade(&mut self, on: bool) {
-        self.display_settings.borrow_mut().debug_xfade = on;
+        self.xfade.off = !on;
         self.xfade_sync_toggle();
     }
 
-    /// Applies a toggle that went Off: ends any transition, forgets the slots.
-    pub(super) fn xfade_sync_toggle(&mut self) {
+    /// Applies an override that went Off: ends any transition, forgets the slots.
+    fn xfade_sync_toggle(&mut self) {
         if self.debug_xfade() {
             return;
         }
@@ -191,7 +193,7 @@ impl App {
     }
 
     /// The tag of the frame being rendered if it is a transition candidate:
-    /// with the toggle on, a keyed art frame that is either full-panel square
+    /// while enabled, a keyed art frame that is either full-panel square
     /// (Cover) or the Split tile with 8-bit art.
     fn xfade_eligible(&self, art: Option<&IdleArt<'_>>) -> Option<SlotTag> {
         if !self.debug_xfade() {

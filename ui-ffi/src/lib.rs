@@ -1382,9 +1382,7 @@ fn xfade_flags(app: &App) -> u32 {
 
 // --- Cover transition (bead `pico-link-u4vc.8`) ---
 
-/// Installs the Cover transition's slot region and makes the Debug "Cover
-/// transition" row available. `buf` holds `len` >= `6 * width * height` bytes,
-/// 4-aligned. False (not installed) if it does not fit.
+/// Installs the Cover transition's slot region, which turns the transition on.
 ///
 /// # Safety
 ///
@@ -1558,7 +1556,7 @@ pub unsafe extern "C" fn pl_ui_xfade_info(ui: *const PlUi, out: *mut PlXfadeInfo
     unsafe { out.write(info) };
 }
 
-/// Whether the Debug "Cover transition" toggle is on and available.
+/// Whether the Cover transition is on (debug remote).
 ///
 /// # Safety
 ///
@@ -1569,8 +1567,8 @@ pub unsafe extern "C" fn pl_ui_debug_xfade(ui: *const PlUi) -> bool {
     unsafe { ui.as_ref() }.is_some_and(|ui| ui.app.debug_xfade())
 }
 
-/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the Debug
-/// "Cover transition" toggle.
+/// Debug builds only (C calls it under `PL_DEBUG_REMOTE`): sets the
+/// transition override (`XFADE 0|1`, for A/B measurement).
 ///
 /// # Safety
 ///

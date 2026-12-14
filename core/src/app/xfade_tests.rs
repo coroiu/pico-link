@@ -36,7 +36,7 @@ fn set_state(app: &mut App, play: u8) {
 }
 
 /// A Cover view on a `w`x240 18-bit panel with status bar and level meter (so
-/// there is UI and lift over the art), slots installed, toggle as given.
+/// there is UI and lift over the art), slots installed, override as given.
 fn cover_app(w: u32, on: bool) -> App {
     let mut hello = 7u32.to_le_bytes().to_vec();
     hello.extend([3, b'M', b'a', b'c']);
@@ -487,7 +487,7 @@ fn a_failed_prepare_is_not_retried_for_the_same_art() {
 }
 
 #[test]
-fn a_region_that_does_not_fit_leaves_the_row_unavailable() {
+fn a_region_that_does_not_fit_leaves_the_transition_off() {
     let mut app = App::new(320, H);
     assert!(!app.xfade_install(region(6 * 240 * 240)));
     app.set_debug_xfade(true);

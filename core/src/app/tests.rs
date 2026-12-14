@@ -2019,30 +2019,19 @@ fn debug_buffered_toggles_in_ram_only_and_never_arms_a_save() {
     assert_eq!(app.take_cushion_policy_to_save(), None);
 }
 
-// --- Bead pico-link-u4vc.8: Settings > Debug > Cover transition (RAM-only) ---
+// --- Bead pico-link-8033: the cover transition is on wherever its slots are ---
 
 #[test]
-fn debug_xfade_is_off_and_inert_until_the_slots_are_installed() {
+fn xfade_is_on_once_the_slots_are_installed_and_only_the_override_turns_it_off() {
     let mut app = App::new(240, 240);
-    open_debug_page(&mut app);
-    app.handle_input(vec![NavIntent::Down, NavIntent::Select]);
-    assert!(!app.debug_xfade(), "without the slot region the row must stay inert");
-}
-
-#[test]
-fn debug_xfade_toggles_in_ram_only_and_never_arms_a_save() {
-    let mut app = App::new(240, 240);
+    assert!(!app.debug_xfade(), "no slot region");
     let region: &'static mut [u32] = alloc::vec![0u32; 6 * 240 * 240 / 4].leak();
     // SAFETY: u32 to u8 is always valid.
     assert!(app.xfade_install(unsafe { region.align_to_mut::<u8>().1 }));
-    assert!(!app.debug_xfade(), "default Off");
-    open_debug_page(&mut app);
-    app.handle_input(vec![NavIntent::Down, NavIntent::Select]);
-    assert!(app.debug_xfade());
-    assert!(!app.debug_buffered(), "row 1 is its own toggle");
-    app.handle_input(vec![NavIntent::Select]);
+    assert!(app.debug_xfade(), "default On");
+    app.set_debug_xfade(false);
     assert!(!app.debug_xfade());
-    app.handle_input(vec![NavIntent::Select]);
+    app.set_debug_xfade(true);
     assert!(app.debug_xfade());
     assert_eq!(app.take_display_settings_to_save(), None);
     assert_eq!(app.take_cushion_policy_to_save(), None);

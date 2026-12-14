@@ -37,8 +37,10 @@ These override the text below.
 - **Motion:** the old cover slides left 0 -> -30 px and fades out. The new cover slides
   in +30 -> 0 px and fades in, drawn over the old one. No scale. 500 ms. Both
   position and opacity use ease-out cubic.
-- **Toggle:** Settings > Debug > "Cover transition". RAM-only, default Off; Off behaves
-  as main. Pimoroni (565) compiles and the row reads `n/a`.
+- **Toggle:** none since 2026-12-14 (bead pico-link-8033): always on where the panel is
+  18-bit and PSRAM works, in both Cover and Split. The v0.15.0 Debug row is gone; the
+  debug remote's `XFADE 0|1` remains as a RAM-only override. Pimoroni (565): none.
+  Sections below that describe the Debug row or "default Off" are superseded.
 - **Andreas's approach is a GO:** two pre-composed art-only frames in PSRAM, then per
   frame a row offset, a per-byte weighted add, and the UI on top. It is wire-bound at
   about 36-38 fps idle with DMA prefetch, and about 32 fps without.

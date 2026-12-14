@@ -1338,8 +1338,6 @@ impl App {
         // forcing a `refresh_stack` call here; it's gone, because nothing
         // needs to force a rebuild any more.
         self.stamp_pending_wizard_timestamp();
-        // The Debug page may have switched the Cover transition off.
-        self.xfade_sync_toggle();
         self.dirty = true;
     }
 
