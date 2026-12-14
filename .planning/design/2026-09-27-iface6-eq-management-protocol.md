@@ -378,8 +378,9 @@ appends u16 radio_rev at 169..171 (len 171, proto stays 1). The page re-reads
 GET_RADIO only when radio_rev moves -- ~33 ms latency for connect steps with
 no new traffic class.
 
-GET_INFO: info_ver 3 appends u8 radio_proto=1, u16 radio_max_len. op_mask
-bits 7..12 set; bit 13 clear until R0b.
+GET_INFO: info_ver 5 (3 and 4 were taken by backup and features) appends u8
+radio_proto=1, u16 radio_max_len at 54..57. op_mask bits 7..13 set (R0b
+shipped as pico-link-chc3).
 
 ### 13.5 core model changes (the part that keeps it one control path)
 

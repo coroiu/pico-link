@@ -230,7 +230,7 @@ def main():
         desc(dev)
     elif cmd == "info":
         raw = bytes(dev.ctrl_transfer(IN, REQ_GET_INFO, 0, CFG_ITF, 64))
-        print(len(raw), "bytes; info_ver", raw[0], "features", hex(raw[-1]) if len(raw) >= 54 else "n/a")
+        print(len(raw), "bytes; info_ver", raw[0], "features", hex(raw[53]) if len(raw) >= 54 else "n/a")
     elif cmd == "enter":
         dev.ctrl_transfer(OUT, REQ_ENTER, ENTER_WVALUE, CFG_ITF, None)
         print("ENTER_ESP_UPDATER accepted")
