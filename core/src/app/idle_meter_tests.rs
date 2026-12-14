@@ -27,6 +27,11 @@ fn put(msg: u8, body: &[u8]) -> Vec<u8> {
 }
 
 /// `play`: 2 Playing, 3 Paused.
+/// Cover, no meter, no status bar: the layout these scenes are about.
+fn bare() -> NowPlayingSettings {
+    NowPlayingSettings { style: ViewStyle::Cover, level_meter: false, status_bar: false, ..NowPlayingSettings::default() }
+}
+
 fn view(level_meter: bool, play: u8) -> App {
     view_on(320, ViewStyle::Cover, level_meter, play)
 }
@@ -42,7 +47,7 @@ fn view_on(width: u32, style: ViewStyle, level_meter: bool, play: u8) -> App {
     state.extend(1000u32.to_le_bytes());
     state.extend(200_000u32.to_le_bytes());
     let mut app = App::new(width, 240);
-    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, ..bare() });
     app.set_np_art_capable(true);
     app.with_now_playing(|np, now| {
         np.put(&put(MSG_HELLO, &hello), now).unwrap();
@@ -424,7 +429,7 @@ fn the_field_lives_exactly_as_long_as_split_shows_its_image() {
         app.set_idle_view(true);
         app.render_with_art(Some(tile_art(&px, side, 2)));
         assert!(key(&app).is_some());
-        app.set_now_playing_settings(NowPlayingSettings { style: ViewStyle::Cover, ..NowPlayingSettings::default() });
+        app.set_now_playing_settings(NowPlayingSettings { style: ViewStyle::Cover, ..bare() });
         app.render_with_art(Some(tile_art(&px, side, 2)));
         assert_eq!(key(&app), None, "{w}");
     }

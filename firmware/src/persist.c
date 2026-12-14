@@ -209,6 +209,8 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_NP_VIEW_PERCENT_VERSION 1u
 #define PL_PERSIST_NP_LEVEL_METER_VERSION 1u
 #define PL_PERSIST_NP_STATUS_BAR_VERSION 1u
+// No record for a PL:S:7/8 flag; core keeps its default. Never stored.
+#define PL_PERSIST_NP_FLAG_ABSENT 0xFFu
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
 #define PL_PERSIST_AUDIO_WARNINGS_VERSION 1u
 
@@ -650,9 +652,9 @@ static uint8_t s_np_settings;
 static uint8_t s_np_view_percent_pending;
 static uint8_t s_np_view_percent; // 0 = no PL:S:6 record
 static uint8_t s_np_level_meter_pending;
-static uint8_t s_np_level_meter; // 0 = Off or no PL:S:7 record
+static uint8_t s_np_level_meter = PL_PERSIST_NP_FLAG_ABSENT; // until a PL:S:7 record loads
 static uint8_t s_np_status_bar_pending;
-static uint8_t s_np_status_bar; // 0 = Off or no PL:S:8 record
+static uint8_t s_np_status_bar = PL_PERSIST_NP_FLAG_ABSENT; // until a PL:S:8 record loads
 static bool s_brightness_pending;
 static uint8_t s_brightness_pending_percent;
 static volatile bool s_brightness_write_enqueued;

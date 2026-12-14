@@ -177,8 +177,8 @@ impl ViewBright {
 /// styles draw the text layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewStyle {
-    #[default]
     Cover,
+    #[default]
     Split,
 }
 
@@ -212,7 +212,7 @@ pub struct NowPlayingSettings {
 
 impl Default for NowPlayingSettings {
     fn default() -> Self {
-        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true, level_meter: false, status_bar: false }
+        Self { home_block: true, idle_view: IdleViewDelay::default(), style: ViewStyle::default(), bright: ViewBright::default(), album_art: true, level_meter: true, status_bar: true }
     }
 }
 
@@ -239,16 +239,19 @@ impl NowPlayingSettings {
             style: if byte & 4 != 0 { ViewStyle::Split } else { ViewStyle::Cover },
             bright: ViewBright::from_bits(byte >> 3),
             idle_view: IdleViewDelay::from_bits(byte >> 5),
-            level_meter: false,
-            status_bar: false,
+            level_meter: true,
+            status_bar: true,
         }
     }
 
-    /// Applies the level meter flag stored beside the packed byte: only `1`
-    /// is On, so an absent or unknown value keeps the default (Off).
+    /// Applies the level meter flag stored beside the packed byte: `0` is a
+    /// saved Off, `1` a saved On, and any other value (C sends `0xFF` when
+    /// there is no record) keeps the current value, the default (On).
     #[must_use]
     pub const fn with_level_meter(mut self, flag: u8) -> Self {
-        self.level_meter = flag == 1;
+        if flag <= 1 {
+            self.level_meter = flag == 1;
+        }
         self
     }
 
@@ -256,7 +259,9 @@ impl NowPlayingSettings {
     /// [`Self::with_level_meter`].
     #[must_use]
     pub const fn with_status_bar(mut self, flag: u8) -> Self {
-        self.status_bar = flag == 1;
+        if flag <= 1 {
+            self.status_bar = flag == 1;
+        }
         self
     }
 
@@ -282,9 +287,9 @@ mod tests {
     #[test]
     fn defaults_match_the_design() {
         let d = NowPlayingSettings::default();
-        assert!(d.home_block && d.album_art && !d.level_meter && !d.status_bar);
+        assert!(d.home_block && d.album_art && d.level_meter && d.status_bar);
         assert_eq!(d.idle_view, IdleViewDelay::Sec30);
-        assert_eq!(d.style, ViewStyle::Cover);
+        assert_eq!(d.style, ViewStyle::Split);
         assert_eq!(d.bright.permille(), 300);
     }
 
@@ -311,12 +316,23 @@ mod tests {
 
     #[test]
     fn the_default_packs_to_a_known_byte_and_a_bad_delay_falls_back_alone() {
-        assert_eq!(NowPlayingSettings::default().to_wire(), 0b001_01_0_11);
+        assert_eq!(NowPlayingSettings::default().to_wire(), 0b001_01_1_11);
         let bad = NowPlayingSettings::from_wire(0b111_10_1_01);
         assert_eq!(bad.idle_view, IdleViewDelay::Sec30);
         assert_eq!(bad.bright, ViewBright::P50);
         assert_eq!(bad.style, ViewStyle::Split);
         assert!(bad.home_block && !bad.album_art);
+    }
+
+    #[test]
+    fn only_an_absent_flag_takes_the_default() {
+        // A packed byte saved on its own, the two flags never written.
+        let saved = NowPlayingSettings::from_wire(0b001_01_0_11);
+        let absent = saved.with_level_meter(0xFF).with_status_bar(0xFF);
+        assert_eq!(absent.style, ViewStyle::Cover, "the saved byte wins");
+        assert!(absent.level_meter && absent.status_bar);
+        let off = saved.with_level_meter(0).with_status_bar(0);
+        assert!(!off.level_meter && !off.status_bar);
     }
 
     #[test]

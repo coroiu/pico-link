@@ -58,9 +58,14 @@ fn fixture_art(w: u32, h: u32, light: bool) -> Vec<u16> {
     v
 }
 
+/// Cover, no meter, no status bar: the layout these scenes are about.
+fn bare() -> NowPlayingSettings {
+    NowPlayingSettings { style: ViewStyle::Cover, level_meter: false, status_bar: false, ..NowPlayingSettings::default() }
+}
+
 fn art_app(w: u32, h: u32, style: ViewStyle, play: u8, muted: bool) -> App {
     let mut app = idle_app(w, h, "Everything In Its Right Place", "Radiohead", play, 83_000, 255_000);
-    app.set_now_playing_settings(NowPlayingSettings { style, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { style, ..bare() });
     app.set_np_art_capable(true);
     if muted {
         app.on_volume_changed(40, true, pico_link_core::VolumeSource::Host);
@@ -105,7 +110,7 @@ const METER_NAMES: [&str; 6] = ["meter_art", "meter_light_art", "meter_clip", "m
 /// A Cover view with the meter on and one stereo reading in.
 fn meter_app(w: u32, h: u32, play: u8, muted: bool, l: u8, r: u8) -> App {
     let mut app = art_app(w, h, ViewStyle::Cover, play, muted);
-    app.set_now_playing_settings(NowPlayingSettings { level_meter: true, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { level_meter: true, ..bare() });
     // A louder reading first, then a quieter one: the hold cap sits above the bar.
     app.handle_event(Event::LevelsChanged { peak_l: l, peak_r: r, rms_l: l, rms_r: r });
     app.tick(150_000);
@@ -135,7 +140,7 @@ fn generate_split_meter(out_dir: &Path, w: u32, h: u32) {
     let split = fixture_art(u32::from(side), u32::from(side), false);
     let view = |play: u8| {
         let mut app = meter_app(w, h, play, false, 170, 140);
-        app.set_now_playing_settings(NowPlayingSettings { style: ViewStyle::Split, level_meter: true, ..NowPlayingSettings::default() });
+        app.set_now_playing_settings(NowPlayingSettings { style: ViewStyle::Split, level_meter: true, ..bare() });
         app
     };
     let save = |app: &mut App, a: Option<IdleArt<'_>>, name: &str| home_fixtures::save_zoomed_png_with_art(app, a, out_dir, name);
@@ -160,7 +165,7 @@ fn with_bar(mut app: App, style: ViewStyle, level_meter: bool) -> App {
     app.handle_event(Event::CodecChanged(ConnectedCodec { addr, word: "LDAC".into(), nominal_bitrate_bps: 990_000, sample_rate_hz: 48_000 }));
     app.handle_event(Event::BatteryChanged { percent: Some(70) });
     app.on_volume_changed(79, false, pico_link_core::VolumeSource::Host);
-    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, status_bar: true, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, status_bar: true, ..bare() });
     if level_meter {
         app.handle_event(Event::LevelsChanged { peak_l: 170, peak_r: 140, rms_l: 170, rms_r: 140 });
     }
@@ -237,6 +242,7 @@ fn feed(app: &mut App, title: &str, artist: &str, play: u8, pos_ms: u32, dur_ms:
 
 fn idle_app(w: u32, h: u32, title: &str, artist: &str, play: u8, pos: u32, dur: u32) -> App {
     let mut app = App::new(w, h);
+    app.set_now_playing_settings(bare());
     feed(&mut app, title, artist, play, pos, dur);
     app.set_idle_view(true);
     app

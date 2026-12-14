@@ -1,5 +1,5 @@
 320x240 a_menu ad9152203f88d7c1
-320x240 a_settings a3fe866d2439491d
+320x240 a_settings 921504c9ddb015d9
 320x240 a_devices 7e80e50bca15637d
 320x240 a_device 7afd16081119a3f1
 320x240 a_effect 4116248da9f0a665
@@ -27,7 +27,7 @@
 320x240 a_ctrl_devices 26e7ab0cf133eba1
 320x240 a_ctrl_pair ea34dba5eeea08f1
 240x240 a_menu 8ad1bba6e68c24f9
-240x240 a_settings ff0e9f6974310395
+240x240 a_settings 5d46b95d862ca5d1
 240x240 a_devices df4d07543ccef289
 240x240 a_device dfbdbd389552386d
 240x240 a_effect 36e0b4861547ec71
