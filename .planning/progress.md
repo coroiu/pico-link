@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-14 — v0.17.1: "Audio warnings" setting renamed to "Show alerts" (8ly2)
+
+- Label only; default, persist key and backup key unchanged.
+
 ## 2026-12-14 — v0.17.0: Split transition, FX line wrap, Audio warnings setting (qr5f)
 
 - Settings > Audio warnings, default Off (`0o7o`): all eight fault notices are hidden
