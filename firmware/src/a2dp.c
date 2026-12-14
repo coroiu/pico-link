@@ -2972,12 +2972,12 @@ uint32_t pl_a2dp_encoder_quiesce_timeouts(void) {
 // The sink refused the auto-pause: no retry until the host plays again.
 static bool s_auto_pause_rejected;
 
-#if PL_BOARD_HAS_VOICE
-static bool s_voice_hold; // see pl_a2dp_voice_hold
-static bool s_voice_hold_resume; // media was priming/streaming when held
+static uint8_t s_hold_mask;     // PL_A2DP_HOLD_* bits, see pl_a2dp_media_hold
+static bool s_hold_resume;      // media was priming/streaming when held
 // The sink refused SUSPEND during this hold: do not ask again.
-static bool s_voice_suspend_rejected;
-#endif
+static bool s_hold_suspend_rejected;
+// START sent, not yet answered: the stream may still go live.
+static bool s_start_pending;
 
 static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     btstack_run_loop_set_timer(ts, PL_A2DP_AUDIO_TIMEOUT_MS);
@@ -3039,17 +3039,17 @@ static void pl_a2dp_media_timer_handler(btstack_timer_source_t *ts) {
     }
 
     if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
-#if PL_BOARD_HAS_VOICE
-        if (s_voice_hold) {
+        if (s_hold_mask != 0) {
             return;
         }
-#endif
         // Bead pico-link-pbv round 2 (C2-4): prime to the structurally
         // derived cushion (s_ctx.priming_target_bytes, computed at
         // STREAM_ESTABLISHED), not the bare setpoint -- see that field's
         // doc comment.
         if (pl_pcm_fill_bytes() >= s_ctx.priming_target_bytes) {
-            a2dp_source_start_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
+            if (a2dp_source_start_stream(s_ctx.a2dp_cid, s_ctx.local_seid) == ERROR_CODE_SUCCESS) {
+                s_start_pending = true;
+            }
             // A2DP_SUBEVENT_STREAM_STARTED flips state to STREAMING.
         }
         return;
@@ -4452,6 +4452,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
 
             // design sec 3.5 case 3: prime before starting -- see this
             // file's PL_A2DP_MEDIA_PRIMING doc comment.
+            s_start_pending = false;
             s_ctx.state = PL_A2DP_MEDIA_PRIMING;
             pl_a2dp_media_timer_arm();
             break;
@@ -4497,6 +4498,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 s_ctx.flush_frames += start_trim_frames;
             }
             s_ctx.state = PL_A2DP_MEDIA_STREAMING;
+            s_start_pending = false;
             s_ctx.silent_ticks = 0;
             s_ctx.pause_requested = false;
             // Bead pico-link-pbv (C4): the credit-pacing clock starts
@@ -4591,6 +4593,8 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // fill_min -- see pl_drain_servo_reset's doc comment.
             pl_drain_servo_reset();
             pl_log("a2dp: stream started (start_trim_frames=%lu)\r\n", (unsigned long)start_trim_frames);
+            // The headset (or a start in flight) went live under an inquiry.
+            pl_bt_on_stream_started();
             // Bead pico-link-4vb.2 (bug 2): ConnectSucceeded/LinkState
             // (Connected) moved to A2DP_SUBEVENT_STREAM_ESTABLISHED above
             // -- the link is fully up well before the host actually
@@ -4622,9 +4626,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // real link loss -- an auto-pause-driven suspend (host_silent)
             // is expected behaviour and must not count.
             if (s_ctx.state == PL_A2DP_MEDIA_STREAMING && !s_ctx.host_silent
-#if PL_BOARD_HAS_VOICE
-                && !s_voice_hold // our own suspend for SCO
-#endif
+                && s_hold_mask == 0 // else it is our own suspend
             ) {
                 s_ctx.link_lost_events++;
             }
@@ -4634,6 +4636,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             pl_a2dp_tx_flush();
             s_ctx.silent_ticks = 0;
             s_ctx.pause_requested = false;
+            s_start_pending = false;
             // Bead pico-link-pbv round 2 (C2-6): count the discard.
             s_ctx.flush_frames += pl_pcm_reset();
             s_ctx.state = s_ctx.auto_resume ? PL_A2DP_MEDIA_PRIMING : PL_A2DP_MEDIA_IDLE;
@@ -4666,6 +4669,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
                 s_ctx.link_lost_events++;
             }
             s_ctx.state = PL_A2DP_MEDIA_IDLE;
+            s_start_pending = false;
             s_ctx.codec = NULL;
             if (s_ctx.timer_armed) {
                 btstack_run_loop_remove_timer(&s_ctx.media_timer);
@@ -4742,6 +4746,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.session_established = false;
             s_ctx.codec = NULL;
             s_ctx.state = PL_A2DP_MEDIA_IDLE;
+            s_start_pending = false;
             // Bead pico-link-85v (D6): this handler flushed NOTHING before
             // this bead -- not even the PCM ring. Flush both here, same as
             // ESTABLISHED/RELEASED.
@@ -4771,6 +4776,11 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
         }
 
         case A2DP_SUBEVENT_COMMAND_REJECTED:
+            if (a2dp_subevent_command_rejected_get_a2dp_cid(packet) == s_ctx.a2dp_cid &&
+                a2dp_subevent_command_rejected_get_signal_identifier(packet) == AVDTP_SI_START) {
+                s_start_pending = false;
+                break;
+            }
             if (a2dp_subevent_command_rejected_get_a2dp_cid(packet) != s_ctx.a2dp_cid ||
                 a2dp_subevent_command_rejected_get_signal_identifier(packet) != AVDTP_SI_SUSPEND) {
                 break;
@@ -4780,10 +4790,8 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             s_ctx.pause_requested = false;
             s_ctx.auto_resume = false;
             s_auto_pause_rejected = true;
-#if PL_BOARD_HAS_VOICE
-            // A voice start then ends on its hold timeout (PL_VOICE_ERR_A2DP).
-            s_voice_suspend_rejected = s_voice_hold;
-#endif
+            // A voice start or a scan then ends on its hold timeout.
+            s_hold_suspend_rejected = s_hold_mask != 0;
             break;
 
         case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
@@ -4985,28 +4993,31 @@ bool pl_a2dp_is_connected_ldac(const uint8_t addr[6]) {
 // Bead pico-link-7jol.5. See a2dp.h's doc comment on pl_a2dp_poll_ldac_
 // bitrate for the push-only-on-change discipline this mirrors from
 // pl_a2dp_poll_levels.
-#if PL_BOARD_HAS_VOICE
-bool pl_a2dp_voice_hold(bool hold) {
-    if (hold && !s_voice_hold) {
-        s_voice_hold_resume = s_ctx.state != PL_A2DP_MEDIA_IDLE;
+bool pl_a2dp_media_hold(uint8_t holder, bool hold) {
+    uint8_t mask = hold ? (uint8_t)(s_hold_mask | holder) : (uint8_t)(s_hold_mask & ~holder);
+    if (mask != 0 && s_hold_mask == 0) {
+        s_hold_resume = s_ctx.state != PL_A2DP_MEDIA_IDLE;
     }
-    if (s_voice_hold && !hold) {
+    if (mask == 0 && s_hold_mask != 0) {
         // The timer is only armed while the stream is still established.
-        if (s_voice_hold_resume && s_ctx.state == PL_A2DP_MEDIA_IDLE && s_ctx.timer_armed) {
+        if (s_hold_resume && s_ctx.state == PL_A2DP_MEDIA_IDLE && s_ctx.timer_armed) {
             s_ctx.state = PL_A2DP_MEDIA_PRIMING;
         }
         if (s_ctx.state == PL_A2DP_MEDIA_PRIMING) {
             s_ctx.flush_frames += pl_pcm_reset(); // drop what piled up while held
         }
     }
-    s_voice_hold = hold;
-    if (!hold) {
-        s_voice_suspend_rejected = false;
+    s_hold_mask = mask;
+    if (mask == 0) {
+        s_hold_suspend_rejected = false;
     }
-    if (!hold || s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+    if (!hold) {
         return true;
     }
-    if (!s_ctx.pause_requested && !s_voice_suspend_rejected) {
+    if (s_ctx.state != PL_A2DP_MEDIA_STREAMING) {
+        return !(s_ctx.state == PL_A2DP_MEDIA_PRIMING && s_start_pending);
+    }
+    if (!s_ctx.pause_requested && !s_hold_suspend_rejected) {
         uint8_t status = a2dp_source_pause_stream(s_ctx.a2dp_cid, s_ctx.local_seid);
         if (status == ERROR_CODE_SUCCESS) {
             s_ctx.pause_requested = true;
@@ -5015,7 +5026,6 @@ bool pl_a2dp_voice_hold(bool hold) {
     }
     return false;
 }
-#endif
 
 void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui) {
     static uint32_t s_last_pushed_kbps;
@@ -5241,6 +5251,7 @@ void pl_a2dp_wedge_poll(uint64_t now_us) {
     bool acl_can_send;
     pl_bt_wedge_input_t in = {
         .streaming = s_ctx.state == PL_A2DP_MEDIA_STREAMING,
+        .inquiring = pl_bt_inquiry_active(),
         .tx_queued = pl_a2dp_tx_count(),
         .acl_present = pl_bt_acl_probe(&buf_reserved, &acl_can_send),
         .grants = s_ctx.grants,
@@ -5665,6 +5676,10 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
         "bt: collision_ignored=%lu orphan_acl=%lu orphan_cleared=%lu local_acl_exists=%lu\r\n",
         (unsigned long)pl_hci_collision_ignored, (unsigned long)pl_bt_orphan_acl_count(),
         (unsigned long)pl_bt_orphan_cleared_count(), (unsigned long)pl_bt_local_acl_exists_count()
+    );
+    pl_log(
+        "bt: scan_gave_up=%lu scan_interrupted=%lu\r\n",
+        (unsigned long)pl_bt_scan_gave_up(), (unsigned long)pl_bt_scan_interrupted()
     );
 }
 

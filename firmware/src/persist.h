@@ -76,12 +76,8 @@
 // audio has started toward the headphones. A short delay before first
 // sound (this write's ~9ms worst case) is invisible; a lost pairing costs
 // a physical headphone factory reset (pico-link-7ur), which is why this
-// bead was promoted to P1. THE ONE CARVE-OUT: if pl_usb_audio_streaming()
-// is already true at that moment (the USB host was already sending
-// isochronous audio when pairing completed), ISO-OUT is live and a missed
-// re-arm is PERMANENT (audio_device.c:759-762) -- that case falls back to
-// the conservative RAM-staged path instead of writing immediately,
-// tracked as pico-link-lmf (not fixed here, deliberately not made worse).
+// bead was promoted to P1. This holds while the USB host is streaming too
+// (pico-link-g40i.13).
 // The 2s settle / 10s PL_PERSIST_MIN_INTERVAL_US rate limits still apply
 // to LATER, low-value updates (volume, codec, MRU bumps) via
 // pl_persist_service() -- they no longer gate the pairing-time record.
@@ -165,24 +161,14 @@ void pl_persist_boot_device_at(uint8_t index, uint8_t out_addr[6], uint8_t out_n
 // command; C only stages, gates and flushes, per design point 7). Does not
 // write flash itself -- see this header's module doc.
 //
-// `name`/`name_len` added by bead pico-link-4vb.7 (T3) so the
-// pico-link-lmf carve-out in `pl_persist_save_device_now()` below doesn't
-// lose the in-flight connect target's name when it falls back to this
-// staged path -- `name_len == 0` means "no name to contribute, leave
-// whatever is already on record" (same RMW convention as
-// `pl_persist_do_write`). bt.c's own PL_COMMAND_TAG_PERSIST_DEVICE handler
-// (the MRU-bump-only caller, design section 7 hazard 3) passes NULL/0.
+// `name_len == 0` means "no name to contribute": a name already staged or on
+// record for this address is kept. bt.c's PL_COMMAND_TAG_PERSIST_DEVICE
+// handler (the MRU bump, the only caller) passes NULL/0.
 //
 // # Calling contract
 //
-// TWO valid callers, in two different contexts: bt.c's
-// PL_COMMAND_TAG_PERSIST_DEVICE handler (thread context, the superloop) and
-// pl_persist_save_device_now()'s pico-link-lmf carve-out (IRQ/async_context,
-// when USB audio is already streaming at pairing time -- see that
-// function's doc comment). The function body is wrapped in
-// save_and_disable_interrupts()/restore_interrupts() specifically so both
-// contexts can call it safely; do not add a third caller without checking
-// that guard still suffices.
+// The body is wrapped in save_and_disable_interrupts()/restore_interrupts(),
+// so thread and async_context callers are both safe.
 void pl_persist_request_save_device(const uint8_t addr[6], const uint8_t *name, uint8_t name_len);
 
 // Called once per superloop iteration, thread context, unconditionally
@@ -427,12 +413,8 @@ void pl_persist_execute_pending_button_map_write(void);
 
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
-// (ORDERING) for the full rationale and the one carve-out
-// (pl_usb_audio_streaming() already true, tracked pico-link-lmf). Stages
-// via pl_persist_request_save_device() and falls back to the normal
-// deferred/gated path instead of writing when that carve-out applies;
-// otherwise writes immediately and clears any pending/urgent/enqueued
-// state for the record just written.
+// (ORDERING) for the full rationale. Writes immediately, streaming or not,
+// and clears any staged save.
 //
 // # Calling contract
 //
@@ -443,10 +425,7 @@ void pl_persist_execute_pending_button_map_write(void);
 // code-review finding 1 closed.
 //
 // Returns PL_PERSIST_WRITE_STORE_FULL if every slot is occupied by an
-// address other than `addr` (a2dp.c does not yet inspect this); returns
-// PL_PERSIST_WRITE_OK both when the write actually happened and when it was
-// deferred to the staged/pending path instead (the pico-link-lmf carve-out
-// below).
+// address other than `addr` (a2dp.c does not yet inspect this).
 //
 // Bead pico-link-4vb.7 (T3): reads the device's name from bt.c's in-flight
 // connect-target cache (`pl_bt_get_connect_target_name`, bt.h) before

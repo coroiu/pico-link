@@ -21,7 +21,7 @@ use super::events::{ConnectFailureReason, ConnectStep};
 /// one field.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum WizardPhase {
-    /// Phase 1: scanning (10.24s, C-timed) and/or showing whatever's
+    /// Phase 1: scanning (29.4s, C-timed) and/or showing whatever's
     /// accumulated in `BtModel::discovered` so far
     /// -- this phase covers both "still actively scanning" and "scan
     /// finished, results on screen, user is choosing one", since nothing

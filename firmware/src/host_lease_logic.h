@@ -5,7 +5,7 @@
 // stalls the page's requests (bead pico-link-t2js), so silence then proves
 // nothing: the lease is suspended for the inquiry and counts again from its end.
 // A page that is really gone still loses the lease: the inquiry ends by itself
-// (about 10 s) and the normal 2 s follow.
+// (about 30 s) and the normal 2 s follow.
 #ifndef PL_HOST_LEASE_LOGIC_H
 #define PL_HOST_LEASE_LOGIC_H
 
@@ -14,7 +14,7 @@
 
 #define PL_HOST_LEASE_US (2ull * 1000ull * 1000ull)
 // Longest suspension for one inquiry, in case its completion never arrives.
-#define PL_HOST_LEASE_INQUIRY_MAX_US (15ull * 1000ull * 1000ull)
+#define PL_HOST_LEASE_INQUIRY_MAX_US (40ull * 1000ull * 1000ull)
 
 typedef struct {
     uint64_t inquiry_start_us; // 0 = no inquiry running

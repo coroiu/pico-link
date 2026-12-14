@@ -122,4 +122,4 @@ export const DEMO_SCAN = [
   { addr: "02:00:00:00:01:02", bars: 3, alreadyPaired: true, name: "Office Speaker" },
   { addr: "02:00:00:00:01:03", bars: 1, alreadyPaired: false, name: "Kitchen Radio" },
 ];
-export const DEMO_RADIO_SCRIPT = { foundEveryMs: 900, scanMs: 10_000, stepMs: 1200, fail: { "02:00:00:00:01:03": 2 as const } };
+export const DEMO_RADIO_SCRIPT = { foundEveryMs: 900, scanMs: 30_000, stepMs: 1200, fail: { "02:00:00:00:01:03": 2 as const } };

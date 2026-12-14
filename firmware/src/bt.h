@@ -420,8 +420,17 @@ uint32_t pl_bt_rejected_inbound_count(void);
 // ACL counters, same report.
 extern volatile uint32_t pl_hci_collision_ignored;
 uint32_t pl_bt_orphan_acl_count(void);
+
+// Bead pico-link-g40i.13: scans abandoned because media would not suspend, and
+// inquiries cut short because a stream started under them. Both are on the
+// periodic "bt:" line.
+uint32_t pl_bt_scan_gave_up(void);
+uint32_t pl_bt_scan_interrupted(void);
 uint32_t pl_bt_orphan_cleared_count(void);
 uint32_t pl_bt_local_acl_exists_count(void);
+
+// a2dp.c calls this at STREAM_STARTED. Run-loop context.
+void pl_bt_on_stream_started(void);
 
 // True while a GAP inquiry runs (bead pico-link-t2js: the host lease is
 // suspended then). Any context.

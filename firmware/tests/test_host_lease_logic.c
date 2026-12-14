@@ -19,25 +19,25 @@ int main(void) {
     assert(pl_host_lease_lapsed(&l, 10 * S, 12 * S + 1));
 
     // A full inquiry with no SETUP at all does not end it.
-    for (uint64_t t = 20 * S; t <= 30 * S + S / 4; t += S / 10) {
+    for (uint64_t t = 20 * S; t <= 50 * S; t += S / 10) {
         pl_host_lease_track(&l, true, t);
         assert(!pl_host_lease_lapsed(&l, 20 * S, t));
     }
     // A page that is gone loses it 2 s after the inquiry ends.
-    pl_host_lease_track(&l, false, 31 * S);
-    assert(!pl_host_lease_lapsed(&l, 20 * S, 31 * S));
-    assert(pl_host_lease_lapsed(&l, 20 * S, 33 * S));
+    pl_host_lease_track(&l, false, 51 * S);
+    assert(!pl_host_lease_lapsed(&l, 20 * S, 51 * S));
+    assert(pl_host_lease_lapsed(&l, 20 * S, 53 * S));
 
     // An inquiry that never completes stops holding after the cap.
     l = (pl_host_lease_t){0, 0};
     uint64_t t = 100 * S;
-    for (; t < 130 * S; t += S / 10) {
+    for (; t < 160 * S; t += S / 10) {
         pl_host_lease_track(&l, true, t);
         if (pl_host_lease_lapsed(&l, 100 * S, t)) {
             break;
         }
     }
-    assert(t > 116 * S && t < 118 * S);
+    assert(t > 141 * S && t < 143 * S);
 
     puts("host_lease_logic: ok");
     return 0;

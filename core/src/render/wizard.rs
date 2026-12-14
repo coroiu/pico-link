@@ -481,7 +481,7 @@ impl Widget for PairingWizardView {
         let phase = self.phase.borrow().clone();
         match (intent, phase) {
             // Design section 9: "B cancels the scan" -- without this, B
-            // during the 10.24s inquiry does nothing (the scan runs to
+            // during the 29.4s inquiry does nothing (the scan runs to
             // completion regardless of the pop), which is exactly the
             // dead-button trust cost E1/pico-link-znb.2 exists to avoid.
             // `Navigator::dispatch`'s `NavIntent::Back` arm forwards here

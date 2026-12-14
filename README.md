@@ -146,7 +146,7 @@ an LCD fitted is not a supported combination. Firmware file:
 3. Put the headphones in pairing mode, search, and pair them. They reconnect on
    their own after that, with no page open.
 
-Searching again while audio is playing pauses the sound for about 10 seconds;
+Searching again while audio is playing pauses the sound for up to 30 seconds;
 the page asks first.
 
 The onboard LED is the only status on the board:
