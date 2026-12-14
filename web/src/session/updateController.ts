@@ -61,8 +61,11 @@ export type UpdateState =
   | { kind: "needChip"; keep: BoardId; canSwitch: boolean; chose: boolean }
   /** `board` is set once the board has been identified or chosen. */
   | { kind: "updating"; progress: UpdateProgress; board?: BoardId }
-  /** `switched`: the Pico 2 W build replaced another one or the reverse, so pairings do not carry over. */
-  | { kind: "done"; board: BoardId; switched?: true }
+  /**
+   * `switched`: the Pico 2 W build replaced another one or the reverse, so pairings do not carry over.
+   * `file`: installed from a chosen .uf2, so this state is the result the user reads. `returned`: the board is back.
+   */
+  | { kind: "done"; board: BoardId; switched?: true; file?: true; returned?: true }
   /** `held`: the image is kept so Resume can finish while the board sits in BOOTSEL. */
   | {
       kind: "failed";
@@ -82,6 +85,7 @@ export type UpdateState =
  */
 export function expectsDisconnect(s: UpdateState): boolean {
   if (s.kind === "idle") return s.rebooting === true;
+  if (s.kind === "done") return !s.returned;
   return s.kind !== "ready";
 }
 
@@ -155,7 +159,8 @@ export class UpdateController {
     if (s.kind === "needContinue" || s.kind === "needConfirm" || s.kind === "needChip" || s.kind === "failed") this.reset();
     else if (s.kind === "done") {
       this.hold(null);
-      this.state.set({ kind: "idle", notice: UPDATE_COPY.updated });
+      // A file install has no package result, so its own stays until dismissed.
+      this.state.set(s.file ? { ...s, returned: true } : { kind: "idle", notice: UPDATE_COPY.updated });
     } else if (s.kind === "idle" && s.rebooting) this.state.set({ kind: "idle", notice: s.notice });
   }
 
@@ -351,7 +356,7 @@ export class UpdateController {
       const written = this.target as BoardId;
       // The two builds keep pairings at different flash addresses (see `PERSIST_STORE_4MB_START`).
       const switched = this.replaced !== null && this.replaced !== written && (this.replaced === "pico2_w" || written === "pico2_w");
-      this.state.set({ kind: "done", board: written, ...(switched ? { switched } : {}) });
+      this.state.set({ kind: "done", board: written, ...(switched ? { switched } : {}), ...(held.source === "file" ? { file: true as const } : {}) });
       this.hold(null);
     } catch (e) {
       if (e instanceof UpdateError && e.kind === "confirm") {

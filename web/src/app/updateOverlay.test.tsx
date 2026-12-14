@@ -41,6 +41,15 @@ describe("unplugged overlay vs the updater", () => {
     expect(restarted.state.getSnapshot()).toEqual({ kind: "idle", notice: "restarted" });
   });
 
+  it("keeps a file install's result once the board returns, without suppressing the overlay", () => {
+    const done = controller({ kind: "done", board: "pico2_w", switched: true, file: true });
+    done.boardReturned();
+    done.boardReturned();
+    const s = done.state.getSnapshot();
+    expect(s).toEqual({ kind: "done", board: "pico2_w", switched: true, file: true, returned: true });
+    expect(expectsDisconnect(s)).toBe(false);
+  });
+
   it("drops stale prompts when the board returns, but not a running update", () => {
     const waiting = controller({ kind: "needContinue" });
     waiting.boardReturned();

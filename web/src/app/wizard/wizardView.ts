@@ -90,7 +90,7 @@ export function waitKey(i: Pre): GapId | null {
     if (pkg.controller === "updated" || pkg.controller === "current") return espStuck(i) ? null : "G6";
     return "G8";
   }
-  if (i.intent.file && pkg.kind === "idle" && !cancelled(i.rp) && (i.rp.kind === "done" || (i.rp.kind === "idle" && i.rp.rebooting === true))) return "G8";
+  if (i.intent.file && pkg.kind === "idle" && !cancelled(i.rp) && ((i.rp.kind === "done" && !i.rp.returned) || (i.rp.kind === "idle" && i.rp.rebooting === true))) return "G8";
   return null;
 }
 
@@ -568,7 +568,7 @@ function fileView(i: WizardInput): WizardView {
   const ids = rowIds(i, "file");
   const title = C.TITLE.file;
   const s = i.rp;
-  if (s.kind === "done" && i.ctx.connected) {
+  if (s.kind === "done" && (i.ctx.connected || s.returned)) {
     return build(i, {
       screen: { kind: "result", result: "file", title: C.TITLE.result.file, lines: [C.RESULT.file, s.switched ? C.PAIR_AGAIN : C.KEPT], tone: "ok" },
       rows: rowsOf(ids, { firmware: ["done", "Installed"], online: ["done", "Connected"] }), actions: [act("done", "primary")],

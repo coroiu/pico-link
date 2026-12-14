@@ -248,6 +248,29 @@ describe("a .uf2 file install inside the wizard", () => {
     expect(wizard()).toHaveTextContent("Installing firmware");
   });
 
+  // The fake scenarios skip the page's `boardReturned` effect, so it is called here as the real page does on session-ready.
+  it("the result stays when the board reconnects, until Done", async () => {
+    const { f, fc } = await withFake("idle");
+    at("wizard=1");
+    render(<CompanionApp fakeControllers={fc} />);
+    await waitScreen("plan");
+    const file = new File([patternUf2(8192, false, "pico_link_hw") as BlobPart], "mine.uf2");
+    fireEvent.change(screen.getByTestId("wizard-file"), { target: { files: [file] } });
+    await waitScreen("fileReady");
+    click("fileStart");
+    await waitScreen("result");
+    await act(async () => {
+      f.rp.boardReturned();
+      f.esp.boardReturned();
+      await f.pkg.boardReturned(f.ctx);
+    });
+    await waitScreen("result");
+    expect(screen.getByTestId("wizard-result-lines")).toHaveTextContent("Pairings, sound profiles and settings were kept.");
+    click("done");
+    await waitFor(() => expect(screen.queryByTestId("update-wizard")).not.toBeInTheDocument());
+    expect(f.rp.state.getSnapshot()).toEqual({ kind: "idle" });
+  });
+
   it("a file that is not a UF2 is refused with the reason and another can be chosen", async () => {
     at("pkg=idle&nosession=1&wizard=1");
     render(<CompanionApp />);

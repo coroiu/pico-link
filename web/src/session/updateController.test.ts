@@ -333,7 +333,7 @@ describe("UpdateController, chip package", () => {
     const { c, fake } = await on(installed, gpios);
     c.loadFile("x.uf2", patternUf2(4096, false, file));
     await c.start();
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: file === "pico2_w" ? "pico2_w" : "pimoroni_plus2w", switched: true });
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", file: true, board: file === "pico2_w" ? "pico2_w" : "pimoroni_plus2w", switched: true });
     expect(written(fake)).toBe(4096);
   });
 
@@ -344,7 +344,7 @@ describe("UpdateController, chip package", () => {
     expect(c.state.getSnapshot()).toEqual({ ...PICO2_ON_PIM, canSwitch: false, chose: true });
     expect(touched(fake)).toBe(false);
     await c.chooseChip("pimoroni_plus2w");
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pimoroni_plus2w", ...(installed === "pico2_w" ? { switched: true } : {}) });
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", file: true, board: "pimoroni_plus2w", ...(installed === "pico2_w" ? { switched: true } : {}) });
   });
 
   it("a blank board: the pick is checked against the chip too", async () => {
@@ -426,7 +426,7 @@ describe("UpdateController, chip package", () => {
     c.loadFile("x.uf2", patternUf2(4096));
     await c.start();
     await c.confirmAndInstall("pico2_w");
-    expect(c.state.getSnapshot()).toEqual({ kind: "done", board: "pico2_w", switched: true });
+    expect(c.state.getSnapshot()).toEqual({ kind: "done", file: true, board: "pico2_w", switched: true });
   });
 
   it("an interrupted switch resumes with the same pick, without asking again", async () => {
