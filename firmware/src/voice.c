@@ -583,7 +583,13 @@ void pl_voice_hfp_speaker_gain(uint8_t gain) {
     if (s_phase != PH_ON || time_us_64() - s_on_us < GAIN_IGNORE_US) return;
     // Only a real change: the coarse echo of our own level must not move it.
     if (gain == pl_voice_level_to_gain(pl_volume_level())) return;
-    pl_volume_notify_sink(pl_voice_gain_to_level(gain));
+    // Unless the headset holds the media volume, this level also sets the
+    // dongle's media gain, which a call volume button must not raise.
+    if (pl_a2dp_sink_holds_volume()) {
+        pl_volume_notify_sink(pl_voice_gain_to_level(gain));
+    } else {
+        pl_volume_notify_sink_lower_only(pl_voice_gain_to_level(gain));
+    }
 }
 
 void pl_voice_set_link(bool connected) {

@@ -74,7 +74,7 @@ static inline void pl_avrcp_vol_sent(pl_avrcp_vol_t *s, bool accepted, uint64_t 
 #define PL_AVRCP_CTYPE_REJECTED 0x0Au
 
 typedef enum {
-    PL_AVRCP_VOL_RSP_OTHER = 0, // interim or unexpected: still unanswered
+    PL_AVRCP_VOL_RSP_OTHER = 0, // no verdict: interim, or nothing in flight
     PL_AVRCP_VOL_RSP_ACCEPTED,
     PL_AVRCP_VOL_RSP_REFUSED,
 } pl_avrcp_vol_response_t;
@@ -87,6 +87,11 @@ static inline pl_avrcp_vol_response_t pl_avrcp_vol_response(pl_avrcp_vol_t *s, u
         verdict = PL_AVRCP_VOL_RSP_REFUSED; // the sink answered: re-sending will not help
     } else {
         return PL_AVRCP_VOL_RSP_OTHER;
+    }
+    // Only an answer to the SET in flight is a verdict: otherwise s->level may
+    // be a value the sink has never seen.
+    if (s->state != PL_AVRCP_VOL_IN_FLIGHT) {
+        verdict = PL_AVRCP_VOL_RSP_OTHER;
     }
     // A late response must not discard a newer value that was never sent.
     if (s->state == PL_AVRCP_VOL_IN_FLIGHT || s->retries > 0) {

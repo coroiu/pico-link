@@ -1309,6 +1309,7 @@ static bd_addr_t s_avrcp_addr; // peer of s_avrcp_cid
 // Software volume (swvol_logic.h). s_swvol is 0xFF context only; the mode
 // byte and the target are what core1 and the thread read.
 static pl_swvol_t s_swvol;
+static pl_swvol_report_t s_sink_report; // survives session resets
 static volatile uint8_t s_swvol_mode_pub;       // pl_swvol_mode_t
 static volatile uint32_t s_swvol_target_q16;    // thread writes, core1 reads
 static volatile uint8_t s_swvol_set_req;        // level + 1 for the thread, 0 = none
@@ -1340,7 +1341,12 @@ void pl_a2dp_swvol_service(uint64_t now_us) {
     uint8_t set_req = s_swvol_set_req;
     if (set_req != 0) {
         s_swvol_set_req = 0;
-        pl_volume_device_set((uint8_t)(set_req - 1u), now_us);
+        pl_volume_device_lower_to((uint8_t)(set_req - 1u), now_us);
+    }
+    // In SW mode the level is ours, so the gain, the VOL number and the volume
+    // steps must start from one value.
+    if (s_swvol_mode_pub == PL_SWVOL_SW && !pl_volume_is_set()) {
+        pl_volume_device_lower_to(PL_SWVOL_DEFAULT_LEVEL, now_us);
     }
     uint32_t irq_state = save_and_disable_interrupts();
     int32_t steps = s_swvol_button_steps;
@@ -1351,6 +1357,10 @@ void pl_a2dp_swvol_service(uint64_t now_us) {
     }
     bool muted = pl_volume_muted() || pl_usb_audio_fu_mute(0) != 0;
     s_swvol_target_q16 = pl_swvol_target_q16(pl_volume_level(), pl_volume_is_set(), muted);
+}
+
+bool pl_a2dp_sink_holds_volume(void) {
+    return s_swvol_mode_pub == PL_SWVOL_ABS;
 }
 
 const char *pl_a2dp_swvol_mode_name(uint32_t *target_q16) {
@@ -1402,6 +1412,7 @@ static void pl_a2dp_avrcp_packet_handler(uint8_t packet_type, uint16_t channel, 
             }
             s_avrcp_cid = avrcp_subevent_connection_established_get_avrcp_cid(packet);
             avrcp_subevent_connection_established_get_bd_addr(packet, s_avrcp_addr);
+            pl_swvol_report_forget(&s_sink_report);
             pl_log("avrcp: connection established, cid=%u\r\n", s_avrcp_cid);
             // T4 (pico-link-4v2.4), design sec 9: register for
             // AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED as soon as the
@@ -1419,6 +1430,7 @@ static void pl_a2dp_avrcp_packet_handler(uint8_t packet_type, uint16_t channel, 
             }
             pl_log("avrcp: connection released, cid=%u\r\n", s_avrcp_cid);
             s_avrcp_cid = 0;
+            pl_swvol_report_forget(&s_sink_report);
             pl_avrcp_vol_reset(&s_avrcp_vol);
             s_avrcp_volume_notify_support = PL_AVRCP_VOLUME_NOTIFY_UNKNOWN;
             break;
@@ -1566,7 +1578,13 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             pl_log("avrcp: SET_ABSOLUTE_VOLUME response cid=%u ctype=0x%02x applied=%u\r\n", cid, ctype, applied);
             uint8_t sent = s_avrcp_vol.level;
             pl_avrcp_vol_response_t verdict = pl_avrcp_vol_response(&s_avrcp_vol, ctype);
-            if (cid != s_avrcp_cid || !s_swvol.avrcp_up) {
+            if (cid != s_avrcp_cid) {
+                break;
+            }
+            if (verdict == PL_AVRCP_VOL_RSP_ACCEPTED) {
+                pl_swvol_report_note(&s_sink_report, s_avrcp_addr, sent);
+            }
+            if (!s_swvol.avrcp_up) {
                 break;
             }
             pl_swvol_action_t todo = pl_swvol_response(
@@ -1621,7 +1639,11 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
             if (!pl_voice_active())
 #endif
             {
-                if (pl_swvol_sink_report(&s_swvol, volume)) {
+                pl_swvol_report_note(&s_sink_report, s_avrcp_addr, volume);
+                // Another device's report says nothing about the one streaming.
+                bool other_device = s_ctx.a2dp_cid != 0 && s_ctx.session_established &&
+                                    memcmp(s_avrcp_addr, s_ctx.connect_addr, 6) != 0;
+                if (!other_device && pl_swvol_sink_report(&s_swvol, volume)) {
                     pl_avrcp_vol_sink_changed(&s_avrcp_vol);
                     pl_volume_notify_sink(volume);
                 }
@@ -1657,7 +1679,11 @@ static void pl_a2dp_avrcp_controller_packet_handler(uint8_t packet_type, uint16_
 static void pl_a2dp_swvol_tick(uint64_t now_us) {
     bool a2dp_up = s_ctx.a2dp_cid != 0 && s_ctx.session_established;
     bool avrcp = a2dp_up && s_avrcp_cid != 0 && memcmp(s_avrcp_addr, s_ctx.connect_addr, 6) == 0;
+    bool was_up = s_swvol.avrcp_up;
     pl_swvol_tick(&s_swvol, a2dp_up, avrcp, now_us);
+    if (!was_up && s_swvol.avrcp_up) {
+        pl_swvol_recall(&s_swvol, &s_sink_report, s_ctx.connect_addr);
+    }
 #ifdef PL_DEBUG_REMOTE
     uint8_t force = s_swvol_force_req;
     s_swvol_force_req = 0;
@@ -1667,6 +1693,7 @@ static void pl_a2dp_swvol_tick(uint64_t now_us) {
         // Back through UNKNOWN: the sink may hold a stale level by now.
         s_swvol.mode = PL_SWVOL_UNKNOWN;
         s_swvol.next_probe_us = 0;
+        pl_swvol_recall(&s_swvol, &s_sink_report, s_ctx.connect_addr);
     }
 #endif
     pl_a2dp_swvol_publish();
@@ -1704,7 +1731,7 @@ void pl_a2dp_avrcp_volume_service(uint64_t now_us) {
         new_level = probe.level;
     }
     if (has_new) {
-        pl_swvol_sending(&s_swvol, new_level);
+        pl_swvol_sending(&s_swvol, &s_sink_report, new_level);
     }
     pl_avrcp_vol_action_t action = pl_avrcp_vol_next(&s_avrcp_vol, has_new, new_level, now_us);
     if (action == PL_AVRCP_VOL_GIVE_UP) {

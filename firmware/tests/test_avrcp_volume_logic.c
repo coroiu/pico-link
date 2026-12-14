@@ -77,7 +77,7 @@ int main(void) {
     // A late response does not discard a newer, never-sent value.
     pl_avrcp_vol_reset(&s);
     send(&s, 70, false, 0);
-    CHECK(pl_avrcp_vol_response(&s, PL_AVRCP_CTYPE_ACCEPTED) == PL_AVRCP_VOL_RSP_ACCEPTED);
+    CHECK(pl_avrcp_vol_response(&s, PL_AVRCP_CTYPE_ACCEPTED) == PL_AVRCP_VOL_RSP_OTHER);
     CHECK(pl_avrcp_vol_next(&s, false, 0, T) == PL_AVRCP_VOL_SEND);
 
     // REJECTED and NOT_IMPLEMENTED are answers: refused, nothing re-sent.
@@ -95,6 +95,13 @@ int main(void) {
     CHECK(pl_avrcp_vol_response(&s, 0x0F) == PL_AVRCP_VOL_RSP_OTHER);
     CHECK(pl_avrcp_vol_busy(&s, 1));
     CHECK(drain(&s, 0, true, &give_ups) == PL_AVRCP_VOLUME_MAX_RETRIES && give_ups == 1);
+
+    // Nothing in flight (never sent, or already answered): no verdict.
+    pl_avrcp_vol_reset(&s);
+    CHECK(pl_avrcp_vol_response(&s, PL_AVRCP_CTYPE_ACCEPTED) == PL_AVRCP_VOL_RSP_OTHER);
+    send(&s, 40, true, 0);
+    CHECK(pl_avrcp_vol_response(&s, PL_AVRCP_CTYPE_REJECTED) == PL_AVRCP_VOL_RSP_REFUSED);
+    CHECK(pl_avrcp_vol_response(&s, PL_AVRCP_CTYPE_ACCEPTED) == PL_AVRCP_VOL_RSP_OTHER);
 
     printf("PASS: %d checks\n", g_checks);
     return 0;

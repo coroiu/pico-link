@@ -167,7 +167,8 @@ static void test_modes(void) {
     // A newer SET supersedes the report.
     s = connected(0);
     (void)pl_swvol_sink_report(&s, 110);
-    pl_swvol_sending(&s, 30);
+    pl_swvol_report_t r = {0};
+    pl_swvol_sending(&s, &r, 30);
     CHECK(!s.held_valid);
 
     // Refused (REJECTED / NOT_IMPLEMENTED), unanswered, no AVRCP, released: SW.
@@ -228,17 +229,36 @@ static struct {
     int set_req;
     bool a2dp_up;
     uint64_t now;
+    pl_swvol_report_t report;
     sink_t sink;
     bool report_queued;  // a sink report volume.c has not drained
     int published_level; // effective level behind `target`, -1: muted
     bool fu_mute;
-    int user_level; // highest the user (or an abs sink's own buttons) asked
+    int user_level;               // the latest request volume.c has drained
+    int pending_host, pending_sink; // requests not drained yet, -1: none
 } w;
 
 static double gain_of(int level) { return level < 0 ? 0.0 : PL_SWVOL_Q16[level] / 65536.0; }
 
+static const uint8_t PEER[6] = {1, 2, 3, 4, 5, 6};
+
+static void world_init(void) {
+    memset(&w, 0, sizeof(w));
+    pl_volume_init();
+    w.now = 10 * SEC;
+    w.user_level = PL_SWVOL_DEFAULT_LEVEL;
+    w.pending_host = w.pending_sink = -1;
+}
+
+static void host_set(int level) {
+    pl_volume_notify_host_raw((int16_t)(level * 100 - 12700));
+    w.pending_host = level;
+}
+
 static void heartbeat(void) {
+    bool was_up = w.sw.avrcp_up;
     pl_swvol_tick(&w.sw, w.a2dp_up, w.a2dp_up && w.sink.avrcp, w.now);
+    if (!was_up && w.sw.avrcp_up) pl_swvol_recall(&w.sw, &w.report, PEER);
     if (w.sw.mode == PL_SWVOL_SW) {
         (void)pl_volume_take_avrcp_desired(NULL);
         pl_avrcp_vol_reset(&w.av);
@@ -257,7 +277,7 @@ static void heartbeat(void) {
         has_new = true;
         level = p.level;
     }
-    if (has_new) pl_swvol_sending(&w.sw, level);
+    if (has_new) pl_swvol_sending(&w.sw, &w.report, level);
     pl_avrcp_vol_action_t a = pl_avrcp_vol_next(&w.av, has_new, level, w.now);
     if (a == PL_AVRCP_VOL_GIVE_UP) pl_swvol_gave_up(&w.sw);
     if (a != PL_AVRCP_VOL_SEND) return;
@@ -273,10 +293,21 @@ static void heartbeat(void) {
 static void superloop(void) {
     pl_volume_service(w.now);
     w.report_queued = false;
+    // The latest request wins; volume.c drains the host first, then the sink.
+    if (w.pending_host >= 0) w.user_level = w.pending_host;
+    if (w.pending_sink >= 0) w.user_level = w.pending_sink;
+    w.pending_host = w.pending_sink = -1;
     pl_volume_set_sink_holds_volume(w.sw.mode == PL_SWVOL_ABS);
     if (w.set_req) {
-        pl_volume_device_set((uint8_t)(w.set_req - 1), w.now);
+        pl_volume_device_lower_to((uint8_t)(w.set_req - 1), w.now);
         w.set_req = 0;
+    }
+    if (w.sw.mode == PL_SWVOL_SW && !pl_volume_is_set()) {
+        pl_volume_device_lower_to(PL_SWVOL_DEFAULT_LEVEL, w.now);
+    }
+    // Nothing the dongle does on its own goes above the latest request.
+    if (w.sw.mode != PL_SWVOL_ABS) {
+        CHECK(pl_swvol_effective_level(pl_volume_level(), pl_volume_is_set()) <= w.user_level);
     }
     bool muted = pl_volume_muted() || w.fu_mute;
     w.target = pl_swvol_target_q16(pl_volume_level(), pl_volume_is_set(), muted);
@@ -284,9 +315,11 @@ static void superloop(void) {
 }
 
 static void sink_reports(uint8_t level) {
+    pl_swvol_report_note(&w.report, PEER, level);
     if (pl_swvol_sink_report(&w.sw, level)) {
         pl_avrcp_vol_sink_changed(&w.av);
         pl_volume_notify_sink(level);
+        w.pending_sink = level;
         w.report_queued = true;
     }
 }
@@ -302,6 +335,7 @@ static void respond(bool lost) {
     if (lost) return;
     uint8_t sent = w.av.level;
     pl_avrcp_vol_response_t v = pl_avrcp_vol_response(&w.av, ctype);
+    if (v == PL_AVRCP_VOL_RSP_ACCEPTED) pl_swvol_report_note(&w.report, PEER, sent);
     if (!w.sw.avrcp_up) return;
     bool was_abs = w.sw.mode == PL_SWVOL_ABS;
     pl_swvol_action_t todo = pl_swvol_response(
@@ -314,8 +348,8 @@ static void respond(bool lost) {
         CHECK(w.sink.level <= pl_swvol_effective_level(pl_volume_level(), pl_volume_is_set()));
     }
     if (todo == PL_SWVOL_ADOPT_HELD) {
-        if (w.sw.held > w.user_level) w.user_level = w.sw.held; // headphones win at connect, as before
-        pl_volume_notify_sink(w.sw.held);
+        pl_volume_notify_sink(w.sw.held); // headphones win at connect, as before
+        w.pending_sink = w.sw.held;
         w.report_queued = true;
     } else if (todo == PL_SWVOL_RESEND) {
         pl_volume_mark_avrcp();
@@ -324,6 +358,7 @@ static void respond(bool lost) {
 
 static void avrcp_connect(void) {
     w.sink.avrcp = true;
+    pl_swvol_report_forget(&w.report);
     // An interim report of any value, from any kind of sink.
     if (rand() % 2) sink_reports((uint8_t)(w.sink.kind == SINK_ABS && w.sink.level >= 0 ? w.sink.level : rand() % 128));
 }
@@ -333,11 +368,15 @@ static void a2dp_connect(void) {
     memset(&w.sink, 0, sizeof(w.sink));
     w.sink.kind = (sink_kind_t)(rand() % SINK_KINDS);
     w.sink.level = w.sink.kind == SINK_ABS ? rand() % 128 : -1;
+    pl_swvol_report_forget(&w.report);
+    // AVRCP may come up before the A2DP session reset, or after it.
+    bool early = rand() % 4 == 0;
+    if (early) avrcp_connect();
     pl_swvol_reset(&w.sw);
     pl_avrcp_vol_reset(&w.av);
     pl_swvol_stream_open(&w.sw, w.now);
     pl_dsp_rt_reset_state();
-    if (rand() % 3) avrcp_connect();
+    if (!early && rand() % 3) avrcp_connect();
 }
 
 static double g_prev_allowed;
@@ -364,7 +403,7 @@ static void audio_block(void) {
         // Delegated: once nothing is on the way, the sink holds no more than asked.
         bool settled = w.sink.avrcp && !w.report_queued && !pl_volume_change_pending() && w.av.state == PL_AVRCP_VOL_IDLE && !w.set_req;
         if (settled) CHECK(w.sink.level <= pl_volume_level());
-        g_prev_allowed = sink; // an ABS->SW ramp starts from here
+        g_prev_allowed = 1.0; // an ABS->SW ramp starts from unity: the sink alone bounds it
         g_abs_blocks++;
     }
     // A sink that cannot hold the volume can never raise it.
@@ -374,28 +413,19 @@ static void audio_block(void) {
 static void test_property(void) {
     for (unsigned seed = 1; seed <= 4000; seed++) {
         srand(seed);
-        memset(&w, 0, sizeof(w));
-        pl_volume_init();
-        w.now = 10 * SEC;
-        w.user_level = PL_SWVOL_DEFAULT_LEVEL;
+        world_init();
         bool unset_start = rand() % 3 == 0;
         g_prev_allowed = 0;
         if (!unset_start) {
-            w.user_level = rand() % 128;
-            pl_volume_notify_host_raw((int16_t)(w.user_level * 100 - 12700));
+            host_set(rand() % 128);
         }
         superloop();
         a2dp_connect();
         g_prev_allowed = gain_of(w.published_level);
         for (int step = 0; step < 600; step++) {
             w.now += (uint64_t)(rand() % 200000);
-            switch (rand() % 16) {
-                case 0: { // host slider
-                    int l = rand() % 128;
-                    if (l > w.user_level) w.user_level = l;
-                    pl_volume_notify_host_raw((int16_t)(l * 100 - 12700));
-                    break;
-                }
+            switch (rand() % 18) {
+                case 0: host_set(rand() % 128); break; // host slider
                 case 1: w.fu_mute = rand() % 4 == 0; break;
                 case 2: if (rand() % 8 == 0) { a2dp_connect(); g_prev_allowed = gain_of(w.published_level); } break;
                 case 3:
@@ -412,7 +442,6 @@ static void test_property(void) {
                         if (w.sink.kind != SINK_ABS) sink_reports(l);
                         else if (w.sw.mode == PL_SWVOL_ABS) {
                             w.sink.level = l;
-                            if (l > w.user_level) w.user_level = l;
                             sink_reports(l);
                         }
                     }
@@ -420,6 +449,26 @@ static void test_property(void) {
                 case 8:
                     if (rand() % 20 == 0) { w.a2dp_up = false; w.sink.avrcp = false; pl_swvol_reset(&w.sw); }
                     break;
+                case 16: { // the knob
+                    if (rand() % 3) break;
+                    uint8_t before = pl_volume_level();
+                    pl_volume_device_step(rand() % 2 ? 6 : -6, w.now);
+                    if (pl_volume_level() != before) w.user_level = pl_volume_level();
+                    break;
+                }
+                case 17: { // a call volume report, as voice.c passes it on
+                    if (rand() % 3) break;
+                    uint8_t l = (uint8_t)(rand() % 128);
+                    if (w.sw.mode == PL_SWVOL_ABS) {
+                        pl_volume_notify_sink(l);
+                        w.pending_sink = l;
+                        w.sink.level = l; // the headset's one volume
+                        w.report_queued = true;
+                    } else {
+                        pl_volume_notify_sink_lower_only(l);
+                    }
+                    break;
+                }
                 default: break;
             }
             if (rand() % 3) heartbeat();
@@ -443,7 +492,129 @@ static void test_property(void) {
     printf("property: %d abs blocks, %d attenuated blocks\n", g_abs_blocks, g_sw_blocks);
 }
 
+// ------------------------------------------------------------------ regressions
+// A session with `kind` of sink, AVRCP not yet connected.
+static void quiet_session(sink_kind_t kind) {
+    w.a2dp_up = true;
+    w.sink = (sink_t){.kind = kind, .level = kind == SINK_ABS ? 100 : -1};
+    pl_swvol_reset(&w.sw);
+    pl_avrcp_vol_reset(&w.av);
+    pl_swvol_stream_open(&w.sw, w.now);
+    pl_dsp_rt_reset_state();
+}
+
+static void test_queued_probe_never_raises(void) {
+    world_init();
+    host_set(100);
+    superloop();
+    quiet_session(SINK_REJECTS);
+    heartbeat();
+    (void)pl_volume_take_avrcp_desired(NULL);
+    pl_avrcp_vol_reset(&w.av);
+    w.sink.avrcp = true;
+    heartbeat();
+    w.now += 2 * SEC;
+    heartbeat();
+    CHECK(w.set_req == PL_SWVOL_PROBE_CAP + 1);
+    host_set(10); // the user drags down before the superloop sees the probe
+    superloop();
+    CHECK(pl_volume_level() == 10 && w.target == PL_SWVOL_Q16[10]);
+
+    // The same when the host change has not been drained yet.
+    pl_volume_notify_host_raw((int16_t)(5 * 100 - 12700));
+    pl_volume_device_lower_to(8, w.now);
+    CHECK(pl_volume_level() == 10);
+    pl_volume_service(w.now);
+    CHECK(pl_volume_level() == 5);
+}
+
+static void test_sw_entry_sets_unset_level(void) {
+    world_init();
+    superloop();
+    quiet_session(SINK_REJECTS);
+    w.sink.avrcp = true;
+    sink_reports(80);
+    heartbeat();
+    respond(false);
+    superloop();
+    CHECK(w.sw.mode == PL_SWVOL_SW);
+    CHECK(pl_volume_is_set() && pl_volume_level() == PL_SWVOL_DEFAULT_LEVEL);
+    CHECK(w.target == PL_SWVOL_Q16[PL_SWVOL_DEFAULT_LEVEL]);
+    pl_volume_device_step(-6, w.now); // one step down is one step, not mute
+    superloop();
+    CHECK(pl_volume_level() > 80 && pl_volume_level() < PL_SWVOL_DEFAULT_LEVEL);
+    CHECK(w.target == PL_SWVOL_Q16[pl_volume_level()]);
+}
+
+static void test_report_survives_session_reset(void) {
+    world_init();
+    host_set(20);
+    superloop();
+    (void)pl_volume_take_avrcp_desired(NULL); // taken long before this connect
+    w.sink = (sink_t){.kind = SINK_ABS, .level = 100};
+    sink_reports(100); // AVRCP connected and reported before the A2DP session
+    pl_swvol_reset(&w.sw);
+    w.a2dp_up = true;
+    w.sink.avrcp = true;
+    pl_swvol_stream_open(&w.sw, w.now);
+    heartbeat(); // probes with the sink's own level, not the cap
+    CHECK(w.sw.held_valid && w.sw.held == 100);
+    CHECK(w.sink.in_flight && w.sink.in_flight_level == 100 && !w.set_req);
+
+    // Another peer's report is not this sink's.
+    pl_swvol_t s = connected(0);
+    pl_swvol_report_t r = {0};
+    const uint8_t other[6] = {9, 9, 9, 9, 9, 9};
+    pl_swvol_report_note(&r, other, 100);
+    pl_swvol_recall(&s, &r, PEER);
+    CHECK(!s.held_valid);
+    pl_swvol_report_note(&r, PEER, 100);
+    pl_swvol_report_forget(&r);
+    pl_swvol_recall(&s, &r, PEER);
+    CHECK(!s.held_valid);
+    // A SET of another level makes the sink's level uncertain.
+    pl_swvol_report_note(&r, PEER, 100);
+    pl_swvol_sending(&s, &r, 30);
+    CHECK(!r.valid);
+}
+
+static void test_stale_response_is_no_verdict(void) {
+    world_init();
+    host_set(20);
+    superloop();
+    quiet_session(SINK_ABS);
+    w.sink.avrcp = true;
+    pl_swvol_tick(&w.sw, true, true, w.now);
+    (void)pl_volume_take_avrcp_desired(NULL);
+    pl_avrcp_vol_reset(&w.av);
+    w.sink.in_flight = true; // an ACCEPTED for a SET we no longer track
+    respond(false);
+    CHECK(w.sw.mode == PL_SWVOL_UNKNOWN);
+}
+
+static void test_call_volume_never_raises(void) {
+    world_init();
+    host_set(20);
+    pl_volume_service(w.now);
+    pl_volume_notify_sink_lower_only(127);
+    pl_volume_service(w.now);
+    CHECK(pl_volume_level() == 20);
+    pl_volume_notify_sink_lower_only(12);
+    pl_volume_service(w.now);
+    CHECK(pl_volume_level() == 12);
+    // Judged against the level when drained, not when reported.
+    pl_volume_notify_sink_lower_only(10);
+    host_set(3);
+    pl_volume_service(w.now);
+    CHECK(pl_volume_level() == 3);
+}
+
 int main(void) {
+    test_queued_probe_never_raises();
+    test_sw_entry_sets_unset_level();
+    test_report_survives_session_reset();
+    test_stale_response_is_no_verdict();
+    test_call_volume_never_raises();
     test_table();
     test_kernel();
     test_modes();

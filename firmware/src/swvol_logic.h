@@ -11,6 +11,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #define PL_SWVOL_UNITY 65536u
 // Gain of level 1, and the floor a rising ramp starts from.
@@ -63,6 +64,34 @@ typedef struct {
     uint8_t held;
     uint64_t next_probe_us;
 } pl_swvol_t;
+
+// The sink's level as far as it is known: its last report, or the last SET it
+// accepted. Kept apart from pl_swvol_t because it belongs to the AVRCP
+// connection, not the A2DP session, and BTstack reports the initial volume only
+// once per connection. Forget it when AVRCP connects or disconnects.
+typedef struct {
+    bool valid;
+    uint8_t level;
+    uint8_t addr[6];
+} pl_swvol_report_t;
+
+static inline void pl_swvol_report_note(pl_swvol_report_t *r, const uint8_t *addr, uint8_t level) {
+    r->valid = true;
+    r->level = level;
+    memcpy(r->addr, addr, 6);
+}
+
+static inline void pl_swvol_report_forget(pl_swvol_report_t *r) {
+    r->valid = false;
+}
+
+// Call when AVRCP to `peer` comes up for a session with no verdict.
+static inline void pl_swvol_recall(pl_swvol_t *s, const pl_swvol_report_t *r, const uint8_t *peer) {
+    if (s->mode == PL_SWVOL_UNKNOWN && r->valid && memcmp(r->addr, peer, 6) == 0) {
+        s->held_valid = true;
+        s->held = r->level;
+    }
+}
 
 // A2DP disconnect, device switch or a new session.
 static inline void pl_swvol_reset(pl_swvol_t *s) {
@@ -129,7 +158,10 @@ static inline pl_swvol_probe_t pl_swvol_probe(pl_swvol_t *s, uint8_t effective, 
 }
 
 // A SET is about to go out. A different value supersedes the sink's report.
-static inline void pl_swvol_sending(pl_swvol_t *s, uint8_t level) {
+static inline void pl_swvol_sending(pl_swvol_t *s, pl_swvol_report_t *r, uint8_t level) {
+    if (r->valid && level != r->level) {
+        r->valid = false; // the sink may hold either now
+    }
     if (s->held_valid && level != s->held) {
         s->held_valid = false;
     }

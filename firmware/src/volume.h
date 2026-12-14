@@ -114,8 +114,15 @@ void pl_volume_device_step(int delta_percent, uint64_t now_us);
 // stack could not take. IRQ-safe.
 void pl_volume_retry_fu_report(void);
 
-// Sets the canonical level and propagates it like the knob (thread context).
-void pl_volume_device_set(uint8_t level, uint64_t now_us);
+// Sets the canonical level and propagates it like the knob, but only if that
+// cannot raise it: applied if nothing has set the volume yet, or if `level` is
+// lower than the current one. Does nothing while a host change is queued.
+// Thread context.
+void pl_volume_device_lower_to(uint8_t level, uint64_t now_us);
+
+// Like pl_volume_notify_sink, but applied only if it lowers the level at the
+// time it is drained. For a report that must never raise the gain. IRQ-safe.
+void pl_volume_notify_sink_lower_only(uint8_t level);
 
 // True once a host, sink or device step has set the volume since boot. Until
 // then level 0 means "unknown", not silence. IRQ-safe.

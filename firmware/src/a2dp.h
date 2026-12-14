@@ -268,6 +268,9 @@ void pl_a2dp_avrcp_volume_service(uint64_t now_us);
 // side asked volume.c to do. See swvol_logic.h.
 void pl_a2dp_swvol_service(uint64_t now_us);
 
+// True in "abs" mode. Callable from any context.
+bool pl_a2dp_sink_holds_volume(void);
+
 // "unknown", "abs" or "sw", and the dongle gain currently aimed for.
 const char *pl_a2dp_swvol_mode_name(uint32_t *target_q16);
 

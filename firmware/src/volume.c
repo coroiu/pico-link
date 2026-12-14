@@ -25,6 +25,7 @@ static volatile uint8_t s_host_pending;
 static volatile bool s_host_dirty;
 static volatile uint8_t s_sink_pending;
 static volatile bool s_sink_dirty;
+static volatile bool s_sink_lower_only; // qualifies s_sink_pending
 
 // --- Outbound latches -- written by pl_volume_service()/pl_volume_debug_set(),
 // read by their eventual T3/T4 consumers. Nobody reads these yet (design
@@ -118,6 +119,15 @@ void pl_volume_notify_host_raw(int16_t cur) {
 void pl_volume_notify_sink(uint8_t level) {
     uint32_t irq_state = save_and_disable_interrupts();
     s_sink_pending = clamp_level(level);
+    s_sink_lower_only = false;
+    s_sink_dirty = true;
+    restore_interrupts(irq_state);
+}
+
+void pl_volume_notify_sink_lower_only(uint8_t level) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    s_sink_pending = clamp_level(level);
+    s_sink_lower_only = true;
     s_sink_dirty = true;
     restore_interrupts(irq_state);
 }
@@ -206,13 +216,14 @@ void pl_volume_service(uint64_t now_us) {
     s_host_dirty = false;
     sink_dirty = s_sink_dirty;
     sink_level = s_sink_pending;
+    bool sink_lower_only = s_sink_lower_only;
     s_sink_dirty = false;
     restore_interrupts(irq_state);
 
     if (host_dirty) {
         apply_and_propagate(host_level, PL_VOLUME_SOURCE_HOST, now_us, true);
     }
-    if (sink_dirty) {
+    if (sink_dirty && (!sink_lower_only || sink_level < s_level)) {
         apply_and_propagate(sink_level, PL_VOLUME_SOURCE_SINK, now_us, true);
     }
 }
@@ -221,7 +232,12 @@ void pl_volume_device_step(int delta_percent, uint64_t now_us) {
     apply_and_propagate(pl_volume_step_level(s_level, delta_percent), PL_VOLUME_SOURCE_DEVICE, now_us, true);
 }
 
-void pl_volume_device_set(uint8_t level, uint64_t now_us) {
+void pl_volume_device_lower_to(uint8_t level, uint64_t now_us) {
+    // Decided here, not by the caller: the user may have turned the volume
+    // down since the caller asked.
+    if (s_host_dirty || (s_is_set && level >= s_level)) {
+        return;
+    }
     apply_and_propagate(clamp_level(level), PL_VOLUME_SOURCE_DEVICE, now_us, true);
 }
 

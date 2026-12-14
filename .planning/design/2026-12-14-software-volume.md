@@ -244,3 +244,17 @@ Then Tess runs hardware steps 1-2 and 4. Step 3 waits for a non-abs sink.
 
 Follow-ups to file: ABS-mode host mute; HFP without remote volume; the UI mode row;
 the per-device override.
+
+## 11. Implementation notes (where the code is stricter than the above)
+
+- A sink's VOLUME_CHANGED is held until the verdict and ignored in SW mode. It is
+  remembered with its address across session resets, because BTstack reports the
+  initial volume only once per AVRCP connection.
+- ABS needs an ACCEPTED answer to the SET in flight, with no newer change pending
+  and the sink holding no more than was asked.
+- Core 1 selects unity from the mode, not from a published gain.
+- The probe lowers the canonical level only if it is unset or higher, decided
+  when volume.c applies it.
+- Entering SW with the level unset sets it to PL_SWVOL_DEFAULT_LEVEL.
+- Outside ABS, host changes skip the circuit breaker, and an HFP speaker-gain
+  report may only lower the canonical level (sec 7 said it follows both ways).
