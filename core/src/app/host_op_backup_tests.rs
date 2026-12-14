@@ -27,6 +27,13 @@ fn booted() -> App {
     let mut app = App::new(240, 240);
     app.handle_event(Event::StoreLoaded { status: StoreStatus::FirstBoot });
     ready_presets(&mut app);
+    // The fixtures' bytes (web tests compare them) were captured with these.
+    app.set_now_playing_settings(crate::np_settings::NowPlayingSettings {
+        style: crate::np_settings::ViewStyle::Cover,
+        level_meter: false,
+        status_bar: false,
+        ..Default::default()
+    });
     app
 }
 

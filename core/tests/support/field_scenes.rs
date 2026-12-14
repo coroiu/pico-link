@@ -195,9 +195,14 @@ impl Art {
     }
 }
 
+/// Cover, no meter, no status bar: the layout these scenes are about.
+fn bare() -> NowPlayingSettings {
+    NowPlayingSettings { style: ViewStyle::Cover, level_meter: false, status_bar: false, ..NowPlayingSettings::default() }
+}
+
 fn idle(w: u32, h: u32, style: ViewStyle, cover: Cover, play: u8, level_meter: bool) -> (App, Option<Art>) {
     let mut app = connected(w, h);
-    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { style, level_meter, ..bare() });
     app.set_np_art_capable(true);
     feed_track(&mut app, play);
     app.set_idle_view(true);
@@ -222,7 +227,7 @@ pub fn album_scene(w: u32, h: u32, style: Option<ViewStyle>, cover: Cover) -> (A
         return idle(w, h, style, cover, 2, false);
     }
     let mut app = connected(w, h);
-    app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..NowPlayingSettings::default() });
+    app.set_now_playing_settings(NowPlayingSettings { album_art: false, ..bare() });
     feed_track(&mut app, 2);
     app.set_idle_view(true);
     (app, None)

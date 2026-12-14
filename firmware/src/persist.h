@@ -606,7 +606,7 @@ typedef enum {
 #define PL_PERSIST_INDEX_NP_VIEW_PERCENT 6u
 // Bead pico-link-3ij0: PL:S:7, the level meter flag, which the PL:S:4 byte
 // has no room for. Written together with PL:S:4. A new record: no schema
-// bump, absent means core's default (Off).
+// bump, absent means core's default (On).
 #define PL_PERSIST_INDEX_NP_LEVEL_METER 7u
 // Bead pico-link-24wp.26.6: PL:S:8, the idle views' status bar flag, stored
 // opaque like PL:S:7.

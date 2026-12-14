@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-14 — v0.17.2: idle view defaults to Split, level meter On, status bar On (qdxp)
+
+- Absent records only. C sends 0xFF for a missing PL:S:7/8 flag (0 is a saved Off).
+- Backup decode unchanged: an absent flag byte still means Off.
+
 ## 2026-12-14 — v0.17.1: "Audio warnings" setting renamed to "Show alerts" (8ly2)
 
 - Label only; default, persist key and backup key unchanged.

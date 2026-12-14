@@ -1041,14 +1041,23 @@ mod now_playing_page_tests {
         open_np_page(&mut app);
         app.handle_input(vec![NavIntent::Down, NavIntent::Down, NavIntent::Select]); // VIEW STYLE
         assert!(app.take_now_playing_settings_to_save().is_none());
-        assert_eq!(app.now_playing_settings().style, crate::ViewStyle::Cover);
+        assert_eq!(app.now_playing_settings().style, crate::ViewStyle::default());
+    }
+
+    #[test]
+    fn a_boot_load_keeps_a_saved_off_and_defaults_only_absent_flags() {
+        let mut app = App::new(240, 240);
+        // Cover saved in the packed byte, level meter saved Off, no status bar record.
+        app.handle_event(Event::NowPlayingSettingsLoaded { packed: 0b001_01_0_11, view_percent: 0, level_meter: 0, status_bar: 0xFF });
+        let np = app.now_playing_settings();
+        assert_eq!((np.style, np.level_meter, np.status_bar), (crate::ViewStyle::Cover, false, true));
     }
 
     #[test]
     fn the_boot_load_applies_without_staging_a_save() {
         let mut app = App::new(240, 240);
         let loaded = NowPlayingSettings { idle_view: IdleViewDelay::Min5, ..NowPlayingSettings::default() };
-        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire(), view_percent: loaded.bright.percent(), level_meter: 0, status_bar: 0 });
+        app.handle_event(Event::NowPlayingSettingsLoaded { packed: loaded.to_wire(), view_percent: loaded.bright.percent(), level_meter: 1, status_bar: 1 });
         assert_eq!(app.now_playing_settings(), loaded);
         assert!(app.take_now_playing_settings_to_save().is_none(), "never re-save what was just loaded");
     }
