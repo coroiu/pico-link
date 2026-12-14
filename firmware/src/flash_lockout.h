@@ -65,12 +65,14 @@ uint32_t pl_flash_lockout_write_count(void);
 int pl_xip_off_execute(void (*fn)(void *), void *arg);
 
 // pl_xip_off_execute diagnostics: how many ran, how many timed out waiting for
-// core1, and for the last one the core1 park latency and the whole
-// interrupts-off span.
+// core1, and for the last one the START handshake time, the whole
+// interrupts-off span, and START entry to END return (an upper bound on how
+// long core1 was parked).
 uint32_t pl_xip_off_count(void);
 uint32_t pl_xip_off_timeout_count(void);
 uint32_t pl_xip_off_last_start_us(void);
 uint32_t pl_xip_off_last_irqoff_us(void);
+uint32_t pl_xip_off_last_park_us(void);
 
 // Diagnostics: how many times the REAL multicore-lockout handshake ran
 // (as opposed to the single-core interrupts-only fallback). Zero until G3
