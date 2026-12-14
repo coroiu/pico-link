@@ -111,6 +111,7 @@
 #include "codec_negotiate.h"
 #include "codec_sbc.h"
 #include "codec_table.h"
+#include "core1_tick_logic.h"
 #include "drain_servo.h" // pl_drain_servo_* -- bead pico-link-ycm2.7.1, the PI rate-matcher moved here from usb_audio.c
 #include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
 #include "dsp.h"
@@ -2806,7 +2807,8 @@ static void pl_a2dp_core1_entry(void) {
         // samples_owed at whatever arm_running left it (0 on a fresh
         // stream), so it correctly trips stop_credit rather than draining
         // the ring. The very next iteration accrues normally, from this
-        // freshly-reset s_enc_last_tick_us.
+        // freshly-reset s_enc_last_tick_us. A flash lockout pause is dropped
+        // the same way, but keeps DSP state (core1_tick_logic.h).
         bool entering_running = !s_enc_was_running;
         s_enc_was_running = true;
         if (entering_running) {
@@ -2814,10 +2816,9 @@ static void pl_a2dp_core1_entry(void) {
             // entering-RUNNING edge" -- covers both a fresh stream start
             // and a resume, same edge as the clock reset just below.
             pl_dsp_rt_reset_state();
-            s_enc_last_tick_us = now;
-        } else {
-            uint32_t elapsed_us = (uint32_t)(now - s_enc_last_tick_us);
-            s_enc_last_tick_us = now;
+        }
+        uint32_t elapsed_us = pl_core1_tick_elapsed_us(&s_enc_last_tick_us, now, entering_running);
+        if (elapsed_us != 0) {
             pl_a2dp_accrue_credit(elapsed_us);
         }
         pl_a2dp_fill();
