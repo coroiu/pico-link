@@ -16,8 +16,13 @@
 #define PL_UAC_VOLUME_MAX 0
 #define PL_UAC_VOLUME_RES 100
 
-// The one sample rate on offer (UAC1 endpoint sampling frequency control).
+// The one sample rate on offer per streaming endpoint (UAC1 endpoint sampling
+// frequency control): speaker OUT and microphone IN. usb_descriptors.c and
+// usb_audio.c static-assert these against the descriptor's own constants.
 #define PL_UAC_SAMPLE_RATE 48000u
+#define PL_UAC_MIC_SAMPLE_RATE 16000u
+#define PL_UAC_SPEAKER_EP 0x01
+#define PL_UAC_MIC_EP 0x86
 
 typedef enum {
     PL_UAC_OP_UNSUPPORTED = 0,
@@ -57,16 +62,40 @@ static inline bool pl_uac_fu_channel_ok(bool uac1, uint8_t ch, uint8_t n_channel
     return uac1 ? ch == 0 : ch <= n_channels;
 }
 
+// The answer to a Feature Unit volume read that returns one 2-byte value: CUR,
+// and UAC1's MIN, MAX and RES. False for every other op (UAC2's RANGE is a
+// different shape). Shared by the speaker and the microphone.
+static inline bool pl_uac_fu_volume_value(pl_uac_op_t op, int16_t cur, int16_t min, int16_t max,
+                                          int16_t res, int16_t *out) {
+    switch (op) {
+        case PL_UAC_OP_GET_CUR: *out = cur; return true;
+        case PL_UAC_OP_GET_MIN: *out = min; return true;
+        case PL_UAC_OP_GET_MAX: *out = max; return true;
+        case PL_UAC_OP_GET_RES: *out = res; return true;
+        default: return false;
+    }
+}
+
+// The sample rate of the streaming endpoint a UAC1 request is addressed to
+// (wIndex low byte), 0 for any other endpoint (stall).
+static inline uint32_t pl_uac1_ep_rate(uint8_t ep_addr) {
+    switch (ep_addr) {
+        case PL_UAC_SPEAKER_EP: return PL_UAC_SAMPLE_RATE;
+        case PL_UAC_MIC_EP: return PL_UAC_MIC_SAMPLE_RATE;
+        default: return 0;
+    }
+}
+
 // UAC1 endpoint SET_CUR of SAMPLING_FREQ_CONTROL (selector 0x01): 3 bytes,
 // little endian. The descriptor declares no such control, so a conforming host
-// never sends it; accept only the rate we run at.
+// never sends it; accept only the rate that endpoint runs at.
 static inline bool pl_uac1_ep_freq_set_ok(uint8_t bRequest, uint8_t selector, uint16_t wLength,
-                                          uint8_t const *data) {
-    if (bRequest != 0x01 || selector != 0x01 || wLength != 3) {
+                                          uint8_t const *data, uint32_t expected_hz) {
+    if (bRequest != 0x01 || selector != 0x01 || wLength != 3 || expected_hz == 0) {
         return false;
     }
     uint32_t hz = (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16);
-    return hz == PL_UAC_SAMPLE_RATE;
+    return hz == expected_hz;
 }
 
 #endif // PICO_LINK_UAC_REQ_LOGIC_H

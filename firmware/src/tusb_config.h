@@ -167,7 +167,11 @@ extern "C" {
 // zeros (not empty packets) when unfed, so TinyUSB's flow control is off.
 #define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL 0
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX 0
+#if PL_USB_UAC1
+#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN PL_UAC1_MIC_DESC_LEN
+#else
 #define CFG_TUD_AUDIO_FUNC_2_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+#endif
 #define CFG_TUD_AUDIO_FUNC_2_N_AS_INT 1
 #define CFG_TUD_AUDIO_FUNC_2_CTRL_BUF_SZ 64
 #define CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX TUD_AUDIO_EP_SIZE(16000, 2, 1)

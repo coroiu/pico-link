@@ -69,6 +69,7 @@ status in `.planning/progress.md`.
 | 2026-12-09 | `2026-12-09-core-placement.md` | Core placement (Ada): core 1 has ~65% spare time but shares XIP/QSPI/SRAM; LDAC loads core 0 via the 0xFF-IRQ send path (BTstack + polled CYW43 gSPI), not the encoder. Do not move BTstack (epic; quiesce handshake deadlocks as is) or render (2026-09-02 ADR stands) to core 1. Measure first: per-IRQ DWT accounting on both boards, then `lyv`; option A only on the sec 4 trigger; two-round stopping rule. Bead pico-link-pafr. | Proposed |
 | 2026-12-15 | `2026-12-15-uac-runtime-switch.md` | USB audio class UAC2/UAC1 chosen at boot from PL:S:12 (Ada, pico-link-53wk): one image, two const descriptors, runtime DESC_LEN, persist split before tusb_init, trial/commit/revert fail-safe, existing installs pinned UAC2, web op 27 + backup key 9, UAC1-default evaluation with gates G1-G5 | Proposed |
 | 2026-12-14 | `2026-12-14-uac1.md` | UAC1 as an opt-in build target (`PL_USB_UAC1`, default OFF; Ada, tn0q): SDK patch 11 instead of a TinyUSB upgrade, 112 B UAC1 speaker function, same PID with bcdDevice 0x0185, no device-to-host volume, no mic, web updater gap. | Tasks 1-2 and CI leg built; no hardware proof |
+| 2026-12-14 | `2026-12-14-uac1-mic.md` | USB mic in the UAC1 build (Ada, a74u): 110 B UAC1 mic function at ifaces 8/9, 16 kHz async IN 0x86, no new SDK patch, sample rate routed by endpoint; supersedes "no mic" in `2026-12-14-uac1.md`. | Built, desk gate only; no hardware proof |
 
 ## Platform / power / tooling
 
