@@ -39,3 +39,22 @@ headless_scene.png
 /firmware/b_*/
 /firmware/r_*/
 /firmware/*.log
+
+# Screenshots are regenerated output and are not tracked (pico-link-967q).
+# The exceptions are the golden sets that core/tests byte-compare; a new golden
+# set needs its own `!` line here.
+/*-screenshots/
+!/aurora-screenshots/
+!/field-screenshots/
+!/home-screenshots/
+!/idle-view-screenshots/
+!/xfade-screenshots/
+/captures/
+/fixtures/**/*.png
+/web/screenshots/**/*.png
+/web/screenshots/**/*.jpg
+/tools/compose-bench/device/*.png
+/tools/compose-bench/device/captures/**/*.png
+/tools/compose-bench/device/captures/**/*.jpg
+/.planning/design/mocks/**/*.png
+/.planning/design/mockups/**/*.png
