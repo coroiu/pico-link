@@ -22,6 +22,9 @@
 //! | 21 | `SET_BRIGHTNESS` | `percent` (`u8`: 10 to 100 in steps of 10) |
 //! | 22 | `SET_VOICE_MODE` | `on` (`u8`: `0` or `1`) |
 //! | 23 | `SET_DEVICE_CODEC` | `addr[6], u8 codec_id` (0 = Automatic) |
+//! | 24 | `SET_BUTTON_MAP` | `single, double, hold` (`u8` action ids) |
+//! | 25 | `SET_CUSHION_POLICY` | `policy` (`u8`: `1` Low latency, `2` Stable) |
+//! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -81,6 +84,7 @@ use super::events::Command;
 use super::hw_button::ButtonMap;
 use super::voice::VoiceRequest;
 use super::App;
+use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::preset::{Band, Preamp, Preset, MAX_NAME_BYTES};
 use crate::dsp::store::{PresetStore, NO_PRESET_ID};
 use crate::dsp::validate::{validate_preset, ValidateError};
@@ -187,6 +191,10 @@ pub(crate) enum HostOpCode {
     SetDeviceCodec = 23,
     /// Hardware button map: body `single, double, hold` (action ids).
     SetButtonMap = 24,
+    /// Settings "Buffer": body `policy` (`u8`, [`CushionPolicy`] wire).
+    SetCushionPolicy = 25,
+    /// Settings "LDAC min": body `floor` (`u8`, [`AbrFloor`] wire).
+    SetAbrFloor = 26,
 }
 
 impl HostOpCode {
@@ -216,6 +224,8 @@ impl HostOpCode {
             22 => Some(Self::SetVoiceMode),
             23 => Some(Self::SetDeviceCodec),
             24 => Some(Self::SetButtonMap),
+            25 => Some(Self::SetCushionPolicy),
+            26 => Some(Self::SetAbrFloor),
             _ => None,
         }
     }
@@ -504,7 +514,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -533,6 +543,8 @@ impl App {
             HostOpCode::SetVoiceMode => self.host_op_set_voice_mode(seq, op_byte, body),
             HostOpCode::SetDeviceCodec => self.host_op_set_device_codec(seq, op_byte, body),
             HostOpCode::SetButtonMap => self.host_op_set_button_map(seq, op_byte, body),
+            HostOpCode::SetCushionPolicy => self.host_op_set_cushion_policy(seq, op_byte, body),
+            HostOpCode::SetAbrFloor => self.host_op_set_abr_floor(seq, op_byte, body),
         }
     }
 
@@ -695,6 +707,32 @@ impl App {
         HostOpStatus::done(seq, op)
     }
 
+    /// Reject, never default. An unchanged value queues no flash write.
+    fn host_op_set_cushion_policy(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let policy = body.first().map(|&v| (v, CushionPolicy::from_wire(v)));
+        let Some((_, policy)) = policy.filter(|(v, p)| p.to_wire() == *v) else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        if policy != self.cushion_policy() {
+            self.request_cushion_policy(policy);
+            self.mark_model_changed();
+        }
+        HostOpStatus::done(seq, op)
+    }
+
+    /// Same rules as [`Self::host_op_set_cushion_policy`].
+    fn host_op_set_abr_floor(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let floor = body.first().map(|&v| (v, AbrFloor::from_wire(v)));
+        let Some((_, floor)) = floor.filter(|(v, f)| f.to_wire() == *v) else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        if floor != self.abr_floor() {
+            self.request_abr_floor(floor);
+            self.mark_model_changed();
+        }
+        HostOpStatus::done(seq, op)
+    }
+
     fn host_op_set_voice_mode(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
         let on = match body.first() {
             Some(0) => false,
@@ -830,6 +868,59 @@ mod tests {
     use crate::app::test_support::ready_presets;
     use crate::app::{App, Event};
     use crate::dsp::preset::{BandKind, CrossfeedLevel};
+
+    // --- Settings ops 25/26 and the GET_LIBRARY settings tail ----------
+
+    fn run(app: &mut App, op: u8, value: u8) -> (u8, u8) {
+        app.host_op(&[OP_PROTO, op, 1, 0, value]);
+        let mut buf = [0u8; MAX_OP_STATUS_LEN];
+        let n = app.host_op_status(&mut buf);
+        let status = decode_status(&buf[..n]);
+        (status.3, status.4)
+    }
+
+    fn library(app: &App) -> Vec<u8> {
+        let mut buf = vec![0u8; 1536];
+        let n = app.library_snapshot(&mut buf);
+        buf.truncate(n);
+        buf
+    }
+
+    #[test]
+    fn set_cushion_policy_and_abr_floor_apply_save_and_reach_the_library() {
+        let mut app = App::new(240, 240);
+        app.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr: [1; 6], name: String::from("Buds"), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 4, preset_id: 0, bonded: true }));
+        let before = library(&app);
+        assert_eq!(before[before.len() - 3..], [1, 1, 4]);
+
+        assert_eq!(run(&mut app, 25, 2), (STATE_DONE, 0));
+        assert_eq!(run(&mut app, 26, 3), (STATE_DONE, 0));
+        assert_eq!(app.take_cushion_policy_to_save(), Some(CushionPolicy::Stable));
+        assert_eq!(app.take_abr_floor_to_save(), Some(AbrFloor::Kbps198));
+        let after = library(&app);
+        assert_eq!(after[after.len() - 3..], [2, 3, 4]);
+        assert_ne!(after[4..6], before[4..6], "library_rev must move");
+
+        // Unchanged values queue no flash write.
+        assert_eq!(run(&mut app, 25, 2), (STATE_DONE, 0));
+        assert_eq!(run(&mut app, 26, 3), (STATE_DONE, 0));
+        assert_eq!(app.take_cushion_policy_to_save(), None);
+        assert_eq!(app.take_abr_floor_to_save(), None);
+    }
+
+    #[test]
+    fn set_cushion_policy_and_abr_floor_reject_unknown_values() {
+        let mut app = App::new(240, 240);
+        for (op, value) in [(25, 0), (25, 3), (26, 0), (26, 4)] {
+            assert_eq!(run(&mut app, op, value), (STATE_REJECTED, OpError::InvalidRequest as u8), "op {op} value {value}");
+        }
+        for op in [25, 26] {
+            app.host_op(&[OP_PROTO, op, 1, 0]);
+            assert_eq!(app.host_op_status.error, OpError::InvalidRequest as u8);
+        }
+        assert_eq!(app.take_cushion_policy_to_save(), None);
+        assert_eq!(app.take_abr_floor_to_save(), None);
+    }
 
     // --- Request/status wire shape ------------------------------------
 

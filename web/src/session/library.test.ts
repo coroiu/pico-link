@@ -290,3 +290,21 @@ describe("LibraryController.parseApo", () => {
     await session.stop();
   });
 });
+
+describe("LibraryController Buffer and LDAC min", () => {
+  it("sets both and reads them back from the library", async () => {
+    const { session } = await startedSession();
+    const controller = new LibraryController(session);
+    expect(controller.cushionPolicyAvailable()).toBe(true);
+    expect(controller.abrFloorAvailable()).toBe(true);
+    await controller.refreshLibrary();
+    expect(controller.store.getSnapshot().snapshot).toMatchObject({ cushionPolicy: 1, abrFloor: 1 });
+
+    expect((await controller.setCushionPolicy(2)).kind).toBe("done");
+    expect((await controller.setAbrFloor(3)).kind).toBe("done");
+    expect(controller.store.getSnapshot().snapshot).toMatchObject({ cushionPolicy: 2, abrFloor: 3 });
+
+    expect(await controller.setAbrFloor(9)).toEqual({ kind: "rejected", error: OpError.InvalidRequest });
+    await session.stop();
+  });
+});

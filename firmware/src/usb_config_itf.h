@@ -279,10 +279,10 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CONFIG_LIBRARY_BUF_LEN 1536
 
 // Ceiling on a fully-populated GET_LIBRARY snapshot (1022 of records plus
-// the 3-byte button-map tail) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
+// the 3-byte button-map tail and the 10-byte settings tail) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
 // via GET_INFO's `library_max_len` (info_ver 2) so a host can size its own
 // read buffer without hardcoding core's per-record layout.
-#define PL_CFG_LIBRARY_MAX_LEN 1025
+#define PL_CFG_LIBRARY_MAX_LEN 1035
 
 // --- GET_RADIO (0x08) -- bead pico-link-jyhk.29 ---
 // Publish buffer size and GET_INFO's `radio_max_len` (info_ver 5): cbindgen's
@@ -368,6 +368,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      (1u << 22) | \
      /* bead pico-link-2tc2.13: SET_DEVICE_CODEC. */ \
      (1u << 23) | \
+     /* bead pico-link-g40i.3: SET_CUSHION_POLICY, SET_ABR_FLOOR. */ \
+     (1u << 25) | (1u << 26) | \
      /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
      (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u))
 

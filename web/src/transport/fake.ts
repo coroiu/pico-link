@@ -4,7 +4,7 @@ import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLES
 import type { DeviceInfoInput } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -34,7 +34,7 @@ const DEFAULT_INFO: DeviceInfoInput = {
  * the wrong bits either.
  */
 const LIBRARY_OP_MASK =
-  (1 << HOST_OP_SAVE_EFFECT) | (1 << HOST_OP_DELETE_EFFECT) | (1 << HOST_OP_ASSIGN) | (1 << HOST_OP_PREVIEW) | (1 << HOST_OP_PREVIEW_END) | (1 << HOST_OP_PARSE_APO) | (1 << HOST_OP_SET_BRIGHTNESS) | (1 << HOST_OP_SET_VOICE_MODE) | (1 << HOST_OP_SET_DEVICE_CODEC);
+  (1 << HOST_OP_SAVE_EFFECT) | (1 << HOST_OP_DELETE_EFFECT) | (1 << HOST_OP_ASSIGN) | (1 << HOST_OP_PREVIEW) | (1 << HOST_OP_PREVIEW_END) | (1 << HOST_OP_PARSE_APO) | (1 << HOST_OP_SET_BRIGHTNESS) | (1 << HOST_OP_SET_VOICE_MODE) | (1 << HOST_OP_SET_DEVICE_CODEC) | (1 << HOST_OP_SET_CUSHION_POLICY) | (1 << HOST_OP_SET_ABR_FLOOR);
 
 export interface FakeTransportOptions {
   /** Called each time GET_TELEMETRY page 0 is polled; return the live snapshot. */
@@ -113,7 +113,7 @@ export class FakeTransport implements Transport {
 
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
-    this.library = options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true };
+    this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
     if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
     this.radio = new FakeRadio(
@@ -368,6 +368,18 @@ export class FakeTransport implements Transport {
       }
       case HOST_OP_SET_BRIGHTNESS: {
         this.library = { ...this.library, brightness: req[4] };
+        bumpRev();
+        done();
+        return;
+      }
+      case HOST_OP_SET_CUSHION_POLICY:
+      case HOST_OP_SET_ABR_FLOOR: {
+        const options: ReadonlyArray<{ id: number }> = op === HOST_OP_SET_CUSHION_POLICY ? CUSHION_OPTIONS : ABR_FLOOR_OPTIONS;
+        if (!options.some((o) => o.id === req[4])) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        this.library = { ...this.library, ...(op === HOST_OP_SET_CUSHION_POLICY ? { cushionPolicy: req[4] } : { abrFloor: req[4] }) };
         bumpRev();
         done();
         return;

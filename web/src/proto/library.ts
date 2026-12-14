@@ -35,6 +35,9 @@ const OFF_BRIGHTNESS = 13;
 /** After the last device record, counted in `len`: `[single, double, hold]`. */
 const BUTTON_MAP_LEN = 3;
 
+/** After the button map: `cushion, abrFloor`, then one LDAC quality byte per device record. */
+const SETTINGS_TAIL_HEADER_LEN = 2;
+
 const FLAG_PRESETS_READY = 1 << 0;
 const DEVICE_FLAG_CONNECTED = 1 << 0;
 
@@ -311,6 +314,8 @@ export interface LibraryDevice {
   codecPin?: number;
   /** Bit `id` set for each codec the headphones and this board support; `0`/absent = not known. */
   codecs?: number;
+  /** Saved LDAC quality: `0` never chosen, `1` 990, `2` 660, `3` 330, `4` Adaptive; absent when the firmware does not report it. */
+  ldacQuality?: number;
 }
 
 /** The hardware button's action id per gesture (`core::app::hw_button::ButtonAction`). */
@@ -331,6 +336,10 @@ export interface LibrarySnapshot {
   brightness?: number;
   /** The button-map tail; absent when the firmware does not send one. */
   buttonMap?: ButtonMap;
+  /** Settings "Buffer" (`ops.ts`'s `CUSHION_OPTIONS`); absent on older firmware. */
+  cushionPolicy?: number;
+  /** Settings "LDAC min" (`ops.ts`'s `ABR_FLOOR_OPTIONS`); absent on older firmware. */
+  abrFloor?: number;
 }
 
 function formatAddr(bytes: Uint8Array): string {
@@ -398,7 +407,12 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
 
   const brightness = view.getUint8(OFF_BRIGHTNESS);
   const buttonMap = view.getUint16(OFF_LEN, true) >= devicesEnd + BUTTON_MAP_LEN && u8.byteLength >= devicesEnd + BUTTON_MAP_LEN ? { single: u8[devicesEnd], double: u8[devicesEnd + 1], hold: u8[devicesEnd + 2] } : undefined;
-  return { libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
+  const tailOff = devicesEnd + BUTTON_MAP_LEN;
+  const tailEnd = tailOff + SETTINGS_TAIL_HEADER_LEN + deviceCount;
+  const hasSettings = view.getUint16(OFF_LEN, true) >= tailEnd && u8.byteLength >= tailEnd;
+  if (hasSettings) devices.forEach((d, i) => (d.ldacQuality = u8[tailOff + SETTINGS_TAIL_HEADER_LEN + i]));
+  const settings = hasSettings ? { cushionPolicy: u8[tailOff], abrFloor: u8[tailOff + 1] } : {};
+  return { ...settings, libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
 }
 
 function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): string {
@@ -408,7 +422,10 @@ function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): 
 
 /** Test/`FakeTransport` helper: the inverse of `decodeLibrarySnapshot`. */
 export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array {
-  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (input.buttonMap ? BUTTON_MAP_LEN : 0);
+  // The settings tail follows the button map, so it forces a (default) map.
+  const hasSettings = input.cushionPolicy !== undefined || input.abrFloor !== undefined;
+  const buttonMap = input.buttonMap ?? (hasSettings ? { single: 0, double: 0, hold: 0 } : undefined);
+  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (buttonMap ? BUTTON_MAP_LEN : 0) + (hasSettings ? SETTINGS_TAIL_HEADER_LEN + input.devices.length : 0);
   const u8 = new Uint8Array(len);
   const view = new DataView(u8.buffer);
 
@@ -442,7 +459,8 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
     off += DEVICE_RECORD_LEN;
   }
 
-  if (input.buttonMap) u8.set([input.buttonMap.single, input.buttonMap.double, input.buttonMap.hold], off);
+  if (buttonMap) u8.set([buttonMap.single, buttonMap.double, buttonMap.hold], off);
+  if (hasSettings) u8.set([input.cushionPolicy ?? 1, input.abrFloor ?? 1, ...input.devices.map((d) => d.ldacQuality ?? 0)], off + BUTTON_MAP_LEN);
 
   return u8;
 }
