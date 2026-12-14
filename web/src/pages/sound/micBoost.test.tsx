@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN_V4 } from "../../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodePresetBlob } from "../../proto/library";
 import type { LibrarySnapshot, Preset } from "../../proto/library";
+import { HOST_OP_SAVE_EFFECT } from "../../proto/ops";
 import { LibraryController } from "../../session/library";
 import { Session } from "../../session/session";
 import { FakeTransport } from "../../transport/fake";
@@ -131,7 +132,9 @@ describe("mic boost control", () => {
     const controlOut = vi.spyOn(transport, "controlOut");
     await library.saveEffect({ ...golden, micBoost: 3 }, { id: 1, baseSeq: 1 });
     // SAVE_EFFECT request: the blob's version byte follows the 4-byte op header, id and base_seq.
-    expect(controlOut.mock.calls.map((call) => call[2][8])).toEqual([2]);
+    // The open editor's debounced live preview may also land here, so pick out the save by op.
+    const saves = controlOut.mock.calls.filter((call) => call[2][1] === HOST_OP_SAVE_EFFECT);
+    expect(saves.map((call) => call[2][8])).toEqual([2]);
   });
 
   it("Replace keeps the existing boost and crossfeed", async () => {
