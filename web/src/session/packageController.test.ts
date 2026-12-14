@@ -476,3 +476,27 @@ describe("PackageController", () => {
     expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
   });
 });
+
+// Bead pico-link-g40i.15: the finish screen must not claim pairings were kept after a build switch.
+describe("PackageController, build switch", () => {
+  it.each([
+    [30, "pico2_w", true],
+    [30, "pimoroni_plus2w", false],
+  ] as const)("NUM_GPIOS %i, picked %s: switched=%s reaches the package result", async (gpios, pick, switched) => {
+    const t = await setup({ board: "pimoroni_pico_plus2_w_rp2350" });
+    t.fake.numGpios = gpios;
+    // The shared release has no Pico 2 W image; this one does.
+    const fetchFn = await fakeRelease({ pimoroni_plus2w: patternUf2(8192, false, "pimoroni_pico_plus2_w_rp2350"), pico2_w: patternUf2(8192, false, "pico2_w") });
+    const rp = new UpdateController(
+      { runningDevice: () => rpDev, requestBootsel: async () => {}, chooseRunning: async () => rpDev, findBootrom: async () => rpDev, chooseBootrom: async () => rpDev, openPicoboot: async () => t.fake },
+      { bootromPollMs: 1, bootromPollTries: 3, fetchFn },
+    );
+    await rp.refreshLatest();
+    const pkg = new PackageController(rp, t.esp, memStorage());
+    await pkg.start({ connected: true, espSupported: false, version: "v0.1.0" });
+    await rp.chooseChip(pick);
+    const s = snap(pkg);
+    expect(s).toMatchObject({ kind: "done", controller: "no-updater" });
+    expect("switched" in s).toBe(switched);
+  });
+});

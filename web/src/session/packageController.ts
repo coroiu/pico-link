@@ -57,7 +57,7 @@ export type PackageState =
   | { kind: "controller"; firmware: "updated" | "current" }
   /** A reload found an unfinished package update; needs a click. */
   | { kind: "resume"; stage: "firmware" | "controller" }
-  | { kind: "done"; firmware: "updated" | "current"; controller: ControllerOutcome; release: string }
+  | { kind: "done"; firmware: "updated" | "current"; controller: ControllerOutcome; release: string; /** As `UpdateState`'s `done`. */ switched?: true }
   | { kind: "failed"; stage: PackageStage; message: string; /** The main firmware was already replaced. */ changed: boolean; retry: boolean; /** The controller may be half-written (an erase was issued). */ halfWritten?: boolean };
 
 /** True while the board dropping off the bus is part of the flow. */
@@ -131,6 +131,7 @@ export class PackageController {
   private running = false;
   /** What step 1 did, for the summary. */
   private firmware: "updated" | "current" = "updated";
+  private switched = false;
 
   constructor(rp: UpdateController, esp: EspController, storage: PackageStorage) {
     this.rp = rp;
@@ -154,6 +155,7 @@ export class PackageController {
   /** Drop any outcome and go back to the start. */
   reset(): void {
     this.running = false;
+    this.switched = false;
     this.storage.clear();
     this.state.set({ kind: "idle" });
   }
@@ -171,6 +173,7 @@ export class PackageController {
     const s = this.state.getSnapshot();
     if (this.running || s.kind === "preparing" || s.kind === "firmware" || s.kind === "switching" || s.kind === "controller") return;
     this.running = true;
+    this.switched = false;
     this.state.set({ kind: "preparing" });
     if (!this.rp.latest.getSnapshot()) await this.rp.refreshLatest();
     const manifest = this.rp.latest.getSnapshot();
@@ -213,6 +216,7 @@ export class PackageController {
     if (mine.kind !== "firmware") return;
     const s = this.rp.state.getSnapshot();
     if (s.kind === "done") {
+      this.switched = s.switched === true;
       // The firmware step is over; step 2 (if any) is the persisted resume point.
       if (mine.plan === "not-offered") return this.finish("updated", "not-offered");
       if (mine.plan === "no-updater" && s.board !== "pico_link_hw") return this.finish("updated", "no-updater");
@@ -307,6 +311,6 @@ export class PackageController {
   private finish(firmware: "updated" | "current", controller: ControllerOutcome): void {
     this.running = false;
     this.storage.clear();
-    this.state.set({ kind: "done", firmware, controller, release: this.release() });
+    this.state.set({ kind: "done", firmware, controller, release: this.release(), ...(this.switched ? { switched: true as const } : {}) });
   }
 }

@@ -431,7 +431,7 @@ function resultView(i: Pre, result: "both" | "notOffered" | "noUpdater", pkg: Ex
     spec.controller = ["skipped", "Not offered with this release", "warn"];
     lines.push(C.RESULT.controller.notOffered);
   }
-  lines.push(C.KEPT);
+  lines.push(pkg.switched ? C.PAIR_AGAIN : C.KEPT);
   const rows = rowsOf(result === "noUpdater" ? ids.filter((x) => x !== "controller") : ids, spec);
   const title = result === "both" ? C.TITLE.result.both(v) : result === "notOffered" ? C.TITLE.result.notOffered(v) : C.TITLE.result.noUpdater(v);
   return build(i, { screen: { kind: "result", result, title, lines, tone: result === "notOffered" ? "warn" : "ok" }, rows, actions: [act("done", "primary")] });
@@ -570,7 +570,7 @@ function fileView(i: WizardInput): WizardView {
   const s = i.rp;
   if (s.kind === "done" && i.ctx.connected) {
     return build(i, {
-      screen: { kind: "result", result: "file", title: C.TITLE.result.file, lines: [C.RESULT.file, C.KEPT], tone: "ok" },
+      screen: { kind: "result", result: "file", title: C.TITLE.result.file, lines: [C.RESULT.file, s.switched ? C.PAIR_AGAIN : C.KEPT], tone: "ok" },
       rows: rowsOf(ids, { firmware: ["done", "Installed"], online: ["done", "Connected"] }), actions: [act("done", "primary")],
     });
   }

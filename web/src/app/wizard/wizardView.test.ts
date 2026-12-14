@@ -346,3 +346,17 @@ describe("wrong-firmware warning", () => {
     expect(v.phase?.text).toBe("Restarting without changes");
   });
 });
+
+// Bead pico-link-g40i.15: pairings do not carry over between the Pimoroni and Pico 2 W builds.
+describe("result after a build switch", () => {
+  const lines = (input: Partial<WizardInput>) => {
+    const v = wizardView({ ...BASE, ctx: PIM, ...input });
+    return v.screen.kind === "result" ? v.screen.lines : [];
+  };
+
+  it.each([[true, "You may need to pair your headphones again."], [false, "Pairings, sound profiles and settings were kept."]] as const)("switched=%s", (switched, last) => {
+    const flag = switched ? { switched: true as const } : {};
+    expect(lines({ pkg: { ...done("updated", "no-updater"), ...flag } as PackageState }).at(-1)).toBe(last);
+    expect(lines({ intent: { ...INTENT, file: true }, rp: { kind: "done", board: "pico2_w", ...flag } }).at(-1)).toBe(last);
+  });
+});

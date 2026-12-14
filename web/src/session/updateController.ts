@@ -61,7 +61,8 @@ export type UpdateState =
   | { kind: "needChip"; keep: BoardId; canSwitch: boolean; chose: boolean }
   /** `board` is set once the board has been identified or chosen. */
   | { kind: "updating"; progress: UpdateProgress; board?: BoardId }
-  | { kind: "done"; board: BoardId }
+  /** `switched`: the Pico 2 W build replaced another one or the reverse, so pairings do not carry over. */
+  | { kind: "done"; board: BoardId; switched?: true }
   /** `held`: the image is kept so Resume can finish while the board sits in BOOTSEL. */
   | {
       kind: "failed";
@@ -103,6 +104,8 @@ export class UpdateController {
   private chosen: BoardId | null = null;
   /** The user's answer to `needChip`. */
   private chipChoice: BoardId | null = null;
+  /** What was on the board when first read; kept because a failed write leaves nothing to read on Resume. */
+  private replaced: BoardId | null = null;
   /** The board of the last write attempt. */
   private target: BoardId | null = null;
   /** The hosted release, once `refreshLatest` has found one. */
@@ -130,6 +133,7 @@ export class UpdateController {
     this.held = held;
     this.chosen = null;
     this.chipChoice = null;
+    this.replaced = null;
     this.target = null;
   }
 
@@ -332,6 +336,7 @@ export class UpdateController {
         (installed, pkg) => {
           unidentified = installed === null;
           chip = pkg;
+          this.replaced ??= installed;
           const picked = this.pick(held, installed, pkg);
           board = this.target = picked.board;
           return picked;
@@ -343,7 +348,10 @@ export class UpdateController {
         },
         { confirmUnknownInstalled: this.chosen !== null, chipChoice: this.chipChoice ?? undefined },
       );
-      this.state.set({ kind: "done", board: this.target as BoardId });
+      const written = this.target as BoardId;
+      // The two builds keep pairings at different flash addresses (see `PERSIST_STORE_4MB_START`).
+      const switched = this.replaced !== null && this.replaced !== written && (this.replaced === "pico2_w" || written === "pico2_w");
+      this.state.set({ kind: "done", board: written, ...(switched ? { switched } : {}) });
       this.hold(null);
     } catch (e) {
       if (e instanceof UpdateError && e.kind === "confirm") {

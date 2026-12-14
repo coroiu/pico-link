@@ -5,6 +5,8 @@ import type { WizardActionId } from "./wizardTypes";
 export const vv = (s: string): string => (s === "" || s.startsWith("v") ? s : `v${s}`);
 
 export const KEPT = "Pairings, sound profiles and settings were kept.";
+/** Instead of `KEPT` when the install changed between the Pimoroni and Pico 2 W builds. */
+export const PAIR_AGAIN = "You may need to pair your headphones again.";
 
 export const ROW_LABEL = { release: "Check the release", firmware: "Main firmware", controller: "Bluetooth chip", online: "Back online" } as const;
 
