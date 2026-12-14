@@ -16,6 +16,17 @@ needed on the computer.
 *The custom Pico Link board. You can build the same firmware on two
 off-the-shelf boards, see [Hardware](#hardware).*
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/photo_pimoroni_playing.jpg" width="100%" alt="The Pimoroni build on a wooden desk, showing the now-playing view: album art, level meter, track and progress"></td>
+    <td width="50%"><img src="docs/images/photo_pimoroni_home.jpg" width="100%" alt="The Pimoroni build showing Home: LDAC adaptive at 660 kbps, output meter and the current track"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Pimoroni Pico Plus 2 W build: now playing</em></td>
+    <td align="center"><em>Pimoroni Pico Plus 2 W build: Home</em></td>
+  </tr>
+</table>
+
 ## Features
 
 - **Driverless USB audio in.** USB Audio Class 2, 16-bit / 48 kHz.
