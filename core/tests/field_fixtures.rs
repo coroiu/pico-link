@@ -44,9 +44,9 @@ fn no_compositor_key_reaches_the_panel() {
 /// level reading goes stale, the meter: never the rest of the card.
 #[test]
 fn a_progress_tick_on_home_repaints_only_the_cards_progress_rows() {
-    // "FX Meetings" does not fit beside the codec row on the narrow face, which
-    // therefore spreads out.
-    for (w, h, meter, progress) in [(320, 240, 119, 199), (240, 240, 108, 203)] {
+    // "FX Meetings" does not fit beside the codec row on the narrow face, where it
+    // therefore wraps.
+    for (w, h, meter, progress) in [(320, 240, 119, 199), (240, 240, 126, 203)] {
         let (mut app, art) = field_scenes::scene("a_home", w, h);
         let view = || art.as_ref().map(field_scenes::Art::view);
         let _ = app.render_with_art(view());

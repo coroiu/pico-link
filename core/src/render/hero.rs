@@ -6,9 +6,9 @@
 //! Below it sits the track card, whose place the fault panel takes while
 //! any fault shows.
 //!
-//! The FX name is right-aligned on the label row. When it does not fit beside
-//! the resting codec row it takes its own line under the meter, and the whole
-//! face spreads out to make room ([`Layout`]).
+//! The FX name is right-aligned on the label row. When it does not fit there
+//! it wraps to its own line under the label, and the rest of the face moves
+//! down to make room ([`Layout`]).
 //!
 //! What the top block shows is resolved once into a [`Top`] value, which both
 //! the painter and the paint plan read, so a damage key can only fold what is
@@ -99,9 +99,9 @@ struct Layout {
     main_rows: (i32, u32),
     /// The volume bar or the muted help line, in the meter's place.
     slot_rows: (i32, u32),
-    /// The FX line when it is not on the label row.
-    stat_rows: (i32, u32),
-    stat_baseline: i32,
+    /// The wrapped FX line, under the label row.
+    fx_rows: (i32, u32),
+    fx_baseline: i32,
     /// The card and everything under it.
     lower_top: i32,
     card_height: u32,
@@ -115,8 +115,7 @@ struct Layout {
     progress_rows: (i32, u32),
 }
 
-/// No FX line, or one that fits on the label row. The stat rows are used only
-/// while a muted or volume-zero label pushes the FX name off that row.
+/// No FX line, or one that fits on the label row.
 const COMPACT: Layout = Layout {
     label_baseline: row(50),
     number_baseline: row(98),
@@ -127,8 +126,8 @@ const COMPACT: Layout = Layout {
     label_rows: (row(38), 18),
     main_rows: (row(56), 50),
     slot_rows: (row(104), 26),
-    stat_rows: (row(124), 16),
-    stat_baseline: row(135),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
     lower_top: row(140),
     card_height: 90,
     thumb_top: row(152),
@@ -140,20 +139,20 @@ const COMPACT: Layout = Layout {
     progress_rows: (row(199), 23),
 };
 
-/// The FX line under the meter: the top block moves up and the card down and
-/// loses five rows.
-const SPREAD: Layout = Layout {
-    label_baseline: row(47),
-    number_baseline: row(93),
-    headline_baseline: row(82),
-    voice_hint_baseline: row(97),
-    meter_top: row(108),
-    help_baseline: row(116),
-    label_rows: (row(35), 18),
-    main_rows: (row(51), 50),
-    slot_rows: (row(98), 26),
-    stat_rows: (row(123), 16),
-    stat_baseline: row(135),
+/// The FX name wrapped under the label: the label moves up, the number and
+/// meter down, and the card starts lower and loses five rows.
+const WRAPPED: Layout = Layout {
+    label_baseline: row(45),
+    number_baseline: row(107),
+    headline_baseline: row(91),
+    voice_hint_baseline: row(108),
+    meter_top: row(126),
+    help_baseline: row(129),
+    label_rows: (row(33), 18),
+    main_rows: (row(65), 49),
+    slot_rows: (row(118), 22),
+    fx_rows: (row(50), 15),
+    fx_baseline: row(60),
     lower_top: row(147),
     card_height: 85,
     thumb_top: row(156),
@@ -445,14 +444,6 @@ fn label_row_width(label: &str, qualifier: Option<&str>) -> u32 {
         QUALIFIER_GAP as u32 + glyphs + qualifier_tracking(text.chars().count().saturating_sub(1))
     });
     face(Role::Label).width(label) + extra
-}
-
-/// The FX name as drawn, and where.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Fx {
-    text: String,
-    /// Right-aligned on the label row, not on the stat rows.
-    beside: bool,
 }
 
 /// The top block as drawn at one instant.
@@ -769,28 +760,25 @@ impl HeroStatusView {
         label_row_width(word, qualifier).max(label_row_width(VOLUME_LABEL, None))
     }
 
-    /// Where everything goes for a face `width` wide showing `top`.
+    /// Where everything goes for a face `width` wide showing `top`, and the
+    /// FX text: beside the label in [`COMPACT`], on its own line in
+    /// [`WRAPPED`].
     ///
-    /// The layout follows the resting row. A muted or volume-zero label can be
-    /// longer than that: the FX name then moves to the stat rows of the same
-    /// layout and nothing else moves.
-    fn arrange(&self, width: u32, top: &Top) -> (&'static Layout, Option<Fx>) {
+    /// The name wraps when it does not fit beside the resting row, or beside
+    /// a longer muted or volume-zero label.
+    fn arrange(&self, width: u32, top: &Top) -> (&'static Layout, Option<String>) {
         let Some(line) = self.stat_shown() else {
             return (&COMPACT, None);
         };
         let caption = face(Role::Caption);
         let suffix = self.stat_suffix.as_deref().unwrap_or_default();
-        let fx_width = caption.width(line) + caption.width(suffix);
-        let fits = |row: u32| row + FX_GAP + fx_width <= width.saturating_sub(2 * TEXT_X as u32);
-        let roomy = fits(self.resting_row_width());
-        let beside = roomy && fits(label_row_width(&top.label, top.qualifier.as_deref()));
-        let text = if beside {
-            format!("{line}{suffix}")
-        } else {
-            let room = width.saturating_sub(2 * TEXT_X as u32).saturating_sub(caption.width(suffix));
-            format!("{}{suffix}", caption.ellipsize(line, room))
-        };
-        (if roomy { &COMPACT } else { &SPREAD }, Some(Fx { text, beside }))
+        let room = width.saturating_sub(2 * TEXT_X as u32);
+        let row = self.resting_row_width().max(label_row_width(&top.label, top.qualifier.as_deref()));
+        if row + FX_GAP + caption.width(line) + caption.width(suffix) <= room {
+            return (&COMPACT, Some(format!("{line}{suffix}")));
+        }
+        let line = caption.ellipsize(line, room.saturating_sub(caption.width(suffix)));
+        (&WRAPPED, Some(format!("{line}{suffix}")))
     }
 
     /// Folds the card and the fault strip: everything under
@@ -1126,14 +1114,14 @@ impl HeroStatusView {
     fn render_clipped(&self, area: Rectangle, ctx: &RenderCtx, clipped: &mut Canvas<'_>) {
         let top = self.top(ctx.now());
         let (layout, fx) = self.arrange(area.size.width, &top);
-        let beside = fx.as_ref().filter(|fx| fx.beside).map(|fx| fx.text.as_str());
+        let (beside, wrapped) = if *layout == COMPACT { (fx.as_deref(), None) } else { (None, fx.as_deref()) };
         draw_label_row(clipped, area, layout, &top, beside);
         draw_main(clipped, area, layout, &top.main);
         draw_slot(clipped, area, layout, top.slot);
 
-        if let Some(fx) = fx.as_ref().filter(|fx| !fx.beside && clipped.needs(rows_of(area, layout.stat_rows))) {
-            let at = area.top_left + Point::new(TEXT_X, layout.stat_baseline);
-            face(Role::Caption).draw(clipped, &fx.text, at, Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
+        if let Some(fx) = wrapped.filter(|_| clipped.needs(rows_of(area, layout.fx_rows))) {
+            let at = area.top_left + Point::new(TEXT_X, layout.fx_baseline);
+            face(Role::Caption).draw(clipped, fx, at, Anchor::LeftBaseline, ink::of(ink::INK, ink::HINT));
         }
 
         // Below the top block: the card, or the fault panel in its place.
@@ -1165,15 +1153,14 @@ impl Widget for HeroStatusView {
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
         let top = self.top(ctx.now());
         let (layout, fx) = self.arrange(area.size.width, &top);
-        let fx_at = |beside| fx.as_ref().filter(|fx| fx.beside == beside).map(|fx| fx.text.as_str());
         let mut plan = PaintPlan::new(area);
-        plan.push(area, PaintKey::of(FRAME_KEY_SEED).fold(u64::from(self.no_link())).fold(u64::from(*layout == SPREAD)));
+        plan.push(area, PaintKey::of(FRAME_KEY_SEED).fold(u64::from(self.no_link())).fold(u64::from(*layout == WRAPPED)));
 
         let label = PaintKey::of(LABEL_KEY_SEED)
             .fold_str(&top.label)
             .fold(top.tone as u64)
             .fold_opt_str(top.qualifier.as_deref())
-            .fold_opt_str(fx_at(true));
+            .fold_opt_str(fx.as_deref().filter(|_| *layout == COMPACT));
         plan.push(rows_of(area, layout.label_rows), label);
 
         let main = PaintKey::of(MAIN_KEY_SEED);
@@ -1200,7 +1187,8 @@ impl Widget for HeroStatusView {
         };
         plan.push(rows_of(area, (layout.meter_top, METER_REGION_HEIGHT)), meter);
 
-        plan.push(rows_of(area, layout.stat_rows), PaintKey::of(STAT_KEY_SEED).fold_opt_str(fx_at(false)));
+        let wrapped = fx.as_deref().filter(|_| *layout == WRAPPED);
+        plan.push(rows_of(area, layout.fx_rows), PaintKey::of(STAT_KEY_SEED).fold_opt_str(wrapped));
 
         let lower = (layout.lower_top, area.size.height.saturating_sub(layout.lower_top as u32));
         plan.push(rows_of(area, lower), self.lower_paint_key(ctx.now()));
@@ -1977,20 +1965,35 @@ mod tests {
         connected(BitrateStatus::Kbps { kbps, adaptive: true })
     }
 
-    fn placed(view: &HeroStatusView, width: u32) -> (&'static Layout, bool) {
-        let (layout, fx) = view.arrange(width, &top(view));
-        (layout, fx.expect("an FX line").beside)
+    fn placed(view: &HeroStatusView, width: u32) -> &'static Layout {
+        view.arrange(width, &top(view)).0
     }
 
     #[test]
-    fn a_name_that_collides_with_the_resting_row_takes_its_own_line() {
-        assert_eq!(placed(&adaptive(990).with_stat_line("FX XM3"), 240), (&COMPACT, true));
-        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 240), (&SPREAD, false));
-        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 320), (&COMPACT, true));
-        assert_eq!(placed(&fallback().with_stat_line("FX XM3"), 240), (&SPREAD, false));
+    fn a_name_that_does_not_fit_beside_the_row_wraps() {
+        assert_eq!(placed(&adaptive(990).with_stat_line("FX XM3"), 240), &COMPACT);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 240), &WRAPPED);
+        assert_eq!(placed(&adaptive(990).with_stat_line(LONG_FX), 320), &COMPACT);
+        assert_eq!(placed(&fallback().with_stat_line("FX XM3"), 240), &WRAPPED);
         let voice = connected(BitrateStatus::Idle { adaptive: false }).with_voice(Some(HeroVoice::On { quality: "Voice 16 kHz" }));
-        assert_eq!(placed(&voice.with_stat_line(LONG_FX).with_stat_suffix(" \u{b7} mic +12"), 240), (&SPREAD, false));
-        assert_eq!(nominal().with_stat_line("x").arrange(240, &top(&nominal())).0, &COMPACT);
+        assert_eq!(placed(&voice.with_stat_line(LONG_FX).with_stat_suffix(" \u{b7} mic +12"), 240), &WRAPPED);
+        assert_eq!(placed(&nominal().with_stat_line("x"), 240), &COMPACT);
+    }
+
+    #[test]
+    fn a_wrapped_name_stands_alone_between_the_label_and_the_number() {
+        let plain = adaptive(990);
+        let view = adaptive(990).with_stat_line(LONG_FX);
+        let fb = on_ground(&view, &test_ctx());
+        let mut without = on_ground(&view, &test_ctx());
+        Canvas::flat(&mut without, |c| c.clear(rows_of(AREA, (WRAPPED.fx_baseline - 9, 12))));
+        let inked = |fb: &FrameBuffer565, rows: core::ops::Range<i32>| fb.pixels().any(|p| rows.contains(&p.0.y) && is_ink(p.1));
+        let band = WRAPPED.fx_baseline - 9..WRAPPED.fx_baseline + 3;
+        assert!(inked(&fb, band.clone()) && !inked(&without, band));
+        // A clear row above and below the line.
+        assert!(!inked(&fb, WRAPPED.fx_baseline - 12..WRAPPED.fx_baseline - 10));
+        assert!(!inked(&fb, WRAPPED.fx_baseline + 4..WRAPPED.fx_baseline + 8));
+        assert_eq!(placed(&plain, 240), &COMPACT, "no FX line, no wrap");
     }
 
     #[test]
@@ -2007,20 +2010,19 @@ mod tests {
                     adaptive(990).with_stat_line(name).with_voice(Some(HeroVoice::Starting)),
                 ];
                 for other in others {
-                    let (layout, beside) = other.arrange(width, &other.top(now));
-                    assert_eq!((layout, beside.expect("an FX line").beside), resting, "{name} at {width}");
+                    assert_eq!(other.arrange(width, &other.top(now)).0, resting, "{name} at {width}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_muted_label_too_long_for_the_name_moves_only_the_name() {
+    fn a_muted_label_too_long_for_the_name_wraps_it() {
         let view = adaptive(990).with_stat_line("FX Meetings");
-        assert_eq!(placed(&view, 240), (&COMPACT, true));
+        assert_eq!(placed(&view, 240), &COMPACT);
         let muted = view.with_volume(volume(42, true, HeroVolumeSource::Other));
-        assert_eq!(placed(&muted, 240), (&COMPACT, false));
-        assert_eq!(placed(&muted, 320), (&COMPACT, true));
+        assert_eq!(placed(&muted, 240), &WRAPPED);
+        assert_eq!(placed(&muted, 320), &COMPACT);
     }
 
     #[test]
@@ -2028,7 +2030,7 @@ mod tests {
         for view in [adaptive(990), connected(BitrateStatus::Kbps { kbps: 909, adaptive: false }), fallback()] {
             for name in ["FX XM3", "FX Meetings", LONG_FX, "FX WWWWWWWWWWWWWWWW"] {
                 let with_fx = view.clone_with_fx(name);
-                if !placed(&with_fx, 240).1 {
+                if placed(&with_fx, 240) != &COMPACT {
                     continue;
                 }
                 let t = top(&with_fx);

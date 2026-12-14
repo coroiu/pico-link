@@ -35,12 +35,12 @@
 240x240 a_connect fdc4c0fc45b85b19
 240x240 a_failed b4e6b122b137f79d
 240x240 a_confirm cdf118fd8f333a31
-240x240 a_home 7b0f7d5c94e4bb29
-240x240 a_volume aae1a1cc058075bd
-240x240 a_home_muted b777e3ca6196afd5
+240x240 a_home ab5f9c275f7b9635
+240x240 a_volume 10072bbd580fb181
+240x240 a_home_muted 8c5d158cd36213b9
 240x240 a_home_nolink 0887269cff2efda5
 240x240 a_home_fault 45782c69e5f5fda9
-240x240 a_home_paused 732d0fe8b12c8585
+240x240 a_home_paused 127e8bc2cc32d509
 240x240 a_home_aptx 2a29a0447314fdb1
 240x240 a_home_aptxhd 1b294f6076ca5ef1
 240x240 a_home_fault_more c208269b2ec199fd
