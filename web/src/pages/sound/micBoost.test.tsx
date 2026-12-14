@@ -8,7 +8,7 @@ import type { LibrarySnapshot, Preset } from "../../proto/library";
 import { LibraryController } from "../../session/library";
 import { Session } from "../../session/session";
 import { FakeTransport } from "../../transport/fake";
-import { EffectsTab } from "./EffectsTab";
+import { SoundProfiles } from "./SoundProfiles";
 
 // The same preset and bytes as the golden in core/src/dsp/tests.rs.
 const golden: Preset = { name: "Warm", crossfeed: "medium", preamp: { kind: "explicit", cdb: -650 }, eqLocked: true, bands: [{ kind: "lowShelf", freqHalfHz: 210, gainCdb: -250, qMilli: 710 }] };
@@ -93,8 +93,8 @@ async function renderTab(libProto: number, features: number | undefined, name = 
   library.start();
   await library.refreshLibrary();
   active = { session, library };
-  render(<EffectsTab library={library} connectedAddr={ADDR} />);
-  await screen.findByTestId("effects-editor");
+  render(<SoundProfiles library={library} />);
+  await screen.findByTestId("profile-editor");
   return { library, transport };
 }
 
@@ -103,9 +103,9 @@ const stored = (library: LibraryController) => library.store.getSnapshot().snaps
 describe("mic boost control", () => {
   it("shows the stored step on a board with a mic, and saves a new one", async () => {
     const { library } = await renderTab(2, 1);
-    const group = screen.getByRole("group", { name: "Mic boost" });
-    expect(within(group).getByText("+6").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(group).getByText("+18"));
+    const slider = screen.getByRole("slider", { name: "Mic boost" });
+    expect(slider).toHaveAttribute("aria-valuetext", "+6 dB");
+    fireEvent.change(slider, { target: { value: "6" } });
     fireEvent.click(screen.getByTestId("save-button"));
     await waitFor(() => expect(stored(library)?.micBoost).toBe(6));
   });
@@ -137,7 +137,7 @@ describe("mic boost control", () => {
   it("Replace keeps the existing boost and crossfeed", async () => {
     // The fake names a pasted import "Pasted", so the seeded effect collides.
     const { library } = await renderTab(2, 1, "Pasted");
-    fireEvent.click(screen.getByText("Paste text"));
+    fireEvent.click(screen.getByText("New or import…"));
     fireEvent.change(screen.getByTestId("paste-textarea"), { target: { value: "Preamp: -1 dB" } });
     fireEvent.click(screen.getByTestId("paste-submit"));
     const dialog = await screen.findByRole("dialog");

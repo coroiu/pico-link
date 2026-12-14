@@ -1,277 +1,324 @@
-/* Sound page styles. */
-/* R6 Effects (bead pico-link-e5td.9): EffectsTab, LibraryPanel, BandTable, CurveEditor. `field field-fx` sits on the
-   tab root and on its gate, loading and error states; the dialogs and the drop overlay live inside it. */
-:root {
-  /* The curve canvas reads these by name at draw time and redraws on a forced-colors change. */
-  --field-curve-grid: var(--field-lift-hair);
-  --field-curve-label: var(--field-ink-3);
-  --field-curve-zero: var(--field-ink-4);
-  --field-curve-wash: rgb(172 159 255 / 15%);
-  --field-curve-line: var(--field-accent);
-  --field-curve-line-off: var(--field-ink-3);
-  --field-curve-node: var(--field-on-accent);
-  --field-curve-ink: var(--field-ink);
-  --field-curve-on-sel: var(--field-on-accent);
-  --field-lift-hover-in-panel: rgb(244 241 234 / 2.4%); /* half of the in-panel active lift */
+/* Sound page styles (list and detail, curve, band rows). Cards, dialogs, switch and segmented come from components/ui. */
+.pl-fx-root {
+  position: relative;
 }
-.field-fx-card {
-  padding: 12px; /* the Effects side column is tighter than the 16 px panel */
+.pl-fx {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
-.field-fx-count {
-  font-family: var(--field-mono);
+.pl-fx--split {
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+.pl-fx-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.pl-fx-back {
+  align-self: flex-start;
+  margin-inline-start: -12px;
+  min-height: 40px;
+}
+.field-card.pl-fx-side {
+  padding: 8px;
+}
+.pl-fx-side-head {
+  padding: 6px 8px 4px;
+}
+.pl-fx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+.pl-fx-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pl-fx-item:hover:not([aria-current]) {
+  background: rgb(244 241 234 / 2.4%);
+}
+.pl-fx-item b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.pl-fx-item span {
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
   color: var(--field-ink-3);
 }
-.field-fx-usage,
-.field-fx-lock {
-  color: var(--field-ink-3);
+.pl-fx-item b span.field-c-warn,
+.pl-fx-item span.field-c-warn {
+  color: var(--field-warn);
 }
-.field-fx-playing {
-  color: var(--field-ok);
+.field-card.pl-fx-empty {
+  padding: 40px 20px;
+  text-align: center;
 }
-.field-fx-row {
-  min-height: 36px;
-  color: var(--field-ink-1);
-}
-.field-fx-row:hover:not([data-selected]) {
-  background: var(--field-lift-hover-in-panel);
-}
-.field-fx-select {
-  min-height: 32px;
-  max-width: 55%;
-  padding-inline: 6px;
-}
-@media (pointer: coarse) {
-  .field-fx-row {
-    min-height: 44px;
-  }
-  .field-fx-select {
-    min-height: 36px;
-  }
-}
-/* A native popup takes the select's own colours; a transparent select would open light-on-light. */
-.field-fx select option {
-  background: var(--field-dialog-surface);
-  color: var(--field-ink-1);
-}
-.field-fx .field-input:disabled {
-  opacity: 0.5;
-}
-.field-sc select option {
-  background: var(--field-dialog-surface);
-  color: var(--field-ink-1);
-}
-.field-fx-name {
+.field-input.pl-fx-name {
+  flex: 1;
+  min-width: 0;
+  max-width: 280px;
   min-height: 40px;
   font-size: 18px;
   font-weight: 600;
 }
-.field-fx-status {
-  line-height: 1.5;
-  color: var(--field-ink-3);
-}
-.field-fx-strong {
-  font-weight: 600;
-  color: var(--field-ink-1);
-}
-.field-fx-saved {
-  color: var(--field-ink-2);
-}
-.field-fx-saved::before {
-  content: "\2713" / "";
-  margin-inline-end: 0.4em;
-  color: var(--field-ok);
-}
-.field-fx-clip {
-  font-weight: 700;
-  color: var(--field-warn);
-}
-.field-fx-clip::before {
-  content: "!" / "";
-  display: inline-block;
-  width: 1.15em;
-  height: 1.15em;
-  margin-inline-end: 0.5em;
-  border-radius: 9999px;
-  background: var(--field-warn);
-  color: var(--field-on-state);
-  font-size: 0.8em;
-  line-height: 1.15em;
-  text-align: center;
-  vertical-align: 0.1em;
-}
-.field-fx-empty {
-  border: 1px dashed var(--field-ink-4);
-  border-radius: var(--field-r-panel);
-}
-/* The drop hint sits straight on the page, so its scrim is darker than the dialog scrim in both themes. */
-.field-fx-drop {
-  background: rgb(0 0 0 / 70%);
-  color: #f4f1ea;
-}
-.field-fx-curve {
-  padding: 4px;
-}
-.field-fx-th {
+.pl-fx-count {
+  font-family: var(--field-mono);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--field-ink-3);
 }
-.field-fx-th th {
-  font-weight: 600;
+.pl-fx-count.field-c-err {
+  color: var(--field-err-text);
 }
-.field-fx-band > td {
-  border-top: 1px solid var(--field-lift-hair);
+
+.pl-fx-curve {
+  display: block;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
 }
-/* A table row cannot carry the .field-row bar (an absolutely positioned ::before becomes a phantom cell and shifts the
-   row), so the selected band paints the lift on the row and the 2 px bar as an inset edge on its first cell. */
-.field-fx-band[data-selected] {
+.pl-fx-curve text {
+  font: 500 10px var(--field-mono);
+  fill: var(--field-ink-3);
+}
+.pl-fx-grid {
+  stroke: var(--field-lift-hair);
+}
+.pl-fx-zero {
+  stroke: var(--field-ink-4);
+}
+.pl-fx-area {
+  fill: var(--field-accent);
+  opacity: 0.14;
+}
+.pl-fx-line {
+  fill: none;
+  stroke: var(--field-accent);
+  stroke-width: 2.5;
+}
+.pl-fx-line--off {
+  stroke: var(--field-ink-3);
+  stroke-dasharray: 6 5;
+}
+.pl-fx-point {
+  outline: none;
+}
+.pl-fx-point circle {
+  fill: var(--field-ground-base);
+  stroke: var(--field-accent);
+  stroke-width: 2.5;
+}
+.pl-fx-point text {
+  font-weight: 700;
+  fill: var(--field-ink);
+  pointer-events: none;
+}
+.pl-fx-point[data-selected] circle {
+  fill: var(--field-accent);
+}
+.pl-fx-point[data-selected] text {
+  fill: var(--field-on-accent);
+}
+.pl-fx-point:focus-visible circle {
+  stroke: var(--field-ink);
+  stroke-width: 3.5;
+}
+
+.pl-fx-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pl-fx-band {
+  display: grid;
+  grid-template-columns: 22px 124px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 40px;
+  gap: 8px;
+  align-items: center;
+  border-radius: var(--field-r-control);
+}
+.pl-fx-band[data-selected] {
   background: var(--field-lift-active-in-panel);
-}
-.field-fx-band[data-selected] > td:first-child {
   box-shadow: inset 2px 0 0 var(--field-accent);
 }
-.field-fx-th th,
-.field-fx-band td {
-  padding-inline: 4px;
+.pl-fx-band > .pl-fx-count {
+  padding-inline-start: 6px;
 }
-/* Fixed layout: the columns are shares of the card, so the table can never be wider than it (390 and 320 px included). */
-.field-fx-table {
-  table-layout: fixed;
+.pl-fx-band--head {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--field-ink-3);
 }
-.field-fx-th th:nth-child(1) {
-  width: 8%;
-}
-.field-fx-th th:nth-child(2) {
-  width: 22%;
-}
-.field-fx-th th:nth-child(3) {
-  width: 20%;
-}
-.field-fx-th th:nth-child(4) {
-  width: 21%;
-}
-.field-fx-th th:nth-child(5) {
-  width: 16%;
-}
-.field-fx-th th:nth-child(6) {
-  width: 13%;
-}
-.field-fx-band input.field-fx-cell,
-.field-fx-band select.field-fx-cell {
+.pl-fx-band .field-input {
   width: 100%;
   min-width: 0;
-  text-overflow: ellipsis;
+  padding-inline: 8px;
+  font-size: 13px;
 }
-/* The spin buttons reserve ~15 px inside every number cell; the cells are exact-entry fields, the arrows keys still step. */
-.field-fx-cell[type="number"] {
+/* The spin buttons eat a narrow cell; the arrow keys still step. */
+.pl-fx-band input[type="number"] {
   appearance: textfield;
 }
-.field-fx-cell[type="number"]::-webkit-inner-spin-button,
-.field-fx-cell[type="number"]::-webkit-outer-spin-button {
+.pl-fx-band input::-webkit-inner-spin-button,
+.pl-fx-band input::-webkit-outer-spin-button {
   appearance: none;
   margin: 0;
 }
-select.field-fx-cell {
-  padding-inline: 0;
-}
-@media (max-width: 480px) {
-  .field-fx-band td {
-    padding-inline: 2px;
-  }
-  .field-fx-cell {
-    padding-inline: 2px;
-    font-size: 12px;
-  }
-}
-.field-fx-num {
-  font-family: var(--field-mono);
-  font-size: 12px;
+.pl-fx-remove {
+  min-width: 40px;
+  min-height: 36px;
+  border-radius: var(--field-r-control);
   color: var(--field-ink-3);
 }
-.field-fx-cell {
-  min-height: 32px;
-  padding-inline: 4px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--field-ink-1);
-  font-family: var(--field-mono);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-select.field-fx-cell {
-  font-family: inherit;
-}
-.field-fx-remove {
-  min-width: 32px;
-  min-height: 32px;
-  border-radius: 6px;
-  color: var(--field-ink-3);
-}
-.field-fx-remove:hover {
+.pl-fx-remove:hover {
   color: var(--field-err-text);
 }
-.field-fx input[type="checkbox"] {
+@media (max-width: 560px) {
+  .pl-fx-band {
+    grid-template-columns: 18px repeat(3, minmax(0, 1fr)) 40px;
+    row-gap: 6px;
+    padding-block-end: 8px;
+  }
+  .pl-fx-band .pl-fx-btype {
+    grid-column: 2 / 5;
+    grid-row: 1;
+  }
+  .pl-fx-remove {
+    grid-column: 5;
+    grid-row: 1;
+  }
+  .pl-fx-bfreq {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .pl-fx-bgain {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .pl-fx-bq {
+    grid-column: 4;
+    grid-row: 2;
+  }
+  .pl-fx-band--head {
+    padding-block-end: 0;
+  }
+  .pl-fx-band--head .pl-fx-btype {
+    display: none;
+  }
+  .pl-fx-band--head > :nth-child(3) {
+    grid-column: 2;
+  }
+}
+
+.pl-fx-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+.field-input.pl-fx-preamp {
+  width: 96px;
+  text-align: right;
+}
+.pl-fx-range {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  accent-color: var(--field-accent);
+}
+.pl-fx-value {
+  min-width: 56px;
+  text-align: right;
+}
+.pl-fx-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  font-size: 14px;
+}
+.pl-fx-check input {
+  flex: none;
   width: 18px;
   height: 18px;
   accent-color: var(--field-accent);
 }
-/* Danger does not stack a second lift on hover: it underlines (the label colour is already err-text). */
-.field-fx .pl-btn.pl-btn--danger:hover:not(:disabled) {
-  text-decoration: underline;
+.pl-fx-status {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--field-ink-3);
 }
-@media (max-width: 360px) {
-  .field-fx-band td {
-    padding-inline: 1px;
-  }
-  .field-fx-cell {
-    padding-inline: 0;
-  }
+.pl-fx-status:empty {
+  display: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .field-fx .pl-btn,
-  .field-fx-row,
-  .field-fx-remove {
-    transition: none;
+.pl-fx-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* A native popup takes the select's own colours; a transparent select would open light-on-light. */
+.pl-fx-root select option,
+.field-sc select option {
+  background: var(--field-dialog-surface);
+  color: var(--field-ink-1);
+}
+
+@media (pointer: coarse) {
+  .pl-fx-band .field-input,
+  .pl-fx-remove,
+  .pl-fx-check {
+    min-height: 40px;
   }
 }
 @media (forced-colors: active) {
-  :root {
-    --field-curve-grid: GrayText;
-    --field-curve-label: CanvasText;
-    --field-curve-zero: GrayText;
-    --field-curve-wash: transparent;
-    --field-curve-line: Highlight;
-    --field-curve-line-off: GrayText;
-    --field-curve-node: Canvas;
-    --field-curve-ink: CanvasText;
-    --field-curve-on-sel: HighlightText;
-  }
-  .field-fx .field-input,
+  .field-input,
   .field-dialog {
     border: 1px solid CanvasText;
   }
-  .field-fx-empty {
-    border-color: GrayText;
+  .pl-fx-grid,
+  .pl-fx-zero {
+    stroke: GrayText;
   }
-  .field-fx-row[data-selected],
-  .field-fx-band[data-selected] {
+  .pl-fx-curve text {
+    fill: CanvasText;
+  }
+  .pl-fx-area {
+    fill: transparent;
+  }
+  .pl-fx-line {
+    stroke: Highlight;
+  }
+  .pl-fx-point circle {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .pl-fx-point[data-selected] circle {
+    fill: Highlight;
+  }
+  .pl-fx-point[data-selected] text {
+    fill: HighlightText;
+  }
+  .pl-fx-item[aria-current],
+  .pl-fx-band[data-selected] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .field-fx-row::before {
-    display: none;
-  }
-  .field-fx .pl-btn[aria-pressed="true"] {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
-    color: HighlightText;
-  }
-  .field-fx-clip::before {
-    forced-color-adjust: none;
-    background: CanvasText;
-    color: Canvas;
-  }
 }
-/* end R6 */

@@ -198,6 +198,26 @@ describe("LibraryController preview + keepalive", () => {
     controller.stop();
   });
 
+  it("calls the native timers without the controller as receiver, as a browser requires", async () => {
+    // Browsers throw "Illegal invocation" for this; Node does not, so enforce it here.
+    const strict = <T>(result: T) =>
+      function (this: unknown): T {
+        if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+        return result;
+      };
+    const { session } = await startedSession();
+    vi.stubGlobal("setInterval", strict(1));
+    vi.stubGlobal("clearInterval", strict(undefined));
+    try {
+      const controller = new LibraryController(session);
+      expect((await controller.previewStart(0, WARM, false)).kind).toBe("done");
+      expect((await controller.previewEnd()).kind).toBe("done");
+    } finally {
+      vi.unstubAllGlobals();
+      await session.stop();
+    }
+  });
+
   it("previewEnd stops the keepalive and clears the active preview", async () => {
     const { session } = await startedSession();
     const controller = new LibraryController(session);
