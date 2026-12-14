@@ -185,6 +185,20 @@ fn emit_library_button_map() {
     check_or_write_text("library-button-map.json", &snapshot_json(&bytes, &snap));
 }
 
+/// The full tail order a live reply ends with: button map, then `cushion,
+/// abr_floor` and one saved LDAC quality per device record.
+#[test]
+fn emit_library_settings_tail() {
+    let device = |last, ldac_quality| PairedDevice { addr: addr(last), name: "Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality, preset_id: 0, bonded: true };
+    let paired = alloc::vec![device(0x01, 4), device(0x02, 0), device(0x03, 2)];
+    let mut bytes = encode_library_snapshot(&PresetStore::new(), &paired, None, true, &BTreeMap::new(), 1);
+    super::library::append_button_map(&mut bytes, [2, 0, 7]);
+    super::library::append_settings_tail(&mut bytes, crate::audio::CushionPolicy::Stable, crate::audio::AbrFloor::Kbps198, &paired);
+    let snap = decode_library_snapshot(&bytes).expect("an older-shaped decode ignores the tail");
+    check_or_write_bytes("library-settings-tail.bin", &bytes);
+    check_or_write_text("library-settings-tail.json", &snapshot_json(&bytes, &snap));
+}
+
 #[test]
 fn emit_library_empty() {
     let presets = PresetStore::new();
@@ -275,5 +289,5 @@ fn header_constants_match_this_proto() {
     assert_eq!(LIBRARY_PROTO, 1);
     assert_eq!(EFFECT_RECORD_LEN, 84);
     assert_eq!(DEVICE_RECORD_LEN, 42);
-    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1025);
+    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035);
 }

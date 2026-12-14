@@ -1,0 +1,15 @@
+{
+  "wire_len": 148,
+  "library_rev": 1,
+  "presets_ready": true,
+  "max_effects": 8,
+  "max_devices": 8,
+  "effects": [
+    
+  ],
+  "devices": [
+    {"addr": "02:00:00:00:00:01", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds"},
+    {"addr": "02:00:00:00:00:02", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds"},
+    {"addr": "02:00:00:00:00:03", "preset_id": 0, "connected": false, "codec_pin": 0, "codecs": 0, "name": "Buds"}
+  ]
+}

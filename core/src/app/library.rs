@@ -60,6 +60,12 @@
 //! (`u8`), `name` (`[u8; 32]`, zero-padded past `name_len`). Emitted in
 //! [`super::model::BtModel::paired`]'s stored order.
 //!
+//! After the records, both counted in `len` and each absent from older
+//! firmware: the button-map tail (`single, double, hold`), then the settings
+//! tail: `cushion_policy` (`u8`), `abr_floor` (`u8`), then one saved
+//! `ldac_quality` byte per device record, in record order (`0` = never
+//! chosen, `1`..`3` pinned, `4` Adaptive). `lib_proto` is unchanged.
+//!
 //! # Why a caller-provided rev, not a clock or a stored counter here
 //!
 //! Like [`super::telemetry::encode_home_snapshot`], this module has no
@@ -73,6 +79,7 @@ use super::codec_pref::CODEC_ID_MAX;
 use alloc::vec::Vec;
 
 use super::model::{PairedDevice, MAX_PAIRED_DEVICES};
+use crate::audio::{AbrFloor, CushionPolicy};
 use crate::dsp::{Preset, PresetStore, BLOB_LEN, MAX_PRESETS};
 
 /// This payload's protocol version -- design section 3's `lib_proto 1`.
@@ -96,10 +103,24 @@ pub(crate) const DEVICE_RECORD_LEN: usize = 6 + 2 + 1 + 1 + DEVICE_NAME_CAP;
 /// [`MAX_PRESETS`] effect records + [`MAX_PAIRED_DEVICES`] device records
 /// (design section 3: "Max 14 + 8x84 + 8x42 = 1022 B").
 pub(crate) const LIBRARY_SNAPSHOT_MAX_LEN: usize =
-    HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN + BUTTON_MAP_LEN;
+    HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN + BUTTON_MAP_LEN + SETTINGS_TAIL_MAX_LEN;
 
 /// The button-map tail.
 pub(crate) const BUTTON_MAP_LEN: usize = 3;
+
+/// The settings tail at [`MAX_PAIRED_DEVICES`]: two global settings plus one
+/// quality byte per device.
+#[allow(dead_code)] // Only sizes the snapshot ceiling, itself host/test-only.
+pub(crate) const SETTINGS_TAIL_MAX_LEN: usize = 2 + MAX_PAIRED_DEVICES;
+
+/// Appends the settings tail (after the button map) and counts it in `len`.
+#[allow(clippy::cast_possible_truncation)] // <= LIBRARY_SNAPSHOT_MAX_LEN.
+pub(crate) fn append_settings_tail(bytes: &mut Vec<u8>, cushion: CushionPolicy, floor: AbrFloor, paired: &[PairedDevice]) {
+    bytes.extend_from_slice(&[cushion.to_wire(), floor.to_wire()]);
+    bytes.extend(paired.iter().take(MAX_PAIRED_DEVICES).map(|d| d.ldac_quality));
+    let len = bytes.len() as u16;
+    bytes[OFF_LEN..OFF_LEN + 2].copy_from_slice(&len.to_le_bytes());
+}
 
 /// Appends the button-map tail to an [`encode_library_snapshot`] payload and
 /// counts it in `len`.
@@ -461,8 +482,8 @@ mod tests {
         let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
-        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN);
-        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1025, "design section 3's 1022 of records plus the button-map tail");
+        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN - SETTINGS_TAIL_MAX_LEN);
+        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035, "design section 3's 1022 of records plus the button-map and settings tails");
 
         let snap = decode_library_snapshot(&bytes).unwrap();
         assert_eq!(snap.effects.len(), MAX_PRESETS);

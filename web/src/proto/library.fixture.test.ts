@@ -111,6 +111,20 @@ describe("decodeLibrarySnapshot vs fixtures/library/library-*.bin+json", () => {
     expect(decodeLibrarySnapshot(libraryFixtureBytes("library-golden.bin"))!.buttonMap).toBeUndefined();
   });
 
+  it("reads the settings tail (Buffer, LDAC min, each device's saved quality) and round-trips it", () => {
+    const bytes = libraryFixtureBytes("library-settings-tail.bin");
+    const snap = decodeLibrarySnapshot(bytes)!;
+    expect(snap).toMatchObject({ cushionPolicy: 2, abrFloor: 3, buttonMap: { single: 2, double: 0, hold: 7 } });
+    expect(snap.devices.map((d) => d.ldacQuality)).toEqual([4, 0, 2]);
+    expect(encodeLibrarySnapshotForTest(snap)).toEqual(bytes);
+  });
+
+  it("leaves the settings out of an older reply", () => {
+    const snap = decodeLibrarySnapshot(libraryFixtureBytes("library-button-map.bin"))!;
+    expect(snap.cushionPolicy).toBeUndefined();
+    expect(snap.abrFloor).toBeUndefined();
+  });
+
   it("round-trips the button-map tail byte for byte", () => {
     const bytes = libraryFixtureBytes("library-button-map.bin");
     expect(encodeLibrarySnapshotForTest(decodeLibrarySnapshot(bytes)!)).toEqual(new Uint8Array(bytes));

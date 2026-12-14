@@ -215,7 +215,9 @@ export class FakeRadio {
       case HOST_OP_SET_DEVICE_QUALITY: {
         if (!devices.some((d) => d.addr === addrOf(req))) return refuse(OpError.UnknownDevice);
         const quality = req[10];
-        return quality >= 1 && quality <= 4 ? ok() : refuse(OpError.InvalidRequest);
+        if (quality < 1 || quality > 4) return refuse(OpError.InvalidRequest);
+        this.library.setDevices(devices.map((d) => (d.addr === addrOf(req) ? { ...d, ldacQuality: quality } : d)));
+        return ok();
       }
       default:
         return refuse(OpError.UnknownOp);

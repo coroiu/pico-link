@@ -33,6 +33,19 @@ export const HOST_OP_SET_VOICE_MODE = 22;
 export const HOST_OP_SET_DEVICE_CODEC = 23;
 /** The hardware button's action per gesture. */
 export const HOST_OP_SET_BUTTON_MAP = 24;
+/** Settings "Buffer" (`CUSHION_OPTIONS` ids). */
+export const HOST_OP_SET_CUSHION_POLICY = 25;
+/** Settings "LDAC min", the lowest Adaptive quality (`ABR_FLOOR_OPTIONS` ids). */
+export const HOST_OP_SET_ABR_FLOOR = 26;
+export const CUSHION_OPTIONS = [
+  { id: 1, name: "Low latency" },
+  { id: 2, name: "Stable" },
+] as const;
+export const ABR_FLOOR_OPTIONS = [
+  { id: 1, name: "330 kbps" },
+  { id: 2, name: "246 kbps" },
+  { id: 3, name: "198 kbps" },
+] as const;
 /** Codec ids in the automatic preference order, with the dongle's own names. */
 export const CODECS = [
   { id: 2, name: "LDAC" },
@@ -136,6 +149,20 @@ export function encodeSetButtonMapRequest(seq: number, map: ButtonMap): Uint8Arr
   const out = new Uint8Array(REQ_HEADER_LEN + 3);
   writeReqHeader(out, HOST_OP_SET_BUTTON_MAP, seq, 0);
   out.set([map.single, map.double, map.hold], REQ_HEADER_LEN);
+  return out;
+}
+
+export function encodeSetCushionPolicyRequest(seq: number, policy: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_CUSHION_POLICY, seq, 0);
+  out[REQ_HEADER_LEN] = policy;
+  return out;
+}
+
+export function encodeSetAbrFloorRequest(seq: number, floor: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_ABR_FLOOR, seq, 0);
+  out[REQ_HEADER_LEN] = floor;
   return out;
 }
 

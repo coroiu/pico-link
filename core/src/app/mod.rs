@@ -1057,7 +1057,7 @@ impl App {
     }
 
     /// The `GET_LIBRARY` bytes at placeholder rev 0, including the global
-    /// brightness byte and the button-map tail, so a change to either bumps
+    /// brightness byte and both tails, so a change to any of them bumps
     /// `library_rev`.
     fn library_body_at_rev_0(&self) -> Vec<u8> {
         let presets = self.presets.borrow();
@@ -1066,6 +1066,7 @@ impl App {
         let mut bytes = library::encode_library_snapshot(&presets, &model.paired, model.connected_addr, presets_ready, &self.preset_persisted_seq, 0);
         bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
         library::append_button_map(&mut bytes, self.button_map().to_wire());
+        library::append_settings_tail(&mut bytes, self.cushion_policy(), self.abr_floor(), &model.paired);
         bytes
     }
 

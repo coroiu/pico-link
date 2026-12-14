@@ -29,11 +29,15 @@ import {
   encodeSetBrightnessRequest,
   encodeSetDeviceCodecRequest,
   encodeSetButtonMapRequest,
+  encodeSetCushionPolicyRequest,
+  encodeSetAbrFloorRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_BRIGHTNESS,
   HOST_OP_SET_DEVICE_CODEC,
   HOST_OP_SET_BUTTON_MAP,
+  HOST_OP_SET_CUSHION_POLICY,
+  HOST_OP_SET_ABR_FLOOR,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -213,6 +217,30 @@ export class LibraryController {
   /** Sets (and persists) the dongle's screen brightness, then re-reads the library, which carries it. */
   async setBrightness(percent: number): Promise<OpOutcome> {
     const outcome = await this.runOp(HOST_OP_SET_BRIGHTNESS, (seq) => encodeSetBrightnessRequest(seq, percent));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the firmware lets the host set "Buffer"; the value is `snapshot.cushionPolicy`. */
+  cushionPolicyAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_CUSHION_POLICY);
+  }
+
+  /** Stores "Buffer", then re-reads the library, which carries it. */
+  async setCushionPolicy(policy: number): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_CUSHION_POLICY, (seq) => encodeSetCushionPolicyRequest(seq, policy));
+    if (outcome.kind === "done") await this.refreshLibrary();
+    return outcome;
+  }
+
+  /** `true` when the firmware lets the host set "LDAC min"; the value is `snapshot.abrFloor`. */
+  abrFloorAvailable(): boolean {
+    return this.opAvailable(HOST_OP_SET_ABR_FLOOR);
+  }
+
+  /** Stores the lowest Adaptive LDAC quality, then re-reads the library, which carries it. */
+  async setAbrFloor(floor: number): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_ABR_FLOOR, (seq) => encodeSetAbrFloorRequest(seq, floor));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
   }

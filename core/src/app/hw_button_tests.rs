@@ -477,12 +477,13 @@ fn library_carries_the_map_as_a_tail_and_bumps_its_rev() {
     let mut buf = [0u8; 2048];
     let n = app.library_snapshot(&mut buf);
     assert_eq!(u16::from_le_bytes([buf[2], buf[3]]) as usize, n, "len covers the tail");
-    assert_eq!(&buf[n - 3..n], &[1, 3, 4]);
+    // No devices: only the two global settings follow the map.
+    assert_eq!(&buf[n - 5..n - 2], &[1, 3, 4]);
     let rev = u16::from_le_bytes([buf[4], buf[5]]);
 
     app.handle_event(Event::ButtonMapLoaded { single: 2, double: 0, hold: 7 });
     let n = app.library_snapshot(&mut buf);
-    assert_eq!(&buf[n - 3..n], &[2, 0, 7]);
+    assert_eq!(&buf[n - 5..n - 2], &[2, 0, 7]);
     assert_ne!(u16::from_le_bytes([buf[4], buf[5]]), rev);
     assert!(app.take_button_map_to_save().is_none(), "a boot load never saves");
 }
