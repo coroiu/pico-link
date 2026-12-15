@@ -1,0 +1,21 @@
+// Pico Link Control GATT database (bead pico-link-l838.3, design
+// .planning/design/2026-12-15-ble-control.md section 2). Compiled by BTstack's
+// compile_gatt.py into ble_control_db.h. The service UUID is mirrored in
+// PL_BLE_SERVICE_UUID_LE (ble_control_logic.h); the host test pins the two.
+
+PRIMARY_SERVICE, GAP_SERVICE
+CHARACTERISTIC, GAP_DEVICE_NAME, READ, "Pico Link"
+
+// Service Changed + Database Hash from day one: Android caches the table of a
+// bonded phone, and a later firmware that moves a handle must be able to say so.
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_SERVICE_CHANGED, INDICATE,
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,
+
+PRIMARY_SERVICE, 642d021e-28db-47d5-a828-64fbf702ca54
+// hello: the one unauthenticated attribute (8 bytes, see pl_ble_hello_encode).
+CHARACTERISTIC, c96f5fc6-02be-495b-8488-78a8fd4b0a98, READ | DYNAMIC,
+// rpc_in: request fragments, write with response, encrypted link required.
+CHARACTERISTIC, a184202b-e2a7-463f-8844-a44d34d0f42d, WRITE | DYNAMIC | WRITE_ENCRYPTED | ENCRYPTION_KEY_SIZE_16,
+// rpc_out: response fragments; the CCCD inherits the write permission.
+CHARACTERISTIC, 7ea002db-417b-4634-bba4-65483d55245f, NOTIFY | DYNAMIC | WRITE_ENCRYPTED | ENCRYPTION_KEY_SIZE_16,

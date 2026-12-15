@@ -170,4 +170,34 @@
 #define MAX_NR_HCI_CONNECTIONS 2
 #endif
 
+// Bead pico-link-l838.3: LE peripheral for the BLE control service (CYW43 boards,
+// CMake PL_BLE_CONTROL). Sizing is the soak spike's (l838.2) plus Secure
+// Connections (uECC is already compiled into pico_btstack_base).
+#if defined(PL_BLE_CONTROL) && PL_BLE_CONTROL
+#ifndef ENABLE_BLE
+#define ENABLE_BLE
+#endif
+#define ENABLE_LE_PERIPHERAL
+#define ENABLE_LE_DATA_LENGTH_EXTENSION
+#define ENABLE_LE_SECURE_CONNECTIONS
+#define ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS
+#define MAX_NR_GATT_CLIENTS 1
+#define MAX_ATT_DB_SIZE 512
+#undef MAX_NR_SM_LOOKUP_ENTRIES
+#define MAX_NR_SM_LOOKUP_ENTRIES 3
+#define MAX_NR_LE_DEVICE_DB_ENTRIES 4
+#define NVM_NUM_DEVICE_DB_ENTRIES 4
+// One ATT request buffer lives in every hci_connection_t; the default is a whole
+// ACL payload (1.7 KB). 247 = the ATT MTU the service asks for (244-byte fragments).
+#define ATT_REQUEST_BUFFER_SIZE 247
+// The phone's LE link is one more connection on top of the headphone ACL (and the
+// SCO slot on voice builds).
+#undef MAX_NR_HCI_CONNECTIONS
+#if defined(PICO_LINK_HW) || defined(PL_CYW43_VOICE)
+#define MAX_NR_HCI_CONNECTIONS 3
+#else
+#define MAX_NR_HCI_CONNECTIONS 2
+#endif
+#endif
+
 #endif // BTSTACK_CONFIG_H

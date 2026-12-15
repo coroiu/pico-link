@@ -105,3 +105,22 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v6.bin", () => {
     expect(usbModeSupported(decodeDeviceInfo(hi)!, 3)).toBe(true);
   });
 });
+
+// The 65-byte info_ver 7 reply of a BLE-capable build (bead pico-link-l838.3): the
+// BLE append has no web consumer yet (l838.5), so this pins that every older field
+// still decodes from the longer reply.
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v7.bin", () => {
+  it("keeps every v6 field and sees the BLE feature bit", () => {
+    const bytes = fixtureBytes("info-v7.bin");
+    const fixture = fixtureJson<{ wire_len: number; info_ver: number; op_mask: number; features: number; ble_proto: number }>("info-v7.json");
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    const decoded = decodeDeviceInfo(bytes);
+    expect(decoded!.infoVer).toBe(7);
+    expect(decoded!.v2!.opMask).toBe(fixture.op_mask);
+    expect(decoded!.features).toBe(fixture.features);
+    expect(decoded!.features! & 0x10).toBe(0x10);
+    expect(decoded!.usbClass).toEqual({ active: 2, committed: 2, trial: 0, lastResult: 0 });
+    expect(decoded!.usbModesSupported).toBe(6);
+    expect(bytes[63]).toBe(fixture.ble_proto);
+  });
+});

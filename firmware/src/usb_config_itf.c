@@ -105,7 +105,7 @@ static bool configd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_
         // DATA-stage completion: TinyUSB has already copied wLength bytes into
         // the mailbox. Hand it to the superloop.
         if (request->bRequest == PL_CFG_REQ_IMPORT_PRESET || request->bRequest == PL_CFG_REQ_HOST_OP) {
-            pl_cfg_out_complete(PL_CFG_XPORT_USB, request->bRequest, request->wLength);
+            (void)pl_cfg_out_complete(PL_CFG_XPORT_USB, request->bRequest, request->wLength);
         }
         return true;
     }

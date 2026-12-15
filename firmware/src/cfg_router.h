@@ -29,6 +29,7 @@ typedef enum {
     PL_CFG_ST_OK = 0,
     PL_CFG_ST_STALL = 1, // what USB stalls on (bad request/args/disallowed)
     PL_CFG_ST_BUSY = 2,  // OUT claim lost: mailbox held; USB stalls, BLE retries
+    PL_CFG_ST_USB_ONLY = 3, // refused on this transport by policy (BLE only; USB stalls)
 } pl_cfg_status_t;
 
 typedef struct {
@@ -43,7 +44,9 @@ pl_cfg_result_t pl_cfg_route(
     pl_cfg_transport_t transport, uint8_t request, pl_cfg_dir_t dir, uint16_t wValue, uint16_t wLength,
     uint8_t *reply_buf, uint16_t reply_cap
 );
-void pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len);
+// Returns OK, or USB_ONLY when the completed request is refused on this transport
+// (a HOST_OP whose op byte is USB-only over BLE): the mailbox claim is dropped.
+pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len);
 void pl_cfg_out_abort(pl_cfg_transport_t transport);
 void pl_cfg_transport_reset(pl_cfg_transport_t transport);
 

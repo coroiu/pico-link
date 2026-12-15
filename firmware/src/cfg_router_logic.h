@@ -103,6 +103,29 @@ static inline pl_cfg_action_t pl_cfg_decide(
     }
 }
 
+// Per-transport allow list (design section 4). USB serves everything; BLE refuses
+// the backup read, the ESP updater entry and the USB-only HOST_OPs. `host_op` is
+// the op byte of a HOST_OP request (request[1]) or 0 when not yet known.
+static inline bool pl_cfg_xport_allows(pl_cfg_transport_t t, uint8_t request, uint8_t host_op) {
+    if (t == PL_CFG_XPORT_USB) {
+        return true;
+    }
+    switch (request) {
+    case PL_CFG_REQ_GET_BACKUP:
+    case PL_CFG_REQ_ENTER_ESP_UPDATER:
+        return false;
+    case PL_CFG_REQ_HOST_OP:
+        return host_op >= 32 || (PL_CFG_BLE_DENIED_OP_MASK & (1u << host_op)) == 0;
+    default:
+        return true;
+    }
+}
+
+// GET_INFO's op_mask as seen over `t`: BLE loses the USB-only ops.
+static inline uint32_t pl_cfg_xport_op_mask(pl_cfg_transport_t t, uint32_t mask) {
+    return t == PL_CFG_XPORT_BLE ? (mask & ~PL_CFG_BLE_DENIED_OP_MASK) : mask;
+}
+
 // Clamp a reply to the host's wLength (and the caller's buffer): the
 // "min(wLength, size)" rule every IN request shares.
 static inline uint16_t pl_cfg_clamp_reply(uint16_t have, uint16_t wLength, uint16_t cap) {

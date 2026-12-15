@@ -30,6 +30,9 @@
 #include "usb_class.h"
 #include "usb_class_logic.h"
 #include "usb_pump.h"
+#if PL_BLE_CONTROL
+#include "ble_control_logic.h"
+#endif
 
 
 // The shared OUT mailbox. A transport claims it atomically at SETUP /
@@ -437,8 +440,20 @@ static volatile bool s_preview_lease_notified;
 // preview/scan/restore-staging lease immediately instead of waiting 2 s.
 static volatile bool s_reset_lease_pending;
 
-static void stamp_host_setup(void) {
-    s_last_host_setup_us = time_us_64();
+// Last USB stamp, kept apart so a BLE link drop can tell whether a USB page is
+// still the present host (l838.3).
+#if PL_BLE_CONTROL
+static volatile uint64_t s_last_usb_setup_us;
+#endif
+
+static void stamp_host_setup(pl_cfg_transport_t transport) {
+    uint64_t now = time_us_64();
+    s_last_host_setup_us = now;
+#if PL_BLE_CONTROL
+    if (transport == PL_CFG_XPORT_USB) {
+        s_last_usb_setup_us = now;
+    }
+#endif
     s_preview_lease_notified = false;
 }
 
@@ -522,6 +537,9 @@ void pl_cfg_router_init(void) {
     s_backup_len = 0;
     s_reset_lease_pending = false;
     s_last_host_setup_us = 0;
+#if PL_BLE_CONTROL
+    s_last_usb_setup_us = 0;
+#endif
     s_preview_lease_notified = false;
 }
 
@@ -530,13 +548,28 @@ void pl_cfg_transport_reset(pl_cfg_transport_t transport) {
     if (transport == PL_CFG_XPORT_USB) {
         s_reset_lease_pending = true;
     }
+#if PL_BLE_CONTROL
+    else if (time_us_64() - s_last_usb_setup_us > PL_HOST_LEASE_US) {
+        // BLE link drop (l838.3): revert previews at once, exactly like a USB
+        // reset -- but only if no USB page stamped within the lease period, so
+        // unplugging a phone never ends a USB page's preview.
+        s_reset_lease_pending = true;
+    }
+#endif
 }
 
 void pl_cfg_out_abort(pl_cfg_transport_t transport) {
     pl_mbx_abort_owner(&s_mbx, transport);
 }
 
-void pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len) {
+pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len) {
+    // The HOST_OP op byte only exists once the payload has arrived, so the
+    // per-transport allow list for HOST_OP is checked here, before the
+    // superloop can see the request.
+    if (request == PL_CFG_REQ_HOST_OP && len >= 2 && !pl_cfg_xport_allows(transport, request, s_mailbox_buf[1])) {
+        (void)pl_mbx_abort_owner(&s_mbx, transport);
+        return PL_CFG_ST_USB_ONLY;
+    }
     if (request == PL_CFG_REQ_IMPORT_PRESET) {
         // BUSY is set here, before the mailbox turns PENDING, not just by the
         // superloop: the ACK completes before the host can issue its next
@@ -547,7 +580,7 @@ void pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t
         set_status((pl_cfg_status_wire_t){ .state = PL_CFG_STATE_BUSY });
     }
     // HOST_OP has no GET_STATUS-style BUSY: the host polls GET_OP_STATUS.
-    (void)pl_mbx_commit(&s_mbx, transport, len);
+    return pl_mbx_commit(&s_mbx, transport, len) ? PL_CFG_ST_OK : PL_CFG_ST_STALL;
 }
 
 static pl_cfg_result_t stall(void) {
@@ -564,12 +597,10 @@ pl_cfg_result_t pl_cfg_route(
     pl_cfg_transport_t transport, uint8_t request, pl_cfg_dir_t dir, uint16_t wValue, uint16_t wLength,
     uint8_t *reply_buf, uint16_t reply_cap
 ) {
-    // A new request from a serialised transport (USB EP0) means any OUT it
-    // left half-received was aborted by the host: drop that stale claim, or it
-    // would starve the other transport.
-    if (transport == PL_CFG_XPORT_USB) {
-        pl_mbx_abort_owner(&s_mbx, PL_CFG_XPORT_USB);
-    }
+    // A new request from a serialised transport (USB EP0; one BLE request in
+    // flight per link) means any OUT it left half-received was abandoned by the
+    // host: drop that stale claim, or it would starve the other transport.
+    pl_mbx_abort_owner(&s_mbx, transport);
 
     // Host-lease stamping decision (l838.10): stamped for EVERY transport. A
     // phone over BLE editing a preview is as much a present host as the web
@@ -583,7 +614,13 @@ pl_cfg_result_t pl_cfg_route(
     // l838.3 may extend the reset path to BLE if that proves too slow.
     // Every request counts as a present host for the preview lease, including
     // ones that go on to stall (a confused host is still a present host).
-    stamp_host_setup();
+    stamp_host_setup(transport);
+
+    // Per-transport allow list (design section 4). HOST_OP is checked again at
+    // out_complete, once its op byte has arrived.
+    if (!pl_cfg_xport_allows(transport, request, 0)) {
+        return (pl_cfg_result_t){ .status = PL_CFG_ST_USB_ONLY };
+    }
 
     pl_cfg_action_t act =
         pl_cfg_decide(request, dir, wValue, wLength, PL_ESP_UPDATER_ENTRY_ALLOWED != 0, PL_ESP_UPD_ENTER_WVALUE);
@@ -634,7 +671,7 @@ pl_cfg_result_t pl_cfg_route(
         info.lib_proto = PL_CFG_LIB_PROTO_VERSION;
         info.op_proto = PL_CFG_OP_PROTO_VERSION;
         info.mailbox_len = PL_CONFIG_MAILBOX_LEN;
-        info.op_mask = PL_CFG_OP_MASK;
+        info.op_mask = pl_cfg_xport_op_mask(transport, PL_CFG_OP_MASK);
         info.library_max_len = PL_CFG_LIBRARY_MAX_LEN;
         // info_ver 3 append (bead pico-link-vu67.7).
         info.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
@@ -642,7 +679,11 @@ pl_cfg_result_t pl_cfg_route(
         info.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) |
                         (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER) |
                         (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0) |
-                        (PL_BOARD_HAS_DISPLAY ? 0 : PL_CFG_FEATURE_HEADLESS);
+                        (PL_BOARD_HAS_DISPLAY ? 0 : PL_CFG_FEATURE_HEADLESS) |
+                        (PL_BLE_CONTROL ? PL_CFG_FEATURE_BLE : 0);
+        if (transport == PL_CFG_XPORT_BLE) {
+            info.features &= (uint8_t)~PL_CFG_FEATURE_ESP_UPDATER;
+        }
         // info_ver 5 append (bead pico-link-jyhk.29).
         info.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
         info.radio_max_len = PL_CFG_RADIO_MAX_LEN;
@@ -660,6 +701,12 @@ pl_cfg_result_t pl_cfg_route(
             info.usb_class_last_result = f[3];
             info.usb_modes_supported = (uint8_t)PL_UC_MODES_SUPPORTED;
         }
+#if PL_BLE_CONTROL
+        // info_ver 7 append (bead pico-link-l838.3).
+        info.transport = (uint8_t)transport;
+        info.ble_proto = PL_BLE_PROTO;
+        info.phone_max = PL_BLE_PHONE_MAX;
+#endif
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.
         // (Set at build time, not at the status stage: delivery is not
