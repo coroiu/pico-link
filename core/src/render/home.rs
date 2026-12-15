@@ -444,6 +444,7 @@ impl HomeView {
         let cushion_policy_for_settings_row = Rc::clone(cushion_policy);
         let abr_floor_for_settings_row = Rc::clone(abr_floor);
         let model_for_settings_row = Rc::clone(model);
+        let commands_for_settings_row = Rc::clone(commands);
         let model_for_effects = Rc::clone(model);
         let presets_for_effects = Rc::clone(presets);
         let commands_for_effects = Rc::clone(commands);
@@ -477,7 +478,8 @@ impl HomeView {
                     let cushion_policy = Rc::clone(&cushion_policy_for_settings_row);
                     let abr_floor = Rc::clone(&abr_floor_for_settings_row);
                     let model = Rc::clone(&model_for_settings_row);
-                    Action::PushView(Box::new(move || build_settings_screen(&display_settings, &cushion_policy, &abr_floor, &model)))
+                    let commands = Rc::clone(&commands_for_settings_row);
+                    Action::PushView(Box::new(move || build_settings_screen(&display_settings, &cushion_policy, &abr_floor, &model, &commands)))
                 }
                 _ => Action::None,
             },
