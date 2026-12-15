@@ -1,7 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { INFO_FEATURE_ESP_UPDATER } from "../../proto/info";
+import type { DeviceInfo } from "../../proto/info";
 import { ControllerCard } from "./ControllerCard";
 import { EspController } from "../../session/espController";
 import type { EspEnv } from "../../session/espController";
@@ -112,5 +115,75 @@ describe("ControllerCard", () => {
       const shipped = readFileSync("public/LICENSE.esptool-js", "utf8");
       expect(shipped).toBe(src);
     });
+  });
+});
+
+const reportedInfo = (esp: DeviceInfo["esp"], features: number | undefined = INFO_FEATURE_ESP_UPDATER): DeviceInfo => ({
+  infoVer: 8, importProto: 1, statusVer: 1, telemetryProto: 1, telemetryPageMask: 1, version: "v0.2.0", v2: undefined, features, esp,
+});
+
+describe("ControllerCard reported version (l9py.4)", () => {
+  it("shows the reported version for state 2, sanitised", async () => {
+    render(<ControllerCard controller={await controllerFor(null)} supported info={reportedInfo({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1\0garbage" })} />);
+    expect(screen.getByTestId("controller-reported")).toHaveTextContent("Installed controller: pl-ctrl 1.1.0 b3000000 sco1");
+    expect(screen.getByTestId("controller-reported")).not.toHaveTextContent("garbage");
+  });
+
+  it("shows nothing for old firmware, state 0 and a missing feature bit", async () => {
+    const c = await controllerFor(null);
+    for (const i of [null, reportedInfo(undefined), reportedInfo({ state: 0, version: "" }), reportedInfo({ state: 2, version: "pl-ctrl 1.1.0" }, 0)]) {
+      render(<ControllerCard controller={c} supported info={i} />);
+      expect(screen.queryByTestId("controller-reported")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("state 3 and unknown states show one not-reported line", async () => {
+    const c = await controllerFor(null);
+    for (const state of [3, 4, 9, 255]) {
+      render(<ControllerCard controller={c} supported info={reportedInfo({ state, version: "" })} />);
+      expect(screen.getByTestId("controller-reported")).toHaveAttribute("data-state", "unreported");
+      expect(screen.getAllByTestId("controller-reported")).toHaveLength(1);
+      cleanup();
+    }
+  });
+
+  it("state 1 re-reads GET_INFO once after 2 s, then settles on not-reported", async () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn(async () => {});
+      const c = await controllerFor(null);
+      const { rerender } = render(<ControllerCard controller={c} supported info={reportedInfo({ state: 1, version: "" })} refreshInfo={refresh} />);
+      expect(screen.getByTestId("controller-reported")).toHaveAttribute("data-state", "pending");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      // Still 1 after the re-read: settle, never poll again.
+      rerender(<ControllerCard controller={c} supported info={reportedInfo({ state: 1, version: "" })} refreshInfo={refresh} />);
+      expect(screen.getByTestId("controller-reported")).toHaveAttribute("data-state", "unreported");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("state 1 then 2 after the re-read shows the version", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = await controllerFor(null);
+      const refresh = vi.fn(async () => {});
+      const { rerender } = render(<ControllerCard controller={c} supported info={reportedInfo({ state: 1, version: "" })} refreshInfo={refresh} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      rerender(<ControllerCard controller={c} supported info={reportedInfo({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1" })} refreshInfo={refresh} />);
+      expect(screen.getByTestId("controller-reported")).toHaveTextContent("pl-ctrl 1.1.0 b3000000 sco1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

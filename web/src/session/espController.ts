@@ -202,6 +202,11 @@ export class EspController {
     }
   }
 
+  /** The `esp32.version` of the release this page offers, once the manifest is loaded. */
+  bundledVersion(): string | undefined {
+    return this.bundled().entry?.version;
+  }
+
   /** True when this report offers an update: a bundled, baud-matching controller that differs from what is installed. */
   canUpdate(report: ControllerReport, bundled: BundledController = this.bundled()): boolean {
     return bundled.entry !== undefined && report.bundledProblem === undefined && report.verdict !== "current";

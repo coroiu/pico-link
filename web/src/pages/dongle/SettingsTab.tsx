@@ -17,6 +17,7 @@ import { FIRMWARE_DIR, type FirmwareManifest } from "../../update/sources";
 import type { BoardContext } from "../../session/packageController";
 import { SoftwareCard } from "./SoftwareCard";
 import { SOFTWARE_COPY as S } from "./softwareCopy";
+import type { DeviceInfo } from "../../proto/info";
 import { ControllerCard } from "./ControllerCard";
 import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
@@ -42,6 +43,9 @@ interface SettingsTabProps {
   headless?: boolean;
   /** Read-only ESP32 controller check (bead pico-link-zj1c.17); shown (in Advanced) only when the board offers it. */
   esp?: EspController;
+  /** Latest GET_INFO, for the controller version the board reports itself. */
+  info?: DeviceInfo | null;
+  refreshInfo?: () => Promise<void>;
   /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no identity or Software card. */
   onOpenWizard?: (from: "settings" | "banner") => void;
   /** The USB audio switch; without it the card is not shown. */
@@ -64,7 +68,7 @@ function SoftwareSection({ props }: { props: SettingsTabProps }) {
 }
 
 function AdvancedSection({ props }: { props: SettingsTabProps }) {
-  const { esp, onFile, manifest } = props;
+  const { esp, onFile, manifest, info, refreshInfo } = props;
   const fileRef = React.useRef<HTMLInputElement>(null);
   return (
     <details className="field-adv" data-testid="settings-advanced">
@@ -100,7 +104,7 @@ function AdvancedSection({ props }: { props: SettingsTabProps }) {
             ) : null}
           </section>
         ) : null}
-        {esp ? <ControllerCard controller={esp} supported={isWebUsbSupported()} /> : null}
+        {esp ? <ControllerCard controller={esp} supported={isWebUsbSupported()} info={info} refreshInfo={refreshInfo} /> : null}
       </div>
     </details>
   );

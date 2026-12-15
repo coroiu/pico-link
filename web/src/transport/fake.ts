@@ -1,7 +1,7 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
-import type { DeviceInfoInput, UsbClassInfo } from "../proto/info";
+import type { DeviceInfoInput, EspInfo, UsbClassInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
 import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
@@ -56,6 +56,8 @@ export interface FakeTransportOptions {
   micBoost?: boolean;
   /** Report INFO_FEATURE_ESP_UPDATER (the custom board). Needs `micBoost` or `enableLibrary` to carry features. */
   espUpdater?: boolean;
+  /** GET_INFO v8 `esp_state` / `esp_version` (needs `enableLibrary`, like the other v2+ fields); omitted = a pre-v8 reply with no `esp`. Change it later with `setEsp`. */
+  esp?: EspInfo;
   /**
    * DEMO: turns on the `GET_LIBRARY`/`HOST_OP`/`GET_OP_STATUS` (0x05-0x07)
    * emulation (design section 3-4 on pico-link-jyhk.17) for tests and the
@@ -125,6 +127,7 @@ export class FakeTransport implements Transport {
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
     this.usbClass = options.usbClass ?? null;
+    this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
     if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
@@ -279,7 +282,15 @@ export class FakeTransport implements Transport {
     if ((!this.options.enableLibrary && !this.options.enableRadio) || info.v2) return info;
     const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: (this.options.enableLibrary ? LIBRARY_OP_MASK : 0) | (this.options.enableRadio ? RADIO_OP_MASK : 0), libraryMaxLen: 1536 };
     const features = (this.options.micBoost ? INFO_FEATURE_VOICE : 0) | (this.options.espUpdater ? INFO_FEATURE_ESP_UPDATER : 0);
-    return { ...info, v2, ...(this.options.micBoost || this.options.espUpdater ? { features } : {}) };
+    const esp = this.esp;
+    return { ...info, v2, ...(this.options.micBoost || this.options.espUpdater ? { features } : {}), ...(esp ? { esp } : {}) };
+  }
+
+  private esp: EspInfo | undefined;
+
+  /** Test and demo seam: what GET_INFO reports for the ESP32 controller from now on. */
+  setEsp(next: EspInfo | undefined): void {
+    this.esp = next;
   }
 
   /** Test and demo seam: what GET_INFO reports for the USB class from now on. */

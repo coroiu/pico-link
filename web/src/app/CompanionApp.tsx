@@ -13,6 +13,7 @@ import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
 import type { UsbClassInfo } from "../proto/info";
+import { reportedEspVersion } from "../pages/dongle/espReported";
 import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS } from "../proto/info";
 import { ControllerCard } from "../pages/dongle/ControllerCard";
 import { expectsUsbModeDisconnect, UsbModeController } from "../session/usbMode";
@@ -250,6 +251,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
     board: boardKindFromFeatures(status.info?.features, status.info?.version),
     version: status.info?.version,
+    espVersion: reportedEspVersion(status.info),
   };
   const boardCtxRef = React.useRef(boardCtx);
   boardCtxRef.current = boardCtx;

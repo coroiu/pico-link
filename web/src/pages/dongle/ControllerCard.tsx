@@ -2,18 +2,34 @@ import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { EspController } from "../../session/espController";
 import { useStore } from "../../session/store";
+import type { DeviceInfo } from "../../proto/info";
 import { CONTROLLER_COPY as C } from "./controllerCopy";
+import { espReported } from "./espReported";
+
+/** One re-read of GET_INFO after the firmware said it is still reading the chip. */
+export const ESP_REREAD_MS = 2000;
 
 /**
  * Bluetooth controller card (bead pico-link-zj1c.17, design sec 4): a read-only
  * "Check controller" and "Update controller". Shown only on a board whose GET_INFO says it has an
  * updatable ESP32. The write is offered after a check (bead pico-link-zj1c.18).
  */
-export function ControllerCard({ controller, supported }: { controller: EspController; supported: boolean }) {
+export function ControllerCard({ controller, supported, info, refreshInfo }: { controller: EspController; supported: boolean; /** Latest GET_INFO; the reported-version line shows from it. */ info?: DeviceInfo | null; /** Re-reads GET_INFO (used once when the chip is still being read). */ refreshInfo?: () => Promise<void> | void }) {
   const st = useStore(controller.state);
   const busy = st.kind === "entering" || st.kind === "identifying" || st.kind === "updating";
   const [confirming, setConfirming] = React.useState(false);
   const recovering = st.kind === "recovery";
+  const [rereadDone, setRereadDone] = React.useState(false);
+  const stillReading = espReported(info).kind === "pending";
+  React.useEffect(() => {
+    if (!stillReading || rereadDone || !refreshInfo) return;
+    const t = setTimeout(() => {
+      setRereadDone(true);
+      void refreshInfo();
+    }, ESP_REREAD_MS);
+    return () => clearTimeout(t);
+  }, [stillReading, rereadDone, refreshInfo]);
+  const reported = espReported(info, rereadDone || !refreshInfo);
   const offerUpdate = supported && !busy && ((st.kind === "result" && controller.canUpdate(st.report)) || (st.kind === "failed" && st.retry === true));
   return (
     <section className="field field-controller field-sc" data-testid="controller-card" aria-labelledby="controller-card-title">
@@ -22,6 +38,11 @@ export function ControllerCard({ controller, supported }: { controller: EspContr
       </h3>
       <div className="field-text flex flex-col gap-2">
         <p>{C.intro}</p>
+        {reported.kind !== "hidden" ? (
+          <p data-testid="controller-reported" data-state={reported.kind}>
+            {reported.kind === "pending" ? C.reportedPending : reported.kind === "version" ? C.reported(reported.version) : C.reportedNone}
+          </p>
+        ) : null}
         <p className="field-hint">{C.timing}</p>
         <p className="field-hint">
           <a className="underline" href={`${import.meta.env.BASE_URL}LICENSE.esptool-js`} target="_blank" rel="noreferrer" data-testid="controller-licence">

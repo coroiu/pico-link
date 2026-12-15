@@ -202,6 +202,33 @@ describe("PackageController", () => {
     expect(t.romWrites()).toBe(0);
   });
 
+  it("l9py.4: the board reports the release's controller version: no restart into the updater, nothing written", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0", espVersion: "pl-ctrl 1.1.0 b3000000 sco1" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "current", controller: "current" });
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.romWrites()).toBe(0);
+    expect(t.storage.rec).toBeNull();
+  });
+
+  it("l9py.4: after the main firmware, a matching reported version skips step 2 too", async () => {
+    const t = await setup({ controllerOnBoard: "blank" });
+    await t.pkg.start(CUSTOM);
+    await t.boardBack({ connected: true, espSupported: true, version: "v0.2.0", espVersion: "pl-ctrl 1.1.0 b3000000 sco1" });
+    expect(snap(t.pkg)).toMatchObject({ kind: "done", firmware: "updated", controller: "current" });
+    expect(t.events).not.toContain("esp:enter");
+    expect(t.romWrites()).toBe(0);
+  });
+
+  it("l9py.4: a different or missing reported version still goes through the updater", async () => {
+    for (const espVersion of ["pl-ctrl 1.0.0 b3000000 sco0", "", undefined]) {
+      const t = await setup({ controllerOnBoard: "blank" });
+      await t.pkg.start({ connected: true, espSupported: true, version: "v0.2.0", ...(espVersion === undefined ? {} : { espVersion }) });
+      expect(t.events).toContain("esp:enter");
+      expect(snap(t.pkg)).toMatchObject({ kind: "done", controller: "updated" });
+    }
+  });
+
   it("an unapproved controller: main firmware only, the ESP32 is never entered or written", async () => {
     const t = await setup({ approved: false, controllerOnBoard: "blank" });
     await t.pkg.start(CUSTOM);

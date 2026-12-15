@@ -5,7 +5,9 @@ import "./dongle.css";
 
 /** Dongle: "the board itself". */
 export function DonglePage() {
-  const { backup, library, text, navigate, boardCtx, manifest, controllerDown, headless, board, led, esp, webUsb, usbMode, openWizard, loadFirmwareFile, refreshManifest } = useApp();
+  const { backup, library, text, navigate, boardCtx, manifest, session, info, controllerDown, headless, board, led, esp, webUsb, usbMode, openWizard, loadFirmwareFile, refreshManifest } = useApp();
+
+  const refreshInfo = React.useCallback(() => session.refreshInfo(), [session]);
 
   // The Software card compares against the release list, so this page makes sure it is loaded.
   const listMissing = manifest === null;
@@ -27,6 +29,8 @@ export function DonglePage() {
       controllerDown={controllerDown}
       headless={headless}
       esp={esp}
+      info={info}
+      refreshInfo={refreshInfo}
       usbMode={usbMode}
       onOpenWizard={(from) => openWizard(from)}
       onFile={loadFirmwareFile}

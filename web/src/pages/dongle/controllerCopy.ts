@@ -5,6 +5,10 @@ export const CONTROLLER_COPY = {
   title: "Bluetooth chip",
   intro: "This board has a separate ESP32 chip that does the Bluetooth. This checks which controller firmware is on it. Nothing is changed on the chip by the check.",
   timing: "The board restarts for a few seconds while it checks, so audio and Bluetooth drop briefly.",
+  // DRAFT copy (bead pico-link-l9py.4), pending the copy-editor pass: what the board reports without a restart.
+  reportedPending: "Reading the controller version...",
+  reported: (v: string) => `Installed controller: ${v}`,
+  reportedNone: "The board did not report the controller version.",
   check: "Check controller",
   checkAgain: "Check again",
   entering: "Restarting the board into its controller updater...",

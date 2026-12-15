@@ -28,6 +28,8 @@ export interface BoardContext {
   board?: BoardKind;
   /** GET_INFO version string of the running firmware. */
   version?: string;
+  /** The controller version the board reports in GET_INFO (valid reading only); undefined = not known. */
+  espVersion?: string;
   /**
    * Entry E7: a board running normal firmware is plugged in but this page has no session for it
    * (`connected` is false). The board is picked and restarted into update mode via `rp.startFromRunning`
@@ -189,6 +191,7 @@ export class PackageController {
     if (firmwareIsRelease(ctx, manifest)) {
       // The main firmware is already this release: only the controller can still need work.
       this.firmware = "current";
+      if (plan === "update" && this.reportedCurrent(ctx)) return this.finish("current", "current");
       if (plan !== "update") return this.finish("current", plan === "not-offered" ? "not-offered" : "no-updater");
       return this.runController();
     }
@@ -253,7 +256,15 @@ export class PackageController {
       if (pf.kind === "blocked") return this.fail("controller", `The main firmware was updated, but the controller step could not start: ${pf.why}`, true, true);
       if (pf.kind === "not-offered") return this.finish("updated", "not-offered");
     }
+    // The board says its controller is already this release's: no restart into the updater.
+    if (this.reportedCurrent(ctx)) return this.finish("updated", "current");
     await this.runController();
+  }
+
+  /** True when GET_INFO's reported controller version equals the release's `esp32.version` (a restart would only find "already current"). */
+  private reportedCurrent(ctx: BoardContext): boolean {
+    const want = this.esp.bundledVersion();
+    return want !== undefined && ctx.espSupported && ctx.espVersion !== undefined && ctx.espVersion === want;
   }
 
   /** Click on "Continue update" after a reload, or on "Try again" after a controller failure. */
