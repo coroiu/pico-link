@@ -77,6 +77,8 @@ export function opErrorText(outcome: RadioOpOutcome): string | null {
     case "timeout":
     case "failed":
       return "The dongle did not answer. Try again.";
+    case "tryLater":
+      return "The dongle can't do that right now. Try again later.";
     case "rejected":
       switch (outcome.error) {
         case OpError.DeviceBusy:

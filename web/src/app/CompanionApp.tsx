@@ -239,7 +239,14 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     });
     managerRef.current = manager;
     void manager.start();
-    const ble = new BleSessionManager({ onSession: (s) => setSession(s) });
+    // A Bluetooth session reaches here only once ready; a cable session it replaces is released. Auto-open skips while USB holds the page.
+    const ble = new BleSessionManager({
+      onSession: (s) => {
+        void managerRef.current?.releaseSession();
+        setSession(s);
+      },
+      canAutoOpen: () => !managerRef.current?.session,
+    });
     bleManagerRef.current = ble;
     const unsubscribeIssue = ble.issue.subscribe(() => setBleIssue(ble.issue.getSnapshot()));
     void ble.start();
@@ -316,7 +323,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
 
   const onConnectBle = React.useCallback(() => {
     setChooserCancelled(false);
-    void managerRef.current?.releaseSession();
+    // The cable session is released only once a device was picked and reached ready (the BLE onSession above), so a cancelled chooser keeps it.
     bleManagerRef.current?.requestDevice().catch((err: unknown) => {
       if (err instanceof DOMException && err.name === "NotFoundError") setChooserCancelled(true);
     });

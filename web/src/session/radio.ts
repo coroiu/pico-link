@@ -11,6 +11,7 @@
 // (attempt, last outcome, scan list) and `GET_LIBRARY` (paired devices).
 import type { Session } from "./session";
 import { sendHostOp } from "./hostOp";
+import { BleRefusedError } from "../transport/ble";
 import { createStore } from "./store";
 import type { Store } from "./store";
 import { decodeRadioSnapshot, emptyRadioSnapshot, RADIO_SNAPSHOT_MAX_LEN } from "../proto/radio";
@@ -57,6 +58,7 @@ export type RadioOpOutcome =
   | { kind: "rejected"; error: OpError }
   | { kind: "timeout" }
   | { kind: "failed" }
+  | { kind: "tryLater" }
   | { kind: "unavailable" };
 
 export interface RadioControllerOptions {
@@ -253,8 +255,8 @@ export class RadioController {
     let result;
     try {
       result = await sendHostOp(this.session, op, build, this.timing);
-    } catch {
-      return { kind: "failed" };
+    } catch (err) {
+      return err instanceof BleRefusedError ? { kind: "tryLater" } : { kind: "failed" };
     }
     if (result === "timeout") return { kind: "timeout" };
     // A request already in flight may predate this op; wait it out and fetch again.
