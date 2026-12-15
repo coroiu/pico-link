@@ -72,24 +72,13 @@ impl UsbClassStatus {
         }
     }
 
-    /// The short plain meaning of a mode, shown beside its name on every screen
-    /// (same words as the web card). The UAC names stay out of the UI.
+    /// The short plain meaning of a mode (same words as the web card). The UAC
+    /// names appear only in the USB audio info page.
     #[must_use]
     pub const fn class_meaning(class: u8) -> &'static str {
         match class {
             1 => "For game consoles and older devices",
             2 => "For computers",
-            _ => "",
-        }
-    }
-
-    /// The one-word form of [`Self::class_meaning`], for the picker rows, where
-    /// the name leaves room for about eight characters at 240 px.
-    #[must_use]
-    pub const fn class_short(class: u8) -> &'static str {
-        match class {
-            1 => "Consoles",
-            2 => "Computers",
             _ => "",
         }
     }

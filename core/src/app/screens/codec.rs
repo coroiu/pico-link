@@ -11,13 +11,14 @@ use core::cell::RefCell;
 
 use crate::render::theme::Tone;
 use crate::render::wizard::build_wizard_screen_titled;
-use crate::render::{Action, ListItemKey, Screen};
+use crate::render::{Action, HelpRef, ListItemKey, Screen};
 
 use super::super::codec_pref::{codec_name, codec_offered, effective_codec, CODEC_AUTOMATIC, CODEC_PREFERENCE};
 use super::super::radio_actions::set_codec;
 use super::super::{BtModel, Command, ConnectInitiator, ConnectStep, DeviceAddr, ModelHandle, PickerKind, ScreenId, WizardPhase};
 use super::devices::paired_device_label;
-use super::picker::{build_picker_view_screen, PickerOption};
+use super::help;
+use super::picker::{build_picker_view_screen_with, PickerExtras, PickerOption};
 
 fn codec_options(model: &BtModel, addr: DeviceAddr) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let Some(device) = model.paired.iter().find(|d| d.addr == addr) else {
@@ -82,7 +83,8 @@ pub(in crate::app) fn build_codec_picker_screen(
         let commands = Rc::clone(&commands);
         Action::PushView(Box::new(move || build_wizard_screen_titled(title, phase, model, commands)))
     };
-    build_picker_view_screen(ScreenId::Picker(PickerKind::Codec, addr), "Codec", projection, on_pick)
+    let extras = PickerExtras { help: Some(|_| Some(HelpRef::page(&help::CODEC))), footer: None };
+    build_picker_view_screen_with(ScreenId::Picker(PickerKind::Codec, addr), "Codec", None, extras, projection, on_pick)
 }
 
 #[cfg(test)]

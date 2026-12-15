@@ -16,7 +16,7 @@ use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::text::{face, Role};
 use crate::render::{Canvas, 
-    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen,
+    Action, ButtonLabel, ChromeContribution, FieldList, FieldRow, FocusEvent, HelpRef, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen,
     Verb, Widget,
 };
 
@@ -30,6 +30,7 @@ use super::codec::build_codec_picker_screen;
 use super::devices::{build_forget_confirm_screen, paired_device_label, push_connect_wizard, push_repair_prompt};
 use super::effects::resolve_effect_name;
 use super::ldac_quality::{build_ldac_quality_picker_screen, ldac_quality_fixed_kbps, LDAC_QUALITY_ADAPTIVE};
+use super::help;
 use super::picker::{build_picker_view_screen, PickerOption};
 use super::super::{
     disconnect, BtModel, Command, DeviceAddr, ModelHandle, PairedDevice, PickerKind, ScreenId, WizardPhase,
@@ -198,6 +199,20 @@ fn device_page_rows(model: &BtModel, presets: &PresetStore, addr: DeviceAddr) ->
     rows
 }
 
+/// The info page for each device page row (design `2026-12-15-info-button.md`
+/// 6.8). Sample rate, Mic, Address and Forget have none.
+fn device_page_help(key: ListItemKey) -> Option<HelpRef> {
+    let text = match key {
+        CODEC_ROW_KEY => &help::CODEC,
+        QUALITY_ROW_KEY => &help::QUALITY,
+        EFFECT_ROW_KEY => &help::EFFECT,
+        USB_IN_ROW_KEY => &help::USB_IN,
+        A2DP_ROW_KEY => &help::A2DP,
+        _ => return None,
+    };
+    Some(HelpRef::page(text))
+}
+
 /// A read-only row for a live value, dashed when there is none.
 fn live_row(label: &'static str, value: Option<(String, Tone)>) -> FieldRow {
     let (text, tone) = value.unwrap_or_else(|| (String::from(DASH), Tone::Secondary));
@@ -260,7 +275,7 @@ pub(crate) fn build_device_page_screen(
     let presets_for_activate = Rc::clone(presets);
     let commands_for_activate = Rc::clone(commands);
     let wizard_for_activate = Rc::clone(wizard_phase);
-    let list = FieldList::new(rows).on_activate_key(move |key| {
+    let list = FieldList::new(rows).with_help(device_page_help).on_activate_key(move |key| {
         if key == CODEC_ROW_KEY {
             let model = Rc::clone(&model_for_activate);
             let commands = Rc::clone(&commands_for_activate);
@@ -504,7 +519,8 @@ impl Widget for DevicePageView {
         self.list.on_intent(intent)
     }
 
-    fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        let y = self.list.chrome_contribution(ctx).and_then(|c| c.y);
         let model = self.model.borrow();
         let label = if model.connected_addr == Some(self.addr) {
             "drop"
@@ -513,7 +529,7 @@ impl Widget for DevicePageView {
         } else {
             "link"
         };
-        Some(ChromeContribution { x: Some(ButtonLabel::Live(String::from(label))), ..ChromeContribution::default() })
+        Some(ChromeContribution { x: Some(ButtonLabel::Live(String::from(label))), y, ..ChromeContribution::default() })
     }
 
     fn selected_index(&self) -> Option<usize> {

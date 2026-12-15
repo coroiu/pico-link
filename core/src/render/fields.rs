@@ -32,12 +32,13 @@ use crate::input::NavIntent;
 
 use super::canvas::Canvas;
 use super::ctx::RenderCtx;
+use super::info::{open_info, y_contribution, HelpLookup, HelpRef};
 use super::list::{reconcile_top_index, ListItemKey};
 use super::menu::{draw_row, row_slot, Row, RowEnd, FIELD_PITCH, FIRST_ROW_INSET};
 use super::paint_key::{PaintKey, PaintPlan};
 use super::text::Icon;
 use super::theme::{self, Tone};
-use super::widget::{Action, FocusEvent, Verb, Widget};
+use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 
 /// Seed for [`FieldList::paint_key`] -- only needs to differ from other
 /// widgets' own seeds.
@@ -317,6 +318,8 @@ pub struct FieldList {
     /// The selected `Value` row is in edit mode. Only ever set with
     /// `knob_edit`.
     editing: bool,
+    /// Which info page the selected row opens on Y -- see [`Self::with_help`].
+    help: Option<HelpLookup>,
 }
 
 type OnStep = Box<dyn Fn(ListItemKey, Step) -> Action>;
@@ -335,7 +338,24 @@ impl FieldList {
             on_step: None,
             knob_edit: false,
             editing: false,
+            help: None,
         }
+    }
+
+    /// Y on a row `lookup` knows opens its info page, and the rail's Y reads
+    /// `info` there and shows the inert dot elsewhere (design
+    /// `2026-12-15-info-button.md`). Without this, Y does nothing and the list
+    /// has no opinion on the rail.
+    #[must_use]
+    pub fn with_help(mut self, lookup: HelpLookup) -> Self {
+        self.help = Some(lookup);
+        self
+    }
+
+    /// The info page the selected row opens, if any.
+    fn help_for_selected(&self) -> Option<HelpRef> {
+        let lookup = self.help?;
+        lookup(self.rows.get(self.selected)?.key?)
     }
 
     /// For a device with a knob and no Left/Right. `A` on a focused `Value`
@@ -704,7 +724,8 @@ impl Widget for FieldList {
             NavIntent::Left => return self.step(Step::Prev),
             NavIntent::Right => return self.step(Step::Next),
             NavIntent::Back => self.editing = false,
-            NavIntent::Select | NavIntent::ShortcutX | NavIntent::ShortcutY | NavIntent::KnobCw | NavIntent::KnobCcw => {}
+            NavIntent::ShortcutY => return open_info(self.help_for_selected()),
+            NavIntent::Select | NavIntent::ShortcutX | NavIntent::KnobCw | NavIntent::KnobCcw => {}
         }
         Action::None
     }
@@ -725,6 +746,11 @@ impl Widget for FieldList {
 
     fn handles_back(&self) -> bool {
         self.editing
+    }
+
+    /// Y's rail label, when this list has help at all.
+    fn chrome_contribution(&self, _ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.help.map(|_| y_contribution(self.help_for_selected().is_some()))
     }
 
     // `redraw_after` is deliberately NOT overridden here -- the default

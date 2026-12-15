@@ -164,6 +164,13 @@ impl App {
         &self.navigator.current().title
     }
 
+    /// Test-only: the rail labels the visible screen draws now.
+    #[cfg(test)]
+    pub(crate) fn rail_labels_for_test(&self) -> crate::render::ButtonLabels {
+        let ctx = crate::render::RenderCtx::at(crate::render::Instant::from_micros(self.now_us));
+        self.navigator.current().rail_labels_for_test(&ctx)
+    }
+
     /// The root (devices) screen's own selection index, if it currently has
     /// one. Exposed for tests/diagnostics -- proving an [`Event`] carries
     /// the user's list selection forward instead of resetting it to row 0.

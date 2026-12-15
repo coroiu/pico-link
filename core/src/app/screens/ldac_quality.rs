@@ -6,9 +6,10 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use crate::render::theme::Tone;
-use crate::render::{Action, ListItemKey};
+use crate::render::{Action, HelpRef, ListItemKey};
 
-use super::picker::{build_picker_view_screen, PickerOption};
+use super::help;
+use super::picker::{build_picker_view_screen_with, PickerExtras, PickerOption};
 use super::super::{set_quality, BtModel, Command, DeviceAddr, ModelHandle, PickerKind, ScreenId};
 use crate::render::Screen;
 
@@ -145,7 +146,8 @@ pub(in crate::app) fn build_ldac_quality_picker_screen(model: &ModelHandle, addr
         // optimistically here.
         Action::None
     };
-    Some(build_picker_view_screen(ScreenId::Picker(PickerKind::LdacQuality, addr), "Quality", projection, on_pick))
+    let extras = PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::QUALITY, key))), footer: None };
+    Some(build_picker_view_screen_with(ScreenId::Picker(PickerKind::LdacQuality, addr), "Quality", None, extras, projection, on_pick))
 }
 
 #[cfg(test)]

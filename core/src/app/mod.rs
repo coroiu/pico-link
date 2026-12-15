@@ -79,6 +79,8 @@ mod usb_class;
 mod phones;
 #[cfg(test)]
 mod usb_audio_tests;
+#[cfg(test)]
+mod help_tests;
 pub mod now_playing;
 mod radio;
 mod radio_actions;

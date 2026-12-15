@@ -18,11 +18,13 @@ use crate::input::NavIntent;
 use crate::np_settings::{IdleViewDelay, NowPlayingSettings, ViewBright, ViewStyle};
 use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, ScreensaverMode, ScreensaverTimeout};
 use crate::render::Instant;
-use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Canvas, Action, ChromeContribution, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::{Command, AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
+use super::help;
 use super::usb_audio;
-use super::picker::{build_picker_view_screen, build_picker_view_screen_focused, PickerOption};
+use super::picker::{build_picker_view_screen_focused, build_picker_view_screen_with, PickerExtras, PickerOption};
+use crate::render::HelpRef;
 
 /// The Settings screen's fixed title.
 pub(crate) const SETTINGS_TITLE: &str = "Settings";
@@ -88,6 +90,20 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
     }
     rows.push(FieldRow::action("Debug").with_key(ROW_DEBUG_KEY));
     rows
+}
+
+/// The info page for each Settings row (design `2026-12-15-info-button.md`).
+fn settings_help(key: ListItemKey) -> Option<HelpRef> {
+    let text = match key {
+        ROW_CUSHION_KEY => &help::BUFFER,
+        ROW_ABR_FLOOR_KEY => &help::LDAC_MIN,
+        ROW_MODE_KEY => &help::SCREENSAVER,
+        ROW_NOW_PLAYING_KEY => &help::NOW_PLAYING,
+        ROW_AUDIO_WARNINGS_KEY => &help::SHOW_ALERTS,
+        ROW_USB_AUDIO_KEY => &help::USB_AUDIO,
+        _ => return None,
+    };
+    Some(HelpRef::page(text))
 }
 
 /// The root SCREENSAVER row's value: `Never` when no screensaver can start,
@@ -157,7 +173,7 @@ pub(crate) fn build_settings_screen(
     let cushion_state_for_activate = Rc::clone(cushion_state);
     let abr_floor_state_for_activate = Rc::clone(abr_floor_state);
     let commands_for_activate = Rc::clone(commands);
-    let list = FieldList::new(rows).on_activate_key(move |key| {
+    let list = FieldList::new(rows).with_help(settings_help).on_activate_key(move |key| {
         if key == ROW_CUSHION_KEY {
             let cushion_state = Rc::clone(&cushion_state_for_activate);
             return Action::PushView(Box::new(move || build_cushion_picker_screen(&cushion_state)));
@@ -261,6 +277,11 @@ impl Widget for SettingsView {
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
         self.list.on_intent(intent)
+    }
+
+    /// Forwards `list`'s Y label (`info` or the inert dot).
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.list.chrome_contribution(ctx)
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -398,7 +419,7 @@ fn build_view_bright_picker_screen(state: &Rc<RefCell<DisplaySettingsState>>) ->
         }
         Action::None
     };
-    build_picker_view_screen_focused(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright), "View brightness", focus, projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::ViewBright), "View brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::VIEW_BRIGHTNESS))), footer: None }, projection, on_pick)
 }
 
 /// The Buffer (congestion-cushion) picker's two options (bead
@@ -466,7 +487,7 @@ fn build_abr_floor_picker_screen(abr_floor_state: &Rc<RefCell<AbrFloorState>>) -
         s.save_pending = true;
         Action::None
     };
-    build_picker_view_screen(ScreenId::SettingsPicker(SettingsPickerKind::AbrFloor), "LDAC minimum", projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::AbrFloor), "LDAC minimum", None, PickerExtras { help: Some(|_| Some(HelpRef::page(&help::LDAC_MIN))), footer: None }, projection, on_pick)
 }
 
 /// The BUFFER row's picker (bead `pico-link-8pp1.2`, S4) -- built via
@@ -488,7 +509,7 @@ fn build_cushion_picker_screen(cushion_state: &Rc<RefCell<CushionPolicyState>>) 
         s.save_pending = true;
         Action::None
     };
-    build_picker_view_screen(ScreenId::SettingsPicker(SettingsPickerKind::Cushion), "Buffer", projection, on_pick)
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::Cushion), "Buffer", None, PickerExtras { help: Some(|key| Some(HelpRef::at_option(&help::BUFFER, key))), footer: None }, projection, on_pick)
 }
 
 /// The two Settings pickers (mode, timeout) -- both built via
@@ -548,7 +569,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 Action::None
             };
             let title = if connected { "Connected" } else { "Disconnected" };
-            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), title, focus, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), title, Some(focus), PickerExtras { help: Some(if connected { |_| Some(HelpRef::page(&help::SAVER_CONNECTED)) } else { |_| Some(HelpRef::page(&help::SAVER_DISCONNECTED)) }), footer: None }, projection, on_pick)
         }
         SettingsPickerKind::ScreensaverTimeout => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.timeout.as_secs()));
@@ -563,7 +584,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Starts after", focus, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Starts after", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::STARTS_AFTER))), footer: None }, projection, on_pick)
         }
         SettingsPickerKind::SaverBright => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_bright.to_wire()));
@@ -578,7 +599,7 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
                 s.save_pending = true;
                 Action::None
             };
-            build_picker_view_screen_focused(ScreenId::SettingsPicker(kind), "Brightness", focus, projection, on_pick)
+            build_picker_view_screen_with(ScreenId::SettingsPicker(kind), "Brightness", Some(focus), PickerExtras { help: Some(|_| Some(HelpRef::page(&help::SAVER_BRIGHTNESS))), footer: None }, projection, on_pick)
         }
         SettingsPickerKind::SaverSpeed => {
             let focus = ListItemKey::from_u64(u64::from(state.borrow().current.saver_speed.to_wire()));
@@ -928,6 +949,20 @@ fn np_rows(np: NowPlayingSettings, helper: &str, last_seen: &str) -> Vec<FieldRo
     ]
 }
 
+fn np_help(key: ListItemKey) -> Option<HelpRef> {
+    let text = match key {
+        NP_HOME_BLOCK_KEY => &help::HOME_ROW,
+        NP_IDLE_VIEW_KEY => &help::IDLE_VIEW,
+        NP_STYLE_KEY => &help::VIEW_STYLE,
+        NP_BRIGHT_KEY => &help::VIEW_BRIGHTNESS,
+        NP_METER_KEY => &help::LEVEL_METER,
+        NP_STATUS_BAR_KEY => &help::STATUS_BAR,
+        NP_HELPER_KEY | NP_LAST_SEEN_KEY => &help::HELPER,
+        _ => return None,
+    };
+    Some(HelpRef::page(text))
+}
+
 fn np_key(np: NowPlayingSettings, helper: &str, last_seen: &str) -> PaintKey {
     PaintKey::of(NP_PROJECTION_SEED).fold(u64::from(np.to_wire())).fold(u64::from(np.bright.percent())).fold(u64::from(np.level_meter)).fold(u64::from(np.status_bar)).fold_str(helper).fold_str(last_seen)
 }
@@ -948,7 +983,7 @@ pub(crate) fn build_now_playing_screen(state: &Rc<RefCell<DisplaySettingsState>>
     let rows = np_rows(np, &helper, &last_seen);
     let projection_key = np_key(np, &helper, &last_seen);
     let state_for_activate = Rc::clone(state);
-    let list = FieldList::new(rows).on_activate_key(move |key| {
+    let list = FieldList::new(rows).with_help(np_help).on_activate_key(move |key| {
         if key == NP_BRIGHT_KEY {
             let state = Rc::clone(&state_for_activate);
             return Action::PushView(Box::new(move || build_view_bright_picker_screen(&state)));
@@ -1010,6 +1045,11 @@ impl Widget for NowPlayingView {
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
         self.list.on_intent(intent)
+    }
+
+    /// Forwards `list`'s Y label (`info` or the inert dot).
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.list.chrome_contribution(ctx)
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -1265,7 +1305,7 @@ fn debug_key((available, on): (bool, bool)) -> PaintKey {
 pub(crate) fn build_debug_screen(state: &Rc<RefCell<DisplaySettingsState>>) -> Screen {
     let toggles = debug_buffered_of(&state.borrow());
     let state_for_activate = Rc::clone(state);
-    let list = FieldList::new(debug_rows(toggles)).on_activate_key(move |key| {
+    let list = FieldList::new(debug_rows(toggles)).with_help(|key| (key == DEBUG_BUFFERED_KEY).then(|| HelpRef::page(&help::BUFFERED_FRAME))).on_activate_key(move |key| {
         let mut s = state_for_activate.borrow_mut();
         if key == DEBUG_BUFFERED_KEY && s.debug_buffered_available {
             s.debug_buffered = !s.debug_buffered;
@@ -1310,6 +1350,11 @@ impl Widget for DebugView {
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
         self.list.on_intent(intent)
+    }
+
+    /// Forwards `list`'s Y label (`info` or the inert dot).
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.list.chrome_contribution(ctx)
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -1363,6 +1408,17 @@ fn screensaver_rows(current: DisplaySettings) -> Vec<FieldRow> {
     rows
 }
 
+fn screensaver_help(key: ListItemKey) -> Option<HelpRef> {
+    let text = match key {
+        SS_AFTER_KEY => &help::STARTS_AFTER,
+        SS_BRIGHT_KEY => &help::SAVER_BRIGHTNESS,
+        SS_DISCONNECTED_KEY => &help::SAVER_DISCONNECTED,
+        SS_CONNECTED_KEY => &help::SAVER_CONNECTED,
+        _ => return None,
+    };
+    Some(HelpRef::page(text))
+}
+
 fn screensaver_key(current: DisplaySettings) -> PaintKey {
     PaintKey::of(SS_PROJECTION_SEED)
         .fold(u64::from(current.mode.to_wire()))
@@ -1377,7 +1433,7 @@ pub(crate) fn build_screensaver_screen(state: &Rc<RefCell<DisplaySettingsState>>
     let current = state.borrow().shown();
     let projection_key = screensaver_key(current);
     let state_for_activate = Rc::clone(state);
-    let list = FieldList::new(screensaver_rows(current)).on_activate_key(move |key| {
+    let list = FieldList::new(screensaver_rows(current)).with_help(screensaver_help).on_activate_key(move |key| {
         let kind = match key {
             SS_DISCONNECTED_KEY => SettingsPickerKind::SaverDisconnected,
             SS_CONNECTED_KEY => SettingsPickerKind::SaverConnected,
@@ -1429,6 +1485,11 @@ impl Widget for ScreensaverView {
 
     fn on_intent(&mut self, intent: NavIntent) -> Action {
         self.list.on_intent(intent)
+    }
+
+    /// Forwards `list`'s Y label (`info` or the inert dot).
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.list.chrome_contribution(ctx)
     }
 
     fn selected_index(&self) -> Option<usize> {

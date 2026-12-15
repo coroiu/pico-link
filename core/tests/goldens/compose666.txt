@@ -1,7 +1,7 @@
 320x240 a_menu ad9152203f88d7c1
-320x240 a_settings 921504c9ddb015d9
+320x240 a_settings e59dbdc02f80c0d1
 320x240 a_devices 7e80e50bca15637d
-320x240 a_device 319accb478f45579
+320x240 a_device ad961083f0997a61
 320x240 a_effect 4116248da9f0a665
 320x240 a_pair ef06a29ad9038c11
 320x240 a_connect a364318d085bfc29
@@ -22,14 +22,14 @@
 320x240 a_split_kiln 3d9047ffdac63475
 320x240 a_split_paper a45661775bcfda2d
 320x240 a_why 7970c5891fa4c3b1
-320x240 a_device_long 45e6cb8894fd38a1
+320x240 a_device_long 348d771d48036429
 320x240 a_ctrl_home 51afc054f87785ad
 320x240 a_ctrl_devices 26e7ab0cf133eba1
 320x240 a_ctrl_pair ea34dba5eeea08f1
 240x240 a_menu 8ad1bba6e68c24f9
-240x240 a_settings 5d46b95d862ca5d1
+240x240 a_settings 4c5456260f3fc445
 240x240 a_devices df4d07543ccef289
-240x240 a_device 92cde024a36b35dd
+240x240 a_device 11d078db01bed2d9
 240x240 a_effect 36e0b4861547ec71
 240x240 a_pair 02f9c11c676491b5
 240x240 a_connect fdc4c0fc45b85b19
@@ -50,7 +50,7 @@
 240x240 a_split_kiln e5f812be1702201d
 240x240 a_split_paper ea5d486b5cf1409d
 240x240 a_why 0ef2e81c8bc339ad
-240x240 a_device_long 98cd6c3303343521
+240x240 a_device_long 213542a48b913845
 240x240 a_ctrl_home c583eb1becdcba19
 240x240 a_ctrl_devices 95ae7aeafc9c1e95
 240x240 a_ctrl_pair b9fa59a536a18dad
