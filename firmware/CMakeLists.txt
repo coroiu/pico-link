@@ -186,9 +186,8 @@ endif()
 message(STATUS "pico-link: vendored SDK patch 07 (audio_device.c ISO-IN ISR re-arm) is applied")
 
 # Bead pico-link-tn0q: patch 11 (audio_device.c) -- TinyUSB 0.18.0's audio
-# driver is UAC2-only. Without it a PL_USB_UAC1 build enumerates but the host
-# gets no audio function. Inert for the UAC2 build, but required by both so
-# the two never compile against different SDK sources.
+# driver is UAC2-only. Without it the UAC1 descriptor set enumerates but the host
+# gets no audio function. Inert for a UAC2 descriptor (read exactly as before).
 string(FIND "${_pl_audio_device_c_src}" "pl_ac_total_len" _pl_patch11_pos)
 if(_pl_patch11_pos EQUAL -1)
     message(FATAL_ERROR
@@ -531,6 +530,7 @@ add_executable(pico_link
     src/codec_aptx_hd.c
     src/codec_ldac.c
     src/panic_recorder.c
+    src/usb_class.c
     src/usb_descriptors.c
     src/usb_audio.c
     src/usb_mic.c
@@ -1092,11 +1092,8 @@ endif()
 # Bead pico-link-1q4u.5: USB microphone (second audio function, ifaces 8/9).
 # Fed by HFP SCO: always on the custom board; on CYW43 boards only with the
 # SCO fix (PL_CYW43_VOICE, bead pico-link-06yd).
-# Bead pico-link-tn0q: build the USB speaker as UAC1 instead of UAC2
-# (.planning/design/2026-12-14-uac1.md); the microphone follows the same class
-# version (2026-12-14-uac1-mic.md). Use a fresh build dir: a PL_USB_MIC cached
-# by an older tree (OFF under UAC1) survives.
-option(PL_USB_UAC1 "USB audio class 1.0 instead of UAC2 (no device-to-host volume)" OFF)
+# The USB audio class (UAC2 or UAC1) is a RUNTIME choice, not a build option
+# (bead pico-link-53wk; src/usb_class.h). Both descriptor sets are in every image.
 if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
     set(_pl_usb_mic_default OFF)
 else()
@@ -1107,10 +1104,6 @@ if(PL_USB_MIC)
     target_compile_definitions(pico_link PRIVATE PL_USB_MIC=1)
 endif()
 message(STATUS "pico-link: USB mic: ${PL_USB_MIC}")
-if(PL_USB_UAC1)
-    target_compile_definitions(pico_link PRIVATE PL_USB_UAC1=1)
-endif()
-message(STATUS "pico-link: USB audio class: UAC1=${PL_USB_UAC1}")
 
 if(PL_USB_ISO_XFER_ISR)
     # Bead pico-link-2ap.6: overrides tusb_config.h's #ifndef-guarded

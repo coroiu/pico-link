@@ -16,6 +16,7 @@
 
 #include "pcm_ring.h"
 #include "uac_req_logic.h"
+#include "usb_class.h"
 #include "usb_audio.h"
 #include "usb_descriptors.h"
 #include "usb_mic.h"
@@ -153,10 +154,10 @@ static bool feature_unit_reply(uint8_t rhport, audio_control_request_t const *re
 static bool feature_unit_get_request(uint8_t rhport, audio_control_request_t const *request) {
     s_fu_get_calls++;
     uint8_t ch = request->bChannelNumber;
-    if (!pl_uac_fu_channel_ok(PL_USB_UAC1, ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)) {
+    if (!pl_uac_fu_channel_ok(pl_usb_is_uac1(), ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)) {
         return false;
     }
-    pl_uac_op_t op = pl_uac_classify(PL_USB_UAC1, true, request->bRequest);
+    pl_uac_op_t op = pl_uac_classify(pl_usb_is_uac1(), true, request->bRequest);
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && op == PL_UAC_OP_GET_CUR) {
         audio_control_cur_1_t cur = {.bCur = fu_mute[ch]};
         return feature_unit_reply(rhport, request, &cur, sizeof(cur));
@@ -201,8 +202,8 @@ static bool feature_unit_set_request(uint8_t rhport, audio_control_request_t con
     (void)rhport;
     s_fu_set_calls++;
     uint8_t ch = request->bChannelNumber;
-    if (!pl_uac_fu_channel_ok(PL_USB_UAC1, ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX) ||
-        pl_uac_classify(PL_USB_UAC1, false, request->bRequest) != PL_UAC_OP_SET_CUR) {
+    if (!pl_uac_fu_channel_ok(pl_usb_is_uac1(), ch, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX) ||
+        pl_uac_classify(pl_usb_is_uac1(), false, request->bRequest) != PL_UAC_OP_SET_CUR) {
         return false;
     }
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && request->wLength == sizeof(audio_control_cur_1_t)) {
@@ -263,12 +264,15 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
     return false;
 }
 
-#if PL_USB_UAC1
 // UAC1 puts the sample rate on the streaming endpoint. We declare one rate per
 // endpoint and no control, so a conforming host never asks; answer anyway, with
-// the rate of the endpoint asked about (wIndex low byte).
+// the rate of the endpoint asked about (wIndex low byte). In UAC2 mode both
+// return false, as TinyUSB's weak defaults do.
 _Static_assert(PL_UAC_MIC_SAMPLE_RATE == PL_USB_MIC_SAMPLE_RATE, "one mic sample rate");
 bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
+    if (!pl_usb_is_uac1()) {
+        return false;
+    }
     uint32_t rate = pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex));
     if (rate == 0 || p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
         return false;
@@ -279,10 +283,12 @@ bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_req
 
 bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *buf) {
     (void)rhport;
+    if (!pl_usb_is_uac1()) {
+        return false;
+    }
     return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf,
                                   pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex)));
 }
-#endif
 
 bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_request) {
     (void)rhport;
@@ -516,7 +522,6 @@ bool pl_usb_audio_watch_enabled(void) {
 //--------------------------------------------------------------------+
 // UAC2 status interrupt endpoint (bead pico-link-2ue, VT4a risk gate)
 //--------------------------------------------------------------------+
-#if CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP
 // Fires once the interrupt EP transfer this file scheduled has actually
 // gone out on the wire -- confirms the packet was sent, not just accepted
 // into TinyUSB's buffer. Called from inside the 0xC0 worker IRQ (TinyUSB's
@@ -528,6 +533,13 @@ void tud_audio_int_done_cb(uint8_t rhport) {
 }
 
 bool pl_usb_audio_send_fu_status_interrupt(void) {
+    // UAC1 has no status interrupt endpoint. Must report success -- on false,
+    // main.c retries the report every frame while the host is ready. The level
+    // itself is already stored (pl_usb_audio_fu_set_volume), so the host's next
+    // GET_CUR is right.
+    if (pl_usb_is_uac1()) {
+        return true;
+    }
     // NO pl_usb_lock_try() here -- this is called ONLY from
     // debug_remote.c's pl_debug_remote_poll(), which already holds
     // pl_usb_mutex for its ENTIRE body (see that file's "Held for the
@@ -563,15 +575,6 @@ bool pl_usb_audio_send_fu_status_interrupt(void) {
     }
     return sent;
 }
-#else
-// UAC1: there is no status interrupt. Must report success -- on false, main.c
-// retries the report every frame while the host is ready. The level itself is
-// already stored (pl_usb_audio_fu_set_volume), so the host's next GET_CUR is
-// right.
-bool pl_usb_audio_send_fu_status_interrupt(void) {
-    return true;
-}
-#endif
 
 uint32_t pl_usb_audio_int_sent(void) {
     return s_int_sent;

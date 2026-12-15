@@ -431,7 +431,7 @@ not `0x20`, and three lookups (AS interface, entity, endpoint) read the
 class-specific AC header's `wTotalLength` through the UAC2 struct (offset 6;
 UAC1 has it at offset 5, having no `bCategory`). The patch accepts protocol
 `0x00` and picks the offset from `bcdADC`. A UAC2 descriptor is read exactly as
-before, so it is applied unconditionally. Only the `PL_USB_UAC1` build uses the
+before, so it is applied unconditionally. Only the UAC1 descriptor set (chosen at runtime, usb_class.h) uses the
 UAC1 path. Upstream UAC1 support is TinyUSB 0.20.0; upgrading replaces this
 patch. Enforced by CMake (marker `pl_ac_total_len`).
 

@@ -1,7 +1,7 @@
 // USB microphone function (bead pico-link-1q4u.5, design
 // .planning/design/2026-12-07-hd-voice.md sec 1/3.3). Descriptor: TinyUSB's
-// TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR, or PL_UAC1_MIC_DESCRIPTOR in a PL_USB_UAC1
-// build (usb_descriptors.c; .planning/design/2026-12-14-uac1-mic.md). Sample
+// TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR, or PL_UAC1_MIC_DESCRIPTOR when
+// the class is UAC1 (usb_descriptors.c; .planning/design/2026-12-14-uac1-mic.md). Sample
 // ring and IN packet sizing: usb_mic_ring.c.
 #include "usb_audio.h"
 #include "usb_mic.h"
@@ -28,6 +28,7 @@ volatile uint32_t pl_usb_mic_arm_fail;
 #include "pico/time.h"
 
 #include "uac_req_logic.h"
+#include "usb_class.h"
 #include "usb_descriptors.h"
 #include "usb_mic_ring.h"
 
@@ -414,10 +415,9 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id, uint8_t ep_i
 bool pl_usb_mic_get_req(uint8_t rhport, tusb_control_request_t const *p_request) {
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
 
-#if !PL_USB_UAC1
     // Clock and connector are UAC2 only: the UAC1 descriptor has no clock
-    // entity and no terminal controls.
-    if (request->bEntityID == MIC_ENTITY_CLOCK) {
+    // entity and no terminal controls, so these requests never arrive there.
+    if (!pl_usb_is_uac1() && request->bEntityID == MIC_ENTITY_CLOCK) {
         if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ && request->bRequest == AUDIO_CS_REQ_CUR) {
             audio_control_cur_4_t cur = {(int32_t)tu_htole32(PL_USB_MIC_SAMPLE_RATE)};
             return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
@@ -437,18 +437,18 @@ bool pl_usb_mic_get_req(uint8_t rhport, tusb_control_request_t const *p_request)
     }
 
     // The stock descriptor declares a readable connector control.
-    if (request->bEntityID == MIC_ENTITY_INPUT_TERMINAL && request->bControlSelector == AUDIO_TE_CTRL_CONNECTOR) {
+    if (!pl_usb_is_uac1() && request->bEntityID == MIC_ENTITY_INPUT_TERMINAL &&
+        request->bControlSelector == AUDIO_TE_CTRL_CONNECTOR) {
         audio_desc_channel_cluster_t cluster = {.bNrChannels = 1, .bmChannelConfig = (audio_channel_config_t)0, .iChannelNames = 0};
         return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cluster, sizeof(cluster));
     }
-#endif
 
     if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT ||
-        !pl_uac_fu_channel_ok(PL_USB_UAC1, request->bChannelNumber, 1)) {
+        !pl_uac_fu_channel_ok(pl_usb_is_uac1(), request->bChannelNumber, 1)) {
         return false;
     }
     uint8_t ch = request->bChannelNumber;
-    pl_uac_op_t op = pl_uac_classify(PL_USB_UAC1, true, request->bRequest);
+    pl_uac_op_t op = pl_uac_classify(pl_usb_is_uac1(), true, request->bRequest);
     bool served = false;
     if (request->bControlSelector == AUDIO_FU_CTRL_MUTE && op == PL_UAC_OP_GET_CUR) {
         audio_control_cur_1_t cur = {.bCur = s_mute[ch]};
@@ -477,8 +477,8 @@ bool pl_usb_mic_set_req(uint8_t rhport, tusb_control_request_t const *p_request,
     audio_control_request_t const *request = (audio_control_request_t const *)p_request;
     // Only the feature unit is settable.
     if (request->bEntityID != MIC_ENTITY_FEATURE_UNIT ||
-        !pl_uac_fu_channel_ok(PL_USB_UAC1, request->bChannelNumber, 1) ||
-        pl_uac_classify(PL_USB_UAC1, false, request->bRequest) != PL_UAC_OP_SET_CUR) {
+        !pl_uac_fu_channel_ok(pl_usb_is_uac1(), request->bChannelNumber, 1) ||
+        pl_uac_classify(pl_usb_is_uac1(), false, request->bRequest) != PL_UAC_OP_SET_CUR) {
         return false;
     }
     uint8_t ch = request->bChannelNumber;

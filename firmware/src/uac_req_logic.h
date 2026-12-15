@@ -1,5 +1,5 @@
 // Pico Link firmware -- the USB audio class request decisions that differ
-// between UAC2 (default) and UAC1 (PL_USB_UAC1). Header-only and free of
+// between UAC2 (default) and UAC1 (usb_class.h). Header-only and free of
 // TinyUSB so it is host-tested (firmware/tests/test_uac_req_logic.c).
 //
 // Both versions use the same Feature Unit selectors and value units (signed
