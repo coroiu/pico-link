@@ -162,8 +162,10 @@ class.
    from thread context, not from the USB IRQ: the IRQ sets a latch and the
    superloop writes.
 5. **Fail timer:** if the bus is up (SOF seen) in trial mode and no audio
-   request has arrived 15 s after `tud_mount_cb`, or 15 s after the first SOF
-   when it never mounts, reboot. That counts the attempt (step 3 already did).
+   request has arrived 15 s after `tud_mount_cb`, reboot. (The SOF counter is
+   armed in `tud_mount_cb`, so "SOF seen" implies mounted: the timer is
+   effectively mount-armed and the 15-s-after-first-SOF branch in
+   `pl_uc_trial_timed_out` is dead code kept for correctness.) That counts the attempt (step 3 already did).
    With no SOFs (a charger, no host) the timer never runs. A wasted attempt
    costs nothing.
 6. A web connection (GET_INFO on iface 6) during a trial also commits. A user
