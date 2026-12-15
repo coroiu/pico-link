@@ -27,7 +27,10 @@
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
 //! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2; any other value is a no-op) |
 //!
-//! Ops 28 and up are reserved for the BLE epic (`pico-link-l838`).
+//! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window; `STORE_FULL` at 4 phones, `UNKNOWN_OP` without BLE control |
+//! | 29 | `PHONE_FORGET` | `slot` (`u8`, `0xFF` = every phone); `NOT_FOUND` for an empty slot |
+//!
+//! Ops 30 and up are reserved (op 28 and 29 are bead `pico-link-l838.4`).
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -201,6 +204,10 @@ pub(crate) enum HostOpCode {
     /// USB audio class switch (bead `pico-link-53wk.3`): body `class` (`u8`,
     /// `1` UAC1, `2` UAC2). Starts a trial and reboots.
     SetUsbClass = 27,
+    /// Open the 60 s "Allow a phone" window (bead `pico-link-l838.4`): no body.
+    PhoneAllow = 28,
+    /// Forget a bonded phone (bead `pico-link-l838.4`): body `slot` (`u8`, `0xFF` = all).
+    PhoneForget = 29,
 }
 
 impl App {
@@ -246,6 +253,8 @@ impl HostOpCode {
             25 => Some(Self::SetCushionPolicy),
             26 => Some(Self::SetAbrFloor),
             27 => Some(Self::SetUsbClass),
+            28 => Some(Self::PhoneAllow),
+            29 => Some(Self::PhoneForget),
             _ => None,
         }
     }
@@ -566,6 +575,8 @@ impl App {
             HostOpCode::SetCushionPolicy => self.host_op_set_cushion_policy(seq, op_byte, body),
             HostOpCode::SetAbrFloor => self.host_op_set_abr_floor(seq, op_byte, body),
             HostOpCode::SetUsbClass => self.host_op_set_usb_class(seq, op_byte, body),
+            HostOpCode::PhoneAllow => self.host_op_phone_allow(seq, op_byte),
+            HostOpCode::PhoneForget => self.host_op_phone_forget(seq, op_byte, body),
         }
     }
 
@@ -767,6 +778,35 @@ impl App {
             None => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
         };
         self.commands.borrow_mut().push_back(Command::SetUsbClass { class });
+        HostOpStatus::done(seq, op)
+    }
+
+    /// `UNKNOWN_OP` while C has never reported phones (no BLE control in this
+    /// build): the op mask does not offer it either.
+    fn host_op_phone_allow(&mut self, seq: u8, op: u8) -> HostOpStatus {
+        let full = match self.model.borrow().phones.as_ref() {
+            None => return HostOpStatus::rejected(seq, op, OpError::UnknownOp),
+            Some(p) => p.full(),
+        };
+        if full {
+            return HostOpStatus::rejected(seq, op, OpError::StoreFull);
+        }
+        self.commands.borrow_mut().push_back(Command::PhoneAllow);
+        HostOpStatus::done(seq, op)
+    }
+
+    fn host_op_phone_forget(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let Some(&slot) = body.first() else {
+            return HostOpStatus::rejected(seq, op, OpError::InvalidRequest);
+        };
+        let known = match self.model.borrow().phones.as_ref() {
+            None => return HostOpStatus::rejected(seq, op, OpError::UnknownOp),
+            Some(p) => slot == super::phones::FORGET_ALL || p.has_slot(slot),
+        };
+        if !known {
+            return HostOpStatus::rejected(seq, op, OpError::NotFound);
+        }
+        self.commands.borrow_mut().push_back(Command::PhoneForget { slot });
         HostOpStatus::done(seq, op)
     }
 

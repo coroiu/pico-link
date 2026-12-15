@@ -66,6 +66,13 @@
 //! `ldac_quality` byte per device record, in record order (`0` = never
 //! chosen, `1`..`3` pinned, `4` Adaptive). `lib_proto` is unchanged.
 //!
+//! Then, only on a BLE-control build (bead `pico-link-l838.4`, design section
+//! 5.3), the phones tail ([`super::phones::append_phones_tail`]): `window_state`
+//! (`u8`, bit0 the "Allow a phone" window is open), `count` (`u8`), then `count`
+//! records of `slot`, `flags` (bit0 connected), `id_tail[2]`. `lib_proto` stays
+//! 1, as for the two tails above: a host finds the tail by position after the
+//! settings tail and treats "no bytes left" as "no BLE control".
+//!
 //! # Why a caller-provided rev, not a clock or a stored counter here
 //!
 //! Like [`super::telemetry::encode_home_snapshot`], this module has no
@@ -103,7 +110,7 @@ pub(crate) const DEVICE_RECORD_LEN: usize = 6 + 2 + 1 + 1 + DEVICE_NAME_CAP;
 /// [`MAX_PRESETS`] effect records + [`MAX_PAIRED_DEVICES`] device records
 /// (design section 3: "Max 14 + 8x84 + 8x42 = 1022 B").
 pub(crate) const LIBRARY_SNAPSHOT_MAX_LEN: usize =
-    HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN + BUTTON_MAP_LEN + SETTINGS_TAIL_MAX_LEN;
+    HEADER_LEN + MAX_PRESETS * EFFECT_RECORD_LEN + MAX_PAIRED_DEVICES * DEVICE_RECORD_LEN + BUTTON_MAP_LEN + SETTINGS_TAIL_MAX_LEN + super::phones::PHONES_TAIL_MAX_LEN;
 
 /// The button-map tail.
 pub(crate) const BUTTON_MAP_LEN: usize = 3;
@@ -135,7 +142,7 @@ pub(crate) fn append_button_map(bytes: &mut Vec<u8>, map: [u8; BUTTON_MAP_LEN]) 
 
 const OFF_LIB_PROTO: usize = 0;
 const OFF_RESERVED1: usize = 1;
-const OFF_LEN: usize = 2;
+pub(crate) const OFF_LEN: usize = 2;
 pub(crate) const OFF_LIBRARY_REV: usize = 4;
 const OFF_FLAGS: usize = 6;
 const OFF_EFFECT_COUNT: usize = 7;
@@ -482,8 +489,8 @@ mod tests {
         let paired: Vec<PairedDevice> = (0..MAX_PAIRED_DEVICES).map(|i| PairedDevice { addr: addr(i as u8), name: "Buds".to_string(), mru_seq: 1, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true }).collect();
 
         let bytes = encode_library_snapshot(&presets, &paired, None, true, &seqs, 1);
-        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN - SETTINGS_TAIL_MAX_LEN);
-        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035, "design section 3's 1022 of records plus the button-map and settings tails");
+        assert_eq!(bytes.len(), LIBRARY_SNAPSHOT_MAX_LEN - BUTTON_MAP_LEN - SETTINGS_TAIL_MAX_LEN - super::super::phones::PHONES_TAIL_MAX_LEN);
+        assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035 + 18, "design section 3's 1022 of records plus the button-map and settings tails");
 
         let snap = decode_library_snapshot(&bytes).unwrap();
         assert_eq!(snap.effects.len(), MAX_PRESETS);

@@ -176,11 +176,11 @@ fn a_press_after_an_unsampled_gap_is_two_presses_not_a_double() {
 #[test]
 fn defaults_and_wire_ids() {
     assert_eq!(ButtonMap::default().to_wire(), [1, 3, 4]);
-    for id in 0..=7 {
+    for id in 0..=8 {
         assert_eq!(ButtonAction::try_from_wire(id).map(ButtonAction::to_wire), Some(id));
     }
-    assert_eq!(ButtonMap::from_wire([8, 7, 255]).to_wire(), [0, 7, 0]);
-    assert_eq!(ButtonMap::try_from_wire([1, 8, 1]), None);
+    assert_eq!(ButtonMap::from_wire([9, 7, 255]).to_wire(), [0, 7, 0]);
+    assert_eq!(ButtonMap::try_from_wire([1, 9, 1]), None);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn set_button_map_op(app: &mut App, body: &[u8]) -> (u8, u8) {
 #[test]
 fn host_op_sets_the_map_once_and_rejects_unknown_ids() {
     let mut app = App::new(240, 240);
-    for bad in [&[8u8, 0, 0][..], &[1, 3][..]] {
+    for bad in [&[9u8, 0, 0][..], &[1, 3][..]] {
         assert_eq!(set_button_map_op(&mut app, bad).0, 2, "rejected");
         assert_eq!(app.button_map(), ButtonMap::default());
         assert!(app.take_button_map_to_save().is_none());

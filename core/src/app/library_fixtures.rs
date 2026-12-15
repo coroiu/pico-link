@@ -289,5 +289,5 @@ fn header_constants_match_this_proto() {
     assert_eq!(LIBRARY_PROTO, 1);
     assert_eq!(EFFECT_RECORD_LEN, 84);
     assert_eq!(DEVICE_RECORD_LEN, 42);
-    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035);
+    assert_eq!(LIBRARY_SNAPSHOT_MAX_LEN, 1035 + 18, "1035 plus the 18-byte phones tail");
 }

@@ -2167,7 +2167,7 @@ pub struct PlAudioWarningsPayload {
 }
 
 /// Payload of `PlEventTag::ButtonMapLoaded` and `PlCommandTag::SetButtonMap`:
-/// the action id of each gesture (`0..=7`). C stores the three bytes opaque
+/// the action id of each gesture (`0..=8`). C stores the three bytes opaque
 /// (`PL:S:11`).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2199,6 +2199,38 @@ pub struct PlUsbClassStatusPayload {
     pub last_result: u8,
     /// Bit N set = this image accepts USB class N (`PL_UC_MODES_SUPPORTED`).
     pub modes_supported: u8,
+}
+
+/// One bonded phone in [`PlPhonesPayload`] (bead `pico-link-l838.4`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPhoneSlot {
+    /// The bond's slot (the BTstack LE device DB index).
+    pub slot: u8,
+    /// Bit0: connected now.
+    pub flags: u8,
+    /// Last two bytes of the phone's identity address.
+    pub id_tail: [u8; 2],
+}
+
+/// Payload of `PlEventTag::PhonesChanged` (bead `pico-link-l838.4`): the "Allow a
+/// phone" window and the bonded phones. `count` entries of `phones` are valid
+/// (at most 4). Pushed by a BLE-control build at boot and on any change; a build
+/// without it never sends it, which is how core knows there is no BLE control.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPhonesPayload {
+    /// `1` while the allow window is open.
+    pub window_open: u8,
+    pub count: u8,
+    pub phones: [PlPhoneSlot; 4],
+}
+
+/// Payload of `PlCommandTag::PhoneForget`: the slot to forget, `0xFF` = all.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlPhoneForgetPayload {
+    pub slot: u8,
 }
 
 /// Payload of `PlCommandTag::HostMediaKey`: one HID Consumer-page usage to tap.
@@ -3149,6 +3181,9 @@ pub enum PlEventTag {
     /// boot and on any change (bead `pico-link-53wk.5`). Purely additive. See
     /// [`PlUsbClassStatusPayload`].
     UsbClassStatus = 36,
+    /// Bead `pico-link-l838.4`: the BLE allow window and bonded phones. Purely
+    /// additive. See [`PlPhonesPayload`].
+    PhonesChanged = 37,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3192,6 +3227,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             34 => Ok(PlEventTag::ButtonMapLoaded),
             35 => Ok(PlEventTag::UsbClassLoaded),
             36 => Ok(PlEventTag::UsbClassStatus),
+            37 => Ok(PlEventTag::PhonesChanged),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3345,6 +3381,8 @@ pub union PlEventPayload {
     pub usb_class: PlUsbClassPayload,
     /// See [`PlUsbClassStatusPayload`].
     pub usb_class_status: PlUsbClassStatusPayload,
+    /// See [`PlPhonesPayload`].
+    pub phones: PlPhonesPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -3904,6 +3942,14 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.usb_class_status };
             Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported }
         }
+        PlEventTag::PhonesChanged => {
+            // SAFETY: `tag` says this union holds `phones`: plain `u8`s only, so
+            // any bit pattern is sound; `count` is clamped below.
+            let payload = unsafe { event.payload.phones };
+            let n = usize::from(payload.count).min(payload.phones.len());
+            let phones = payload.phones[..n].iter().map(|p| pico_link_core::app::PhoneEntry { slot: p.slot, flags: p.flags, id_tail: p.id_tail }).collect();
+            Event::PhonesChanged { window_open: payload.window_open != 0, phones }
+        }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
             // `u8`, so any bit pattern is sound.
@@ -4164,6 +4210,12 @@ pub enum PlCommandTag {
     /// went back" result; C clears it (`pl_persist_usb_class_ack_result`). No
     /// payload. Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
     AckUsbClassResult = 25,
+    /// Bead `pico-link-l838.4`: open the BLE "Allow a phone" window (HOST_OP 28 or
+    /// the button). No payload. Additive.
+    PhoneAllow = 26,
+    /// Bead `pico-link-l838.4`: forget a bonded phone (HOST_OP 29). See
+    /// [`PlPhoneForgetPayload`]. Additive.
+    PhoneForget = 27,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4382,6 +4434,8 @@ pub union PlCommandPayload {
     pub host_media_key: PlHostMediaKeyPayload,
     /// See [`PlUsbClassPayload`].
     pub usb_class: PlUsbClassPayload,
+    /// See [`PlPhoneForgetPayload`].
+    pub phone_forget: PlPhoneForgetPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -4561,6 +4615,12 @@ fn pl_command_from(command: Command) -> PlCommand {
             payload: PlCommandPayload { usb_class: PlUsbClassPayload { class_id: class } },
         },
         Command::AckUsbClassResult => PlCommand { version: PL_COMMAND_ABI_VERSION, tag: PlCommandTag::AckUsbClassResult, payload: PlCommandPayload { usb_class: PlUsbClassPayload { class_id: 0 } } },
+        Command::PhoneAllow => PlCommand { version: PL_COMMAND_ABI_VERSION, tag: PlCommandTag::PhoneAllow, payload: PlCommandPayload { phone_forget: PlPhoneForgetPayload { slot: 0 } } },
+        Command::PhoneForget { slot } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::PhoneForget,
+            payload: PlCommandPayload { phone_forget: PlPhoneForgetPayload { slot } },
+        },
         Command::HostMediaKey { usage } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::HostMediaKey,
@@ -6441,6 +6501,36 @@ mod tests {
         assert_eq!(command.tag as u32, PlCommandTag::AckUsbClassResult as u32);
     }
 
+    #[test]
+    fn phones_event_and_allow_forget_commands_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            let mut slots = [0u8, 1, 3, 4].map(|slot| PlPhoneSlot { slot, flags: 0, id_tail: [0; 2] });
+            slots[0] = PlPhoneSlot { slot: 2, flags: 1, id_tail: [0xAB, 0xCD] };
+            pl_ui_push_event(
+                ui,
+                PlEvent {
+                    version: PL_EVENT_ABI_VERSION,
+                    tag: PlEventTag::PhonesChanged as u32,
+                    // count 9 is clamped to the 4 slots that exist.
+                    payload: PlEventPayload { phones: PlPhonesPayload { window_open: 1, count: 9, phones: slots } },
+                },
+            );
+            let phones = (*ui).app.model().phones.clone().expect("reported");
+            assert!(phones.window_open);
+            assert_eq!(phones.phones.len(), 4);
+            assert_eq!(phones.phones[0].id_tail, [0xAB, 0xCD]);
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            let request = [1u8, 29, 1, 0, 2];
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::PhoneForget as u32);
+            assert_eq!(command.payload.phone_forget.slot, 2);
+            pl_ui_destroy(ui);
+        }
+        assert_eq!(pl_command_from(Command::PhoneAllow).tag as u32, PlCommandTag::PhoneAllow as u32);
+    }
+
     /// A 240x240 ui: the art layouts only exist on a real-sized panel.
     fn new_ui_240() -> *mut PlUi {
         let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
@@ -7069,10 +7159,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (UsbClassStatus = 36).
+            // One past the highest legal PlEventTag (PhonesChanged = 37).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::UsbClassStatus as u32 + 1,
+            tag: PlEventTag::PhonesChanged as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -7886,12 +7976,13 @@ mod tests {
             PlEventTag::ButtonMapLoaded,
             PlEventTag::UsbClassLoaded,
             PlEventTag::UsbClassStatus,
+            PlEventTag::PhonesChanged,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(37u32).is_err());
+        assert!(PlEventTag::try_from(38u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 
