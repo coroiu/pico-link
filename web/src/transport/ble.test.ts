@@ -115,6 +115,30 @@ describe("BleTransport", () => {
     await expect(transport.controlIn(0x02, 0, 8)).resolves.toBeInstanceOf(DataView);
   });
 
+  it("a timed-out send writes no further fragments into the next request", async () => {
+    vi.useFakeTimers();
+    const { gatt, transport } = setup({}, helloBytes({ maxFrag: 32 }));
+    await transport.open();
+    const real = gatt.receive.bind(gatt);
+    let release: () => void = () => {};
+    let first = true;
+    gatt.receive = async (frag: Uint8Array) => {
+      await real(frag);
+      if (first) {
+        first = false;
+        await new Promise<void>((r) => (release = r)); // the link stalls on the first fragment
+      }
+    };
+    const p = transport.controlOut(0x06, 0, new Uint8Array(512));
+    const assertion = expect(p).rejects.toBeInstanceOf(BleTimeoutError);
+    await vi.advanceTimersByTimeAsync(15_001);
+    await assertion;
+    const before = gatt.writes.length;
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(gatt.writes.length).toBe(before);
+  });
+
   it("retries the first encrypted access once (the OS pairing prompt)", async () => {
     const { transport } = setup({ startNotificationsFailures: 1 });
     await expect(transport.open()).resolves.toBeUndefined();

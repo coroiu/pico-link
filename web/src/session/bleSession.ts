@@ -33,7 +33,10 @@ function defaultStorage(): KeyValueStorage | null {
 }
 
 export interface BleSessionManagerOptions extends SessionOptions {
+  /** Called once a session reaches ready. A failed or refused attempt is reported through `issue`, never here. */
   onSession: (session: Session) => void;
+  /** Gate for the automatic reopen on load: false when another transport (USB) already holds the page. Default true. */
+  canAutoOpen?: () => boolean;
   storage?: KeyValueStorage | null;
 }
 
@@ -66,7 +69,7 @@ export class BleSessionManager {
     }
     const bonded = this.bondedIds();
     const known = devices.find((d) => bonded.has(d.id));
-    if (known) await this.enqueueOpen(known).catch(() => undefined);
+    if (known) await this.enqueueOpen(known, true).catch(() => undefined);
   }
 
   /** Shows the chooser and opens what the user picks. Call from a click handler with no `await` before it. */
@@ -96,8 +99,9 @@ export class BleSessionManager {
     return this.currentSession;
   }
 
-  private enqueueOpen(device: BluetoothDevice): Promise<void> {
-    const attempt = this.openChain.then(() => this.performOpen(device));
+  private enqueueOpen(device: BluetoothDevice, auto = false): Promise<void> {
+    // Checked when the open actually runs, not when it was queued: USB may have opened in between.
+    const attempt = this.openChain.then(() => (auto && this.options.canAutoOpen?.() === false ? undefined : this.performOpen(device)));
     this.openChain = attempt.then(
       () => undefined,
       () => undefined,
@@ -110,15 +114,22 @@ export class BleSessionManager {
     this.issue.set(null);
     const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });
     const session = new Session(transport, this.options);
-    this.currentSession = session;
-    this.options.onSession(session);
     try {
       await session.start();
     } catch (err) {
+      await session.stop().catch(() => undefined);
+      if (err instanceof BleSecurityError) this.forgetBonded(device.id);
       this.issue.set(issueOf(err));
       return;
     }
-    if (session.statusStore.getSnapshot().phase === "ready") this.rememberBonded(device.id);
+    if (session.statusStore.getSnapshot().phase !== "ready") {
+      await session.stop().catch(() => undefined);
+      this.issue.set({ kind: "failed" });
+      return;
+    }
+    this.rememberBonded(device.id);
+    this.currentSession = session;
+    this.options.onSession(session);
   }
 
   private async stopCurrentSession(): Promise<void> {
@@ -134,6 +145,16 @@ export class BleSessionManager {
       return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
     } catch {
       return new Set();
+    }
+  }
+
+  private forgetBonded(id: string): void {
+    const ids = this.bondedIds();
+    if (!ids.delete(id)) return;
+    try {
+      this.storage?.setItem(BONDED_KEY, JSON.stringify([...ids]));
+    } catch {
+      // Storage unavailable: nothing to clear.
     }
   }
 

@@ -316,8 +316,11 @@ export class BleTransport implements Transport {
     // Both are raced below; an early rejection (a drop or a timeout during the writes) must not go unhandled.
     reply.catch(() => undefined);
     timeout.catch(() => undefined);
+    // Set when the request is over (timeout, drop or reply): a send still mid-fragment must not write into the next request.
+    let aborted = false;
     const send = async () => {
       for (const frag of frags) {
+        if (aborted) throw new BleTimeoutError(`request 0x${bRequest.toString(16)} abandoned`);
         // Never more than max_frag per write: Chrome would otherwise use ATT long writes.
         const buf = new Uint8Array(frag);
         if (rpcIn.writeValueWithResponse) await rpcIn.writeValueWithResponse(buf);
@@ -328,6 +331,7 @@ export class BleTransport implements Transport {
     try {
       return await Promise.race([send(), timeout]);
     } finally {
+      aborted = true;
       clearTimeout(timer);
       if (this.pending?.tag === tag) this.pending = null;
     }

@@ -48,6 +48,7 @@ import {
 } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { PL_CFG_REQ_GET_LIBRARY } from "../transport/types";
+import { BleRefusedError } from "../transport/ble";
 
 export type LibraryPhase = "unavailable" | "loading" | "ready" | "error";
 
@@ -62,6 +63,8 @@ export type OpOutcome =
   | { kind: "editorOpen" }
   | { kind: "rejected"; error: OpError }
   | { kind: "timeout" }
+  /** The dongle declined over Bluetooth for now (op 27 refused): nothing was applied. */
+  | { kind: "tryLater" }
   | { kind: "unavailable" }
   /** `previewStart`/`previewEnd` refused to send because `document.hidden` -- not a real failure, just nothing sent this call. */
   | { kind: "hidden" };
@@ -441,7 +444,13 @@ export class LibraryController {
 
   private async runOp(op: number, buildRequest: (seq: number) => Uint8Array): Promise<OpOutcome> {
     if (!this.opAvailable(op)) return { kind: "unavailable" };
-    const result = await sendHostOp(this.session, op, buildRequest, { ...this.opts, now: this.now });
+    let result;
+    try {
+      result = await sendHostOp(this.session, op, buildRequest, { ...this.opts, now: this.now });
+    } catch (err) {
+      if (err instanceof BleRefusedError) return { kind: "tryLater" };
+      throw err;
+    }
 
     if (result === "timeout") return { kind: "timeout" };
     if (result.state === "rejected") {

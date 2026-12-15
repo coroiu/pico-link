@@ -28,7 +28,7 @@ function liveQuality(connected: boolean, text: HomeSnapshot): number | null {
   return text.kbpsIsLive ? (QUALITIES.find((q) => q.kbps.includes(text.kbps))?.value ?? null) : null;
 }
 
-const asRadioOutcome = (o: OpOutcome): RadioOpOutcome => (o.kind === "done" ? { kind: "done", word: 0 } : o.kind === "rejected" || o.kind === "timeout" || o.kind === "unavailable" ? o : { kind: "failed" });
+const asRadioOutcome = (o: OpOutcome): RadioOpOutcome => (o.kind === "done" ? { kind: "done", word: 0 } : o.kind === "rejected" || o.kind === "timeout" || o.kind === "unavailable" || o.kind === "tryLater" ? o : { kind: "failed" });
 
 interface HeadphoneRowProps {
   device: LibraryDevice;

@@ -1,7 +1,10 @@
 import * as React from "react";
 import { useToast } from "../../components/ui/toastContext";
+import { BleRefusedError } from "../../transport/ble";
 import type { OpOutcome } from "../../session/library";
 
+/** The dongle declined a change over Bluetooth (op 27): nothing was applied. */
+export const TRY_LATER = "The dongle can't do that right now. Try again later.";
 export const SAVED = "Saved on the dongle";
 
 /** The message for a library op that did not go through; `null` when it did. */
@@ -15,6 +18,8 @@ export function libraryOpError(outcome: OpOutcome): string | null {
       return "This needs newer firmware.";
     case "timeout":
       return "The dongle did not answer. Try again.";
+    case "tryLater":
+      return TRY_LATER;
     default:
       return "The dongle did not accept that.";
   }
@@ -32,7 +37,7 @@ export function useOp() {
     setPending(true);
     setError(null);
     void op()
-      .catch(() => "The dongle did not answer. Try again.")
+      .catch((err: unknown) => (err instanceof BleRefusedError ? TRY_LATER : "The dongle did not answer. Try again."))
       .then((message) => {
         setPending(false);
         setError(message);

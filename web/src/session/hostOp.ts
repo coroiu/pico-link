@@ -3,6 +3,7 @@
 // `seq` space, so two private counters could each read the other's completion
 // as their own. Design section 4 of
 // `.planning/design/2026-09-27-iface6-eq-management-protocol.md`.
+import { BleRefusedError } from "../transport/ble";
 import type { Session } from "./session";
 import { decodeOpStatus } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
@@ -65,6 +66,8 @@ export async function sendHostOp(session: Session, op: number, build: (seq: numb
     const pause = () => new Promise((resolve) => setTimeout(resolve, timing.opStatusPollMs));
     /** Rethrows unless the error can still be a passing stall. */
     const tolerate = async (error: unknown) => {
+      // A refusal is the dongle's answer, not a stall: retrying it for the tolerance window only delays the message.
+      if (error instanceof BleRefusedError) throw error;
       if (session.statusStore.getSnapshot().phase !== "ready" || timing.now() - started >= (timing.stallToleranceMs ?? 0)) throw error;
       await pause();
     };

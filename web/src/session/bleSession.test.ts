@@ -79,7 +79,39 @@ describe("Session over BleTransport", () => {
     const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage: memoryStorage(), pollIntervalMs: 5 });
     await mgr.requestDevice();
     expect(mgr.issue.getSnapshot()).toEqual({ kind: "needsAllow", reason: "closed" });
-    expect(sessions[0].statusStore.getSnapshot().phase).toBe("lost");
+    // A refused attempt is an issue, not a "lost" session replacing whatever the page shows.
+    expect(sessions).toHaveLength(0);
+    expect(mgr.session).toBeUndefined();
+  });
+
+  it("a failed connect never reaches onSession, and a pairing failure clears the bonded flag", async () => {
+    const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244 }), reply: () => ({}), startNotificationsFailures: 2 });
+    const storage = memoryStorage();
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle", "other"]));
+    stubBluetooth({ requestDevice: async () => gatt.device });
+    const sessions: SessionT[] = [];
+    const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5 });
+    await mgr.requestDevice();
+    expect(sessions).toHaveLength(0);
+    expect(mgr.issue.getSnapshot()).toEqual({ kind: "security" });
+    expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["other"]);
+  });
+
+  it("start() skips the automatic reopen while canAutoOpen says another transport holds the page", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+    stubBluetooth({ getDevices: async () => [gatt.device] });
+    const sessions: SessionT[] = [];
+    let usbLive = true;
+    const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5, canAutoOpen: () => !usbLive });
+    await mgr.start();
+    expect(sessions).toHaveLength(0);
+    expect(gatt.connected).toBe(false);
+    usbLive = false;
+    await mgr.start();
+    expect(sessions).toHaveLength(1);
+    await mgr.releaseSession();
   });
 
   it("start() reopens a remembered dongle with no chooser, and ignores one never bonded", async () => {
