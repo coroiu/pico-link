@@ -438,6 +438,12 @@ void pl_bt_on_stream_started(void);
 // suspended then). Any context.
 bool pl_bt_inquiry_active(void);
 
+#if PL_BLE_CONTROL
+// True while a requested scan waits for the radio (bead pico-link-l838.3: BLE
+// advertising yields to a scan the user asked for). BTstack context.
+bool pl_bt_scan_wanted(void);
+#endif
+
 #if PL_BOARD_HAS_STATUS_LED
 // True once HCI_STATE_WORKING was seen: before that the CYW43 (and so the
 // onboard LED behind it) must not be touched.

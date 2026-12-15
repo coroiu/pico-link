@@ -29,6 +29,9 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#if PL_BLE_CONTROL
+#include "ble_control.h"
+#endif
 #include "hfp_batt.h"
 #include "bt_transport.h"
 #include "board.h"
@@ -198,6 +201,12 @@ static uint64_t s_inquiry_since_us;
 bool pl_bt_inquiry_active(void) {
     return s_inquiry_active;
 }
+
+#if PL_BLE_CONTROL
+bool pl_bt_scan_wanted(void) {
+    return s_scan_gate.wanted;
+}
+#endif
 
 // --- Inquiry vs live A2DP stream (bead pico-link-g40i.13) ---
 //
@@ -2401,6 +2410,11 @@ void pl_bt_init(struct PlUi *ui) {
     // device registration MUST happen before hci_power_control(HCI_POWER_ON)
     // below -- see a2dp.h's doc comment on pl_a2dp_init.
     pl_a2dp_init(ui);
+#if PL_BLE_CONTROL
+    // Bead pico-link-l838.3: the LE control service. After pl_persist_init (it
+    // shares the TLV bank) and pl_a2dp_init (l2cap_init), before power-on.
+    pl_ble_control_init();
+#endif
 
     // Bead pico-link-ufh: start the watchdog heartbeat before HCI powers
     // on, so the run loop is proven alive through the whole power-on

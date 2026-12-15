@@ -633,6 +633,36 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+# Bead pico-link-l838.3: BLE control transport (design
+# .planning/design/2026-12-15-ble-control.md). A GATT service on the CYW43 radio
+# that tunnels the iface-6 request protocol through the shared router. Default OFF
+# until the soak-conditional GO is proven on a phone (l838.7); OFF builds are
+# identical to a tree without this option.
+option(PL_BLE_CONTROL "BLE control transport (CYW43 boards only; pico-link-l838.3)" OFF)
+# Temporary dev switch for bring-up before the l838.4 bond policy exists: every
+# link counts as authorised and every Just Works pairing is accepted.
+option(PL_BLE_DEV_OPEN "DEV ONLY: BLE control open to any phone, no bonding policy (needs PL_BLE_CONTROL and PL_DEBUG_REMOTE; pico-link-l838.3)" OFF)
+if(PL_BLE_DEV_OPEN AND NOT PL_BLE_CONTROL)
+    message(FATAL_ERROR "PL_BLE_DEV_OPEN=ON requires PL_BLE_CONTROL=ON")
+endif()
+if(PL_BLE_DEV_OPEN AND NOT PL_DEBUG_REMOTE)
+    message(FATAL_ERROR "PL_BLE_DEV_OPEN=ON opens the control channel to anyone and is never a release configuration: it requires PL_DEBUG_REMOTE=ON")
+endif()
+if(PL_BLE_CONTROL AND NOT PL_BOARD_HAS_CYW43)
+    message(FATAL_ERROR "PL_BLE_CONTROL=ON needs a CYW43 board; the custom board's ESP32 controller is BR/EDR only until l838.6")
+endif()
+if(PL_BLE_CONTROL)
+    target_compile_definitions(pico_link PRIVATE PL_BLE_CONTROL=1)
+    target_sources(pico_link PRIVATE src/ble_control.c)
+    target_link_libraries(pico_link pico_btstack_ble)
+    pico_btstack_make_gatt_header(pico_link PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/ble_control_db.gatt")
+    if(PL_BLE_DEV_OPEN)
+        target_compile_definitions(pico_link PRIVATE PL_BLE_DEV_OPEN=1)
+    endif()
+else()
+    target_compile_definitions(pico_link PRIVATE PL_BLE_CONTROL=0)
+endif()
+
 # Bead pico-link-g40i.5: boot with SDK patch 12's collision handling disabled,
 # to test the orphan-ACL recovery on its own. Never a shipping configuration.
 option(PL_DEBUG_COLLPATCH_OFF "Debug: disable the HCI collision patch at boot (needs PL_DEBUG_REMOTE; pico-link-g40i.5)" OFF)

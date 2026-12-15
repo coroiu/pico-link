@@ -39,4 +39,20 @@
 // via GET_INFO's `mailbox_len` (info_ver 2).
 #define PL_CONFIG_MAILBOX_LEN 1024
 
+// Bead pico-link-l838.3: 1 when the BLE control transport is built (CMake option
+// PL_BLE_CONTROL, CYW43 boards only). Always defined by the firmware build; host
+// tests get 0 unless they define it.
+#ifndef PL_BLE_CONTROL
+#define PL_BLE_CONTROL 0
+#endif
+
+// HOST_OP ops that are USB-only (design section 4): backup/restore 14-20 (they
+// carry pairing state and must not be exportable over the air) and SET_USB_CLASS
+// 27 (it reconfigures the USB host's view and needs the USB host to confirm).
+#define PL_CFG_HOST_OP_BACKUP_FIRST 14
+#define PL_CFG_HOST_OP_BACKUP_LAST  20
+#define PL_CFG_HOST_OP_SET_USB_CLASS 27
+#define PL_CFG_BLE_DENIED_OP_MASK \
+    (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST | 1u << PL_CFG_HOST_OP_SET_USB_CLASS)
+
 #endif // PICO_LINK_CFG_PROTO_H
