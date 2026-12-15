@@ -57,8 +57,8 @@ fn every_info_text_fits_the_height_budget_at_both_widths() {
 /// `2026-12-15-info-button.md` section 8).
 #[test]
 fn the_usb_audio_page_height_is_pinned() {
-    assert_eq!(wrapped_height(&help::USB_AUDIO, 206), 200, "240 panel: exactly the budget");
-    assert_eq!(wrapped_height(&help::USB_AUDIO, 286), 164, "320 panel");
+    assert_eq!(wrapped_height(&help::USB_AUDIO, 206), 156, "240 panel");
+    assert_eq!(wrapped_height(&help::USB_AUDIO, 286), 138, "320 panel");
 }
 
 /// A page's own words, unwrapped, never contain a word wider than the measure
@@ -167,7 +167,7 @@ fn the_usb_picker_carries_the_volume_note_in_the_info_pages_words() {
     let depth = app.navigator_depth();
     let page = &help::USB_AUDIO;
     assert!(page.blocks.iter().any(|b| b.body.contains(help::VOLUME_ONE_WAY)));
-    assert_eq!(help::usb_mode_note(1), Some("For game consoles and older devices. Volume syncs one way: computer to headphones."));
+    assert_eq!(help::usb_mode_note(1), Some("For game consoles and older devices. Volume syncs one way: source to headphones."));
     assert_eq!(help::usb_mode_note(2), Some("For computers. Volume syncs both ways."));
     assert!(crate::app::screens::usb_audio::confirm_body(1).contains(help::VOLUME_ONE_WAY));
     assert!(crate::app::screens::usb_audio::confirm_body(2).contains(help::VOLUME_BOTH_WAYS));

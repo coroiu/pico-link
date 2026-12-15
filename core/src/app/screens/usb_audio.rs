@@ -89,7 +89,7 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
 /// words, then what the restart may do.
 pub(crate) fn confirm_body(class: u8) -> String {
     let volume = if class == 1 { help::VOLUME_ONE_WAY } else { help::VOLUME_BOTH_WAYS };
-    format!("{volume} It may show as a new device.")
+    format!("{volume} A new device may appear.")
 }
 
 fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
@@ -98,15 +98,6 @@ fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> 
         Action::PushView(Box::new(|| Screen::new(USB_AUDIO_TITLE, vec![Box::new(MessageView::new(RESTARTING))])))
     });
     Screen::new(USB_AUDIO_TITLE, vec![Box::new(view)])
-}
-
-/// Who the mode the notice names is for, as the shipped notice words it. Not a
-/// mode name; picker and confirm use [`help::usb_mode_note`] instead.
-const fn notice_audience(class: u8) -> &'static str {
-    match class {
-        1 => "consoles",
-        _ => "computers",
-    }
 }
 
 /// The revert notice's copy.
@@ -120,7 +111,7 @@ impl UsbNotice {
     pub(crate) fn reverted(active: u8) -> Self {
         let now = UsbClassStatus::class_name(active);
         let tried = UsbClassStatus::class_name(UsbClassStatus::other(active));
-        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again (for {}).", notice_audience(active)) }
+        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again.") }
     }
 }
 
