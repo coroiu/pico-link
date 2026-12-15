@@ -186,6 +186,29 @@ const CASES: Case[] = [
   { name: "esp activity outside a wizard run is not ours", entry: "run", input: { esp: eprog }, expect: { screen: "hidden", writing: false } },
 ];
 
+describe("plan changelog (bead pico-link-isl3)", () => {
+  const e = (version: string) => ({ version, sections: [{ title: "Added", items: [`${version} thing`] }] });
+  const withLog = { ...MANIFEST, changelog: [e("0.10.0"), e("0.9.5"), e("0.9.2"), e("0.9.0")] } as FirmwareManifest;
+  const changelogOf = (v: WizardView) => (v.screen.kind === "plan" ? v.screen.changelog?.map((x) => x.version) : undefined);
+
+  it("update plan lists the releases after the installed one, up to the target", () => {
+    expect(changelogOf(wizardView(merge({ intent: OPEN, manifest: withLog })))).toEqual(["0.10.0", "0.9.5"]);
+  });
+  it("Pimoroni-only update plan gets notes too", () => {
+    expect(changelogOf(wizardView(merge({ intent: OPEN, manifest: withLog, ctx: PIM })))).toEqual(["0.10.0", "0.9.5"]);
+  });
+  it("an old manifest with no changelog gives a plan with no changelog key", () => {
+    const v = wizardView(merge({ intent: OPEN }));
+    expect(v.screen.kind === "plan" && "changelog" in v.screen).toBe(false);
+  });
+  it("no notes when the firmware is already the release", () => {
+    expect(changelogOf(wizardView(merge({ intent: OPEN, manifest: withLog, ctx: { ...CUSTOM, version: "0.10.0" } })))).toBeUndefined();
+  });
+  it("an unknown installed version shows only the target's notes", () => {
+    expect(changelogOf(wizardView(merge({ intent: OPEN, manifest: withLog, ctx: { ...CUSTOM, version: "dev" } })))).toEqual(["0.10.0"]);
+  });
+});
+
 describe("W2 review carry-overs", () => {
   it("repair with the main firmware already at the release does not say 'v0.10.0 -> v0.10.0'", () => {
     const v = wizardView(merge({ intent: OPEN, controllerDown: true, ctx: { ...CUSTOM, version: "0.10.0" } }));

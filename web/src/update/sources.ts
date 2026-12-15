@@ -25,11 +25,27 @@ export interface HostedImage {
   esp32?: Esp32Entry;
 }
 
+/** One heading ("Added", "Fixed") of a release's notes. */
+export interface ChangelogSection {
+  title: string;
+  items: string[];
+}
+
+/** User-facing notes for one release, from CHANGELOG.md (bead pico-link-isl3). */
+export interface ChangelogEntry {
+  /** Without a leading "v". */
+  version: string;
+  date?: string;
+  sections: ChangelogSection[];
+}
+
 export interface FirmwareManifest {
   release: string;
   boards: Partial<Record<BoardId, HostedImage>>;
   /** Licence bundle beside the manifest; absent in older releases. */
   licenses?: string;
+  /** Release notes, newest first; absent in manifests made before the changelog existed. */
+  changelog?: ChangelogEntry[];
 }
 
 /** Relative to the site base path, so it works from any subpath. */
@@ -51,6 +67,52 @@ function parseImage(v: unknown): HostedImage | null {
   return { file, sha256: sha256.toLowerCase(), size, version, ...(hciBaud ? { hciBaud } : {}), ...(esp32 ? { esp32 } : {}) };
 }
 
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : []);
+
+/** Tolerant: anything malformed is dropped, never thrown on. */
+export function parseChangelog(v: unknown): ChangelogEntry[] {
+  if (!Array.isArray(v)) return [];
+  const out: ChangelogEntry[] = [];
+  for (const e of v) {
+    if (!isRecord(e) || typeof e.version !== "string" || parseVersion(e.version) === null || !Array.isArray(e.sections)) continue;
+    const sections: ChangelogSection[] = [];
+    for (const s of e.sections) {
+      if (!isRecord(s) || typeof s.title !== "string") continue;
+      const items = strings(s.items);
+      if (items.length > 0) sections.push({ title: s.title, items });
+    }
+    if (sections.length === 0) continue;
+    out.push({ version: e.version.replace(/^v/, ""), ...(typeof e.date === "string" ? { date: e.date } : {}), sections });
+  }
+  return out;
+}
+
+function parseVersion(v: string): [number, number, number] | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareVersions(a: [number, number, number], b: [number, number, number]): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/**
+ * The notes for every release after `installed` up to and including `target`, newest first.
+ * An installed version that is not a release number ("dev", unknown) gets only the target's notes.
+ */
+export function changelogBetween(changelog: ChangelogEntry[] | undefined, installed: string | null, target: string): ChangelogEntry[] {
+  const to = parseVersion(target);
+  if (!changelog || !to) return [];
+  const from = installed === null ? null : parseVersion(installed);
+  return changelog
+    .filter((e) => {
+      const v = parseVersion(e.version);
+      if (!v || compareVersions(v, to) > 0) return false;
+      return from === null ? compareVersions(v, to) === 0 : compareVersions(v, from) > 0;
+    })
+    .sort((a, b) => compareVersions(parseVersion(b.version)!, parseVersion(a.version)!));
+}
+
 /** Null if it is not a manifest; a malformed board entry is dropped. */
 export function parseManifest(json: unknown): FirmwareManifest | null {
   if (!isRecord(json) || typeof json.release !== "string" || !isRecord(json.boards)) return null;
@@ -61,7 +123,8 @@ export function parseManifest(json: unknown): FirmwareManifest | null {
   }
   const { licenses } = json;
   const named = typeof licenses === "string" && /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.txt$/.test(licenses);
-  return { release: json.release, boards, ...(named ? { licenses } : {}) };
+  const changelog = parseChangelog(json.changelog);
+  return { release: json.release, boards, ...(named ? { licenses } : {}), ...(changelog.length > 0 ? { changelog } : {}) };
 }
 
 // "no-cache" = revalidate: file names repeat across releases.

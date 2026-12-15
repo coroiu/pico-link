@@ -18,6 +18,26 @@ describe("UpdateWizard (dumb)", () => {
     expect(container.firstChild).toBeNull();
   });
 
+  it("shows the changelog collapsed, newest first, as plain text", () => {
+    const changelog = [
+      { version: "0.18.0", date: "2026-12-14", sections: [{ title: "Added", items: ["Big <b>thing</b>"] }] },
+      { version: "0.17.2", sections: [{ title: "Fixed", items: ["Small thing"] }] },
+    ];
+    render(<UpdateWizard view={{ ...BASE, screen: { kind: "plan", variant: "update", title: "T", body: "B", changelog } }} dispatch={vi.fn()} />);
+    const d = screen.getByTestId("wizard-changelog") as HTMLDetailsElement;
+    expect(d.open).toBe(false);
+    expect(d.textContent).toContain("What's new");
+    expect(d.textContent).toContain("2 changes");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["v0.18.0 2026-12-14", "v0.17.2"]);
+    expect(d.querySelector("b")).toBeNull();
+    expect(d.textContent).toContain("Big <b>thing</b>");
+  });
+
+  it("renders no changelog when the plan has none", () => {
+    render(<UpdateWizard view={BASE} dispatch={vi.fn()} />);
+    expect(screen.queryByTestId("wizard-changelog")).toBeNull();
+  });
+
   it("clicks go through dispatch by action id and the primary action takes focus", () => {
     const dispatch = vi.fn();
     render(<UpdateWizard view={BASE} dispatch={dispatch} />);

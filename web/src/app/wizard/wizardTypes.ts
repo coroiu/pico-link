@@ -3,7 +3,7 @@
 import type { BoardContext, PackageState } from "../../session/packageController";
 import type { UpdateState } from "../../session/updateController";
 import type { EspCheckState } from "../../session/espController";
-import type { FirmwareManifest } from "../../update/sources";
+import type { ChangelogEntry, FirmwareManifest } from "../../update/sources";
 import type { BoardId } from "../../update/binaryInfo";
 
 export interface WizardIntent {
@@ -45,7 +45,7 @@ export type ResultKind = "both" | "notOffered" | "noUpdater" | "recovery" | "fil
 
 export type WizardScreen =
   | { kind: "hidden" }
-  | { kind: "plan"; variant: PlanVariant; title: string; body: string; note?: string }
+  | { kind: "plan"; variant: PlanVariant; title: string; body: string; note?: string; changelog?: ChangelogEntry[] }
   | { kind: "start" }
   | { kind: "finish" }
   | { kind: "unfinished"; stage: "firmware" | "controller" }

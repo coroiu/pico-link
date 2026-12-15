@@ -5,6 +5,7 @@
 import * as React from "react";
 import { Button } from "../../components/ui/button";
 import type { BoardId } from "../../update/binaryInfo";
+import type { ChangelogEntry } from "../../update/sources";
 import * as C from "./wizardCopy";
 import type { BoardLine, RowStatus, WizardAction, WizardActionArg, WizardActionId, WizardDispatch, WizardProgress, WizardRow, WizardView } from "./wizardTypes";
 
@@ -171,6 +172,36 @@ export function Actions({ actions, dispatch, picked, onFile }: { actions: Wizard
   );
 }
 
+/** "What's new" for the releases the update brings, collapsed until opened. Notes are plain text, never HTML. */
+export function Changelog({ entries }: { entries: ChangelogEntry[] }) {
+  const count = entries.reduce((n, e) => n + e.sections.reduce((m, s) => m + s.items.length, 0), 0);
+  return (
+    <details className="field-panel field-changelog" data-testid="wizard-changelog">
+      <summary className="field-changelog-summary">
+        What&apos;s new <span className="field-hint">({count} {count === 1 ? "change" : "changes"})</span>
+      </summary>
+      {entries.map((e) => (
+        <section key={e.version} className="field-changelog-release" data-testid={`wizard-changelog-${e.version}`}>
+          <h2 className="field-changelog-version">
+            v{e.version}
+            {e.date ? <span className="field-hint"> {e.date}</span> : null}
+          </h2>
+          {e.sections.map((s) => (
+            <div key={s.title}>
+              <h3 className="field-changelog-heading">{s.title}</h3>
+              <ul className="field-changelog-list">
+                {s.items.map((it) => (
+                  <li key={it}>{it}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      ))}
+    </details>
+  );
+}
+
 function ScreenHead({ view }: { view: WizardView }) {
   const s = view.screen;
   switch (s.kind) {
@@ -180,6 +211,7 @@ function ScreenHead({ view }: { view: WizardView }) {
           <h1 id="wizard-title" className="field-title">{s.title}</h1>
           <p className="field-body">{s.body}</p>
           {s.note ? <p className="field-note" data-testid="wizard-note">{s.note}</p> : null}
+          {s.changelog && s.changelog.length > 0 ? <Changelog entries={s.changelog} /> : null}
         </>
       );
     case "run":

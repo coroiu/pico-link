@@ -8,7 +8,7 @@ import { applyImage, assertImageMatchesSelection, UpdateError } from "./flash";
 import type { UpdateProgress } from "./flash";
 import { boardFromName } from "./binaryInfo";
 import { makeUf2, patternUf2 } from "./testUf2";
-import { fetchHostedImage, fetchManifest, parseManifest, sha256Hex } from "./sources";
+import { changelogBetween, fetchHostedImage, fetchManifest, parseChangelog, parseManifest, sha256Hex } from "./sources";
 
 describe("uf2", () => {
   it("skips absolute blocks and builds a contiguous image", () => {
@@ -225,5 +225,48 @@ describe("board name and sources", () => {
     const answer = (res: Response) => (async () => res) as unknown as typeof fetch;
     expect(await fetchManifest(answer(new Response("", { status: 404 })))).toBeNull();
     expect(await fetchManifest(answer(new Response("<!doctype html>")))).toBeNull();
+  });
+});
+
+describe("changelog (bead pico-link-isl3)", () => {
+  const notes = (version: string, item = `${version} change`) => ({ version, sections: [{ title: "Added", items: [item] }] });
+  const log = [notes("0.18.0"), notes("0.17.2"), notes("0.17.0"), notes("0.16.0")];
+
+  it("a manifest without notes still parses, with no changelog key", () => {
+    const m = parseManifest({ release: "v1", boards: {} });
+    expect(m).toEqual({ release: "v1", boards: {} });
+    expect(m && "changelog" in m).toBe(false);
+  });
+
+  it("parses notes and drops malformed entries, sections and items", () => {
+    const m = parseManifest({
+      release: "v1", boards: {},
+      changelog: [
+        { version: "v0.18.0", date: "2026-12-14", sections: [{ title: "Fixed", items: ["a", 3, "", "b"] }, { title: "Empty", items: [] }, "junk"] },
+        { version: "nope", sections: [{ title: "Added", items: ["x"] }] },
+        { version: "0.17.0", sections: "bad" },
+        { version: "0.16.0", sections: [{ title: "Added", items: [] }] },
+        null,
+      ],
+    });
+    expect(m?.changelog).toEqual([{ version: "0.18.0", date: "2026-12-14", sections: [{ title: "Fixed", items: ["a", "b"] }] }]);
+  });
+
+  it("a non-array changelog is ignored", () => {
+    expect(parseChangelog({ version: "1.0.0" })).toEqual([]);
+    expect(parseManifest({ release: "v1", boards: {}, changelog: "x" })?.changelog).toBeUndefined();
+  });
+
+  it("changelogBetween: after installed, up to and including target, newest first", () => {
+    expect(changelogBetween(log, "v0.16.0", "v0.18.0").map((e) => e.version)).toEqual(["0.18.0", "0.17.2", "0.17.0"]);
+    expect(changelogBetween([...log].reverse(), "0.16.0", "0.17.2").map((e) => e.version)).toEqual(["0.17.2", "0.17.0"]);
+  });
+
+  it("changelogBetween: unknown installed gives only the target's notes; older or equal gives none", () => {
+    expect(changelogBetween(log, null, "v0.18.0").map((e) => e.version)).toEqual(["0.18.0"]);
+    expect(changelogBetween(log, "0.18.0", "0.18.0")).toEqual([]);
+    expect(changelogBetween(log, "0.19.0", "0.18.0")).toEqual([]);
+    expect(changelogBetween(undefined, "0.1.0", "0.18.0")).toEqual([]);
+    expect(changelogBetween(log, "0.1.0", "dev")).toEqual([]);
   });
 });

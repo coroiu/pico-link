@@ -120,6 +120,7 @@ def main() -> None:
         print(f"{tag}: {name} ({len(data)} bytes)")
     # Unapproved ESP32 entries are stripped from the served manifest and their files never copied.
     publish_esp32(manifest, dest, download, APPROVED.read_text())
+    # Keys this tool does not know (e.g. "changelog", bead pico-link-isl3) pass through unchanged.
     (dest / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
 
 

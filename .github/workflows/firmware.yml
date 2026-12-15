@@ -12,6 +12,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "tools/make-firmware-manifest.py"
+      - "CHANGELOG.md"
       - "tools/make-license-bundle.py"
       - "licenses/**"
       - "LICENSE.md"
@@ -26,6 +27,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "tools/make-firmware-manifest.py"
+      - "CHANGELOG.md"
       - "tools/make-license-bundle.py"
       - "licenses/**"
       - "LICENSE.md"
@@ -307,6 +309,7 @@ jobs:
       - name: Firmware manifest
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+        # Embeds CHANGELOG.md (repo root, from the checkout) as the manifest's "changelog".
         run: python3 tools/make-firmware-manifest.py --release "$TAG" dist
 
       - name: Fetch ESP32 controller

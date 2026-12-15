@@ -2,8 +2,11 @@
 """Writes firmware-manifest.json for a release (bead pico-link-zj1c.7).
 
 Read by web/src/update/sources.ts and tools/fetch-firmware-release.py.
-Usage: make-firmware-manifest.py --release v1.2.3 DIR
+Usage: make-firmware-manifest.py --release v1.2.3 [--changelog CHANGELOG.md] DIR
 DIR holds the release UF2s and the licence bundle; the manifest is written into it.
+The "changelog" key carries the parsed CHANGELOG.md (bead pico-link-isl3); the web
+wizard shows the entries between the installed and the new version. Optional: a
+missing or empty file just leaves the key out.
 
        make-firmware-manifest.py --add-esp32 SRC DIR
 SRC is the CI `esp32-controller` artifact. If its images are listed in
@@ -32,6 +35,9 @@ BOARDS = {
 LICENSES = "pico-link-licenses.txt"
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CHANGELOG = ROOT / "CHANGELOG.md"
+# Newest releases kept in the manifest; older ones are no use to a wizard run.
+CHANGELOG_MAX_RELEASES = 30
 APPROVED = ROOT / "firmware/esp32-controller/approved.sha256"
 RP_BAUD_HEADER = ROOT / "firmware/src/bt_transport_esp32.h"
 # Flash offset -> asset, as in ESP-IDF's flash_args for this project.
@@ -42,6 +48,55 @@ ESP32_SEGMENTS = (
 )
 ESP32_EXTRAS = ("esp32-flash_args", "esp32-sdkconfig", "esp32-SHA256SUMS", "esp32-MD5SUMS")
 ESP32_LICENSES = "licenses-with-esp32.txt"
+
+
+_HEADING = re.compile(r"##\s+\[?v?(\d+\.\d+\.\d+[0-9A-Za-z.-]*)\]?(?:\s+-\s+(\d{4}-\d{2}-\d{2}))?\s*")
+
+
+def parse_changelog(text: str) -> list[dict]:
+    """Keep a Changelog markdown -> [{version, date?, sections: [{title, items}]}], newest first.
+
+    `## [x.y.z] - date` opens a release, `### Title` a section, `- item` an item
+    (indented continuation lines join the item). Anything else is ignored, and
+    a release with no items is dropped."""
+    releases: list[dict] = []
+    release = section = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            m = _HEADING.fullmatch(line)
+            section = None
+            release = None
+            if m:
+                release = {"version": m.group(1), "sections": []}
+                if m.group(2):
+                    release["date"] = m.group(2)
+                releases.append(release)
+        elif line.startswith("### ") and release is not None:
+            section = {"title": line[4:].strip(), "items": []}
+            if section["title"]:
+                release["sections"].append(section)
+            else:
+                section = None
+        elif section is not None and re.match(r"[-*] \S", line):
+            section["items"].append(line[2:].strip())
+        elif section is not None and section["items"] and re.match(r"\s+\S", line):
+            section["items"][-1] += " " + line.strip()
+    out = []
+    for r in releases:
+        r["sections"] = [s for s in r["sections"] if s["items"]]
+        if r["sections"]:
+            out.append(r)
+    return out[:CHANGELOG_MAX_RELEASES]
+
+
+def read_changelog(path: pathlib.Path, release: str) -> list[dict]:
+    if not path.is_file():
+        print(f"::warning::no changelog at {path}; manifest has no notes")
+        return []
+    entries = parse_changelog(path.read_text(encoding="utf-8"))
+    if not any(e["version"] == release.lstrip("v") for e in entries):
+        print(f"::warning::{path.name} has no entry for {release}")
+    return entries
 
 
 def rp_hci_baud() -> int | None:
@@ -115,6 +170,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--release", help="release tag; also the embedded firmware version")
     mode.add_argument("--add-esp32", type=pathlib.Path, metavar="SRC")
+    parser.add_argument("--changelog", type=pathlib.Path, default=CHANGELOG, help="CHANGELOG.md to embed (default: the repo's)")
     parser.add_argument("dir", type=pathlib.Path)
     args = parser.parse_args()
     if args.add_esp32:
@@ -143,7 +199,11 @@ def main() -> None:
     if not (args.dir / LICENSES).read_bytes():  # no binaries without their licences
         parser.error(f"{LICENSES} is empty")
     out = args.dir / "firmware-manifest.json"
-    out.write_text(json.dumps({"release": args.release, "boards": boards, "licenses": LICENSES}, indent=2) + "\n")
+    manifest = {"release": args.release, "boards": boards, "licenses": LICENSES}
+    changelog = read_changelog(args.changelog, args.release)
+    if changelog:
+        manifest["changelog"] = changelog
+    out.write_text(json.dumps(manifest, indent=2) + "\n")
     print(out.read_text(), end="")
 
 

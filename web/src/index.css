@@ -689,3 +689,39 @@ body {
   color: var(--field-ink-1);
   font-weight: 600;
 }
+
+/* "What's new" in the update wizard's plan screen (bead pico-link-isl3). */
+.field-changelog {
+  padding: 12px 16px;
+}
+.field-changelog-summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--field-ink-1);
+  min-height: 24px;
+}
+.field-changelog-release {
+  margin-top: 16px;
+}
+.field-changelog-version {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--field-ink-1);
+}
+.field-changelog-heading {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--field-ink-3);
+}
+.field-changelog-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--field-ink-2);
+}

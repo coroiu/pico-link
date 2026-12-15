@@ -3,7 +3,7 @@
 // the approved-hash gate, baud pair, board match and FlashGuard stay in the controllers.
 import { firmwareIsRelease } from "../../session/packageController";
 import type { BoardContext, PackageState } from "../../session/packageController";
-import type { FirmwareManifest } from "../../update/sources";
+import { changelogBetween, type FirmwareManifest } from "../../update/sources";
 import type { BoardId } from "../../update/binaryInfo";
 import * as C from "./wizardCopy";
 import type {
@@ -357,6 +357,12 @@ function planView(i: Pre): WizardView {
   if (variant !== "pimoroniCurrent") actions.push(act("close", "tertiary"));
   const screen: WizardView["screen"] = { kind: "plan", variant, title: text.title, body: text.body };
   if (i.intent.staleResume) screen.note = C.PLAN.stale;
+  // Notes for what the update brings; none when the firmware is already this release or the installed version is unknown-newer.
+  const fwIsRelease = variant === "current" || (variant === "repair" && firmwareIsRelease(ctx, manifest));
+  if (manifest && (variant === "update" || variant === "pimoroni" || variant === "repair") && !fwIsRelease) {
+    const notes = changelogBetween(manifest.changelog, installed, target);
+    if (notes.length > 0) screen.changelog = notes;
+  }
   return build(i, { screen, rows, actions });
 }
 
