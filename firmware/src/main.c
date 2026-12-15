@@ -452,18 +452,34 @@ _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD
 // trial commits; 0 = not pushed yet.
 static void push_usb_class_if_changed(struct PlUi *ui) {
     static uint8_t s_pushed;
+    static uint8_t s_pushed_status[4];
     pl_usb_class_status_t st;
     pl_usb_class_status(&st);
-    if (st.committed == s_pushed || (st.committed != 1 && st.committed != 2)) {
+    if (st.committed != s_pushed && (st.committed == 1 || st.committed == 2)) {
+        s_pushed = st.committed;
+        struct PlEvent event = {
+            .version = PL_EVENT_ABI_VERSION,
+            .tag = PL_EVENT_TAG_USB_CLASS_LOADED,
+            .payload = {.usb_class = {.class_id = st.committed}},
+        };
+        pl_ui_push_event(ui, event);
+    }
+    // Bead pico-link-53wk.5: the whole state for the Settings row and the
+    // one-shot "went back" notice. Only on change (the snapshot is a short
+    // interrupt-disabled copy); the first call always pushes.
+    static bool s_status_pushed;
+    const uint8_t cur[4] = {st.active, st.committed, st.trial, st.last_result};
+    if (s_status_pushed && memcmp(cur, s_pushed_status, sizeof cur) == 0) {
         return;
     }
-    s_pushed = st.committed;
-    struct PlEvent event = {
+    s_status_pushed = true;
+    memcpy(s_pushed_status, cur, sizeof cur);
+    struct PlEvent status = {
         .version = PL_EVENT_ABI_VERSION,
-        .tag = PL_EVENT_TAG_USB_CLASS_LOADED,
-        .payload = {.usb_class = {.class_id = st.committed}},
+        .tag = PL_EVENT_TAG_USB_CLASS_STATUS,
+        .payload = {.usb_class_status = {.active = cur[0], .committed = cur[1], .trial = cur[2], .last_result = cur[3]}},
     };
-    pl_ui_push_event(ui, event);
+    pl_ui_push_event(ui, status);
 }
 
 int main(void) {

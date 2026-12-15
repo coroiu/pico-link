@@ -609,6 +609,31 @@ mod tests {
         }
     }
 
+    /// The Settings "USB audio" row on the 240 px panel (design
+    /// `2026-12-15-usb-mode-ux.md` 4.1): label 69 px + value 78 px + 12 furniture
+    /// + 8 gap = 167 against 148 of room... computed by `fit`, which must keep
+    /// the value in the Body face. It fits by 1 px; if the row geometry
+    /// changes, `fit` steps the value down on its own and this test says so.
+    #[test]
+    fn the_usb_audio_row_keeps_the_body_face_for_the_longest_value_at_240() {
+        for value in ["Compatible", "Full", "testing"] {
+            let row = Row { value: Some((value, Tone::Primary)), end: RowEnd::Nav, ..Row::new("USB audio") };
+            let fit = row.fit(NARROW);
+            let (shown, _, role) = fit.value.unwrap();
+            assert_eq!((shown.as_ref(), role, fit.label.as_ref()), (value, Role::Body, "USB audio"));
+        }
+        let room = NARROW - VALUE_INSET - LABEL_X - 12 - LABEL_VALUE_GAP;
+        let used = (face(Role::Body).width("USB audio") + face(Role::Body).width("Compatible")) as i32;
+        assert!(room - used >= 0, "margin {}", room - used);
+    }
+
+    /// And on the custom board's 286 px content width there is room to spare.
+    #[test]
+    fn the_usb_audio_row_fits_with_room_on_the_320_panel() {
+        let row = Row { value: Some(("Compatible", Tone::Primary)), end: RowEnd::Nav, ..Row::new("USB audio") };
+        assert_eq!(row.fit(286).value.unwrap().2, Role::Body);
+    }
+
     #[test]
     fn a_long_value_is_ellipsised_before_a_short_label() {
         let name = "A very long imported headphone effect name";

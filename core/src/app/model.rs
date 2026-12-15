@@ -392,6 +392,9 @@ pub struct BtModel {
     /// keeps recording either way.
     pub audio_warnings: bool,
     pub(crate) audio_warnings_save_pending: bool,
+    /// The USB audio class state C last reported (bead `pico-link-53wk.5`).
+    /// All zero until C reports; the Settings row is hidden while unknown.
+    pub usb_class: super::usb_class::UsbClassStatus,
     /// The optional host helper's now-playing state (bead
     /// `pico-link-24wp.4`; ADR 2026-12-06). Fed by the iface-6 `NP_PUT`
     /// path (`pico-link-24wp.18`); read by Home's track block. Default

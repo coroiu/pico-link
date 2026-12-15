@@ -313,6 +313,9 @@ pub enum Verb {
     Forget,
     /// Confirms deleting an effect (a [`super::ConfirmView`]).
     Delete,
+    /// Confirms a switch that restarts Pico Link (the USB audio mode's
+    /// [`super::ConfirmView`], bead `pico-link-53wk.5`).
+    Restart,
     /// The one sanctioned escape hatch, with exactly one use today: Home's
     /// status face shows `devs` (design section 4's rail table, inside
     /// the already-declared Home exception — this adds zero new Home
@@ -337,6 +340,7 @@ impl Verb {
             Verb::Done => "done",
             Verb::Forget => "forget",
             Verb::Delete => "delete",
+            Verb::Restart => "restart",
             Verb::Exception(word) => word,
         }
     }
@@ -350,6 +354,7 @@ const _: () = assert!(Verb::Edit.as_str().len() <= 6);
 const _: () = assert!(Verb::Done.as_str().len() <= 6);
 const _: () = assert!(Verb::Forget.as_str().len() <= 6);
 const _: () = assert!(Verb::Delete.as_str().len() <= 6);
+const _: () = assert!(Verb::Restart.as_str().len() <= 7);
 
 /// A retained-mode UI element. Implementors own their own state (selection
 /// index, scroll offset, ...) and are told their assigned screen-space

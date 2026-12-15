@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -19,7 +20,8 @@ use crate::power::{DisplaySettings, SaverBright, SaverSpeed, ScreenBrightness, S
 use crate::render::Instant;
 use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
-use super::super::{AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
+use super::super::{Command, AbrFloorState, CushionPolicyState, DisplaySettingsState, ModelHandle, ScreenId, SettingsPickerKind};
+use super::usb_audio;
 use super::picker::{build_picker_view_screen, build_picker_view_screen_focused, PickerOption};
 
 /// The Settings screen's fixed title.
@@ -51,6 +53,9 @@ const ROW_DEBUG_KEY: ListItemKey = ListItemKey::from_u64(6);
 /// Bead `pico-link-0o7o`: the "Show alerts" On/Off row (toggles in place).
 const ROW_AUDIO_WARNINGS_KEY: ListItemKey = ListItemKey::from_u64(7);
 
+/// Bead `pico-link-53wk.5`: the USB audio row, just above Debug.
+const ROW_USB_AUDIO_KEY: ListItemKey = ListItemKey::from_u64(8);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -68,16 +73,21 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool) -> Vec<FieldRow> {
-    vec![
+fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<&str>) -> Vec<FieldRow> {
+    let mut rows = vec![
         FieldRow::action("Buffer").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC min").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
         FieldRow::action("Brightness").with_value(brightness.label(), Tone::Primary).with_key(ROW_BRIGHTNESS_KEY),
         FieldRow::action("Screensaver").with_value(saver_summary(current), Tone::Primary).with_key(ROW_MODE_KEY),
         FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
         FieldRow::action("Show alerts").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
-        FieldRow::action("Debug").with_key(ROW_DEBUG_KEY),
-    ]
+    ];
+    if let Some(value) = usb_audio {
+        let tone = if value == "testing" { Tone::Warn } else { Tone::Primary };
+        rows.push(FieldRow::action("USB audio").with_value(value, tone).with_key(ROW_USB_AUDIO_KEY));
+    }
+    rows.push(FieldRow::action("Debug").with_key(ROW_DEBUG_KEY));
+    rows
 }
 
 /// The root SCREENSAVER row's value: `Never` when no screensaver can start,
@@ -106,7 +116,7 @@ fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> Stri
     }
 }
 
-fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool) -> PaintKey {
+fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<&str>) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
         .fold_str(np_summary)
         .fold(u64::from(brightness.to_wire()))
@@ -115,6 +125,7 @@ fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightnes
         .fold(u64::from(cushion.to_wire()))
         .fold(u64::from(abr_floor.to_wire()))
         .fold(u64::from(audio_warnings))
+        .fold_opt_str(usb_audio)
 }
 
 /// The Settings screen's two rows -- `IDLE SCREEN` (mode) and `IDLE AFTER`
@@ -129,6 +140,7 @@ pub(crate) fn build_settings_screen(
     cushion_state: &Rc<RefCell<CushionPolicyState>>,
     abr_floor_state: &Rc<RefCell<AbrFloorState>>,
     model: &ModelHandle,
+    commands: &Rc<RefCell<VecDeque<Command>>>,
 ) -> Screen {
     let (rows, projection_key) = {
         let current = state.borrow().shown();
@@ -137,12 +149,14 @@ pub(crate) fn build_settings_screen(
         let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
         let brightness = state.borrow().brightness;
         let warnings = model.borrow().audio_warnings;
-        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings))
+        let usb = usb_audio::row_value(model.borrow().usb_class);
+        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
     let cushion_state_for_activate = Rc::clone(cushion_state);
     let abr_floor_state_for_activate = Rc::clone(abr_floor_state);
+    let commands_for_activate = Rc::clone(commands);
     let list = FieldList::new(rows).on_activate_key(move |key| {
         if key == ROW_CUSHION_KEY {
             let cushion_state = Rc::clone(&cushion_state_for_activate);
@@ -162,6 +176,11 @@ pub(crate) fn build_settings_screen(
             m.audio_warnings = !m.audio_warnings;
             m.audio_warnings_save_pending = true;
             return Action::None;
+        }
+        if key == ROW_USB_AUDIO_KEY {
+            let model = Rc::clone(&model_for_activate);
+            let commands = Rc::clone(&commands_for_activate);
+            return Action::PushView(Box::new(move || usb_audio::build_usb_audio_picker_screen(&model, &commands)));
         }
         if key == ROW_DEBUG_KEY {
             let state = Rc::clone(&state_for_activate);
@@ -228,9 +247,10 @@ impl Widget for SettingsView {
         let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
         let brightness = self.state.borrow().brightness;
         let warnings = self.model.borrow().audio_warnings;
-        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings);
+        let usb = usb_audio::row_value(self.model.borrow().usb_class);
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb);
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb));
             self.projection_key = key;
         }
     }
@@ -502,6 +522,9 @@ pub(crate) fn build_settings_picker_screen(kind: SettingsPickerKind, state: &Rc<
         SettingsPickerKind::AbrFloor => {
             unreachable!("SettingsPickerKind::AbrFloor is built by build_abr_floor_picker_screen, never routed through build_settings_picker_screen")
         }
+        SettingsPickerKind::UsbClass => {
+            unreachable!("SettingsPickerKind::UsbClass is built by usb_audio::build_usb_audio_picker_screen")
+        }
         SettingsPickerKind::SaverDisconnected | SettingsPickerKind::SaverConnected => {
             let connected = kind == SettingsPickerKind::SaverConnected;
             let pick = move |d: DisplaySettings| d.mode_for(connected);
@@ -592,7 +615,7 @@ mod tests {
     /// position and default.
     #[test]
     fn settings_rows_default_shows_buffer_first_with_ldac_min_underneath() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper", false);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps330, "No helper", false, None);
         assert_eq!(rows[0].label, "Buffer");
         assert_eq!(rows[0].value(), Some("Low latency"));
         assert_eq!(rows[1].label, "LDAC min");
@@ -689,7 +712,7 @@ mod tests {
     /// live pick (or a `CushionPolicyLoaded` boot seed) with no rebuild.
     #[test]
     fn settings_rows_reflects_a_stable_cushion_policy() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper", false);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Stable, AbrFloor::Kbps330, "No helper", false, None);
         assert_eq!(rows[0].value(), Some("Stable"));
     }
 
@@ -698,7 +721,7 @@ mod tests {
     /// as the BUFFER row above, bead `pico-link-d42g.4` (F4).
     #[test]
     fn settings_rows_reflects_a_198_abr_floor() {
-        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper", false);
+        let rows = settings_rows(DisplaySettings::default(), ScreenBrightness::P100, CushionPolicy::Low, AbrFloor::Kbps198, "No helper", false, None);
         assert_eq!(rows[1].label, "LDAC min");
         assert_eq!(rows[1].value(), Some("198 kbps"));
     }
