@@ -37,9 +37,16 @@ class Publish(unittest.TestCase):
             ok = fetch.publish_esp32(m, dest, download, text)
             return ok, m, downloaded, sorted(p.name for p in dest.iterdir())
 
-    def test_committed_list_is_empty_so_nothing_is_published(self):
+    def test_committed_list_is_well_formed_and_gates_unapproved_images(self):
         text = fetch.APPROVED.read_text()
-        self.assertEqual(fetch.approved_pairs(text), set())
+        pairs = fetch.approved_pairs(text)
+        entries = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+        self.assertEqual(len(pairs), len(entries))  # no malformed or duplicate lines
+        for digest, name in pairs:
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            self.assertIn(name, FILES)
+        # The test fixtures' images are not in the committed list, so they must not publish.
+        self.assertFalse(any(hashlib.sha256(d).hexdigest() == h for d in FILES.values() for h, _ in pairs))
         ok, m, downloaded, files = self.run_publish(text)
         self.assertFalse(ok)
         self.assertNotIn("esp32", m["boards"]["pico_link_hw"])
