@@ -150,7 +150,7 @@ pub(crate) fn build_settings_screen(
         let brightness = state.borrow().brightness;
         let warnings = model.borrow().audio_warnings;
         let usb = usb_audio::row_value(model.borrow().usb_class);
-        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb))
+        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
@@ -248,9 +248,9 @@ impl Widget for SettingsView {
         let brightness = self.state.borrow().brightness;
         let warnings = self.model.borrow().audio_warnings;
         let usb = usb_audio::row_value(self.model.borrow().usb_class);
-        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb);
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref());
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()));
             self.projection_key = key;
         }
     }

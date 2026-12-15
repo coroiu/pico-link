@@ -25,7 +25,7 @@ fn shot(app: &mut App, w: u32) -> image::RgbImage {
 }
 
 fn status(active: u8, committed: u8, trial: u8, last_result: u8) -> Event {
-    Event::UsbClassStatus { active, committed, trial, last_result }
+    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported: 6 }
 }
 
 /// Home -> Settings, then down to the USB audio row (just above Debug).

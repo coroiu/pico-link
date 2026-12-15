@@ -2197,6 +2197,8 @@ pub struct PlUsbClassStatusPayload {
     pub committed: u8,
     pub trial: u8,
     pub last_result: u8,
+    /// Bit N set = this image accepts USB class N (`PL_UC_MODES_SUPPORTED`).
+    pub modes_supported: u8,
 }
 
 /// Payload of `PlCommandTag::HostMediaKey`: one HID Consumer-page usage to tap.
@@ -3897,10 +3899,10 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             Event::UsbClassLoaded { committed: payload.class_id }
         }
         PlEventTag::UsbClassStatus => {
-            // SAFETY: `tag` says this union holds `usb_class_status`, four `u8`s;
+            // SAFETY: `tag` says this union holds `usb_class_status`, five `u8`s;
             // core normalises anything that is not a class.
             let payload = unsafe { event.payload.usb_class_status };
-            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result }
+            Event::UsbClassStatus { active: payload.active, committed: payload.committed, trial: payload.trial, last_result: payload.last_result, modes_supported: payload.modes_supported }
         }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
@@ -6424,11 +6426,12 @@ mod tests {
             let status = |active, committed, trial, last_result| PlEvent {
                 version: PL_EVENT_ABI_VERSION,
                 tag: PlEventTag::UsbClassStatus as u32,
-                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result } },
+                payload: PlEventPayload { usb_class_status: PlUsbClassStatusPayload { active, committed, trial, last_result, modes_supported: 6 } },
             };
             pl_ui_push_event(ui, status(2, 2, 0, 2));
             assert_eq!((*ui).app.model().usb_class.last_result, 2);
             assert_eq!((*ui).app.model().usb_class.active, 2);
+            assert_eq!((*ui).app.model().usb_class.modes_supported, 6);
             // The notice is up; dismissing it (A) queues exactly one ack.
             let nothing = pl_ui_poll_command(ui);
             assert_eq!(nothing.tag as u32, PlCommandTag::None as u32);

@@ -10,7 +10,11 @@ use crate::render::Verb;
 use super::{App, Command, Event};
 
 fn status(active: u8, committed: u8, trial: u8, last_result: u8) -> Event {
-    Event::UsbClassStatus { active, committed, trial, last_result }
+    status_modes(active, committed, trial, last_result, 6)
+}
+
+fn status_modes(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Event {
+    Event::UsbClassStatus { active, committed, trial, last_result, modes_supported }
 }
 
 fn open_usb_picker(app: &mut App) {
@@ -153,4 +157,79 @@ fn the_restart_rail_word_fits_its_slot_like_the_other_confirm_verbs() {
     assert_eq!(Verb::Restart.as_str(), "restart");
     assert!(rail.width("restart") <= crate::render::chrome::RAIL_WIDTH, "{}", rail.width("restart"));
     assert!(Verb::Restart.as_str() != Verb::Delete.as_str() && Verb::Restart.as_str() != Verb::Forget.as_str());
+}
+
+#[test]
+fn a_notice_dropped_by_a_truncated_stack_does_not_ack_and_returns_next_time() {
+    let mut app = App::new(240, 240);
+    let depth = app.navigator_depth();
+    app.handle_event(status(2, 2, 0, 2));
+    assert_eq!(app.navigator_depth(), depth + 1);
+    app.pop_to_root_for_test();
+    assert_eq!(app.navigator_depth(), depth);
+    assert!(app.poll_command().is_none(), "dropping the notice must not ack");
+    // C still reports the result (it was never acked): the notice comes back.
+    app.handle_event(status(2, 2, 0, 2));
+    assert_eq!(app.navigator_depth(), depth + 1);
+    // Now dismissed with A: one ack, and a repeated report does not re-push it.
+    app.handle_input(vec![NavIntent::Select]);
+    assert!(matches!(app.poll_command(), Some(Command::AckUsbClassResult)));
+    assert!(app.poll_command().is_none());
+    app.handle_event(status(2, 2, 0, 2));
+    assert_eq!(app.navigator_depth(), depth, "acked once per reported result");
+    // C clears the result; a later revert is a new one and shows again.
+    app.handle_event(status(2, 2, 0, 0));
+    app.handle_event(status(1, 1, 0, 2));
+    assert_eq!(app.navigator_depth(), depth + 1);
+}
+
+#[test]
+fn the_row_and_picker_honour_modes_supported() {
+    // One mode (or none) supported: no row, so the picker cannot be reached.
+    for modes in [0u8, 2, 4] {
+        let mut app = App::new(240, 240);
+        app.handle_event(status_modes(2, 2, 0, 0, modes));
+        app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+        app.handle_input(vec![NavIntent::Down; 6]);
+        app.handle_input(vec![NavIntent::Select]);
+        assert_eq!(app.current_screen_title(), "Debug", "modes {modes:#04b}");
+    }
+    // Both supported: the row exists.
+    let mut app = App::new(240, 240);
+    app.handle_event(status_modes(2, 2, 0, 0, 6));
+    open_usb_picker(&mut app);
+    assert_eq!(app.current_screen_title(), "USB audio");
+}
+
+#[test]
+fn an_unknown_active_class_is_named_neutrally() {
+    use super::UsbClassStatus;
+    let s = UsbClassStatus::from_wire(3, 2, 0, 0, 6);
+    assert!(s.offered());
+    assert_eq!(super::screens::usb_audio::row_value(s).as_deref(), Some("Mode 3"));
+    // No notice for a class we cannot name a counterpart of.
+    let mut app = App::new(240, 240);
+    let depth = app.navigator_depth();
+    app.handle_event(status(3, 2, 0, 2));
+    assert_eq!(app.navigator_depth(), depth);
+}
+
+#[test]
+fn the_restart_rail_word_stays_clear_of_the_panels_right_edge() {
+    let mut app = App::new(240, 240);
+    app.handle_event(status(2, 2, 0, 0));
+    open_usb_picker(&mut app);
+    app.handle_input(vec![NavIntent::Down, NavIntent::Select]);
+    arm(&mut app);
+    let fb = app.render();
+    let raw = fb.as_raw_u16();
+    // A's word sits in rows 50..64 of the rail. Count bright ink per column.
+    let bright = |x: usize, y: usize| {
+        let v = raw[y * 240 + x];
+        let (r, g, b) = (u32::from(v >> 11) << 3, u32::from((v >> 5) & 0x3F) << 2, u32::from(v & 0x1F) << 3);
+        r + g + b > 330
+    };
+    let ink: Vec<usize> = (206..240).filter(|&x| (50..64).any(|y| bright(x, y))).collect();
+    assert!(ink.len() >= 20, "the word was not found: {ink:?}");
+    assert!(*ink.last().unwrap() <= 237, "'restart' reaches column {} of 239", ink.last().unwrap());
 }

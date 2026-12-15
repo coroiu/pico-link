@@ -261,6 +261,13 @@ impl App {
         self.navigator.replace_root(screen);
     }
 
+    /// Test-only: drops every screen above the root the way the app's
+    /// auto-dismiss and prune paths do (`Navigator::pop_to_root`).
+    #[cfg(test)]
+    pub(crate) fn pop_to_root_for_test(&mut self) {
+        self.navigator.pop_to_root();
+    }
+
     /// Test-only: enqueues a [`Command`] directly, bypassing the UI
     /// interaction that would normally queue one. Not part of the public
     /// API.

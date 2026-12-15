@@ -10,7 +10,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::convert::Infallible;
 
 use embedded_graphics::prelude::Size;
@@ -33,11 +33,11 @@ const RESTARTING: &str = "Restarting";
 
 /// The Settings row's value: the active mode's name, `testing` while a trial
 /// is pending, `None` (no row) until C has reported.
-pub(crate) fn row_value(status: UsbClassStatus) -> Option<&'static str> {
-    if !status.known() {
+pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
+    if !status.offered() {
         None
     } else if status.trial != 0 {
-        Some(TESTING)
+        Some(String::from(TESTING))
     } else {
         Some(UsbClassStatus::class_name(status.active))
     }
@@ -50,13 +50,14 @@ fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
         let note = if status.trial == class { TESTING } else { UsbClassStatus::class_tech(class) };
         PickerOption {
             key: ListItemKey::from_u64(u64::from(class)),
-            label: String::from(UsbClassStatus::class_name(class)),
+            label: UsbClassStatus::class_name(class),
             note: Some((String::from(note), Tone::Secondary)),
             selectable: true,
             locked: false,
         }
     };
-    (vec![option(2), option(1)], Some(ListItemKey::from_u64(u64::from(status.active))))
+    let rows: Vec<PickerOption> = [2, 1].into_iter().filter(|c| status.supports(*c)).map(option).collect();
+    (rows, Some(ListItemKey::from_u64(u64::from(status.active))))
 }
 
 /// The picker. Picking the checked row does nothing; any other row pushes the
@@ -69,7 +70,7 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
     let commands = Rc::clone(commands);
     let on_pick = move |key: ListItemKey| {
         let class = u8::try_from(key.as_u64()).unwrap_or(0);
-        if class == model_for_pick.borrow().usb_class.active || !matches!(class, 1 | 2) {
+        if class == model_for_pick.borrow().usb_class.active || !model_for_pick.borrow().usb_class.supports(class) {
             return Action::None;
         }
         let commands = Rc::clone(&commands);
@@ -101,16 +102,33 @@ impl UsbNotice {
     }
 }
 
-/// A [`MessageView`] A or B dismisses. Dropping it (either button) acks the
-/// one-shot result to C, so a notice never dismissed returns next boot.
+/// A [`MessageView`] A or B dismisses. Only those two paths ack the one-shot
+/// result to C (A in `on_focus`, B in `on_intent`, which the navigator offers
+/// first). Dropping it any other way (the stack was pruned or truncated under
+/// it) does NOT ack: it clears the shown flag so the notice returns on the
+/// next report, and C keeps the result for next boot.
 struct NoticeView {
     message: MessageView,
     commands: Rc<RefCell<VecDeque<Command>>>,
+    shown: Rc<Cell<bool>>,
+    acked: bool,
+}
+
+impl NoticeView {
+    /// Acks once per notice; the shown flag stays set until C clears the result.
+    fn ack(&mut self) {
+        if !self.acked {
+            self.acked = true;
+            self.commands.borrow_mut().push_back(Command::AckUsbClassResult);
+        }
+    }
 }
 
 impl Drop for NoticeView {
     fn drop(&mut self) {
-        self.commands.borrow_mut().push_back(Command::AckUsbClassResult);
+        if !self.acked {
+            self.shown.set(false);
+        }
     }
 }
 
@@ -137,17 +155,23 @@ impl Widget for NoticeView {
 
     fn on_focus(&mut self, event: FocusEvent) -> Action {
         match event {
-            FocusEvent::Activated => Action::PopView,
+            FocusEvent::Activated => {
+                self.ack();
+                Action::PopView
+            }
             _ => Action::None,
         }
     }
 
-    fn on_intent(&mut self, _intent: NavIntent) -> Action {
+    fn on_intent(&mut self, intent: NavIntent) -> Action {
+        if intent == NavIntent::Back {
+            self.ack();
+        }
         Action::None
     }
 }
 
-pub(crate) fn build_usb_notice_screen(notice: UsbNotice, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
+pub(crate) fn build_usb_notice_screen(notice: UsbNotice, commands: Rc<RefCell<VecDeque<Command>>>, shown: Rc<Cell<bool>>) -> Screen {
     let message = MessageView::new(notice.headline).with_subline(notice.body);
-    Screen::new(USB_AUDIO_TITLE, vec![Box::new(NoticeView { message, commands })])
+    Screen::new(USB_AUDIO_TITLE, vec![Box::new(NoticeView { message, commands, shown, acked: false })])
 }

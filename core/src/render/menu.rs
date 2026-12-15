@@ -610,10 +610,11 @@ mod tests {
     }
 
     /// The Settings "USB audio" row on the 240 px panel (design
-    /// `2026-12-15-usb-mode-ux.md` 4.1): label 69 px + value 78 px + 12 furniture
-    /// + 8 gap = 167 against 148 of room... computed by `fit`, which must keep
-    /// the value in the Body face. It fits by 1 px; if the row geometry
-    /// changes, `fit` steps the value down on its own and this test says so.
+    /// `2026-12-15-usb-mode-ux.md` 4.1): label 69 px + value 78 px = 147 against
+    /// 148 of room (the 12 px furniture and 8 px gap are already taken off the
+    /// 206 px content width), computed by `fit`, which must keep the value in
+    /// the Body face. It fits by 1 px; if the row geometry changes, `fit` steps
+    /// the value down on its own and this test says so.
     #[test]
     fn the_usb_audio_row_keeps_the_body_face_for_the_longest_value_at_240() {
         for value in ["Compatible", "Full", "testing"] {

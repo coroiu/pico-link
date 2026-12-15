@@ -4,7 +4,10 @@
 //! what C pushes in [`super::Event::UsbClassStatus`] and asks for a switch or
 //! an ack through [`super::Command`].
 
+use alloc::format;
 use alloc::rc::Rc;
+use alloc::string::String;
+use core::cell::Cell;
 
 use super::screens::usb_audio::{build_usb_notice_screen, UsbNotice};
 use super::App;
@@ -24,14 +27,19 @@ pub struct UsbClassStatus {
     pub trial: u8,
     /// `0` none, `1` committed, `2` reverted. One-shot: C clears it on an ack.
     pub last_result: u8,
+    /// Bit N set = this image accepts class N (`PL_UC_MODES_SUPPORTED`). The
+    /// row is offered only when at least two modes are supported.
+    pub modes_supported: u8,
 }
 
 impl UsbClassStatus {
-    /// Normalises a wire quadruple: classes outside `1|2` read as unknown.
+    /// Normalises the wire fields: `committed` and `trial` outside `1|2` read
+    /// as none. A non-zero `active` is kept even when it is a class this image
+    /// does not know (a future one), so it can be named neutrally.
     #[must_use]
-    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8) -> Self {
+    pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Self {
         let class = |v: u8| if matches!(v, 1 | 2) { v } else { 0 };
-        Self { active: class(active), committed: class(committed), trial: class(trial), last_result }
+        Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported }
     }
 
     /// The row and screens are only offered once C has reported a class.
@@ -40,13 +48,27 @@ impl UsbClassStatus {
         self.active != 0
     }
 
-    /// The user-facing name of a class (`""` for an unknown one).
+    /// Whether this image accepts `class` (`1|2`).
     #[must_use]
-    pub const fn class_name(class: u8) -> &'static str {
+    pub fn supports(&self, class: u8) -> bool {
+        matches!(class, 1 | 2) && self.modes_supported & (1 << class) != 0
+    }
+
+    /// The row and picker exist only when there is a real choice: C has
+    /// reported and at least two modes are supported.
+    #[must_use]
+    pub fn offered(&self) -> bool {
+        self.known() && u8::from(self.supports(1)) + u8::from(self.supports(2)) >= 2
+    }
+
+    /// The user-facing name of a class; a class this image does not know is
+    /// named `Mode N`, as the web card does.
+    #[must_use]
+    pub fn class_name(class: u8) -> String {
         match class {
-            1 => "Compatible",
-            2 => "Full",
-            _ => "",
+            1 => String::from("Compatible"),
+            2 => String::from("Full"),
+            n => format!("Mode {n}"),
         }
     }
 
@@ -73,17 +95,21 @@ impl UsbClassStatus {
 
 impl App {
     /// Folds C's [`super::Event::UsbClassStatus`]. A reverted one-shot result
-    /// pushes the "Back to ..." notice once; it stays unacked in C until the
-    /// notice is dismissed, so a notice never dismissed comes back next boot.
+    /// pushes the "Back to ..." notice once. `usb_notice_shown` stays set while
+    /// the notice is up and after an A/B dismissal (which acks to C); it is
+    /// cleared when C's result clears, which re-arms the next revert. A notice
+    /// that is dropped without a dismissal (the stack was truncated under it)
+    /// clears it too, with no ack, so the notice returns on the next report.
     pub fn set_usb_class_status(&mut self, status: UsbClassStatus) {
         self.model.borrow_mut().usb_class = status;
         if status.last_result != USB_RESULT_REVERTED {
-            self.usb_notice_shown = false;
-        } else if !self.usb_notice_shown && status.known() {
-            self.usb_notice_shown = true;
+            self.usb_notice_shown.set(false);
+        } else if !self.usb_notice_shown.get() && status.known() && matches!(status.active, 1 | 2) {
+            self.usb_notice_shown.set(true);
             let notice = UsbNotice::reverted(status.active);
             let commands = Rc::clone(&self.commands);
-            self.navigator.push(build_usb_notice_screen(notice, commands));
+            let shown: Rc<Cell<bool>> = Rc::clone(&self.usb_notice_shown);
+            self.navigator.push(build_usb_notice_screen(notice, commands, shown));
         }
         self.mark_model_changed();
     }

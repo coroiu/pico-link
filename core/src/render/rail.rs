@@ -15,6 +15,7 @@ use super::canvas::Canvas;
 use super::paint_key::{PaintKey, PaintPlan};
 use super::text::{face, Anchor, Icon, Role};
 use super::theme::ink;
+use super::widget::Verb;
 
 /// A single button's label state for the rail.
 ///
@@ -144,7 +145,12 @@ pub fn draw_rail(rail: Rectangle, orientation: PanelOrientation, labels: &Button
                     mid_y - 6 + (letter_face.ascent() - letter_face.descent() + 1).div_euclid(2),
                 );
                 letter_face.draw(c, letter, at, Anchor::LeftBaseline, ink::text(ink::LETTER));
-                face(Role::Rail).draw(c, verb, Point::new(mid_x, mid_y + 16), Anchor::CenterBaseline, ink::text(ink::SECONDARY));
+                // "restart" is 33 of the rail's 34 px: centred, its last pixel lands one
+                // column from the panel edge. Nudge it left (the content side has room).
+                // Only this word: "cancel" is also 33 px but its scenes are out of scope here.
+                let rail_face = face(Role::Rail);
+                let nudge = i32::from(verb.as_str() == Verb::Restart.as_str());
+                rail_face.draw(c, verb, Point::new(mid_x - nudge, mid_y + 16), Anchor::CenterBaseline, ink::text(ink::SECONDARY));
             }
         });
     }

@@ -42,6 +42,12 @@ use super::widget::{Action, ChromeContribution, FocusEvent, Verb, Widget};
 /// Only B's *liveness* varies (see `Screen::render`'s `can_go_back`
 /// parameter); its text does not, because a per-screen B label is exactly
 /// how B stops meaning Back. See design section 4/rule 3.
+/// The status line's crumb: the parent's title, unless the screen carries the
+/// same title (a leaf titled like its parent would read "USB audio / USB audio").
+fn crumb_for<'a>(parent: Option<&'a str>, title: &str) -> Option<&'a str> {
+    parent.filter(|parent| *parent != title)
+}
+
 const BACK_LABEL: &str = "back";
 
 /// Where a screen sits in the navigator's stack, as far as its chrome cares.
@@ -449,7 +455,8 @@ impl Screen {
         let link = contribution.as_ref().and_then(|c| c.link);
         let bar = StatusBarContent {
             title: title_text,
-            crumb: trail.parent_title,
+            // A leaf titled like its parent (USB audio > confirm) drops the repeated crumb.
+            crumb: crumb_for(trail.parent_title, title_text),
             readout: readout_text,
             // Home's forms carry their own volume (or none); the rest show it only while silenced.
             volume: contribution.as_ref().and_then(|c| c.volume).or_else(|| ctx.silenced().filter(|_| link.is_none())),
@@ -638,6 +645,13 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_leaf_titled_like_its_parent_has_no_crumb() {
+        assert_eq!(super::crumb_for(Some("USB audio"), "USB audio"), None);
+        assert_eq!(super::crumb_for(Some("Settings"), "USB audio"), Some("Settings"));
+        assert_eq!(super::crumb_for(None, "USB audio"), None);
+    }
+
     use super::*;
     use super::super::widget::{BatteryChrome, BatteryTier, LinkGlyph, Verb, VolumeChrome};
     use crate::platform::Instant;

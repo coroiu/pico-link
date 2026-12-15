@@ -196,7 +196,7 @@ pub struct App {
     usb_class_committed: u8,
     /// The reverted-USB-class notice is up (or was dismissed) for the current
     /// one-shot result; reset when C reports the result cleared.
-    usb_notice_shown: bool,
+    usb_notice_shown: Rc<core::cell::Cell<bool>>,
     /// Class to request once the running restore has fully landed.
     usb_class_after_restore: Option<u8>,
     /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
@@ -520,7 +520,7 @@ impl App {
             model,
             now_us: 0,
             usb_class_committed: 0,
-            usb_notice_shown: false,
+            usb_notice_shown: Rc::new(core::cell::Cell::new(false)),
             usb_class_after_restore: None,
             saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),

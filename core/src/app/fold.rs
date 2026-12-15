@@ -60,8 +60,8 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
-            Event::UsbClassStatus { active, committed, trial, last_result } => {
-                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result));
+            Event::UsbClassStatus { active, committed, trial, last_result, modes_supported } => {
+                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result, modes_supported));
             }
             Event::UsbClassLoaded { committed } => {
                 self.set_usb_class_committed(committed);

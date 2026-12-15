@@ -587,8 +587,10 @@ pub enum Event {
     /// enumerated as, `committed` and `trial` come from `PL:S:12` (`0` = no
     /// trial), `last_result` is the one-shot trial outcome (`0` none,
     /// `1` committed, `2` reverted). Values are `1`/`2` for classes; anything
-    /// else reads as unknown (`0`).
-    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8 },
+    /// else reads as none (`0`); an unknown non-zero `active` is shown as
+    /// `Mode N`. `modes_supported` is a bitmask (bit N = class N accepted); the
+    /// row is hidden unless two or more are set.
+    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8 },
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].
