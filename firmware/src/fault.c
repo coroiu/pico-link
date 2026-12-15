@@ -115,7 +115,7 @@ static bool s_resync_drops_have_snapshot;
 // not a feedback response. One trimmed packet in 48000 raised the fault,
 // and a 196-byte packet (OVER-supply) raised "SUPPLY LOW" too.
 //
-// The level signal is delivered bytes over the 192 B/ms nominal for the
+// The level signal is delivered bytes over the nominal (pl_pcm_bytes_per_ms(), 192 at 48 kHz) for the
 // MEASURED window -- not an assumed 1s, because the superloop stretches.
 // rx_bytes_total is usb_audio.c's since-boot sum, so it gets the same
 // reset-safe snapshot treatment as every other cumulative counter here.
@@ -314,7 +314,7 @@ void pl_fault_evaluate(struct PlUi *ui, uint64_t now_us) {
     bool supply_valid = d_us >= 250000u && d_us <= 4000000u;
     uint32_t supply_q8 = 256u;
     if (supply_valid) {
-        uint32_t nominal = (uint32_t)((d_us * 192u) / 1000u);
+        uint32_t nominal = (uint32_t)((d_us * pl_pcm_bytes_per_ms()) / 1000u);
         uint64_t ratio = nominal > 0u ? ((uint64_t)d_bytes * 256u) / nominal : 256u;
         supply_q8 = ratio > 0xFFFFu ? 0xFFFFu : (uint32_t)ratio;
     }
@@ -336,13 +336,13 @@ void pl_fault_evaluate(struct PlUi *ui, uint64_t now_us) {
 
     // ord 0: BUF STARVED -- design sec 3.1/4. Value is the windowed
     // minimum ring fill in milliseconds (192 bytes/ms at 48kHz/16-bit/
-    // stereo) -- naturally near 0 whenever the fault is real, no override
+    // stereo; pl_pcm_bytes_per_ms() in general) -- naturally near 0 whenever the fault is real, no override
     // needed. Count is underrun_events' own absolute value (matches the
     // design sec 8.1 worked example: "underrun_events reached 13" ->
     // "BUF STARVED x13").
     pl_fault_emit_if_due(
         ui, PL_FAULT_KEY_BUF_STARVED, now_us, d_underrun >= 1, PL_FAULT_SEVERITY_AUDIBLE, PL_FAULT_VALUE_KIND_MILLIS,
-        s_cached_fill_min_bytes / 192u, underrun_events
+        s_cached_fill_min_bytes / pl_pcm_bytes_per_ms(), underrun_events
     );
 
     // ord 1: BUF OVERFLOW -- value is frames dropped THIS window; count is

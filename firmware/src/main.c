@@ -1370,7 +1370,7 @@ int main(void) {
         // same "poll a live reading, act if changed" shape as
         // pl_a2dp_poll_ldac_bitrate above, kept adjacent for that reason.
         PlDspProgram dsp_program;
-        if (pl_ui_take_dsp_program(ui, &dsp_program)) {
+        if (pl_ui_take_dsp_program(ui, pl_a2dp_codec_rate_hz(), &dsp_program)) {
             pl_dsp_submit(&dsp_program);
         }
         pl_dsp_service();

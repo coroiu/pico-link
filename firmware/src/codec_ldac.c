@@ -10,6 +10,8 @@
 // libldac's own headers, but no AVDTP negotiation with a real LDAC sink
 // has ever exercised it.
 #include "codec_ldac.h"
+#include "ldac_rate_logic.h"
+#include "pcm_ring.h"
 
 #include <string.h>
 
@@ -19,6 +21,11 @@
 #include "board.h"
 #include "ldac_cap.h"
 #include "usb_pump.h" // pl_log
+
+// ldac_rate_logic.h restates two ldacBT.h facts so a host test can include it.
+_Static_assert(PL_LDAC_ENC_LSU == LDACBT_ENC_LSU, "ldac_rate_logic.h LSU out of step with ldacBT.h");
+_Static_assert(LDACBT_SAMPLING_FREQ_048000 == 0x10 && LDACBT_SAMPLING_FREQ_096000 == 0x04,
+               "ldac_rate_logic.h sampling-frequency bytes out of step with ldacBT.h");
 
 // AVDTP media codec capability bytes we advertise for LDAC -- the classic
 // vendor-specific layout every open LDAC A2DP implementation uses
@@ -475,7 +482,13 @@ static bool pl_codec_ldac_init(
     pl_ldac_encoder_t *enc = (pl_ldac_encoder_t *)state;
     // `configuration` is the raw negotiated media codec information. Normally
     // exactly what select_config sent; kept as a hard guard.
-    if (configuration_len < sizeof(s_ldac_negotiated_info) || configuration[6] != LDACBT_SAMPLING_FREQ_048000 ||
+    // Bead pico-link-f1rf.3: the stream rate is whatever byte 6 names, but
+    // only the rate the PCM ring runs at is acceptable -- there is no
+    // resampler here. 48 kHz ring (every build today) => exactly the old
+    // "byte 6 == 48 kHz" test; a sink-initiated 96 kHz config on a 48 kHz
+    // stream stays rejected.
+    const uint32_t fs_hz = pl_ldac_fs_from_cfg_byte(configuration_len >= 7 ? configuration[6] : 0);
+    if (configuration_len < sizeof(s_ldac_negotiated_info) || fs_hz == 0 || fs_hz != pl_pcm_rate_hz() ||
         configuration[7] != LDACBT_CHANNEL_MODE_STEREO) {
         return false;
     }
@@ -533,7 +546,7 @@ static bool pl_codec_ldac_init(
     s_ldac_current_kbps = 0;
 
     int status = ldacBT_init_handle_encode(
-        enc->handle, PL_LDAC_INIT_MTU, initial_eqmid, channel_mode, LDACBT_SMPL_FMT_S16, 48000
+        enc->handle, PL_LDAC_INIT_MTU, initial_eqmid, channel_mode, LDACBT_SMPL_FMT_S16, (int)fs_hz
     );
     if (status != 0) {
         // Bead pico-link-371 heap finding: this is negotiation-time
@@ -544,7 +557,7 @@ static bool pl_codec_ldac_init(
         return false;
     }
 
-    out_format->sample_rate_hz = 48000;
+    out_format->sample_rate_hz = fs_hz;
     out_format->channels = 2;
     out_format->bits_per_sample = 16;
 
@@ -554,6 +567,8 @@ static bool pl_codec_ldac_init(
     // (codec_sbc.c), which is why the design doc could say "LDAC gets the
     // same 375 calls/s (128 samples/frame both sides)" without measuring
     // it separately.
+    // CALL chunk, not transport frame: 128 at 96 kHz too (a transport frame
+    // is 256 there = 2 calls; see ldac_rate_logic.h).
     out_frame->pcm_frames_per_encoded_frame = LDACBT_ENC_LSU;
     // Self-packetising, variable-length output -- codec_table.h's
     // encoded_frame_bytes==0 convention, now actually implemented (it was
@@ -658,13 +673,12 @@ static bool pl_codec_ldac_init(
         // makes a LIVE floor change never need a re-prime. Pinned streams
         // still size for their own fixed bitrate (floor==ceiling there).
         uint32_t worst_case_kbps = s_ldac_adaptive ? 198u : (uint32_t)kbps;
-        uint32_t bytes_per_frame = (worst_case_kbps * 1000u) / 3000u;
-        uint32_t raw_frames_per_packet =
-            bytes_per_frame > 0 ? (uint32_t)(PL_LDAC_INIT_MTU - PL_LDAC_TX_HEADER_SIZE) / bytes_per_frame
-                                 : (uint32_t)(PL_LDAC_INIT_MTU - PL_LDAC_TX_HEADER_SIZE);
-        uint32_t clamped_frames_per_packet = raw_frames_per_packet < 2u   ? 2u
-                                              : raw_frames_per_packet > 15u ? 15u
-                                                                            : raw_frames_per_packet;
+        // Bead pico-link-f1rf.3: counted in ldacBT_encode() CALLS (a2dp.c's
+        // unit), not transport frames -- see ldac_rate_logic.h. Identical to
+        // the old inline maths at 48 kHz (1 call per frame).
+        uint32_t bytes_per_frame = pl_ldac_bytes_per_frame(worst_case_kbps);
+        uint32_t clamped_frames_per_packet =
+            pl_ldac_encode_calls_per_packet(worst_case_kbps, fs_hz, (uint32_t)(PL_LDAC_INIT_MTU - PL_LDAC_TX_HEADER_SIZE));
         out_frame->self_packetising_frames_per_packet = (uint16_t)clamped_frames_per_packet;
         pl_log(
             "ldac: self_packetising_frames_per_packet=%lu (worst_case_kbps=%lu bytes_per_frame=%lu "

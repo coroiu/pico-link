@@ -93,7 +93,7 @@ static volatile uint32_t s_clk_get_valid;      // clock_get_request, AUDIO_CS_CT
 // only, same rule as everything else in this file's callbacks (0xC0 worker
 // IRQ context via tud_task()). ---
 static volatile uint32_t s_rx_bytes_total; // D7: sum of n_bytes_received, EVERY packet -- feeds the sof_isr/packets/rx_bytes conservation table
-static volatile uint32_t s_rx_short_packets; // D7: packets where n_bytes_received != 192 (one full 1ms 48kHz/16-bit/stereo UAC2 packet)
+static volatile uint32_t s_rx_short_packets; // D7: packets where n_bytes_received != pl_pcm_bytes_per_ms() (one full 1ms 16-bit/stereo packet at the ring rate; 192 at 48kHz)
 static volatile uint32_t s_ep_out_busy_at_alt1_entry; // D9: usbd_edpt_busy(EP1 OUT) was already true the moment alt 1 was selected -- non-fatal capture of the panic precondition
 
 // --- Instrumentation (bead pico-link-2ue, VT4a): UAC2 status interrupt EP
@@ -372,7 +372,9 @@ bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes_received, ui
     // its own send size) and "missing whole packets" (an unarmed endpoint)
     // are mutually exclusive explanations this counter tells apart.
     s_rx_bytes_total += n_bytes_received;
-    if (n_bytes_received != 192) {
+    // Bead pico-link-f1rf.3: one nominal 1 ms packet at the ring rate
+    // (192 B at 48 kHz, 384 at 96 kHz), not a literal.
+    if (n_bytes_received != pl_pcm_bytes_per_ms()) {
         s_rx_short_packets++;
     }
     return true;

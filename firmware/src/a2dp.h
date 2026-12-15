@@ -244,6 +244,11 @@ void pl_a2dp_poll_levels(struct PlUi *ui);
 // later LDAC session's first reading is never suppressed as "unchanged").
 void pl_a2dp_poll_ldac_bitrate(struct PlUi *ui);
 
+// Bead pico-link-f1rf.3: the codec stream rate in Hz (what the DSP and the
+// encoder run at), 48000 until a codec has negotiated. main.c passes it to
+// pl_ui_take_dsp_program. Single aligned word read, any context.
+uint32_t pl_a2dp_codec_rate_hz(void);
+
 // Pushes StreamStatusChanged (USB input format, A2DP media state) when either
 // changes. Thread context, once per superloop iteration.
 void pl_a2dp_poll_stream_status(struct PlUi *ui);
@@ -302,7 +307,7 @@ uint32_t pl_a2dp_credit_clamp_events(void);
 
 // Bead pico-link-8pp1.4: ALWAYS-COMPILED setter/getter for the resync
 // trim's hold/hard-band policy -- see a2dp.c's s_trim_hold_ms/
-// s_trim_hard_band_bytes doc comment for the single-writer discipline and
+// s_trim_hard_band_ms doc comment for the single-writer discipline and
 // default-preserving clamp. hold_ms/hard_band_ms are both in milliseconds
 // (the setter converts hard_band_ms to bytes internally). Thread-context
 // caller only: persist.c's boot init (pl_persist_init, before the
