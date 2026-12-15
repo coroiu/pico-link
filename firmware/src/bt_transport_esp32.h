@@ -21,3 +21,21 @@
 // HAL counters for the BT4 utilisation measurement.
 void pl_hci_uart_stats(uint32_t *tx_blocks, uint32_t *rx_blocks, uint32_t *tx_bytes,
                        uint32_t *rx_bytes);
+
+// Controller version, read from its UART0 boot log (bead pico-link-l9py.2).
+// Core 0 / main loop only.
+typedef enum {
+    PL_ESP_VER_UNKNOWN = 0, // capture still running (or never started)
+    PL_ESP_VER_OK,          // version string valid
+    PL_ESP_VER_NO_BANNER,   // window ended without an "App version:" line
+} pl_esp_ver_state_t;
+
+// Main loop, every iteration: ends the capture (found, or ~1.5 s after EN
+// release), releases uart0 and GPIO1, caches the result, logs one line.
+void pl_esp_version_poll(void);
+// Stop the capture now and release uart0 (idempotent). The ESP32 updater calls
+// this before it takes uart0.
+void pl_esp_version_stop(void);
+// Copies the cached 32-byte NUL-terminated version ("" unless OK) and returns
+// the state.
+pl_esp_ver_state_t pl_esp_version_get(char out[32]);

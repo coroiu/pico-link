@@ -260,6 +260,7 @@ static void px_uart_up(void) {
     if (s_uart_up) {
         return;
     }
+    pl_esp_version_stop(); // the boot-log capture owns uart0 until it is done
     uart_init(PX_UART, PX_UART_BAUD);
     gpio_set_function(PX_UART_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(PX_UART_RX_PIN, GPIO_FUNC_UART);

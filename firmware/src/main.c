@@ -24,6 +24,9 @@
 
 #include "board.h"
 #include "bt_transport.h"
+#if !PL_BOARD_HAS_CYW43
+#include "bt_transport_esp32.h"
+#endif
 #if PL_BOARD_HAS_STATUS_LED
 #include "status_led.h"
 #endif
@@ -1234,6 +1237,9 @@ int main(void) {
         uint64_t eq_mgmt_start_us = time_us_64();
         pl_config_itf_poll_host_op(ui);
         pl_config_itf_poll_esp_updater_entry();
+#if !PL_BOARD_HAS_CYW43
+        pl_esp_version_poll(); // l9py.2: ends the ESP32 boot-log capture; no-op once done
+#endif
         pl_config_itf_poll_preview_lease(ui);
         pl_loop_prof_record(PL_LOOP_PHASE_EQ_MGMT, time_us_64() - eq_mgmt_start_us);
         // T2 of the media-keys epic (pico-link-47z.2): drains
