@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Gate } from "./Gate";
+import { Gate, bleIssueNote } from "./Gate";
 
 afterEach(cleanup);
 
@@ -23,5 +23,15 @@ describe("Gate over Bluetooth", () => {
   it("no Bluetooth button when the browser has no Web Bluetooth", () => {
     render(<Gate screen={{ kind: "connect", note: "" }} onConnect={() => {}} onInstall={() => {}} />);
     expect(screen.queryByTestId("connect-ble-button")).toBeNull();
+  });
+});
+
+describe("bleIssueNote copy", () => {
+  it("says what to do, without blame", () => {
+    expect(bleIssueNote({ kind: "needsAllow", reason: "closed" })).toBe("This dongle is not letting new phones in. Press the button twice on the dongle, then try again.");
+    expect(bleIssueNote({ kind: "needsAllow", reason: "full" })).toBe("This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired.");
+    expect(bleIssueNote({ kind: "security" })).toBe("Pairing with the dongle did not finish. Try again and accept the pairing request on your phone.");
+    expect(bleIssueNote({ kind: "incompatible" })).toBe("This page and the dongle's Bluetooth control do not match. Update the dongle over USB.");
+    expect(bleIssueNote({ kind: "failed" })).toBe("Could not reach the dongle over Bluetooth. Is it powered and in range?");
   });
 });

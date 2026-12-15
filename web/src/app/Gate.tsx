@@ -27,7 +27,8 @@ export function bleIssueNote(issue: BleIssue): string {
     case "needsAllow":
       return issue.reason === "full"
         ? "This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired."
-        : "This dongle is not letting new phones in. Press the button twice on the dongle, then try again.";
+        : // NEEDS A CHECK against l838.4: "press the button twice" must match the real gesture.
+          "This dongle is not letting new phones in. Press the button twice on the dongle, then try again.";
     case "security":
       return "Pairing with the dongle did not finish. Try again and accept the pairing request on your phone.";
     case "incompatible":
@@ -103,6 +104,7 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
             Plug the dongle into this computer, press Connect, and pick <b>Pico Link</b> in the list your browser shows.
           </p>
         ) : (
+          // NEEDS A CHECK against l838.4: "press its button twice" must match the real gesture.
           <p className="pl-lead" data-testid="connect-ble-lead">
             Press Connect over Bluetooth and pick <b>Pico Link</b> in the list. The first time, your phone asks to pair. If the dongle is not in the list, press its button twice first.
           </p>
