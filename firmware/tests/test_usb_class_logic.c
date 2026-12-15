@@ -1,0 +1,236 @@
+// Host test for src/usb_class_logic.h (bead pico-link-53wk.2).
+// Build + run:
+//   cc -std=c11 -Wall -Wextra -I firmware/src firmware/tests/test_usb_class_logic.c \
+//      -o /tmp/test_usb_class_logic && /tmp/test_usb_class_logic
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "usb_class_logic.h"
+
+static int g_checks;
+#define CHECK(c) do { g_checks++; if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
+
+// A tiny "flash": one optional record, applied the way persist.c applies a boot.
+typedef struct {
+    bool present;
+    pl_uc_rec_kind_t kind; // VALID unless the test corrupts it
+    pl_uc_state_t rec;
+    bool existing;         // store shows a prior install
+    int writes;
+} flash_t;
+
+static pl_uc_boot_t boot(flash_t *f, uint8_t dflt) {
+    pl_uc_rec_kind_t k = !f->present ? PL_UC_REC_ABSENT : f->kind;
+    pl_uc_boot_t b = pl_uc_boot_decide(k, &f->rec, f->existing, dflt);
+    if (b.write) {
+        f->present = true;
+        f->kind = PL_UC_REC_VALID;
+        f->rec = b.next;
+        f->writes++;
+    }
+    return b;
+}
+
+static void test_migration(void) {
+    // Existing install, no record: pinned to UAC2 whatever the default is.
+    for (uint8_t d = 0; d < 4; d++) {
+        flash_t f = {.existing = true};
+        pl_uc_boot_t b = boot(&f, d);
+        CHECK(b.use_class == PL_UC_CLASS_UAC2 && b.write && !b.trial_boot);
+        CHECK(f.rec.committed == PL_UC_CLASS_UAC2 && f.rec.trial == 0);
+        // The pin is written once; the next boot reads it without a write.
+        b = boot(&f, PL_UC_CLASS_UAC1);
+        CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && f.writes == 1);
+    }
+    // Virgin store: the build default (UAC2 today, UAC1 after the D8 flip).
+    flash_t v2 = {0};
+    CHECK(boot(&v2, PL_UC_CLASS_UAC2).use_class == PL_UC_CLASS_UAC2 && v2.rec.committed == PL_UC_CLASS_UAC2);
+    flash_t v1 = {0};
+    CHECK(boot(&v1, PL_UC_CLASS_UAC1).use_class == PL_UC_CLASS_UAC1 && v1.rec.committed == PL_UC_CLASS_UAC1);
+    // Garbage default falls back to UAC2.
+    flash_t vg = {0};
+    CHECK(boot(&vg, 0).use_class == PL_UC_CLASS_UAC2);
+    // The pin survives a later default flip.
+    flash_t pin = {.existing = true};
+    boot(&pin, PL_UC_CLASS_UAC2);
+    CHECK(boot(&pin, PL_UC_CLASS_UAC1).use_class == PL_UC_CLASS_UAC2);
+}
+
+static void test_corrupt_record(void) {
+    // A corrupt record never moves a working install: UAC2, and rewritten clean.
+    flash_t f = {.present = true, .kind = PL_UC_REC_INVALID, .existing = true};
+    f.rec = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC1};
+    pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC1);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && b.write && f.kind == PL_UC_REC_VALID);
+    // Same bytes under VALID but with out-of-range fields are rejected too.
+    pl_uc_state_t bad[] = {
+        {.committed = 0}, {.committed = 3}, {.committed = 1, .trial = 3},
+        {.committed = 1, .trial = 2, .trial_attempts = 3}, {.committed = 1, .last_result = 3},
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        CHECK(!pl_uc_state_valid(&bad[i]));
+        pl_uc_boot_t r = pl_uc_boot_decide(PL_UC_REC_VALID, &bad[i], true, PL_UC_CLASS_UAC1);
+        CHECK(r.use_class == PL_UC_CLASS_UAC2 && r.write && r.next.trial == 0);
+    }
+    CHECK(pl_uc_boot_decide(PL_UC_REC_VALID, NULL, true, PL_UC_CLASS_UAC1).use_class == PL_UC_CLASS_UAC2);
+}
+
+static void test_trial_commit(void) {
+    flash_t f = {.existing = true};
+    boot(&f, PL_UC_CLASS_UAC2); // pinned UAC2
+    // Switch to UAC1 (web op / Settings / debug remote).
+    CHECK(pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1));
+    CHECK(f.rec.trial == PL_UC_CLASS_UAC1 && f.rec.trial_attempts == 0 && f.rec.committed == PL_UC_CLASS_UAC2);
+    // Trial boot 1.
+    pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && b.trial_boot && f.rec.trial_attempts == 1);
+    // The host's audio driver binds: commit.
+    CHECK(pl_uc_commit(&f.rec));
+    CHECK(f.rec.committed == PL_UC_CLASS_UAC1 && f.rec.trial == 0 && f.rec.trial_attempts == 0 &&
+          f.rec.last_result == PL_UC_RESULT_COMMITTED);
+    CHECK(!pl_uc_commit(&f.rec)); // nothing left to commit
+    // The next boot is a plain UAC1 boot.
+    b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && !b.trial_boot && !b.write);
+    // The web reads the result once.
+    CHECK(pl_uc_ack_result(&f.rec) && f.rec.last_result == PL_UC_RESULT_NONE && !pl_uc_ack_result(&f.rec));
+}
+
+static void test_trial_revert(void) {
+    flash_t f = {.existing = true};
+    boot(&f, PL_UC_CLASS_UAC2);
+    pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1);
+    // Two failed trial boots...
+    pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && b.trial_boot && f.rec.trial_attempts == 1);
+    b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && b.trial_boot && f.rec.trial_attempts == 2);
+    // ...the third boot reverts, and says so once.
+    b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.trial_boot && b.write);
+    CHECK(f.rec.committed == PL_UC_CLASS_UAC2 && f.rec.trial == 0 && f.rec.trial_attempts == 0 &&
+          f.rec.last_result == PL_UC_RESULT_REVERTED);
+    // And it stays reverted.
+    b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write);
+
+    // UAC1 -> UAC2 reverts the same way (committed UAC1).
+    flash_t g = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_UAC1}};
+    pl_uc_request_switch(&g.rec, PL_UC_CLASS_UAC2);
+    boot(&g, 0);
+    boot(&g, 0);
+    b = boot(&g, 0);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && g.rec.last_result == PL_UC_RESULT_REVERTED);
+}
+
+static void test_no_host(void) {
+    // No SOFs (charger): the timer never runs, however long it waits.
+    pl_uc_timer_t t = {.trial_boot = true, .sof_seen = false, .now_ms = 1000000};
+    CHECK(!pl_uc_trial_timed_out(&t));
+    t.mounted = true;
+    CHECK(!pl_uc_trial_timed_out(&t));
+    // Host present, mounted at 2000 ms: fires at 17000, not before.
+    t = (pl_uc_timer_t){.trial_boot = true, .sof_seen = true, .mounted = true, .mount_ms = 2000, .first_sof_ms = 500};
+    t.now_ms = 16999;
+    CHECK(!pl_uc_trial_timed_out(&t));
+    t.now_ms = 17000;
+    CHECK(pl_uc_trial_timed_out(&t));
+    // Never mounted: counted from the first SOF.
+    t = (pl_uc_timer_t){.trial_boot = true, .sof_seen = true, .first_sof_ms = 500, .now_ms = 15499};
+    CHECK(!pl_uc_trial_timed_out(&t));
+    t.now_ms = 15500;
+    CHECK(pl_uc_trial_timed_out(&t));
+    // Committed or not a trial boot: never.
+    t.committed = true;
+    CHECK(!pl_uc_trial_timed_out(&t));
+    t.committed = false;
+    t.trial_boot = false;
+    CHECK(!pl_uc_trial_timed_out(&t));
+    // millis wrap.
+    t = (pl_uc_timer_t){.trial_boot = true, .sof_seen = true, .mounted = true, .mount_ms = 0xFFFFFF00u, .now_ms = 15000u - 0x100u};
+    CHECK(pl_uc_trial_timed_out(&t));
+    t.now_ms = 14000u - 0x100u;
+    CHECK(!pl_uc_trial_timed_out(&t));
+}
+
+static void test_no_host_burns_attempts(void) {
+    // Documented behaviour (design sec 4.2 step 5): power-cycling a trial with no
+    // host at all still spends attempts, and ends reverted -- a wasted attempt
+    // costs nothing.
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_UAC2}};
+    pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1);
+    CHECK(boot(&f, 0).trial_boot);
+    CHECK(boot(&f, 0).trial_boot);
+    CHECK(boot(&f, 0).use_class == PL_UC_CLASS_UAC2);
+}
+
+static void test_switch_requests(void) {
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
+    CHECK(!pl_uc_request_switch(&s, PL_UC_CLASS_UAC2)); // already there
+    CHECK(!pl_uc_request_switch(&s, 0));
+    CHECK(!pl_uc_request_switch(&s, 3));
+    CHECK(s.trial == 0);
+    CHECK(pl_uc_request_switch(&s, PL_UC_CLASS_UAC1));
+    s.trial_attempts = 1; // mid-trial
+    // Asking for the committed class again cancels the trial (needs a reboot).
+    CHECK(pl_uc_request_switch(&s, PL_UC_CLASS_UAC2) && s.trial == 0 && s.trial_attempts == 0);
+    // A new request mid-trial restarts the attempts.
+    pl_uc_request_switch(&s, PL_UC_CLASS_UAC1);
+    s.trial_attempts = 2;
+    CHECK(pl_uc_request_switch(&s, PL_UC_CLASS_UAC1) && s.trial_attempts == 0);
+}
+
+static void test_factory_reset(void) {
+    // Deleting PL:S:12 (and the rest of the store) leaves a virgin store: the
+    // build default again, even for a board that was on the other class.
+    flash_t f = {.existing = true};
+    boot(&f, PL_UC_CLASS_UAC2);
+    pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1);
+    boot(&f, PL_UC_CLASS_UAC2);
+    pl_uc_commit(&f.rec);
+    f = (flash_t){0}; // wiped
+    CHECK(boot(&f, PL_UC_CLASS_UAC1).use_class == PL_UC_CLASS_UAC1);
+    f = (flash_t){0};
+    CHECK(boot(&f, PL_UC_CLASS_UAC2).use_class == PL_UC_CLASS_UAC2);
+}
+
+static void test_restore_is_a_trial(void) {
+    // Restore from backup carries a class: it enters through request_switch, so
+    // the new host has to confirm it. Never a direct commit.
+    flash_t f = {.existing = true};
+    boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1)); // backup said UAC1
+    CHECK(f.rec.committed == PL_UC_CLASS_UAC2 && f.rec.trial == PL_UC_CLASS_UAC1);
+    pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.trial_boot && b.use_class == PL_UC_CLASS_UAC1);
+    // The new host never binds: two attempts, back on UAC2.
+    boot(&f, PL_UC_CLASS_UAC2);
+    b = boot(&f, PL_UC_CLASS_UAC2);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && f.rec.last_result == PL_UC_RESULT_REVERTED);
+    // A backup naming the class already committed changes nothing.
+    CHECK(!pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC2));
+    // A backup from an old image has no key: caller passes nothing (class 0).
+    CHECK(!pl_uc_request_switch(&f.rec, 0));
+}
+
+static void test_trial_equal_committed(void) {
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = 1, .trial = 1, .trial_attempts = 1}};
+    pl_uc_boot_t b = boot(&f, 2);
+    CHECK(b.use_class == 1 && !b.trial_boot && b.write && f.rec.trial == 0 && f.rec.last_result == 0);
+}
+
+int main(void) {
+    test_migration();
+    test_corrupt_record();
+    test_trial_commit();
+    test_trial_revert();
+    test_no_host();
+    test_no_host_burns_attempts();
+    test_switch_requests();
+    test_factory_reset();
+    test_restore_is_a_trial();
+    test_trial_equal_committed();
+    printf("ok: %d checks\n", g_checks);
+    return 0;
+}

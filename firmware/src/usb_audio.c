@@ -239,6 +239,7 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
         return pl_usb_mic_get_req(rhport, p_request);
     }
 #endif
+    pl_usb_class_note_audio_request(); // speaker function: a trial's commit signal
     if (request->bEntityID == UAC2_ENTITY_CLOCK) {
         return clock_get_request(rhport, request);
     }
@@ -255,6 +256,7 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
         return pl_usb_mic_set_req(rhport, p_request, buf);
     }
 #endif
+    pl_usb_class_note_audio_request();
     if (request->bEntityID == UAC2_ENTITY_FEATURE_UNIT) {
         return feature_unit_set_request(rhport, request, buf);
     }
@@ -273,6 +275,7 @@ bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_req
     if (!pl_usb_is_uac1()) {
         return false;
     }
+    pl_usb_class_note_audio_request();
     uint32_t rate = pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex));
     if (rate == 0 || p_request->bRequest != 0x81 || TU_U16_HIGH(p_request->wValue) != 0x01) {
         return false;
@@ -286,6 +289,7 @@ bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_req
     if (!pl_usb_is_uac1()) {
         return false;
     }
+    pl_usb_class_note_audio_request();
     return pl_uac1_ep_freq_set_ok(p_request->bRequest, TU_U16_HIGH(p_request->wValue), p_request->wLength, buf,
                                   pl_uac1_ep_rate(TU_U16_LOW(p_request->wIndex)));
 }

@@ -19,6 +19,7 @@
 #include "a2dp.h"
 #include "bt.h"
 #include "usb_audio.h"
+#include "usb_class.h"
 #include "usb_pump.h"
 
 // This project's schema version for the PL:M:0 marker's stored value --
@@ -214,6 +215,7 @@ typedef struct __attribute__((packed)) {
 #define PL_PERSIST_BRIGHTNESS_VERSION 1u
 #define PL_PERSIST_AUDIO_WARNINGS_VERSION 1u
 #define PL_PERSIST_BUTTON_MAP_VERSION 1u
+#define PL_PERSIST_USB_CLASS_VERSION 1u
 
 // Bead pico-link-ryw.15: PL:S:3, the durable preset-id high-water mark.
 // Own version byte, SEPARATE from every other PL:S:<i> version above, same
@@ -669,6 +671,20 @@ static uint8_t s_button_map_pending_ids[3];
 static volatile bool s_button_map_write_enqueued;
 static uint8_t s_button_map[4];
 
+// Bead pico-link-53wk.2: PL:S:12. RAM state is authoritative; thread context
+// mutates it and sets dirty, the async-context drain stores whatever is current.
+typedef struct __attribute__((packed)) {
+    uint8_t version;
+    uint8_t committed;
+    uint8_t trial;
+    uint8_t trial_attempts;
+    uint8_t last_result;
+    uint16_t crc16;
+} pl_persist_usb_class_record_t;
+static pl_uc_state_t s_uc_state = {.committed = PL_UC_CLASS_UAC2};
+static volatile bool s_uc_dirty;
+static volatile bool s_uc_write_enqueued;
+
 // Unconditional (NOT #ifndef NDEBUG-gated) firmware/storage-region collision
 // check -- replaces btstack_flash_bank.c:53-58's assert, which pico-sdk's
 // forced-Release build (CMAKE_BUILD_TYPE unset -> NDEBUG defined) silently
@@ -791,11 +807,18 @@ static void pl_persist_load_presets(void) {
 static int pl_persist_find_slot_for_addr(const uint8_t addr[6]);
 static void pl_persist_merge_duplicate_slot(uint8_t keep, uint8_t dup_slot, const pl_persist_device_record_t *dup);
 
-void pl_persist_init(void) {
+void pl_persist_open(void) {
+    if (s_tlv_impl != NULL) {
+        return;
+    }
     pl_persist_check_no_firmware_collision();
 
     s_tlv_impl = btstack_tlv_flash_bank_init_instance(&s_tlv_context, pico_flash_bank_instance(), NULL);
     btstack_tlv_set_instance(s_tlv_impl, &s_tlv_context);
+}
+
+void pl_persist_init(void) {
+    pl_persist_open();
 
     // Shares this same TLV instance with BTstack's own link-key DB, per
     // design point 1 -- distinct tag namespace (BTL/BTD/BTC vs our
@@ -1100,6 +1123,141 @@ void pl_persist_init(void) {
     }
 
     pl_persist_load_presets();
+}
+
+// --- Bead pico-link-53wk.2: PL:S:12 (USB audio class) -----------------------
+
+static bool pl_persist_tag_present(uint8_t kind, uint8_t index) {
+    uint8_t probe;
+    return s_tlv_impl->get_tag(&s_tlv_context, pl_persist_tag(kind, index), &probe, sizeof(probe)) > 0;
+}
+
+// Migration rule input (design sec 5): does the store show a prior install?
+// PL:S:12 itself is excluded -- this decides what an ABSENT one means.
+static bool pl_persist_store_is_existing(void) {
+    if (pl_persist_tag_present(PL_PERSIST_KIND_MARKER, 0)) {
+        return true;
+    }
+    for (uint8_t i = 0; i < PL_PERSIST_INDEX_USB_CLASS; i++) {
+        if (pl_persist_tag_present(PL_PERSIST_KIND_SETTINGS, i)) {
+            return true;
+        }
+    }
+    for (uint8_t i = 0; i < PL_PERSIST_DEVICE_SLOTS; i++) {
+        if (pl_persist_tag_present(PL_PERSIST_KIND_DEVICE, i)) {
+            return true;
+        }
+    }
+    for (uint8_t i = 0; i < PL_PERSIST_PRESET_SLOTS; i++) {
+        if (pl_persist_tag_present(PL_PERSIST_KIND_PRESET, i)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void pl_persist_usb_class_store(const pl_uc_state_t *st) {
+    pl_persist_usb_class_record_t rec = {
+        .version = PL_PERSIST_USB_CLASS_VERSION,
+        .committed = st->committed,
+        .trial = st->trial,
+        .trial_attempts = st->trial_attempts,
+        .last_result = st->last_result,
+    };
+    rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_usb_class_record_t, crc16));
+    s_tlv_impl->store_tag(
+        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS), (const uint8_t *)&rec, sizeof(rec)
+    );
+}
+
+uint8_t pl_persist_usb_class_boot(bool *trial_boot) {
+    pl_uc_state_t stored = {0};
+    pl_uc_rec_kind_t kind = PL_UC_REC_ABSENT;
+    pl_persist_usb_class_record_t rec;
+    int len = s_tlv_impl->get_tag(
+        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS), (uint8_t *)&rec, sizeof(rec)
+    );
+    if (len > 0) {
+        kind = PL_UC_REC_INVALID;
+        if (len == (int)sizeof(rec) && rec.version == PL_PERSIST_USB_CLASS_VERSION &&
+            pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_usb_class_record_t, crc16)) == rec.crc16) {
+            stored = (pl_uc_state_t){rec.committed, rec.trial, rec.trial_attempts, rec.last_result};
+            kind = PL_UC_REC_VALID;
+        }
+    }
+    // The existing-install probe only matters when there is no usable record.
+    // An invalid record means a record was there: never move a working install.
+    bool existing = kind == PL_UC_REC_INVALID || (kind == PL_UC_REC_ABSENT && pl_persist_store_is_existing());
+    pl_uc_boot_t b = pl_uc_boot_decide(kind, &stored, existing, PL_USB_UAC_DEFAULT);
+    s_uc_state = b.next;
+    if (b.write) {
+        pl_persist_usb_class_store(&b.next);
+    }
+    pl_log(
+        "persist: USB class record=%s existing=%u -> use UAC%u committed=%u trial=%u attempts=%u result=%u%s%s\r\n",
+        kind == PL_UC_REC_VALID ? "valid" : (kind == PL_UC_REC_INVALID ? "invalid" : "absent"), (unsigned)existing,
+        (unsigned)b.use_class, (unsigned)b.next.committed, (unsigned)b.next.trial, (unsigned)b.next.trial_attempts,
+        (unsigned)b.next.last_result, b.trial_boot ? " TRIAL" : "", b.write ? " (wrote)" : ""
+    );
+    *trial_boot = b.trial_boot;
+    return b.use_class;
+}
+
+void pl_persist_usb_class_state(pl_uc_state_t *out) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    *out = s_uc_state;
+    restore_interrupts(irq_state);
+}
+
+bool pl_persist_usb_class_commit(void) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    bool changed = pl_uc_commit(&s_uc_state);
+    if (changed) {
+        s_uc_dirty = true;
+    }
+    restore_interrupts(irq_state);
+    return changed;
+}
+
+bool pl_persist_usb_class_switch(uint8_t cls) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    bool changed = pl_uc_request_switch(&s_uc_state, cls);
+    if (changed) {
+        s_uc_dirty = true;
+    }
+    restore_interrupts(irq_state);
+    return changed;
+}
+
+bool pl_persist_usb_class_ack_result(void) {
+    uint32_t irq_state = save_and_disable_interrupts();
+    bool changed = pl_uc_ack_result(&s_uc_state);
+    if (changed) {
+        s_uc_dirty = true;
+    }
+    restore_interrupts(irq_state);
+    return changed;
+}
+
+bool pl_persist_usb_class_flushed(void) {
+    return !s_uc_dirty && !s_uc_write_enqueued;
+}
+
+void pl_persist_execute_pending_usb_class_write(void) {
+    pl_uc_state_t snap;
+    uint32_t irq_state = save_and_disable_interrupts();
+    snap = s_uc_state;
+    bool dirty = s_uc_dirty;
+    s_uc_dirty = false;
+    restore_interrupts(irq_state);
+    if (dirty) {
+        pl_persist_usb_class_store(&snap);
+        pl_log(
+            "persist: wrote USB class committed=%u trial=%u attempts=%u result=%u\r\n", (unsigned)snap.committed, (unsigned)snap.trial,
+            (unsigned)snap.trial_attempts, (unsigned)snap.last_result
+        );
+    }
+    s_uc_write_enqueued = false;
 }
 
 pl_persist_status_t pl_persist_boot_status(void) {
@@ -1930,6 +2088,14 @@ void pl_persist_service(void) {
         s_audio_warnings_write_enqueued = true;
         if (!pl_bt_enqueue_audio_warnings_write()) {
             s_audio_warnings_write_enqueued = false;
+        }
+    }
+    if (s_uc_dirty && !s_uc_write_enqueued) {
+        // Bead pico-link-53wk.2: a class commit or a switch request -- user
+        // initiated, no streaming gate, same as the blocks around it.
+        s_uc_write_enqueued = true;
+        if (!pl_bt_enqueue_usb_class_write()) {
+            s_uc_write_enqueued = false;
         }
     }
     if (s_button_map_pending && !s_button_map_write_enqueued) {
