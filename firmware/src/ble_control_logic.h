@@ -42,12 +42,18 @@ typedef enum {
     PL_BLE_ST_BUSY = 2,     // mailbox held, retry
     PL_BLE_ST_USB_ONLY = 3, // refused over BLE by policy
     PL_BLE_ST_BAD_FRAME = 4,
+    PL_BLE_ST_REFUSED = 5,  // refused for now by device state (op 27 guard); retry later
 } pl_ble_status_t;
 
 // An OUT reassembly that has seen no fragment for this long is dropped. Must stay
 // below PL_MBX_CLAIM_TIMEOUT_US (5 s): after that the router lets USB take the
 // mailbox over, and a late BLE fragment must never write into it.
 #define PL_BLE_RX_TIMEOUT_US 4000000ull
+// ... and the TOTAL time from the first fragment is bounded too: the claim
+// timeout counts from claim_us, so a phone trickling a fragment every 3 s would
+// pass the per-fragment check while the router had long since given the mailbox
+// away (bead pico-link-l838.11, I2).
+#define PL_BLE_RX_TOTAL_US 4500000ull
 // A response that could not be fully notified in this long is dropped (the host
 // has given up; its next request supersedes it anyway).
 #define PL_BLE_TX_TIMEOUT_US 10000000ull
@@ -61,6 +67,7 @@ typedef struct {
     uint16_t length; // total OUT payload bytes announced
     uint16_t got;    // bytes accepted so far
     uint64_t last_us;
+    uint64_t first_us; // when the FIRST fragment arrived (total-time bound)
 } pl_ble_rx_t;
 
 typedef enum {
@@ -159,6 +166,7 @@ static inline pl_ble_rx_step_t pl_ble_rx_feed(pl_ble_rx_t *rx, const uint8_t *f,
         rx->length = s.length;
         rx->got = s.data_len;
         rx->last_us = now_us;
+        rx->first_us = now_us;
         return s;
     }
 
@@ -167,6 +175,9 @@ static inline pl_ble_rx_step_t pl_ble_rx_feed(pl_ble_rx_t *rx, const uint8_t *f,
         return pl_ble_rx_error(rx, PL_BLE_ST_BAD_FRAME, tag);
     }
     if (now_us >= rx->last_us && now_us - rx->last_us > PL_BLE_RX_TIMEOUT_US) {
+        return pl_ble_rx_error(rx, PL_BLE_ST_BUSY, tag);
+    }
+    if (now_us >= rx->first_us && now_us - rx->first_us > PL_BLE_RX_TOTAL_US) {
         return pl_ble_rx_error(rx, PL_BLE_ST_BUSY, tag);
     }
     uint16_t dl = (uint16_t)(n - PL_BLE_CONT_HDR_LEN);

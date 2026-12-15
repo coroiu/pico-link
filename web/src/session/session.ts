@@ -11,6 +11,9 @@ import type { DeviceInfo } from "../proto/info";
 import { decodeHomeSnapshot, TELEMETRY_PAGE_HOME, TELEMETRY_PROTO } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_TELEMETRY } from "../transport/types";
+
+/** wLength of a GET_INFO read. Must cover the whole reply (v7 is 65 bytes): the firmware only clears the one-shot USB-class result on a read that carries it, so a 64 byte read would leave it set forever. A longer wLength is harmless (the reply is short-packet terminated). */
+const GET_INFO_READ_LEN = 128;
 import type { Transport, Unsubscribe } from "../transport/types";
 import { WebUsbBusyError } from "../transport/webusb";
 import { OutLevelBallistics } from "../meter/ballistics";
@@ -191,7 +194,7 @@ export class Session {
     return this.enqueueCommand(async () => {
       if (this.statusStore.getSnapshot().phase !== "ready") return;
       try {
-        const view = await this.transport.controlIn(PL_CFG_REQ_GET_INFO, 0, 64);
+        const view = await this.transport.controlIn(PL_CFG_REQ_GET_INFO, 0, GET_INFO_READ_LEN);
         const info = decodeDeviceInfo(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
         if (!info || this.statusStore.getSnapshot().phase !== "ready") return;
         this.lastInfo = info;
@@ -209,7 +212,7 @@ export class Session {
   private async performHandshake(): Promise<"ready" | "incompatible" | "failed"> {
     this.setStatus({ phase: "handshaking", info: this.lastInfo });
     try {
-      const view = await this.transport.controlIn(PL_CFG_REQ_GET_INFO, 0, 64);
+      const view = await this.transport.controlIn(PL_CFG_REQ_GET_INFO, 0, GET_INFO_READ_LEN);
       const info = decodeDeviceInfo(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
       if (!info) {
         throw new Error("GET_INFO decode failed");

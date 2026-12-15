@@ -327,6 +327,36 @@ static void test_unknown_class(void) {
     CHECK(!pl_uc_request_switch(&s, 3) && !pl_uc_request_switch(&s, 255) && s.trial == 0);
 }
 
+// l838.11: BLE op 27 guard, and a phone alternating requests cannot reboot-loop.
+static void test_ble_switch_guard(void) {
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
+    uint32_t ok = PL_UC_BLE_MIN_UPTIME_MS;
+    CHECK(pl_uc_ble_switch_refusal(&s, false, ok, false) == PL_UC_BLE_OK);
+    CHECK(pl_uc_ble_switch_refusal(&s, false, ok - 1, false) == PL_UC_BLE_REFUSE_UPTIME);
+    CHECK(pl_uc_ble_switch_refusal(&s, false, 0, false) == PL_UC_BLE_REFUSE_UPTIME);
+    CHECK(pl_uc_ble_switch_refusal(&s, false, ok, true) == PL_UC_BLE_REFUSE_STREAMING);
+    CHECK(pl_uc_ble_switch_refusal(&s, true, ok, false) == PL_UC_BLE_REFUSE_TRIAL);
+    s.trial = PL_UC_CLASS_UAC1;
+    CHECK(pl_uc_ble_switch_refusal(&s, false, ok, false) == PL_UC_BLE_REFUSE_TRIAL);
+    // Alternating requests: each accepted switch reboots (uptime back to 0) and
+    // leaves a trial, so back-to-back requests are always refused.
+    pl_uc_state_t a = {.committed = PL_UC_CLASS_UAC2};
+    uint32_t uptime = ok;
+    int accepted = 0;
+    for (int i = 0; i < 20; i++) {
+        uint8_t cls = (i & 1) ? PL_UC_CLASS_UAC2 : PL_UC_CLASS_UAC1;
+        if (pl_uc_ble_switch_refusal(&a, false, uptime, false) == PL_UC_BLE_OK && pl_uc_request_switch(&a, cls)) {
+            accepted++;
+            uptime = 0; // reboot
+        } else {
+            uptime += 1000; // phone retries a second later
+        }
+    }
+    CHECK(accepted >= 1);
+    CHECK(accepted <= 1 + 20 * 1000 / (int)PL_UC_BLE_MIN_UPTIME_MS);
+    CHECK(accepted == 1); // the trial stays pending in this model, nothing else gets in
+}
+
 int main(void) {
     test_unknown_class();
     test_info_reply_length();
@@ -343,6 +373,7 @@ int main(void) {
     test_trial_equal_committed();
     test_write_failed();
     test_classify();
+    test_ble_switch_guard();
     printf("ok: %d checks\n", g_checks);
     return 0;
 }

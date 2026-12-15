@@ -30,6 +30,7 @@ typedef enum {
     PL_CFG_ST_STALL = 1, // what USB stalls on (bad request/args/disallowed)
     PL_CFG_ST_BUSY = 2,  // OUT claim lost: mailbox held; USB stalls, BLE retries
     PL_CFG_ST_USB_ONLY = 3, // refused on this transport by policy (BLE only; USB stalls)
+    PL_CFG_ST_REFUSED = 4,  // refused for now by device state (BLE op 27 guard); retry later
 } pl_cfg_status_t;
 
 typedef struct {
@@ -48,6 +49,8 @@ pl_cfg_result_t pl_cfg_route(
 // (a HOST_OP whose op byte is USB-only over BLE): the mailbox claim is dropped.
 pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len);
 void pl_cfg_out_abort(pl_cfg_transport_t transport);
+// True while `transport` still owns the OUT mailbox claim (bead l838.11, I2).
+bool pl_cfg_out_owned(pl_cfg_transport_t transport);
 void pl_cfg_transport_reset(pl_cfg_transport_t transport);
 
 // Zero all router state (USB: configd_init).

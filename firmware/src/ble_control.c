@@ -166,6 +166,8 @@ static pl_ble_status_t map_status(pl_cfg_status_t s) {
         return PL_BLE_ST_BUSY;
     case PL_CFG_ST_USB_ONLY:
         return PL_BLE_ST_USB_ONLY;
+    case PL_CFG_ST_REFUSED:
+        return PL_BLE_ST_REFUSED;
     default:
         return PL_BLE_ST_STALL;
     }
@@ -195,6 +197,12 @@ static void handle_fragment(const uint8_t *f, uint16_t n) {
         if (s_out_buf == NULL) {
             pl_ble_rx_reset(&s_rx);
             respond(s.tag, PL_BLE_ST_BAD_FRAME, NULL, 0);
+            return;
+        }
+        if (!pl_cfg_out_owned(PL_CFG_XPORT_BLE)) { // claim timed out / taken over
+            s_out_buf = NULL;
+            pl_ble_rx_reset(&s_rx);
+            respond(s.tag, PL_BLE_ST_BUSY, NULL, 0);
             return;
         }
         memcpy(s_out_buf + s.data_off, s.data, s.data_len);

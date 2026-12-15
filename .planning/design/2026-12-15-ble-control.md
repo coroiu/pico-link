@@ -201,7 +201,7 @@ Router rules that change because there are now two callers:
 | HOST_OP 7-13 (scan, connect, disconnect, forget, quality, cancel) | allowed | this is how a screenless user pairs headphones from the phone |
 | HOST_OP 21-26 (brightness, voice, codec, button map, cushion, ABR floor) | allowed | control |
 | HOST_OP 28-29 (allow/forget a phone, section 5; l838.4) | allowed | a bonded phone may add or revoke phones. Renumbered 2026-12-15: 27 is SET_USB_CLASS (53wk) |
-| HOST_OP 27 SET_USB_CLASS | **USB_ONLY** | reconfigures what the USB host sees and needs the USB host to confirm (l838.3 decision) |
+| HOST_OP 27 SET_USB_CLASS | allowed, **guarded** | Andreas 2026-12-15: switching a dongle plugged into a console is a primary BLE use case (supersedes the l838.3 USB_ONLY decision). The firmware refuses it over BLE with status 5 REFUSED (no reboot) while a trial is pending or this boot is an uncommitted trial, within 60 s of boot, or while an A2DP stream is active (`pl_uc_ble_switch_refusal`, usb_class_logic.h; bead l838.11), so a bonded phone cannot reboot-loop the dongle. A console that never opens the speaker within 15 s reverts as on USB (needs a real PS5 to prove) |
 | 0x09 GET_BACKUP, HOST_OP 14-20 (backup/restore) | **USB_ONLY** | agreed: backup stays on USB. It also carries pairing state and should not be exportable over the air |
 | 0x0A ENTER_ESP_UPDATER | **USB_ONLY** | reboots into a flashing personality; must never be reachable over the air |
 | Art (usb_np_itf), firmware update (PICOBOOT) | not in the tunnel at all | different interfaces |

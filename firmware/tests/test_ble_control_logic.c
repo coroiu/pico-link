@@ -106,6 +106,24 @@ static void test_rx_cancel_and_timeout(void) {
     assert(PL_BLE_RX_TIMEOUT_US < PL_MBX_CLAIM_TIMEOUT_US);
 }
 
+// I2: every fragment inside the per-fragment timeout, but the total from the first
+// fragment past PL_BLE_RX_TOTAL_US: refused (the router may have given the mailbox
+// away at 5 s from claim).
+static void test_rx_total_time(void) {
+    assert(PL_BLE_RX_TOTAL_US < PL_MBX_CLAIM_TIMEOUT_US);
+    pl_ble_rx_t rx; pl_ble_rx_reset(&rx);
+    uint8_t pl[12] = {0}, f[40];
+    uint16_t n = mk_first(f, 0, 1, 6, 0, 0, 12, pl, 4);
+    pl_ble_rx_feed(&rx, f, n, T0);
+    f[0] = 0; f[1] = 1;
+    // 3 s later: within both bounds.
+    pl_ble_rx_step_t s = pl_ble_rx_feed(&rx, f, 5, T0 + 3000000ull);
+    assert(s.kind == PL_BLE_RX_MORE);
+    // 6 s total, only 3 s since the last fragment: per-fragment check passes, total must not.
+    s = pl_ble_rx_feed(&rx, f, 5, T0 + 6000000ull);
+    assert(s.kind == PL_BLE_RX_ERROR && s.status == PL_BLE_ST_BUSY && s.abort_claim && !rx.active);
+}
+
 static void test_tx(void) {
     uint8_t payload[600];
     for (int i = 0; i < 600; i++) payload[i] = (uint8_t)i;
@@ -232,11 +250,11 @@ static void test_allow_list(void) {
     assert(!pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_GET_BACKUP, 0));
     assert(!pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_ENTER_ESP_UPDATER, 0));
     for (int r = 1; r <= 8; r++) assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, (uint8_t)r, 0));
-    // BLE HOST_OPs: effects 1-6, pairing 7-13, settings 21-26 allowed; 14-20 and 27 refused.
+    // BLE HOST_OPs: effects 1-6, pairing 7-13, settings 21-26 allowed; 14-20 refused, 27 allowed (guarded in C, l838.11).
     for (int op = 1; op <= 13; op++) assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, (uint8_t)op));
     for (int op = 14; op <= 20; op++) assert(!pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, (uint8_t)op));
     for (int op = 21; op <= 26; op++) assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, (uint8_t)op));
-    assert(!pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 27));
+    assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 27));
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 28)); // l838.4's ops
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 200));
     // op_mask filtering.
@@ -245,7 +263,7 @@ static void test_allow_list(void) {
     for (int op = 0; op < 32; op++) {
         bool in_ble = (ble >> op) & 1u;
         bool in_all = (all >> op) & 1u;
-        bool denied = (op >= 14 && op <= 20) || op == 27;
+        bool denied = (op >= 14 && op <= 20);
         assert(in_ble == (in_all && !denied));
     }
     assert(pl_cfg_xport_op_mask(PL_CFG_XPORT_USB, all) == all);
@@ -271,6 +289,7 @@ int main(void) {
     test_rx_in();
     test_rx_out_fragments();
     test_rx_cancel_and_timeout();
+    test_rx_total_time();
     test_tx();
     test_hello_gate_adv();
     test_params();

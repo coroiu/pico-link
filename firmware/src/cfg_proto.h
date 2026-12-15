@@ -47,12 +47,12 @@
 #endif
 
 // HOST_OP ops that are USB-only (design section 4): backup/restore 14-20 (they
-// carry pairing state and must not be exportable over the air) and SET_USB_CLASS
-// 27 (it reconfigures the USB host's view and needs the USB host to confirm).
+// carry pairing state and must not be exportable over the air). SET_USB_CLASS 27
+// is allowed over BLE (Andreas 2026-12-15, bead pico-link-l838.11) but guarded in
+// C: pl_uc_ble_switch_refusal() in usb_class_logic.h, applied by cfg_router.c.
 #define PL_CFG_HOST_OP_BACKUP_FIRST 14
 #define PL_CFG_HOST_OP_BACKUP_LAST  20
 #define PL_CFG_HOST_OP_SET_USB_CLASS 27
-#define PL_CFG_BLE_DENIED_OP_MASK \
-    (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST | 1u << PL_CFG_HOST_OP_SET_USB_CLASS)
+#define PL_CFG_BLE_DENIED_OP_MASK (0x7Fu << PL_CFG_HOST_OP_BACKUP_FIRST)
 
 #endif // PICO_LINK_CFG_PROTO_H

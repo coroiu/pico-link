@@ -203,6 +203,12 @@ static inline bool pl_mbx_commit(pl_mbx_t *m, pl_cfg_transport_t owner, uint16_t
     return ok;
 }
 
+// True while `owner` still holds the CLAIMED mailbox (it may have been taken over
+// after PL_MBX_CLAIM_TIMEOUT_US): check before every write into the buffer.
+static inline bool pl_mbx_claimed_by(const pl_mbx_t *m, pl_cfg_transport_t owner) {
+    return m->state == PL_MBX_CLAIMED && m->owner == (uint8_t)owner;
+}
+
 // Drop an unfinished claim by `owner` (transfer aborted, bus reset, link
 // dropped). Never touches a PENDING mailbox (the superloop owns it then) or
 // another transport's claim. Returns true if a claim was dropped.

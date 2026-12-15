@@ -30,6 +30,7 @@
 #include "usb_class.h"
 #include "usb_class_logic.h"
 #include "usb_pump.h"
+#include "a2dp.h"
 #if PL_BLE_CONTROL
 #include "ble_control_logic.h"
 #endif
@@ -562,6 +563,10 @@ void pl_cfg_out_abort(pl_cfg_transport_t transport) {
     pl_mbx_abort_owner(&s_mbx, transport);
 }
 
+bool pl_cfg_out_owned(pl_cfg_transport_t transport) {
+    return pl_mbx_claimed_by(&s_mbx, transport);
+}
+
 pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t request, uint16_t len) {
     // The HOST_OP op byte only exists once the payload has arrived, so the
     // per-transport allow list for HOST_OP is checked here, before the
@@ -570,6 +575,24 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
         (void)pl_mbx_abort_owner(&s_mbx, transport);
         return PL_CFG_ST_USB_ONLY;
     }
+#if PL_BLE_CONTROL
+    // Bead pico-link-l838.11: op 27 is allowed over BLE but rate-limited by
+    // device state (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
+    if (transport == PL_CFG_XPORT_BLE && request == PL_CFG_REQ_HOST_OP && len >= 2 &&
+        s_mailbox_buf[1] == PL_CFG_HOST_OP_SET_USB_CLASS) {
+        pl_usb_class_status_t uc;
+        pl_usb_class_status(&uc);
+        const pl_uc_state_t st = {.committed = uc.committed, .trial = uc.trial, .trial_attempts = uc.trial_attempts, .last_result = uc.last_result};
+        pl_uc_ble_refusal_t why = pl_uc_ble_switch_refusal(
+            &st, uc.trial_boot, (uint32_t)(time_us_64() / 1000u), pl_a2dp_streaming()
+        );
+        if (why != PL_UC_BLE_OK) {
+            pl_log("usb-class: BLE op 27 refused (%d)\r\n", (int)why);
+            (void)pl_mbx_abort_owner(&s_mbx, transport);
+            return PL_CFG_ST_REFUSED;
+        }
+    }
+#endif
     if (request == PL_CFG_REQ_IMPORT_PRESET) {
         // BUSY is set here, before the mailbox turns PENDING, not just by the
         // superloop: the ACK completes before the host can issue its next
@@ -711,7 +734,10 @@ pl_cfg_result_t pl_cfg_route(
         // Only a reply long enough to carry last_result consumes the one-shot.
         // (Set at build time, not at the status stage: delivery is not
         // observable here; a lost reply costs one repeat of the result.)
-        if (uc_result_pending && pl_uc_info_reply_carries_result(r.len, (uint16_t)sizeof(info))) {
+        // USB only (bead pico-link-l838.11, I3): a BLE read must not eat the
+        // result before the USB-side web/screen has shown it.
+        if (uc_result_pending && transport == PL_CFG_XPORT_USB &&
+            pl_uc_info_reply_carries_result(r.len, (uint16_t)sizeof(info))) {
             pl_usb_class_note_result_read();
         }
         return r;

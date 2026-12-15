@@ -242,6 +242,41 @@ static inline bool pl_uc_info_reply_carries_result(uint16_t reply_len, uint16_t 
     return reply_len >= info_size;
 }
 
+// --- SET_USB_CLASS over BLE (bead pico-link-l838.11) ---
+//
+// Op 27 is allowed over BLE (a dongle plugged into a console is switched from
+// the phone) but a bonded phone must not be able to reboot-loop the dongle, so
+// BLE-originated switches are refused, with a clear status and no reboot, when:
+//   - a trial is pending or this boot IS an uncommitted trial (the previous
+//     switch is still being decided),
+//   - the dongle booted less than PL_UC_BLE_MIN_UPTIME_MS ago (a switch reboots,
+//     so alternating requests are at least this far apart),
+//   - an A2DP stream is active (the reboot would cut the audio).
+// USB-originated switches are unaffected (the host is present to confirm).
+#define PL_UC_BLE_MIN_UPTIME_MS 60000u
+
+typedef enum {
+    PL_UC_BLE_OK = 0,
+    PL_UC_BLE_REFUSE_TRIAL = 1,
+    PL_UC_BLE_REFUSE_UPTIME = 2,
+    PL_UC_BLE_REFUSE_STREAMING = 3,
+} pl_uc_ble_refusal_t;
+
+static inline pl_uc_ble_refusal_t pl_uc_ble_switch_refusal(
+    const pl_uc_state_t *s, bool trial_boot, uint32_t uptime_ms, bool a2dp_streaming
+) {
+    if (s->trial != 0 || trial_boot) {
+        return PL_UC_BLE_REFUSE_TRIAL;
+    }
+    if (uptime_ms < PL_UC_BLE_MIN_UPTIME_MS) {
+        return PL_UC_BLE_REFUSE_UPTIME;
+    }
+    if (a2dp_streaming) {
+        return PL_UC_BLE_REFUSE_STREAMING;
+    }
+    return PL_UC_BLE_OK;
+}
+
 // Inputs to the fail timer, all in thread context.
 typedef struct {
     bool trial_boot;      // this boot is an uncommitted trial
