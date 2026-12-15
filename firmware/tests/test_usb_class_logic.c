@@ -287,10 +287,14 @@ static void test_info_fields(void) {
 }
 
 static void test_info_reply_length(void) {
-    CHECK(pl_uc_info_reply_carries_result(62, 62));
-    CHECK(!pl_uc_info_reply_carries_result(61, 62));
-    CHECK(!pl_uc_info_reply_carries_result(8, 62));
-    CHECK(!pl_uc_info_reply_carries_result(0, 62));
+    // result_end = offsetof(last_result) + 1 = 61: appends beyond it (v8 is 99 B)
+    // must not change when the one-shot is consumed.
+    CHECK(pl_uc_info_reply_carries_result(61, 61));
+    CHECK(pl_uc_info_reply_carries_result(62, 61));
+    CHECK(pl_uc_info_reply_carries_result(99, 61));
+    CHECK(!pl_uc_info_reply_carries_result(60, 61));
+    CHECK(!pl_uc_info_reply_carries_result(8, 61));
+    CHECK(!pl_uc_info_reply_carries_result(0, 61));
 }
 
 // Forward compatibility (bead pico-link-f1rf.2): a class value from newer

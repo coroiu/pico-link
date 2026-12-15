@@ -271,4 +271,50 @@ static inline bool pl_mbx_release(pl_mbx_t *m, uint32_t gen) {
     return ok;
 }
 
+// --- GET_INFO esp fields (bead pico-link-l9py.3) ---
+//
+// Maps the firmware's ESP32 version state to the info_ver 8 wire fields. The
+// `ver_state` numbers mirror pl_esp_ver_state_t in bt_transport_esp32.h
+// (cfg_router.c static-asserts that on boards that have it).
+#define PL_CFG_ESP_VER_UNKNOWN   0
+#define PL_CFG_ESP_VER_OK        1
+#define PL_CFG_ESP_VER_NO_BANNER 2
+// Wire values of GET_INFO esp_state (4/5 reserved for pico-link-zj1c.23).
+#define PL_CFG_ESP_STATE_NONE      0
+#define PL_CFG_ESP_STATE_READING   1
+#define PL_CFG_ESP_STATE_OK        2
+#define PL_CFG_ESP_STATE_NO_REPORT 3
+
+// `ver` is the NUL-terminated 32-byte source buffer (ignored unless OK); `out`
+// is zero-filled and gets the version only for state OK. Length is
+// strnlen(ver, 31), so bytes after the NUL are never copied.
+static inline void pl_cfg_info_esp_fields(bool has_esp, int ver_state, const char ver[32], uint8_t *state, uint8_t *len, uint8_t out[32]) {
+    for (int i = 0; i < 32; i++) {
+        out[i] = 0;
+    }
+    *len = 0;
+    if (!has_esp) {
+        *state = PL_CFG_ESP_STATE_NONE;
+        return;
+    }
+    switch (ver_state) {
+    case PL_CFG_ESP_VER_UNKNOWN:
+        *state = PL_CFG_ESP_STATE_READING;
+        return;
+    case PL_CFG_ESP_VER_OK: {
+        uint8_t n = 0;
+        while (n < 31 && ver[n] != '\0') {
+            out[n] = (uint8_t)ver[n];
+            n++;
+        }
+        *len = n;
+        *state = PL_CFG_ESP_STATE_OK;
+        return;
+    }
+    default:
+        *state = PL_CFG_ESP_STATE_NO_REPORT;
+        return;
+    }
+}
+
 #endif // PICO_LINK_CFG_ROUTER_LOGIC_H

@@ -124,3 +124,55 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v7.bin", () => {
     expect(bytes[63]).toBe(fixture.ble_proto);
   });
 });
+
+// info_ver 8 (bead pico-link-l9py.3): the single linear 99-byte reply every build emits.
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v8*.bin", () => {
+  type V8 = { wire_len: number; info_ver: number; features: number; transport: number; ble_proto: number; phone_max: number; esp_state: number; esp_version_len: number; esp_version: string };
+  it.each(["info-v8", "info-v8-ble"])("%s decodes against its json", (name) => {
+    const bytes = fixtureBytes(`${name}.bin`);
+    const fixture = fixtureJson<V8>(`${name}.json`);
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    const decoded = decodeDeviceInfo(bytes)!;
+    expect(decoded.infoVer).toBe(8);
+    expect(decoded.features).toBe(fixture.features);
+    expect(decoded.usbClass).toEqual({ active: 2, committed: 2, trial: 0, lastResult: 0 });
+    expect(decoded.usbModesSupported).toBe(6);
+    expect(decoded.ble).toEqual({ transport: fixture.transport, bleProto: fixture.ble_proto, phoneMax: fixture.phone_max });
+    expect(decoded.esp).toEqual({ state: fixture.esp_state, version: fixture.esp_version });
+    expect(fixture.esp_version_len).toBe(fixture.esp_version.length);
+  });
+
+  it("custom-board fixture carries the banner string; the Pimoroni one has no ESP32", () => {
+    expect(decodeDeviceInfo(fixtureBytes("info-v8.bin"))!.esp).toEqual({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1" });
+    expect(decodeDeviceInfo(fixtureBytes("info-v8-ble.bin"))!.esp).toEqual({ state: 0, version: "" });
+  });
+
+  it("v5, v6 and v7 fixtures have no esp or ble", () => {
+    for (const n of ["info-v5.bin", "info-v6.bin", "info-v7.bin"]) {
+      const d = decodeDeviceInfo(fixtureBytes(n))!;
+      expect(d.esp).toBeUndefined();
+      expect(d.ble).toBeUndefined();
+    }
+  });
+
+  it("a 98-byte truncation of v8 has no esp but keeps every older field", () => {
+    const d = decodeDeviceInfo(fixtureBytes("info-v8.bin").slice(0, 98))!;
+    expect(d.esp).toBeUndefined();
+    expect(d.ble).toBeUndefined();
+    expect(d.usbModesSupported).toBe(6);
+  });
+
+  it("an unknown or reserved esp_state reads as not reported, with no version", () => {
+    for (const st of [4, 5, 9, 255]) {
+      const b = fixtureBytes("info-v8.bin").slice();
+      b[65] = st;
+      expect(decodeDeviceInfo(b)!.esp).toEqual({ state: 3, version: "" });
+    }
+  });
+
+  it("a v7-labelled reply padded to 99 bytes does not grow esp", () => {
+    const b = fixtureBytes("info-v8.bin").slice();
+    b[0] = 7;
+    expect(decodeDeviceInfo(b)!.esp).toBeUndefined();
+  });
+});

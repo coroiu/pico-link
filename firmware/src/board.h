@@ -207,6 +207,10 @@
 #define PL_BT_LINK_MAX_KBPS PL_BT_LDAC_MAX_KBPS
 #endif
 
+// One predicate for "this board has the ESP32 controller" (the updater feature
+// bit and GET_INFO's esp fields both use it).
+#define PL_BOARD_HAS_ESP32 (!PL_BOARD_HAS_CYW43)
+
 // SCO voice (HFP AG + USB headset mic). Always on for the custom board; on
 // CYW43 boards it needs the pico-sdk #1461 SCO fix (vendor/cyw43439-btpatch,
 // applied in bt.c) and is selected by the CMake option PL_CYW43_VOICE.

@@ -43,6 +43,13 @@ export const INFO_WIRE_LEN_V4 = 54;
 //                                Appended to v6 before v6 shipped, so a 61 byte v6 reply exists only on dev builds)
 export const INFO_WIRE_LEN_V6_BASE = 61;
 export const INFO_WIRE_LEN_V6 = 62;
+// info_ver 8 (bead pico-link-l9py.3) is one linear 99-byte layout that every build emits (zeros where a field does
+// not apply); bytes 0..61 are unchanged and these follow:
+//   62 transport (u8, 0 USB / 1 BLE)    63 ble_proto (0 = BLE not built)    64 phone_max (0 = BLE not built)
+//   65 esp_state (u8, 0 no ESP32 on this board / 1 still reading / 2 version valid / 3 not reported; 4,5 reserved)
+//   66 esp_version_len (u8, 0..31, 0 unless state 2)    67..98 esp_version (ASCII, zero padded)
+// v6 and v7 never shipped (v0.18.0 speaks v5) but their prefixes decode identically.
+export const INFO_WIRE_LEN_V8 = 99;
 /** `usb_modes_supported` of a v6 reply without the byte: UAC1 and UAC2, the only classes that firmware had. */
 export const USB_MODES_LEGACY = (1 << 1) | (1 << 2);
 export const INFO_FEATURE_VOICE = 1 << 0;
@@ -91,6 +98,23 @@ export interface DeviceInfoV2Fields {
   libraryMaxLen: number;
 }
 
+export interface BleInfo {
+  /** 0 USB, 1 BLE: the transport this reply travelled on. */
+  transport: number;
+  /** BLE framing version; 0 = BLE not built into this firmware. */
+  bleProto: number;
+  /** Phone slot count; 0 = BLE not built. */
+  phoneMax: number;
+}
+
+/** The ESP32 controller version as the firmware read it from the chip's boot log. */
+export interface EspInfo {
+  /** 0 no ESP32 on this board, 1 still reading, 2 version valid, 3 not reported. Any other wire value (including the reserved 4, 5) is surfaced as 3. */
+  state: number;
+  /** Empty unless `state` is 2. */
+  version: string;
+}
+
 export interface DeviceInfo {
   infoVer: number;
   importProto: number;
@@ -106,6 +130,10 @@ export interface DeviceInfo {
   usbClass?: UsbClassInfo;
   /** Bitmask of accepted USB class values (bit N = class N); `undefined` before info_ver 6 or on a reply that stops before the byte (read as `USB_MODES_LEGACY`). A class is offered only when its bit is set, e.g. Hi-res (3) needs bit 3. */
   usbModesSupported?: number;
+  /** `undefined` before info_ver 8 or on a reply shorter than `INFO_WIRE_LEN_V8`. */
+  ble?: BleInfo;
+  /** `undefined` before info_ver 8 or on a reply shorter than `INFO_WIRE_LEN_V8`. */
+  esp?: EspInfo;
 }
 
 /** True when the device accepts USB class `id`. Older replies without the byte accept UAC1 and UAC2 only. */
@@ -114,6 +142,17 @@ export function usbModeSupported(info: DeviceInfo, id: number): boolean {
 }
 
 const utf8Decoder = new TextDecoder("utf-8");
+
+function decodeV8Tail(u8: Uint8Array, view: DataView): { ble: BleInfo; esp: EspInfo } {
+  const rawState = view.getUint8(65);
+  const state = rawState <= 3 ? rawState : 3;
+  const len = Math.min(view.getUint8(66), 31);
+  const version = state === 2 ? utf8Decoder.decode(new Uint8Array(u8.buffer, u8.byteOffset + 67, len)) : "";
+  return {
+    ble: { transport: view.getUint8(62), bleProto: view.getUint8(63), phoneMax: view.getUint8(64) },
+    esp: { state, version },
+  };
+}
 
 export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | null {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -148,6 +187,7 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
       ? { usbClass: { active: view.getUint8(57), committed: view.getUint8(58), trial: view.getUint8(59), lastResult: view.getUint8(60) } }
       : {}),
     ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6 ? { usbModesSupported: view.getUint8(61) } : {}),
+    ...(view.getUint8(0) >= 8 && u8.byteLength >= INFO_WIRE_LEN_V8 ? decodeV8Tail(u8, view) : {}),
   };
 }
 
@@ -156,7 +196,7 @@ export type DeviceInfoInput = Omit<DeviceInfo, "v2"> & { v2?: DeviceInfoV2Fields
 
 /** Test helper: the inverse of `decodeDeviceInfo`, for `FakeTransport`. Omitting `v2` produces a v1-length (41-byte) reply. */
 export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
-  const wireLen = !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
+  const wireLen = input.v2 && (input.esp || input.ble) ? INFO_WIRE_LEN_V8 : !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
   const u8 = new Uint8Array(wireLen);
   const view = new DataView(u8.buffer);
   view.setUint8(0, input.infoVer);
@@ -181,6 +221,19 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
       view.setUint8(59, input.usbClass.trial);
       view.setUint8(60, input.usbClass.lastResult);
       if (input.usbModesSupported !== undefined) view.setUint8(61, input.usbModesSupported);
+    }
+    if (wireLen === INFO_WIRE_LEN_V8) {
+      if (input.ble) {
+        view.setUint8(62, input.ble.transport);
+        view.setUint8(63, input.ble.bleProto);
+        view.setUint8(64, input.ble.phoneMax);
+      }
+      if (input.esp) {
+        view.setUint8(65, input.esp.state);
+        const ev = new TextEncoder().encode(input.esp.state === 2 ? input.esp.version : "").slice(0, 31);
+        view.setUint8(66, ev.length);
+        u8.set(ev, 67);
+      }
     }
   }
 

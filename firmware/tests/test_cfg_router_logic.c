@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <sched.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "cfg_router_logic.h"
 
@@ -265,6 +266,40 @@ static void test_claim_race(void) {
     assert(atomic_load(&g_depth) == 0);
 }
 
+static void test_info_esp_fields(void) {
+    uint8_t st = 99, len = 99, out[32];
+    char ver[32];
+    memset(ver, 'x', sizeof(ver)); // junk must never leak where state != OK
+    pl_cfg_info_esp_fields(false, PL_CFG_ESP_VER_OK, ver, &st, &len, out);
+    assert(st == 0 && len == 0);
+    for (int i = 0; i < 32; i++) assert(out[i] == 0);
+    memset(out, 0xAA, sizeof(out));
+    pl_cfg_info_esp_fields(true, PL_CFG_ESP_VER_UNKNOWN, ver, &st, &len, out);
+    assert(st == 1 && len == 0);
+    for (int i = 0; i < 32; i++) assert(out[i] == 0);
+    memset(out, 0xAA, sizeof(out));
+    pl_cfg_info_esp_fields(true, PL_CFG_ESP_VER_NO_BANNER, ver, &st, &len, out);
+    assert(st == 3 && len == 0);
+    for (int i = 0; i < 32; i++) assert(out[i] == 0);
+    // unknown state value reads as "not reported"
+    pl_cfg_info_esp_fields(true, 7, ver, &st, &len, out);
+    assert(st == 3 && len == 0);
+    // OK: exact length, zero padded, nothing after the NUL copied
+    memset(ver, 'z', sizeof(ver));
+    memcpy(ver, "pl-ctrl 1.1.0 b3000000 sco1", 28); // includes the NUL (len 27)
+    memset(out, 0xAA, sizeof(out));
+    pl_cfg_info_esp_fields(true, PL_CFG_ESP_VER_OK, ver, &st, &len, out);
+    assert(st == 2 && len == 27);
+    assert(memcmp(out, "pl-ctrl 1.1.0 b3000000 sco1", 27) == 0);
+    for (int i = 27; i < 32; i++) assert(out[i] == 0);
+    // 31 chars copied whole; byte 31 stays 0 even if the source is unterminated
+    memset(ver, 'q', sizeof(ver));
+    pl_cfg_info_esp_fields(true, PL_CFG_ESP_VER_OK, ver, &st, &len, out);
+    assert(st == 2 && len == 31);
+    for (int i = 0; i < 31; i++) assert(out[i] == 'q');
+    assert(out[31] == 0);
+}
+
 int main(void) {
     test_decide();
     test_clamp();
@@ -272,6 +307,7 @@ int main(void) {
     test_release_conditional();
     test_claim_timeout();
     test_claim_race();
+    test_info_esp_fields();
     puts("test_cfg_router_logic: ok");
     return 0;
 }

@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN } from "./info";
+import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN, INFO_WIRE_LEN_V8 } from "./info";
 
 describe("decodeDeviceInfo / encodeDeviceInfoForTest round-trip", () => {
   it("round-trips a populated GET_INFO reply", () => {
     const input = { infoVer: 1, importProto: 1, statusVer: 1, telemetryProto: 1, telemetryPageMask: 0b101, version: "1.2.3-dev" };
     const encoded = encodeDeviceInfoForTest(input);
     expect(encoded.byteLength).toBe(INFO_WIRE_LEN);
+    expect(decodeDeviceInfo(encoded)).toEqual(input);
+  });
+
+  it("round-trips a v8 reply with ble and esp fields", () => {
+    const input = {
+      infoVer: 8, importProto: 1, statusVer: 1, telemetryProto: 1, telemetryPageMask: 1, version: "dev",
+      v2: { libProto: 2, opProto: 1, mailboxLen: 1024, opMask: 5, libraryMaxLen: 1022 },
+      features: 3,
+      usbClass: { active: 2, committed: 2, trial: 0, lastResult: 0 },
+      usbModesSupported: 6,
+      ble: { transport: 0, bleProto: 0, phoneMax: 0 },
+      esp: { state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1" },
+    };
+    const encoded = encodeDeviceInfoForTest(input);
+    expect(encoded.byteLength).toBe(INFO_WIRE_LEN_V8);
     expect(decodeDeviceInfo(encoded)).toEqual(input);
   });
 

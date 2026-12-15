@@ -130,6 +130,7 @@
 #ifndef PICO_LINK_USB_CONFIG_ITF_H
 #define PICO_LINK_USB_CONFIG_ITF_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "device/usbd_pvt.h"
@@ -295,13 +296,11 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-// Bead pico-link-l838.3: a build with PL_BLE_CONTROL speaks info_ver 7 (the
-// 3-byte BLE append below); a build without it is byte-identical to before (v6).
-#if PL_BLE_CONTROL
-#define PL_CFG_INFO_VERSION            7
-#else
-#define PL_CFG_INFO_VERSION            6
-#endif
+// Bead pico-link-l9py.3 (design .planning/design/2026-12-15-getinfo-esp-fields.md):
+// info_ver 8 is ONE linear layout, 99 bytes, emitted by every build. A field that
+// does not apply is zero; `#if` is allowed around values, never around fields.
+// (v6 and v7 never shipped: v0.18.0 speaks v5.)
+#define PL_CFG_INFO_VERSION            8
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -411,15 +410,21 @@ typedef struct __attribute__((packed)) {
     // Bitmask of the class values this image accepts (bit N = class N; today
     // UAC1|UAC2 = 0x06, bead pico-link-f1rf.2). Appended to v6 before v6 shipped.
     uint8_t usb_modes_supported;
-#if PL_BLE_CONTROL
-    // --- info_ver 7 append (bead pico-link-l838.3, design
-    // .planning/design/2026-12-15-ble-control.md sec 3): which transport this
-    // reply travelled on (0 USB, 1 BLE), the BLE framing version (0 = not built,
-    // never emitted by a build that has this field) and the phone slot count. ---
+    // --- info_ver 7 fields (bead pico-link-l838.3, design
+    // .planning/design/2026-12-15-ble-control.md sec 3), unconditional from v8:
+    // which transport this reply travelled on (0 USB, 1 BLE), the BLE framing
+    // version (0 = BLE not built) and the phone slot count (0 = BLE not built). ---
     uint8_t transport;
     uint8_t ble_proto;
     uint8_t phone_max;
-#endif
+    // --- info_ver 8 append (bead pico-link-l9py.3): the ESP32 controller's
+    // version, read from its boot log. esp_state: 0 no ESP32 on this board,
+    // 1 still reading, 2 version valid, 3 not reported (4/5 reserved for
+    // pico-link-zj1c.23). esp_version is ASCII, zero-padded past esp_version_len
+    // (0 unless esp_state == 2). ---
+    uint8_t esp_state;
+    uint8_t esp_version_len;
+    uint8_t esp_version[32];
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -437,11 +442,11 @@ typedef struct __attribute__((packed)) {
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-#if PL_BLE_CONTROL
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 65, "pl_cfg_info_wire_t size changed -- info_ver 7 is 62 (v6) + 3 u8 BLE fields");
-#else
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 62, "pl_cfg_info_wire_t size changed -- info_ver 6 is 57 (v5) + 5 u8 USB class fields");
-#endif
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 99, "pl_cfg_info_wire_t size changed -- info_ver 8 is 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]");
+_Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_result) == 60, "usb_class_last_result moved");
+_Static_assert(offsetof(pl_cfg_info_wire_t, transport) == 62, "transport moved");
+_Static_assert(offsetof(pl_cfg_info_wire_t, esp_state) == 65, "esp_state moved");
+_Static_assert(offsetof(pl_cfg_info_wire_t, esp_version) == 67, "esp_version moved");
 
 // Thread context (main.c's superloop). Acts on an accepted ENTER_ESP_UPDATER:
 // logs and reboots into updater mode. Never returns once it has acted.

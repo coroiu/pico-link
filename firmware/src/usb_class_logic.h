@@ -236,10 +236,11 @@ static inline bool pl_uc_info_fields(const pl_uc_state_t *s, uint8_t active, uin
 }
 
 // A GET_INFO reply carries the one-shot result only when the host's clamped
-// reply covers the whole struct (last_result is its final byte). A short
-// wLength read must not consume the latch.
-static inline bool pl_uc_info_reply_carries_result(uint16_t reply_len, uint16_t info_size) {
-    return reply_len >= info_size;
+// reply covers last_result. `result_end` is offsetof(last_result) + 1, NOT
+// sizeof(info): later appends must not raise the threshold. A shorter wLength
+// read must not consume the latch.
+static inline bool pl_uc_info_reply_carries_result(uint16_t reply_len, uint16_t result_end) {
+    return reply_len >= result_end;
 }
 
 // --- SET_USB_CLASS over BLE (bead pico-link-l838.11) ---

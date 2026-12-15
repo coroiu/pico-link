@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-written golden decode of info-v7.bin (bead pico-link-l838.3): the reply of a PL_BLE_CONTROL=ON build over USB. info-v6 plus features bit 4 (BLE built) and the 3-byte BLE append (transport 0=USB, ble_proto 1, phone_max 4). A build without PL_BLE_CONTROL still replies info-v6.",
+  "_comment": "Hand-written golden decode of info-v7.bin (bead pico-link-l838.3): the reply of a PL_BLE_CONTROL=ON build over USB. info-v6 plus features bit 4 (BLE built) and the 3-byte BLE append (transport 0=USB, ble_proto 1, phone_max 4). A build without PL_BLE_CONTROL still replies info-v6. DEV-ONLY: this layout never shipped (v0.18.0 speaks info_ver 5); kept as a prefix-compat fixture for the v8 decoder.",
   "wire_len": 65,
   "info_ver": 7,
   "import_proto": 1,

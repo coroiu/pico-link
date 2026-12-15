@@ -31,6 +31,10 @@
 #include "usb_class_logic.h"
 #include "usb_pump.h"
 #include "a2dp.h"
+#if PL_BOARD_HAS_ESP32
+#include "bt_transport_esp32.h"
+_Static_assert(PL_ESP_VER_UNKNOWN == PL_CFG_ESP_VER_UNKNOWN && PL_ESP_VER_OK == PL_CFG_ESP_VER_OK && PL_ESP_VER_NO_BANNER == PL_CFG_ESP_VER_NO_BANNER, "pl_esp_ver_state_t drifted from the cfg_router_logic mapping");
+#endif
 #if PL_BLE_CONTROL
 #include "ble_control_logic.h"
 #endif
@@ -700,7 +704,7 @@ pl_cfg_result_t pl_cfg_route(
         info.backup_max_len = PL_CFG_BACKUP_MAX_LEN;
         // info_ver 4 append (bead pico-link-1q4u.19).
         info.features = (PL_BOARD_HAS_VOICE ? PL_CFG_FEATURE_VOICE : 0) |
-                        (PL_BOARD_HAS_CYW43 ? 0 : PL_CFG_FEATURE_ESP_UPDATER) |
+                        (PL_BOARD_HAS_ESP32 ? PL_CFG_FEATURE_ESP_UPDATER : 0) |
                         (PL_BOARD_HAS_BOOTSEL_BUTTON ? PL_CFG_FEATURE_HW_BUTTON : 0) |
                         (PL_BOARD_HAS_DISPLAY ? 0 : PL_CFG_FEATURE_HEADLESS) |
                         (PL_BLE_CONTROL ? PL_CFG_FEATURE_BLE : 0);
@@ -724,12 +728,23 @@ pl_cfg_result_t pl_cfg_route(
             info.usb_class_last_result = f[3];
             info.usb_modes_supported = (uint8_t)PL_UC_MODES_SUPPORTED;
         }
-#if PL_BLE_CONTROL
-        // info_ver 7 append (bead pico-link-l838.3).
+        // info_ver 7 fields (bead pico-link-l838.3), unconditional from v8: the
+        // BLE values stay 0 (from the memset) when BLE is not built.
         info.transport = (uint8_t)transport;
+#if PL_BLE_CONTROL
         info.ble_proto = PL_BLE_PROTO;
         info.phone_max = PL_BLE_PHONE_MAX;
 #endif
+        // info_ver 8 append (bead pico-link-l9py.3). Read-only, so not filtered
+        // per transport.
+        {
+            char esp_ver[32] = {0};
+            int esp_ver_state = PL_CFG_ESP_VER_UNKNOWN;
+#if PL_BOARD_HAS_ESP32
+            esp_ver_state = (int)pl_esp_version_get(esp_ver);
+#endif
+            pl_cfg_info_esp_fields(PL_BOARD_HAS_ESP32 != 0, esp_ver_state, esp_ver, &info.esp_state, &info.esp_version_len, info.esp_version);
+        }
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.
         // (Set at build time, not at the status stage: delivery is not
@@ -737,7 +752,7 @@ pl_cfg_result_t pl_cfg_route(
         // USB only (bead pico-link-l838.11, I3): a BLE read must not eat the
         // result before the USB-side web/screen has shown it.
         if (uc_result_pending && transport == PL_CFG_XPORT_USB &&
-            pl_uc_info_reply_carries_result(r.len, (uint16_t)sizeof(info))) {
+            pl_uc_info_reply_carries_result(r.len, (uint16_t)(offsetof(pl_cfg_info_wire_t, usb_class_last_result) + 1u))) {
             pl_usb_class_note_result_read();
         }
         return r;
