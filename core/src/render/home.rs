@@ -659,11 +659,15 @@ impl Widget for HomeView {
                     return Action::None;
                 }
                 let mut fresh_order: Vec<FaultKey> = FaultKey::ALL.into_iter().filter(|key| self.fault_log.entry(*key).is_some()).collect();
-                fresh_order.sort_by(|a, b| {
+                // Unstable sort (no 4 KB driftsort frame on the main stack,
+                // fl24.2); the index tiebreak keeps the stable order.
+                let mut indexed: Vec<(usize, FaultKey)> = fresh_order.into_iter().enumerate().collect();
+                indexed.sort_unstable_by(|(ia, a), (ib, b)| {
                     let a_last = self.fault_log.entry(*a).map_or(Instant::from_micros(0), |e| e.last_seen);
                     let b_last = self.fault_log.entry(*b).map_or(Instant::from_micros(0), |e| e.last_seen);
-                    b_last.cmp(&a_last) // descending: most-recently-active first
+                    b_last.cmp(&a_last).then(ia.cmp(ib)) // descending: most-recently-active first
                 });
+                let fresh_order: Vec<FaultKey> = indexed.into_iter().map(|(_, k)| k).collect();
                 let model = Rc::clone(&self.model);
                 Action::PushView(Box::new(move || build_why_page_screen(&model, fresh_order)))
             }

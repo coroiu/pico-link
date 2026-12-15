@@ -792,3 +792,24 @@ fn emit_backup_scope_disconnected_v5() {
     assert_eq!(decode_backup(&bytes).unwrap().display.unwrap().connected_mode, ScreensaverMode::Dim);
     emit("backup-scope-disconnected-v5", &bytes);
 }
+
+/// fl24.2: the device sort is unstable now. Any input order must encode to the
+/// same bytes as the sorted one, and (mru, addr) ties keep input order.
+#[test]
+fn device_order_is_total_and_input_independent() {
+    let presets = PresetStore::new();
+    let dev = |a: u8, mru: u32, name: &str| PairedDevice { addr: addr(a), name: name.to_string(), mru_seq: mru, codec_id: 0, codecs: 0, ldac_quality: 0, preset_id: 0, bonded: true };
+    let sorted: Vec<PairedDevice> = (0..8u8).map(|i| dev(i, u32::from(i / 2), "d")).collect();
+    let want = encode_backup(&source(&presets, &sorted));
+    for rot in 0..8 {
+        let mut shuffled = sorted.clone();
+        shuffled.rotate_left(rot);
+        shuffled.swap(0, 7);
+        assert_eq!(encode_backup(&source(&presets, &shuffled)), want, "rot {rot}");
+    }
+    // Tie: same (mru, addr), distinct names -> input order, as the stable sort gave.
+    let tie = [dev(5, 1, "first"), dev(5, 1, "second"), dev(2, 1, "lead")];
+    let img = decode_backup(&encode_backup(&source(&presets, &tie))).unwrap();
+    let names: Vec<&str> = img.devices.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["lead", "first", "second"]);
+}

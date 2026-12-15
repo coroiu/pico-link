@@ -284,9 +284,12 @@ impl DevicesListView {
     /// ways.
     fn build_items(model: &BtModel) -> Vec<ListItem> {
         let connected = model.connected_addr.and_then(|addr| model.paired.iter().find(|d| d.addr == addr));
-        let mut others: Vec<&PairedDevice> =
-            model.paired.iter().filter(|d| Some(d.addr) != model.connected_addr).collect();
-        others.sort_by_key(|d| core::cmp::Reverse(d.mru_seq));
+        let mut others: Vec<(usize, &PairedDevice)> =
+            model.paired.iter().filter(|d| Some(d.addr) != model.connected_addr).enumerate().collect();
+        // Unstable sort (no 4 KB driftsort frame on the main stack, fl24.2);
+        // the index tiebreak keeps the stable order for equal `mru_seq`.
+        others.sort_unstable_by_key(|(i, d)| (core::cmp::Reverse(d.mru_seq), *i));
+        let others = others.into_iter().map(|(_, d)| d);
 
         let mut ordered: Vec<&PairedDevice> = Vec::with_capacity(model.paired.len());
         if let Some(device) = connected {

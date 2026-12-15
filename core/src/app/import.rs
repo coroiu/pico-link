@@ -320,7 +320,9 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
     }
 
     let mut devices: Vec<(usize, &super::backup::BackupDevice)> = plan.image.devices.iter().enumerate().collect();
-    devices.sort_by(|(_, a), (_, b)| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)));
+    // Unstable sort (no 4 KB driftsort scratch on the main stack, fl24.2);
+    // the index tiebreak keeps the order identical to the stable sort.
+    devices.sort_unstable_by(|(ia, a), (ib, b)| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)).then(ia.cmp(ib)));
     let mut device_writes = 0u8;
     let mut device_targets: Vec<([u8; 6], u8)> = Vec::new();
     for (didx, d) in devices {

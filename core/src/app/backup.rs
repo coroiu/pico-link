@@ -242,8 +242,11 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     push_section(&mut out, SECTION_EFFECTS, &effects);
 
     // DEVICES (oldest mru first; a dangling preset reference becomes Off)
-    let mut devices_sorted: Vec<&PairedDevice> = src.paired.iter().take(MAX_PAIRED_DEVICES).collect();
-    devices_sorted.sort_by(|a, b| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)));
+    // Unstable sort (no 4 KB driftsort scratch on the main stack, fl24.2);
+    // the index tiebreak keeps the order identical to the stable sort.
+    let mut indexed: Vec<(usize, &PairedDevice)> = src.paired.iter().take(MAX_PAIRED_DEVICES).enumerate().collect();
+    indexed.sort_unstable_by(|(ia, a), (ib, b)| a.mru_seq.cmp(&b.mru_seq).then(a.addr.cmp(&b.addr)).then(ia.cmp(ib)));
+    let devices_sorted: Vec<&PairedDevice> = indexed.into_iter().map(|(_, d)| d).collect();
     let mut devices = Vec::new();
     devices.push(devices_sorted.len() as u8);
     devices.push(DEVICE_REC_LEN as u8);

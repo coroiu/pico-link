@@ -1105,7 +1105,12 @@ fn visible_fault_keys(log: &FaultLog, now: Instant) -> ([Option<FaultKey>; Fault
             }
         }
     }
-    keys[..count].sort_by_key(|key| log.entry(key.expect("populated above")).expect("just confirmed present").first_seen.as_micros());
+    // Unstable sort (no 4 KB driftsort frame on the main stack, fl24.2); the
+    // `ALL` position tiebreak keeps equal first-seen keys in the stable order.
+    keys[..count].sort_unstable_by_key(|key| {
+        let key = key.expect("populated above");
+        (log.entry(key).expect("just confirmed present").first_seen.as_micros(), FaultKey::ALL.iter().position(|k| *k == key))
+    });
     (keys, count)
 }
 

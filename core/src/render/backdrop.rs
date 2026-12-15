@@ -762,6 +762,14 @@ impl Backdrop {
     }
 }
 
+/// `n` copies of `v`, or `None` if the heap cannot hold them.
+fn try_filled<T: Copy>(v: T, n: usize) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(n).ok()?;
+    out.resize(n, v);
+    Some(out)
+}
+
 /// The centred square of `art`, box-averaged to [`THUMB_SIDE`] and
 /// ordered-dithered to 565. `None` if the pixels do not match the size.
 fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
@@ -780,18 +788,25 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
     if (out_side..=ROW_SCRATCH).contains(&side) {
         // Each source row is staged once and summed into per-column
         // accumulators; the spans tile `0..side` when `side >= out_side`.
-        let cols: [(usize, usize); THUMB_SIDE as usize] = core::array::from_fn(|i| span(i));
-        let mut s16 = [0u16; ROW_SCRATCH];
-        let mut s8 = [0u8; 3 * ROW_SCRATCH];
+        // The working set (~3.4 KB) lives on the heap, not the 8 KiB main
+        // stack (fl24.2); one allocation per thumbnail, and a full heap
+        // costs the thumbnail like `out` above.
+        let mut cols = try_filled((0usize, 0usize), out_side)?;
+        for (i, c) in cols.iter_mut().enumerate() {
+            *c = span(i);
+        }
+        let mut s16 = try_filled(0u16, ROW_SCRATCH)?;
+        let mut s8 = try_filled(0u8, 3 * ROW_SCRATCH)?;
+        let mut sums = try_filled([0u32; 3], out_side)?;
         for ty in 0..out_side {
             let (y0, y1) = span(ty);
             let thresholds = dither_row(ty as u32);
-            let mut sums = [[0u32; 3]; THUMB_SIDE as usize];
+            sums.fill([0u32; 3]);
             for y in top + y0..top + y1 {
                 let at = y * w + left;
                 match art.pixels {
                     ArtPixels::Rgb565(px) => {
-                        let line = staged(&px[at..at + side], &mut s16);
+                        let line = staged(&px[at..at + side], &mut s16[..]);
                         for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
                             for &p in &line[x0..x1] {
                                 let p = u32::from(p);
@@ -803,7 +818,7 @@ fn thumbnail_of(art: &IdleArt<'_>) -> Option<Vec<u16>> {
                         }
                     }
                     ArtPixels::Rgb888(px) => {
-                        let line = staged_rows(px, 3 * at, 3 * side, 3 * w, &mut s8);
+                        let line = staged_rows(px, 3 * at, 3 * side, 3 * w, &mut s8[..]);
                         for (sum, &(x0, x1)) in sums.iter_mut().zip(&cols) {
                             for p in line[3 * x0..3 * x1].chunks_exact(3) {
                                 sum[0] += u32::from(p[0]);
