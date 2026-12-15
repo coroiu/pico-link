@@ -101,7 +101,7 @@ export class BleSessionManager {
 
   private enqueueOpen(device: BluetoothDevice, auto = false): Promise<void> {
     // Checked when the open actually runs, not when it was queued: USB may have opened in between.
-    const attempt = this.openChain.then(() => (auto && this.options.canAutoOpen?.() === false ? undefined : this.performOpen(device)));
+    const attempt = this.openChain.then(() => (auto && this.options.canAutoOpen?.() === false ? undefined : this.performOpen(device, auto)));
     this.openChain = attempt.then(
       () => undefined,
       () => undefined,
@@ -109,7 +109,7 @@ export class BleSessionManager {
     return attempt;
   }
 
-  private async performOpen(device: BluetoothDevice): Promise<void> {
+  private async performOpen(device: BluetoothDevice, auto: boolean): Promise<void> {
     await this.stopCurrentSession();
     this.issue.set(null);
     const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });
@@ -125,6 +125,12 @@ export class BleSessionManager {
     if (session.statusStore.getSnapshot().phase !== "ready") {
       await session.stop().catch(() => undefined);
       this.issue.set({ kind: "failed" });
+      return;
+    }
+    // Re-check after the slow connect: USB may have set its session while this open was in flight, and a
+    // bonded dongle in range must never replace a plugged-in one.
+    if (auto && this.options.canAutoOpen?.() === false) {
+      await session.stop().catch(() => undefined);
       return;
     }
     this.rememberBonded(device.id);
