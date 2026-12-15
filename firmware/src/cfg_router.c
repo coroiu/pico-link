@@ -85,18 +85,19 @@ static uint16_t import_u16(uint32_t value) {
 }
 
 void pl_config_itf_poll(struct PlUi *ui) {
-    if (!pl_mbx_pending_is(&s_mbx, PL_CFG_REQ_IMPORT_PRESET)) {
+    uint16_t len;
+    uint32_t gen;
+    if (!pl_mbx_pending_begin(&s_mbx, PL_CFG_REQ_IMPORT_PRESET, &len, &gen)) {
         return;
     }
 
-    uint16_t len = s_mbx.len;
     // BUSY is already set by pl_cfg_out_complete (see its
     // comment) -- no need to set it again here.
 
     if (len < 2) {
         pl_log("usb-config: IMPORT_PRESET rejected -- header too short (len=%u)\r\n", (unsigned)len);
         set_status((pl_cfg_status_wire_t){ .state = PL_CFG_STATE_REJECTED, .error = PL_CFG_ERR_MALFORMED_HEADER });
-        pl_mbx_release(&s_mbx);
+        (void)pl_mbx_release(&s_mbx, gen);
         return;
     }
 
@@ -109,7 +110,7 @@ void pl_config_itf_poll(struct PlUi *ui) {
             (unsigned)name_len, (unsigned)len
         );
         set_status((pl_cfg_status_wire_t){ .state = PL_CFG_STATE_REJECTED, .error = PL_CFG_ERR_MALFORMED_HEADER });
-        pl_mbx_release(&s_mbx);
+        (void)pl_mbx_release(&s_mbx, gen);
         return;
     }
 
@@ -135,7 +136,7 @@ void pl_config_itf_poll(struct PlUi *ui) {
             .band_index = import_u16(result.band_index),
             .value = result.value,
         });
-        pl_mbx_release(&s_mbx);
+        (void)pl_mbx_release(&s_mbx, gen);
         return;
     }
 
@@ -148,7 +149,7 @@ void pl_config_itf_poll(struct PlUi *ui) {
         .outcome = result.outcome,
         .preset_id = result.preset_id,
     });
-    pl_mbx_release(&s_mbx);
+    (void)pl_mbx_release(&s_mbx, gen);
 }
 
 // --- bead pico-link-jyhk.21: HOST_OP (0x06) / GET_OP_STATUS (0x07) ---
@@ -176,11 +177,12 @@ static void publish_op_status(const uint8_t *buf, size_t len) {
 static void poll_backup_image(struct PlUi *ui);
 
 void pl_config_itf_poll_host_op(struct PlUi *ui) {
-    if (!pl_mbx_pending_is(&s_mbx, PL_CFG_REQ_HOST_OP)) {
+    uint16_t len;
+    uint32_t gen;
+    if (!pl_mbx_pending_begin(&s_mbx, PL_CFG_REQ_HOST_OP, &len, &gen)) {
         return;
     }
 
-    uint16_t len = s_mbx.len;
     uint8_t tmp[PL_CFG_OP_STATUS_MAX_LEN];
     // One call runs the op AND encodes the GET_OP_STATUS reply (see
     // pl_ui_host_op's own doc comment) -- `pl_ui_host_op` never panics on a
@@ -199,12 +201,12 @@ void pl_config_itf_poll_host_op(struct PlUi *ui) {
         // was previously published in place, same as a too-small
         // pl_ui_telemetry/pl_ui_library call.
         pl_log("usb-config: HOST_OP produced no status (unexpected -- out_cap should always suffice)\r\n");
-        pl_mbx_release(&s_mbx);
+        (void)pl_mbx_release(&s_mbx, gen);
         return;
     }
 
     publish_op_status(tmp, written);
-    pl_mbx_release(&s_mbx);
+    (void)pl_mbx_release(&s_mbx, gen);
 }
 
 // --- bead pico-link-vu67.7: GET_BACKUP (0x09) ---
@@ -567,6 +569,16 @@ pl_cfg_result_t pl_cfg_route(
         pl_mbx_abort_owner(&s_mbx, PL_CFG_XPORT_USB);
     }
 
+    // Host-lease stamping decision (l838.10): stamped for EVERY transport. A
+    // phone over BLE editing a preview is as much a present host as the web
+    // page over USB, and the lease exists to revert preview state when the
+    // controlling host goes away. The cost: BLE traffic that is not host
+    // intent (keepalives, a notification subscribe) would hold a preview open,
+    // so the BLE shell must call pl_cfg_route() only for real requests, never
+    // for link housekeeping. Only a USB reset reverts at once
+    // (pl_cfg_transport_reset sets s_reset_lease_pending for USB only); a BLE
+    // link drop just stops stamping and the lease lapses on its normal timeout.
+    // l838.3 may extend the reset path to BLE if that proves too slow.
     // Every request counts as a present host for the preview lease, including
     // ones that go on to stall (a confused host is still a present host).
     stamp_host_setup();
@@ -577,7 +589,7 @@ pl_cfg_result_t pl_cfg_route(
     switch (act) {
     case PL_CFG_ACT_OUT_IMPORT:
     case PL_CFG_ACT_OUT_HOST_OP:
-        if (!pl_mbx_try_claim(&s_mbx, transport, request)) {
+        if (!pl_mbx_try_claim(&s_mbx, transport, request, time_us_64())) {
             pl_log_locked(
                 "usb-config: %s SETUP stalled (pending=%d wLength=%u)\r\n",
                 request == PL_CFG_REQ_IMPORT_PRESET ? "IMPORT_PRESET" : "HOST_OP", 1, (unsigned)wLength

@@ -7,11 +7,13 @@
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <sched.h>
 #include <stdio.h>
 
 #include "cfg_router_logic.h"
 
 #define ESP_W 0x4553u
+#define T0 1000ull
 
 // The "interrupt disable": a global mutex stands in for it on the host, and
 // counts balanced use.
@@ -84,60 +86,155 @@ static void test_mailbox_states(void) {
     pl_mbx_t m;
     pl_mbx_init(&m);
     assert(!pl_mbx_pending_is(&m, PL_CFG_REQ_HOST_OP));
-    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP));
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0));
     // Claimed: nobody else gets in, and the superloop sees nothing yet.
-    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_IMPORT_PRESET));
-    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_IMPORT_PRESET));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_IMPORT_PRESET, T0));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_IMPORT_PRESET, T0));
     assert(!pl_mbx_pending_is(&m, PL_CFG_REQ_HOST_OP));
     // Wrong owner cannot commit or abort it.
     assert(!pl_mbx_commit(&m, PL_CFG_XPORT_BLE, 3));
     assert(!pl_mbx_abort_owner(&m, PL_CFG_XPORT_BLE));
     assert(pl_mbx_commit(&m, PL_CFG_XPORT_USB, 3));
     assert(pl_mbx_pending_is(&m, PL_CFG_REQ_HOST_OP) && !pl_mbx_pending_is(&m, PL_CFG_REQ_IMPORT_PRESET));
-    assert(m.len == 3);
+    uint16_t plen = 0;
+    uint32_t gen = 0;
+    assert(!pl_mbx_pending_begin(&m, PL_CFG_REQ_IMPORT_PRESET, &plen, &gen));
+    assert(pl_mbx_pending_begin(&m, PL_CFG_REQ_HOST_OP, &plen, &gen));
+    assert(plen == 3);
     // Pending: still held; abort_owner never touches it, drop_owner (reset) does.
-    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0));
     assert(!pl_mbx_abort_owner(&m, PL_CFG_XPORT_USB));
     assert(!pl_mbx_drop_owner(&m, PL_CFG_XPORT_BLE));
     assert(pl_mbx_pending_is(&m, PL_CFG_REQ_HOST_OP));
-    pl_mbx_release(&m);
-    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_IMPORT_PRESET));
+    assert(pl_mbx_release(&m, gen));
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_IMPORT_PRESET, T0));
     // An aborted claim frees the mailbox; a late commit then fails.
     assert(pl_mbx_abort_owner(&m, PL_CFG_XPORT_BLE));
     assert(!pl_mbx_commit(&m, PL_CFG_XPORT_BLE, 1));
-    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP));
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0));
     assert(pl_mbx_drop_owner(&m, PL_CFG_XPORT_USB)); // bus reset mid-fill
-    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP));
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0));
     assert(pl_mbx_commit(&m, PL_CFG_XPORT_USB, 9));
     assert(pl_mbx_drop_owner(&m, PL_CFG_XPORT_USB)); // bus reset drops a pending one (old behaviour)
     assert(!pl_mbx_pending_is(&m, PL_CFG_REQ_HOST_OP));
     assert(atomic_load(&g_depth) == 0);
 }
 
-// Two "IRQ" threads race the claim. A winner holds the buffer for a while;
-// no two may ever hold it at once.
-static pl_mbx_t g_m;
-static atomic_int g_holders;
-static atomic_int g_max_holders;
-static atomic_int g_wins[2];
+// Release is conditional: a stale release (reset dropped the request, then a
+// new claimant took the mailbox) must not free the new claimant's request.
+static void test_release_conditional(void) {
+    pl_mbx_t m;
+    pl_mbx_init(&m);
+    uint16_t len;
+    uint32_t gen;
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0));
+    assert(pl_mbx_commit(&m, PL_CFG_XPORT_USB, 4));
+    assert(pl_mbx_pending_begin(&m, PL_CFG_REQ_HOST_OP, &len, &gen));
+    assert(pl_mbx_drop_owner(&m, PL_CFG_XPORT_USB)); // bus reset while superloop is mid-op
+    // Release against FREE is a no-op.
+    assert(!pl_mbx_release(&m, gen) && m.state == PL_MBX_FREE);
+    // BLE claims; stale release must not free the CLAIMED mailbox.
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0));
+    assert(!pl_mbx_release(&m, gen) && m.state == PL_MBX_CLAIMED && m.owner == PL_CFG_XPORT_BLE);
+    // ... nor the PENDING one (different generation).
+    assert(pl_mbx_commit(&m, PL_CFG_XPORT_BLE, 7));
+    assert(!pl_mbx_release(&m, gen) && m.state == PL_MBX_PENDING && m.len == 7);
+    uint32_t gen2;
+    assert(pl_mbx_pending_begin(&m, PL_CFG_REQ_HOST_OP, &len, &gen2) && gen2 != gen);
+    assert(pl_mbx_release(&m, gen2) && m.state == PL_MBX_FREE);
+    assert(atomic_load(&g_depth) == 0);
+}
 
-static void *hammer(void *arg) {
+// An abandoned OUT (CLAIMED, never committed) is taken over after the timeout,
+// but never before, and a PENDING mailbox is never stolen.
+static void test_claim_timeout(void) {
+    pl_mbx_t m;
+    pl_mbx_init(&m);
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_IMPORT_PRESET, T0));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0 + PL_MBX_CLAIM_TIMEOUT_US));
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0 + PL_MBX_CLAIM_TIMEOUT_US + 1));
+    assert(m.owner == PL_CFG_XPORT_BLE && m.kind == PL_CFG_REQ_HOST_OP);
+    assert(!pl_mbx_commit(&m, PL_CFG_XPORT_USB, 1)); // the abandoned owner lost it
+    assert(pl_mbx_commit(&m, PL_CFG_XPORT_BLE, 1));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0 + 100 * PL_MBX_CLAIM_TIMEOUT_US));
+}
+
+// Two "IRQ" threads race the claim, released together by a barrier. The winner
+// holds the claim across a spin so the loser's attempt lands inside it; any
+// non-atomic claim lets both in and `overlaps` goes non-zero. Overlap is
+// detected by an independent atomic occupancy counter, not by mbx state.
+//
+// Mutation check: compile with -DPL_TEST_BROKEN_CLAIM to replace the atomic
+// claim with an unlocked check-then-set (with a yield between check and set);
+// this test MUST then fail. See the run notes in the bead.
+#ifdef PL_TEST_BROKEN_CLAIM
+static bool claim(pl_mbx_t *m, pl_cfg_transport_t o) {
+    if (m->state == PL_MBX_FREE) {
+        sched_yield();
+        m->owner = (uint8_t)o;
+        m->state = PL_MBX_CLAIMED;
+        return true;
+    }
+    return false;
+}
+#else
+static bool claim(pl_mbx_t *m, pl_cfg_transport_t o) { return pl_mbx_try_claim(m, o, PL_CFG_REQ_HOST_OP, T0); }
+#endif
+
+#define ROUNDS 20000
+static pl_mbx_t g_m;
+// macOS has no pthread_barrier: a spinning sense barrier (spinning, not
+// condvar-waking, so both threads leave it within nanoseconds of each other).
+typedef struct {
+    atomic_int count;
+    atomic_int sense;
+} spin_barrier_t;
+static spin_barrier_t g_bar;
+static void barrier_wait(spin_barrier_t *b) {
+    int my = atomic_load(&b->sense);
+    if (atomic_fetch_add(&b->count, 1) == 1) {
+        atomic_store(&b->count, 0);
+        atomic_store(&b->sense, !my);
+    } else {
+        while (atomic_load(&b->sense) == my) {
+        }
+    }
+}
+static atomic_int g_occupants;
+static atomic_int g_overlaps;
+static atomic_int g_wins[2];
+static atomic_int g_both_tried; // rounds where the loser was refused while the winner held it
+
+static void *racer(void *arg) {
     pl_cfg_transport_t me = (pl_cfg_transport_t)(intptr_t)arg;
-    for (int i = 0; i < 200000; i++) {
-        if (pl_mbx_try_claim(&g_m, me, PL_CFG_REQ_HOST_OP)) {
-            int h = atomic_fetch_add(&g_holders, 1) + 1;
-            int mx = atomic_load(&g_max_holders);
-            while (h > mx && !atomic_compare_exchange_weak(&g_max_holders, &mx, h)) {
+    for (int r = 0; r < ROUNDS; r++) {
+        barrier_wait(&g_bar); // both start the round together
+        if (claim(&g_m, me)) {
+            if (atomic_fetch_add(&g_occupants, 1) != 0) {
+                atomic_fetch_add(&g_overlaps, 1);
             }
             atomic_fetch_add(&g_wins[me], 1);
-            atomic_fetch_sub(&g_holders, 1);
-            if (i & 1) {
-                assert(pl_mbx_commit(&g_m, me, 1));
-                pl_mbx_release(&g_m);
-            } else {
-                assert(pl_mbx_abort_owner(&g_m, me));
+            for (volatile int s = 0; s < 2000; s++) { // hold the claim across a spin
             }
+            atomic_fetch_sub(&g_occupants, 1);
+            if (r & 1) {
+                (void)pl_mbx_commit(&g_m, me, 1);
+                uint16_t len;
+                uint32_t gen;
+                if (pl_mbx_pending_begin(&g_m, PL_CFG_REQ_HOST_OP, &len, &gen)) {
+                    (void)pl_mbx_release(&g_m, gen);
+                }
+            } else {
+                (void)pl_mbx_abort_owner(&g_m, me);
+            }
+        } else {
+            atomic_fetch_add(&g_both_tried, 1);
         }
+        barrier_wait(&g_bar); // round over; mailbox is FREE again
+        if (me == PL_CFG_XPORT_USB) {
+            g_m.state = PL_MBX_FREE; // broken variant may leave it wedged; reset between rounds
+        }
+        barrier_wait(&g_bar);
     }
     return NULL;
 }
@@ -145,23 +242,30 @@ static void *hammer(void *arg) {
 static void test_claim_race(void) {
     pl_mbx_init(&g_m);
     pthread_t t[2];
-    pthread_create(&t[0], NULL, hammer, (void *)(intptr_t)PL_CFG_XPORT_USB);
-    pthread_create(&t[1], NULL, hammer, (void *)(intptr_t)PL_CFG_XPORT_BLE);
+    pthread_create(&t[0], NULL, racer, (void *)(intptr_t)PL_CFG_XPORT_USB);
+    pthread_create(&t[1], NULL, racer, (void *)(intptr_t)PL_CFG_XPORT_BLE);
     pthread_join(t[0], NULL);
     pthread_join(t[1], NULL);
-    // Ran, and claims actually happened (a zero here is "never ran").
-    assert(atomic_load(&g_wins[0]) + atomic_load(&g_wins[1]) > 1000);
-    assert(atomic_load(&g_max_holders) == 1);
-    assert(g_m.state == PL_MBX_FREE);
+    int w0 = atomic_load(&g_wins[0]), w1 = atomic_load(&g_wins[1]);
+    int refused = atomic_load(&g_both_tried);
+    printf("claim race: usb wins=%d ble wins=%d refused=%d overlaps=%d\n", w0, w1, refused, atomic_load(&g_overlaps));
+    // The test actually raced: every round had a winner, and in a healthy
+    // run exactly one loser (refused == ROUNDS means every round contended).
+    assert(w0 + w1 >= ROUNDS);
+    assert(refused > ROUNDS / 2); // contention happened in most rounds
+    // Both threads must win some rounds, or the barrier degenerated into one
+    // thread running ahead (the failure mode of the previous version).
+    assert(w0 > ROUNDS / 20 && w1 > ROUNDS / 20);
+    assert(atomic_load(&g_overlaps) == 0);
     assert(atomic_load(&g_depth) == 0);
-    printf("claim race: usb wins=%d ble wins=%d max holders=%d\n", atomic_load(&g_wins[0]), atomic_load(&g_wins[1]),
-           atomic_load(&g_max_holders));
 }
 
 int main(void) {
     test_decide();
     test_clamp();
     test_mailbox_states();
+    test_release_conditional();
+    test_claim_timeout();
     test_claim_race();
     puts("test_cfg_router_logic: ok");
     return 0;
