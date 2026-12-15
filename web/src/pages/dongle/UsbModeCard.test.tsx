@@ -33,28 +33,28 @@ describe("USB audio card", () => {
     expect(screen.queryByTestId("usb-card")).toBeNull();
   });
 
-  it("rest: Full selected, technical names, help for the active mode", async () => {
+  it("rest: Standard selected, technical names, help for the active mode", async () => {
     await mount(COMMITTED_FULL);
     const card = screen.getByTestId("usb-card");
     expect(within(card).getByRole("heading")).toHaveTextContent("USB audio");
-    expect(seg("Full")).toHaveAttribute("aria-pressed", "true");
+    expect(seg("Standard")).toHaveAttribute("aria-pressed", "true");
     expect(seg("Compatible")).toHaveAttribute("aria-pressed", "false");
-    expect(seg("Full")).toHaveTextContent("UAC2");
-    expect(seg("Compatible")).toHaveTextContent("UAC1");
-    expect(card).toHaveTextContent("On a Mac, the volume slider follows volume changes made on the headphones. Sound quality is the same in both modes.");
+    expect(seg("Standard")).toHaveTextContent("For computers");
+    expect(seg("Compatible")).toHaveTextContent("For game consoles and older devices");
+    expect(card).toHaveTextContent("On a Mac, the volume slider follows volume changes made on the headphones. Sound quality is the same in both modes. Standard is also called UAC2, and Compatible is also called UAC1.");
     expect(screen.queryByTestId("usb-status")).toBeNull();
   });
 
   it("Compatible active: its own help", async () => {
     await mount({ active: 1, committed: 1, trial: 0, lastResult: 0 });
     expect(screen.getByTestId("usb-card")).toHaveTextContent(
-      "Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones.",
+      "Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones. Standard is also called UAC2, and Compatible is also called UAC1.",
     );
   });
 
   it("picking the active mode does nothing", async () => {
     const { r } = await mount(COMMITTED_FULL);
-    fireEvent.click(seg("Full"));
+    fireEvent.click(seg("Standard"));
     expect(screen.queryByTestId("usb-confirm")).toBeNull();
     expect(r.asked).toEqual([]);
   });
@@ -64,19 +64,20 @@ describe("USB audio card", () => {
     fireEvent.click(seg("Compatible"));
     const d = screen.getByTestId("usb-confirm");
     expect(d).toHaveTextContent("Switch USB audio to Compatible?");
+    expect(d).toHaveTextContent("Compatible: For game consoles and older devices.");
     expect(d).toHaveTextContent("The dongle restarts. Audio stops for a few seconds.");
-    expect(d).toHaveTextContent("Your computer may show the dongle as a new sound device. Afterwards, check its sound output and volume.");
-    expect(d).toHaveTextContent("The dongle keeps Compatible only once this computer starts using its audio. After two failed tries, it goes back to Full on its own.");
+    expect(d).toHaveTextContent("A connected computer may show the dongle as a new sound device. Afterwards, check its sound output and volume.");
+    expect(d).toHaveTextContent("The dongle keeps Compatible once this computer starts using it. After two failed tries, it goes back to Standard.");
     expect(screen.getByTestId("usb-go")).toHaveTextContent("Switch and restart");
     expect(screen.getByTestId("usb-cancel")).toHaveTextContent("Cancel");
   });
 
-  it("confirm dialog: names swap for a switch to Full", async () => {
+  it("confirm dialog: names swap for a switch to Standard", async () => {
     await mount({ active: 1, committed: 1, trial: 0, lastResult: 0 });
-    fireEvent.click(seg("Full"));
+    fireEvent.click(seg("Standard"));
     const d = screen.getByTestId("usb-confirm");
-    expect(d).toHaveTextContent("Switch USB audio to Full?");
-    expect(d).toHaveTextContent("The dongle keeps Full only once this computer starts using its audio. After two failed tries, it goes back to Compatible on its own.");
+    expect(d).toHaveTextContent("Switch USB audio to Standard?");
+    expect(d).toHaveTextContent("The dongle keeps Standard once this computer starts using it. After two failed tries, it goes back to Compatible.");
   });
 
   it("Cancel and Esc leave everything untouched", async () => {
@@ -89,7 +90,7 @@ describe("USB audio card", () => {
     expect(screen.queryByTestId("usb-confirm")).toBeNull();
     expect(r.asked).toEqual([]);
     expect(m.controller.store.getSnapshot().phase).toBe("rest");
-    expect(seg("Full")).toHaveAttribute("aria-pressed", "true");
+    expect(seg("Standard")).toHaveAttribute("aria-pressed", "true");
   });
 
   it("Switch and restart sends the op and shows Restarting with the segments disabled", async () => {
@@ -99,7 +100,7 @@ describe("USB audio card", () => {
     await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Restarting the dongle..."));
     expect(r.asked).toEqual([1]);
     expect(screen.queryByTestId("usb-confirm")).toBeNull();
-    expect(seg("Full")).toBeDisabled();
+    expect(seg("Standard")).toBeDisabled();
     expect(seg("Compatible")).toBeDisabled();
   });
 
@@ -156,7 +157,7 @@ describe("USB audio card", () => {
     );
     const box = await screen.findByTestId("usb-reverted");
     const alert = within(box).getByRole("alert");
-    expect(alert).toHaveTextContent("This computer didn't start using Compatible after two tries. The dongle is on Full again.");
+    expect(alert).toHaveTextContent("Compatible didn't work after two tries. The dongle is on Standard again (for computers).");
     expect(screen.queryByTestId("toast")).toBeNull();
     fireEvent.click(screen.getByTestId("usb-reverted-ok"));
     expect(screen.queryByTestId("usb-reverted")).toBeNull();
@@ -164,7 +165,7 @@ describe("USB audio card", () => {
 
   it("reverted from a switch this page did not start still shows on connect", async () => {
     await mount({ active: 1, committed: 1, trial: 0, lastResult: 2 });
-    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("This computer didn't start using Full after two tries. The dongle is on Compatible again.");
+    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("Standard didn't work after two tries. The dongle is on Compatible again (for game consoles and older devices).");
   });
 
   it("a refused op shows the existing failure copy", async () => {
@@ -182,12 +183,12 @@ describe("USB audio card", () => {
       lastResult: 0,
     });
     expect(screen.getByTestId("usb-status")).toHaveTextContent("Waiting for this computer to start using Compatible.");
-    expect(seg("Full")).toBeEnabled();
+    expect(seg("Standard")).toBeEnabled();
     expect(seg("Compatible")).toBeEnabled();
     fireEvent.click(seg("Compatible"));
     expect(screen.queryByTestId("usb-confirm")).toBeNull();
-    fireEvent.click(seg("Full"));
-    expect(screen.getByTestId("usb-confirm")).toHaveTextContent("Switch USB audio to Full?");
+    fireEvent.click(seg("Standard"));
+    expect(screen.getByTestId("usb-confirm")).toHaveTextContent("Switch USB audio to Standard?");
     fireEvent.click(screen.getByTestId("usb-go"));
     await waitFor(() => expect(r.asked).toEqual([2]));
   });
@@ -237,6 +238,6 @@ describe("USB audio card: offered modes and late", () => {
     act(() => m.expireGiveUp());
     expect(screen.queryByTestId("usb-status")).toBeNull();
     expect(screen.getByTestId("usb-failed")).toHaveTextContent("The dongle did not accept the change. Try again.");
-    expect(seg("Full")).toBeEnabled();
+    expect(seg("Standard")).toBeEnabled();
   });
 });

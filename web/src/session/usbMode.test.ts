@@ -21,7 +21,7 @@ describe("availability", () => {
     await up(m, undefined);
     expect(state(m).available).toBe(false);
   });
-  it("is on with the fields and the op, offering Full then Compatible", async () => {
+  it("is on with the fields and the op, offering Standard then Compatible", async () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     expect(state(m)).toMatchObject({

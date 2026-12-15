@@ -1,4 +1,4 @@
-// The USB audio mode (UAC2 "Full" / UAC1 "Compatible") switch, per `.planning/design/2026-12-15-usb-mode-ux.md` 3.4-3.6.
+// The USB audio mode (UAC2 "Standard" / UAC1 "Compatible") switch, per `.planning/design/2026-12-15-usb-mode-ux.md` 3.4-3.6.
 //
 // One controller outlives sessions, like the update controllers: the switch restarts the dongle, so the session that
 // sent the op is gone before the answer arrives. It also holds the firmware's one-shot `last_result`, which the first
@@ -44,7 +44,7 @@ export interface UsbModeState {
 
 export const otherUsbClass = (cls: number): number => (cls === USB_CLASS_UAC2 ? USB_CLASS_UAC1 : USB_CLASS_UAC2);
 
-/** The modes to offer, Full then Compatible, limited to the ones the firmware lists (a reply without the byte means both). */
+/** The modes to offer, Standard then Compatible, limited to the ones the firmware lists (a reply without the byte means both). */
 export function offeredUsbModes(info: DeviceInfo): readonly number[] {
   return [USB_CLASS_UAC2, USB_CLASS_UAC1].filter((c) => usbModeSupported(info, c));
 }

@@ -7,7 +7,7 @@ import { useStore } from "../../session/store";
 import { foreignTrial } from "../../session/usbMode";
 import type { UsbModeController } from "../../session/usbMode";
 import { DONGLE_COPY as D } from "./dongleCopy";
-import { USB_COPY as U, usbModeName, usbModeTech } from "./usbModeCopy";
+import { USB_COPY as U, usbModeName, usbModeMeaning } from "./usbModeCopy";
 
 /** Shows the "now" toast once, wherever the user is on the page: the switch can finish after they left the card. */
 export function UsbModeToaster({ controller }: { controller: UsbModeController }) {
@@ -27,6 +27,7 @@ function ConfirmDialog({ target, onCancel, onConfirm }: { target: number; onCanc
       <h2 id="usb-confirm-title" className="field-card-title mb-2">
         {U.confirmTitle(target)}
       </h2>
+      <p className="field-text mb-2">{U.confirmMeaning(target)}</p>
       <p className="field-text mb-2">{U.confirmRestart}</p>
       <p className="field-text mb-2">{U.confirmNewDevice}</p>
       <p className="field-text mb-4">{U.confirmRevert(target)}</p>
@@ -81,7 +82,7 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
             label: (
               <span className="flex flex-col items-center leading-tight">
                 <span>{usbModeName(cls)}</span>
-                <span className="text-[11px] font-normal opacity-80">{usbModeTech(cls)}</span>
+                <span className="text-[11px] font-normal opacity-80">{usbModeMeaning(cls)}</span>
               </span>
             ),
           }))}

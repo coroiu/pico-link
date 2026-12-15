@@ -617,7 +617,7 @@ mod tests {
     /// the value down on its own and this test says so.
     #[test]
     fn the_usb_audio_row_keeps_the_body_face_for_the_longest_value_at_240() {
-        for value in ["Compatible", "Full", "trying"] {
+        for value in ["Compatible", "Standard", "Trying"] {
             let row = Row { value: Some((value, Tone::Primary)), end: RowEnd::Nav, ..Row::new("USB audio") };
             let fit = row.fit(NARROW);
             let (shown, _, role) = fit.value.unwrap();

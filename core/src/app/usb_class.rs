@@ -16,7 +16,7 @@ use super::App;
 pub const USB_RESULT_REVERTED: u8 = 2;
 
 /// What C last reported. Every field is `0` (unknown / none) until it reports;
-/// classes are `1` (UAC1, "Compatible") or `2` (UAC2, "Full").
+/// classes are `1` (UAC1, "Compatible") or `2` (UAC2, "Standard").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UsbClassStatus {
     /// The class this boot enumerated as.
@@ -67,17 +67,29 @@ impl UsbClassStatus {
     pub fn class_name(class: u8) -> String {
         match class {
             1 => String::from("Compatible"),
-            2 => String::from("Full"),
+            2 => String::from("Standard"),
             n => format!("Mode {n}"),
         }
     }
 
-    /// The technical name shown as secondary text.
+    /// The short plain meaning of a mode, shown beside its name on every screen
+    /// (same words as the web card). The UAC names stay out of the UI.
     #[must_use]
-    pub const fn class_tech(class: u8) -> &'static str {
+    pub const fn class_meaning(class: u8) -> &'static str {
         match class {
-            1 => "UAC1",
-            2 => "UAC2",
+            1 => "For game consoles and older devices",
+            2 => "For computers",
+            _ => "",
+        }
+    }
+
+    /// The one-word form of [`Self::class_meaning`], for the picker rows, where
+    /// the name leaves room for about eight characters at 240 px.
+    #[must_use]
+    pub const fn class_short(class: u8) -> &'static str {
+        match class {
+            1 => "Consoles",
+            2 => "Computers",
             _ => "",
         }
     }
