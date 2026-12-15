@@ -62,7 +62,10 @@ class Parse(unittest.TestCase):
 
     def test_repo_changelog_parses_and_has_no_internal_jargon(self):
         r = mk.parse_changelog((mk.ROOT / "CHANGELOG.md").read_text())
-        self.assertEqual([e["version"] for e in r][:2], ["0.18.0", "0.17.2"])
+        versions = [e["version"] for e in r]
+        # Newest first; the released history stays in order whatever sits above it.
+        self.assertIn("0.18.0", versions)
+        self.assertEqual(versions[versions.index("0.18.0") :][:2], ["0.18.0", "0.17.2"])
         self.assertNotRegex(json.dumps(r), r"pico-link-|\b[a-z0-9]{4}\.\d+\b")
 
 
