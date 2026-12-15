@@ -9,6 +9,24 @@ Format: one `## [x.y.z] - YYYY-MM-DD` section per release, then `### Added`,
 is not listed here simply shows no notes. `tools/make-firmware-manifest.py`
 embeds this file in the release manifest.
 
+## [0.19.0] - 2026-12-15
+
+### Added
+- USB audio mode. Standard is for computers. Compatible is for game consoles and older devices. Pick it in Settings on the dongle or on the web Dongle page. The dongle restarts to apply it, and goes back to the old mode if the new one doesn't work.
+- In Compatible mode the volume syncs one way. Changing it on the computer or console changes the dongle volume, but the dongle's own volume doesn't change theirs.
+- Press Y in Settings and its pickers to read what a setting does.
+- The web companion shows the version of the Bluetooth chip software on the custom board.
+
+### Changed
+- When the Bluetooth chip software is already current, the update wizard skips it and does not restart the chip.
+- Faults use the same short names on the dongle and on the web, and their explanation pages use plain words.
+
+### Fixed
+- The dongle now detects and recovers from running out of working memory instead of freezing.
+- Very long words no longer run past the edge of a headline.
+- After a firmware file install, the result screen stays up when the dongle reconnects.
+- The web update wizard warns when the firmware doesn't match the chip.
+
 ## [0.18.0] - 2026-12-14
 
 ### Added
