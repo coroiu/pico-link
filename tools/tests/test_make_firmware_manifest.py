@@ -152,5 +152,28 @@ class Esp32Version(unittest.TestCase):
                 mk.APPROVED = saved
 
 
+class ReleaseNotesTest(unittest.TestCase):
+    def _cl(self, d):
+        p = pathlib.Path(d) / "CHANGELOG.md"
+        p.write_text(SAMPLE, encoding="utf-8")
+        return p
+
+    def test_body_without_heading(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = mk.release_notes(self._cl(d), "v1.2.0")
+        self.assertTrue(out.startswith("### Added\n- First thing.\n- Second thing that wraps onto a line.\n"))
+        self.assertIn("### Fixed\n- A bug.", out)
+        self.assertNotIn("## [", out)
+        self.assertNotIn("1.1.0", out)
+
+    def test_missing_version_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                mk.release_notes(self._cl(d), "v7.7.7")
+
+    def test_missing_file_fails(self):
+        with self.assertRaises(SystemExit):
+            mk.release_notes(pathlib.Path("/nonexistent/CHANGELOG.md"), "v1.2.0")
+
 if __name__ == "__main__":
     unittest.main()
