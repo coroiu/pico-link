@@ -9,6 +9,10 @@ when they support it, and shows the codec, live bitrate and output level on its
 own display. You pair and switch headphones on the device, with no driver or app
 needed on the computer.
 
+From v0.18.0 a stock Raspberry Pi Pico 2 W works too, without a screen: you set
+it up and control it from the web companion. See
+[Pico 2 W](#raspberry-pi-pico-2-w-without-a-screen).
+
 ![The Pico Link custom board in its printed case, showing Home: LDAC at 990 kbps, output meter and the current track](docs/images/photo_home.jpg)
 
 ![The same device showing the Split cover view: album art, track, artist, output meter and progress](docs/images/photo_cover.jpg)
@@ -28,6 +32,9 @@ off-the-shelf boards, see [Hardware](#hardware).*
 </table>
 
 ## Features
+
+This list describes the boards with a screen. The Pico 2 W has none, so there you
+see and manage these things in the web companion instead.
 
 - **Driverless USB audio in.** USB Audio Class 2, 16-bit / 48 kHz.
 - **LDAC out, with SBC fallback.** Adaptive bitrate steps down when the link
@@ -133,14 +140,16 @@ than a kit, and it is young: expect rough edges.
 ### Raspberry Pi Pico 2 W, without a screen
 
 A stock [Raspberry Pi Pico 2 W](https://www.raspberrypi.com/products/raspberry-pi-pico-2/)
-is a supported board **without a screen only**: there is nothing to solder, and
-everything is set up and controlled from the
+is supported from v0.18.0, **without a screen only**: there is nothing to solder,
+and everything is set up and controlled from the
 [web companion](https://picolink.coroiu.com/) in Chrome or Edge. A Pico 2 W with
 an LCD fitted is not a supported combination. Firmware file:
 `pico_link-pico2w.uf2`.
 
-1. Hold **BOOTSEL**, plug the board in, and install the firmware from the web
-   companion (or copy the `.uf2` onto the `RP2350` drive).
+1. Download `pico_link-pico2w.uf2` from the
+   [latest release](https://github.com/coroiu/pico-link/releases/latest). Hold
+   **BOOTSEL** while plugging the board in, and copy the file onto the `RP2350`
+   drive. The web companion's installer can do this too.
 2. Open the web companion and connect to the dongle; with no headphones saved
    it goes straight into pairing.
 3. Put the headphones in pairing mode, search, and pair them. They reconnect on
@@ -159,9 +168,24 @@ The onboard LED is the only status on the board:
 | Fast blinking | Pairing from the button |
 | On, with two short blinks every 2 s | Voice mode |
 
+After a button press the light flickers to confirm, or flashes three times
+quickly if that action is not possible right now.
+
 The **BOOTSEL** button also works as a control button while the dongle runs:
-press, double press and hold each do what you pick on the web companion's
-Dongle page.
+
+| Button | Default |
+|--------|---------|
+| Press | Play / pause |
+| Double press | Voice mode (headset microphone) on or off |
+| Hold for 1 s | Pair new headphones |
+
+You can change all three on the web companion's Dongle page. The other choices
+are next track, connect/disconnect, next paired headphones, change LDAC quality,
+or nothing.
+
+To pair from the button, first put the headphones in pairing mode near the
+dongle: it connects to the strongest audio device it finds. Press again to
+cancel.
 
 With a Sony WH-1000XM4, LDAC needs **Priority on sound quality** selected in
 Sony's app. Album art, the screensaver and the other screen features do not
