@@ -125,7 +125,7 @@ const reportedInfo = (esp: DeviceInfo["esp"], features: number | undefined = INF
 describe("ControllerCard reported version (l9py.4)", () => {
   it("shows the reported version for state 2, sanitised", async () => {
     render(<ControllerCard controller={await controllerFor(null)} supported info={reportedInfo({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1\0garbage" })} />);
-    expect(screen.getByTestId("controller-reported")).toHaveTextContent("Installed controller: pl-ctrl 1.1.0 b3000000 sco1");
+    expect(screen.getByTestId("controller-reported")).toHaveTextContent("Controller firmware: pl-ctrl 1.1.0 b3000000 sco1");
     expect(screen.getByTestId("controller-reported")).not.toHaveTextContent("garbage");
   });
 
