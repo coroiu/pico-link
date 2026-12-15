@@ -4,6 +4,8 @@
 // one of these fails here instead of silently drifting.
 import { describe, expect, it } from "vitest";
 import { FAULT_LIVE_WINDOW_MS, FAULT_RETIRE_MS, OUT_LEVEL_HOLD_DURATION_MS, OUT_LEVEL_STALE_AFTER_MS, RELEASE_RATIO_PER_MS_Q16 } from "./constants";
+import { ALL_FAULT_KEYS } from "../proto/telemetry";
+import { FAULT_NAMES } from "../pages/home/faults";
 import { TELEMETRY_PROTO, HOME_SNAPSHOT_LEN, HOME_SNAPSHOT_FULL_LEN } from "../proto/telemetry";
 import { fixtureJson } from "../test/fixtures";
 
@@ -15,6 +17,7 @@ interface FixtureConstants {
   RELEASE_RATIO_PER_MS_Q16: number;
   FAULT_LIVE_WINDOW_MS: number;
   FAULT_RETIRE_MS: number;
+  FAULT_KEY_ORDER: string[];
 }
 
 describe("constants vs fixtures/telemetry/constants.json", () => {
@@ -32,5 +35,10 @@ describe("constants vs fixtures/telemetry/constants.json", () => {
     expect(RELEASE_RATIO_PER_MS_Q16).toBe(fixture.RELEASE_RATIO_PER_MS_Q16);
     expect(FAULT_LIVE_WINDOW_MS).toBe(fixture.FAULT_LIVE_WINDOW_MS);
     expect(FAULT_RETIRE_MS).toBe(fixture.FAULT_RETIRE_MS);
+  });
+
+  it("names every fault the same as FaultKey::name on the device", () => {
+    expect(ALL_FAULT_KEYS.map((key) => FAULT_NAMES[key])).toEqual(fixture.FAULT_KEY_ORDER);
+    for (const name of fixture.FAULT_KEY_ORDER) expect(name).toMatch(/^[\x20-\x7e]{1,16}$/);
   });
 });

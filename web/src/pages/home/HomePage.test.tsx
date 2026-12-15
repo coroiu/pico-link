@@ -117,19 +117,19 @@ describe("Connection card", () => {
   const fault = (count: number) => ({ count, firstSeenMs: 90_000, lastSeenMs: 95_000, value: { kind: "none" as const } });
   const faults = (over: Record<string, ReturnType<typeof fault>>) => ({ ...emptyHomeSnapshot().faults, ...over });
 
-  it("a plain sentence with the technical line under it, count capped at 99+", () => {
+  it("a plain sentence with the key id line under it, count capped at 99+", () => {
     render(<ConnectionCard faults={faults({ air_congested: fault(3), buf_overflow: fault(150) })} nowMs={100_000} linked context={{ ldac: true, adaptive: true }} />);
     expect(screen.getByTestId("fault-row-air_congested")).toHaveTextContent("Busy airwaves");
-    expect(screen.getByTestId("fault-row-air_congested")).toHaveTextContent("Air congested · ×3 · 5 s ago");
+    expect(screen.getByTestId("fault-row-air_congested")).toHaveTextContent("air_congested · ×3 · 5 s ago");
     expect(screen.getByTestId("fault-row-buf_overflow")).toHaveTextContent("×99+");
   });
 
   it("still reports a dropped link with no headphones connected", () => {
     render(<ConnectionCard faults={faults({ air_link_lost: fault(1) })} nowMs={100_000} linked={false} context={{ ldac: false, adaptive: false }} />);
-    expect(screen.getByTestId("fault-row-air_link_lost")).toHaveTextContent("Connection dropped");
+    expect(screen.getByTestId("fault-row-air_link_lost")).toHaveTextContent("Link dropped");
   });
 
   it("carries the two mic faults", () => {
-    expect(buildFaultRows(faults({ mic_start_failed: fault(1), mic_link_dropped: fault(2) }), 100_000).map((r) => r.name)).toEqual(["Mic didn't start", "Mic link dropped"]);
+    expect(buildFaultRows(faults({ mic_start_failed: fault(1), mic_link_dropped: fault(2) }), 100_000).map((r) => r.name)).toEqual(["Mic didn't start", "Mic dropped"]);
   });
 });

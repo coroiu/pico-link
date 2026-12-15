@@ -31,7 +31,7 @@ export function ConnectionCard({ faults, nowMs, linked, context }: { faults: Fau
                 <div className="min-w-0">
                   <p className={`font-semibold ${row.tier === "recent" ? "field-c-ink2" : audible ? "field-c-err" : "field-c-warn"}`}>{words.title}</p>
                   <p className="field-text">{words.text}</p>
-                  <p className="field-hint field-mono">{[row.name, row.valueText === String(row.count) ? "" : row.valueText, count, formatAge(row.ageMs)].filter(Boolean).join(" · ")}</p>
+                  <p className="field-hint field-mono">{[row.key, row.valueText === String(row.count) ? "" : row.valueText, count, formatAge(row.ageMs)].filter(Boolean).join(" · ")}</p>
                 </div>
               </li>
             );
