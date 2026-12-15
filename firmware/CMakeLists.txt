@@ -618,6 +618,18 @@ if(PL_DEBUG_REMOTE)
     target_sources(pico_link PRIVATE src/debug_remote.c)
 endif()
 
+# THROWAWAY (bead pico-link-l838.2): BLE coexistence soak spike. Never merge.
+option(PL_SPIKE_BLE "THROWAWAY BLE coexistence soak spike (l838.2)" OFF)
+if(PL_SPIKE_BLE)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_SPIKE_BLE needs PL_DEBUG_REMOTE=ON")
+    endif()
+    target_compile_definitions(pico_link PRIVATE PL_SPIKE_BLE=1)
+    target_sources(pico_link PRIVATE src/ble_spike.c)
+    target_link_libraries(pico_link pico_btstack_ble)
+    pico_btstack_make_gatt_header(pico_link PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/ble_spike_db.gatt")
+endif()
+
 # Bead pico-link-g40i.5: boot with SDK patch 12's collision handling disabled,
 # to test the orphan-ACL recovery on its own. Never a shipping configuration.
 option(PL_DEBUG_COLLPATCH_OFF "Debug: disable the HCI collision patch at boot (needs PL_DEBUG_REMOTE; pico-link-g40i.5)" OFF)

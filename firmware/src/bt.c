@@ -29,6 +29,9 @@
 #include "a2dp.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#ifdef PL_SPIKE_BLE
+#include "ble_spike.h"
+#endif
 #include "hfp_batt.h"
 #include "bt_transport.h"
 #include "board.h"
@@ -2389,6 +2392,9 @@ void pl_bt_init(struct PlUi *ui) {
     // device registration MUST happen before hci_power_control(HCI_POWER_ON)
     // below -- see a2dp.h's doc comment on pl_a2dp_init.
     pl_a2dp_init(ui);
+#ifdef PL_SPIKE_BLE
+    pl_ble_spike_init();
+#endif
 
     // Bead pico-link-ufh: start the watchdog heartbeat before HCI powers
     // on, so the run loop is proven alive through the whole power-on

@@ -24,6 +24,9 @@
 
 #include "a2dp.h"
 #include "bt.h"
+#ifdef PL_SPIKE_BLE
+#include "ble_spike.h"
+#endif
 #include "codec_ldac.h"
 #include "dsp.h"
 #include "media_keys.h"
@@ -540,6 +543,16 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // main-loop poll.
                     pl_log("debug-remote: CONNECT %s -> dispatched\r\n", s_line + 8);
                     pl_bt_debug_connect(connect_addr);
+#ifdef PL_SPIKE_BLE
+                } else if (strncmp(s_line, "BLE ADV ", 8) == 0) {
+                    pl_ble_spike_set_adv((uint8_t)strtol(s_line + 8, NULL, 10));
+                    pl_log("debug-remote: BLE ADV %s\r\n", s_line + 8);
+                } else if (strncmp(s_line, "BLE TRAFFIC ", 12) == 0) {
+                    pl_ble_spike_set_traffic((uint8_t)strtol(s_line + 12, NULL, 10));
+                    pl_log("debug-remote: BLE TRAFFIC %s\r\n", s_line + 12);
+                } else if (strcmp(s_line, "BLE STATUS") == 0) {
+                    pl_ble_spike_status();
+#endif
                 } else if (strcmp(s_line, "SCAN") == 0) {
                     pl_log("debug-remote: SCAN -> dispatched\r\n");
                     pl_bt_debug_scan();
