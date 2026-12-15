@@ -44,8 +44,13 @@ static int fake_get(void *c, uint32_t tag, uint8_t *buf, uint32_t size) {
     memcpy(buf, t->data, n);
     return (int)n;
 }
+static int s_store_fail_tag_mask; // nonzero: store_tag of PL:S:12 returns 2
+static int s_store_fail_all;
 static int fake_store(void *c, uint32_t tag, const uint8_t *data, uint32_t size) {
     (void)c;
+    if (s_store_fail_all || (s_store_fail_tag_mask && tag == pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS))) {
+        return 2;
+    }
     fake_tag_t *t = fake_find(tag);
     for (int i = 0; !t && i < FAKE_TAGS; i++) {
         if (!s_flash[i].len) {
@@ -543,6 +548,119 @@ static void forget_drops_the_staged_save(void) {
     assert(pl_persist_boot_device_count() == 0);
 }
 
+// --- Bead pico-link-53wk.2: PL:S:12 boot path in the real persist.c. ---
+static uint32_t uc_tag(void) { return TAG(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS); }
+
+static void put_uc(uint8_t version, uint8_t committed, uint8_t trial, uint8_t attempts, uint8_t result, bool good_crc, int pad) {
+    uint8_t r[16] = {version, committed, trial, attempts, result};
+    uint16_t crc = pl_persist_crc16(r, 5);
+    r[5] = (uint8_t)(good_crc ? crc : crc ^ 0x55);
+    r[6] = (uint8_t)((good_crc ? crc : crc ^ 0x55) >> 8);
+    fake_store(NULL, uc_tag(), r, (uint32_t)(7 + pad));
+}
+
+static uint8_t uc_boot(bool *trial) { return pl_persist_usb_class_boot(trial); }
+
+static void uc_virgin_store_gets_default(void) {
+    pl_persist_open();
+    bool trial = true;
+    assert(uc_boot(&trial) == PL_USB_UAC_DEFAULT && !trial);
+    assert(fake_find(uc_tag()) && fake_find(uc_tag())->len == 7);
+    // Written once; a second boot reads it back with no change.
+    fake_tag_t before[FAKE_TAGS];
+    memcpy(before, s_flash, sizeof(s_flash));
+    assert(uc_boot(&trial) == PL_USB_UAC_DEFAULT);
+    assert(memcmp(before, s_flash, sizeof(s_flash)) == 0);
+}
+
+// Each tag family that proves a prior install pins an absent record to UAC2.
+static void uc_existing_probe(void) {
+    struct { uint8_t kind, idx; } probes[] = {{PL_PERSIST_KIND_MARKER, 0}, {PL_PERSIST_KIND_SETTINGS, 0}, {PL_PERSIST_KIND_SETTINGS, 11},
+                                              {PL_PERSIST_KIND_DEVICE, 0}, {PL_PERSIST_KIND_DEVICE, PL_PERSIST_DEVICE_SLOTS - 1},
+                                              {PL_PERSIST_KIND_PRESET, 0}, {PL_PERSIST_KIND_PRESET, PL_PERSIST_PRESET_SLOTS - 1}};
+    pl_persist_open();
+    for (unsigned i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+        memset(s_flash, 0, sizeof(s_flash));
+        uint8_t b = 1;
+        fake_store(NULL, TAG(probes[i].kind, probes[i].idx), &b, 1);
+        assert(pl_persist_store_is_existing());
+    }
+    // PL:S:12 itself, and BTstack's own tags, do not count.
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 1, 0, 0, 0, true, 0);
+    uint8_t b = 1;
+    fake_store(NULL, 0x42544C00u, &b, 1);
+    assert(!pl_persist_store_is_existing());
+    // An existing install without a record is pinned to UAC2 and the pin is written.
+    memset(s_flash, 0, sizeof(s_flash));
+    put_store(1);
+    bool trial = true;
+    assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial);
+    assert(fake_find(uc_tag()));
+}
+
+static void uc_crc_and_length_corruption_is_rewritten(void) {
+    pl_persist_open();
+    bool trial;
+    // Bad CRC, truncated, version 0: each is corruption -> pinned UAC2 and rewritten as v1.
+    for (int k = 0; k < 3; k++) {
+        memset(s_flash, 0, sizeof(s_flash));
+        if (k == 0) put_uc(1, 1, 0, 0, 0, false, 0);
+        if (k == 1) put_uc(1, 1, 0, 0, 0, true, -2);
+        if (k == 2) put_uc(0, 1, 0, 0, 0, true, 0);
+        trial = true;
+        assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial);
+        fake_tag_t *t = fake_find(uc_tag());
+        assert(t && t->len == 7 && t->data[0] == 1 && t->data[1] == 2);
+    }
+}
+
+// A record from newer firmware is never rewritten; this boot runs UAC2.
+static void uc_foreign_record_is_kept(void) {
+    pl_persist_open();
+    bool trial = true;
+    for (int k = 0; k < 2; k++) {
+        memset(s_flash, 0, sizeof(s_flash));
+        if (k == 0) put_uc(2, 1, 0, 0, 0, true, 0);  // newer version
+        if (k == 1) put_uc(1, 1, 0, 0, 0, true, 5);  // longer
+        fake_tag_t before = *fake_find(uc_tag());
+        assert(uc_boot(&trial) == PL_UC_CLASS_UAC2 && !trial);
+        assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
+    }
+}
+
+static void uc_valid_trial_counts_attempts(void) {
+    pl_persist_open();
+    bool trial = false;
+    put_uc(1, 2, 1, 0, 0, true, 0);
+    assert(uc_boot(&trial) == 1 && trial);
+    assert(fake_find(uc_tag())->data[3] == 1);
+    assert(uc_boot(&trial) == 1 && trial && fake_find(uc_tag())->data[3] == 2);
+    assert(uc_boot(&trial) == 2 && !trial); // reverted
+    assert(fake_find(uc_tag())->data[2] == 0 && fake_find(uc_tag())->data[4] == 2);
+}
+
+// The attempt cannot be recorded: no trial this boot, flash untouched, forever.
+static void uc_failed_attempt_write_means_no_trial(void) {
+    pl_persist_open();
+    bool trial = true;
+    put_uc(1, 2, 1, 0, 0, true, 0);
+    fake_tag_t before = *fake_find(uc_tag());
+    s_store_fail_tag_mask = 1;
+    for (int i = 0; i < 4; i++) {
+        trial = true;
+        assert(uc_boot(&trial) == 2 && !trial);
+        assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
+    }
+    // A failed migration pin still boots the safe class.
+    memset(s_flash, 0, sizeof(s_flash));
+    put_store(1);
+    trial = true;
+    assert(uc_boot(&trial) == 2 && !trial);
+    // Restore the store.
+    s_store_fail_tag_mask = 0;
+}
+
 int main(void) {
     run("current schema loads, flash untouched", current_schema_loads_unchanged);
     run("downgrade from schema 2 preserves everything", downgrade_from_schema_2);
@@ -561,5 +679,11 @@ int main(void) {
     run("scope migration table", scope_migration_table);
     run("pairing while host streams survives reboot", pairing_while_host_streams_survives_reboot);
     run("forget drops the staged save", forget_drops_the_staged_save);
+    run("usb class: virgin store gets the default", uc_virgin_store_gets_default);
+    run("usb class: existing-install probe", uc_existing_probe);
+    run("usb class: crc/length corruption is rewritten", uc_crc_and_length_corruption_is_rewritten);
+    run("usb class: foreign record is kept", uc_foreign_record_is_kept);
+    run("usb class: trial counts attempts then reverts", uc_valid_trial_counts_attempts);
+    run("usb class: failed attempt write means no trial", uc_failed_attempt_write_means_no_trial);
     return 0;
 }

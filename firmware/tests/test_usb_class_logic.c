@@ -136,7 +136,8 @@ static void test_no_host(void) {
     CHECK(!pl_uc_trial_timed_out(&t));
     t.now_ms = 17000;
     CHECK(pl_uc_trial_timed_out(&t));
-    // Never mounted: counted from the first SOF.
+    // Never mounted: counted from the first SOF (effectively unreachable in the
+    // firmware, where SOFs are armed in tud_mount_cb; kept correct regardless).
     t = (pl_uc_timer_t){.trial_boot = true, .sof_seen = true, .first_sof_ms = 500, .now_ms = 15499};
     CHECK(!pl_uc_trial_timed_out(&t));
     t.now_ms = 15500;
@@ -220,6 +221,46 @@ static void test_trial_equal_committed(void) {
     CHECK(b.use_class == 1 && !b.trial_boot && b.write && f.rec.trial == 0 && f.rec.last_result == 0);
 }
 
+// A trial boot whose attempt write fails must not run the trial (crash-loop guard).
+static void test_write_failed(void) {
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_UAC2}};
+    pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC1);
+    pl_uc_state_t stored = f.rec;
+    pl_uc_boot_t b = pl_uc_boot_decide(PL_UC_REC_VALID, &stored, true, 0);
+    CHECK(b.trial_boot && b.use_class == PL_UC_CLASS_UAC1 && b.write && b.next.trial_attempts == 1);
+    pl_uc_boot_write_failed(&b, &stored, true);
+    CHECK(!b.trial_boot && b.use_class == PL_UC_CLASS_UAC2);
+    CHECK(b.next.trial == PL_UC_CLASS_UAC1 && b.next.trial_attempts == 0); // mirrors flash
+    // Every boot with a dead store is the same safe boot: never trial, never UAC1.
+    for (int i = 0; i < 5; i++) {
+        b = pl_uc_boot_decide(PL_UC_REC_VALID, &stored, true, 0);
+        pl_uc_boot_write_failed(&b, &stored, true);
+        CHECK(!b.trial_boot && b.use_class == PL_UC_CLASS_UAC2);
+    }
+    // Migration pin / revert write failing: class is already the safe one, unchanged.
+    b = pl_uc_boot_decide(PL_UC_REC_ABSENT, NULL, true, PL_UC_CLASS_UAC1);
+    pl_uc_boot_write_failed(&b, &stored, false);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.trial_boot);
+    stored.trial_attempts = PL_UC_MAX_ATTEMPTS;
+    b = pl_uc_boot_decide(PL_UC_REC_VALID, &stored, true, 0);
+    pl_uc_boot_write_failed(&b, &stored, true);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.trial_boot);
+}
+
+static void test_classify(void) {
+    const int N = 7;
+    CHECK(pl_uc_classify(0, 0, false, N, 1) == PL_UC_REC_ABSENT);
+    CHECK(pl_uc_classify(N, 1, true, N, 1) == PL_UC_REC_VALID);
+    CHECK(pl_uc_classify(N, 1, false, N, 1) == PL_UC_REC_INVALID);  // CRC corruption
+    CHECK(pl_uc_classify(N - 1, 1, true, N, 1) == PL_UC_REC_INVALID); // truncated
+    CHECK(pl_uc_classify(N, 0, true, N, 1) == PL_UC_REC_INVALID);   // older/zero version
+    CHECK(pl_uc_classify(N, 2, false, N, 1) == PL_UC_REC_FOREIGN);  // newer version
+    CHECK(pl_uc_classify(N + 3, 1, false, N, 1) == PL_UC_REC_FOREIGN); // longer
+    // Foreign: UAC2, nothing written, trial never started.
+    pl_uc_boot_t b = pl_uc_boot_decide(PL_UC_REC_FOREIGN, NULL, false, PL_UC_CLASS_UAC1);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot);
+}
+
 int main(void) {
     test_migration();
     test_corrupt_record();
@@ -231,6 +272,8 @@ int main(void) {
     test_factory_reset();
     test_restore_is_a_trial();
     test_trial_equal_committed();
+    test_write_failed();
+    test_classify();
     printf("ok: %d checks\n", g_checks);
     return 0;
 }

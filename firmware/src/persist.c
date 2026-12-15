@@ -1156,7 +1156,7 @@ static bool pl_persist_store_is_existing(void) {
     return false;
 }
 
-static void pl_persist_usb_class_store(const pl_uc_state_t *st) {
+static bool pl_persist_usb_class_store(const pl_uc_state_t *st) {
     pl_persist_usb_class_record_t rec = {
         .version = PL_PERSIST_USB_CLASS_VERSION,
         .committed = st->committed,
@@ -1165,39 +1165,52 @@ static void pl_persist_usb_class_store(const pl_uc_state_t *st) {
         .last_result = st->last_result,
     };
     rec.crc16 = pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_usb_class_record_t, crc16));
-    s_tlv_impl->store_tag(
+    // 0 = stored; 2 = bank full or the write failed (btstack_tlv_flash_bank).
+    int rc = s_tlv_impl->store_tag(
         &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS), (const uint8_t *)&rec, sizeof(rec)
     );
+    if (rc != 0) {
+        pl_log("persist: USB class record write FAILED rc=%d\r\n", rc);
+    }
+    return rc == 0;
 }
 
 uint8_t pl_persist_usb_class_boot(bool *trial_boot) {
     pl_uc_state_t stored = {0};
-    pl_uc_rec_kind_t kind = PL_UC_REC_ABSENT;
-    pl_persist_usb_class_record_t rec;
+    pl_uc_rec_kind_t kind;
+    // Larger than the record so a longer (newer) record shows as len > sizeof.
+    union {
+        pl_persist_usb_class_record_t rec;
+        uint8_t raw[16];
+    } u;
+    memset(&u, 0, sizeof(u));
     int len = s_tlv_impl->get_tag(
-        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS), (uint8_t *)&rec, sizeof(rec)
+        &s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS), u.raw, sizeof(u.raw)
     );
-    if (len > 0) {
-        kind = PL_UC_REC_INVALID;
-        if (len == (int)sizeof(rec) && rec.version == PL_PERSIST_USB_CLASS_VERSION &&
-            pl_persist_crc16((const uint8_t *)&rec, offsetof(pl_persist_usb_class_record_t, crc16)) == rec.crc16) {
-            stored = (pl_uc_state_t){rec.committed, rec.trial, rec.trial_attempts, rec.last_result};
-            kind = PL_UC_REC_VALID;
-        }
+    bool crc_ok = len >= (int)sizeof(u.rec) &&
+                  pl_persist_crc16((const uint8_t *)&u.rec, offsetof(pl_persist_usb_class_record_t, crc16)) == u.rec.crc16;
+    kind = pl_uc_classify(len, u.raw[0], crc_ok, (int)sizeof(u.rec), PL_PERSIST_USB_CLASS_VERSION);
+    if (kind == PL_UC_REC_VALID) {
+        stored = (pl_uc_state_t){u.rec.committed, u.rec.trial, u.rec.trial_attempts, u.rec.last_result};
     }
     // The existing-install probe only matters when there is no usable record.
-    // An invalid record means a record was there: never move a working install.
-    bool existing = kind == PL_UC_REC_INVALID || (kind == PL_UC_REC_ABSENT && pl_persist_store_is_existing());
+    // A corrupt or foreign record means a record was there: never move a working install.
+    bool existing = kind == PL_UC_REC_INVALID || kind == PL_UC_REC_FOREIGN ||
+                    (kind == PL_UC_REC_ABSENT && pl_persist_store_is_existing());
     pl_uc_boot_t b = pl_uc_boot_decide(kind, &stored, existing, PL_USB_UAC_DEFAULT);
-    s_uc_state = b.next;
-    if (b.write) {
-        pl_persist_usb_class_store(&b.next);
+    bool write_failed = false;
+    if (b.write && !pl_persist_usb_class_store(&b.next)) {
+        write_failed = true;
+        // A stored record that is valid by CRC but holds nonsense fields has no
+        // trial worth keeping; pl_uc_boot_decide already took the pin path for it.
+        pl_uc_boot_write_failed(&b, &stored, kind == PL_UC_REC_VALID && pl_uc_state_valid(&stored));
     }
+    s_uc_state = b.next;
     pl_log(
         "persist: USB class record=%s existing=%u -> use UAC%u committed=%u trial=%u attempts=%u result=%u%s%s\r\n",
-        kind == PL_UC_REC_VALID ? "valid" : (kind == PL_UC_REC_INVALID ? "invalid" : "absent"), (unsigned)existing,
-        (unsigned)b.use_class, (unsigned)b.next.committed, (unsigned)b.next.trial, (unsigned)b.next.trial_attempts,
-        (unsigned)b.next.last_result, b.trial_boot ? " TRIAL" : "", b.write ? " (wrote)" : ""
+        kind == PL_UC_REC_VALID ? "valid" : (kind == PL_UC_REC_INVALID ? "invalid" : (kind == PL_UC_REC_FOREIGN ? "foreign" : "absent")),
+        (unsigned)existing, (unsigned)b.use_class, (unsigned)b.next.committed, (unsigned)b.next.trial, (unsigned)b.next.trial_attempts,
+        (unsigned)b.next.last_result, b.trial_boot ? " TRIAL" : "", b.write ? (write_failed ? " (write FAILED)" : " (wrote)") : ""
     );
     *trial_boot = b.trial_boot;
     return b.use_class;

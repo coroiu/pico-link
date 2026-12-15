@@ -45,8 +45,29 @@ static inline bool pl_uc_state_valid(const pl_uc_state_t *s) {
 typedef enum {
     PL_UC_REC_ABSENT,  // no PL:S:12 tag
     PL_UC_REC_VALID,   // CRC, version and fields all good
-    PL_UC_REC_INVALID, // present but bad length/version/CRC/fields
+    PL_UC_REC_INVALID, // present but corrupt: bad CRC, truncated, or bad fields
+    PL_UC_REC_FOREIGN, // a layout this build does not know (newer version or longer): never rewritten
 } pl_uc_rec_kind_t;
+
+// Classify the raw PL:S:12 read. `len` is the stored length as reported by a
+// read into a buffer larger than the record (so a longer record shows as
+// len > rec_size), `version` the first byte, `crc_ok` the CRC check over the
+// first rec_size - 2 bytes (ignored when not meaningful). A newer version or a
+// longer record belongs to newer firmware: FOREIGN, kept intact. Only a v1
+// record of the right length with a bad CRC, a truncated one, or an older/zero
+// version is corruption (INVALID, rewritten).
+static inline pl_uc_rec_kind_t pl_uc_classify(int len, uint8_t version, bool crc_ok, int rec_size, uint8_t cur_version) {
+    if (len <= 0) {
+        return PL_UC_REC_ABSENT;
+    }
+    if (len > rec_size || version > cur_version) {
+        return PL_UC_REC_FOREIGN;
+    }
+    if (len == rec_size && version == cur_version && crc_ok) {
+        return PL_UC_REC_VALID;
+    }
+    return PL_UC_REC_INVALID;
+}
 
 typedef struct {
     uint8_t use_class;     // the class this boot enumerates as
@@ -68,6 +89,12 @@ typedef struct {
 static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_state_t *stored, bool store_existing,
                                              uint8_t default_class) {
     pl_uc_boot_t out = {0};
+    if (kind == PL_UC_REC_FOREIGN) {
+        // Newer firmware wrote this: leave it alone and run the safe class.
+        out.use_class = PL_UC_CLASS_UAC2;
+        out.next = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC2};
+        return out;
+    }
     if (kind != PL_UC_REC_VALID || stored == 0 || !pl_uc_state_valid(stored)) {
         uint8_t c = store_existing ? PL_UC_CLASS_UAC2 : (pl_uc_class_valid(default_class) ? default_class : PL_UC_CLASS_UAC2);
         out.use_class = c;
@@ -101,6 +128,21 @@ static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_
     out.write = true;
     out.trial_boot = true;
     return out;
+}
+
+// The record write the decision asked for did not land (store_tag != 0: bank
+// full or write failed). A trial boot whose attempt could not be counted must
+// not run: with nothing recorded a crash loop would repeat "attempt 1" forever.
+// Fall back to the committed class with no trial this boot; RAM mirrors what is
+// still on flash so a later flush cannot invent state. Other writes (the
+// migration pin, a clean-up, a revert record) need no fallback: the class
+// chosen is already the committed/safe one and the next boot decides again.
+static inline void pl_uc_boot_write_failed(pl_uc_boot_t *b, const pl_uc_state_t *stored, bool stored_valid) {
+    if (b->trial_boot && stored_valid) {
+        b->use_class = stored->committed;
+        b->next = *stored;
+        b->trial_boot = false;
+    }
 }
 
 // The host's audio driver bound during a trial boot: the trial class becomes
@@ -160,7 +202,10 @@ typedef struct {
 
 // True when a trial boot should reboot to count the failed attempt: a host is
 // present and PL_UC_FAIL_TIMEOUT_MS passed since mount (or, never mounted,
-// since the first SOF) without an audio-class request. With no SOFs (charger,
+// since the first SOF) without an audio-class request. In the firmware the
+// SOF counter is armed in tud_mount_cb, so a host with SOFs seen has mounted
+// and the never-mounted branch is effectively dead; it is kept only so the
+// function stays correct if the SOF source changes. With no SOFs (charger,
 // no host) the timer never runs. Wrap-safe.
 static inline bool pl_uc_trial_timed_out(const pl_uc_timer_t *t) {
     if (!t->trial_boot || t->committed || !t->sof_seen) {
