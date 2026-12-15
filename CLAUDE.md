@@ -174,6 +174,12 @@ trickling them, and always attach a recommendation.
 
 **Never ask** for permission to verify something. Run the command.
 
+**Board actions need a push notification.** Andreas asked for this explicitly on
+2026-12-15. Whenever you need him to do something with a board (plug or unplug,
+swap boards, hold BOOTSEL or the encoder knob, power-cycle, put headphones in
+pairing mode), send a PushNotification as well as the message. Say what to do in
+one line. If it returns "not sent" (terminal active), the message alone is fine.
+
 **Never ask** for the board or the headphones. The attached board and the test
 headphones are Claude's to use for hardware work: flash, reboot, stream, soak,
 reconnect, without asking first. Andreas keeps a separate board on a separate
