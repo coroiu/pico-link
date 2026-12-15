@@ -23,8 +23,8 @@ embeds this file in the release manifest.
 
 ### Fixed
 - Connecting to headphones is more reliable when both sides try to connect at the same moment.
-- The Bluetooth link is dropped cleanly on every restart, so headphones reconnect faster afterwards.
-- The web companion no longer mistakes a Pimoroni board for the Pico Link board.
+- The Bluetooth link is dropped cleanly on every restart, so headphones reconnect reliably afterwards.
+- The web companion no longer mistakes a Pimoroni board for the custom board.
 
 ## [0.17.2] - 2026-12-14
 
@@ -39,7 +39,7 @@ embeds this file in the release manifest.
 ## [0.17.0] - 2026-12-14
 
 ### Added
-- Settings: "Show alerts" (off by default) hides audio fault notices.
+- Settings: "Audio warnings" (off by default) hides audio fault notices.
 - The cover transition now also plays in the Split view.
 - The web companion accepts larger backup files.
 
@@ -59,7 +59,5 @@ embeds this file in the release manifest.
 ## [0.15.0] - 2026-12-13
 
 ### Added
-- Cover transition: album art slides or fades into the next track instead of jumping. It is opt-in and can be switched on in Settings.
+- Cover transition: album art slides or fades into the next track instead of jumping. It is off by default; switch it on in Settings > Debug.
 
-### Fixed
-- Uploading large pictures from the web companion over USB no longer fails part-way.
