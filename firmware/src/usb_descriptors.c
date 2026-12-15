@@ -27,12 +27,8 @@
 #include "esp_updater.h"
 #include "esp_updater_logic.h"
 #include "uac_req_logic.h"
+#include "usb_class.h"
 #include "usb_descriptors.h"
-
-#if PL_USB_UAC1
-// Lets picotool and the web updater tell this image from the UAC2 one.
-bi_decl(bi_program_feature("USB audio: UAC1"));
-#endif
 
 //--------------------------------------------------------------------+
 // Endpoint numbers
@@ -73,46 +69,54 @@ _Static_assert(EPNUM_AUDIO_OUT == PL_UAC_SPEAKER_EP && EPNUM_MIC_IN == PL_UAC_MI
 #define USBD_PID (0x000C)
 #endif
 
-static const tusb_desc_device_t usbd_desc_device = {
-    .bLength = sizeof(tusb_desc_device_t),
-    .bDescriptorType = TUSB_DESC_DEVICE,
-    // Bumped 0x0200 -> 0x0210 -- bead pico-link-ycm2.3 (design comment on
-    // pico-link-ycm2, section 1): a host only asks GET_DESCRIPTOR(BOS) for
-    // bcdUSB >= 0x0201, and BOS is how Windows discovers the MS OS 2.0
-    // descriptor set below (no BOS -> no WinUSB on iface 4/6).
-    .bcdUSB = 0x0210,
-    .bDeviceClass = TUSB_CLASS_MISC,
-    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
-    .bDeviceProtocol = MISC_PROTOCOL_IAD,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = USBD_VID,
-    .idProduct = USBD_PID,
-    // Bumped 0x0100 -> 0x0101 for the HID interface addition (bead
-    // pico-link-47z.1), then 0x0101 -> 0x0102 for the Pico Link Config
-    // vendor interface (bead pico-link-ryw.12.5, design comment on
-    // pico-link-ryw.12: "bump bcdDevice ... so hosts drop cached
-    // descriptors"), then 0x0102 -> 0x0103 for the BOS/MS OS 2.0 addition
-    // (bead pico-link-ycm2.3, same reasoning: a cached pre-BOS devnode must
-    // not be reused), then 0x0103 -> 0x0104 for the Pico Link Now Playing
-    // interface 7 and its third MS OS 2.0 function subset (bead
-    // pico-link-24wp.19: Windows only re-reads MS OS 2.0 on a new bcdDevice,
-    // else WinUSB never binds iface 7 on a PC that saw the old descriptor),
-    // then 0x0104 -> 0x0105 for the adaptive/no-feedback-EP descriptor shape
-    // (bead pico-link-ycm2.7.2), then 0x0106 for builds that add the
-    // microphone function (bead pico-link-1q4u.5). PID deliberately NOT bumped -- see
-    // .planning/design/2026-09-02-media-keys.md section 2.5.
-    // UAC1 builds set bit 7 (0x0185): Windows keys its cached descriptors and
-    // driver choice on VID+PID+bcdDevice (design sec 7).
+// One body, two bcdDevice values: the UAC2 and UAC1 device descriptors differ
+// in nothing else (bead pico-link-53wk).
+#define PL_DEVICE_DESCRIPTOR(_bcd_device) { \
+    .bLength = sizeof(tusb_desc_device_t), \
+    .bDescriptorType = TUSB_DESC_DEVICE, \
+    /* 0x0210: a host only asks GET_DESCRIPTOR(BOS) for bcdUSB >= 0x0201, and
+     * BOS is how Windows discovers the MS OS 2.0 set (bead pico-link-ycm2.3). */ \
+    .bcdUSB = 0x0210, \
+    .bDeviceClass = TUSB_CLASS_MISC, \
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON, \
+    .bDeviceProtocol = MISC_PROTOCOL_IAD, \
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, \
+    .idVendor = USBD_VID, \
+    .idProduct = USBD_PID, \
+    .bcdDevice = (_bcd_device), \
+    .iManufacturer = STRID_MANUFACTURER, \
+    .iProduct = STRID_PRODUCT, \
+    .iSerialNumber = STRID_SERIAL, \
+    .bNumConfigurations = 1, \
+}
+
+// Version history of the base bcdDevice (kept from when there was one
+// descriptor).
+// Bumped 0x0100 -> 0x0101 for the HID interface addition (bead
+// pico-link-47z.1), then 0x0101 -> 0x0102 for the Pico Link Config
+// vendor interface (bead pico-link-ryw.12.5, design comment on
+// pico-link-ryw.12: "bump bcdDevice ... so hosts drop cached
+// descriptors"), then 0x0102 -> 0x0103 for the BOS/MS OS 2.0 addition
+// (bead pico-link-ycm2.3, same reasoning: a cached pre-BOS devnode must
+// not be reused), then 0x0103 -> 0x0104 for the Pico Link Now Playing
+// interface 7 and its third MS OS 2.0 function subset (bead
+// pico-link-24wp.19: Windows only re-reads MS OS 2.0 on a new bcdDevice,
+// else WinUSB never binds iface 7 on a PC that saw the old descriptor),
+// then 0x0104 -> 0x0105 for the adaptive/no-feedback-EP descriptor shape
+// (bead pico-link-ycm2.7.2), then 0x0106 for builds that add the
+// microphone function (bead pico-link-1q4u.5). PID deliberately NOT bumped -- see
+// .planning/design/2026-09-02-media-keys.md section 2.5.
+// UAC1 sets bit 7 (0x0185/0x0186): Windows keys its cached descriptors and
+// driver choice on VID+PID+bcdDevice (design sec 7).
 #if PL_USB_MIC
-    .bcdDevice = 0x0106 | (PL_USB_UAC1 ? 0x0080 : 0),
+#define PL_BCD_DEVICE_UAC2 0x0106
 #else
-    .bcdDevice = 0x0105 | (PL_USB_UAC1 ? 0x0080 : 0),
+#define PL_BCD_DEVICE_UAC2 0x0105
 #endif
-    .iManufacturer = STRID_MANUFACTURER,
-    .iProduct = STRID_PRODUCT,
-    .iSerialNumber = STRID_SERIAL,
-    .bNumConfigurations = 1,
-};
+#define PL_BCD_DEVICE_UAC1 (PL_BCD_DEVICE_UAC2 | 0x0080)
+
+static const tusb_desc_device_t usbd_desc_device_uac2 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC2);
+static const tusb_desc_device_t usbd_desc_device_uac1 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC1);
 
 // ESP32 updater mode (bead pico-link-zj1c.14): same VID/PID/serial so the
 // browser's existing permission still names this device, but a different
@@ -140,7 +144,7 @@ const uint8_t *tud_descriptor_device_cb(void) {
     if (pl_esp_updater_active()) {
         return (const uint8_t *)&usbd_desc_device_updater;
     }
-    return (const uint8_t *)&usbd_desc_device;
+    return (const uint8_t *)(pl_usb_uac_mode() == PL_UAC1 ? &usbd_desc_device_uac1 : &usbd_desc_device_uac2);
 }
 
 //--------------------------------------------------------------------+
@@ -149,29 +153,31 @@ const uint8_t *tud_descriptor_device_cb(void) {
 #define USBD_MAX_POWER_MA (250)
 
 #if PL_USB_MIC
-#if PL_USB_UAC1
-#define PL_USB_MIC_DESC_LEN PL_UAC1_MIC_DESC_LEN
 _Static_assert(PL_UAC1_MIC_DESC_LEN == 110, "UAC1 microphone function");
-#else
-#define PL_USB_MIC_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
-#endif
 _Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16 + 1) samples per 1 ms frame");
+#define PL_USB_MIC_DESC_LEN_UAC2 TUD_AUDIO_MIC_ONE_CH_DESC_LEN
+#define PL_USB_MIC_DESC_LEN_UAC1 PL_UAC1_MIC_DESC_LEN
 #else
-#define PL_USB_MIC_DESC_LEN 0
+#define PL_USB_MIC_DESC_LEN_UAC2 0
+#define PL_USB_MIC_DESC_LEN_UAC1 0
 #endif
 
-#if PL_USB_UAC1
 _Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 112, "UAC1 speaker function");
-#endif
 
-#define USBD_DESC_LEN (TUD_CONFIG_DESC_LEN \
-    + CFG_TUD_AUDIO_FUNC_1_DESC_LEN \
+// The two configurations are the same bytes except for the audio functions:
+// interface numbers, endpoint addresses and every non-audio interface are
+// shared (bead pico-link-53wk, design sec 3 D3). Totals use the named
+// constants, NOT CFG_TUD_AUDIO_FUNC_*_DESC_LEN (those are runtime values).
+#define PL_USBD_DESC_LEN_COMMON (TUD_CONFIG_DESC_LEN \
     + TUD_CDC_DESC_LEN \
     + TUD_RPI_RESET_DESC_LEN \
     + TUD_HID_DESC_LEN \
     + TUD_PL_CONFIG_DESC_LEN \
-    + TUD_PL_NP_DESC_LEN \
-    + PL_USB_MIC_DESC_LEN)
+    + TUD_PL_NP_DESC_LEN)
+#define USBD_DESC_LEN_UAC2 (PL_USBD_DESC_LEN_COMMON \
+    + TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN + PL_USB_MIC_DESC_LEN_UAC2)
+#define USBD_DESC_LEN_UAC1 (PL_USBD_DESC_LEN_COMMON \
+    + PL_UAC1_SPEAKER_DESC_LEN + PL_USB_MIC_DESC_LEN_UAC1)
 
 // HID consumer-control report descriptor -- single 16-bit usage field, no
 // report ID (TinyUSB's stock consumer-control template). Covers play/pause
@@ -182,15 +188,38 @@ static const uint8_t desc_hid_report[] = {
     TUD_HID_REPORT_DESC_CONSUMER()
 };
 
-// Sized by the initializer list, not by USBD_DESC_LEN directly: this way a
-// mismatch between USBD_DESC_LEN's macro arithmetic and what the
-// TUD_*_DESCRIPTOR macros actually expand to is a compile-time array-size
-// mismatch (via the _Static_assert below) instead of a silent
-// implicit-zero-fill truncation that would only surface as a host-side
-// enumeration failure.
-static const uint8_t usbd_desc_cfg[] = {
+// The non-audio interfaces, shared by both configurations. Block comments
+// only: this is a macro body.
+#define PL_USBD_CFG_COMMON \
+    /* CDC: interface number, string index, EP notif addr & size, EP data out/in addr & size. */ \
+    TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, STRID_CDC, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64), \
+    /* Driverless-reset vendor interface -- keeps `picotool reboot -f -u` \
+     * working (see reset_interface.c, still linked via pico_enable_stdio_usb). \
+     * FROZEN at ITF_NUM_RESET == 4. Nothing may be inserted between this \
+     * entry and the HID entry below -- see usb_descriptors.h's comment on \
+     * ITF_NUM_RESET for why. TUD_RPI_RESET_DESCRIPTOR's own expansion \
+     * already ends in a trailing comma, so no comma is added here. */ \
+    TUD_RPI_RESET_DESCRIPTOR(ITF_NUM_RESET, STRID_RESET) \
+    /* HID consumer-control (media keys) -- after RESET, before CONFIG. \
+     * Interface number, string index, protocol, report descriptor len, EP In addr, size, polling interval (ms). \
+     * TUD_HID_DESCRIPTOR's own expansion ends in a trailing comma too. */ \
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, STRID_HID, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report), EPNUM_HID_IN, 8, 10), \
+    /* Pico Link Config -- bead pico-link-ryw.12.5: zero-endpoint vendor \
+     * interface for host->device preset import (control transfers only, \
+     * see usb_config_itf.h). Interfaces are append-only. */ \
+    TUD_PL_CONFIG_DESCRIPTOR(ITF_NUM_CONFIG, STRID_CONFIG) \
+    TUD_PL_NP_DESCRIPTOR(ITF_NUM_NOWPLAYING, STRID_NOWPLAYING)
+
+// Sized by the initializer list, not by USBD_DESC_LEN_* directly: this way a
+// mismatch between the macro arithmetic and what the TUD_*_DESCRIPTOR macros
+// actually expand to is a compile-time array-size mismatch (via the
+// _Static_assert below) instead of a silent implicit-zero-fill truncation
+// that would only surface as a host-side enumeration failure.
+//
+// UAC2 (the main-branch descriptor, byte for byte; firmware/tests/golden/).
+static const uint8_t usbd_desc_cfg_uac2[] = {
     // Config number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN, 0x00, USBD_MAX_POWER_MA),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN_UAC2, 0x00, USBD_MAX_POWER_MA),
 
     // Interface number, string index, bytes/sample, bits/sample, EP out, EP out size, AC interrupt EP
     // 16-bit stereo @ up to 48kHz: TUD_AUDIO_EP_SIZE rounds up for rate
@@ -200,54 +229,40 @@ static const uint8_t usbd_desc_cfg[] = {
     // byte-count question -- see usb_descriptors.h's macro doc comment for
     // why (the 3-byte/4-byte macOS-vs-Windows disagreement this used to
     // document disappears structurally once there is no feedback EP).
-#if PL_USB_UAC1
-    PL_UAC1_SPEAKER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
-        CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
-        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX),
-#else
     TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
         CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
         EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX, EPNUM_AUDIO_INT),
-#endif
 
-    // CDC: interface number, string index, EP notif addr & size, EP data out/in addr & size.
-    TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, STRID_CDC, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
-
-    // Driverless-reset vendor interface -- keeps `picotool reboot -f -u`
-    // working (see reset_interface.c, still linked via pico_enable_stdio_usb).
-    // FROZEN at ITF_NUM_RESET == 4. Nothing may be inserted between this
-    // entry and the HID entry below -- see usb_descriptors.h's comment on
-    // ITF_NUM_RESET for why.
-    // NOTE: TUD_RPI_RESET_DESCRIPTOR's own expansion (usb_descriptors.h)
-    // already ends in a trailing comma, so no comma is added here.
-    TUD_RPI_RESET_DESCRIPTOR(ITF_NUM_RESET, STRID_RESET)
-
-    // HID consumer-control (media keys) -- after RESET, before CONFIG.
-    // Interface number, string index, protocol, report descriptor len, EP In addr, size, polling interval (ms).
-    // NOTE: TUD_HID_DESCRIPTOR's own expansion ends in a trailing comma
-    // (same as TUD_RPI_RESET_DESCRIPTOR above), so none is added here.
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, STRID_HID, HID_ITF_PROTOCOL_NONE, sizeof(desc_hid_report), EPNUM_HID_IN, 8, 10),
-
-    // Pico Link Config -- bead pico-link-ryw.12.5: zero-endpoint vendor
-    // interface for host->device preset import (control transfers only,
-    // see usb_config_itf.h). Interfaces are append-only.
-    TUD_PL_CONFIG_DESCRIPTOR(ITF_NUM_CONFIG, STRID_CONFIG)
-
-    TUD_PL_NP_DESCRIPTOR(ITF_NUM_NOWPLAYING, STRID_NOWPLAYING)
+    PL_USBD_CFG_COMMON
 
 #if PL_USB_MIC
     // Microphone: its own IAD, 16 kHz mono 16-bit, async ISO IN.
     // Interface number, string index, bytes/sample, bits/sample, EP in, EP in size.
-#if PL_USB_UAC1
-    PL_UAC1_MIC_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
-#else
     TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, 2, 16, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
-#endif
 #endif
 };
 
-_Static_assert(sizeof(usbd_desc_cfg) == USBD_DESC_LEN,
-    "usbd_desc_cfg's actual byte count does not match USBD_DESC_LEN's macro arithmetic");
+_Static_assert(sizeof(usbd_desc_cfg_uac2) == USBD_DESC_LEN_UAC2,
+    "usbd_desc_cfg_uac2's actual byte count does not match USBD_DESC_LEN_UAC2's macro arithmetic");
+
+// UAC1: same interfaces and endpoints, UAC1 audio functions (no status
+// interrupt endpoint; design 2026-12-14-uac1.md).
+static const uint8_t usbd_desc_cfg_uac1[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN_UAC1, 0x00, USBD_MAX_POWER_MA),
+
+    PL_UAC1_SPEAKER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
+        CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX),
+
+    PL_USBD_CFG_COMMON
+
+#if PL_USB_MIC
+    PL_UAC1_MIC_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#endif
+};
+
+_Static_assert(sizeof(usbd_desc_cfg_uac1) == USBD_DESC_LEN_UAC1,
+    "usbd_desc_cfg_uac1's actual byte count does not match USBD_DESC_LEN_UAC1's macro arithmetic");
 
 // Updater mode's one-interface configuration (see usbd_desc_device_updater).
 #define PL_UPD_DESC_LEN (TUD_CONFIG_DESC_LEN + 9)
@@ -263,7 +278,7 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     if (pl_esp_updater_active()) {
         return usbd_desc_cfg_updater;
     }
-    return usbd_desc_cfg;
+    return pl_usb_uac_mode() == PL_UAC1 ? usbd_desc_cfg_uac1 : usbd_desc_cfg_uac2;
 }
 
 //--------------------------------------------------------------------+
@@ -299,7 +314,7 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
 #define PL_MS_OS_20_CONFIG_SUBSET_LEN (0x0008 + 3 * PL_MS_OS_20_FUNC_SUBSET_LEN) // 488
 #define PL_MS_OS_20_DESC_LEN          (0x000A + PL_MS_OS_20_CONFIG_SUBSET_LEN)   // 498
 
-// Sized by the initializer list (same discipline as usbd_desc_cfg above):
+// Sized by the initializer list (same discipline as the configuration arrays above):
 // a mismatch between this macro arithmetic and the literal byte sequence
 // below is a compile-time array-size mismatch via the _Static_assert, not
 // a silent truncation that only shows up as Windows rejecting the set.

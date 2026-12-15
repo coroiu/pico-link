@@ -3,10 +3,20 @@
 (bead pico-link-1q4u.5): lengths, frozen interface numbers, endpoints, and the
 USB DPRAM the endpoints will take.
 
-Usage: check_usb_descriptors.py path/to/pico_link.elf [--uac1] [--mic | --no-mic]
---uac1 is the PL_USB_UAC1 build. The mic is expected unless --no-mic.
+Usage: check_usb_descriptors.py path/to/pico_link.elf [--no-mic]
+       check_usb_descriptors.py path/to/pico_link.elf --write-golden
+One image carries both USB audio class descriptor sets (bead pico-link-53wk).
+Both are checked from the one ELF, plus what must NOT change between them:
+interface numbers, endpoint addresses, every non-audio interface byte, the
+device descriptor (bar bcdDevice bit 7), BOS and the MS OS 2.0 set.
+The UAC2 configuration/device descriptors and the BOS/MS OS 2.0 bytes are also
+compared byte for byte against firmware/tests/golden/ (captured from main
+before the runtime switch); --write-golden rewrites those files from this ELF,
+which a descriptor change that is meant to be visible to hosts must do on
+purpose. The mic is expected unless --no-mic.
 Needs arm-none-eabi-nm/objcopy on PATH or in ARM_TOOLCHAIN_BIN.
 """
+import json
 import os
 import struct
 import subprocess
@@ -97,13 +107,21 @@ def check_function(cfg, at, want, name):
     assert got == want, f"UAC1 {name} function differs at offsets {diff}: {got.hex()}"
 
 
-def main():
-    elf = sys.argv[1]
-    uac1 = "--uac1" in sys.argv[2:]
-    mic = "--no-mic" not in sys.argv[2:]
-    cfg = symbol_bytes(elf, "usbd_desc_cfg")
-    dev = symbol_bytes(elf, "usbd_desc_device")
+GOLDEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden")
 
+
+def read_any(elf, *names):
+    """First symbol that exists: the runtime-switch name, then main's old one."""
+    for name in names:
+        try:
+            return symbol_bytes(elf, name)
+        except AssertionError:
+            pass
+    raise AssertionError(f"none of {names} found in {elf}")
+
+
+def parse(cfg, dev, uac1, mic):
+    """Per-class structural checks. Returns (itfs, eps, offsets of the audio functions)."""
     total, n_itf = struct.unpack_from("<HB", cfg, 2)
     assert cfg[1] == 2 and total == len(cfg), (total, len(cfg))
 
@@ -114,6 +132,7 @@ def main():
     cur = None
     off = 0
     declared_eps = {}
+    iad_offsets = {}
     for d in walk(cfg):
         kind = d[1]
         if kind == 4:
@@ -123,6 +142,7 @@ def main():
             declared_eps[cur] = 0
         elif kind == 11:
             iads.append((d[2], d[3]))
+            iad_offsets[d[2]] = off
         elif kind == 5:
             addr, attr, mps = d[2], d[3], struct.unpack_from("<H", d, 4)[0]
             assert addr not in eps, f"endpoint {addr:#x} used twice"
@@ -156,36 +176,120 @@ def main():
         assert got[0] == cls and (cls != 0xFF or got[1] == sub) and (cls != 1 or got[1] == sub), (num, got)
 
     bcd = struct.unpack_from("<H", dev, 12)[0]
+    want_bcd = (0x0106 if mic else 0x0105) | (0x0080 if uac1 else 0)
+    assert bcd == want_bcd, (hex(bcd), hex(want_bcd))
     if mic:
-        assert n_itf == 10 and bcd == (0x0186 if uac1 else 0x0106), (n_itf, hex(bcd))
+        assert n_itf == 10, n_itf
         assert iads.count((8, 2)) == 1, iads
         assert itfs[(8, 0)][:2] == (1, 1) and itfs[(8, 0)][2] == 0
         assert itfs[(9, 0)] == (1, 2, 0) and itfs[(9, 1)] == (1, 2, 1)
         assert eps[0x86] == (ISO, 34), eps.get(0x86)
     else:
-        assert n_itf == 8 and bcd == (0x0185 if uac1 else 0x0105) and 0x86 not in eps, (n_itf, hex(bcd))
+        assert n_itf == 8 and 0x86 not in eps, n_itf
     if uac1:
         assert len(UAC1_FUNCTION) == 112
         check_function(cfg, 9, UAC1_FUNCTION, "speaker")
         if mic:
             assert len(UAC1_MIC_FUNCTION) == 110
-            at, off = None, 0
-            for d in walk(cfg):
-                if d[1] == 11 and d[2] == 8:
-                    at = off
-                off += len(d)
-            check_function(cfg, at, UAC1_MIC_FUNCTION, "mic")
+            check_function(cfg, iad_offsets[8], UAC1_MIC_FUNCTION, "mic")
         assert itfs[(0, 0)][2] == 0 and 0x85 not in eps, "UAC1 has no status interrupt"
+    else:
+        assert itfs[(0, 0)][2] == 1 and 0x85 in eps, "UAC2 has the status interrupt"
     assert 0x81 not in eps, "feedback endpoint is back"
 
     # dcd_rp2040.c hw_endpoint_alloc: round to 64, double for bulk.
     dpram = sum(((mps + 63) // 64 * 64) * (2 if xfer == BULK else 1) for xfer, mps in eps.values())
     assert dpram < DPRAM_EPX, (dpram, DPRAM_EPX)
     iso_bytes = sum(mps for xfer, mps in eps.values() if xfer == ISO)
+    return itfs, eps, iad_offsets, (total, n_itf, bcd, dpram, iso_bytes)
 
-    print(f"OK: wTotalLength={total} interfaces={n_itf} bcdDevice={bcd:#06x} "
-          f"DPRAM={dpram}/{DPRAM_EPX} isoBytesPerFrame={iso_bytes}")
-    print("    endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps.items())))
+
+def non_audio_bytes(cfg, iad_offsets, mic):
+    """The configuration with the audio functions cut out, header minus
+    bNumInterfaces/wTotalLength-independent fields kept: what must be
+    byte-identical between the two classes."""
+    speaker_end = iad_offsets[8] if mic else len(cfg)
+    # Everything between the speaker function's end and the mic IAD (or the
+    # end): CDC, reset, HID, config, now playing. The speaker function ends
+    # where the CDC IAD begins.
+    at, off = None, 0
+    for d in walk(cfg):
+        if d[1] == 11 and d[2] == 2:  # CDC's IAD, first interface 2
+            at = off
+        off += len(d)
+    assert at is not None, "CDC IAD not found"
+    return cfg[at:speaker_end]
+
+
+def ms_os_function_interfaces(msos):
+    """First-interface numbers of the MS OS 2.0 function subsets."""
+    out, i = [], 0
+    while i < len(msos):
+        length, kind = struct.unpack_from("<HH", msos, i)
+        if kind == 2:  # MS_OS_20_SUBSET_HEADER_FUNCTION
+            out.append(msos[i + 4])
+        i += length if kind != 1 else 8  # step into the configuration subset
+    return out
+
+
+def main():
+    elf = sys.argv[1]
+    mic = "--no-mic" not in sys.argv[2:]
+    variant = "mic" if mic else "nomic"
+
+    cfg2 = read_any(elf, "usbd_desc_cfg_uac2", "usbd_desc_cfg")
+    dev2 = read_any(elf, "usbd_desc_device_uac2", "usbd_desc_device")
+    bos = symbol_bytes(elf, "desc_bos")
+    msos = symbol_bytes(elf, "desc_ms_os_20")
+    golden_path = os.path.join(GOLDEN_DIR, f"uac2-{variant}.json")
+    current = {"cfg": cfg2.hex(), "dev": dev2.hex(), "bos": bos.hex(), "msos": msos.hex()}
+
+    if "--write-golden" in sys.argv[2:]:
+        os.makedirs(GOLDEN_DIR, exist_ok=True)
+        with open(golden_path, "w") as f:
+            json.dump(current, f, indent=1, sort_keys=True)
+            f.write("\n")
+        print(f"wrote {golden_path}")
+        return
+
+    with open(golden_path) as f:
+        golden = json.load(f)
+    for key in ("cfg", "dev", "bos", "msos"):
+        assert golden[key] == current[key], (
+            f"UAC2 {key} descriptor differs from {golden_path} (main before the runtime switch): "
+            f"{current[key]} != {golden[key]}")
+
+    cfg1 = symbol_bytes(elf, "usbd_desc_cfg_uac1")
+    dev1 = symbol_bytes(elf, "usbd_desc_device_uac1")
+    itfs2, eps2, iad2, info2 = parse(cfg2, dev2, False, mic)
+    itfs1, eps1, iad1, info1 = parse(cfg1, dev1, True, mic)
+
+    # What must not move between modes (design sec 3 D3).
+    assert sorted(itfs1) == sorted(itfs2), "interface/alt set differs between modes"
+    for key in itfs2:
+        if key == (0, 0):
+            assert itfs1[key][:2] == itfs2[key][:2], "audio control interface class differs"
+        else:
+            assert itfs1[key] == itfs2[key], f"interface {key}: UAC1 {itfs1[key]} vs UAC2 {itfs2[key]}"
+    assert {a: v for a, v in eps2.items() if a != 0x85} == eps1, "endpoints differ beyond the status interrupt EP 0x85"
+    assert non_audio_bytes(cfg1, iad1, mic) == non_audio_bytes(cfg2, iad2, mic), \
+        "non-audio interfaces (CDC, reset, HID, config, now playing) differ between modes"
+    assert dev1[:12] == dev2[:12] and dev1[14:] == dev2[14:], "device descriptors differ beyond bcdDevice"
+    assert struct.unpack_from("<H", dev1, 12)[0] == struct.unpack_from("<H", dev2, 12)[0] | 0x0080
+    # BOS and MS OS 2.0 are single, class-independent descriptors. The vendor
+    # interfaces they bind WinUSB to must be vendor class in both configurations.
+    winusb_itfs = ms_os_function_interfaces(msos)
+    assert sorted(winusb_itfs) == [4, 6, 7], winusb_itfs
+    for itfs in (itfs1, itfs2):
+        for n in winusb_itfs:
+            assert itfs[(n, 0)][0] == 0xFF, f"MS OS 2.0 interface {n} is not vendor class"
+
+    for name, (total, n_itf, bcd, dpram, iso_bytes) in (("UAC2", info2), ("UAC1", info1)):
+        print(f"OK {name}: wTotalLength={total} interfaces={n_itf} bcdDevice={bcd:#06x} "
+              f"DPRAM={dpram}/{DPRAM_EPX} isoBytesPerFrame={iso_bytes}")
+    print("    UAC2 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps2.items())))
+    print("    UAC1 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps1.items())))
+    print(f"    non-audio bytes identical, BOS/MS OS 2.0 ({winusb_itfs}) identical, UAC2 == golden/{os.path.basename(golden_path)}")
 
 
 if __name__ == "__main__":

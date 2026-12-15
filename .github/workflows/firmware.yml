@@ -200,11 +200,13 @@ jobs:
           PICO_SDK_PATH: /home/runner/.pico-sdk/sdk/${{ env.PICO_SDK_VERSION }}
         run: cmake --build firmware/build-${{ matrix.name }} -j"$(nproc)"
 
-      - name: Check the UAC1 USB descriptors
-        if: matrix.name == 'release-uac1'
+      # Both USB audio class descriptor sets live in every image (bead
+      # pico-link-53wk); the UAC2 set must stay byte-identical to the golden
+      # files captured from main before the runtime switch.
+      - name: Check the USB descriptors (UAC2 and UAC1)
         env:
           ARM_TOOLCHAIN_BIN: /opt/arm-gnu-toolchain/bin
-        run: python3 firmware/tests/check_usb_descriptors.py firmware/build-${{ matrix.name }}/pico_link.elf --uac1
+        run: python3 firmware/tests/check_usb_descriptors.py firmware/build-${{ matrix.name }}/pico_link.elf
 
       - name: Collect UF2
         run: |

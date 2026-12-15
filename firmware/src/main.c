@@ -86,6 +86,7 @@
 #include "pl_loop_prof.h"
 #include "st7789.h"
 #include "usb_audio.h"
+#include "usb_class.h"
 #include "usb_config_itf.h"
 #include "usb_ep0_dbg.h"
 #include "usb_pump.h"
@@ -515,6 +516,10 @@ int main(void) {
         .role = TUSB_ROLE_DEVICE,
         .speed = TUSB_SPEED_AUTO,
     };
+    // Bead pico-link-53wk: the USB audio class is fixed before tusb_init()
+    // (usb_class.h). Hard-wired to UAC2 until boot-time selection lands
+    // (pico-link-53wk.2).
+    pl_usb_uac_mode_init(PL_UAC2);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
 
     // Bead pico-link-yw8j.5 (temporary instrument): second shared handler on

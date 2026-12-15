@@ -30,6 +30,7 @@
 // this project's own -D overrides (CMakeLists.txt) still win.
 #include "pico/stdio_usb.h"
 
+#include "usb_class.h"
 #include "usb_descriptors.h"
 
 #ifdef __cplusplus
@@ -108,11 +109,10 @@ extern "C" {
 //--------------------------------------------------------------------+
 // Audio class (speaker, stereo, 16-bit, adaptive, no feedback EP)
 //--------------------------------------------------------------------+
-#if PL_USB_UAC1
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN PL_UAC1_SPEAKER_DESC_LEN
-#else
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESC_LEN
-#endif
+// Bead pico-link-53wk: the class (UAC2 or UAC1) is chosen at boot, so the
+// function length is a runtime value. TinyUSB reads it in exactly one place,
+// audio_device.c's audiod_open() (a runtime assignment, not an array size).
+#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN (pl_usb_uac_speaker_desc_len())
 
 // M3 scope boundary: a single fixed format/rate is enough to prove
 // enumeration and a clean, measurably-correct stream. Multi-rate switching
@@ -144,13 +144,12 @@ extern "C" {
 // value-changed status packet. See usb_descriptors.h/.c for the descriptor
 // side and usb_audio.c's pl_usb_audio_send_fu_status_interrupt() for the
 // console-triggered send this bead uses to measure whether macOS reacts.
-// UAC1 has no such endpoint: macOS and Windows ignore UAC1 status interrupts
-// (TinyUSB PR 3270), so device-side volume changes are not pushed to the host.
-#if PL_USB_UAC1
-#define CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP 0
-#else
+// UAC1 has no such endpoint (macOS and Windows ignore UAC1 status interrupts,
+// TinyUSB PR 3270), but the knob stays 1 in both classes: a UAC1 AC interface
+// with bNumEndpoints=0 is legal under it (audio_device.c asserts only when the
+// descriptor declares one), and pl_usb_audio_send_fu_status_interrupt() is a
+// no-op in UAC1 mode.
 #define CFG_TUD_AUDIO_ENABLE_INTERRUPT_EP 1
-#endif
 
 // Number of Standard AS Interface Descriptors (one alt-streaming interface
 // here: alt 0 = idle/zero-bandwidth, alt 1 = streaming).
@@ -167,11 +166,7 @@ extern "C" {
 // zeros (not empty packets) when unfed, so TinyUSB's flow control is off.
 #define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL 0
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX 0
-#if PL_USB_UAC1
-#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN PL_UAC1_MIC_DESC_LEN
-#else
-#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN TUD_AUDIO_MIC_ONE_CH_DESC_LEN
-#endif
+#define CFG_TUD_AUDIO_FUNC_2_DESC_LEN (pl_usb_uac_mic_desc_len())
 #define CFG_TUD_AUDIO_FUNC_2_N_AS_INT 1
 #define CFG_TUD_AUDIO_FUNC_2_CTRL_BUF_SZ 64
 #define CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX TUD_AUDIO_EP_SIZE(16000, 2, 1)

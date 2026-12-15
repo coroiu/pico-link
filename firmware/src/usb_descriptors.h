@@ -53,13 +53,6 @@
 #define PL_USB_MIC 0
 #endif
 
-// 1 = the speaker is a UAC1 function instead of UAC2 (CMake option
-// PL_USB_UAC1, default OFF; .planning/design/2026-12-14-uac1.md). The one
-// switch between the two: code branches on it, never on the board.
-#ifndef PL_USB_UAC1
-#define PL_USB_UAC1 0
-#endif
-
 // Unit numbers are arbitrarily selected, matching the upstream example.
 #define UAC2_ENTITY_CLOCK           0x04
 #define UAC2_ENTITY_INPUT_TERMINAL  0x01
@@ -192,7 +185,7 @@ enum {
     /* Class-Specific AS Isochronous Audio Data Endpoint Descriptor(4.10.1.2) */\
     TUD_AUDIO_DESC_CS_AS_ISO_EP(/*_attr*/ AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, /*_ctrl*/ AUDIO_CTRL_NONE, /*_lockdelayunit*/ AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_MILLISEC, /*_lockdelay*/ 0x0001)
 
-// --- (1b) UAC1 speaker, PL_USB_UAC1 builds only -- bead pico-link-tn0q ---
+// --- (1b) UAC1 speaker, emitted when usb_class.h says PL_UAC1 -- bead pico-link-tn0q ---
 // Written from the USB Audio 1.0 spec, with the shape of the MIT
 // TUD_AUDIO10_* macros of TinyUSB 0.20.0 (src/device/usbd.h, Copyright
 // Ha Thach) -- derived, not copied. Entity IDs are the UAC2 build's (no clock
@@ -230,7 +223,7 @@ enum {
     /* CS ISO data endpoint: no freq/pitch control, lock delay 1 ms */\
     7, TUSB_DESC_CS_ENDPOINT, 0x01, 0x00, 0x01, U16_TO_U8S_LE(0x0001)
 
-// --- (1c) UAC1 microphone, PL_USB_UAC1 && PL_USB_MIC -- bead pico-link-a74u ---
+// --- (1c) UAC1 microphone, UAC1 class && PL_USB_MIC -- bead pico-link-a74u ---
 // Same provenance and IAD reasoning as (1b); shape of TinyUSB 0.20.0's
 // TUD_AUDIO10_MIC_ONE_CH_DESCRIPTOR. One discrete rate, 16000 Hz mono, async
 // ISO IN. Master-only mute/volume. The input terminal has no associated
