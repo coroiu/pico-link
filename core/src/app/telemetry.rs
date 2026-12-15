@@ -110,7 +110,7 @@
 //! The design comment's payload section enumerates `value_kind` as only
 //! `0`/`1`/`2` (none/ratio/count), but [`FaultValue`] has a THIRD variant,
 //! [`FaultValue::Millis`], which is live today --
-//! `FaultKey::BufStarved`'s "ring dry, min fill `N`ms" reading
+//! `FaultKey::BufStarved`'s "Reserve fell to `N`ms" reading
 //! (`screens/why_page.rs`). Dropping it on the wire would silently
 //! corrupt exactly the one fault the design's own worked example
 //! (`BufStarved`) carries a value for. `ui-ffi::PlFaultValueKind` already

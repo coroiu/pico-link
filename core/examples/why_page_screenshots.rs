@@ -55,5 +55,27 @@ fn main() {
     app.handle_event(pico_link_core::Event::FaultRaised { key: FaultKey::BufStarved, value: None, count: 1 });
     save_zoomed_png(&mut app, &out_dir, "03_after_a_new_key_fires_appends_at_bottom");
 
+    // Every fault's plain-words detail lines, at both panel sizes, scrolled
+    // a page at a time (bead pico-link-kucl).
+    for (w, h) in [(240_u32, 240_u32), (320, 240)] {
+        let mut app = App::new(w, h);
+        app.set_audio_warnings(true);
+        app.tick(1_000_000);
+        let raise = |app: &mut App, key, value, count| app.handle_event(pico_link_core::Event::FaultRaised { key, value, count });
+        raise(&mut app, FaultKey::BufStarved, Some(FaultValue::Millis(0)), 9);
+        raise(&mut app, FaultKey::BufOverflow, Some(FaultValue::Count(14)), 14);
+        raise(&mut app, FaultKey::UsbSupplyLow, Some(FaultValue::Ratio(159)), 4);
+        raise(&mut app, FaultKey::AirCongested, Some(FaultValue::Count(3)), 3);
+        raise(&mut app, FaultKey::AirLinkLost, Some(FaultValue::Count(2)), 2);
+        raise(&mut app, FaultKey::EncResync, Some(FaultValue::Count(96)), 5);
+        raise(&mut app, FaultKey::MicStartFailed, None, 1);
+        raise(&mut app, FaultKey::MicLinkDropped, None, 1);
+        app.handle_input(vec![NavIntent::ShortcutX]);
+        for page in 0..8 {
+            save_zoomed_png(&mut app, &out_dir, &format!("all_{w}_{page}"));
+            app.handle_input(vec![NavIntent::Down; 6]);
+        }
+    }
+
     println!("done -- 3 PNGs written to {}", out_dir.display());
 }
