@@ -658,7 +658,7 @@ impl Widget for HomeView {
                 if !self.fault_log.has_visible_entry(self.now) && !self.hero.is_fallback() {
                     return Action::None;
                 }
-                let mut fresh_order: Vec<FaultKey> = FaultKey::ALL.into_iter().filter(|key| self.fault_log.entry(*key).is_some()).collect();
+                let fresh_order: Vec<FaultKey> = FaultKey::ALL.into_iter().filter(|key| self.fault_log.entry(*key).is_some()).collect();
                 // Unstable sort (no 4 KB driftsort frame on the main stack,
                 // fl24.2); the index tiebreak keeps the stable order.
                 let mut indexed: Vec<(usize, FaultKey)> = fresh_order.into_iter().enumerate().collect();
