@@ -101,7 +101,9 @@ before the orchestrator merges, and a reviewer that misses defects is worse than
 none because it manufactures false confidence. The real cost lever is dispatching
 fewer, better-specified agents, not the model tier.
 
-**Design flow:** Vera (what & why) → Ada + Fern (how, sustainably) → Uma (how it feels) → Ruby (build it) → Tess (prove it) → code-reviewer (quality gate) → **orchestrator merges to `main`** (CI green + reviewed).
+**Design flow:** Vera (what & why) → Ada + Fern (how, sustainably) → Uma (how it feels) → Ruby (build it) → Tess (prove it) → copy-editor (only if user-visible text changed) → code-reviewer (quality gate) → **orchestrator merges to `main`** (CI green + reviewed).
+
+**Copy gate (added 2026-12-15 at Andreas's request).** Any branch that adds or changes user-visible text (device screens, rail words, web UI, wizard, changelog, error and notice messages) must write that text with the `ux-copy` skill and get a `copy-editor` pass before code-reviewer. Designers' draft strings (Uma, Ada) are drafts, not final copy: implementers run them through the skill, they do not paste them. The dispatch brief for any such bead must say so, and the orchestrator does not merge a branch with new strings that skipped the pass. code-reviewer flags unreviewed new strings as Important. The `USB audio` notice shipped without this on 2026-12-15 and Andreas caught it by eye.
 
 **Advisory agents** (Vera, Tao, Ada, Fern, Uma) are read-only / report-only — they produce plans, designs, and audits, not commits. **Supervisors** (Ruby, Tess, merge) implement in worktrees under the beads workflow below.
 
