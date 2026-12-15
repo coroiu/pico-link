@@ -550,6 +550,12 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                 } else if (strncmp(s_line, "BLE TRAFFIC ", 12) == 0) {
                     pl_ble_spike_set_traffic((uint8_t)strtol(s_line + 12, NULL, 10));
                     pl_log("debug-remote: BLE TRAFFIC %s\r\n", s_line + 12);
+                } else if (strncmp(s_line, "BLE PARAMS ", 11) == 0) {
+                    unsigned a = 24, b = 40, c = 0, e = 600, f = 0;
+                    sscanf(s_line + 11, "%u %u %u %u %u", &a, &b, &c, &e, &f);
+                    pl_ble_spike_set_params(a, b, c, e, f != 0);
+                } else if (strcmp(s_line, "BLE UPDATE") == 0) {
+                    pl_ble_spike_update_now();
                 } else if (strcmp(s_line, "BLE STATUS") == 0) {
                     pl_ble_spike_status();
 #endif
