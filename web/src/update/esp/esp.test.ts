@@ -106,6 +106,14 @@ describe("images and manifest", () => {
     expect(() => checkBaudPair(921_600, hw.esp32!)).toThrow(/match/);
     expect(() => checkBaudPair(undefined, hw.esp32!)).toThrow(EspImageError);
     expect(parsed.boards.pimoroni_plus2w).toEqual(board);
+    // The wizard compares this string with GET_INFO esp_version (bead pico-link-hf74).
+    expect(hw.esp32!.version).toBe("pl-ctrl 1.1.0 b3000000 sco1");
+  });
+  it("still parses an older manifest whose custom-board entry has no esp32", () => {
+    const board = { file: "a.uf2", sha256: "0".repeat(64), size: 1, version: "v1" };
+    const parsed = parseManifest({ release: "v1", boards: { pico_link_hw: { ...board, hci_baud: 3_000_000 } } })!;
+    expect(parsed.boards.pico_link_hw).toEqual({ ...board, hciBaud: 3_000_000 });
+    expect(parsed.boards.pico_link_hw!.esp32).toBeUndefined();
   });
   it("rejects damaged or foreign images", async () => {
     const good = await makeImage(new Uint8Array(100).fill(3));
