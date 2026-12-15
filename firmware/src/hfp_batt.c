@@ -13,7 +13,7 @@
 #include "bt.h"
 #include "hfp_audio.h"
 #include "hfp_batt.h"
-#ifdef PL_DEBUG_REMOTE
+#ifdef PL_HFP_LOOPBACK
 #include "hfp_loopback.h"
 #endif
 #include "hfp_batt_decode.h"
@@ -357,7 +357,7 @@ void pl_hfp_batt_init(void) {
     hci_add_event_handler(&s_hci_cb);
     pl_hfp_audio_init();
     pl_voice_init();
-#ifdef PL_DEBUG_REMOTE
+#ifdef PL_HFP_LOOPBACK
     pl_hfp_loopback_init();
 #endif
 }
@@ -403,7 +403,7 @@ void pl_hfp_batt_on_a2dp_released(void) {
     }
 }
 
-#ifdef PL_DEBUG_REMOTE
+#ifdef PL_HFP_BATT_TAP
 // Lossless tap of BTstack's own HFP log lines: the console drops lines in the
 // connect burst, this ring is printed 1 Hz until the SLC is up.
 #define TAP_N 64
@@ -438,6 +438,8 @@ static void tap_dump(void) {
     }
     if (to - from >= 16u) s_tap_printed = from + 10u;
 }
+#endif // PL_HFP_BATT_TAP
+#ifdef PL_DEBUG_REMOTE
 // 1 Hz diagnostic (called from the voice state line): one-off logs are lost in
 // the console flood, this survives. Shows where the AG state machine sits.
 void pl_hfp_batt_debug_line(void) {
@@ -447,6 +449,8 @@ void pl_hfp_batt_debug_line(void) {
            (int)s_reap_issued, s_n_slc_ok, s_n_slc_fail, (unsigned)s_last_slc_fail, s_n_released, c != NULL,
            c != NULL ? (int)c->state : -1, c != NULL ? (int)c->command : -1, c != NULL ? (unsigned)c->rfcomm_cid : 0u,
            c != NULL ? (unsigned)c->remote_supported_features : 0u);
+#ifdef PL_HFP_BATT_TAP
     if (s_a2dp_up && s_slc_handle == HCI_CON_HANDLE_INVALID) tap_dump();
+#endif
 }
 #endif

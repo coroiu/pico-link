@@ -45,7 +45,9 @@
 #include "st7789.h"
 #endif
 #if PL_BOARD_HAS_VOICE
+#ifdef PL_HFP_LOOPBACK
 #include "hfp_loopback.h"
+#endif
 #include "voice.h"
 #endif
 #ifdef PL_PSRAM_TEST
@@ -513,9 +515,11 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                            pl_psram_test_request(s_line + 6) ? "staged" : "busy");
 #endif
 #if PL_BOARD_HAS_VOICE
+#ifdef PL_HFP_LOOPBACK
                 } else if (strncmp(s_line, "SCO ", 4) == 0) {
                     pl_log("debug-remote: %s -> %s\r\n", s_line,
                            pl_hfp_loopback_command(s_line + 4) ? "staged" : "unrecognized");
+#endif
                 } else if (strcmp(s_line, "SCOFORCERESET") == 0) {
                     int fr = pl_bt_transport_debug_force_reset();
                     pl_log("debug-remote: SCOFORCERESET -> %s\r\n",

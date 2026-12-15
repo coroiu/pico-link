@@ -1218,7 +1218,7 @@ static void pl_bt_dump_message(int log_level, const char *format, va_list argptr
     char buf[160];
     (void)log_level;
     vsnprintf(buf, sizeof(buf), format, argptr);
-#if defined(PL_DEBUG_REMOTE) && PL_BOARD_HAS_VOICE
+#if defined(PL_HFP_BATT_TAP) && PL_BOARD_HAS_VOICE
     pl_hfp_batt_tap(buf);
 #endif
     pl_log("BTSTACK: %s\r\n", buf);

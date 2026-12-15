@@ -25,7 +25,7 @@
 #include "voice.h"
 #include "voice_dsp.h"
 #include "volume.h"
-#ifdef PL_DEBUG_REMOTE
+#ifdef PL_HFP_LOOPBACK
 #include "hfp_loopback.h"
 #endif
 
@@ -429,7 +429,7 @@ static void begin(void) {
     if (!s_link_up || !pl_hfp_audio_available()) error = PL_VOICE_ERR_NO_HEADSET;
     if (pl_hfp_audio_state() != PL_HFP_AUDIO_OFF) error = PL_VOICE_ERR_BUSY;
     if (pl_bt_inquiry_active()) error = PL_VOICE_ERR_BUSY;
-#ifdef PL_DEBUG_REMOTE
+#ifdef PL_HFP_LOOPBACK
     if (pl_hfp_loopback_active()) error = PL_VOICE_ERR_BUSY;
 #endif
     if (error != PL_VOICE_ERR_NONE) {

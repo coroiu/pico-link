@@ -40,6 +40,7 @@ static uint32_t old_ldac_fpp(uint32_t kbps) {
 // ---- pcm_ring --------------------------------------------------------------
 static void test_pcm_ring_48k_unchanged(void) {
     assert(pl_pcm_rate_hz() == 48000u);
+    assert(pl_pcm_capacity_bytes() == 32768u);
     assert(pl_pcm_bytes_per_ms() == 192u);
     assert(pl_pcm_floor_target_bytes() == 5760u && PL_PCM_TARGET_FILL_BYTES == 5760u);
     assert(pl_pcm_trim_band_bytes() == 2880u && PL_PCM_TRIM_BAND_BYTES == 2880u);
@@ -58,12 +59,25 @@ static void test_pcm_ring_96k_scales(void) {
     assert(pl_pcm_floor_target_bytes() == 11520u); // still 30 ms
     assert(pl_pcm_trim_band_bytes() == 5760u);     // still 15 ms
     assert(pl_pcm_target_fill_bytes() == 11520u);  // runtime setpoint re-seeded
-    // With today's 32 KiB ring the 1/4-ring cap (8192 B) is BELOW the 30 ms floor
-    // (11520 B) at 96 kHz, so the cap wins for every packet size: the known ring-size
-    // problem f1rf.4 must solve (design sec 2), pinned here so it cannot go unnoticed.
-    assert(pl_pcm_priming_target_bytes(0u) == PL_PCM_RING_CAPACITY / 4u);
-    assert(pl_pcm_priming_target_bytes(12000u) == PL_PCM_RING_CAPACITY / 4u);
+    // f1rf.9: 96 kHz uses the whole 64 KiB, so the 1/4-ring cap (16384 B) is above the
+    // 30 ms floor (11520 B) and a packet's own size drives the target again.
+    assert(pl_pcm_capacity_bytes() == 65536u);
+    assert(pl_pcm_priming_target_bytes(0u) == 11520u);
+    assert(pl_pcm_priming_target_bytes(12000u) == 12384u);
+    assert(pl_pcm_priming_target_bytes(20000u) == 16384u);
+    {   // the larger ring really holds 64 KiB - 1 frame, wraps, and drops the newest beyond
+        static uint8_t buf[4096], out[4096];
+        for (unsigned i = 0; i < sizeof buf; i++) buf[i] = (uint8_t)i;
+        uint32_t over0 = pl_pcm_overrun_frames();
+        for (uint32_t n = 0; n < 65536u; n += 4096u) pl_pcm_push(buf, 4096u);
+        assert(pl_pcm_fill_bytes() == 65536u - 4u);
+        assert(pl_pcm_overrun_frames() - over0 == 1u);
+        uint32_t got = 0;
+        while (pl_pcm_read(out, sizeof out) > 0u) got += 4096u;
+        assert(pl_pcm_fill_bytes() == 0u && got >= 61440u);
+    }
     assert(pl_pcm_set_rate_hz(48000u));
+    assert(pl_pcm_capacity_bytes() == 32768u);
     assert(pl_pcm_floor_target_bytes() == 5760u && pl_pcm_target_fill_bytes() == 5760u);
     printf("ok:   96 kHz ring: every duration doubles in bytes, rejects/restore behave\n");
 }

@@ -8,20 +8,31 @@
                             // ordering barriers replace the old IRQ-nesting
                             // argument once the consumer can be core1.
 
-// PL_PCM_RING_CAPACITY is a power of two (checked below), so masking
-// replaces modulo for both indexing and the wraparound distance
-// computation (head - tail) & PL_PCM_RING_MASK.
-#define PL_PCM_RING_MASK (PL_PCM_RING_CAPACITY - 1u)
+// Capacity in use (a power of two, <= PL_PCM_RING_STORAGE) is chosen by
+// pl_pcm_set_rate_hz(); masking replaces modulo for both indexing and the
+// wraparound distance computation (head - tail) & s_mask. Both values are
+// written only at boot, before any stream, so plain loads are safe.
+#define PL_PCM_BYTES_PER_MS_96K (PL_PCM_RATE_96K_HZ * PL_PCM_FRAME_BYTES / 1000u)
 
-_Static_assert((PL_PCM_RING_CAPACITY & PL_PCM_RING_MASK) == 0u,
-               "PL_PCM_RING_CAPACITY must be a power of two");
-_Static_assert((PL_PCM_RING_CAPACITY % PL_PCM_FRAME_BYTES) == 0u,
-               "PL_PCM_RING_CAPACITY must be a whole number of frames");
+_Static_assert((PL_PCM_RING_CAPACITY_48K & (PL_PCM_RING_CAPACITY_48K - 1u)) == 0u &&
+                   (PL_PCM_RING_CAPACITY_96K & (PL_PCM_RING_CAPACITY_96K - 1u)) == 0u,
+               "ring capacities must be powers of two");
+_Static_assert(PL_PCM_RING_CAPACITY_96K <= PL_PCM_RING_STORAGE && PL_PCM_RING_CAPACITY_48K <= PL_PCM_RING_STORAGE,
+               "ring capacity exceeds the static storage");
+_Static_assert((PL_PCM_RING_CAPACITY_96K % PL_PCM_FRAME_BYTES) == 0u, "capacity must be a whole number of frames");
+// The priming cap is capacity/4 and must never undercut the 30 ms floor, per
+// supported rate (design sec 2b): 5760 <= 8192 at 48k, 11520 <= 16384 at 96k.
+_Static_assert(PL_PCM_TARGET_FILL_MS * PL_PCM_BYTES_PER_MS_48K <= PL_PCM_RING_CAPACITY_48K / 4u,
+               "48 kHz priming cap is below the 30 ms floor");
+_Static_assert(PL_PCM_TARGET_FILL_MS * PL_PCM_BYTES_PER_MS_96K <= PL_PCM_RING_CAPACITY_96K / 4u,
+               "96 kHz priming cap is below the 30 ms floor");
 
 // SRAM, not PSRAM -- see pcm_ring.h.
-static uint8_t s_ring[PL_PCM_RING_CAPACITY];
-static volatile uint32_t s_head; // producer-owned; index into s_ring, [0, PL_PCM_RING_CAPACITY)
-static volatile uint32_t s_tail; // consumer-owned; index into s_ring, [0, PL_PCM_RING_CAPACITY)
+static uint8_t s_ring[PL_PCM_RING_STORAGE];
+static volatile uint32_t s_capacity = PL_PCM_RING_CAPACITY_48K;
+static volatile uint32_t s_mask = PL_PCM_RING_CAPACITY_48K - 1u;
+static volatile uint32_t s_head; // producer-owned; index into s_ring, [0, s_capacity)
+static volatile uint32_t s_tail; // consumer-owned; index into s_ring, [0, s_capacity)
 static volatile uint32_t s_overrun_frames;
 static volatile uint32_t s_misaligned;
 // Bead pico-link-fhf: runtime target-fill setpoint, single aligned 32-bit
@@ -33,6 +44,10 @@ static volatile uint32_t s_target_fill_bytes = PL_PCM_TARGET_FILL_BYTES;
 // pl_pcm_set_rate_hz() (thread context, before streaming).
 static volatile uint32_t s_rate_hz = PL_PCM_RATE_48K_HZ;
 static volatile uint32_t s_bytes_per_ms = PL_PCM_BYTES_PER_MS_48K;
+
+uint32_t pl_pcm_capacity_bytes(void) {
+    return s_capacity;
+}
 
 uint32_t pl_pcm_rate_hz(void) {
     return s_rate_hz;
@@ -55,6 +70,10 @@ bool pl_pcm_set_rate_hz(uint32_t hz) {
         return false;
     }
     s_rate_hz = hz;
+    s_capacity = hz == PL_PCM_RATE_96K_HZ ? PL_PCM_RING_CAPACITY_96K : PL_PCM_RING_CAPACITY_48K;
+    s_mask = s_capacity - 1u;
+    s_head = 0u; // boot only, ring unused: re-home the indices under the new mask
+    s_tail = 0u;
     s_bytes_per_ms = hz * PL_PCM_FRAME_BYTES / 1000u;
     s_target_fill_bytes = pl_pcm_floor_target_bytes();
     return true;
@@ -77,8 +96,8 @@ void pl_pcm_push(const uint8_t *data, uint32_t len) {
     // Capacity-1 usable, same convention as input.c/bt.c's rings: one slot
     // stays permanently empty so a full ring is distinguishable from an
     // empty one without a separate flag.
-    uint32_t used = (head - tail) & PL_PCM_RING_MASK;
-    uint32_t free_bytes = (PL_PCM_RING_CAPACITY - 1u) - used;
+    uint32_t used = (head - tail) & s_mask;
+    uint32_t free_bytes = (s_capacity - 1u) - used;
     // Keep the usable region frame-aligned so `used` stays a multiple of
     // PL_PCM_FRAME_BYTES on both sides.
     free_bytes -= free_bytes % PL_PCM_FRAME_BYTES;
@@ -96,8 +115,8 @@ void pl_pcm_push(const uint8_t *data, uint32_t len) {
         return;
     }
 
-    uint32_t head_idx = head & PL_PCM_RING_MASK;
-    uint32_t first_chunk = PL_PCM_RING_CAPACITY - head_idx;
+    uint32_t head_idx = head & s_mask;
+    uint32_t first_chunk = s_capacity - head_idx;
     if (first_chunk > accept_bytes) {
         first_chunk = accept_bytes;
     }
@@ -112,7 +131,7 @@ void pl_pcm_push(const uint8_t *data, uint32_t len) {
     // and read stale/torn bytes out of s_ring -- the two are otherwise
     // unordered with respect to each other across cores.
     __dmb();
-    s_head = (head + accept_bytes) & PL_PCM_RING_MASK;
+    s_head = (head + accept_bytes) & s_mask;
 }
 
 uint32_t pl_pcm_read(uint8_t *out, uint32_t max) {
@@ -124,7 +143,7 @@ uint32_t pl_pcm_read(uint8_t *out, uint32_t max) {
     uint32_t tail = s_tail; // consumer's own index; only this side writes it
     uint32_t head = s_head; // single aligned word read of the producer's index; safe without a lock
 
-    uint32_t used = (head - tail) & PL_PCM_RING_MASK;
+    uint32_t used = (head - tail) & s_mask;
     uint32_t n = used < max ? used : max;
     n -= n % PL_PCM_FRAME_BYTES;
     if (n == 0) {
@@ -137,8 +156,8 @@ uint32_t pl_pcm_read(uint8_t *out, uint32_t max) {
     // reads of s_ring so a core1 consumer cannot observe a fresh `head`
     // paired with stale bytes still in flight from the other core.
     __dmb();
-    uint32_t tail_idx = tail & PL_PCM_RING_MASK;
-    uint32_t first_chunk = PL_PCM_RING_CAPACITY - tail_idx;
+    uint32_t tail_idx = tail & s_mask;
+    uint32_t first_chunk = s_capacity - tail_idx;
     if (first_chunk > n) {
         first_chunk = n;
     }
@@ -147,14 +166,14 @@ uint32_t pl_pcm_read(uint8_t *out, uint32_t max) {
         memcpy(out + first_chunk, &s_ring[0], n - first_chunk);
     }
 
-    s_tail = (tail + n) & PL_PCM_RING_MASK;
+    s_tail = (tail + n) & s_mask;
     return n;
 }
 
 uint32_t pl_pcm_fill_bytes(void) {
     uint32_t head = s_head;
     uint32_t tail = s_tail;
-    return (head - tail) & PL_PCM_RING_MASK;
+    return (head - tail) & s_mask;
 }
 
 uint32_t pl_pcm_reset(void) {
@@ -163,7 +182,7 @@ uint32_t pl_pcm_reset(void) {
     // report how many whole frames that was, so the caller can count it.
     uint32_t head = s_head;
     uint32_t tail = s_tail;
-    uint32_t used = (head - tail) & PL_PCM_RING_MASK;
+    uint32_t used = (head - tail) & s_mask;
     s_tail = head;
     return used / PL_PCM_FRAME_BYTES;
 }
@@ -175,13 +194,13 @@ uint32_t pl_pcm_trim_to(uint32_t target_bytes) {
 
     uint32_t head = s_head;
     uint32_t tail = s_tail;
-    uint32_t used = (head - tail) & PL_PCM_RING_MASK;
+    uint32_t used = (head - tail) & s_mask;
     if (used <= target_bytes) {
         return 0; // already at or under target -- the common case
     }
 
     uint32_t drop_bytes = used - target_bytes;
-    s_tail = (tail + drop_bytes) & PL_PCM_RING_MASK;
+    s_tail = (tail + drop_bytes) & s_mask;
     return drop_bytes / PL_PCM_FRAME_BYTES;
 }
 
@@ -199,8 +218,8 @@ uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes) {
     if (target < floor_bytes) {
         target = floor_bytes;
     }
-    if (target > PL_PCM_RING_CAPACITY / 4u) {
-        target = PL_PCM_RING_CAPACITY / 4u;
+    if (target > s_capacity / 4u) {
+        target = s_capacity / 4u;
     }
     return target;
 }

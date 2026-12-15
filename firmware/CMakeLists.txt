@@ -742,6 +742,19 @@ endif()
 # boards via PL_CYW43_VOICE, which also links the pico-sdk #1461 SCO fix
 # (bead pico-link-06yd). Define consumed by board.h (PL_BOARD_HAS_VOICE) and
 # btstack_config.h.
+# HFP test harnesses (pico-link-f1rf.9). Both used to ride PL_DEBUG_REMOTE and cost
+# ~14.5 KB of .bss on the voice board (hfp_loopback.c s_dec_ctx/s_enc_ctx/ring 10.6 KB,
+# hfp_batt.c s_tap 3.8 KB), RAM the Hi-res PCM ring needs. Off by default; turn on only
+# when working on SCO/HFP, and let the build's stack check say whether it still fits.
+#   PL_HFP_LOOPBACK  "SCO START|START CVSD|STOP" console loopback (hfp_loopback.c)
+#   PL_HFP_BATT_TAP  lossless HFP log tap printed as hfp_tap: lines (hfp_batt.c)
+# No script or workflow in this repo uses either (checked 2026-12-15); the other debug
+# builds are unaffected.
+option(PL_HFP_LOOPBACK "Debug: SCO loopback console commands (needs PL_DEBUG_REMOTE and a voice board; pico-link-f1rf.9)" OFF)
+option(PL_HFP_BATT_TAP "Debug: lossless HFP log tap, hfp_tap: lines (needs PL_DEBUG_REMOTE and a voice board; pico-link-f1rf.9)" OFF)
+if((PL_HFP_LOOPBACK OR PL_HFP_BATT_TAP) AND NOT PL_DEBUG_REMOTE)
+    message(FATAL_ERROR "PL_HFP_LOOPBACK / PL_HFP_BATT_TAP require PL_DEBUG_REMOTE=ON")
+endif()
 option(PL_CYW43_VOICE "Enable HFP/SCO voice + USB mic on CYW43 boards (needs the vendored SCO fix)" ON)
 if(PL_BOARD_HAS_CYW43 AND PL_CYW43_VOICE)
     target_compile_definitions(pico_link PRIVATE PL_CYW43_VOICE=1)
@@ -766,9 +779,13 @@ if(NOT PL_BOARD_HAS_CYW43 OR PL_CYW43_VOICE)
     # (AT RX/TX lines come from hfp.c and stay; log_error stays).
     set_source_files_properties(${PICO_BTSTACK_PATH}/src/classic/hfp_ag.c
         PROPERTIES COMPILE_DEFINITIONS PL_BTSTACK_QUIET=1)
-    if(PL_DEBUG_REMOTE)
+    if(PL_HFP_LOOPBACK)
         # "SCO START|START CVSD|STOP" console loopback.
         target_sources(pico_link PRIVATE src/hfp_loopback.c)
+        target_compile_definitions(pico_link PRIVATE PL_HFP_LOOPBACK=1)
+    endif()
+    if(PL_HFP_BATT_TAP)
+        target_compile_definitions(pico_link PRIVATE PL_HFP_BATT_TAP=1)
     endif()
 endif()
 if(PL_BOARD_HAS_CYW43 AND PL_CYW43_VOICE)

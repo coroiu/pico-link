@@ -26,6 +26,8 @@ void pl_hfp_batt_on_a2dp_released(void);
 uint16_t pl_hfp_batt_slc_handle(void);
 #ifdef PL_DEBUG_REMOTE
 void pl_hfp_batt_debug_line(void);
+#endif
+#ifdef PL_HFP_BATT_TAP
 void pl_hfp_batt_tap(const char *msg);
 #endif
 // The connected headset turned out to have no HFP service (SDP).
