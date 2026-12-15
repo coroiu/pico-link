@@ -273,29 +273,31 @@ string.
 | Key | Surface | String |
 |---|---|---|
 | title | both | USB audio |
-| full / compat | both | Full / Compatible |
-| fullTech / compatTech | both | UAC2 / UAC1 |
-| helpFull | web | On a Mac, the volume slider follows volume changes made on the headphones. Sound quality is the same in both modes. |
-| helpCompat | web | Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones. |
+| standard / compat | both | Standard / Compatible (renamed from Full 2026-12-15: both modes have the same sound quality) |
+| meaning | both | Standard: For computers. Compatible: For game consoles and older devices. (Device picker rows use the one-word forms Computers / Consoles; 240 px leaves about eight characters beside the name.) UAC2/UAC1 appear only in web help. |
+| helpStandard | web | On a Mac, the volume slider follows volume changes made on the headphones. Sound quality is the same in both modes. Standard is also called UAC2, and Compatible is also called UAC1. |
+| helpCompat | web | Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones. Standard is also called UAC2, and Compatible is also called UAC1. |
 | confirmTitle | web | Switch USB audio to {mode}? |
+| confirmMeaning | web | {mode}: {meaning}. |
 | confirmRestart | web | The dongle restarts. Audio stops for a few seconds. |
-| confirmNewDevice | web | Your computer may show the dongle as a new sound device. Afterwards, check its sound output and volume. |
-| confirmRevert | web | The dongle keeps {mode} only once this computer starts using its audio. After two failed tries, it goes back to {other} on its own. |
+| confirmNewDevice | web | A connected computer may show the dongle as a new sound device. Afterwards, check its sound output and volume. |
+| confirmRevert | web | The dongle keeps {mode} once this computer starts using it. After two failed tries, it goes back to {other}. |
 | confirmGo / confirmCancel | web | Switch and restart / Cancel |
 | restarting | web | Restarting the dongle... |
 | checking | web | Waiting for this computer to start using {mode}. |
 | late | web | Still waiting for the dongle. If Chrome doesn't reconnect by itself, press Connect and pick Pico Link. |
 | done | web toast | USB audio is now {mode}. |
-| reverted | web | This computer didn't start using {mode} after two tries. The dongle is on {other} again. |
+| reverted | web | {mode} didn't work after two tries. The dongle is on {other} again (for {meaning of other, lowercase}). |
 | failed | web | (existing) The dongle did not accept the change. Try again. |
 | restoreNote | web | The dongle restarts to apply it. |
 | devHeadline | device | Switch to {mode}? |
-| devBody | device | Pico Link restarts. Your computer may show it as a new sound device. |
+| devBody | device | {meaning}. Computers may see a new device. (The restart is on the A button; the earlier "Pico Link restarts. A connected computer may show a new sound device." no longer fits beside the meaning in 3 lines at 240.) |
 | devRestarting | device | Restarting |
-| devTesting | device picker note and Settings row value | trying |
+| devTesting | device picker note and Settings row value | Trying |
+| devPickerNote | device picker | Computers / Consoles |
 | devRevertHead | device | Switch didn't work |
-| devRevertBody | device | The computer didn't start using {mode} after two tries. Pico Link is on {other} again. |
-| help (Y) | device | Try Compatible (UAC1) if a game console or older device doesn't play through Pico Link. Sound quality is the same in both modes. |
+| devRevertBody | device | {mode} didn't work after two tries. Pico Link is on {other} again (for {computers or consoles}). |
+| help (Y) | device | Try Compatible if a game console or older device doesn't play through Pico Link. Sound quality is the same in both modes. |
 
 `{mode}` is the requested mode and `{other}` is the one it went back to. On
 the device, "Full" in devRevertBody is 22 px narrower than "Compatible", so

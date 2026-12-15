@@ -27,13 +27,12 @@ use super::picker::{build_picker_view_screen, PickerOption};
 /// The row label, the picker and confirm titles, and the notice title.
 pub(crate) const USB_AUDIO_TITLE: &str = "USB audio";
 /// The picker note on the trial row, and the Settings row's value.
-pub(crate) const TESTING: &str = "trying";
-const CONFIRM_BODY: &str = "Pico Link restarts. Your computer may show it as a new sound device.";
+pub(crate) const TESTING: &str = "Trying";
 const RESTARTING: &str = "Restarting";
 /// The revert notice's headline: it names no mode, so it reads without having picked one.
 const NOTICE_HEADLINE: &str = "Switch didn't work";
 
-/// The Settings row's value: the active mode's name, `trying` while a switch
+/// The Settings row's value: the active mode's name, `Trying` while a switch
 /// is not yet kept, `None` (no row) until C has reported.
 pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
     if !status.offered() {
@@ -45,11 +44,11 @@ pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
     }
 }
 
-/// Picker options: Full then Compatible, the check on the active class, the
-/// trial row's note reading `testing` instead of its technical name.
+/// Picker options: Standard then Compatible, the check on the active class, the
+/// trial row's note reading `Trying` instead of its meaning.
 fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let option = |class: u8| {
-        let note = if status.trial == class { TESTING } else { UsbClassStatus::class_tech(class) };
+        let note = if status.trial == class { TESTING } else { UsbClassStatus::class_short(class) };
         PickerOption {
             key: ListItemKey::from_u64(u64::from(class)),
             label: UsbClassStatus::class_name(class),
@@ -81,15 +80,20 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
     build_picker_view_screen(ScreenId::SettingsPicker(SettingsPickerKind::UsbClass), USB_AUDIO_TITLE, projection, on_pick)
 }
 
+/// The confirm body: what the target mode is for, then what the restart does.
+pub(crate) fn confirm_body(class: u8) -> String {
+    format!("{}. Computers may see a new device.", UsbClassStatus::class_meaning(class))
+}
+
 fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
-    let view = ConfirmView::new(format!("Switch to {}?", UsbClassStatus::class_name(class)), CONFIRM_BODY, Verb::Restart, move || {
+    let view = ConfirmView::new(format!("Switch to {}?", UsbClassStatus::class_name(class)), confirm_body(class), Verb::Restart, move || {
         commands.borrow_mut().push_back(Command::SetUsbClass { class });
         Action::PushView(Box::new(|| Screen::new(USB_AUDIO_TITLE, vec![Box::new(MessageView::new(RESTARTING))])))
     });
     Screen::new(USB_AUDIO_TITLE, vec![Box::new(view)])
 }
 
-/// The "Back to ..." notice's copy.
+/// The revert notice's copy.
 pub(crate) struct UsbNotice {
     headline: String,
     body: String,
@@ -100,7 +104,7 @@ impl UsbNotice {
     pub(crate) fn reverted(active: u8) -> Self {
         let now = UsbClassStatus::class_name(active);
         let tried = UsbClassStatus::class_name(UsbClassStatus::other(active));
-        Self { headline: String::from(NOTICE_HEADLINE), body: format!("The computer didn't start using {tried} after two tries. Pico Link is on {now} again.") }
+        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again (for {}).", UsbClassStatus::class_short(active).to_lowercase()) }
     }
 }
 
