@@ -395,6 +395,9 @@ pub struct BtModel {
     /// The USB audio class state C last reported (bead `pico-link-53wk.5`).
     /// All zero until C reports; the Settings row is hidden while unknown.
     pub usb_class: super::usb_class::UsbClassStatus,
+    /// Bonded phones and the allow window (bead `pico-link-l838.4`); `None` until
+    /// C reports, which a build without BLE control never does.
+    pub phones: Option<super::phones::PhonesState>,
     /// The optional host helper's now-playing state (bead
     /// `pico-link-24wp.4`; ADR 2026-12-06). Fed by the iface-6 `NP_PUT`
     /// path (`pico-link-24wp.18`); read by Home's track block. Default

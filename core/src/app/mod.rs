@@ -76,6 +76,7 @@ mod inspect;
 mod library;
 mod model;
 mod usb_class;
+mod phones;
 #[cfg(test)]
 mod usb_audio_tests;
 pub mod now_playing;
@@ -123,6 +124,7 @@ pub use model::{
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
 pub use usb_class::UsbClassStatus;
+pub use phones::{PhoneEntry, PhonesState, FORGET_ALL, MAX_PHONES, PHONE_FLAG_CONNECTED};
 pub use screen_id::{PickerKind, ScreenId, SettingsPickerKind};
 pub(crate) use screens::devices::{build_devices_screen, paired_device_label};
 #[cfg(test)]
@@ -1083,6 +1085,9 @@ impl App {
         bytes[library::OFF_BRIGHTNESS] = self.screen_brightness().to_wire();
         library::append_button_map(&mut bytes, self.button_map().to_wire());
         library::append_settings_tail(&mut bytes, self.cushion_policy(), self.abr_floor(), &model.paired);
+        if let Some(phones) = &model.phones {
+            phones::append_phones_tail(&mut bytes, phones);
+        }
         bytes
     }
 

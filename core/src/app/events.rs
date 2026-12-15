@@ -149,6 +149,12 @@ pub enum Command {
     /// dismissed) the one-shot "USB audio went back" result, so C clears it
     /// (`pl_persist_usb_class_ack_result`), exactly as a GET_INFO read does.
     AckUsbClassResult,
+    /// Bead `pico-link-l838.4`: open the 60 s "Allow a phone" window (HOST_OP 28,
+    /// or the button action). C owns the window and the bonds.
+    PhoneAllow,
+    /// Bead `pico-link-l838.4`: forget one bonded phone (`slot`) or all of them
+    /// (`0xFF`), disconnecting it if it is connected (HOST_OP 29).
+    PhoneForget { slot: u8 },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -591,6 +597,9 @@ pub enum Event {
     /// `Mode N`. `modes_supported` is a bitmask (bit N = class N accepted); the
     /// row is hidden unless two or more are set.
     UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8 },
+    /// Bead `pico-link-l838.4`: the allow window and the bonded phones, pushed by
+    /// C at boot and on any change. Only a BLE-control build sends it.
+    PhonesChanged { window_open: bool, phones: alloc::vec::Vec<super::PhoneEntry> },
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].

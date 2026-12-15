@@ -609,7 +609,7 @@ mod tests {
 
         let mut bad = with_map(custom);
         let at = bad.windows(5).position(|w| w == [KEY_BUTTON_MAP, 3, 2, 0, 6]).unwrap();
-        bad[at + 2] = 8;
+        bad[at + 2] = 9;
         bad[8..12].fill(0);
         let crc = super::super::backup::crc32(&bad);
         bad[8..12].copy_from_slice(&crc.to_le_bytes());
