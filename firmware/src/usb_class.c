@@ -82,6 +82,11 @@ void pl_usb_class_status(pl_usb_class_status_t *out) {
 void pl_usb_class_service(uint32_t now_ms) {
     // Commit: the host's audio driver bound. Thread context, so the write goes
     // through persist's queue, never from the IRQ that set the latch.
+#ifdef PL_UAC_TEST_NO_COMMIT
+    // Test hook (bead pico-link-53wk.6): never commit, so a trial always
+    // times out and reverts. Needs PL_DEBUG_REMOTE; never a shipping build.
+    s_audio_req_latch = false;
+#endif
     if (s_trial_boot && !s_committed_this_boot && s_audio_req_latch) {
         s_committed_this_boot = true;
         if (pl_persist_usb_class_commit()) {
