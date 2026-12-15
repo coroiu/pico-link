@@ -17,7 +17,7 @@ int main(void) {
     CHECK(!pl_cfsr_is_stack_overflow(0u));
     CHECK(!pl_cfsr_is_stack_overflow(0x00008200u));  // the precise bus fault seen on core 1 (gmy)
     CHECK(!pl_cfsr_is_stack_overflow(0x00020000u));  // INVSTATE
-    CHECK(!pl_cfsr_is_stack_overflow(0x10000000u));  // CP-enable fault (q3ww), not STKOF
+    CHECK(!pl_cfsr_is_stack_overflow(0x10000000u));  // CFSR bit 28 (the q3ww CP-enable fault value), not STKOF
     CHECK(!pl_cfsr_is_stack_overflow(1u << 19));     // UFSR.NOCP, the neighbour below
     CHECK(!pl_cfsr_is_stack_overflow(1u << 21));
     CHECK(pl_cfsr_is_stack_overflow((1u << 20) | (1u << 17)));
@@ -30,6 +30,13 @@ int main(void) {
     CHECK(pl_stkof_emerg_top(base, 0xFFFFFFFFu) == base + 512);
     CHECK((pl_stkof_emerg_top(base, 0) & 7u) == 0 && (pl_stkof_emerg_top(base, 1) & 7u) == 0);
     CHECK(pl_stkof_emerg_top(base, 1) - pl_stkof_emerg_top(base, 0) == PL_STKOF_EMERG_BYTES);
+
+    // Clamp: no core id, however corrupt, may land outside the emergency area.
+    for (uint32_t c = 0; c < 70u; c++) {
+        uintptr_t t = pl_stkof_emerg_top(base, c);
+        CHECK(t > base && t <= base + PL_STKOF_CORES * PL_STKOF_EMERG_BYTES);
+    }
+    CHECK(pl_stkof_emerg_top(base, PL_STKOF_CORES) == pl_stkof_emerg_top(base, PL_STKOF_CORES - 1u));
 
     // _sbrk cap.
     uintptr_t he = 0x20077000u;

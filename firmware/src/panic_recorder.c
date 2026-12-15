@@ -356,6 +356,12 @@ extern uint8_t pl_stkof_emerg_stack[PL_STKOF_CORES * PL_STKOF_EMERG_BYTES];
 
 void __attribute__((noreturn, used)) pl_stkof_record(uint32_t fault_sp);
 
+// The asm below hard-codes these (basic asm in a naked function cannot take operands);
+// tie each literal to stack_guard_logic.h so a header change breaks the build.
+_Static_assert(PL_CFSR_STKOF_BIT == 0x100000u, "isr_hardfault: tst #0x100000 = PL_CFSR_STKOF_BIT");
+_Static_assert(PL_STKOF_CORES == 2u, "isr_hardfault: cmp r1,#1 / movs r1,#1 clamp = PL_STKOF_CORES - 1");
+_Static_assert(PL_STKOF_EMERG_BYTES == (1u << 8), "isr_hardfault: lsls #8 = PL_STKOF_EMERG_BYTES");
+
 void __attribute__((naked)) isr_hardfault(void) {
     __asm volatile(
         "ldr r0, =0xE000ED28    \n" // SCB->CFSR

@@ -2838,35 +2838,9 @@ static void pl_a2dp_core1_entry(void) {
     }
 }
 
-// NOTE (pico-link-fl24.3): the paragraph below describes the state BEFORE the honest
-// stack. PICO_STACK_SIZE is now 0x4000 (16 KiB), so __StackBottom = 0x2007E000 and
-// core0's stack no longer contains SCRATCH_X; this array stays in .bss (4 KiB) and
-// MSPLIM guards its base (multicore_launch_core1_with_stack).
-// Core1's stack, deliberately NOT the linker-provided .stack1_dummy in
-// SCRATCH_X (pico-link-0zr, found by Tex 2026-09-03 diagnosing
-// pico-link-gmy). pico-sdk 2.1.1's memmap_default.ld places core0's stack
-// (.stack_dummy) in the fixed 4KB SCRATCH_Y region and core1's
-// (.stack1_dummy) in the fixed 4KB SCRATCH_X region, on the documented
-// assumption -- stated in the ld script's own comment -- that "if core 1
-// stack is not used then all of SCRATCH_X is free". This firmware sets
-// PICO_STACK_SIZE=0xC000 (48KB, for cyw43/BTstack init) at a time when
-// core1 was never launched (see the PICO_STACK_SIZE comment above), so
-// __StackBottom = 0x20082000 - 0xC000 = 0x20076000 -- and core0's stack
-// range 0x20076000-0x20082000 STRICTLY CONTAINS core1's SCRATCH_X range
-// 0x20080000-0x20081000. G3 launched core1 and the assumption stopped
-// holding: core0 recursing past 4KB of its own 48KB budget silently writes
-// into core1's stack. Measured on hardware: two different core1 HardFault
-// signatures (a precise bus fault on a stack-derived load, and an INVSTATE
-// on a smashed LR) under load, both consistent with an external writer
-// stomping core1's stack, and core1's own high-water usage a comfortable
-// 1672 of 4096 bytes -- i.e. core1 was not overflowing its own stack, so
-// something else was writing into it. A/B with address as the only
-// variable -- same 4096-byte size, this array instead of SCRATCH_X --
-// eliminated the reboots: ~4 in 10 minutes of loaded streaming down to 0 in
-// 20 minutes at matched load. This is the minimal, proven fix. The
-// sustainable fix -- moving core0's stack into main RAM so SCRATCH_X can
-// stay the SDK-intended core1 stack -- is a linker-script change and is
-// Ada's call, filed separately; do not restructure the memory map here.
+// Core1 stack: a plain .bss array, not the SDK SCRATCH_X .stack1_dummy (pico-link-0zr:
+// core0's old 48 KiB stack overlapped SCRATCH_X). PICO_STACK_SIZE is now 0x4000 so the
+// overlap is gone; MSPLIM guards this array's base (multicore_launch_core1_with_stack).
 static uint32_t s_core1_stack[1024] __attribute__((aligned(8)));
 
 // Backstop for the class of bug this array fixes, since the ld script
