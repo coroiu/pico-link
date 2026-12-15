@@ -106,10 +106,10 @@ Text blocks, top to bottom, no card:
 |  syncs both ways.              | B |   |                                          | B |
 |                                |back   |  Compatible (UAC1)                       |back
 |  Compatible (UAC1)             |   |   |  For game consoles and older devices.    |   |
-|  For game consoles and         | X |   |  Volume only syncs from the computer to  | X |
-|  older devices. Volume only    | . |   |  the headphones.                         | . |
-|  syncs from the computer       |   |   |                                          |   |
-|  to the headphones.            | Y |   |  Both modes sound the same.              | Y |
+|  For game consoles and         | X |   |  Volume syncs one way: computer to       | X |
+|  older devices. Volume         | . |   |  headphones.                             | . |
+|  syncs one way: computer       |   |   |                                          |   |
+|  to headphones.                | Y |   |  Both modes sound the same.              | Y |
 |                                |close  |                                          |close
 |  Both modes sound the same.    |   |   |                                          |   |
 +--------------------------------+---+   +------------------------------------------+---+
@@ -169,10 +169,16 @@ fact to confirm before shipping; the copy-editor gate runs on the final strings.
 # Standard (UAC2)
 For computers. Volume syncs both ways.
 # Compatible (UAC1)
-For game consoles and older devices. Volume only syncs from the computer to the headphones.
+For game consoles and older devices. Volume syncs one way: computer to headphones.
 Both modes sound the same.
 ```
-Fit: 200 / 164 px. No scroll at either size.
+Fit: 200 / 164 px by the earlier wrap (Compatible stays 4 lines at 240; Ruby re-pins with the
+fit test). No scroll at either size.
+
+- Nobody has to read this page (section 1, rule 1). The one-way volume limit changes the
+  choice, so the picker note for Compatible must carry it too, in the same words:
+  "Volume syncs one way: computer to headphones." **Needs a check:** the picker note and the
+  confirm body in `2026-12-15-usb-mode-ux.md` say this. If not, add it there.
 
 - Facts: mode meanings and names are Andreas's (bead comment 2026-12-15). One-way sync
   in Compatible is his statement and the release gate `pico-link-7ep1` ("UAC1 volume
@@ -181,8 +187,12 @@ Fit: 200 / 164 px. No scroll at either size.
   modes sound the same": both are 48 kHz 16-bit stereo today (usb-mode-ux sec 7.7);
   false if 96 kHz Hi-res mode (`7ep1`) lands only in Standard. **Re-check against the
   96 kHz work before release.**
-- Why "only syncs from the computer to the headphones" and not "one way": it names the
-  direction. "One way" leaves the reader to guess which.
+- "One way" is followed by the direction ("computer to headphones"), so the reader doesn't
+  guess which way. **Needs a check:** a game console is not "the computer". If the
+  source can be a console, the word may need to be "the device".
+- Names: the page uses only Standard and Compatible (UAC1/UAC2 only here). Section 5 rule 4
+  still lists "Computers / Consoles" as picker values: **needs a check**, that is a second
+  name for each mode. Use Standard / Compatible alone unless the picker note needs it.
 - The web's per-mode help (`web/src/pages/dongle/usbModeCopy.ts`) says the same facts at
   more length. Leave it.
 
@@ -200,8 +210,8 @@ Fit: 164 / 146. From web `bufferHelp`, shortened. Facts kept.
 ### 6.3 LDAC min (row; picker titled "LDAC minimum")
 
 ```
-The lowest rate LDAC drops to on headphones set to Adaptive quality. A fixed quality ignores it.
-330 kbps is the default. 246 and 198 kbps are untested.
+Sets the lowest rate Adaptive quality can drop to. A fixed quality ignores it.
+The default is 330 kbps. 246 and 198 kbps are untested.
 ```
 Fit: 134 / 98. From web `floorHelp`. Facts kept.
 
@@ -217,10 +227,10 @@ notices (bead `0o7o` quotes it as the user's example).
 
 | Row | Text | Fit |
 |---|---|---|
-| Screensaver (Settings) | Changes the screen after a time without a button press. You can pick a different look for when headphones are connected. | 108 / 72 |
-| Starts after | How long Pico Link waits without a button press before the screensaver starts. | 72 / 54 |
+| Screensaver (Settings) | Changes the screen after a while without a button press. You can pick a different look for connected headphones. | 108 / 72 |
+| Starts after | Time without a button press before the screensaver starts. | 54 / 36 |
 | Brightness | Auto uses 10% for Dim and 30% for Aurora. | 36 / 36 |
-| Disconnected | The screensaver while no headphones are connected. ¶ Black turns the screen off. Dim keeps it readable at low brightness. Aurora shows slow moving colours. | 152 / 98 |
+| Disconnected | The screensaver while no headphones are connected. ¶ Black turns the screen off. Dim keeps it readable at low brightness. Aurora shows slow-moving colours. | 152 / 98 |
 | Connected | Same as Disconnected with "while headphones are connected." | 152 / 98 |
 | Speed | none | |
 
@@ -238,7 +248,7 @@ any input resets the timer, not only buttons (knob turns?).
 | Idle view | Switches to the now-playing view after this long without a button press. | 72 / 36 |
 | View brightness | Screen brightness while the now-playing view is up. | 36 / 36 |
 | Album art | none | |
-| Level meter | Shows left and right audio levels in the Cover view. It reads the sound from the computer, before the headphone volume. | 90 / 72 |
+| Level meter | Shows left and right audio levels in the Cover view. Levels are measured before the headphone volume. | 90 / 72 |
 | Status bar | Shows the connection and volume along the top of the now-playing view. | 54 / 54 |
 | Helper, Last seen (read-only) | The Mac running the Pico Link helper app. Last seen shows when it last sent song details. | 72 / 54 |
 
@@ -250,7 +260,7 @@ bar holds (battery too?).
 ### 6.7 Debug > Buffered frame
 
 ```
-For testing. Draws each frame in memory, then sends it to the screen in one go. Goes back to Off after a restart.
+For testing. Draws each frame in memory, then sends it to the screen at once. Goes back to Off after a restart.
 ```
 Fit: 90 / 72. Facts from the buffered-frame design (runtime toggle, not persisted).
 
