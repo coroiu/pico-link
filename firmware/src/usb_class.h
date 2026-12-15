@@ -17,9 +17,15 @@ typedef enum {
     PL_UAC2 = 2,
 } pl_uac_mode_t;
 
-// Bead pico-link-53wk.1: hard-wired to PL_UAC2 (the boot-time selection is
-// pico-link-53wk.2). Call once before tusb_init().
+// Call once before tusb_init(). main() passes pl_persist_usb_class_boot()'s
+// answer (bead pico-link-53wk.2); read-only afterwards.
 void pl_usb_uac_mode_init(pl_uac_mode_t mode);
+
+// The class a VIRGIN settings store starts on (CMake PL_USB_UAC_DEFAULT:
+// UAC2 until the D8 gate passes). Existing installs are pinned to UAC2.
+#ifndef PL_USB_UAC_DEFAULT
+#define PL_USB_UAC_DEFAULT 2
+#endif
 
 // The class this boot enumerates as. PL_UAC2 until pl_usb_uac_mode_init().
 pl_uac_mode_t pl_usb_uac_mode(void);
@@ -34,5 +40,32 @@ static inline bool pl_usb_is_uac1(void) {
 // CFG_TUD_AUDIO_FUNC_1/2_DESC_LEN, read by audio_device.c at enumeration.
 uint16_t pl_usb_uac_speaker_desc_len(void);
 uint16_t pl_usb_uac_mic_desc_len(void);
+
+// --- Trial / commit / revert (bead pico-link-53wk.2, usb_class_logic.h) ---
+
+// main(), after pl_usb_uac_mode_init(): remember whether this boot is an
+// uncommitted trial (the host must confirm it), so the fail timer runs.
+void pl_usb_class_trial_begin(bool trial_boot);
+
+// IRQ-safe latch: the host's audio driver sent a class request on the speaker
+// function (FU, clock or UAC1 endpoint request). Idempotent.
+void pl_usb_class_note_audio_request(void);
+
+// Superloop, every iteration, any build: turns the latch into a persisted
+// commit, runs the 15 s fail timer (reboots to count a failed attempt), and
+// sequences "switch written, then reboot ~300 ms later".
+void pl_usb_class_service(uint32_t now_ms);
+
+// Ask for class `cls` (1 = UAC1, 2 = UAC2) as a trial: stages the PL:S:12
+// write, then reboots once it is on flash. False if nothing to do or invalid.
+// Thread context. R3's op 27 and a restored backup come through here too.
+bool pl_usb_class_request_switch(uint8_t cls);
+
+// Debug/status snapshot. `trial_boot` = this boot still owes a commit.
+typedef struct {
+    uint8_t active, committed, trial, trial_attempts, last_result;
+    bool trial_boot;
+} pl_usb_class_status_t;
+void pl_usb_class_status(pl_usb_class_status_t *out);
 
 #endif // PICO_LINK_USB_CLASS_H

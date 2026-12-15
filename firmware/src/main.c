@@ -516,10 +516,17 @@ int main(void) {
         .role = TUSB_ROLE_DEVICE,
         .speed = TUSB_SPEED_AUTO,
     };
-    // Bead pico-link-53wk: the USB audio class is fixed before tusb_init()
-    // (usb_class.h). Hard-wired to UAC2 until boot-time selection lands
-    // (pico-link-53wk.2).
-    pl_usb_uac_mode_init(PL_UAC2);
+    // Bead pico-link-53wk.2: the USB audio class is fixed before tusb_init()
+    // (usb_class.h). That needs the settings store, so open it here -- TLV
+    // instance only, no BTstack HCI state (persist.h, pl_persist_open); the
+    // link-key DB and the record loads stay in pl_persist_init() under
+    // pl_bt_init(). Reads PL:S:12, applies the migration pin and the trial
+    // rules, and may write the record (single core, radio not started).
+    pl_persist_open();
+    bool uac_trial_boot = false;
+    const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot);
+    pl_usb_uac_mode_init(uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : PL_UAC2);
+    pl_usb_class_trial_begin(uac_trial_boot);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
 
     // Bead pico-link-yw8j.5 (temporary instrument): second shared handler on
@@ -1833,6 +1840,7 @@ int main(void) {
         // streaming/settle/rate-limit gate).
         pl_persist_service();
 #endif
+        pl_usb_class_service((uint32_t)(time_us_64() / 1000u));
         pl_flash_clk_poll();
 #if PL_BOOTSEL_SAMPLER
         pl_bootsel_button_service(ui, frame_start_us);

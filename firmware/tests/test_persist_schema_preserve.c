@@ -91,6 +91,7 @@ bool pl_a2dp_streaming(void) { return false; }
 bool pl_bt_enqueue_abr_floor_write(void) { return true; }
 bool pl_bt_enqueue_brightness_write(void) { return true; }
 bool pl_bt_enqueue_audio_warnings_write(void) { return true; }
+bool pl_bt_enqueue_usb_class_write(void) { return true; }
 bool pl_bt_enqueue_button_map_write(void) { return true; }
 bool pl_bt_enqueue_cushion_policy_write(void) { return true; }
 bool pl_bt_enqueue_device_settings_write(void) { return true; }

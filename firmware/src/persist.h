@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "usb_class_logic.h"
+
 // Pico Link firmware -- M5 persistence (bead pico-link-cz0.6), design of
 // record: pico-link-cz0.6.1's closed-bead comment (Ada, 2026-08-30).
 //
@@ -411,6 +413,37 @@ bool pl_persist_boot_button_map(uint8_t map[3]);
 void pl_persist_request_button_map(const uint8_t map[3]);
 void pl_persist_execute_pending_button_map_write(void);
 
+// Bead pico-link-53wk.2 (design .planning/design/2026-12-15-uac-runtime-switch.md
+// sec 3.1): the TLV instance is created in pl_persist_open(), called from
+// main() BEFORE tusb_init() so the USB class record can be read. It touches no
+// BTstack HCI state (no hci_set_link_key_db: that stays in pl_persist_init(),
+// which calls pl_persist_open() itself if main() has not). Idempotent. Thread
+// context, before core 1 and the radio start.
+void pl_persist_open(void);
+
+// Reads PL:S:12, applies the migration pin and the trial rules
+// (usb_class_logic.h), writes the record back when the decision changed it
+// (synchronously: single core, radio not started) and returns the class to
+// use (1 = UAC1, 2 = UAC2). `*trial_boot` is true when this boot is an
+// uncommitted trial. Requires pl_persist_open().
+uint8_t pl_persist_usb_class_boot(bool *trial_boot);
+
+// Live PL:S:12 state (RAM; what the next flush writes).
+void pl_persist_usb_class_state(pl_uc_state_t *out);
+
+// Thread context. Commit the pending trial / start a trial of `cls` / clear
+// the one-shot result. Each updates RAM at once and stages the flash write;
+// returns true when the state changed.
+bool pl_persist_usb_class_commit(void);
+bool pl_persist_usb_class_switch(uint8_t cls);
+bool pl_persist_usb_class_ack_result(void);
+
+// True once every staged PL:S:12 change is on flash (a switch reboots on this).
+bool pl_persist_usb_class_flushed(void);
+
+// async_context only (bt.c's pending-queue drain), like the other writes.
+void pl_persist_execute_pending_usb_class_write(void);
+
 // Andreas's ruling, 2026-09-01: writes the device record SYNCHRONOUSLY, as
 // part of establishing the connection -- see this header's module doc
 // (ORDERING) for the full rationale. Writes immediately, streaming or not,
@@ -609,6 +642,10 @@ typedef enum {
 // Bead pico-link-g40i.4: PL:S:11, the hardware button map, 4 bytes
 // [version, single, double, hold]. Absent means core's defaults.
 #define PL_PERSIST_INDEX_BUTTON_MAP 11u
+// Bead pico-link-53wk.2: PL:S:12, the USB audio class record (committed class,
+// pending trial, attempts, one-shot result). See usb_class_logic.h. Read
+// BEFORE tusb_init(), by pl_persist_usb_class_boot().
+#define PL_PERSIST_INDEX_USB_CLASS 12u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

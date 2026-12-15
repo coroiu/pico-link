@@ -1650,6 +1650,8 @@ typedef enum {
     PL_BT_PENDING_SET_AUDIO_WARNINGS,
     // Bead pico-link-g40i.4: same idiom for the PL:S:11 button-map write.
     PL_BT_PENDING_SET_BUTTON_MAP,
+    // Bead pico-link-53wk.2: same idiom for the PL:S:12 USB-class write.
+    PL_BT_PENDING_SET_USB_CLASS,
     // Bead pico-link-chc3, design C3: reuses this exact queue/heartbeat
     // idiom for PL_COMMAND_TAG_CANCEL_CONNECT -- pl_a2dp_cancel_connect
     // itself does no BTstack call (D4), but it does write a2dp.c's shared
@@ -1726,6 +1728,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_AUDIO_WARNINGS";
         case PL_BT_PENDING_SET_BUTTON_MAP:
             return "SET_BUTTON_MAP";
+        case PL_BT_PENDING_SET_USB_CLASS:
+            return "SET_USB_CLASS";
         case PL_BT_PENDING_CANCEL_CONNECT:
             return "CANCEL_CONNECT";
         case PL_BT_PENDING_IMPORT_DEVICE:
@@ -2189,6 +2193,9 @@ static void pl_bt_pending_service(void) {
             case PL_BT_PENDING_SET_BUTTON_MAP:
                 pl_persist_execute_pending_button_map_write();
                 break;
+            case PL_BT_PENDING_SET_USB_CLASS:
+                pl_persist_execute_pending_usb_class_write();
+                break;
             case PL_BT_PENDING_CANCEL_CONNECT:
                 // Bead pico-link-chc3, design C3, ADA DESIGN v2: serviced
                 // here so a2dp.c's attempt state is only ever mutated from
@@ -2254,6 +2261,10 @@ bool pl_bt_enqueue_audio_warnings_write(void) {
 
 bool pl_bt_enqueue_button_map_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_BUTTON_MAP, NULL);
+}
+
+bool pl_bt_enqueue_usb_class_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_USB_CLASS, NULL);
 }
 
 bool pl_bt_enqueue_np_settings_write(void) {

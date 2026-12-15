@@ -31,6 +31,8 @@
 #include "board.h"
 #include "bt_transport.h"
 #include "reboot.h"
+#include "usb_class.h"
+#include "usb_class_logic.h"
 #if PL_BOOTSEL_SAMPLER
 #include "bootsel_button.h"
 #endif
@@ -453,6 +455,23 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     // "rebooted on purpose" vs "vanished/crashed" shows here.
                     pl_log("debug-remote: BOOTSEL\r\n");
                     pl_reboot_request(PL_REBOOT_TO_BOOTSEL);
+                } else if (strncmp(s_line, "UAC SET ", 8) == 0) {
+                    // Bead pico-link-53wk.2: start a class trial (1 or 2) and
+                    // reboot once it is on flash -- the same path the web op
+                    // and Settings will use.
+                    const char *arg = s_line + 8;
+                    const uint8_t cls = (uint8_t)(arg[0] - '0');
+                    if (arg[1] == '\0' && pl_uc_class_valid(cls) && pl_usb_class_request_switch(cls)) {
+                        pl_log("debug-remote: UAC SET %u accepted\r\n", (unsigned)cls);
+                    } else {
+                        pl_log("debug-remote: UAC SET %s ignored (bad class or already there)\r\n", arg);
+                    }
+                } else if (strcmp(s_line, "UAC STATUS") == 0) {
+                    pl_usb_class_status_t st;
+                    pl_usb_class_status(&st);
+                    pl_log("debug-remote: UAC active=%u committed=%u trial=%u attempts=%u result=%u trial_boot=%u\r\n", (unsigned)st.active,
+                           (unsigned)st.committed, (unsigned)st.trial, (unsigned)st.trial_attempts, (unsigned)st.last_result,
+                           (unsigned)st.trial_boot);
                 } else if (strcmp(s_line, "REBOOT") == 0) {
                     pl_log("debug-remote: REBOOT\r\n");
                     pl_reboot_request(PL_REBOOT_TO_FLASH);

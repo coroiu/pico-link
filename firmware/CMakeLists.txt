@@ -1094,6 +1094,19 @@ endif()
 # SCO fix (PL_CYW43_VOICE, bead pico-link-06yd).
 # The USB audio class (UAC2 or UAC1) is a RUNTIME choice, not a build option
 # (bead pico-link-53wk; src/usb_class.h). Both descriptor sets are in every image.
+# Which class a VIRGIN store (fresh flash, factory reset) starts on. Existing
+# installs are pinned to UAC2 on their first boot (design sec 5); flipping this
+# to UAC1 is the D8 gate, not this bead.
+set(PL_USB_UAC_DEFAULT "UAC2" CACHE STRING "USB audio class for a virgin settings store: UAC2 or UAC1")
+set_property(CACHE PL_USB_UAC_DEFAULT PROPERTY STRINGS UAC2 UAC1)
+if(PL_USB_UAC_DEFAULT STREQUAL "UAC1")
+    target_compile_definitions(pico_link PRIVATE PL_USB_UAC_DEFAULT=1)
+elseif(PL_USB_UAC_DEFAULT STREQUAL "UAC2")
+    target_compile_definitions(pico_link PRIVATE PL_USB_UAC_DEFAULT=2)
+else()
+    message(FATAL_ERROR "PL_USB_UAC_DEFAULT must be UAC2 or UAC1")
+endif()
+message(STATUS "pico-link: USB audio class default for a virgin store: ${PL_USB_UAC_DEFAULT}")
 if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
     set(_pl_usb_mic_default OFF)
 else()
