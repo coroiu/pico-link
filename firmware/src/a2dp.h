@@ -46,6 +46,11 @@ void pl_a2dp_init(struct PlUi *ui);
 // links pico_multicore's launch path or touches core1 at all -- the
 // single-core behaviour this epic started from is one CMake flag away.
 void pl_a2dp_launch_core1(void);
+#ifdef PL_DEBUG_REMOTE
+// Bead pico-link-f1rf.8: debug-only stack high-water probe (main + core1).
+void pl_stackhw_paint_main(void);
+void pl_stackhw_report(void);
+#endif
 
 // Diagnostics: how many times core0's bounded quiesce wait
 // (a stream-teardown handshake with core1) actually timed out instead of
