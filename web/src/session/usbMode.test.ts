@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMITTED_FULL, manualController, rig, stopRig } from "../test/usbHarness";
 import type { Rig } from "../test/usbHarness";
 import { expectsUsbModeDisconnect, foreignTrial, offeredUsbModes, otherUsbClass } from "./usbMode";
@@ -8,8 +8,8 @@ const rigs: Rig[] = [];
 afterEach(async () => {
   for (const r of rigs.splice(0)) await stopRig(r);
 });
-async function up(m: ReturnType<typeof manualController>, usb: UsbClassInfo | undefined) {
-  const r = await rig(m.controller, usb);
+async function up(m: ReturnType<typeof manualController>, usb: UsbClassInfo | undefined, opts: { usbModesSupported?: number } = {}) {
+  const r = await rig(m.controller, usb, opts);
   rigs.push(r);
   return r;
 }
@@ -24,14 +24,38 @@ describe("availability", () => {
   it("is on with the fields and the op, offering Full then Compatible", async () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
-    expect(state(m)).toMatchObject({ available: true, usb: COMMITTED_FULL, phase: "rest", offered: [2, 1] });
+    expect(state(m)).toMatchObject({
+      available: true,
+      usb: COMMITTED_FULL,
+      phase: "rest",
+      offered: [2, 1],
+    });
   });
-  it("offers both modes until the firmware lists them (f1rf.2 hook)", async () => {
+  it("a 61-byte v6 reply (no modes byte) means the legacy pair: both offered", async () => {
     const m = manualController();
     const r = await up(m, COMMITTED_FULL);
+    expect(r.session.statusStore.getSnapshot().info!.usbModesSupported).toBeUndefined();
     expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1]);
     expect(otherUsbClass(2)).toBe(1);
     expect(otherUsbClass(1)).toBe(2);
+  });
+  it("a 62-byte v6 reply listing one mode offers only that mode", async () => {
+    const m = manualController();
+    const r = await up(m, COMMITTED_FULL, { usbModesSupported: 1 << 2 });
+    expect(r.session.statusStore.getSnapshot().info!.usbModesSupported).toBe(4);
+    expect(state(m).offered).toEqual([2]);
+  });
+  it("a bit for a future class changes nothing offered", async () => {
+    const m = manualController();
+    const r = await up(m, COMMITTED_FULL, {
+      usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3),
+    });
+    expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1]);
+  });
+  it("pre-v6: unavailable, nothing offered", async () => {
+    const m = manualController();
+    await up(m, undefined);
+    expect(state(m)).toMatchObject({ available: false, offered: [] });
   });
 });
 
@@ -41,7 +65,11 @@ describe("a switch from this page", () => {
     const r = await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
     expect(r.asked).toEqual([1]);
-    expect(state(m)).toMatchObject({ phase: "restarting", target: 1, failed: false });
+    expect(state(m)).toMatchObject({
+      phase: "restarting",
+      target: 1,
+      failed: false,
+    });
     expect(expectsUsbModeDisconnect(state(m))).toBe(true);
     expect(m.windowTimers()).toHaveLength(1);
     expect(m.windowTimers()[0]!.ms).toBe(60_000);
@@ -56,11 +84,71 @@ describe("a switch from this page", () => {
     expect(expectsUsbModeDisconnect(state(m))).toBe(false);
   });
 
+  it("late: polls every 5 s instead of 1.5 s, and gives up after 5 minutes at rest with a failure", async () => {
+    const m = manualController();
+    const r = await up(m, COMMITTED_FULL);
+    await m.controller.switchTo(1);
+    const spy = vi.spyOn(r.session, "refreshInfo");
+    m.tick();
+    expect(spy).toHaveBeenCalledTimes(1);
+    m.expireWindow();
+    expect(state(m).phase).toBe("late");
+    expect(m.windowTimers().map((t) => t.ms)).toEqual([300_000]);
+    spy.mockClear();
+    m.tick();
+    m.tick();
+    expect(spy).toHaveBeenCalledTimes(0);
+    m.tick();
+    expect(spy).toHaveBeenCalledTimes(1);
+    m.expireGiveUp();
+    expect(state(m)).toMatchObject({
+      phase: "rest",
+      target: null,
+      failed: true,
+    });
+    expect(m.windowTimers()).toHaveLength(0);
+    spy.mockClear();
+    for (let i = 0; i < 6; i++) m.tick();
+    expect(spy).toHaveBeenCalledTimes(0);
+  });
+
+  it("late: a retry restarts the window and clears the give-up timer", async () => {
+    const m = manualController();
+    await up(m, COMMITTED_FULL);
+    await m.controller.switchTo(1);
+    m.expireWindow();
+    await m.controller.switchTo(1);
+    expect(state(m).phase).toBe("restarting");
+    expect(m.windowTimers().map((t) => t.ms)).toEqual([60_000]);
+  });
+
+  it("late: a read that shows the target committed still completes", async () => {
+    const m = manualController();
+    await up(m, COMMITTED_FULL);
+    await m.controller.switchTo(1);
+    m.expireWindow();
+    rigs.push(
+      await rig(m.controller, {
+        active: 1,
+        committed: 1,
+        trial: 0,
+        lastResult: 1,
+      }),
+    );
+    expect(state(m)).toMatchObject({ phase: "rest", done: 1 });
+    expect(m.windowTimers()).toHaveLength(0);
+  });
+
   it("keeps suppressing while the trial is being checked", async () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    const next = await rig(m.controller, { active: 1, committed: 2, trial: 1, lastResult: 0 });
+    const next = await rig(m.controller, {
+      active: 1,
+      committed: 2,
+      trial: 1,
+      lastResult: 0,
+    });
     rigs.push(next);
     expect(state(m)).toMatchObject({ phase: "checking", target: 1 });
     expect(expectsUsbModeDisconnect(state(m))).toBe(true);
@@ -70,12 +158,27 @@ describe("a switch from this page", () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    const next = await rig(m.controller, { active: 1, committed: 2, trial: 1, lastResult: 0 });
+    const next = await rig(m.controller, {
+      active: 1,
+      committed: 2,
+      trial: 1,
+      lastResult: 0,
+    });
     rigs.push(next);
-    next.device.setUsbClassState({ active: 1, committed: 1, trial: 0, lastResult: 1 });
+    next.device.setUsbClassState({
+      active: 1,
+      committed: 1,
+      trial: 0,
+      lastResult: 1,
+    });
     m.tick();
     await next.session.refreshInfo();
-    expect(state(m)).toMatchObject({ phase: "rest", target: null, done: 1, reverted: null });
+    expect(state(m)).toMatchObject({
+      phase: "rest",
+      target: null,
+      done: 1,
+      reverted: null,
+    });
     expect(m.windowTimers()).toHaveLength(0);
     m.controller.ackDone();
     expect(state(m).done).toBeNull();
@@ -85,15 +188,33 @@ describe("a switch from this page", () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    rigs.push(await rig(m.controller, { active: 1, committed: 1, trial: 0, lastResult: 1 }));
-    expect(state(m)).toMatchObject({ phase: "rest", done: 1, usb: { active: 1 } });
+    rigs.push(
+      await rig(m.controller, {
+        active: 1,
+        committed: 1,
+        trial: 0,
+        lastResult: 1,
+      }),
+    );
+    expect(state(m)).toMatchObject({
+      phase: "rest",
+      done: 1,
+      usb: { active: 1 },
+    });
   });
 
   it("success needs no last_result: active == target and trial 0 is enough", async () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    rigs.push(await rig(m.controller, { active: 1, committed: 1, trial: 0, lastResult: 0 }));
+    rigs.push(
+      await rig(m.controller, {
+        active: 1,
+        committed: 1,
+        trial: 0,
+        lastResult: 0,
+      }),
+    );
     expect(state(m).done).toBe(1);
   });
 
@@ -101,9 +222,18 @@ describe("a switch from this page", () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    const next = await rig(m.controller, { active: 2, committed: 2, trial: 0, lastResult: 2 });
+    const next = await rig(m.controller, {
+      active: 2,
+      committed: 2,
+      trial: 0,
+      lastResult: 2,
+    });
     rigs.push(next);
-    expect(state(m)).toMatchObject({ phase: "rest", done: null, reverted: { requested: 1, back: 2 } });
+    expect(state(m)).toMatchObject({
+      phase: "rest",
+      done: null,
+      reverted: { requested: 1, back: 2 },
+    });
     // The fake cleared last_result on that full read, like the firmware: this read says 0.
     await next.session.refreshInfo();
     expect(next.session.statusStore.getSnapshot().info?.usbClass?.lastResult).toBe(0);
@@ -114,8 +244,19 @@ describe("a switch from this page", () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(1);
-    rigs.push(await rig(m.controller, { active: 2, committed: 2, trial: 0, lastResult: 0 }));
-    expect(state(m)).toMatchObject({ phase: "rest", reverted: { requested: 1, back: 2 }, done: null });
+    rigs.push(
+      await rig(m.controller, {
+        active: 2,
+        committed: 2,
+        trial: 0,
+        lastResult: 0,
+      }),
+    );
+    expect(state(m)).toMatchObject({
+      phase: "rest",
+      reverted: { requested: 1, back: 2 },
+      done: null,
+    });
     expect(expectsUsbModeDisconnect(state(m))).toBe(false);
   });
 
@@ -149,14 +290,22 @@ describe("a switch from this page", () => {
   it("a commit this page did not start says nothing", async () => {
     const m = manualController();
     await up(m, { active: 1, committed: 1, trial: 0, lastResult: 1 });
-    expect(state(m)).toMatchObject({ reverted: null, done: null, phase: "rest" });
+    expect(state(m)).toMatchObject({
+      reverted: null,
+      done: null,
+      phase: "rest",
+    });
   });
 
   it("a refused op fails the card and starts no window", async () => {
     const m = manualController();
     await up(m, COMMITTED_FULL);
     await m.controller.switchTo(3);
-    expect(state(m)).toMatchObject({ failed: true, phase: "rest", target: null });
+    expect(state(m)).toMatchObject({
+      failed: true,
+      phase: "rest",
+      target: null,
+    });
     expect(m.windowTimers()).toHaveLength(0);
     expect(expectsUsbModeDisconnect(state(m))).toBe(false);
   });
@@ -190,7 +339,12 @@ describe("a trial pending when the page connects", () => {
   it("polls while a trial is pending and notices the commit", async () => {
     const m = manualController();
     const r = await up(m, { active: 1, committed: 2, trial: 1, lastResult: 0 });
-    r.device.setUsbClassState({ active: 1, committed: 1, trial: 0, lastResult: 1 });
+    r.device.setUsbClassState({
+      active: 1,
+      committed: 1,
+      trial: 0,
+      lastResult: 1,
+    });
     m.tick();
     await r.session.refreshInfo();
     expect(foreignTrial(state(m))).toBeNull();

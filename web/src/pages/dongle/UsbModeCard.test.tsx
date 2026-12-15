@@ -13,9 +13,9 @@ afterEach(async () => {
   for (const r of rigs.splice(0)) await stopRig(r);
 });
 
-async function mount(usb: UsbClassInfo | undefined) {
+async function mount(usb: UsbClassInfo | undefined, opts: { usbModesSupported?: number } = {}) {
   const m = manualController();
-  const r = await rig(m.controller, usb);
+  const r = await rig(m.controller, usb, opts);
   rigs.push(r);
   render(
     <ToastProvider>
@@ -108,11 +108,18 @@ describe("USB audio card", () => {
     fireEvent.click(seg("Compatible"));
     fireEvent.click(screen.getByTestId("usb-go"));
     await screen.findByText("Restarting the dongle...");
-    const next = await rig(m.controller, { active: 1, committed: 2, trial: 1, lastResult: 0 });
+    const next = await rig(m.controller, {
+      active: 1,
+      committed: 2,
+      trial: 1,
+      lastResult: 0,
+    });
     rigs.push(next);
     await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Checking that this computer can use Compatible..."));
     act(() => m.expireWindow());
-    expect(screen.getByTestId("usb-status")).toHaveTextContent("Still waiting for the dongle. If Chrome doesn't reconnect by itself, press Connect and pick Pico Link.");
+    expect(screen.getByTestId("usb-status")).toHaveTextContent(
+      "Still waiting for the dongle. If Chrome doesn't reconnect by itself, press Connect and pick Pico Link.",
+    );
   });
 
   it("done: the card returns to rest and a toast says so", async () => {
@@ -120,7 +127,14 @@ describe("USB audio card", () => {
     fireEvent.click(seg("Compatible"));
     fireEvent.click(screen.getByTestId("usb-go"));
     await screen.findByText("Restarting the dongle...");
-    rigs.push(await rig(m.controller, { active: 1, committed: 1, trial: 0, lastResult: 1 }));
+    rigs.push(
+      await rig(m.controller, {
+        active: 1,
+        committed: 1,
+        trial: 0,
+        lastResult: 1,
+      }),
+    );
     await waitFor(() => expect(screen.getByTestId("toast")).toHaveTextContent("USB audio is now Compatible."));
     expect(screen.queryByTestId("usb-status")).toBeNull();
     expect(seg("Compatible")).toHaveAttribute("aria-pressed", "true");
@@ -132,7 +146,14 @@ describe("USB audio card", () => {
     fireEvent.click(seg("Compatible"));
     fireEvent.click(screen.getByTestId("usb-go"));
     await screen.findByText("Restarting the dongle...");
-    rigs.push(await rig(m.controller, { active: 2, committed: 2, trial: 0, lastResult: 2 }));
+    rigs.push(
+      await rig(m.controller, {
+        active: 2,
+        committed: 2,
+        trial: 0,
+        lastResult: 2,
+      }),
+    );
     const box = await screen.findByTestId("usb-reverted");
     const alert = within(box).getByRole("alert");
     expect(alert).toHaveTextContent("USB audio went back to Full. This computer didn't start using Compatible.");
@@ -154,7 +175,12 @@ describe("USB audio card", () => {
   });
 
   it("a trial pending on connect: Checking line, segments stay enabled, committed mode cancels it", async () => {
-    const { r } = await mount({ active: 1, committed: 2, trial: 1, lastResult: 0 });
+    const { r } = await mount({
+      active: 1,
+      committed: 2,
+      trial: 1,
+      lastResult: 0,
+    });
     expect(screen.getByTestId("usb-status")).toHaveTextContent("Checking that this computer can use Compatible...");
     expect(seg("Full")).toBeEnabled();
     expect(seg("Compatible")).toBeEnabled();
@@ -164,5 +190,53 @@ describe("USB audio card", () => {
     expect(screen.getByTestId("usb-confirm")).toHaveTextContent("Switch USB audio to Full?");
     fireEvent.click(screen.getByTestId("usb-go"));
     await waitFor(() => expect(r.asked).toEqual([2]));
+  });
+});
+
+describe("USB audio card: offered modes and late", () => {
+  it("hidden when the firmware lists only one mode", async () => {
+    await mount(COMMITTED_FULL, { usbModesSupported: 1 << 2 });
+    expect(screen.queryByTestId("usb-card")).toBeNull();
+  });
+
+  it("an active class outside the offered set is named, with no control and no help", async () => {
+    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
+    const card = screen.getByTestId("usb-card");
+    expect(screen.getByTestId("usb-active-only")).toHaveTextContent("Mode 3");
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
+    expect(card).not.toHaveTextContent("Sound quality");
+  });
+
+  it("help sits below the control", async () => {
+    await mount(COMMITTED_FULL);
+    const group = screen.getByRole("group", { name: "USB audio" });
+    const help = screen.getByText(/On a Mac, the volume slider/);
+    expect(group.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("late: segments are live for a retry, the waiting line stays", async () => {
+    const { m, r } = await mount(COMMITTED_FULL);
+    fireEvent.click(seg("Compatible"));
+    fireEvent.click(screen.getByTestId("usb-go"));
+    await screen.findByText("Restarting the dongle...");
+    act(() => m.expireWindow());
+    expect(screen.getByTestId("usb-status")).toHaveTextContent("Still waiting for the dongle.");
+    expect(seg("Compatible")).toBeEnabled();
+    fireEvent.click(seg("Compatible"));
+    fireEvent.click(screen.getByTestId("usb-go"));
+    await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Restarting the dongle..."));
+    expect(r.asked).toEqual([1, 1]);
+  });
+
+  it("late: after the give-up the card is at rest with the plain failure line", async () => {
+    const { m } = await mount(COMMITTED_FULL);
+    fireEvent.click(seg("Compatible"));
+    fireEvent.click(screen.getByTestId("usb-go"));
+    await screen.findByText("Restarting the dongle...");
+    act(() => m.expireWindow());
+    act(() => m.expireGiveUp());
+    expect(screen.queryByTestId("usb-status")).toBeNull();
+    expect(screen.getByTestId("usb-failed")).toHaveTextContent("The dongle did not accept the change. Try again.");
+    expect(seg("Full")).toBeEnabled();
   });
 });

@@ -47,13 +47,15 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
   const state = useStore(controller.store);
   const [asking, setAsking] = React.useState<number | null>(null);
   const { usb } = state;
-  if (!state.available || !usb) return null;
+  if (!state.available || !usb || state.offered.length < 2) return null;
 
-  const busy = state.phase !== "rest";
+  // In `late` the segments are live again so the user can retry; the "still waiting" line stays.
+  const busy = state.phase !== "rest" && state.phase !== "late";
+  // An active class this page does not offer (a future one): name it, no control with nothing selected.
+  const activeOffered = state.offered.includes(usb.active);
   const trial = foreignTrial(state);
   const checkingFor = state.phase === "checking" ? state.target : trial;
-  const line =
-    state.phase === "restarting" ? U.restarting : state.phase === "late" ? U.late : checkingFor !== null ? U.checking(checkingFor) : null;
+  const line = state.phase === "restarting" ? U.restarting : state.phase === "late" ? U.late : checkingFor !== null ? U.checking(checkingFor) : null;
 
   const pick = (cls: number) => {
     // The active mode is a no-op, except when a trial is pending: the committed mode then cancels it.
@@ -71,22 +73,28 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
       <h3 id="usb-card-title" className="field-card-title mb-2">
         {U.title}
       </h3>
-      <p className="field-text mb-3">{U.help[usb.active] ?? ""}</p>
-      <Segmented
-        label={U.title}
-        options={state.offered.map((cls) => ({
-          value: cls,
-          label: (
-            <span className="flex flex-col items-center leading-tight">
-              <span>{usbModeName(cls)}</span>
-              <span className="text-[11px] font-normal opacity-80">{usbModeTech(cls)}</span>
-            </span>
-          ),
-        }))}
-        value={usb.active}
-        disabled={busy}
-        onChange={pick}
-      />
+      {activeOffered ? (
+        <Segmented
+          label={U.title}
+          options={state.offered.map((cls) => ({
+            value: cls,
+            label: (
+              <span className="flex flex-col items-center leading-tight">
+                <span>{usbModeName(cls)}</span>
+                <span className="text-[11px] font-normal opacity-80">{usbModeTech(cls)}</span>
+              </span>
+            ),
+          }))}
+          value={usb.active}
+          disabled={busy}
+          onChange={pick}
+        />
+      ) : (
+        <p className="field-text" data-testid="usb-active-only">
+          {usbModeName(usb.active)}
+        </p>
+      )}
+      {U.help[usb.active] ? <p className="field-text mt-3">{U.help[usb.active]}</p> : null}
       {line ? (
         <p className="field-hint mt-2" role="status" data-testid="usb-status">
           {line}

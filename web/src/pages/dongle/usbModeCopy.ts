@@ -1,8 +1,8 @@
 // USB audio strings, copied from `.planning/design/2026-12-15-usb-mode-ux.md` section 6. Do not reword.
 import { USB_CLASS_UAC1, USB_CLASS_UAC2, otherUsbClass } from "../../session/usbMode";
 
-export const usbModeName = (cls: number): string => (cls === USB_CLASS_UAC1 ? "Compatible" : "Full");
-export const usbModeTech = (cls: number): string => (cls === USB_CLASS_UAC1 ? "UAC1" : "UAC2");
+export const usbModeName = (cls: number): string => (cls === USB_CLASS_UAC1 ? "Compatible" : cls === USB_CLASS_UAC2 ? "Full" : `Mode ${cls}`);
+export const usbModeTech = (cls: number): string => (cls === USB_CLASS_UAC1 ? "UAC1" : cls === USB_CLASS_UAC2 ? "UAC2" : "");
 
 export const USB_COPY = {
   title: "USB audio",

@@ -156,7 +156,7 @@ export type DeviceInfoInput = Omit<DeviceInfo, "v2"> & { v2?: DeviceInfoV2Fields
 
 /** Test helper: the inverse of `decodeDeviceInfo`, for `FakeTransport`. Omitting `v2` produces a v1-length (41-byte) reply. */
 export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
-  const wireLen = !input.v2 ? INFO_WIRE_LEN : input.usbClass ? INFO_WIRE_LEN_V6 : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
+  const wireLen = !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
   const u8 = new Uint8Array(wireLen);
   const view = new DataView(u8.buffer);
   view.setUint8(0, input.infoVer);
@@ -180,6 +180,7 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
       view.setUint8(58, input.usbClass.committed);
       view.setUint8(59, input.usbClass.trial);
       view.setUint8(60, input.usbClass.lastResult);
+      if (input.usbModesSupported !== undefined) view.setUint8(61, input.usbModesSupported);
     }
   }
 

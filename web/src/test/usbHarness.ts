@@ -8,7 +8,12 @@ import { UsbModeController } from "../session/usbMode";
 import type { UsbClassInfo } from "../proto/info";
 import { emptyHomeSnapshot } from "../proto/telemetry";
 
-export const COMMITTED_FULL: UsbClassInfo = { active: 2, committed: 2, trial: 0, lastResult: 0 };
+export const COMMITTED_FULL: UsbClassInfo = {
+  active: 2,
+  committed: 2,
+  trial: 0,
+  lastResult: 0,
+};
 
 export interface Rig {
   device: FakeTransport;
@@ -42,7 +47,17 @@ export function manualController() {
     controller,
     /** Fires the 60 s window as if it elapsed. */
     expireWindow: () => {
-      for (const t of timers) if (!t.cleared) t.fn();
+      for (const t of timers) if (!t.cleared && t.ms === 60_000) {
+        t.cleared = true;
+        t.fn();
+      }
+    },
+    /** Fires the late give-up timer. */
+    expireGiveUp: () => {
+      for (const t of timers) if (!t.cleared && t.ms === 300_000) {
+        t.cleared = true;
+        t.fn();
+      }
     },
     windowTimers: () => timers.filter((t) => !t.cleared),
     /** One poll tick of the most recent attach. */
@@ -59,7 +74,10 @@ export async function rig(controller: UsbModeController, usbClass: UsbClassInfo 
     onUsbClass: (cls) => asked.push(cls),
     ...opts,
   });
-  const session = new Session(device, { now: () => 0, visibilityDocument: undefined });
+  const session = new Session(device, {
+    now: () => 0,
+    visibilityDocument: undefined,
+  });
   await session.start();
   const library = new LibraryController(session, { opStatusPollMs: 0 });
   library.start();

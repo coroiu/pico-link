@@ -48,6 +48,8 @@ export interface FakeTransportOptions {
    * a full GET_INFO read clears `lastResult`.
    */
   usbClass?: UsbClassInfo;
+  /** The GET_INFO v6 `usb_modes_supported` byte; omitted = a 61-byte reply (legacy: UAC1 + UAC2). */
+  usbModesSupported?: number;
   /** Called for each accepted `SET_USB_CLASS`; tests drive `setUsbClassState` themselves. Replaces the in-place play. */
   onUsbClass?: (cls: number) => void;
   /** With `enableLibrary`: report `lib_proto` 2 and the voice feature, like the custom board. */
@@ -264,6 +266,7 @@ export class FakeTransport implements Transport {
     if (this.usbClass && base.v2) {
       base.infoVer = Math.max(base.infoVer, 6);
       base.usbClass = this.usbClass;
+      if (this.options.usbModesSupported !== undefined) base.usbModesSupported = this.options.usbModesSupported;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_CLASS)) >>> 0 };
     }
     if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
