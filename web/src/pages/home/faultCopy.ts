@@ -18,7 +18,7 @@ export interface FaultContext {
 export function faultWords(key: FaultKey, { ldac, adaptive }: FaultContext): FaultWords {
   switch (key) {
     case "buf_starved":
-      return { title: FAULT_NAMES[key], text: "The computer delivered sound late, so you may have heard a skip. Usually a one-off when the computer is busy." };
+      return { title: FAULT_NAMES[key], text: "The computer sent sound late, so you may have heard a skip. Usually a one-off when the computer is busy." };
     case "buf_overflow":
       return { title: FAULT_NAMES[key], text: `Sound arrived faster than it could be sent, so some was dropped. Keep the headphones close to the dongle${ldac && !adaptive ? ", or pick a lower quality" : ""}.` };
     case "usb_supply_low":
@@ -33,7 +33,7 @@ export function faultWords(key: FaultKey, { ldac, adaptive }: FaultContext): Fau
     case "enc_resync":
       return { title: FAULT_NAMES[key], text: "Sound fell behind, so a little was skipped to catch up. Nothing to do unless it keeps happening." };
     case "mic_start_failed":
-      return { title: FAULT_NAMES[key], text: "Music is unaffected. This headset may not support it." };
+      return { title: FAULT_NAMES[key], text: "Music is unaffected. These headphones may not support it." };
     case "mic_link_dropped":
       return { title: FAULT_NAMES[key], text: "The microphone link was lost. Music is unaffected." };
   }

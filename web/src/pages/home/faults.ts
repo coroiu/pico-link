@@ -65,14 +65,22 @@ export interface FaultRow {
   valueText: string;
 }
 
-function faultValueText(fault: DecodedFault): string {
+/** The device's why-page number line, same words (`why_page.rs` fault_detail_lines): frames are shown as time (48 per ms at the fixed 48 kHz rate). */
+function framesToMs(frames: number): number {
+  return Math.ceil(frames / 48);
+}
+
+function faultValueText(key: FaultKey, fault: DecodedFault): string {
   switch (fault.value.kind) {
     case "ratio":
-      return `${Math.round(fault.value.value / 2.56)}%`;
+      return `Arriving at ${Math.floor((fault.value.value * 100) / 256)}% of normal.`;
     case "count":
+      if (key === "buf_overflow") return `Dropped ${framesToMs(fault.value.value)}ms of sound.`;
+      if (key === "enc_resync") return `Skipped ${framesToMs(fault.value.value)}ms of sound.`;
+      if (key === "air_congested") return `Sending stalled ${Math.min(fault.value.value, 999)} times.`;
       return `${fault.value.value}`;
     case "millis":
-      return `min fill ${fault.value.value} ms`;
+      return `Lowest buffer: ${fault.value.value}ms.`;
     default:
       return "";
   }
@@ -101,7 +109,7 @@ export function buildFaultRows(faults: Faults, nowMs: number): FaultRow[] {
       tier: age < FAULT_LIVE_WINDOW_MS ? "live" : "recent",
       count: entry.count,
       ageMs: age,
-      valueText: faultValueText(entry),
+      valueText: faultValueText(key, entry),
       firstSeenMs: entry.firstSeenMs,
     });
   }

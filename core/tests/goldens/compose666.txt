@@ -21,7 +21,7 @@
 320x240 a_split 3d02f0bbea6bab39
 320x240 a_split_kiln 3d9047ffdac63475
 320x240 a_split_paper a45661775bcfda2d
-320x240 a_why 74f40b653751eec1
+320x240 a_why 7970c5891fa4c3b1
 320x240 a_device_long 45e6cb8894fd38a1
 320x240 a_ctrl_home 51afc054f87785ad
 320x240 a_ctrl_devices 26e7ab0cf133eba1
@@ -49,7 +49,7 @@
 240x240 a_split a5ee57834aab5889
 240x240 a_split_kiln e5f812be1702201d
 240x240 a_split_paper ea5d486b5cf1409d
-240x240 a_why 6ba6eba56e88a315
+240x240 a_why 0ef2e81c8bc339ad
 240x240 a_device_long 98cd6c3303343521
 240x240 a_ctrl_home c583eb1becdcba19
 240x240 a_ctrl_devices 95ae7aeafc9c1e95

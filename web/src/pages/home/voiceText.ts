@@ -19,7 +19,7 @@ export function voiceCaption(voice: VoiceStatus): { text: string; warn: boolean 
       return { text: "Back to music...", warn: false };
     case "failed":
       return {
-        text: voice.reason === "linkDropped" ? "Mic dropped. Music is unaffected." : "Mic didn't start. This headset may not support it.",
+        text: voice.reason === "linkDropped" ? "Mic dropped. Music is unaffected." : "Mic didn't start. These headphones may not support it.",
         warn: true,
       };
   }

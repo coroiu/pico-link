@@ -50,30 +50,38 @@ fn relative_time(now: Instant, at: Instant) -> String {
 /// Each line is hand-broken to fit a `FieldList` row on the 240 px panel
 /// (about 25 characters). A missing or mismatched value drops only the
 /// number line, never the explanation.
+/// Stereo frames at the fixed 48 kHz USB rate to whole milliseconds, rounded
+/// up so a real drop never reads as "0ms".
+fn frames_to_ms(frames: u32) -> u32 {
+    frames.div_ceil(48)
+}
+
 fn fault_detail_lines(key: FaultKey, value: Option<FaultValue>) -> Vec<String> {
     let text: &[&str] = match key {
-        FaultKey::BufStarved => &["Sound arrived late.", "You may have heard a skip."],
+        FaultKey::BufStarved => &["Computer sent sound late.", "You may have heard a skip."],
         FaultKey::BufOverflow => &["Sound arrived faster than", "it could be sent.", "Some was dropped."],
         FaultKey::UsbSupplyLow => &["Sound is arriving from the", "computer too slowly."],
         FaultKey::AirCongested => &["Other 2.4 GHz traffic is", "slowing the link."],
         FaultKey::AirLinkLost => &["The link to the headphones", "was lost. Keep them in", "range of the dongle."],
         FaultKey::EncResync => &["Sound fell behind, so a", "little was skipped to", "catch up."],
-        FaultKey::MicStartFailed => &["The headphones didn't", "start the microphone.", "They may not support it.", "Music is unaffected."],
-        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is unaffected.", "B tries again."],
+        FaultKey::MicStartFailed => &["Microphone didn't start.", "These headphones may not", "support it.", "Music is unaffected."],
+        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is unaffected."],
     };
     let mut lines: Vec<String> = text.iter().map(|&line| String::from(line)).collect();
     let number = match (key, value) {
-        // The lowest the sound reserve got during the last second.
-        (FaultKey::BufStarved, Some(FaultValue::Millis(ms))) => Some(format!("Reserve fell to {ms}ms.")),
-        // Samples dropped in the latest one-second check.
-        (FaultKey::BufOverflow, Some(FaultValue::Count(frames))) => Some(format!("Dropped {frames} samples.")),
+        // The lowest the sound buffer (the ring) got during the last second.
+        (FaultKey::BufStarved, Some(FaultValue::Millis(ms))) => Some(format!("Lowest buffer: {ms}ms.")),
+        // Stereo frames dropped in the latest one-second check; the USB rate is
+        // fixed at 48 kHz (usb_audio.c), so 48 frames == 1 ms.
+        (FaultKey::BufOverflow, Some(FaultValue::Count(frames))) => Some(format!("Dropped {}ms of sound.", frames_to_ms(u32::from(frames)))),
         // q8: 256 == 100% of the rate the computer should send at,
         // rendered without a float format dependency (no_std + alloc).
         (FaultKey::UsbSupplyLow, Some(FaultValue::Ratio(q8))) => Some(format!("Arriving at {}% of normal.", u32::from(q8) * 100 / 256)),
-        // Times the send queue was full in the latest one-second check.
-        (FaultKey::AirCongested, Some(FaultValue::Count(deferred))) => Some(format!("Sending waited {deferred} times.")),
-        // Samples the catch-up skipped in the latest one-second check.
-        (FaultKey::EncResync, Some(FaultValue::Count(frames))) => Some(format!("Skipped {frames} samples.")),
+        // Times the send queue was full in the latest one-second check (about
+        // 375 ticks a second at most; capped at 999 to hold the 26 char line).
+        (FaultKey::AirCongested, Some(FaultValue::Count(deferred))) => Some(format!("Sending stalled {} times.", deferred.min(999))),
+        // Same kind of stereo frame (resync_drops), same 48 frames per ms.
+        (FaultKey::EncResync, Some(FaultValue::Count(frames))) => Some(format!("Skipped {}ms of sound.", frames_to_ms(u32::from(frames)))),
         // A key paired with a `FaultValue` variant it is never assigned
         // (a firmware bug sending the wrong `value_kind` tag), or one with
         // no number to show: never fabricate one.
@@ -417,7 +425,7 @@ mod tests {
     #[test]
     fn detail_lines_render_the_real_count_not_a_saturated_one() {
         let lines = fault_detail_lines(FaultKey::BufOverflow, Some(FaultValue::Count(140)));
-        assert!(lines.iter().any(|l| l == "Dropped 140 samples."), "must show the REAL number, unlike Home's x99+ saturation: got {lines:?}");
+        assert!(lines.iter().any(|l| l == "Dropped 3ms of sound."), "must show the REAL number, unlike Home's x99+ saturation: got {lines:?}");
     }
 
     #[test]
@@ -437,7 +445,7 @@ mod tests {
         for key in FaultKey::ALL {
             for value in [None, Some(FaultValue::Millis(9999)), Some(FaultValue::Count(65535)), Some(FaultValue::Ratio(255))] {
                 for line in fault_detail_lines(key, value) {
-                    assert!(line.len() <= 27, "{key:?}: {line:?} is too long for a 240 px row");
+                    assert!(line.len() <= 26, "{key:?}: {line:?} is too long for a 240 px row");
                     assert!(line.is_ascii() && !line.contains('-'), "{key:?}: {line:?}");
                 }
             }
