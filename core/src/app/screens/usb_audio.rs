@@ -18,11 +18,12 @@ use embedded_graphics::primitives::Rectangle;
 
 use crate::input::NavIntent;
 use crate::render::theme::Tone;
-use crate::render::{Action, Canvas, ConfirmView, FocusEvent, ListItemKey, MessageView, PaintKey, RenderCtx, Screen, Verb, Widget};
+use crate::render::{Action, Canvas, ConfirmView, FocusEvent, HelpRef, ListItemKey, MessageView, PaintKey, RenderCtx, Screen, Verb, Widget};
 
 use super::super::usb_class::UsbClassStatus;
 use super::super::{Command, ModelHandle, ScreenId, SettingsPickerKind};
-use super::picker::{build_picker_view_screen, PickerOption};
+use super::help;
+use super::picker::{build_picker_view_screen_with, PickerExtras, PickerOption};
 
 /// The row label, the picker and confirm titles, and the notice title.
 pub(crate) const USB_AUDIO_TITLE: &str = "USB audio";
@@ -45,14 +46,14 @@ pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
 }
 
 /// Picker options: Standard then Compatible, the check on the active class, the
-/// trial row's note reading `Trying` instead of its meaning.
+/// trial row's note reading `Trying`. What each mode is for sits under the rows,
+/// for the focused one (see [`help::usb_mode_note`]).
 fn options(status: UsbClassStatus) -> (Vec<PickerOption>, Option<ListItemKey>) {
     let option = |class: u8| {
-        let note = if status.trial == class { TESTING } else { UsbClassStatus::class_short(class) };
         PickerOption {
             key: ListItemKey::from_u64(u64::from(class)),
             label: UsbClassStatus::class_name(class),
-            note: Some((String::from(note), Tone::Secondary)),
+            note: (status.trial == class).then(|| (String::from(TESTING), Tone::Secondary)),
             selectable: true,
             locked: false,
         }
@@ -77,12 +78,18 @@ pub(crate) fn build_usb_audio_picker_screen(model: &ModelHandle, commands: &Rc<R
         let commands = Rc::clone(&commands);
         Action::PushView(Box::new(move || build_confirm_screen(class, commands)))
     };
-    build_picker_view_screen(ScreenId::SettingsPicker(SettingsPickerKind::UsbClass), USB_AUDIO_TITLE, projection, on_pick)
+    let extras = PickerExtras {
+        help: Some(|key| Some(HelpRef::at_option(&help::USB_AUDIO, key))),
+        footer: Some(|key| u8::try_from(key.as_u64()).ok().and_then(help::usb_mode_note)),
+    };
+    build_picker_view_screen_with(ScreenId::SettingsPicker(SettingsPickerKind::UsbClass), USB_AUDIO_TITLE, None, extras, projection, on_pick)
 }
 
-/// The confirm body: what the target mode is for, then what the restart does.
+/// The confirm body: the target mode's volume behaviour, in the info page's
+/// words, then what the restart may do.
 pub(crate) fn confirm_body(class: u8) -> String {
-    format!("{}. Computers may see a new device.", UsbClassStatus::class_meaning(class))
+    let volume = if class == 1 { help::VOLUME_ONE_WAY } else { help::VOLUME_BOTH_WAYS };
+    format!("{volume} It may show as a new device.")
 }
 
 fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> Screen {
@@ -91,6 +98,15 @@ fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> 
         Action::PushView(Box::new(|| Screen::new(USB_AUDIO_TITLE, vec![Box::new(MessageView::new(RESTARTING))])))
     });
     Screen::new(USB_AUDIO_TITLE, vec![Box::new(view)])
+}
+
+/// Who the mode the notice names is for, as the shipped notice words it. Not a
+/// mode name; picker and confirm use [`help::usb_mode_note`] instead.
+const fn notice_audience(class: u8) -> &'static str {
+    match class {
+        1 => "consoles",
+        _ => "computers",
+    }
 }
 
 /// The revert notice's copy.
@@ -104,7 +120,7 @@ impl UsbNotice {
     pub(crate) fn reverted(active: u8) -> Self {
         let now = UsbClassStatus::class_name(active);
         let tried = UsbClassStatus::class_name(UsbClassStatus::other(active));
-        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again (for {}).", UsbClassStatus::class_short(active).to_lowercase()) }
+        Self { headline: String::from(NOTICE_HEADLINE), body: format!("{tried} didn't work after two tries. Pico Link is on {now} again (for {}).", notice_audience(active)) }
     }
 }
 

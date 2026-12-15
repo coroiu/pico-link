@@ -11,7 +11,10 @@ use embedded_graphics::primitives::Rectangle;
 use crate::render::theme::Tone;
 use crate::input::NavIntent;
 use crate::render::text::Icon;
-use crate::render::{Canvas, Action, FieldList, FieldRow, FocusEvent, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
+use crate::render::info::text_measure;
+use crate::render::text::{face, Anchor, Role};
+use crate::render::theme::ink;
+use crate::render::{Canvas, Action, ChromeContribution, FieldList, FieldRow, FocusEvent, HelpLookup, ListItemKey, PaintKey, PaintPlan, RenderCtx, Screen, Verb, Widget};
 
 use super::super::ScreenId;
 
@@ -36,6 +39,23 @@ pub(crate) struct PickerOption {
     /// picker in this crate.
     pub locked: bool,
 }
+
+/// The line a picker shows under its rows for the focused option (the USB audio
+/// picker's volume note).
+pub(crate) type FooterLookup = fn(ListItemKey) -> Option<&'static str>;
+
+/// What a picker adds to the plain list: Y's info page and a footer note.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PickerExtras {
+    pub help: Option<HelpLookup>,
+    pub footer: Option<FooterLookup>,
+}
+
+/// Rows of the list above a footer, from the area's top: two rows and a gap.
+const FOOTER_TOP: u32 = 100;
+const FOOTER_LINES: usize = 4;
+const FOOTER_PITCH: i32 = 18;
+const FOOTER_SEED: u64 = 52;
 
 /// Seed for [`projection_key_of`] -- only needs to differ from other
 /// widgets'/views' own seeds.
@@ -140,8 +160,28 @@ pub(crate) struct PickerView {
     /// it changed (an allocation-saving skip, not a correctness dependency
     /// -- `set_rows` is itself selection-preserving).
     projection_key: PaintKey,
+    footer: Option<FooterLookup>,
 }
 
+#[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // pixel geometry of a 240x240 panel
+impl PickerView {
+    /// The note for the focused option, if the picker has footers.
+    fn footer_text(&self) -> Option<&'static str> {
+        self.footer?(self.list.selected_key()?)
+    }
+
+    /// The list's own area, and the footer's when there is one.
+    fn split(&self, area: Rectangle) -> (Rectangle, Option<Rectangle>) {
+        if self.footer.is_none() || area.size.height <= FOOTER_TOP {
+            return (area, None);
+        }
+        let list = Rectangle::new(area.top_left, Size::new(area.size.width, FOOTER_TOP));
+        let footer = Rectangle::new(area.top_left + embedded_graphics::prelude::Point::new(0, FOOTER_TOP as i32), Size::new(area.size.width, area.size.height - FOOTER_TOP));
+        (list, Some(footer))
+    }
+}
+
+#[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // pixel geometry of a 240x240 panel
 impl Widget for PickerView {
     fn measure(&self, constraints: Size, ctx: &RenderCtx) -> Size {
         self.list.measure(constraints, ctx)
@@ -192,8 +232,29 @@ impl Widget for PickerView {
         self.list.scroll_top()
     }
 
+    /// Forwards `list`'s Y label.
+    fn chrome_contribution(&self, ctx: &RenderCtx) -> Option<ChromeContribution> {
+        self.list.chrome_contribution(ctx)
+    }
+
     fn render(&self, area: Rectangle, ctx: &RenderCtx, target: &mut Canvas<'_>) -> Result<(), Infallible> {
-        self.list.render(area, ctx, target)
+        let (list_area, footer) = self.split(area);
+        self.list.render(list_area, ctx, target)?;
+        if let (Some(rect), Some(text)) = (footer, self.footer_text()) {
+            if target.needs(rect) {
+                target.with_clip(rect, |c| {
+                    let body = face(Role::Body);
+                    let measure = text_measure(rect.size.width);
+                    let left = rect.top_left.x + ((rect.size.width - measure) / 2) as i32;
+                    for (i, line) in body.wrap(text, measure, FOOTER_LINES).iter().enumerate() {
+                        let pad = (FOOTER_PITCH - (body.ascent() - body.descent())).div_euclid(2);
+                        let baseline = rect.top_left.y + 4 + i as i32 * FOOTER_PITCH + pad + body.ascent();
+                        body.draw(c, line, embedded_graphics::prelude::Point::new(left, baseline), Anchor::LeftBaseline, ink::text(ink::SECONDARY));
+                    }
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Forwards `list`'s own answer -- see this struct's doc comment.
@@ -205,7 +266,14 @@ impl Widget for PickerView {
     /// `projection_key` are a projection, never a pixel this widget draws
     /// (same rule `DevicePageView::paint_key`'s doc comment states).
     fn paint_plan(&self, area: Rectangle, ctx: &RenderCtx) -> PaintPlan {
-        self.list.paint_plan(area, ctx).with_identity(PICKER_PROJECTION_SEED)
+        let (list_area, footer) = self.split(area);
+        let Some(footer) = footer else {
+            return self.list.paint_plan(area, ctx).with_identity(PICKER_PROJECTION_SEED);
+        };
+        let mut plan = PaintPlan::new(area).with_identity(PICKER_PROJECTION_SEED);
+        plan.append(&self.list.paint_plan(list_area, ctx));
+        plan.push(footer, PaintKey::of(FOOTER_SEED).fold_opt_str(self.footer_text()));
+        plan
     }
 }
 
@@ -224,13 +292,7 @@ pub(crate) fn build_picker_view_screen(
     projection: impl Fn() -> (Vec<PickerOption>, Option<ListItemKey>) + 'static,
     on_pick: impl Fn(ListItemKey) -> Action + 'static,
 ) -> Screen {
-    let (options, checked) = projection();
-    let projection_key = projection_key_of(&options, checked);
-    let rows = options_to_rows(&options, checked);
-    let on_pick: OnPick = Box::new(on_pick);
-    let list = FieldList::new(rows).with_leading_gutter().on_activate_key(on_pick);
-    let view = PickerView { list, projection: Box::new(projection), projection_key };
-    Screen::new(title, vec![Box::new(view)]).with_id(id)
+    build_picker_view_screen_with(id, title, None, PickerExtras::default(), projection, on_pick)
 }
 
 /// [`build_picker_view_screen`] with focus starting on `focus` instead of
@@ -243,13 +305,31 @@ pub(crate) fn build_picker_view_screen_focused(
     projection: impl Fn() -> (Vec<PickerOption>, Option<ListItemKey>) + 'static,
     on_pick: impl Fn(ListItemKey) -> Action + 'static,
 ) -> Screen {
+    build_picker_view_screen_with(id, title, Some(focus), PickerExtras::default(), projection, on_pick)
+}
+
+/// The one constructor: optional starting `focus`, and the [`PickerExtras`]
+/// (info page, footer note).
+pub(crate) fn build_picker_view_screen_with(
+    id: ScreenId,
+    title: impl Into<String>,
+    focus: Option<ListItemKey>,
+    extras: PickerExtras,
+    projection: impl Fn() -> (Vec<PickerOption>, Option<ListItemKey>) + 'static,
+    on_pick: impl Fn(ListItemKey) -> Action + 'static,
+) -> Screen {
     let (options, checked) = projection();
     let projection_key = projection_key_of(&options, checked);
     let rows = options_to_rows(&options, checked);
     let on_pick: OnPick = Box::new(on_pick);
     let mut list = FieldList::new(rows).with_leading_gutter().on_activate_key(on_pick);
-    list.focus_key(focus);
-    let view = PickerView { list, projection: Box::new(projection), projection_key };
+    if let Some(help) = extras.help {
+        list = list.with_help(help);
+    }
+    if let Some(focus) = focus {
+        list.focus_key(focus);
+    }
+    let view = PickerView { list, projection: Box::new(projection), projection_key, footer: extras.footer };
     Screen::new(title, vec![Box::new(view)]).with_id(id)
 }
 

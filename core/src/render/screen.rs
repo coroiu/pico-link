@@ -419,6 +419,19 @@ impl Screen {
         }
     }
 
+    /// Test-only: the rail labels this screen would draw now, B live as on any
+    /// pushed screen.
+    #[cfg(test)]
+    pub(crate) fn rail_labels_for_test(&self, ctx: &RenderCtx) -> ButtonLabels {
+        let contribution = self.chrome_contribution(ctx);
+        ButtonLabels {
+            a: self.resolve_a(),
+            b: self.resolve_button(Button::B, contribution.as_ref(), true),
+            x: self.resolve_button(Button::X, contribution.as_ref(), true),
+            y: self.resolve_button(Button::Y, contribution.as_ref(), true),
+        }
+    }
+
     /// The frame damage pass (`.planning/design/2026-12-08-field-impl.md`
     /// section 5.1). Lays out the widgets, gathers one [`PaintPlan`] per
     /// chrome region and widget, and diffs them against
