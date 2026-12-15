@@ -1,6 +1,6 @@
 //! Bonded phones for BLE control (bead `pico-link-l838.4`, design
 //! `.planning/design/2026-12-15-ble-control.md` section 5). C owns the bonds and
-//! the 60 s "Allow a phone" window (BTstack's LE device DB, `ble_control.c`);
+//! the 60 s "Allow a phone" window (`BTstack`'s LE device DB, `ble_control.c`);
 //! core mirrors what C pushes in [`super::Event::PhonesChanged`], encodes it as
 //! the `GET_LIBRARY` phones tail, and asks for an allow window or a revoke
 //! through [`super::Command`].
@@ -16,13 +16,11 @@ pub const FORGET_ALL: u8 = 0xFF;
 
 /// Slot flag: this phone is connected now.
 pub const PHONE_FLAG_CONNECTED: u8 = 1;
-/// Slot flag reserved for "this is the asking link". The snapshot is shared by
-/// every transport, so core never sets it.
-pub const PHONE_FLAG_YOU: u8 = 2;
-
 /// Wire size of one phone in the tail: `slot`, `flags`, `id_tail[2]`.
+#[allow(dead_code)] // Sizes the snapshot ceiling, itself host/test-only.
 pub const PHONE_RECORD_LEN: usize = 4;
 /// The phones tail at [`MAX_PHONES`]: `window_state`, `count`, then the records.
+#[allow(dead_code)] // Sizes the snapshot ceiling, itself host/test-only.
 pub const PHONES_TAIL_MAX_LEN: usize = 2 + MAX_PHONES * PHONE_RECORD_LEN;
 
 /// One bonded phone.
@@ -217,6 +215,6 @@ mod tests {
         report(&mut app, false, &[2, 0]);
         app.library_snapshot(&mut buf);
         assert_ne!(u16::from_le_bytes([buf[4], buf[5]]), rev, "closing the window bumps the rev");
-        assert!(PHONES_TAIL_MAX_LEN == 18);
+        assert_eq!(core::hint::black_box(PHONES_TAIL_MAX_LEN), 18);
     }
 }
