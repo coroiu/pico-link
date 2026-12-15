@@ -1,6 +1,7 @@
 // Strings and rules for the Headphones page and the pairing flow. Failure lines follow the dongle's own
 // (`failure_text` in core/src/render/wizard.rs); the busy gates follow
 // core/src/app/host_op_radio.rs.
+import { TRY_LATER } from "../tryLater";
 import { OpError } from "../../proto/ops";
 import { ConnectFailureReason } from "../../proto/radio";
 import type { ConnectStep, RadioAttempt, RadioSnapshot } from "../../proto/radio";
@@ -78,7 +79,7 @@ export function opErrorText(outcome: RadioOpOutcome): string | null {
     case "failed":
       return "The dongle did not answer. Try again.";
     case "tryLater":
-      return "The dongle can't do that right now. Try again later.";
+      return TRY_LATER;
     case "rejected":
       switch (outcome.error) {
         case OpError.DeviceBusy:

@@ -114,6 +114,22 @@ describe("Session over BleTransport", () => {
     await mgr.releaseSession();
   });
 
+  it("an automatic open that loses the race to a USB session is dropped, not promoted", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+    stubBluetooth({ getDevices: async () => [gatt.device] });
+    const sessions: SessionT[] = [];
+    let calls = 0;
+    // Passes the pre-check, then USB takes the page while the BLE session is still connecting.
+    const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5, canAutoOpen: () => ++calls === 1 });
+    await mgr.start();
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(sessions).toHaveLength(0);
+    expect(mgr.session).toBeUndefined();
+    expect(gatt.connected).toBe(false);
+  });
+
   it("start() reopens a remembered dongle with no chooser, and ignores one never bonded", async () => {
     const gatt = dongle();
     const storage = memoryStorage();

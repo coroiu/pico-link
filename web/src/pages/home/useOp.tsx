@@ -3,8 +3,9 @@ import { useToast } from "../../components/ui/toastContext";
 import { BleRefusedError } from "../../transport/ble";
 import type { OpOutcome } from "../../session/library";
 
-/** The dongle declined a change over Bluetooth (op 27): nothing was applied. */
-export const TRY_LATER = "The dongle can't do that right now. Try again later.";
+import { TRY_LATER } from "../tryLater";
+
+export { TRY_LATER };
 export const SAVED = "Saved on the dongle";
 
 /** The message for a library op that did not go through; `null` when it did. */
