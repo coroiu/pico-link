@@ -5,6 +5,7 @@
 // btstack_run_loop_async_context on OUR OWN async_context_threadsafe_background
 // (cyw43_arch built that one on the Pimoroni board), so every "async_context
 // only" contract in bt.c / a2dp.c / persist.c holds unchanged.
+#include <stdio.h>
 #include "bt_transport.h"
 
 #include "bt_transport_esp32.h"
@@ -60,13 +61,49 @@ int pl_bt_transport_debug_force_reset(void) {
 }
 #endif
 
+#ifdef PL_DIAG_ESP_BANNER
+// Throwaway probe (pico-link-l9py.1): capture ESP32 UART0 (RP uart0 RX, GPIO1)
+// from before EN release, with a per-byte microsecond timestamp.
+#include "hardware/irq.h"
+#include "hardware/uart.h"
+#define BN_N 2048
+static volatile uint16_t s_bn_n;
+static volatile uint32_t s_bn_over, s_bn_err;
+static uint8_t s_bn_b[BN_N];
+static uint32_t s_bn_t[BN_N];
+static void bn_irq(void) {
+    while (uart_is_readable(uart0)) {
+        uint32_t dr = uart_get_hw(uart0)->dr;
+        if (dr & 0xF00u) s_bn_err++;
+        if (s_bn_n < BN_N) { s_bn_b[s_bn_n] = (uint8_t)dr; s_bn_t[s_bn_n] = time_us_32(); s_bn_n++; }
+        else s_bn_over++;
+    }
+}
+static void bn_start(void) {
+    uart_init(uart0, 115200);
+    gpio_set_function(1, GPIO_FUNC_UART);
+    uart_set_format(uart0, 8, 1, UART_PARITY_NONE);
+    uart_set_fifo_enabled(uart0, true);
+    irq_set_exclusive_handler(UART0_IRQ, bn_irq);
+    irq_set_enabled(UART0_IRQ, true);
+    uart_set_irq_enables(uart0, true, false);
+}
+static uint32_t s_bn_t_en;
+#endif
+
 void pl_bt_transport_early(void) {
     // IO0 stays released (high = normal boot); board_early_init.c did that.
     // A warm RP2350 reboot does not reset the ESP32, and a controller with a
     // live ACL and stale handles confuses a fresh host, so always reset it.
     en_assert();
     busy_wait_ms(PL_ESP32_EN_PULSE_MS);
+#ifdef PL_DIAG_ESP_BANNER
+    bn_start();
+#endif
     en_release();
+#ifdef PL_DIAG_ESP_BANNER
+    s_bn_t_en = time_us_32();
+#endif
     s_en_released_at = get_absolute_time();
     s_early_done = true;
 }
@@ -104,6 +141,33 @@ bool pl_bt_transport_init(void) {
     }
     // Overlaps with whatever init ran since early().
     sleep_until(delayed_by_ms(s_en_released_at, PL_ESP32_BOOT_MS));
+#ifdef PL_DIAG_ESP_BANNER
+    sleep_until(delayed_by_ms(s_en_released_at, 2500));
+    uart_set_irq_enables(uart0, false, false);
+    irq_set_enabled(UART0_IRQ, false);
+    uart_deinit(uart0);
+    gpio_set_function(1, GPIO_FUNC_NULL);
+    pl_log("BN: n=%u over=%u err=%u first_us=%d en_t=%u\r\n", (unsigned)s_bn_n,
+           (unsigned)s_bn_over, (unsigned)s_bn_err,
+           s_bn_n ? (int)(s_bn_t[0] - s_bn_t_en) : -1, (unsigned)s_bn_t_en);
+    {
+        char ln[120]; unsigned k = 0; uint32_t lt = 0;
+        for (unsigned i = 0; i < s_bn_n; i++) {
+            if (k == 0) lt = s_bn_t[i] - s_bn_t_en;
+            uint8_t c = s_bn_b[i];
+            if (c == '\n' || k >= sizeof ln - 6) {
+                ln[k] = 0;
+                pl_log("BN @%uus: %s\r\n", (unsigned)lt, ln);
+                k = 0;
+                continue;
+            }
+            if (c == '\r') continue;
+            if (c >= 32 && c < 127) ln[k++] = (char)c;
+            else k += (unsigned)snprintf(ln + k, 6, "\\x%02x", c);
+        }
+        if (k) { ln[k] = 0; pl_log("BN @%uus: %s(partial)\r\n", (unsigned)lt, ln); }
+    }
+#endif
 
     if (!async_context_threadsafe_background_init_with_defaults(&s_ctx)) {
         pl_log("ESP32 transport: async_context init FAILED -- halting\r\n");
