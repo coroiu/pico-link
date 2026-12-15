@@ -48,7 +48,7 @@
 #define EPNUM_HID_IN    (0x84)
 // UAC2 feature-unit status interrupt endpoint (AC interface, not HID) --
 // bead pico-link-2ue (VT4a). EP5 IN: the next free address after HID's EP4.
-#define EPNUM_AUDIO_INT (0x85)
+#define EPNUM_AUDIO_INT PL_EPNUM_AUDIO_INT
 // Microphone isochronous IN -- bead pico-link-1q4u.5.
 #define EPNUM_MIC_IN    (0x86)
 _Static_assert(EPNUM_AUDIO_OUT == PL_UAC_SPEAKER_EP && EPNUM_MIC_IN == PL_UAC_MIC_EP,
@@ -162,7 +162,7 @@ _Static_assert(CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX == 34, "16 kHz mono 16-bit: (16
 #define PL_USB_MIC_DESC_LEN_UAC1 0
 #endif
 
-_Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 112, "UAC1 speaker function");
+_Static_assert(PL_UAC1_SPEAKER_DESC_LEN == 121, "UAC1 speaker function");
 
 // The two configurations are the same bytes except for the audio functions:
 // interface numbers, endpoint addresses and every non-audio interface are
@@ -245,14 +245,14 @@ static const uint8_t usbd_desc_cfg_uac2[] = {
 _Static_assert(sizeof(usbd_desc_cfg_uac2) == USBD_DESC_LEN_UAC2,
     "usbd_desc_cfg_uac2's actual byte count does not match USBD_DESC_LEN_UAC2's macro arithmetic");
 
-// UAC1: same interfaces and endpoints, UAC1 audio functions (no status
-// interrupt endpoint; design 2026-12-14-uac1.md).
+// UAC1: same interfaces and endpoints, UAC1 audio functions (with the AC
+// status interrupt endpoint, bead pico-link-53wk.9).
 static const uint8_t usbd_desc_cfg_uac1[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN_UAC1, 0x00, USBD_MAX_POWER_MA),
 
     PL_UAC1_SPEAKER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
         CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
-        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX),
+        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX, EPNUM_AUDIO_INT),
 
     PL_USBD_CFG_COMMON
 

@@ -28,17 +28,20 @@ BIN = os.environ.get("ARM_TOOLCHAIN_BIN", "/Applications/ArmGNUToolchain/15.2.re
 # RP2350 DPRAM: 4096 bytes less 0x180 of registers and EP0 buffers
 # (usb_dpram.h epx_data).
 DPRAM_EPX = 4096 - 0x180
-ISO, BULK = 1, 2
+ISO, BULK, INT = 1, 2, 3
 
 # The whole UAC1 speaker function, IAD through CS endpoint
-# (.planning/design/2026-12-14-uac1.md section 4).
+# (.planning/design/2026-12-14-uac1.md section 4), plus the AC status
+# interrupt endpoint 0x85 of bead pico-link-53wk.9 (UAC1 spec 4.4.2: 9 bytes,
+# wMaxPacketSize 2 = one status word, bInterval 1).
 UAC1_FUNCTION = bytes.fromhex(
     "080b000201010000"
-    "090400000001010004"
+    "090400000101010004"
     "092401" "0001" "2b00" "0101"
     "0c2402" "01" "0101" "00" "02" "0300" "0000"
     "0d2406" "02" "01" "02" "0300" "0000" "0000" "00"
     "092403" "03" "0403" "00" "02" "00"
+    "090585" "03" "0200" "01" "00" "00"
     "090401000001020000"
     "090401010101020000"
     "072401" "01" "01" "0100"
@@ -187,14 +190,14 @@ def parse(cfg, dev, uac1, mic):
     else:
         assert n_itf == 8 and 0x86 not in eps, n_itf
     if uac1:
-        assert len(UAC1_FUNCTION) == 112
+        assert len(UAC1_FUNCTION) == 121
         check_function(cfg, 9, UAC1_FUNCTION, "speaker")
         if mic:
             assert len(UAC1_MIC_FUNCTION) == 110
             check_function(cfg, iad_offsets[8], UAC1_MIC_FUNCTION, "mic")
-        assert itfs[(0, 0)][2] == 0 and 0x85 not in eps, "UAC1 has no status interrupt"
+        assert itfs[(0, 0)][2] == 1 and eps[0x85] == (INT, 2), "UAC1 status interrupt: one 2-byte endpoint"
     else:
-        assert itfs[(0, 0)][2] == 1 and 0x85 in eps, "UAC2 has the status interrupt"
+        assert itfs[(0, 0)][2] == 1 and eps[0x85] == (INT, 6), "UAC2 status interrupt: one 6-byte endpoint"
     assert 0x81 not in eps, "feedback endpoint is back"
 
     # dcd_rp2040.c hw_endpoint_alloc: round to 64, double for bulk.
@@ -271,7 +274,9 @@ def main():
             assert itfs1[key][:2] == itfs2[key][:2], "audio control interface class differs"
         else:
             assert itfs1[key] == itfs2[key], f"interface {key}: UAC1 {itfs1[key]} vs UAC2 {itfs2[key]}"
-    assert {a: v for a, v in eps2.items() if a != 0x85} == eps1, "endpoints differ beyond the status interrupt EP 0x85"
+    assert {a: v for a, v in eps2.items() if a != 0x85} == {a: v for a, v in eps1.items() if a != 0x85}, \
+        "endpoints differ beyond the status interrupt EP 0x85"
+    assert sorted(eps1) == sorted(eps2), "endpoint address set differs between modes"
     assert non_audio_bytes(cfg1, iad1, mic) == non_audio_bytes(cfg2, iad2, mic), \
         "non-audio interfaces (CDC, reset, HID, config, now playing) differ between modes"
     assert dev1[:12] == dev2[:12] and dev1[14:] == dev2[14:], "device descriptors differ beyond bcdDevice"
