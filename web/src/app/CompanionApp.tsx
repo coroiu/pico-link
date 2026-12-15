@@ -12,8 +12,11 @@ import { RadioController } from "../session/radio";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
+import type { UsbClassInfo } from "../proto/info";
 import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS } from "../proto/info";
 import { ControllerCard } from "../pages/dongle/ControllerCard";
+import { expectsUsbModeDisconnect, UsbModeController } from "../session/usbMode";
+import { UsbModeToaster } from "../pages/dongle/UsbModeCard";
 import { expectsPackageDisconnect } from "../session/packageController";
 import type { BoardContext } from "../session/packageController";
 import { useUpdateControllers } from "./wizard/useUpdateControllers";
@@ -38,6 +41,13 @@ import { PairingFlow } from "../pages/headphones/PairingFlow";
 import { useFirstRun } from "../pages/headphones/useFirstRun";
 import { SoundPage } from "../pages/sound/SoundPage";
 import { DonglePage } from "../pages/dongle/DonglePage";
+
+function demoUsbClass(kind: string | null): UsbClassInfo {
+  if (kind === "compat") return { active: 1, committed: 1, trial: 0, lastResult: 0 };
+  if (kind === "trial") return { active: 1, committed: 2, trial: 1, lastResult: 0 };
+  if (kind === "reverted") return { active: 2, committed: 2, trial: 0, lastResult: 2 };
+  return { active: 2, committed: 2, trial: 0, lastResult: 0 };
+}
 
 const NO_SESSION: BoardContext = { connected: false, espSupported: false, board: "unknown" };
 
@@ -76,6 +86,10 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   // The restore flow state outlives sessions (a replug can resume it); the
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
+  // The USB audio switch restarts the dongle, so its state outlives sessions too.
+  const usbMode = React.useMemo(() => new UsbModeController(), []);
+  const usbModeState = useStore(usbMode.store);
+  React.useEffect(() => () => usbMode.dispose(), [usbMode]);
   const [backup, setBackup] = React.useState<BackupController | null>(null);
   // Both updaters outlive sessions: flashing makes the board drop and
   // reconnect, which must not lose the updater's state or its outcome.
@@ -99,6 +113,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     setLibrary(controller);
     return () => controller.stop();
   }, [session]);
+
+  React.useEffect(() => {
+    if (!session || !library) return;
+    return usbMode.attach(session, library);
+  }, [session, library, usbMode]);
 
   React.useEffect(() => {
     setRadio(session ? new RadioController(session) : null);
@@ -182,6 +201,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           },
           enableLibrary: !noLib,
           library: demoLibrary(radioDemo),
+          // DEMO: `?usb=compat|trial|reverted` starts the USB audio card in Compatible, a pending trial, or a reverted notice.
+          usbClass: demoUsbClass(new URLSearchParams(window.location.search).get("usb")),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
           // DEMO: `?headless=1` is a board without a screen and with one button (Pico 2 W).
@@ -328,6 +349,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
         controllerDown,
         esp: fake || wizardCtx.espSupported ? controllers.esp : undefined,
         webUsb,
+        usbMode,
         navigate,
         openPairing,
         closeFlow,
@@ -336,7 +358,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       }
     : null;
 
-  const unplugged = screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsEspDisconnect(espState) && !expectsPackageDisconnect(pkgState);
+  const unplugged = screen.kind === "home" && screen.unplugged && !expectsDisconnect(updateState) && !expectsEspDisconnect(espState) && !expectsPackageDisconnect(pkgState) && !expectsUsbModeDisconnect(usbModeState);
 
   // One column without navigation: the gate, and first run (nothing to wander into).
   const bare = !connected || !app || (route.flow === "firstRun" && !wizardVisible);
@@ -364,6 +386,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   return (
     <UpdateWizardContext.Provider value={wizard}>
       <ToastProvider>
+        <UsbModeToaster controller={usbMode} />
         <AppContext.Provider value={app}>
           <div className="field-page min-h-svh">
             <Shell

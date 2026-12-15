@@ -3,6 +3,9 @@ import { Segmented } from "../../components/ui/Segmented";
 import { useToast } from "../../components/ui/toastContext";
 import { ABR_FLOOR_OPTIONS, CUSHION_OPTIONS } from "../../proto/ops";
 import type { LibraryController, OpOutcome } from "../../session/library";
+import type { UsbModeController } from "../../session/usbMode";
+import { createStore, useStore } from "../../session/store";
+import { UsbModeCard } from "./UsbModeCard";
 import { DONGLE_COPY as D } from "./dongleCopy";
 
 interface AudioCardProps {
@@ -14,6 +17,8 @@ interface AudioCardProps {
   value: number | null;
   save: (id: number) => Promise<OpOutcome>;
 }
+
+const NO_USB = createStore<{ available: boolean }>({ available: false });
 
 /** One saved audio setting: a pick applies and saves at once. */
 function AudioCard({ testId, title, help, options, value, save }: AudioCardProps) {
@@ -51,17 +56,20 @@ function AudioCard({ testId, title, help, options, value, save }: AudioCardProps
   );
 }
 
-/** Buffer and the lowest Adaptive quality. Older firmware has neither op, so nothing is shown. */
-export function AudioSection({ library, cushion, floor }: { library: LibraryController; cushion: number | undefined; floor: number | undefined }) {
+/** Buffer, the lowest Adaptive quality and the USB audio mode. Older firmware lacks the ops, so nothing is shown. */
+export function AudioSection({ library, cushion, floor, usbMode }: { library: LibraryController; cushion: number | undefined; floor: number | undefined; usbMode?: UsbModeController }) {
   const hasCushion = library.cushionPolicyAvailable() && cushion !== undefined;
   const hasFloor = library.abrFloorAvailable() && floor !== undefined;
-  if (!hasCushion && !hasFloor) return null;
+  const usbAvailable = useStore(usbMode?.store ?? NO_USB).available;
+  const hasUsb = usbMode !== undefined && usbAvailable;
+  if (!hasCushion && !hasFloor && !hasUsb) return null;
   return (
     <>
       <h2 className="field field-section mt-7 mb-3">{D.audioSection}</h2>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {hasCushion ? <AudioCard testId="buffer-card" title={D.bufferTitle} help={D.bufferHelp[cushion] ?? ""} options={CUSHION_OPTIONS} value={cushion} save={(id) => library.setCushionPolicy(id)} /> : null}
         {hasFloor ? <AudioCard testId="floor-card" title={D.floorTitle} help={D.floorHelp} options={ABR_FLOOR_OPTIONS} value={floor} save={(id) => library.setAbrFloor(id)} /> : null}
+        {hasUsb ? <UsbModeCard controller={usbMode} /> : null}
       </div>
     </>
   );

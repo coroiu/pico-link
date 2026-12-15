@@ -182,6 +182,26 @@ export class Session {
     });
   }
 
+  /**
+   * Re-reads GET_INFO and publishes it while the session stays ready (the USB audio card watches a trial commit
+   * this way). A failed read changes nothing. The firmware clears one-shot fields on a full read, so a caller that
+   * needs them must latch them (`usbMode.ts`).
+   */
+  refreshInfo(): Promise<void> {
+    return this.enqueueCommand(async () => {
+      if (this.statusStore.getSnapshot().phase !== "ready") return;
+      try {
+        const view = await this.transport.controlIn(PL_CFG_REQ_GET_INFO, 0, 64);
+        const info = decodeDeviceInfo(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+        if (!info || this.statusStore.getSnapshot().phase !== "ready") return;
+        this.lastInfo = info;
+        this.setStatus({ phase: "ready", info });
+      } catch {
+        // Keep the last info; a dropped session is reported by the poll loop.
+      }
+    });
+  }
+
   private setStatus(state: SessionState): void {
     this.statusStore.set(state);
   }

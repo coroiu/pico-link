@@ -30,12 +30,14 @@ import {
   encodeSetButtonMapRequest,
   encodeSetCushionPolicyRequest,
   encodeSetAbrFloorRequest,
+  encodeSetUsbClassRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_DEVICE_CODEC,
   HOST_OP_SET_BUTTON_MAP,
   HOST_OP_SET_CUSHION_POLICY,
   HOST_OP_SET_ABR_FLOOR,
+  HOST_OP_SET_USB_CLASS,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -230,6 +232,16 @@ export class LibraryController {
     const outcome = await this.runOp(HOST_OP_SET_ABR_FLOOR, (seq) => encodeSetAbrFloorRequest(seq, floor));
     if (outcome.kind === "done") await this.refreshLibrary();
     return outcome;
+  }
+
+  /** `true` when GET_INFO carries the USB class fields and the firmware takes SET_USB_CLASS. */
+  usbClassAvailable(): boolean {
+    return this.session.statusStore.getSnapshot().info?.usbClass !== undefined && this.opAvailable(HOST_OP_SET_USB_CLASS);
+  }
+
+  /** Asks for a USB audio class (1 = UAC1, 2 = UAC2). The dongle starts a trial and restarts; there is no library re-read. */
+  async setUsbClass(cls: number): Promise<OpOutcome> {
+    return this.runOp(HOST_OP_SET_USB_CLASS, (seq) => encodeSetUsbClassRequest(seq, cls));
   }
 
   /** `true` when the board advertises a configurable hardware button. */

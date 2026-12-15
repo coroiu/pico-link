@@ -1,10 +1,10 @@
 import { encodeHomeSnapshotForTest, emptyHomeSnapshot, TELEMETRY_PAGE_HOME } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { encodeDeviceInfoForTest, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS, INFO_FEATURE_HW_BUTTON, INFO_FEATURE_VOICE } from "../proto/info";
-import type { DeviceInfoInput } from "../proto/info";
+import type { DeviceInfoInput, UsbClassInfo } from "../proto/info";
 import { decodePresetBlob, emptyLibrarySnapshot, encodeLibrarySnapshotForTest, encodePresetBlob } from "../proto/library";
 import type { LibraryDevice, LibraryEffect, LibrarySnapshot, Preset } from "../proto/library";
-import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
+import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOST_OP_DELETE_EFFECT, HOST_OP_PARSE_APO, HOST_OP_PREVIEW, HOST_OP_PREVIEW_END, HOST_OP_SAVE_EFFECT, HOST_OP_SET_BRIGHTNESS, HOST_OP_SET_BUTTON_MAP, HOST_OP_SET_DEVICE_CODEC, HOST_OP_SET_CUSHION_POLICY, HOST_OP_SET_ABR_FLOOR, HOST_OP_SET_USB_CLASS, CUSHION_OPTIONS, ABR_FLOOR_OPTIONS, HOST_OP_SET_VOICE_MODE, OpError } from "../proto/ops";
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
@@ -42,6 +42,14 @@ export interface FakeTransportOptions {
   /** Called for each `SET_VOICE_MODE` op (needs `enableLibrary`, like every op). */
   onVoiceMode?: (on: boolean) => void;
   info?: DeviceInfoInput;
+  /**
+   * Report GET_INFO v6 USB class fields and take `SET_USB_CLASS` (needs `enableLibrary`). With no `onUsbClass` the
+   * fake plays a switch in place: a trial of the class at once, committed 3 s later (`?fake=1`). Like the firmware,
+   * a full GET_INFO read clears `lastResult`.
+   */
+  usbClass?: UsbClassInfo;
+  /** Called for each accepted `SET_USB_CLASS`; tests drive `setUsbClassState` themselves. Replaces the in-place play. */
+  onUsbClass?: (cls: number) => void;
   /** With `enableLibrary`: report `lib_proto` 2 and the voice feature, like the custom board. */
   micBoost?: boolean;
   /** Report INFO_FEATURE_ESP_UPDATER (the custom board). Needs `micBoost` or `enableLibrary` to carry features. */
@@ -110,9 +118,11 @@ export class FakeTransport implements Transport {
   private hostPreview: HostPreview | null = null;
   private radio: FakeRadio;
   private readonly seededConnectedAddr: string | null;
+  private usbClass: UsbClassInfo | null;
 
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
+    this.usbClass = options.usbClass ?? null;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };
     if (options.hwButton && !this.library.buttonMap) this.library = { ...this.library, buttonMap: DEFAULT_BUTTON_MAP };
     this.nextEffectId = 1 + this.library.effects.reduce((max, e) => Math.max(max, e.id), 0);
@@ -203,6 +213,8 @@ export class FakeTransport implements Transport {
 
     if (bRequest === PL_CFG_REQ_GET_INFO) {
       const bytes = encodeDeviceInfoForTest(this.infoInput());
+      // The firmware acks the one-shot `last_result` on a full-length reply.
+      if (this.usbClass && length >= bytes.length && this.usbClass.lastResult !== 0) this.usbClass = { ...this.usbClass, lastResult: 0 };
       return sliceView(bytes, length);
     }
 
@@ -249,6 +261,11 @@ export class FakeTransport implements Transport {
 
   private infoInput(): DeviceInfoInput {
     const base = { ...this.baseInfoInput() };
+    if (this.usbClass && base.v2) {
+      base.infoVer = Math.max(base.infoVer, 6);
+      base.usbClass = this.usbClass;
+      base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_CLASS)) >>> 0 };
+    }
     if (this.options.headless) base.features = (base.features ?? 0) | INFO_FEATURE_HEADLESS;
     if (!this.options.hwButton || !base.v2) return base;
     return { ...base, features: (base.features ?? 0) | INFO_FEATURE_HW_BUTTON, v2: { ...base.v2, opMask: base.v2.opMask | (1 << HOST_OP_SET_BUTTON_MAP) } };
@@ -260,6 +277,20 @@ export class FakeTransport implements Transport {
     const v2 = { libProto: this.options.micBoost ? 2 : 1, opProto: 1, mailboxLen: 1024, opMask: (this.options.enableLibrary ? LIBRARY_OP_MASK : 0) | (this.options.enableRadio ? RADIO_OP_MASK : 0), libraryMaxLen: 1536 };
     const features = (this.options.micBoost ? INFO_FEATURE_VOICE : 0) | (this.options.espUpdater ? INFO_FEATURE_ESP_UPDATER : 0);
     return { ...info, v2, ...(this.options.micBoost || this.options.espUpdater ? { features } : {}) };
+  }
+
+  /** Test and demo seam: what GET_INFO reports for the USB class from now on. */
+  setUsbClassState(next: UsbClassInfo): void {
+    this.usbClass = next;
+  }
+
+  private playUsbSwitch(cls: number): void {
+    const u = this.usbClass;
+    if (!u || (cls === u.committed && u.trial === 0)) return;
+    this.usbClass = { ...u, active: cls, trial: cls };
+    setTimeout(() => {
+      this.usbClass = { active: cls, committed: cls, trial: 0, lastResult: 1 };
+    }, 3000);
   }
 
   /** Emulates the device's `HOST_OP` handling (design section 4) -- bumps `libraryRev` on any mutation, publishes a `GET_OP_STATUS` result `lastStatus` polls immediately (this fake has no async ACK/BUSY window). */
@@ -381,6 +412,20 @@ export class FakeTransport implements Transport {
         }
         this.library = { ...this.library, ...(op === HOST_OP_SET_CUSHION_POLICY ? { cushionPolicy: req[4] } : { abrFloor: req[4] }) };
         bumpRev();
+        done();
+        return;
+      }
+      case HOST_OP_SET_USB_CLASS: {
+        if (!this.usbClass) {
+          rejected(OpError.UnknownOp);
+          return;
+        }
+        if (req[4] !== 1 && req[4] !== 2) {
+          rejected(OpError.InvalidRequest);
+          return;
+        }
+        if (this.options.onUsbClass) this.options.onUsbClass(req[4]);
+        else this.playUsbSwitch(req[4]);
         done();
         return;
       }

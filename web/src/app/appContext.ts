@@ -9,6 +9,7 @@ import type { LibraryController } from "../session/library";
 import type { BoardContext } from "../session/packageController";
 import type { RadioController } from "../session/radio";
 import type { Session } from "../session/session";
+import type { UsbModeController } from "../session/usbMode";
 import type { FirmwareManifest } from "../update/sources";
 import type { LedPattern } from "../components/boardLed";
 import type { PageId } from "./routes";
@@ -40,6 +41,8 @@ export interface AppValue {
   /** Present when the board's Bluetooth controller can be checked and updated. */
   esp: EspController | undefined;
   webUsb: boolean;
+  /** The USB audio switch; outlives sessions. */
+  usbMode: UsbModeController;
 
   navigate: (page: PageId) => void;
   /** Opens the focused pairing flow (`pages/headphones/PairingFlow`). */

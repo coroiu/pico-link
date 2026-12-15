@@ -21,6 +21,7 @@ import { ControllerCard } from "./ControllerCard";
 import type { EspController } from "../../session/espController";
 import { isWebUsbSupported } from "../../transport/webusb";
 import { Button } from "../../components/ui/button";
+import type { UsbModeController } from "../../session/usbMode";
 
 interface SettingsTabProps {
   controller: BackupController;
@@ -43,6 +44,8 @@ interface SettingsTabProps {
   esp?: EspController;
   /** Opens the update wizard; "banner" is the Repair Bluetooth entry. Without it there is no identity or Software card. */
   onOpenWizard?: (from: "settings" | "banner") => void;
+  /** The USB audio switch; without it the card is not shown. */
+  usbMode?: UsbModeController;
   /** A .uf2 chosen in Advanced: handed to the wizard, which opens on it. */
   onFile?: (file: File) => void;
 }
@@ -134,7 +137,7 @@ export function SettingsTab(props: SettingsTabProps) {
           </div>
         </>
       ) : null}
-      <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} />
+      <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} usbMode={props.usbMode} />
       <h2 className="field field-section mt-7 mb-3">{COPY.sectionTitle}</h2>
       {controller.available() ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
