@@ -104,7 +104,7 @@ Decisions:
 |---|---|---|
 | 0 | `flags` FIRST/LAST | same |
 | 1 | `tag` | same |
-| 2 | `status`: 0 OK, 1 STALL (what USB would stall on), 2 BUSY (mailbox pending, retry), 3 USB_ONLY, 4 BAD_FRAME | payload... |
+| 2 | `status`: 0 OK, 1 STALL (what USB would stall on), 2 BUSY (mailbox pending, retry), 3 USB_ONLY, 4 BAD_FRAME, 5 REFUSED (guarded op declined, try again later; not an error) | payload... |
 | 3-4 | `total_len` of the reply payload (0 for OUT) | |
 | 5.. | reply payload | |
 
