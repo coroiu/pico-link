@@ -65,8 +65,8 @@ describe("USB audio card", () => {
     const d = screen.getByTestId("usb-confirm");
     expect(d).toHaveTextContent("Switch USB audio to Compatible?");
     expect(d).toHaveTextContent("The dongle restarts. Audio stops for a few seconds.");
-    expect(d).toHaveTextContent("It may show up as a new sound device. Check your computer's sound output and volume afterwards.");
-    expect(d).toHaveTextContent("If this computer can't use Compatible, the dongle goes back to Full within a minute.");
+    expect(d).toHaveTextContent("Your computer may show the dongle as a new sound device. Afterwards, check its sound output and volume.");
+    expect(d).toHaveTextContent("The dongle keeps Compatible only once this computer starts using its audio. After two failed tries, it goes back to Full on its own.");
     expect(screen.getByTestId("usb-go")).toHaveTextContent("Switch and restart");
     expect(screen.getByTestId("usb-cancel")).toHaveTextContent("Cancel");
   });
@@ -76,7 +76,7 @@ describe("USB audio card", () => {
     fireEvent.click(seg("Full"));
     const d = screen.getByTestId("usb-confirm");
     expect(d).toHaveTextContent("Switch USB audio to Full?");
-    expect(d).toHaveTextContent("If this computer can't use Full, the dongle goes back to Compatible within a minute.");
+    expect(d).toHaveTextContent("The dongle keeps Full only once this computer starts using its audio. After two failed tries, it goes back to Compatible on its own.");
   });
 
   it("Cancel and Esc leave everything untouched", async () => {
@@ -115,7 +115,7 @@ describe("USB audio card", () => {
       lastResult: 0,
     });
     rigs.push(next);
-    await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Checking that this computer can use Compatible..."));
+    await waitFor(() => expect(screen.getByTestId("usb-status")).toHaveTextContent("Waiting for this computer to start using Compatible."));
     act(() => m.expireWindow());
     expect(screen.getByTestId("usb-status")).toHaveTextContent(
       "Still waiting for the dongle. If Chrome doesn't reconnect by itself, press Connect and pick Pico Link.",
@@ -156,7 +156,7 @@ describe("USB audio card", () => {
     );
     const box = await screen.findByTestId("usb-reverted");
     const alert = within(box).getByRole("alert");
-    expect(alert).toHaveTextContent("USB audio went back to Full. This computer didn't start using Compatible.");
+    expect(alert).toHaveTextContent("This computer didn't start using Compatible after two tries. The dongle is on Full again.");
     expect(screen.queryByTestId("toast")).toBeNull();
     fireEvent.click(screen.getByTestId("usb-reverted-ok"));
     expect(screen.queryByTestId("usb-reverted")).toBeNull();
@@ -164,7 +164,7 @@ describe("USB audio card", () => {
 
   it("reverted from a switch this page did not start still shows on connect", async () => {
     await mount({ active: 1, committed: 1, trial: 0, lastResult: 2 });
-    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("USB audio went back to Compatible. This computer didn't start using Full.");
+    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("This computer didn't start using Full after two tries. The dongle is on Compatible again.");
   });
 
   it("a refused op shows the existing failure copy", async () => {
@@ -181,7 +181,7 @@ describe("USB audio card", () => {
       trial: 1,
       lastResult: 0,
     });
-    expect(screen.getByTestId("usb-status")).toHaveTextContent("Checking that this computer can use Compatible...");
+    expect(screen.getByTestId("usb-status")).toHaveTextContent("Waiting for this computer to start using Compatible.");
     expect(seg("Full")).toBeEnabled();
     expect(seg("Compatible")).toBeEnabled();
     fireEvent.click(seg("Compatible"));
