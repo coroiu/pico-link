@@ -114,7 +114,13 @@ void pl_drain_servo_tick(void) {
     // Integrate (sign-flipped: += not -=, matching the P term's flip),
     // then clamp the accumulator itself -- clamping only the output is the
     // classic windup bug (same reasoning the old loop's own comment gave).
-    s_i_accum += err_bytes;
+    // Bead pico-link-f1rf.3: the integrator is tuned in 48 kHz bytes
+    // (KI_DIV above), so a ring running at another rate feeds it the error
+    // rescaled to 48 kHz-equivalent bytes -- the same error in MILLISECONDS
+    // then integrates at the same speed at 48 kHz and 96 kHz. (P is already
+    // rate-free: it is err/target, both in bytes.) At 48 kHz the factor is
+    // 192/192, exactly err_bytes, so existing behaviour is bit-identical.
+    s_i_accum += (int32_t)(((int64_t)err_bytes * PL_PCM_BYTES_PER_MS_48K) / (int64_t)pl_pcm_bytes_per_ms());
     bool rail_this_tick = false;
     if (s_i_accum > PL_DRAIN_SERVO_I_ACCUM_MAX) {
         s_i_accum = PL_DRAIN_SERVO_I_ACCUM_MAX;

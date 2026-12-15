@@ -29,6 +29,36 @@ static volatile uint32_t s_misaligned;
 // writes it cannot tear. See pcm_ring.h's doc comment for why this lives
 // here rather than in a2dp.h.
 static volatile uint32_t s_target_fill_bytes = PL_PCM_TARGET_FILL_BYTES;
+// Bead pico-link-f1rf.3: ring rate. One aligned word each; written only by
+// pl_pcm_set_rate_hz() (thread context, before streaming).
+static volatile uint32_t s_rate_hz = PL_PCM_RATE_48K_HZ;
+static volatile uint32_t s_bytes_per_ms = PL_PCM_BYTES_PER_MS_48K;
+
+uint32_t pl_pcm_rate_hz(void) {
+    return s_rate_hz;
+}
+
+uint32_t pl_pcm_bytes_per_ms(void) {
+    return s_bytes_per_ms;
+}
+
+uint32_t pl_pcm_floor_target_bytes(void) {
+    return PL_PCM_TARGET_FILL_MS * s_bytes_per_ms;
+}
+
+uint32_t pl_pcm_trim_band_bytes(void) {
+    return PL_PCM_TRIM_BAND_MS * s_bytes_per_ms;
+}
+
+bool pl_pcm_set_rate_hz(uint32_t hz) {
+    if (hz != PL_PCM_RATE_48K_HZ && hz != PL_PCM_RATE_96K_HZ) {
+        return false;
+    }
+    s_rate_hz = hz;
+    s_bytes_per_ms = hz * PL_PCM_FRAME_BYTES / 1000u;
+    s_target_fill_bytes = pl_pcm_floor_target_bytes();
+    return true;
+}
 
 void pl_pcm_push(const uint8_t *data, uint32_t len) {
     if (len == 0) {
@@ -164,9 +194,10 @@ uint32_t pl_pcm_misaligned(void) {
 }
 
 uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes) {
-    uint32_t target = one_packet_bytes + 192u; // plus one ISO packet
-    if (target < PL_PCM_TARGET_FILL_BYTES) {
-        target = PL_PCM_TARGET_FILL_BYTES;
+    uint32_t target = one_packet_bytes + s_bytes_per_ms; // plus one ISO packet (1 ms)
+    uint32_t floor_bytes = pl_pcm_floor_target_bytes();
+    if (target < floor_bytes) {
+        target = floor_bytes;
     }
     if (target > PL_PCM_RING_CAPACITY / 4u) {
         target = PL_PCM_RING_CAPACITY / 4u;
@@ -188,7 +219,7 @@ bool pl_pcm_overflow_trim_due(pl_pcm_overflow_trim_t *t, uint32_t overrun_frames
     if (!t->active || now_us - last_trim_us <= PL_PCM_OVERFLOW_TRIM_MIN_INTERVAL_US) {
         return false;
     }
-    if (fill_bytes <= target_bytes + PL_PCM_TRIM_BAND_BYTES) {
+    if (fill_bytes <= target_bytes + pl_pcm_trim_band_bytes()) {
         t->active = false;
         return false;
     }

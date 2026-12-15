@@ -8,21 +8,30 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// --- Host playback: 48 kHz stereo -> 16 or 8 kHz mono ---
-// Anti-alias FIR at 48 kHz, evaluated at fractional positions (linear
+// --- Host playback: 48 kHz (or 96 kHz) stereo -> 16 or 8 kHz mono ---
+// Anti-alias FIR at the input rate, evaluated at fractional positions (linear
 // interpolation between neighbours), so the ratio can be trimmed in ppm.
+// Bead pico-link-f1rf.3: the input rate is a parameter. At 96 kHz the ratios
+// are 6 (16 kHz) and 12 (8 kHz), the cutoffs are the same Hz, and the tap
+// count is unchanged (so the transition band is twice as wide in Hz -- the
+// 96 -> 48 half-band stage of f1rf.5 is what makes 96 kHz voice sound right;
+// this only makes the maths rate-correct).
 #define PL_VOICE_MAX_TAPS 96u
 
 typedef struct {
     int16_t coef[PL_VOICE_MAX_TAPS]; // Q15, unity DC gain
     int16_t hist[2u * (PL_VOICE_MAX_TAPS + 1u)];
     uint32_t taps, pos;
-    uint32_t ratio;    // 3 (16 kHz) or 6 (8 kHz)
+    uint32_t ratio;    // input samples per output: 3 or 6 at 48 kHz, 6 or 12 at 96 kHz
     uint32_t frac_q32; // position of the next output between two inputs
     uint64_t step_q32; // input samples per output
 } pl_voice_down_t;
 
+// 48 kHz input (ratio 3 -> 16 kHz out, 6 -> 8 kHz out).
 void pl_voice_down_init(pl_voice_down_t *d, uint32_t ratio);
+// Input rate `in_fs_hz`; the output rate is in_fs_hz / ratio (8 kHz selects
+// the long, low-cutoff filter, anything above it the short one).
+void pl_voice_down_init_fs(pl_voice_down_t *d, uint32_t ratio, uint32_t in_fs_hz);
 // Positive ppm consumes input faster.
 void pl_voice_down_set_ppm(pl_voice_down_t *d, int32_t ppm);
 // Exactly how many input frames the next `n_out` outputs consume.
@@ -67,9 +76,14 @@ void pl_voice_limiter_init(pl_voice_limiter_t *l);
 bool pl_voice_limiter_run(pl_voice_limiter_t *l, float target, const int16_t *in, size_t n, int16_t *out);
 
 // --- Playback pacing: the host's clock against the SCO clock ---
-// The plant is the PCM ring fill, in 48 kHz frames, sampled before each read.
-#define PL_VOICE_FILL_TARGET 1440u // 30 ms
-#define PL_VOICE_FILL_TRIM 3840u   // 80 ms: drop the oldest back to target
+// The plant is the PCM ring fill, in input frames, sampled before each read.
+// The thresholds are durations; the *_TARGET/_TRIM frame counts are their 48 kHz
+// values (pl_voice_pace_target_frames()/_trim_frames() give them at the
+// pacer's rate).
+#define PL_VOICE_FILL_TARGET_MS 30u
+#define PL_VOICE_FILL_TRIM_MS 80u // drop the oldest back to target
+#define PL_VOICE_FILL_TARGET 1440u // 30 ms at 48 kHz
+#define PL_VOICE_FILL_TRIM 3840u   // 80 ms at 48 kHz
 #define PL_VOICE_PPM_MAX 1000
 
 typedef enum {
@@ -84,9 +98,14 @@ typedef struct {
     float fill_ema;
     float integral_ppm;
     int32_t ppm;
+    uint32_t fs_hz; // input (ring) rate in Hz
 } pl_voice_pace_t;
 
+// 48 kHz.
 void pl_voice_pace_init(pl_voice_pace_t *p);
+void pl_voice_pace_init_fs(pl_voice_pace_t *p, uint32_t fs_hz);
+uint32_t pl_voice_pace_target_frames(const pl_voice_pace_t *p);
+uint32_t pl_voice_pace_trim_frames(const pl_voice_pace_t *p);
 pl_voice_pace_act_t pl_voice_pace_step(pl_voice_pace_t *p, uint32_t fill, uint32_t need, bool host_active);
 
 // --- Volume: canonical 0..127 <-> HFP gain 0..15 ---

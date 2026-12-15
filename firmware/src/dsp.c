@@ -157,7 +157,7 @@ void pl_dsp_report_window(uint32_t *dsp_mean_us, uint32_t *dsp_win_max_us, uint3
 // therefore inactive by construction, with no explicit "Off" sentinel
 // needed.
 static inline bool pl_dsp_program_is_active(const PlDspProgram *p) {
-    return (p->n_biquads > 0 || p->xfeed_on) && p->fs_hz == PL_DSP_EXPECTED_FS_HZ;
+    return (p->n_biquads > 0 || p->xfeed_on) && (p->fs_hz == PL_DSP_FS_48K_HZ || p->fs_hz == PL_DSP_FS_96K_HZ);
 }
 
 // One a0-normalised biquad, Transposed Direct Form II -- see PlBiquad's

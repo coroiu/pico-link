@@ -40,12 +40,41 @@
 
 #define PL_PCM_FRAME_BYTES 4u // 16-bit stereo: 2 channels x 2 bytes
 
-// Power of two; 8192 frames = 170.7ms at 48kHz/16-bit/stereo (192 B/ms).
+// Bead pico-link-f1rf.3 (design .planning/design/2026-12-15-ldac-96khz.md
+// sec 2): every "192 B/ms" in the pipeline is now `ms x bytes_per_ms`, where
+// bytes_per_ms is the RING rate (the USB stream rate), not a literal.
+// 48 kHz x 4 B / 1000 = 192; 96 kHz = 384. The ring rate is 48 kHz unless
+// something calls pl_pcm_set_rate_hz() before streaming (nothing does yet:
+// the 96 kHz USB mode is f1rf.4). It is NOT the codec rate: the two differ
+// only on the 96 -> 48 decimator path (f1rf.5), where a2dp.c reads ring bytes
+// at the ring rate and the encoder consumes frames at the codec rate.
+#define PL_PCM_RATE_48K_HZ 48000u
+#define PL_PCM_RATE_96K_HZ 96000u
+#define PL_PCM_BYTES_PER_MS_48K 192u // PL_PCM_RATE_48K_HZ * PL_PCM_FRAME_BYTES / 1000
+
+// The ring rate in Hz (PL_PCM_RATE_48K_HZ or PL_PCM_RATE_96K_HZ).
+uint32_t pl_pcm_rate_hz(void);
+
+// Ring bytes per millisecond at the current ring rate (192 at 48 kHz).
+uint32_t pl_pcm_bytes_per_ms(void);
+
+// Sets the ring rate. Only 48000 and 96000 are accepted (returns false and
+// changes nothing otherwise). Call from thread context at boot / before any
+// stream, never while the ring is in use: it also re-seeds the runtime
+// target-fill setpoint to the new floor. Not called anywhere yet -- the
+// default 48 kHz behaviour is bit-identical to the pre-f1rf.3 firmware.
+bool pl_pcm_set_rate_hz(uint32_t hz);
+
+// Power of two; 8192 frames = 170.7ms at 48kHz/16-bit/stereo (192 B/ms), or
+// 85.3ms at 96kHz (384 B/ms) -- the 96 kHz ring size is f1rf.4's decision.
 // Sized for target fill (below) plus transient headroom -- see design sec
 // 3.3. SRAM cost (32KiB) is negligible against the 520KB budget.
 #define PL_PCM_RING_CAPACITY (32u * 1024u)
 
-// Default/floor target fill. Derived (pico-link-fhf, Ada 2026-08-30) from
+// Default/floor target fill, as a duration: 30 ms. The bytes are
+// PL_PCM_TARGET_FILL_MS x pl_pcm_bytes_per_ms() (pl_pcm_floor_target_bytes()
+// below); PL_PCM_TARGET_FILL_BYTES is that product at 48 kHz, kept for the
+// compile-time-constant uses and for tests. Derived (pico-link-fhf, Ada 2026-08-30) from
 // the two gaps the ring must absorb between drain (credit-paced, exactly
 // 192 B/ms, codec-independent) and supply: worst media-tick interval
 // (~11.3ms real cadence, budget 20ms = 3840B) plus worst 0xC0 producer gap
@@ -59,10 +88,14 @@
 // STREAM_ESTABLISHED has set it from the priming-derived cushion. See
 // .planning/design/2026-08-30-pcm-pacing.md and the bead's design comment
 // (pico-link-fhf).
-#define PL_PCM_TARGET_FILL_BYTES 5760u
+#define PL_PCM_TARGET_FILL_MS 30u
+#define PL_PCM_TARGET_FILL_BYTES (PL_PCM_TARGET_FILL_MS * PL_PCM_BYTES_PER_MS_48K) // 5760
+
+// PL_PCM_TARGET_FILL_MS at the current ring rate.
+uint32_t pl_pcm_floor_target_bytes(void);
 
 // The priming cushion / runtime target for a stream whose media packet holds
-// `one_packet_bytes` of PCM: one packet plus one ISO packet (192B), floored
+// `one_packet_bytes` of PCM: one packet plus one ISO packet (pl_pcm_bytes_per_ms(), 192B at 48 kHz), floored
 // at PL_PCM_TARGET_FILL_BYTES (which already budgets a 20ms media tick) and
 // capped at a quarter of the ring so PRIMING can always complete
 // (pico-link-r44). Deliberately takes no measured tick jitter: the only
@@ -76,7 +109,11 @@ uint32_t pl_pcm_priming_target_bytes(uint32_t one_packet_bytes);
 // sawtooth (~110B), so the controller's ~96 B/s of authority (500ppm at
 // 192 B/ms) is given ~30s to clear an offset silently before a trim cuts it
 // audibly. See the bead's design comment sec 2.
-#define PL_PCM_TRIM_BAND_BYTES 2880u
+#define PL_PCM_TRIM_BAND_MS 15u
+#define PL_PCM_TRIM_BAND_BYTES (PL_PCM_TRIM_BAND_MS * PL_PCM_BYTES_PER_MS_48K) // 2880 at 48 kHz
+
+// PL_PCM_TRIM_BAND_MS at the current ring rate.
+uint32_t pl_pcm_trim_band_bytes(void);
 
 // Minimum interval between trims: 2s, 6x the EMA's ~320ms settling time
 // after a reseed, and negligible against the controller's ~30s clearing

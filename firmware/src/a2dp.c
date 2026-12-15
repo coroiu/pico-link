@@ -2195,6 +2195,34 @@ static void pl_a2dp_send_media_packet(void) {
 // to run the fill loop (core0 legacy, core1 under this epic) -- never both
 // at once, so no cross-core synchronization is needed here even though the
 // FUNCTION itself is now shared code.
+// Bead pico-link-f1rf.3: the ring rate (the USB stream rate, pcm_ring.h) and
+// the codec rate (what the encoder consumes per second) are two numbers that
+// only coincide today. These convert a frame count between them for the same
+// duration; they are the identity (no arithmetic) when the rates are equal,
+// which is every build until the 96 kHz USB mode (f1rf.4) and the 96 -> 48
+// decimator (f1rf.5) exist. The credit clock (samples_owed) counts CODEC-rate
+// frames; the ring fill counts RING-rate bytes.
+static uint32_t pl_a2dp_codec_rate_or_default(void) {
+    uint32_t r = s_ctx.format.sample_rate_hz;
+    return r != 0 ? r : PL_PCM_RATE_48K_HZ;
+}
+
+static uint32_t pl_a2dp_ring_to_codec_frames(uint32_t ring_frames) {
+    uint32_t codec = pl_a2dp_codec_rate_or_default();
+    uint32_t ring = pl_pcm_rate_hz();
+    return codec == ring ? ring_frames : (uint32_t)(((uint64_t)ring_frames * codec) / ring);
+}
+
+static uint32_t pl_a2dp_codec_to_ring_frames(uint32_t codec_frames) {
+    uint32_t codec = pl_a2dp_codec_rate_or_default();
+    uint32_t ring = pl_pcm_rate_hz();
+    return codec == ring ? codec_frames : (uint32_t)(((uint64_t)codec_frames * ring) / codec);
+}
+
+uint32_t pl_a2dp_codec_rate_hz(void) {
+    return pl_a2dp_codec_rate_or_default();
+}
+
 static void pl_a2dp_accrue_credit(uint32_t elapsed_us) {
     // Credit-pacing accrual (bead pico-link-pbv fix). Accrues
     // unconditionally every tick, including IDLE/PRIMING -- harmless,
@@ -2204,7 +2232,7 @@ static void pl_a2dp_accrue_credit(uint32_t elapsed_us) {
     // codec negotiation has populated s_ctx.format (a2dp.c never
     // reaches STREAMING before that anyway, so this only affects
     // idle-tick bookkeeping that gets discarded regardless).
-    uint32_t sample_rate = s_ctx.format.sample_rate_hz != 0 ? s_ctx.format.sample_rate_hz : 48000u;
+    uint32_t sample_rate = pl_a2dp_codec_rate_or_default();
     uint64_t owed_us_hz = (uint64_t)elapsed_us * sample_rate + s_ctx.samples_owed_rem_us;
     // The real PCM-sample-frames accrued THIS tick. Bead pico-link-nzw:
     // no longer a term of the credit clamp bound below (that bound is
@@ -2266,7 +2294,8 @@ static void pl_a2dp_accrue_credit(uint32_t elapsed_us) {
     // comment), so skipping the clamp there is harmless.
     uint32_t pcm_frame_count_for_clamp = s_ctx.frame.pcm_frames_per_encoded_frame;
     if (s_ctx.frames_per_packet > 0 && pcm_frame_count_for_clamp > 0) {
-        uint32_t max_samples_owed = pl_pcm_fill_bytes() / PL_PCM_FRAME_BYTES + pcm_frame_count_for_clamp;
+        uint32_t max_samples_owed =
+            pl_a2dp_ring_to_codec_frames(pl_pcm_fill_bytes() / PL_PCM_FRAME_BYTES) + pcm_frame_count_for_clamp;
         if (s_ctx.samples_owed > max_samples_owed) {
             uint32_t excess_samples = s_ctx.samples_owed - max_samples_owed;
             s_ctx.samples_owed = max_samples_owed;
@@ -2341,17 +2370,18 @@ static volatile uint32_t s_trim_dropped;
 // the same instant decide() used to trip, and the trim fires on the same
 // tick as before.
 static volatile uint32_t s_trim_hold_ms;
-static volatile uint32_t s_trim_hard_band_bytes = PL_PCM_TRIM_BAND_BYTES;
+// Held in milliseconds and converted at use (x pl_pcm_bytes_per_ms()), so a
+// ring-rate change cannot leave a stale byte count (bead pico-link-f1rf.3).
+static volatile uint32_t s_trim_hard_band_ms = PL_PCM_TRIM_BAND_MS;
 
 // Bead pico-link-8pp1.4: the ALWAYS-COMPILED setter/getter -- S1's
 // pl_a2dp_debug_set_trim_policy/pl_a2dp_debug_trim_policy below were
 // PL_DEBUG_REMOTE-only (the CDC knob), but S3's persisted cushion policy
 // (persist.c's boot load) and the SET_CUSHION_POLICY command handler
 // (bt.c) both need to apply this policy in a SHIPPING build, where
-// debug_remote.c is not even compiled in. hard_band_ms is converted to
-// bytes here (192 B/ms, same conversion this file already uses inline at
-// PL_PCM_TARGET_FILL_BYTES's derivation, pcm_ring.h) so decide() below
-// never does unit conversion in its hot path. Clamped to keep the hard
+// debug_remote.c is not even compiled in. hard_band_ms is stored as
+// milliseconds; decide() below multiplies by pl_pcm_bytes_per_ms() (192 at
+// 48 kHz, the old hard-coded conversion). Clamped to keep the hard
 // band inside the ring's own headroom (design sec 3: target 30ms + hard
 // 70ms + ~64ms EMA ramp lag ~= 164ms < the 32KB ring's 170ms capacity;
 // anything above 70ms makes the drop-newest overflow reachable before the
@@ -2369,14 +2399,14 @@ void pl_a2dp_set_trim_policy(uint32_t hold_ms, uint32_t hard_band_ms) {
         hard_band_ms = 70u;
     }
     s_trim_hold_ms = hold_ms;
-    s_trim_hard_band_bytes = hard_band_ms * 192u;
+    s_trim_hard_band_ms = hard_band_ms;
 }
 
 // Reports the CURRENT policy back in the same units the setter takes.
 // Thread-context caller only, same contract as the setter above.
 void pl_a2dp_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms) {
     *hold_ms = s_trim_hold_ms;
-    *hard_band_ms = s_trim_hard_band_bytes / 192u;
+    *hard_band_ms = s_trim_hard_band_ms;
 }
 
 // Bead pico-link-8pp1.4 (S3): maps `pico_link_core::audio::CushionPolicy`'s
@@ -2425,7 +2455,7 @@ void pl_a2dp_debug_trim_policy(uint32_t *hold_ms, uint32_t *hard_band_ms) {
 // fhf trim block used to occupy. Bead pico-link-8pp1.1, design sec 3:
 // replaces the single fhf trip with two -- soft_trip (fill_ema over
 // today's 15ms band, continuously for s_trim_hold_ms) and over_hard
-// (fill_ema over target + s_trim_hard_band_bytes, immediate, an overflow
+// (fill_ema over target + s_trim_hard_band_ms x bytes/ms, immediate, an overflow
 // guard) -- either one fires the same trim-to-target this file has always
 // done. s_soft_over_since_us is this decide loop's own hold-timer state:
 // 0 means "not currently over the soft band"; any other value is the
@@ -2479,13 +2509,13 @@ static void pl_a2dp_resync_decide(uint64_t now_us, bool host_silent) {
         s_ctx.fill_ema_peak_bytes = (uint32_t)fill_ema;
     }
 
-    bool over_soft = fill_ema > 0 && (uint32_t)fill_ema > target + PL_PCM_TRIM_BAND_BYTES;
+    bool over_soft = fill_ema > 0 && (uint32_t)fill_ema > target + pl_pcm_trim_band_bytes();
     if (!over_soft) {
         s_soft_over_since_us = 0;
     } else if (s_soft_over_since_us == 0) {
         s_soft_over_since_us = now_us;
     }
-    bool over_hard = fill_ema > 0 && (uint32_t)fill_ema > target + s_trim_hard_band_bytes;
+    bool over_hard = fill_ema > 0 && (uint32_t)fill_ema > target + s_trim_hard_band_ms * pl_pcm_bytes_per_ms();
     // now_us - s_soft_over_since_us is 0 on the very tick over_soft first
     // becomes true (s_soft_over_since_us was just set to now_us above), so
     // with the default hold_ms=0 this is >= true immediately -- the
@@ -3384,6 +3414,17 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
     }
     s_ctx.codec = row;
     s_ctx.local_seid = local_seid;
+    if (s_ctx.format.sample_rate_hz != pl_pcm_rate_hz()) {
+        // Bead pico-link-f1rf.3: the fill loop reads ring frames 1:1 with
+        // codec frames until the 96 -> 48 decimator (f1rf.5) exists, so a
+        // codec rate that differs from the ring rate would play at the wrong
+        // speed. Nothing can set a non-48 kHz ring rate yet; this is the
+        // tripwire for the step that does. LOUD, never silent.
+        pl_log(
+            "a2dp: WARNING codec rate %lu != ring rate %lu, no decimator -- audio would be wrong\r\n",
+            (unsigned long)s_ctx.format.sample_rate_hz, (unsigned long)pl_pcm_rate_hz()
+        );
+    }
     pl_log(
         "a2dp: codec=%s sample_rate=%lu pcm_frames_per_frame=%u frame_bytes=%u nominal_bitrate=%lu\r\n",
         row->display_name, (unsigned long)s_ctx.format.sample_rate_hz, s_ctx.frame.pcm_frames_per_encoded_frame,
@@ -4342,8 +4383,11 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // this stream's media timer has not ticked yet, so any measured
             // worst tick here belongs to the previous stream and inflated
             // the target by ~10ms on every reconnect (pico-link-f7np).
+            // Codec-rate frames per packet, converted to RING bytes: the
+            // cushion is a depth of the ring (bead pico-link-f1rf.3).
             uint32_t one_packet_bytes =
-                s_ctx.frames_per_packet * (uint32_t)s_ctx.frame.pcm_frames_per_encoded_frame * PL_PCM_FRAME_BYTES;
+                pl_a2dp_codec_to_ring_frames(s_ctx.frames_per_packet * (uint32_t)s_ctx.frame.pcm_frames_per_encoded_frame) *
+                PL_PCM_FRAME_BYTES;
             s_ctx.priming_target_bytes = pl_pcm_priming_target_bytes(one_packet_bytes);
 
             // Bead pico-link-fhf (orchestrator decision on Ada's design
@@ -5636,7 +5680,7 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // bit-identical-to-today) outside PL_DEBUG_REMOTE builds -- only the
     // live-switch getters/setters are debug-only. Report it directly.
     uint32_t trim_hold_ms = s_trim_hold_ms;
-    uint32_t trim_hard_band_ms = s_trim_hard_band_bytes / 192u;
+    uint32_t trim_hard_band_ms = s_trim_hard_band_ms;
 #endif
     if (s_ctx.have_delay_report) {
         pl_log(

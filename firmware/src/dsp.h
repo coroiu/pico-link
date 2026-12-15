@@ -51,12 +51,19 @@
 extern "C" {
 #endif
 
-// The realtime path is fixed at 48kHz -- codec_ldac.c:518. A program whose
-// fs_hz doesn't match this is treated as inactive (bypassed), same as a
-// program with zero biquads and crossfeed off -- see
-// pl_dsp_program_is_active in dsp.c. 96k would double the per-block cost
-// (design sec 1.2) and is out of scope.
-#define PL_DSP_EXPECTED_FS_HZ 48000u
+// Bead pico-link-f1rf.3: the realtime path runs at the codec stream rate,
+// 48 kHz or 96 kHz (LDAC 96 kHz, f1rf.5). main.c passes the codec rate to
+// App::dsp_program (pl_ui_take_dsp_program's fs_hz), so a program's fs_hz is
+// the stream's. A program whose fs_hz is neither is treated as inactive
+// (bypassed), same as a program with zero biquads and crossfeed off -- see
+// pl_dsp_program_is_active in dsp.c. Before this change a 96 kHz program
+// bypassed SILENTLY; the kernel itself is rate-agnostic (the coefficients
+// carry the rate). Per-block cost doubles in blocks/s at 96 kHz
+// (PL_DSP_WORST_CASE_US is per block; the 96 kHz budget is f1rf.5's).
+#define PL_DSP_FS_48K_HZ 48000u
+#define PL_DSP_FS_96K_HZ 96000u
+// The default rate, and the rate the PL_DEBUG_REMOTE test programs use.
+#define PL_DSP_EXPECTED_FS_HZ PL_DSP_FS_48K_HZ
 
 // Design sec 3.2. Matches the FFI struct ryw.5 will add to pico_link_ui.h;
 // this bead defines it here in plain C so the kernel and its host test can

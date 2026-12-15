@@ -113,8 +113,8 @@ uint32_t pl_usb_audio_clk_get_valid(void);
 // --- Instrumentation (bead pico-link-okx D7/D9) ---
 // rx_bytes_total: cumulative n_bytes_received summed over every completed
 // ISO-OUT packet (tud_audio_rx_done_pre_read_cb), including short ones.
-// rx_short_packets: count of those packets where n_bytes_received != 192
-// (one full 1ms 48kHz/16-bit/stereo UAC2 packet) -- a genuinely
+// rx_short_packets: count of those packets where n_bytes_received !=
+// pl_pcm_bytes_per_ms() (one full 1ms 16-bit/stereo packet; 192 at 48kHz) -- a genuinely
 // host-reduced send, as opposed to a whole packet going missing.
 uint32_t pl_usb_audio_rx_bytes_total(void);
 uint32_t pl_usb_audio_rx_short_packets(void);

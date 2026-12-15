@@ -4806,14 +4806,13 @@ pub struct PlBiquad {
 /// the C side of the same value.
 const PL_DSP_MAX_BIQUADS: usize = 10;
 
-/// The realtime DSP path is fixed at 48kHz -- mirrors `dsp.h`'s
-/// `PL_DSP_EXPECTED_FS_HZ` exactly (independently pinned; design sec 1.2:
-/// "fs is fixed at 48k... The program carries `fs_hz`, and the kernel
-/// bypasses on mismatch"). `core` never has occasion to compile a
-/// [`pico_link_core::dsp::Program`] at any other rate, so this is the one
-/// value [`pl_ui_take_dsp_program`] ever calls
-/// [`pico_link_core::app::App::dsp_program`] with.
+/// The default DSP rate -- mirrors `dsp.h`'s `PL_DSP_FS_48K_HZ`
+/// (independently pinned). Bead `pico-link-f1rf.3`: the realtime path runs
+/// at the codec stream rate, which C passes to [`pl_ui_take_dsp_program`];
+/// this is what any unsupported rate falls back to, and what the tests use.
 const PL_DSP_FS_HZ: u32 = 48_000;
+/// The other rate `dsp.h`'s kernel accepts (`PL_DSP_FS_96K_HZ`).
+const PL_DSP_FS_96K_HZ: u32 = 96_000;
 
 /// Mirrors `firmware/src/dsp.h`'s `PlDspProgram` exactly -- field order,
 /// types and therefore layout, per this module section's doc comment.
@@ -4900,9 +4899,14 @@ fn pl_dsp_program_to_wire(program: &pico_link_core::dsp::Program) -> PlDspProgra
 /// differs from the last value this function returned; returns `false`
 /// and leaves `*out` untouched otherwise.
 ///
+/// `fs_hz` is the codec stream rate (48000 or 96000; anything else is
+/// treated as 48000 -- a program for a rate the kernel does not accept would
+/// only be bypassed). A change of rate changes the program (it carries
+/// `fs_hz`), so this returns `true` once when the codec rate changes.
+///
 /// C is expected to call this once per superloop iteration, next to
 /// `pl_a2dp_poll_levels` (design sec 3.2): `if
-/// (pl_ui_take_dsp_program(ui, &program)) { pl_dsp_submit(&program); }`,
+/// (pl_ui_take_dsp_program(ui, codec_rate_hz, &program)) { pl_dsp_submit(&program); }`,
 /// then unconditionally `pl_dsp_service()` regardless of this call's
 /// result -- that second call retries a still-unacked previous publish
 /// (see `dsp.h`'s `pl_dsp_service` doc comment), which is why it must run
@@ -4918,13 +4922,14 @@ fn pl_dsp_program_to_wire(program: &pico_link_core::dsp::Program) -> PlDspProgra
 /// destroyed. `out`, if non-null, must point to valid, writable
 /// [`PlDspProgram`] storage.
 #[no_mangle]
-pub unsafe extern "C" fn pl_ui_take_dsp_program(ui: *mut PlUi, out: *mut PlDspProgram) -> bool {
+pub unsafe extern "C" fn pl_ui_take_dsp_program(ui: *mut PlUi, fs_hz: u32, out: *mut PlDspProgram) -> bool {
     if ui.is_null() || out.is_null() {
         return false;
     }
     // SAFETY: caller contract above.
     let ui = &mut *ui;
-    let program = ui.app.dsp_program(PL_DSP_FS_HZ);
+    let fs_hz = if fs_hz == PL_DSP_FS_96K_HZ { PL_DSP_FS_96K_HZ } else { PL_DSP_FS_HZ };
+    let program = ui.app.dsp_program(fs_hz);
     if ui.last_dsp_program.as_ref() == Some(&program) {
         return false;
     }
@@ -8921,8 +8926,8 @@ mod tests {
         let ui = new_ui();
         let mut out = zeroed_dsp_program();
         unsafe {
-            assert!(!pl_ui_take_dsp_program(core::ptr::null_mut(), &mut out));
-            assert!(!pl_ui_take_dsp_program(ui, core::ptr::null_mut()));
+            assert!(!pl_ui_take_dsp_program(core::ptr::null_mut(), PL_DSP_FS_HZ, &mut out));
+            assert!(!pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, core::ptr::null_mut()));
             pl_ui_destroy(ui);
         }
     }
@@ -8938,7 +8943,7 @@ mod tests {
         let ui = new_ui();
         let mut out = zeroed_dsp_program();
         unsafe {
-            assert!(pl_ui_take_dsp_program(ui, &mut out));
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut out));
             assert_eq!(out.fs_hz, PL_DSP_FS_HZ);
             assert_eq!(out.preamp, 1.0);
             assert_eq!(out.n_biquads, 0);
@@ -8946,9 +8951,30 @@ mod tests {
 
             let mut out2 = zeroed_dsp_program();
             assert!(
-                !pl_ui_take_dsp_program(ui, &mut out2),
+                !pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut out2),
                 "an unchanged Off program must not be reported as a change on the second call"
             );
+            pl_ui_destroy(ui);
+        }
+    }
+
+    /// Bead `pico-link-f1rf.3`: the codec rate C passes is the rate the
+    /// program is built for; 96000 is honoured, a rate change is a program
+    /// change (it must reach the kernel), and anything unsupported falls
+    /// back to 48000 rather than producing a program the kernel would bypass.
+    #[test]
+    fn pl_ui_take_dsp_program_follows_the_codec_rate() {
+        let ui = new_ui();
+        let mut out = zeroed_dsp_program();
+        unsafe {
+            assert!(pl_ui_take_dsp_program(ui, 48_000, &mut out));
+            assert_eq!(out.fs_hz, 48_000);
+            assert!(pl_ui_take_dsp_program(ui, 96_000, &mut out), "a rate change is a program change");
+            assert_eq!(out.fs_hz, 96_000);
+            assert!(!pl_ui_take_dsp_program(ui, 96_000, &mut out));
+            assert!(pl_ui_take_dsp_program(ui, 44_100, &mut out), "an unsupported rate falls back to 48 kHz");
+            assert_eq!(out.fs_hz, 48_000);
+            assert!(!pl_ui_take_dsp_program(ui, 0, &mut out), "0 (no codec yet) is the same 48 kHz program");
             pl_ui_destroy(ui);
         }
     }
@@ -9055,7 +9081,7 @@ mod tests {
             assert_eq!(pl_ui_malformed_tag_count(ui), 0);
 
             let mut out = zeroed_dsp_program();
-            assert!(pl_ui_take_dsp_program(ui, &mut out));
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut out));
             assert_eq!(out.fs_hz, PL_DSP_FS_HZ);
             assert_eq!(out.preamp, 1.0, "a band-less preset needs no auto-preamp headroom");
             assert_eq!(out.n_biquads, 0);
@@ -9089,7 +9115,7 @@ mod tests {
         let ui = new_ui();
         unsafe {
             let mut before = zeroed_dsp_program();
-            assert!(pl_ui_take_dsp_program(ui, &mut before));
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut before));
             assert_eq!(before.n_biquads, 0, "no connected device and no editor open must resolve Off");
 
             ready_ui(ui);
@@ -9103,12 +9129,12 @@ mod tests {
             assert_eq!(pl_ui_malformed_tag_count(ui), 0);
 
             let mut opened = zeroed_dsp_program();
-            assert!(pl_ui_take_dsp_program(ui, &mut opened), "opening the editor must itself change the live program");
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut opened), "opening the editor must itself change the live program");
             assert_eq!(opened.n_biquads, 5, "the new effect's default 5-band draft must preview immediately, before any SavePreset echo");
 
             let mut unchanged = zeroed_dsp_program();
             assert!(
-                !pl_ui_take_dsp_program(ui, &mut unchanged),
+                !pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut unchanged),
                 "no new edit since the last take -- must report no change, not a fresh program every call"
             );
 
@@ -9140,7 +9166,7 @@ mod tests {
             assert!((preamp_db - (-4.41)).abs() < 1e-4);
 
             let mut program = zeroed_dsp_program();
-            assert!(pl_ui_take_dsp_program(ui, &mut program));
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut program));
             assert_eq!(program.n_biquads, 2);
 
             assert_eq!(send("OFF").code, 0);
@@ -9149,7 +9175,7 @@ mod tests {
             assert!(!pl_ui_debug_eq_status(ui, &mut after_off_band_count, &mut after_off_preamp_db));
 
             let mut program_after_off = zeroed_dsp_program();
-            assert!(pl_ui_take_dsp_program(ui, &mut program_after_off), "EQ OFF must itself change the live program back");
+            assert!(pl_ui_take_dsp_program(ui, PL_DSP_FS_HZ, &mut program_after_off), "EQ OFF must itself change the live program back");
             assert_eq!(program_after_off.n_biquads, 0, "EQ OFF must revert to Off with no connected device");
 
             pl_ui_destroy(ui);

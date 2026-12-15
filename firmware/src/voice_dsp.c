@@ -28,11 +28,18 @@ static void windowed_sinc(int16_t *coef, uint32_t taps, float cycles_per_tap) {
 }
 
 void pl_voice_down_init(pl_voice_down_t *d, uint32_t ratio) {
+    pl_voice_down_init_fs(d, ratio, 48000u);
+}
+
+void pl_voice_down_init_fs(pl_voice_down_t *d, uint32_t ratio, uint32_t in_fs_hz) {
     memset(d, 0, sizeof(*d));
     d->ratio = ratio;
-    d->taps = ratio == 6u ? PL_VOICE_MAX_TAPS : 64u;
-    // Cutoff a little under the output Nyquist: 7.2 kHz / 3.5 kHz at 48 kHz.
-    windowed_sinc(d->coef, d->taps, ratio == 6u ? 3500.0f / 48000.0f : 7200.0f / 48000.0f);
+    // 8 kHz out (ratio 6 at 48 kHz, 12 at 96 kHz) gets the long filter.
+    bool narrow = in_fs_hz / ratio <= 8000u;
+    d->taps = narrow ? PL_VOICE_MAX_TAPS : 64u;
+    // Cutoff a little under the output Nyquist: 7.2 kHz / 3.5 kHz, as a
+    // fraction of the input rate.
+    windowed_sinc(d->coef, d->taps, narrow ? 3500.0f / (float)in_fs_hz : 7200.0f / (float)in_fs_hz);
     pl_voice_down_set_ppm(d, 0);
 }
 
@@ -143,7 +150,20 @@ bool pl_voice_limiter_run(pl_voice_limiter_t *l, float target, const int16_t *in
 #define KI_PPM_PER_FRAME_S 0.05f
 
 void pl_voice_pace_init(pl_voice_pace_t *p) {
+    pl_voice_pace_init_fs(p, 48000u);
+}
+
+void pl_voice_pace_init_fs(pl_voice_pace_t *p, uint32_t fs_hz) {
     memset(p, 0, sizeof(*p));
+    p->fs_hz = fs_hz;
+}
+
+uint32_t pl_voice_pace_target_frames(const pl_voice_pace_t *p) {
+    return PL_VOICE_FILL_TARGET_MS * (p->fs_hz / 1000u);
+}
+
+uint32_t pl_voice_pace_trim_frames(const pl_voice_pace_t *p) {
+    return PL_VOICE_FILL_TRIM_MS * (p->fs_hz / 1000u);
 }
 
 static float clampf(float v, float limit) {
@@ -152,15 +172,16 @@ static float clampf(float v, float limit) {
 
 pl_voice_pace_act_t pl_voice_pace_step(pl_voice_pace_t *p, uint32_t fill, uint32_t need, bool host_active) {
     pl_voice_pace_act_t act = PL_VOICE_PACE_PLAY;
+    const uint32_t target = pl_voice_pace_target_frames(p);
     if (!p->primed) {
-        if (fill < PL_VOICE_FILL_TARGET) {
+        if (fill < target) {
             return PL_VOICE_PACE_SILENCE;
         }
         p->primed = true;
-        p->fill_ema = (float)PL_VOICE_FILL_TARGET;
+        p->fill_ema = (float)target;
     }
-    if (fill > PL_VOICE_FILL_TRIM) {
-        fill = PL_VOICE_FILL_TARGET;
+    if (fill > pl_voice_pace_trim_frames(p)) {
+        fill = target;
         p->fill_ema = (float)fill;
         act = PL_VOICE_PACE_TRIM;
     } else if (fill < need) {
@@ -168,8 +189,10 @@ pl_voice_pace_act_t pl_voice_pace_step(pl_voice_pace_t *p, uint32_t fill, uint32
         return host_active ? PL_VOICE_PACE_UNDERRUN : PL_VOICE_PACE_SILENCE;
     }
     p->fill_ema += ((float)fill - p->fill_ema) / 64.0f;
-    float err = p->fill_ema - (float)PL_VOICE_FILL_TARGET;
-    p->integral_ppm = clampf(p->integral_ppm + KI_PPM_PER_FRAME_S * err * (float)need / 48000.0f,
+    // The gains are tuned per 48 kHz frame: scale the error to 48 kHz frames
+    // (x1.0f exactly at 48 kHz) and divide `need` by the real rate.
+    float err = (p->fill_ema - (float)target) * (48000.0f / (float)p->fs_hz);
+    p->integral_ppm = clampf(p->integral_ppm + KI_PPM_PER_FRAME_S * err * (float)need / (float)p->fs_hz,
                              (float)PL_VOICE_PPM_MAX);
     p->ppm = (int32_t)clampf(KP_PPM_PER_FRAME * err + p->integral_ppm, (float)PL_VOICE_PPM_MAX);
     return act;

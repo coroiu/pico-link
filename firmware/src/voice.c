@@ -38,7 +38,7 @@
 #define BUTTON_IGNORE_US 1000000ull   // a headset pausing by itself on the switch
 #define HOST_ACTIVE_US 10000ull
 #define MSBC_SAMPLES 120u
-#define MAX_NEED 400u // input frames for MSBC_SAMPLES outputs at ratio 3, plus slack
+#define MAX_NEED 400u // input frames for MSBC_SAMPLES outputs at ratio 3, plus slack (48 kHz ring; a 96 kHz ring needs twice this -- f1rf.5 decides how voice gets 96 kHz input)
 #define UART_ERR_MASK (UART_UARTRIS_OERIS_BITS | UART_UARTRIS_BERIS_BITS | UART_UARTRIS_PERIS_BITS | UART_UARTRIS_FERIS_BITS)
 
 typedef enum { PH_IDLE, PH_HOLD, PH_OPEN, PH_ON, PH_CLOSING } phase_t;
@@ -163,7 +163,7 @@ static void report_window(void) {
            (unsigned long)fail, (unsigned long)((now.us - s_on_us) / 1000000u), msbc ? "mSBC" : "CVSD");
     pl_log("voice: dn und=%lu ovr=%lu trim=%lu fill=%lums servo=%ldppm tx=%lu txerr=%lu\r\n",
            (unsigned long)v.dn_underruns, (unsigned long)v.dn_overruns, (unsigned long)v.dn_trims,
-           (unsigned long)(pl_pcm_fill_bytes() / (48u * PL_PCM_FRAME_BYTES)), (long)s_pace.ppm,
+           (unsigned long)(pl_pcm_fill_bytes() / pl_pcm_bytes_per_ms()), (long)s_pace.ppm,
            (unsigned long)(now.tx_packets - w->tx_packets), (unsigned long)v.tx_errors);
     pl_log("voice: up frames=%lu plc=%lu rx=%luB badstat=%lu peak=%lu/%lu lim=%lu mic=%d und=%lu trim=%lu drop=%lu\r\n",
            (unsigned long)v.frames, (unsigned long)v.plc_frames, (unsigned long)v.rx_bytes,
@@ -174,7 +174,7 @@ static void report_window(void) {
            (unsigned long)(v.cpu_permille / 10u), (unsigned long)(v.cpu_permille % 10u), (unsigned long)s_rx_max_us,
            (unsigned long)s_tx_max_us, (unsigned long)v.uart_errors,
            rate_ppm(now.rx_bytes - b->rx_bytes, v.rx_nominal_bytes_per_s, span),
-           rate_ppm(now.host_bytes - b->host_bytes, 192000u, span));
+           rate_ppm(now.host_bytes - b->host_bytes, pl_pcm_bytes_per_ms() * 1000u, span));
     s_rx_max_us = s_tx_max_us = s_pcm_peak = 0;
     s_post_peak = s_limited_frames = 0;
     s_window = now;
@@ -303,7 +303,7 @@ static void render(int16_t *out, size_t n) {
     }
     if (act == PL_VOICE_PACE_TRIM) {
         s_c.dn_trims++;
-        (void)pl_pcm_trim_to(PL_VOICE_FILL_TARGET * PL_PCM_FRAME_BYTES);
+        (void)pl_pcm_trim_to(pl_voice_pace_target_frames(&s_pace) * PL_PCM_FRAME_BYTES);
     }
     uint32_t got = pl_pcm_read((uint8_t *)stereo, (uint32_t)need * PL_PCM_FRAME_BYTES);
     memset((uint8_t *)stereo + got, 0, need * PL_PCM_FRAME_BYTES - got);
@@ -351,13 +351,13 @@ static void audio_start(pl_hfp_audio_codec_t codec) {
         s_dec->configure(&s_dec_ctx, SBC_MODE_mSBC, &on_msbc_pcm, NULL);
         s_enc = btstack_sbc_encoder_bluedroid_init_instance(&s_enc_ctx);
         hfp_codec_init_msbc_with_codec(&s_hfp_codec, s_enc, &s_enc_ctx);
-        pl_voice_down_init(&s_down, 3u);
+        pl_voice_down_init_fs(&s_down, pl_pcm_rate_hz() / 16000u, pl_pcm_rate_hz());
     } else {
         btstack_cvsd_plc_init(&s_cvsd_plc);
         pl_voice_up_init(&s_up);
-        pl_voice_down_init(&s_down, 6u);
+        pl_voice_down_init_fs(&s_down, pl_pcm_rate_hz() / 8000u, pl_pcm_rate_hz());
     }
-    pl_voice_pace_init(&s_pace);
+    pl_voice_pace_init_fs(&s_pace, pl_pcm_rate_hz());
     (void)pl_pcm_reset();
     memset(&s_c, 0, sizeof(s_c));
     s_rx_max_us = s_tx_max_us = s_pcm_peak = 0;
