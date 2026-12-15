@@ -120,4 +120,18 @@ describe("backup key 9 (USB audio class)", () => {
     expect(older.usbClass).toBeNull();
     expect(summariseBackup(older).settings.usbClass).toBeUndefined();
   });
+
+  it("rejects a value that is not a class", () => {
+    const img = new Uint8Array(readFileSync(path.join(DIR, "backup-usb-class.bin")));
+    for (const v of [0, 3, 5]) {
+      const bad = img.slice();
+      let at = -1;
+      for (let i = 0; i + 2 < bad.length; i++) if (bad[i] === 9 && bad[i + 1] === 1 && bad[i + 2] === 1) at = i;
+      expect(at).toBeGreaterThan(0);
+      bad[at + 2] = v;
+      bad.fill(0, 8, 12);
+      new DataView(bad.buffer).setUint32(8, crc32(bad), true);
+      expect(() => decodeBackupImage(bad)).toThrow(/usb_class/);
+    }
+  });
 });

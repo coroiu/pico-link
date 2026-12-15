@@ -286,7 +286,15 @@ static void test_info_fields(void) {
     CHECK(f[0] == 2 && f[1] == 2 && f[2] == 0 && f[3] == PL_UC_RESULT_REVERTED);
 }
 
+static void test_info_reply_length(void) {
+    CHECK(pl_uc_info_reply_carries_result(61, 61));
+    CHECK(!pl_uc_info_reply_carries_result(60, 61));
+    CHECK(!pl_uc_info_reply_carries_result(8, 61));
+    CHECK(!pl_uc_info_reply_carries_result(0, 61));
+}
+
 int main(void) {
+    test_info_reply_length();
     test_info_fields();
     test_migration();
     test_corrupt_record();

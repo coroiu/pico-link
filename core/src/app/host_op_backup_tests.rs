@@ -615,6 +615,33 @@ fn backup_key_9_carries_the_committed_class_and_restores_as_a_trial_after_the_re
 }
 
 #[test]
+fn a_partially_failed_restore_does_not_switch_the_usb_class() {
+    let mut a = source_app();
+    a.handle_event(Event::UsbClassLoaded { committed: 1 });
+    let image = download(&mut a);
+    let mut b = booted();
+    b.handle_event(Event::UsbClassLoaded { committed: 2 });
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    // Effects echo; devices never do, so they time out as failed.
+    let mut cmds = Vec::new();
+    while let Some(c) = b.poll_command() {
+        cmds.push(c);
+    }
+    for c in cmds {
+        if let Command::SavePreset { preset_id, blob } = c {
+            b.handle_event(Event::PresetLoaded { id: preset_id, blob });
+        }
+    }
+    b.tick(6_000_000);
+    let st = status(&mut b);
+    assert_eq!(st[0], 4, "complete");
+    assert!(st[3] > 0, "some writes failed");
+    assert!(class_commands(&mut b).is_empty(), "no class switch after a partial failure");
+}
+
+#[test]
 fn key_9_with_a_value_that_is_not_a_class_fails_the_decode() {
     use super::backup::{decode_backup, BackupError, KEY_USB_CLASS};
     let mut a = source_app();

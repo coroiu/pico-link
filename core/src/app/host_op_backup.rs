@@ -229,7 +229,13 @@ impl App {
             self.restore.phase = PHASE_COMPLETE;
             // Design sec 5: a restored class is a TRIAL, requested through the
             // same call as HOST_OP 27, and only after the rest is on flash.
-            if let Some(class) = self.usb_class_after_restore.take() {
+            // A partially failed restore leaves the device as it was: the class
+            // is dropped, never switched on top of missing effects/devices.
+            // (A second op 27 within ~300 ms of the first, e.g. a restore
+            // finishing while the page sends its own, is the host's race: the
+            // firmware takes the later request, the earlier trial is replaced.)
+            let class = self.usb_class_after_restore.take();
+            if let (Some(class), 0) = (class, self.restore.progress.failed) {
                 self.commands.borrow_mut().push_back(super::Command::SetUsbClass { class });
             }
         }

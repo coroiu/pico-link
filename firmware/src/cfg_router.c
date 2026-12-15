@@ -647,21 +647,26 @@ pl_cfg_result_t pl_cfg_route(
         info.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
         info.radio_max_len = PL_CFG_RADIO_MAX_LEN;
         // info_ver 6 append (bead pico-link-53wk.3).
+        bool uc_result_pending;
         {
             pl_usb_class_status_t uc;
             pl_usb_class_status(&uc);
             const pl_uc_state_t st = {.committed = uc.committed, .trial = uc.trial, .trial_attempts = uc.trial_attempts, .last_result = uc.last_result};
             uint8_t f[4];
-            if (pl_uc_info_fields(&st, uc.active, f)) {
-                // The one-shot result goes out in this reply; the superloop clears it.
-                pl_usb_class_note_result_read();
-            }
+            uc_result_pending = pl_uc_info_fields(&st, uc.active, f);
             info.usb_class_active = f[0];
             info.usb_class_committed = f[1];
             info.usb_class_trial = f[2];
             info.usb_class_last_result = f[3];
         }
-        return reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
+        pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
+        // Only a reply long enough to carry last_result consumes the one-shot.
+        // (Set at build time, not at the status stage: delivery is not
+        // observable here; a lost reply costs one repeat of the result.)
+        if (uc_result_pending && pl_uc_info_reply_carries_result(r.len, (uint16_t)sizeof(info))) {
+            pl_usb_class_note_result_read();
+        }
+        return r;
     }
 
     case PL_CFG_ACT_GET_LIBRARY:

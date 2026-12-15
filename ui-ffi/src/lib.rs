@@ -5006,7 +5006,7 @@ pub unsafe extern "C" fn pl_ui_library(ui: *const PlUi, buf: *mut u8, cap: usize
 ///
 /// Returns the image length, or `0` if `ui`/`buf` is null, no image has been
 /// prepared, `cap` is smaller than the image (never a partial write; the
-/// worst case is `BACKUP_MAX_LEN` = 1102 B, GET_INFO's `backup_max_len`), or
+/// worst case is `BACKUP_MAX_LEN` = 1110 B, GET_INFO's `backup_max_len`), or
 /// the image is the one this `PlUi` already handed back (same "returns 0
 /// when unchanged" contract as [`pl_ui_library`], keyed on
 /// `App::backup_seq`). Additive: a new symbol, no existing signature or
