@@ -23,6 +23,7 @@ import pathlib
 import re
 import shutil
 import struct
+import sys
 
 # Board id (web/src/update/binaryInfo.ts BoardId) -> release asset name.
 # Release builds only: the debug UF2 is never offered by the web.
@@ -99,6 +100,19 @@ def read_changelog(path: pathlib.Path, release: str) -> list[dict]:
     return entries
 
 
+def release_notes(path: pathlib.Path, release: str) -> str:
+    """Markdown body of the CHANGELOG entry for `release` (no heading). Raises
+    SystemExit if the file or the entry is missing, so a release is never published blank."""
+    if not path.is_file():
+        raise SystemExit(f"error: no changelog at {path}")
+    version = release.lstrip("v")
+    for entry in parse_changelog(path.read_text(encoding="utf-8")):
+        if entry["version"] == version:
+            blocks = ["### " + s["title"] + "\n" + "\n".join("- " + i for i in s["items"]) for s in entry["sections"]]
+            return "\n\n".join(blocks) + "\n"
+    raise SystemExit(f"error: {path.name} has no section with items for {version}")
+
+
 def rp_hci_baud() -> int | None:
     """The HCI baud the released pico_link_hw UF2 uses (built with no override)."""
     m = re.search(r"^#define PL_ESP32_HCI_BAUD (\d+)$", RP_BAUD_HEADER.read_text(), re.M)
@@ -170,9 +184,15 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--release", help="release tag; also the embedded firmware version")
     mode.add_argument("--add-esp32", type=pathlib.Path, metavar="SRC")
+    mode.add_argument("--notes", metavar="TAG", help="print the CHANGELOG body for TAG (GitHub release notes); fails if absent")
     parser.add_argument("--changelog", type=pathlib.Path, default=CHANGELOG, help="CHANGELOG.md to embed (default: the repo's)")
-    parser.add_argument("dir", type=pathlib.Path)
+    parser.add_argument("dir", type=pathlib.Path, nargs="?")
     args = parser.parse_args()
+    if args.notes:
+        sys.stdout.write(release_notes(args.changelog, args.notes))
+        return
+    if args.dir is None:
+        parser.error("DIR is required")
     if args.add_esp32:
         add_esp32(args.add_esp32, args.dir)
         return

@@ -343,8 +343,12 @@ jobs:
       - name: Release notes
         id: notes
         run: |
+          # CHANGELOG section for the tag first; fails the step (no release) if absent.
+          python3 tools/make-firmware-manifest.py --notes "${{ steps.tag.outputs.tag }}" > /tmp/changelog-body.md
           {
             echo "Firmware version: \`${{ steps.tag.outputs.tag }}\`"
+            echo
+            cat /tmp/changelog-body.md
             echo
             echo "- \`pico_link.uf2\` - Pimoroni Pico Plus 2 W, release build (PL_DEBUG_REMOTE off)"
             echo "- \`pico_link-hw.uf2\` - Pico Link board (pico-link-hw), release build. Expects the ESP32 to run the 3 Mbaud HCI controller; this file does not update the ESP32."
