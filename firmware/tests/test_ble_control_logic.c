@@ -285,6 +285,51 @@ static void test_claim_interplay(void) {
     assert(pl_mbx_abort_owner(&m, PL_CFG_XPORT_BLE));
 }
 
+// l838.4: the allow window, the pairing decision, the link watchdog.
+static void test_window_and_policy(void) {
+    pl_ble_window_t w = {0};
+    assert(!w.open);
+    pl_ble_window_open(&w, T0);
+    assert(w.open && w.deadline_us == T0 + PL_BLE_WINDOW_US);
+    assert(!pl_ble_window_tick(&w, T0 + PL_BLE_WINDOW_US - 1) && w.open);
+    assert(pl_ble_window_tick(&w, T0 + PL_BLE_WINDOW_US) && !w.open);
+    assert(!pl_ble_window_tick(&w, T0 + PL_BLE_WINDOW_US + 1)); // already closed: no second report
+    // Re-pressing the button restarts the 60 s.
+    pl_ble_window_open(&w, T0);
+    pl_ble_window_open(&w, T0 + 30000000ull);
+    assert(w.deadline_us == T0 + 30000000ull + PL_BLE_WINDOW_US);
+    pl_ble_window_close(&w);
+    assert(!w.open);
+
+    assert(pl_ble_pair_decide(false, 0) == PL_BLE_PAIR_DECLINE_CLOSED);
+    assert(pl_ble_pair_decide(false, 4) == PL_BLE_PAIR_DECLINE_CLOSED);
+    for (uint8_t n = 0; n < PL_BLE_PHONE_MAX; n++) assert(pl_ble_pair_decide(true, n) == PL_BLE_PAIR_ACCEPT);
+    assert(pl_ble_pair_decide(true, PL_BLE_PHONE_MAX) == PL_BLE_PAIR_DECLINE_FULL);
+    assert(pl_ble_can_open_window(3) && !pl_ble_can_open_window(4));
+}
+
+static void test_link_watchdog(void) {
+    // Unauthorised: kept for the limit, dropped past it.
+    assert(pl_ble_link_verdict(false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(false, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    // A pairing in progress gets the longer allowance, then is dropped too.
+    assert(pl_ble_link_verdict(false, true, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(false, true, T0, T0, T0 + PL_BLE_PAIRING_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    // Activity does not rescue an unauthorised link.
+    assert(pl_ble_link_verdict(false, false, T0, T0 + 9000000ull, T0 + PL_BLE_UNAUTH_LIMIT_US + 1) == PL_BLE_LINK_DROP_UNAUTH);
+    // Authorised: the idle clock decides, the unauth clock is irrelevant.
+    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_UNAUTH_LIMIT_US * 5) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US) == PL_BLE_LINK_KEEP);
+    assert(pl_ble_link_verdict(true, false, T0, T0, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_DROP_IDLE);
+    assert(pl_ble_link_verdict(true, false, T0, T0 + 80000000ull, T0 + PL_BLE_IDLE_LIMIT_US + 1) == PL_BLE_LINK_KEEP);
+    // A clock that reads earlier than the stamp never drops.
+    assert(pl_ble_link_verdict(false, false, T0 + 5, T0, T0) == PL_BLE_LINK_KEEP);
+    // Second connection.
+    assert(pl_ble_accept_connection(false) && !pl_ble_accept_connection(true));
+    // The security gate is unchanged: encrypted-but-unbonded is not enough.
+    assert(!pl_ble_link_authorised(true, false, false) && pl_ble_link_authorised(true, true, false));
+}
+
 int main(void) {
     test_rx_in();
     test_rx_out_fragments();
@@ -295,6 +340,8 @@ int main(void) {
     test_params();
     test_allow_list();
     test_claim_interplay();
+    test_window_and_policy();
+    test_link_watchdog();
     printf("test_ble_control_logic: all passed\n");
     return 0;
 }

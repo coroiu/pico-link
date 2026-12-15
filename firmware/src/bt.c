@@ -2759,6 +2759,24 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_SET_USB_CLASS class=%u %s\r\n", (unsigned)cls, started ? "trial started" : "nothing to do");
             break;
         }
+        case PL_COMMAND_TAG_PHONE_ALLOW:
+            // Bead pico-link-l838.4: HOST_OP 28 or the "Allow a phone" button
+            // action. BTstack's context owns the window; this leaves a request.
+#if PL_BLE_CONTROL
+            pl_log("BT: PL_CMD_PHONE_ALLOW\r\n");
+            pl_ble_control_request_allow();
+#else
+            pl_log("BT: PL_CMD_PHONE_ALLOW ignored (no BLE control in this build)\r\n");
+#endif
+            break;
+        case PL_COMMAND_TAG_PHONE_FORGET:
+#if PL_BLE_CONTROL
+            pl_log("BT: PL_CMD_PHONE_FORGET slot=%u\r\n", (unsigned)command.payload.phone_forget.slot);
+            pl_ble_control_request_forget(command.payload.phone_forget.slot);
+#else
+            pl_log("BT: PL_CMD_PHONE_FORGET ignored (no BLE control in this build)\r\n");
+#endif
+            break;
         case PL_COMMAND_TAG_ACK_USB_CLASS_RESULT:
             // Bead pico-link-53wk.5: the device screen's "went back" notice was
             // dismissed; clear the one-shot result like a GET_INFO read does.

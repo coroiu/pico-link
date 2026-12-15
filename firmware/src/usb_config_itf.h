@@ -263,7 +263,13 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 // the 3-byte button-map tail and the 10-byte settings tail) (see PL_CONFIG_LIBRARY_BUF_LEN's comment) -- reported to hosts
 // via GET_INFO's `library_max_len` (info_ver 2) so a host can size its own
 // read buffer without hardcoding core's per-record layout.
+// BLE-control builds add the 18-byte phones tail (bead pico-link-l838.4); other
+// builds keep reporting 1035 so their GET_INFO stays byte-identical.
+#if PL_BLE_CONTROL
+#define PL_CFG_LIBRARY_MAX_LEN 1053
+#else
 #define PL_CFG_LIBRARY_MAX_LEN 1035
+#endif
 
 // --- GET_RADIO (0x08) -- bead pico-link-jyhk.29 ---
 // Publish buffer size and GET_INFO's `radio_max_len` (info_ver 5): cbindgen's
@@ -353,8 +359,9 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      /* bead pico-link-53wk.3: SET_USB_CLASS. Ops 28 and up are reserved for BLE (l838). */ \
      (1u << 27) | \
      /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
-     (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u))
-// (Ops 28 and 29, allow/forget a phone, are bead pico-link-l838.4.)
+     (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u) | \
+     /* bead pico-link-l838.4: PHONE_ALLOW, PHONE_FORGET -- only where BLE control is built. */ \
+     (PL_BLE_CONTROL ? ((1u << 28) | (1u << 29)) : 0u))
 
 // Firmware version string reported by GET_INFO. Overridable at compile
 // time (e.g. from CMake via a git describe); no such wiring exists yet, so

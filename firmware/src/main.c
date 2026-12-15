@@ -54,6 +54,9 @@
 #include "art_band.h"
 #include "codec_ldac.h"
 #include "bt.h"
+#if PL_BLE_CONTROL
+#include "ble_control.h"
+#endif
 #include "dsp.h"
 #include "psram.h"
 #include "reboot.h"
@@ -485,6 +488,32 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
     };
     pl_ui_push_event(ui, status);
 }
+
+#if PL_BLE_CONTROL
+// Bead pico-link-l838.4: mirror the allow window and bonded phones into core
+// (HOST_OP 28/29 gating, the library phones tail, the button action). The first
+// push also tells core this build has BLE control; a build without it never
+// pushes, so core hides the ops and the tail.
+static void push_phones_if_changed(struct PlUi *ui) {
+    static uint32_t s_gen;
+    pl_ble_phones_t ph;
+    uint32_t gen = pl_ble_control_phones(&ph);
+    if (gen == 0 || gen == s_gen) {
+        return;
+    }
+    s_gen = gen;
+    struct PlEvent event = {.version = PL_EVENT_ABI_VERSION, .tag = PL_EVENT_TAG_PHONES_CHANGED};
+    event.payload.phones.window_open = ph.window_open ? 1 : 0;
+    event.payload.phones.count = ph.count;
+    for (uint8_t i = 0; i < ph.count && i < 4; i++) {
+        event.payload.phones.phones[i].slot = ph.phones[i].slot;
+        event.payload.phones.phones[i].flags = ph.phones[i].flags;
+        event.payload.phones.phones[i].id_tail[0] = ph.phones[i].id_tail[0];
+        event.payload.phones.phones[i].id_tail[1] = ph.phones[i].id_tail[1];
+    }
+    pl_ui_push_event(ui, event);
+}
+#endif
 
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
@@ -1034,6 +1063,19 @@ int main(void) {
             };
             pl_ui_push_event(ui, event);
         }
+#if PL_BLE_CONTROL && !PL_BOARD_HAS_VOICE
+        else {
+            // Bead pico-link-l838.4 (design 5.2): a headless board with no voice has
+            // nothing on Double, so it defaults to "Allow a phone" (single
+            // play/pause, double allow, hold pair new). A saved map still wins.
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_BUTTON_MAP_LOADED,
+                .payload = {.button_map = {.single = 1, .double_press = 8, .hold = 4}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+#endif
     }
 
     // Bead pico-link-53wk.3: tell core the committed USB audio class (backup
@@ -1888,6 +1930,9 @@ int main(void) {
 #endif
         pl_usb_class_service((uint32_t)(time_us_64() / 1000u));
         push_usb_class_if_changed(ui);
+#if PL_BLE_CONTROL
+        push_phones_if_changed(ui);
+#endif
         pl_flash_clk_poll();
 #if PL_BOOTSEL_SAMPLER
         pl_bootsel_button_service(ui, frame_start_us);
