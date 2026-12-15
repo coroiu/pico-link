@@ -86,6 +86,7 @@
 // elapsed_us -- never from PL_A2DP_AUDIO_TIMEOUT_MS.
 #include "hfp_batt.h"
 #include "a2dp.h"
+#include "stack_guard.h" // pico-link-fl24.4 STKTEST (debug-remote only)
 #ifdef PL_CORE1_COMPOSE
 #include "st7789.h" // core 1 compose job (pico-link-naq0)
 #endif
@@ -2697,6 +2698,9 @@ static void pl_a2dp_core1_entry(void) {
 #endif
 
     for (;;) {
+#ifdef PL_DEBUG_REMOTE
+        pl_stktest_core1_poll(); // pico-link-fl24.4: STKTEST 1 recurses here until MSPLIM faults
+#endif
         // Bare volatile read of a naturally-aligned enum: cannot tear on
         // this architecture, and a one-iteration-late observation of a
         // state change is harmless -- the safety boundary is the quiesce
@@ -2834,6 +2838,10 @@ static void pl_a2dp_core1_entry(void) {
     }
 }
 
+// NOTE (pico-link-fl24.3): the paragraph below describes the state BEFORE the honest
+// stack. PICO_STACK_SIZE is now 0x4000 (16 KiB), so __StackBottom = 0x2007E000 and
+// core0's stack no longer contains SCRATCH_X; this array stays in .bss (4 KiB) and
+// MSPLIM guards its base (multicore_launch_core1_with_stack).
 // Core1's stack, deliberately NOT the linker-provided .stack1_dummy in
 // SCRATCH_X (pico-link-0zr, found by Tex 2026-09-03 diagnosing
 // pico-link-gmy). pico-sdk 2.1.1's memmap_default.ld places core0's stack

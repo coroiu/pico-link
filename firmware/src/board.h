@@ -194,10 +194,12 @@
 // Rust UI heap arena (pico-link-24wp.22, .planning/design/2026-12-06-rust-heap-per-board.md).
 // C owns the buffer and hands it to pl_ui_create(); it must hold the
 // framebuffer (W*H*2) plus the non-framebuffer room below. 81,408 B is the
-// measured-safe room of the original 192 KiB arena on the 240x240 board
-// (196,608 B exactly there; 235,008 B on the 320x240 board). Revise from the
-// `heap:` console line.
-#define PL_UI_HEAP_NONFB_BYTES 81408u
+// original room (81,408 B, the measured-safe part of the 192 KiB arena on the
+// 240x240 board). Cut to 65,536 B (pico-link-fl24.3): the honest 16 KiB main stack
+// takes 8 KiB of RAM below 0x20080000, and libldac's ~24 KiB malloc must still fit
+// under the _sbrk cap on the custom board (needed >= 7,060 B). Measured nonfb
+// peak is 26,060 B, so 39 KB of margin stays. Revise from the `heap:` console line.
+#define PL_UI_HEAP_NONFB_BYTES 65536u
 #define PL_BOARD_UI_HEAP_BYTES \
     ((uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_BYTES)
 

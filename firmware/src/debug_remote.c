@@ -31,6 +31,7 @@
 #include "board.h"
 #include "bt_transport.h"
 #include "reboot.h"
+#include "stack_guard.h"
 #include "usb_class.h"
 #include "usb_class_logic.h"
 #if PL_BOOTSEL_SAMPLER
@@ -952,6 +953,16 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
+                } else if (strncmp(s_line, "STKTEST ", 8) == 0) {
+                    // pico-link-fl24.4: "STKTEST 0|1" recurses on core 0 / core 1 until MSPLIM
+                    // faults. Expect one reboot and a "stack overflow core N" panic record.
+                    const long core = strtol(s_line + 8, NULL, 10);
+                    if (core == 0 || core == 1) {
+                        pl_log("debug-remote: STKTEST core %ld -- recursing until the stack guard faults\r\n", core);
+                        pl_stktest_start((uint32_t)core);
+                    } else {
+                        pl_log("debug-remote: STKTEST needs 0 or 1\r\n");
+                    }
                 } else if (strcmp(s_line, "SYSINFO") == 0) {
                     log_sysinfo();
                     pl_bt_transport_log_boot_state();

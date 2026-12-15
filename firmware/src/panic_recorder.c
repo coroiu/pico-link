@@ -76,6 +76,7 @@
 // For pl_wdt_subsys_name() only (the WDT breadcrumb case below) -- no
 // circular dependency: watchdog_sup.h does not include this file.
 #include "usb_pump.h"
+#include "stack_guard_logic.h"
 #include "watchdog_sup.h"
 
 // --- Tier 1: the contract -- watchdog scratch[0..3]. ---
@@ -87,6 +88,7 @@
 #define PL_PANIC_MAGIC_C 0x504c4343u         // "PLCC" -- C-side panic() (PICO_PANIC_FUNCTION)
 #define PL_PANIC_MAGIC_HARDFAULT 0x504c4846u // "PLHF" -- a real Cortex-M HardFault exception
 #define PL_PANIC_MAGIC_ASSERT 0x504c4153u    // "PLAS" -- plain assert() (bd pico-link-itf)
+#define PL_PANIC_MAGIC_STKOF 0x504c534fu     // "PLSO" -- stack-limit (MSPLIM) overflow, bead pico-link-fl24.4
 #define PL_PANIC_MAGIC_LOCKOUT 0x504c4c4fu   // "PLLO" -- flash-lockout END timeout, core1 dead (bd pico-link-nli.2)
 
 // Short enough that a wedged recording path still recovers well inside the
@@ -342,16 +344,73 @@ void __attribute__((noreturn)) __assert_func(const char *file, int line, const c
 // exception frame from bit 2 of EXC_RETURN in LR, then hands its base to
 // pl_hardfault_record as r0. Standard ARMv8-M idiom for reading the
 // hardware-stacked frame (r0-r3, r12, lr, pc, xpsr) from a fault handler.
+//
+// Bead pico-link-fl24.4: a stack-limit fault (MSPLIM, CFSR.STKOF) leaves SP at
+// the limit; any push on that stack -- including pl_hardfault_record's own
+// frame -- would violate the limit again, i.e. a HardFault inside the HardFault:
+// lockup. So the very first thing, before a single push, is to read CFSR and, on
+// STKOF, clear MSPLIM and move SP to this core's private emergency stack. Only
+// registers r0-r2 are touched. The stacked frame is not trusted (the hardware
+// does not guarantee it was written), so the old SP is handed over as-is.
+extern uint8_t pl_stkof_emerg_stack[PL_STKOF_CORES * PL_STKOF_EMERG_BYTES];
+
+void __attribute__((noreturn, used)) pl_stkof_record(uint32_t fault_sp);
+
 void __attribute__((naked)) isr_hardfault(void) {
     __asm volatile(
-        "movs r0, #4        \n"
-        "mov r1, lr         \n"
-        "tst r0, r1         \n"
-        "beq 1f             \n"
-        "mrs r0, psp        \n"
-        "b 2f               \n"
-        "1: mrs r0, msp     \n"
-        "2: b pl_hardfault_record \n");
+        "ldr r0, =0xE000ED28    \n" // SCB->CFSR
+        "ldr r0, [r0]           \n"
+        "tst r0, #0x100000      \n" // UFSR.STKOF = CFSR bit 20 (PL_CFSR_STKOF_BIT)
+        "beq 3f                 \n"
+        "movs r1, #0            \n"
+        "msr msplim, r1         \n" // lift the limit before any push
+        "mov r0, sp             \n" // faulting SP, argument to pl_stkof_record
+        "ldr r1, =0xD0000000    \n" // SIO->CPUID
+        "ldr r1, [r1]           \n"
+        "cmp r1, #1             \n" // clamp a corrupt id to core 1 (pl_stkof_emerg_top)
+        "bls 4f                 \n"
+        "movs r1, #1            \n"
+        "4: adds r1, r1, #1     \n"
+        "lsls r1, r1, #8        \n" // (core + 1) * PL_STKOF_EMERG_BYTES (256)
+        "ldr r2, =pl_stkof_emerg_stack \n"
+        "add r2, r1             \n"
+        "mov sp, r2             \n"
+        "b pl_stkof_record      \n"
+        "3: movs r0, #4         \n"
+        "mov r1, lr             \n"
+        "tst r0, r1             \n"
+        "beq 1f                 \n"
+        "mrs r0, psp            \n"
+        "b 2f                   \n"
+        "1: mrs r0, msp         \n"
+        "2: b pl_hardfault_record \n"
+        ".ltorg                  \n");
+}
+
+// 8-byte aligned by the AAPCS requirement on exception stacks.
+uint8_t pl_stkof_emerg_stack[PL_STKOF_CORES * PL_STKOF_EMERG_BYTES] __attribute__((aligned(8)));
+
+// Runs on the 256 B emergency stack. Same watchdog-first / retry-counter policy
+// as pl_panic_arm_record_and_reboot, but hand-flattened: no snprintf, no message
+// copy (the report prints the core from `diag`), nothing that could outgrow 256 B.
+void __attribute__((noreturn, used)) pl_stkof_record(uint32_t fault_sp) {
+    watchdog_enable(PL_PANIC_WATCHDOG_TIMEOUT_MS, /*pause_on_debug=*/false);
+    uint32_t core = get_core_num();
+    if (watchdog_hw->scratch[3] != 0) {
+        // Unresolved previous panic: degrade to flashable, as every other kind does.
+        (void)save_and_disable_interrupts();
+        pl_bt_transport_radio_kill();
+        reset_usb_boot(0, 0);
+        while (true) {
+            tight_loop_contents();
+        }
+    }
+    watchdog_hw->scratch[3] = 1;
+    watchdog_hw->scratch[0] = PL_PANIC_MAGIC_STKOF;
+    watchdog_hw->scratch[1] = fault_sp;
+    watchdog_hw->scratch[2] = core;
+    s_panic_msg[0] = '\0';
+    pl_panic_kill_radio_and_reboot();
 }
 
 // CFSR (Configurable Fault Status Register) -- SCB->CFSR, address fixed by
@@ -454,7 +513,7 @@ void pl_panic_report_and_clear(void) {
     uint32_t magic = watchdog_hw->scratch[0];
     if (magic != PL_PANIC_MAGIC_RUST && magic != PL_PANIC_MAGIC_C && magic != PL_PANIC_MAGIC_HARDFAULT &&
         magic != PL_PANIC_MAGIC_ASSERT && magic != PL_PANIC_MAGIC_WDT && magic != PL_PANIC_MAGIC_LOCKOUT &&
-        magic != PL_PANIC_MAGIC_BT_WEDGE) {
+        magic != PL_PANIC_MAGIC_BT_WEDGE && magic != PL_PANIC_MAGIC_STKOF) {
         watchdog_hw->scratch[0] = 0;
         watchdog_hw->scratch[1] = 0;
         watchdog_hw->scratch[2] = 0;
@@ -509,6 +568,10 @@ void pl_panic_report_and_clear(void) {
             pl_log("kind: Bluetooth media path wedged -- rebooted to recover\r\n");
             pl_log("blocked with no send grant: %lums\r\n", (unsigned long)diag);
             pl_log("message: %s\r\n", s_panic_msg);
+            break;
+        case PL_PANIC_MAGIC_STKOF:
+            pl_log("kind: stack overflow core %lu\r\n", (unsigned long)diag);
+            pl_log("SP at the limit: 0x%08lx (stacked PC unreliable)\r\n", (unsigned long)address);
             break;
         case PL_PANIC_MAGIC_LOCKOUT:
             pl_log("kind: flash lockout END handshake timeout (core1 suspect)\r\n");

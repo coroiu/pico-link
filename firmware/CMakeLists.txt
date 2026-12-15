@@ -530,6 +530,8 @@ add_executable(pico_link
     src/codec_aptx_hd.c
     src/codec_ldac.c
     src/panic_recorder.c
+    src/sbrk_cap.c
+    src/stack_guard.c
     src/usb_class.c
     src/usb_descriptors.c
     src/usb_audio.c
@@ -903,17 +905,24 @@ target_compile_definitions(pico_link PRIVATE
     # pulls in lwip/netif.h (a build dependency we have no use for and
     # haven't wired up). Matches USBPods' own working reference.
     CYW43_LWIP=0
-    # M2 (bd pico-link-cz0.3): whichever core loads the cyw43 Bluetooth
-    # firmware needs at least 48KB of stack -- earned expensively on real
-    # hardware in an earlier session, where an 8-16KB core0 stack
-    # overflowed during PIO/SPI init with a badly misleading symptom (a
-    # diagnostic store on the FIRST line of a task appeared never to
-    # execute, depending on what code came LATER). Set well above that
-    # floor. Core1 is STILL never launched as of this bead (pico-link-nli.2,
-    # G1 of the "LDAC encoder on core1" epic) -- only the multicore flash
-    # lockout (flash_lockout.c) is wired up, ready for G3
-    # (pico-link-nli.4) to actually call multicore_launch_core1().
-    PICO_STACK_SIZE=0xC000
+    # Bead pico-link-fl24.3, design .planning/design/2026-12-15-main-stack-sizing.md:
+    # the HONEST core 0 stack, 16 KiB. The older value here (0xC000, "48 KB for
+    # cyw43") was fiction: pico-sdk 2.1.1's memmap_default.ld puts the stack's
+    # top 8 KiB in SCRATCH_Y/SCRATCH_X and sets __StackTop = 0x20082000, so the
+    # stack always started there and ran down; 0xC000 only moved the NOMINAL
+    # __StackBottom into .bss/heap, where nothing noticed an overflow. With 0x4000:
+    # __StackBottom = 0x2007E000 = 8 KiB scratch + the top 8 KiB of main RAM. The
+    # firmware _sbrk (src/sbrk_cap.c) caps malloc at __StackBottom, MSPLIM guards it
+    # (PICO_USE_STACK_GUARDS below), and cmake/check_stack_bss_overlap.cmake fails
+    # the build if the stack overlaps .bss or leaves libldac's malloc no room.
+    # Measured (fl24.1) on the real 8 KiB stack: custom idle peak 6976 B; Pimoroni
+    # LDAC streaming peak 7420 B (91%), with the fl24.2 frame cuts already in.
+    PICO_STACK_SIZE=0x4000
+    # MSPLIM on core 0 (runtime_init, at __StackBottom) and core 1
+    # (multicore_launch_core1_with_stack, at its stack base). An overflow raises
+    # UsageFault.STKOF -> HardFault; isr_hardfault (panic_recorder.c) switches to an
+    # emergency stack and records "stack overflow core N" (fl24.4).
+    PICO_USE_STACK_GUARDS=1
     # Explicit rather than the SDK default (0x800/2KB) so G3 does not
     # inherit a silently-too-small core1 stack -- pico_multicore is now
     # linked (below) purely for multicore_lockout; nothing runs on core1
@@ -1361,6 +1370,17 @@ add_custom_command(TARGET pico_link POST_BUILD
         -DLDAC_ARCHIVE=$<TARGET_FILE:pl_ldac_enc>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_ldac_not_in_flash.cmake
     COMMENT "pico-link-nli.9: verifying libldac is not resident in flash"
+    VERBATIM
+)
+
+# Bead pico-link-fl24.3: the main stack must not overlap .bss, and libldac's
+# malloc must fit between __end__ and __StackBottom (the _sbrk cap).
+add_custom_command(TARGET pico_link POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        -DELF_FILE=$<TARGET_FILE:pico_link>
+        -DNM=${CMAKE_NM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_stack_bss_overlap.cmake
+    COMMENT "pico-link-fl24.3: verifying main stack vs .bss and libldac malloc room"
     VERBATIM
 )
 
