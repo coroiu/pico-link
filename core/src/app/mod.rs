@@ -75,6 +75,9 @@ mod host_op_radio;
 mod inspect;
 mod library;
 mod model;
+mod usb_class;
+#[cfg(test)]
+mod usb_audio_tests;
 pub mod now_playing;
 mod radio;
 mod radio_actions;
@@ -119,6 +122,7 @@ pub use model::{
 };
 pub(crate) use model::{decay_peak, scan_list_view, signal_bar_level, truncate_device_name, MAX_SCAN_LIST_ITEMS};
 pub(crate) use radio_actions::{cancel_connect, cancel_scan, connect, disconnect, forget, set_quality, start_scan};
+pub use usb_class::UsbClassStatus;
 pub use screen_id::{PickerKind, ScreenId, SettingsPickerKind};
 pub(crate) use screens::devices::{build_devices_screen, paired_device_label};
 #[cfg(test)]
@@ -190,6 +194,9 @@ pub struct App {
     /// The COMMITTED USB audio class C last reported (`1` UAC1, `2` UAC2; `0` =
     /// not reported). Bead `pico-link-53wk.3`; feeds backup key 9 only.
     usb_class_committed: u8,
+    /// The reverted-USB-class notice is up (or was dismissed) for the current
+    /// one-shot result; reset when C reports the result cleared.
+    usb_notice_shown: bool,
     /// Class to request once the running restore has fully landed.
     usb_class_after_restore: Option<u8>,
     /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
@@ -513,6 +520,7 @@ impl App {
             model,
             now_us: 0,
             usb_class_committed: 0,
+            usb_notice_shown: false,
             usb_class_after_restore: None,
             saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),

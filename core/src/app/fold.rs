@@ -11,6 +11,7 @@ use super::hw_button::ButtonMap;
 use super::model::{decay_peak, truncate_device_name, ConnectInitiator, ConnectOutcome, ConnectOutcomeResult, DeviceEntry, OutLevelSample, ScanOwner, OUT_LEVEL_HOLD_DURATION};
 use super::radio_actions;
 use super::screen_id::ScreenId;
+use super::usb_class::UsbClassStatus;
 use super::ui_state::{HomeFace, PENDING_TIMESTAMP, WizardPhase};
 use super::{App, ConnectedCodec, DeviceAddr, LinkState, PairedDevice, StreamStatus};
 
@@ -58,6 +59,9 @@ impl App {
             }
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
+            }
+            Event::UsbClassStatus { active, committed, trial, last_result } => {
+                self.set_usb_class_status(UsbClassStatus::from_wire(active, committed, trial, last_result));
             }
             Event::UsbClassLoaded { committed } => {
                 self.set_usb_class_committed(committed);

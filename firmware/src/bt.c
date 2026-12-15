@@ -2745,6 +2745,11 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             pl_log("BT: PL_CMD_SET_USB_CLASS class=%u %s\r\n", (unsigned)cls, started ? "trial started" : "nothing to do");
             break;
         }
+        case PL_COMMAND_TAG_ACK_USB_CLASS_RESULT:
+            // Bead pico-link-53wk.5: the device screen's "went back" notice was
+            // dismissed; clear the one-shot result like a GET_INFO read does.
+            pl_usb_class_note_result_read();
+            break;
         case PL_COMMAND_TAG_HOST_MEDIA_KEY:
             pl_log("BT: PL_CMD_HOST_MEDIA_KEY usage=0x%04x\r\n", (unsigned)command.payload.host_media_key.usage);
             pl_media_keys_push_tap(command.payload.host_media_key.usage);

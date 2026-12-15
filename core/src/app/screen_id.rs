@@ -102,5 +102,7 @@ pub enum SettingsPickerKind {
     SaverConnected,
     /// The SCREENSAVER page's Speed picker (bead `pico-link-sube.15`).
     SaverSpeed,
+    /// The USB AUDIO row's picker (bead `pico-link-53wk.5`).
+    UsbClass,
 }
 

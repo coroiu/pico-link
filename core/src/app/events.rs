@@ -145,6 +145,10 @@ pub enum Command {
     /// Never a persisted setting of core's own: C owns `PL:S:12` and its
     /// trial/commit/revert machine (`pl_usb_class_request_switch`).
     SetUsbClass { class: u8 },
+    /// Bead `pico-link-53wk.5`: the device screen has shown (and the user has
+    /// dismissed) the one-shot "USB audio went back" result, so C clears it
+    /// (`pl_persist_usb_class_ack_result`), exactly as a GET_INFO read does.
+    AckUsbClassResult,
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -578,6 +582,13 @@ pub enum Event {
     /// `pico-link-53wk.3`), pushed by C at boot and again whenever a trial
     /// commits. Anything else leaves it unknown (`0`), which omits backup key 9.
     UsbClassLoaded { committed: u8 },
+    /// The whole USB class state (bead `pico-link-53wk.5`), pushed by C at
+    /// boot and whenever any field changes: `active` is the class this boot
+    /// enumerated as, `committed` and `trial` come from `PL:S:12` (`0` = no
+    /// trial), `last_result` is the one-shot trial outcome (`0` none,
+    /// `1` committed, `2` reverted). Values are `1`/`2` for classes; anything
+    /// else reads as unknown (`0`).
+    UsbClassStatus { active: u8, committed: u8, trial: u8, last_result: u8 },
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].
