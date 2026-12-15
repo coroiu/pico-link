@@ -61,15 +61,24 @@ uint32_t pl_pcm_bytes_per_ms(void);
 // Sets the ring rate. Only 48000 and 96000 are accepted (returns false and
 // changes nothing otherwise). Call from thread context at boot / before any
 // stream, never while the ring is in use: it also re-seeds the runtime
-// target-fill setpoint to the new floor. Not called anywhere yet -- the
-// default 48 kHz behaviour is bit-identical to the pre-f1rf.3 firmware.
+// target-fill setpoint to the new floor, selects the ring capacity (above) and
+// empties the ring. main.c calls it once, before USB and the UI start.
+// Default 48 kHz behaviour is bit-identical to the pre-f1rf.3 firmware.
 bool pl_pcm_set_rate_hz(uint32_t hz);
 
-// Power of two; 8192 frames = 170.7ms at 48kHz/16-bit/stereo (192 B/ms), or
-// 85.3ms at 96kHz (384 B/ms) -- the 96 kHz ring size is f1rf.4's decision.
-// Sized for target fill (below) plus transient headroom -- see design sec
-// 3.3. SRAM cost (32KiB) is negligible against the 520KB budget.
-#define PL_PCM_RING_CAPACITY (32u * 1024u)
+// Bead pico-link-f1rf.9 (design .planning/design/2026-12-15-hires-memory-plan.md
+// sec 2a): the ring STORAGE is a fixed 64 KiB on every board; the logical
+// capacity in use is chosen once at boot by pl_pcm_set_rate_hz(): 32 KiB at
+// 48 kHz (exactly the pre-f1rf.9 ring, 170.7 ms) or 64 KiB at 96 kHz (170.7 ms
+// again: the radio-stall headroom is kept in milliseconds, not bytes). Both
+// are powers of two. Sized for target fill (below) plus transient headroom --
+// see design sec 3.3.
+#define PL_PCM_RING_STORAGE (64u * 1024u)
+#define PL_PCM_RING_CAPACITY_48K (32u * 1024u)
+#define PL_PCM_RING_CAPACITY_96K (64u * 1024u)
+
+// Capacity in use, bytes (a power of two): 32768 at 48 kHz, 65536 at 96 kHz.
+uint32_t pl_pcm_capacity_bytes(void);
 
 // Default/floor target fill, as a duration: 30 ms. The bytes are
 // PL_PCM_TARGET_FILL_MS x pl_pcm_bytes_per_ms() (pl_pcm_floor_target_bytes()

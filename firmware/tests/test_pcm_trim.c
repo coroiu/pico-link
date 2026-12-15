@@ -21,7 +21,7 @@ static void test_priming_target(void) {
     assert(pl_pcm_priming_target_bytes(10u * 128u * 4u) == PL_PCM_TARGET_FILL_BYTES);
     assert(pl_pcm_priming_target_bytes(0u) == PL_PCM_TARGET_FILL_BYTES);
     assert(pl_pcm_priming_target_bytes(7000u) == 7192u);
-    assert(pl_pcm_priming_target_bytes(20000u) == PL_PCM_RING_CAPACITY / 4u);
+    assert(pl_pcm_priming_target_bytes(20000u) == pl_pcm_capacity_bytes() / 4u);
     printf("ok:   priming target depends on packet size only\n");
 }
 
@@ -118,7 +118,7 @@ static void test_pre_log_like_starvation(void) {
 static void test_overflow_trim_gates(void) {
     pl_pcm_overflow_trim_t t;
     const uint32_t target = PL_PCM_TARGET_FILL_BYTES;
-    const uint32_t full = PL_PCM_RING_CAPACITY - 4u;
+    const uint32_t full = pl_pcm_capacity_bytes() - 4u;
     pl_pcm_overflow_trim_reset(&t, 100u); // overflows before stream start
     assert(!pl_pcm_overflow_trim_due(&t, 100u, full, target, 10000000u, 0u));
     // Pending through the lockout after a recent trim, then due.

@@ -86,6 +86,7 @@
 #include "aptx_bench.h"
 #endif
 #include "panic_recorder.h"
+#include "pcm_ring.h"
 #include "persist.h"
 #include "pico_link_ui.h"
 #include "pl_log_ring.h"
@@ -593,6 +594,10 @@ int main(void) {
     pl_persist_open();
     bool uac_trial_boot = false;
     const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot);
+    // Bead pico-link-f1rf.9: pick the PCM ring rate/capacity before USB and the UI
+    // start. Nothing yields a Hi-res class yet (no USB mode 3; that is f1rf.4), so
+    // this is always 48 kHz today and the ring behaves exactly as before.
+    (void)pl_pcm_set_rate_hz(PL_PCM_RATE_48K_HZ);
     pl_usb_uac_mode_init(uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : PL_UAC2);
     pl_usb_class_trial_begin(uac_trial_boot);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
@@ -892,6 +897,7 @@ int main(void) {
         }
     }
     pl_log("pl_ui_create OK (heap arena %lu bytes)\r\n", (unsigned long)sizeof s_ui_heap);
+    pl_log("pcm ring: %lu Hz, %lu B\r\n", (unsigned long)pl_pcm_rate_hz(), (unsigned long)pl_pcm_capacity_bytes());
     // With the capability, art frames leave key pixels in the framebuffer and
     // those rows are composed at blit time (ui_blit_band). Without it core
     // composes the art into the framebuffer itself.

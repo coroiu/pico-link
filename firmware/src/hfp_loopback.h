@@ -1,5 +1,6 @@
 // Debug-remote SCO loopback (headset mic -> headset speaker), to re-prove the
-// HFP audio path. Custom board + PL_DEBUG_REMOTE only. Console commands
+// HFP audio path. Custom board only; built only with
+// -DPL_HFP_LOOPBACK=ON (needs PL_DEBUG_REMOTE). Console commands
 // "SCO START", "SCO START CVSD", "SCO STOP".
 #ifndef PL_HFP_LOOPBACK_H
 #define PL_HFP_LOOPBACK_H

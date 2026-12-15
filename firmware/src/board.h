@@ -199,7 +199,12 @@
 // takes 8 KiB of RAM below 0x20080000, and libldac's ~24 KiB malloc must still fit
 // under the _sbrk cap on the custom board (needed >= 7,060 B). Measured nonfb
 // peak is 26,060 B, so 39 KB of margin stays. Revise from the `heap:` console line.
-#define PL_UI_HEAP_NONFB_BYTES 65536u
+// Cut again to 45,056 B on every board (pico-link-f1rf.9, design
+// .planning/design/2026-12-15-hires-memory-plan.md): the Hi-res PCM ring is a fixed
+// 64 KiB (+32 KiB over the old ring) and this 20 KiB is part of what pays for it.
+// Worst measured nonfb peak 26,060 B (custom) leaves 19.0 KB of margin (Pimoroni
+// 24.5 KB); the rule is >= 16 KB, so a peak above 28.9 KB means stop and escalate.
+#define PL_UI_HEAP_NONFB_BYTES 45056u
 #define PL_BOARD_UI_HEAP_BYTES \
     ((uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_BYTES)
 
