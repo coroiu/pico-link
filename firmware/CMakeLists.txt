@@ -1407,6 +1407,16 @@ add_custom_command(TARGET pico_link POST_BUILD
 )
 endif()
 
+# Bead pico-link-f1rf.8: warn when the main stack range overlaps .bss.
+add_custom_command(TARGET pico_link POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        -DELF_FILE=$<TARGET_FILE:pico_link>
+        -DNM=${CMAKE_NM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_stack_bss_overlap.cmake
+    COMMENT "pico-link-f1rf.8: checking main stack vs .bss"
+    VERBATIM
+)
+
 # Bead pico-link-ryw.1, design sec 1.2: sibling check for the DSP realtime
 # kernel -- see cmake/check_dsp_not_in_flash.cmake's own header comment
 # for why this needs no archive cross-reference the way the libldac check

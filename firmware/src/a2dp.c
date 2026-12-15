@@ -2906,9 +2906,18 @@ static void pl_a2dp_assert_core1_stack_no_overlap(void) {
 // Main stack: [__StackBottom, __StackTop) painted at the top of main() below
 // the live sp; core1: s_core1_stack painted just before launch.
 #define PL_STACK_PAINT 0xA5A5A5A5u
-void pl_stackhw_paint_main(void) {
+// With PICO_STACK_SIZE=0xC000, __StackBottom can sit BELOW __bss_end__, i.e.
+// the nominal stack range overlaps live .bss. Paint/scan only the part above
+// .bss (bead f1rf.8 / 76rn): painting live statics bricks boot.
+static uint32_t *stackhw_lo(void) {
     extern uint32_t __StackBottom;
-    uint32_t *p = &__StackBottom;
+    extern uint32_t __bss_end__;
+    uintptr_t sb = (uintptr_t)&__StackBottom;
+    uintptr_t be = ((uintptr_t)&__bss_end__ + 3u) & ~(uintptr_t)3u;
+    return (uint32_t *)(sb > be ? sb : be);
+}
+void pl_stackhw_paint_main(void) {
+    uint32_t *p = stackhw_lo();
     uint32_t *lim = (uint32_t *)((uintptr_t)__builtin_frame_address(0) - 256u);
     while (p < lim) {
         *p++ = PL_STACK_PAINT;
@@ -2922,14 +2931,14 @@ static uint32_t stackhw_min_free(const uint32_t *lo, const uint32_t *hi) {
     return (uint32_t)((uintptr_t)p - (uintptr_t)lo);
 }
 void pl_stackhw_report(void) {
-    extern uint32_t __StackBottom;
     extern uint32_t __StackTop;
-    uint32_t mf = stackhw_min_free(&__StackBottom, &__StackTop);
+    const uint32_t *lo = stackhw_lo();
+    uint32_t usable = (uint32_t)((uintptr_t)&__StackTop - (uintptr_t)lo);
+    uint32_t mf = stackhw_min_free(lo, &__StackTop);
     uint32_t cf = stackhw_min_free(s_core1_stack, s_core1_stack + 1024);
-    pl_log("stackhw: main size=%lu min_free=%lu used_peak=%lu | core1 size=%lu min_free=%lu used_peak=%lu\r\n",
-           (unsigned long)((uintptr_t)&__StackTop - (uintptr_t)&__StackBottom), (unsigned long)mf,
-           (unsigned long)((uintptr_t)&__StackTop - (uintptr_t)&__StackBottom - mf), (unsigned long)sizeof(s_core1_stack),
-           (unsigned long)cf, (unsigned long)(sizeof(s_core1_stack) - cf));
+    pl_log("stackhw: main usable=%lu min_free=%lu used_peak=%lu | core1 size=%lu min_free=%lu used_peak=%lu\r\n",
+           (unsigned long)usable, (unsigned long)mf, (unsigned long)(usable - mf),
+           (unsigned long)sizeof(s_core1_stack), (unsigned long)cf, (unsigned long)(sizeof(s_core1_stack) - cf));
 }
 #endif
 
