@@ -113,6 +113,7 @@ git diff main...bd-{BEAD_ID}
 **Issue severity:**
 - **Critical** - Must fix (bugs, security, spec violations)
 - **Important** - Should fix (patterns, maintainability)
+- **Important** - New or changed user-visible text (device screens, rail words, web UI, wizard, changelog, notices) that did not go through the `ux-copy` skill and a `copy-editor` pass. Check the bead comments or the report for evidence of both; if absent, flag it.
 - **Minor** - Nice to fix (don't block for these alone)
 
 ## Decision
