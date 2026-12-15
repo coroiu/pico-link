@@ -172,6 +172,14 @@ trickling them, and always attach a recommendation.
 
 **Never ask** for permission to verify something. Run the command.
 
+**Never ask** for the board or the headphones. The attached board and the test
+headphones are Claude's to use for hardware work: flash, reboot, stream, soak,
+reconnect, without asking first. Andreas keeps a separate board on a separate
+computer for his own use (stated 2026-12-15). Only ask when the work needs a
+physical action from him (BOOTSEL on a wedged board, moving headphones, a phone
+for BLE) or when the board is clearly wedged. Still sequence it: one agent holds
+the board at a time.
+
 **Verify before you believe.** Agents report optimistically and are sometimes
 wrong in ways that look like success:
 - "Tests pass" — run them, and read the counts. A crate with 0 tests passing
