@@ -189,6 +189,18 @@ static inline bool pl_uc_ack_result(pl_uc_state_t *s) {
     return true;
 }
 
+// GET_INFO v6's four class bytes (bead pico-link-53wk.3), in wire order
+// {active, committed, trial, last_result}. `active` is the class this boot
+// enumerated as. Returns true when the reply carries a one-shot result, so
+// the caller owes a pl_uc_ack_result() from thread context afterwards.
+static inline bool pl_uc_info_fields(const pl_uc_state_t *s, uint8_t active, uint8_t out[4]) {
+    out[0] = active;
+    out[1] = s->committed;
+    out[2] = s->trial;
+    out[3] = s->last_result;
+    return s->last_result != PL_UC_RESULT_NONE;
+}
+
 // Inputs to the fail timer, all in thread context.
 typedef struct {
     bool trial_boot;      // this boot is an uncommitted trial

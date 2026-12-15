@@ -447,6 +447,25 @@ static uint8_t s_ui_heap[PL_BOARD_UI_HEAP_BYTES] __attribute__((aligned(8)));
 _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD_LCD_HEIGHT * 2u + PL_UI_HEAP_NONFB_MIN,
                "board.h UI heap arena smaller than framebuffer + PL_UI_HEAP_NONFB_MIN");
 
+// Bead pico-link-53wk.3: core mirrors the COMMITTED USB audio class only to put
+// it into a backup image (key 9). Push it once at boot and again whenever a
+// trial commits; 0 = not pushed yet.
+static void push_usb_class_if_changed(struct PlUi *ui) {
+    static uint8_t s_pushed;
+    pl_usb_class_status_t st;
+    pl_usb_class_status(&st);
+    if (st.committed == s_pushed || (st.committed != 1 && st.committed != 2)) {
+        return;
+    }
+    s_pushed = st.committed;
+    struct PlEvent event = {
+        .version = PL_EVENT_ABI_VERSION,
+        .tag = PL_EVENT_TAG_USB_CLASS_LOADED,
+        .payload = {.usb_class = {.class_id = st.committed}},
+    };
+    pl_ui_push_event(ui, event);
+}
+
 int main(void) {
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
@@ -996,6 +1015,10 @@ int main(void) {
             pl_ui_push_event(ui, event);
         }
     }
+
+    // Bead pico-link-53wk.3: tell core the committed USB audio class (backup
+    // key 9). Pushed again from the superloop when a trial commits.
+    push_usb_class_if_changed(ui);
 
     // Bead pico-link-24wp.23: push the PL:S:4 NOW PLAYING settings byte into
     // core -- persist-only, nothing to apply on the C side. No-op (core keeps
@@ -1841,6 +1864,7 @@ int main(void) {
         pl_persist_service();
 #endif
         pl_usb_class_service((uint32_t)(time_us_64() / 1000u));
+        push_usb_class_if_changed(ui);
         pl_flash_clk_poll();
 #if PL_BOOTSEL_SAMPLER
         pl_bootsel_button_service(ui, frame_start_us);

@@ -80,9 +80,9 @@
 //     it runs only while a GET_TELEMETRY SETUP has arrived within the last
 //     second, and at most once every 20ms -- see that function's own
 //     comment. A page that never attaches costs nothing.
-//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 4, see
-//     pl_cfg_info_wire_t): a static capability/version handshake -- no Rust
-//     call, no dynamic state. The host calls this once, first, to learn
+//   0x04 GET_INFO, IN, wire size grows with `info_ver` (currently 6, see
+//     pl_cfg_info_wire_t): a capability/version handshake (plus the USB class state) -- no Rust
+//     call. The host calls this once, first, to learn
 //     which proto versions, telemetry pages and HOST_OP ops this firmware
 //     build supports.
 //
@@ -271,12 +271,12 @@ _Static_assert(PL_CONFIG_TELEMETRY_BUF_LEN >= PL_CFG_HOME_SNAPSHOT_LEN,
 #define PL_CFG_RADIO_PROTO_VERSION 1
 
 // --- GET_BACKUP (0x09) -- bead pico-link-vu67.7 ---
-// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1107; 1536
+// Publish buffer for the backup image (core's BACKUP_MAX_LEN is 1110; 1536
 // leaves headroom, same as the library buffer) and the max length reported
 // via GET_INFO's `backup_max_len` (info_ver 3). pl_ui_backup_image must be
 // given a cap >= PL_CFG_BACKUP_MAX_LEN.
 #define PL_CONFIG_BACKUP_BUF_LEN 1536
-#define PL_CFG_BACKUP_MAX_LEN 1107
+#define PL_CFG_BACKUP_MAX_LEN 1110
 _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image must fit the publish buffer");
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
@@ -295,7 +295,7 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // GET_INFO's static version numbers -- bump the relevant one whenever the
 // corresponding wire layout changes (ADA DESIGN section 5: "each request
 // is versioned on its own").
-#define PL_CFG_INFO_VERSION            5
+#define PL_CFG_INFO_VERSION            6
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -343,6 +343,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      (1u << 23) | \
      /* bead pico-link-g40i.3: SET_CUSHION_POLICY, SET_ABR_FLOOR. */ \
      (1u << 25) | (1u << 26) | \
+     /* bead pico-link-53wk.3: SET_USB_CLASS. Ops 28 and up are reserved for BLE (l838). */ \
+     (1u << 27) | \
      /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
      (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u))
 
@@ -380,13 +382,23 @@ typedef struct __attribute__((packed)) {
     uint32_t op_mask;
     uint16_t library_max_len;
     // --- info_ver 3 append (bead pico-link-vu67.7): the largest backup
-    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1107). ---
+    // image GET_BACKUP can serve (core's BACKUP_MAX_LEN, 1110). ---
     uint16_t backup_max_len;
     // --- info_ver 4 append (bead pico-link-1q4u.19): PL_CFG_FEATURE_*. ---
     uint8_t features;
     // --- info_ver 5 append (bead pico-link-jyhk.29): GET_RADIO. ---
     uint8_t radio_proto;
     uint16_t radio_max_len;
+    // --- info_ver 6 append (bead pico-link-53wk.3): the USB audio class state,
+    // 1 = UAC1, 2 = UAC2 (design .planning/design/2026-12-15-uac-runtime-switch.md
+    // sec 6). `active` is what this boot enumerated as, `committed` what survives
+    // a reboot, `trial` the class being tried (0 = none), `last_result` the
+    // one-shot outcome of the last trial (0 none, 1 committed, 2 reverted),
+    // cleared once a GET_INFO reply has carried it. ---
+    uint8_t usb_class_active;
+    uint8_t usb_class_committed;
+    uint8_t usb_class_trial;
+    uint8_t usb_class_last_result;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -397,13 +409,14 @@ typedef struct __attribute__((packed)) {
 // then 29 zero bytes); fixtures/telemetry/info-v2.bin is the golden of the
 // full 51-byte v2 struct (lib_proto=1, op_proto=1, mailbox_len=1024,
 // op_mask=PL_CFG_OP_MASK, library_max_len=1022). Those are the first 51
-// bytes (41 + 1+1+2+4+2); info_ver 3, 4 and 5 append 2, 1 and 3 more (57
-// total, no padding: the struct is packed; info-v5.bin is that golden). A
+// bytes (41 + 1+1+2+4+2); info_ver 3, 4, 5 and 6 append 2, 1, 3 and 4 more (61
+// total, no padding: the struct is packed; info-v5.bin and info-v6.bin are the
+// goldens of the 57 and 61 byte replies). A
 // layout change here
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 57, "pl_cfg_info_wire_t size changed -- info_ver 5 is 54 (v4) + u8 radio_proto + u16 radio_max_len");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 61, "pl_cfg_info_wire_t size changed -- info_ver 6 is 57 (v5) + 4 u8 USB class fields");
 
 // Thread context (main.c's superloop). Acts on an accepted ENTER_ESP_UPDATER:
 // logs and reboots into updater mode. Never returns once it has acted.

@@ -2,7 +2,8 @@
 // pico-link-jyhk.11). GET_INFO has no Rust owner (see info-v1.json's own
 // `_comment`), so this is the only fixture cross-check for this decoder.
 import { describe, expect, it } from "vitest";
-import { decodeDeviceInfo, INFO_WIRE_LEN } from "./info";
+import { decodeDeviceInfo, INFO_WIRE_LEN, opMaskSupports } from "./info";
+import { HOST_OP_SET_USB_CLASS } from "./ops";
 import { fixtureBytes, fixtureJson } from "../test/fixtures";
 
 interface FixtureDeviceInfo {
@@ -45,5 +46,44 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v5.bin", () => {
     expect(decoded!.infoVer).toBe(fixture.info_ver);
     expect(decoded!.v2!.opMask).toBe(fixture.op_mask);
     expect(decoded!.features).toBe(fixture.features);
+  });
+});
+
+// The 61-byte info_ver 6 reply (USB audio class state appended).
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v6.bin", () => {
+  it("reads the USB class fields and keeps every older field", () => {
+    const decoded = decodeDeviceInfo(fixtureBytes("info-v6.bin"));
+    const fixture = fixtureJson<{
+      wire_len: number;
+      info_ver: number;
+      op_mask: number;
+      features: number;
+      usb_class_active: number;
+      usb_class_committed: number;
+      usb_class_trial: number;
+      usb_class_last_result: number;
+    }>("info-v6.json");
+    expect(fixtureBytes("info-v6.bin").byteLength).toBe(fixture.wire_len);
+    expect(decoded!.infoVer).toBe(fixture.info_ver);
+    expect(decoded!.v2!.opMask).toBe(fixture.op_mask);
+    expect(decoded!.features).toBe(fixture.features);
+    expect(decoded!.usbClass).toEqual({
+      active: fixture.usb_class_active,
+      committed: fixture.usb_class_committed,
+      trial: fixture.usb_class_trial,
+      lastResult: fixture.usb_class_last_result,
+    });
+    expect(opMaskSupports(decoded!.v2!.opMask, HOST_OP_SET_USB_CLASS)).toBe(true);
+    expect(opMaskSupports(decoded!.v2!.opMask, 28)).toBe(false);
+  });
+
+  it("has no USB class on a v5 reply, and ignores bytes past 61 or a short v6", () => {
+    expect(decodeDeviceInfo(fixtureBytes("info-v5.bin"))!.usbClass).toBeUndefined();
+    const longer = new Uint8Array(70);
+    longer.set(fixtureBytes("info-v6.bin"));
+    longer[65] = 9;
+    expect(decodeDeviceInfo(longer)!.usbClass).toEqual({ active: 2, committed: 2, trial: 0, lastResult: 0 });
+    const short = fixtureBytes("info-v6.bin").slice(0, 57);
+    expect(decodeDeviceInfo(short)!.usbClass).toBeUndefined();
   });
 });

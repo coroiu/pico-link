@@ -51,6 +51,10 @@ void pl_usb_class_trial_begin(bool trial_boot);
 // function (FU, clock or UAC1 endpoint request). Idempotent.
 void pl_usb_class_note_audio_request(void);
 
+// IRQ-safe latch: a GET_INFO reply carried the one-shot trial result
+// (last_result != 0), so the superloop clears it (pl_uc_ack_result). Idempotent.
+void pl_usb_class_note_result_read(void);
+
 // Superloop, every iteration, any build: turns the latch into a persisted
 // commit, runs the 15 s fail timer (reboots to count a failed attempt), and
 // sequences "switch written, then reboot ~300 ms later".

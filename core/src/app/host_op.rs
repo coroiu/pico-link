@@ -25,6 +25,9 @@
 //! | 24 | `SET_BUTTON_MAP` | `single, double, hold` (`u8` action ids) |
 //! | 25 | `SET_CUSHION_POLICY` | `policy` (`u8`: `1` Low latency, `2` Stable) |
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
+//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2) |
+//!
+//! Ops 28 and up are reserved for the BLE epic (`pico-link-l838`).
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -195,6 +198,22 @@ pub(crate) enum HostOpCode {
     SetCushionPolicy = 25,
     /// Settings "LDAC min": body `floor` (`u8`, [`AbrFloor`] wire).
     SetAbrFloor = 26,
+    /// USB audio class switch (bead `pico-link-53wk.3`): body `class` (`u8`,
+    /// `1` UAC1, `2` UAC2). Starts a trial and reboots.
+    SetUsbClass = 27,
+}
+
+impl App {
+    /// Records the committed USB class C reported (`0` for anything unknown).
+    pub fn set_usb_class_committed(&mut self, committed: u8) {
+        self.usb_class_committed = if matches!(committed, 1 | 2) { committed } else { 0 };
+    }
+
+    /// The committed USB class C last reported, `0` = unknown.
+    #[must_use]
+    pub fn usb_class_committed(&self) -> u8 {
+        self.usb_class_committed
+    }
 }
 
 impl HostOpCode {
@@ -226,6 +245,7 @@ impl HostOpCode {
             24 => Some(Self::SetButtonMap),
             25 => Some(Self::SetCushionPolicy),
             26 => Some(Self::SetAbrFloor),
+            27 => Some(Self::SetUsbClass),
             _ => None,
         }
     }
@@ -514,7 +534,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -545,6 +565,7 @@ impl App {
             HostOpCode::SetButtonMap => self.host_op_set_button_map(seq, op_byte, body),
             HostOpCode::SetCushionPolicy => self.host_op_set_cushion_policy(seq, op_byte, body),
             HostOpCode::SetAbrFloor => self.host_op_set_abr_floor(seq, op_byte, body),
+            HostOpCode::SetUsbClass => self.host_op_set_usb_class(seq, op_byte, body),
         }
     }
 
@@ -730,6 +751,18 @@ impl App {
             self.request_abr_floor(floor);
             self.mark_model_changed();
         }
+        HostOpStatus::done(seq, op)
+    }
+
+    /// Reject, never default. Core cannot know whether a trial is pending, so a
+    /// valid class always reaches C, which decides "nothing to do" itself.
+    /// The device reboots shortly after this status is readable.
+    fn host_op_set_usb_class(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let class = match body.first() {
+            Some(&c @ (1 | 2)) => c,
+            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        self.commands.borrow_mut().push_back(Command::SetUsbClass { class });
         HostOpStatus::done(seq, op)
     }
 

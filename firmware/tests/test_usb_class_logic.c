@@ -261,7 +261,33 @@ static void test_classify(void) {
     CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot);
 }
 
+// GET_INFO v6 fields: wire order, and only a carried result owes an ack.
+static void test_info_fields(void) {
+    uint8_t f[4];
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
+    CHECK(!pl_uc_info_fields(&s, PL_UC_CLASS_UAC2, f));
+    CHECK(f[0] == 2 && f[1] == 2 && f[2] == 0 && f[3] == 0);
+    // A trial of UAC1 in flight, running as UAC1.
+    s.trial = PL_UC_CLASS_UAC1;
+    s.trial_attempts = 1;
+    CHECK(!pl_uc_info_fields(&s, PL_UC_CLASS_UAC1, f));
+    CHECK(f[0] == 1 && f[1] == 2 && f[2] == 1 && f[3] == 0);
+    // Committed: result is reported once, then the ack clears it.
+    CHECK(pl_uc_commit(&s));
+    CHECK(pl_uc_info_fields(&s, PL_UC_CLASS_UAC1, f));
+    CHECK(f[0] == 1 && f[1] == 1 && f[2] == 0 && f[3] == PL_UC_RESULT_COMMITTED);
+    CHECK(pl_uc_ack_result(&s));
+    CHECK(!pl_uc_info_fields(&s, PL_UC_CLASS_UAC1, f) && f[3] == 0);
+    CHECK(!pl_uc_ack_result(&s));
+    // Reverted after two failed attempts: back on UAC2, result 2 reported once.
+    pl_uc_state_t r = {.committed = PL_UC_CLASS_UAC2, .trial = PL_UC_CLASS_UAC1, .trial_attempts = PL_UC_MAX_ATTEMPTS};
+    pl_uc_boot_t b = pl_uc_boot_decide(PL_UC_REC_VALID, &r, true, 0);
+    CHECK(pl_uc_info_fields(&b.next, b.use_class, f));
+    CHECK(f[0] == 2 && f[1] == 2 && f[2] == 0 && f[3] == PL_UC_RESULT_REVERTED);
+}
+
 int main(void) {
+    test_info_fields();
     test_migration();
     test_corrupt_record();
     test_trial_commit();

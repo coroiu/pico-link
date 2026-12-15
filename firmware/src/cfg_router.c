@@ -27,6 +27,8 @@
 #include "esp_updater.h"
 #include "esp_updater_logic.h"
 #include "pico_link_ui.h"
+#include "usb_class.h"
+#include "usb_class_logic.h"
 #include "usb_pump.h"
 
 
@@ -614,7 +616,8 @@ pl_cfg_result_t pl_cfg_route(
     }
 
     case PL_CFG_ACT_GET_INFO: {
-        // Static configuration only -- no Rust call, no dynamic state.
+        // Static configuration plus the USB class state (info_ver 6): no Rust
+        // call, and the class snapshot is a short interrupt-disabled copy.
         pl_cfg_info_wire_t info;
         memset(&info, 0, sizeof(info));
         const char *version = PL_FW_VERSION_STRING;
@@ -643,6 +646,21 @@ pl_cfg_result_t pl_cfg_route(
         // info_ver 5 append (bead pico-link-jyhk.29).
         info.radio_proto = PL_CFG_RADIO_PROTO_VERSION;
         info.radio_max_len = PL_CFG_RADIO_MAX_LEN;
+        // info_ver 6 append (bead pico-link-53wk.3).
+        {
+            pl_usb_class_status_t uc;
+            pl_usb_class_status(&uc);
+            const pl_uc_state_t st = {.committed = uc.committed, .trial = uc.trial, .trial_attempts = uc.trial_attempts, .last_result = uc.last_result};
+            uint8_t f[4];
+            if (pl_uc_info_fields(&st, uc.active, f)) {
+                // The one-shot result goes out in this reply; the superloop clears it.
+                pl_usb_class_note_result_read();
+            }
+            info.usb_class_active = f[0];
+            info.usb_class_committed = f[1];
+            info.usb_class_trial = f[2];
+            info.usb_class_last_result = f[3];
+        }
         return reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
     }
 

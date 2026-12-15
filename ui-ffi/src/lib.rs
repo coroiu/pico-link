@@ -2177,6 +2177,15 @@ pub struct PlButtonMapPayload {
     pub hold: u8,
 }
 
+/// Payload of `PlEventTag::UsbClassLoaded` (the committed class) and
+/// `PlCommandTag::SetUsbClass` (the class to try): `1` UAC1, `2` UAC2 (bead
+/// `pico-link-53wk.3`). C owns the record (`PL:S:12`) and its trial machine.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlUsbClassPayload {
+    pub class_id: u8,
+}
+
 /// Payload of `PlCommandTag::HostMediaKey`: one HID Consumer-page usage to tap.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -3118,6 +3127,9 @@ pub enum PlEventTag {
     /// The persisted hardware-button map (`PL:S:11`). Purely additive. See
     /// [`PlButtonMapPayload`].
     ButtonMapLoaded = 34,
+    /// The COMMITTED USB audio class (`PL:S:12`), at boot and after a trial
+    /// commits. Purely additive. See [`PlUsbClassPayload`].
+    UsbClassLoaded = 35,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3159,6 +3171,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             28 => Ok(PlEventTag::ScreenBrightnessLoaded),
             33 => Ok(PlEventTag::AudioWarningsLoaded),
             34 => Ok(PlEventTag::ButtonMapLoaded),
+            35 => Ok(PlEventTag::UsbClassLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3308,6 +3321,8 @@ pub union PlEventPayload {
     /// See [`PlAudioWarningsPayload`].
     pub audio_warnings: PlAudioWarningsPayload,
     pub button_map: PlButtonMapPayload,
+    /// See [`PlUsbClassPayload`].
+    pub usb_class: PlUsbClassPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetLoadedPayload`]'s doc comment.
     pub preset_loaded: PlPresetLoadedPayload,
     /// Bead pico-link-ryw.5. See [`PlPresetDeletedPayload`]'s doc comment.
@@ -3855,6 +3870,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let payload = unsafe { event.payload.button_map };
             Event::ButtonMapLoaded { single: payload.single, double: payload.double_press, hold: payload.hold }
         }
+        PlEventTag::UsbClassLoaded => {
+            // SAFETY: `tag` says this union holds `usb_class`, one `u8`; core
+            // treats any value but 1 and 2 as unknown.
+            let payload = unsafe { event.payload.usb_class };
+            Event::UsbClassLoaded { committed: payload.class_id }
+        }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
             // `u8`, so any bit pattern is sound.
@@ -4107,6 +4128,10 @@ pub enum PlCommandTag {
     SetButtonMap = 22,
     /// Tap a media key on the USB host. See [`PlHostMediaKeyPayload`].
     HostMediaKey = 23,
+    /// Bead `pico-link-53wk.3`: switch the USB audio class to a trial and
+    /// reboot (HOST_OP 27, or a restored backup). See [`PlUsbClassPayload`].
+    /// Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
+    SetUsbClass = 24,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4323,6 +4348,8 @@ pub union PlCommandPayload {
     pub adjust_volume: PlAdjustVolumePayload,
     pub set_device_codec: PlSetDeviceCodecPayload,
     pub host_media_key: PlHostMediaKeyPayload,
+    /// See [`PlUsbClassPayload`].
+    pub usb_class: PlUsbClassPayload,
 }
 
 /// ABI version [`PlCommand`] consumers (C call sites, i.e. `bt.c`'s poll
@@ -4495,6 +4522,11 @@ fn pl_command_from(command: Command) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::AssignPreset,
             payload: PlCommandPayload { assign_preset: PlAssignPresetPayload { addr, preset_id } },
+        },
+        Command::SetUsbClass { class } => PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetUsbClass,
+            payload: PlCommandPayload { usb_class: PlUsbClassPayload { class_id: class } },
         },
         Command::HostMediaKey { usage } => PlCommand {
             version: PL_COMMAND_ABI_VERSION,
@@ -6325,6 +6357,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn usb_class_op_27_and_a_restored_key_cross_the_ffi_as_one_command() {
+        let ui = new_ui();
+        unsafe {
+            pl_ui_push_event(
+                ui,
+                PlEvent {
+                    version: PL_EVENT_ABI_VERSION,
+                    tag: PlEventTag::UsbClassLoaded as u32,
+                    payload: PlEventPayload { usb_class: PlUsbClassPayload { class_id: 2 } },
+                },
+            );
+            assert_eq!((*ui).app.usb_class_committed(), 2);
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            for (class, accepted) in [(1u8, true), (0, false), (3, false)] {
+                let request = [1u8, 27, 1, 0, class];
+                assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+                let command = pl_ui_poll_command(ui);
+                if accepted {
+                    assert_eq!(command.tag as u32, PlCommandTag::SetUsbClass as u32);
+                    assert_eq!(command.payload.usb_class.class_id, class);
+                } else {
+                    assert_eq!(command.tag as u32, PlCommandTag::None as u32, "class {class} must not reach C");
+                }
+            }
+            pl_ui_destroy(ui);
+        }
+    }
+
     /// A 240x240 ui: the art layouts only exist on a real-sized panel.
     fn new_ui_240() -> *mut PlUi {
         let ui = pl_ui_create(240, 240, test_arena(), 240 * 240 * 2 + PL_UI_HEAP_NONFB_MIN);
@@ -6953,10 +7014,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (ButtonMapLoaded = 34).
+            // One past the highest legal PlEventTag (UsbClassLoaded = 35).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::ButtonMapLoaded as u32 + 1,
+            tag: PlEventTag::UsbClassLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -7768,12 +7829,13 @@ mod tests {
             PlEventTag::StreamStatusChanged,
             PlEventTag::ControllerState,
             PlEventTag::ButtonMapLoaded,
+            PlEventTag::UsbClassLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(35u32).is_err());
+        assert!(PlEventTag::try_from(36u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 

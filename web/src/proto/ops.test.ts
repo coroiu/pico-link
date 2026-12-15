@@ -4,7 +4,7 @@
 // input-validation errors, and round-tripping the `*ForTest` encoders
 // `FakeTransport`/tests use to synthesize device replies.
 import { describe, expect, it } from "vitest";
-import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, HOST_OP_PARSE_APO, OP_PROTO, OpError } from "./ops";
+import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, encodeSetUsbClassRequest, HOST_OP_PARSE_APO, HOST_OP_SET_USB_CLASS, OP_PROTO, OpError, USB_CLASS_OPTIONS } from "./ops";
 import { encodePresetBlob } from "./library";
 
 const blob = encodePresetBlob({ name: "Warm", crossfeed: "off", bands: [], preamp: { kind: "auto" }, eqLocked: false });
@@ -16,6 +16,15 @@ describe("ops.ts request encoders: input validation", () => {
 
   it("encodePreviewRequest rejects a wrong-length blob", () => {
     expect(() => encodePreviewRequest(1, 0, new Uint8Array(79), false)).toThrow(RangeError);
+  });
+});
+
+describe("encodeSetUsbClassRequest (op 27)", () => {
+  it("is header + one class byte, on op 27, which stays below the BLE ops", () => {
+    expect(HOST_OP_SET_USB_CLASS).toBe(27);
+    expect(Array.from(encodeSetUsbClassRequest(9, 1))).toEqual([OP_PROTO, 27, 9, 0, 1]);
+    expect(Array.from(encodeSetUsbClassRequest(9, 2))).toEqual([OP_PROTO, 27, 9, 0, 2]);
+    expect(USB_CLASS_OPTIONS.map((o) => o.id)).toEqual([1, 2]);
   });
 });
 

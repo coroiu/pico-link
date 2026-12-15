@@ -11,7 +11,7 @@ import { BLOB_LEN, decodePresetBlob } from "./library";
 export const BACKUP_PROTO = 1;
 export const BACKUP_MAGIC = "PLBK";
 export const BACKUP_HEADER_LEN = 24;
-export const BACKUP_MAX_LEN = 1107;
+export const BACKUP_MAX_LEN = 1110;
 /** The restore mailbox cap (`RESTORE_BEGIN.total_len` 1..=4096). */
 export const RESTORE_MAX_TOTAL_LEN = 4096;
 
@@ -29,6 +29,8 @@ const KEY_BRIGHTNESS = 5;
 const KEY_SCREENSAVER = 6;
 /** "Audio warnings", present only when On. */
 const KEY_AUDIO_WARNINGS = 7;
+/** The committed USB audio class (1 UAC1, 2 UAC2); a restore applies it as a trial. Absent from older images. */
+const KEY_USB_CLASS = 9;
 const DEVICE_NAME_CAP = 32;
 const EFFECT_REC_LEN = 2 + BLOB_LEN;
 const DEVICE_REC_LEN = 6 + 1 + DEVICE_NAME_CAP + 4 + 1 + 2 + 1;
@@ -105,6 +107,8 @@ export interface BackupImage {
   brightness: number | null;
   /** 1 when "Audio warnings" is On; null otherwise (absent means Off). */
   audioWarnings: number | null;
+  /** The committed USB audio class (1 or 2); null when the image has no key 9. */
+  usbClass: number | null;
   effects: BackupEffect[];
   devices: BackupDevice[];
   /** Unknown sections + unknown settings keys + lists with a newer record tail. */
@@ -142,6 +146,7 @@ export function decodeBackupImage(bytes: Uint8Array): BackupImage {
     npSettings: null,
     brightness: null,
     audioWarnings: null,
+    usbClass: null,
     effects: [],
     devices: [],
     skippedUnknown: 0,
@@ -227,6 +232,10 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty audio_warnings setting");
         img.audioWarnings = value[0]!;
         break;
+      case KEY_USB_CLASS:
+        if (value.length < 1) throw new BackupDecodeError("malformed", "empty usb_class setting");
+        img.usbClass = value[0]!;
+        break;
       case KEY_SCREENSAVER:
         // Wins over key 1 (written first); the bright/speed bytes are not summarised here.
         if (value.length < 5) throw new BackupDecodeError("malformed", "screensaver setting too short");
@@ -293,7 +302,7 @@ export interface BackupSummary {
   devices: { name: string; addr: string; effect: string | null; bondedOnSource: boolean }[];
   /** Which settings keys the image carries. Absent ones are left untouched on restore, except
    * `audioWarnings`: its key is written only when On, so absent restores as Off. */
-  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number };
+  settings: { display?: { mode: number; connectedMode: number; timeoutS: number }; cushion?: number; abrFloor?: number; npSettings?: number; brightness?: number; audioWarnings?: number; usbClass?: number };
   skippedUnknown: number;
 }
 
@@ -307,6 +316,7 @@ export function summariseBackup(img: BackupImage): BackupSummary {
   if (img.npSettings !== null) settings.npSettings = img.npSettings;
   if (img.brightness !== null) settings.brightness = img.brightness;
   if (img.audioWarnings !== null) settings.audioWarnings = img.audioWarnings;
+  if (img.usbClass !== null) settings.usbClass = img.usbClass;
   return {
     board: img.sourceBoard,
     sourceLocalAddr: img.sourceLocalAddr,

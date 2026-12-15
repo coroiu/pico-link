@@ -37,6 +37,7 @@ uint16_t pl_usb_uac_mic_desc_len(void) {
 
 static bool s_trial_boot;                // this boot is an uncommitted trial
 static volatile bool s_audio_req_latch;  // set from USB IRQ context
+static volatile bool s_result_read_latch; // set when GET_INFO carried the one-shot result
 static bool s_committed_this_boot;       // commit staged
 static bool s_mounted;
 static uint32_t s_mount_ms;
@@ -52,6 +53,10 @@ void pl_usb_class_trial_begin(bool trial_boot) {
 
 void pl_usb_class_note_audio_request(void) {
     s_audio_req_latch = true;
+}
+
+void pl_usb_class_note_result_read(void) {
+    s_result_read_latch = true;
 }
 
 bool pl_usb_class_request_switch(uint8_t cls) {
@@ -82,6 +87,12 @@ void pl_usb_class_service(uint32_t now_ms) {
         if (pl_persist_usb_class_commit()) {
             pl_log("usb-class: audio-class request seen, committing UAC%u\r\n", (unsigned)s_uac_mode);
         }
+    }
+
+    // The one-shot trial result was delivered in a GET_INFO reply: clear it.
+    if (s_result_read_latch) {
+        s_result_read_latch = false;
+        pl_persist_usb_class_ack_result();
     }
 
     // Fail timer inputs.

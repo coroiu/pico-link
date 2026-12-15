@@ -139,6 +139,12 @@ pub enum Command {
         on: bool,
     },
     ImportDevice { addr: DeviceAddr, name: String, codec_id: u8, ldac_quality: u8, preset_id: u16 },
+    /// Bead `pico-link-53wk.3`: ask C to switch the USB audio class to `class`
+    /// (`1` = UAC1, `2` = UAC2) as a TRIAL, then reboot. Queued by HOST_OP 27 and
+    /// by a restored backup's key 9 (after the rest of the restore has landed).
+    /// Never a persisted setting of core's own: C owns `PL:S:12` and its
+    /// trial/commit/revert machine (`pl_usb_class_request_switch`).
+    SetUsbClass { class: u8 },
 }
 
 /// Why a connect attempt failed, as reported by C over
@@ -568,6 +574,10 @@ pub enum Event {
     /// [`crate::audio::AbrFloor::from_wire`], same discipline as
     /// [`Self::CushionPolicyLoaded`] above.
     AbrFloorLoaded { floor: u8 },
+    /// The COMMITTED USB audio class (`1` UAC1, `2` UAC2; bead
+    /// `pico-link-53wk.3`), pushed by C at boot and again whenever a trial
+    /// commits. Anything else leaves it unknown (`0`), which omits backup key 9.
+    UsbClassLoaded { committed: u8 },
     /// C's flash-backed store finished loading the NOW PLAYING settings
     /// (`PL:S:4`, bead `pico-link-24wp.23`): one packed byte, decoded by
     /// [`crate::np_settings::NowPlayingSettings::from_wire`].

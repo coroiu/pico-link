@@ -165,6 +165,7 @@ impl App {
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
             button_map: self.button_map(),
+            usb_class: self.usb_class_committed,
         }
     }
 
@@ -226,6 +227,11 @@ impl App {
         let p = &self.restore.progress;
         if self.restore.phase == PHASE_APPLYING && p.pending_effects.is_empty() && p.pending_devices.is_empty() {
             self.restore.phase = PHASE_COMPLETE;
+            // Design sec 5: a restored class is a TRIAL, requested through the
+            // same call as HOST_OP 27, and only after the rest is on flash.
+            if let Some(class) = self.usb_class_after_restore.take() {
+                self.commands.borrow_mut().push_back(super::Command::SetUsbClass { class });
+            }
         }
     }
 
@@ -456,6 +462,12 @@ impl App {
         }
         if let Some(v) = applied.abr_floor {
             self.request_abr_floor(v);
+            settings_done += 1;
+        }
+        if let Some(v) = applied.usb_class {
+            // A class switch reboots the device, so it waits until every other
+            // write of this restore has landed (see `restore_maybe_complete`).
+            self.usb_class_after_restore = Some(v);
             settings_done += 1;
         }
         {

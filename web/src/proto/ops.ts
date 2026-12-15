@@ -37,6 +37,12 @@ export const HOST_OP_SET_BUTTON_MAP = 24;
 export const HOST_OP_SET_CUSHION_POLICY = 25;
 /** Settings "LDAC min", the lowest Adaptive quality (`ABR_FLOOR_OPTIONS` ids). */
 export const HOST_OP_SET_ABR_FLOOR = 26;
+/** USB audio class switch: starts a trial of the class and reboots the dongle (`USB_CLASS_OPTIONS` ids). 28 and up belong to BLE. */
+export const HOST_OP_SET_USB_CLASS = 27;
+export const USB_CLASS_OPTIONS = [
+  { id: 1, name: "UAC1" },
+  { id: 2, name: "UAC2" },
+] as const;
 export const CUSHION_OPTIONS = [
   { id: 1, name: "Low latency" },
   { id: 2, name: "Stable" },
@@ -154,6 +160,13 @@ export function encodeSetAbrFloorRequest(seq: number, floor: number): Uint8Array
   const out = new Uint8Array(REQ_HEADER_LEN + 1);
   writeReqHeader(out, HOST_OP_SET_ABR_FLOOR, seq, 0);
   out[REQ_HEADER_LEN] = floor;
+  return out;
+}
+
+export function encodeSetUsbClassRequest(seq: number, usbClass: number): Uint8Array {
+  const out = new Uint8Array(REQ_HEADER_LEN + 1);
+  writeReqHeader(out, HOST_OP_SET_USB_CLASS, seq, 0);
+  out[REQ_HEADER_LEN] = usbClass;
   return out;
 }
 

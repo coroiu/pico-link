@@ -187,6 +187,11 @@ pub struct App {
     /// itself (the platform seam owns that); this is purely the latest
     /// value C has told it.
     now_us: u64,
+    /// The COMMITTED USB audio class C last reported (`1` UAC1, `2` UAC2; `0` =
+    /// not reported). Bead `pico-link-53wk.3`; feeds backup key 9 only.
+    usb_class_committed: u8,
+    /// Class to request once the running restore has fully landed.
+    usb_class_after_restore: Option<u8>,
     /// Auto-reconnect retry policy (bead `pico-link-sqht`), see `reconnect.rs`.
     auto_reconnect: reconnect::AutoReconnect,
     /// The next instant, if any, at which some widget on the current
@@ -507,6 +512,8 @@ impl App {
             dirty: true,
             model,
             now_us: 0,
+            usb_class_committed: 0,
+            usb_class_after_restore: None,
             saver: saver_state::SaverState::new(),
             auto_reconnect: reconnect::AutoReconnect::default(),
             next_redraw_at: None,
@@ -1041,6 +1048,7 @@ impl App {
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
             button_map: self.button_map(),
+            usb_class: self.usb_class_committed,
             presets: &presets,
             paired: &model.paired,
         }))

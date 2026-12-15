@@ -33,6 +33,13 @@ export const INFO_WIRE_LEN_V2 = 51;
 // info_ver 3 appends backup_max_len (51..53, unread here); info_ver 4 appends:
 //   53..54 features       (u8, bit 0 = the board has a headset microphone)
 export const INFO_WIRE_LEN_V4 = 54;
+// info_ver 5 appends radio_proto (54..55) and radio_max_len (55..57), unread here; info_ver 6 appends the
+// USB audio class state:
+//   57..58 usb_class_active     (u8, 1 UAC1 / 2 UAC2: the class this boot enumerated as)
+//   58..59 usb_class_committed  (u8, the class kept across reboots)
+//   59..60 usb_class_trial      (u8, 0 = none, else the class being tried)
+//   60..61 usb_class_last_result(u8, 0 none, 1 committed, 2 reverted; one-shot, cleared once read)
+export const INFO_WIRE_LEN_V6 = 61;
 export const INFO_FEATURE_VOICE = 1 << 0;
 /** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
@@ -63,6 +70,14 @@ export function opMaskSupports(opMask: number, op: number): boolean {
   return (opMask & (1 << op)) !== 0;
 }
 
+export interface UsbClassInfo {
+  active: number;
+  committed: number;
+  trial: number;
+  /** 0 none, 1 committed, 2 reverted. */
+  lastResult: number;
+}
+
 export interface DeviceInfoV2Fields {
   libProto: number;
   opProto: number;
@@ -82,6 +97,8 @@ export interface DeviceInfo {
   v2: DeviceInfoV2Fields | undefined;
   /** `undefined` before info_ver 4. */
   features?: number;
+  /** `undefined` before info_ver 6. */
+  usbClass?: UsbClassInfo;
 }
 
 const utf8Decoder = new TextDecoder("utf-8");
@@ -115,6 +132,9 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
     version,
     v2,
     ...(u8.byteLength >= INFO_WIRE_LEN_V4 ? { features: view.getUint8(53) } : {}),
+    ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6
+      ? { usbClass: { active: view.getUint8(57), committed: view.getUint8(58), trial: view.getUint8(59), lastResult: view.getUint8(60) } }
+      : {}),
   };
 }
 

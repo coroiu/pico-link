@@ -516,3 +516,115 @@ fn a_boosted_effect_survives_backup_and_restore() {
     let restored: Vec<_> = dest.presets.borrow().iter().map(|(_, p)| p.clone()).collect();
     assert_eq!(restored, alloc::vec![preset]);
 }
+
+// --- USB audio class (bead pico-link-53wk.3): op 27 and backup key 9 ---
+
+fn class_commands(app: &mut App) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(c) = app.poll_command() {
+        if let Command::SetUsbClass { class } = c {
+            out.push(class);
+        }
+    }
+    out
+}
+
+#[test]
+fn op_27_queues_a_class_switch_and_rejects_anything_else() {
+    let mut app = booted();
+    for class in [1u8, 2] {
+        ok(&mut app, HostOpCode::SetUsbClass, &[class]);
+        assert_eq!(class_commands(&mut app), [class]);
+    }
+    for body in [&[][..], &[0], &[3], &[255]] {
+        rejected(&mut app, HostOpCode::SetUsbClass, body, OpError::InvalidRequest);
+        assert!(class_commands(&mut app).is_empty(), "a rejected op queues nothing: {body:?}");
+    }
+}
+
+#[test]
+fn op_27_is_refused_while_a_restore_applies() {
+    let mut a = source_app();
+    let image = download(&mut a);
+    let mut b = booted();
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    assert_eq!(status(&mut b)[0], 3, "applying");
+    rejected(&mut b, HostOpCode::SetUsbClass, &[1], OpError::DeviceBusy);
+}
+
+#[test]
+fn backup_key_9_carries_the_committed_class_and_restores_as_a_trial_after_the_rest() {
+    use super::backup::{decode_backup, KEY_USB_CLASS};
+    let mut a = source_app();
+    assert_eq!(decode_backup(&download(&mut a)).unwrap().usb_class, None, "unknown class: no key");
+    a.handle_event(Event::UsbClassLoaded { committed: 1 });
+    let image = download(&mut a);
+    assert_eq!(decode_backup(&image).unwrap().usb_class, Some(1));
+    assert!(image.windows(3).any(|w| w == [KEY_USB_CLASS, 1, 1]));
+
+    // A destination on the other class: effects and devices land first, the
+    // class request comes only once the restore is complete.
+    let mut b = booted();
+    b.handle_event(Event::UsbClassLoaded { committed: 2 });
+    let mut mru = 100;
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    assert_eq!(p.payload[0], 3, "cushion, abr floor and the class changed");
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    let mut seen = Vec::new();
+    while let Some(c) = b.poll_command() {
+        match c {
+            Command::SetUsbClass { class } => seen.push(("class", class)),
+            Command::SavePreset { preset_id, blob } => {
+                seen.push(("effect", 0));
+                b.handle_event(Event::PresetLoaded { id: preset_id, blob });
+            }
+            Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
+                seen.push(("device", 0));
+                mru += 1;
+                b.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: mru, codec_id, codecs: 0, ldac_quality, preset_id, bonded: false }));
+            }
+            _ => {}
+        }
+        if status(&mut b)[0] == 4 {
+            break;
+        }
+        assert!(!seen.iter().any(|(k, _)| *k == "class"), "no class request before the restore is complete");
+    }
+    assert_eq!(status(&mut b)[0], 4, "complete");
+    assert_eq!(class_commands(&mut b), [1], "exactly one trial request, after completion");
+    assert!(!seen.iter().any(|(k, _)| *k == "class"));
+
+    // Same class on the destination: nothing to switch. An image without the
+    // key (every older one) never switches.
+    let mut c = booted();
+    c.handle_event(Event::UsbClassLoaded { committed: 1 });
+    upload(&mut c, &image);
+    let p = plan(&mut c);
+    ok(&mut c, HostOpCode::RestoreApply, &token(&p));
+    assert!(class_commands(&mut c).is_empty());
+    let mut d = booted();
+    d.handle_event(Event::UsbClassLoaded { committed: 1 });
+    let old = download(&mut source_app());
+    upload(&mut d, &old);
+    let p = plan(&mut d);
+    ok(&mut d, HostOpCode::RestoreApply, &token(&p));
+    assert!(class_commands(&mut d).is_empty());
+}
+
+#[test]
+fn key_9_with_a_value_that_is_not_a_class_fails_the_decode() {
+    use super::backup::{decode_backup, BackupError, KEY_USB_CLASS};
+    let mut a = source_app();
+    a.handle_event(Event::UsbClassLoaded { committed: 2 });
+    let mut image = download(&mut a);
+    let at = image.windows(3).position(|w| w == [KEY_USB_CLASS, 1, 2]).unwrap();
+    image[at + 2] = 5;
+    let crc_at = 8;
+    image[crc_at..crc_at + 4].fill(0);
+    let crc = crc32(&image);
+    image[crc_at..crc_at + 4].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(decode_backup(&image), Err(BackupError::InvalidSetting(KEY_USB_CLASS)));
+}

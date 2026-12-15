@@ -132,6 +132,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         brightness: ScreenBrightness::P50,
         audio_warnings: false,
         button_map: super::hw_button::ButtonMap::default(),
+        usb_class: 0,
         presets,
         paired,
     }
@@ -250,8 +251,9 @@ fn emit_backup_full_8_and_8() {
         .map(|i| PairedDevice { addr: addr(i as u8), name: std::format!("Buds {i}"), mru_seq: 100 - i as u32, codec_id: 0, codecs: 0, ldac_quality: 1 + (i as u8 % 4), preset_id: 1 + i as u16, bonded: true })
         .collect();
     let bytes = encode_backup(&source(&presets, &paired));
-    // Three short of the cap: "Audio warnings" is Off here, so key 7 is absent.
-    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 8);
+    // Eleven short of the cap: "Audio warnings" is Off (key 7 absent), the
+    // button map is the default (key 8) and the class is unknown (key 9).
+    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 11);
     emit("backup-full-8-and-8", &bytes);
 }
 
@@ -331,8 +333,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1107);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 39 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1110);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 42 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]
@@ -411,6 +413,26 @@ fn emit_backup_np_flags() {
     src.np.level_meter = true;
     src.np.status_bar = true;
     emit("backup-np-flags", &encode_backup(&src));
+}
+
+/// Key 9 (bead `pico-link-53wk.3`): the committed USB class. Older images lack
+/// it, and a source that does not know its class leaves it out.
+#[test]
+fn emit_backup_usb_class() {
+    let (presets, paired) = two_effects_two_devices();
+    let mut src = source(&presets, &paired);
+    let none = encode_backup(&src);
+    assert_eq!(decode_backup(&none).unwrap().usb_class, None);
+    src.usb_class = 1;
+    let bytes = encode_backup(&src);
+    assert_eq!(bytes.len(), none.len() + 3);
+    let img = decode_backup(&bytes).unwrap();
+    assert_eq!(img.usb_class, Some(1));
+    assert_eq!(img.skipped_unknown, 0);
+    emit("backup-usb-class", &bytes);
+    // Anything but 1 or 2 is not a class: written never, rejected on read.
+    src.usb_class = 7;
+    assert_eq!(encode_backup(&src), none);
 }
 
 #[test]

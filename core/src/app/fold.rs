@@ -59,6 +59,9 @@ impl App {
             Event::AbrFloorLoaded { floor } => {
                 self.set_abr_floor(AbrFloor::from_wire(floor));
             }
+            Event::UsbClassLoaded { committed } => {
+                self.set_usb_class_committed(committed);
+            }
             Event::AudioWarningsLoaded { on } => {
                 self.set_audio_warnings(on == 1);
             }

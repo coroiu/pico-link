@@ -41,6 +41,7 @@
 #endif
 #include "media_keys.h"
 #include "persist.h"
+#include "usb_class.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
 #include "usb_pump.h"
@@ -2733,6 +2734,15 @@ void pl_bt_poll_commands(struct PlUi *ui) {
                                     command.payload.button_map.hold};
             pl_log("BT: PL_CMD_SET_BUTTON_MAP %u,%u,%u\r\n", map[0], map[1], map[2]);
             pl_persist_request_button_map(map);
+            break;
+        }
+        case PL_COMMAND_TAG_SET_USB_CLASS: {
+            // Bead pico-link-53wk.3: HOST_OP 27 or a restored backup's key 9.
+            // Starts a trial of the class and reboots once it is on flash; core
+            // has validated 1|2, and C declines a no-op (already committed).
+            uint8_t cls = command.payload.usb_class.class_id;
+            bool started = pl_usb_class_request_switch(cls);
+            pl_log("BT: PL_CMD_SET_USB_CLASS class=%u %s\r\n", (unsigned)cls, started ? "trial started" : "nothing to do");
             break;
         }
         case PL_COMMAND_TAG_HOST_MEDIA_KEY:

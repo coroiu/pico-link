@@ -54,8 +54,8 @@ function toGolden(img: BackupImage): Golden {
 }
 
 describe("fixtures/backup vs proto/backup.ts", () => {
-  it("found all twelve fixtures", () => {
-    expect(names).toHaveLength(12);
+  it("found all thirteen fixtures", () => {
+    expect(names).toHaveLength(13);
   });
 
   for (const name of names) {
@@ -107,5 +107,17 @@ describe("fixtures/backup vs proto/backup.ts", () => {
     expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
     expect(boardFromWire(2)).toBe("pico_link_hw");
     expect(boardFromWire(9)).toBe("unknown");
+  });
+});
+
+describe("backup key 9 (USB audio class)", () => {
+  it("is read, summarised and not counted as unknown; older images have none", () => {
+    const withClass = decodeBackupImage(new Uint8Array(readFileSync(path.join(DIR, "backup-usb-class.bin"))));
+    expect(withClass.usbClass).toBe(1);
+    expect(withClass.skippedUnknown).toBe(0);
+    expect(summariseBackup(withClass).settings.usbClass).toBe(1);
+    const older = decodeBackupImage(new Uint8Array(readFileSync(path.join(DIR, "backup-golden.bin"))));
+    expect(older.usbClass).toBeNull();
+    expect(summariseBackup(older).settings.usbClass).toBeUndefined();
   });
 });

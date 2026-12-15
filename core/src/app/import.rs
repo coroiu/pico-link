@@ -84,6 +84,8 @@ pub(crate) struct ImportSettingsState {
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
     pub button_map: ButtonMap,
+    /// The committed USB audio class, `0` = unknown (bead `pico-link-53wk.3`).
+    pub usb_class: u8,
 }
 
 /// Everything the plan reads from the live model.
@@ -128,6 +130,8 @@ pub(crate) struct ImportApplied {
     pub brightness: Option<ScreenBrightness>,
     pub audio_warnings: Option<bool>,
     pub button_map: Option<ButtonMap>,
+    /// The class to request as a TRIAL once the rest of the restore has landed.
+    pub usb_class: Option<u8>,
     pub effect_writes: u8,
     pub device_writes: u8,
     /// `(destination preset id, image effect index)` per queued `SavePreset`,
@@ -214,6 +218,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.brightness.is_some_and(|v| v != s.brightness),
         image.audio_warnings != s.audio_warnings,
         image.button_map != s.button_map,
+        image.usb_class.is_some_and(|v| v != s.usb_class),
     ];
     small(changed.iter().filter(|c| **c).count())
 }
@@ -352,6 +357,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
         button_map: Some(plan.image.button_map).filter(|v| *v != settings.button_map),
+        usb_class: plan.image.usb_class.filter(|v| *v != settings.usb_class),
         effect_writes,
         device_writes,
         effect_targets,
@@ -387,11 +393,12 @@ mod tests {
             brightness: ScreenBrightness::P50,
             audio_warnings: false,
             button_map: ButtonMap::default(),
+            usb_class: 0,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, button_map: ButtonMap::default() }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, button_map: ButtonMap::default(), usb_class: 0 }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -405,6 +412,7 @@ mod tests {
             brightness: s.brightness,
             audio_warnings: s.audio_warnings,
             button_map: s.button_map,
+            usb_class: s.usb_class,
             presets,
             paired,
         })
@@ -549,6 +557,7 @@ mod tests {
             brightness: on_settings.brightness,
             audio_warnings: true,
             button_map: ButtonMap::default(),
+            usb_class: 0,
             presets: &presets,
             paired: &paired,
         });
@@ -581,6 +590,7 @@ mod tests {
                 brightness: s.brightness,
                 audio_warnings: s.audio_warnings,
                 button_map: map,
+                usb_class: 0,
                 presets: &presets,
                 paired: &paired,
             })
