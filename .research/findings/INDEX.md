@@ -8,3 +8,4 @@ Research lives here; the decisions it informs live in `.planning/decisions/`.
 | 2026-12-06 | [macOS now-playing from a host helper](2026-12-06-macos-now-playing.md) | Done (15.2 tested, 15.4+ from reports) |
 | 2026-12-08 | [AAC-LC encoder: licensing and fit](2026-12-08-aac-licensing.md) | Done (desk research + static size builds; patents probable-clear, not proven; CPU/heap unmeasured) |
 | 2026-12-15 | [Making Claude copy read like a good human writer](2026-12-15-llm-writing-quality.md) | Done (desk research + our-text audit; draft skill/agent spec and eval plan NOT yet tested on a model) |
+| 2026-12-15 | [Copy eval plan: ux-copy skill vs plain prompt](2026-12-15-copy-eval-plan.md) | Spec only (not run; S3/S9/S10 fact notes need an engineer) |
