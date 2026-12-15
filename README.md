@@ -44,7 +44,7 @@ see and manage these things in the web companion instead.
 - **The link, on screen.** Codec, live bitrate, stereo output meter, volume,
   headphone battery where the headphones report it. Turn on **Show alerts**
   in Settings (off by default) to also get a fault panel that names the problem
-  (`Air congested`, `Buffer starved`, ...).
+  (`Busy airwaves`, `Audio gap`, ...).
 - **Headphones managed on the device.** Scan and pair, switch, forget. Pairings
   survive a power cycle and reconnect on their own.
 - **Volume and media keys.** Volume set on the device stays in step with the

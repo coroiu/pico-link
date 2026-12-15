@@ -42,19 +42,21 @@ impl FaultKey {
         FaultKey::MicLinkDropped,
     ];
 
-    /// <= 16 char, sentence-case ASCII display name. A rename is a Rust-only
+    /// <= 16 char, sentence-case ASCII display name, the same words as the web
+    /// companion (`web/src/pages/home/faults.ts` `FAULT_NAMES`, pinned by
+    /// `fixtures/telemetry/constants.json`). A rename is a Rust-only
     /// change -- never a firmware reflash.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            FaultKey::BufStarved => "Buffer starved",
-            FaultKey::BufOverflow => "Buffer overflow",
-            FaultKey::UsbSupplyLow => "USB supply low",
-            FaultKey::AirCongested => "Air congested",
-            FaultKey::AirLinkLost => "Air link lost",
-            FaultKey::EncResync => "Encoder resync",
+            FaultKey::BufStarved => "Audio gap",
+            FaultKey::BufOverflow => "Sound backed up",
+            FaultKey::UsbSupplyLow => "Computer behind",
+            FaultKey::AirCongested => "Busy airwaves",
+            FaultKey::AirLinkLost => "Link dropped",
+            FaultKey::EncResync => "Caught up",
             FaultKey::MicStartFailed => "Mic didn't start",
-            FaultKey::MicLinkDropped => "Mic link dropped",
+            FaultKey::MicLinkDropped => "Mic dropped",
         }
     }
 

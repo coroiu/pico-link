@@ -16,16 +16,16 @@ import { FAULT_LIVE_WINDOW_MS, FAULT_RETIRE_MS } from "../../meter/constants";
 
 export const FAULT_ROW_CAP = 4;
 
-/** `<=16 char, sentence-case ASCII` names -- `FaultKey::name` (fault.rs:33-40). */
+/** The one name per fault, on the device and here: `FaultKey::name` (fault.rs), pinned by `fixtures/telemetry/constants.json`. <=16 char, sentence-case ASCII. */
 export const FAULT_NAMES: Record<FaultKey, string> = {
-  buf_starved: "Buffer starved",
-  buf_overflow: "Buffer overflow",
-  usb_supply_low: "USB supply low",
-  air_congested: "Air congested",
-  air_link_lost: "Air link lost",
-  enc_resync: "Encoder resync",
+  buf_starved: "Audio gap",
+  buf_overflow: "Sound backed up",
+  usb_supply_low: "Computer behind",
+  air_congested: "Busy airwaves",
+  air_link_lost: "Link dropped",
+  enc_resync: "Caught up",
   mic_start_failed: "Mic didn't start",
-  mic_link_dropped: "Mic link dropped",
+  mic_link_dropped: "Mic dropped",
 };
 
 /** `FaultKey::severity` (fault.rs:97-102): red (audible) vs amber (concealed). */
