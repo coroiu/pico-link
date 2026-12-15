@@ -12,7 +12,7 @@ import type { GapId, WizardActionArg, WizardActionHandlers, WizardActionId, Wiza
 export interface UpdateControllers { rp: UpdateController; esp: EspController; pkg: PackageController }
 
 /** What only the page knows; the host supplies it on every render via `setEnv`. */
-export interface WizardEnv { ctx: BoardContext; controllerDown: boolean; webUsb: boolean }
+export interface WizardEnv { ctx: BoardContext; controllerDown: boolean; webUsb: boolean; usbOnly?: boolean }
 
 export const CLOSED_INTENT: WizardIntent = { open: false, from: "settings", file: false, recoveryRun: false, staleResume: false };
 
@@ -136,6 +136,7 @@ export class WizardModel {
       ctx: this.env.ctx,
       controllerDown: this.env.controllerDown,
       webUsb: this.env.webUsb,
+      usbOnly: this.env.usbOnly ?? false,
       intent: this.intent.getSnapshot(),
     };
   }

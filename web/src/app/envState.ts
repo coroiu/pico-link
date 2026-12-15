@@ -9,6 +9,8 @@ export type EnvScreen = { kind: "nochromium" } | { kind: "connect"; note: string
 
 export interface EnvStateInputs {
   webUsbSupported: boolean;
+  /** Web Bluetooth is available: a phone browser can connect without WebUSB. */
+  webBluetoothSupported?: boolean;
   phase: SessionPhase;
   /** True once this page has ever reached `phase === "ready"` this session (survives a later `lost`). */
   everConnected: boolean;
@@ -24,7 +26,7 @@ export interface EnvStateInputs {
  * "Connect" screen, so effect edits in progress aren't torn down.
  */
 export function selectEnvScreen(inputs: EnvStateInputs): EnvScreen {
-  if (!inputs.webUsbSupported) return { kind: "nochromium" };
+  if (!inputs.webUsbSupported && !inputs.webBluetoothSupported) return { kind: "nochromium" };
 
   switch (inputs.phase) {
     case "busy-elsewhere":

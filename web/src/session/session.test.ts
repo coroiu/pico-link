@@ -37,6 +37,7 @@ function trackingTransport(inner: Transport) {
       return maxInFlight;
     },
     transport: {
+      kind: inner.kind,
       async open() {
         return inner.open();
       },
@@ -118,6 +119,7 @@ describe("Session", () => {
     const inner = new FakeTransport({ snapshot: () => goldenSnapshot() });
     let telemetryCalls = 0;
     const transport: Transport = {
+      kind: "usb",
       open: () => inner.open(),
       controlOut: (bReq, wValue, bytes) => inner.controlOut(bReq, wValue, bytes),
       close: () => inner.close(),
@@ -160,6 +162,7 @@ describe("Session", () => {
 
   it("reports busy-elsewhere when the transport throws WebUsbBusyError on open", async () => {
     const transport: Transport = {
+      kind: "usb",
       async open() {
         throw new WebUsbBusyError("claimed elsewhere");
       },
@@ -244,6 +247,7 @@ describe("Session", () => {
     const inner = new FakeTransport({ snapshot: () => emptyHomeSnapshot() });
     let stalled = false;
     const flaky: Transport = {
+      kind: "usb",
       open: () => inner.open(),
       controlIn: (bReq, wValue, len) => (stalled ? Promise.reject(new TransportError("stall")) : inner.controlIn(bReq, wValue, len)),
       controlOut: (bReq, wValue, bytes) => inner.controlOut(bReq, wValue, bytes),
@@ -267,6 +271,7 @@ describe("Session", () => {
     const inner = new FakeTransport({ snapshot: () => goldenSnapshot() });
     let pollsShouldFail = false;
     const flaky: Transport = {
+      kind: "usb",
       open: () => inner.open(),
       controlIn: (bReq, wValue, len) => {
         if (bReq === PL_CFG_REQ_GET_TELEMETRY && pollsShouldFail) {

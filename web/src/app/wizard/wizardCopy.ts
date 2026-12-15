@@ -124,6 +124,7 @@ export const TITLE = {
   finish: "Finish the Bluetooth update",
   unfinished: "An update was not finished",
   unsupported: "Updating needs WebUSB",
+  usbOnly: "Updating needs a USB cable",
   fileReady: "Install a firmware file",
   start: "Where is the board right now?",
   result: { both: (v: string) => `Pico Link is up to date · ${v}`, notOffered: (v: string) => `Main firmware updated to ${v}`, noUpdater: (v: string) => `Up to date · ${v}`, recovery: "Bluetooth is back", file: "Firmware installed" },
@@ -133,6 +134,7 @@ export const BODY = {
   finish: "The board started in its Bluetooth updater because an update was interrupted. Bluetooth is off until it is finished. What was already written is not written again.",
   unfinished: { firmware: "The main firmware step was interrupted. Continuing starts it again; that is safe to repeat.", controller: "The main firmware is installed. The Bluetooth chip step did not finish." },
   start: { bootsel: "A new or blank board, or one you plugged in while holding BOOTSEL (Pico 2 W, Pimoroni) or the knob (Pico Link board).", running: "It is running normally, but this page is not connected to it." },
+  usbOnly: "Connect with a USB cable to do this. Over Bluetooth this page can change settings, but it cannot update the dongle.",
   unsupported: "Alternative without WebUSB: hold BOOTSEL while plugging the board in and drag the .uf2 onto the RP2350 drive. Your pairings are kept that way too.",
 };
 

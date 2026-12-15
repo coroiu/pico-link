@@ -87,6 +87,7 @@ export class WebUsbBusyError extends TransportError {}
  * from the page (drops audio)").
  */
 export class WebUsbTransport implements Transport {
+  readonly kind = "usb" as const;
   private device: USBDevice | null;
   private disconnectCbs: Array<() => void> = [];
   private readonly presetDevice: USBDevice | null;

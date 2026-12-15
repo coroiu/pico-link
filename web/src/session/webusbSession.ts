@@ -105,6 +105,16 @@ export class WebUsbSessionManager {
     await this.enqueueOpen(() => new WebUsbTransport(device));
   }
 
+  /** Stops the current session without unwatching (a Bluetooth session took over the page). Serialised with opens. */
+  releaseSession(): Promise<void> {
+    const attempt = this.openChain.then(() => this.stopCurrentSession());
+    this.openChain = attempt.then(
+      () => undefined,
+      () => undefined,
+    );
+    return attempt;
+  }
+
   stop(): void {
     this.unwatch?.();
     this.unwatch = undefined;

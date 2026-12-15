@@ -4,6 +4,9 @@ import type { SessionState } from "../session/session";
 import { createStore, useStore } from "../session/store";
 import { FakeTransport } from "../transport/fake";
 import { isWebUsbSupported } from "../transport/webusb";
+import { isWebBluetoothSupported } from "../transport/ble";
+import { BleSessionManager } from "../session/bleSession";
+import type { BleIssue } from "../session/bleSession";
 import { WebUsbSessionManager } from "../session/webusbSession";
 import { emptyHomeSnapshot } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
@@ -84,6 +87,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const [library, setLibrary] = React.useState<LibraryController | null>(null);
   const [radio, setRadio] = React.useState<RadioController | null>(null);
   const managerRef = React.useRef<WebUsbSessionManager | null>(null);
+  const bleManagerRef = React.useRef<BleSessionManager | null>(null);
+  const [bleIssue, setBleIssue] = React.useState<BleIssue | null>(null);
   // The restore flow state outlives sessions (a replug can resume it); the
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
@@ -225,10 +230,24 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       return () => void fakeSession.stop();
     }
 
-    const manager = new WebUsbSessionManager({ onSession: (s) => setSession(s) });
+    // USB wins: when a cable session starts, a Bluetooth one is released, and the other way round on a Bluetooth connect.
+    const manager = new WebUsbSessionManager({
+      onSession: (s) => {
+        void bleManagerRef.current?.releaseSession();
+        setSession(s);
+      },
+    });
     managerRef.current = manager;
     void manager.start();
-    return () => manager.stop();
+    const ble = new BleSessionManager({ onSession: (s) => setSession(s) });
+    bleManagerRef.current = ble;
+    const unsubscribeIssue = ble.issue.subscribe(() => setBleIssue(ble.issue.getSnapshot()));
+    void ble.start();
+    return () => {
+      unsubscribeIssue();
+      manager.stop();
+      ble.stop();
+    };
   }, [useFake, noLib, fakeBackup, fakeEnv, ui.noSession]);
 
   // DEV scenarios: drive the flow once the Settings view's data is ready.
@@ -248,7 +267,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
 
   const boardCtx: BoardContext = {
     connected: ready,
-    espSupported: ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
+    espSupported: session?.transport.kind !== "ble" && ((status.info?.features ?? 0) & INFO_FEATURE_ESP_UPDATER) !== 0,
     board: boardKindFromFeatures(status.info?.features, status.info?.version),
     version: status.info?.version,
     espVersion: reportedEspVersion(status.info),
@@ -295,9 +314,21 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     });
   }, []);
 
+  const onConnectBle = React.useCallback(() => {
+    setChooserCancelled(false);
+    void managerRef.current?.releaseSession();
+    bleManagerRef.current?.requestDevice().catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === "NotFoundError") setChooserCancelled(true);
+    });
+  }, []);
+
   const webUsb = !ui.noUsb && (useFake || isWebUsbSupported());
+  const webBluetooth = !useFake && isWebBluetoothSupported();
+  // Update, art, backup and the ESP update stay on the cable (BLE design section 4).
+  const viaBle = session?.transport.kind === "ble";
   const screen = selectEnvScreen({
     webUsbSupported: webUsb,
+    webBluetoothSupported: webBluetooth,
     phase: status.phase,
     everConnected,
     chooserCancelled,
@@ -310,7 +341,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const controllerDown = text.extras?.controllerUnresponsive === true || fakeControllerDown;
   const rpForList = controllers.rp;
   const refreshManifest = React.useCallback(() => void rpForList.refreshLatest(), [rpForList]);
-  const wizard = useUpdateWizardModel({ controllers, ctx: wizardCtx, controllerDown, webUsb, onConnect, openOnMount: ui.wizard && !loading, sessionReady: ready && !fake });
+  const wizard = useUpdateWizardModel({ controllers, ctx: wizardCtx, controllerDown, webUsb, usbOnly: viaBle, onConnect, openOnMount: ui.wizard && !loading, sessionReady: ready && !fake });
 
   const wizardVisible = wizard.visible && !loading;
   const connected = screen.kind === "home";
@@ -376,7 +407,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
             <ControllerCard controller={controllers.esp} supported />
           </div>
         ) : null}
-        <Gate screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={() => wizard.open("connect")} version={version} />
+        <Gate screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={() => wizard.open("connect")} version={version} onConnectBle={webBluetooth ? onConnectBle : undefined} bleIssue={bleIssue} usbSupported={webUsb} />
       </>
     );
   } else if (route.flow !== null) {

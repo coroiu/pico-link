@@ -34,7 +34,16 @@ export const PL_CFG_REQ_GET_BACKUP = 0x09;
 /** Unregisters a callback previously passed to `Transport.onDisconnect`. */
 export type Unsubscribe = () => void;
 
+/** Which link a transport rides. BLE carries control and status only: update, art, backup and the ESP update stay USB (design 2026-12-15-ble-control.md section 4). */
+export type TransportKind = "usb" | "ble";
+
 export interface Transport {
+  readonly kind: TransportKind;
+  /**
+   * Smallest sensible start-to-start poll interval for this link, in ms. Absent means the session default.
+   * A BLE link on a long connection interval cannot answer faster than about two intervals per request.
+   */
+  readonly minPollIntervalMs?: number;
   open(): Promise<void>;
   controlIn(bRequest: number, wValue: number, length: number): Promise<DataView>;
   controlOut(bRequest: number, wValue: number, bytes: Uint8Array): Promise<void>;

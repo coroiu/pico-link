@@ -11,7 +11,7 @@ import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioS
 import { FakeRadio, RADIO_OP_MASK } from "./fakeRadio";
 import type { FakeRadioScript } from "./fakeRadio";
 import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_RADIO, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
-import type { Transport, Unsubscribe } from "./types";
+import type { Transport, TransportKind, Unsubscribe } from "./types";
 
 const DEFAULT_INFO: DeviceInfoInput = {
   infoVer: 1,
@@ -37,6 +37,10 @@ const LIBRARY_OP_MASK =
   (1 << HOST_OP_SAVE_EFFECT) | (1 << HOST_OP_DELETE_EFFECT) | (1 << HOST_OP_ASSIGN) | (1 << HOST_OP_PREVIEW) | (1 << HOST_OP_PREVIEW_END) | (1 << HOST_OP_PARSE_APO) | (1 << HOST_OP_SET_BRIGHTNESS) | (1 << HOST_OP_SET_VOICE_MODE) | (1 << HOST_OP_SET_DEVICE_CODEC) | (1 << HOST_OP_SET_CUSHION_POLICY) | (1 << HOST_OP_SET_ABR_FLOOR);
 
 export interface FakeTransportOptions {
+  /** The link this fake pretends to be (default "usb"). A "ble" fake exercises the USB-only gating. */
+  kind?: TransportKind;
+  /** Passed through as `Transport.minPollIntervalMs`. */
+  minPollIntervalMs?: number;
   /** Called each time GET_TELEMETRY page 0 is polled; return the live snapshot. */
   snapshot?: () => HomeSnapshot;
   /** Called for each `SET_VOICE_MODE` op (needs `enableLibrary`, like every op). */
@@ -110,6 +114,8 @@ interface HostPreview {
  * one) and an in-memory preset library.
  */
 export class FakeTransport implements Transport {
+  readonly kind: TransportKind;
+  readonly minPollIntervalMs?: number;
   private disconnectCbs: Array<() => void> = [];
   private opened = false;
 
@@ -126,6 +132,8 @@ export class FakeTransport implements Transport {
 
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
+    this.kind = options.kind ?? "usb";
+    this.minPollIntervalMs = options.minPollIntervalMs;
     this.usbClass = options.usbClass ?? null;
     this.esp = options.esp;
     this.library = { cushionPolicy: 1, abrFloor: 1, ...(options.library ?? { ...emptyLibrarySnapshot(1), presetsReady: true }) };

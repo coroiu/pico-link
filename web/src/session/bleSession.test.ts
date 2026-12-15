@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { selectEnvScreen } from "../app/envState";
+import { wizardView } from "../app/wizard/wizardView";
+import type { WizardInput, WizardIntent } from "../app/wizard/wizardView";
+import { FakeTransport } from "../transport/fake";
+import { FakeGatt, helloBytes } from "../transport/fakeGatt";
+import { PL_BLE_FILTERS } from "../transport/ble";
+import { backupAvailable } from "./backup";
+import { BleSessionManager } from "./bleSession";
+import type { KeyValueStorage } from "./bleSession";
+import { Session } from "./session";
+import type { Session as SessionT } from "./session";
+import { emptyHomeSnapshot } from "../proto/telemetry";
+
+function memoryStorage(): KeyValueStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+}
+
+/** A fake dongle: the BLE tunnel in front of the scripted USB-side device model, so the real request bytes round-trip. */
+function dongle(helloOpts: Parameters<typeof helloBytes>[0] = { maxFrag: 244, intervalUnits: 36 }) {
+  const inner = new FakeTransport({ snapshot: () => emptyHomeSnapshot(), enableLibrary: true });
+  void inner.open();
+  return new FakeGatt({
+    hello: helloBytes(helloOpts),
+    reply: async (req) => {
+      if (req.dir === 1) {
+        const v = await inner.controlIn(req.bRequest, req.wValue, req.length);
+        return { payload: new Uint8Array(v.buffer, v.byteOffset, v.byteLength) };
+      }
+      await inner.controlOut(req.bRequest, req.wValue, req.payload);
+      return {};
+    },
+  });
+}
+
+function stubBluetooth(api: object): void {
+  Object.defineProperty(navigator, "bluetooth", { value: api, configurable: true });
+}
+
+beforeEach(() => stubBluetooth({}));
+afterEach(() => {
+  Reflect.deleteProperty(navigator, "bluetooth");
+});
+
+describe("Session over BleTransport", () => {
+  it("reaches ready: GET_INFO and telemetry cross the tunnel and decode", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    const sessions: SessionT[] = [];
+    stubBluetooth({ requestDevice: vi.fn(async () => gatt.device) });
+    const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5 });
+    await mgr.requestDevice();
+    const session = sessions[0];
+    expect(session.statusStore.getSnapshot().phase).toBe("ready");
+    expect(session.statusStore.getSnapshot().info).not.toBeNull();
+    expect(session.transport.kind).toBe("ble");
+    await vi.waitFor(() => expect(session.snapshotRef.current).not.toBeNull());
+    expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["fake-dongle"]);
+    expect(mgr.issue.getSnapshot()).toBeNull();
+    await mgr.releaseSession();
+    expect(gatt.connected).toBe(false);
+  });
+
+  it("the chooser filters on the Pico Link service", async () => {
+    const gatt = dongle();
+    const requestDevice = vi.fn(async () => gatt.device);
+    stubBluetooth({ requestDevice });
+    const mgr = new BleSessionManager({ onSession: () => {}, storage: memoryStorage(), pollIntervalMs: 5 });
+    await mgr.requestDevice();
+    expect(requestDevice).toHaveBeenCalledWith({ filters: PL_BLE_FILTERS });
+    await mgr.releaseSession();
+  });
+
+  it("records why it could not connect when the dongle is not accepting phones", async () => {
+    const gatt = dongle({ maxFrag: 244, state: 0 });
+    stubBluetooth({ requestDevice: async () => gatt.device });
+    const sessions: SessionT[] = [];
+    const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage: memoryStorage(), pollIntervalMs: 5 });
+    await mgr.requestDevice();
+    expect(mgr.issue.getSnapshot()).toEqual({ kind: "needsAllow", reason: "closed" });
+    expect(sessions[0].statusStore.getSnapshot().phase).toBe("lost");
+  });
+
+  it("start() reopens a remembered dongle with no chooser, and ignores one never bonded", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    stubBluetooth({ getDevices: async () => [gatt.device] });
+    const none: SessionT[] = [];
+    await new BleSessionManager({ onSession: (s) => none.push(s), storage, pollIntervalMs: 5 }).start();
+    expect(none).toHaveLength(0);
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+    const some: SessionT[] = [];
+    const mgr = new BleSessionManager({ onSession: (s) => some.push(s), storage, pollIntervalMs: 5 });
+    await mgr.start();
+    expect(some[0].statusStore.getSnapshot().phase).toBe("ready");
+    await mgr.releaseSession();
+  });
+
+  it("paces polls from the connection interval: no faster than one per interval", async () => {
+    const gatt = dongle({ maxFrag: 244, intervalUnits: 160 }); // 200 ms
+    const t = new (await import("../transport/ble")).BleTransport({ device: gatt.device, sleep: () => Promise.resolve() });
+    const session = new Session(t, { pollIntervalMs: 1, backoffIntervalMs: 1 });
+    await session.start();
+    const polls = () => gatt.requests.filter((r) => r.bRequest === 0x03).length;
+    await new Promise((r) => setTimeout(r, 700));
+    await session.stop();
+    // At 200 ms a request interval, 700 ms holds at most 4 polls; an unpaced loop would make hundreds.
+    expect(polls()).toBeGreaterThan(0);
+    expect(polls()).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("USB-only gating", () => {
+  it("backup is unavailable over BLE even when the mask says it is there", async () => {
+    const ble = new Session(new FakeTransport({ kind: "ble", enableLibrary: true }), { pollIntervalMs: 5, visibilityDocument: undefined });
+    await ble.start();
+    expect(backupAvailable(ble)).toBe(false);
+    await ble.stop();
+  });
+
+  it("the update wizard shows the connect-with-USB message over BLE and stays hidden until opened", () => {
+    const intent: WizardIntent = { open: true, from: "settings", file: false, recoveryRun: false, staleResume: false };
+    const base = {
+      pkg: { kind: "idle" }, rp: { kind: "idle" }, esp: { kind: "idle" }, manifest: null, release: "ready",
+      ctx: { connected: true, espSupported: false, board: "other", version: "0.9.2" }, controllerDown: false, webUsb: true, usbOnly: true, intent, waitedMs: 0,
+    } as unknown as WizardInput;
+    expect(wizardView(base).screen.kind).toBe("usbOnly");
+    expect(wizardView({ ...base, intent: { ...intent, open: false } }).screen.kind).toBe("hidden");
+    expect(wizardView({ ...base, usbOnly: false }).screen.kind).not.toBe("usbOnly");
+  });
+
+  it("a Bluetooth-only browser gets the connect screen, not the no-browser screen", () => {
+    const i = { webUsbSupported: false, webBluetoothSupported: true, phase: "idle", everConnected: false, chooserCancelled: false } as const;
+    expect(selectEnvScreen(i).kind).toBe("connect");
+    expect(selectEnvScreen({ ...i, webBluetoothSupported: false }).kind).toBe("nochromium");
+  });
+});
