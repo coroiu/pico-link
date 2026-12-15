@@ -175,6 +175,12 @@ impl Layout {
         Self { lines, height: y }
     }
 
+    /// Number of wrapped lines (headings included).
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
     /// Total height of the wrapped page.
     #[must_use]
     pub fn height(&self) -> u32 {

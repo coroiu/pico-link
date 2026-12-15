@@ -347,6 +347,22 @@ mod tests {
 
     use super::*;
 
+    /// Each USB mode's footer note wraps to at most `FOOTER_LINES` lines with no
+    /// ellipsis, at both panel widths. `wrap` would silently ellipsise a fifth
+    /// line, so this counts lines with an unbounded wrap.
+    #[test]
+    fn usb_footer_notes_fit_the_footer_lines_at_both_widths() {
+        let body = face(Role::Body);
+        for class in 0..=u8::MAX {
+            let Some(note) = crate::app::screens::help::usb_mode_note(class) else { continue };
+            for content in [206_u32, 286] {
+                let lines = body.wrap(note, text_measure(content), 64);
+                assert!(lines.len() <= FOOTER_LINES, "mode {class} note is {} lines at {content} px (max {FOOTER_LINES}): {lines:?}", lines.len());
+                assert!(lines.iter().all(|l| !l.ends_with('\u{2026}')), "mode {class} note ellipsised at {content} px");
+            }
+        }
+    }
+
     // --- build_picker_view_screen (the general picker) ---
 
     fn quality_like_test_id() -> ScreenId {
