@@ -47,11 +47,16 @@
 #ifndef PICO_LINK_USB_DESCRIPTORS_H
 #define PICO_LINK_USB_DESCRIPTORS_H
 
+#include "uac1_status_logic.h"
+
 // 1 = enumerate the USB microphone (second UAC2 function). Set per board by
 // CMakeLists.txt.
 #ifndef PL_USB_MIC
 #define PL_USB_MIC 0
 #endif
+
+// The AC status interrupt IN endpoint, both classes.
+#define PL_EPNUM_AUDIO_INT 0x85
 
 // Unit numbers are arbitrarily selected, matching the upstream example.
 #define UAC2_ENTITY_CLOCK           0x04
@@ -190,18 +195,21 @@ enum {
 // TUD_AUDIO10_* macros of TinyUSB 0.20.0 (src/device/usbd.h, Copyright
 // Ha Thach) -- derived, not copied. Entity IDs are the UAC2 build's (no clock
 // entity in UAC1). Same adaptive ISO OUT, no feedback endpoint. Master-only
-// mute/volume (volume.c uses channel 0 only). No AC interrupt endpoint.
+// mute/volume (volume.c uses channel 0 only). AC status interrupt endpoint:
+// bead pico-link-53wk.9 (macOS/Windows may ignore it; to be measured).
 //
 // The IAD is our own because TUD_AUDIO_DESC_IAD hardcodes bFunctionProtocol
 // 0x20 and Windows picks the class driver from it.
 #define PL_UAC1_SPEAKER_AC_TOTAL_LEN (9 + 12 + 13 + 9) // header, IT, FU, OT
-#define PL_UAC1_SPEAKER_DESC_LEN (8 + 9 + PL_UAC1_SPEAKER_AC_TOTAL_LEN + 9 + 9 + 7 + 11 + 9 + 7)
+// + 9: the optional AC status interrupt endpoint (bead pico-link-53wk.9),
+// which sits after the AC units and outside the header's wTotalLength.
+#define PL_UAC1_SPEAKER_DESC_LEN (8 + 9 + PL_UAC1_SPEAKER_AC_TOTAL_LEN + 9 + 9 + 9 + 7 + 11 + 9 + 7)
 
-#define PL_UAC1_SPEAKER_DESCRIPTOR(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize) \
+#define PL_UAC1_SPEAKER_DESCRIPTOR(_itfnum, _stridx, _nBytesPerSample, _nBitsUsedPerSample, _epout, _epoutsize, _epint) \
     /* IAD: class 1, subclass 1, protocol 0 */\
     8, TUSB_DESC_INTERFACE_ASSOCIATION, _itfnum, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, 0x00,\
-    /* Standard AC interface, no endpoints */\
-    9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, _stridx,\
+    /* Standard AC interface, one endpoint (the status interrupt) */\
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 1, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, _stridx,\
     /* AC header: bcdADC 1.00, wTotalLength, one streaming interface */\
     9, TUSB_DESC_CS_INTERFACE, 0x01, U16_TO_U8S_LE(0x0100), U16_TO_U8S_LE(PL_UAC1_SPEAKER_AC_TOTAL_LEN), 1, (uint8_t)((_itfnum) + 1),\
     /* Input terminal: USB streaming, L+R */\
@@ -210,6 +218,8 @@ enum {
     13, TUSB_DESC_CS_INTERFACE, 0x06, UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL, 2, U16_TO_U8S_LE(0x0003), U16_TO_U8S_LE(0x0000), U16_TO_U8S_LE(0x0000), 0,\
     /* Output terminal: desktop speaker, fed by the feature unit */\
     9, TUSB_DESC_CS_INTERFACE, 0x03, UAC2_ENTITY_OUTPUT_TERMINAL, U16_TO_U8S_LE(0x0304), 0, UAC2_ENTITY_FEATURE_UNIT, 0,\
+    /* Status interrupt IN (UAC1 4.4.2): 2-byte status word, 1 ms, bRefresh 0, bSynchAddress 0 */\
+    9, TUSB_DESC_ENDPOINT, _epint, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(PL_UAC1_STATUS_LEN), 1, 0, 0,\
     /* AS alt 0: zero bandwidth */\
     9, TUSB_DESC_INTERFACE, (uint8_t)((_itfnum) + 1), 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, 0x00, 0x00,\
     /* AS alt 1: streaming */\

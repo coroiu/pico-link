@@ -282,16 +282,32 @@ No PlayStation has been tested.
   mature path there.
 
 **Losses**
-1. **Direction-B volume sync.** [V] VT4a proved macOS acts on the UAC2 AC
-   status interrupt: the host slider follows headphone and knob volume
-   changes. UAC1 has no such endpoint, and macOS/Windows ignore UAC1 status
-   interrupts (tn0q design). Under UAC1, changing volume on the headphones or
-   the custom board's knob leaves the host slider stale. Audio level is still
-   right; the host UI is wrong. This is the **only real functional
-   regression**. Remedy if Andreas wants parity: volume-sync M2 (HID consumer
-   volume up/down taps over the existing media-keys HID). That design was
-   shelved when M1 worked. It is class-independent and would also cover
-   consoles. Follow-up bead, not a blocker unless Andreas says so.
+1. **Direction-B volume sync (bead `53wk.9`).** [V] VT4a proved macOS acts on
+   the UAC2 AC status interrupt: the host slider follows headphone and knob
+   volume changes. macOS and Windows reportedly ignore UAC1 status interrupts
+   (tn0q design) [U]; Linux (`snd-usb-audio`) handles them. **Andreas
+   decided 2026-12-15: no HID media-key fallback; the status interrupt only.**
+   Implemented in `53wk.9`: the UAC1 AC interface declares `bNumEndpoints 1`
+   and a 9-byte standard interrupt IN endpoint 0x85 (same address as UAC2's,
+   so no endpoint-map change; `wMaxPacketSize` 2, `bInterval` 1) after the AC
+   units, outside the header's `wTotalLength`. The word is the 2-byte status
+   of UAC1 spec 3.7.2.2: `bStatusType` 0x00 (originator = AC interface, no
+   pending/memory flags), `bOriginator` = the feature unit ID (2); bytes in
+   `uac1_status_logic.h`, host-tested. Sent from the same place as the UAC2
+   message (`pl_usb_audio_send_fu_status_interrupt`, called from main's
+   `pl_volume_take_fu_report` path, covering headphone and knob changes).
+   **Why no SDK patch:** TinyUSB's `tud_audio_int_n_write` only knows the
+   6-byte UAC2 message and always transfers the whole 6-byte buffer, but
+   `audiod_open` already opens any IN interrupt endpoint in the AC span for
+   either class (patch 11 admits UAC1 protocol 0) and routes its completion to
+   `tud_audio_int_done_cb`. A direct `usbd_edpt_claim` + `usbd_edpt_xfer` of
+   our own 2-byte buffer is therefore smaller and safer than patching the
+   vendored class driver. The UAC2 descriptor bytes and send path are
+   unchanged (golden check passes). **Unproven on any host:** whether macOS,
+   Windows 11 and Linux move the slider on the UAC1 word. G5 below is now
+   "volume sync is measured to work on UAC1 on the hosts we care about",
+   not "Andreas accepts the loss". Remedy if a host ignores it is a fresh
+   decision (the HID path was ruled out), not a silent fallback.
 2. **Mic and HD voice.** Gone in UAC1 **only if a74u is not merged**. With
    a74u (D9): same 16 kHz mono, proven on macOS for enumeration, silence,
    tone and 5 min duplex [V]. Headset-voice stage 3 (mSBC/CVSD end to end) is
@@ -325,8 +341,9 @@ these gates pass. Until then, ship the switch with UAC2 as the default:
   PC with no stale driver.
 - **G4** PS5 (and PS4 if available): playback, console volume, mic in party
   chat.
-- **G5** Andreas accepts the direction-B loss for UAC1 users, or M2 is built
-  first.
+- **G5** UAC1 volume sync proven (`53wk.9`): the host slider follows device
+  volume on macOS, Windows 11 and Linux, or Andreas explicitly accepts the
+  hosts where it does not (no HID fallback).
 
 Flipping the default is then a one-value change (`PL_USB_UAC_DEFAULT`).
 Existing installs stay pinned to UAC2 (sec 5) whatever the default is.

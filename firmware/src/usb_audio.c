@@ -15,6 +15,7 @@
 #include "tusb.h"
 
 #include "pcm_ring.h"
+#include "uac1_status_logic.h"
 #include "uac_req_logic.h"
 #include "usb_class.h"
 #include "usb_audio.h"
@@ -537,11 +538,33 @@ void tud_audio_int_done_cb(uint8_t rhport) {
 }
 
 bool pl_usb_audio_send_fu_status_interrupt(void) {
-    // UAC1 has no status interrupt endpoint. Must report success -- on false,
-    // main.c retries the report every frame while the host is ready. The level
-    // itself is already stored (pl_usb_audio_fu_set_volume), so the host's next
-    // GET_CUR is right.
+    // UAC1 (bead pico-link-53wk.9): the 2-byte status word of spec 3.7.2.2
+    // naming the feature unit. TinyUSB's tud_audio_int_n_write() only knows
+    // the 6-byte UAC2 message (and always transfers the whole 6-byte buffer),
+    // so the word goes out through usbd_edpt_xfer() on the endpoint the
+    // driver already opened from the AC descriptor (audiod_open scans for
+    // any IN interrupt endpoint, either class). Its completion still runs
+    // audiod_xfer_cb -> tud_audio_int_done_cb below. Same locking rule as
+    // the UAC2 branch: the caller holds pl_usb_mutex.
     if (pl_usb_is_uac1()) {
+        // mounted == audiod_open ran, i.e. the endpoint exists in the DCD;
+        // an xfer on an unopened endpoint is not safe.
+        if (!tud_audio_n_mounted(0)) {
+            return false;
+        }
+        static uint8_t s_uac1_status[PL_UAC1_STATUS_LEN] TU_ATTR_ALIGNED(4);
+        uint8_t const ep = PL_EPNUM_AUDIO_INT;
+        // Fails while a previous word is still in flight (a spinning knob):
+        // the caller retries next frame, so the host gets the final level.
+        if (!usbd_edpt_claim(0, ep)) {
+            return false;
+        }
+        pl_uac1_status_word_entity(UAC2_ENTITY_FEATURE_UNIT, s_uac1_status);
+        if (!usbd_edpt_xfer(0, ep, s_uac1_status, sizeof(s_uac1_status))) {
+            usbd_edpt_release(0, ep);
+            return false;
+        }
+        s_int_sent++;
         return true;
     }
     // NO pl_usb_lock_try() here -- this is called ONLY from
