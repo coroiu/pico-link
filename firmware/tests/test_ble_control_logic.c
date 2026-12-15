@@ -305,6 +305,10 @@ static void test_window_and_policy(void) {
     assert(pl_ble_pair_decide(false, 4) == PL_BLE_PAIR_DECLINE_CLOSED);
     for (uint8_t n = 0; n < PL_BLE_PHONE_MAX; n++) assert(pl_ble_pair_decide(true, n) == PL_BLE_PAIR_ACCEPT);
     assert(pl_ble_pair_decide(true, PL_BLE_PHONE_MAX) == PL_BLE_PAIR_DECLINE_FULL);
+    assert(pl_ble_pair_decide_link(true, true, 0) == PL_BLE_PAIR_ACCEPT);
+    assert(pl_ble_pair_decide_link(false, true, 0) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
+    assert(pl_ble_pair_decide_link(false, false, 4) == PL_BLE_PAIR_DECLINE_OTHER_LINK);
+    assert(pl_ble_mtu_applies(true) && !pl_ble_mtu_applies(false));
     assert(pl_ble_can_open_window(3) && !pl_ble_can_open_window(4));
 }
 

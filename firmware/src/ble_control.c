@@ -520,6 +520,9 @@ static void hci_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t siz
         s_phones_dirty = true; // the connected flag follows the bond lookup
         break;
     case ATT_EVENT_MTU_EXCHANGE_COMPLETE:
+        if (!pl_ble_mtu_applies(att_event_mtu_exchange_complete_get_handle(packet) == s_con)) {
+            break; // a refused second link must not overwrite the live link's MTU
+        }
         s_mtu = att_event_mtu_exchange_complete_get_MTU(packet);
         pl_log("ble: ATT MTU %u\r\n", s_mtu);
         break;
@@ -558,7 +561,7 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
     case SM_EVENT_JUST_WORKS_REQUEST: {
         hci_con_handle_t h = sm_event_just_works_request_get_handle(packet);
         int bonded = le_device_db_count();
-        pl_ble_pair_decision_t d = pl_ble_pair_decide(window_open(), (uint8_t)bonded);
+        pl_ble_pair_decision_t d = pl_ble_pair_decide_link(h == s_con, window_open(), (uint8_t)bonded);
         if (PL_BLE_DEV_OPEN || d == PL_BLE_PAIR_ACCEPT) {
             s_bonded_at_pair_start = bonded;
             sm_just_works_confirm(h);
@@ -566,7 +569,9 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
         } else {
             sm_bonding_decline(h);
             gap_disconnect(h); // a declined pairing ends the link at once
-            pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_PAIR_DECLINE_FULL ? "all phone slots taken" : "window closed");
+            pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_PAIR_DECLINE_FULL         ? "all phone slots taken"
+                       : d == PL_BLE_PAIR_DECLINE_OTHER_LINK ? "not the live link"
+                                                             : "window closed");
         }
         break;
     }
@@ -579,10 +584,11 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
             s_unauth_since_us = now_us();
         }
         if (status == ERROR_CODE_SUCCESS) {
-            // The window admits one new phone: close it once a bond was stored.
-            if (le_device_db_count() > s_bonded_at_pair_start && s_window.open) {
+            // The window admits one pairing: close it on any completed pairing, also a
+            // re-pair of an already-bonded identity (the db count does not grow then).
+            if (h == s_con && s_window.open) {
                 pl_ble_window_close(&s_window);
-                pl_log("ble: allow window closed (phone bonded)\r\n");
+                pl_log("ble: allow window closed (pairing complete)\r\n");
             }
         } else if (h == s_con) {
             gap_disconnect(h);

@@ -1071,6 +1071,9 @@ int main(void) {
             struct PlEvent event = {
                 .version = PL_EVENT_ABI_VERSION,
                 .tag = PL_EVENT_TAG_BUTTON_MAP_LOADED,
+                // Deliberately differs from core's ButtonMap::default() ([1,3,4], double =
+                // VoiceToggle): this branch is BLE-ON on a board WITHOUT voice, where 3 is
+                // meaningless, so double falls back to 8 (core default stays for voice boards).
                 .payload = {.button_map = {.single = 1, .double_press = 8, .hold = 4}},
             };
             pl_ui_push_event(ui, event);

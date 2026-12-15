@@ -499,6 +499,7 @@ typedef enum {
     PL_BLE_PAIR_ACCEPT = 0,
     PL_BLE_PAIR_DECLINE_CLOSED, // no window open
     PL_BLE_PAIR_DECLINE_FULL,   // window open but every slot taken
+    PL_BLE_PAIR_DECLINE_OTHER_LINK, // request is for a refused second link, not the live one
 } pl_ble_pair_decision_t;
 
 // The Just Works request: bond only inside the window and only into a free slot.
@@ -507,6 +508,17 @@ static inline pl_ble_pair_decision_t pl_ble_pair_decide(bool window_open, uint8_
         return PL_BLE_PAIR_DECLINE_CLOSED;
     }
     return bonded_count < PL_BLE_PHONE_MAX ? PL_BLE_PAIR_ACCEPT : PL_BLE_PAIR_DECLINE_FULL;
+}
+
+// Same, but only the live link (s_con) may ever pair: a refused second link that is
+// still up for a moment must not be confirmed while the window is open.
+static inline pl_ble_pair_decision_t pl_ble_pair_decide_link(bool is_live_link, bool window_open, uint8_t bonded_count) {
+    return is_live_link ? pl_ble_pair_decide(window_open, bonded_count) : PL_BLE_PAIR_DECLINE_OTHER_LINK;
+}
+
+// An MTU exchange result applies only to the live link.
+static inline bool pl_ble_mtu_applies(bool is_live_link) {
+    return is_live_link;
 }
 
 typedef enum {
