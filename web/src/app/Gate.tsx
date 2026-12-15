@@ -3,6 +3,7 @@
 import type * as React from "react";
 import { Icon } from "../components/Icon";
 import type { EnvScreen } from "./envState";
+import type { BleIssue } from "../session/bleSession";
 import "./shell.css";
 
 interface GateProps {
@@ -12,9 +13,31 @@ interface GateProps {
   onInstall: () => void;
   /** The firmware version the board reported, if it got that far. */
   version?: string;
+  /** Present when the browser has Web Bluetooth: offers the phone path. */
+  onConnectBle?: () => void;
+  /** Why the last Bluetooth attempt did not work. */
+  bleIssue?: BleIssue | null;
+  /** The browser has WebUSB. False on a phone browser, where Bluetooth is the only way in. */
+  usbSupported?: boolean;
 }
 
-export function Gate({ screen, onConnect, onInstall, version }: GateProps) {
+/** What to tell the user when a Bluetooth connect attempt did not reach the dongle. */
+export function bleIssueNote(issue: BleIssue): string {
+  switch (issue.kind) {
+    case "needsAllow":
+      return issue.reason === "full"
+        ? "This dongle already has all its phone places in use. Remove a phone over USB or from a phone that is already paired."
+        : "This dongle is not letting new phones in. Press the button twice on the dongle, then try again.";
+    case "security":
+      return "Pairing with the dongle did not finish. Try again and accept the pairing request on your phone.";
+    case "incompatible":
+      return "This page and the dongle's Bluetooth control do not match. Update the dongle over USB.";
+    case "failed":
+      return "Could not reach the dongle over Bluetooth. Is it powered and in range?";
+  }
+}
+
+export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleIssue, usbSupported = true }: GateProps) {
   let title: string;
   let body: React.ReactNode;
   let action: React.ReactNode = null;
@@ -28,6 +51,9 @@ export function Gate({ screen, onConnect, onInstall, version }: GateProps) {
           Pico Link is set up over <b>WebUSB</b>. Chrome, Edge and other Chromium browsers on a computer have it. Safari and Firefox do not.
         </p>
         <p className="pl-lead mt-3">Open this page in one of those. Your dongle keeps playing meanwhile, and it remembers everything you set here.</p>
+        <p className="pl-lead mt-3" data-testid="nochromium-phone">
+          On a phone, use Chrome on Android, which can also control the dongle over Bluetooth. On an iPhone or iPad, Bluefy does; that is not tested.
+        </p>
       </>
     );
     extra = (
@@ -72,21 +98,41 @@ export function Gate({ screen, onConnect, onInstall, version }: GateProps) {
     title = "Connect your Pico Link";
     body = (
       <>
-        <p className="pl-lead">
-          Plug the dongle into this computer, press Connect, and pick <b>Pico Link</b> in the list your browser shows.
-        </p>
+        {usbSupported ? (
+          <p className="pl-lead">
+            Plug the dongle into this computer, press Connect, and pick <b>Pico Link</b> in the list your browser shows.
+          </p>
+        ) : (
+          <p className="pl-lead" data-testid="connect-ble-lead">
+            Press Connect over Bluetooth and pick <b>Pico Link</b> in the list. The first time, your phone asks to pair. If the dongle is not in the list, press its button twice first.
+          </p>
+        )}
         {screen.note ? (
           <p className="field-note mt-3.5" data-testid="connect-note">
             {screen.note}
           </p>
         ) : null}
+        {bleIssue ? (
+          <p className="field-note mt-3.5" role="alert" data-testid="ble-issue">
+            {bleIssueNote(bleIssue)}
+          </p>
+        ) : null}
       </>
     );
     action = (
-      <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} data-testid="connect-button">
-        <Icon name="usb" />
-        Connect
-      </button>
+      <>
+        {usbSupported ? (
+          <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} data-testid="connect-button">
+            <Icon name="usb" />
+            Connect
+          </button>
+        ) : null}
+        {onConnectBle ? (
+          <button type="button" className={usbSupported ? "field-btn field-btn--secondary pl-btn-big ml-3" : "field-btn field-btn--primary pl-btn-big"} onClick={onConnectBle} data-testid="connect-ble-button">
+            Connect over Bluetooth
+          </button>
+        ) : null}
+      </>
     );
     extra = (
       <>

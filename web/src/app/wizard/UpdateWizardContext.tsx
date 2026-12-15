@@ -30,6 +30,8 @@ interface Opts {
   ctx: BoardContext;
   controllerDown: boolean;
   webUsb: boolean;
+  /** The session is Bluetooth: the wizard shows the connect-with-USB message instead of updating. */
+  usbOnly?: boolean;
   /** Opens the WebUSB chooser for a normal session (CompanionApp's onConnect). Read through a ref: no remount when it changes. */
   onConnect: () => void;
   /** Dev (`?wizard=1`): open the wizard once on mount instead of waiting for an entry point. */
@@ -38,11 +40,11 @@ interface Opts {
   sessionReady: boolean;
 }
 
-export function useUpdateWizardModel({ controllers, ctx, controllerDown, webUsb, onConnect, openOnMount, sessionReady }: Opts): UpdateWizardValue {
+export function useUpdateWizardModel({ controllers, ctx, controllerDown, webUsb, usbOnly = false, onConnect, openOnMount, sessionReady }: Opts): UpdateWizardValue {
   const connectRef = React.useRef(onConnect);
   connectRef.current = onConnect;
-  const envRef = React.useRef({ ctx, controllerDown, webUsb });
-  envRef.current = { ctx, controllerDown, webUsb };
+  const envRef = React.useRef({ ctx, controllerDown, webUsb, usbOnly });
+  envRef.current = { ctx, controllerDown, webUsb, usbOnly };
   const model = React.useMemo(
     () => new WizardModel({ controllers, env: envRef.current, clock: () => performance.now(), onConnect: () => connectRef.current() }),
     [controllers],
@@ -52,7 +54,7 @@ export function useUpdateWizardModel({ controllers, ctx, controllerDown, webUsb,
     model.attach();
     return () => model.dispose();
   }, [model]);
-  const view = useWizardView(model, { ctx, controllerDown, webUsb });
+  const view = useWizardView(model, { ctx, controllerDown, webUsb, usbOnly });
 
   React.useEffect(() => {
     if (openOnMount) model.open("settings");

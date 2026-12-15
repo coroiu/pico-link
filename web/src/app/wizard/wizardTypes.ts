@@ -27,6 +27,8 @@ export interface WizardInput {
   ctx: BoardContext;
   controllerDown: boolean;
   webUsb: boolean;
+  /** The session rides Bluetooth: update, art, backup and the ESP update need the cable. */
+  usbOnly?: boolean;
   intent: WizardIntent;
   /** ms spent in the current waitKey(input); 0 when waitKey is null. */
   waitedMs: number;
@@ -52,7 +54,8 @@ export type WizardScreen =
   | { kind: "run"; title: string; gap: GapId | null }
   | { kind: "result"; result: ResultKind; title: string; lines: string[]; tone: "ok" | "warn" }
   | { kind: "fileReady"; name?: string; kb?: number; error?: string }  // a .uf2 was chosen (or refused), waiting for the start click
-  | { kind: "unsupported" };
+  | { kind: "unsupported" }
+  | { kind: "usbOnly" };
 
 export interface BoardLine { text: string; tone: "ink" | "accent" | "muted" | "warn" }
 

@@ -345,7 +345,8 @@ export class Session {
   }
 
   private currentPollIntervalMs(): number {
-    return nextPollIntervalMs(this.rtts, this.opts);
+    // A slow link (BLE) cannot answer faster than its own floor, which can change after connect.
+    return Math.max(nextPollIntervalMs(this.rtts, this.opts), this.transport.minPollIntervalMs ?? 0);
   }
 
   private sleep(ms: number): Promise<void> {

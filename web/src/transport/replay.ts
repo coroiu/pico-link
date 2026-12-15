@@ -28,6 +28,7 @@ function hexToBytes(hex: string): Uint8Array {
  * `controlOut` is a no-op (the capture only records inbound replies).
  */
 export class ReplayTransport implements Transport {
+  readonly kind = "usb" as const;
   private index = 0;
   private lastTMs = 0;
   private disconnectCbs: Array<() => void> = [];

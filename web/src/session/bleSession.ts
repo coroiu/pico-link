@@ -1,0 +1,157 @@
+// The Web Bluetooth counterpart of `webusbSession.ts`: opens a `Session` over a `BleTransport` for the phone path.
+// Reconnect after a reload uses `navigator.bluetooth.getDevices()` where the browser has it (VERIFY on Android Chrome,
+// design section 10); otherwise the user presses Connect again.
+import { Session } from "./session";
+import type { SessionOptions } from "./session";
+import { createStore } from "./store";
+import type { Store } from "./store";
+import { BleIncompatibleError, BleNeedsAllowError, BleSecurityError, BleTransport, isWebBluetoothSupported, PL_BLE_FILTERS } from "../transport/ble";
+
+/** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
+export type BleIssue =
+  /** No bond and the dongle is not letting new phones in: the user presses the button. */
+  | { kind: "needsAllow"; reason: "closed" | "full" }
+  /** The OS pairing did not complete. */
+  | { kind: "security" }
+  | { kind: "incompatible" }
+  | { kind: "failed" };
+
+const BONDED_KEY = "pl-ble-bonded";
+
+/** Minimal storage seam (`localStorage` in the page, a Map in tests). */
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function defaultStorage(): KeyValueStorage | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface BleSessionManagerOptions extends SessionOptions {
+  onSession: (session: Session) => void;
+  storage?: KeyValueStorage | null;
+}
+
+/**
+ * One page's Bluetooth session lifecycle. Opens are serialised through one chain (the same race the USB manager fixed:
+ * two openers must not both tear down and then both assign the current session).
+ */
+export class BleSessionManager {
+  /** The reason the last attempt failed, for the connect screen. */
+  readonly issue: Store<BleIssue | null> = createStore<BleIssue | null>(null);
+
+  private readonly options: BleSessionManagerOptions;
+  private readonly storage: KeyValueStorage | null;
+  private currentSession: Session | undefined;
+  private openChain: Promise<void> = Promise.resolve();
+
+  constructor(options: BleSessionManagerOptions) {
+    this.options = options;
+    this.storage = options.storage === undefined ? defaultStorage() : options.storage;
+  }
+
+  /** Reopens a previously permitted and bonded dongle with no chooser, where the browser supports it. Call once. */
+  async start(): Promise<void> {
+    if (!isWebBluetoothSupported() || typeof navigator.bluetooth?.getDevices !== "function") return;
+    let devices: BluetoothDevice[];
+    try {
+      devices = await navigator.bluetooth.getDevices();
+    } catch {
+      return;
+    }
+    const bonded = this.bondedIds();
+    const known = devices.find((d) => bonded.has(d.id));
+    if (known) await this.enqueueOpen(known).catch(() => undefined);
+  }
+
+  /** Shows the chooser and opens what the user picks. Call from a click handler with no `await` before it. */
+  async requestDevice(): Promise<void> {
+    if (!isWebBluetoothSupported()) return;
+    // The chooser must run inside the user gesture; only opening the result goes through the chain.
+    const device = await navigator.bluetooth!.requestDevice({ filters: PL_BLE_FILTERS });
+    await this.enqueueOpen(device);
+  }
+
+  /** Stops whatever session this manager holds (USB took over, or the page is unmounting). */
+  releaseSession(): Promise<void> {
+    const attempt = this.openChain.then(() => this.stopCurrentSession());
+    this.openChain = attempt.then(
+      () => undefined,
+      () => undefined,
+    );
+    return attempt;
+  }
+
+  stop(): void {
+    void this.releaseSession();
+  }
+
+  /** Test/debug hook. */
+  get session(): Session | undefined {
+    return this.currentSession;
+  }
+
+  private enqueueOpen(device: BluetoothDevice): Promise<void> {
+    const attempt = this.openChain.then(() => this.performOpen(device));
+    this.openChain = attempt.then(
+      () => undefined,
+      () => undefined,
+    );
+    return attempt;
+  }
+
+  private async performOpen(device: BluetoothDevice): Promise<void> {
+    await this.stopCurrentSession();
+    this.issue.set(null);
+    const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });
+    const session = new Session(transport, this.options);
+    this.currentSession = session;
+    this.options.onSession(session);
+    try {
+      await session.start();
+    } catch (err) {
+      this.issue.set(issueOf(err));
+      return;
+    }
+    if (session.statusStore.getSnapshot().phase === "ready") this.rememberBonded(device.id);
+  }
+
+  private async stopCurrentSession(): Promise<void> {
+    const previous = this.currentSession;
+    this.currentSession = undefined;
+    if (previous) await previous.stop();
+  }
+
+  private bondedIds(): Set<string> {
+    try {
+      const raw = this.storage?.getItem(BONDED_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private rememberBonded(id: string): void {
+    const ids = this.bondedIds();
+    if (ids.has(id)) return;
+    ids.add(id);
+    try {
+      this.storage?.setItem(BONDED_KEY, JSON.stringify([...ids]));
+    } catch {
+      // Storage unavailable: the next visit just shows the chooser.
+    }
+  }
+}
+
+function issueOf(err: unknown): BleIssue {
+  if (err instanceof BleNeedsAllowError) return { kind: "needsAllow", reason: err.reason };
+  if (err instanceof BleSecurityError) return { kind: "security" };
+  if (err instanceof BleIncompatibleError) return { kind: "incompatible" };
+  return { kind: "failed" };
+}

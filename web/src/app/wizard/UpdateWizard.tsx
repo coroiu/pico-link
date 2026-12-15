@@ -267,6 +267,13 @@ function ScreenHead({ view }: { view: WizardView }) {
           <p className="field-body">{C.BODY.unsupported}</p>
         </>
       );
+    case "usbOnly":
+      return (
+        <>
+          <h1 id="wizard-title" className="field-title">{C.TITLE.usbOnly}</h1>
+          <p className="field-body" data-testid="wizard-usb-only">{C.BODY.usbOnly}</p>
+        </>
+      );
     case "hidden":
       return null;
   }

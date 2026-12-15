@@ -167,7 +167,7 @@ function build(i: Pre, p: Parts): WizardView {
   const writing = p.writing ?? false;
   return {
     screen: p.screen,
-    boardLine: p.screen.kind === "unsupported" ? null : boardLineOf(i, p.flow ?? null, p.late ?? false),
+    boardLine: p.screen.kind === "unsupported" || p.screen.kind === "usbOnly" ? null : boardLineOf(i, p.flow ?? null, p.late ?? false),
     rows: p.rows,
     phase: p.phase ?? null,
     progress: p.progress ?? null,
@@ -415,6 +415,10 @@ function fileReadyView(i: Pre): WizardView {
   return build(i, { screen: { kind: "fileReady", ...(error ? { error } : {}) }, rows: [], actions: [choose("primary", error ? C.FILE.another : undefined), cancel] });
 }
 
+function usbOnlyView(i: Pre): WizardView {
+  return build(i, { screen: { kind: "usbOnly" }, rows: [], actions: [act("close", "primary")] });
+}
+
 function unsupportedView(i: Pre): WizardView {
   return build(i, { screen: { kind: "unsupported" }, rows: [], actions: [act("close", "primary")] });
 }
@@ -599,6 +603,7 @@ function fileView(i: WizardInput): WizardView {
 export function wizardView(input: WizardInput): WizardView {
   const i = input;
   const { pkg, esp, intent } = i;
+  if (i.usbOnly) return intent.open ? usbOnlyView(i) : HIDDEN(i);
   if (!i.webUsb) return intent.open ? unsupportedView(i) : HIDDEN(i);
 
   // E4 beats E5 and a plain plan: updater mode is on the bus and nothing else works.

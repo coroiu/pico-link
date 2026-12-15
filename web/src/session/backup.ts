@@ -100,6 +100,8 @@ function fail<T>(failure: BackupFailure): Result<T> {
 
 /** `true` when GET_INFO says this firmware has every backup op. */
 export function backupAvailable(session: Session): boolean {
+  // Backup carries pairing state and stays on the cable (BLE design section 4).
+  if (session.transport.kind !== "usb") return false;
   const v2 = session.statusStore.getSnapshot().info?.v2;
   return !!v2 && v2.opProto > 0 && BACKUP_OPS.every((op) => opMaskSupports(v2.opMask, op));
 }
