@@ -44,51 +44,45 @@ fn relative_time(now: Instant, at: Instant) -> String {
     }
 }
 
-/// The `why?` page's line 3: "one plain-language consequence sentence plus
-/// the raw number." `None` (a key whose value has never been wired --
-/// e.g. the USB supply ratio before `pl_usb_supply_q8()` lands) means no
-/// line 3 at all, never a guessed number.
-fn fault_consequence_text(key: FaultKey, value: Option<FaultValue>) -> Option<String> {
-    let value = value?;
-    // Kept short: on the narrow panel a lone line has 168px and steps down
-    // to a smaller face to fit before `FieldList` ellipsises it.
-    Some(match (key, value) {
-        (FaultKey::BufStarved, FaultValue::Millis(ms)) => format!("ring dry, min fill {ms}ms"),
-        (FaultKey::BufOverflow, FaultValue::Count(frames)) => format!("ring full, {frames} dropped"),
-        (FaultKey::UsbSupplyLow, FaultValue::Ratio(q8)) => {
-            // q8: 256 == 1.00x nominal -- rendered to 2 decimal places
-            // without a float format dependency, matching this codebase's
-            // "no_std + alloc" discipline (core::fmt integer
-            // formatting only).
-            let whole = u32::from(q8) / 256;
-            let frac = (u32::from(q8) % 256) * 100 / 256;
-            format!("supply {whole}.{frac:02}x nominal")
-        }
-        (FaultKey::AirCongested, FaultValue::Count(deferred)) => format!("air busy, x{deferred} deferred"),
-        (FaultKey::AirLinkLost, FaultValue::Count(occurrences)) => format!("link dropped x{occurrences}"),
-        (FaultKey::EncResync, FaultValue::Count(frames)) => format!("trim dropped x{frames}"),
-        // A key paired with a `FaultValue` variant it's never assigned --
-        // e.g. a firmware bug sending the wrong `value_kind` tag. Never
-        // fabricate a sentence for an undefined combination; the
-        // count/name/times on lines 1-2 still show, just no line 3.
-        _ => return None,
-    })
-}
-
-/// The HD voice keys carry no number, only an explanation, broken by hand
-/// to fit a `FieldList` row.
-fn voice_fault_explanation(key: FaultKey) -> &'static [&'static str] {
-    match key {
-        FaultKey::MicStartFailed => &[
-            "The headphones refused",
-            "the microphone link.",
-            "Some only allow it during",
-            "a call from a phone.",
-            "Music is unaffected.",
-        ],
-        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is back.", "B tries again."],
-        _ => &[],
+/// The `why?` page's detail lines under a fault's name: what happened in
+/// plain words (the same wording as the web companion's
+/// `faultCopy.ts`), then the number the firmware sent when there is one.
+/// Each line is hand-broken to fit a `FieldList` row on the 240 px panel
+/// (about 25 characters). A missing or mismatched value drops only the
+/// number line, never the explanation.
+fn fault_detail_lines(key: FaultKey, value: Option<FaultValue>) -> Vec<String> {
+    let text: &[&str] = match key {
+        FaultKey::BufStarved => &["Sound arrived late.", "You may have heard a skip."],
+        FaultKey::BufOverflow => &["Sound arrived faster than", "it could be sent.", "Some was dropped."],
+        FaultKey::UsbSupplyLow => &["Sound is arriving from the", "computer too slowly."],
+        FaultKey::AirCongested => &["Other 2.4 GHz traffic is", "slowing the link."],
+        FaultKey::AirLinkLost => &["The link to the headphones", "was lost. Keep them in", "range of the dongle."],
+        FaultKey::EncResync => &["Sound fell behind, so a", "little was skipped to", "catch up."],
+        FaultKey::MicStartFailed => &["The headphones didn't", "start the microphone.", "They may not support it.", "Music is unaffected."],
+        FaultKey::MicLinkDropped => &["The microphone link was", "lost. Music is unaffected.", "B tries again."],
+    };
+    let mut lines: Vec<String> = text.iter().map(|&line| String::from(line)).collect();
+    let number = match (key, value) {
+        // The lowest the sound reserve got during the last second.
+        (FaultKey::BufStarved, Some(FaultValue::Millis(ms))) => Some(format!("Reserve fell to {ms}ms.")),
+        // Samples dropped in the latest one-second check.
+        (FaultKey::BufOverflow, Some(FaultValue::Count(frames))) => Some(format!("Dropped {frames} samples.")),
+        // q8: 256 == 100% of the rate the computer should send at,
+        // rendered without a float format dependency (no_std + alloc).
+        (FaultKey::UsbSupplyLow, Some(FaultValue::Ratio(q8))) => Some(format!("Arriving at {}% of normal.", u32::from(q8) * 100 / 256)),
+        // Times the send queue was full in the latest one-second check.
+        (FaultKey::AirCongested, Some(FaultValue::Count(deferred))) => Some(format!("Sending waited {deferred} times.")),
+        // Samples the catch-up skipped in the latest one-second check.
+        (FaultKey::EncResync, Some(FaultValue::Count(frames))) => Some(format!("Skipped {frames} samples.")),
+        // A key paired with a `FaultValue` variant it is never assigned
+        // (a firmware bug sending the wrong `value_kind` tag), or one with
+        // no number to show: never fabricate one.
+        _ => None,
+    };
+    if let Some(number) = number {
+        lines.push(number);
     }
+    lines
 }
 
 /// Builds the `why?` page's rows from a live `&BtModel` read plus the
@@ -151,17 +145,10 @@ fn build_rows(model: &BtModel, now: Instant, order: &[FaultKey]) -> Vec<FieldRow
                 .with_key(ListItemKey::from_u64(next_key)),
         );
         next_key += 1;
-        // Line 3: "one plain-language consequence sentence plus the raw
-        // number." Absent when `entry.value` is `None` -- some keys have
-        // never had a value wired (e.g. the USB supply ratio, "absent
-        // (`None`) until `pl_usb_supply_q8()` exists") -- absent, never
-        // faked.
-        for &line in voice_fault_explanation(key) {
+        // Line 3 onward: what happened in plain words, then the number
+        // when the firmware sent one -- see [`fault_detail_lines`].
+        for line in fault_detail_lines(key, entry.value) {
             rows.push(FieldRow::readonly(line).with_key(ListItemKey::from_u64(next_key)));
-            next_key += 1;
-        }
-        if let Some(text) = fault_consequence_text(key, entry.value) {
-            rows.push(FieldRow::readonly(text).with_key(ListItemKey::from_u64(next_key)));
             next_key += 1;
         }
     }
@@ -191,7 +178,9 @@ fn projection_key_of(model: &BtModel, now: Instant, order: &[FaultKey]) -> Paint
         key = key.fold(u64::from(entry.count));
         key = key.fold_str(&relative_time(now, entry.last_seen));
         key = key.fold_str(&relative_time(now, entry.first_seen));
-        key = key.fold_opt_str(fault_consequence_text(fault_key, entry.value).as_deref());
+        for line in fault_detail_lines(fault_key, entry.value) {
+            key = key.fold_str(&line);
+        }
     }
     key
 }
@@ -420,29 +409,47 @@ mod tests {
     }
 
     #[test]
-    fn fault_consequence_text_is_absent_when_no_value_was_ever_wired() {
-        assert_eq!(fault_consequence_text(FaultKey::UsbSupplyLow, None), None, "absent, never faked (parent design §15)");
+    fn detail_lines_keep_the_explanation_when_no_value_was_wired() {
+        let lines = fault_detail_lines(FaultKey::UsbSupplyLow, None);
+        assert_eq!(lines, ["Sound is arriving from the", "computer too slowly."], "explanation stays, no number is invented");
     }
 
     #[test]
-    fn fault_consequence_text_renders_the_real_count_not_a_saturated_one() {
-        let text = fault_consequence_text(FaultKey::BufOverflow, Some(FaultValue::Count(140))).expect("BufOverflow+Count must produce text");
-        assert!(text.contains("140"), "line 3 must show the REAL number, unlike Home's x99+ saturation: got {text:?}");
+    fn detail_lines_render_the_real_count_not_a_saturated_one() {
+        let lines = fault_detail_lines(FaultKey::BufOverflow, Some(FaultValue::Count(140)));
+        assert!(lines.iter().any(|l| l == "Dropped 140 samples."), "must show the REAL number, unlike Home's x99+ saturation: got {lines:?}");
     }
 
     #[test]
-    fn fault_consequence_text_renders_the_supply_ratio_as_a_decimal() {
-        // q8: 256 == 1.00x nominal.
-        let text = fault_consequence_text(FaultKey::UsbSupplyLow, Some(FaultValue::Ratio(159))).expect("UsbSupplyLow+Ratio must produce text");
-        assert!(text.contains("0.62"), "159/256 = 0.621... must render as 0.62x: got {text:?}");
+    fn detail_lines_render_the_supply_ratio_as_a_percentage() {
+        // q8: 256 == 100%.
+        let lines = fault_detail_lines(FaultKey::UsbSupplyLow, Some(FaultValue::Ratio(159)));
+        assert_eq!(lines.last().map(String::as_str), Some("Arriving at 62% of normal."), "159/256 = 62.1%: got {lines:?}");
+    }
+
+    #[test]
+    fn detail_lines_ignore_a_value_of_the_wrong_kind() {
+        assert_eq!(fault_detail_lines(FaultKey::BufStarved, Some(FaultValue::Count(5))).len(), 2, "wrong kind adds no number line");
+    }
+
+    #[test]
+    fn every_detail_line_fits_the_narrow_budget_and_is_ascii_without_dashes() {
+        for key in FaultKey::ALL {
+            for value in [None, Some(FaultValue::Millis(9999)), Some(FaultValue::Count(65535)), Some(FaultValue::Ratio(255))] {
+                for line in fault_detail_lines(key, value) {
+                    assert!(line.len() <= 27, "{key:?}: {line:?} is too long for a 240 px row");
+                    assert!(line.is_ascii() && !line.contains('-'), "{key:?}: {line:?}");
+                }
+            }
+        }
     }
 
     #[test]
     fn why_page_builds_without_panicking_when_some_keys_have_a_value_and_some_dont() {
         // Structural smoke test for the wiring itself (the row-presence
-        // logic is proven directly via `fault_consequence_text`'s own
+        // logic is proven directly via `fault_detail_lines`'s own
         // tests above): a mix of a valueless key (AirCongested) and a
-        // valued one (BufOverflow) must build cleanly with no line 3 for
+        // valued one (BufOverflow) must build cleanly with no number for
         // the former and one for the latter.
         let mut model = BtModel { audio_warnings: true, ..BtModel::default() };
         model.fault_log.record(FaultKey::AirCongested, Instant::from_micros(0), None, 3);
