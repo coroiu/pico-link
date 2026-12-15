@@ -157,6 +157,11 @@ static void test_claim_timeout(void) {
     assert(!pl_mbx_commit(&m, PL_CFG_XPORT_USB, 1)); // the abandoned owner lost it
     assert(pl_mbx_commit(&m, PL_CFG_XPORT_BLE, 1));
     assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0 + 100 * PL_MBX_CLAIM_TIMEOUT_US));
+    // A caller that sampled the clock before a newer claim must not steal it (unsigned wrap).
+    pl_mbx_init(&m);
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_IMPORT_PRESET, T0 + 200));
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0 + 100));
+    assert(m.owner == PL_CFG_XPORT_USB);
 }
 
 // Two "IRQ" threads race the claim, released together by a barrier. The winner

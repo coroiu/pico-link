@@ -154,7 +154,8 @@ static inline void pl_mbx_init(pl_mbx_t *m) {
 static inline bool pl_mbx_try_claim(pl_mbx_t *m, pl_cfg_transport_t owner, uint8_t kind, uint64_t now_us) {
     uint32_t irq = pl_cfg_irq_save();
     bool won = (m->state == PL_MBX_FREE) ||
-               (m->state == PL_MBX_CLAIMED && now_us - m->claim_us > PL_MBX_CLAIM_TIMEOUT_US);
+               (m->state == PL_MBX_CLAIMED && now_us >= m->claim_us &&
+                now_us - m->claim_us > PL_MBX_CLAIM_TIMEOUT_US);
     if (won) {
         m->owner = (uint8_t)owner;
         m->kind = kind;
