@@ -33,7 +33,7 @@ controller (`.6`).
   the soak says polling airtime matters.
 - **Go/no-go is the soak (`.2`).** Section 9 lists what it measures and the numbers
   that decide it, plus a fallback ladder short of a no-go.
-- Build knob `PL_BLE_CONTROL`, default OFF until `.2` passes and `.7` proves it.
+- Build knob `PL_BLE_CONTROL`, default OFF until `.2` passes and `.7` proves it. `PL_BLE_DEV_OPEN` (debug builds only) is a temporary bring-up switch that bypasses bonding until `.4`.
 
 ## 1. Facts this design rests on (checked)
 
@@ -60,7 +60,7 @@ One primary service, **Pico Link Control**, UUID `642d021e-28db-47d5-a828-64fbf7
 
 | Characteristic | UUID | Properties | Security | Purpose |
 |---|---|---|---|---|
-| `hello` | `c96f5fc6-02be-495b-8488-78a8fd4b0a98` | Read | none | 8 bytes: `ble_proto` (1), `max_frag` (u16, current ATT MTU - 3, capped at 244), `state` bits (bit0 this link is bonded and encrypted, bit1 allow window open, bit2 phone slots full), 4 reserved |
+| `hello` | `c96f5fc6-02be-495b-8488-78a8fd4b0a98` | Read | none | 8 bytes: `ble_proto` (1), `max_frag` (u16, current ATT MTU - 3, capped at 244), `state` bits (bit0 this link is bonded and encrypted, bit1 allow window open, bit2 phone slots full), bytes 4-5 current connection interval (1.25 ms units, 0 unknown), byte 6 peripheral latency, byte 7 reserved (the interval and latency let the web pace polling on a slow link; l838.3) |
 | `rpc_in` | `a184202b-e2a7-463f-8844-a44d34d0f42d` | Write (with response) | encrypted, bonded | Request fragments |
 | `rpc_out` | `7ea002db-417b-4634-bba4-65483d55245f` | Notify | encrypted, bonded (CCCD write) | Response fragments |
 
@@ -185,10 +185,12 @@ Router rules that change because there are now two callers:
   stamped within the lease period, so unplugging the phone does not end a USB page's
   preview.
 - **Per-transport allow list** (section 4) lives in the router, not in the shells.
-- **GET_INFO is per transport.** It moves to info_ver 6 with an append: `u8 transport`
+- **GET_INFO is per transport.** It moves to **info_ver 7** (v6 is the USB class state, 53wk.3) with an append: `u8 transport`
   (0 USB, 1 BLE), `u8 ble_proto` (0 means not built), `u8 phone_max`. The op_mask is
   filtered per transport, and `features` gains `PL_CFG_FEATURE_BLE` (bit 4, BLE control
-  built and enabled on this board).
+  built and enabled on this board). As built (l838.3): only a `PL_BLE_CONTROL` build speaks
+  v7 (65 bytes); a build without the option replies v6, unchanged. Only 4 bits remain in
+  the u32 host-op mask (28-31).
 
 ## 4. USB-only commands and how the web gates them
 
@@ -198,7 +200,8 @@ Router rules that change because there are now two callers:
 | 0x01 IMPORT_PRESET, HOST_OP 1-6 (effects) | allowed | small, control |
 | HOST_OP 7-13 (scan, connect, disconnect, forget, quality, cancel) | allowed | this is how a screenless user pairs headphones from the phone |
 | HOST_OP 21-26 (brightness, voice, codec, button map, cushion, ABR floor) | allowed | control |
-| HOST_OP 27-28 (phones, new: section 5) | allowed | a bonded phone may add or revoke phones |
+| HOST_OP 28-29 (allow/forget a phone, section 5; l838.4) | allowed | a bonded phone may add or revoke phones. Renumbered 2026-12-15: 27 is SET_USB_CLASS (53wk) |
+| HOST_OP 27 SET_USB_CLASS | **USB_ONLY** | reconfigures what the USB host sees and needs the USB host to confirm (l838.3 decision) |
 | 0x09 GET_BACKUP, HOST_OP 14-20 (backup/restore) | **USB_ONLY** | agreed: backup stays on USB. It also carries pairing state and should not be exportable over the air |
 | 0x0A ENTER_ESP_UPDATER | **USB_ONLY** | reboots into a flashing personality; must never be reachable over the air |
 | Art (usb_np_itf), firmware update (PICOBOOT) | not in the tunnel at all | different interfaces |
@@ -241,7 +244,7 @@ Gating in the web (`.5`):
 | Board | How |
 |---|---|
 | Pico 2 W (headless) | New button action **8 "Allow a phone"**. Default on boards without voice: **Double = Allow a phone** (today Double = Voice, which does nothing there). A persisted `PL:S:11` map wins over the default. LED cue: a distinct slow pattern while the window is open (Uma) |
-| Any board, from USB web | HOST_OP 27 `PHONE_ALLOW` |
+| Any board, from USB web | HOST_OP 28 `PHONE_ALLOW` |
 | Any board, from a bonded phone | the same op over BLE |
 | Pimoroni / custom | Settings > Phones > "Allow a phone" on the screen (Uma) |
 
@@ -250,7 +253,7 @@ Reject cue). No silent eviction: dropping a phone that has bonded is a user deci
 
 ### 5.3 Listing and revoking
 
-- HOST_OP 28 `PHONE_FORGET`, body `slot` (`u8`, 0xFF = all). It disconnects that phone
+- HOST_OP 29 `PHONE_FORGET`, body `slot` (`u8`, 0xFF = all). It disconnects that phone
   if connected and deletes its bond (`le_device_db_remove` / `gap_delete_bonding`).
 - The phone list is an **append to the GET_LIBRARY tail** (lib_proto 3), so it rides
   the existing rev-driven fetch: `u8 window_state, u8 count`, then per phone
@@ -294,15 +297,24 @@ Advertise (connectable undirected, ADV_IND) only when **all** of these are true:
 - The address is the controller's public address, the same one the headphones see.
   Phones use resolvable private addresses; SM resolves them through the bond's IRK.
 
-### 6.1 Connection parameters
+### 6.1 Connection parameters (revised after soak round 2, l838.2)
 
-The peripheral requests, after the link encrypts: **interval 30-50 ms, peripheral
-latency 0, supervision timeout 6 s.** Android's own choice is accepted if it refuses.
-- 30-50 ms keeps a request/response round trip near 100 ms and the 5 Hz poll cheap.
-- 6 s instead of the usual 2-4 s, so the link has a chance to survive a 10.24 s inquiry
-  if the controller still services some LE events during it. If arm F of the soak shows
-  the link drops anyway, the web reconnects after the inquiry; the timeout is not raised
-  further, because a long timeout only delays noticing a phone that left.
+A 45 ms interval while connected starved LDAC 990 even with no traffic (resync drops
++7328 in 480 s). 375 ms interval, latency 4, timeout 6 s with 5 Hz writes passed. So
+the peripheral requests, **immediately after connect**: **interval 240-300 units
+(300-375 ms), peripheral latency 4, supervision timeout 600 (6 s)**, by the L2CAP
+connection parameter update request. If the central refuses, or no slow interval
+(>= 160 units) shows up within 3 s, it issues the LL connection update; it gives up
+after 10 s ("the phone decides"; the Mac accepted in 1.4 s). The first seconds at the
+phone's own interval are a known cost. If the phone refuses outright, the fallback is
+BLE-only-while-idle (section 9 ladder). Consequences, as built:
+- one response in flight; a new request cancels an unfinished response and an
+  unfinished OUT reassembly (the host has given up on them);
+- the web must pace polls from `hello` bytes 4-6 (about one round trip per interval);
+- an OUT reassembly is abandoned after 4 s (below the router's 5 s mailbox claim
+  timeout), so a late fragment never writes into a mailbox USB has taken over.
+Unproven before l838.7: full 5 Hz notifications, an Android phone, slow advertising,
+a 15+ min soak at the long interval.
 
 ## 7. Coexistence with A2DP/LDAC on CYW43 (the risks)
 
@@ -399,7 +411,7 @@ cause is understood.
 | T0 | Extract `cfg_router` out of `usb_config_itf.c`, no behaviour change, USB regression on hardware | **new child of l838** (recommended; it unblocks .3 and needs no soak) | Ruby | this design |
 | T1 | Soak spike per section 9 | `.2` | Tex or Tess | (none) |
 | T2 | `ble_control.c`: GATT DB, framing, router shell, advertising policy, connection parameters, `PL_BLE_CONTROL` knob, `btstack_config.h` LE block (ENABLE_BLE, LE peripheral, SC, DLE, 2 HCI connections, 4 LE DB entries), GET_INFO v6 | `.3` | Ruby | T0, T1 go |
-| T3 | Window, SM policy, HOST_OP 27/28, button action 8 + default per board, LED cue, phone list in GET_LIBRARY (core + FFI + C) | `.4` | Ruby | this design (core side can start now); C side after T2 |
+| T3 | Window, SM policy, HOST_OP 28/29, button action 8 + default per board, LED cue, phone list in GET_LIBRARY (core + FFI + C) | `.4` | Ruby | this design (core side can start now); C side after T2 |
 | T4 | `Transport.kind`, `BleTransport` (framing, `hello`, retries, 15 s tolerance), pacing per transport, USB-only messages, phones card, iOS note | `.5` | Ruby (web), Fern reviews the transport seam | this design; can build against a `FakeTransport` with kind "ble" before T2 lands |
 | T5 | UX: LED window cue, Settings > Phones on display boards, web Phones card, the "press the button" prompt, the meter at 5 Hz | **new, Uma** | Uma | this design |
 | T6 | Phone end-to-end on hardware | `.7` | Tess | T2-T4 |
