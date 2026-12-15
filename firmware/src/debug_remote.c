@@ -31,6 +31,7 @@
 #include "board.h"
 #include "bt_transport.h"
 #include "reboot.h"
+#include "persist.h"
 #include "usb_class.h"
 #include "usb_class_logic.h"
 #if PL_BOOTSEL_SAMPLER
@@ -466,6 +467,10 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     } else {
                         pl_log("debug-remote: UAC SET %s ignored (bad class or already there)\r\n", arg);
                     }
+                } else if (strcmp(s_line, "UAC ERASE") == 0) {
+                    // Bead pico-link-53wk.6 test hook: forget the class record only.
+                    pl_persist_usb_class_debug_erase();
+                    pl_log("debug-remote: UAC ERASE done (PL:S:12 deleted)\r\n");
                 } else if (strcmp(s_line, "UAC STATUS") == 0) {
                     pl_usb_class_status_t st;
                     pl_usb_class_status(&st);

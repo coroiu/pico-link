@@ -1216,6 +1216,14 @@ uint8_t pl_persist_usb_class_boot(bool *trial_boot) {
     return b.use_class;
 }
 
+#ifdef PL_DEBUG_REMOTE
+// Test hook (bead pico-link-53wk.6): drop only PL:S:12 so the next boot sees an
+// existing install with no class record. Debug-remote builds only.
+void pl_persist_usb_class_debug_erase(void) {
+    s_tlv_impl->delete_tag(&s_tlv_context, pl_persist_tag(PL_PERSIST_KIND_SETTINGS, PL_PERSIST_INDEX_USB_CLASS));
+}
+#endif
+
 void pl_persist_usb_class_state(pl_uc_state_t *out) {
     uint32_t irq_state = save_and_disable_interrupts();
     *out = s_uc_state;

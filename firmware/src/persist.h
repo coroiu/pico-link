@@ -430,6 +430,9 @@ uint8_t pl_persist_usb_class_boot(bool *trial_boot);
 
 // Live PL:S:12 state (RAM; what the next flush writes).
 void pl_persist_usb_class_state(pl_uc_state_t *out);
+#ifdef PL_DEBUG_REMOTE
+void pl_persist_usb_class_debug_erase(void); // 53wk.6 test hook: delete PL:S:12 only
+#endif
 
 // Thread context. Commit the pending trial / start a trial of `cls` / clear
 // the one-shot result. Each updates RAM at once and stages the flash write;

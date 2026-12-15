@@ -275,6 +275,13 @@ message(STATUS "pico-link: PICO_BOARD=${PICO_BOARD}, CYW43 radio: ${PL_BOARD_HAS
 # OFF by default -- must never be on in a shipping build. Enable with
 # `cmake -B build -DPL_DEBUG_REMOTE=ON`. See src/debug_remote.h.
 option(PL_DEBUG_REMOTE "Enable debug NavIntent injection over the CDC console (unattended hardware testing only)" OFF)
+option(PL_UAC_TEST_NO_COMMIT "Test hook: a USB class trial never commits, so it reverts after 2 attempts (needs PL_DEBUG_REMOTE; pico-link-53wk.6)" OFF)
+if(PL_UAC_TEST_NO_COMMIT)
+    if(NOT PL_DEBUG_REMOTE)
+        message(FATAL_ERROR "PL_UAC_TEST_NO_COMMIT=ON requires PL_DEBUG_REMOTE=ON")
+    endif()
+    add_compile_definitions(PL_UAC_TEST_NO_COMMIT=1)
+endif()
 
 # Bead pico-link-2ap.6 (EXPERIMENT): moves ISO-OUT re-arm from tud_task()
 # context into true USB ISR context (sdk-patches/04+05, gated no-op when
