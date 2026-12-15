@@ -234,8 +234,9 @@ function decodeSettings(p: Uint8Array, img: BackupImage): void {
         break;
       case KEY_USB_CLASS:
         if (value.length < 1) throw new BackupDecodeError("malformed", "empty usb_class setting");
-        if (value[0] !== 1 && value[0] !== 2) throw new BackupDecodeError("malformed", "usb_class must be 1 or 2");
-        img.usbClass = value[0];
+        // A class from newer firmware (3 = Hi-res) is "no change": skipped, never a failure.
+        if (value[0] === 1 || value[0] === 2) img.usbClass = value[0];
+        else img.skippedUnknown++;
         break;
       case KEY_SCREENSAVER:
         // Wins over key 1 (written first); the bright/speed bytes are not summarised here.

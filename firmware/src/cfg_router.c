@@ -658,6 +658,7 @@ pl_cfg_result_t pl_cfg_route(
             info.usb_class_committed = f[1];
             info.usb_class_trial = f[2];
             info.usb_class_last_result = f[3];
+            info.usb_modes_supported = (uint8_t)PL_UC_MODES_SUPPORTED;
         }
         pl_cfg_result_t r = reply(&info, (uint16_t)sizeof(info), wLength, reply_buf, reply_cap);
         // Only a reply long enough to carry last_result consumes the one-shot.

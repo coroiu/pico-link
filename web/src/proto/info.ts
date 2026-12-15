@@ -39,7 +39,12 @@ export const INFO_WIRE_LEN_V4 = 54;
 //   58..59 usb_class_committed  (u8, the class kept across reboots)
 //   59..60 usb_class_trial      (u8, 0 = none, else the class being tried)
 //   60..61 usb_class_last_result(u8, 0 none, 1 committed, 2 reverted; one-shot, cleared once read)
-export const INFO_WIRE_LEN_V6 = 61;
+//   61..62 usb_modes_supported  (u8 bitmask, bit N = this firmware accepts class value N; UAC1|UAC2 = 0x06.
+//                                Appended to v6 before v6 shipped, so a 61 byte v6 reply exists only on dev builds)
+export const INFO_WIRE_LEN_V6_BASE = 61;
+export const INFO_WIRE_LEN_V6 = 62;
+/** `usb_modes_supported` of a v6 reply without the byte: UAC1 and UAC2, the only classes that firmware had. */
+export const USB_MODES_LEGACY = (1 << 1) | (1 << 2);
 export const INFO_FEATURE_VOICE = 1 << 0;
 /** The board has an ESP32 controller that the firmware can reboot into its updater mode for (custom board). */
 export const INFO_FEATURE_ESP_UPDATER = 1 << 1;
@@ -99,6 +104,13 @@ export interface DeviceInfo {
   features?: number;
   /** `undefined` before info_ver 6. */
   usbClass?: UsbClassInfo;
+  /** Bitmask of accepted USB class values (bit N = class N); `undefined` before info_ver 6 or on a reply that stops before the byte (read as `USB_MODES_LEGACY`). A class is offered only when its bit is set, e.g. Hi-res (3) needs bit 3. */
+  usbModesSupported?: number;
+}
+
+/** True when the device accepts USB class `id`. Older replies without the byte accept UAC1 and UAC2 only. */
+export function usbModeSupported(info: DeviceInfo, id: number): boolean {
+  return id >= 0 && id < 8 && ((info.usbModesSupported ?? USB_MODES_LEGACY) & (1 << id)) !== 0;
 }
 
 const utf8Decoder = new TextDecoder("utf-8");
@@ -132,9 +144,10 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
     version,
     v2,
     ...(u8.byteLength >= INFO_WIRE_LEN_V4 ? { features: view.getUint8(53) } : {}),
-    ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6
+    ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6_BASE
       ? { usbClass: { active: view.getUint8(57), committed: view.getUint8(58), trial: view.getUint8(59), lastResult: view.getUint8(60) } }
       : {}),
+    ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6 ? { usbModesSupported: view.getUint8(61) } : {}),
   };
 }
 

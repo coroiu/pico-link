@@ -65,7 +65,7 @@ static void test_corrupt_record(void) {
     CHECK(b.use_class == PL_UC_CLASS_UAC2 && b.write && f.kind == PL_UC_REC_VALID);
     // Same bytes under VALID but with out-of-range fields are rejected too.
     pl_uc_state_t bad[] = {
-        {.committed = 0}, {.committed = 3}, {.committed = 1, .trial = 3},
+        {.committed = 0}, {.committed = 1, .trial = 0, .trial_attempts = 0, .last_result = 9},
         {.committed = 1, .trial = 2, .trial_attempts = 3}, {.committed = 1, .last_result = 3},
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -287,13 +287,48 @@ static void test_info_fields(void) {
 }
 
 static void test_info_reply_length(void) {
-    CHECK(pl_uc_info_reply_carries_result(61, 61));
-    CHECK(!pl_uc_info_reply_carries_result(60, 61));
-    CHECK(!pl_uc_info_reply_carries_result(8, 61));
-    CHECK(!pl_uc_info_reply_carries_result(0, 61));
+    CHECK(pl_uc_info_reply_carries_result(62, 62));
+    CHECK(!pl_uc_info_reply_carries_result(61, 62));
+    CHECK(!pl_uc_info_reply_carries_result(8, 62));
+    CHECK(!pl_uc_info_reply_carries_result(0, 62));
+}
+
+// Forward compatibility (bead pico-link-f1rf.2): a class value from newer
+// firmware (3 = Hi-res) is "no change": run UAC2, never rewrite, never trial.
+static void test_unknown_class(void) {
+    CHECK(PL_UC_MODES_SUPPORTED == 0x06u);
+    CHECK(!pl_uc_class_valid(3) && pl_uc_class_unknown(3) && pl_uc_class_unknown(255) && !pl_uc_class_unknown(2) && !pl_uc_class_unknown(0));
+    // Downgrade: committed=3 -> UAC2, nothing written, any number of boots.
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = 3}, .existing = true};
+    for (int i = 0; i < 4; i++) {
+        pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC1);
+        CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot);
+    }
+    CHECK(f.writes == 0 && f.rec.committed == 3);
+    // committed=3 with a pending trial of UAC1: still UAC2, no attempt spent.
+    f.rec = (pl_uc_state_t){.committed = 3, .trial = PL_UC_CLASS_UAC1, .trial_attempts = 1};
+    pl_uc_boot_t b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot && f.writes == 0);
+    // committed=UAC1, trial=3 pending: keeps the known committed class, never writes.
+    f.rec = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC1, .trial = 3, .trial_attempts = 0};
+    b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && !b.write && !b.trial_boot && f.writes == 0);
+    CHECK(f.rec.trial == 3);
+    // Unknown class plus nonsense elsewhere is still corruption (pinned and rewritten).
+    f.rec = (pl_uc_state_t){.committed = 3, .trial_attempts = PL_UC_MAX_ATTEMPTS + 1};
+    b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_UAC2 && b.write);
+    // committed=0 is nonsense, not a future class.
+    f = (flash_t){.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = 0}, .existing = true};
+    b = boot(&f, 0);
+    CHECK(b.write && f.rec.committed == PL_UC_CLASS_UAC2);
+    // A switch request for an unknown class changes nothing.
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
+    CHECK(!pl_uc_request_switch(&s, 3) && !pl_uc_request_switch(&s, 255) && s.trial == 0);
 }
 
 int main(void) {
+    test_unknown_class();
     test_info_reply_length();
     test_info_fields();
     test_migration();
