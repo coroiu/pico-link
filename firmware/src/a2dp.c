@@ -2906,21 +2906,32 @@ static void pl_a2dp_assert_core1_stack_no_overlap(void) {
 // Main stack: [__StackBottom, __StackTop) painted at the top of main() below
 // the live sp; core1: s_core1_stack painted just before launch.
 #define PL_STACK_PAINT 0xA5A5A5A5u
-// With PICO_STACK_SIZE=0xC000, __StackBottom can sit BELOW __bss_end__, i.e.
-// the nominal stack range overlaps live .bss. Paint/scan only the part above
-// .bss (bead f1rf.8 / 76rn): painting live statics bricks boot.
-static uint32_t *stackhw_lo(void) {
-    extern uint32_t __StackBottom;
-    extern uint32_t __bss_end__;
-    uintptr_t sb = (uintptr_t)&__StackBottom;
-    uintptr_t be = ((uintptr_t)&__bss_end__ + 3u) & ~(uintptr_t)3u;
-    return (uint32_t *)(sb > be ? sb : be);
+// REAL main stack (bead fl24, from memmap_default.ld + the link map): sp starts at
+// __StackTop (0x20082000) and grows down through SCRATCH_Y and SCRATCH_X, i.e. the
+// physical stack is [__StackLimit=0x20080000, __StackTop) = 8 KiB. The nominal
+// PICO_STACK_SIZE=0xC000 `.stack_dummy` only moves the symbol __StackBottom
+// (0x20076000), which lies inside .bss and the malloc heap -- it is NOT stack. Below
+// 0x20080000 is the end of the newlib malloc heap (__end__..__HeapLimit), so an
+// overflow past 8 KiB silently walks into malloc/.bss territory.
+// Paint only [__StackLimit, frame-256): it holds no symbol (asserted at build time
+// by cmake/check_stack_bss_overlap.cmake). Also paint the heap tail
+// [sbrk(0)+64, __StackLimit) as an "overflow zone": if its TOP words are changed
+// the stack went deeper than 8 KiB (ext_used=bytes touched contiguously from the top;
+// a malloc that grows into it later would show as a false positive).
+#define STACKHW_EXT_GAP 64u
+static uint32_t *stackhw_ext_lo(void) {
+    extern void *sbrk(ptrdiff_t);
+    uintptr_t lo = ((uintptr_t)sbrk(0) + STACKHW_EXT_GAP + 3u) & ~(uintptr_t)3u;
+    return (uint32_t *)lo;
 }
 void pl_stackhw_paint_main(void) {
-    uint32_t *p = stackhw_lo();
+    extern uint32_t __StackLimit;
     uint32_t *lim = (uint32_t *)((uintptr_t)__builtin_frame_address(0) - 256u);
-    while (p < lim) {
-        *p++ = PL_STACK_PAINT;
+    for (uint32_t *p = stackhw_ext_lo(); p < &__StackLimit; p++) {
+        *p = PL_STACK_PAINT;
+    }
+    for (uint32_t *p = &__StackLimit; p < lim; p++) {
+        *p = PL_STACK_PAINT;
     }
 }
 static uint32_t stackhw_min_free(const uint32_t *lo, const uint32_t *hi) {
@@ -2930,14 +2941,23 @@ static uint32_t stackhw_min_free(const uint32_t *lo, const uint32_t *hi) {
     }
     return (uint32_t)((uintptr_t)p - (uintptr_t)lo);
 }
+// bytes touched contiguously downward from `top` (stops at the first still-painted word)
+static uint32_t stackhw_ext_used(const uint32_t *lo, const uint32_t *top) {
+    const uint32_t *p = top;
+    while (p > lo && p[-1] != PL_STACK_PAINT) {
+        p--;
+    }
+    return (uint32_t)((uintptr_t)top - (uintptr_t)p);
+}
 void pl_stackhw_report(void) {
-    extern uint32_t __StackTop;
-    const uint32_t *lo = stackhw_lo();
+    extern uint32_t __StackLimit, __StackTop;
+    const uint32_t *lo = &__StackLimit;
     uint32_t usable = (uint32_t)((uintptr_t)&__StackTop - (uintptr_t)lo);
     uint32_t mf = stackhw_min_free(lo, &__StackTop);
     uint32_t cf = stackhw_min_free(s_core1_stack, s_core1_stack + 1024);
-    pl_log("stackhw: main usable=%lu min_free=%lu used_peak=%lu | core1 size=%lu min_free=%lu used_peak=%lu\r\n",
-           (unsigned long)usable, (unsigned long)mf, (unsigned long)(usable - mf),
+    uint32_t ext = stackhw_ext_used(stackhw_ext_lo(), &__StackLimit);
+    pl_log("stackhw: main usable=%lu min_free=%lu used_peak=%lu ext_used=%lu | core1 size=%lu min_free=%lu used_peak=%lu\r\n",
+           (unsigned long)usable, (unsigned long)mf, (unsigned long)(usable - mf), (unsigned long)ext,
            (unsigned long)sizeof(s_core1_stack), (unsigned long)cf, (unsigned long)(sizeof(s_core1_stack) - cf));
 }
 #endif

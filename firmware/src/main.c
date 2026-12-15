@@ -1932,8 +1932,8 @@ int main(void) {
 #if defined(PL_DEBUG_REMOTE) && defined(PL_ENCODER_ON_CORE1)
             {
                 static uint32_t s_stackhw_n;
-                if ((++s_stackhw_n % 10u) == 0u) {
-                    pl_stackhw_report(); // bead f1rf.8: every ~10 s
+                if ((++s_stackhw_n % 5u) == 0u) {
+                    pl_stackhw_report(); // bead f1rf.8: every ~5 s
                 }
             }
 #endif
@@ -1941,8 +1941,10 @@ int main(void) {
             static uint32_t s_heap_peak_logged = UINT32_MAX;
             PlHeapStats hs;
             pl_ui_heap_stats(&hs);
-            if (hs.peak_bytes != s_heap_peak_logged) {
+            static uint64_t s_heap_log_us;
+            if (hs.peak_bytes != s_heap_peak_logged || (now_us - s_heap_log_us) >= 5000000ull) {
                 s_heap_peak_logged = hs.peak_bytes;
+                s_heap_log_us = now_us; // also timer-driven (5 s) so a late reader gets it
                 pl_log("heap: arena=%lu used=%lu peak=%lu nonfb_peak=%ld fails=%lu\r\n",
                        (unsigned long)hs.arena_bytes, (unsigned long)hs.used_bytes, (unsigned long)hs.peak_bytes,
                        (long)hs.peak_bytes - (long)((uint32_t)PANEL_WIDTH * PANEL_HEIGHT * 2u),
