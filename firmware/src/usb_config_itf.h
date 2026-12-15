@@ -137,25 +137,8 @@
 
 struct PlUi;
 
-// bRequest values, interface recipient, wIndex == ITF_NUM_CONFIG.
-#define PL_CFG_REQ_IMPORT_PRESET  0x01
-#define PL_CFG_REQ_GET_STATUS     0x02
-#define PL_CFG_REQ_GET_TELEMETRY  0x03
-#define PL_CFG_REQ_GET_INFO       0x04
-#define PL_CFG_REQ_GET_LIBRARY    0x05
-#define PL_CFG_REQ_HOST_OP        0x06
-#define PL_CFG_REQ_GET_OP_STATUS  0x07
-#define PL_CFG_REQ_GET_RADIO      0x08
-// Bead pico-link-vu67.7: GET_BACKUP, IN, wValue = byte offset into the published
-// backup image (.planning/design/2026-12-06-backup-wire-protocol.md).
-#define PL_CFG_REQ_GET_BACKUP     0x09
-// Bead pico-link-zj1c.14 (ESP-2): ENTER_ESP_UPDATER, OUT, wLength 0, wValue must
-// be PL_ESP_UPD_ENTER_WVALUE (esp_updater_logic.h). Reboots the dongle into the
-// ESP32 updater personality (esp_updater.h); the device re-enumerates with a
-// single vendor interface. Stalls on a bad wValue, and on boards/builds where
-// PL_ESP_UPDATER_ENTRY_ALLOWED is 0 (a release Pimoroni build). Handled in C:
-// there is no state for core to own.
-#define PL_CFG_REQ_ENTER_ESP_UPDATER 0x0A
+// bRequest values: see cfg_proto.h (transport-neutral, host-testable).
+#include "cfg_proto.h"
 
 // Matches the DESIGN comment's name_len bound ("name bytes up to 16").
 #define PL_CONFIG_NAME_MAX 16
@@ -223,9 +206,6 @@ typedef struct __attribute__((packed)) {
 
 // --- GET_TELEMETRY (0x03) / GET_INFO (0x04) -- bead pico-link-jyhk.4 ---
 
-// Only page implemented today; matches
-// `pico_link_core::app::telemetry::TELEMETRY_PAGE_HOME`.
-#define PL_TELEMETRY_PAGE_HOME 0
 
 // Working/publish buffer size for a telemetry snapshot. Sized with
 // headroom over `HOME_SNAPSHOT_LEN` (169 bytes as of proto 1 + the
@@ -301,13 +281,6 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 
 // --- HOST_OP (0x06) / GET_OP_STATUS (0x07) -- bead pico-link-jyhk.21 ---
 
-// Shared OUT mailbox capacity for IMPORT_PRESET (0x01) and HOST_OP (0x06)
-// -- design section 5: "HOST_OP <= 1024B (the existing mailbox,
-// PL_CONFIG_IMPORT_BUF_LEN) ... IMPORT_PRESET and HOST_OP share the one 1KB
-// mailbox and its pending flag." Named PL_CONFIG_MAILBOX_LEN, not
-// PL_CONFIG_IMPORT_BUF_LEN, to reflect that sharing; also reported to hosts
-// via GET_INFO's `mailbox_len` (info_ver 2).
-#define PL_CONFIG_MAILBOX_LEN 1024
 
 // GET_OP_STATUS's worst-case wire size -- mirrors
 // `pico_link_core::app::MAX_OP_STATUS_LEN` (21-byte header +
