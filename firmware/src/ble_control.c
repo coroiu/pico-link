@@ -9,6 +9,7 @@
 
 #include <string.h>
 
+#include "hardware/sync.h"
 #include "pico/time.h"
 
 #include "btstack.h"
@@ -21,9 +22,10 @@
 #include "cfg_router.h"
 #include "usb_pump.h"
 
-// Temporary dev switch (CMake PL_BLE_DEV_OPEN, needs PL_DEBUG_REMOTE): treat every
-// link as authorised and confirm every Just Works pairing. NEVER in a release
-// build; replaced by the l838.4 window and bond policy.
+// Debug-only dev switch (CMake PL_BLE_DEV_OPEN, needs PL_DEBUG_REMOTE): treat every
+// link as authorised and confirm every Just Works pairing, window or not. NEVER in
+// a release build. Without it the bond policy below (bead pico-link-l838.4) is the
+// only way in.
 #ifndef PL_BLE_DEV_OPEN
 #define PL_BLE_DEV_OPEN 0
 #endif
@@ -49,6 +51,21 @@ static btstack_packet_callback_registration_t s_sm_cb;
 static btstack_packet_callback_registration_t s_l2cap_cb;
 static btstack_timer_source_t s_timer;
 
+// Bead pico-link-l838.4: the allow window, the pairing in progress, the link
+// watchdog clocks and the requests the thread-context superloop leaves for the
+// BTstack context (consumed in timer_handler).
+static pl_ble_window_t s_window;
+static bool s_pairing;
+static int s_bonded_at_pair_start;
+static bool s_revoked; // the connected phone's bond was forgotten: link no longer authorised
+static uint64_t s_unauth_since_us, s_last_active_us;
+static volatile uint8_t s_req_allow;
+static volatile uint32_t s_req_forget_mask; // bit i = slot i, bit 31 = every phone
+static bool s_phones_dirty = true;
+static pl_ble_phones_t s_pub;
+static volatile uint32_t s_pub_gen;
+_Static_assert(PL_BLE_PHONES_MAX == PL_BLE_PHONE_MAX, "ble_control.h and ble_control_logic.h disagree on the phone cap");
+
 static hci_con_handle_t s_con = HCI_CON_HANDLE_INVALID;
 static uint16_t s_mtu = 23;
 static uint16_t s_interval; // 1.25 ms units
@@ -70,6 +87,9 @@ static uint64_t now_us(void) {
 }
 
 static bool link_authorised(hci_con_handle_t con) {
+    if (con != s_con || s_revoked) {
+        return false;
+    }
     bool enc = gap_security_level(con) >= LEVEL_2;
     return pl_ble_link_authorised(enc, gap_bonded(con), PL_BLE_DEV_OPEN != 0);
 }
@@ -93,9 +113,90 @@ static const uint8_t s_scan_rsp[] = {
 };
 
 static bool window_open(void) {
-    // l838.4 owns the real "Allow a phone" window. Until then only the dev flag
-    // opens it, so a non-dev build never advertises without a bonded phone.
-    return PL_BLE_DEV_OPEN != 0;
+    return s_window.open || PL_BLE_DEV_OPEN != 0;
+}
+
+// --- phones: bonds, window, published snapshot ------------------------------------
+
+static bool slot_used(int i, uint8_t id_tail[2]) {
+    int addr_type = BD_ADDR_TYPE_UNKNOWN;
+    bd_addr_t addr;
+    le_device_db_info(i, &addr_type, addr, NULL);
+    if (addr_type == BD_ADDR_TYPE_UNKNOWN) {
+        return false;
+    }
+    if (id_tail != NULL) {
+        id_tail[0] = addr[4];
+        id_tail[1] = addr[5];
+    }
+    return true;
+}
+
+// Rebuild the snapshot from the bond DB and publish it if it changed. BTstack
+// context only; the thread-context reader copies under save_and_disable_interrupts.
+static void publish_phones(void) {
+    s_phones_dirty = false;
+    pl_ble_phones_t now;
+    memset(&now, 0, sizeof(now));
+    now.window_open = s_window.open;
+    int con_slot = s_con != HCI_CON_HANDLE_INVALID && !s_revoked ? sm_le_device_index(s_con) : -1;
+    int max = le_device_db_max_count();
+    for (int i = 0; i < max && now.count < PL_BLE_PHONES_MAX; i++) {
+        uint8_t tail[2];
+        if (slot_used(i, tail)) {
+            pl_ble_phone_t *p = &now.phones[now.count++];
+            p->slot = (uint8_t)i;
+            p->flags = (i == con_slot) ? 1u : 0u;
+            p->id_tail[0] = tail[0];
+            p->id_tail[1] = tail[1];
+        }
+    }
+    uint32_t irq = save_and_disable_interrupts();
+    if (s_pub_gen == 0 || memcmp(&now, &s_pub, sizeof(now)) != 0) {
+        s_pub = now;
+        s_pub_gen++;
+    }
+    restore_interrupts(irq);
+}
+
+uint32_t pl_ble_control_phones(pl_ble_phones_t *out) {
+    uint32_t irq = save_and_disable_interrupts();
+    *out = s_pub;
+    uint32_t gen = s_pub_gen;
+    restore_interrupts(irq);
+    return gen;
+}
+
+void pl_ble_control_request_allow(void) {
+    __atomic_store_n(&s_req_allow, 1, __ATOMIC_RELEASE);
+}
+
+void pl_ble_control_request_forget(uint8_t slot) {
+    uint32_t bit = slot == 0xFFu ? (1u << 31) : (slot < 31 ? (1u << slot) : 0u);
+    if (bit != 0) {
+        __atomic_fetch_or(&s_req_forget_mask, bit, __ATOMIC_ACQ_REL);
+    }
+}
+
+static void do_forget(uint32_t mask) {
+    int max = le_device_db_max_count();
+    for (int i = 0; i < max; i++) {
+        if (!(mask & (1u << 31)) && !(mask & (1u << i))) {
+            continue;
+        }
+        if (!slot_used(i, NULL)) {
+            continue;
+        }
+        if (s_con != HCI_CON_HANDLE_INVALID && sm_le_device_index(s_con) == i) {
+            // The connected phone: stop trusting the link first, then drop it.
+            s_revoked = true;
+            pl_ble_tx_cancel(&s_tx);
+            gap_disconnect(s_con);
+        }
+        le_device_db_remove(i);
+        pl_log("ble: phone slot %d forgotten\r\n", i);
+    }
+    s_phones_dirty = true;
 }
 
 static void apply_adv(void) {
@@ -184,7 +285,8 @@ static void finish_out(uint8_t tag, uint8_t request, uint16_t len) {
 // never for link housekeeping (hello reads, CCCD writes): every route() call
 // stamps the host lease (cfg_router.c, l838.10).
 static void handle_fragment(const uint8_t *f, uint16_t n) {
-    pl_ble_rx_step_t s = pl_ble_rx_feed(&s_rx, f, n, now_us());
+    s_last_active_us = now_us();
+    pl_ble_rx_step_t s = pl_ble_rx_feed(&s_rx, f, n, s_last_active_us);
     if (s.kind == PL_BLE_RX_ERROR) {
         if (s.abort_claim) {
             pl_cfg_out_abort(PL_CFG_XPORT_BLE);
@@ -266,7 +368,7 @@ static uint8_t hello_state(hci_con_handle_t con) {
 }
 
 static uint16_t att_read_cb(hci_con_handle_t con, uint16_t handle, uint16_t offset, uint8_t *buf, uint16_t size) {
-    if (handle == H_HELLO) {
+    if (handle == H_HELLO && con == s_con) {
         uint8_t hello[PL_BLE_HELLO_LEN];
         pl_ble_hello_encode(hello, s_mtu, hello_state(con), s_interval, s_latency);
         return att_read_callback_handle_blob(hello, sizeof(hello), offset, buf, size);
@@ -300,7 +402,19 @@ static int att_write_cb(
 // --- events ----------------------------------------------------------------------
 
 static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency) {
+    if (!pl_ble_accept_connection(s_con != HCI_CON_HANDLE_INVALID)) {
+        // One phone at a time (design section 6). Never overwrite the live
+        // link's state; the intruder's own disconnect event is ignored (handle
+        // != s_con).
+        pl_log("ble: second connection h=0x%04x refused\r\n", h);
+        gap_disconnect(h);
+        return;
+    }
     s_con = h;
+    s_revoked = false;
+    s_pairing = false;
+    s_unauth_since_us = s_last_active_us = now_us();
+    s_phones_dirty = true;
     s_mtu = 23;
     s_interval = interval;
     s_latency = latency;
@@ -325,6 +439,9 @@ static void on_disconnected(uint8_t reason) {
     // host, reverts previews at once.
     pl_cfg_transport_reset(PL_CFG_XPORT_BLE);
     s_adv_applied = (pl_ble_adv_t)0xFF;
+    s_revoked = false;
+    s_pairing = false;
+    s_phones_dirty = true;
 }
 
 static void send_params(pl_ble_params_action_t a) {
@@ -398,6 +515,10 @@ static void hci_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t siz
             on_disconnected(hci_event_disconnection_complete_get_reason(packet));
         }
         break;
+    case HCI_EVENT_ENCRYPTION_CHANGE:
+    case HCI_EVENT_ENCRYPTION_CHANGE_V2:
+        s_phones_dirty = true; // the connected flag follows the bond lookup
+        break;
     case ATT_EVENT_MTU_EXCHANGE_COMPLETE:
         s_mtu = att_event_mtu_exchange_complete_get_MTU(packet);
         pl_log("ble: ATT MTU %u\r\n", s_mtu);
@@ -428,30 +549,87 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
         return;
     }
     switch (hci_event_packet_get_type(packet)) {
+    case SM_EVENT_PAIRING_STARTED:
+        if (sm_event_pairing_started_get_handle(packet) == s_con) {
+            s_pairing = true;
+            s_unauth_since_us = now_us(); // a human taps "Pair": longer allowance
+        }
+        break;
     case SM_EVENT_JUST_WORKS_REQUEST: {
         hci_con_handle_t h = sm_event_just_works_request_get_handle(packet);
-        // Bonding policy is l838.4 (60 s window, 4 phones). Until then every new
-        // bond is declined, so nothing can become authorised -- except under the
-        // dev flag.
-        if (PL_BLE_DEV_OPEN) {
+        int bonded = le_device_db_count();
+        pl_ble_pair_decision_t d = pl_ble_pair_decide(window_open(), (uint8_t)bonded);
+        if (PL_BLE_DEV_OPEN || d == PL_BLE_PAIR_ACCEPT) {
+            s_bonded_at_pair_start = bonded;
             sm_just_works_confirm(h);
+            pl_log("ble: pairing accepted (window)\r\n");
         } else {
             sm_bonding_decline(h);
-            pl_log("ble: pairing declined (no allow window yet)\r\n");
+            gap_disconnect(h); // a declined pairing ends the link at once
+            pl_log("ble: pairing declined (%s)\r\n", d == PL_BLE_PAIR_DECLINE_FULL ? "all phone slots taken" : "window closed");
         }
         break;
     }
-    case SM_EVENT_PAIRING_COMPLETE:
-        pl_log("ble: pairing complete status=%u reason=%u\r\n", sm_event_pairing_complete_get_status(packet),
-               sm_event_pairing_complete_get_reason(packet));
+    case SM_EVENT_PAIRING_COMPLETE: {
+        uint8_t status = sm_event_pairing_complete_get_status(packet);
+        hci_con_handle_t h = sm_event_pairing_complete_get_handle(packet);
+        pl_log("ble: pairing complete status=%u reason=%u\r\n", status, sm_event_pairing_complete_get_reason(packet));
+        if (h == s_con) {
+            s_pairing = false;
+            s_unauth_since_us = now_us();
+        }
+        if (status == ERROR_CODE_SUCCESS) {
+            // The window admits one new phone: close it once a bond was stored.
+            if (le_device_db_count() > s_bonded_at_pair_start && s_window.open) {
+                pl_ble_window_close(&s_window);
+                pl_log("ble: allow window closed (phone bonded)\r\n");
+            }
+        } else if (h == s_con) {
+            gap_disconnect(h);
+        }
+        s_phones_dirty = true;
         break;
+    }
     default:
         break;
     }
 }
 
 static void timer_handler(btstack_timer_source_t *ts) {
+    uint64_t now = now_us();
+    if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
+        if (s_working && pl_ble_can_open_window((uint8_t)le_device_db_count())) {
+            pl_ble_window_open(&s_window, now);
+            s_adv_applied = (pl_ble_adv_t)0xFF;
+            s_phones_dirty = true;
+            pl_log("ble: allow window open 60 s\r\n");
+        } else {
+            pl_log("ble: allow request refused (%s)\r\n", s_working ? "slots full" : "stack down");
+        }
+    }
+    uint32_t forget = __atomic_exchange_n(&s_req_forget_mask, 0, __ATOMIC_ACQ_REL);
+    if (forget != 0) {
+        do_forget(forget);
+    }
+    if (pl_ble_window_tick(&s_window, now)) {
+        pl_log("ble: allow window closed (timeout)\r\n");
+        s_phones_dirty = true;
+    }
+    if (s_con != HCI_CON_HANDLE_INVALID) {
+        // I1: nothing may sit in the radio unauthorised or silent.
+        pl_ble_link_verdict_t v = pl_ble_link_verdict(
+            link_authorised(s_con), s_pairing, s_unauth_since_us, s_last_active_us, now
+        );
+        if (v != PL_BLE_LINK_KEEP) {
+            pl_log("ble: dropping link (%s)\r\n", v == PL_BLE_LINK_DROP_UNAUTH ? "not bonded in time" : "idle");
+            gap_disconnect(s_con);
+            s_unauth_since_us = s_last_active_us = now; // do not re-issue every tick
+        }
+    }
     apply_adv();
+    if (s_phones_dirty) {
+        publish_phones();
+    }
     if (s_con != HCI_CON_HANDLE_INVALID) {
         pl_ble_params_action_t a = pl_ble_params_tick(&s_params, now_us());
         if (a != PL_BLE_PARAMS_NONE) {
@@ -475,6 +653,7 @@ void pl_ble_control_init(void) {
     le_device_db_tlv_configure(tlv_impl, tlv_ctx);
 
     sm_init();
+    publish_phones(); // the first snapshot also tells core there is BLE control
     sm_set_io_capabilities(IO_CAPABILITY_NO_INPUT_NO_OUTPUT); // Just Works
     sm_set_authentication_requirements(SM_AUTHREQ_SECURE_CONNECTION | SM_AUTHREQ_BONDING);
     sm_set_secure_connections_only_mode(true);

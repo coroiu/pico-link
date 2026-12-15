@@ -7,7 +7,8 @@
 //     fragment cancels whatever came before.
 //  2. The `hello` characteristic's 8 bytes.
 //  3. The security gate: a write is accepted only on an encrypted AND bonded link
-//     (or the temporary PL_BLE_DEV_OPEN flag). Bonding policy itself is l838.4.
+//     (or the temporary PL_BLE_DEV_OPEN flag). Bonding policy itself is section 6
+//     below (l838.4): the allow window, the pairing decision, the link watchdog.
 //  4. The advertising decision.
 //  5. The connection-parameter plan: ask for a slow link right after connect, and
 //     fall back from the L2CAP update to the LL update if the phone ignores it.
@@ -445,6 +446,92 @@ static inline pl_ble_params_action_t pl_ble_params_tick(pl_ble_params_t *p, uint
     default:
         return PL_BLE_PARAMS_NONE;
     }
+}
+
+// --- 6. authorisation window and link watchdog (bead pico-link-l838.4) --------------
+//
+// Design section 5: new bonds are accepted only while a 60 s "Allow a phone" window
+// is open, at most PL_BLE_PHONE_MAX phones, and the window closes after the first
+// bond. l838.3 review (I1): no link may sit in the radio unauthorised, so a link
+// that is not encrypted AND bonded within a few seconds is dropped, a declined
+// pairing drops it at once, and a bonded phone that goes silent is dropped too.
+
+#define PL_BLE_WINDOW_US 60000000ull
+// An unauthorised link is dropped after this long ...
+#define PL_BLE_UNAUTH_LIMIT_US 10000000ull
+// ... unless a pairing is in progress: the phone's own "Pair" prompt is a human
+// in the loop, so that gets longer.
+#define PL_BLE_PAIRING_LIMIT_US 30000000ull
+// A bonded, authorised phone that sends no request for this long is dropped (the
+// web polls at 5 Hz; a page that is open but not polling is gone).
+#define PL_BLE_IDLE_LIMIT_US 90000000ull
+
+typedef struct {
+    bool open;
+    uint64_t deadline_us;
+} pl_ble_window_t;
+
+static inline void pl_ble_window_open(pl_ble_window_t *w, uint64_t now_us) {
+    w->open = true;
+    w->deadline_us = now_us + PL_BLE_WINDOW_US;
+}
+
+static inline void pl_ble_window_close(pl_ble_window_t *w) {
+    w->open = false;
+    w->deadline_us = 0;
+}
+
+// Returns true when this call closed the window because it ran out.
+static inline bool pl_ble_window_tick(pl_ble_window_t *w, uint64_t now_us) {
+    if (w->open && now_us >= w->deadline_us) {
+        pl_ble_window_close(w);
+        return true;
+    }
+    return false;
+}
+
+// "Allow a phone" is refused with every slot taken: no silent eviction.
+static inline bool pl_ble_can_open_window(uint8_t bonded_count) {
+    return bonded_count < PL_BLE_PHONE_MAX;
+}
+
+typedef enum {
+    PL_BLE_PAIR_ACCEPT = 0,
+    PL_BLE_PAIR_DECLINE_CLOSED, // no window open
+    PL_BLE_PAIR_DECLINE_FULL,   // window open but every slot taken
+} pl_ble_pair_decision_t;
+
+// The Just Works request: bond only inside the window and only into a free slot.
+static inline pl_ble_pair_decision_t pl_ble_pair_decide(bool window_open, uint8_t bonded_count) {
+    if (!window_open) {
+        return PL_BLE_PAIR_DECLINE_CLOSED;
+    }
+    return bonded_count < PL_BLE_PHONE_MAX ? PL_BLE_PAIR_ACCEPT : PL_BLE_PAIR_DECLINE_FULL;
+}
+
+typedef enum {
+    PL_BLE_LINK_KEEP = 0,
+    PL_BLE_LINK_DROP_UNAUTH,
+    PL_BLE_LINK_DROP_IDLE,
+} pl_ble_link_verdict_t;
+
+// `unauth_since_us`: connect time, or the pairing start if later. `last_active_us`:
+// connect time, or the last request. Only one clock is consulted, by authorisation.
+static inline pl_ble_link_verdict_t pl_ble_link_verdict(
+    bool authorised, bool pairing, uint64_t unauth_since_us, uint64_t last_active_us, uint64_t now_us
+) {
+    if (!authorised) {
+        uint64_t limit = pairing ? PL_BLE_PAIRING_LIMIT_US : PL_BLE_UNAUTH_LIMIT_US;
+        return (now_us >= unauth_since_us && now_us - unauth_since_us > limit) ? PL_BLE_LINK_DROP_UNAUTH : PL_BLE_LINK_KEEP;
+    }
+    return (now_us >= last_active_us && now_us - last_active_us > PL_BLE_IDLE_LIMIT_US) ? PL_BLE_LINK_DROP_IDLE
+                                                                                      : PL_BLE_LINK_KEEP;
+}
+
+// A second LE connection while one is up is refused, never allowed to overwrite
+// the first one's state.
+static inline bool pl_ble_accept_connection(bool have_connection) {
+    return !have_connection;
 }
 
 #endif // PICO_LINK_BLE_CONTROL_LOGIC_H

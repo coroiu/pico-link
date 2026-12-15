@@ -5,9 +5,9 @@
 // on CYW43 boards; everything here runs in BTstack's context (the async_context
 // background IRQ), never thread context, and never calls Rust.
 //
-// Security is split: this bead rejects every request unless the link is encrypted
-// AND bonded (or the temporary PL_BLE_DEV_OPEN flag); the pairing policy (60 s
-// "Allow a phone" window, 4 phones, forget) is bead l838.4.
+// Security: every request is rejected unless the link is encrypted AND bonded. New
+// bonds are accepted only inside a 60 s "Allow a phone" window (bead l838.4), at
+// most 4 phones; unauthorised and silent links are dropped.
 #ifndef PICO_LINK_BLE_CONTROL_H
 #define PICO_LINK_BLE_CONTROL_H
 
@@ -19,5 +19,31 @@ void pl_ble_control_init(void);
 
 // True while a phone is connected.
 bool pl_ble_control_connected(void);
+
+// --- phones (bead pico-link-l838.4), thread-context API -----------------------------
+// BTstack owns the bonds and the window; these only leave requests for it (applied
+// within ~250 ms) and read the published snapshot.
+
+#define PL_BLE_PHONES_MAX 4
+
+typedef struct {
+    uint8_t slot;
+    uint8_t flags; // bit0 connected
+    uint8_t id_tail[2];
+} pl_ble_phone_t;
+
+typedef struct {
+    bool window_open;
+    uint8_t count;
+    pl_ble_phone_t phones[PL_BLE_PHONES_MAX];
+} pl_ble_phones_t;
+
+// Open the 60 s "Allow a phone" window. Refused (logged) with every slot taken.
+void pl_ble_control_request_allow(void);
+// Forget a phone by slot; 0xFF = every phone. Disconnects it if connected.
+void pl_ble_control_request_forget(uint8_t slot);
+// Copy the latest snapshot; returns its generation (changes whenever the snapshot
+// does; 0 = nothing published yet).
+uint32_t pl_ble_control_phones(pl_ble_phones_t *out);
 
 #endif // PICO_LINK_BLE_CONTROL_H
