@@ -59,6 +59,12 @@ fn every_info_text_fits_the_height_budget_at_both_widths() {
 fn the_usb_audio_page_height_is_pinned() {
     assert_eq!(wrapped_height(&help::USB_AUDIO, 206), 156, "240 panel");
     assert_eq!(wrapped_height(&help::USB_AUDIO, 286), 138, "320 panel");
+    // Line counts catch a one-word addition that wraps onto an existing line's
+    // spare room (same px) or a new line (px changes) either way.
+    for (content, lines) in [(206, 8usize), (286, 7usize)] {
+        let n = crate::render::info::Layout::new(&help::USB_AUDIO, text_measure(content)).line_count();
+        assert_eq!(n, lines, "wrapped line count at content width {content}");
+    }
 }
 
 /// A page's own words, unwrapped, never contain a word wider than the measure
