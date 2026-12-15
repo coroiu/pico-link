@@ -27,12 +27,14 @@ use super::picker::{build_picker_view_screen, PickerOption};
 /// The row label, the picker and confirm titles, and the notice title.
 pub(crate) const USB_AUDIO_TITLE: &str = "USB audio";
 /// The picker note on the trial row, and the Settings row's value.
-const TESTING: &str = "testing";
-const CONFIRM_BODY: &str = "Pico Link restarts. It may show up as a new sound device.";
+pub(crate) const TESTING: &str = "trying";
+const CONFIRM_BODY: &str = "Pico Link restarts. Your computer may show it as a new sound device.";
 const RESTARTING: &str = "Restarting";
+/// The revert notice's headline: it names no mode, so it reads without having picked one.
+const NOTICE_HEADLINE: &str = "Switch didn't work";
 
-/// The Settings row's value: the active mode's name, `testing` while a trial
-/// is pending, `None` (no row) until C has reported.
+/// The Settings row's value: the active mode's name, `trying` while a switch
+/// is not yet kept, `None` (no row) until C has reported.
 pub(crate) fn row_value(status: UsbClassStatus) -> Option<String> {
     if !status.offered() {
         None
@@ -96,9 +98,9 @@ pub(crate) struct UsbNotice {
 impl UsbNotice {
     /// A trial of the other class reverted; `active` is the class now running.
     pub(crate) fn reverted(active: u8) -> Self {
-        let back = UsbClassStatus::class_name(active);
-        let failed = UsbClassStatus::class_name(UsbClassStatus::other(active));
-        Self { headline: format!("Back to {back}"), body: format!("{failed} didn't start. Pico Link went back to {back}.") }
+        let now = UsbClassStatus::class_name(active);
+        let tried = UsbClassStatus::class_name(UsbClassStatus::other(active));
+        Self { headline: String::from(NOTICE_HEADLINE), body: format!("The computer didn't start using {tried} after two tries. Pico Link is on {now} again.") }
     }
 }
 

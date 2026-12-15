@@ -279,22 +279,22 @@ string.
 | helpCompat | web | Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones. |
 | confirmTitle | web | Switch USB audio to {mode}? |
 | confirmRestart | web | The dongle restarts. Audio stops for a few seconds. |
-| confirmNewDevice | web | It may show up as a new sound device. Check your computer's sound output and volume afterwards. |
-| confirmRevert | web | If this computer can't use {mode}, the dongle goes back to {other} within a minute. |
+| confirmNewDevice | web | Your computer may show the dongle as a new sound device. Afterwards, check its sound output and volume. |
+| confirmRevert | web | The dongle keeps {mode} only once this computer starts using its audio. After two failed tries, it goes back to {other} on its own. |
 | confirmGo / confirmCancel | web | Switch and restart / Cancel |
 | restarting | web | Restarting the dongle... |
-| checking | web | Checking that this computer can use {mode}... |
+| checking | web | Waiting for this computer to start using {mode}. |
 | late | web | Still waiting for the dongle. If Chrome doesn't reconnect by itself, press Connect and pick Pico Link. |
 | done | web toast | USB audio is now {mode}. |
-| reverted | web | USB audio went back to {other}. This computer didn't start using {mode}. |
+| reverted | web | This computer didn't start using {mode} after two tries. The dongle is on {other} again. |
 | failed | web | (existing) The dongle did not accept the change. Try again. |
 | restoreNote | web | The dongle restarts to apply it. |
 | devHeadline | device | Switch to {mode}? |
-| devBody | device | Pico Link restarts. It may show up as a new sound device. |
+| devBody | device | Pico Link restarts. Your computer may show it as a new sound device. |
 | devRestarting | device | Restarting |
-| devTesting | device picker note | testing |
-| devRevertHead | device | Back to {other} |
-| devRevertBody | device | {mode} didn't start. Pico Link went back to {other}. |
+| devTesting | device picker note and Settings row value | trying |
+| devRevertHead | device | Switch didn't work |
+| devRevertBody | device | The computer didn't start using {mode} after two tries. Pico Link is on {other} again. |
 | help (Y) | device | Try Compatible (UAC1) if a game console or older device doesn't play through Pico Link. Sound quality is the same in both modes. |
 
 `{mode}` is the requested mode and `{other}` is the one it went back to. On
@@ -340,3 +340,7 @@ the 2-line fit holds for both orders.
    let the reverted notice cover it.
 3. `Verb::Restart` is a new verb on the rail. Fern, check that it doesn't
    collide with any existing rail word.
+
+## 9. Copy revision (bead pico-link-mshn, 2026-12-15)
+
+The section 6 table above is the revised copy. Changes: the revert notice names no mode in its headline and says what happened, the current state and that nothing is needed; the unmeasured "within a minute" is dropped; the confirm now says a new mode is kept only once the computer uses the audio; "testing" became "trying". Sections 3 and 4 still quote the earlier wording.
