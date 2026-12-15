@@ -83,7 +83,7 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
         FieldRow::action("Show alerts").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
     ];
     if let Some(value) = usb_audio {
-        let tone = if value == "testing" { Tone::Warn } else { Tone::Primary };
+        let tone = if value == super::usb_audio::TESTING { Tone::Warn } else { Tone::Primary };
         rows.push(FieldRow::action("USB audio").with_value(value, tone).with_key(ROW_USB_AUDIO_KEY));
     }
     rows.push(FieldRow::action("Debug").with_key(ROW_DEBUG_KEY));

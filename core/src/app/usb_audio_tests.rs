@@ -126,7 +126,7 @@ fn a_committed_result_or_none_shows_no_notice() {
 fn the_confirm_copy_wraps_to_three_lines_at_240_and_the_headline_to_two() {
     let chrome = crate::render::compute_chrome(Size::new(240, 240));
     let fits = crate::render::confirm::text_width(chrome.content.size.width);
-    let body = "Pico Link restarts. It may show up as a new sound device.";
+    let body = "Pico Link restarts. Your computer may show it as a new sound device.";
     let lines = face(Role::Small).wrap(body, fits, 3);
     assert_eq!(lines.join(" "), body, "nothing may be cut off");
     assert_eq!(lines.len(), 3);
@@ -141,13 +141,13 @@ fn the_confirm_copy_wraps_to_three_lines_at_240_and_the_headline_to_two() {
 fn the_revert_notice_fits_in_both_orders_at_240() {
     let fits = 240 - 2 * 12;
     for (headline, body) in [
-        ("Back to Full", "Compatible didn't start. Pico Link went back to Full."),
-        ("Back to Compatible", "Full didn't start. Pico Link went back to Compatible."),
+        ("Switch didn't work", "The computer didn't start using Compatible after two tries. Pico Link is on Full again."),
+        ("Switch didn't work", "The computer didn't start using Full after two tries. Pico Link is on Compatible again."),
     ] {
         assert_eq!(face(Role::Heading).wrap(headline, fits, 2).len(), 1, "{headline}");
         let lines = face(Role::Small).wrap(body, fits, 3);
         assert_eq!(lines.join(" "), body);
-        assert!(lines.len() <= 2, "{body}: {}", lines.len());
+        assert!(lines.len() <= 3, "{body}: {}", lines.len());
     }
 }
 
