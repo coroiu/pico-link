@@ -2901,8 +2901,45 @@ static void pl_a2dp_assert_core1_stack_no_overlap(void) {
 // Launches core1 into pl_a2dp_core1_entry(). Call once, after cyw43/BTstack
 // init (design sec 8's G3 bead description) -- core1 then runs forever;
 // there is no corresponding "stop core1" function (design sec 4.2).
+#ifdef PL_DEBUG_REMOTE
+// Bead pico-link-f1rf.8 (debug-only): stack high-water by paint-and-scan.
+// Main stack: [__StackBottom, __StackTop) painted at the top of main() below
+// the live sp; core1: s_core1_stack painted just before launch.
+#define PL_STACK_PAINT 0xA5A5A5A5u
+void pl_stackhw_paint_main(void) {
+    extern uint32_t __StackBottom;
+    uint32_t *p = &__StackBottom;
+    uint32_t *lim = (uint32_t *)((uintptr_t)__builtin_frame_address(0) - 256u);
+    while (p < lim) {
+        *p++ = PL_STACK_PAINT;
+    }
+}
+static uint32_t stackhw_min_free(const uint32_t *lo, const uint32_t *hi) {
+    const uint32_t *p = lo;
+    while (p < hi && *p == PL_STACK_PAINT) {
+        p++;
+    }
+    return (uint32_t)((uintptr_t)p - (uintptr_t)lo);
+}
+void pl_stackhw_report(void) {
+    extern uint32_t __StackBottom;
+    extern uint32_t __StackTop;
+    uint32_t mf = stackhw_min_free(&__StackBottom, &__StackTop);
+    uint32_t cf = stackhw_min_free(s_core1_stack, s_core1_stack + 1024);
+    pl_log("stackhw: main size=%lu min_free=%lu used_peak=%lu | core1 size=%lu min_free=%lu used_peak=%lu\r\n",
+           (unsigned long)((uintptr_t)&__StackTop - (uintptr_t)&__StackBottom), (unsigned long)mf,
+           (unsigned long)((uintptr_t)&__StackTop - (uintptr_t)&__StackBottom - mf), (unsigned long)sizeof(s_core1_stack),
+           (unsigned long)cf, (unsigned long)(sizeof(s_core1_stack) - cf));
+}
+#endif
+
 void pl_a2dp_launch_core1(void) {
     pl_a2dp_assert_core1_stack_no_overlap();
+#ifdef PL_DEBUG_REMOTE
+    for (unsigned i = 0; i < 1024; i++) {
+        s_core1_stack[i] = PL_STACK_PAINT;
+    }
+#endif
     multicore_launch_core1_with_stack(pl_a2dp_core1_entry, s_core1_stack, sizeof(s_core1_stack));
 }
 

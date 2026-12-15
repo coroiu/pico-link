@@ -487,6 +487,9 @@ static void push_usb_class_if_changed(struct PlUi *ui) {
 }
 
 int main(void) {
+#if defined(PL_DEBUG_REMOTE) && defined(PL_ENCODER_ON_CORE1)
+    pl_stackhw_paint_main(); // bead f1rf.8: paint the main stack below sp
+#endif
     // Bead pico-link-okx (F4): THE literal first statement of main() --
     // snapshots watchdog_hw->reason/scratch[] before anything else in this
     // firmware (including pl_log_ring_init() right below) can run and
@@ -1926,6 +1929,14 @@ int main(void) {
             audio_report_start_us = now_us;
             audio_report_start_bytes = bytes_now;
 
+#if defined(PL_DEBUG_REMOTE) && defined(PL_ENCODER_ON_CORE1)
+            {
+                static uint32_t s_stackhw_n;
+                if ((++s_stackhw_n % 10u) == 0u) {
+                    pl_stackhw_report(); // bead f1rf.8: every ~10 s
+                }
+            }
+#endif
             // Rust UI heap, 1 Hz check, printed only when the peak moved.
             static uint32_t s_heap_peak_logged = UINT32_MAX;
             PlHeapStats hs;
