@@ -482,7 +482,8 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
             }
             KEY_USB_CLASS => match value.first() {
                 Some(&v @ (1 | 2)) => img.usb_class = Some(v),
-                Some(_) => return Err(BackupError::InvalidSetting(key)),
+                // A class from newer firmware (3 = Hi-res): no change, counted as skipped.
+                Some(_) => img.skipped_unknown += 1,
                 None => return Err(BackupError::Malformed),
             },
             KEY_SCREENSAVER => {

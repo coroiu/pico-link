@@ -2,7 +2,7 @@
 // pico-link-jyhk.11). GET_INFO has no Rust owner (see info-v1.json's own
 // `_comment`), so this is the only fixture cross-check for this decoder.
 import { describe, expect, it } from "vitest";
-import { decodeDeviceInfo, INFO_WIRE_LEN, opMaskSupports } from "./info";
+import { decodeDeviceInfo, INFO_WIRE_LEN, opMaskSupports, usbModeSupported } from "./info";
 import { HOST_OP_SET_USB_CLASS } from "./ops";
 import { fixtureBytes, fixtureJson } from "../test/fixtures";
 
@@ -49,7 +49,7 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v5.bin", () => {
   });
 });
 
-// The 61-byte info_ver 6 reply (USB audio class state appended).
+// The 62-byte info_ver 6 reply (USB audio class state appended).
 describe("decodeDeviceInfo vs fixtures/telemetry/info-v6.bin", () => {
   it("reads the USB class fields and keeps every older field", () => {
     const decoded = decodeDeviceInfo(fixtureBytes("info-v6.bin"));
@@ -62,6 +62,7 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v6.bin", () => {
       usb_class_committed: number;
       usb_class_trial: number;
       usb_class_last_result: number;
+      usb_modes_supported: number;
     }>("info-v6.json");
     expect(fixtureBytes("info-v6.bin").byteLength).toBe(fixture.wire_len);
     expect(decoded!.infoVer).toBe(fixture.info_ver);
@@ -73,17 +74,34 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v6.bin", () => {
       trial: fixture.usb_class_trial,
       lastResult: fixture.usb_class_last_result,
     });
+    expect(decoded!.usbModesSupported).toBe(fixture.usb_modes_supported);
+    expect(usbModeSupported(decoded!, 1)).toBe(true);
+    expect(usbModeSupported(decoded!, 2)).toBe(true);
+    expect(usbModeSupported(decoded!, 3)).toBe(false);
     expect(opMaskSupports(decoded!.v2!.opMask, HOST_OP_SET_USB_CLASS)).toBe(true);
     expect(opMaskSupports(decoded!.v2!.opMask, 28)).toBe(false);
   });
 
-  it("has no USB class on a v5 reply, and ignores bytes past 61 or a short v6", () => {
+  it("has no USB class on a v5 reply, and ignores bytes past 62 or a short v6", () => {
     expect(decodeDeviceInfo(fixtureBytes("info-v5.bin"))!.usbClass).toBeUndefined();
     const longer = new Uint8Array(70);
     longer.set(fixtureBytes("info-v6.bin"));
     longer[65] = 9;
     expect(decodeDeviceInfo(longer)!.usbClass).toEqual({ active: 2, committed: 2, trial: 0, lastResult: 0 });
+    expect(decodeDeviceInfo(longer)!.usbModesSupported).toBe(6);
     const short = fixtureBytes("info-v6.bin").slice(0, 57);
     expect(decodeDeviceInfo(short)!.usbClass).toBeUndefined();
+    expect(decodeDeviceInfo(short)!.usbModesSupported).toBeUndefined();
+  });
+
+  it("reads a dev-build 61-byte v6 as UAC1+UAC2 and a future Hi-res bit as supported", () => {
+    const old = fixtureBytes("info-v6.bin").slice(0, 61);
+    const d = decodeDeviceInfo(old)!;
+    expect(d.usbClass).toBeDefined();
+    expect(d.usbModesSupported).toBeUndefined();
+    expect(usbModeSupported(d, 1) && usbModeSupported(d, 2) && !usbModeSupported(d, 3)).toBe(true);
+    const hi = fixtureBytes("info-v6.bin").slice();
+    hi[61] = 0x0e;
+    expect(usbModeSupported(decodeDeviceInfo(hi)!, 3)).toBe(true);
   });
 });

@@ -399,6 +399,9 @@ typedef struct __attribute__((packed)) {
     uint8_t usb_class_committed;
     uint8_t usb_class_trial;
     uint8_t usb_class_last_result;
+    // Bitmask of the class values this image accepts (bit N = class N; today
+    // UAC1|UAC2 = 0x06, bead pico-link-f1rf.2). Appended to v6 before v6 shipped.
+    uint8_t usb_modes_supported;
 } pl_cfg_info_wire_t;
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
@@ -409,14 +412,14 @@ typedef struct __attribute__((packed)) {
 // then 29 zero bytes); fixtures/telemetry/info-v2.bin is the golden of the
 // full 51-byte v2 struct (lib_proto=1, op_proto=1, mailbox_len=1024,
 // op_mask=PL_CFG_OP_MASK, library_max_len=1022). Those are the first 51
-// bytes (41 + 1+1+2+4+2); info_ver 3, 4, 5 and 6 append 2, 1, 3 and 4 more (61
+// bytes (41 + 1+1+2+4+2); info_ver 3, 4, 5 and 6 append 2, 1, 3 and 5 more (62
 // total, no padding: the struct is packed; info-v5.bin and info-v6.bin are the
-// goldens of the 57 and 61 byte replies). A
+// goldens of the 57 and 62 byte replies). A
 // layout change here
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 61, "pl_cfg_info_wire_t size changed -- info_ver 6 is 57 (v5) + 4 u8 USB class fields");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 62, "pl_cfg_info_wire_t size changed -- info_ver 6 is 57 (v5) + 5 u8 USB class fields");
 
 // Thread context (main.c's superloop). Acts on an accepted ENTER_ESP_UPDATER:
 // logs and reboots into updater mode. Never returns once it has acted.

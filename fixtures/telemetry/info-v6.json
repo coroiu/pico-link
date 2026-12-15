@@ -1,6 +1,6 @@
 {
-  "_comment": "Hand-written golden decode of info-v6.bin (bead pico-link-53wk.3): GET_INFO has no Rust owner, keep in step with pl_cfg_info_wire_t by hand. info-v5 plus the four USB audio class bytes; op_mask has bits 1-23 and 25-27 (bit 24 is the board's button, off here).",
-  "wire_len": 61,
+  "_comment": "Hand-written golden decode of info-v6.bin (bead pico-link-53wk.3): GET_INFO has no Rust owner, keep in step with pl_cfg_info_wire_t by hand. info-v5 plus the four USB audio class bytes and usb_modes_supported (bead pico-link-f1rf.2, bitmask UAC1|UAC2); op_mask has bits 1-23 and 25-27 (bit 24 is the board's button, off here).",
+  "wire_len": 62,
   "info_ver": 6,
   "import_proto": 1,
   "status_ver": 1,
@@ -20,5 +20,6 @@
   "usb_class_active": 2,
   "usb_class_committed": 2,
   "usb_class_trial": 0,
-  "usb_class_last_result": 0
+  "usb_class_last_result": 0,
+  "usb_modes_supported": 6
 }

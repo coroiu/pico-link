@@ -25,7 +25,7 @@
 //! | 24 | `SET_BUTTON_MAP` | `single, double, hold` (`u8` action ids) |
 //! | 25 | `SET_CUSHION_POLICY` | `policy` (`u8`: `1` Low latency, `2` Stable) |
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
-//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2) |
+//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2; any other value is a no-op) |
 //!
 //! Ops 28 and up are reserved for the BLE epic (`pico-link-l838`).
 //!
@@ -754,13 +754,17 @@ impl App {
         HostOpStatus::done(seq, op)
     }
 
-    /// Reject, never default. Core cannot know whether a trial is pending, so a
-    /// valid class always reaches C, which decides "nothing to do" itself.
-    /// The device reboots shortly after this status is readable.
+    /// An empty body is rejected, never defaulted. A class value this build does
+    /// not know (3 = Hi-res on newer firmware, 0, anything else) means "no
+    /// change": done, nothing queued, so a newer web cannot move an older device.
+    /// Core cannot know whether a trial is pending, so a valid class always
+    /// reaches C, which decides "nothing to do" itself. The device reboots
+    /// shortly after this status is readable.
     fn host_op_set_usb_class(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
         let class = match body.first() {
             Some(&c @ (1 | 2)) => c,
-            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+            Some(_) => return HostOpStatus::done(seq, op),
+            None => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
         };
         self.commands.borrow_mut().push_back(Command::SetUsbClass { class });
         HostOpStatus::done(seq, op)

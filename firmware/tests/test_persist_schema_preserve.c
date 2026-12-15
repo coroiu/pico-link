@@ -629,6 +629,21 @@ static void uc_foreign_record_is_kept(void) {
     }
 }
 
+// A valid (CRC-good, v1) record holding a class from newer firmware (3 = Hi-res)
+// after a downgrade: UAC2 this boot, record byte-identical (bead pico-link-f1rf.2).
+static void uc_unknown_class_value_is_kept(void) {
+    pl_persist_open();
+    bool trial = true;
+    for (int k = 0; k < 2; k++) {
+        memset(s_flash, 0, sizeof(s_flash));
+        if (k == 0) put_uc(1, 3, 0, 0, 0, true, 0);  // committed = 3
+        if (k == 1) put_uc(1, 1, 3, 0, 0, true, 0);  // committed UAC1, trial = 3
+        fake_tag_t before = *fake_find(uc_tag());
+        assert(uc_boot(&trial) == (k == 0 ? PL_UC_CLASS_UAC2 : PL_UC_CLASS_UAC1) && !trial);
+        assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
+    }
+}
+
 static void uc_valid_trial_counts_attempts(void) {
     pl_persist_open();
     bool trial = false;
@@ -683,6 +698,7 @@ int main(void) {
     run("usb class: existing-install probe", uc_existing_probe);
     run("usb class: crc/length corruption is rewritten", uc_crc_and_length_corruption_is_rewritten);
     run("usb class: foreign record is kept", uc_foreign_record_is_kept);
+    run("usb class: unknown class value is kept", uc_unknown_class_value_is_kept);
     run("usb class: trial counts attempts then reverts", uc_valid_trial_counts_attempts);
     run("usb class: failed attempt write means no trial", uc_failed_attempt_write_means_no_trial);
     return 0;

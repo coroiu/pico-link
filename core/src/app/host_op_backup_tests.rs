@@ -530,15 +530,19 @@ fn class_commands(app: &mut App) -> Vec<u8> {
 }
 
 #[test]
-fn op_27_queues_a_class_switch_and_rejects_anything_else() {
+fn op_27_queues_a_class_switch_rejects_empty_and_ignores_unknown_classes() {
     let mut app = booted();
     for class in [1u8, 2] {
         ok(&mut app, HostOpCode::SetUsbClass, &[class]);
         assert_eq!(class_commands(&mut app), [class]);
     }
-    for body in [&[][..], &[0], &[3], &[255]] {
-        rejected(&mut app, HostOpCode::SetUsbClass, body, OpError::InvalidRequest);
-        assert!(class_commands(&mut app).is_empty(), "a rejected op queues nothing: {body:?}");
+    rejected(&mut app, HostOpCode::SetUsbClass, &[], OpError::InvalidRequest);
+    assert!(class_commands(&mut app).is_empty(), "a rejected op queues nothing");
+    // Forward compatibility (bead pico-link-f1rf.2): a class this build does not
+    // know (3 = Hi-res on newer firmware) is "no change": done, nothing queued.
+    for body in [&[0u8][..], &[3], &[255], &[3, 1]] {
+        ok(&mut app, HostOpCode::SetUsbClass, body);
+        assert!(class_commands(&mut app).is_empty(), "an unknown class queues nothing: {body:?}");
     }
 }
 
@@ -642,8 +646,8 @@ fn a_partially_failed_restore_does_not_switch_the_usb_class() {
 }
 
 #[test]
-fn key_9_with_a_value_that_is_not_a_class_fails_the_decode() {
-    use super::backup::{decode_backup, BackupError, KEY_USB_CLASS};
+fn key_9_with_an_unknown_class_is_skipped_not_a_failure() {
+    use super::backup::{decode_backup, KEY_USB_CLASS};
     let mut a = source_app();
     a.handle_event(Event::UsbClassLoaded { committed: 2 });
     let mut image = download(&mut a);
@@ -653,5 +657,13 @@ fn key_9_with_a_value_that_is_not_a_class_fails_the_decode() {
     image[crc_at..crc_at + 4].fill(0);
     let crc = crc32(&image);
     image[crc_at..crc_at + 4].copy_from_slice(&crc.to_le_bytes());
-    assert_eq!(decode_backup(&image), Err(BackupError::InvalidSetting(KEY_USB_CLASS)));
+    let img = decode_backup(&image).expect("an unknown class must not fail the decode");
+    assert_eq!(img.usb_class, None, "no class to restore");
+    assert_eq!(img.skipped_unknown, 1);
+    // And a restore of that image never queues a class switch.
+    let mut b = booted();
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    assert!(class_commands(&mut b).is_empty());
 }

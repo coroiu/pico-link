@@ -4,7 +4,10 @@
 // (firmware/tests/test_usb_class_logic.c). persist.c owns the PL:S:12 record
 // and calls these; usb_class.c owns the fail timer and the commit latch.
 //
-// Class values are the pl_uac_mode_t values: 1 = UAC1, 2 = UAC2.
+// Class values are the pl_uac_mode_t values: 1 = UAC1, 2 = UAC2. Values from 3
+// up are reserved for newer firmware (3 = Hi-res, bead pico-link-f1rf): this
+// build treats them as "unknown = no change" everywhere -- op 27, backup key 9
+// restore, and the PL:S:12 record at boot (design 2026-12-15-ldac-96khz sec 4).
 #ifndef PICO_LINK_USB_CLASS_LOGIC_H
 #define PICO_LINK_USB_CLASS_LOGIC_H
 
@@ -13,6 +16,10 @@
 
 #define PL_UC_CLASS_UAC1 1u
 #define PL_UC_CLASS_UAC2 2u
+#define PL_UC_CLASS_UNKNOWN_MIN 3u
+
+// GET_INFO v6 usb_modes_supported: bit N set = this image accepts class value N.
+#define PL_UC_MODES_SUPPORTED ((1u << PL_UC_CLASS_UAC1) | (1u << PL_UC_CLASS_UAC2))
 
 // A trial boot is allowed this many boots before it is reverted.
 #define PL_UC_MAX_ATTEMPTS 2u
@@ -33,6 +40,12 @@ typedef struct {
 
 static inline bool pl_uc_class_valid(uint8_t c) {
     return c == PL_UC_CLASS_UAC1 || c == PL_UC_CLASS_UAC2;
+}
+
+// A class value a newer firmware may have written (3..255). Not valid here and
+// not nonsense either: it must never be rewritten or acted on.
+static inline bool pl_uc_class_unknown(uint8_t c) {
+    return c >= PL_UC_CLASS_UNKNOWN_MIN;
 }
 
 // A record that passed its CRC can still hold nonsense: all of these must hold
@@ -69,6 +82,16 @@ static inline pl_uc_rec_kind_t pl_uc_classify(int len, uint8_t version, bool crc
     return PL_UC_REC_INVALID;
 }
 
+// A CRC-good record whose committed or trial holds a class this build does not
+// know (and whose other fields are sane): written by newer firmware, then this
+// image was flashed over it (a downgrade).
+static inline bool pl_uc_state_foreign_class(const pl_uc_state_t *s) {
+    bool c_ok = pl_uc_class_valid(s->committed) || pl_uc_class_unknown(s->committed);
+    bool t_ok = s->trial == 0 || pl_uc_class_valid(s->trial) || pl_uc_class_unknown(s->trial);
+    bool any_unknown = pl_uc_class_unknown(s->committed) || pl_uc_class_unknown(s->trial);
+    return any_unknown && c_ok && t_ok && s->trial_attempts <= PL_UC_MAX_ATTEMPTS && s->last_result <= PL_UC_RESULT_REVERTED;
+}
+
 typedef struct {
     uint8_t use_class;     // the class this boot enumerates as
     pl_uc_state_t next;    // the state after this boot's decision
@@ -83,6 +106,8 @@ typedef struct {
 // - Absent or invalid record: an existing install is pinned to UAC2 (a corrupt
 //   record never moves a working install to a new class); a virgin store gets
 //   the build default.
+// - Valid but holding a class value from newer firmware (3..255): see
+//   pl_uc_state_foreign_class; run a known class, never write.
 // - Valid, no trial: obey `committed`.
 // - Valid, trial pending: below PL_UC_MAX_ATTEMPTS count the attempt and use the
 //   trial class; at the limit clear the trial, record "reverted", use committed.
@@ -93,6 +118,15 @@ static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_
         // Newer firmware wrote this: leave it alone and run the safe class.
         out.use_class = PL_UC_CLASS_UAC2;
         out.next = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC2};
+        return out;
+    }
+    if (kind == PL_UC_REC_VALID && stored != 0 && pl_uc_state_foreign_class(stored)) {
+        // Unknown class value: never rewritten (the newer firmware's intent stays
+        // on flash). An unknown committed class runs the safe UAC2; a known
+        // committed class with an unknown trial pending keeps running committed.
+        uint8_t c = pl_uc_class_valid(stored->committed) ? stored->committed : PL_UC_CLASS_UAC2;
+        out.use_class = c;
+        out.next = (pl_uc_state_t){.committed = c};
         return out;
     }
     if (kind != PL_UC_REC_VALID || stored == 0 || !pl_uc_state_valid(stored)) {
