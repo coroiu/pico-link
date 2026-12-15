@@ -75,3 +75,21 @@ describe("formatAge", () => {
     expect(formatAge(90_000)).toBe("2 min ago");
   });
 });
+
+describe("fault value text matches the device why page", () => {
+  const withValue = (value: DecodedFault["value"]): DecodedFault => ({ count: 1, firstSeenMs: 0, lastSeenMs: 0, value });
+  const text = (key: "buf_starved" | "buf_overflow" | "usb_supply_low" | "air_congested" | "enc_resync", value: DecodedFault["value"]) => {
+    const faults = emptyFaults();
+    faults[key] = withValue(value);
+    return buildFaultRows(faults, 1000)[0].valueText;
+  };
+  it("shows frames as time, 48 per ms, rounded up", () => {
+    expect(text("buf_overflow", { kind: "count", value: 140 })).toBe("Dropped 3ms of sound.");
+    expect(text("enc_resync", { kind: "count", value: 48 })).toBe("Skipped 1ms of sound.");
+  });
+  it("words the other numbers like the device", () => {
+    expect(text("buf_starved", { kind: "millis", value: 4 })).toBe("Lowest buffer: 4ms.");
+    expect(text("air_congested", { kind: "count", value: 5 })).toBe("Sending stalled 5 times.");
+    expect(text("usb_supply_low", { kind: "ratio", value: 159 })).toBe("Arriving at 62% of normal.");
+  });
+});
