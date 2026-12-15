@@ -351,14 +351,14 @@ describe("wrong-firmware warning", () => {
 
   it("running the screen build", () => {
     const v = view("pimoroni_plus2w", false);
-    expect(v.phase).toEqual({ tone: "warn", text: "You are running firmware made for the Pimoroni Pico Plus 2 W with a screen, on a Raspberry Pi Pico 2 W. That is not a supported setup.", hint: "The Pico 2 W firmware has no screen support." });
+    expect(v.phase).toEqual({ tone: "warn", text: "You're running firmware made for the Pimoroni Pico Plus 2 W, which has a screen, on a Raspberry Pi Pico 2 W, which has no screen. This setup isn't supported.", hint: "The Pico 2 W firmware has no screen support." });
     expect(v.actions.map((a) => a.label)).toEqual(["Switch to Pico 2 W firmware", "Keep current firmware", "Restart board without updating"]);
     expect(v.boardLine).not.toBeNull();
   });
 
   it("chosen firmware", () => {
     const v = view("pico_link_hw", true);
-    expect(v.phase?.text).toBe("You chose firmware made for the Pico Link board, for a Raspberry Pi Pico 2 W. That is not a supported setup.");
+    expect(v.phase?.text).toBe("You chose firmware made for the Pico Link board, which has a screen, for a Raspberry Pi Pico 2 W, which has no screen. This setup isn't supported.");
     expect(v.actions[1].label).toBe("Install it anyway");
   });
 

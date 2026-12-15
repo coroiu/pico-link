@@ -44,7 +44,7 @@ export const PLAN = {
   }),
   current: (target: string) => ({
     title: `Main firmware is the latest (${target})`,
-    body: "The Bluetooth chip can only be checked by restarting the board into its updater for a few seconds. Audio drops while it checks. Nothing is written if it already matches.",
+    body: "To check the Bluetooth chip, the board restarts into its updater for a few seconds. Audio stops during the check. If the chip is already up to date, nothing is written to it.",
   }),
   repair: (target: string) => ({
     title: "Bluetooth chip is not responding",
@@ -66,14 +66,14 @@ export const START_REASON = {
   retry: "Retry",
 } as const;
 
-const MADE_FOR: Record<BoardId, string> = { pimoroni_plus2w: "the Pimoroni Pico Plus 2 W with a screen", pico_link_hw: "the Pico Link board", pico2_w: "the Raspberry Pi Pico 2 W" };
+const MADE_FOR: Record<BoardId, string> = { pimoroni_plus2w: "the Pimoroni Pico Plus 2 W", pico_link_hw: "the Pico Link board", pico2_w: "the Raspberry Pi Pico 2 W" };
 
 /** The one chip warning (bead pico-link-g40i.15): a Pico 2 W with firmware for a board with a screen. */
 export const CHIP = {
   warning(s: { keep: BoardId; canSwitch: boolean; chose: boolean }) {
     const what = `firmware made for ${MADE_FOR[s.keep]}`;
     return {
-      text: `${s.chose ? `You chose ${what}, for` : `You are running ${what}, on`} a Raspberry Pi Pico 2 W. That is not a supported setup.`,
+      text: `${s.chose ? `You chose ${what}, which has a screen, for` : `You're running ${what}, which has a screen, on`} a Raspberry Pi Pico 2 W, which has no screen. This setup isn't supported.`,
       hint: s.canSwitch ? "The Pico 2 W firmware has no screen support." : "To switch, restart without updating and install the Pico 2 W file. It has no screen support.",
     };
   },
@@ -132,7 +132,7 @@ export const TITLE = {
 export const BODY = {
   finish: "The board started in its Bluetooth updater because an update was interrupted. Bluetooth is off until it is finished. What was already written is not written again.",
   unfinished: { firmware: "The main firmware step was interrupted. Continuing starts it again; that is safe to repeat.", controller: "The main firmware is installed. The Bluetooth chip step did not finish." },
-  start: { bootsel: "Blank or new board, or you held BOOTSEL (Pico 2 W, Pimoroni) / the knob (Pico Link board) while plugging in.", running: "It is running normally, but this page is not connected to it." },
+  start: { bootsel: "A new or blank board, or one you plugged in while holding BOOTSEL (Pico 2 W, Pimoroni) or the knob (Pico Link board).", running: "It is running normally, but this page is not connected to it." },
   unsupported: "Alternative without WebUSB: hold BOOTSEL while plugging the board in and drag the .uf2 onto the RP2350 drive. Your pairings are kept that way too.",
 };
 
@@ -146,7 +146,7 @@ export const FILE = {
 
 export const RESULT = {
   firmware: { updated: "Main firmware: updated.", current: (v: string) => `Main firmware: already ${v}, not rewritten.` },
-  controller: { updated: "Bluetooth chip: updated.", current: "Bluetooth chip: already up to date, nothing written.", notOffered: "Bluetooth chip: not updated. This release does not offer its image yet. If Bluetooth does not come back, open Settings > Advanced > Bluetooth chip." },
+  controller: { updated: "Bluetooth chip: updated.", current: "Bluetooth chip: already up to date, nothing written.", notOffered: "Bluetooth chip: not updated. This firmware release has no Bluetooth chip image to install, so the chip was left as it was. If Bluetooth stays off, open Settings > Advanced > Bluetooth chip." },
   recovery: "Bluetooth chip: update finished.",
   file: "Main firmware: installed.",
 };

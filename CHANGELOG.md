@@ -17,13 +17,13 @@ embeds this file in the release manifest.
 - The web Home page shows when the dongle is searching for or pairing with headphones.
 
 ### Changed
-- Searching for new headphones now pauses while music is streaming, so audio no longer stutters during a search. Searches last 30 seconds, and the dongle does not search at power-up when it already has saved headphones.
+- On the Pimoroni Pico Plus 2 W and Pico 2 W, searching for new headphones pauses the music until the search ends. A search lasts 30 seconds. The dongle doesn't search at power-up when it already has saved headphones.
 - Pairing is saved even while the computer is streaming audio to the dongle.
-- The web Home level meter matches the 32 segments and colours shown on the device.
+- The level meter on the web Home page now looks like the one on the device.
 
 ### Fixed
 - Connecting to headphones is more reliable when both sides try to connect at the same moment.
-- The Bluetooth link is dropped cleanly on every restart, so headphones reconnect reliably afterwards.
+- Before every restart, the dongle now disconnects the Bluetooth link to the headphones.
 - The web companion no longer mistakes a Pimoroni board for the custom board.
 
 ## [0.17.2] - 2026-12-14
@@ -44,7 +44,7 @@ embeds this file in the release manifest.
 - The web companion accepts larger backup files.
 
 ### Changed
-- The cover transition is always on for boards with the 18-bit screen, and its Debug setting is gone.
+- On the Pico Link board, album art now always slides and fades to the next track. The switch under Settings > Debug is removed.
 - On Home, the effect name sits on the codec row, or under the level meter when the two would overlap.
 
 ## [0.16.0] - 2026-12-14
