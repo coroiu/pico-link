@@ -20,7 +20,7 @@ macro_rules! volume_both_ways {
 }
 macro_rules! volume_one_way {
     () => {
-        "Volume syncs one way: computer to headphones."
+        "Volume syncs one way: source to headphones."
     };
 }
 pub(crate) const VOLUME_BOTH_WAYS: &str = volume_both_ways!();
@@ -50,7 +50,6 @@ pub(crate) static USB_AUDIO: HelpText = HelpText {
     blocks: &[
         HelpBlock::options(&[KEY_STANDARD], "Standard (UAC2)", STANDARD_MEANING),
         HelpBlock::options(&[KEY_COMPATIBLE], "Compatible (UAC1)", COMPATIBLE_MEANING),
-        HelpBlock::text("Both modes sound the same."),
     ],
 };
 
@@ -104,7 +103,7 @@ pub(crate) static SAVER_DISCONNECTED: HelpText = HelpText {
     title: "Disconnected",
     blocks: &[
         HelpBlock::text("The screensaver while no headphones are connected."),
-        HelpBlock::text("Black turns the screen off. Dim keeps it readable at low brightness. Aurora shows slow-moving colours."),
+        HelpBlock::text("Black turns the screen off, but muted or at volume 0 it stays dim. Dim keeps it readable at low brightness. Aurora shows slow-moving colours on panels that support it."),
     ],
 };
 
@@ -112,7 +111,7 @@ pub(crate) static SAVER_CONNECTED: HelpText = HelpText {
     title: "Connected",
     blocks: &[
         HelpBlock::text("The screensaver while headphones are connected."),
-        HelpBlock::text("Black turns the screen off. Dim keeps it readable at low brightness. Aurora shows slow-moving colours."),
+        HelpBlock::text("Black turns the screen off, but muted or at volume 0 it stays dim. Dim keeps it readable at low brightness. Aurora shows slow-moving colours on panels that support it."),
     ],
 };
 

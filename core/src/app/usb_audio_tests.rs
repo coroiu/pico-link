@@ -143,8 +143,8 @@ fn the_confirm_copy_wraps_to_three_lines_at_240_and_the_headline_to_two() {
 fn the_revert_notice_fits_in_both_orders_at_240() {
     let fits = 195; // the message's real text width at 240, read off the golden
     for (headline, body) in [
-        ("Switch didn't work", "Compatible didn't work after two tries. Pico Link is on Standard again (for computers)."),
-        ("Switch didn't work", "Standard didn't work after two tries. Pico Link is on Compatible again (for consoles)."),
+        ("Switch didn't work", "Compatible didn't work after two tries. Pico Link is on Standard again."),
+        ("Switch didn't work", "Standard didn't work after two tries. Pico Link is on Compatible again."),
     ] {
         assert_eq!(face(Role::Heading).wrap(headline, fits, 2).len(), 1, "{headline}");
         let lines = face(Role::Small).wrap(body, fits, 3);
