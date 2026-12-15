@@ -127,23 +127,38 @@ typedef struct {
     volatile uint8_t owner; // pl_cfg_transport_t, valid unless FREE
     volatile uint8_t kind;  // PL_CFG_REQ_IMPORT_PRESET / HOST_OP, valid unless FREE
     volatile uint16_t len;  // valid while PENDING
+    volatile uint32_t gen;  // bumped at every commit; names one PENDING request
+    volatile uint64_t claim_us; // when the current CLAIMED was taken
 } pl_mbx_t;
+
+// A CLAIMED mailbox older than this is presumed abandoned (the host started an
+// OUT, never finished it, and moved on -- the router only sees SETUPs for its
+// own interface, so it cannot observe "next request went elsewhere"). A new
+// try_claim then takes it over. Must exceed the slowest legitimate fill: a
+// 1 KB USB control OUT is ms; a BLE reassembly is hundreds of ms.
+#define PL_MBX_CLAIM_TIMEOUT_US 5000000ull
 
 static inline void pl_mbx_init(pl_mbx_t *m) {
     uint32_t irq = pl_cfg_irq_save();
     m->state = PL_MBX_FREE;
     m->len = 0;
+    m->gen = 0;
+    m->claim_us = 0;
     pl_cfg_irq_restore(irq);
 }
 
 // Atomic test-and-set. False when another request holds the mailbox
-// (CLAIMED or PENDING): STALL on USB, BUSY on BLE.
-static inline bool pl_mbx_try_claim(pl_mbx_t *m, pl_cfg_transport_t owner, uint8_t kind) {
+// (CLAIMED or PENDING): STALL on USB, BUSY on BLE. `now_us` lets a CLAIMED
+// mailbox older than PL_MBX_CLAIM_TIMEOUT_US be taken over (abandoned OUT).
+// A PENDING mailbox is never stolen: the superloop owns it.
+static inline bool pl_mbx_try_claim(pl_mbx_t *m, pl_cfg_transport_t owner, uint8_t kind, uint64_t now_us) {
     uint32_t irq = pl_cfg_irq_save();
-    bool won = (m->state == PL_MBX_FREE);
+    bool won = (m->state == PL_MBX_FREE) ||
+               (m->state == PL_MBX_CLAIMED && now_us - m->claim_us > PL_MBX_CLAIM_TIMEOUT_US);
     if (won) {
         m->owner = (uint8_t)owner;
         m->kind = kind;
+        m->claim_us = now_us;
         m->state = PL_MBX_CLAIMED;
     }
     pl_cfg_irq_restore(irq);
@@ -157,6 +172,7 @@ static inline bool pl_mbx_commit(pl_mbx_t *m, pl_cfg_transport_t owner, uint16_t
     bool ok = (m->state == PL_MBX_CLAIMED && m->owner == (uint8_t)owner);
     if (ok) {
         m->len = len;
+        m->gen++;
         m->state = PL_MBX_PENDING;
     }
     pl_cfg_irq_restore(irq);
@@ -197,11 +213,32 @@ static inline bool pl_mbx_pending_is(const pl_mbx_t *m, uint8_t kind) {
     return m->state == PL_MBX_PENDING && m->kind == kind;
 }
 
-// Superloop side: done with the buffer, PENDING -> FREE.
-static inline void pl_mbx_release(pl_mbx_t *m) {
+// Superloop side, atomic: if a `kind` request is PENDING, return its length and
+// generation. Pass the generation to pl_mbx_release().
+static inline bool pl_mbx_pending_begin(const pl_mbx_t *m, uint8_t kind, uint16_t *len, uint32_t *gen) {
     uint32_t irq = pl_cfg_irq_save();
-    m->state = PL_MBX_FREE;
+    bool ok = (m->state == PL_MBX_PENDING && m->kind == kind);
+    if (ok) {
+        *len = m->len;
+        *gen = m->gen;
+    }
     pl_cfg_irq_restore(irq);
+    return ok;
+}
+
+// Superloop side: done with the buffer, PENDING -> FREE -- but only if it is
+// still the SAME request (`gen` from pl_mbx_pending_begin). If a bus reset
+// dropped it meanwhile and another claimant has since taken (or even committed)
+// the mailbox, this is a no-op and must not free the other claimant's request.
+// Returns true if it freed.
+static inline bool pl_mbx_release(pl_mbx_t *m, uint32_t gen) {
+    uint32_t irq = pl_cfg_irq_save();
+    bool ok = (m->state == PL_MBX_PENDING && m->gen == gen);
+    if (ok) {
+        m->state = PL_MBX_FREE;
+    }
+    pl_cfg_irq_restore(irq);
+    return ok;
 }
 
 #endif // PICO_LINK_CFG_ROUTER_LOGIC_H
