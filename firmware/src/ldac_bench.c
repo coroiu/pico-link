@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "pico/time.h"
+#include "pico/multicore.h"
 
 #include "ldacBT.h"
 #include "usb_pump.h"
@@ -25,13 +26,15 @@
 // ldac_transport_frame sequence -- safe upper bound for the output buffer.
 #define PL_LDAC_BENCH_OUT_CAP LDACBT_MAX_NBYTES
 
-#define PL_LDAC_BENCH_SAMPLE_RATE_HZ 48000
+#ifndef PL_LDAC_BENCH_SAMPLE_RATE_HZ
+#define PL_LDAC_BENCH_SAMPLE_RATE_HZ 96000 /* S0 gate f1rf.1; 48000 = baseline */
+#endif
 #define PL_LDAC_BENCH_CHANNELS 2
 
 // Number of ldacBT_encode() calls to time per EQMID -- enough to get a
 // stable mean/max without the benchmark itself taking so long it looks like
 // a hang on the console.
-#define PL_LDAC_BENCH_ITERATIONS 200
+#define PL_LDAC_BENCH_ITERATIONS 800
 
 typedef struct {
     int eqmid;
@@ -139,6 +142,7 @@ static void pl_ldac_bench_run_case(const pl_ldac_bench_case_t *tc, uint32_t *blo
     uint64_t min_us = UINT64_MAX;
     int errors = 0;
     int ran = 0;
+    int light_calls = 0;
 
     for (int i = 0; i < PL_LDAC_BENCH_ITERATIONS; i++) {
         int pcm_used = 0;
@@ -186,11 +190,33 @@ static void pl_ldac_bench_run_case(const pl_ldac_bench_case_t *tc, uint32_t *blo
            PL_LDAC_BENCH_ITERATIONS, (unsigned long)heap_before_handle, (unsigned long)heap_after_init,
            (unsigned long)heap_after_encode, (long)(heap_after_encode - heap_after_init));
 
+    {
+        // Heavy = a call that actually encodes a frame (bimodal: the other call only buffers PCM).
+        // Classified by time: > half of the max. samples_us is sorted here.
+        uint64_t thr = ran > 0 ? samples_us[ran - 1] / 2 : 0;
+        uint64_t hsum = 0, hmax = 0, lsum = 0;
+        int hn = 0, ln = 0;
+        for (int k = 0; k < ran; k++) {
+            if (samples_us[k] > thr) { hsum += samples_us[k]; hn++; if (samples_us[k] > hmax) hmax = samples_us[k]; }
+            else { lsum += samples_us[k]; ln++; }
+        }
+        light_calls = ln;
+        avg_us = hn ? hsum / (uint64_t)hn : 0;
+        pl_log("PL_DIAG_LDAC_BENCH: %s HEAVY n=%d mean=%lu us max=%lu us; LIGHT n=%d mean=%lu us\r\n", tc->name, hn,
+               (unsigned long)avg_us, (unsigned long)hmax, ln, (unsigned long)(ln ? lsum / (uint64_t)ln : 0));
+        ran = hn;
+    }
+    {
+        unsigned long frames_per_s = (unsigned long)PL_LDAC_BENCH_SAMPLE_RATE_HZ / (unsigned long)(LDACBT_ENC_LSU * (PL_LDAC_BENCH_SAMPLE_RATE_HZ > 50000 ? 2 : 1));
+        pl_log("PL_DIAG_LDAC_BENCH: %s @%d Hz: heavy=%d light=%d frames/s=%lu heavy_mean=%lu us duty=%lu.%lu%% of one core\r\n",
+               tc->name, PL_LDAC_BENCH_SAMPLE_RATE_HZ, ran, light_calls, frames_per_s, (unsigned long)avg_us,
+               (unsigned long)(avg_us * frames_per_s / 10000), (unsigned long)((avg_us * frames_per_s / 1000) % 10));
+    }
     ldacBT_close_handle(h);
     ldacBT_free_handle(h);
 }
 
-void pl_ldac_bench_run(void) {
+static void pl_ldac_bench_body(void) {
     pl_log("PL_DIAG_LDAC_BENCH: starting -- LDACBT_ENC_LSU=%d (design assumed 128), "
            "%d iterations/EQMID, MTU=%d, input=continuous-sweep (not one block replayed)\r\n",
            LDACBT_ENC_LSU, PL_LDAC_BENCH_ITERATIONS, PL_LDAC_BENCH_MTU);
@@ -213,4 +239,23 @@ void pl_ldac_bench_run(void) {
     }
 
     pl_log("PL_DIAG_LDAC_BENCH: done\r\n");
+}
+
+static volatile int s_core1_done;
+static void pl_ldac_bench_core1_entry(void) {
+    pl_ldac_bench_body();
+    s_core1_done = 1;
+    for (;;) {
+        __asm volatile("wfe");
+    }
+}
+static uint32_t s_bench_core1_stack[4096] __attribute__((aligned(8)));
+void pl_ldac_bench_run(void) {
+    pl_log("PL_DIAG_LDAC_BENCH: running on CORE1\r\n");
+    multicore_reset_core1();
+    multicore_launch_core1_with_stack(pl_ldac_bench_core1_entry, s_bench_core1_stack, sizeof(s_bench_core1_stack));
+    while (!s_core1_done) {
+        sleep_ms(50);
+    }
+    multicore_reset_core1();
 }
