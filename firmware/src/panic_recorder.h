@@ -15,6 +15,7 @@
 #ifndef PL_PANIC_RECORDER_H
 #define PL_PANIC_RECORDER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -27,6 +28,11 @@ extern "C" {
 // panic record, prints a report over the CDC console and clears the
 // record. No-op (including no scratch-register writes) otherwise.
 void pl_panic_report_and_clear(void);
+
+// True when watchdog scratch[0] holds a panic-record magic, i.e. the previous
+// boot ended in a panic/hardfault/watchdog trip. Pure register read; call before
+// pl_panic_report_and_clear() (which clears it). Bead pico-link-f1rf.10.
+bool pl_panic_record_pending(void);
 
 // The C-side half of the one Rust -> C call (see ui-ffi's pl_ui_panic_hook
 // and main.c). `msg` points to `len` bytes of the formatted PanicInfo text

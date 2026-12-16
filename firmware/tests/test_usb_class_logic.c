@@ -443,6 +443,125 @@ static void test_last_trial(void) {
     CHECK(pl_uc_commit(&t) && t.last_trial == 0);
 }
 
+// Crash-revert (bead pico-link-f1rf.10). Models boot_health.c's RAM record.
+typedef struct { pl_uc_prev_boot_t ram; } ram_t;
+
+// One boot: evaluate the previous record, decide the class, start a new record.
+// `panic` = a panic record was pending at boot. Returns the decision.
+#if PL_HIRES_USB
+static pl_uc_boot_t crash_boot(ram_t *r, flash_t *f, bool panic, bool *revert_out) {
+    pl_uc_crash_t c = pl_uc_crash_eval(&r->ram, panic);
+    pl_uc_rec_kind_t k = !f->present ? PL_UC_REC_ABSENT : f->kind;
+    pl_uc_boot_t b = pl_uc_boot_decide_crash(k, &f->rec, f->existing, PL_UC_CLASS_UAC2, c.revert);
+    if (b.write) {
+        f->present = true;
+        f->kind = PL_UC_REC_VALID;
+        f->rec = b.next;
+        f->writes++;
+    }
+    r->ram.valid = true;
+    r->ram.class_run = b.use_class;
+    r->ram.early_crashes = c.revert ? 0 : c.early_crashes;
+    r->ram.uptime_s = 0;
+    if (revert_out) {
+        *revert_out = c.revert;
+    }
+    return b;
+}
+#endif
+
+static void test_crash_eval(void) {
+    pl_uc_prev_boot_t p = {.valid = true, .class_run = PL_UC_CLASS_HIRES, .early_crashes = 0, .uptime_s = 5};
+    pl_uc_crash_t c = pl_uc_crash_eval(&p, true);
+    CHECK(c.early_crashes == 1 && !c.revert);
+    p.early_crashes = 1;
+    c = pl_uc_crash_eval(&p, true);
+    CHECK(c.early_crashes == 2 && c.revert);
+    // threshold: 59 s is early, 60 s is not
+    p.uptime_s = PL_UC_CRASH_EARLY_S - 1u;
+    CHECK(pl_uc_crash_eval(&p, true).revert);
+    p.uptime_s = PL_UC_CRASH_EARLY_S;
+    c = pl_uc_crash_eval(&p, true);
+    CHECK(c.early_crashes == 0 && !c.revert);
+    // clean reboot (no panic record): streak resets
+    p.uptime_s = 5;
+    c = pl_uc_crash_eval(&p, false);
+    CHECK(c.early_crashes == 0 && !c.revert);
+    // power cycle / unreadable RAM record: never counts, even with a panic scratch
+    p.valid = false;
+    c = pl_uc_crash_eval(&p, true);
+    CHECK(c.early_crashes == 0 && !c.revert);
+    p.valid = true;
+    // previous boot was not Hi-res (or its class was never recorded)
+    p.class_run = PL_UC_CLASS_UAC2;
+    CHECK(!pl_uc_crash_eval(&p, true).revert && pl_uc_crash_eval(&p, true).early_crashes == 0);
+    p.class_run = 0;
+    CHECK(pl_uc_crash_eval(&p, true).early_crashes == 0);
+    CHECK(pl_uc_crash_eval(0, true).early_crashes == 0);
+    // saturates, never wraps
+    p.class_run = PL_UC_CLASS_HIRES;
+    p.early_crashes = 255;
+    CHECK(pl_uc_crash_eval(&p, true).early_crashes == 255);
+}
+
+static void test_crash_revert_flow(void) {
+#if PL_HIRES_USB
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .existing = true, .rec = {.committed = PL_UC_CLASS_HIRES}};
+    ram_t r = {0};
+    bool rv = false;
+    // First boot after flash/power-up: no RAM record, a panic scratch must not count.
+    pl_uc_boot_t b = crash_boot(&r, &f, true, &rv);
+    CHECK(!rv && b.use_class == PL_UC_CLASS_HIRES && !b.write);
+    r.ram.uptime_s = 10; // crashed at 10 s
+    b = crash_boot(&r, &f, true, &rv); // early crash 1
+    CHECK(!rv && b.use_class == PL_UC_CLASS_HIRES && !b.write && r.ram.early_crashes == 1);
+    r.ram.uptime_s = 20;
+    b = crash_boot(&r, &f, true, &rv); // early crash 2 -> revert
+    CHECK(rv && b.use_class == PL_UC_CLASS_UAC2 && b.write && f.writes == 1);
+    CHECK(f.rec.committed == PL_UC_CLASS_UAC2 && f.rec.trial == 0 && f.rec.last_result == PL_UC_RESULT_REVERTED &&
+          f.rec.last_trial == PL_UC_CLASS_HIRES && r.ram.early_crashes == 0);
+    // And it stays reverted: the next crash cannot re-trigger it.
+    r.ram.uptime_s = 5;
+    b = crash_boot(&r, &f, true, &rv);
+    CHECK(!rv && b.use_class == PL_UC_CLASS_UAC2 && f.writes == 1);
+
+    // A crash after the threshold, a clean reboot in between, or a power cycle break the streak.
+    f.rec = (pl_uc_state_t){.committed = PL_UC_CLASS_HIRES};
+    f.writes = 0;
+    memset(&r, 0, sizeof(r));
+    crash_boot(&r, &f, false, &rv); // up as Hi-res
+    r.ram.uptime_s = 10;
+    crash_boot(&r, &f, true, &rv); // early 1
+    r.ram.uptime_s = 600;
+    crash_boot(&r, &f, true, &rv); // late crash: streak 0
+    CHECK(r.ram.early_crashes == 0);
+    r.ram.uptime_s = 10;
+    crash_boot(&r, &f, true, &rv); // early 1 again
+    r.ram.uptime_s = 10;
+    crash_boot(&r, &f, false, &rv); // clean reboot (user/update): streak 0, no revert
+    CHECK(!rv && r.ram.early_crashes == 0);
+    r.ram.uptime_s = 10;
+    crash_boot(&r, &f, true, &rv); // early 1
+    memset(&r, 0, sizeof(r));      // power cycle: RAM record lost
+    crash_boot(&r, &f, true, &rv);
+    CHECK(!rv && f.rec.committed == PL_UC_CLASS_HIRES && f.writes == 0);
+
+    // A pending trial is left to the trial machine, not the crash rule.
+    pl_uc_state_t t = {.committed = PL_UC_CLASS_HIRES, .trial = PL_UC_CLASS_UAC1};
+    b = pl_uc_boot_decide_crash(PL_UC_REC_VALID, &t, true, PL_UC_CLASS_UAC2, true);
+    CHECK(b.trial_boot && b.use_class == PL_UC_CLASS_UAC1 && b.next.committed == PL_UC_CLASS_HIRES);
+    // Committed UAC2 / UAC1 never reverted by the rule.
+    pl_uc_state_t u = {.committed = PL_UC_CLASS_UAC2};
+    b = pl_uc_boot_decide_crash(PL_UC_REC_VALID, &u, true, PL_UC_CLASS_UAC2, true);
+    CHECK(!b.write && b.use_class == PL_UC_CLASS_UAC2 && b.next.last_result == 0);
+#else
+    // Without Hi-res a committed 3 is an unknown class: never rewritten, even when asked to revert.
+    pl_uc_state_t s = {.committed = 3};
+    pl_uc_boot_t b = pl_uc_boot_decide_crash(PL_UC_REC_VALID, &s, true, PL_UC_CLASS_UAC2, true);
+    CHECK(!b.write && b.use_class == PL_UC_CLASS_UAC2);
+#endif
+}
+
 int main(void) {
     test_last_trial();
     test_hires();
@@ -462,6 +581,8 @@ int main(void) {
     test_write_failed();
     test_classify();
     test_ble_switch_guard();
+    test_crash_eval();
+    test_crash_revert_flow();
     printf("ok: %d checks\n", g_checks);
     return 0;
 }

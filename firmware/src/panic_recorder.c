@@ -485,6 +485,13 @@ void __attribute__((noreturn)) pl_hardfault_record(uint32_t *frame) {
 
 // --- Reporting, next boot (main() calls this early) ---
 
+bool pl_panic_record_pending(void) {
+    uint32_t magic = watchdog_hw->scratch[0];
+    return magic == PL_PANIC_MAGIC_RUST || magic == PL_PANIC_MAGIC_C || magic == PL_PANIC_MAGIC_HARDFAULT ||
+           magic == PL_PANIC_MAGIC_ASSERT || magic == PL_PANIC_MAGIC_WDT || magic == PL_PANIC_MAGIC_LOCKOUT ||
+           magic == PL_PANIC_MAGIC_BT_WEDGE || magic == PL_PANIC_MAGIC_STKOF;
+}
+
 void pl_panic_report_and_clear(void) {
     // Gated on our own magic alone, NOT watchdog_caused_reboot() -- code
     // review finding (2026-08-28): on RP2350 that also requires
@@ -517,9 +524,7 @@ void pl_panic_report_and_clear(void) {
     // scratch[0..3] here, unconditionally, on every early-return path,
     // closes that hole.
     uint32_t magic = watchdog_hw->scratch[0];
-    if (magic != PL_PANIC_MAGIC_RUST && magic != PL_PANIC_MAGIC_C && magic != PL_PANIC_MAGIC_HARDFAULT &&
-        magic != PL_PANIC_MAGIC_ASSERT && magic != PL_PANIC_MAGIC_WDT && magic != PL_PANIC_MAGIC_LOCKOUT &&
-        magic != PL_PANIC_MAGIC_BT_WEDGE && magic != PL_PANIC_MAGIC_STKOF) {
+    if (!pl_panic_record_pending()) {
         watchdog_hw->scratch[0] = 0;
         watchdog_hw->scratch[1] = 0;
         watchdog_hw->scratch[2] = 0;

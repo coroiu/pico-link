@@ -530,6 +530,7 @@ add_executable(pico_link
     src/codec_aptx_hd.c
     src/codec_ldac.c
     src/panic_recorder.c
+    src/boot_health.c
     src/sbrk_cap.c
     src/stack_guard.c
     src/usb_class.c

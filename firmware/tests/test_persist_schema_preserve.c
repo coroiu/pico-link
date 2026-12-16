@@ -654,7 +654,7 @@ static void put_uc(uint8_t version, uint8_t committed, uint8_t trial, uint8_t at
     fake_store(NULL, uc_tag(), r, (uint32_t)(7 + pad));
 }
 
-static uint8_t uc_boot(bool *trial) { return pl_persist_usb_class_boot(trial); }
+static uint8_t uc_boot(bool *trial) { return pl_persist_usb_class_boot(trial, false); }
 
 static void uc_virgin_store_gets_default(void) {
     pl_persist_open();

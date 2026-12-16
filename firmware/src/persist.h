@@ -432,7 +432,9 @@ void pl_persist_open(void);
 // (synchronously: single core, radio not started) and returns the class to
 // use (1 = UAC1, 2 = UAC2). `*trial_boot` is true when this boot is an
 // uncommitted trial. Requires pl_persist_open().
-uint8_t pl_persist_usb_class_boot(bool *trial_boot);
+// `crash_revert`: boot_health.c saw PL_UC_CRASH_LIMIT early crashes of a committed
+// Hi-res class (bead pico-link-f1rf.10): revert it to UAC2 and persist.
+uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert);
 
 // Live PL:S:12 state (RAM; what the next flush writes).
 void pl_persist_usb_class_state(pl_uc_state_t *out);

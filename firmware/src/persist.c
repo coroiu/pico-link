@@ -1279,7 +1279,7 @@ static bool pl_persist_usb_class_store(const pl_uc_state_t *st) {
     return rc == 0;
 }
 
-uint8_t pl_persist_usb_class_boot(bool *trial_boot) {
+uint8_t pl_persist_usb_class_boot(bool *trial_boot, bool crash_revert) {
     pl_uc_state_t stored = {0};
     pl_uc_rec_kind_t kind;
     // Larger than the record so a longer (newer) record shows as len > sizeof.
@@ -1301,7 +1301,7 @@ uint8_t pl_persist_usb_class_boot(bool *trial_boot) {
     // A corrupt or foreign record means a record was there: never move a working install.
     bool existing = kind == PL_UC_REC_INVALID || kind == PL_UC_REC_FOREIGN ||
                     (kind == PL_UC_REC_ABSENT && pl_persist_store_is_existing());
-    pl_uc_boot_t b = pl_uc_boot_decide(kind, &stored, existing, PL_USB_UAC_DEFAULT);
+    pl_uc_boot_t b = pl_uc_boot_decide_crash(kind, &stored, existing, PL_USB_UAC_DEFAULT, crash_revert);
     bool write_failed = false;
     if (b.write && !pl_persist_usb_class_store(&b.next)) {
         write_failed = true;

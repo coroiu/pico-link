@@ -191,6 +191,66 @@ static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_
     return out;
 }
 
+// --- Crash-revert of a committed Hi-res class (bead pico-link-f1rf.10, design
+// 2026-12-15-ldac-96khz sec 4) ---
+//
+// A committed class 3 that panics/hardfaults/trips the watchdog soon after boot
+// must not leave the user in a crash loop. boot_health.c keeps a small RAM
+// record across watchdog resets (never across a power cycle: its magic is then
+// garbage and the record reads as invalid, so a power cycle never counts). The
+// panic record itself carries no uptime and is read after the class decision,
+// so this record supplies it. Rule: the previous boot ran class 3, ended with a
+// panic record pending, and lived under PL_UC_CRASH_EARLY_S -> one early crash;
+// PL_UC_CRASH_LIMIT in a row revert committed to UAC2. Anything else (clean
+// reboot, trial reboot, update, a crash after the threshold, an unreadable
+// record) resets the streak to 0.
+#define PL_UC_CRASH_EARLY_S 60u
+#define PL_UC_CRASH_LIMIT 2u
+
+typedef struct {
+    bool valid;           // the RAM record's magic/check held (not a power cycle)
+    uint8_t class_run;    // class the previous boot enumerated as, 0 = not yet known
+    uint8_t early_crashes; // streak up to and including the previous boot's start
+    uint32_t uptime_s;    // last uptime the previous boot recorded, whole seconds
+} pl_uc_prev_boot_t;
+
+typedef struct {
+    uint8_t early_crashes; // streak after this boot's evaluation
+    bool revert;           // the streak reached the limit
+} pl_uc_crash_t;
+
+static inline pl_uc_crash_t pl_uc_crash_eval(const pl_uc_prev_boot_t *prev, bool panic_pending) {
+    pl_uc_crash_t out = {0};
+    if (prev != 0 && prev->valid && panic_pending && prev->class_run == PL_UC_CLASS_HIRES && prev->uptime_s < PL_UC_CRASH_EARLY_S) {
+        unsigned n = (unsigned)prev->early_crashes + 1u;
+        out.early_crashes = (uint8_t)(n > 255u ? 255u : n);
+        out.revert = out.early_crashes >= PL_UC_CRASH_LIMIT;
+    }
+    return out;
+}
+
+// pl_uc_boot_decide plus the crash rule: with `crash_revert` and a valid record
+// holding committed = Hi-res and no trial pending, revert to UAC2 -- committed
+// becomes UAC2, last_result REVERTED, last_trial 3 (the revert notice names the
+// failed class). A pending trial is left to the trial machine (it has its own
+// attempt count).
+static inline pl_uc_boot_t pl_uc_boot_decide_crash(pl_uc_rec_kind_t kind, const pl_uc_state_t *stored, bool store_existing,
+                                                   uint8_t default_class, bool crash_revert) {
+    if (crash_revert && kind == PL_UC_REC_VALID && stored != 0 && pl_uc_state_valid(stored) &&
+        stored->committed == PL_UC_CLASS_HIRES && stored->trial == 0) {
+        pl_uc_boot_t out = {0};
+        out.use_class = PL_UC_CLASS_UAC2;
+        out.next = *stored;
+        out.next.committed = PL_UC_CLASS_UAC2;
+        out.next.trial_attempts = 0;
+        out.next.last_result = PL_UC_RESULT_REVERTED;
+        out.next.last_trial = PL_UC_CLASS_HIRES;
+        out.write = true;
+        return out;
+    }
+    return pl_uc_boot_decide(kind, stored, store_existing, default_class);
+}
+
 // The record write the decision asked for did not land (store_tag != 0: bank
 // full or write failed). A trial boot whose attempt could not be counted must
 // not run: with nothing recorded a crash loop would repeat "attempt 1" forever.

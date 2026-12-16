@@ -86,6 +86,7 @@
 #include "aptx_bench.h"
 #endif
 #include "panic_recorder.h"
+#include "boot_health.h"
 #include "pcm_ring.h"
 #include "persist.h"
 #include "pico_link_ui.h"
@@ -596,7 +597,12 @@ int main(void) {
     // rules, and may write the record (single core, radio not started).
     pl_persist_open();
     bool uac_trial_boot = false;
-    const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot);
+    // Bead pico-link-f1rf.10: the previous boot's uptime/class record, read
+    // BEFORE the class decision (the panic record has no uptime and is only
+    // reported later). True = a committed Hi-res class crashed early twice.
+    const bool uac_crash_revert = pl_boot_health_begin();
+    const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot, uac_crash_revert);
+    pl_boot_health_set_class(uac_class);
     // Bead pico-link-f1rf.9/.4: pick the PCM ring rate/capacity from the resolved
     // class before USB and the UI start: 96 kHz (64 KiB logical) in Hi-res, else
     // 48 kHz (32 KiB), where the ring behaves exactly as before. Hi-res exists
@@ -1239,6 +1245,7 @@ int main(void) {
 
     while (true) {
         pl_wdt_mark(PL_WDT_CP_LOOP_TOP);
+        pl_boot_health_tick();
         uint64_t frame_start_us = time_us_64();
         if (prev_frame_start_us != 0) {
             pl_loop_prof_record(PL_LOOP_PHASE_TOTAL, frame_start_us - prev_frame_start_us);

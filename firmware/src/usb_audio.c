@@ -140,9 +140,10 @@ static bool clock_set_request(uint8_t rhport, audio_control_request_t const *req
     if (request->wLength != sizeof(audio_control_cur_4_t)) {
         return false;
     }
-    // M3 offers exactly one rate; accept whatever the host asks for (per
-    // UAC2 hosts always SET the rate they just read from RANGE) without
-    // re-validating against the table -- matches every upstream example.
+    // Each class offers exactly one rate (48 kHz, or 96 kHz in Hi-res). UAC2
+    // hosts SET the rate they just read from RANGE, so Hi-res STALLs anything
+    // but its one rate (below); the other classes accept the request as is,
+    // matching every upstream example.
     const uint32_t rate = (uint32_t)((audio_control_cur_4_t const *)buf)->bCur;
     if (pl_usb_is_hires() && rate != pl_usb_uac_rate_hz()) {
         return false; // Hi-res offers exactly one rate, and the ring is sized for it: STALL anything else
