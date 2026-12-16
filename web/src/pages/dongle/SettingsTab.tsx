@@ -11,6 +11,7 @@ import type { LedPattern } from "../../components/boardLed";
 import type { BoardKind } from "../../proto/info";
 import { ButtonCard } from "./ButtonCard";
 import { RestoreCard } from "./RestoreCard";
+import { BODY as WIZARD_BODY } from "../../app/wizard/wizardCopy";
 import { COPY } from "./backupCopy";
 import { useStore } from "../../session/store";
 import { FIRMWARE_DIR, type FirmwareManifest } from "../../update/sources";
@@ -163,11 +164,13 @@ export function SettingsTab(props: SettingsTabProps) {
           </div>
         </div>
       ) : (
-        <section className="field field-card" data-testid="backup-firmware-gate" aria-labelledby="backup-gate-title">
-          <h3 id="backup-gate-title" className="field-card-title mb-2">
-            {COPY.gateTitle}
-          </h3>
-          <p className="field-text">{COPY.gateBody}</p>
+        <section className="field field-card" data-testid="backup-firmware-gate" aria-labelledby={controller.viaBle() ? undefined : "backup-gate-title"}>
+          {controller.viaBle() ? null : (
+            <h3 id="backup-gate-title" className="field-card-title mb-2">
+              {COPY.gateTitle}
+            </h3>
+          )}
+          <p className="field-text">{controller.viaBle() ? WIZARD_BODY.usbOnly : COPY.gateBody}</p>
         </section>
       )}
       <SoftwareSection props={props} />

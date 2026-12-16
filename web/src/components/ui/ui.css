@@ -64,6 +64,14 @@ h1:focus-visible {
   border-radius: 10px;
   background: var(--field-lift-panel);
 }
+.pl-seg--grid {
+  display: grid;
+  grid-template-columns: repeat(var(--pl-seg-cols, 2), minmax(0, 1fr));
+}
+.pl-seg--grid button {
+  padding-block: 4px;
+  text-align: center;
+}
 .pl-seg button {
   min-height: 34px;
   padding-inline: 12px;

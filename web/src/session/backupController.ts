@@ -73,6 +73,11 @@ export class BackupController {
     this.detachUnload();
   }
 
+  /** Backup stays on the cable: over Bluetooth the gate is about transport, not firmware age. */
+  viaBle(): boolean {
+    return this.session.transport.kind === "ble";
+  }
+
   available(): boolean {
     return backupAvailable(this.session);
   }

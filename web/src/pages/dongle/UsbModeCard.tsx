@@ -88,6 +88,7 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
           }))}
           value={usb.active}
           disabled={busy}
+          grid
           onChange={pick}
         />
       ) : (

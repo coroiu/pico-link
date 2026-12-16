@@ -43,6 +43,14 @@ async function pickFile(text?: string) {
 const review = async () => screen.findByTestId("restore-review");
 
 describe("SettingsTab gates and idle", () => {
+  it("over Bluetooth the gate says to use a USB cable, not that the firmware is old", async () => {
+    await mount(fakeDevice({ kind: "ble" }));
+    const gate = screen.getByTestId("backup-firmware-gate");
+    expect(gate).toHaveTextContent("Connect with a USB cable");
+    expect(gate).not.toHaveTextContent("newer firmware");
+    expect(screen.queryByTestId("backup-card")).toBeNull();
+  });
+
   it("old firmware shows the gate and no backup cards", async () => {
     await mount(fakeDevice({ withoutBackupOps: true }));
     expect(screen.getByTestId("backup-firmware-gate")).toHaveTextContent("This function needs newer firmware");
