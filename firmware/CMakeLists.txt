@@ -642,15 +642,16 @@ endif()
 # .planning/design/2026-12-15-ble-control.md). A GATT service on the CYW43 radio
 # that tunnels the iface-6 request protocol through the shared router. Default ON
 # where the board has a CYW43 radio (v0.19.0, pico-link-rzpk), OFF elsewhere (the
-# custom board's ESP32 controller is BR/EDR only until l838.6); an explicit
-# -DPL_BLE_CONTROL=ON on a non-CYW43 board still fails below. OFF builds are
+# custom board's ESP32 controller is BR/EDR only until the pl-ctrl 1.2.0 image is
+# approved, l838.6); -DPL_BLE_CONTROL=ON works there too (l838.6.1) and checks at
+# boot that the controller does LE, else phone control stays off. OFF builds are
 # identical to a tree without this option.
 if(PL_BOARD_HAS_CYW43)
     set(_pl_ble_control_default ON)
 else()
     set(_pl_ble_control_default OFF)
 endif()
-option(PL_BLE_CONTROL "BLE control transport (CYW43 boards only; pico-link-l838.3)" ${_pl_ble_control_default})
+option(PL_BLE_CONTROL "BLE control transport (default ON on CYW43 boards; needs an LE-capable controller; pico-link-l838.3)" ${_pl_ble_control_default})
 # Temporary dev switch for bring-up before the l838.4 bond policy exists: every
 # link counts as authorised and every Just Works pairing is accepted.
 option(PL_BLE_DEV_OPEN "DEV ONLY: BLE control open to any phone, no bonding policy (needs PL_BLE_CONTROL and PL_DEBUG_REMOTE; pico-link-l838.3)" OFF)
@@ -659,9 +660,6 @@ if(PL_BLE_DEV_OPEN AND NOT PL_BLE_CONTROL)
 endif()
 if(PL_BLE_DEV_OPEN AND NOT PL_DEBUG_REMOTE)
     message(FATAL_ERROR "PL_BLE_DEV_OPEN=ON opens the control channel to anyone and is never a release configuration: it requires PL_DEBUG_REMOTE=ON")
-endif()
-if(PL_BLE_CONTROL AND NOT PL_BOARD_HAS_CYW43)
-    message(FATAL_ERROR "PL_BLE_CONTROL=ON needs a CYW43 board; the custom board's ESP32 controller is BR/EDR only until l838.6")
 endif()
 if(PL_BLE_CONTROL)
     target_compile_definitions(pico_link PRIVATE PL_BLE_CONTROL=1)
