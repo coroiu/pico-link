@@ -15,7 +15,7 @@ import { RadioController } from "../session/radio";
 import { selectEnvScreen } from "./envState";
 import { expectsDisconnect } from "../session/updateController";
 import { expectsEspDisconnect } from "../session/espController";
-import type { UsbClassInfo } from "../proto/info";
+import type { UsbClassInfo, UsbHideInfo } from "../proto/info";
 import { reportedEspVersion } from "../pages/dongle/espReported";
 import { boardKindFromFeatures, INFO_FEATURE_ESP_UPDATER, INFO_FEATURE_HEADLESS } from "../proto/info";
 import { ControllerCard } from "../pages/dongle/ControllerCard";
@@ -53,6 +53,10 @@ function demoUsbClass(kind: string | null): UsbClassInfo {
   if (kind === "trial") return { active: 1, committed: 2, trial: 1, lastResult: 0 };
   if (kind === "reverted") return { active: 2, committed: 2, trial: 0, lastResult: 2 };
   return { active: 2, committed: 2, trial: 0, lastResult: 0 };
+}
+
+function demoUsbHide(kind: string | null): UsbHideInfo {
+  return { enabled: kind === "on" || kind === "hidden", hidden: kind === "hidden" };
 }
 
 const NO_SESSION: BoardContext = { connected: false, espSupported: false, board: "unknown" };
@@ -214,6 +218,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           library: demoLibrary(radioDemo),
           // DEMO: `?usb=compat|trial|reverted` starts the USB audio card in Compatible, a pending trial, or a reverted notice.
           usbClass: demoUsbClass(new URLSearchParams(window.location.search).get("usb")),
+          // DEMO: `?hide=on|hidden` starts "Hide USB audio" On, or On with the card hidden; anything else shows it Off.
+          usbHide: demoUsbHide(new URLSearchParams(window.location.search).get("hide")),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).
           micBoost: new URLSearchParams(window.location.search).get("nomic") !== "1",
           // DEMO: `?headless=1` is a board without a screen and with one button (Pico 2 W).

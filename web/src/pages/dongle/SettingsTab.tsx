@@ -142,7 +142,7 @@ export function SettingsTab(props: SettingsTabProps) {
           </div>
         </>
       ) : null}
-      <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} usbMode={props.usbMode} />
+      <AudioSection library={library} cushion={snap?.cushionPolicy} floor={snap?.abrFloor} usbMode={props.usbMode} info={props.info} />
       <h2 className="field field-section mt-7 mb-3">{COPY.sectionTitle}</h2>
       {controller.available() ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

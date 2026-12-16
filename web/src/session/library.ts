@@ -31,6 +31,7 @@ import {
   encodeSetCushionPolicyRequest,
   encodeSetAbrFloorRequest,
   encodeSetUsbClassRequest,
+  encodeSetUsbHideRequest,
   encodeSetVoiceModeRequest,
   HOST_OP_SET_VOICE_MODE,
   HOST_OP_SET_DEVICE_CODEC,
@@ -38,6 +39,7 @@ import {
   HOST_OP_SET_CUSHION_POLICY,
   HOST_OP_SET_ABR_FLOOR,
   HOST_OP_SET_USB_CLASS,
+  HOST_OP_SET_USB_HIDE,
   HOST_OP_ASSIGN,
   HOST_OP_DELETE_EFFECT,
   HOST_OP_PARSE_APO,
@@ -257,6 +259,21 @@ export class LibraryController {
   /** Asks for a USB audio class (1 = UAC1, 2 = UAC2). The dongle starts a trial and restarts; there is no library re-read. */
   async setUsbClass(cls: number): Promise<OpOutcome> {
     return this.runOp(HOST_OP_SET_USB_CLASS, (seq) => encodeSetUsbClassRequest(seq, cls));
+  }
+
+  /** `true` when GET_INFO carries the hide state (info_ver 9) and the firmware takes SET_USB_HIDE. */
+  usbHideAvailable(): boolean {
+    return this.session.statusStore.getSnapshot().info?.usbHide !== undefined && this.opAvailable(HOST_OP_SET_USB_HIDE);
+  }
+
+  /**
+   * Turns "Hide USB audio" on or off, then re-reads GET_INFO so the page sees the saved value. Turning it off while the card
+   * is hidden brings it back at once: the cable drops for a moment, which the page's reconnect grace expects.
+   */
+  async setUsbHide(on: boolean): Promise<OpOutcome> {
+    const outcome = await this.runOp(HOST_OP_SET_USB_HIDE, (seq) => encodeSetUsbHideRequest(seq, on));
+    if (outcome.kind === "done") await this.session.refreshInfo();
+    return outcome;
   }
 
   /** `true` when the board advertises a configurable hardware button. */

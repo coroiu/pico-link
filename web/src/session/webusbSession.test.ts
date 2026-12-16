@@ -32,7 +32,7 @@ const DEFAULT_INFO: DeviceInfoInput = {
  * `watchUsbConnectionEvents`/`WebUsbTransport.underlyingDevice` compare
  * real `USBDevice`s.
  */
-function fakeUsbDevice(options: { openDelayMs?: number } = {}): USBDevice {
+function fakeUsbDevice(options: { openDelayMs?: number; info?: DeviceInfoInput } = {}): USBDevice {
   let opened = false;
   const snapshot = () => encodeHomeSnapshotForTest({ ...emptyHomeSnapshot(), snapSeq: 1, linkConnected: true });
   return {
@@ -64,7 +64,7 @@ function fakeUsbDevice(options: { openDelayMs?: number } = {}): USBDevice {
       /* no-op */
     },
     async controlTransferIn(setup: USBControlTransferParameters) {
-      const bytes = setup.request === PL_CFG_REQ_GET_INFO ? encodeDeviceInfoForTest(DEFAULT_INFO) : setup.request === PL_CFG_REQ_GET_TELEMETRY ? snapshot() : new Uint8Array(0);
+      const bytes = setup.request === PL_CFG_REQ_GET_INFO ? encodeDeviceInfoForTest(options.info ?? DEFAULT_INFO) : setup.request === PL_CFG_REQ_GET_TELEMETRY ? snapshot() : new Uint8Array(0);
       const copy = new Uint8Array(bytes.length);
       copy.set(bytes);
       return { status: "ok", data: new DataView(copy.buffer) };
@@ -422,13 +422,22 @@ describe("WebUsbSessionManager reconnect grace (dag6.2)", () => {
     Object.defineProperty(navigator, "usb", { value: originalUsb, configurable: true });
   });
 
-  async function setup(extra: { reconnectGraceMs?: number } = {}) {
+  // A v9 reply: the hide setting is on, so a drop is the dongle's own swap.
+  const HIDE_ON_INFO: DeviceInfoInput = {
+    ...DEFAULT_INFO,
+    infoVer: 9,
+    v2: { libProto: 1, opProto: 1, mailboxLen: 1024, opMask: 0, libraryMaxLen: 1022 },
+    usbHide: { enabled: true, hidden: false },
+  };
+
+  async function setup(extra: { reconnectGraceMs?: number; info?: DeviceInfoInput } = {}) {
     const fake = fakeNavigatorUsb();
-    const device = fakeUsbDevice();
+    const { info, ...managerOptions } = extra;
+    const device = fakeUsbDevice({ info: info ?? HIDE_ON_INFO });
     fake.authorize(device);
     Object.defineProperty(navigator, "usb", { value: fake.usb, configurable: true });
     const sessions: Session[] = [];
-    const manager = new WebUsbSessionManager({ pollIntervalMs: 5, onSession: (s) => sessions.push(s), ...extra });
+    const manager = new WebUsbSessionManager({ pollIntervalMs: 5, onSession: (s) => sessions.push(s), ...managerOptions });
     await manager.start();
     await vi.advanceTimersByTimeAsync(20);
     return { fake, device, sessions, manager };
@@ -478,6 +487,26 @@ describe("WebUsbSessionManager reconnect grace (dag6.2)", () => {
     expect(failures).toBeLessThan(0);
     expect(sessions[sessions.length - 1].statusStore.getSnapshot().phase).toBe("ready");
     expect(manager.reconnecting.getSnapshot()).toBe(false);
+    manager.stop();
+  });
+
+  it("with the hide setting off an unplugged cable behaves as before: no grace, no silent reopen", async () => {
+    for (const info of [DEFAULT_INFO, { ...HIDE_ON_INFO, usbHide: { enabled: false, hidden: false } }]) {
+      const { fake, device, sessions, manager } = await setup({ info });
+      expect(sessions[0].statusStore.getSnapshot().phase).toBe("ready");
+      fake.dispatchDisconnect(device);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(manager.reconnecting.getSnapshot()).toBe(false);
+      expect(sessions[0].statusStore.getSnapshot().phase).toBe("lost");
+      manager.stop();
+    }
+  });
+
+  it("the card hidden with the setting just turned off still counts as the dongle's own swap", async () => {
+    const { fake, device, manager } = await setup({ info: { ...HIDE_ON_INFO, usbHide: { enabled: false, hidden: true } } });
+    fake.dispatchDisconnect(device);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(manager.reconnecting.getSnapshot()).toBe(true);
     manager.stop();
   });
 

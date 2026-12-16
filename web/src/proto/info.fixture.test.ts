@@ -176,3 +176,25 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v8*.bin", () => {
     expect(decodeDeviceInfo(b)!.esp).toBeUndefined();
   });
 });
+
+// info_ver 9 (bead pico-link-dag6.6): v8 plus one `usb_hide` byte (100 bytes).
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v9*.bin", () => {
+  it.each([
+    ["info-v9", { enabled: true, hidden: true }],
+    ["info-v9-off", { enabled: false, hidden: false }],
+  ] as const)("%s decodes the hide byte and keeps every v8 field", (name, hide) => {
+    const bytes = fixtureBytes(`${name}.bin`);
+    const fixture = fixtureJson<{ wire_len: number; info_ver: number }>(`${name}.json`);
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    const d = decodeDeviceInfo(bytes)!;
+    expect(d.infoVer).toBe(9);
+    expect(d.usbHide).toEqual(hide);
+    expect(d.esp).toEqual({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1" });
+    expect(d.usbModesSupported).toBe(6);
+  });
+
+  it("a v8 reply, or a v9 reply cut one byte short, has no hide state", () => {
+    expect(decodeDeviceInfo(fixtureBytes("info-v8.bin"))!.usbHide).toBeUndefined();
+    expect(decodeDeviceInfo(fixtureBytes("info-v9.bin").slice(0, 99))!.usbHide).toBeUndefined();
+  });
+});

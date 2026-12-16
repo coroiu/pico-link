@@ -4,7 +4,7 @@
 // input-validation errors, and round-tripping the `*ForTest` encoders
 // `FakeTransport`/tests use to synthesize device replies.
 import { describe, expect, it } from "vitest";
-import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, encodeSetUsbClassRequest, HOST_OP_PARSE_APO, HOST_OP_SET_USB_CLASS, OP_PROTO, OpError, USB_CLASS_OPTIONS } from "./ops";
+import { decodeOpStatus, decodeParseApoResult, encodeOpStatusForTest, encodeParseApoResultForTest, encodePreviewRequest, encodeSaveEffectRequest, encodeSetUsbClassRequest, encodeSetUsbHideRequest, HOST_OP_PARSE_APO, HOST_OP_SET_USB_CLASS, HOST_OP_SET_USB_HIDE, OP_PROTO, OpError, USB_CLASS_OPTIONS } from "./ops";
 import { encodePresetBlob } from "./library";
 
 const blob = encodePresetBlob({ name: "Warm", crossfeed: "off", bands: [], preamp: { kind: "auto" }, eqLocked: false });
@@ -50,5 +50,13 @@ describe("encodeOpStatusForTest / encodeParseApoResultForTest: the FakeTransport
     expect(decoded.collidesWith).toBe(3);
     expect(decoded.copyName).toBe("Warm 2");
     expect(decoded.blob).toEqual(blob);
+  });
+});
+
+describe("encodeSetUsbHideRequest (op 30)", () => {
+  it("is op 30 with a one-byte on/off body", () => {
+    expect(HOST_OP_SET_USB_HIDE).toBe(30);
+    expect(Array.from(encodeSetUsbHideRequest(4, true))).toEqual([OP_PROTO, 30, 4, 0, 1]);
+    expect(Array.from(encodeSetUsbHideRequest(4, false))).toEqual([OP_PROTO, 30, 4, 0, 0]);
   });
 });

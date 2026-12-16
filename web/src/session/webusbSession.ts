@@ -11,6 +11,7 @@ import { createStore } from "./store";
 import type { Store } from "./store";
 import { isUpdaterModeDevice, isWebUsbSupported, listAuthorizedDevices, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, watchUsbConnectionEvents, WebUsbTransport } from "../transport/webusb";
 import type { Unsubscribe } from "../transport/types";
+import type { DeviceInfo } from "../proto/info";
 
 export interface WebUsbSessionManagerOptions extends SessionOptions {
   onSession: (session: Session) => void;
@@ -18,6 +19,17 @@ export interface WebUsbSessionManagerOptions extends SessionOptions {
   reconnectGraceMs?: number;
   /** Gap between silent reopen attempts that failed inside the grace. Default 500 ms. */
   reconnectRetryMs?: number;
+  /**
+   * Whether an unexpected drop of a device whose last GET_INFO was `info` is a swap the dongle announced (so the grace applies).
+   * Default: the "Hide USB audio" setting is on, or the card is hidden right now (turning it off presents it again). With the
+   * setting off a dropped cable behaves as it always has: no grace, the Unplugged dialog at once.
+   */
+  graceFor?: (info: DeviceInfo | null) => boolean;
+}
+
+/** The default `graceFor`: only the dongle's own hide/present swap is graceful. */
+export function hideSwapExpected(info: DeviceInfo | null): boolean {
+  return info?.usbHide?.enabled === true || info?.usbHide?.hidden === true;
 }
 
 const DEFAULT_RECONNECT_GRACE_MS = 10_000;
@@ -174,6 +186,8 @@ export class WebUsbSessionManager {
 
   private beginGrace(device: USBDevice): void {
     this.endGrace();
+    const info = this.currentSession?.statusStore.getSnapshot().info ?? null;
+    if (!(this.options.graceFor ?? hideSwapExpected)(info)) return;
     this.graceDevice = device;
     this.reconnecting.set(true);
     this.graceTimer = setTimeout(() => this.endGrace(), this.options.reconnectGraceMs ?? DEFAULT_RECONNECT_GRACE_MS);

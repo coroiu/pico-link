@@ -6,6 +6,8 @@ import type { LibraryController, OpOutcome } from "../../session/library";
 import type { UsbModeController } from "../../session/usbMode";
 import { createStore, useStore } from "../../session/store";
 import { UsbModeCard } from "./UsbModeCard";
+import { UsbHideCard } from "./UsbHideCard";
+import type { DeviceInfo } from "../../proto/info";
 import { DONGLE_COPY as D } from "./dongleCopy";
 
 interface AudioCardProps {
@@ -57,12 +59,14 @@ function AudioCard({ testId, title, help, options, value, save }: AudioCardProps
 }
 
 /** Buffer, the lowest Adaptive quality and the USB audio mode. Older firmware lacks the ops, so nothing is shown. */
-export function AudioSection({ library, cushion, floor, usbMode }: { library: LibraryController; cushion: number | undefined; floor: number | undefined; usbMode?: UsbModeController }) {
+export function AudioSection({ library, cushion, floor, usbMode, info }: { library: LibraryController; cushion: number | undefined; floor: number | undefined; usbMode?: UsbModeController; info?: DeviceInfo | null }) {
   const hasCushion = library.cushionPolicyAvailable() && cushion !== undefined;
   const hasFloor = library.abrFloorAvailable() && floor !== undefined;
   const usbAvailable = useStore(usbMode?.store ?? NO_USB).available;
   const hasUsb = usbMode !== undefined && usbAvailable;
-  if (!hasCushion && !hasFloor && !hasUsb) return null;
+  const hide = info?.usbHide;
+  const hasHide = hide !== undefined && library.usbHideAvailable();
+  if (!hasCushion && !hasFloor && !hasUsb && !hasHide) return null;
   return (
     <>
       <h2 className="field field-section mt-7 mb-3">{D.audioSection}</h2>
@@ -70,6 +74,7 @@ export function AudioSection({ library, cushion, floor, usbMode }: { library: Li
         {hasCushion ? <AudioCard testId="buffer-card" title={D.bufferTitle} help={D.bufferHelp[cushion] ?? ""} options={CUSHION_OPTIONS} value={cushion} save={(id) => library.setCushionPolicy(id)} /> : null}
         {hasFloor ? <AudioCard testId="floor-card" title={D.floorTitle} help={D.floorHelp} options={ABR_FLOOR_OPTIONS} value={floor} save={(id) => library.setAbrFloor(id)} /> : null}
         {hasUsb ? <UsbModeCard controller={usbMode} /> : null}
+        {hasHide ? <UsbHideCard library={library} hide={hide} /> : null}
       </div>
     </>
   );

@@ -50,6 +50,9 @@ export const INFO_WIRE_LEN_V6 = 62;
 //   66 esp_version_len (u8, 0..31, 0 unless state 2)    67..98 esp_version (ASCII, zero padded)
 // v6 and v7 never shipped (v0.18.0 speaks v5) but their prefixes decode identically.
 export const INFO_WIRE_LEN_V8 = 99;
+// info_ver 9 (bead pico-link-dag6.6) appends one byte:
+//   99 usb_hide (u8; bit 0 = "Hide USB audio" is On, bit 1 = the hidden USB personality is being presented now)
+export const INFO_WIRE_LEN_V9 = 100;
 /** `usb_modes_supported` of a v6 reply without the byte: UAC1 and UAC2, the only classes that firmware had. */
 export const USB_MODES_LEGACY = (1 << 1) | (1 << 2);
 export const INFO_FEATURE_VOICE = 1 << 0;
@@ -115,6 +118,12 @@ export interface EspInfo {
   version: string;
 }
 
+/** The "Hide USB audio" setting (info_ver 9): `enabled` is the saved setting, `hidden` is whether the sound card is hidden right now. */
+export interface UsbHideInfo {
+  enabled: boolean;
+  hidden: boolean;
+}
+
 export interface DeviceInfo {
   infoVer: number;
   importProto: number;
@@ -134,6 +143,8 @@ export interface DeviceInfo {
   ble?: BleInfo;
   /** `undefined` before info_ver 8 or on a reply shorter than `INFO_WIRE_LEN_V8`. */
   esp?: EspInfo;
+  /** `undefined` before info_ver 9 or on a reply shorter than `INFO_WIRE_LEN_V9`. */
+  usbHide?: UsbHideInfo;
 }
 
 /** True when the device accepts USB class `id`. Older replies without the byte accept UAC1 and UAC2 only. */
@@ -188,6 +199,7 @@ export function decodeDeviceInfo(bytes: ArrayBuffer | Uint8Array): DeviceInfo | 
       : {}),
     ...(view.getUint8(0) >= 6 && u8.byteLength >= INFO_WIRE_LEN_V6 ? { usbModesSupported: view.getUint8(61) } : {}),
     ...(view.getUint8(0) >= 8 && u8.byteLength >= INFO_WIRE_LEN_V8 ? decodeV8Tail(u8, view) : {}),
+    ...(view.getUint8(0) >= 9 && u8.byteLength >= INFO_WIRE_LEN_V9 ? { usbHide: { enabled: (view.getUint8(99) & 1) !== 0, hidden: (view.getUint8(99) & 2) !== 0 } } : {}),
   };
 }
 
@@ -196,7 +208,7 @@ export type DeviceInfoInput = Omit<DeviceInfo, "v2"> & { v2?: DeviceInfoV2Fields
 
 /** Test helper: the inverse of `decodeDeviceInfo`, for `FakeTransport`. Omitting `v2` produces a v1-length (41-byte) reply. */
 export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
-  const wireLen = input.v2 && (input.esp || input.ble) ? INFO_WIRE_LEN_V8 : !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
+  const wireLen = input.v2 && input.usbHide ? INFO_WIRE_LEN_V9 : input.v2 && (input.esp || input.ble) ? INFO_WIRE_LEN_V8 : !input.v2 ? INFO_WIRE_LEN : input.usbClass ? (input.usbModesSupported !== undefined ? INFO_WIRE_LEN_V6 : INFO_WIRE_LEN_V6_BASE) : input.features === undefined ? INFO_WIRE_LEN_V2 : INFO_WIRE_LEN_V4;
   const u8 = new Uint8Array(wireLen);
   const view = new DataView(u8.buffer);
   view.setUint8(0, input.infoVer);
@@ -222,7 +234,8 @@ export function encodeDeviceInfoForTest(input: DeviceInfoInput): Uint8Array {
       view.setUint8(60, input.usbClass.lastResult);
       if (input.usbModesSupported !== undefined) view.setUint8(61, input.usbModesSupported);
     }
-    if (wireLen === INFO_WIRE_LEN_V8) {
+    if (wireLen === INFO_WIRE_LEN_V9) view.setUint8(99, (input.usbHide?.enabled ? 1 : 0) | (input.usbHide?.hidden ? 2 : 0));
+    if (wireLen >= INFO_WIRE_LEN_V8) {
       if (input.ble) {
         view.setUint8(62, input.ble.transport);
         view.setUint8(63, input.ble.bleProto);
