@@ -4,6 +4,7 @@
 // and headphones that keep the old link answer the next page with 0x0b.
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum {
@@ -21,3 +22,6 @@ void pl_reboot_request_bootsel(uint32_t disable_interface_mask);
 
 // Superloop, once per iteration.
 void pl_reboot_service(void);
+
+// True once a reboot was requested (bead pico-link-dag6.4: no USB swap starts then).
+bool pl_reboot_pending(void);

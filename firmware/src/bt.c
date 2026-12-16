@@ -365,7 +365,16 @@ bool pl_bt_status_connected(void) {
 }
 #endif
 
+// Bead pico-link-dag6.4: the USB hide policy's "headphones connected" input; every
+// board, unlike the LED-only flag above.
+static volatile bool s_link_connected;
+
+bool pl_bt_link_connected(void) {
+    return s_link_connected;
+}
+
 static void pl_bt_push_link_state(enum PlLinkState state) {
+    s_link_connected = state == PL_LINK_STATE_CONNECTED;
 #if PL_BOARD_HAS_STATUS_LED
     s_status_connected = state == PL_LINK_STATE_CONNECTED;
 #endif

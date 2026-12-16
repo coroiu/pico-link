@@ -444,6 +444,11 @@ bool pl_bt_inquiry_active(void);
 bool pl_bt_scan_wanted(void);
 #endif
 
+// Bead pico-link-dag6.4: true while the headphones' A2DP link is CONNECTED (pushed
+// as PL_LINK_STATE_CONNECTED; stays true through pause and HFP voice mode, false in
+// CONNECTING and IDLE). Every board, any context.
+bool pl_bt_link_connected(void);
+
 #if PL_BOARD_HAS_STATUS_LED
 // True once HCI_STATE_WORKING was seen: before that the CYW43 (and so the
 // onboard LED behind it) must not be touched.
