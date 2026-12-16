@@ -37,6 +37,7 @@
 #include "board.h"
 #include "bt_ctrl_watch_logic.h"
 #include "bt_orphan_logic.h"
+#include "bt_radio_idle.h"
 #include "bt_scan_gate.h"
 #if PL_BOARD_HAS_VOICE
 #include "hfp_audio.h"
@@ -1802,10 +1803,25 @@ static bool pl_bt_pending_push(pl_bt_pending_tag_t tag, const uint8_t *addr) {
     return pl_bt_pending_push_seq(tag, addr, 0);
 }
 
+// Classic-radio busy test for the connect/switch waits. LE links (the phone's
+// control session) are deliberately ignored and kept up (bead l838.15).
+// MAX_NR_HCI_CONNECTIONS is tiny, so the fixed array is ample.
 static bool pl_bt_hci_connection_exists(void) {
+    pl_radio_link_kind_t links[8];
+    size_t n = 0;
     btstack_linked_list_iterator_t it;
     hci_connections_get_iterator(&it);
-    return btstack_linked_list_iterator_has_next(&it);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        hci_connection_t *connection = (hci_connection_t *)btstack_linked_list_iterator_next(&it);
+        if (n < sizeof(links) / sizeof(links[0])) {
+            links[n++] = (connection->address_type == BD_ADDR_TYPE_ACL || connection->address_type == BD_ADDR_TYPE_SCO)
+                              ? PL_RADIO_LINK_CLASSIC
+                              : PL_RADIO_LINK_LE;
+        } else {
+            return true; // more links than we can list: assume busy
+        }
+    }
+    return !pl_bt_radio_idle(links, n);
 }
 
 static bool pl_bt_outbound_page_pending(void) {
