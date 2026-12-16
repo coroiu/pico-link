@@ -2,7 +2,7 @@
 // never reaches the Session" bug with a fake `navigator.usb` EventTarget
 // dispatching a real `disconnect` event -- this is that regression test,
 // plus coverage for the reconnect-leaks-a-stale-session half of the fix.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebUsbSessionManager } from "./webusbSession";
 import { Session } from "./session";
 import { encodeDeviceInfoForTest } from "../proto/info";
@@ -408,5 +408,83 @@ describe("updater-mode device", () => {
     expect(isUpdaterModeDevice({ deviceVersionMajor: 2 } as unknown as USBDevice)).toBe(true);
     expect(isUpdaterModeDevice({ deviceVersionMajor: 1 } as unknown as USBDevice)).toBe(false);
     expect(isUpdaterModeDevice({} as unknown as USBDevice)).toBe(false);
+  });
+});
+
+describe("WebUsbSessionManager reconnect grace (dag6.2)", () => {
+  let originalUsb: USB | undefined;
+  beforeEach(() => {
+    originalUsb = (navigator as Navigator & { usb?: USB }).usb;
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(navigator, "usb", { value: originalUsb, configurable: true });
+  });
+
+  async function setup(extra: { reconnectGraceMs?: number } = {}) {
+    const fake = fakeNavigatorUsb();
+    const device = fakeUsbDevice();
+    fake.authorize(device);
+    Object.defineProperty(navigator, "usb", { value: fake.usb, configurable: true });
+    const sessions: Session[] = [];
+    const manager = new WebUsbSessionManager({ pollIntervalMs: 5, onSession: (s) => sessions.push(s), ...extra });
+    await manager.start();
+    await vi.advanceTimersByTimeAsync(20);
+    return { fake, device, sessions, manager };
+  }
+
+  it("a drop and a connect 3 s later reopens silently and the grace ends once ready", async () => {
+    const { fake, device, sessions, manager } = await setup();
+    expect(manager.reconnecting.getSnapshot()).toBe(false);
+    fake.dispatchDisconnect(device);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(manager.reconnecting.getSnapshot()).toBe(true);
+    expect(sessions[0].statusStore.getSnapshot().phase).toBe("lost");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(manager.reconnecting.getSnapshot()).toBe(true);
+    fake.dispatchConnect(device);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1].statusStore.getSnapshot().phase).toBe("ready");
+    expect(manager.reconnecting.getSnapshot()).toBe(false);
+    manager.stop();
+  });
+
+  it("falls back to today's behaviour when nothing comes back within the grace", async () => {
+    const { fake, device, sessions, manager } = await setup({ reconnectGraceMs: 4000 });
+    fake.dispatchDisconnect(device);
+    await vi.advanceTimersByTimeAsync(3900);
+    expect(manager.reconnecting.getSnapshot()).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(manager.reconnecting.getSnapshot()).toBe(false);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].statusStore.getSnapshot().phase).toBe("lost");
+    manager.stop();
+  });
+
+  it("retries a reopen that fails while the host is still enumerating, inside the grace", async () => {
+    const { fake, device, sessions, manager } = await setup();
+    let failures = 2;
+    const realOpen = device.open.bind(device);
+    (device as { open: () => Promise<void> }).open = async () => {
+      if (failures-- > 0) throw new Error("not ready");
+      await realOpen();
+    };
+    fake.dispatchDisconnect(device);
+    await vi.advanceTimersByTimeAsync(100);
+    fake.dispatchConnect(device);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(failures).toBeLessThan(0);
+    expect(sessions[sessions.length - 1].statusStore.getSnapshot().phase).toBe("ready");
+    expect(manager.reconnecting.getSnapshot()).toBe(false);
+    manager.stop();
+  });
+
+  it("a deliberate release does not start a grace", async () => {
+    const { manager } = await setup();
+    await manager.releaseSession();
+    expect(manager.reconnecting.getSnapshot()).toBe(false);
+    manager.stop();
   });
 });

@@ -45,3 +45,15 @@ describe("selectEnvScreen", () => {
     });
   });
 });
+
+describe("selectEnvScreen while reconnecting", () => {
+  it("keeps Home with no unplugged dialog through lost, opening and handshaking", () => {
+    for (const phase of ["lost", "opening", "handshaking"] as const) {
+      expect(selectEnvScreen(inputs({ phase, everConnected: true, reconnecting: true }))).toEqual({ kind: "home", unplugged: false });
+    }
+  });
+  it("never applies before a first connect, and ends with the grace", () => {
+    expect(selectEnvScreen(inputs({ phase: "opening", reconnecting: true }))).toEqual({ kind: "connect", note: "" });
+    expect(selectEnvScreen(inputs({ phase: "lost", everConnected: true, reconnecting: false }))).toEqual({ kind: "home", unplugged: true });
+  });
+});

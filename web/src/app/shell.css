@@ -386,3 +386,18 @@ html:has(.pl-tabs) {
   color: var(--field-ink-1);
   font-size: 15px;
 }
+
+/* A short cable drop the page is reopening by itself: a quiet line over the page, no dialog. */
+.pl-reconnecting {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--field-ground-base);
+  color: var(--field-ink-1);
+  font-size: 13px;
+  pointer-events: none;
+}
