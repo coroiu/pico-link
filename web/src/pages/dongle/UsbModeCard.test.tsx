@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../../components/ui/Toast";
 import { UsbModeCard, UsbModeToaster } from "./UsbModeCard";
 import { COMMITTED_FULL, manualController, rig, stopRig } from "../../test/usbHarness";
@@ -173,6 +173,13 @@ describe("USB audio card", () => {
     await act(() => m.controller.switchTo(3));
     expect(screen.getByTestId("usb-failed")).toHaveTextContent("The dongle did not accept the change. Try again.");
     expect(screen.getByTestId("usb-failed")).toHaveAttribute("role", "alert");
+  });
+
+  it("a refusal for now over Bluetooth (just started) says try later, not did-not-accept", async () => {
+    const { m, r } = await mount(COMMITTED_FULL);
+    vi.spyOn(r.library, "setUsbClass").mockResolvedValue({ kind: "tryLater" });
+    await act(() => m.controller.switchTo(1));
+    expect(screen.getByTestId("usb-failed")).toHaveTextContent("The dongle can't do that right now. Try again later.");
   });
 
   it("a trial pending on connect: Checking line, segments stay enabled, committed mode cancels it", async () => {

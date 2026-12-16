@@ -36,6 +36,8 @@ export interface UsbModeState {
   target: number | null;
   /** The op was refused or not confirmed. */
   failed: boolean;
+  /** The failure was a refusal for now over Bluetooth (the dongle just started): say try later, not "did not accept". */
+  tryLater: boolean;
   /** The dongle went back: `requested` did not start, `back` is the class it runs now. Stays until dismissed. */
   reverted: { requested: number; back: number } | null;
   /** A switch to this class committed; the toaster shows it once. */
@@ -76,6 +78,7 @@ const INITIAL: UsbModeState = {
   phase: "rest",
   target: null,
   failed: false,
+  tryLater: false,
   reverted: null,
   done: null,
 };
@@ -164,16 +167,19 @@ export class UsbModeController {
       this.store.update((s) => ({ ...s, failed: true }));
       return;
     }
-    this.store.update((s) => ({ ...s, failed: false }));
+    this.store.update((s) => ({ ...s, failed: false, tryLater: false }));
     let ok = false;
+    let tryLater = false;
     try {
-      ok = (await library.setUsbClass(cls)).kind === "done";
+      const outcome = await library.setUsbClass(cls);
+      ok = outcome.kind === "done";
+      tryLater = outcome.kind === "tryLater";
     } catch {
       // The op may have landed just before the dongle dropped: a lost session means it restarted.
       ok = session.statusStore.getSnapshot().phase === "lost";
     }
     if (!ok) {
-      this.store.update((s) => ({ ...s, failed: true }));
+      this.store.update((s) => ({ ...s, failed: true, tryLater }));
       return;
     }
     this.opSession = session;

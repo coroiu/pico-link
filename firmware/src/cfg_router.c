@@ -581,15 +581,10 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
     }
 #if PL_BLE_CONTROL
     // Bead pico-link-l838.11: op 27 is allowed over BLE but rate-limited by
-    // device state (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
+    // uptime (usb_class_logic.h) so a phone cannot reboot-loop the dongle.
     if (transport == PL_CFG_XPORT_BLE && request == PL_CFG_REQ_HOST_OP && len >= 2 &&
         s_mailbox_buf[1] == PL_CFG_HOST_OP_SET_USB_CLASS) {
-        pl_usb_class_status_t uc;
-        pl_usb_class_status(&uc);
-        const pl_uc_state_t st = {.committed = uc.committed, .trial = uc.trial, .trial_attempts = uc.trial_attempts, .last_result = uc.last_result};
-        pl_uc_ble_refusal_t why = pl_uc_ble_switch_refusal(
-            &st, uc.trial_boot, (uint32_t)(time_us_64() / 1000u), pl_a2dp_streaming()
-        );
+        pl_uc_ble_refusal_t why = pl_uc_ble_switch_refusal((uint32_t)(time_us_64() / 1000u));
         if (why != PL_UC_BLE_OK) {
             pl_log("usb-class: BLE op 27 refused (%d)\r\n", (int)why);
             (void)pl_mbx_abort_owner(&s_mbx, transport);
