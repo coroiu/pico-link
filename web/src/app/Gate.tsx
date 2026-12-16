@@ -122,7 +122,7 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
       </>
     );
     action = (
-      <>
+      <div className="field-actions pl-gate-actions">
         {usbSupported ? (
           <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} data-testid="connect-button">
             <Icon name="usb" />
@@ -130,11 +130,11 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
           </button>
         ) : null}
         {onConnectBle ? (
-          <button type="button" className={usbSupported ? "field-btn field-btn--secondary pl-btn-big ml-3" : "field-btn field-btn--primary pl-btn-big"} onClick={onConnectBle} data-testid="connect-ble-button">
+          <button type="button" className={usbSupported ? "field-btn field-btn--secondary pl-btn-big" : "field-btn field-btn--primary pl-btn-big"} onClick={onConnectBle} data-testid="connect-ble-button">
             Connect over Bluetooth
           </button>
         ) : null}
-      </>
+      </div>
     );
     extra = (
       <>

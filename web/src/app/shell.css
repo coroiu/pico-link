@@ -277,6 +277,17 @@ html:has(.pl-tabs) {
   padding-inline: 22px;
   font-size: 16px;
 }
+@media (max-width: 520px) {
+  .pl-gate-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+.pl-gate-actions .field-btn--secondary {
+  border-color: rgb(244 241 234 / 28%);
+  background: rgb(244 241 234 / 12%);
+  color: var(--field-ink-1);
+}
 .pl-steps3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
