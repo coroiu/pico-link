@@ -148,6 +148,22 @@ static void test_release_conditional(void) {
 
 // An abandoned OUT (CLAIMED, never committed) is taken over after the timeout,
 // but never before, and a PENDING mailbox is never stolen.
+// br0j.1: progress refresh keeps a slowly filled claim alive, only for its owner.
+static void test_claim_refresh(void) {
+    pl_mbx_t m;
+    pl_mbx_init(&m);
+    assert(!pl_mbx_refresh(&m, PL_CFG_XPORT_BLE, T0)); // FREE: nothing to refresh
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, T0));
+    assert(!pl_mbx_refresh(&m, PL_CFG_XPORT_USB, T0 + 1000)); // not the owner
+    assert(pl_mbx_refresh(&m, PL_CFG_XPORT_BLE, T0 + 4000000ull));
+    // 4 s after the refresh, 8 s after the claim: still not takeable.
+    assert(!pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0 + 8000000ull));
+    assert(pl_mbx_refresh(&m, PL_CFG_XPORT_BLE, T0 + 100)); // a stale clock never moves it back
+    assert(m.claim_us == T0 + 4000000ull);
+    // Without further progress it is taken over PL_MBX_CLAIM_TIMEOUT_US after the last refresh.
+    assert(pl_mbx_try_claim(&m, PL_CFG_XPORT_USB, PL_CFG_REQ_HOST_OP, T0 + 4000000ull + PL_MBX_CLAIM_TIMEOUT_US + 1));
+}
+
 static void test_claim_timeout(void) {
     pl_mbx_t m;
     pl_mbx_init(&m);
@@ -306,6 +322,7 @@ int main(void) {
     test_mailbox_states();
     test_release_conditional();
     test_claim_timeout();
+    test_claim_refresh();
     test_claim_race();
     test_info_esp_fields();
     puts("test_cfg_router_logic: ok");

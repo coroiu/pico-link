@@ -110,18 +110,40 @@ static void test_rx_cancel_and_timeout(void) {
 // fragment past PL_BLE_RX_TOTAL_US: refused (the router may have given the mailbox
 // away at 5 s from claim).
 static void test_rx_total_time(void) {
-    assert(PL_BLE_RX_TOTAL_US < PL_MBX_CLAIM_TIMEOUT_US);
+    // br0j.1: the total is progress-based (the router claim is refreshed per
+    // fragment), so it may exceed the claim timeout; the per-fragment bound may not.
+    assert(PL_BLE_RX_TIMEOUT_US < PL_MBX_CLAIM_TIMEOUT_US);
+    assert(PL_BLE_RX_TOTAL_US > PL_BLE_RX_TIMEOUT_US);
     pl_ble_rx_t rx; pl_ble_rx_reset(&rx);
-    uint8_t pl[12] = {0}, f[40];
-    uint16_t n = mk_first(f, 0, 1, 6, 0, 0, 12, pl, 4);
+    uint8_t pl[40] = {0}, f[40];
+    uint16_t n = mk_first(f, 0, 1, 6, 0, 0, 20, pl, 4);
     pl_ble_rx_feed(&rx, f, n, T0);
     f[0] = 0; f[1] = 1;
-    // 3 s later: within both bounds.
-    pl_ble_rx_step_t s = pl_ble_rx_feed(&rx, f, 5, T0 + 3000000ull);
-    assert(s.kind == PL_BLE_RX_MORE);
-    // 6 s total, only 3 s since the last fragment: per-fragment check passes, total must not.
-    s = pl_ble_rx_feed(&rx, f, 5, T0 + 6000000ull);
+    // A slow link: a 4-byte fragment every 3 s (700 B over 1.9 s round trips) --
+    // 12 s total is fine, every fragment inside the per-fragment bound.
+    pl_ble_rx_step_t s;
+    for (int i = 1; i <= 3; i++) {
+        s = pl_ble_rx_feed(&rx, f, 6, T0 + (uint64_t)i * 3000000ull);
+        assert(s.kind == PL_BLE_RX_MORE);
+    }
+    // Past the hard cap, with the last fragment only 3 s old: per-fragment check
+    // passes, the total must not.
+    s = pl_ble_rx_feed(&rx, f, 6, T0 + PL_BLE_RX_TOTAL_US + 1);
     assert(s.kind == PL_BLE_RX_ERROR && s.status == PL_BLE_ST_BUSY && s.abort_claim && !rx.active);
+    // A phone that trickles past the cap in 3 s steps is cut off.
+    pl_ble_rx_reset(&rx);
+    n = mk_first(f, 0, 2, 6, 0, 0, 40, pl, 4);
+    pl_ble_rx_feed(&rx, f, n, T0);
+    f[0] = 0; f[1] = 2;
+    uint64_t t = T0;
+    int accepted = 0;
+    for (;;) {
+        t += 3000000ull;
+        s = pl_ble_rx_feed(&rx, f, 3, t); // 1-byte fragments
+        if (s.kind != PL_BLE_RX_MORE) break;
+        accepted++;
+    }
+    assert(accepted == 10 && s.status == PL_BLE_ST_BUSY); // 30 s accepted, 33 s not (> cap)
 }
 
 static void test_tx(void) {
@@ -202,45 +224,219 @@ static void test_hello_gate_adv(void) {
     for (int i = 0; i < 16; i++) assert(le[i] == be[15 - i]);
 }
 
+#define S 1000000ull // 1 s in us
+
+// Fresh link at the phone's own interval, authorised, not streaming.
+static void fresh(pl_ble_params_t *p, uint16_t itv) {
+    memset(p, 0xA5, sizeof(*p)); // on_connect must reset everything
+    pl_ble_params_on_connect(p, T0, itv);
+}
+
 static void test_params(void) {
-    pl_ble_params_t p; memset(&p, 0, sizeof(p));
-    assert(pl_ble_params_tick(&p, T0) == PL_BLE_PARAMS_NONE);          // no link
-    pl_ble_params_on_connect(&p, T0);
-    pl_ble_params_on_interval(&p, 36);                                  // 45 ms: not slow
-    assert(pl_ble_params_tick(&p, T0) == PL_BLE_PARAMS_SEND_L2CAP);     // immediately
-    assert(pl_ble_params_tick(&p, T0 + 1000) == PL_BLE_PARAMS_NONE);
-    // The phone accepts: interval 300 -> slow, nothing more is sent.
-    pl_ble_params_on_interval(&p, 300);
-    assert(p.state == PL_BLE_PARAMS_SLOW);
-    assert(pl_ble_params_tick(&p, T0 + 20000000) == PL_BLE_PARAMS_NONE);
-    // Silence: LL update after 3 s, then give up.
-    pl_ble_params_on_connect(&p, T0);
-    pl_ble_params_on_interval(&p, 36);
-    assert(pl_ble_params_tick(&p, T0) == PL_BLE_PARAMS_SEND_L2CAP);
-    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_LL_AFTER_US) == PL_BLE_PARAMS_NONE);
-    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_LL_AFTER_US + 1) == PL_BLE_PARAMS_SEND_LL);
-    assert(pl_ble_params_tick(&p, T0 + 5000000) == PL_BLE_PARAMS_NONE);
-    assert(p.state == PL_BLE_PARAMS_WAIT_LL);
-    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_GIVEUP_US + 5000000) == PL_BLE_PARAMS_NONE);
-    assert(p.state == PL_BLE_PARAMS_GAVE_UP);
-    assert(pl_ble_params_tick(&p, T0 + 99000000) == PL_BLE_PARAMS_NONE);
-    // L2CAP refusal falls through to LL at once.
-    pl_ble_params_on_connect(&p, T0);
-    assert(pl_ble_params_tick(&p, T0) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_t p;
+    pl_ble_params_t z; memset(&z, 0, sizeof(z));
+    assert(pl_ble_params_tick(&z, T0, true, false) == PL_BLE_PARAMS_NONE); // no link
+    // P0: not authorised -> nothing, state untouched, target stays NONE.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, false, false) == PL_BLE_PARAMS_NONE);
+    assert(pl_ble_params_tick(&p, T0 + 20 * S, false, true) == PL_BLE_PARAMS_NONE);
+    assert(p.target == PL_BLE_TGT_NONE && p.state == PL_BLE_PARAMS_NEED_L2CAP);
+
+    // P1: authorised, idle, phone at a slow interval -> ask for fast at once.
+    fresh(&p, 300);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(p.target == PL_BLE_TGT_FAST);
+    pl_ble_conn_params_t c = pl_ble_params_current(&p);
+    assert(c.itv_min == 24 && c.itv_max == 40 && c.latency == 0 && c.timeout == 400);
+    assert(!pl_ble_params_slowed(&p));
+    assert(pl_ble_params_tick(&p, T0 + 1000, true, false) == PL_BLE_PARAMS_NONE);
+    pl_ble_params_on_interval(&p, 36, T0 + S);
+    assert(p.state == PL_BLE_PARAMS_SETTLED && p.n_upd_us == 1 && p.n_upd_phone == 0);
+    assert(pl_ble_params_tick(&p, T0 + 20 * S, true, false) == PL_BLE_PARAMS_NONE);
+
+    // Fresh link already fast (Android's own 7.5 ms / 30 ms): nothing to ask.
+    fresh(&p, 24);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_NONE);
+    assert(p.target == PL_BLE_TGT_FAST && p.state == PL_BLE_PARAMS_SETTLED && p.n_l2cap == 0);
+    // Idle: the phone moves the link slower than P1: accept, never fight.
+    pl_ble_params_on_interval(&p, 100, T0 + 10 * S);
+    assert(pl_ble_params_tick(&p, T0 + 11 * S, true, false) == PL_BLE_PARAMS_NONE);
+    pl_ble_params_on_interval(&p, 300, T0 + 12 * S);
+    assert(pl_ble_params_tick(&p, T0 + 13 * S, true, false) == PL_BLE_PARAMS_NONE && p.n_upd_phone == 2);
+
+    // P2: streaming (priming counts) goes to the audio interval at the first tick.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(p.target == PL_BLE_TGT_STREAM && pl_ble_params_slowed(&p));
+    c = pl_ble_params_current(&p);
+    assert(c.itv_min == 240 && c.itv_max == 300 && c.latency == 0 && c.timeout == 600);
+    pl_ble_params_on_interval(&p, 288, T0 + S);
+    assert(p.state == PL_BLE_PARAMS_SETTLED);
+    // Fresh link already slow while streaming: nothing to ask.
+    fresh(&p, 288);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_NONE && p.state == PL_BLE_PARAMS_SETTLED);
+
+    // Hysteresis: leave P2 only after 3 s of not streaming; a flap restarts the clock.
+    uint64_t t = T0;
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, t, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_on_interval(&p, 300, t + 1);
+    t += 5 * S;
+    assert(pl_ble_params_tick(&p, t, true, false) == PL_BLE_PARAMS_NONE); // idle clock starts
+    t += 2 * S;
+    assert(pl_ble_params_tick(&p, t, true, false) == PL_BLE_PARAMS_NONE && p.target == PL_BLE_TGT_STREAM);
+    assert(pl_ble_params_tick(&p, t + 100000, true, true) == PL_BLE_PARAMS_NONE); // streaming again
+    t += 3 * S;
+    assert(pl_ble_params_tick(&p, t, true, false) == PL_BLE_PARAMS_NONE && p.target == PL_BLE_TGT_STREAM); // clock restarted
+    t += PL_BLE_FAST_HOLD_US - 1;
+    assert(pl_ble_params_tick(&p, t, true, false) == PL_BLE_PARAMS_NONE && p.target == PL_BLE_TGT_STREAM);
+    t += 1;
+    assert(pl_ble_params_tick(&p, t, true, false) == PL_BLE_PARAMS_SEND_L2CAP && p.target == PL_BLE_TGT_FAST);
+    assert(!pl_ble_params_slowed(&p));
+    pl_ble_params_on_interval(&p, 36, t + S);
+    // Streaming starts again: P2 at once, but not within 2 s of the last request.
+    assert(pl_ble_params_tick(&p, t + S + 100, true, true) == PL_BLE_PARAMS_NONE); // gap
+    assert(pl_ble_params_tick(&p, t + 2 * S, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(p.target == PL_BLE_TGT_STREAM);
+
+    // A change during an outstanding request waits ...
+    fresh(&p, 300);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_SEND_L2CAP); // P1 outstanding
+    // ... for P2 it does not: streaming pre-empts once the 2 s gap is up.
+    assert(pl_ble_params_tick(&p, T0 + S, true, true) == PL_BLE_PARAMS_NONE); // gap not ok
+    assert(p.target == PL_BLE_TGT_FAST);
+    // The link is still slow, so P2 is already satisfied; the in-flight P1 request
+    // landing is then a phone speed-up and is re-asked (counted).
+    assert(pl_ble_params_tick(&p, T0 + 2 * S, true, true) == PL_BLE_PARAMS_NONE);
+    assert(p.target == PL_BLE_TGT_STREAM && p.state == PL_BLE_PARAMS_SETTLED);
+    pl_ble_params_on_interval(&p, 36, T0 + 3 * S);
+    assert(p.state == PL_BLE_PARAMS_NEED_L2CAP && p.reasks == 1);
+    assert(pl_ble_params_tick(&p, T0 + 3 * S, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    // The reverse (P2 -> P1 while a P2 request is outstanding) waits for it.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(pl_ble_params_tick(&p, T0 + 2 * S, true, false) == PL_BLE_PARAMS_NONE);
+    assert(pl_ble_params_tick(&p, T0 + 2 * S + 50, true, false) == PL_BLE_PARAMS_NONE);
+    assert(p.target == PL_BLE_TGT_STREAM && p.state == PL_BLE_PARAMS_WAIT_L2CAP);
+
+    // Ladder: silence -> LL after 3 s -> give up at 10 s.
+    fresh(&p, 300);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_LL_AFTER_US, true, false) == PL_BLE_PARAMS_NONE);
+    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_LL_AFTER_US + 1, true, false) == PL_BLE_PARAMS_SEND_LL);
+    assert(pl_ble_params_tick(&p, T0 + 5 * S, true, false) == PL_BLE_PARAMS_NONE && p.state == PL_BLE_PARAMS_WAIT_LL);
+    assert(pl_ble_params_tick(&p, T0 + PL_BLE_PARAM_GIVEUP_US + 5 * S, true, false) == PL_BLE_PARAMS_NONE);
+    assert(p.state == PL_BLE_PARAMS_GAVE_UP && !p.guard); // idle give-up is not the audio guard
+    assert(pl_ble_params_tick(&p, T0 + 99 * S, true, false) == PL_BLE_PARAMS_NONE);
+    // L2CAP refusal falls through to LL (still honouring the 2 s request gap).
+    fresh(&p, 300);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_SEND_L2CAP);
     pl_ble_params_on_l2cap_result(&p, false);
-    assert(pl_ble_params_tick(&p, T0 + 100) == PL_BLE_PARAMS_SEND_LL);
-    // The phone speeds the link up again later: ask again.
-    pl_ble_params_on_interval(&p, 300);
-    pl_ble_params_on_interval(&p, 36);
-    assert(pl_ble_params_tick(&p, T0 + 9000000) == PL_BLE_PARAMS_SEND_L2CAP);
-    // Disconnect resets.
+    assert(pl_ble_params_tick(&p, T0 + 100, true, false) == PL_BLE_PARAMS_NONE);
+    assert(pl_ble_params_tick(&p, T0 + 2 * S, true, false) == PL_BLE_PARAMS_SEND_LL);
+    assert(p.n_l2cap == 1 && p.n_ll == 1);
+
+    // Phone speeds a P2 link up: re-ask twice per 30 s, then hold off + guard.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_on_interval(&p, 300, T0 + S);
+    t = T0 + 10 * S;
+    pl_ble_params_on_interval(&p, 6, t);                 // phone goes fast (GATT work)
+    assert(p.state == PL_BLE_PARAMS_NEED_L2CAP && p.reasks == 1);
+    assert(pl_ble_params_tick(&p, t, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_on_interval(&p, 300, t + S);
+    t += 5 * S;
+    pl_ble_params_on_interval(&p, 6, t);
+    assert(p.state == PL_BLE_PARAMS_NEED_L2CAP && p.reasks == 2);
+    assert(pl_ble_params_tick(&p, t, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_on_interval(&p, 300, t + S);
+    t += 5 * S;
+    pl_ble_params_on_interval(&p, 6, t);                 // third time inside 30 s: cap
+    assert(p.state == PL_BLE_PARAMS_HOLDOFF && p.guard && p.n_reask == 2);
+    uint64_t g = t;
+    assert(pl_ble_params_tick(&p, g + 4 * S, true, true) == PL_BLE_PARAMS_NONE);
+    // Still fast and streaming > 5 s after the cap: drop the link, once.
+    assert(pl_ble_params_tick(&p, g + PL_BLE_REFUSE_DROP_US + 1, true, true) == PL_BLE_PARAMS_DROP_LINK);
+    assert(pl_ble_params_tick(&p, g + PL_BLE_REFUSE_DROP_US + 300000, true, true) == PL_BLE_PARAMS_NONE);
+    assert(p.n_guard_drop == 1);
+    // After the hold-off it asks again, with a fresh re-ask budget.
+    assert(pl_ble_params_tick(&p, g + PL_BLE_HOLDOFF_US, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(p.reasks == 0);
+    // The re-ask window also resets after 30 s of calm.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    pl_ble_params_on_interval(&p, 300, T0 + S);
+    for (int i = 0; i < 4; i++) {                        // one speed-up every 31 s never hits the cap
+        t = T0 + (uint64_t)(i + 1) * 31 * S;
+        pl_ble_params_on_interval(&p, 6, t);
+        assert(p.state == PL_BLE_PARAMS_NEED_L2CAP);
+        assert(pl_ble_params_tick(&p, t, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+        pl_ble_params_on_interval(&p, 300, t + S);
+    }
+    assert(!p.guard);
+    // Phone never accepts P2 (ladder gave up while streaming): guard drops the link.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(pl_ble_params_tick(&p, T0 + 4 * S, true, true) == PL_BLE_PARAMS_SEND_LL);
+    assert(pl_ble_params_tick(&p, T0 + 12 * S, true, true) == PL_BLE_PARAMS_NONE && p.state == PL_BLE_PARAMS_GAVE_UP && p.guard);
+    assert(pl_ble_params_tick(&p, T0 + 12 * S + PL_BLE_REFUSE_DROP_US + 1, true, true) == PL_BLE_PARAMS_DROP_LINK);
+    // ... but not once streaming stopped (the guard only protects audio).
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(pl_ble_params_tick(&p, T0 + 4 * S, true, true) == PL_BLE_PARAMS_SEND_LL);
+    assert(pl_ble_params_tick(&p, T0 + 12 * S, true, true) == PL_BLE_PARAMS_NONE && p.guard);
+    assert(pl_ble_params_tick(&p, T0 + 30 * S, true, false) == PL_BLE_PARAMS_NONE); // not streaming 18 s
+    assert(pl_ble_params_tick(&p, T0 + 31 * S, true, false) == PL_BLE_PARAMS_NONE);
+
+    // BLEPRM override pins the request; any answer settles it; clear re-adopts policy.
+    fresh(&p, 36);
+    assert(pl_ble_params_tick(&p, T0, true, false) == PL_BLE_PARAMS_NONE); // fast already
+    pl_ble_conn_params_t o = {160, 160, 4, 600};
+    pl_ble_params_set_override(&p, o);
+    c = pl_ble_params_current(&p);
+    assert(c.itv_min == 160 && c.latency == 4);
+    assert(pl_ble_params_tick(&p, T0 + 100, true, true) == PL_BLE_PARAMS_SEND_L2CAP); // at once, streaming ignored
+    pl_ble_params_on_interval(&p, 160, T0 + S);
+    assert(p.state == PL_BLE_PARAMS_SETTLED);
+    pl_ble_params_on_interval(&p, 6, T0 + 2 * S);                    // phone fights: not re-asked
+    assert(pl_ble_params_tick(&p, T0 + 9 * S, true, true) == PL_BLE_PARAMS_NONE && p.n_reask == 0);
+    pl_ble_params_clear_override(&p);
+    assert(pl_ble_params_tick(&p, T0 + 20 * S, true, true) == PL_BLE_PARAMS_SEND_L2CAP);
+    assert(p.target == PL_BLE_TGT_STREAM && pl_ble_params_current(&p).itv_min == 240);
+
+    // Disconnect resets (and drops the override).
     pl_ble_params_on_disconnect(&p);
-    assert(pl_ble_params_tick(&p, T0 + 9999) == PL_BLE_PARAMS_NONE);
-    // The requested values are the soak-validated slow regime.
-    assert(PL_BLE_PARAM_ITV_MAX == 300 && PL_BLE_PARAM_LATENCY == 4 && PL_BLE_PARAM_TIMEOUT == 600);
-    assert(PL_BLE_PARAM_ITV_MIN >= PL_BLE_SLOW_ITV_UNITS);
-    // Supervision timeout (10 ms units) must exceed 2 * itv * (lat+1) per spec.
-    assert(PL_BLE_PARAM_TIMEOUT * 10 * 4 > PL_BLE_PARAM_ITV_MAX * 5 * (PL_BLE_PARAM_LATENCY + 1) * 2);
+    assert(pl_ble_params_tick(&p, T0 + 99 * S, true, true) == PL_BLE_PARAMS_NONE && !p.ovr);
+
+    // Constants: P2 is the soak-validated regime, P1 is Android's balanced range.
+    assert(PL_BLE_STREAM_ITV_MIN >= PL_BLE_SLOW_ITV_UNITS && PL_BLE_STREAM_ITV_MAX == 300);
+    assert(PL_BLE_STREAM_LATENCY == 0 && PL_BLE_FAST_LATENCY == 0);
+    assert(PL_BLE_FAST_ITV_MAX < PL_BLE_SLOW_ITV_UNITS);
+    // Supervision timeout (10 ms units) > 2 * itv_max (1.25 ms) * (lat + 1), per spec.
+    assert(PL_BLE_STREAM_TIMEOUT * 10 > 2 * PL_BLE_STREAM_ITV_MAX * 5 / 4 * (PL_BLE_STREAM_LATENCY + 1));
+    assert(PL_BLE_FAST_TIMEOUT * 10 > 2 * PL_BLE_FAST_ITV_MAX * 5 / 4 * (PL_BLE_FAST_LATENCY + 1));
+    // Request fragments (<= 6) fit the OUT cap at the audio interval's worst round trip.
+    assert(PL_BLE_RX_TIMEOUT_US > 2 * 375000ull * 2);
+}
+
+static void test_rtt(void) {
+    pl_ble_rtt_t r; memset(&r, 0, sizeof(r));
+    assert(pl_ble_rtt_pct(&r, 50) == 0 && pl_ble_rtt_pct(&r, 95) == 0);
+    for (uint32_t i = 1; i <= 100; i++) pl_ble_rtt_add(&r, i * 10); // ring keeps the last 32: 690..1000
+    assert(r.count == PL_BLE_RTT_N);
+    assert(pl_ble_rtt_pct(&r, 50) == 840 && pl_ble_rtt_pct(&r, 95) == 990 && pl_ble_rtt_pct(&r, 100) == 1000);
+    pl_ble_rtt_t one; memset(&one, 0, sizeof(one));
+    pl_ble_rtt_add(&one, 7);
+    assert(pl_ble_rtt_pct(&one, 50) == 7 && pl_ble_rtt_pct(&one, 95) == 7);
+}
+
+static void test_hello_slowed(void) {
+    uint8_t h[PL_BLE_HELLO_LEN];
+    pl_ble_params_t p; fresh(&p, 36);
+    (void)pl_ble_params_tick(&p, T0, true, true);
+    uint8_t st = PL_BLE_HELLO_BONDED | (pl_ble_params_slowed(&p) ? PL_BLE_HELLO_SLOWED : 0);
+    pl_ble_hello_encode(h, 247, st, 300, 0);
+    assert(h[3] == 0x09 && PL_BLE_HELLO_SLOWED == 8 && h[6] == 0);
 }
 
 static void test_allow_list(void) {
@@ -352,6 +548,8 @@ int main(void) {
     test_tx();
     test_hello_gate_adv();
     test_params();
+    test_rtt();
+    test_hello_slowed();
     test_allow_list();
     test_claim_interplay();
     test_window_and_policy();

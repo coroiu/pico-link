@@ -18,8 +18,10 @@
 
 #include "ble_control_db.h"
 #include "ble_control_logic.h"
+#include "a2dp.h"
 #include "bt.h"
 #include "cfg_router.h"
+#include "fault.h"
 #include "usb_pump.h"
 
 // Debug-only dev switch (CMake PL_BLE_DEV_OPEN, needs PL_DEBUG_REMOTE): treat every
@@ -77,6 +79,15 @@ static pl_ble_params_t s_params;
 static pl_ble_adv_t s_adv_applied = (pl_ble_adv_t)0xFF;
 static bool s_working;
 static uint32_t s_dropped_tx, s_requests;
+#ifdef PL_DEBUG_REMOTE
+// BLEPRM / BLESTAT (bead pico-link-br0j.1). The debug-remote poll runs in thread
+// context; BTstack's context consumes the requests in timer_handler.
+static pl_ble_rtt_t s_rtt;
+static uint64_t s_req_start_us; // arrival of the request being answered; 0 = none
+static pl_ble_conn_params_t s_dbg_ovr;
+static volatile uint8_t s_dbg_ovr_req; // 0 none, 1 set s_dbg_ovr, 2 clear
+static volatile uint8_t s_dbg_stat_req;
+#endif
 
 bool pl_ble_control_connected(void) {
     return s_con != HCI_CON_HANDLE_INVALID;
@@ -253,7 +264,16 @@ static void pump(void) {
             pl_ble_tx_cancel(&s_tx);
             return;
         }
-        (void)pl_ble_tx_ack(&s_tx);
+        bool done = pl_ble_tx_ack(&s_tx);
+#ifdef PL_DEBUG_REMOTE
+        if (done && s_req_start_us != 0) {
+            uint64_t d = now_us() - s_req_start_us;
+            pl_ble_rtt_add(&s_rtt, d > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)d);
+            s_req_start_us = 0;
+        }
+#else
+        (void)done;
+#endif
     }
 }
 
@@ -310,6 +330,7 @@ static void handle_fragment(const uint8_t *f, uint16_t n) {
             respond(s.tag, PL_BLE_ST_BUSY, NULL, 0);
             return;
         }
+        (void)pl_cfg_out_refresh(PL_CFG_XPORT_BLE); // progress: keep the router claim alive (br0j.1)
         memcpy(s_out_buf + s.data_off, s.data, s.data_len);
         if (s.last) {
             finish_out(s.tag, s.request, s.length);
@@ -324,6 +345,9 @@ static void handle_fragment(const uint8_t *f, uint16_t n) {
     }
     s_out_buf = NULL;
     s_requests++;
+#ifdef PL_DEBUG_REMOTE
+    s_req_start_us = s_last_active_us;
+#endif
     pl_cfg_result_t r = pl_cfg_route(
         PL_CFG_XPORT_BLE, s.request, s.dir, s.wValue, s.length, s_reply, (uint16_t)sizeof(s_reply)
     );
@@ -366,6 +390,9 @@ static uint8_t hello_state(hci_con_handle_t con) {
     }
     if (le_device_db_count() >= PL_BLE_PHONE_MAX) {
         st |= PL_BLE_HELLO_SLOTS_FULL;
+    }
+    if (con == s_con && pl_ble_params_slowed(&s_params)) {
+        st |= PL_BLE_HELLO_SLOWED;
     }
     return st;
 }
@@ -431,8 +458,7 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     pl_ble_rx_reset(&s_rx);
     pl_ble_tx_cancel(&s_tx);
     s_out_buf = NULL;
-    pl_ble_params_on_connect(&s_params, now_us());
-    pl_ble_params_on_interval(&s_params, interval);
+    pl_ble_params_on_connect(&s_params, now_us(), interval);
     s_adv_applied = (pl_ble_adv_t)0xFF;
     pl_log("ble: connected h=0x%04x itv=%u lat=%u\r\n", h, interval, latency);
     // Ask the phone to pair: Chrome on Android may never make the protected ATT
@@ -464,16 +490,15 @@ static void send_params(pl_ble_params_action_t a) {
     if (s_con == HCI_CON_HANDLE_INVALID) {
         return;
     }
+    pl_ble_conn_params_t c = pl_ble_params_current(&s_params);
     if (a == PL_BLE_PARAMS_SEND_L2CAP) {
-        gap_request_connection_parameter_update(
-            s_con, PL_BLE_PARAM_ITV_MIN, PL_BLE_PARAM_ITV_MAX, PL_BLE_PARAM_LATENCY, PL_BLE_PARAM_TIMEOUT
-        );
+        gap_request_connection_parameter_update(s_con, c.itv_min, c.itv_max, c.latency, c.timeout);
     } else {
-        gap_update_connection_parameters(
-            s_con, PL_BLE_PARAM_ITV_MIN, PL_BLE_PARAM_ITV_MAX, PL_BLE_PARAM_LATENCY, PL_BLE_PARAM_TIMEOUT
-        );
+        gap_update_connection_parameters(s_con, c.itv_min, c.itv_max, c.latency, c.timeout);
     }
-    pl_log("ble: conn params requested via %s\r\n", a == PL_BLE_PARAMS_SEND_L2CAP ? "L2CAP" : "LL");
+    pl_log("ble: conn params requested via %s target=%u itv=%u-%u lat=%u to=%u\r\n",
+           a == PL_BLE_PARAMS_SEND_L2CAP ? "L2CAP" : "LL", (unsigned)s_params.target, c.itv_min, c.itv_max, c.latency,
+           c.timeout);
 }
 
 static void hci_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size) {
@@ -516,10 +541,12 @@ static void hci_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t siz
             if (hci_subevent_le_connection_update_complete_get_connection_handle(packet) == s_con) {
                 s_interval = hci_subevent_le_connection_update_complete_get_conn_interval(packet);
                 s_latency = (uint8_t)hci_subevent_le_connection_update_complete_get_conn_latency(packet);
-                pl_ble_params_on_interval(&s_params, s_interval);
-                pl_log("ble: conn update status=0x%02x itv=%u lat=%u to=%u\r\n",
+                bool ours = pl_ble_params_waiting(&s_params);
+                pl_ble_params_on_interval(&s_params, s_interval, now_us());
+                pl_log("ble: conn update status=0x%02x itv=%u lat=%u to=%u by=%s\r\n",
                        hci_subevent_le_connection_update_complete_get_status(packet), s_interval, s_latency,
-                       hci_subevent_le_connection_update_complete_get_supervision_timeout(packet));
+                       hci_subevent_le_connection_update_complete_get_supervision_timeout(packet),
+                       ours ? "us" : "phone");
             }
             break;
         default:
@@ -617,8 +644,53 @@ static void sm_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t size
     }
 }
 
+#ifdef PL_DEBUG_REMOTE
+static void debug_stat(void) {
+    const pl_ble_params_t *p = &s_params;
+    pl_log("ble: stat con=%d itv=%u lat=%u target=%u state=%u slowed=%d streaming=%d air_damage=%d ovr=%d\r\n",
+           s_con != HCI_CON_HANDLE_INVALID, s_interval, s_latency, (unsigned)p->target, (unsigned)p->state,
+           pl_ble_params_slowed(p), pl_a2dp_streaming(), pl_fault_air_damage(), p->ovr);
+    pl_log("ble: stat req l2cap=%lu ll=%lu upd_us=%lu upd_phone=%lu reask=%lu guard_drop=%lu\r\n",
+           (unsigned long)p->n_l2cap, (unsigned long)p->n_ll, (unsigned long)p->n_upd_us,
+           (unsigned long)p->n_upd_phone, (unsigned long)p->n_reask, (unsigned long)p->n_guard_drop);
+    pl_log("ble: stat rtt n=%u p50=%lu us p95=%lu us (requests=%lu dropped_tx=%lu)\r\n", (unsigned)s_rtt.count,
+           (unsigned long)pl_ble_rtt_pct(&s_rtt, 50), (unsigned long)pl_ble_rtt_pct(&s_rtt, 95),
+           (unsigned long)s_requests, (unsigned long)s_dropped_tx);
+}
+
+void pl_ble_control_debug_params(uint16_t itv_min, uint16_t itv_max, uint16_t latency, uint16_t timeout) {
+    if (itv_min == 0 && itv_max == 0) {
+        __atomic_store_n(&s_dbg_ovr_req, 2, __ATOMIC_RELEASE);
+        return;
+    }
+    s_dbg_ovr.itv_min = itv_min;
+    s_dbg_ovr.itv_max = itv_max;
+    s_dbg_ovr.latency = latency;
+    s_dbg_ovr.timeout = timeout;
+    __atomic_store_n(&s_dbg_ovr_req, 1, __ATOMIC_RELEASE);
+}
+
+void pl_ble_control_debug_stat(void) {
+    __atomic_store_n(&s_dbg_stat_req, 1, __ATOMIC_RELEASE);
+}
+#endif
+
 static void timer_handler(btstack_timer_source_t *ts) {
     uint64_t now = now_us();
+#ifdef PL_DEBUG_REMOTE
+    uint8_t ovr_req = __atomic_exchange_n(&s_dbg_ovr_req, 0, __ATOMIC_ACQ_REL);
+    if (ovr_req == 1) {
+        pl_ble_params_set_override(&s_params, s_dbg_ovr);
+        pl_log("ble: BLEPRM override itv=%u-%u lat=%u to=%u\r\n", s_dbg_ovr.itv_min, s_dbg_ovr.itv_max,
+               s_dbg_ovr.latency, s_dbg_ovr.timeout);
+    } else if (ovr_req == 2) {
+        pl_ble_params_clear_override(&s_params);
+        pl_log("ble: BLEPRM override cleared\r\n");
+    }
+    if (__atomic_exchange_n(&s_dbg_stat_req, 0, __ATOMIC_ACQ_REL) != 0) {
+        debug_stat();
+    }
+#endif
     if (__atomic_exchange_n(&s_req_allow, 0, __ATOMIC_ACQ_REL) != 0) {
         if (s_working && pl_ble_can_open_window((uint8_t)le_device_db_count())) {
             pl_ble_window_open(&s_window, now);
@@ -661,8 +733,13 @@ static void timer_handler(btstack_timer_source_t *ts) {
         // 360 ms interval with latency 4 before pairing makes every SMP round trip
         // take seconds (measured: ~13 s from connect to pairing complete).
         if (link_authorised(s_con)) {
-            pl_ble_params_action_t a = pl_ble_params_tick(&s_params, now_us());
-            if (a != PL_BLE_PARAMS_NONE) {
+            pl_ble_params_action_t a = pl_ble_params_tick(&s_params, now_us(), true, pl_a2dp_streaming());
+            if (a == PL_BLE_PARAMS_DROP_LINK) {
+                // Design D2: the phone will not hold the slow link while audio streams;
+                // protect the audio (the page shows the drop and may reconnect).
+                pl_log("ble: dropping link (protecting audio: phone holds itv=%u while streaming)\r\n", s_interval);
+                gap_disconnect(s_con);
+            } else if (a != PL_BLE_PARAMS_NONE) {
                 send_params(a);
             }
         }

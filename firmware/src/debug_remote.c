@@ -25,6 +25,9 @@
 
 #include "a2dp.h"
 #include "bt.h"
+#if PL_BLE_CONTROL
+#include "ble_control.h"
+#endif
 #include "codec_ldac.h"
 #include "dsp.h"
 #include "media_keys.h"
@@ -973,6 +976,24 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                     pl_log("debug-remote: USBHIDE enabled=%d hidden=%d swaps=%u link=%d\r\n",
                            (int)pl_usb_hide_enabled(), (int)pl_usb_presence_hidden(),
                            pl_usb_presence_swap_count(), (int)pl_bt_link_connected());
+#if PL_BLE_CONTROL
+                } else if (strncmp(s_line, "BLEPRM ", 7) == 0) {
+                    // pico-link-br0j.1: "BLEPRM itv_min itv_max lat timeout" (1.25 ms, 1.25 ms,
+                    // events, 10 ms) pins the LE connection-parameter request; "BLEPRM 0 0 0 0" clears it.
+                    char *e1 = NULL, *e2 = NULL, *e3 = NULL, *e4 = NULL;
+                    const unsigned long lo = strtoul(s_line + 7, &e1, 10);
+                    const unsigned long hi = strtoul(e1, &e2, 10);
+                    const unsigned long lat = strtoul(e2, &e3, 10);
+                    const unsigned long to = strtoul(e3, &e4, 10);
+                    if (e4 != e3 && lo <= 3200 && hi <= 3200 && lat <= 499 && to <= 3200) {
+                        pl_ble_control_debug_params((uint16_t)lo, (uint16_t)hi, (uint16_t)lat, (uint16_t)to);
+                        pl_log("debug-remote: BLEPRM %lu %lu %lu %lu\r\n", lo, hi, lat, to);
+                    } else {
+                        pl_log("debug-remote: BLEPRM needs itv_min itv_max lat timeout\r\n");
+                    }
+                } else if (strcmp(s_line, "BLESTAT") == 0) {
+                    pl_ble_control_debug_stat();
+#endif
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);

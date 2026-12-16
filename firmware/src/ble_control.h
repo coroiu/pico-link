@@ -20,6 +20,15 @@ void pl_ble_control_init(void);
 // True while a phone is connected.
 bool pl_ble_control_connected(void);
 
+#ifdef PL_DEBUG_REMOTE
+// Bead pico-link-br0j.1, debug-remote only. BLEPRM: pin the connection-parameter
+// request to these values (1.25 ms / 1.25 ms / events / 10 ms units); 0 0 0 0 clears
+// the pin and returns to the adaptive policy. Applied within ~250 ms.
+void pl_ble_control_debug_params(uint16_t itv_min, uint16_t itv_max, uint16_t latency, uint16_t timeout);
+// BLESTAT: log link params, target, request/update counters and round-trip p50/p95.
+void pl_ble_control_debug_stat(void);
+#endif
+
 // --- phones (bead pico-link-l838.4), thread-context API -----------------------------
 // BTstack owns the bonds and the window; these only leave requests for it (applied
 // within ~250 ms) and read the published snapshot.

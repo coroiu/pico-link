@@ -51,6 +51,10 @@ pl_cfg_status_t pl_cfg_out_complete(pl_cfg_transport_t transport, uint8_t reques
 void pl_cfg_out_abort(pl_cfg_transport_t transport);
 // True while `transport` still owns the OUT mailbox claim (bead l838.11, I2).
 bool pl_cfg_out_owned(pl_cfg_transport_t transport);
+// The transport accepted another OUT fragment: restart the claim's timeout clock
+// so a slow link can fill a large OUT (bead pico-link-br0j.1). False if the claim
+// is no longer this transport's.
+bool pl_cfg_out_refresh(pl_cfg_transport_t transport);
 void pl_cfg_transport_reset(pl_cfg_transport_t transport);
 
 // Zero all router state (USB: configd_init).
