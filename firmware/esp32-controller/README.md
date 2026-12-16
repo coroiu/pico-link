@@ -1,7 +1,7 @@
 # ESP32 HCI controller (custom board)
 
 ESP-IDF v5.4 example `controller_hci_uart_esp32` with our `sdkconfig.defaults`
-and `main/`: BR/EDR only, 3 Mbaud HCI, one SCO link over HCI.
+and `main/`: dual mode (BR/EDR plus one LE link for phone control since 1.2.0; 1.1.0 was BR/EDR only), 3 Mbaud HCI, one SCO link over HCI.
 Design: `.planning/design/2026-12-08-esp32-update.md`.
 
 CI (job `esp32` in `.github/workflows/firmware.yml`) builds it twice in the

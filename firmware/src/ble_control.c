@@ -94,6 +94,12 @@ static uint8_t *s_out_buf; // router mailbox of the OUT being reassembled
 static pl_ble_params_t s_params;
 static pl_ble_adv_t s_adv_applied = (pl_ble_adv_t)0xFF;
 static bool s_working;
+// Bead pico-link-l838.6.1: does the controller do LE? A CYW43439 always does, so
+// those boards start true and nothing changes for them. An ESP32 board starts
+// false and learns at HCI_STATE_WORKING (a 1.1.0 BR/EDR-only controller reports
+// no LE; BTstack then skips its own LE init). Written in BTstack's context, read
+// from thread context (GET_INFO, the phones snapshot).
+static volatile bool s_le_ok = PL_BOARD_HAS_CYW43 != 0;
 static uint32_t s_dropped_tx, s_requests;
 #ifdef PL_DEBUG_REMOTE
 // BLEPRM / BLESTAT (bead pico-link-br0j.1). The debug-remote poll runs in thread
@@ -104,6 +110,10 @@ static pl_ble_conn_params_t s_dbg_ovr;
 static volatile uint8_t s_dbg_ovr_req; // 0 none, 1 set s_dbg_ovr, 2 clear
 static volatile uint8_t s_dbg_stat_req;
 #endif
+
+bool pl_ble_control_le_ok(void) {
+    return s_le_ok;
+}
 
 bool pl_ble_control_connected(void) {
     return s_con != HCI_CON_HANDLE_INVALID;
@@ -191,6 +201,10 @@ static void publish_phones(void) {
 }
 
 uint32_t pl_ble_control_phones(pl_ble_phones_t *out) {
+    if (!s_le_ok) {
+        memset(out, 0, sizeof(*out));
+        return 0; // no LE: nothing published, so core never learns of BLE control
+    }
     uint32_t irq = save_and_disable_interrupts();
     *out = s_pub;
     uint32_t gen = s_pub_gen;
@@ -602,8 +616,17 @@ static void hci_handler(uint8_t type, uint16_t ch, uint8_t *packet, uint16_t siz
     switch (hci_event_packet_get_type(packet)) {
     case BTSTACK_EVENT_STATE:
         if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
-            s_working = true;
-            pl_log("ble: stack working\r\n");
+            // LE Supported (Controller), feature bit 38. Not set by the BR/EDR-only
+            // pl-ctrl 1.1.0 image: no advertising, no GATT, no phone control.
+            s_le_ok = hci_le_supported();
+            if (s_le_ok) {
+                s_working = true;
+                s_phones_dirty = true; // first publish: tells core there is BLE control
+                pl_log("ble: stack working\r\n");
+            } else {
+                s_working = false;
+                pl_log("ble: controller has no LE (old ESP32 image?), phone control off\r\n");
+            }
         } else {
             s_working = false;
             s_adv_applied = (pl_ble_adv_t)0xFF;
@@ -954,7 +977,7 @@ void pl_ble_control_init(void) {
     }
 
     sm_init();
-    publish_phones(); // the first snapshot also tells core there is BLE control
+    publish_phones(); // the first snapshot also tells core there is BLE control (held back while !s_le_ok)
     sm_set_io_capabilities(IO_CAPABILITY_NO_INPUT_NO_OUTPUT); // Just Works
     sm_set_authentication_requirements(SM_AUTHREQ_SECURE_CONNECTION | SM_AUTHREQ_BONDING);
     sm_set_secure_connections_only_mode(true);

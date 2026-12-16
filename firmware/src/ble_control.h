@@ -19,6 +19,11 @@
 // Call once from pl_bt_init, after pl_persist_init and before HCI power-on.
 void pl_ble_control_init(void);
 
+// True when the controller supports LE (bead pico-link-l838.6.1). Always true on a
+// CYW43 board; on an ESP32 board false until HCI is working, and false for good on a
+// BR/EDR-only controller image. Any context.
+bool pl_ble_control_le_ok(void);
+
 // True while a phone is connected.
 bool pl_ble_control_connected(void);
 
