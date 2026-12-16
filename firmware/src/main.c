@@ -1052,6 +1052,22 @@ int main(void) {
         }
     }
 
+    // Bead pico-link-dag6.6: apply the PL:S:13 hide-USB-audio flag (the policy's
+    // runtime switch) and push it into core for the row and the backup. Nothing is
+    // pushed while Off, core's default.
+    {
+        uint8_t boot_usb_hide;
+        if (pl_persist_boot_usb_hide(&boot_usb_hide)) {
+            pl_usb_hide_set_enabled(true);
+            struct PlEvent event = {
+                .version = PL_EVENT_ABI_VERSION,
+                .tag = PL_EVENT_TAG_USB_HIDE_LOADED,
+                .payload = {.usb_hide = {.on = boot_usb_hide}},
+            };
+            pl_ui_push_event(ui, event);
+        }
+    }
+
     // Bead pico-link-g40i.4: push the PL:S:11 button map into core. No record
     // leaves core's defaults. All boards: a restored backup carries it.
     {

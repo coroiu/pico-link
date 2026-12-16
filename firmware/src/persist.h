@@ -407,6 +407,12 @@ bool pl_persist_boot_audio_warnings(uint8_t *on);
 void pl_persist_request_audio_warnings(uint8_t on);
 void pl_persist_execute_pending_audio_warnings_write(void);
 
+// Bead pico-link-dag6.6: same three-call shape for PL:S:13, the "Hide USB audio"
+// flag (1 = On). No record means Off. boot_ returns true only while On.
+bool pl_persist_boot_usb_hide(uint8_t *on);
+void pl_persist_request_usb_hide(uint8_t on);
+void pl_persist_execute_pending_usb_hide_write(void);
+
 // Bead pico-link-g40i.4: the same for PL:S:11, the hardware button's action ids
 // [single, double, hold]. C never interprets them.
 bool pl_persist_boot_button_map(uint8_t map[3]);
@@ -646,6 +652,10 @@ typedef enum {
 // pending trial, attempts, one-shot result). See usb_class_logic.h. Read
 // BEFORE tusb_init(), by pl_persist_usb_class_boot().
 #define PL_PERSIST_INDEX_USB_CLASS 12u
+// Bead pico-link-dag6.6: PL:S:13, the "Hide USB audio" flag (1 = hide the USB sound
+// card while no headphones are connected). A new record: no schema bump, absent
+// means Off.
+#define PL_PERSIST_INDEX_USB_HIDE 13u
 // Bead pico-link-ryw.15: PL:S:3, a FOURTH, independent record under
 // PL_PERSIST_KIND_SETTINGS -- the durable preset-id high-water mark. Own
 // index (3), own version byte (PL_PERSIST_PRESET_NEXT_ID_VERSION in

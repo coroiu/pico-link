@@ -256,6 +256,9 @@ static void test_allow_list(void) {
     for (int op = 21; op <= 26; op++) assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, (uint8_t)op));
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 27));
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 28)); // l838.4's ops
+    // dag6.6: op 30 (SET_USB_HIDE) is allowed over BLE, unguarded, and stays in the BLE op_mask.
+    assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, PL_CFG_HOST_OP_SET_USB_HIDE));
+    assert((pl_cfg_xport_op_mask(PL_CFG_XPORT_BLE, 1u << PL_CFG_HOST_OP_SET_USB_HIDE) >> PL_CFG_HOST_OP_SET_USB_HIDE) & 1u);
     assert(pl_cfg_xport_allows(PL_CFG_XPORT_BLE, PL_CFG_REQ_HOST_OP, 200));
     // op_mask filtering.
     uint32_t all = 0x0FFFFFFEu; // ops 1..27

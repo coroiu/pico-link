@@ -47,6 +47,7 @@
 #include "usb_class.h"
 #include "usb_np_itf.h"
 #include "pico_link_ui.h"
+#include "usb_presence.h"
 #include "usb_pump.h"
 #include "voice.h"
 #include "volume.h"
@@ -1667,6 +1668,8 @@ typedef enum {
     PL_BT_PENDING_SET_BRIGHTNESS,
     // Bead pico-link-0o7o: same idiom for the PL:S:10 audio-warnings write.
     PL_BT_PENDING_SET_AUDIO_WARNINGS,
+    // Bead pico-link-dag6.6: same idiom for the PL:S:13 hide-USB-audio write.
+    PL_BT_PENDING_SET_USB_HIDE,
     // Bead pico-link-g40i.4: same idiom for the PL:S:11 button-map write.
     PL_BT_PENDING_SET_BUTTON_MAP,
     // Bead pico-link-53wk.2: same idiom for the PL:S:12 USB-class write.
@@ -1745,6 +1748,8 @@ static const char *pl_bt_pending_tag_name(pl_bt_pending_tag_t tag) {
             return "SET_BRIGHTNESS";
         case PL_BT_PENDING_SET_AUDIO_WARNINGS:
             return "SET_AUDIO_WARNINGS";
+        case PL_BT_PENDING_SET_USB_HIDE:
+            return "SET_USB_HIDE";
         case PL_BT_PENDING_SET_BUTTON_MAP:
             return "SET_BUTTON_MAP";
         case PL_BT_PENDING_SET_USB_CLASS:
@@ -2209,6 +2214,9 @@ static void pl_bt_pending_service(void) {
             case PL_BT_PENDING_SET_AUDIO_WARNINGS:
                 pl_persist_execute_pending_audio_warnings_write();
                 break;
+            case PL_BT_PENDING_SET_USB_HIDE:
+                pl_persist_execute_pending_usb_hide_write();
+                break;
             case PL_BT_PENDING_SET_BUTTON_MAP:
                 pl_persist_execute_pending_button_map_write();
                 break;
@@ -2276,6 +2284,10 @@ bool pl_bt_enqueue_brightness_write(void) {
 
 bool pl_bt_enqueue_audio_warnings_write(void) {
     return pl_bt_pending_push(PL_BT_PENDING_SET_AUDIO_WARNINGS, NULL);
+}
+
+bool pl_bt_enqueue_usb_hide_write(void) {
+    return pl_bt_pending_push(PL_BT_PENDING_SET_USB_HIDE, NULL);
 }
 
 bool pl_bt_enqueue_button_map_write(void) {
@@ -2749,6 +2761,15 @@ void pl_bt_poll_commands(struct PlUi *ui) {
             uint8_t on = command.payload.audio_warnings.on;
             pl_log("BT: PL_CMD_SET_AUDIO_WARNINGS on=%u\r\n", (unsigned)on);
             pl_persist_request_audio_warnings(on);
+            break;
+        }
+        case PL_COMMAND_TAG_SET_USB_HIDE: {
+            // Bead pico-link-dag6.6: core has already applied it to its own
+            // model; C applies it live (policy, no restart) and persists it.
+            uint8_t on = command.payload.usb_hide.on;
+            pl_log("BT: PL_CMD_SET_USB_HIDE on=%u\r\n", (unsigned)on);
+            pl_usb_hide_set_enabled(on != 0);
+            pl_persist_request_usb_hide(on);
             break;
         }
         case PL_COMMAND_TAG_SET_BUTTON_MAP: {

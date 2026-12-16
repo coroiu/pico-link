@@ -306,7 +306,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
 // info_ver 8 is ONE linear layout, 99 bytes, emitted by every build. A field that
 // does not apply is zero; `#if` is allowed around values, never around fields.
 // (v6 and v7 never shipped: v0.18.0 speaks v5.)
-#define PL_CFG_INFO_VERSION            8
+// info_ver 9 (bead pico-link-dag6.6) appends one byte, `usb_hide` (100 bytes).
+#define PL_CFG_INFO_VERSION            9
 #define PL_CFG_IMPORT_PROTO_VERSION    1
 #define PL_CFG_STATUS_VERSION          1
 #define PL_CFG_TELEMETRY_PROTO_VERSION 1
@@ -358,6 +359,8 @@ _Static_assert(PL_CFG_BACKUP_MAX_LEN <= PL_CONFIG_BACKUP_BUF_LEN, "backup image 
      (1u << 25) | (1u << 26) | \
      /* bead pico-link-53wk.3: SET_USB_CLASS. Ops 28 and up are reserved for BLE (l838). */ \
      (1u << 27) | \
+     /* bead pico-link-dag6.6: SET_USB_HIDE. Allowed over BLE (it never reboots; Off brings the card back). */ \
+     (1u << 30) | \
      /* bead pico-link-g40i.4: SET_BUTTON_MAP, only where there is the button (board.h). */ \
      (PL_BOARD_HAS_BOOTSEL_BUTTON ? (1u << 24) : 0u) | \
      /* bead pico-link-l838.4: PHONE_ALLOW, PHONE_FORGET -- only where BLE control is built. */ \
@@ -432,7 +435,13 @@ typedef struct __attribute__((packed)) {
     uint8_t esp_state;
     uint8_t esp_version_len;
     uint8_t esp_version[32];
+    // --- info_ver 9 append (bead pico-link-dag6.6): the hide-USB-audio setting.
+    // PL_CFG_USB_HIDE_ENABLED = the setting is On; PL_CFG_USB_HIDE_HIDDEN = the
+    // hidden USB personality is being presented right now. ---
+    uint8_t usb_hide;
 } pl_cfg_info_wire_t;
+#define PL_CFG_USB_HIDE_ENABLED (1u << 0)
+#define PL_CFG_USB_HIDE_HIDDEN  (1u << 1)
 
 // Wire-exact size check (bead pico-link-jyhk.9, extended by pico-link-
 // jyhk.21): fixtures/telemetry/info-v1.bin is a hand-written golden of this
@@ -449,7 +458,8 @@ typedef struct __attribute__((packed)) {
 // must also update whichever fixture golden it affects (and bump the
 // affected PL_CFG_*_VERSION) or the web companion's GET_INFO decode
 // silently breaks against real hardware.
-_Static_assert(sizeof(pl_cfg_info_wire_t) == 99, "pl_cfg_info_wire_t size changed -- info_ver 8 is 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]");
+_Static_assert(sizeof(pl_cfg_info_wire_t) == 100, "pl_cfg_info_wire_t size changed -- info_ver 9 is 99 (v8: 62 (v6) + 3 BLE u8 + esp_state + esp_version_len + esp_version[32]) + usb_hide");
+_Static_assert(offsetof(pl_cfg_info_wire_t, usb_hide) == 99, "usb_hide moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, usb_class_last_result) == 60, "usb_class_last_result moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, transport) == 62, "transport moved");
 _Static_assert(offsetof(pl_cfg_info_wire_t, esp_state) == 65, "esp_state moved");
