@@ -34,11 +34,16 @@
 // Work buffer size in frames for the largest block.
 #define PL_DECIM96_WORK_FRAMES (PL_DECIM96_HIST_FRAMES + 2u * PL_DECIM96_MAX_OUT_FRAMES)
 
-// Declared worst case for one 128-output-frame block on a Cortex-M33 @150 MHz,
-// microseconds; feeds a2dp.c's quiesce _Static_assert. Estimate from the
-// instruction count of the arm-none-eabi-gcc -O2 inner loop (see the f1rf.5
-// bead report), NOT a device measurement (f1rf.7 measures it).
-#define PL_DECIM96_WORST_CASE_US 250u
+// Declared worst case for one 128-output-frame block, microseconds; feeds
+// a2dp.c's quiesce _Static_assert. Derivation (f1rf.12): 128 out x 16 pairs =
+// 2048 loop iterations, ~13 cycles each (4 ldrsh, 2 add, 2 mla, ptr math) plus
+// ~1k cycles of memcpy/saturate = ~27k cycles = 180 us at 150 MHz, XIP-free
+// (SRAM code, SRAM data), which matches the device mean of 180 us. The only
+// inflation is IRQ preemption on core1 plus SRAM-bank contention: measured
+// window max 475 us over 6 min on a Pico 2 W. 600 us = 3.3x the compute and
+// 1.26x the worst observed; a flash/XIP miss is not a term here. The old
+// 250 us was a compute-only estimate that ignored preemption.
+#define PL_DECIM96_WORST_CASE_US 600u
 
 typedef struct {
     int16_t hist[PL_DECIM96_HIST_FRAMES * 2u]; // last 62 input frames of the previous block

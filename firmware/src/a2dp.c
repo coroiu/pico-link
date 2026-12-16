@@ -328,6 +328,11 @@ _Static_assert(
 // in-flight call to actually finish once it trips this cap and returns.
 // See pl_a2dp_fill's loop (stop_core1_budget) for the check that uses it.
 #define PL_A2DP_CORE1_FILL_BUDGET_US (2u * 1000u)
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+#define PL_A2DP_DECIM_WORST_CASE_US PL_DECIM96_WORST_CASE_US
+#else
+#define PL_A2DP_DECIM_WORST_CASE_US 0u
+#endif
 
 // Bead pico-link-85v (D4): work-bound multiplier -- the fill loop never
 // needs more than CATCHUP_K times the work real time has owed it; beyond
@@ -814,6 +819,11 @@ typedef struct {
     // investigating but not itself a correctness bug -- the cap's job is
     // exactly to make that case return promptly instead of overrunning.
     volatile uint32_t stop_core1_budget;
+    // Bead pico-link-f1rf.12: fill() calls whose total dwell exceeded the
+    // cap PLUS one worst-case unit (codec + DSP + decimator) -- the only
+    // state in which the quiesce margin is actually eroded. A cap trip alone
+    // (stop_core1_budget) is the cap working as designed on a backlog.
+    volatile uint32_t dwell_over_bound;
 
     // Bead pico-link-85v (D7): payloads_sealed's rate vs pkt_sent's rate is
     // the single most important stop/send-side split -- divergence means
@@ -2042,6 +2052,13 @@ static void pl_a2dp_fill(void) {
         if (dwell_us > s_ctx.dwell_max_us) {
             s_ctx.dwell_max_us = dwell_us;
         }
+#ifdef PL_ENCODER_ON_CORE1
+        // f1rf.12: real anomaly = beyond cap + one declared worst-case unit.
+        if (dwell_us > PL_A2DP_CORE1_FILL_BUDGET_US + s_ctx.frame.worst_case_encode_us + PL_DSP_WORST_CASE_US +
+                           (decimate ? PL_A2DP_DECIM_WORST_CASE_US : 0u)) {
+            s_ctx.dwell_over_bound++;
+        }
+#endif
         if (!result.ok) {
             s_ctx.pkt_fail++;
             break;
@@ -2733,12 +2750,12 @@ static volatile uint32_t s_enc_quiesce_timeouts;
 // is checked only between units (a2dp.c's stop_core1_budget site), so one
 // more worst-case encode can still complete after the cap fires -- see
 // PL_A2DP_CORE1_FILL_BUDGET_US's own doc comment above.
+// f1rf.12 budget: 2000 (cap) + 2000 (LDAC) + 300 (DSP) + 600 (decimator, see
+// decim96.h; LDAC at 48 kHz off a 96 kHz ring is the one combo that stacks
+// them) = 4900 us < 5000. Margin is deliberately thin: do not raise any term
+// without raising PL_A2DP_QUIESCE_TIMEOUT_US (a cooperative-flag poll, not
+// the flash lockout's 20 ms IRQ-serviced budget).
 #define PL_A2DP_WORST_CASE_ENCODE_US_MAX 2000u
-#if defined(PL_HIRES_USB) && PL_HIRES_USB
-#define PL_A2DP_DECIM_WORST_CASE_US PL_DECIM96_WORST_CASE_US
-#else
-#define PL_A2DP_DECIM_WORST_CASE_US 0u
-#endif
 // Bead pico-link-ryw.1, design sec 1.3: "The DSP MUST be added to
 // dwell_us. Otherwise a call's real duration exceeds what the quiesce
 // _Static_assert claims." dsp.h's PL_DSP_WORST_CASE_US (300) is that
@@ -4649,6 +4666,7 @@ static void pl_a2dp_packet_handler(uint8_t packet_type, uint16_t channel, uint8_
             // resets poisons later derivations).
             s_ctx.tx_depth_max = 0;
             s_ctx.dwell_max_us = 0;
+            s_ctx.dwell_over_bound = 0;
             // Bead pico-link-7jol.3, design sec 5.2: no carried-over ABR
             // controller state across a stream boundary, ever -- q_ema
             // reseeded cold, dwell timers cleared so the first tick's
@@ -5691,17 +5709,32 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
     // single fill() call actually approached the quiesce timeout's
     // margin -- worth investigating, but the cap itself did its job by
     // returning promptly rather than overrunning.
+    // f1rf.12: a cap trip alone is NOT an anomaly -- it is the normal way a
+    // backlog (after a flash write, USB burst or scheduling gap) is retired
+    // 2 ms at a time, and the decimator's extra per-unit cost makes it
+    // routine at a 96 kHz ring. Info line for the trips, WARNING only when a
+    // call overran cap + one worst-case unit (dwell_over_bound), which is
+    // what actually erodes the quiesce margin.
     static uint32_t s_last_stop_core1_budget;
+    static uint32_t s_last_dwell_over_bound;
     uint32_t stop_core1_budget_now = s_ctx.stop_core1_budget;
+    uint32_t over_now = s_ctx.dwell_over_bound;
     if (stop_core1_budget_now != s_last_stop_core1_budget) {
         pl_log(
-            "a2dp: WARNING stop_core1_budget rose by %lu this report window (total=%lu) -- "
-            "a fill() call hit PL_A2DP_CORE1_FILL_BUDGET_US's 2ms wall-clock cap on a real "
-            "backlog; check quiesce timeouts (pl_a2dp_encoder_quiesce_timeouts) for margin.\r\n",
+            "a2dp: core1_budget_trips +%lu (total=%lu) -- 2 ms fill cap retired a backlog; normal\r\n",
             (unsigned long)(stop_core1_budget_now - s_last_stop_core1_budget), (unsigned long)stop_core1_budget_now
         );
     }
+    if (over_now != s_last_dwell_over_bound) {
+        pl_log(
+            "a2dp: WARNING dwell_over_bound rose by %lu (total=%lu, dwell_max_us=%lu) -- a fill() call ran past "
+            "cap + one worst-case unit; check quiesce timeouts (pl_a2dp_encoder_quiesce_timeouts).\r\n",
+            (unsigned long)(over_now - s_last_dwell_over_bound), (unsigned long)over_now,
+            (unsigned long)s_ctx.dwell_max_us
+        );
+    }
     s_last_stop_core1_budget = stop_core1_budget_now;
+    s_last_dwell_over_bound = over_now;
 #endif
     // Bead pico-link-85v (D7): the new drain-side counters. payloads_sealed
     // vs pkt_sent (above) is the single most important split -- equal
