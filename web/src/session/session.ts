@@ -284,7 +284,9 @@ export class Session {
 
       const rtt = this.now() - start;
       this.recordRtt(rtt);
-      const delay = Math.max(0, this.currentPollIntervalMs() - rtt);
+      const pollMs = this.currentPollIntervalMs();
+      this.ballistics.setPollIntervalMs(pollMs);
+      const delay = Math.max(0, pollMs - rtt);
       await this.sleep(delay);
     }
   }

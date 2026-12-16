@@ -35,6 +35,9 @@ export function decayPeak(anchor: number, elapsedMs: number): number {
   return Math.floor((anchor * ratio) / 65536);
 }
 
+/** Poll intervals above this are a slow link (BLE); USB polls at 33-50 ms. */
+const SLOW_POLL_MS = 100;
+
 export interface LevelSample {
   /** Device clock (uptime ms) this sample was folded at -- both the hold/attack-anchor clock and the staleness `received_at`, per `App::on_levels_changed`. */
   atMs: number;
@@ -71,6 +74,24 @@ export class OutLevelBallistics {
   private attackRAt = 0;
   private receivedAt = 0;
   private hasSample = false;
+  private staleAfterMs = OUT_LEVEL_STALE_AFTER_MS;
+  private releaseScale = 1;
+
+  /**
+   * Adapts to the transport's reply cadence. At or under `SLOW_POLL_MS` (USB) nothing changes, bit-exact with the
+   * device. On a slow link (BLE, one reply per connection interval) a sample is a lone short-window peak: the
+   * meter is kept alive for 2.5 replies instead of the 200 ms device threshold (else it blanks between replies)
+   * and releases proportionally slower so it glides instead of dropping between bursts.
+   */
+  setPollIntervalMs(pollMs: number): void {
+    if (pollMs <= SLOW_POLL_MS) {
+      this.staleAfterMs = OUT_LEVEL_STALE_AFTER_MS;
+      this.releaseScale = 1;
+    } else {
+      this.staleAfterMs = Math.max(OUT_LEVEL_STALE_AFTER_MS, Math.ceil(pollMs * 2.5));
+      this.releaseScale = Math.max(0.25, SLOW_POLL_MS / pollMs);
+    }
+  }
 
   /**
    * Folds one sample, deduped/ordered by the caller on `received_ms`
@@ -80,6 +101,8 @@ export class OutLevelBallistics {
    */
   fold(sample: LevelSample): void {
     const now = sample.atMs;
+    // A reply older than the newest folded one (bunched or reordered) would rewind the anchors.
+    if (this.hasSample && now < this.receivedAt) return;
     if (!this.hasSample) {
       // Mirrors `prev_out_level: None => (0, now, 0, now)` in fold.rs --
       // the "previous" anchor/hold defaults to zero anchored at *this*
@@ -99,12 +122,12 @@ export class OutLevelBallistics {
       this.holdRAt = now;
     }
 
-    const decayedL = decayPeak(this.attackL, now - this.attackLAt);
+    const decayedL = decayPeak(this.attackL, (now - this.attackLAt) * this.releaseScale);
     if (sample.peakL >= decayedL) {
       this.attackL = sample.peakL;
       this.attackLAt = now;
     }
-    const decayedR = decayPeak(this.attackR, now - this.attackRAt);
+    const decayedR = decayPeak(this.attackR, (now - this.attackRAt) * this.releaseScale);
     if (sample.peakR >= decayedR) {
       this.attackR = sample.peakR;
       this.attackRAt = now;
@@ -117,9 +140,9 @@ export class OutLevelBallistics {
   /** Render-time query at device clock `nowMs` -- no mutation (matches `crate::render::hero`'s pure render-time decay). */
   query(nowMs: number): LevelQuery {
     return {
-      stale: !this.hasSample || nowMs - this.receivedAt >= OUT_LEVEL_STALE_AFTER_MS,
-      displayedPeakL: decayPeak(this.attackL, nowMs - this.attackLAt),
-      displayedPeakR: decayPeak(this.attackR, nowMs - this.attackRAt),
+      stale: !this.hasSample || nowMs - this.receivedAt >= this.staleAfterMs,
+      displayedPeakL: decayPeak(this.attackL, (nowMs - this.attackLAt) * this.releaseScale),
+      displayedPeakR: decayPeak(this.attackR, (nowMs - this.attackRAt) * this.releaseScale),
       holdL: this.holdL,
       holdR: this.holdR,
     };
