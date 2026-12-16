@@ -17,6 +17,7 @@ embeds this file in the release manifest.
 - Standard stays the default USB audio mode.
 - With Hi-res, LDAC runs at 96 kHz on headphones that support it. Other headphones get 48 kHz.
 - The dongle goes back to Standard on its own if Hi-res fails twice, or if it crashes within 60 seconds of starting Hi-res, twice in a row.
+- Hi-res needs a strong Bluetooth link. On a weak link it skips more than Standard.
 - Hi-res is tested on macOS only.
 - Control the dongle from a phone over Bluetooth, in Chrome on Android.
 - Pair the phone once, in a 60-second window you open from the dongle.
