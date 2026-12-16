@@ -4,6 +4,7 @@
 
 #include "esp_updater.h"
 #include "usb_audio.h"
+#include "usb_class.h"
 #include "usb_mic.h"
 #include "usb_presence.h"
 #include "usb_presence_logic.h"
@@ -31,6 +32,15 @@ bool pl_usb_presence_request(bool hidden) {
     const bool heading = s_pres.detached ? s_pres.target_hidden : s_pres.hidden;
     if (pl_esp_updater_active() || s_want_valid || heading == hidden) {
         return false;
+    }
+    if (hidden) {
+        // Never hide while a 53wk class trial is uncommitted: a hidden trial
+        // sees no audio-class request and would falsely revert after 15 s.
+        pl_usb_class_status_t st;
+        pl_usb_class_status(&st);
+        if (st.trial_boot) {
+            return false;
+        }
     }
     s_want_hidden = hidden;
     s_want_valid = true;
