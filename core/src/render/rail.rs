@@ -149,7 +149,7 @@ pub fn draw_rail(rail: Rectangle, orientation: PanelOrientation, labels: &Button
                 // column from the panel edge. Nudge it left (the content side has room).
                 // Only this word: "cancel" is also 33 px but its scenes are out of scope here.
                 let rail_face = face(Role::Rail);
-                let nudge = i32::from(verb.as_str() == Verb::Restart.as_str());
+                let nudge = i32::from(verb.as_str() == Verb::Restart.as_str() || verb.as_str() == Verb::TurnOn.as_str());
                 rail_face.draw(c, verb, Point::new(mid_x - nudge, mid_y + 16), Anchor::CenterBaseline, ink::text(ink::SECONDARY));
             }
         });
