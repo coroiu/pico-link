@@ -458,13 +458,15 @@ _Static_assert(PL_BOARD_UI_HEAP_BYTES >= (uint32_t)PL_BOARD_LCD_WIDTH * PL_BOARD
 
 // Bead pico-link-53wk.3: core mirrors the COMMITTED USB audio class only to put
 // it into a backup image (key 9). Push it once at boot and again whenever a
-// trial commits; 0 = not pushed yet.
+// trial commits; 0 = not pushed yet. Classes 1..=3, 3 only in a PL_HIRES_USB image.
 static void push_usb_class_if_changed(struct PlUi *ui) {
     static uint8_t s_pushed;
     static uint8_t s_pushed_status[6];
     pl_usb_class_status_t st;
     pl_usb_class_status(&st);
-    if (st.committed != s_pushed && (st.committed == 1 || st.committed == 2)) {
+    if (st.committed != s_pushed && pl_uc_class_valid(st.committed)) {
+        // valid = the classes this image runs (1, 2, and 3 only with PL_HIRES_USB):
+        // an OFF image never pushes 3, so a backup never names a class it cannot run.
         s_pushed = st.committed;
         struct PlEvent event = {
             .version = PL_EVENT_ABI_VERSION,
