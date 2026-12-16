@@ -334,6 +334,13 @@ static void test_link_watchdog(void) {
     assert(!pl_ble_link_authorised(true, false, false) && pl_ble_link_authorised(true, true, false));
 }
 
+static void test_request_pairing(void) {
+    assert(pl_ble_should_request_pairing(true, 0));
+    assert(pl_ble_should_request_pairing(true, PL_BLE_PHONE_MAX - 1));
+    assert(!pl_ble_should_request_pairing(true, PL_BLE_PHONE_MAX));
+    assert(!pl_ble_should_request_pairing(false, 0));
+}
+
 int main(void) {
     test_rx_in();
     test_rx_out_fragments();
@@ -346,6 +353,7 @@ int main(void) {
     test_claim_interplay();
     test_window_and_policy();
     test_link_watchdog();
+    test_request_pairing();
     printf("test_ble_control_logic: all passed\n");
     return 0;
 }

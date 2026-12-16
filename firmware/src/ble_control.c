@@ -432,6 +432,12 @@ static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency)
     pl_ble_params_on_interval(&s_params, interval);
     s_adv_applied = (pl_ble_adv_t)0xFF;
     pl_log("ble: connected h=0x%04x itv=%u lat=%u\r\n", h, interval, latency);
+    // Ask the phone to pair: Chrome on Android may never make the protected ATT
+    // access that would otherwise start it. Window open + free slot only.
+    if (pl_ble_should_request_pairing(window_open(), (uint8_t)le_device_db_count())) {
+        sm_request_pairing(h);
+        pl_log("ble: security request sent\r\n");
+    }
 }
 
 static void on_disconnected(uint8_t reason) {
@@ -616,6 +622,10 @@ static void timer_handler(btstack_timer_source_t *ts) {
             s_adv_applied = (pl_ble_adv_t)0xFF;
             s_phones_dirty = true;
             pl_log("ble: allow window open 60 s\r\n");
+            if (s_con != HCI_CON_HANDLE_INVALID && !s_pairing && !link_authorised(s_con)) {
+                sm_request_pairing(s_con); // a phone already connected before the window opened
+                pl_log("ble: security request sent\r\n");
+            }
         } else {
             pl_log("ble: allow request refused (%s)\r\n", s_working ? "slots full" : "stack down");
         }
