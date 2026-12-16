@@ -402,6 +402,13 @@ static int att_write_cb(
 // --- events ----------------------------------------------------------------------
 
 static void on_connected(hci_con_handle_t h, uint16_t interval, uint8_t latency) {
+    // btstack's att_server forwards HCI LE Connection Complete to the handler
+    // registered with att_server_register_packet_handler (backward-compat) in
+    // addition to hci_add_event_handler, so the same event arrives twice. The
+    // repeat is the live link, not a second phone: never refuse or disconnect it.
+    if (h == s_con) {
+        return;
+    }
     if (!pl_ble_accept_connection(s_con != HCI_CON_HANDLE_INVALID)) {
         // One phone at a time (design section 6). Never overwrite the live
         // link's state; the intruder's own disconnect event is ignored (handle
