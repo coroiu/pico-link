@@ -78,7 +78,16 @@ const btstack_tlv_t *btstack_tlv_flash_bank_init_instance(btstack_tlv_flash_bank
     (void)c, (void)b, (void)bc;
     return &s_fake_tlv;
 }
-const hal_flash_bank_t *pico_flash_bank_instance(void) { return NULL; }
+// Bead pico-link-l838.14: persist.c's bank probe reads both 8-byte bank
+// headers before init. Report both blank (0xff) -- no latch, no erase.
+static int s_stub_bank_erases;
+static void stub_bank_read(void *context, int bank, uint32_t offset, uint8_t *buffer, uint32_t size) {
+    (void)context, (void)bank, (void)offset;
+    memset(buffer, 0xff, size);
+}
+static void stub_bank_erase(void *context, int bank) { (void)context, (void)bank, s_stub_bank_erases++; }
+static const hal_flash_bank_t s_stub_bank = {stub_bank_read, stub_bank_erase};
+const hal_flash_bank_t *pico_flash_bank_instance(void) { return &s_stub_bank; }
 void btstack_tlv_set_instance(const btstack_tlv_t *i, void *c) { (void)i, (void)c; }
 const btstack_link_key_db_t *btstack_link_key_db_tlv_get_instance(const btstack_tlv_t *i, void *c) {
     (void)i, (void)c;

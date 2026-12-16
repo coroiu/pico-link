@@ -15,8 +15,12 @@
 #include "btstack_tlv.h"
 #include "btstack_tlv_flash_bank.h"
 #include "classic/btstack_link_key_db_tlv.h"
+#ifdef ENABLE_BLE
+#include "ble/le_device_db_tlv.h"
+#endif
 
 #include "a2dp.h"
+#include "persist_bank_logic.h"
 #include "bt.h"
 #include "usb_audio.h"
 #include "usb_class.h"
@@ -807,11 +811,47 @@ static void pl_persist_load_presets(void) {
 static int pl_persist_find_slot_for_addr(const uint8_t addr[6]);
 static void pl_persist_merge_duplicate_slot(uint8_t keep, uint8_t dup_slot, const pl_persist_device_record_t *dup);
 
+// --- Bead pico-link-l838.14 --------------------------------------------
+// Reads both bank headers straight off the hal_flash_bank_t, logs them, and
+// breaks the latched state persist_bank_logic.h describes by erasing bank 1.
+// Runs BEFORE btstack_tlv_flash_bank_init_instance(), which is the code that
+// would otherwise erase bank 0 and rewrite epoch 0 for the Nth time.
+//
+// Bank 1, not bank 0: in the latched state upstream has been erasing and
+// rewriting bank 0 on every boot already, so whatever the current image put
+// there is the newest thing in the store, while bank 1 is an orphan from an
+// old migration. Erasing bank 1 leaves valid0 && !valid1, which
+// get_latest_bank() resolves to bank 0 unconditionally.
+//
+// Diagnostic + self-heal, not a substitute for the fix in pl_persist_init():
+// a single live TLV instance is what stops the state recurring.
+static void pl_persist_bank_probe(void) {
+    const hal_flash_bank_t *hal = pico_flash_bank_instance();
+    uint8_t hdr[2][8];
+    bool valid[2];
+    int epoch[2];
+    for (int bank = 0; bank < 2; bank++) {
+        hal->read(NULL, bank, 0, hdr[bank], sizeof(hdr[bank]));
+        valid[bank] = memcmp(hdr[bank], "BTstack", 7) == 0;
+        epoch[bank] = hdr[bank][7] & 0x03;
+    }
+    const bool latched = pl_persist_bank_epochs_latched(valid[0], epoch[0], valid[1], epoch[1]);
+    pl_log(
+        "persist: bank0 %s epoch=%d, bank1 %s epoch=%d%s\r\n", valid[0] ? "valid" : "blank", epoch[0],
+        valid[1] ? "valid" : "blank", epoch[1],
+        latched ? " -- NON-ADJACENT EPOCHS (the store was wiping itself every boot), erasing bank1" : ""
+    );
+    if (latched) {
+        hal->erase(NULL, 1);
+    }
+}
+
 void pl_persist_open(void) {
     if (s_tlv_impl != NULL) {
         return;
     }
     pl_persist_check_no_firmware_collision();
+    pl_persist_bank_probe();
 
     s_tlv_impl = btstack_tlv_flash_bank_init_instance(&s_tlv_context, pico_flash_bank_instance(), NULL);
     btstack_tlv_set_instance(s_tlv_impl, &s_tlv_context);
@@ -820,10 +860,47 @@ void pl_persist_open(void) {
 void pl_persist_init(void) {
     pl_persist_open();
 
+    // --- Bead pico-link-l838.14: TAKE THE BANK BACK FROM pico-sdk. ---------
+    // pl_persist_open() above ran from main() BEFORE cyw43_arch_init(), which
+    // calls btstack_cyw43_init() -> setup_tlv()
+    // (pico-sdk/src/rp2_common/pico_cyw43_driver/btstack_cyw43.c:28-46). That
+    // function declares its OWN `static btstack_tlv_flash_bank_t
+    // btstack_tlv_flash_bank_context`, runs a second
+    // btstack_tlv_flash_bank_init_instance() over the SAME
+    // pico_flash_bank_instance() window, and repoints the global TLV
+    // singleton, the classic link-key DB and the LE device DB at it. Both
+    // structs exist in the binary (nm: btstack_tlv_flash_bank_context.0 and
+    // s_tlv_context) and each carries its own write_offset and current_bank,
+    // so two independent append cursors write into one 4KB bank: each
+    // overwrites the other's entries at non-erased offsets (programming only
+    // ANDs bits down), each can migrate or erase without the other noticing,
+    // and the end state is a corrupt chain plus two valid headers with
+    // non-adjacent epochs -- the latch pl_persist_bank_probe() reports.
+    // Measured on the Pico 2 W 2026-12-16 (t_pair1.txt, one boot, no migrate
+    // logged): LE bonds appended at 0x38 -> 0x8c -> 0xd0 -> 0xe0 through
+    // pico-sdk's context while the headphone link key went to 0x17 -- the
+    // cursor OUR context still had from main()'s USB-class write -- straight
+    // on top of them.
+    // pl_persist_init() runs after cyw43_arch_init() (main.c:937-955 ->
+    // bt.c:2365), so this is the first point where our context can be made
+    // the only one. Re-init rather than merely repoint: pico-sdk's own init
+    // may already have written (delete-older-tag, migrate), which would leave
+    // our cached write_offset/current_bank stale.
+    s_tlv_impl = btstack_tlv_flash_bank_init_instance(&s_tlv_context, pico_flash_bank_instance(), NULL);
+    btstack_tlv_set_instance(s_tlv_impl, &s_tlv_context);
+
     // Shares this same TLV instance with BTstack's own link-key DB, per
     // design point 1 -- distinct tag namespace (BTL/BTD/BTC vs our
     // 'P','L',kind,index), so no collision is possible.
     hci_set_link_key_db(btstack_link_key_db_tlv_get_instance(s_tlv_impl, &s_tlv_context));
+
+#ifdef ENABLE_BLE
+    // setup_tlv() also pointed the LE device DB at its own context. On a
+    // PL_BLE_CONTROL build pl_ble_control_init() re-reads the singleton
+    // (which the line above has now put right), but a build without it would
+    // otherwise leave LE bonds writing through pico-sdk's cursor.
+    le_device_db_tlv_configure(s_tlv_impl, &s_tlv_context);
+#endif
 
     // --- Bead pico-link-qivj.5 (S11), design D10: load PL:S:0 (display
     // settings) HERE -- BEFORE the PL:M:0 marker check below, and
