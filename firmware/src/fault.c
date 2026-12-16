@@ -138,6 +138,21 @@ static uint32_t s_supply_low_seconds;
 // call here.
 static uint32_t s_cached_fill_min_bytes;
 
+// Bead pico-link-br0j.1 (design sec 5): "audio damage attributable to air" over
+// the last PL_FAULT_AIR_WINDOWS evaluated windows, one bit per window (newest in
+// bit 0). Damage = resync events, underrun events or link-lost; NOT
+// stop_queue_full, which is nonzero at baseline. Trips at >= PL_FAULT_AIR_TRIP
+// damaged windows. Cleared by pl_fault_reset_all (only evaluated windows count,
+// so a paused host cannot trip it). One aligned byte, written in thread context.
+#define PL_FAULT_AIR_WINDOWS 5u
+#define PL_FAULT_AIR_TRIP 2u
+static volatile uint8_t s_air_history;
+
+bool pl_fault_air_damage(void) {
+    uint8_t h = (uint8_t)(s_air_history & ((1u << PL_FAULT_AIR_WINDOWS) - 1u));
+    return __builtin_popcount(h) >= (int)PL_FAULT_AIR_TRIP;
+}
+
 uint32_t pl_fault_last_fill_min(void) {
     return s_cached_fill_min_bytes;
 }
@@ -168,6 +183,7 @@ static void pl_fault_reset_all(void) {
     s_rx_bytes_have_snapshot = false;
     s_have_last_eval = false;
     s_supply_low_windows = 0;
+    s_air_history = 0;
 }
 
 static uint16_t pl_fault_clamp_u16(uint32_t v) {
@@ -278,6 +294,7 @@ void pl_fault_evaluate(struct PlUi *ui, uint64_t now_us) {
     uint32_t d_queue_full = pl_fault_delta(&s_keys[PL_FAULT_KEY_AIR_CONGESTED], stop_queue_full);
     uint32_t d_link_lost = pl_fault_delta(&s_keys[PL_FAULT_KEY_AIR_LINK_LOST], link_lost_events);
     uint32_t d_resync_events = pl_fault_delta(&s_keys[PL_FAULT_KEY_ENC_RESYNC], resync_events);
+    s_air_history = (uint8_t)((s_air_history << 1) | ((d_underrun + d_link_lost + d_resync_events) != 0u ? 1u : 0u));
 
     // resync_drops backs ord 5's VALUE only (not its raise condition) --
     // see s_resync_drops_snapshot's doc comment above for why it gets its

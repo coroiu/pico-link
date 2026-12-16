@@ -33,6 +33,7 @@
 #ifndef PL_FAULT_H
 #define PL_FAULT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "pico_link_ui.h"
@@ -58,5 +59,13 @@ void pl_fault_evaluate(struct PlUi *ui, uint64_t now_us);
 // accessor (design §5.6.5 -- two readers would steal each other's windows
 // and both produce garbage). Returns 0 before the first evaluation.
 uint32_t pl_fault_last_fill_min(void);
+
+// True when >= 2 of the last 5 evaluated one-second windows saw audio damage
+// attributable to air: resync events, underrun events or link-lost (NOT
+// stop_queue_full, nonzero at baseline). Resets with every stream transition and
+// host-silent window, so it cannot trip on a paused stream. Thread context, one
+// word. Bead pico-link-br0j.1; consumer is the P2' guard (T3) -- today it is only
+// reported by BLESTAT.
+bool pl_fault_air_damage(void);
 
 #endif // PL_FAULT_H

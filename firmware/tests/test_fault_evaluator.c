@@ -105,6 +105,7 @@ typedef struct {
     uint32_t link_lost_events;
     uint32_t resync_events;
     uint32_t resync_drops;
+    uint8_t air_history; // br0j.1: mirrors fault.c s_air_history
 
     // Recorder, standing in for pl_ui_push_event.
     recorded_event_t recorded[64];
@@ -118,6 +119,11 @@ static void model_reset_all(model_fault_t *m) {
         m->keys[i].quiet_windows = 0;
     }
     m->resync_drops_have_snapshot = false;
+    m->air_history = 0;
+}
+
+static bool model_air_damage(const model_fault_t *m) {
+    return __builtin_popcount(m->air_history & 0x1Fu) >= 2;
 }
 
 static uint32_t model_delta(pl_fault_key_state_t *state, uint32_t now_value) {
@@ -179,6 +185,7 @@ static void model_evaluate(model_fault_t *m, uint64_t now_us) {
     uint32_t d_queue_full = model_delta(&m->keys[PL_FAULT_KEY_AIR_CONGESTED], m->stop_queue_full);
     uint32_t d_link_lost = model_delta(&m->keys[PL_FAULT_KEY_AIR_LINK_LOST], m->link_lost_events);
     uint32_t d_resync_events = model_delta(&m->keys[PL_FAULT_KEY_ENC_RESYNC], m->resync_events);
+    m->air_history = (uint8_t)((m->air_history << 1) | ((d_underrun + d_link_lost + d_resync_events) != 0u ? 1u : 0u));
 
     uint32_t d_resync_drops = 0;
     if (m->resync_drops_have_snapshot && m->resync_drops >= m->resync_drops_snapshot) {
@@ -456,7 +463,43 @@ static void test_air_congested_dynamic_severity(void) {
     printf("PASS test_air_congested_dynamic_severity\n");
 }
 
+// br0j.1: pl_fault_air_damage trips on >= 2 damaged windows of the last 5; queue-full
+// alone never counts; a stream transition / silent host clears it.
+static void test_air_damage_trip(void) {
+    model_fault_t m;
+    reset_model(&m);
+    m.streaming = true;
+    m.host_silent = false;
+    model_evaluate(&m, 1000000); // baseline window
+    assert(!model_air_damage(&m));
+    for (int i = 2; i < 12; i++) { // queue_full climbs every window: not damage
+        m.stop_queue_full += 50;
+        model_evaluate(&m, (uint64_t)i * 1000000);
+        assert(!model_air_damage(&m));
+    }
+    m.resync_events += 3;
+    model_evaluate(&m, 12000000);
+    assert(!model_air_damage(&m)); // one window is not a trip
+    model_evaluate(&m, 13000000);
+    model_evaluate(&m, 14000000);
+    m.underrun_events += 1;
+    model_evaluate(&m, 15000000);
+    assert(model_air_damage(&m)); // 2 of the last 5 (windows 12 and 15)
+    for (int i = 16; i < 20; i++) model_evaluate(&m, (uint64_t)i * 1000000);
+    assert(!model_air_damage(&m)); // damage aged out of the 5-window span
+    m.link_lost_events += 1;
+    model_evaluate(&m, 20000000);
+    m.link_lost_events += 1;
+    model_evaluate(&m, 21000000);
+    assert(model_air_damage(&m));
+    m.host_silent = true; // paused host: history cleared
+    model_evaluate(&m, 22000000);
+    assert(!model_air_damage(&m));
+    printf("PASS test_air_damage_trip\n");
+}
+
 int main(void) {
+    test_air_damage_trip();
     test_negative_delta_is_a_reset_not_a_fault();
     test_pre_connect_burst_raises_nothing();
     test_host_silent_gates_evaluation();

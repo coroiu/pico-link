@@ -567,6 +567,10 @@ void pl_cfg_out_abort(pl_cfg_transport_t transport) {
     pl_mbx_abort_owner(&s_mbx, transport);
 }
 
+bool pl_cfg_out_refresh(pl_cfg_transport_t transport) {
+    return pl_mbx_refresh(&s_mbx, transport, time_us_64());
+}
+
 bool pl_cfg_out_owned(pl_cfg_transport_t transport) {
     return pl_mbx_claimed_by(&s_mbx, transport);
 }

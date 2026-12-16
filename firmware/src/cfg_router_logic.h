@@ -209,6 +209,22 @@ static inline bool pl_mbx_claimed_by(const pl_mbx_t *m, pl_cfg_transport_t owner
     return m->state == PL_MBX_CLAIMED && m->owner == (uint8_t)owner;
 }
 
+// Progress refresh (bead pico-link-br0j.1): the owner just accepted another OUT
+// fragment, so the claim is alive -- restart its timeout clock. Lets a slow link
+// (BLE write-with-response, up to ~1 s per fragment) fill a large OUT without the
+// router giving the mailbox away at PL_MBX_CLAIM_TIMEOUT_US from the FIRST
+// fragment. The transport bounds the gap per fragment and the total itself.
+// True if the claim is still this owner's (and was refreshed).
+static inline bool pl_mbx_refresh(pl_mbx_t *m, pl_cfg_transport_t owner, uint64_t now_us) {
+    uint32_t irq = pl_cfg_irq_save();
+    bool ok = (m->state == PL_MBX_CLAIMED && m->owner == (uint8_t)owner);
+    if (ok && now_us > m->claim_us) {
+        m->claim_us = now_us;
+    }
+    pl_cfg_irq_restore(irq);
+    return ok;
+}
+
 // Drop an unfinished claim by `owner` (transfer aborted, bus reset, link
 // dropped). Never touches a PENDING mailbox (the superloop owns it then) or
 // another transport's claim. Returns true if a claim was dropped.

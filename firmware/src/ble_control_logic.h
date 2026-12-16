@@ -50,11 +50,15 @@ typedef enum {
 // below PL_MBX_CLAIM_TIMEOUT_US (5 s): after that the router lets USB take the
 // mailbox over, and a late BLE fragment must never write into it.
 #define PL_BLE_RX_TIMEOUT_US 4000000ull
-// ... and the TOTAL time from the first fragment is bounded too: the claim
-// timeout counts from claim_us, so a phone trickling a fragment every 3 s would
-// pass the per-fragment check while the router had long since given the mailbox
-// away (bead pico-link-l838.11, I2).
-#define PL_BLE_RX_TOTAL_US 4500000ull
+// ... and the TOTAL time from the first fragment is a hard cap against a phone
+// that trickles forever. It is progress-based since br0j.1: every accepted fragment
+// refreshes the router's claim clock (pl_cfg_out_refresh), so the claim cannot be
+// taken over mid-fill and the total no longer has to sit under 5 s. A write-with-
+// response costs one connection round trip (up to ~1 s at the audio interval), so
+// a ~1.4 KB OUT needs several seconds; 30 s covers the largest web request with
+// margin and still bounds a stuck phone (the per-fragment bound above is the
+// real liveness check).
+#define PL_BLE_RX_TOTAL_US 30000000ull
 // A response that could not be fully notified in this long is dropped (the host
 // has given up; its next request supersedes it anyway).
 #define PL_BLE_TX_TIMEOUT_US 10000000ull
@@ -288,6 +292,7 @@ static inline bool pl_ble_tx_expired(const pl_ble_tx_t *tx, uint64_t now_us) {
 #define PL_BLE_HELLO_BONDED (1u << 0)      // this link is encrypted and bonded
 #define PL_BLE_HELLO_WINDOW_OPEN (1u << 1) // a phone may be added now (l838.4)
 #define PL_BLE_HELLO_SLOTS_FULL (1u << 2)  // PL_BLE_PHONE_MAX phones are bonded
+#define PL_BLE_HELLO_SLOWED (1u << 3)      // link held at the audio interval (br0j)
 
 static inline uint16_t pl_ble_max_frag(uint16_t att_mtu) {
     if (att_mtu < 23) {
@@ -354,62 +359,201 @@ static inline pl_ble_adv_t pl_ble_adv_decide(uint8_t bonded_count, bool window_o
 #define PL_BLE_SERVICE_UUID_LE \
     { 0x54, 0xca, 0x02, 0xf7, 0xfb, 0x64, 0x28, 0xa8, 0xd5, 0x47, 0xdb, 0x28, 0x1e, 0x02, 0x2d, 0x64 }
 
-// --- 5. connection parameters -----------------------------------------------------
+// --- 5. connection parameters (design 2026-12-16-ble-adaptive-conn-params.md) ----------
+//
+// Two targets chosen by one input, "is A2DP streaming" (priming counts):
+//   P0 (NONE)   link not authorised: ask for nothing, the phone's own params
+//               (asking mid-SMP made pairing take ~13 s, 2c34440f).
+//   P1 (FAST)   authorised, not streaming: 30-50 ms, latency 0, 4 s timeout.
+//   P2 (STREAM) authorised and streaming: 300-375 ms, latency 0, 6 s timeout.
+//               The interval is what protects the audio (soak arm D: ~15 resync
+//               drops/s at 45 ms); latency 4 bought nothing while a page polls
+//               and cost up to 4 extra intervals per round trip.
+// 1.25 ms units.
 
-// 1.25 ms units. Soak round 2: the link that passed was 300 units (375 ms), latency
-// 4, timeout 600 (6 s). Ask for a 240..300 range so a central that rounds down still
-// lands in the slow regime; the phone decides.
-#define PL_BLE_PARAM_ITV_MIN 240u
-#define PL_BLE_PARAM_ITV_MAX 300u
-#define PL_BLE_PARAM_LATENCY 4u
-#define PL_BLE_PARAM_TIMEOUT 600u
+typedef enum {
+    PL_BLE_TGT_NONE = 0,
+    PL_BLE_TGT_FAST = 1,
+    PL_BLE_TGT_STREAM = 2,
+} pl_ble_target_t;
+
+typedef struct {
+    uint16_t itv_min, itv_max, latency, timeout;
+} pl_ble_conn_params_t;
+
+#define PL_BLE_FAST_ITV_MIN 24u
+#define PL_BLE_FAST_ITV_MAX 40u
+#define PL_BLE_FAST_LATENCY 0u
+#define PL_BLE_FAST_TIMEOUT 400u
+#define PL_BLE_STREAM_ITV_MIN 240u
+#define PL_BLE_STREAM_ITV_MAX 300u
+#define PL_BLE_STREAM_LATENCY 0u
+#define PL_BLE_STREAM_TIMEOUT 600u
 // An interval at or above this counts as "slow enough" (soak: 36 failed, 300 passed).
 #define PL_BLE_SLOW_ITV_UNITS 160u
 
-// Fall back from the L2CAP request to the LL update after this long without a slow
-// link; stop trying after the second.
+// Stay in P2 until not-streaming has held this long (pause, track gaps and codec
+// reconfig flap the stream; every flip is a parameter update).
+#define PL_BLE_FAST_HOLD_US 3000000ull
+// At most one request per this long.
+#define PL_BLE_REQ_MIN_GAP_US 2000000ull
+// The phone sped the link up while we want P2: re-ask this many times per window,
+// then stop asking for the hold-off and arm the refused-P2 guard.
+#define PL_BLE_REASK_MAX 2u
+#define PL_BLE_REASK_WINDOW_US 30000000ull
+#define PL_BLE_HOLDOFF_US 30000000ull
+// Phone still at a fast interval this long after the re-ask cap / ladder give-up
+// while streaming: drop the LE link to protect the audio (design D2, option a).
+#define PL_BLE_REFUSE_DROP_US 5000000ull
+
+// Fall back from the L2CAP request to the LL update after this long without the
+// wanted link; stop trying after the second.
 #define PL_BLE_PARAM_LL_AFTER_US 3000000ull
 #define PL_BLE_PARAM_GIVEUP_US 10000000ull
+
+static inline pl_ble_conn_params_t pl_ble_target_params(pl_ble_target_t t) {
+    pl_ble_conn_params_t r;
+    if (t == PL_BLE_TGT_STREAM) {
+        r.itv_min = PL_BLE_STREAM_ITV_MIN;
+        r.itv_max = PL_BLE_STREAM_ITV_MAX;
+        r.latency = PL_BLE_STREAM_LATENCY;
+        r.timeout = PL_BLE_STREAM_TIMEOUT;
+    } else {
+        r.itv_min = PL_BLE_FAST_ITV_MIN;
+        r.itv_max = PL_BLE_FAST_ITV_MAX;
+        r.latency = PL_BLE_FAST_LATENCY;
+        r.timeout = PL_BLE_FAST_TIMEOUT;
+    }
+    return r;
+}
 
 typedef enum {
     PL_BLE_PARAMS_IDLE = 0, // no link
     PL_BLE_PARAMS_NEED_L2CAP,
     PL_BLE_PARAMS_WAIT_L2CAP,
     PL_BLE_PARAMS_WAIT_LL,
-    PL_BLE_PARAMS_SLOW, // negotiated a slow link (or the phone chose one)
+    PL_BLE_PARAMS_SETTLED, // the link satisfies the target (or the phone decided)
     PL_BLE_PARAMS_GAVE_UP,
+    PL_BLE_PARAMS_HOLDOFF, // phone keeps speeding the link up: not asking for a while
 } pl_ble_params_state_t;
 
 typedef enum {
     PL_BLE_PARAMS_NONE = 0,
     PL_BLE_PARAMS_SEND_L2CAP,
     PL_BLE_PARAMS_SEND_LL,
+    PL_BLE_PARAMS_DROP_LINK, // refused-P2 guard: disconnect the LE link (logged by the caller)
 } pl_ble_params_action_t;
 
 typedef struct {
     pl_ble_params_state_t state;
-    uint64_t t0_us; // connect time
+    pl_ble_target_t target; // being negotiated / settled; NONE until first authorised tick
+    uint64_t t0_us;         // ladder clock; 0 in WAIT_LL = "send the LL update now"
+    uint64_t last_req_us;
+    bool have_req;
+    uint64_t idle_since_us; // not-streaming since (hysteresis)
+    bool idle_valid;
+    uint16_t itv; // last known interval, 1.25 ms units
+    uint8_t reasks;
+    uint64_t reask_win_us;
+    uint64_t holdoff_until_us;
+    bool guard; // phone refuses P2 while we want it
+    uint64_t guard_since_us;
+    bool ovr; // BLEPRM debug override pins the request
+    pl_ble_conn_params_t ovr_p;
+    // BLESTAT counters
+    uint32_t n_l2cap, n_ll, n_upd_us, n_upd_phone, n_reask, n_guard_drop;
 } pl_ble_params_t;
 
-static inline void pl_ble_params_on_connect(pl_ble_params_t *p, uint64_t now_us) {
+static inline void pl_ble_params_on_connect(pl_ble_params_t *p, uint64_t now_us, uint16_t interval_units) {
+    (void)now_us;
+    memset(p, 0, sizeof(*p));
     p->state = PL_BLE_PARAMS_NEED_L2CAP;
-    p->t0_us = now_us;
+    p->itv = interval_units;
 }
 
 static inline void pl_ble_params_on_disconnect(pl_ble_params_t *p) {
     p->state = PL_BLE_PARAMS_IDLE;
+    p->ovr = false;
 }
 
-// The controller's connection interval changed (connect or update complete).
-static inline void pl_ble_params_on_interval(pl_ble_params_t *p, uint16_t interval_units) {
+// Debug override (BLEPRM): pin the request to these values until disconnect or clear.
+static inline void pl_ble_params_set_override(pl_ble_params_t *p, pl_ble_conn_params_t v) {
+    p->ovr = true;
+    p->ovr_p = v;
+    if (p->state != PL_BLE_PARAMS_IDLE) {
+        p->target = PL_BLE_TGT_FAST; // placeholder: the ladder needs a non-NONE target
+        p->state = PL_BLE_PARAMS_NEED_L2CAP;
+        p->have_req = false; // debug: ask at once
+        p->guard = false;
+    }
+}
+
+static inline void pl_ble_params_clear_override(pl_ble_params_t *p) {
+    p->ovr = false;
+    if (p->state != PL_BLE_PARAMS_IDLE) {
+        p->target = PL_BLE_TGT_NONE; // re-adopt the policy target on the next tick
+        p->state = PL_BLE_PARAMS_NEED_L2CAP;
+    }
+}
+
+// What send_params should put on the wire.
+static inline pl_ble_conn_params_t pl_ble_params_current(const pl_ble_params_t *p) {
+    return p->ovr ? p->ovr_p : pl_ble_target_params(p->target);
+}
+
+// hello bit3: this link is being held at the audio (P2) interval.
+static inline bool pl_ble_params_slowed(const pl_ble_params_t *p) {
+    return p->state != PL_BLE_PARAMS_IDLE && p->target == PL_BLE_TGT_STREAM;
+}
+
+static inline bool pl_ble_params_waiting(const pl_ble_params_t *p) {
+    return p->state == PL_BLE_PARAMS_WAIT_L2CAP || p->state == PL_BLE_PARAMS_WAIT_LL;
+}
+
+// The controller's connection interval changed (update complete).
+static inline void pl_ble_params_on_interval(pl_ble_params_t *p, uint16_t interval_units, uint64_t now_us) {
     if (p->state == PL_BLE_PARAMS_IDLE) {
         return;
     }
-    if (interval_units >= PL_BLE_SLOW_ITV_UNITS) {
-        p->state = PL_BLE_PARAMS_SLOW;
-    } else if (p->state == PL_BLE_PARAMS_SLOW) {
-        p->state = PL_BLE_PARAMS_NEED_L2CAP; // the phone sped the link up again
-        p->t0_us = 0;                        // re-ask at once, then the same ladder
+    if (pl_ble_params_waiting(p)) {
+        p->n_upd_us++;
+    } else {
+        p->n_upd_phone++;
+    }
+    p->itv = interval_units;
+    if (p->target == PL_BLE_TGT_NONE) {
+        return;
+    }
+    if (p->ovr) { // debug pin: any answer ends the wait; never re-ask
+        if (pl_ble_params_waiting(p)) {
+            p->state = PL_BLE_PARAMS_SETTLED;
+        }
+        return;
+    }
+    bool slow = interval_units >= PL_BLE_SLOW_ITV_UNITS;
+    if (p->target == PL_BLE_TGT_STREAM) {
+        if (slow) {
+            p->state = PL_BLE_PARAMS_SETTLED;
+            p->guard = false;
+        } else if (p->state == PL_BLE_PARAMS_SETTLED) {
+            // The phone sped the link up again while we want the audio interval.
+            if (now_us < p->reask_win_us || now_us - p->reask_win_us > PL_BLE_REASK_WINDOW_US) {
+                p->reasks = 0;
+                p->reask_win_us = now_us;
+            }
+            if (p->reasks < PL_BLE_REASK_MAX) {
+                p->reasks++;
+                p->n_reask++;
+                p->state = PL_BLE_PARAMS_NEED_L2CAP;
+            } else {
+                p->state = PL_BLE_PARAMS_HOLDOFF;
+                p->holdoff_until_us = now_us + PL_BLE_HOLDOFF_US;
+                p->guard = true;
+                p->guard_since_us = now_us;
+            }
+        }
+    } else if (!slow && pl_ble_params_waiting(p)) { // FAST: the phone decides, never fight
+        p->state = PL_BLE_PARAMS_SETTLED;
     }
 }
 
@@ -421,31 +565,155 @@ static inline void pl_ble_params_on_l2cap_result(pl_ble_params_t *p, bool accept
     }
 }
 
-static inline pl_ble_params_action_t pl_ble_params_tick(pl_ble_params_t *p, uint64_t now_us) {
+// Policy: which target do we want right now? Streaming wins at once; leaving P2
+// waits PL_BLE_FAST_HOLD_US of not-streaming. A link that never streamed goes fast
+// immediately.
+static inline pl_ble_target_t pl_ble_params_want(pl_ble_params_t *p, bool streaming, uint64_t now_us) {
+    if (streaming) {
+        p->idle_valid = false;
+        return PL_BLE_TGT_STREAM;
+    }
+    if (!p->idle_valid) {
+        p->idle_valid = true;
+        p->idle_since_us = now_us;
+    }
+    if (p->target == PL_BLE_TGT_STREAM && now_us >= p->idle_since_us &&
+        now_us - p->idle_since_us < PL_BLE_FAST_HOLD_US) {
+        return PL_BLE_TGT_STREAM;
+    }
+    return PL_BLE_TGT_FAST;
+}
+
+static inline bool pl_ble_params_req_gap_ok(const pl_ble_params_t *p, uint64_t now_us) {
+    return !p->have_req || now_us < p->last_req_us || now_us - p->last_req_us >= PL_BLE_REQ_MIN_GAP_US;
+}
+
+static inline pl_ble_params_action_t pl_ble_params_send(pl_ble_params_t *p, pl_ble_params_state_t next, uint64_t now_us) {
+    p->state = next;
+    p->t0_us = now_us;
+    p->last_req_us = now_us;
+    p->have_req = true;
+    if (next == PL_BLE_PARAMS_WAIT_L2CAP) {
+        p->n_l2cap++;
+        return PL_BLE_PARAMS_SEND_L2CAP;
+    }
+    p->n_ll++;
+    return PL_BLE_PARAMS_SEND_LL;
+}
+
+// Called every BLE tick (250 ms). `authorised` false = P0: do nothing, touch nothing.
+// `streaming` is pl_a2dp_streaming() (priming counts).
+static inline pl_ble_params_action_t pl_ble_params_tick(
+    pl_ble_params_t *p, uint64_t now_us, bool authorised, bool streaming
+) {
+    if (p->state == PL_BLE_PARAMS_IDLE || !authorised) {
+        return PL_BLE_PARAMS_NONE;
+    }
+    pl_ble_target_t want = p->ovr ? p->target : pl_ble_params_want(p, streaming, now_us);
+    if (want != p->target) {
+        // A change during an outstanding request waits for it -- except going to P2,
+        // which protects the audio and pre-empts. At most one request per 2 s.
+        bool blocked = pl_ble_params_waiting(p) && want != PL_BLE_TGT_STREAM;
+        if (!blocked && pl_ble_params_req_gap_ok(p, now_us)) {
+            p->target = want;
+            p->reasks = 0;
+            p->guard = false;
+            // Already satisfied (fresh connect at a fast interval, or the phone put the
+            // link slow for P2): nothing to ask.
+            bool slow = p->itv >= PL_BLE_SLOW_ITV_UNITS;
+            bool ok = want == PL_BLE_TGT_STREAM ? slow : !slow;
+            p->state = ok ? PL_BLE_PARAMS_SETTLED : PL_BLE_PARAMS_NEED_L2CAP;
+        }
+    }
+    if (p->target == PL_BLE_TGT_NONE) {
+        return PL_BLE_PARAMS_NONE;
+    }
+    bool refused_while_streaming = p->guard && p->target == PL_BLE_TGT_STREAM && streaming &&
+                                   p->itv < PL_BLE_SLOW_ITV_UNITS;
     switch (p->state) {
     case PL_BLE_PARAMS_NEED_L2CAP:
-        p->state = PL_BLE_PARAMS_WAIT_L2CAP;
-        p->t0_us = now_us;
-        return PL_BLE_PARAMS_SEND_L2CAP;
+        if (!pl_ble_params_req_gap_ok(p, now_us)) {
+            return PL_BLE_PARAMS_NONE;
+        }
+        return pl_ble_params_send(p, PL_BLE_PARAMS_WAIT_L2CAP, now_us);
     case PL_BLE_PARAMS_WAIT_L2CAP:
         if (now_us >= p->t0_us && now_us - p->t0_us > PL_BLE_PARAM_LL_AFTER_US) {
-            p->state = PL_BLE_PARAMS_WAIT_LL;
-            p->t0_us = now_us;
-            return PL_BLE_PARAMS_SEND_LL;
+            return pl_ble_params_send(p, PL_BLE_PARAMS_WAIT_LL, now_us);
         }
         return PL_BLE_PARAMS_NONE;
     case PL_BLE_PARAMS_WAIT_LL:
         if (p->t0_us == 0) { // entered via an explicit refusal
-            p->t0_us = now_us;
-            return PL_BLE_PARAMS_SEND_LL;
+            if (!pl_ble_params_req_gap_ok(p, now_us)) {
+                return PL_BLE_PARAMS_NONE;
+            }
+            return pl_ble_params_send(p, PL_BLE_PARAMS_WAIT_LL, now_us);
         }
         if (now_us >= p->t0_us && now_us - p->t0_us > PL_BLE_PARAM_GIVEUP_US - PL_BLE_PARAM_LL_AFTER_US) {
             p->state = PL_BLE_PARAMS_GAVE_UP;
+            if (p->target == PL_BLE_TGT_STREAM && p->itv < PL_BLE_SLOW_ITV_UNITS) {
+                p->guard = true;
+                p->guard_since_us = now_us;
+            }
+        }
+        return PL_BLE_PARAMS_NONE;
+    case PL_BLE_PARAMS_HOLDOFF:
+    case PL_BLE_PARAMS_GAVE_UP:
+        if (refused_while_streaming && now_us >= p->guard_since_us &&
+            now_us - p->guard_since_us > PL_BLE_REFUSE_DROP_US) {
+            p->guard = false; // one drop; the disconnect event ends the link
+            p->n_guard_drop++;
+            return PL_BLE_PARAMS_DROP_LINK;
+        }
+        if (p->state == PL_BLE_PARAMS_HOLDOFF && now_us >= p->holdoff_until_us) {
+            p->reasks = 0;
+            p->reask_win_us = now_us;
+            p->state = PL_BLE_PARAMS_NEED_L2CAP;
+            if (pl_ble_params_req_gap_ok(p, now_us)) {
+                return pl_ble_params_send(p, PL_BLE_PARAMS_WAIT_L2CAP, now_us);
+            }
         }
         return PL_BLE_PARAMS_NONE;
     default:
         return PL_BLE_PARAMS_NONE;
     }
+}
+
+// Round-trip samples (request arrival to last notify), debug BLESTAT only.
+#define PL_BLE_RTT_N 32u
+typedef struct {
+    uint32_t us[PL_BLE_RTT_N];
+    uint8_t head;
+    uint8_t count;
+} pl_ble_rtt_t;
+
+static inline void pl_ble_rtt_add(pl_ble_rtt_t *r, uint32_t us) {
+    r->us[r->head] = us;
+    r->head = (uint8_t)((r->head + 1u) % PL_BLE_RTT_N);
+    if (r->count < PL_BLE_RTT_N) {
+        r->count++;
+    }
+}
+
+// pct in 0..100; 0 when there are no samples. Nearest-rank on a sorted copy.
+static inline uint32_t pl_ble_rtt_pct(const pl_ble_rtt_t *r, uint32_t pct) {
+    if (r->count == 0) {
+        return 0;
+    }
+    uint32_t t[PL_BLE_RTT_N];
+    for (uint32_t i = 0; i < r->count; i++) {
+        uint32_t v = r->us[i];
+        uint32_t j = i;
+        while (j > 0 && t[j - 1] > v) {
+            t[j] = t[j - 1];
+            j--;
+        }
+        t[j] = v;
+    }
+    uint32_t k = (pct * r->count + 99u) / 100u; // ceil
+    if (k == 0) {
+        k = 1;
+    }
+    return t[k - 1];
 }
 
 // --- 6. authorisation window and link watchdog (bead pico-link-l838.4) --------------
