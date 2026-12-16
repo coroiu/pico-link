@@ -8,8 +8,8 @@
 //   cc -std=c11 -I firmware/tests/persist_stubs -I firmware/include \
 //      -I firmware/src firmware/tests/test_persist_schema_preserve.c \
 //      -o /tmp/test_persist_schema_preserve && /tmp/test_persist_schema_preserve
-// Run it twice: as is (PL_HIRES_USB=0, shipped) and with -DPL_HIRES_USB=1 (the
-// Hi-res class built in, bead pico-link-f1rf.4).
+// Run it twice: as is (PL_HIRES_USB=0, the opt-out build) and with -DPL_HIRES_USB=1 (the
+// Hi-res class built in, shipped default since v0.19.0; bead pico-link-f1rf.4).
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

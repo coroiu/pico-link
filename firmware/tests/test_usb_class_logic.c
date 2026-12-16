@@ -1,9 +1,9 @@
 // Host test for src/usb_class_logic.h (bead pico-link-53wk.2).
 // Build + run, once per image flavour (bead pico-link-f1rf.4):
 //   cc -std=c11 -Wall -Wextra -I firmware/src firmware/tests/test_usb_class_logic.c \
-//      -o /tmp/test_usb_class_logic && /tmp/test_usb_class_logic            # PL_HIRES_USB=0 (shipped)
+//      -o /tmp/test_usb_class_logic && /tmp/test_usb_class_logic            # PL_HIRES_USB=0 (opt-out build)
 //   cc -std=c11 -Wall -Wextra -DPL_HIRES_USB=1 -I firmware/src firmware/tests/test_usb_class_logic.c \
-//      -o /tmp/test_usb_class_logic_hires && /tmp/test_usb_class_logic_hires  # Hi-res class built in
+//      -o /tmp/test_usb_class_logic_hires && /tmp/test_usb_class_logic_hires  # Hi-res class built in (shipped default since v0.19.0)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

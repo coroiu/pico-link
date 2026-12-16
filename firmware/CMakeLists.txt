@@ -640,10 +640,17 @@ endif()
 
 # Bead pico-link-l838.3: BLE control transport (design
 # .planning/design/2026-12-15-ble-control.md). A GATT service on the CYW43 radio
-# that tunnels the iface-6 request protocol through the shared router. Default OFF
-# until the soak-conditional GO is proven on a phone (l838.7); OFF builds are
+# that tunnels the iface-6 request protocol through the shared router. Default ON
+# where the board has a CYW43 radio (v0.19.0, pico-link-rzpk), OFF elsewhere (the
+# custom board's ESP32 controller is BR/EDR only until l838.6); an explicit
+# -DPL_BLE_CONTROL=ON on a non-CYW43 board still fails below. OFF builds are
 # identical to a tree without this option.
-option(PL_BLE_CONTROL "BLE control transport (CYW43 boards only; pico-link-l838.3)" OFF)
+if(PL_BOARD_HAS_CYW43)
+    set(_pl_ble_control_default ON)
+else()
+    set(_pl_ble_control_default OFF)
+endif()
+option(PL_BLE_CONTROL "BLE control transport (CYW43 boards only; pico-link-l838.3)" ${_pl_ble_control_default})
 # Temporary dev switch for bring-up before the l838.4 bond policy exists: every
 # link counts as authorised and every Just Works pairing is accepted.
 option(PL_BLE_DEV_OPEN "DEV ONLY: BLE control open to any phone, no bonding policy (needs PL_BLE_CONTROL and PL_DEBUG_REMOTE; pico-link-l838.3)" OFF)
@@ -1167,14 +1174,12 @@ else()
 endif()
 message(STATUS "pico-link: USB audio class default for a virgin store: ${PL_USB_UAC_DEFAULT}")
 # Bead pico-link-f1rf.4: the Hi-res USB class (usb_class value 3: UAC2, one
-# 96 kHz / 16-bit / stereo format). OFF by default: until f1rf.5 adds the
-# 96 -> 48 kHz decimator, a 48 kHz sink on a 96 kHz ring would play at the wrong
-# speed, so no shipped image may offer the mode. OFF is byte-identical to the
-# pre-f1rf.4 firmware (descriptors, TinyUSB buffers, GET_INFO modes = 0x06). ON
-# adds the Hi-res descriptor set, 960 B of TinyUSB .bss, and bit 3 of the GET_INFO
-# usb_modes_supported byte. Pass -DPL_HIRES_USB=ON in the debug builds used for
-# the f1rf.5/.7 proofs.
-option(PL_HIRES_USB "Offer the Hi-res (96 kHz UAC2) USB class, usb_class value 3" OFF)
+# 96 kHz / 16-bit / stereo format). Default ON on all boards since v0.19.0
+# (pico-link-rzpk; the 96 -> 48 kHz decimator landed in f1rf.5). OFF is
+# byte-identical to the pre-f1rf.4 firmware (descriptors, TinyUSB buffers,
+# GET_INFO modes = 0x06). ON adds the Hi-res descriptor set, 960 B of TinyUSB
+# .bss, and bit 3 of the GET_INFO usb_modes_supported byte (0x0E).
+option(PL_HIRES_USB "Offer the Hi-res (96 kHz UAC2) USB class, usb_class value 3" ON)
 if(PL_HIRES_USB)
     target_compile_definitions(pico_link PRIVATE PL_HIRES_USB=1)
     # Bead pico-link-f1rf.5: the 96 -> 48 kHz half-band decimator (pl_dsp_rt_decim96_*,
