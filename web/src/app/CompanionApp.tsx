@@ -6,7 +6,7 @@ import { FakeTransport } from "../transport/fake";
 import { isWebUsbSupported } from "../transport/webusb";
 import { isWebBluetoothSupported } from "../transport/ble";
 import { BleSessionManager } from "../session/bleSession";
-import type { BleIssue } from "../session/bleSession";
+import type { BleIssue, BleProgress } from "../session/bleSession";
 import { WebUsbSessionManager } from "../session/webusbSession";
 import { emptyHomeSnapshot } from "../proto/telemetry";
 import type { HomeSnapshot } from "../proto/telemetry";
@@ -36,6 +36,7 @@ import { AppContext, type AppValue } from "./appContext";
 import { isPageId, type PageId, type Route } from "./routes";
 import { Shell } from "./Shell";
 import { Gate } from "./Gate";
+import type { ConnectProgress } from "./Gate";
 import { UnpluggedDialog } from "./UnpluggedDialog";
 import { useBoardLed } from "./useBoardLed";
 import { useRadioActivity } from "./radioActivity";
@@ -89,6 +90,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const managerRef = React.useRef<WebUsbSessionManager | null>(null);
   const bleManagerRef = React.useRef<BleSessionManager | null>(null);
   const [bleIssue, setBleIssue] = React.useState<BleIssue | null>(null);
+  const [bleProgress, setBleProgress] = React.useState<BleProgress | null>(null);
+  const [usbChoosing, setUsbChoosing] = React.useState(false);
   // The restore flow state outlives sessions (a replug can resume it); the
   // controller is per session, like `LibraryController`.
   const flowStore = React.useMemo(() => createFlowStore(), []);
@@ -238,6 +241,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       },
     });
     managerRef.current = manager;
+    const unsubscribeChoosing = manager.choosing.subscribe(() => setUsbChoosing(manager.choosing.getSnapshot()));
     void manager.start();
     // A Bluetooth session reaches here only once ready; a cable session it replaces is released. Auto-open skips while USB holds the page.
     const ble = new BleSessionManager({
@@ -249,8 +253,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
     });
     bleManagerRef.current = ble;
     const unsubscribeIssue = ble.issue.subscribe(() => setBleIssue(ble.issue.getSnapshot()));
+    const unsubscribeProgress = ble.progress.subscribe(() => setBleProgress(ble.progress.getSnapshot()));
     void ble.start();
     return () => {
+      unsubscribeChoosing();
+      unsubscribeProgress();
       unsubscribeIssue();
       manager.stop();
       ble.stop();
@@ -328,6 +335,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       if (err instanceof DOMException && err.name === "NotFoundError") setChooserCancelled(true);
     });
   }, []);
+
+  let connectProgress: ConnectProgress | null = null;
+  if (bleProgress) connectProgress = { via: "ble", step: bleProgress };
+  else if (usbChoosing) connectProgress = { via: "usb", step: "choosing" };
+  else if (status.phase === "opening" || status.phase === "handshaking") connectProgress = { via: "usb", step: "connecting" };
 
   const webUsb = !ui.noUsb && (useFake || isWebUsbSupported());
   const webBluetooth = !useFake && isWebBluetoothSupported();
@@ -414,7 +426,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
             <ControllerCard controller={controllers.esp} supported />
           </div>
         ) : null}
-        <Gate screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={() => wizard.open("connect")} version={version} onConnectBle={webBluetooth ? onConnectBle : undefined} bleIssue={bleIssue} usbSupported={webUsb} />
+        <Gate screen={screen.kind === "home" ? { kind: "connect", note: "" } : screen} onConnect={onConnect} onInstall={() => wizard.open("connect")} version={version} onConnectBle={webBluetooth ? onConnectBle : undefined} bleIssue={bleIssue} progress={connectProgress} usbSupported={webUsb} />
       </>
     );
   } else if (route.flow !== null) {

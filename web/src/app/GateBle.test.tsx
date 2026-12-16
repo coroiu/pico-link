@@ -35,3 +35,40 @@ describe("bleIssueNote copy", () => {
     expect(bleIssueNote({ kind: "failed" })).toBe("Could not reach the dongle over Bluetooth. Is it powered and in range?");
   });
 });
+
+describe("Gate while connecting", () => {
+  const base = { screen: { kind: "connect", note: "" } as const, onConnect: () => {}, onInstall: () => {}, onConnectBle: () => {} };
+
+  it("choosing: a status line, both buttons disabled, spinner on the pressed one", () => {
+    render(<Gate {...base} progress={{ via: "ble", step: "choosing" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Pick Pico Link in your browser's list.");
+    expect(screen.getByTestId("connect-button")).toBeDisabled();
+    const ble = screen.getByTestId("connect-ble-button");
+    expect(ble).toBeDisabled();
+    expect(ble).toHaveAttribute("aria-busy", "true");
+    expect(ble.querySelector(".pl-spinner")).not.toBeNull();
+    expect(screen.getByTestId("connect-button")).toHaveAttribute("aria-busy", "false");
+  });
+
+  it.each([
+    [{ via: "ble", step: "connecting" }, "Connecting. Accept the pairing request if you get one."],
+    [{ via: "ble", step: "reconnecting" }, "Reconnecting to the dongle."],
+    [{ via: "usb", step: "connecting" }, "Opening the dongle."],
+  ] as const)("%j says one line", (progress, line) => {
+    render(<Gate {...base} progress={progress} />);
+    expect(screen.getByTestId("connect-progress")).toHaveTextContent(line);
+  });
+
+  it("USB press spins the USB button only", () => {
+    render(<Gate {...base} progress={{ via: "usb", step: "connecting" }} />);
+    expect(screen.getByTestId("connect-button").querySelector(".pl-spinner")).not.toBeNull();
+    expect(screen.getByTestId("connect-ble-button").querySelector(".pl-spinner")).toBeNull();
+  });
+
+  it("idle: buttons enabled, no status, issue note still shows", () => {
+    render(<Gate {...base} bleIssue={{ kind: "failed" }} />);
+    expect(screen.getByTestId("connect-button")).toBeEnabled();
+    expect(screen.queryByTestId("connect-progress")).toBeNull();
+    expect(screen.getByTestId("ble-issue")).toBeInTheDocument();
+  });
+});

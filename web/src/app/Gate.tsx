@@ -6,7 +6,22 @@ import type { EnvScreen } from "./envState";
 import type { BleIssue } from "../session/bleSession";
 import "./shell.css";
 
+/** Which connect is under way and how far it got. Null or absent when nothing is. */
+export interface ConnectProgress {
+  via: "usb" | "ble";
+  step: "choosing" | "connecting" | "reconnecting";
+}
+
+/** One short line per step. */
+export function connectProgressNote(p: ConnectProgress): string {
+  if (p.step === "choosing") return "Pick Pico Link in your browser's list.";
+  if (p.step === "reconnecting") return "Reconnecting to the dongle.";
+  return p.via === "ble" ? "Connecting. Accept the pairing request if you get one." : "Opening the dongle.";
+}
+
 interface GateProps {
+  /** A connect is under way: the pressed button shows a spinner and both are disabled. */
+  progress?: ConnectProgress | null;
   screen: Exclude<EnvScreen, { kind: "home" }>;
   onConnect: () => void;
   /** Opens the firmware installer / updater. */
@@ -38,7 +53,7 @@ export function bleIssueNote(issue: BleIssue): string {
   }
 }
 
-export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleIssue, usbSupported = true }: GateProps) {
+export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleIssue, usbSupported = true, progress = null }: GateProps) {
   let title: string;
   let body: React.ReactNode;
   let action: React.ReactNode = null;
@@ -114,7 +129,12 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
             {screen.note}
           </p>
         ) : null}
-        {bleIssue ? (
+        {progress ? (
+          <p className="pl-connecting mt-3.5" role="status" data-testid="connect-progress">
+            {connectProgressNote(progress)}
+          </p>
+        ) : null}
+        {bleIssue && !progress ? (
           <p className="field-note mt-3.5" role="alert" data-testid="ble-issue">
             {bleIssueNote(bleIssue)}
           </p>
@@ -124,13 +144,14 @@ export function Gate({ screen, onConnect, onInstall, version, onConnectBle, bleI
     action = (
       <div className="field-actions pl-gate-actions">
         {usbSupported ? (
-          <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} data-testid="connect-button">
-            <Icon name="usb" />
+          <button type="button" className="field-btn field-btn--primary pl-btn-big" onClick={onConnect} disabled={progress !== null} aria-busy={progress?.via === "usb"} data-testid="connect-button">
+            {progress?.via === "usb" ? <span className="pl-spinner" aria-hidden="true" /> : <Icon name="usb" />}
             Connect
           </button>
         ) : null}
         {onConnectBle ? (
-          <button type="button" className={usbSupported ? "field-btn field-btn--secondary pl-btn-big" : "field-btn field-btn--primary pl-btn-big"} onClick={onConnectBle} data-testid="connect-ble-button">
+          <button type="button" className={usbSupported ? "field-btn field-btn--secondary pl-btn-big" : "field-btn field-btn--primary pl-btn-big"} onClick={onConnectBle} disabled={progress !== null} aria-busy={progress?.via === "ble"} data-testid="connect-ble-button">
+            {progress?.via === "ble" ? <span className="pl-spinner" aria-hidden="true" /> : null}
             Connect over Bluetooth
           </button>
         ) : null}

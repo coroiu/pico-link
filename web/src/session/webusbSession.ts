@@ -7,6 +7,8 @@
 // `navigator.usb`.
 import { Session } from "./session";
 import type { SessionOptions } from "./session";
+import { createStore } from "./store";
+import type { Store } from "./store";
 import { isUpdaterModeDevice, isWebUsbSupported, listAuthorizedDevices, PL_USB_PRODUCT_ID, PL_USB_VENDOR_ID, watchUsbConnectionEvents, WebUsbTransport } from "../transport/webusb";
 import type { Unsubscribe } from "../transport/types";
 
@@ -23,6 +25,8 @@ export interface WebUsbSessionManagerOptions extends SessionOptions {
  */
 export class WebUsbSessionManager {
   private readonly options: WebUsbSessionManagerOptions;
+  /** Whether the browser's device list is open. The rest of a connect shows as the session phase. */
+  readonly choosing: Store<boolean> = createStore<boolean>(false);
   private unwatch: Unsubscribe | undefined;
   private currentSession: Session | undefined;
   private currentTransport: WebUsbTransport | undefined;
@@ -101,7 +105,13 @@ export class WebUsbSessionManager {
    */
   async requestDevice(): Promise<void> {
     if (!isWebUsbSupported()) return;
-    const device = await navigator.usb.requestDevice({ filters: [{ vendorId: PL_USB_VENDOR_ID, productId: PL_USB_PRODUCT_ID }] });
+    this.choosing.set(true);
+    let device: USBDevice;
+    try {
+      device = await navigator.usb.requestDevice({ filters: [{ vendorId: PL_USB_VENDOR_ID, productId: PL_USB_PRODUCT_ID }] });
+    } finally {
+      this.choosing.set(false);
+    }
     await this.enqueueOpen(() => new WebUsbTransport(device));
   }
 
