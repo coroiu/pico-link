@@ -58,6 +58,47 @@ def walk(blob):
         i += n
 
 
+def check_hidden(elf, presented):
+    """Hidden personality (bead pico-link-dag6.1): no audio, placeholders at 0/1,
+    every other interface byte-for-byte where it was, own bcdDevice, own MS OS 2.0 set."""
+    cfg = symbol_bytes(elf, "usbd_desc_cfg_hidden")
+    dev = symbol_bytes(elf, "usbd_desc_device_hidden")
+    total, n_itf = struct.unpack_from("<HB", cfg, 2)
+    assert total == len(cfg), (total, len(cfg))
+    itfs, eps, cur = {}, {}, None
+    for d in walk(cfg):
+        if d[1] == 4:
+            cur = (d[2], d[3])
+            assert cur not in itfs
+            itfs[cur] = (d[5], d[6], d[7], d[4])
+        elif d[1] == 5:
+            eps[d[2]] = struct.unpack_from("<H", d, 4)[0]
+        else:
+            assert d[1] in (2, 11, 0x21, 0x24), f"unexpected descriptor {d[1]:#x} in hidden config"
+    assert sorted(itfs) == [(n, 0) for n in range(8)] and n_itf == 8, sorted(itfs)
+    for n in (0, 1):
+        assert itfs[(n, 0)] == (0xFF, 4, 1, 0), (n, itfs[(n, 0)])
+    # Interfaces 2-7 keep their number, class, subclass and endpoint count.
+    for n in range(2, 8):
+        assert itfs[(n, 0)][:2] == presented[(n, 0)][:2] and itfs[(n, 0)][3] == presented[(n, 0)][2], n
+    assert not any(a in eps for a in (0x01, 0x81, 0x85, 0x86)), "audio/mic endpoint in the hidden config"
+    assert struct.unpack_from("<H", dev, 12)[0] == 0x0300
+    # MS OS 2.0 set: function subsets name exactly interfaces 0, 1, 4, 6, 7, WINUSB each.
+    ms = symbol_bytes(elf, "desc_ms_os_20_hidden")
+    assert struct.unpack_from("<H", ms, 8)[0] == len(ms)
+    funcs, i = [], 18
+    while i < len(ms):
+        hdr_len, kind, itf, _, subset_len = struct.unpack_from("<HHBBH", ms, i)
+        assert hdr_len == 8 and kind == 2 and ms[i + 12:i + 18] == b"WINUSB", (i, kind)
+        funcs.append(itf)
+        i += subset_len
+    assert funcs == [0, 1, 4, 6, 7], funcs
+    bos = symbol_bytes(elf, "desc_bos_hidden")
+    assert struct.unpack_from("<H", bos, 2)[0] == len(bos)
+    assert struct.unpack_from("<H", bos, len(bos) - 4)[0] == len(ms)
+    return f"hidden: wTotalLength={total} interfaces={n_itf} bcdDevice=0x0300 msos={len(ms)}B funcs={funcs}"
+
+
 def main():
     elf = sys.argv[1]
     mic = "--no-mic" not in sys.argv[2:]
@@ -124,6 +165,8 @@ def main():
         assert n_itf == 8 and bcd == 0x0105 and 0x86 not in eps, (n_itf, hex(bcd))
     assert 0x81 not in eps, "feedback endpoint is back"
 
+    hidden = check_hidden(elf, itfs)
+
     # dcd_rp2040.c hw_endpoint_alloc: round to 64, double for bulk.
     dpram = sum(((mps + 63) // 64 * 64) * (2 if xfer == BULK else 1) for xfer, mps in eps.values())
     assert dpram < DPRAM_EPX, (dpram, DPRAM_EPX)
@@ -131,6 +174,7 @@ def main():
 
     print(f"OK: wTotalLength={total} interfaces={n_itf} bcdDevice={bcd:#06x} "
           f"DPRAM={dpram}/{DPRAM_EPX} isoBytesPerFrame={iso_bytes}")
+    print("    " + hidden)
     print("    endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps.items())))
 
 

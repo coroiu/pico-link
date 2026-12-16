@@ -28,6 +28,12 @@ void pl_usb_audio_task(void);
 // just enumerated.
 bool pl_usb_audio_streaming(void);
 
+// Bead pico-link-dag6.1: the USB personality swap drops the D+ pull-up, which
+// raises no UNPLUGGED/umount event, so `streaming` (cleared only by SET_INTERFACE
+// alt 0) would stay stale and block deferred flash writes (persist.h). Called by
+// usb_presence.c with pl_usb_mutex held.
+void pl_usb_audio_detach_reset(void);
+
 // Cumulative bytes of PCM received from the host since boot. Free-running;
 // main.c prints the delta over a fixed window to report a measured byte/frame
 // rate, per this bead's acceptance criteria (not merely "it enumerated").

@@ -577,6 +577,7 @@ add_executable(pico_link
     # Compiled unconditionally, NOT gated on PL_DEBUG_REMOTE: the whole
     # point of this transport is that it exists in release builds.
     src/usb_config_itf.c
+    src/usb_presence.c
     # Bead pico-link-24wp.19: iface 7 now-playing class driver, see usb_np_itf.h.
     src/usb_np_itf.c
     # Bead pico-link-24wp.9: PSRAM (QMI CS1) bring-up + fixed art region

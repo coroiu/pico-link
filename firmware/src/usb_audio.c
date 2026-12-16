@@ -372,6 +372,10 @@ void pl_usb_audio_task(void) {
 // for it to pin -- tud_audio_fb_set no longer exists with
 // CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP 0. usb_pump.c no longer calls this.
 
+void pl_usb_audio_detach_reset(void) {
+    streaming = false;
+}
+
 bool pl_usb_audio_streaming(void) {
     return streaming;
 }

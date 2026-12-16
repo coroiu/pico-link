@@ -218,4 +218,18 @@ enum {
 #define TUD_PL_NP_DESCRIPTOR(_itfnum, _stridx) \
     9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC, PL_NP_INTERFACE_SUBCLASS, PL_NP_INTERFACE_PROTOCOL, _stridx,
 
+// --- (5) Hidden-personality placeholders -- bead pico-link-dag6.1 ---
+// Two empty vendor interfaces standing in for the audio control/streaming
+// interfaces (numbers 0 and 1) while the sound card is hidden. Same plain
+// 9-byte, zero-endpoint shape as (3)/(4), with its own subclass (0x04) so no
+// other driver's open() can claim it.
+#define PL_PLACEHOLDER_INTERFACE_SUBCLASS 0x04
+#define PL_PLACEHOLDER_INTERFACE_PROTOCOL 0x01
+#define PL_HIDDEN_PLACEHOLDER_ITF_0 0
+#define PL_HIDDEN_PLACEHOLDER_ITF_1 1
+
+#define TUD_PL_PLACEHOLDER_DESC_LEN 9
+#define TUD_PL_PLACEHOLDER_DESCRIPTOR(_itfnum) \
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC, PL_PLACEHOLDER_INTERFACE_SUBCLASS, PL_PLACEHOLDER_INTERFACE_PROTOCOL, 0,
+
 #endif // PICO_LINK_USB_DESCRIPTORS_H
