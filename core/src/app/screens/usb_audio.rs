@@ -29,11 +29,9 @@ use super::picker::{build_picker_view_screen_with, PickerExtras, PickerOption};
 pub(crate) const USB_AUDIO_TITLE: &str = "USB audio";
 /// The Hide setting's row label, info page title and confirm headline stem.
 pub(crate) const HIDE_TITLE: &str = "Hide USB audio";
-/// The hide confirm's body: when it hides and what the computer may do. Neither the copy-editor's first
-/// choice ("Hides 30 s after the last headphones disconnect. Apps may switch to the computer's speakers.") nor
-/// its fallback ("It hides 30 s after headphones disconnect. ...") wraps to 3 lines at 240 px (measured: 4),
-/// so this is the original draft's "go" wording, which does.
-pub(crate) const HIDE_CONFIRM_BODY: &str = "It hides 30 s after headphones go. Apps may switch to the speakers.";
+/// The hide confirm's body: when it hides and what the computer may do. The copy-editor's longer lines wrap
+/// to 4 lines at 240 px (measured), so this shorter wording stands; it keeps "disconnect" and the speaker fact.
+pub(crate) const HIDE_CONFIRM_BODY: &str = "Hides 30 s after headphones disconnect. Apps may use speakers.";
 
 /// The picker note on the trial row, and the Settings row's value.
 pub(crate) const TESTING: &str = "Trying";
