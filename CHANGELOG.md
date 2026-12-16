@@ -14,7 +14,7 @@ embeds this file in the release manifest.
 ### Added
 - USB audio mode. Standard is for computers. Compatible is for game consoles and older devices. Hi-res is for 96 kHz music. Pick it in Settings on the dongle or on the web Dongle page. The dongle restarts to apply it, and goes back to the old mode if the new one doesn't work.
 - In Compatible mode the volume syncs one way. Changing it on the computer or console changes the dongle volume, but the dongle's own volume doesn't change theirs.
-- Hi-res USB audio mode, for 96 kHz music. Standard stays the default.
+- Standard stays the default USB audio mode.
 - With Hi-res, LDAC runs at 96 kHz on headphones that support it. Other headphones get 48 kHz.
 - The dongle goes back to Standard on its own if Hi-res fails twice, or if it crashes within 60 seconds of starting Hi-res, twice in a row.
 - Hi-res is tested on macOS only.
