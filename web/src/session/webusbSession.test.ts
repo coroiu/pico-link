@@ -357,6 +357,18 @@ describe("WebUsbSessionManager", () => {
     expect(manager.session?.statusStore.getSnapshot().phase).toBe("ready");
   });
 
+  it("choosing is true while the chooser is open and false after a cancel", async () => {
+    const fake = fakeNavigatorUsb();
+    Object.defineProperty(navigator, "usb", { value: fake.usb, configurable: true });
+    const manager = new WebUsbSessionManager({ pollIntervalMs: 5, onSession: () => {} });
+    const seen: boolean[] = [];
+    manager.choosing.subscribe(() => seen.push(manager.choosing.getSnapshot()));
+    fake.rejectNextRequestedDeviceWith(new DOMException("cancelled", "NotFoundError"));
+    await expect(manager.requestDevice()).rejects.toMatchObject({ name: "NotFoundError" });
+    expect(seen).toEqual([true, false]);
+    expect(manager.choosing.getSnapshot()).toBe(false);
+  });
+
   it("a cancelled chooser (NotFoundError) leaves the current session untouched and does not enter the chain", async () => {
     const fake = fakeNavigatorUsb();
     const device = fakeUsbDevice();

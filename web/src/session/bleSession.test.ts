@@ -225,3 +225,22 @@ describe("BleSessionManager progress", () => {
     await mgr.releaseSession();
   });
 });
+
+describe("BleSessionManager progress races", () => {
+  it("an auto-open finishing does not clear a chooser that is still open", async () => {
+    const gatt = dongle();
+    const storage = memoryStorage();
+    storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+    let pick!: (d: BluetoothDevice) => void;
+    stubBluetooth({ getDevices: async () => [gatt.device], requestDevice: () => new Promise<BluetoothDevice>((r) => (pick = r)) });
+    const mgr = new BleSessionManager({ onSession: () => {}, storage, pollIntervalMs: 5 });
+    const chooser = mgr.requestDevice();
+    expect(mgr.progress.getSnapshot()).toBe("choosing");
+    await mgr.start();
+    expect(mgr.progress.getSnapshot()).toBe("choosing");
+    pick(gatt.device);
+    await chooser;
+    expect(mgr.progress.getSnapshot()).toBeNull();
+    await mgr.releaseSession();
+  });
+});
