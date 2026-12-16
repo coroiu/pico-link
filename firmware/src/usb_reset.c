@@ -16,6 +16,7 @@
 #include "esp_updater.h"
 #include "reboot.h"
 #include "usb_config_itf.h"
+#include "usb_descriptors.h"
 #include "usb_np_itf.h"
 #include "usb_pump.h"
 
@@ -107,6 +108,46 @@ static usbd_class_driver_t const _resetd_driver =
     .sof              = NULL
 };
 
+// Bead pico-link-dag6.1: the hidden USB personality's two audio-less
+// placeholder interfaces (usb_descriptors.h section 5). Without a driver that
+// claims them SET_CONFIGURATION asserts (usbd.c TU_ASSERT(drv_id < ...)). No
+// endpoints, no control requests: open() claims only the placeholder
+// subclass/protocol and consumes just the interface descriptor.
+static void placeholderd_init(void) {
+}
+
+static void placeholderd_reset(uint8_t __unused rhport) {
+}
+
+static uint16_t placeholderd_open(uint8_t __unused rhport, tusb_desc_interface_t const *itf_desc, uint16_t max_len) {
+    TU_VERIFY(TUSB_CLASS_VENDOR_SPECIFIC == itf_desc->bInterfaceClass &&
+              PL_PLACEHOLDER_INTERFACE_SUBCLASS == itf_desc->bInterfaceSubClass &&
+              PL_PLACEHOLDER_INTERFACE_PROTOCOL == itf_desc->bInterfaceProtocol, 0);
+    TU_VERIFY(max_len >= sizeof(tusb_desc_interface_t), 0);
+    return sizeof(tusb_desc_interface_t);
+}
+
+static bool placeholderd_control_xfer_cb(uint8_t __unused rhport, uint8_t __unused stage, tusb_control_request_t const * __unused request) {
+    return false; // nothing is addressed to a placeholder: STALL
+}
+
+static bool placeholderd_xfer_cb(uint8_t __unused rhport, uint8_t __unused ep_addr, xfer_result_t __unused result, uint32_t __unused xferred_bytes) {
+    return true;
+}
+
+static usbd_class_driver_t const _placeholderd_driver =
+{
+#if CFG_TUSB_DEBUG >= 2
+    .name = "PLACEHOLDER",
+#endif
+    .init             = placeholderd_init,
+    .reset            = placeholderd_reset,
+    .open             = placeholderd_open,
+    .control_xfer_cb  = placeholderd_control_xfer_cb,
+    .xfer_cb          = placeholderd_xfer_cb,
+    .sof              = NULL
+};
+
 // Implement callback to add our custom drivers. This is the strong
 // usbd_app_driver_get_cb symbol -- pico-sdk's reset_interface.c must NOT
 // also define it (see CMakeLists.txt:
@@ -124,7 +165,7 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
     // `_app_driver[drvid]`), not an array of pointers -- so this copies
     // both driver tables into one static array rather than returning
     // pointers to them.
-    static usbd_class_driver_t drivers[4];
+    static usbd_class_driver_t drivers[5];
     drivers[0] = _resetd_driver;
     drivers[1] = *pl_configd_driver();
     drivers[2] = *pl_npd_driver(); // bead pico-link-24wp.19, iface 7
@@ -132,6 +173,7 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
     // configuration descriptor carries a matching interface, so it never binds
     // in normal firmware.
     drivers[3] = *pl_esp_upd_driver();
-    *driver_count = 4;
+    drivers[4] = _placeholderd_driver; // bead pico-link-dag6.1, hidden personality
+    *driver_count = 5;
     return drivers;
 }

@@ -594,6 +594,7 @@ add_executable(pico_link
     src/usb_config_itf.c
     # Bead pico-link-l838.8: transport-neutral iface-6 request router (USB + BLE shells).
     src/cfg_router.c
+    src/usb_presence.c
     # Bead pico-link-24wp.19: iface 7 now-playing class driver, see usb_np_itf.h.
     src/usb_np_itf.c
     # Bead pico-link-24wp.9: PSRAM (QMI CS1) bring-up + fixed art region

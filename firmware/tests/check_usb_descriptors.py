@@ -27,6 +27,7 @@ BIN = os.environ.get("ARM_TOOLCHAIN_BIN", "/Applications/ArmGNUToolchain/15.2.re
 
 # RP2350 DPRAM: 4096 bytes less 0x180 of registers and EP0 buffers
 # (usb_dpram.h epx_data).
+TUD_CONFIG_LEN = 9
 DPRAM_EPX = 4096 - 0x180
 ISO, BULK, INT = 1, 2, 3
 
@@ -235,6 +236,47 @@ def ms_os_function_interfaces(msos):
     return out
 
 
+def check_hidden(elf, cfg_presented, iad_offsets, mic):
+    """Hidden personality (bead pico-link-dag6.1): no audio, placeholders at 0/1,
+    the non-audio interfaces byte-identical to BOTH presented classes, own
+    bcdDevice, own MS OS 2.0 set. Class-independent by construction."""
+    cfg = symbol_bytes(elf, "usbd_desc_cfg_hidden")
+    dev = symbol_bytes(elf, "usbd_desc_device_hidden")
+    total, n_itf = struct.unpack_from("<HB", cfg, 2)
+    assert cfg[1] == 2 and total == len(cfg), (total, len(cfg))
+    itfs, eps, cur = {}, {}, None
+    for d in walk(cfg):
+        if d[1] == 4:
+            cur = (d[2], d[3])
+            assert cur not in itfs
+            itfs[cur] = (d[5], d[6], d[7], d[4])
+        elif d[1] == 5:
+            eps[d[2]] = struct.unpack_from("<H", d, 4)[0]
+        else:
+            assert d[1] in (2, 11, 0x21, 0x24), f"unexpected descriptor {d[1]:#x} in hidden config"
+    assert sorted(itfs) == [(n, 0) for n in range(8)] and n_itf == 8, sorted(itfs)
+    for n in (0, 1):
+        assert itfs[(n, 0)] == (0xFF, 4, 1, 0), (n, itfs[(n, 0)])
+    assert not any(a in eps for a in (0x01, 0x81, 0x85, 0x86)), "audio/mic endpoint in the hidden config"
+    # CDC .. Now Playing are the same bytes as in the presented configurations.
+    hidden_tail = cfg[TUD_CONFIG_LEN + 2 * 9:]
+    assert hidden_tail == non_audio_bytes(cfg_presented, iad_offsets, mic), "hidden non-audio bytes differ from presented"
+    assert struct.unpack_from("<H", dev, 12)[0] == 0x0300
+    ms = symbol_bytes(elf, "desc_ms_os_20_hidden")
+    assert struct.unpack_from("<H", ms, 8)[0] == len(ms)
+    funcs, i = [], 18
+    while i < len(ms):
+        hdr_len, kind, itf, _, subset_len = struct.unpack_from("<HHBBH", ms, i)
+        assert hdr_len == 8 and kind == 2 and ms[i + 12:i + 18] == b"WINUSB", (i, kind)
+        funcs.append(itf)
+        i += subset_len
+    assert funcs == [0, 1, 4, 6, 7], funcs
+    bos = symbol_bytes(elf, "desc_bos_hidden")
+    assert struct.unpack_from("<H", bos, 2)[0] == len(bos)
+    assert struct.unpack_from("<H", bos, len(bos) - 4)[0] == len(ms)
+    return f"hidden: wTotalLength={total} interfaces={n_itf} bcdDevice=0x0300 msos={len(ms)}B funcs={funcs}, tail == UAC1 == UAC2"
+
+
 def main():
     elf = sys.argv[1]
     mic = "--no-mic" not in sys.argv[2:]
@@ -289,11 +331,15 @@ def main():
         for n in winusb_itfs:
             assert itfs[(n, 0)][0] == 0xFF, f"MS OS 2.0 interface {n} is not vendor class"
 
+    hidden = check_hidden(elf, cfg2, iad2, mic)
+    assert non_audio_bytes(cfg1, iad1, mic) == non_audio_bytes(cfg2, iad2, mic)
+
     for name, (total, n_itf, bcd, dpram, iso_bytes) in (("UAC2", info2), ("UAC1", info1)):
         print(f"OK {name}: wTotalLength={total} interfaces={n_itf} bcdDevice={bcd:#06x} "
               f"DPRAM={dpram}/{DPRAM_EPX} isoBytesPerFrame={iso_bytes}")
     print("    UAC2 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps2.items())))
     print("    UAC1 endpoints: " + " ".join(f"{a:#04x}:{m}" for a, (_, m) in sorted(eps1.items())))
+    print("    " + hidden)
     print(f"    non-audio bytes identical, BOS/MS OS 2.0 ({winusb_itfs}) identical, UAC2 == golden/{os.path.basename(golden_path)}")
 
 

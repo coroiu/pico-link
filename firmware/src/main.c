@@ -96,6 +96,7 @@
 #include "usb_class_logic.h"
 #include "usb_config_itf.h"
 #include "usb_ep0_dbg.h"
+#include "usb_presence.h"
 #include "usb_pump.h"
 #include "voice.h"
 #include "voice_ui.h"
@@ -2106,6 +2107,7 @@ int main(void) {
         pl_wdt_mark(PL_WDT_CP_WDT_SERVICE);
         uint64_t wdt_service_start_us = time_us_64();
         pl_reboot_service(); // bead pico-link-g40i.5
+        pl_usb_presence_service(); // bead pico-link-dag6.1: swap the USB personality (debug-forced until dag6.3)
         pl_wdt_service();
         pl_wdt_report();
         // Bead pico-link-p1r.

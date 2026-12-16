@@ -29,6 +29,7 @@
 #include "uac_req_logic.h"
 #include "usb_class.h"
 #include "usb_descriptors.h"
+#include "usb_presence.h"
 
 //--------------------------------------------------------------------+
 // Endpoint numbers
@@ -140,9 +141,46 @@ static const tusb_desc_device_t usbd_desc_device_updater = {
     .bNumConfigurations = 1,
 };
 
+//--------------------------------------------------------------------+
+// Hidden personality -- bead pico-link-dag6.1
+//--------------------------------------------------------------------+
+// Design: .planning/design/2026-12-16-usb-audio-hide-when-disconnected.md.
+// Presented to the host while no headphones are connected (policy lands in
+// dag6.3; this bead is the mechanism). Same VID/PID/serial so the browser's
+// permission keeps naming this device; its OWN bcdDevice (Windows caches
+// descriptors and the MS OS 2.0 set per VID+PID+bcdDevice) and its own MS OS
+// 2.0 set (a WINUSB subset on 0/1 must never reach the presented config,
+// where iface 0 is the audio function).
+//
+// Interfaces 0 and 1 are empty vendor placeholders so 2..7 keep their numbers
+// (iface 4 is frozen, the web hardcodes 6); the mic's 8/9 are last and are
+// simply dropped. It is independent of the USB audio class (UAC2 Standard,
+// UAC1 Compatible, a future Hi-res): the hidden config carries no audio at all.
+#define PL_USB_HIDDEN_BCD_DEVICE 0x0300
+
+static const tusb_desc_device_t usbd_desc_device_hidden = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0210,
+    .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol = MISC_PROTOCOL_IAD,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = USBD_VID,
+    .idProduct = USBD_PID,
+    .bcdDevice = PL_USB_HIDDEN_BCD_DEVICE,
+    .iManufacturer = STRID_MANUFACTURER,
+    .iProduct = STRID_PRODUCT,
+    .iSerialNumber = STRID_SERIAL,
+    .bNumConfigurations = 1,
+};
+
 const uint8_t *tud_descriptor_device_cb(void) {
     if (pl_esp_updater_active()) {
         return (const uint8_t *)&usbd_desc_device_updater;
+    }
+    if (pl_usb_presence_hidden()) {
+        return (const uint8_t *)&usbd_desc_device_hidden;
     }
     return (const uint8_t *)(pl_usb_uac_mode() == PL_UAC1 ? &usbd_desc_device_uac1 : &usbd_desc_device_uac2);
 }
@@ -273,10 +311,29 @@ static const uint8_t usbd_desc_cfg_updater[] = {
 };
 _Static_assert(sizeof(usbd_desc_cfg_updater) == PL_UPD_DESC_LEN, "updater configuration length");
 
+#define PL_HIDDEN_NUM_ITF (ITF_NUM_NOWPLAYING + 1) // 0..7: mic ifaces (8/9) dropped
+#define PL_HIDDEN_DESC_LEN (PL_USBD_DESC_LEN_COMMON + 2 * TUD_PL_PLACEHOLDER_DESC_LEN)
+
+// Same non-audio interfaces as both presented configurations (PL_USBD_CFG_COMMON),
+// with the audio function replaced by two placeholders and the mic dropped. The
+// result is class-independent: identical under UAC2 Standard and UAC1 Compatible.
+static const uint8_t usbd_desc_cfg_hidden[] = {
+    TUD_CONFIG_DESCRIPTOR(1, PL_HIDDEN_NUM_ITF, STRID_LANGID, PL_HIDDEN_DESC_LEN, 0x00, USBD_MAX_POWER_MA),
+    TUD_PL_PLACEHOLDER_DESCRIPTOR(PL_HIDDEN_PLACEHOLDER_ITF_0)
+    TUD_PL_PLACEHOLDER_DESCRIPTOR(PL_HIDDEN_PLACEHOLDER_ITF_1)
+    PL_USBD_CFG_COMMON
+};
+_Static_assert(sizeof(usbd_desc_cfg_hidden) == PL_HIDDEN_DESC_LEN, "hidden configuration length");
+_Static_assert(ITF_NUM_AUDIO_STREAMING == 1 && ITF_NUM_CDC == 2 && PL_HIDDEN_PLACEHOLDER_ITF_0 == 0 && PL_HIDDEN_PLACEHOLDER_ITF_1 == 1,
+    "the placeholders must occupy exactly the audio interfaces' numbers");
+
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index;
     if (pl_esp_updater_active()) {
         return usbd_desc_cfg_updater;
+    }
+    if (pl_usb_presence_hidden()) {
+        return usbd_desc_cfg_hidden;
     }
     return pl_usb_uac_mode() == PL_UAC1 ? usbd_desc_cfg_uac1 : usbd_desc_cfg_uac2;
 }
@@ -314,6 +371,38 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
 #define PL_MS_OS_20_CONFIG_SUBSET_LEN (0x0008 + 3 * PL_MS_OS_20_FUNC_SUBSET_LEN) // 488
 #define PL_MS_OS_20_DESC_LEN          (0x000A + PL_MS_OS_20_CONFIG_SUBSET_LEN)   // 498
 
+// DeviceInterfaceGUIDs property data (UTF-16LE "{GUID}", double-NUL
+// terminated) per WinUSB-bearing interface. Each interface publishes its OWN
+// GUID; the presented set and the hidden set (bead pico-link-dag6.1) share the
+// same GUID for the same interface.
+#define PL_GUID_CONFIG \
+    '{', 0x00, '8', 0x00, '1', 0x00, 'B', 0x00, '8', 0x00, '0', 0x00, '1', 0x00, 'B', 0x00, 'B', 0x00, '-', 0x00, \
+    '2', 0x00, 'E', 0x00, 'B', 0x00, '2', 0x00, '-', 0x00, '4', 0x00, '6', 0x00, 'D', 0x00, '9', 0x00, '-', 0x00, \
+    'A', 0x00, '5', 0x00, 'A', 0x00, 'D', 0x00, '-', 0x00, 'F', 0x00, 'E', 0x00, '8', 0x00, '5', 0x00, '4', 0x00, \
+    '3', 0x00, '4', 0x00, '9', 0x00, '6', 0x00, '9', 0x00, '1', 0x00, 'B', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00
+#define PL_GUID_RESET \
+    '{', 0x00, '3', 0x00, 'A', 0x00, '8', 0x00, 'D', 0x00, '1', 0x00, 'E', 0x00, '9', 0x00, '3', 0x00, '-', 0x00, \
+    '1', 0x00, 'D', 0x00, 'A', 0x00, '5', 0x00, '-', 0x00, '4', 0x00, 'E', 0x00, 'A', 0x00, 'B', 0x00, '-', 0x00, \
+    '8', 0x00, '8', 0x00, 'D', 0x00, '4', 0x00, '-', 0x00, '9', 0x00, '5', 0x00, '1', 0x00, '7', 0x00, '1', 0x00, \
+    '9', 0x00, '1', 0x00, 'C', 0x00, 'E', 0x00, '6', 0x00, 'D', 0x00, '4', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00
+#define PL_GUID_NP \
+    '{', 0x00, '5', 0x00, 'C', 0x00, '2', 0x00, 'F', 0x00, '7', 0x00, 'A', 0x00, '4', 0x00, 'E', 0x00, '-', 0x00, \
+    '9', 0x00, 'B', 0x00, '3', 0x00, '1', 0x00, '-', 0x00, '4', 0x00, 'D', 0x00, '8', 0x00, 'A', 0x00, '-', 0x00, \
+    'B', 0x00, '6', 0x00, '0', 0x00, 'E', 0x00, '-', 0x00, '2', 0x00, 'A', 0x00, '7', 0x00, 'F', 0x00, '1', 0x00, \
+    'C', 0x00, '8', 0x00, '3', 0x00, 'D', 0x00, '4', 0x00, 'E', 0x00, '9', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00
+#define PL_GUID_PLACEHOLDER0 \
+    '{', 0x00, 'A', 0x00, '4', 0x00, 'E', 0x00, '6', 0x00, 'B', 0x00, '1', 0x00, 'C', 0x00, '8', 0x00, '-', \
+    0x00, '5', 0x00, 'D', 0x00, '2', 0x00, '7', 0x00, '-', 0x00, '4', 0x00, 'B', 0x00, '9', 0x00, '0', 0x00, \
+    '-', 0x00, '8', 0x00, 'F', 0x00, '1', 0x00, '3', 0x00, '-', 0x00, '7', 0x00, 'C', 0x00, '2', 0x00, '9', \
+    0x00, 'E', 0x00, '0', 0x00, 'D', 0x00, '6', 0x00, 'A', 0x00, '3', 0x00, '5', 0x00, '8', 0x00, '}', 0x00, \
+    0x00, 0x00, 0x00, 0x00
+#define PL_GUID_PLACEHOLDER1 \
+    '{', 0x00, 'E', 0x00, '1', 0x00, '9', 0x00, 'D', 0x00, '3', 0x00, 'F', 0x00, '7', 0x00, '2', 0x00, '-', \
+    0x00, '6', 0x00, 'B', 0x00, '8', 0x00, '4', 0x00, '-', 0x00, '4', 0x00, 'C', 0x00, '5', 0x00, 'A', 0x00, \
+    '-', 0x00, 'A', 0x00, '0', 0x00, 'D', 0x00, '7', 0x00, '-', 0x00, '3', 0x00, 'B', 0x00, '5', 0x00, '8', \
+    0x00, 'C', 0x00, '2', 0x00, 'F', 0x00, '9', 0x00, '1', 0x00, 'E', 0x00, '6', 0x00, '4', 0x00, '}', 0x00, \
+    0x00, 0x00, 0x00, 0x00
+
 // Sized by the initializer list (same discipline as the configuration arrays above):
 // a mismatch between this macro arithmetic and the literal byte sequence
 // below is a compile-time array-size mismatch via the _Static_assert, not
@@ -348,10 +437,7 @@ static const uint8_t desc_ms_os_20[] = {
     // terminated (REG_MULTI_SZ). Freshly generated for this interface --
     // see this file's module header.
     U16_TO_U8S_LE(0x0050),
-    '{', 0x00, '8', 0x00, '1', 0x00, 'B', 0x00, '8', 0x00, '0', 0x00, '1', 0x00, 'B', 0x00, 'B', 0x00, '-', 0x00,
-    '2', 0x00, 'E', 0x00, 'B', 0x00, '2', 0x00, '-', 0x00, '4', 0x00, '6', 0x00, 'D', 0x00, '9', 0x00, '-', 0x00,
-    'A', 0x00, '5', 0x00, 'A', 0x00, 'D', 0x00, '-', 0x00, 'F', 0x00, 'E', 0x00, '8', 0x00, '5', 0x00, '4', 0x00,
-    '3', 0x00, '4', 0x00, '9', 0x00, '6', 0x00, '9', 0x00, '1', 0x00, 'B', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+    PL_GUID_CONFIG,
 
     // --- Function subset: ITF_NUM_RESET (iface 4, driverless-reset --
     // recommended target for picotool/pyusb tools on Windows per the
@@ -368,10 +454,7 @@ static const uint8_t desc_ms_os_20[] = {
     U16_TO_U8S_LE(0x0050),
     // A DIFFERENT GUID from iface 6's above -- each WinUSB-bearing
     // interface must publish its own DeviceInterfaceGUIDs value.
-    '{', 0x00, '3', 0x00, 'A', 0x00, '8', 0x00, 'D', 0x00, '1', 0x00, 'E', 0x00, '9', 0x00, '3', 0x00, '-', 0x00,
-    '1', 0x00, 'D', 0x00, 'A', 0x00, '5', 0x00, '-', 0x00, '4', 0x00, 'E', 0x00, 'A', 0x00, 'B', 0x00, '-', 0x00,
-    '8', 0x00, '8', 0x00, 'D', 0x00, '4', 0x00, '-', 0x00, '9', 0x00, '5', 0x00, '1', 0x00, '7', 0x00, '1', 0x00,
-    '9', 0x00, '1', 0x00, 'C', 0x00, 'E', 0x00, '6', 0x00, 'D', 0x00, '4', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+    PL_GUID_RESET,
 
     U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION),
     ITF_NUM_NOWPLAYING, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_FUNC_SUBSET_LEN),
@@ -383,10 +466,7 @@ static const uint8_t desc_ms_os_20[] = {
     'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00, 'n', 0x00, 't', 0x00, 'e', 0x00,
     'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00, 'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00, 0x00,
     U16_TO_U8S_LE(0x0050),
-    '{', 0x00, '5', 0x00, 'C', 0x00, '2', 0x00, 'F', 0x00, '7', 0x00, 'A', 0x00, '4', 0x00, 'E', 0x00, '-', 0x00,
-    '9', 0x00, 'B', 0x00, '3', 0x00, '1', 0x00, '-', 0x00, '4', 0x00, 'D', 0x00, '8', 0x00, 'A', 0x00, '-', 0x00,
-    'B', 0x00, '6', 0x00, '0', 0x00, 'E', 0x00, '-', 0x00, '2', 0x00, 'A', 0x00, '7', 0x00, 'F', 0x00, '1', 0x00,
-    'C', 0x00, '8', 0x00, '3', 0x00, 'D', 0x00, '4', 0x00, 'E', 0x00, '9', 0x00, '}', 0x00, 0x00, 0x00, 0x00, 0x00,
+    PL_GUID_NP,
 };
 
 _Static_assert(sizeof(desc_ms_os_20) == PL_MS_OS_20_DESC_LEN,
@@ -453,8 +533,51 @@ static const uint8_t desc_bos_updater[] = {
 };
 _Static_assert(sizeof(desc_bos_updater) == PL_BOS_UPD_TOTAL_LEN, "updater BOS length");
 
+// One function subset (WINUSB + its own GUID) for interface _itf.
+#define PL_MS_FUNC_SUBSET(_itf, _guid) \
+    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_FUNCTION), \
+    _itf, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_FUNC_SUBSET_LEN), \
+    U16_TO_U8S_LE(PL_MS_OS_20_COMPATID_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID), \
+    'W', 'I', 'N', 'U', 'S', 'B', 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    U16_TO_U8S_LE(PL_MS_OS_20_REGPROP_LEN), U16_TO_U8S_LE(MS_OS_20_FEATURE_REG_PROPERTY), \
+    U16_TO_U8S_LE(0x0007), U16_TO_U8S_LE(0x002A), \
+    'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00, 'n', 0x00, 't', 0x00, 'e', 0x00, \
+    'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00, 'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00, 0x00, \
+    U16_TO_U8S_LE(0x0050), \
+    _guid
+
+#define PL_MS_OS_20_HIDDEN_CONFIG_SUBSET_LEN (0x0008 + 5 * PL_MS_OS_20_FUNC_SUBSET_LEN)
+#define PL_MS_OS_20_HIDDEN_DESC_LEN          (0x000A + PL_MS_OS_20_HIDDEN_CONFIG_SUBSET_LEN)
+
+static const uint8_t desc_ms_os_20_hidden[] = {
+    U16_TO_U8S_LE(0x000A), U16_TO_U8S_LE(MS_OS_20_SET_HEADER_DESCRIPTOR),
+    U32_TO_U8S_LE(0x06030000), U16_TO_U8S_LE(PL_MS_OS_20_HIDDEN_DESC_LEN),
+    U16_TO_U8S_LE(0x0008), U16_TO_U8S_LE(MS_OS_20_SUBSET_HEADER_CONFIGURATION),
+    0x00, 0x00, U16_TO_U8S_LE(PL_MS_OS_20_HIDDEN_CONFIG_SUBSET_LEN),
+    // Placeholders bind WinUSB silently instead of showing "Other devices".
+    PL_MS_FUNC_SUBSET(PL_HIDDEN_PLACEHOLDER_ITF_0, PL_GUID_PLACEHOLDER0),
+    PL_MS_FUNC_SUBSET(PL_HIDDEN_PLACEHOLDER_ITF_1, PL_GUID_PLACEHOLDER1),
+    PL_MS_FUNC_SUBSET(ITF_NUM_RESET, PL_GUID_RESET),
+    PL_MS_FUNC_SUBSET(ITF_NUM_CONFIG, PL_GUID_CONFIG),
+    PL_MS_FUNC_SUBSET(ITF_NUM_NOWPLAYING, PL_GUID_NP),
+};
+_Static_assert(sizeof(desc_ms_os_20_hidden) == PL_MS_OS_20_HIDDEN_DESC_LEN,
+    "desc_ms_os_20_hidden's actual byte count does not match its macro arithmetic");
+
+#define PL_BOS_HIDDEN_TOTAL_LEN (TUD_BOS_DESC_LEN + PL_BOS_USB2_EXT_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
+static const uint8_t desc_bos_hidden[] = {
+    TUD_BOS_DESCRIPTOR(PL_BOS_HIDDEN_TOTAL_LEN, 2),
+    PL_BOS_USB2_EXT_LEN, TUSB_DESC_DEVICE_CAPABILITY, DEVICE_CAPABILITY_USB20_EXTENSION, 0x00, 0x00, 0x00, 0x00,
+    TUD_BOS_MS_OS_20_DESCRIPTOR(PL_MS_OS_20_HIDDEN_DESC_LEN, PL_MS_VENDOR_CODE),
+};
+_Static_assert(sizeof(desc_bos_hidden) == PL_BOS_HIDDEN_TOTAL_LEN, "hidden BOS length");
+
 const uint8_t *tud_descriptor_bos_cb(void) {
-    return pl_esp_updater_active() ? desc_bos_updater : desc_bos;
+    if (pl_esp_updater_active()) {
+        return desc_bos_updater;
+    }
+    return pl_usb_presence_hidden() ? desc_bos_hidden : desc_bos;
 }
 
 // Strong tud_vendor_control_xfer_cb -- CFG_TUD_VENDOR stays 0 (tusb_config.h);
@@ -479,6 +602,9 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
     if (request->bRequest == PL_MS_VENDOR_CODE && request->wIndex == 0x0007) {
         if (pl_esp_updater_active()) {
             return tud_control_xfer(rhport, request, (void *)(uintptr_t)desc_ms_os_20_updater, PL_MS_OS_20_UPD_DESC_LEN);
+        }
+        if (pl_usb_presence_hidden()) {
+            return tud_control_xfer(rhport, request, (void *)(uintptr_t)desc_ms_os_20_hidden, PL_MS_OS_20_HIDDEN_DESC_LEN);
         }
         return tud_control_xfer(rhport, request, (void *)(uintptr_t)desc_ms_os_20, PL_MS_OS_20_DESC_LEN);
     }

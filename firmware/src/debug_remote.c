@@ -1,4 +1,5 @@
 #include "debug_remote.h"
+#include "usb_presence.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -950,6 +951,18 @@ size_t pl_debug_remote_poll(struct PlUi *ui, PlIntent *out, size_t max) {
                 } else if (strcmp(s_line, "BTNSTAT") == 0) {
                     pl_bootsel_button_log_stats();
 #endif
+                } else if (strcmp(s_line, "USBSWAP") == 0 || strncmp(s_line, "USBSWAP ", 8) == 0) {
+                    // Bead pico-link-dag6.1: force the USB personality
+                    // (hidden = no sound card) without any policy -- the
+                    // dag6.2 host gate's lever. "USBSWAP 1" hides, "USBSWAP 0"
+                    // presents, "USBSWAP" only reports. Runs from the superloop.
+                    bool accepted = false;
+                    if (s_line[7] == ' ') {
+                        accepted = pl_usb_presence_request(strtol(s_line + 8, NULL, 10) != 0);
+                    }
+                    pl_log("debug-remote: USBSWAP hidden=%d swapping=%d swaps=%u accepted=%d\r\n",
+                           (int)pl_usb_presence_hidden(), (int)pl_usb_presence_swapping(),
+                           pl_usb_presence_swap_count(), (int)accepted);
                 } else if (strncmp(s_line, "RBLOG ", 6) == 0) {
                     s_rblog = strtol(s_line + 6, NULL, 10) != 0;
                     pl_log("debug-remote: RBLOG %d\r\n", (int)s_rblog);
