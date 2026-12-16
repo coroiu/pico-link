@@ -4,10 +4,14 @@
 // (firmware/tests/test_usb_class_logic.c). persist.c owns the PL:S:12 record
 // and calls these; usb_class.c owns the fail timer and the commit latch.
 //
-// Class values are the pl_uac_mode_t values: 1 = UAC1, 2 = UAC2. Values from 3
-// up are reserved for newer firmware (3 = Hi-res, bead pico-link-f1rf): this
-// build treats them as "unknown = no change" everywhere -- op 27, backup key 9
-// restore, and the PL:S:12 record at boot (design 2026-12-15-ldac-96khz sec 4).
+// Class values are the pl_uac_mode_t values: 1 = UAC1, 2 = UAC2, 3 = UAC2
+// Hi-res 96 kHz (bead pico-link-f1rf.4; compiled in only with PL_HIRES_USB).
+// A class value this image does not accept (3 in a build without PL_HIRES_USB,
+// and 4..255 always) is "unknown = no change" everywhere -- op 27, backup key 9
+// restore, and the PL:S:12 record at boot, which is never rewritten (design
+// 2026-12-15-ldac-96khz sec 4, f1rf.2). That is also what an older firmware
+// does when it reads committed=3 after a downgrade: it runs UAC2 and leaves
+// the record alone.
 #ifndef PICO_LINK_USB_CLASS_LOGIC_H
 #define PICO_LINK_USB_CLASS_LOGIC_H
 
@@ -16,10 +20,24 @@
 
 #define PL_UC_CLASS_UAC1 1u
 #define PL_UC_CLASS_UAC2 2u
+#define PL_UC_CLASS_HIRES 3u
 #define PL_UC_CLASS_UNKNOWN_MIN 3u
 
+// Bead pico-link-f1rf.4: the Hi-res (96 kHz USB) class. OFF until f1rf.5 gives
+// the pipeline a 96 -> 48 decimator (a 48 kHz sink on a 96 kHz ring would play
+// at the wrong speed). OFF: this header, the descriptors and the TinyUSB buffers
+// are exactly the pre-f1rf.4 ones. Debug builds for the f1rf.5/.7 proofs set
+// -DPL_HIRES_USB=1 (CMake -DPL_HIRES_USB=ON).
+#ifndef PL_HIRES_USB
+#define PL_HIRES_USB 0
+#endif
+
 // GET_INFO v6 usb_modes_supported: bit N set = this image accepts class value N.
+#if PL_HIRES_USB
+#define PL_UC_MODES_SUPPORTED ((1u << PL_UC_CLASS_UAC1) | (1u << PL_UC_CLASS_UAC2) | (1u << PL_UC_CLASS_HIRES))
+#else
 #define PL_UC_MODES_SUPPORTED ((1u << PL_UC_CLASS_UAC1) | (1u << PL_UC_CLASS_UAC2))
+#endif
 
 // A trial boot is allowed this many boots before it is reverted.
 #define PL_UC_MAX_ATTEMPTS 2u
@@ -32,20 +50,22 @@
 
 // The PL:S:12 payload (persist.c adds the version byte and CRC).
 typedef struct {
-    uint8_t committed;      // 1 or 2
+    uint8_t committed;      // 1, 2 or (PL_HIRES_USB) 3
     uint8_t trial;          // 0 = none, else the candidate class
     uint8_t trial_attempts; // 0..PL_UC_MAX_ATTEMPTS
     uint8_t last_result;    // PL_UC_RESULT_*, one-shot
 } pl_uc_state_t;
 
+// A class this image accepts: exactly the bits of PL_UC_MODES_SUPPORTED.
 static inline bool pl_uc_class_valid(uint8_t c) {
-    return c == PL_UC_CLASS_UAC1 || c == PL_UC_CLASS_UAC2;
+    return c >= 1u && c <= 7u && ((PL_UC_MODES_SUPPORTED >> c) & 1u) != 0u;
 }
 
-// A class value a newer firmware may have written (3..255). Not valid here and
-// not nonsense either: it must never be rewritten or acted on.
+// A class value a newer (or, for 3 without PL_HIRES_USB, a Hi-res-capable)
+// firmware may have written. Not valid here and not nonsense either: it must
+// never be rewritten or acted on.
 static inline bool pl_uc_class_unknown(uint8_t c) {
-    return c >= PL_UC_CLASS_UNKNOWN_MIN;
+    return c >= PL_UC_CLASS_UNKNOWN_MIN && !pl_uc_class_valid(c);
 }
 
 // A record that passed its CRC can still hold nonsense: all of these must hold
@@ -101,7 +121,8 @@ typedef struct {
 
 // Boot decision (design sec 4.2 step 3 and sec 5). `store_existing` = the
 // store shows a prior install (any PL:M/PL:D/PL:P record or PL:S:0..11).
-// `default_class` is PL_USB_UAC_DEFAULT, used for a virgin store only.
+// `default_class` is PL_USB_UAC_DEFAULT, used for a virgin store only (UAC1 or
+// UAC2: a virgin store never starts in Hi-res).
 //
 // - Absent or invalid record: an existing install is pinned to UAC2 (a corrupt
 //   record never moves a working install to a new class); a virgin store gets
@@ -130,7 +151,7 @@ static inline pl_uc_boot_t pl_uc_boot_decide(pl_uc_rec_kind_t kind, const pl_uc_
         return out;
     }
     if (kind != PL_UC_REC_VALID || stored == 0 || !pl_uc_state_valid(stored)) {
-        uint8_t c = store_existing ? PL_UC_CLASS_UAC2 : (pl_uc_class_valid(default_class) ? default_class : PL_UC_CLASS_UAC2);
+        uint8_t c = store_existing ? PL_UC_CLASS_UAC2 : (pl_uc_class_valid(default_class) && default_class != PL_UC_CLASS_HIRES ? default_class : PL_UC_CLASS_UAC2);
         out.use_class = c;
         out.next = (pl_uc_state_t){.committed = c};
         out.write = true;

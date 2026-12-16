@@ -581,6 +581,68 @@ fn op_27_queues_a_class_switch_rejects_empty_and_ignores_unknown_classes() {
     }
 }
 
+// Hi-res (bead pico-link-f1rf.4): value 3 is accepted by op 27 only when the
+// firmware's usb_modes_supported byte (what C reports in UsbClassStatus) has bit 3.
+fn report_modes(app: &mut App, active: u8, committed: u8, modes_supported: u8) {
+    app.handle_event(Event::UsbClassStatus { active, committed, trial: 0, last_result: 0, modes_supported });
+}
+
+#[test]
+fn op_27_accepts_hires_only_when_the_firmware_offers_it() {
+    let mut app = booted();
+    // Before C reports, and with a 0x06 mask (no Hi-res build): 3 is a no-op.
+    ok(&mut app, HostOpCode::SetUsbClass, &[3]);
+    assert!(class_commands(&mut app).is_empty());
+    report_modes(&mut app, 2, 2, 0x06);
+    ok(&mut app, HostOpCode::SetUsbClass, &[3]);
+    assert!(class_commands(&mut app).is_empty(), "mask 0x06 has no bit 3");
+    // A Hi-res build reports 0x0e: 3 reaches C, and 1 and 2 still do.
+    report_modes(&mut app, 2, 2, 0x0e);
+    for class in [3u8, 1, 2] {
+        ok(&mut app, HostOpCode::SetUsbClass, &[class]);
+        assert_eq!(class_commands(&mut app), [class]);
+    }
+    // Other unknown values stay no-ops, and a longer body is still read by its first byte only.
+    for body in [&[0u8][..], &[4], &[255]] {
+        ok(&mut app, HostOpCode::SetUsbClass, body);
+        assert!(class_commands(&mut app).is_empty(), "{body:?}");
+    }
+}
+
+#[test]
+fn a_hires_backup_restores_as_a_trial_only_on_a_device_that_offers_it() {
+    use super::backup::{decode_backup, KEY_USB_CLASS};
+    let mut a = source_app();
+    a.handle_event(Event::UsbClassLoaded { committed: 3 });
+    let image = download(&mut a);
+    assert_eq!(decode_backup(&image).unwrap().usb_class, Some(3));
+    assert!(image.windows(3).any(|w| w == [KEY_USB_CLASS, 1, 3]));
+    for (modes, want) in [(0x0eu8, vec![3u8]), (0x06, vec![])] {
+        let mut b = booted();
+        report_modes(&mut b, 2, 2, modes);
+        b.handle_event(Event::UsbClassLoaded { committed: 2 });
+        let mut mru = 100;
+        upload(&mut b, &image);
+        let p = plan(&mut b);
+        ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+        let mut class = Vec::new();
+        while let Some(c) = b.poll_command() {
+            match c {
+                Command::SetUsbClass { class: k } => class.push(k),
+                Command::SavePreset { preset_id, blob } => b.handle_event(Event::PresetLoaded { id: preset_id, blob }),
+                Command::ImportDevice { addr, name, codec_id, ldac_quality, preset_id } => {
+                    mru += 1;
+                    b.handle_event(Event::PairedDeviceUpserted(PairedDevice { addr, name, mru_seq: mru, codec_id, codecs: 0, ldac_quality, preset_id, bonded: false }));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(status(&mut b)[0], 4, "complete, modes {modes:#x}");
+        class.extend(class_commands(&mut b));
+        assert_eq!(class, want, "modes {modes:#x}");
+    }
+}
+
 #[test]
 fn op_27_is_refused_while_a_restore_applies() {
     let mut a = source_app();

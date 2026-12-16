@@ -432,7 +432,10 @@ fn emit_backup_usb_class() {
     assert_eq!(img.usb_class, Some(1));
     assert_eq!(img.skipped_unknown, 0);
     emit("backup-usb-class", &bytes);
-    // Anything but 1 or 2 is not a class: written never, rejected on read.
+    // 3 (Hi-res, bead pico-link-f1rf.4) is a class too.
+    src.usb_class = 3;
+    assert_eq!(decode_backup(&encode_backup(&src)).unwrap().usb_class, Some(3));
+    // Anything but 1..=3 is not a class: written never, rejected on read.
     src.usb_class = 7;
     assert_eq!(encode_backup(&src), none);
 }

@@ -14,7 +14,19 @@
 static pl_uac_mode_t s_uac_mode = PL_UAC2;
 
 void pl_usb_uac_mode_init(pl_uac_mode_t mode) {
-    s_uac_mode = (mode == PL_UAC1) ? PL_UAC1 : PL_UAC2;
+    // Hi-res only when this image has it: an image without PL_HIRES_USB that is
+    // somehow handed 3 enumerates as plain UAC2 (the persist layer never does).
+    if (mode == PL_UAC1) {
+        s_uac_mode = PL_UAC1;
+    } else if (PL_HIRES_USB && mode == PL_UAC2_HIRES) {
+        s_uac_mode = PL_UAC2_HIRES;
+    } else {
+        s_uac_mode = PL_UAC2;
+    }
+}
+
+uint32_t pl_usb_uac_rate_hz(void) {
+    return s_uac_mode == PL_UAC2_HIRES ? 96000u : 48000u;
 }
 
 pl_uac_mode_t pl_usb_uac_mode(void) {
@@ -64,7 +76,7 @@ bool pl_usb_class_request_switch(uint8_t cls) {
         return false;
     }
     s_switch_pending = true;
-    pl_log("usb-class: switch to UAC%u requested (trial), rebooting once written\r\n", (unsigned)cls);
+    pl_log("usb-class: switch to class %u requested (trial), rebooting once written\r\n", (unsigned)cls);
     return true;
 }
 
@@ -85,7 +97,7 @@ void pl_usb_class_service(uint32_t now_ms) {
     if (s_trial_boot && !s_committed_this_boot && s_audio_req_latch) {
         s_committed_this_boot = true;
         if (pl_persist_usb_class_commit()) {
-            pl_log("usb-class: audio-class request seen, committing UAC%u\r\n", (unsigned)s_uac_mode);
+            pl_log("usb-class: audio-class request seen, committing class %u\r\n", (unsigned)s_uac_mode);
         }
     }
 
@@ -116,7 +128,7 @@ void pl_usb_class_service(uint32_t now_ms) {
         .first_sof_ms = s_first_sof_ms,
     };
     if (!s_reboot_armed && pl_uc_trial_timed_out(&t)) {
-        pl_log("usb-class: trial UAC%u: no audio-class request in %u ms, rebooting\r\n", (unsigned)s_uac_mode,
+        pl_log("usb-class: trial class %u: no audio-class request in %u ms, rebooting\r\n", (unsigned)s_uac_mode,
                (unsigned)PL_UC_FAIL_TIMEOUT_MS);
         s_reboot_armed = true;
         s_reboot_at_ms = now_ms;

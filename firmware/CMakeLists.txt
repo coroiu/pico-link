@@ -1165,6 +1165,19 @@ else()
     message(FATAL_ERROR "PL_USB_UAC_DEFAULT must be UAC2 or UAC1")
 endif()
 message(STATUS "pico-link: USB audio class default for a virgin store: ${PL_USB_UAC_DEFAULT}")
+# Bead pico-link-f1rf.4: the Hi-res USB class (usb_class value 3: UAC2, one
+# 96 kHz / 16-bit / stereo format). OFF by default: until f1rf.5 adds the
+# 96 -> 48 kHz decimator, a 48 kHz sink on a 96 kHz ring would play at the wrong
+# speed, so no shipped image may offer the mode. OFF is byte-identical to the
+# pre-f1rf.4 firmware (descriptors, TinyUSB buffers, GET_INFO modes = 0x06). ON
+# adds the Hi-res descriptor set, 960 B of TinyUSB .bss, and bit 3 of the GET_INFO
+# usb_modes_supported byte. Pass -DPL_HIRES_USB=ON in the debug builds used for
+# the f1rf.5/.7 proofs.
+option(PL_HIRES_USB "Offer the Hi-res (96 kHz UAC2) USB class, usb_class value 3" OFF)
+if(PL_HIRES_USB)
+    target_compile_definitions(pico_link PRIVATE PL_HIRES_USB=1)
+endif()
+message(STATUS "pico-link: PL_HIRES_USB=${PL_HIRES_USB}")
 if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
     set(_pl_usb_mic_default OFF)
 else()

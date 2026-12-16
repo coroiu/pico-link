@@ -235,7 +235,9 @@ impl App {
             // (A second op 27 within ~300 ms of the first, e.g. a restore
             // finishing while the page sends its own, is the host's race: the
             // firmware takes the later request, the earlier trial is replaced.)
-            let class = self.usb_class_after_restore.take();
+            // A restored Hi-res class on a device that does not offer it is dropped,
+            // never sent: C would refuse it, and the restore must not fail on it.
+            let class = self.usb_class_after_restore.take().filter(|c| *c != 3 || self.model.borrow().usb_class.supports(3));
             if let (Some(class), 0) = (class, self.restore.progress.failed) {
                 self.commands.borrow_mut().push_back(super::Command::SetUsbClass { class });
             }

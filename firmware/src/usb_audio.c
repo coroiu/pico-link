@@ -30,9 +30,11 @@
 //--------------------------------------------------------------------+
 // State
 //--------------------------------------------------------------------+
-static uint32_t current_sample_rate = 48000;
-static const uint32_t sample_rates[] = {48000};
-#define N_SAMPLE_RATES (sizeof(sample_rates) / sizeof(sample_rates[0]))
+// Bead pico-link-f1rf.4: the one rate this boot's class offers (48000, or 96000
+// in the Hi-res class). `current_sample_rate` is 0 until the host SETs one, and
+// reads as the class rate until then.
+static uint32_t current_sample_rate;
+#define N_SAMPLE_RATES 1u
 
 // +1 for the master channel (channel 0), per UAC2 feature unit convention.
 static int8_t fu_mute[CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX + 1];
@@ -108,15 +110,15 @@ static bool clock_get_request(uint8_t rhport, audio_control_request_t const *req
     if (request->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
         if (request->bRequest == AUDIO_CS_REQ_CUR) {
             s_clk_get_freq_cur++;
-            audio_control_cur_4_t cur = {(int32_t)tu_htole32(current_sample_rate)};
+            audio_control_cur_4_t cur = {(int32_t)tu_htole32(pl_usb_audio_sample_rate())};
             return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &cur, sizeof(cur));
         }
         if (request->bRequest == AUDIO_CS_REQ_RANGE) {
             s_clk_get_freq_range++;
             audio_control_range_4_n_t(N_SAMPLE_RATES) range = {.wNumSubRanges = tu_htole16(N_SAMPLE_RATES)};
             for (uint8_t i = 0; i < N_SAMPLE_RATES; i++) {
-                range.subrange[i].bMin = (int32_t)sample_rates[i];
-                range.subrange[i].bMax = (int32_t)sample_rates[i];
+                range.subrange[i].bMin = (int32_t)pl_usb_uac_rate_hz();
+                range.subrange[i].bMax = (int32_t)pl_usb_uac_rate_hz();
                 range.subrange[i].bRes = 0;
             }
             return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const *)request, &range, sizeof(range));
@@ -141,7 +143,11 @@ static bool clock_set_request(uint8_t rhport, audio_control_request_t const *req
     // M3 offers exactly one rate; accept whatever the host asks for (per
     // UAC2 hosts always SET the rate they just read from RANGE) without
     // re-validating against the table -- matches every upstream example.
-    current_sample_rate = (uint32_t)((audio_control_cur_4_t const *)buf)->bCur;
+    const uint32_t rate = (uint32_t)((audio_control_cur_4_t const *)buf)->bCur;
+    if (pl_usb_is_hires() && rate != pl_usb_uac_rate_hz()) {
+        return false; // Hi-res offers exactly one rate, and the ring is sized for it: STALL anything else
+    }
+    current_sample_rate = rate;
     return true;
 }
 
@@ -430,7 +436,7 @@ uint32_t pl_usb_audio_pcm_bytes_total(void) {
 }
 
 uint32_t pl_usb_audio_sample_rate(void) {
-    return current_sample_rate;
+    return current_sample_rate != 0u ? current_sample_rate : pl_usb_uac_rate_hz();
 }
 
 uint32_t pl_usb_audio_packet_count(void) {

@@ -25,7 +25,7 @@
 //! | 24 | `SET_BUTTON_MAP` | `single, double, hold` (`u8` action ids) |
 //! | 25 | `SET_CUSHION_POLICY` | `policy` (`u8`: `1` Low latency, `2` Stable) |
 //! | 26 | `SET_ABR_FLOOR` | `floor` (`u8`: `1` 330, `2` 246, `3` 198 kbps) |
-//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2; any other value is a no-op) |
+//! | 27 | `SET_USB_CLASS` | `class` (`u8`: `1` UAC1, `2` UAC2, `3` Hi-res when the GET_INFO `modes` byte has bit 3; any other value is a no-op) |
 //!
 //! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window; `STORE_FULL` at 4 phones, `UNKNOWN_OP` without BLE control |
 //! | 29 | `PHONE_FORGET` | `slot` (`u8`, `0xFF` = every phone); `NOT_FOUND` for an empty slot |
@@ -219,7 +219,7 @@ pub(crate) enum HostOpCode {
 impl App {
     /// Records the committed USB class C reported (`0` for anything unknown).
     pub fn set_usb_class_committed(&mut self, committed: u8) {
-        self.usb_class_committed = if matches!(committed, 1 | 2) { committed } else { 0 };
+        self.usb_class_committed = if matches!(committed, 1..=3) { committed } else { 0 };
     }
 
     /// The committed USB class C last reported, `0` = unknown.
@@ -782,6 +782,8 @@ impl App {
     fn host_op_set_usb_class(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
         let class = match body.first() {
             Some(&c @ (1 | 2)) => c,
+            // 3 = Hi-res: only when the firmware's modes mask says it has it.
+            Some(&3) if self.model.borrow().usb_class.supports(3) => 3,
             Some(_) => return HostOpStatus::done(seq, op),
             None => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
         };

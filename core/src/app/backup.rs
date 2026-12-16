@@ -232,7 +232,7 @@ pub(crate) fn encode_backup(src: &BackupSource<'_>) -> Vec<u8> {
     if src.button_map != ButtonMap::default() {
         push_setting(&mut settings, KEY_BUTTON_MAP, &src.button_map.to_wire());
     }
-    if matches!(src.usb_class, 1 | 2) {
+    if matches!(src.usb_class, 1..=3) {
         push_setting(&mut settings, KEY_USB_CLASS, &[src.usb_class]);
     }
     push_section(&mut out, SECTION_SETTINGS, &settings);
@@ -499,8 +499,10 @@ fn decode_settings(mut p: &[u8], img: &mut BackupImage) -> Result<(), BackupErro
                 img.button_map = ButtonMap::try_from_wire([b[0], b[1], b[2]]).ok_or(BackupError::InvalidSetting(key))?;
             }
             KEY_USB_CLASS => match value.first() {
-                Some(&v @ (1 | 2)) => img.usb_class = Some(v),
-                // A class from newer firmware (3 = Hi-res): no change, counted as skipped.
+                // 3 = Hi-res is kept here and dropped at apply when this device
+                // does not offer it (`restore_maybe_complete`).
+                Some(&v @ (1..=3)) => img.usb_class = Some(v),
+                // A class from newer firmware: no change, counted as skipped.
                 Some(_) => img.skipped_unknown += 1,
                 None => return Err(BackupError::Malformed),
             },

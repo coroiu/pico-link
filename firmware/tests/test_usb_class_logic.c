@@ -1,12 +1,17 @@
 // Host test for src/usb_class_logic.h (bead pico-link-53wk.2).
-// Build + run:
+// Build + run, once per image flavour (bead pico-link-f1rf.4):
 //   cc -std=c11 -Wall -Wextra -I firmware/src firmware/tests/test_usb_class_logic.c \
-//      -o /tmp/test_usb_class_logic && /tmp/test_usb_class_logic
+//      -o /tmp/test_usb_class_logic && /tmp/test_usb_class_logic            # PL_HIRES_USB=0 (shipped)
+//   cc -std=c11 -Wall -Wextra -DPL_HIRES_USB=1 -I firmware/src firmware/tests/test_usb_class_logic.c \
+//      -o /tmp/test_usb_class_logic_hires && /tmp/test_usb_class_logic_hires  # Hi-res class built in
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "usb_class_logic.h"
+
+// A class value this flavour does not know: 3 without Hi-res, 4 with it.
+#define FUTURE_CLASS (PL_HIRES_USB ? 4u : 3u)
 
 static int g_checks;
 #define CHECK(c) do { g_checks++; if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
@@ -170,7 +175,7 @@ static void test_switch_requests(void) {
     pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
     CHECK(!pl_uc_request_switch(&s, PL_UC_CLASS_UAC2)); // already there
     CHECK(!pl_uc_request_switch(&s, 0));
-    CHECK(!pl_uc_request_switch(&s, 3));
+    CHECK(!pl_uc_request_switch(&s, FUTURE_CLASS));
     CHECK(s.trial == 0);
     CHECK(pl_uc_request_switch(&s, PL_UC_CLASS_UAC1));
     s.trial_attempts = 1; // mid-trial
@@ -300,26 +305,26 @@ static void test_info_reply_length(void) {
 // Forward compatibility (bead pico-link-f1rf.2): a class value from newer
 // firmware (3 = Hi-res) is "no change": run UAC2, never rewrite, never trial.
 static void test_unknown_class(void) {
-    CHECK(PL_UC_MODES_SUPPORTED == 0x06u);
-    CHECK(!pl_uc_class_valid(3) && pl_uc_class_unknown(3) && pl_uc_class_unknown(255) && !pl_uc_class_unknown(2) && !pl_uc_class_unknown(0));
+    CHECK(PL_UC_MODES_SUPPORTED == (PL_HIRES_USB ? 0x0Eu : 0x06u));
+    CHECK(pl_uc_class_valid(3) == (PL_HIRES_USB != 0) && pl_uc_class_unknown(3) == (PL_HIRES_USB == 0) && !pl_uc_class_valid(FUTURE_CLASS) && pl_uc_class_unknown(FUTURE_CLASS) && pl_uc_class_unknown(255) && !pl_uc_class_unknown(2) && !pl_uc_class_unknown(0));
     // Downgrade: committed=3 -> UAC2, nothing written, any number of boots.
-    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = 3}, .existing = true};
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = FUTURE_CLASS}, .existing = true};
     for (int i = 0; i < 4; i++) {
         pl_uc_boot_t b = boot(&f, PL_UC_CLASS_UAC1);
         CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot);
     }
-    CHECK(f.writes == 0 && f.rec.committed == 3);
+    CHECK(f.writes == 0 && f.rec.committed == FUTURE_CLASS);
     // committed=3 with a pending trial of UAC1: still UAC2, no attempt spent.
-    f.rec = (pl_uc_state_t){.committed = 3, .trial = PL_UC_CLASS_UAC1, .trial_attempts = 1};
+    f.rec = (pl_uc_state_t){.committed = FUTURE_CLASS, .trial = PL_UC_CLASS_UAC1, .trial_attempts = 1};
     pl_uc_boot_t b = boot(&f, 0);
     CHECK(b.use_class == PL_UC_CLASS_UAC2 && !b.write && !b.trial_boot && f.writes == 0);
     // committed=UAC1, trial=3 pending: keeps the known committed class, never writes.
-    f.rec = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC1, .trial = 3, .trial_attempts = 0};
+    f.rec = (pl_uc_state_t){.committed = PL_UC_CLASS_UAC1, .trial = FUTURE_CLASS, .trial_attempts = 0};
     b = boot(&f, 0);
     CHECK(b.use_class == PL_UC_CLASS_UAC1 && !b.write && !b.trial_boot && f.writes == 0);
-    CHECK(f.rec.trial == 3);
+    CHECK(f.rec.trial == FUTURE_CLASS);
     // Unknown class plus nonsense elsewhere is still corruption (pinned and rewritten).
-    f.rec = (pl_uc_state_t){.committed = 3, .trial_attempts = PL_UC_MAX_ATTEMPTS + 1};
+    f.rec = (pl_uc_state_t){.committed = FUTURE_CLASS, .trial_attempts = PL_UC_MAX_ATTEMPTS + 1};
     b = boot(&f, 0);
     CHECK(b.use_class == PL_UC_CLASS_UAC2 && b.write);
     // committed=0 is nonsense, not a future class.
@@ -328,7 +333,7 @@ static void test_unknown_class(void) {
     CHECK(b.write && f.rec.committed == PL_UC_CLASS_UAC2);
     // A switch request for an unknown class changes nothing.
     pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
-    CHECK(!pl_uc_request_switch(&s, 3) && !pl_uc_request_switch(&s, 255) && s.trial == 0);
+    CHECK(!pl_uc_request_switch(&s, FUTURE_CLASS) && !pl_uc_request_switch(&s, 255) && s.trial == 0);
 }
 
 // l838.11/l838.16: BLE op 27 guard is the uptime rate limit only; a phone
@@ -357,7 +362,74 @@ static void test_ble_switch_guard(void) {
     CHECK(a.trial == PL_UC_CLASS_UAC1 && pl_uc_request_switch(&a, PL_UC_CLASS_UAC2) && a.trial == 0);
 }
 
+
+#if PL_HIRES_USB
+// Hi-res (bead pico-link-f1rf.4): class 3 runs the whole trial machine.
+static void test_hires(void) {
+    CHECK(pl_uc_class_valid(PL_UC_CLASS_HIRES) && !pl_uc_class_unknown(PL_UC_CLASS_HIRES));
+    CHECK((PL_UC_MODES_SUPPORTED & (1u << 3)) != 0 && (PL_UC_MODES_SUPPORTED & 0x06u) == 0x06u);
+    // A virgin store never starts in Hi-res, whatever the default asks for.
+    flash_t v = {0};
+    CHECK(boot(&v, PL_UC_CLASS_HIRES).use_class == PL_UC_CLASS_UAC2);
+    // Request from UAC2: a trial, not a commit.
+    pl_uc_state_t s = {.committed = PL_UC_CLASS_UAC2};
+    CHECK(pl_uc_request_switch(&s, PL_UC_CLASS_HIRES) && s.trial == PL_UC_CLASS_HIRES && s.committed == PL_UC_CLASS_UAC2);
+    // Trial boot, then the host's audio-class request commits it.
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = s, .existing = true};
+    pl_uc_boot_t b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_HIRES && b.trial_boot && b.write && f.rec.trial_attempts == 1);
+    CHECK(pl_uc_commit(&f.rec) && f.rec.committed == PL_UC_CLASS_HIRES && f.rec.trial == 0 && f.rec.last_result == PL_UC_RESULT_COMMITTED);
+    b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_HIRES && !b.trial_boot && !b.write); // committed Hi-res boots Hi-res
+    // Committed Hi-res: asking for it again is a no-op; asking for UAC2 is a trial back.
+    CHECK(!pl_uc_request_switch(&f.rec, PL_UC_CLASS_HIRES));
+    CHECK(pl_uc_request_switch(&f.rec, PL_UC_CLASS_UAC2) && f.rec.trial == PL_UC_CLASS_UAC2);
+    CHECK(pl_uc_request_switch(&f.rec, PL_UC_CLASS_HIRES) && f.rec.trial == 0); // asking for the committed class cancels
+
+    // Two failed tries revert to the previous class (the host never bound the 96 kHz set).
+    f = (flash_t){.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_UAC1, .trial = PL_UC_CLASS_HIRES}, .existing = true};
+    for (unsigned i = 1; i <= PL_UC_MAX_ATTEMPTS; i++) {
+        b = boot(&f, 0);
+        CHECK(b.use_class == PL_UC_CLASS_HIRES && b.trial_boot && f.rec.trial_attempts == i);
+    }
+    b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_UAC1 && !b.trial_boot && f.rec.trial == 0 && f.rec.last_result == PL_UC_RESULT_REVERTED);
+    CHECK(f.rec.committed == PL_UC_CLASS_UAC1);
+    // Write failure on the counting write: a trial boot is not run uncounted.
+    pl_uc_state_t stored = {.committed = PL_UC_CLASS_UAC2, .trial = PL_UC_CLASS_HIRES};
+    b = pl_uc_boot_decide(PL_UC_REC_VALID, &stored, true, 0);
+    CHECK(b.trial_boot);
+    pl_uc_boot_write_failed(&b, &stored, true);
+    CHECK(!b.trial_boot && b.use_class == PL_UC_CLASS_UAC2);
+
+    // Schema preserve: a class beyond Hi-res (4) is never rewritten and never run.
+    f = (flash_t){.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_HIRES, .trial = 4}, .existing = true};
+    b = boot(&f, 0);
+    CHECK(b.use_class == PL_UC_CLASS_HIRES && !b.write && f.writes == 0 && f.rec.trial == 4);
+    CHECK(!pl_uc_request_switch(&s, 4) && !pl_uc_request_switch(&s, 255));
+    // GET_INFO fields carry 3 as-is.
+    uint8_t out[4];
+    pl_uc_state_t h = {.committed = PL_UC_CLASS_HIRES, .trial = PL_UC_CLASS_UAC2};
+    pl_uc_info_fields(&h, PL_UC_CLASS_HIRES, out);
+    CHECK(out[0] == 3 && out[1] == 3 && out[2] == 2);
+}
+#else
+// Without PL_HIRES_USB the image is an "older firmware" for a record that holds 3:
+// runs UAC2, never rewrites it, never accepts a request for it (test_unknown_class
+// covers committed=3, trial=3 and the request; this adds the mask bit).
+static void test_hires(void) {
+    CHECK((PL_UC_MODES_SUPPORTED & (1u << 3)) == 0);
+    flash_t f = {.present = true, .kind = PL_UC_REC_VALID, .rec = {.committed = PL_UC_CLASS_UAC1, .trial = PL_UC_CLASS_HIRES}, .existing = true};
+    for (int i = 0; i < 5; i++) {
+        pl_uc_boot_t b = boot(&f, 0);
+        CHECK(b.use_class == PL_UC_CLASS_UAC1 && !b.write && !b.trial_boot);
+    }
+    CHECK(f.writes == 0 && f.rec.trial == PL_UC_CLASS_HIRES);
+}
+#endif
+
 int main(void) {
+    test_hires();
     test_unknown_class();
     test_info_reply_length();
     test_info_fields();

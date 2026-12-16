@@ -8,6 +8,8 @@
 //   cc -std=c11 -I firmware/tests/persist_stubs -I firmware/include \
 //      -I firmware/src firmware/tests/test_persist_schema_preserve.c \
 //      -o /tmp/test_persist_schema_preserve && /tmp/test_persist_schema_preserve
+// Run it twice: as is (PL_HIRES_USB=0, shipped) and with -DPL_HIRES_USB=1 (the
+// Hi-res class built in, bead pico-link-f1rf.4).
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -653,6 +655,25 @@ static void uc_existing_probe(void) {
     assert(fake_find(uc_tag()));
 }
 
+#if PL_HIRES_USB
+// Hi-res (bead pico-link-f1rf.4): a committed 3 boots Hi-res and the record is untouched;
+// a pending trial of 3 starts a trial boot and the counted attempt reaches flash.
+static void uc_hires_class_boots_and_trials(void) {
+    pl_persist_open();
+    bool trial = true;
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 3, 0, 0, 0, true, 0);
+    fake_tag_t before = *fake_find(uc_tag());
+    assert(uc_boot(&trial) == PL_UC_CLASS_HIRES && !trial);
+    assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
+    memset(s_flash, 0, sizeof(s_flash));
+    put_uc(1, 2, 3, 0, 0, true, 0);
+    assert(uc_boot(&trial) == PL_UC_CLASS_HIRES && trial);
+    fake_tag_t *t = fake_find(uc_tag());
+    assert(t && t->data[1] == 2 && t->data[2] == 3 && t->data[3] == 1); // committed 2, trial 3, attempts 1
+}
+#endif
+
 static void uc_crc_and_length_corruption_is_rewritten(void) {
     pl_persist_open();
     bool trial;
@@ -685,13 +706,16 @@ static void uc_foreign_record_is_kept(void) {
 
 // A valid (CRC-good, v1) record holding a class from newer firmware (3 = Hi-res)
 // after a downgrade: UAC2 this boot, record byte-identical (bead pico-link-f1rf.2).
+// With PL_HIRES_USB the same holds for 4, the first class beyond Hi-res; 3 is then
+// a real class (uc_hires_class_boots_and_trials below).
+#define UC_FUTURE (PL_HIRES_USB ? 4 : 3)
 static void uc_unknown_class_value_is_kept(void) {
     pl_persist_open();
     bool trial = true;
     for (int k = 0; k < 2; k++) {
         memset(s_flash, 0, sizeof(s_flash));
-        if (k == 0) put_uc(1, 3, 0, 0, 0, true, 0);  // committed = 3
-        if (k == 1) put_uc(1, 1, 3, 0, 0, true, 0);  // committed UAC1, trial = 3
+        if (k == 0) put_uc(1, UC_FUTURE, 0, 0, 0, true, 0);  // committed = future class
+        if (k == 1) put_uc(1, 1, UC_FUTURE, 0, 0, true, 0);  // committed UAC1, trial = future class
         fake_tag_t before = *fake_find(uc_tag());
         assert(uc_boot(&trial) == (k == 0 ? PL_UC_CLASS_UAC2 : PL_UC_CLASS_UAC1) && !trial);
         assert(memcmp(&before, fake_find(uc_tag()), sizeof(before)) == 0);
@@ -755,6 +779,9 @@ int main(void) {
     run("usb class: crc/length corruption is rewritten", uc_crc_and_length_corruption_is_rewritten);
     run("usb class: foreign record is kept", uc_foreign_record_is_kept);
     run("usb class: unknown class value is kept", uc_unknown_class_value_is_kept);
+#if PL_HIRES_USB
+    run("usb class: Hi-res class boots and trials", uc_hires_class_boots_and_trials);
+#endif
     run("usb class: trial counts attempts then reverts", uc_valid_trial_counts_attempts);
     run("usb class: failed attempt write means no trial", uc_failed_attempt_write_means_no_trial);
     return 0;

@@ -117,7 +117,17 @@ extern "C" {
 // M3 scope boundary: a single fixed format/rate is enough to prove
 // enumeration and a clean, measurably-correct stream. Multi-rate switching
 // and clock-domain matching against Bluetooth/LDAC are M4+ concerns.
+// Bead pico-link-f1rf.4: with PL_HIRES_USB the endpoint buffer and the software
+// FIFO are sized for the Hi-res class's 96 kHz (388 B packet, 1552 B FIFO; +960 B
+// of .bss against 196 / 784). Without it this is exactly the old 48 kHz sizing.
+// The configuration descriptors do NOT read this: the UAC2/UAC1 sets keep their
+// 196 B endpoint (usb_descriptors.c PL_UAC_EP_OUT_SZ_48K), only the Hi-res set
+// advertises 388. The DPRAM an endpoint takes follows the descriptor it opened.
+#if PL_HIRES_USB
+#define CFG_TUD_AUDIO_FUNC_1_MAX_SAMPLE_RATE 96000
+#else
 #define CFG_TUD_AUDIO_FUNC_1_MAX_SAMPLE_RATE 48000
+#endif
 #define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX 2
 #define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX 2
 #define CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX 16

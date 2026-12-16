@@ -16,7 +16,10 @@ use super::App;
 pub const USB_RESULT_REVERTED: u8 = 2;
 
 /// What C last reported. Every field is `0` (unknown / none) until it reports;
-/// classes are `1` (UAC1, "Compatible") or `2` (UAC2, "Standard").
+/// classes are `1` (UAC1, "Compatible"), `2` (UAC2, "Standard") or `3` (UAC2
+/// Hi-res 96 kHz, bead `pico-link-f1rf.4`; named `Mode 3` until the Hi-res UI
+/// bead `f1rf.6` gives it a name, and only ever reported by a firmware built
+/// with it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UsbClassStatus {
     /// The class this boot enumerated as.
@@ -33,12 +36,12 @@ pub struct UsbClassStatus {
 }
 
 impl UsbClassStatus {
-    /// Normalises the wire fields: `committed` and `trial` outside `1|2` read
+    /// Normalises the wire fields: `committed` and `trial` outside `1..=3` read
     /// as none. A non-zero `active` is kept even when it is a class this image
     /// does not know (a future one), so it can be named neutrally.
     #[must_use]
     pub fn from_wire(active: u8, committed: u8, trial: u8, last_result: u8, modes_supported: u8) -> Self {
-        let class = |v: u8| if matches!(v, 1 | 2) { v } else { 0 };
+        let class = |v: u8| if matches!(v, 1..=3) { v } else { 0 };
         Self { active, committed: class(committed), trial: class(trial), last_result, modes_supported }
     }
 
@@ -48,10 +51,11 @@ impl UsbClassStatus {
         self.active != 0
     }
 
-    /// Whether this image accepts `class` (`1|2`).
+    /// Whether this image accepts `class` (`1..=3`): its bit in the mask C
+    /// reported. `3` (Hi-res) is set only by a firmware built with `PL_HIRES_USB`.
     #[must_use]
     pub fn supports(&self, class: u8) -> bool {
-        matches!(class, 1 | 2) && self.modes_supported & (1 << class) != 0
+        matches!(class, 1..=3) && self.modes_supported & (1 << class) != 0
     }
 
     /// The row and picker exist only when there is a real choice: C has

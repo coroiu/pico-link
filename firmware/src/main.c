@@ -595,11 +595,14 @@ int main(void) {
     pl_persist_open();
     bool uac_trial_boot = false;
     const uint8_t uac_class = pl_persist_usb_class_boot(&uac_trial_boot);
-    // Bead pico-link-f1rf.9: pick the PCM ring rate/capacity before USB and the UI
-    // start. Nothing yields a Hi-res class yet (no USB mode 3; that is f1rf.4), so
-    // this is always 48 kHz today and the ring behaves exactly as before.
-    (void)pl_pcm_set_rate_hz(PL_PCM_RATE_48K_HZ);
-    pl_usb_uac_mode_init(uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : PL_UAC2);
+    // Bead pico-link-f1rf.9/.4: pick the PCM ring rate/capacity from the resolved
+    // class before USB and the UI start: 96 kHz (64 KiB logical) in Hi-res, else
+    // 48 kHz (32 KiB), where the ring behaves exactly as before. Hi-res exists
+    // only when built with PL_HIRES_USB; pl_persist_usb_class_boot() never
+    // returns 3 otherwise.
+    const pl_uac_mode_t uac_mode = uac_class == PL_UC_CLASS_UAC1 ? PL_UAC1 : (uac_class == PL_UC_CLASS_HIRES ? PL_UAC2_HIRES : PL_UAC2);
+    pl_usb_uac_mode_init(uac_mode);
+    (void)pl_pcm_set_rate_hz(pl_usb_uac_rate_hz());
     pl_usb_class_trial_begin(uac_trial_boot);
     tusb_init(BOARD_TUD_RHPORT, &dev_init);
 

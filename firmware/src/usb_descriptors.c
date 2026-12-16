@@ -116,7 +116,15 @@ _Static_assert(EPNUM_AUDIO_OUT == PL_UAC_SPEAKER_EP && EPNUM_MIC_IN == PL_UAC_MI
 #endif
 #define PL_BCD_DEVICE_UAC1 (PL_BCD_DEVICE_UAC2 | 0x0080)
 
+// Bead pico-link-f1rf.4: the Hi-res class (UAC2, one 96 kHz format) sets bit 6.
+// Windows caches descriptors and the driver choice per VID+PID+bcdDevice, so a
+// host that saw the 48 kHz UAC2 set must not reuse it for the 388 B endpoint.
+#define PL_BCD_DEVICE_HIRES (PL_BCD_DEVICE_UAC2 | 0x0040)
+
 static const tusb_desc_device_t usbd_desc_device_uac2 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC2);
+#if PL_HIRES_USB
+static const tusb_desc_device_t usbd_desc_device_hires = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_HIRES);
+#endif
 static const tusb_desc_device_t usbd_desc_device_uac1 = PL_DEVICE_DESCRIPTOR(PL_BCD_DEVICE_UAC1);
 
 // ESP32 updater mode (bead pico-link-zj1c.14): same VID/PID/serial so the
@@ -182,7 +190,16 @@ const uint8_t *tud_descriptor_device_cb(void) {
     if (pl_usb_presence_hidden()) {
         return (const uint8_t *)&usbd_desc_device_hidden;
     }
-    return (const uint8_t *)(pl_usb_uac_mode() == PL_UAC1 ? &usbd_desc_device_uac1 : &usbd_desc_device_uac2);
+    switch (pl_usb_uac_mode()) {
+    case PL_UAC1:
+        return (const uint8_t *)&usbd_desc_device_uac1;
+#if PL_HIRES_USB
+    case PL_UAC2_HIRES:
+        return (const uint8_t *)&usbd_desc_device_hires;
+#endif
+    default:
+        return (const uint8_t *)&usbd_desc_device_uac2;
+    }
 }
 
 //--------------------------------------------------------------------+
@@ -254,6 +271,18 @@ static const uint8_t desc_hid_report[] = {
 // _Static_assert below) instead of a silent implicit-zero-fill truncation
 // that would only surface as a host-side enumeration failure.
 //
+// Endpoint max packet per class: the 48 kHz classes keep 196 (49 frames x 4 B,
+// byte for byte what shipped); Hi-res is 388 (97 x 4, one frame over nominal,
+// design 2026-12-15-ldac-96khz sec 2). NOT derived from the tusb_config
+// MAX_SAMPLE_RATE, which sizes TinyUSB's buffers for the largest class built.
+#define PL_UAC_EP_OUT_SZ_48K TUD_AUDIO_EP_SIZE(48000, CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)
+#define PL_UAC_EP_OUT_SZ_96K TUD_AUDIO_EP_SIZE(96000, CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX)
+_Static_assert(PL_UAC_EP_OUT_SZ_48K == 196 && PL_UAC_EP_OUT_SZ_96K == 388, "endpoint packet sizes (design sec 2)");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX >= PL_UAC_EP_OUT_SZ_48K, "TinyUSB endpoint buffer smaller than the 48 kHz packet");
+#if PL_HIRES_USB
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX >= PL_UAC_EP_OUT_SZ_96K, "TinyUSB endpoint buffer smaller than the Hi-res packet");
+#endif
+
 // UAC2 (the main-branch descriptor, byte for byte; firmware/tests/golden/).
 static const uint8_t usbd_desc_cfg_uac2[] = {
     // Config number, interface count, string index, total length, attribute, power in mA
@@ -269,7 +298,7 @@ static const uint8_t usbd_desc_cfg_uac2[] = {
     // document disappears structurally once there is no feedback EP).
     TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
         CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
-        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX, EPNUM_AUDIO_INT),
+        EPNUM_AUDIO_OUT, PL_UAC_EP_OUT_SZ_48K, EPNUM_AUDIO_INT),
 
     PL_USBD_CFG_COMMON
 
@@ -283,6 +312,30 @@ static const uint8_t usbd_desc_cfg_uac2[] = {
 _Static_assert(sizeof(usbd_desc_cfg_uac2) == USBD_DESC_LEN_UAC2,
     "usbd_desc_cfg_uac2's actual byte count does not match USBD_DESC_LEN_UAC2's macro arithmetic");
 
+#if PL_HIRES_USB
+// Hi-res (bead pico-link-f1rf.4): the UAC2 set with the 96 kHz endpoint. Same
+// length and shape as usbd_desc_cfg_uac2; the one differing byte pair is the
+// speaker endpoint's wMaxPacketSize (the single offered rate is the clock
+// entity's RANGE answer, usb_audio.c). Mic, CDC, HID, vendor: unchanged. The
+// hidden personality (usbd_desc_cfg_hidden) carries no audio and so serves
+// every class, Hi-res included.
+static const uint8_t usbd_desc_cfg_hires[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, STRID_LANGID, USBD_DESC_LEN_UAC2, 0x00, USBD_MAX_POWER_MA),
+
+    TUD_AUDIO_SPEAKER_STEREO_ADAPTIVE_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
+        CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
+        EPNUM_AUDIO_OUT, PL_UAC_EP_OUT_SZ_96K, EPNUM_AUDIO_INT),
+
+    PL_USBD_CFG_COMMON
+
+#if PL_USB_MIC
+    TUD_AUDIO_MIC_ONE_CH_DESCRIPTOR(ITF_NUM_MIC_CONTROL, STRID_MIC, 2, 16, EPNUM_MIC_IN, CFG_TUD_AUDIO_FUNC_2_EP_IN_SZ_MAX),
+#endif
+};
+
+_Static_assert(sizeof(usbd_desc_cfg_hires) == USBD_DESC_LEN_UAC2, "Hi-res descriptor length");
+#endif
+
 // UAC1: same interfaces and endpoints, UAC1 audio functions (with the AC
 // status interrupt endpoint, bead pico-link-53wk.9).
 static const uint8_t usbd_desc_cfg_uac1[] = {
@@ -290,7 +343,7 @@ static const uint8_t usbd_desc_cfg_uac1[] = {
 
     PL_UAC1_SPEAKER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, STRID_AUDIO,
         CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, CFG_TUD_AUDIO_FUNC_1_RESOLUTION_RX,
-        EPNUM_AUDIO_OUT, CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX, EPNUM_AUDIO_INT),
+        EPNUM_AUDIO_OUT, PL_UAC_EP_OUT_SZ_48K, EPNUM_AUDIO_INT),
 
     PL_USBD_CFG_COMMON
 
@@ -335,7 +388,16 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
     if (pl_usb_presence_hidden()) {
         return usbd_desc_cfg_hidden;
     }
-    return pl_usb_uac_mode() == PL_UAC1 ? usbd_desc_cfg_uac1 : usbd_desc_cfg_uac2;
+    switch (pl_usb_uac_mode()) {
+    case PL_UAC1:
+        return usbd_desc_cfg_uac1;
+#if PL_HIRES_USB
+    case PL_UAC2_HIRES:
+        return usbd_desc_cfg_hires;
+#endif
+    default:
+        return usbd_desc_cfg_uac2;
+    }
 }
 
 //--------------------------------------------------------------------+

@@ -12,10 +12,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Bead pico-link-f1rf.4: PL_UAC2_HIRES (3) is the UAC2 descriptor set with one
+// 96 kHz / 16-bit / stereo format and a 388 B endpoint. It exists only when the
+// image is built with PL_HIRES_USB (otherwise the mode init folds 3 to PL_UAC2).
 typedef enum {
     PL_UAC1 = 1,
     PL_UAC2 = 2,
+    PL_UAC2_HIRES = 3,
 } pl_uac_mode_t;
+
+#ifndef PL_HIRES_USB
+#define PL_HIRES_USB 0
+#endif
 
 // Call once before tusb_init(). main() passes pl_persist_usb_class_boot()'s
 // answer (bead pico-link-53wk.2); read-only afterwards.
@@ -33,6 +41,14 @@ pl_uac_mode_t pl_usb_uac_mode(void);
 static inline bool pl_usb_is_uac1(void) {
     return pl_usb_uac_mode() == PL_UAC1;
 }
+
+static inline bool pl_usb_is_hires(void) {
+    return pl_usb_uac_mode() == PL_UAC2_HIRES;
+}
+
+// The one sample rate the active class offers: 96000 in Hi-res, else 48000.
+// main() sets the PCM ring rate from this same decision (pl_pcm_set_rate_hz).
+uint32_t pl_usb_uac_rate_hz(void);
 
 // Bytes of the speaker / microphone audio function (IAD through the last
 // class-specific endpoint descriptor) in the active class's configuration
@@ -60,7 +76,7 @@ void pl_usb_class_note_result_read(void);
 // sequences "switch written, then reboot ~300 ms later".
 void pl_usb_class_service(uint32_t now_ms);
 
-// Ask for class `cls` (1 = UAC1, 2 = UAC2) as a trial: stages the PL:S:12
+// Ask for class `cls` (1 = UAC1, 2 = UAC2, 3 = Hi-res when built in) as a trial: stages the PL:S:12
 // write, then reboots once it is on flash. False if nothing to do or invalid.
 // Thread context. R3's op 27 and a restored backup come through here too.
 bool pl_usb_class_request_switch(uint8_t cls);
