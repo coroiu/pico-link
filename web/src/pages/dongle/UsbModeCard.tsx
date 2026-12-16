@@ -6,6 +6,7 @@ import { useToast } from "../../components/ui/toastContext";
 import { useStore } from "../../session/store";
 import { foreignTrial } from "../../session/usbMode";
 import type { UsbModeController } from "../../session/usbMode";
+import { TRY_LATER } from "../tryLater";
 import { DONGLE_COPY as D } from "./dongleCopy";
 import { USB_COPY as U, usbModeName, usbModeMeaning } from "./usbModeCopy";
 
@@ -104,7 +105,7 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
       ) : null}
       {state.failed ? (
         <p className="field-error mt-2" role="alert" data-testid="usb-failed">
-          {D.failed}
+          {state.tryLater ? TRY_LATER : D.failed}
         </p>
       ) : null}
       {state.reverted ? (

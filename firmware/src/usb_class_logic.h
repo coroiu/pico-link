@@ -243,39 +243,34 @@ static inline bool pl_uc_info_reply_carries_result(uint16_t reply_len, uint16_t 
     return reply_len >= result_end;
 }
 
-// --- SET_USB_CLASS over BLE (bead pico-link-l838.11) ---
+// --- SET_USB_CLASS over BLE (beads pico-link-l838.11, l838.16) ---
 //
 // Op 27 is allowed over BLE (a dongle plugged into a console is switched from
-// the phone) but a bonded phone must not be able to reboot-loop the dongle, so
-// BLE-originated switches are refused, with a clear status and no reboot, when:
-//   - a trial is pending or this boot IS an uncommitted trial (the previous
-//     switch is still being decided),
-//   - the dongle booted less than PL_UC_BLE_MIN_UPTIME_MS ago (a switch reboots,
-//     so alternating requests are at least this far apart),
-//   - an A2DP stream is active (the reboot would cut the audio).
+// the phone). The one guard is a rate limit: a bonded phone must not be able to
+// reboot-loop the dongle, so a BLE-originated switch is refused (status 5
+// REFUSED, no reboot) when the dongle booted less than PL_UC_BLE_MIN_UPTIME_MS
+// ago. Every accepted switch reboots, so alternating requests are at least this
+// far apart.
+//
+// Deliberately NOT guarded (Andreas 2026-12-16, l838.16): an active A2DP/USB
+// stream. The user asked for the switch and expects the sound to cut while the
+// dongle re-enumerates. A pending trial / trial boot is not guarded either: the
+// uptime limit already bounds the loop rate, and refusing on it was a dead end
+// (a trial boot with no USB host never commits or reverts, so the phone could
+// never switch again). A new request during a trial replaces it, and asking for
+// the committed class cancels it (pl_uc_request_switch).
+// The commit itself is board-side (usb_class.c): the USB host's audio-class
+// request commits the trial, so a BLE-only phone session need not stay up.
 // USB-originated switches are unaffected (the host is present to confirm).
 #define PL_UC_BLE_MIN_UPTIME_MS 60000u
 
 typedef enum {
     PL_UC_BLE_OK = 0,
-    PL_UC_BLE_REFUSE_TRIAL = 1,
     PL_UC_BLE_REFUSE_UPTIME = 2,
-    PL_UC_BLE_REFUSE_STREAMING = 3,
 } pl_uc_ble_refusal_t;
 
-static inline pl_uc_ble_refusal_t pl_uc_ble_switch_refusal(
-    const pl_uc_state_t *s, bool trial_boot, uint32_t uptime_ms, bool a2dp_streaming
-) {
-    if (s->trial != 0 || trial_boot) {
-        return PL_UC_BLE_REFUSE_TRIAL;
-    }
-    if (uptime_ms < PL_UC_BLE_MIN_UPTIME_MS) {
-        return PL_UC_BLE_REFUSE_UPTIME;
-    }
-    if (a2dp_streaming) {
-        return PL_UC_BLE_REFUSE_STREAMING;
-    }
-    return PL_UC_BLE_OK;
+static inline pl_uc_ble_refusal_t pl_uc_ble_switch_refusal(uint32_t uptime_ms) {
+    return uptime_ms < PL_UC_BLE_MIN_UPTIME_MS ? PL_UC_BLE_REFUSE_UPTIME : PL_UC_BLE_OK;
 }
 
 // Inputs to the fail timer, all in thread context.
