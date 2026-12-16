@@ -133,6 +133,48 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
     radio.dismissOutcome();
     then();
   };
+  // Leaving ends a connection this page started: the dongle must not keep dialling unseen. If the cancel is refused
+  // the reason shows, and the next try leaves anyway so the page can never trap.
+  const cancelFailed = React.useRef(false);
+  const exit = async () => {
+    if (attempt && attempt.initiator === "host" && radio.cancelAvailable() && !cancelFailed.current) {
+      const result = await run(() => radio.cancelConnect(attempt.addr));
+      if (result.kind !== "done") {
+        cancelFailed.current = true;
+        return;
+      }
+    }
+    leave(closeFlow);
+  };
+  // Escape and the phone's back gesture leave too. The page is state, not a route, so it takes one history entry.
+  const exitRef = React.useRef(exit);
+  exitRef.current = exit;
+  const askingRef = React.useRef(asking);
+  askingRef.current = asking;
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !askingRef.current) void exitRef.current();
+    };
+    const onPop = () => {
+      pushed.current = false;
+      void exitRef.current();
+    };
+    const pushed = { current: false };
+    if (window.history.state?.plFlow !== true) {
+      window.history.pushState({ ...window.history.state, plFlow: true }, "");
+      pushed.current = true;
+    } else pushed.current = true;
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onPop);
+      // StrictMode remounts at once; only step back if the page is really gone.
+      if (pushed.current) window.setTimeout(() => {
+        if (!document.querySelector('[data-testid="pairing-flow"]') && window.history.state?.plFlow === true) window.history.back();
+      }, 0);
+    };
+  }, []);
 
   const name = target ? target.name || devices.find((d) => d.addr === target.addr)?.name || target.addr : "";
 
@@ -177,8 +219,14 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
             Ready
           </li>
         </ol>
-      ) : view !== "done" ? (
-        <Button variant="ghost" size="sm" className="-ms-3 mb-3" onClick={() => leave(closeFlow)}>
+      ) : null}
+      {firstRun && view !== "done" && view !== "prep" ? (
+        <Button variant="ghost" size="sm" className="-ms-3 mb-3" onClick={() => void exit()}>
+          Skip for now
+        </Button>
+      ) : null}
+      {!firstRun && view !== "done" ? (
+        <Button variant="ghost" size="sm" className="-ms-3 mb-3" onClick={() => void exit()}>
           Back
         </Button>
       ) : null}
@@ -231,7 +279,7 @@ function Flow({ radio, library, firstRun }: { radio: RadioController; library: L
           <div className="mt-5 flex flex-wrap items-center gap-3">
             {searchButton(view === "none" ? C.searchAgain : C.search)}
             {firstRun ? (
-              <Button variant="ghost" onClick={() => leave(closeFlow)}>
+              <Button variant="ghost" onClick={() => void exit()}>
                 Skip for now
               </Button>
             ) : null}

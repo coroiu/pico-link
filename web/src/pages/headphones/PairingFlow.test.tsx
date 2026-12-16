@@ -134,4 +134,109 @@ describe("PairingFlow", () => {
     await mount([], { enableRadio: false }, { closeFlow }, true);
     expect(closeFlow).toHaveBeenCalled();
   });
+
+  describe("leaving", () => {
+    const EXIT = { name: /^(Back|Skip for now)$/ };
+
+    it("has a visible way out in every state, setup or not", async () => {
+      for (const firstRun of [false, true]) {
+        const closeFlow = vi.fn();
+        const { transport, radio } = await mount([], {}, { closeFlow }, firstRun);
+        const exits = () => screen.getAllByRole("button", EXIT);
+        expect(exits().length).toBeGreaterThan(0); // prep
+        fireEvent.click(button("Search for headphones"));
+        await screen.findByTestId("scan-results"); // searching or picking
+        expect(exits().length).toBeGreaterThan(0);
+        await clickWhenEnabled("Pair Fresh Buds");
+        await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+        expect(exits().length).toBeGreaterThan(0); // connecting
+        transport.resolveConnectAttempt("failed", ConnectFailureReason.Timeout);
+        await radio.refreshRadio();
+        await screen.findByTestId("connect-outcome");
+        expect(exits().length).toBeGreaterThan(0); // failed
+        fireEvent.click(exits()[0]);
+        await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+        cleanup();
+        await session?.stop();
+        session = null;
+      }
+    });
+
+    it("leaves from the done page", async () => {
+      const closeFlow = vi.fn();
+      const { transport, radio, library } = await mount([], {}, { closeFlow });
+      fireEvent.click(button("Search for headphones"));
+      await clickWhenEnabled("Pair Fresh Buds");
+      await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+      transport.resolveConnectAttempt("ok");
+      await radio.refreshRadio();
+      await library.refreshLibrary();
+      await screen.findByTestId("pair-done");
+      fireEvent.click(button("Done"));
+      expect(closeFlow).toHaveBeenCalledTimes(1);
+    });
+
+    it("Escape leaves, and does not when the search warning is open", async () => {
+      const closeFlow = vi.fn();
+      await mount([{ ...CANS, connected: true }], {}, { closeFlow, text: PLAYING });
+      fireEvent.click(button("Search for headphones"));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(closeFlow).not.toHaveBeenCalled();
+      fireEvent.click(button("Cancel"));
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+    });
+
+    it("the back gesture leaves", async () => {
+      const closeFlow = vi.fn();
+      await mount([], {}, { closeFlow });
+      expect(window.history.state?.plFlow).toBe(true);
+      window.history.back();
+      await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+    });
+
+    it("cancels a connect in flight before leaving", async () => {
+      const closeFlow = vi.fn();
+      const { radio } = await mount([], {}, { closeFlow });
+      const cancel = vi.spyOn(radio, "cancelConnect");
+      fireEvent.click(button("Search for headphones"));
+      await clickWhenEnabled("Pair Fresh Buds");
+      await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a refused cancel, then leaves on the next try", async () => {
+      const closeFlow = vi.fn();
+      const { radio } = await mount([], {}, { closeFlow });
+      const cancel = vi.spyOn(radio, "cancelConnect").mockResolvedValue({ kind: "timeout" });
+      fireEvent.click(button("Search for headphones"));
+      await clickWhenEnabled("Pair Fresh Buds");
+      await waitFor(() => expect(radio.store.getSnapshot().snapshot.attempt).toBeDefined());
+      fireEvent.click(button("Back"));
+      expect(await screen.findByTestId("devices-error")).toBeInTheDocument();
+      expect(closeFlow).not.toHaveBeenCalled();
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends a search it started when leaving mid-scan", async () => {
+      let t = 0;
+      const closeFlow = vi.fn();
+      const { radio, view } = await mount([], { radioScript: { now: () => t, startDelayMs: 500, foundEveryMs: 100, scanMs: 1000, stepMs: 100 } }, { closeFlow });
+      fireEvent.click(button("Search for headphones"));
+      await waitFor(() => expect(radio.store.getSnapshot().snapshot.scanOwner).toBe("host"));
+      fireEvent.click(button("Back"));
+      await waitFor(() => expect(closeFlow).toHaveBeenCalledTimes(1));
+      view.unmount();
+      t = 600;
+      await waitFor(async () => {
+        await radio.refreshRadio();
+        expect(radio.store.getSnapshot().snapshot.scanOwner).toBe("none");
+      });
+    });
+  });
 });
