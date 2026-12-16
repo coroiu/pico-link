@@ -30,7 +30,9 @@
 //! | 28 | `PHONE_ALLOW` | (none). Opens the 60 s window; `STORE_FULL` at 4 phones, `UNKNOWN_OP` without BLE control |
 //! | 29 | `PHONE_FORGET` | `slot` (`u8`, `0xFF` = every phone); `NOT_FOUND` for an empty slot |
 //!
-//! Ops 30 and up are reserved (op 28 and 29 are bead `pico-link-l838.4`).
+//! | 30 | `SET_USB_HIDE` | `on` (`u8`: `0` or `1`). Hides the USB sound card while no headphones are connected (bead `pico-link-dag6.6`) |
+//!
+//! Ops 31 and up are reserved (op 28 and 29 are bead `pico-link-l838.4`).
 //!
 //! `SET_VOICE_MODE` (`pico-link-1q4u.14`): `NOT_CONNECTED` when no headset
 //! offers voice, `DEVICE_BUSY` against a switch already in progress. It sets
@@ -208,6 +210,10 @@ pub(crate) enum HostOpCode {
     PhoneAllow = 28,
     /// Forget a bonded phone (bead `pico-link-l838.4`): body `slot` (`u8`, `0xFF` = all).
     PhoneForget = 29,
+    /// "Hide USB audio" (bead `pico-link-dag6.6`): body `on` (`u8`, `0` or `1`).
+    /// Allowed over BLE: it never reboots and turning it Off brings the card back
+    /// at once, so a phone can always undo it.
+    SetUsbHide = 30,
 }
 
 impl App {
@@ -255,6 +261,7 @@ impl HostOpCode {
             27 => Some(Self::SetUsbClass),
             28 => Some(Self::PhoneAllow),
             29 => Some(Self::PhoneForget),
+            30 => Some(Self::SetUsbHide),
             _ => None,
         }
     }
@@ -543,7 +550,7 @@ impl App {
 
         // Design sec 5.3: while a restore apply waits for its echoes, other
         // store-mutating ops are refused.
-        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass) {
+        if self.restore_applying() && matches!(op, HostOpCode::SaveEffect | HostOpCode::DeleteEffect | HostOpCode::Assign | HostOpCode::Forget | HostOpCode::SetDeviceQuality | HostOpCode::SetDeviceCodec | HostOpCode::SetBrightness | HostOpCode::SetButtonMap | HostOpCode::SetCushionPolicy | HostOpCode::SetAbrFloor | HostOpCode::SetUsbClass | HostOpCode::SetUsbHide) {
             return HostOpStatus::rejected(seq, op_byte, OpError::DeviceBusy);
         }
 
@@ -577,6 +584,7 @@ impl App {
             HostOpCode::SetUsbClass => self.host_op_set_usb_class(seq, op_byte, body),
             HostOpCode::PhoneAllow => self.host_op_phone_allow(seq, op_byte),
             HostOpCode::PhoneForget => self.host_op_phone_forget(seq, op_byte, body),
+            HostOpCode::SetUsbHide => self.host_op_set_usb_hide(seq, op_byte, body),
         }
     }
 
@@ -821,6 +829,17 @@ impl App {
             VoiceRequest::Busy => HostOpStatus::rejected(seq, op, OpError::DeviceBusy),
             VoiceRequest::Unavailable => HostOpStatus::rejected(seq, op, OpError::NotConnected),
         }
+    }
+
+    /// Reject, never default. An unchanged value queues no flash write.
+    fn host_op_set_usb_hide(&mut self, seq: u8, op: u8, body: &[u8]) -> HostOpStatus {
+        let on = match body.first() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return HostOpStatus::rejected(seq, op, OpError::InvalidRequest),
+        };
+        self.request_usb_hide(on);
+        HostOpStatus::done(seq, op)
     }
 
     fn host_op_preview_end_request(&mut self, seq: u8, op: u8) -> HostOpStatus {

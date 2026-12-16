@@ -72,6 +72,9 @@ impl App {
             Event::AudioWarningsLoaded { on } => {
                 self.set_audio_warnings(on == 1);
             }
+            Event::UsbHideLoaded { on } => {
+                self.set_usb_hide(on == 1);
+            }
             Event::ButtonMapLoaded { single, double, hold } => {
                 self.set_button_map(ButtonMap::from_wire([single, double, hold]));
             }

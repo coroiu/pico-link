@@ -235,3 +235,89 @@ fn the_restart_rail_word_stays_clear_of_the_panels_right_edge() {
     assert!(ink.len() >= 20, "the word was not found: {ink:?}");
     assert!(*ink.last().unwrap() <= 237, "'restart' reaches column {} of 239", ink.last().unwrap());
 }
+
+// --- Hide USB audio (bead pico-link-dag6.6) ---
+
+fn open_settings_row(app: &mut App, downs: usize) {
+    app.handle_input(vec![NavIntent::ShortcutY, NavIntent::Down, NavIntent::Down, NavIntent::Select]);
+    app.handle_input(vec![NavIntent::Down; downs]);
+}
+
+#[test]
+fn the_hide_row_sits_under_usb_audio_and_only_with_it() {
+    let mut app = App::new(240, 240);
+    app.handle_event(status(2, 2, 0, 0));
+    open_settings_row(&mut app, 7);
+    let depth = app.navigator_depth();
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.navigator_depth(), depth + 1, "row 7 is the hide row: Off asks first");
+    assert_eq!(app.current_screen_title(), "Hide USB audio");
+    // Without a class report neither row exists: row 6 is Debug.
+    let mut app = App::new(240, 240);
+    open_settings_row(&mut app, 6);
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.current_screen_title(), "Debug");
+}
+
+#[test]
+fn turning_hide_on_confirms_first_and_off_does_not() {
+    let mut app = App::new(240, 240);
+    app.handle_event(status(2, 2, 0, 0));
+    assert!(!app.model().usb_hide, "default Off");
+    open_settings_row(&mut app, 7);
+    let depth = app.navigator_depth();
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.navigator_depth(), depth + 1);
+    assert!(app.take_usb_hide_to_save().is_none());
+    app.handle_input(vec![NavIntent::Select]); // not armed yet
+    assert!(app.take_usb_hide_to_save().is_none());
+    arm(&mut app);
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.take_usb_hide_to_save(), Some(true));
+    assert!(app.take_usb_hide_to_save().is_none(), "once per change");
+    assert_eq!(app.navigator_depth(), depth, "back on Settings");
+    // On: a press turns it Off at once, no confirm.
+    app.handle_input(vec![NavIntent::Select]);
+    assert_eq!(app.navigator_depth(), depth);
+    assert_eq!(app.take_usb_hide_to_save(), Some(false));
+    assert!(!app.model().usb_hide);
+}
+
+#[test]
+fn keeping_the_hide_confirm_changes_nothing() {
+    let mut app = App::new(240, 240);
+    app.handle_event(status(2, 2, 0, 0));
+    open_settings_row(&mut app, 7);
+    app.handle_input(vec![NavIntent::Select]);
+    app.handle_input(vec![NavIntent::Back]);
+    assert!(app.take_usb_hide_to_save().is_none());
+    assert!(!app.model().usb_hide);
+}
+
+#[test]
+fn a_boot_load_seeds_hide_without_saving() {
+    let mut app = App::new(240, 240);
+    app.handle_event(Event::UsbHideLoaded { on: 1 });
+    assert!(app.model().usb_hide);
+    assert!(app.take_usb_hide_to_save().is_none());
+}
+
+#[test]
+fn the_hide_confirm_copy_fits_three_lines_at_both_panels() {
+    for (w, h) in [(240u32, 240u32), (320, 240)] {
+        let chrome = crate::render::compute_chrome(Size::new(w, h));
+        let fits = crate::render::confirm::text_width(chrome.content.size.width);
+        let body = crate::app::screens::usb_audio::HIDE_CONFIRM_BODY;
+        let lines = face(Role::Small).wrap(body, fits, 3);
+        assert_eq!(lines.join(" "), body, "{w}x{h}: nothing may be cut off ({lines:?})");
+        assert!(lines.len() <= 3);
+        assert_eq!(face(Role::Heading).wrap("Hide USB audio?", fits, 2).len(), 1, "{w}x{h}");
+    }
+}
+
+#[test]
+fn the_turn_on_rail_word_fits_its_slot() {
+    assert_eq!(Verb::TurnOn.as_str(), "turn on");
+    let width = face(Role::Rail).width("turn on");
+    assert!(width <= crate::render::chrome::RAIL_WIDTH, "{width}");
+}

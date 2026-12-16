@@ -610,6 +610,9 @@ pub enum Event {
     /// C's persisted "Audio warnings" flag (`1` = On) finished loading at
     /// boot (bead `pico-link-0o7o`).
     AudioWarningsLoaded { on: u8 },
+    /// C's persisted "Hide USB audio" flag (`1` = On) finished loading at boot
+    /// (bead `pico-link-dag6.6`). Not pushed while Off.
+    UsbHideLoaded { on: u8 },
     /// C's persisted hardware-button map (`PL:S:11`) finished loading at boot:
     /// the action id of each gesture. An unknown id reads as "none".
     ButtonMapLoaded { single: u8, double: u8, hold: u8 },

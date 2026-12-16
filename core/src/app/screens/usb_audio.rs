@@ -27,6 +27,14 @@ use super::picker::{build_picker_view_screen_with, PickerExtras, PickerOption};
 
 /// The row label, the picker and confirm titles, and the notice title.
 pub(crate) const USB_AUDIO_TITLE: &str = "USB audio";
+/// The Hide setting's row label, info page title and confirm headline stem.
+pub(crate) const HIDE_TITLE: &str = "Hide USB audio";
+/// The hide confirm's body: when it hides and what the computer may do. Neither the copy-editor's first
+/// choice ("Hides 30 s after the last headphones disconnect. Apps may switch to the computer's speakers.") nor
+/// its fallback ("It hides 30 s after headphones disconnect. ...") wraps to 3 lines at 240 px (measured: 4),
+/// so this is the original draft's "go" wording, which does.
+pub(crate) const HIDE_CONFIRM_BODY: &str = "It hides 30 s after headphones go. Apps may switch to the speakers.";
+
 /// The picker note on the trial row, and the Settings row's value.
 pub(crate) const TESTING: &str = "Trying";
 const RESTARTING: &str = "Restarting";
@@ -98,6 +106,23 @@ fn build_confirm_screen(class: u8, commands: Rc<RefCell<VecDeque<Command>>>) -> 
         Action::PushView(Box::new(|| Screen::new(USB_AUDIO_TITLE, vec![Box::new(MessageView::new(RESTARTING))])))
     });
     Screen::new(USB_AUDIO_TITLE, vec![Box::new(view)])
+}
+
+/// Sets "Hide USB audio" and stages its apply-and-persist.
+pub(crate) fn set_hide(model: &ModelHandle, on: bool) {
+    let mut m = model.borrow_mut();
+    m.usb_hide = on;
+    m.usb_hide_save_pending = true;
+}
+
+/// The "Hide USB audio?" confirm, shown only when turning the setting On.
+pub(crate) fn build_hide_confirm_screen(model: &ModelHandle) -> Screen {
+    let model = Rc::clone(model);
+    let view = ConfirmView::new("Hide USB audio?", HIDE_CONFIRM_BODY, Verb::TurnOn, move || {
+        set_hide(&model, true);
+        Action::PopView
+    });
+    Screen::new(HIDE_TITLE, vec![Box::new(view)])
 }
 
 /// The revert notice's copy.

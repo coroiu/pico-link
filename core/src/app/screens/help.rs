@@ -53,6 +53,18 @@ pub(crate) static USB_AUDIO: HelpText = HelpText {
     ],
 };
 
+// Facts (design `2026-12-16-usb-audio-hide-when-disconnected.md`): the card goes
+// `HIDE_AFTER` 30 s after the link leaves CONNECTED and returns on connect; the
+// swap is a USB re-enumeration, so a playing app may move to the computer's
+// speakers and Windows may play its device sounds (proof items of gate G).
+pub(crate) static USB_HIDE: HelpText = HelpText {
+    title: "Hide USB audio",
+    blocks: &[
+        HelpBlock::text("Removes Pico Link from the computer's sound devices 30 seconds after the last headphones disconnect. It comes back when headphones connect."),
+        HelpBlock::text("Apps playing sound may switch to the computer's speakers. Windows may play a sound."),
+    ],
+};
+
 pub(crate) static BUFFER: HelpText = HelpText {
     title: "Buffer",
     blocks: &[
@@ -197,6 +209,7 @@ pub(crate) static A2DP: HelpText = HelpText {
 #[cfg(test)]
 pub(crate) static ALL: &[&HelpText] = &[
     &USB_AUDIO,
+    &USB_HIDE,
     &BUFFER,
     &LDAC_MIN,
     &SHOW_ALERTS,

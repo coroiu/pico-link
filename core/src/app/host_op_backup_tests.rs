@@ -517,6 +517,41 @@ fn a_boosted_effect_survives_backup_and_restore() {
     assert_eq!(restored, alloc::vec![preset]);
 }
 
+// --- Hide USB audio (bead pico-link-dag6.6): op 30 ---
+
+#[test]
+fn op_30_sets_the_flag_stages_one_save_and_rejects_anything_else() {
+    let mut app = booted();
+    assert!(!app.model().usb_hide);
+    ok(&mut app, HostOpCode::SetUsbHide, &[1]);
+    assert!(app.model().usb_hide);
+    assert_eq!(app.take_usb_hide_to_save(), Some(true));
+    ok(&mut app, HostOpCode::SetUsbHide, &[1]);
+    assert!(app.take_usb_hide_to_save().is_none(), "an unchanged value stages no write");
+    ok(&mut app, HostOpCode::SetUsbHide, &[0]);
+    assert_eq!(app.take_usb_hide_to_save(), Some(false));
+    for body in [&[][..], &[2], &[255]] {
+        rejected(&mut app, HostOpCode::SetUsbHide, body, OpError::InvalidRequest);
+        assert!(app.take_usb_hide_to_save().is_none(), "{body:?}");
+    }
+}
+
+#[test]
+fn op_30_is_refused_while_a_restore_applies_and_key_10_restores() {
+    let mut a = source_app();
+    a.set_usb_hide(true);
+    let image = download(&mut a);
+    let mut b = booted();
+    upload(&mut b, &image);
+    let p = plan(&mut b);
+    ok(&mut b, HostOpCode::RestoreApply, &token(&p));
+    assert_eq!(status(&mut b)[0], 3, "applying");
+    rejected(&mut b, HostOpCode::SetUsbHide, &[0], OpError::DeviceBusy);
+    fake_c(&mut b, &mut 0);
+    assert!(b.model().usb_hide, "the restored flag is applied");
+    assert_eq!(b.take_usb_hide_to_save(), Some(true));
+}
+
 // --- USB audio class (bead pico-link-53wk.3): op 27 and backup key 9 ---
 
 fn class_commands(app: &mut App) -> Vec<u8> {

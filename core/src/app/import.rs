@@ -83,6 +83,7 @@ pub(crate) struct ImportSettingsState {
     pub np: NowPlayingSettings,
     pub brightness: ScreenBrightness,
     pub audio_warnings: bool,
+    pub usb_hide: bool,
     pub button_map: ButtonMap,
     /// The committed USB audio class, `0` = unknown (bead `pico-link-53wk.3`).
     pub usb_class: u8,
@@ -129,6 +130,7 @@ pub(crate) struct ImportApplied {
     pub np: Option<NowPlayingSettings>,
     pub brightness: Option<ScreenBrightness>,
     pub audio_warnings: Option<bool>,
+    pub usb_hide: Option<bool>,
     pub button_map: Option<ButtonMap>,
     /// The class to request as a TRIAL once the rest of the restore has landed.
     pub usb_class: Option<u8>,
@@ -217,6 +219,7 @@ fn settings_changed(image: &BackupImage, s: &ImportSettingsState) -> u8 {
         image.np.is_some_and(|v| v != s.np),
         image.brightness.is_some_and(|v| v != s.brightness),
         image.audio_warnings != s.audio_warnings,
+        image.usb_hide != s.usb_hide,
         image.button_map != s.button_map,
         image.usb_class.is_some_and(|v| v != s.usb_class),
     ];
@@ -358,6 +361,7 @@ pub(crate) fn apply_import(plan: &ImportPlan, settings: &ImportSettingsState, pr
         np: plan.image.np.filter(|v| *v != settings.np),
         brightness: plan.image.brightness.filter(|v| *v != settings.brightness),
         audio_warnings: Some(plan.image.audio_warnings).filter(|v| *v != settings.audio_warnings),
+        usb_hide: Some(plan.image.usb_hide).filter(|v| *v != settings.usb_hide),
         button_map: Some(plan.image.button_map).filter(|v| *v != settings.button_map),
         usb_class: plan.image.usb_class.filter(|v| *v != settings.usb_class),
         effect_writes,
@@ -394,13 +398,14 @@ mod tests {
             np: np(false),
             brightness: ScreenBrightness::P50,
             audio_warnings: false,
+            usb_hide: false,
             button_map: ButtonMap::default(),
             usb_class: 0,
         }
     }
 
     fn settings_default() -> ImportSettingsState {
-        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, button_map: ButtonMap::default(), usb_class: 0 }
+        ImportSettingsState { display: DisplaySettings::default(), cushion: CushionPolicy::default(), abr_floor: AbrFloor::default(), np: np(true), brightness: ScreenBrightness::default(), audio_warnings: false, usb_hide: false, button_map: ButtonMap::default(), usb_class: 0 }
     }
 
     fn image(presets: &PresetStore, paired: &[PairedDevice]) -> Vec<u8> {
@@ -413,6 +418,7 @@ mod tests {
             np: s.np,
             brightness: s.brightness,
             audio_warnings: s.audio_warnings,
+            usb_hide: s.usb_hide,
             button_map: s.button_map,
             usb_class: s.usb_class,
             presets,
@@ -558,6 +564,7 @@ mod tests {
             np: on_settings.np,
             brightness: on_settings.brightness,
             audio_warnings: true,
+            usb_hide: false,
             button_map: ButtonMap::default(),
             usb_class: 0,
             presets: &presets,
@@ -571,6 +578,47 @@ mod tests {
             let applied = apply_import(&plan, &dest_state, &mut live, &[]).unwrap();
             assert_eq!(applied.audio_warnings, Some(expected));
         }
+    }
+
+    /// Bead `pico-link-dag6.6`: "Hide USB audio" round-trips as key 10, written
+    /// only when On; an image without the key (older firmware, or Off) restores
+    /// as Off; a value other than 0 or 1 fails the decode.
+    #[test]
+    fn usb_hide_round_trips_and_an_absent_key_means_off() {
+        use super::super::backup::{decode_backup, BackupError, KEY_USB_HIDE};
+        let (presets, paired) = source();
+        let s = settings_a();
+        let with_hide = |on| {
+            encode_backup(&BackupSource {
+                platform: None,
+                display: s.display,
+                cushion: s.cushion,
+                abr_floor: s.abr_floor,
+                np: s.np,
+                brightness: s.brightness,
+                audio_warnings: s.audio_warnings,
+                usb_hide: on,
+                button_map: ButtonMap::default(),
+                usb_class: 0,
+                presets: &presets,
+                paired: &paired,
+            })
+        };
+        assert_eq!(with_hide(false).len() + 3, with_hide(true).len(), "written only when On");
+        for expected in [true, false] {
+            let dest_state = ImportSettingsState { usb_hide: !expected, ..settings_a() };
+            let plan = plan_import(&with_hide(expected), &dest(dest_state, &presets, &paired)).unwrap();
+            assert_eq!(plan.settings_changed, 1);
+            let applied = apply_import(&plan, &dest_state, &mut PresetStore::new(), &[]).unwrap();
+            assert_eq!(applied.usb_hide, Some(expected));
+        }
+        let mut bad = with_hide(true);
+        let at = bad.windows(3).position(|w| w == [KEY_USB_HIDE, 1, 1]).unwrap();
+        bad[at + 2] = 2;
+        bad[8..12].fill(0);
+        let crc = super::super::backup::crc32(&bad);
+        bad[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(decode_backup(&bad), Err(BackupError::InvalidSetting(KEY_USB_HIDE)));
     }
 
     /// The hardware-button map round-trips as key 8; an image without the key
@@ -591,6 +639,7 @@ mod tests {
                 np: s.np,
                 brightness: s.brightness,
                 audio_warnings: s.audio_warnings,
+                usb_hide: s.usb_hide,
                 button_map: map,
                 usb_class: 0,
                 presets: &presets,

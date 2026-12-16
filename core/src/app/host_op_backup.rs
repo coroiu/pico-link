@@ -164,6 +164,7 @@ impl App {
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
+            usb_hide: self.model.borrow().usb_hide,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
         }
@@ -456,6 +457,10 @@ impl App {
         }
         if let Some(v) = applied.audio_warnings {
             self.request_audio_warnings(v);
+            settings_done += 1;
+        }
+        if let Some(v) = applied.usb_hide {
+            self.request_usb_hide(v);
             settings_done += 1;
         }
         if let Some(v) = applied.button_map {

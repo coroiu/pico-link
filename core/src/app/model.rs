@@ -392,6 +392,11 @@ pub struct BtModel {
     /// keeps recording either way.
     pub audio_warnings: bool,
     pub(crate) audio_warnings_save_pending: bool,
+    /// Settings > "Hide USB audio" (bead `pico-link-dag6.6`), default Off. C owns
+    /// the hide policy and applies the value; core mirrors it for the row, the
+    /// backup and HOST_OP 30.
+    pub usb_hide: bool,
+    pub(crate) usb_hide_save_pending: bool,
     /// The USB audio class state C last reported (bead `pico-link-53wk.5`).
     /// All zero until C reports; the Settings row is hidden while unknown.
     pub usb_class: super::usb_class::UsbClassStatus,

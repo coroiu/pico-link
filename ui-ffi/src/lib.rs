@@ -2240,6 +2240,15 @@ pub struct PlHostMediaKeyPayload {
     pub usage: u16,
 }
 
+/// Payload of `PlEventTag::UsbHideLoaded` and `PlCommandTag::SetUsbHide`
+/// (bead `pico-link-dag6.6`): `1` = hide the USB sound card while no headphones
+/// are connected. C persists it as `PL:S:13` and applies it live.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PlUsbHidePayload {
+    pub on: u8,
+}
+
 /// Payload of `PlEventTag::ScreenBrightnessLoaded` and
 /// `PlCommandTag::SetScreenBrightness` (bead `pico-link-3eic`): the global
 /// screen brightness percent. C stores it opaque (`PL:S:5`).
@@ -3184,6 +3193,9 @@ pub enum PlEventTag {
     /// Bead `pico-link-l838.4`: the BLE allow window and bonded phones. Purely
     /// additive. See [`PlPhonesPayload`].
     PhonesChanged = 37,
+    /// Bead `pico-link-dag6.6`: C's persisted "Hide USB audio" flag (`PL:S:13`),
+    /// pushed at boot only while On. Purely additive. See [`PlUsbHidePayload`].
+    UsbHideLoaded = 38,
 }
 
 impl core::convert::TryFrom<u32> for PlEventTag {
@@ -3228,6 +3240,7 @@ impl core::convert::TryFrom<u32> for PlEventTag {
             35 => Ok(PlEventTag::UsbClassLoaded),
             36 => Ok(PlEventTag::UsbClassStatus),
             37 => Ok(PlEventTag::PhonesChanged),
+            38 => Ok(PlEventTag::UsbHideLoaded),
             29 => Ok(PlEventTag::VoiceStateChanged),
             30 => Ok(PlEventTag::MicLevelChanged),
             31 => Ok(PlEventTag::StreamStatusChanged),
@@ -3376,6 +3389,8 @@ pub union PlEventPayload {
     pub screen_brightness: PlScreenBrightnessPayload,
     /// See [`PlAudioWarningsPayload`].
     pub audio_warnings: PlAudioWarningsPayload,
+    /// See [`PlUsbHidePayload`].
+    pub usb_hide: PlUsbHidePayload,
     pub button_map: PlButtonMapPayload,
     /// See [`PlUsbClassPayload`].
     pub usb_class: PlUsbClassPayload,
@@ -3950,6 +3965,12 @@ pub unsafe extern "C" fn pl_ui_push_event(ui: *mut PlUi, event: PlEvent) {
             let phones = payload.phones[..n].iter().map(|p| pico_link_core::app::PhoneEntry { slot: p.slot, flags: p.flags, id_tail: p.id_tail }).collect();
             Event::PhonesChanged { window_open: payload.window_open != 0, phones }
         }
+        PlEventTag::UsbHideLoaded => {
+            // SAFETY: `tag` says this union holds `usb_hide`, a single `u8`, so
+            // any bit pattern is sound.
+            let payload = unsafe { event.payload.usb_hide };
+            Event::UsbHideLoaded { on: payload.on }
+        }
         PlEventTag::AudioWarningsLoaded => {
             // SAFETY: `tag` says this union holds `audio_warnings`, a single
             // `u8`, so any bit pattern is sound.
@@ -4216,6 +4237,10 @@ pub enum PlCommandTag {
     /// Bead `pico-link-l838.4`: forget a bonded phone (HOST_OP 29). See
     /// [`PlPhoneForgetPayload`]. Additive.
     PhoneForget = 27,
+    /// Bead `pico-link-dag6.6`: apply and persist "Hide USB audio" (`PL:S:13`).
+    /// Drained from `App::take_usb_hide_to_save`. See [`PlUsbHidePayload`].
+    /// Additive: no [`PL_COMMAND_ABI_VERSION`] bump.
+    SetUsbHide = 28,
 }
 
 /// [`PlCommand`]'s payload when `tag == PlCommandTag::Connect`.
@@ -4419,6 +4444,8 @@ pub union PlCommandPayload {
     pub screen_brightness: PlScreenBrightnessPayload,
     /// See [`PlAudioWarningsPayload`].
     pub audio_warnings: PlAudioWarningsPayload,
+    /// See [`PlUsbHidePayload`].
+    pub usb_hide: PlUsbHidePayload,
     pub button_map: PlButtonMapPayload,
     /// See [`PlSavePresetPayload`]'s doc comment. Bead pico-link-ryw.5.
     pub save_preset: PlSavePresetPayload,
@@ -4728,6 +4755,14 @@ pub unsafe extern "C" fn pl_ui_poll_command(ui: *mut PlUi) -> PlCommand {
             version: PL_COMMAND_ABI_VERSION,
             tag: PlCommandTag::SetAudioWarnings,
             payload: PlCommandPayload { audio_warnings: PlAudioWarningsPayload { on: u8::from(on) } },
+        };
+    }
+    // Bead pico-link-dag6.6: the "Hide USB audio" apply-and-save latch, same shape.
+    if let Some(on) = ui.app.take_usb_hide_to_save() {
+        return PlCommand {
+            version: PL_COMMAND_ABI_VERSION,
+            tag: PlCommandTag::SetUsbHide,
+            payload: PlCommandPayload { usb_hide: PlUsbHidePayload { on: u8::from(on) } },
         };
     }
     // The hardware-button map save latch, same shape.
@@ -7164,10 +7199,10 @@ mod tests {
         let bogus_payload = PlEventPayload { link_state_changed: PlLinkStateChangedPayload { state: PlLinkState::Idle as u32 } };
         let bad_event = PlEvent {
             version: PL_EVENT_ABI_VERSION,
-            // One past the highest legal PlEventTag (PhonesChanged = 37).
+            // One past the highest legal PlEventTag (UsbHideLoaded = 38).
             // Derived so adding a tag cannot silently make this "invalid"
             // value valid.
-            tag: PlEventTag::PhonesChanged as u32 + 1,
+            tag: PlEventTag::UsbHideLoaded as u32 + 1,
             payload: bogus_payload,
         };
         unsafe {
@@ -7470,6 +7505,29 @@ mod tests {
 
             (*ui).app.set_audio_warnings(false);
             while pl_ui_poll_command(ui).tag as u32 != PlCommandTag::None as u32 {}
+            pl_ui_destroy(ui);
+        }
+    }
+
+    #[test]
+    fn usb_hide_load_and_save_cross_the_ffi() {
+        let ui = new_ui();
+        unsafe {
+            assert!(!(*ui).app.model().usb_hide, "default Off");
+            pl_ui_push_event(ui, PlEvent {
+                version: PL_EVENT_ABI_VERSION,
+                tag: PlEventTag::UsbHideLoaded as u32,
+                payload: PlEventPayload { usb_hide: PlUsbHidePayload { on: 1 } },
+            });
+            assert!((*ui).app.model().usb_hide);
+            assert!((*ui).app.take_usb_hide_to_save().is_none(), "a boot load never saves");
+            // A change from the web (HOST_OP 30) reaches C as one SetUsbHide.
+            let request = [1u8, 30, 1, 0, 0];
+            let mut out = [0u8; pico_link_core::app::MAX_OP_STATUS_LEN];
+            assert!(pl_ui_host_op(ui, request.as_ptr(), request.len(), out.as_mut_ptr(), out.len()) > 0);
+            let command = pl_ui_poll_command(ui);
+            assert_eq!(command.tag as u32, PlCommandTag::SetUsbHide as u32);
+            assert_eq!(command.payload.usb_hide.on, 0);
             pl_ui_destroy(ui);
         }
     }
@@ -7982,12 +8040,13 @@ mod tests {
             PlEventTag::UsbClassLoaded,
             PlEventTag::UsbClassStatus,
             PlEventTag::PhonesChanged,
+            PlEventTag::UsbHideLoaded,
         ];
         for tag in legal {
             assert!(PlEventTag::try_from(tag as u32).is_ok());
         }
         // One past the highest legal tag.
-        assert!(PlEventTag::try_from(38u32).is_err());
+        assert!(PlEventTag::try_from(39u32).is_err());
         assert!(PlEventTag::try_from(u32::MAX).is_err());
     }
 

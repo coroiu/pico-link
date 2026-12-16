@@ -58,6 +58,10 @@ const ROW_AUDIO_WARNINGS_KEY: ListItemKey = ListItemKey::from_u64(7);
 /// Bead `pico-link-53wk.5`: the USB audio row, just above Debug.
 const ROW_USB_AUDIO_KEY: ListItemKey = ListItemKey::from_u64(8);
 
+/// Bead `pico-link-dag6.6`: the "Hide USB audio" On/Off row, directly under the
+/// USB audio row (shown only with it).
+const ROW_USB_HIDE_KEY: ListItemKey = ListItemKey::from_u64(9);
+
 /// Bead `pico-link-d42g.4` (F4), Uma's 2026-09-25 UX design sec 3/6: the
 /// ABR floor options offered in the picker, **highest first**, each paired
 /// with its secondary-colour note. ONE const list so a failed by-ear rung
@@ -75,7 +79,7 @@ const SETTINGS_PROJECTION_SEED: u64 = 61;
 /// adds `LDAC MIN` directly under `BUFFER` (Uma's 2026-09-25 UX design sec
 /// 6: "Settings row 2"), always visible -- Settings has no device whose
 /// `QUALITY` could gate it.
-fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<&str>) -> Vec<FieldRow> {
+fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>) -> Vec<FieldRow> {
     let mut rows = vec![
         FieldRow::action("Buffer").with_value(cushion.label(), Tone::Primary).with_key(ROW_CUSHION_KEY),
         FieldRow::action("LDAC min").with_value(abr_floor.label(), Tone::Primary).with_key(ROW_ABR_FLOOR_KEY),
@@ -84,9 +88,10 @@ fn settings_rows(current: DisplaySettings, brightness: ScreenBrightness, cushion
         FieldRow::action("Now playing").with_value(np_summary, Tone::Primary).with_key(ROW_NOW_PLAYING_KEY),
         FieldRow::action("Show alerts").with_value(on_off(audio_warnings), Tone::Primary).with_verb(Verb::Select).with_key(ROW_AUDIO_WARNINGS_KEY),
     ];
-    if let Some(value) = usb_audio {
+    if let Some((value, hide)) = usb_audio {
         let tone = if value == super::usb_audio::TESTING { Tone::Warn } else { Tone::Primary };
         rows.push(FieldRow::action("USB audio").with_value(value, tone).with_key(ROW_USB_AUDIO_KEY));
+        rows.push(FieldRow::action(usb_audio::HIDE_TITLE).with_value(on_off(hide), Tone::Primary).with_verb(Verb::Select).with_key(ROW_USB_HIDE_KEY));
     }
     rows.push(FieldRow::action("Debug").with_key(ROW_DEBUG_KEY));
     rows
@@ -101,6 +106,7 @@ fn settings_help(key: ListItemKey) -> Option<HelpRef> {
         ROW_NOW_PLAYING_KEY => &help::NOW_PLAYING,
         ROW_AUDIO_WARNINGS_KEY => &help::SHOW_ALERTS,
         ROW_USB_AUDIO_KEY => &help::USB_AUDIO,
+        ROW_USB_HIDE_KEY => &help::USB_HIDE,
         _ => return None,
     };
     Some(HelpRef::page(text))
@@ -132,7 +138,7 @@ fn np_summary(model: &ModelHandle, np: NowPlayingSettings, now: Instant) -> Stri
     }
 }
 
-fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<&str>) -> PaintKey {
+fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightness, cushion: CushionPolicy, abr_floor: AbrFloor, np_summary: &str, audio_warnings: bool, usb_audio: Option<(&str, bool)>) -> PaintKey {
     PaintKey::of(SETTINGS_PROJECTION_SEED)
         .fold_str(np_summary)
         .fold(u64::from(brightness.to_wire()))
@@ -141,7 +147,8 @@ fn settings_projection_key(current: DisplaySettings, brightness: ScreenBrightnes
         .fold(u64::from(cushion.to_wire()))
         .fold(u64::from(abr_floor.to_wire()))
         .fold(u64::from(audio_warnings))
-        .fold_opt_str(usb_audio)
+        .fold_opt_str(usb_audio.map(|(value, _)| value))
+        .fold(u64::from(usb_audio.is_some_and(|(_, hide)| hide)))
 }
 
 /// The Settings screen's two rows -- `IDLE SCREEN` (mode) and `IDLE AFTER`
@@ -165,8 +172,8 @@ pub(crate) fn build_settings_screen(
         let summary = np_summary(model, state.borrow().np, Instant::from_micros(0));
         let brightness = state.borrow().brightness;
         let warnings = model.borrow().audio_warnings;
-        let usb = usb_audio::row_value(model.borrow().usb_class);
-        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()))
+        let usb = usb_audio::row_value(model.borrow().usb_class).map(|value| (value, model.borrow().usb_hide));
+        (settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))), settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))))
     };
     let model_for_activate = Rc::clone(model);
     let state_for_activate = Rc::clone(state);
@@ -197,6 +204,15 @@ pub(crate) fn build_settings_screen(
             let model = Rc::clone(&model_for_activate);
             let commands = Rc::clone(&commands_for_activate);
             return Action::PushView(Box::new(move || usb_audio::build_usb_audio_picker_screen(&model, &commands)));
+        }
+        if key == ROW_USB_HIDE_KEY {
+            let model = Rc::clone(&model_for_activate);
+            // Turning it On says what it costs first; turning it Off just does it.
+            if !model.borrow().usb_hide {
+                return Action::PushView(Box::new(move || usb_audio::build_hide_confirm_screen(&model)));
+            }
+            usb_audio::set_hide(&model, false);
+            return Action::None;
         }
         if key == ROW_DEBUG_KEY {
             let state = Rc::clone(&state_for_activate);
@@ -263,10 +279,10 @@ impl Widget for SettingsView {
         let summary = np_summary(&self.model, self.state.borrow().np, ctx.now());
         let brightness = self.state.borrow().brightness;
         let warnings = self.model.borrow().audio_warnings;
-        let usb = usb_audio::row_value(self.model.borrow().usb_class);
-        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref());
+        let usb = usb_audio::row_value(self.model.borrow().usb_class).map(|value| (value, self.model.borrow().usb_hide));
+        let key = settings_projection_key(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide)));
         if key != self.projection_key {
-            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_deref()));
+            self.list.set_rows(settings_rows(current, brightness, cushion, abr_floor, &summary, warnings, usb.as_ref().map(|(value, hide)| (value.as_str(), *hide))));
             self.projection_key = key;
         }
     }
