@@ -657,9 +657,14 @@ static void timer_handler(btstack_timer_source_t *ts) {
         publish_phones();
     }
     if (s_con != HCI_CON_HANDLE_INVALID) {
-        pl_ble_params_action_t a = pl_ble_params_tick(&s_params, now_us());
-        if (a != PL_BLE_PARAMS_NONE) {
-            send_params(a);
+        // Hold the slow-interval request until the link is authorised: asking for a
+        // 360 ms interval with latency 4 before pairing makes every SMP round trip
+        // take seconds (measured: ~13 s from connect to pairing complete).
+        if (link_authorised(s_con)) {
+            pl_ble_params_action_t a = pl_ble_params_tick(&s_params, now_us());
+            if (a != PL_BLE_PARAMS_NONE) {
+                send_params(a);
+            }
         }
         if (pl_ble_tx_expired(&s_tx, now_us())) {
             s_dropped_tx++;
