@@ -90,7 +90,10 @@ static bool link_authorised(hci_con_handle_t con) {
     if (con != s_con || s_revoked) {
         return false;
     }
-    bool enc = gap_security_level(con) >= LEVEL_2;
+    // gap_security_level() reads the classic-link auth flags, which an LE link never
+    // sets, so it is LEVEL_0 on every LE connection. gap_encryption_key_size()
+    // consults the SM connection on LE and is non-zero exactly when it is encrypted.
+    bool enc = gap_encryption_key_size(con) != 0;
     return pl_ble_link_authorised(enc, gap_bonded(con), PL_BLE_DEV_OPEN != 0);
 }
 
