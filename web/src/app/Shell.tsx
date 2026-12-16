@@ -9,6 +9,7 @@ import type { BoardKind } from "../proto/info";
 import type { HomeSnapshot } from "../proto/telemetry";
 import { useIsCompact } from "../lib/useIsCompact";
 import { PAGES, type PageId } from "./routes";
+import { BleSlowBanner } from "./BleSlowBanner";
 import { StatusPill } from "./StatusPill";
 import type { RadioActivity } from "./radioActivity";
 import "./shell.css";
@@ -32,6 +33,8 @@ interface ShellProps {
   attention: boolean;
   text: HomeSnapshot;
   controllerDown: boolean;
+  /** The Bluetooth link is slowed for audio: show the banner above everything else. */
+  bleSlowed?: boolean;
   activity?: RadioActivity;
   children: React.ReactNode;
 }
@@ -55,7 +58,7 @@ function NavButtons({ page, overlaid, locked, onNavigate, attention }: Pick<Shel
 }
 
 export function Shell(props: ShellProps) {
-  const { bare, unplugged, page, overlaid, locked, onNavigate, board, version, led, text, controllerDown, activity, children } = props;
+  const { bare, unplugged, page, overlaid, locked, onNavigate, board, version, led, text, controllerDown, activity, bleSlowed = false, children } = props;
   const compact = useIsCompact(821);
   const showPill = !bare && (page !== "home" || overlaid);
   const names = BOARD_NAMES[board];
@@ -105,6 +108,7 @@ export function Shell(props: ShellProps) {
         </aside>
       )}
       <main className={bare ? "pl-gate" : "pl-main"} id="main" ref={mainRef} tabIndex={-1}>
+        {!bare && bleSlowed ? <BleSlowBanner /> : null}
         {!compact && showPill && !overlaid ? <div className="field pl-deskpill">{pill}</div> : null}
         {children}
       </main>

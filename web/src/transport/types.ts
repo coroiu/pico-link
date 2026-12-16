@@ -44,6 +44,8 @@ export interface Transport {
    * A BLE link on a long connection interval cannot answer faster than about two intervals per request.
    */
   readonly minPollIntervalMs?: number;
+  /** True while the link is slowed for audio (Bluetooth only; already debounced). Absent on links that never slow. */
+  readonly slowedForAudio?: { getSnapshot(): boolean; subscribe(listener: () => void): () => void };
   open(): Promise<void>;
   controlIn(bRequest: number, wValue: number, length: number): Promise<DataView>;
   controlOut(bRequest: number, wValue: number, bytes: Uint8Array): Promise<void>;

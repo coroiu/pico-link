@@ -9,6 +9,10 @@
 .field-home-down-title::before {
   background: var(--field-warn);
 }
+/* One line down to 360 px. */
+.field-slow-banner-title {
+  font-size: 14px;
+}
 @media (forced-colors: active) {
   .field-home-down {
     border: 1px solid CanvasText;

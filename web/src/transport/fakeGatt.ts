@@ -24,6 +24,8 @@ export interface FakeGattOptions {
   startNotificationsFailures?: number;
   /** Notify fragments with this payload size at most (default: the `hello` max_frag). */
   replyFrag?: number;
+  /** `startNotifications` never settles: the OS pairing prompt stays open. */
+  hangStartNotifications?: boolean;
 }
 
 export function helloBytes(o: { proto?: number; maxFrag?: number; state?: number; intervalUnits?: number; latency?: number } = {}): Uint8Array {
@@ -65,7 +67,7 @@ export class FakeGatt extends Emitter {
   connected = false;
   private startFailures: number;
   private cur: { tag: number; head: Omit<FakeRequest, "payload">; chunks: Uint8Array[] } | null = null;
-  private readonly opts: FakeGattOptions;
+  readonly opts: FakeGattOptions;
   private readonly out: FakeChar;
 
   constructor(opts: FakeGattOptions) {
@@ -187,6 +189,7 @@ class FakeChar extends Emitter {
     return this.writeValueWithResponse(v);
   }
   async startNotifications(): Promise<this> {
+    if (this.gatt.opts.hangStartNotifications) return new Promise<this>(() => undefined);
     if (this.gatt.failStart()) throw new Error("GATT operation not permitted");
     return this;
   }

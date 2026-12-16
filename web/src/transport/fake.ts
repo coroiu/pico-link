@@ -8,6 +8,8 @@ import { encodeOpStatusForTest, encodeParseApoResultForTest, HOST_OP_ASSIGN, HOS
 import type { OpStatus } from "../proto/ops";
 import { encodeRadioSnapshotForTest } from "../proto/radio";
 import type { ConnectFailureReason, ConnectOutcomeResult, RadioScanEntry, RadioSnapshot } from "../proto/radio";
+import { createStore } from "../session/store";
+import type { Store } from "../session/store";
 import { FakeRadio, RADIO_OP_MASK } from "./fakeRadio";
 import type { FakeRadioScript } from "./fakeRadio";
 import { PL_CFG_REQ_GET_INFO, PL_CFG_REQ_GET_LIBRARY, PL_CFG_REQ_GET_OP_STATUS, PL_CFG_REQ_GET_RADIO, PL_CFG_REQ_GET_TELEMETRY, PL_CFG_REQ_HOST_OP, TransportError } from "./types";
@@ -41,6 +43,8 @@ export interface FakeTransportOptions {
   kind?: TransportKind;
   /** Passed through as `Transport.minPollIntervalMs`. */
   minPollIntervalMs?: number;
+  /** Starts a `kind: "ble"` fake with the link slowed for audio (hello bit 3). */
+  slowedForAudio?: boolean;
   /** Called each time GET_TELEMETRY page 0 is polled; return the live snapshot. */
   snapshot?: () => HomeSnapshot;
   /** Called for each `SET_VOICE_MODE` op (needs `enableLibrary`, like every op). */
@@ -121,6 +125,8 @@ interface HostPreview {
 export class FakeTransport implements Transport {
   readonly kind: TransportKind;
   readonly minPollIntervalMs?: number;
+  /** Present for `kind: "ble"`: flip it with {@link setSlowedForAudio}. */
+  readonly slowedForAudio?: Store<boolean>;
   private disconnectCbs: Array<() => void> = [];
   private opened = false;
 
@@ -136,10 +142,15 @@ export class FakeTransport implements Transport {
   private usbClass: UsbClassInfo | null;
   private usbHide: UsbHideInfo | null;
 
+  setSlowedForAudio(on: boolean): void {
+    this.slowedForAudio?.set(on);
+  }
+
   constructor(options: FakeTransportOptions = {}) {
     this.options = options;
     this.kind = options.kind ?? "usb";
     this.minPollIntervalMs = options.minPollIntervalMs;
+    if (this.kind === "ble") this.slowedForAudio = createStore(options.slowedForAudio ?? false);
     this.usbClass = options.usbClass ?? null;
     this.usbHide = options.usbHide ?? null;
     this.esp = options.esp;

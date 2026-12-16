@@ -1,5 +1,7 @@
 import { BLE_PROTO, BleStatus, decodeHello, DIR_IN, DIR_OUT, encodeRequest, FrameError, HELLO_LEN, ResponseAssembler } from "./bleFrame";
 import type { Hello, Response } from "./bleFrame";
+import { createStore } from "../session/store";
+import type { Store } from "../session/store";
 import { TransportError } from "./types";
 import type { Transport, Unsubscribe } from "./types";
 
@@ -24,6 +26,10 @@ const HELLO_REFRESH_MS = 5_000;
 const MIN_POLL_MS = 1_000;
 /** Round trips of headroom per connection interval, so a long interval stretches the poll rather than saturating it. */
 const POLL_INTERVALS_PER_POLL = 4;
+/** The banner hides after this many hello reads in a row without the slowed bit (no flicker on a single clear read). */
+export const SLOWED_CLEAR_READS = 2;
+/** A connect attempt (connect, pairing, handshake) is cut after this long. */
+export const CONNECT_DEADLINE_MS = 60_000;
 const BUSY_RETRIES = 5;
 const BUSY_BACKOFF_MS = 120;
 const PAIRING_RETRY_DELAY_MS = 800;
@@ -58,6 +64,8 @@ export class BleIncompatibleError extends TransportError {
 export class BleUsbOnlyError extends TransportError {}
 /** The dongle declined a guarded op for now (REFUSED). Not a device fault: try again later. */
 export class BleRefusedError extends TransportError {}
+/** A Bluetooth connect attempt (pairing included) did not finish within the page-side deadline. */
+export class BleConnectTimeoutError extends TransportError {}
 /** The request timed out waiting for the reply. */
 export class BleTimeoutError extends TransportError {}
 
@@ -89,6 +97,8 @@ export class BleTransport implements Transport {
   private rpcOut: BluetoothRemoteGATTCharacteristic | null = null;
   private hello: Hello | null = null;
   private helloAt = 0;
+  private clearReads = 0;
+  private readonly slowedStore = createStore(false);
   private tag = 0;
   private disconnectCbs: Array<() => void> = [];
   private readonly assembler = new ResponseAssembler();
@@ -117,6 +127,15 @@ export class BleTransport implements Transport {
   /** The latest `hello`, for the UI (bond state, interval). */
   get lastHello(): Hello | null {
     return this.hello;
+  }
+
+  /**
+   * True from the first hello with the slowed bit until {@link SLOWED_CLEAR_READS} consecutive hellos without it.
+   * Hello is re-read from the request path once it is older than `helloRefreshMs` (5 s), so with the roughly 1 s poll
+   * a read lands every 5-6 s and the banner hides about 10-12 s after the link speeds up.
+   */
+  get slowedForAudio(): Store<boolean> {
+    return this.slowedStore;
   }
 
   /** About one poll a second; a long connection interval stretches it (four intervals), it never shrinks below 1 s. */
@@ -176,6 +195,8 @@ export class BleTransport implements Transport {
     const server = this.server;
     this.server = null;
     this.hello = null;
+    this.clearReads = 0;
+    if (this.slowedStore.getSnapshot()) this.slowedStore.set(false);
     if (device) device.removeEventListener("gattserverdisconnected", this.onGattDisconnected);
     try {
       await rpcOut?.stopNotifications();
@@ -219,6 +240,13 @@ export class BleTransport implements Transport {
     if (!hello) throw new BleIncompatibleError(-1);
     if (hello.proto !== BLE_PROTO) throw new BleIncompatibleError(hello.proto);
     this.hello = hello;
+    if (hello.slowed) {
+      this.clearReads = 0;
+      if (!this.slowedStore.getSnapshot()) this.slowedStore.set(true);
+    } else if (this.slowedStore.getSnapshot() && ++this.clearReads >= SLOWED_CLEAR_READS) {
+      this.clearReads = 0;
+      this.slowedStore.set(false);
+    }
     this.helloAt = this.opts.now();
     return hello;
   }
@@ -342,4 +370,18 @@ export class BleTransport implements Transport {
       if (this.pending?.tag === tag) this.pending = null;
     }
   }
+}
+
+/**
+ * Rejects with {@link BleConnectTimeoutError} when `work` has not settled after `ms`. The limit is on the whole attempt, so
+ * a slow but progressing connect (the pairing prompt open) is never cut earlier than `ms`. `work` keeps running; callers
+ * tear the session down on rejection.
+ */
+export function withConnectDeadline<T>(work: Promise<T>, ms: number = CONNECT_DEADLINE_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new BleConnectTimeoutError(`Bluetooth connect did not finish in ${ms} ms`)), ms);
+  });
+  work.catch(() => undefined);
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }

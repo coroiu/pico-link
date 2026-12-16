@@ -97,6 +97,60 @@ describe("Session over BleTransport", () => {
     expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["other"]);
   });
 
+  it("cuts a connect that never finishes at the 60 s deadline, not before, and shows the pairing note", async () => {
+    vi.useFakeTimers();
+    try {
+      const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244 }), reply: () => ({}), hangStartNotifications: true });
+      const storage = memoryStorage();
+      storage.setItem("pl-ble-bonded", JSON.stringify(["fake-dongle"]));
+      stubBluetooth({ requestDevice: async () => gatt.device });
+      const sessions: SessionT[] = [];
+      const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage, pollIntervalMs: 5 });
+      const done = mgr.requestDevice();
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(mgr.progress.getSnapshot()).toBe("connecting");
+      expect(mgr.issue.getSnapshot()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1_500);
+      await done;
+      expect(mgr.progress.getSnapshot()).toBeNull();
+      expect(mgr.issue.getSnapshot()).toEqual({ kind: "security" });
+      expect(sessions).toHaveLength(0);
+      expect(gatt.connected).toBe(false);
+      // The bond is kept: a stuck prompt is not a refusal.
+      expect(JSON.parse(storage.data.get("pl-ble-bonded")!)).toEqual(["fake-dongle"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a connect that finishes just before the deadline is not cut", async () => {
+    vi.useFakeTimers();
+    try {
+      const gatt = dongle();
+      let release: () => void = () => undefined;
+      const slow = new Promise<void>((r) => (release = r));
+      const device = gatt.device;
+      const connect = device.gatt!.connect.bind(device.gatt);
+      device.gatt!.connect = async () => {
+        await slow;
+        return connect();
+      };
+      stubBluetooth({ requestDevice: async () => device });
+      const sessions: SessionT[] = [];
+      const mgr = new BleSessionManager({ onSession: (s) => sessions.push(s), storage: memoryStorage(), pollIntervalMs: 5 });
+      const done = mgr.requestDevice();
+      await vi.advanceTimersByTimeAsync(55_000);
+      release();
+      await vi.advanceTimersByTimeAsync(100);
+      await done;
+      expect(sessions).toHaveLength(1);
+      expect(mgr.issue.getSnapshot()).toBeNull();
+      await mgr.releaseSession();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("start() skips the automatic reopen while canAutoOpen says another transport holds the page", async () => {
     const gatt = dongle();
     const storage = memoryStorage();

@@ -38,6 +38,8 @@ export const HELLO_LEN = 8;
 export const HELLO_STATE_BONDED = 0x01;
 export const HELLO_STATE_WINDOW_OPEN = 0x02;
 export const HELLO_STATE_SLOTS_FULL = 0x04;
+/** Firmware `PL_BLE_HELLO_SLOWED`: the link is on the slow interval used while audio streams. */
+export const HELLO_STATE_SLOWED = 0x08;
 
 export interface Hello {
   proto: number;
@@ -49,6 +51,8 @@ export interface Hello {
   windowOpen: boolean;
   /** All phone slots are used. */
   slotsFull: boolean;
+  /** The link is slowed for audio: the page answers slowly while music plays. */
+  slowed: boolean;
   /** Connection interval in ms, 0 when the firmware does not know. */
   intervalMs: number;
   latency: number;
@@ -64,6 +68,7 @@ export function decodeHello(view: DataView): Hello | null {
     bonded: (state & HELLO_STATE_BONDED) !== 0,
     windowOpen: (state & HELLO_STATE_WINDOW_OPEN) !== 0,
     slotsFull: (state & HELLO_STATE_SLOTS_FULL) !== 0,
+    slowed: (state & HELLO_STATE_SLOWED) !== 0,
     intervalMs: view.getUint16(4, true) * 1.25,
     latency: view.getUint8(6),
   };

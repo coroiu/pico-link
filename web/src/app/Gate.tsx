@@ -16,7 +16,7 @@ export interface ConnectProgress {
 export function connectProgressNote(p: ConnectProgress): string {
   if (p.step === "choosing") return "Pick Pico Link in your browser's list.";
   if (p.step === "reconnecting") return "Reconnecting to the dongle.";
-  return p.via === "ble" ? "Connecting. This can take a few seconds. Accept the pairing request if one appears." : "Connecting to the dongle.";
+  return p.via === "ble" ? "Connecting. Accept the pairing request if one appears. This is slower while music plays." : "Connecting to the dongle.";
 }
 
 interface GateProps {
@@ -45,7 +45,7 @@ export function bleIssueNote(issue: BleIssue): string {
         : // NEEDS A CHECK against l838.4: "press the button twice" must match the real gesture.
           "This dongle is not letting new phones in. Press the button twice on the dongle, then try again.";
     case "security":
-      return "Pairing with the dongle did not finish. Try again and accept the pairing request on your phone.";
+      return "Pairing with the dongle did not finish. Try again and accept the pairing request if one appears.";
     case "incompatible":
       return "This page and the dongle's Bluetooth control do not match. Update the dongle over USB.";
     case "failed":

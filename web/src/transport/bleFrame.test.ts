@@ -8,7 +8,7 @@ function dv(bytes: number[]): DataView {
 describe("decodeHello", () => {
   it("reads proto, capped max_frag, state bits, interval and latency", () => {
     const h = decodeHello(dv([1, 0xf4, 0x01, 0b111, 240, 0, 4, 0]));
-    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, intervalMs: 300, latency: 4 });
+    expect(h).toEqual({ proto: 1, maxFrag: 244, bonded: true, windowOpen: true, slotsFull: true, slowed: false, intervalMs: 300, latency: 4 });
   });
   it("is null when short", () => {
     expect(decodeHello(dv([1, 2, 3]))).toBeNull();

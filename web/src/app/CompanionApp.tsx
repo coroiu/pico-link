@@ -4,6 +4,7 @@ import type { SessionState } from "../session/session";
 import { createStore, useStore } from "../session/store";
 import { FakeTransport } from "../transport/fake";
 import { isWebUsbSupported } from "../transport/webusb";
+import { useLinkSlowed } from "./BleSlowBanner";
 import { isWebBluetoothSupported } from "../transport/ble";
 import { BleSessionManager } from "../session/bleSession";
 import type { BleIssue, BleProgress } from "../session/bleSession";
@@ -211,6 +212,8 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           // DEMO: `?ble=1` plays the fake over a Bluetooth transport (1 s poll, no level meter).
           kind: new URLSearchParams(window.location.search).get("ble") === "1" ? "ble" : "usb",
           minPollIntervalMs: new URLSearchParams(window.location.search).get("ble") === "1" ? 1000 : undefined,
+          // DEMO: `?slowed=1` (with `?ble=1`) shows the "slower while music plays" banner; `?slowed=flip` toggles it every 6 s.
+          slowedForAudio: ["1", "flip"].includes(new URLSearchParams(window.location.search).get("slowed") ?? ""),
           enableRadio: radioDemo !== "none",
           radioScript: DEMO_RADIO_SCRIPT,
           snapshot: () => {
@@ -231,6 +234,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
           onVoiceMode: (on) => (voice = on ? { state: "on", codec: "mSBC" } : { state: "off" }),
         });
       fakeDevice.setScanCandidates(DEMO_SCAN);
+      const flip = new URLSearchParams(window.location.search).get("slowed") === "flip" ? window.setInterval(() => fakeDevice.setSlowedForAudio(!fakeDevice.slowedForAudio?.getSnapshot()), 6000) : undefined;
       if (radioDemo === "busy") fakeDevice.patchRadio({ deviceWizardOpen: true });
       // As the board's button leaves it: a search, then a connect to a new pair (or a switch).
       if (radioDemo === "search") fakeDevice.patchRadio({ discovering: true, scanOwner: "device" });
@@ -241,7 +245,10 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       const fakeSession = new Session(fakeDevice);
       setSession(fakeSession);
       void fakeSession.start();
-      return () => void fakeSession.stop();
+      return () => {
+        if (flip !== undefined) window.clearInterval(flip);
+        void fakeSession.stop();
+      };
     }
 
     // USB wins: when a cable session starts, a Bluetooth one is released, and the other way round on a Bluetooth connect.
@@ -358,6 +365,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
   const webBluetooth = !useFake && isWebBluetoothSupported();
   // Update, art, backup and the ESP update stay on the cable (BLE design section 4).
   const viaBle = session?.transport.kind === "ble";
+  const bleSlowed = useLinkSlowed(session);
   const screen = selectEnvScreen({
     webUsbSupported: webUsb,
     webBluetoothSupported: webBluetooth,
@@ -468,6 +476,7 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
               attention={hasUpdate || controllerDown}
               text={text}
               controllerDown={controllerDown}
+              bleSlowed={bleSlowed}
               activity={activity}
             >
               {content}

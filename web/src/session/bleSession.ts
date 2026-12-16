@@ -5,7 +5,7 @@ import { Session } from "./session";
 import type { SessionOptions } from "./session";
 import { createStore } from "./store";
 import type { Store } from "./store";
-import { BleIncompatibleError, BleNeedsAllowError, BleSecurityError, BleTransport, isWebBluetoothSupported, PL_BLE_FILTERS } from "../transport/ble";
+import { BleConnectTimeoutError, BleIncompatibleError, BleNeedsAllowError, BleSecurityError, BleTransport, isWebBluetoothSupported, PL_BLE_FILTERS, withConnectDeadline } from "../transport/ble";
 
 /** Why the last Bluetooth connect attempt did not reach a ready session; null when there is nothing to report. */
 export type BleIssue =
@@ -41,6 +41,8 @@ export interface BleSessionManagerOptions extends SessionOptions {
   /** Gate for the automatic reopen on load: false when another transport (USB) already holds the page. Default true. */
   canAutoOpen?: () => boolean;
   storage?: KeyValueStorage | null;
+  /** Overall limit on one connect attempt, ms. Default 60 s. */
+  connectDeadlineMs?: number;
 }
 
 /**
@@ -160,9 +162,11 @@ export class BleSessionManager {
     const transport = new BleTransport({ device, knownBonded: this.bondedIds().has(device.id) });
     const session = new Session(transport, this.options);
     try {
-      await session.start();
+      await withConnectDeadline(session.start(), this.options.connectDeadlineMs);
     } catch (err) {
-      await session.stop().catch(() => undefined);
+      // After a deadline the link may be wedged mid-pairing: do not wait for the close, it must not hold up the retry.
+      const stopping = session.stop().catch(() => undefined);
+      if (!(err instanceof BleConnectTimeoutError)) await stopping;
       if (err instanceof BleSecurityError) this.forgetBonded(device.id);
       this.issue.set(issueOf(err));
       return;
@@ -223,7 +227,8 @@ export class BleSessionManager {
 
 function issueOf(err: unknown): BleIssue {
   if (err instanceof BleNeedsAllowError) return { kind: "needsAllow", reason: err.reason };
-  if (err instanceof BleSecurityError) return { kind: "security" };
+  // A pairing that never finished: the same advice (try again, accept the request). The bond is kept, unlike a refusal.
+  if (err instanceof BleSecurityError || err instanceof BleConnectTimeoutError) return { kind: "security" };
   if (err instanceof BleIncompatibleError) return { kind: "incompatible" };
   return { kind: "failed" };
 }

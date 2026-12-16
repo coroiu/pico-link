@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BleNeedsAllowError, BleRefusedError, BleSecurityError, BleTimeoutError, BleTransport, BleUsbOnlyError, BleIncompatibleError } from "./ble";
-import { BleStatus } from "./bleFrame";
+import { BleStatus, decodeHello } from "./bleFrame";
 import { FakeGatt, helloBytes } from "./fakeGatt";
 import type { FakeGattOptions } from "./fakeGatt";
 import { TransportError } from "./types";
@@ -201,6 +201,67 @@ describe("BleTransport", () => {
     t = 6000;
     await transport.controlIn(2, 0, 8);
     expect(transport.minPollIntervalMs).toBe(1500);
+  });
+
+  it("decodes hello bit 3 as slowed", () => {
+    const view = (b: Uint8Array) => new DataView(b.buffer);
+    expect(decodeHello(view(helloBytes({ state: 0x09 })))?.slowed).toBe(true);
+    expect(decodeHello(view(helloBytes({ state: 0x01 })))?.slowed).toBe(false);
+  });
+
+  describe("slowedForAudio", () => {
+    async function slowedSetup() {
+      let t = 0;
+      const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244, state: 0x09 }), reply: () => ({}) });
+      const transport = new BleTransport({ device: gatt.device, sleep: noSleep, now: () => t });
+      const seen: boolean[] = [];
+      transport.slowedForAudio.subscribe(() => seen.push(transport.slowedForAudio.getSnapshot()));
+      const poll = async () => {
+        t += 6000; // past the 5 s refresh, as a poll about once a second does
+        await transport.controlIn(2, 0, 8);
+      };
+      return { gatt, transport, seen, poll };
+    }
+
+    it("is set by the first hello with bit 3, before any request", async () => {
+      const { transport } = await slowedSetup();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(false);
+      await transport.open();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(true);
+    });
+
+    it("hides only after two consecutive hello reads without the bit; a single clear read does not flicker", async () => {
+      const { gatt, transport, seen, poll } = await slowedSetup();
+      await transport.open();
+      gatt.hello = helloBytes({ maxFrag: 244, state: 0x01 });
+      await poll();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(true); // one clear read
+      gatt.hello = helloBytes({ maxFrag: 244, state: 0x09 });
+      await poll();
+      gatt.hello = helloBytes({ maxFrag: 244, state: 0x01 });
+      await poll();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(true); // the slow read reset the count
+      await poll();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(false);
+      expect(seen).toEqual([true, false]);
+    });
+
+    it("hello is re-read at most every 5 s, so the hide takes two refreshes (about 10 s of polling)", async () => {
+      const { gatt, transport } = await slowedSetup();
+      await transport.open();
+      gatt.hello = helloBytes({ maxFrag: 244, state: 0x01 });
+      const reads = gatt.helloReads;
+      for (let i = 0; i < 4; i++) await transport.controlIn(2, 0, 8); // polls inside one refresh window
+      expect(gatt.helloReads).toBe(reads);
+      expect(transport.slowedForAudio.getSnapshot()).toBe(true);
+    });
+
+    it("clears on close", async () => {
+      const { transport } = await slowedSetup();
+      await transport.open();
+      await transport.close();
+      expect(transport.slowedForAudio.getSnapshot()).toBe(false);
+    });
   });
 
   it("fires onDisconnect, rejects the in-flight request, and unsubscribes", async () => {
