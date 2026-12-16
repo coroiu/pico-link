@@ -107,10 +107,15 @@ export function goldenLibrary(): LibrarySnapshot {
   };
 }
 
+/** DEMO (`?hires=1`): the first pair advertised LDAC 96 kHz (caps bit0 + bit1). */
+function withCaps(library: LibrarySnapshot, hires: boolean): LibrarySnapshot {
+  return hires ? { ...library, devices: library.devices.map((d) => ({ ...d, ldacCaps: 3 })) } : library;
+}
+
 /** DEMO: the golden library with the paired list `?radio=` asks for. */
-export function demoLibrary(kind: string | null): LibrarySnapshot {
-  const library = goldenLibrary();
-  const office = { addr: "02:00:00:00:01:02", presetId: 0, connected: false, name: "Office Speaker", codecs: 0b1010 };
+export function demoLibrary(kind: string | null, hires = false): LibrarySnapshot {
+  const library = withCaps(goldenLibrary(), hires);
+  const office = { addr: "02:00:00:00:01:02", presetId: 0, connected: false, name: "Office Speaker", codecs: 0b1010, ...(hires ? { ldacCaps: 1 } : {}) };
   if (kind === "empty") return { ...library, devices: [] };
   if (kind === "full") return { ...library, devices: [...library.devices, office, ...Array.from({ length: 6 }, (_, i) => ({ ...office, addr: `02:00:00:00:02:0${i}`, name: `Spare ${i + 1}` }))] };
   return { ...library, devices: [...library.devices, office] };

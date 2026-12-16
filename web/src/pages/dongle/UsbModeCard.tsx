@@ -4,7 +4,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { Segmented } from "../../components/ui/Segmented";
 import { useToast } from "../../components/ui/toastContext";
 import { useStore } from "../../session/store";
-import { foreignTrial } from "../../session/usbMode";
+import { USB_CLASS_HIRES, foreignTrial } from "../../session/usbMode";
 import type { UsbModeController } from "../../session/usbMode";
 import { TRY_LATER } from "../tryLater";
 import { DONGLE_COPY as D } from "./dongleCopy";
@@ -22,16 +22,17 @@ export function UsbModeToaster({ controller }: { controller: UsbModeController }
   return null;
 }
 
-function ConfirmDialog({ target, onCancel, onConfirm }: { target: number; onCancel: () => void; onConfirm: () => void }) {
+function ConfirmDialog({ target, committed, onCancel, onConfirm }: { target: number; committed: number; onCancel: () => void; onConfirm: () => void }) {
   return (
     <Dialog onClose={onCancel} labelledBy="usb-confirm-title" data-testid="usb-confirm">
       <h2 id="usb-confirm-title" className="field-card-title mb-2">
         {U.confirmTitle(target)}
       </h2>
       <p className="field-text mb-2">{U.confirmMeaning(target)}</p>
+      {target === USB_CLASS_HIRES ? <p className="field-text mb-2">{U.confirmHires}</p> : null}
       <p className="field-text mb-2">{U.confirmRestart}</p>
       <p className="field-text mb-2">{U.confirmNewDevice}</p>
-      <p className="field-text mb-4">{U.confirmRevert(target)}</p>
+      <p className="field-text mb-4">{U.confirmRevert(target, committed)}</p>
       <div className="flex justify-end gap-2">
         <Button variant="outline" data-autofocus onClick={onCancel} data-testid="usb-cancel">
           {U.confirmCancel}
@@ -118,7 +119,7 @@ export function UsbModeCard({ controller }: { controller: UsbModeController }) {
           </Button>
         </div>
       ) : null}
-      {asking !== null ? <ConfirmDialog target={asking} onCancel={() => setAsking(null)} onConfirm={go} /> : null}
+      {asking !== null ? <ConfirmDialog target={asking} committed={usb.committed} onCancel={() => setAsking(null)} onConfirm={go} /> : null}
     </section>
   );
 }

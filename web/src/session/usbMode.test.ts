@@ -48,9 +48,14 @@ describe("availability", () => {
   it("a bit for a future class changes nothing offered", async () => {
     const m = manualController();
     const r = await up(m, COMMITTED_FULL, {
-      usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3),
+      usbModesSupported: (1 << 1) | (1 << 2) | (1 << 4),
     });
     expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1]);
+  });
+  it("bit 3 offers Hi-res, last", async () => {
+    const m = manualController();
+    const r = await up(m, COMMITTED_FULL, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
+    expect(offeredUsbModes(r.session.statusStore.getSnapshot().info!)).toEqual([2, 1, 3]);
   });
   it("pre-v6: unavailable, nothing offered", async () => {
     const m = manualController();
@@ -349,5 +354,23 @@ describe("a trial pending when the page connects", () => {
     await r.session.refreshInfo();
     expect(foreignTrial(state(m))).toBeNull();
     expect(state(m).usb).toMatchObject({ committed: 1, trial: 0 });
+  });
+});
+
+describe("which class failed (GET_INFO v10 last_trial)", () => {
+  it("last_trial names the failed class, even with three modes", async () => {
+    const m = manualController();
+    await up(m, { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 3 });
+    expect(state(m).reverted).toEqual({ requested: 3, back: 2 });
+  });
+  it("last_trial 0 on a v10 reply is unknown, not the other class", async () => {
+    const m = manualController();
+    await up(m, { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 0 });
+    expect(state(m).reverted).toEqual({ requested: null, back: 2 });
+  });
+  it("a reply without last_trial (old firmware) still falls back to the other of two", async () => {
+    const m = manualController();
+    await up(m, { active: 2, committed: 2, trial: 0, lastResult: 2 });
+    expect(state(m).reverted).toEqual({ requested: 1, back: 2 });
   });
 });

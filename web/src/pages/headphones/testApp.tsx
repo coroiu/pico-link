@@ -7,6 +7,7 @@ import { emptyHomeSnapshot } from "../../proto/telemetry";
 import { LibraryController } from "../../session/library";
 import { RadioController } from "../../session/radio";
 import { Session } from "../../session/session";
+import { UsbModeController } from "../../session/usbMode";
 import { useStore } from "../../session/store";
 import { FakeTransport } from "../../transport/fake";
 import type { FakeTransportOptions } from "../../transport/fake";
@@ -23,6 +24,7 @@ export async function setup(devices: LibraryDevice[], options: FakeTransportOpti
     session,
     library,
     radio,
+    usbMode: new UsbModeController(),
     text: emptyHomeSnapshot(),
     headless: false,
     controllerDown: false,

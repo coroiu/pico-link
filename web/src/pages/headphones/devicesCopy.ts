@@ -11,6 +11,9 @@ import type { RadioOpOutcome } from "../../session/radio";
 export const DEVICES_COPY = {
   title: "Headphones",
   codecAutomatic: "Automatic",
+  maxSampleRate: "Max sample rate",
+  rate96: "96 kHz",
+  rate48: "48 kHz",
   gateTitle: "This function needs newer firmware",
   gateBody: "This Pico Link's firmware can't pair or switch headphones from this page. Update it, then reload.",
   gateButton: "Install or update firmware",

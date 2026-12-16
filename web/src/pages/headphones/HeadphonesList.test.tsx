@@ -9,6 +9,7 @@ import type { AppValue } from "../../app/appContext";
 import type { Session } from "../../session/session";
 import type { FakeTransportOptions } from "../../transport/fake";
 import { setup } from "./testApp";
+import { UsbModeController } from "../../session/usbMode";
 
 const CANS: LibraryDevice = { addr: "02:00:00:00:00:20", presetId: 0, connected: false, name: "Cans", codecs: 0b1_1110 };
 
@@ -158,5 +159,43 @@ describe("HeadphonesList limits", () => {
   it("says firmware is too old without the radio ops", async () => {
     await mount([], { enableRadio: false });
     expect(screen.getByTestId("devices-firmware-gate")).toBeInTheDocument();
+  });
+});
+
+describe("HeadphonesList Max sample rate row", () => {
+  const withHires = (): Partial<AppValue> => {
+    const usbMode = new UsbModeController();
+    usbMode.store.update((s) => ({ ...s, available: true, offered: [2, 1, 3] }));
+    return { usbMode };
+  };
+  const row = () => screen.queryByTestId(`max-rate-${CANS.addr}`);
+
+  it("96 kHz when the headphones advertised it", async () => {
+    await mount([{ ...CANS, ldacCaps: 3 }], {}, withHires());
+    openSettings();
+    expect(row()).toHaveTextContent("Max sample rate 96 kHz");
+  });
+
+  it("48 kHz when LDAC was negotiated without 96 kHz", async () => {
+    await mount([{ ...CANS, ldacCaps: 1 }], {}, withHires());
+    openSettings();
+    expect(row()).toHaveTextContent("Max sample rate 48 kHz");
+  });
+
+  it("no row when LDAC was never seen, or the firmware reports no caps", async () => {
+    await mount([{ ...CANS, ldacCaps: 0 }], {}, withHires());
+    openSettings();
+    expect(row()).toBeNull();
+    cleanup();
+    await session?.stop();
+    await mount([CANS], {}, withHires());
+    openSettings();
+    expect(row()).toBeNull();
+  });
+
+  it("no row when Hi-res is not offered", async () => {
+    await mount([{ ...CANS, ldacCaps: 3 }]);
+    openSettings();
+    expect(row()).toBeNull();
   });
 });

@@ -316,6 +316,8 @@ export interface LibraryDevice {
   codecs?: number;
   /** Saved LDAC quality: `0` never chosen, `1` 990, `2` 660, `3` 330, `4` Adaptive; absent when the firmware does not report it. */
   ldacQuality?: number;
+  /** LDAC capability byte: bit0 LDAC negotiated with these headphones, bit1 they advertised LDAC 96 kHz. Absent when the firmware does not report it. */
+  ldacCaps?: number;
 }
 
 /** The hardware button's action id per gesture (`core::app::hw_button::ButtonAction`). */
@@ -411,6 +413,8 @@ export function decodeLibrarySnapshot(bytes: ArrayBuffer | Uint8Array): LibraryS
   const tailEnd = tailOff + SETTINGS_TAIL_HEADER_LEN + deviceCount;
   const hasSettings = view.getUint16(OFF_LEN, true) >= tailEnd && u8.byteLength >= tailEnd;
   if (hasSettings) devices.forEach((d, i) => (d.ldacQuality = u8[tailOff + SETTINGS_TAIL_HEADER_LEN + i]));
+  // One capability byte per device follows the quality bytes (library_max_len 1043 / 1061 over BLE).
+  if (hasSettings && view.getUint16(OFF_LEN, true) >= tailEnd + deviceCount && u8.byteLength >= tailEnd + deviceCount) devices.forEach((d, i) => (d.ldacCaps = u8[tailEnd + i]));
   const settings = hasSettings ? { cushionPolicy: u8[tailOff], abrFloor: u8[tailOff + 1] } : {};
   return { ...settings, libraryRev, presetsReady: (flags & FLAG_PRESETS_READY) !== 0, maxEffects, maxDevices, effects, devices, ...(brightness ? { brightness } : {}), ...(buttonMap ? { buttonMap } : {}) };
 }
@@ -424,8 +428,9 @@ function readFixedDeviceName(u8: Uint8Array, lenOff: number, bytesOff: number): 
 export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array {
   // The settings tail follows the button map, so it forces a (default) map.
   const hasSettings = input.cushionPolicy !== undefined || input.abrFloor !== undefined;
+  const hasCaps = hasSettings && input.devices.some((d) => d.ldacCaps !== undefined);
   const buttonMap = input.buttonMap ?? (hasSettings ? { single: 0, double: 0, hold: 0 } : undefined);
-  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (buttonMap ? BUTTON_MAP_LEN : 0) + (hasSettings ? SETTINGS_TAIL_HEADER_LEN + input.devices.length : 0);
+  const len = HEADER_LEN + input.effects.length * EFFECT_RECORD_LEN + input.devices.length * DEVICE_RECORD_LEN + (buttonMap ? BUTTON_MAP_LEN : 0) + (hasSettings ? SETTINGS_TAIL_HEADER_LEN + input.devices.length + (hasCaps ? input.devices.length : 0) : 0);
   const u8 = new Uint8Array(len);
   const view = new DataView(u8.buffer);
 
@@ -460,7 +465,7 @@ export function encodeLibrarySnapshotForTest(input: LibrarySnapshot): Uint8Array
   }
 
   if (buttonMap) u8.set([buttonMap.single, buttonMap.double, buttonMap.hold], off);
-  if (hasSettings) u8.set([input.cushionPolicy ?? 1, input.abrFloor ?? 1, ...input.devices.map((d) => d.ldacQuality ?? 0)], off + BUTTON_MAP_LEN);
+  if (hasSettings) u8.set([input.cushionPolicy ?? 1, input.abrFloor ?? 1, ...input.devices.map((d) => d.ldacQuality ?? 0), ...(hasCaps ? input.devices.map((d) => d.ldacCaps ?? 0) : [])], off + BUTTON_MAP_LEN);
 
   return u8;
 }

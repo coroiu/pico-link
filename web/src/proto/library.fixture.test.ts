@@ -116,7 +116,18 @@ describe("decodeLibrarySnapshot vs fixtures/library/library-*.bin+json", () => {
     const snap = decodeLibrarySnapshot(bytes)!;
     expect(snap).toMatchObject({ cushionPolicy: 2, abrFloor: 3, buttonMap: { single: 2, double: 0, hold: 7 } });
     expect(snap.devices.map((d) => d.ldacQuality)).toEqual([4, 0, 2]);
+    expect(snap.devices.map((d) => d.ldacCaps)).toEqual([3, 0, 1]);
     expect(encodeLibrarySnapshotForTest(snap)).toEqual(bytes);
+  });
+
+  it("a reply without the capability bytes (older firmware) leaves ldacCaps unset and keeps the rest", () => {
+    const full = libraryFixtureBytes("library-settings-tail.bin");
+    const old = full.slice(0, full.byteLength - 3);
+    new DataView(old.buffer, old.byteOffset).setUint16(2, old.byteLength, true);
+    const snap = decodeLibrarySnapshot(old)!;
+    expect(snap.devices.map((d) => d.ldacQuality)).toEqual([4, 0, 2]);
+    expect(snap.devices.every((d) => d.ldacCaps === undefined)).toBe(true);
+    expect(encodeLibrarySnapshotForTest(snap)).toEqual(old);
   });
 
   it("leaves the settings out of an older reply", () => {

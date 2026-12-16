@@ -41,14 +41,14 @@ describe("USB audio card", () => {
     expect(seg("Compatible")).toHaveAttribute("aria-pressed", "false");
     expect(seg("Standard")).toHaveTextContent("For computers");
     expect(seg("Compatible")).toHaveTextContent("For game consoles and older devices");
-    expect(card).toHaveTextContent("On a Mac, the volume slider follows volume changes made on the headphones. Sound quality is the same in both modes. Standard is also called UAC2, and Compatible is also called UAC1.");
+    expect(card).toHaveTextContent("On a Mac, the volume slider follows volume changes made on the headphones. Standard and Compatible sound the same. Standard is also called UAC2, and Compatible is also called UAC1.");
     expect(screen.queryByTestId("usb-status")).toBeNull();
   });
 
   it("Compatible active: its own help", async () => {
     await mount({ active: 1, committed: 1, trial: 0, lastResult: 0 });
     expect(screen.getByTestId("usb-card")).toHaveTextContent(
-      "Try this if a game console or older device doesn't play through the dongle. Sound quality is the same in both modes. Your computer's volume slider doesn't follow the headphones. Standard is also called UAC2, and Compatible is also called UAC1.",
+      "Try this if a game console or older device doesn't play through the dongle. Standard and Compatible sound the same. Your computer's volume slider doesn't follow the headphones. Standard is also called UAC2, and Compatible is also called UAC1.",
     );
   });
 
@@ -208,11 +208,11 @@ describe("USB audio card: offered modes and late", () => {
   });
 
   it("an active class outside the offered set is named, with no control and no help", async () => {
-    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 3) });
+    await mount({ active: 4, committed: 4, trial: 0, lastResult: 0 }, { usbModesSupported: (1 << 1) | (1 << 2) | (1 << 4) });
     const card = screen.getByTestId("usb-card");
-    expect(screen.getByTestId("usb-active-only")).toHaveTextContent("Mode 3");
+    expect(screen.getByTestId("usb-active-only")).toHaveTextContent("Mode 4");
     expect(within(card).queryAllByRole("button")).toHaveLength(0);
-    expect(card).not.toHaveTextContent("Sound quality");
+    expect(card).not.toHaveTextContent("sound the same");
   });
 
   it("help sits below the control", async () => {
@@ -246,5 +246,54 @@ describe("USB audio card: offered modes and late", () => {
     expect(screen.queryByTestId("usb-status")).toBeNull();
     expect(screen.getByTestId("usb-failed")).toHaveTextContent("The dongle did not accept the change. Try again.");
     expect(seg("Standard")).toBeEnabled();
+  });
+});
+
+const HIRES_MODES = (1 << 1) | (1 << 2) | (1 << 3);
+const HIRES_HELP = "Only helps with 96 kHz music. Headphones that play LDAC at 96 kHz get 96 kHz. Other headphones get 48 kHz. Hi-res is also called UAC2 at 96 kHz.";
+
+describe("USB audio card: Hi-res", () => {
+  it("no Hi-res option without mode bit 3", async () => {
+    await mount(COMMITTED_FULL);
+    expect(screen.queryByRole("button", { name: /^Hi-res/ })).toBeNull();
+  });
+
+  it("offers Hi-res third, with its words, and its help when active", async () => {
+    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
+    const names = within(screen.getByRole("group", { name: "USB audio" })).getAllByRole("button").map((b) => b.textContent);
+    expect(names).toEqual(["StandardFor computers", "CompatibleFor game consoles and older devices", "Hi-resFor 96 kHz music"]);
+    expect(seg("Hi-res")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("usb-card")).toHaveTextContent(HIRES_HELP);
+    expect(screen.getByTestId("usb-card")).not.toHaveTextContent("Volume syncs");
+  });
+
+  it("confirm for Hi-res has the 48 kHz line and names the committed mode as the way back", async () => {
+    const { r } = await mount({ active: 1, committed: 1, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
+    fireEvent.click(seg("Hi-res"));
+    const box = screen.getByTestId("usb-confirm");
+    expect(box).toHaveTextContent("Switch USB audio to Hi-res?");
+    expect(box).toHaveTextContent("Hi-res: For 96 kHz music.");
+    expect(box).toHaveTextContent("Headphones that can't play 96 kHz get 48 kHz.");
+    expect(box).toHaveTextContent("it goes back to Compatible.");
+    expect(box).not.toHaveTextContent("Volume");
+    fireEvent.click(screen.getByTestId("usb-go"));
+    await waitFor(() => expect(r.asked).toEqual([3]));
+  });
+
+  it("the other confirms have no Hi-res line", async () => {
+    await mount({ active: 3, committed: 3, trial: 0, lastResult: 0 }, { usbModesSupported: HIRES_MODES });
+    fireEvent.click(seg("Standard"));
+    expect(screen.getByTestId("usb-confirm")).not.toHaveTextContent("96 kHz get 48 kHz");
+    expect(screen.getByTestId("usb-confirm")).toHaveTextContent("it goes back to Hi-res.");
+  });
+
+  it("revert names the class last_trial says failed, not the other one", async () => {
+    await mount({ active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 3 }, { usbModesSupported: HIRES_MODES });
+    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("Hi-res didn't work after two tries. The dongle is on Standard again (for computers).");
+  });
+
+  it("revert with last_trial 0 does not guess", async () => {
+    await mount({ active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 0 }, { usbModesSupported: HIRES_MODES });
+    expect(screen.getByTestId("usb-reverted")).toHaveTextContent("The new mode didn't work after two tries. The dongle is on Standard again (for computers).");
   });
 });

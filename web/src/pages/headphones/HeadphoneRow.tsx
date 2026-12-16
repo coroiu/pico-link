@@ -37,6 +37,8 @@ interface HeadphoneRowProps {
   library: LibraryController;
   /** Live telemetry: the connected headphones' codec, bitrate and battery. */
   text: HomeSnapshot;
+  /** USB audio offers Hi-res (modes mask bit 3): the only time the Max sample rate row means anything. */
+  hiresOffered: boolean;
   attempting: boolean;
   gates: ReturnType<typeof radioGates>;
   chipDown: boolean;
@@ -65,7 +67,7 @@ function statusLine(device: LibraryDevice, text: HomeSnapshot, attempting: boole
 }
 
 /** One saved pair: its state and connect button, and (opened) how it behaves. */
-export function HeadphoneRow({ device: d, effects, radio, library, text, attempting, gates, chipDown, pending, run, save, expanded, onToggle, onForget }: HeadphoneRowProps) {
+export function HeadphoneRow({ device: d, effects, radio, library, text, hiresOffered, attempting, gates, chipDown, pending, run, save, expanded, onToggle, onForget }: HeadphoneRowProps) {
   const id = React.useId();
   const [sessionPick, setSessionPick] = React.useState<number | null>(null);
   const name = d.name || d.addr;
@@ -79,6 +81,10 @@ export function HeadphoneRow({ device: d, effects, radio, library, text, attempt
   // A pick made here shows until the dongle's saved value moves (it can lag behind the op).
   React.useEffect(() => setSessionPick(null), [reported]);
   const quality = sessionPick ?? reported ?? liveQuality(d.connected, text);
+
+  // Only headphones LDAC has been negotiated with (caps bit0) have a known ceiling; 96 kHz is caps bit1.
+  const caps = d.ldacCaps ?? 0;
+  const maxRate = hiresOffered && (caps & 1) !== 0 ? ((caps & 2) !== 0 ? C.rate96 : C.rate48) : null;
 
   const pickQuality = (value: number) =>
     void save(async () => {
@@ -164,6 +170,11 @@ export function HeadphoneRow({ device: d, effects, radio, library, text, attempt
               <p className="field-hint mt-1.5">Applied whenever these headphones connect.</p>
             </div>
           </div>
+          {maxRate ? (
+            <p className="field-text" data-testid={`max-rate-${d.addr}`}>
+              <span className="field-card-title">{C.maxSampleRate}</span> {maxRate}
+            </p>
+          ) : null}
           {showQuality ? (
             <div>
               <p className="field-card-title mb-1">LDAC quality</p>

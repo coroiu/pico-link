@@ -2,7 +2,7 @@
 // pico-link-jyhk.11). GET_INFO has no Rust owner (see info-v1.json's own
 // `_comment`), so this is the only fixture cross-check for this decoder.
 import { describe, expect, it } from "vitest";
-import { decodeDeviceInfo, INFO_WIRE_LEN, opMaskSupports, usbModeSupported } from "./info";
+import { decodeDeviceInfo, encodeDeviceInfoForTest, INFO_WIRE_LEN, opMaskSupports, usbModeSupported } from "./info";
 import { HOST_OP_SET_USB_CLASS } from "./ops";
 import { fixtureBytes, fixtureJson } from "../test/fixtures";
 
@@ -196,5 +196,33 @@ describe("decodeDeviceInfo vs fixtures/telemetry/info-v9*.bin", () => {
   it("a v8 reply, or a v9 reply cut one byte short, has no hide state", () => {
     expect(decodeDeviceInfo(fixtureBytes("info-v8.bin"))!.usbHide).toBeUndefined();
     expect(decodeDeviceInfo(fixtureBytes("info-v9.bin").slice(0, 99))!.usbHide).toBeUndefined();
+  });
+});
+
+// info_ver 10 (bead pico-link-f1rf.6): v9 plus `usb_class_last_trial` (101 bytes).
+describe("decodeDeviceInfo vs fixtures/telemetry/info-v10.bin", () => {
+  it("decodes last_trial and keeps every v9 field", () => {
+    const bytes = fixtureBytes("info-v10.bin");
+    const fixture = fixtureJson<{ wire_len: number; usb_class_last_trial: number; usb_class_last_result: number }>("info-v10.json");
+    expect(bytes.byteLength).toBe(fixture.wire_len);
+    const d = decodeDeviceInfo(bytes)!;
+    expect(d.infoVer).toBe(10);
+    expect(d.usbClass).toEqual({ active: 2, committed: 2, trial: 0, lastResult: fixture.usb_class_last_result, lastTrial: fixture.usb_class_last_trial });
+    expect(d.usbClass!.lastTrial).toBe(3);
+    expect(d.usbHide).toEqual({ enabled: true, hidden: true });
+    expect(d.esp).toEqual({ state: 2, version: "pl-ctrl 1.1.0 b3000000 sco1" });
+  });
+
+  it("a v9 reply, or a v10 reply cut one byte short, has no last_trial (old firmware)", () => {
+    expect(decodeDeviceInfo(fixtureBytes("info-v9.bin"))!.usbClass!.lastTrial).toBeUndefined();
+    expect(decodeDeviceInfo(fixtureBytes("info-v10.bin").slice(0, 100))!.usbClass!.lastTrial).toBeUndefined();
+  });
+
+  it("the test encoder writes last_trial as byte 100 of a 101-byte reply", () => {
+    const d = decodeDeviceInfo(fixtureBytes("info-v10.bin"))!;
+    const out = encodeDeviceInfoForTest(d as never);
+    expect(out.byteLength).toBe(101);
+    expect(out[100]).toBe(3);
+    expect(decodeDeviceInfo(out)!.usbClass!.lastTrial).toBe(3);
   });
 });

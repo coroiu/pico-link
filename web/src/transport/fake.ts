@@ -295,6 +295,7 @@ export class FakeTransport implements Transport {
     if (this.usbClass && base.v2) {
       base.infoVer = Math.max(base.infoVer, 6);
       base.usbClass = this.usbClass;
+      if (this.usbClass.lastTrial !== undefined) base.infoVer = Math.max(base.infoVer, 10);
       if (this.options.usbModesSupported !== undefined) base.usbModesSupported = this.options.usbModesSupported;
       base.v2 = { ...base.v2, opMask: (base.v2.opMask | (1 << HOST_OP_SET_USB_CLASS)) >>> 0 };
     }
@@ -483,7 +484,7 @@ export class FakeTransport implements Transport {
           rejected(OpError.UnknownOp);
           return;
         }
-        if (req[4] !== 1 && req[4] !== 2) {
+        if (req[4] !== 1 && req[4] !== 2 && !(req[4] === 3 && ((this.options.usbModesSupported ?? 0) & (1 << 3)) !== 0)) {
           rejected(OpError.InvalidRequest);
           return;
         }

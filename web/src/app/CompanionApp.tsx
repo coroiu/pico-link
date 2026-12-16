@@ -52,6 +52,10 @@ import { DonglePage } from "../pages/dongle/DonglePage";
 function demoUsbClass(kind: string | null): UsbClassInfo {
   if (kind === "compat") return { active: 1, committed: 1, trial: 0, lastResult: 0 };
   if (kind === "trial") return { active: 1, committed: 2, trial: 1, lastResult: 0 };
+  // `?hires=1&usb=hires` runs Hi-res; `usb=reverted3` is a Hi-res trial that last reverted (GET_INFO v10 last_trial = 3).
+  if (kind === "hires") return { active: 3, committed: 3, trial: 0, lastResult: 0, lastTrial: 0 };
+  if (kind === "reverted3") return { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 3 };
+  if (kind === "revertedunknown") return { active: 2, committed: 2, trial: 0, lastResult: 2, lastTrial: 0 };
   if (kind === "reverted") return { active: 2, committed: 2, trial: 0, lastResult: 2 };
   return { active: 2, committed: 2, trial: 0, lastResult: 0 };
 }
@@ -221,9 +225,11 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
             return bend ? bend(snap) : snap;
           },
           enableLibrary: !noLib,
-          library: demoLibrary(radioDemo),
+          library: demoLibrary(radioDemo, new URLSearchParams(window.location.search).get("hires") === "1"),
           // DEMO: `?usb=compat|trial|reverted` starts the USB audio card in Compatible, a pending trial, or a reverted notice.
           usbClass: demoUsbClass(new URLSearchParams(window.location.search).get("usb")),
+          // DEMO: `?hires=1` offers Hi-res (modes mask bit 3) and gives the saved headphones LDAC capability bytes (96 kHz on the first).
+          ...(new URLSearchParams(window.location.search).get("hires") === "1" ? { usbModesSupported: 0b1110 } : {}),
           // DEMO: `?hide=on|hidden` starts "Hide USB audio" On, or On with the card hidden; anything else shows it Off.
           usbHide: demoUsbHide(new URLSearchParams(window.location.search).get("hide")),
           // DEMO: `?nomic=1` is a board without a headset mic (no Mic boost control).

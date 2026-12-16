@@ -13,6 +13,7 @@ import type { Session } from "./session";
 
 export const USB_CLASS_UAC1 = 1;
 export const USB_CLASS_UAC2 = 2;
+export const USB_CLASS_HIRES = 3;
 
 /** After this long with no result the card stops saying the dongle is restarting, and the Unplugged dialog may show. */
 export const USB_SWITCH_WINDOW_MS = 60_000;
@@ -39,16 +40,24 @@ export interface UsbModeState {
   /** The failure was a refusal for now over Bluetooth (the dongle just started): say try later, not "did not accept". */
   tryLater: boolean;
   /** The dongle went back: `requested` did not start, `back` is the class it runs now. Stays until dismissed. */
-  reverted: { requested: number; back: number } | null;
+  reverted: { requested: number | null; back: number } | null;
   /** A switch to this class committed; the toaster shows it once. */
   done: number | null;
 }
 
+/** Pre-Hi-res firmware only: with two modes the failed one is the other one. */
 export const otherUsbClass = (cls: number): number => (cls === USB_CLASS_UAC2 ? USB_CLASS_UAC1 : USB_CLASS_UAC2);
 
-/** The modes to offer, Standard then Compatible, limited to the ones the firmware lists (a reply without the byte means both). */
+/** The class that failed, when the dongle says: GET_INFO v10 `last_trial`; before v10 (two modes only) the other one; else unknown. */
+function failedClass(u: UsbClassInfo, pending: number | null): number | null {
+  if (u.lastTrial !== undefined && u.lastTrial !== 0) return u.lastTrial;
+  if (pending !== null) return pending;
+  return u.lastTrial === undefined ? otherUsbClass(u.active) : null;
+}
+
+/** The modes to offer, Standard, Compatible, then Hi-res, limited to the ones the firmware lists (a reply without the byte means both). */
 export function offeredUsbModes(info: DeviceInfo): readonly number[] {
-  return [USB_CLASS_UAC2, USB_CLASS_UAC1].filter((c) => usbModeSupported(info, c));
+  return [USB_CLASS_UAC2, USB_CLASS_UAC1, USB_CLASS_HIRES].filter((c) => usbModeSupported(info, c));
 }
 
 /** True while the dongle dropping off the bus is part of a switch (the Unplugged dialog stays away). */
@@ -249,7 +258,7 @@ export class UsbModeController {
         next = {
           ...next,
           reverted: {
-            requested: pending ?? otherUsbClass(u.active),
+            requested: failedClass(u, pending),
             back: u.active,
           },
         };
