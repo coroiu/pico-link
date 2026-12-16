@@ -69,7 +69,19 @@ export type OpOutcome =
   /** `previewStart`/`previewEnd` refused to send because `document.hidden` -- not a real failure, just nothing sent this call. */
   | { kind: "hidden" };
 
-export type SaveOutcome = Exclude<OpOutcome, { kind: "done" }> | { kind: "queued"; effectId: number; persistedSeq: number; confirmed: boolean };
+export type SaveOutcome =
+  | Exclude<OpOutcome, { kind: "done" }>
+  | {
+      kind: "queued";
+      effectId: number;
+      persistedSeq: number;
+      confirmed: boolean;
+      /**
+       * Present only with `saveEffect(..., { deferConfirm: true })`: the save returned on the op ack, and this settles
+       * once the persisted check has run (`true` = confirmed). `confirmed` is `false` until then.
+       */
+      confirmation?: Promise<boolean>;
+    };
 
 export interface LibraryControllerOptions {
   /** How often `HOST_OP`'s in-flight `GET_OP_STATUS` is repolled while waiting for `state != none`. Default 15ms. */
@@ -339,7 +351,7 @@ export class LibraryController {
    * `saveConfirmTimeoutMs` reads as "not confirmed" per that same section,
    * not as a failure -- the save may still land.
    */
-  async saveEffect(preset: Preset, existing?: { id: number; baseSeq: number }): Promise<SaveOutcome> {
+  async saveEffect(preset: Preset, existing?: { id: number; baseSeq: number }, opts?: { deferConfirm?: boolean }): Promise<SaveOutcome> {
     const blob = this.encodeForDevice(preset);
     const id = existing?.id ?? 0;
     const baseSeq = existing?.baseSeq ?? 0;
@@ -348,6 +360,12 @@ export class LibraryController {
 
     const effectId = outcome.status.effectId;
     const persistedSeq = outcome.status.persistedSeq;
+    if (opts?.deferConfirm) {
+      // Over Bluetooth every read costs connection intervals (a library read is several), and the op ack already says
+      // "queued": hand the page its answer now and run the persisted check behind it.
+      const confirmation = this.waitForPersisted(effectId, persistedSeq, blob).catch(() => false);
+      return { kind: "queued", effectId, persistedSeq, confirmed: false, confirmation };
+    }
     const confirmed = await this.waitForPersisted(effectId, persistedSeq, blob);
     return { kind: "queued", effectId, persistedSeq, confirmed };
   }
