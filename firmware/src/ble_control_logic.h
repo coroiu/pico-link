@@ -516,6 +516,15 @@ static inline pl_ble_pair_decision_t pl_ble_pair_decide_link(bool is_live_link, 
     return is_live_link ? pl_ble_pair_decide(window_open, bonded_count) : PL_BLE_PAIR_DECLINE_OTHER_LINK;
 }
 
+// Whether to send an SMP Security Request when a link comes up. Android's Chrome
+// does not start pairing itself until a protected ATT access, which its Web
+// Bluetooth flow may never make, so while the allow window is open and a phone
+// slot is free the dongle asks. A closed window or full slots never asks, so an
+// unknown phone is not prompted.
+static inline bool pl_ble_should_request_pairing(bool window_open, uint8_t bonded_count) {
+    return window_open && bonded_count < PL_BLE_PHONE_MAX;
+}
+
 // An MTU exchange result applies only to the live link.
 static inline bool pl_ble_mtu_applies(bool is_live_link) {
     return is_live_link;
