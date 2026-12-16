@@ -9,13 +9,27 @@ Format: one `## [x.y.z] - YYYY-MM-DD` section per release, then `### Added`,
 is not listed here simply shows no notes. `tools/make-firmware-manifest.py`
 embeds this file in the release manifest.
 
-## [0.19.0] - 2026-12-15
+## [0.19.0] - 2026-12-17
 
 ### Added
 - USB audio mode. Standard is for computers. Compatible is for game consoles and older devices. Pick it in Settings on the dongle or on the web Dongle page. The dongle restarts to apply it, and goes back to the old mode if the new one doesn't work.
 - In Compatible mode the volume syncs one way. Changing it on the computer or console changes the dongle volume, but the dongle's own volume doesn't change theirs.
 - Press Y in Settings and its pickers to read what a setting does.
 - The web companion shows the version of the Bluetooth chip software on the custom board.
+- Control the dongle from a phone over Bluetooth, in a browser with Web Bluetooth (Chrome on Android). Pair the phone once, in a 60-second window you open from the dongle.
+- Phone control works on the Pimoroni Pico Plus 2 W and the Pico 2 W. It doesn't work on the custom board yet.
+- Over Bluetooth the web page is slower while music plays.
+- Over Bluetooth the level meter on the web Home page isn't shown.
+- Hi-res USB mode, for 96 kHz music. Standard stays the default.
+- With Hi-res, LDAC runs at 96 kHz on headphones that support it. Other headphones get 48 kHz.
+- If Hi-res doesn't work after two tries, or the dongle crashes soon after starting it, the dongle goes back to Standard on its own.
+- Tested on macOS. Windows and game consoles aren't verified for Hi-res yet.
+- Hide USB audio setting, off by default. It hides the dongle's sound card from the computer 30 seconds after the last headphones disconnect, and brings it back when headphones connect.
+- With Hide USB audio on, apps playing sound may switch to the computer's speakers, and Windows may play a sound.
+- Hide USB audio is tested on macOS. Windows and game consoles aren't verified yet.
+- With Hide USB audio on, the web page reconnects by itself when the dongle's USB drops briefly.
+- The web pairing wizard can be left at any step.
+- The web page shows a connecting indicator while it connects.
 
 ### Changed
 - When the Bluetooth chip software is already current, the update wizard skips it and does not restart the chip.
@@ -26,6 +40,8 @@ embeds this file in the release manifest.
 - Very long words no longer run past the edge of a headline.
 - After a firmware file install, the result screen stays up when the dongle reconnects.
 - The web update wizard warns when the firmware doesn't match the chip.
+- Pairings are no longer lost after a phone is paired.
+- Headphones can be connected from the web page while a phone is connected.
 
 ## [0.18.0] - 2026-12-14
 

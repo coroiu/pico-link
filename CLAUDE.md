@@ -28,8 +28,8 @@ Full plan, milestones and live risks: `.planning/roadmap.md`.
 - A stock **Raspberry Pi Pico 2 W** is the known-good reference board.
 - **Custom board** ([pico-link-hw](https://github.com/coroiu/pico-link-hw)):
   build with `-DPICO_BOARD=pico_link_hw` (the default stays the Pimoroni
-  board). RP2350B, ESP32 Bluetooth coprocessor (no CYW43, so Bluetooth is
-  compiled out there for now), 320x240 landscape ST7789V (240-row panel rotated; see pico-link-hw display ADR), rotary encoder + A/B/X/Y.
+  board). RP2350B, ESP32 Bluetooth coprocessor (no CYW43; BLE phone control
+  is unavailable there until bead l838.6), 320x240 landscape ST7789V (240-row panel rotated; see pico-link-hw display ADR), rotary encoder + A/B/X/Y.
   Per-board pin map: `firmware/src/board.h`. Its BOOTSEL/RESET buttons face
   into the PCB: hold the encoder knob at power-up to enter the bootloader
   (`firmware/src/board_early_init.c`), besides X+Y and `picotool reboot -f -u`.
@@ -619,81 +619,45 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 ## Current State
 
-**2026-12-13.** `main` is at tag `v0.15.0` (opt-in Cover transition; helper
-`helper-v0.2.2` unchanged). Design docs of record are indexed in
-`.planning/design/INDEX.md`; history is in `.planning/progress.md`.
+**2026-12-17.** Release `v0.19.0` (helper `helper-v0.2.2` unchanged). Design docs
+of record are indexed in `.planning/design/INDEX.md`; history is in
+`.planning/progress.md`.
 
-**Display/render work in v0.12-v0.13 (device-measured on the custom board with a panel;
-the Pimoroni 565 board has not been re-flashed since the `compose_keys565` staging changes):**
-- Compose B2' (bare-run kernel): compose 34 -> 24-25 ms on list scenes (wire floor).
-- Render N2 (run-based Lift/Surface fill on the 666 Keys path): render -4.7..-5.5 ms on
-  menu/Settings/Headphones, focus move 10.9 -> 6.55 ms. Home -1.5 ms.
-- Wake from a dimmed panel no longer forces a full repaint (N3).
-- Volume toast T1-T5, T7 (24-row strip, slide, album views, knob in place, amber mute).
-- Field web rollout R0-R7 and web Home aligned with the board Home.
-- `PL_SPI_MODE3` is now default ON (CMake option; panel-proven on Pimoroni+Waveshare
-  2026-12-10, blit 13.54 -> 12.39 ms; bead dv01 closed).
-- Art-swap speed-ups: Home render+compose ~176 -> ~96 ms; Cover compose 52 -> 42.5 ms
-  after the lift-scan fuse. Open: `nrhx` (buffering for Home art swaps).
-- `PL_BUFFERED_FRAME`: default-ON compiled capability with a runtime toggle, Settings >
-  Debug > Buffered frame (default Off, not persisted; design
-  `.planning/design/2026-12-10-buffered-frame.md`). Cover wipe 52.6 -> 24.9 ms when on;
-  core busy 118 -> 151 ms; LDAC under it untested (needs the antenna board).
-- Memory: SRAM effectively full (~520 KB; `s_ui_heap` 235 KB). PSRAM 8 MB is uncached at
-  ~25 MB/s; cached-alias/DMA art staging refuted (bead `yqlk`).
-- Aurora screensaver epic `sube` (design `.planning/design/2026-12-10-aurora-screensaver.md`):
-  Settings > Screensaver page (Type Black/Dim/Aurora, Starts after 30 s..30 min,
-  Brightness Auto/10-100 with Aurora Auto 30%, Show aurora Always/Disconnected/Connected),
-  persisted as `PL:S:0` + `PL:S:9`, backup key 6. B-spline field (16 px x 8 px nodes);
-  aurora step blit 4.80 ms p50 on device; default type Black. Open: `sube.10` (LDAC under
-  aurora needs the antenna board; banding by eye on the panel), `6oqa` (spline test gap).
-- Behind default-OFF knobs (OFF builds identical to main): `PL_CORE1_COMPOSE`
-  (naq0), `PL_CHASE` (0t5h). Chase enable blockers: bead 653u, real LDAC on the antenna
-  board, u7eg. Unmerged branches kept: `bd-pico-link-y8tf` (F4a, missed 33 ms),
-  `bd-pico-link-92pw` (B1 lift kernel, stopped by rule), `bd-pico-link-iu5o` (sysclk
-  overclock knob: compose/render scale linearly but SPI divider halves the wire; bead 2k07),
-  `bd-pico-link-rkjz` (census instrument, stacked on F4a).
-- Debug-remote additions: `VOLEV`, `RBLOG`, `C1STALL` commands; B0 `rb:` per-frame instrument
-  (tools/compose-bench/device).
+**Shipped in v0.19.0**
+- **BLE phone control** (`PL_BLE_CONTROL`, default ON on CYW43 boards: Pimoroni
+  Pico Plus 2 W and Pico 2 W). Web Bluetooth on Android Chrome; bonded phones, a
+  60 s allow window opened from the dongle. Not on the custom board: its ESP32
+  controller is BR/EDR only. The dual-mode controller is bead `l838.6` (steps
+  S1-S3); the final gate needs the antenna board.
+- **Hi-res USB mode** (`PL_HIRES_USB`, default ON on all boards): UAC2 96 kHz, LDAC
+  at 96 kHz on headphones that advertise it, 48 kHz via the decimator otherwise.
+  Switches through the USB class trial machine; crash-revert returns to Standard.
+  Tested on macOS only.
+- **Hide USB audio** (`PL:S:13`, default off): drops the USB sound card 30 s after
+  the last headphones leave and restores it on connect. Tested on macOS only.
+- USB audio modes Standard / Compatible (UAC1) / Hi-res; GET_INFO is v10.
+- Web: connecting indicator, wizard exit at any step, reconnect after a brief USB
+  drop (only with Hide USB audio on).
+- Tools gap: `cdc_sender.py` / `cdc_reader.py` have no `--serial` selector, so with
+  two boards attached they use the first (bead `nnux`).
 
 **Two boards, one firmware tree** (`-DPICO_BOARD=...`, pin map in `firmware/src/board.h`):
-- **Pimoroni Pico Plus 2 W** — reference board, CYW43 radio.
-- **`pico_link_hw` (custom)** — RP2350B + ESP32 Bluetooth coprocessor, HCI over
-  UART1 at 3 Mbaud, 320x240 ST7789V, rotary encoder + A/B/X/Y.
-  - Hardware-verified: boot, USB audio, 8 MB PSRAM, encoder, A/B/X/Y,
-    Bluetooth pair + persist + auto-reconnect, LDAC 990 at 3 Mbaud, ESP32
-    controller write from the web companion.
-  - Display hardware-verified: the custom board now has a 320x240 ST7789V panel (666
-    art path), checked incl. by webcam. Field redesign proof (`isko.21`) is partial/pending.
-  - 75 MHz flash (`PL_FLASH_FAST_XIP`) is now default ON for all boards; the
-    custom board has a boot2 knob safe mode (hold the knob at power-up).
-  - ESP32 runs the `pl-ctrl 1.1.0 b3000000 sco1` controller image (3 Mbaud,
-    BR/EDR only). A dead controller shows "Bluetooth chip not responding" on
-    the device.
+- **Pimoroni Pico Plus 2 W**: reference board, CYW43 radio.
+- **`pico_link_hw` (custom)**: RP2350B + ESP32 Bluetooth coprocessor (HCI over
+  UART1 at 3 Mbaud, `pl-ctrl 1.1.0` image), 320x240 ST7789V, encoder + A/B/X/Y.
+  Hardware-verified: USB audio, PSRAM, Bluetooth pair/reconnect, LDAC 990, ESP32
+  update from the web. A dead controller shows "Bluetooth chip not responding".
+  Untested: the radio on its antenna after an update, cable-pull recovery mid-write.
 
-**Shipped recently**
-- `v0.10.0`: ESP32 controller update from the web companion (updater mode,
-  guarded ROM proxy, identify + write + recovery flows). `approved.sha256`
-  holds the approved image hashes; write proven on the custom board over the
-  cable. **Untested:** the radio on its antenna after an update, and
-  cable-pull recovery mid-write. Update-everything proven on the live site.
-- Field UI redesign (design language A) merged; Home fallback, why-page fault
-  icons, wizard fixes.
-- aptX / aptX HD with an on-device codec picker and per-device noted codecs.
-  AAC-LC is benched (diag only, default off), not shipping.
-- BT media-path wedge recovery (reboots out of a stuck send path); the root cause
-  is still unproven (`pvsy`).
-- Spotify now-playing helper `helper-v0.2.1` (Homebrew tap
-  `coroiu/homebrew-pico-link`; Developer ID signing deferred, `ew0g`).
-- Backup/restore epic `vu67` S1-S7, hardware-proven on the custom board only.
+**Display and render (still true)**
+- Compose and render paths are run-based (bare-run kernel, Lift/Surface fill);
+  `PL_SPI_MODE3` and 75 MHz flash (`PL_FLASH_FAST_XIP`) default ON.
+- SRAM is effectively full (`s_ui_heap` 235 KB); PSRAM 8 MB is uncached at ~25 MB/s.
+- Aurora screensaver (default type Black), volume toast, Cover transition.
+- Default-OFF knobs: `PL_CORE1_COMPOSE`, `PL_CHASE`, `PL_BUFFERED_FRAME` runtime
+  toggle (Settings > Debug). LDAC under them needs the antenna board.
 
 **Open**
-- `isko.21` Field hardware proof (partial; panel now fitted); `vu67.9` Pimoroni -> custom
-  migration acceptance (both boards + Andreas).
-- `hzhp` single guided Update wizard; `zj1c` whole-package follow-ups
-  (`zj1c.23` ESP-5b GET_INFO ESP fields); `e4dy` persist collision guard for
-  the ESP record sector 0xFFC000.
-- `2tc2.9` aptX UI/web proof; keyless Connect pairing proof (needs headphones
-  in pairing mode).
-- `2rte` resync_drops 0.7% at LDAC 990; `0tek` GET_LIBRARY slow after boot;
-  `3col` remote forget op.
+- `l838.6` ESP32 dual-mode controller; `isko.21` Field hardware proof;
+  `vu67.9` Pimoroni -> custom migration; `hzhp` single update wizard.
+- `2rte` resync_drops 0.7% at LDAC 990; `pvsy` BT wedge root cause; `nnux` tools `--serial`.
