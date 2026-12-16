@@ -58,6 +58,11 @@ extern pl_codec_t pl_codec_ldac;
 // handle, so it is the "safe no-op on the live stream" sec 11.2 requires.
 void pl_codec_ldac_set_quality(uint8_t ldac_quality_1based);
 
+// Bead pico-link-f1rf.5: patch local capability byte 6 (96 kHz bit only when the
+// PCM ring is 96 kHz). Call once, after the ring rate is set, before the stream
+// endpoints are registered.
+void pl_codec_ldac_advertise_rate(void);
+
 // True once init() has configured the CURRENT stream for Adaptive mode
 // (persisted quality == 4). Gates a2dp.c's ABR controller evaluation
 // (design sec 2.4) -- a2dp.c never inspects codec-private state (EQMID,

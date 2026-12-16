@@ -35,7 +35,8 @@ _Static_assert(LDACBT_SAMPLING_FREQ_048000 == 0x10 && LDACBT_SAMPLING_FREQ_09600
 // by a 1-byte sampling-frequency bitmap and a 1-byte channel-mode bitmap
 // (bit layouts documented in ldacBT.h's LDACBT_SAMPLING_FREQ_*/
 // LDACBT_CHANNEL_MODE_* macros -- these ARE the AVDTP wire bits, not a
-// libldac-internal invention). Only 48kHz/stereo is ever advertised:
+// libldac-internal invention). 48kHz/stereo is advertised (plus 96 kHz in Hi-res, byte 6 patched by
+// pl_codec_ldac_advertise_rate; f1rf.5), stereo only. Historical note:
 // usb_audio.c's UAC2 offers 48kHz only (M3 scope, no resample step exists
 // on either side of this pipeline -- same reasoning as codec_sbc.c's
 // avdtp_set_preferred_sampling_frequency(ep, 48000) call in a2dp.c, and
@@ -67,15 +68,33 @@ static const uint8_t s_ldac_negotiated_info[8] = {
     LDACBT_SAMPLING_FREQ_048000,
     LDACBT_CHANNEL_MODE_STEREO,
 };
+// Bead pico-link-f1rf.5: the 96 kHz twin, offered only when the PCM ring runs
+// at 96 kHz (Hi-res USB) AND the sink's capability byte 6 has 0x04.
+static const uint8_t s_ldac_negotiated_info_96k[8] = {
+    0x2D, 0x01, 0x00, 0x00,
+    0xAA, 0x00,
+    LDACBT_SAMPLING_FREQ_096000,
+    LDACBT_CHANNEL_MODE_STEREO,
+};
+
+// Advertise 96 kHz in our local capabilities only in Hi-res. Called once,
+// before the stream endpoints are registered (a2dp.c); the ring rate is fixed
+// at boot, so 48 kHz builds keep advertising exactly the old bytes.
+void pl_codec_ldac_advertise_rate(void) {
+    s_ldac_capabilities[6] = pl_ldac_local_caps_byte6(pl_pcm_rate_hz());
+}
 
 static uint8_t pl_codec_ldac_select_config(const uint8_t *remote_info, uint8_t remote_len, const uint8_t **out_cfg) {
     if (remote_len < sizeof(s_ldac_negotiated_info) || memcmp(remote_info, s_ldac_negotiated_info, 6) != 0) {
         return 0;
     }
-    if ((remote_info[6] & LDACBT_SAMPLING_FREQ_048000) == 0 || (remote_info[7] & LDACBT_CHANNEL_MODE_STEREO) == 0) {
+    // Bead pico-link-f1rf.5: 96 kHz when the ring is 96 kHz and the sink has
+    // it, else 48 kHz (decimated from a 96 kHz ring). 48 kHz ring: unchanged.
+    const uint8_t fs_byte = pl_ldac_select_fs_byte(pl_pcm_rate_hz(), remote_info[6]);
+    if (fs_byte == 0 || (remote_info[7] & LDACBT_CHANNEL_MODE_STEREO) == 0) {
         return 0;
     }
-    *out_cfg = s_ldac_negotiated_info;
+    *out_cfg = fs_byte == LDACBT_SAMPLING_FREQ_096000 ? s_ldac_negotiated_info_96k : s_ldac_negotiated_info;
     return sizeof(s_ldac_negotiated_info);
 }
 
@@ -488,7 +507,7 @@ static bool pl_codec_ldac_init(
     // "byte 6 == 48 kHz" test; a sink-initiated 96 kHz config on a 48 kHz
     // stream stays rejected.
     const uint32_t fs_hz = pl_ldac_fs_from_cfg_byte(configuration_len >= 7 ? configuration[6] : 0);
-    if (configuration_len < sizeof(s_ldac_negotiated_info) || fs_hz == 0 || fs_hz != pl_pcm_rate_hz() ||
+    if (configuration_len < sizeof(s_ldac_negotiated_info) || !pl_ldac_fs_usable(pl_pcm_rate_hz(), fs_hz) ||
         configuration[7] != LDACBT_CHANNEL_MODE_STEREO) {
         return false;
     }

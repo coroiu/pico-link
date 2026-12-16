@@ -60,4 +60,30 @@ static inline uint32_t pl_ldac_encode_calls_per_packet(uint32_t kbps, uint32_t f
     return frames * pl_ldac_calls_per_frame(fs_hz);
 }
 
+
+// Which sampling-frequency byte to configure an LDAC sink with (0 = refuse).
+// `remote_byte6` is the sink's capability bitmap, `ring_hz` the PCM ring rate.
+//  - 96 kHz ring and the sink offers 0x04: 96 kHz LDAC (codec rate = ring rate).
+//  - otherwise the sink must offer 0x10: 48 kHz LDAC (through the decimator
+//    when the ring is 96 kHz).
+// A 48 kHz ring never selects 96 kHz, so 48 kHz builds are byte-identical to
+// the pre-f1rf.5 "remote_byte6 & 0x10" test.
+static inline uint8_t pl_ldac_select_fs_byte(uint32_t ring_hz, uint8_t remote_byte6) {
+    if (ring_hz == PL_LDAC_FS_96K_HZ && (remote_byte6 & 0x04u) != 0u) {
+        return 0x04u;
+    }
+    return (remote_byte6 & 0x10u) != 0u ? 0x10u : 0u;
+}
+
+// Local capability byte 6 to advertise: 96 kHz only when the ring is 96 kHz.
+static inline uint8_t pl_ldac_local_caps_byte6(uint32_t ring_hz) {
+    return ring_hz == PL_LDAC_FS_96K_HZ ? (uint8_t)(0x10u | 0x04u) : 0x10u;
+}
+
+// A configured LDAC rate is usable when the ring can feed it: same rate, or
+// 48 kHz codec from a 96 kHz ring (decimator).
+static inline int pl_ldac_fs_usable(uint32_t ring_hz, uint32_t fs_hz) {
+    return fs_hz != 0u && (fs_hz == ring_hz || (ring_hz == PL_LDAC_FS_96K_HZ && fs_hz == PL_LDAC_FS_48K_HZ));
+}
+
 #endif

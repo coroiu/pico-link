@@ -115,10 +115,14 @@
 #include "core1_tick_logic.h"
 #include "drain_servo.h" // pl_drain_servo_* -- bead pico-link-ycm2.7.1, the PI rate-matcher moved here from usb_audio.c
 #include "host_clock_ref.h" // pl_host_clock_ref_ppm -- bead pico-link-ycm2.7.1.1, the independent cross-check
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+#include "decim96.h"
+#endif
 #include "dsp.h"
 #include "hardware/sync.h" // __dmb() -- tx ring cross-core barriers, see s_ctx.tx doc comment
 #include "media_keys.h"
 #include "pcm_ring.h"
+#include "rate_path_logic.h"
 #include "voice.h"
 #include "persist.h"
 #include "pl_prio.h"
@@ -1033,7 +1037,23 @@ static uint8_t s_sdp_device_id_buf[100];
 // convention for IRQ-context buffers. 256 stereo int16 frames is
 // generously above SBC's 128 (8 subbands x 16 blocks); a future codec
 // needing more would need this to grow, guarded below.
+static uint32_t pl_a2dp_codec_rate_or_default(void); // defined with the credit clock below
+// Bead pico-link-f1rf.5: the decimator works in place and needs its 62-frame
+// history in front of the 2 x 128 input frames (decim96.h). Built only with
+// PL_HIRES_USB: a 48 kHz-only build has no 96 kHz ring, so none of this exists.
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+static int16_t s_pcm_scratch[PL_DECIM96_WORK_FRAMES * 2];
+// 96 -> 48 kHz decimator state (96 kHz ring, sink not at 96 kHz). Core1 under
+// PL_ENCODER_ON_CORE1, same owner as the fill loop. 248 bytes.
+static pl_decim96_t s_decim96;
+// Windowed decimator cost (written by the fill context, read-and-reset by the
+// report; same tolerated-race discipline as the enc_* window counters).
+static volatile uint32_t s_decim_sum_us;
+static volatile uint32_t s_decim_count;
+static volatile uint32_t s_decim_win_max_us;
+#else
 static int16_t s_pcm_scratch[256 * 2];
+#endif
 
 // Bead pico-link-du0 (design section 21 E17/C8): the OUT-meter accumulator.
 // Updated cheaply (integer only, no sqrt/float) inside pl_a2dp_fill's
@@ -1770,9 +1790,21 @@ static void pl_a2dp_fill(void) {
 
     uint16_t frame_bytes = s_ctx.frame.encoded_frame_bytes;
     uint16_t pcm_frame_count = s_ctx.frame.pcm_frames_per_encoded_frame;
-    uint32_t pcm_bytes_needed = (uint32_t)pcm_frame_count * PL_PCM_FRAME_BYTES;
+    // Bead pico-link-f1rf.5: a 96 kHz ring feeding a 48 kHz codec reads two
+    // ring frames per codec frame and decimates; every other supported pair
+    // is 1:1. pcm_bytes_needed is RING bytes (the ring-empty test and the
+    // read); pcm_frame_count stays CODEC frames (credit, DSP, meter, encode).
+    const pl_rate_path_t rate_path = pl_rate_path(pl_pcm_rate_hz(), pl_a2dp_codec_rate_or_default());
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+    const bool decimate = rate_path == PL_RATE_PATH_DECIM_96_48;
+#else
+    const bool decimate = false;
+#endif
+    uint32_t pcm_bytes_needed = pl_rate_path_ring_frames(rate_path, pcm_frame_count) * PL_PCM_FRAME_BYTES;
+    const uint32_t scratch_bytes_needed = pcm_bytes_needed + (decimate ? 62u * PL_PCM_FRAME_BYTES : 0u);
 
-    if (pcm_bytes_needed == 0 || pcm_bytes_needed > sizeof(s_pcm_scratch)) {
+    if (pcm_bytes_needed == 0 || scratch_bytes_needed > sizeof(s_pcm_scratch) ||
+        (decimate && pcm_frame_count > 128u)) {
         // Would overflow s_pcm_scratch -- codec_table.h's frame_info
         // contract was violated (S1's only row, SBC at 128 PCM
         // frames/encoded frame, never hits this). Defensive only.
@@ -1932,7 +1964,15 @@ static void pl_a2dp_fill(void) {
             break;
         }
 
+        // Decimating: the ring frames land after the history slot; the
+        // decimator turns them into pcm_frame_count frames at s_pcm_scratch[0].
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+        uint32_t got = pl_pcm_read(
+            decimate ? (uint8_t *)&s_pcm_scratch[PL_DECIM96_HIST_FRAMES * 2u] : (uint8_t *)s_pcm_scratch, pcm_bytes_needed
+        );
+#else
         uint32_t got = pl_pcm_read((uint8_t *)s_pcm_scratch, pcm_bytes_needed);
+#endif
         if (got != pcm_bytes_needed) {
             // Bead pico-link-okx D10: was an uncounted break. Ring gave
             // less than its own fill_bytes() promised -- shouldn't happen,
@@ -1949,9 +1989,22 @@ static void pl_a2dp_fill(void) {
         // out, and is a structural no-op (bit-exact bypass) when no
         // program is active.
         uint64_t t0 = time_us_64();
+        uint64_t t_dec = t0;
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+        if (decimate) {
+            pl_dsp_rt_decim96_process(&s_decim96, s_pcm_scratch, pcm_frame_count);
+            t_dec = time_us_64();
+            uint32_t dt_dec = (uint32_t)(t_dec - t0);
+            s_decim_sum_us += dt_dec;
+            s_decim_count++;
+            if (dt_dec > s_decim_win_max_us) {
+                s_decim_win_max_us = dt_dec;
+            }
+        }
+#endif
         pl_dsp_rt_process(s_pcm_scratch, pcm_frame_count);
         uint64_t t_dsp = time_us_64();
-        pl_dsp_rt_record_time((uint32_t)(t_dsp - t0));
+        pl_dsp_rt_record_time((uint32_t)(t_dsp - t_dec));
 
         // Bead pico-link-du0: fold this unit's PCM into the OUT-meter
         // accumulator right where it's already sitting for encoding.
@@ -2680,6 +2733,11 @@ static volatile uint32_t s_enc_quiesce_timeouts;
 // more worst-case encode can still complete after the cap fires -- see
 // PL_A2DP_CORE1_FILL_BUDGET_US's own doc comment above.
 #define PL_A2DP_WORST_CASE_ENCODE_US_MAX 2000u
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+#define PL_A2DP_DECIM_WORST_CASE_US PL_DECIM96_WORST_CASE_US
+#else
+#define PL_A2DP_DECIM_WORST_CASE_US 0u
+#endif
 // Bead pico-link-ryw.1, design sec 1.3: "The DSP MUST be added to
 // dwell_us. Otherwise a call's real duration exceeds what the quiesce
 // _Static_assert claims." dsp.h's PL_DSP_WORST_CASE_US (300) is that
@@ -2688,9 +2746,10 @@ static volatile uint32_t s_enc_quiesce_timeouts;
 // in-flight unit's DSP call can still be running when the 2ms cap trips
 // between units).
 _Static_assert(
-    PL_A2DP_CORE1_FILL_BUDGET_US + PL_A2DP_WORST_CASE_ENCODE_US_MAX + PL_DSP_WORST_CASE_US < PL_A2DP_QUIESCE_TIMEOUT_US,
+    PL_A2DP_CORE1_FILL_BUDGET_US + PL_A2DP_WORST_CASE_ENCODE_US_MAX + PL_DSP_WORST_CASE_US + PL_A2DP_DECIM_WORST_CASE_US <
+        PL_A2DP_QUIESCE_TIMEOUT_US,
     "PL_A2DP_CORE1_FILL_BUDGET_US plus one more worst-case encode call plus one more worst-case "
-    "DSP block must stay under PL_A2DP_QUIESCE_TIMEOUT_US, or core0's quiesce handshake can time "
+    "DSP block plus one more worst-case decimator block must stay under PL_A2DP_QUIESCE_TIMEOUT_US, or core0's quiesce handshake can time "
     "out against a fill() call that is still legitimately finishing, not a wedged core1"
 );
 
@@ -2850,6 +2909,12 @@ static void pl_a2dp_core1_entry(void) {
             // entering-RUNNING edge" -- covers both a fresh stream start
             // and a resume, same edge as the clock reset just below.
             pl_dsp_rt_reset_state();
+            // Bead pico-link-f1rf.5: and the decimator's history (a stale tail
+            // from before a pause/renegotiation/headphone switch must not
+            // leak into the new stream).
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+            pl_dsp_rt_decim96_reset(&s_decim96);
+#endif
         }
         uint32_t elapsed_us = pl_core1_tick_elapsed_us(&s_enc_last_tick_us, now, entering_running);
         if (elapsed_us != 0) {
@@ -3414,16 +3479,20 @@ static void pl_a2dp_finish_codec_negotiation(uint8_t local_seid, const uint8_t *
     }
     s_ctx.codec = row;
     s_ctx.local_seid = local_seid;
-    if (s_ctx.format.sample_rate_hz != pl_pcm_rate_hz()) {
-        // Bead pico-link-f1rf.3: the fill loop reads ring frames 1:1 with
-        // codec frames until the 96 -> 48 decimator (f1rf.5) exists, so a
-        // codec rate that differs from the ring rate would play at the wrong
-        // speed. Nothing can set a non-48 kHz ring rate yet; this is the
-        // tripwire for the step that does. LOUD, never silent.
-        pl_log(
-            "a2dp: WARNING codec rate %lu != ring rate %lu, no decimator -- audio would be wrong\r\n",
-            (unsigned long)s_ctx.format.sample_rate_hz, (unsigned long)pl_pcm_rate_hz()
-        );
+    {
+        // Bead pico-link-f1rf.5: the fill loop converts ring -> codec rate per
+        // pl_rate_path (decim96 for 96 -> 48 kHz). Only a pair with no converter
+        // is a problem; that stays LOUD, never silent.
+        const pl_rate_path_t path = pl_rate_path(pl_pcm_rate_hz(), s_ctx.format.sample_rate_hz);
+        if (path == PL_RATE_PATH_DECIM_96_48) {
+            pl_log("a2dp: ring %lu Hz -> codec %lu Hz via 96->48 decimator\r\n", (unsigned long)pl_pcm_rate_hz(),
+                   (unsigned long)s_ctx.format.sample_rate_hz);
+        } else if (path == PL_RATE_PATH_UNSUPPORTED) {
+            pl_log(
+                "a2dp: WARNING codec rate %lu != ring rate %lu, no converter -- audio would be wrong\r\n",
+                (unsigned long)s_ctx.format.sample_rate_hz, (unsigned long)pl_pcm_rate_hz()
+            );
+        }
     }
     pl_log(
         "a2dp: codec=%s sample_rate=%lu pcm_frames_per_frame=%u frame_bytes=%u nominal_bitrate=%lu\r\n",
@@ -4887,6 +4956,7 @@ void pl_a2dp_init(struct PlUi *ui) {
         }
     }
 
+    pl_codec_ldac_advertise_rate();
     for (size_t i = 0; i < PL_CODEC_COUNT; i++) {
         pl_codec_t *row = PL_CODECS[i];
         avdtp_stream_endpoint_t *ep = a2dp_source_create_stream_endpoint(
@@ -5411,6 +5481,21 @@ void pl_a2dp_report(uint32_t report_dt_us, uint32_t fault_fill_min_bytes) {
             (unsigned long)dsp_win_max_us, (unsigned long)dsp_clip
         );
     }
+#if defined(PL_HIRES_USB) && PL_HIRES_USB
+    // Bead pico-link-f1rf.5: decimator cost window, only while decimating.
+    if (s_decim_count != 0) {
+        uint32_t n = s_decim_count;
+        uint32_t mean = s_decim_sum_us / n;
+        uint32_t mx = s_decim_win_max_us;
+        s_decim_sum_us = 0;
+        s_decim_count = 0;
+        s_decim_win_max_us = 0;
+        pl_log(
+            "a2dp: decim96_mean_us=%lu decim96_win_max_us=%lu calls=%lu\r\n", (unsigned long)mean, (unsigned long)mx,
+            (unsigned long)n
+        );
+    }
+#endif
     // Cumulative, never reset -- compute deltas between two consecutive
     // report lines (report_dt_us apart) to get real tick rate (tick_count
     // delta) and enc_frames RATE (enc_frames_total delta, the pbv

@@ -1176,6 +1176,10 @@ message(STATUS "pico-link: USB audio class default for a virgin store: ${PL_USB_
 option(PL_HIRES_USB "Offer the Hi-res (96 kHz UAC2) USB class, usb_class value 3" OFF)
 if(PL_HIRES_USB)
     target_compile_definitions(pico_link PRIVATE PL_HIRES_USB=1)
+    # Bead pico-link-f1rf.5: the 96 -> 48 kHz half-band decimator (pl_dsp_rt_decim96_*,
+    # covered by check_dsp_not_in_flash by its name prefix). Only a 96 kHz ring needs
+    # it, so OFF builds keep today's RAM and code exactly.
+    target_sources(pico_link PRIVATE src/decim96.c)
 endif()
 message(STATUS "pico-link: PL_HIRES_USB=${PL_HIRES_USB}")
 if(PL_BOARD_HAS_CYW43 AND NOT PL_CYW43_VOICE)
