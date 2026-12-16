@@ -336,7 +336,7 @@ export function SoundProfiles({ library }: { library: LibraryController }) {
     clearMessages();
     const toSave: Preset = { ...draft, name: draft.name.trim(), eqLocked: true };
     const existing = isNew ? undefined : { id: selectedId!, baseSeq: effects.find((e) => e.id === selectedId)?.persistedSeq ?? 0 };
-    const outcome = await library.saveEffect(toSave, existing);
+    const outcome = await library.saveEffect(toSave, existing, { deferConfirm: true });
     setSaving(false);
     if (outcome.kind !== "queued") {
       reportOutcomeError(outcome);
@@ -344,7 +344,11 @@ export function SoundProfiles({ library }: { library: LibraryController }) {
     }
     // Save does not end the preview: the editor stays open, and the preview
     // effect resends with the saved id instead of the draft's 0.
-    showSaved(outcome.effectId, toSave, outcome.confirmed);
+    // The op ack is the answer; the persisted check finishes behind it.
+    showSaved(outcome.effectId, toSave, true);
+    void outcome.confirmation?.then((ok) => {
+      if (!ok) setSaveMsg("Not confirmed yet: it may still be saving.");
+    });
     return true;
   }
 
@@ -432,11 +436,14 @@ export function SoundProfiles({ library }: { library: LibraryController }) {
     const kept = replaced ? { crossfeed: replaced.crossfeed, micBoost: replaced.micBoost } : {};
     const preset: Preset = { ...decoded, ...kept, name: overrideName ?? decoded.name, eqLocked: true };
     const existing = replaceId !== null ? { id: replaceId, baseSeq: effects.find((e) => e.id === replaceId)?.persistedSeq ?? 0 } : undefined;
-    const outcome = await library.saveEffect(preset, existing);
+    const outcome = await library.saveEffect(preset, existing, { deferConfirm: true });
     if (outcome.kind === "queued") {
       setBypass(false);
       setSelectedBand(0);
-      showSaved(outcome.effectId, preset, outcome.confirmed);
+      showSaved(outcome.effectId, preset, true);
+      void outcome.confirmation?.then((ok) => {
+        if (!ok) setSaveMsg("Not confirmed yet: it may still be saving.");
+      });
     } else {
       reportOutcomeError(outcome);
     }

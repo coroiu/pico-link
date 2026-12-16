@@ -108,6 +108,19 @@ describe("LibraryController.saveEffect", () => {
     await session.stop();
   });
 
+  it("deferConfirm returns on the op ack and settles the check afterwards", async () => {
+    const { session } = await startedSession();
+    const controller = new LibraryController(session);
+    const outcome = await controller.saveEffect(WARM, undefined, { deferConfirm: true });
+    expect(outcome.kind).toBe("queued");
+    if (outcome.kind === "queued") {
+      expect(outcome.confirmed).toBe(false);
+      expect(outcome.confirmation).toBeDefined();
+      expect(await outcome.confirmation).toBe(true);
+    }
+    await session.stop();
+  });
+
   it("surfaces a stale-base CONFLICT with the current persisted_seq", async () => {
     const { session } = await startedSession();
     const controller = new LibraryController(session);
