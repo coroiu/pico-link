@@ -20,7 +20,12 @@ typedef struct {
 } btstack_tlv_t;
 typedef struct { int unused; } btstack_tlv_flash_bank_t;
 typedef struct { int unused; } btstack_link_key_db_t;
-typedef struct { int unused; } hal_flash_bank_t;
+// Only the two members persist.c's bank probe uses (pico-link-l838.14);
+// the real type has get_size/get_alignment/write as well.
+typedef struct {
+    void (*read)(void *context, int bank, uint32_t offset, uint8_t *buffer, uint32_t size);
+    void (*erase)(void *context, int bank);
+} hal_flash_bank_t;
 
 const btstack_tlv_t *btstack_tlv_flash_bank_init_instance(btstack_tlv_flash_bank_t *context, const hal_flash_bank_t *bank, void *bank_context);
 const hal_flash_bank_t *pico_flash_bank_instance(void);
