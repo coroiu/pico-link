@@ -760,6 +760,32 @@ impl App {
         core::mem::take(&mut model.audio_warnings_save_pending).then_some(model.audio_warnings)
     }
 
+    /// Seeds "Hide USB audio" from the boot load; never marks a save.
+    pub fn set_usb_hide(&mut self, on: bool) {
+        self.model.borrow_mut().usb_hide = on;
+        self.mark_model_changed();
+    }
+
+    /// A change from outside the Settings row (HOST_OP 30, restore): set it and
+    /// queue the apply-and-persist command. An unchanged value queues nothing.
+    pub(crate) fn request_usb_hide(&mut self, on: bool) {
+        {
+            let mut model = self.model.borrow_mut();
+            if model.usb_hide == on {
+                return;
+            }
+            model.usb_hide = on;
+            model.usb_hide_save_pending = true;
+        }
+        self.mark_model_changed();
+    }
+
+    /// Drains the "Hide USB audio" latch -- `Some` at most once per change.
+    pub fn take_usb_hide_to_save(&mut self) -> Option<bool> {
+        let mut model = self.model.borrow_mut();
+        core::mem::take(&mut model.usb_hide_save_pending).then_some(model.usb_hide)
+    }
+
     /// Drains the brightness "persist" latch -- `Some` at most once per change.
     pub fn take_screen_brightness_to_save(&mut self) -> Option<ScreenBrightness> {
         let mut state = self.display_settings.borrow_mut();
@@ -1059,6 +1085,7 @@ impl App {
             np: self.display_settings.borrow().np,
             brightness: self.screen_brightness(),
             audio_warnings: self.model.borrow().audio_warnings,
+            usb_hide: self.model.borrow().usb_hide,
             button_map: self.button_map(),
             usb_class: self.usb_class_committed,
             presets: &presets,

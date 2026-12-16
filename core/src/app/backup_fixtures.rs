@@ -131,6 +131,7 @@ fn source<'a>(presets: &'a PresetStore, paired: &'a [PairedDevice]) -> BackupSou
         np: NowPlayingSettings { home_block: false, idle_view: IdleViewDelay::Min1, style: ViewStyle::Split, bright: ViewBright::P70, album_art: false, level_meter: false, status_bar: false },
         brightness: ScreenBrightness::P50,
         audio_warnings: false,
+        usb_hide: false,
         button_map: super::hw_button::ButtonMap::default(),
         usb_class: 0,
         presets,
@@ -251,9 +252,10 @@ fn emit_backup_full_8_and_8() {
         .map(|i| PairedDevice { addr: addr(i as u8), name: std::format!("Buds {i}"), mru_seq: 100 - i as u32, codec_id: 0, codecs: 0, ldac_quality: 1 + (i as u8 % 4), preset_id: 1 + i as u16, bonded: true })
         .collect();
     let bytes = encode_backup(&source(&presets, &paired));
-    // Eleven short of the cap: "Audio warnings" is Off (key 7 absent), the
-    // button map is the default (key 8) and the class is unknown (key 9).
-    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 11);
+    // Fourteen short of the cap: "Audio warnings" is Off (key 7 absent), the
+    // button map is the default (key 8), the class is unknown (key 9) and
+    // "Hide USB audio" is Off (key 10).
+    assert_eq!(bytes.len(), BACKUP_MAX_LEN - 14);
     emit("backup-full-8-and-8", &bytes);
 }
 
@@ -333,8 +335,8 @@ fn layout_constants_match_the_design() {
     // Design sec 4.1 originally said 46 (max 1080 B); corrected to 47 (max 1086 B, 1089 B with the brightness setting, 1090 B with the view brightness percent) because the fields it lists sum to 47
     // (6 addr + 1 name_len + 32 name + 4 mru + 1 ldac + 2 preset + 1 flags).
     assert_eq!(DEVICE_REC_LEN, 47);
-    assert_eq!(BACKUP_MAX_LEN, 1110);
-    assert_eq!(BACKUP_MAX_LEN, 24 + 42 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
+    assert_eq!(BACKUP_MAX_LEN, 1113);
+    assert_eq!(BACKUP_MAX_LEN, 24 + 45 + (4 + 2 + 8 * 82) + (4 + 2 + 8 * 47));
 }
 
 #[test]

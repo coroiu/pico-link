@@ -90,8 +90,8 @@ fn y_reads_info_on_a_row_with_text_and_is_inert_on_one_without() {
     with_usb_row(&mut app);
     open_settings(&mut app);
     app.render();
-    // Buffer, LDAC min, Brightness, Screensaver, Now playing, Show alerts, USB audio, Debug.
-    let expect = [true, true, false, true, true, true, true, false];
+    // Buffer, LDAC min, Brightness, Screensaver, Now playing, Show alerts, USB audio, Hide USB audio, Debug.
+    let expect = [true, true, false, true, true, true, true, true, false];
     for (i, has_text) in expect.into_iter().enumerate() {
         assert_eq!(y(&app) == live("info"), has_text, "Settings row {i}");
         if !has_text {
