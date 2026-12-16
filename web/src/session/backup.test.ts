@@ -61,22 +61,23 @@ describe("backupExport", () => {
     await session.stop();
   });
 
-  it("downloads an image at BACKUP_MAX_LEN (Audio warnings On, custom button map, USB class)", async () => {
+  it("downloads an image at BACKUP_MAX_LEN (Audio warnings On, custom button map, USB class, Hide USB audio)", async () => {
     // The full 8+8 fixture has Audio warnings Off and the default button map;
-    // append their entries (key 7, len 1; key 8, len 3; key 9, len 1) to the settings
+    // append their entries (key 7, len 1; key 8, len 3; key 9, len 1; key 10, len 1) to the settings
     // section, as core does when they are not the default.
     const settingsEnd = BACKUP_HEADER_LEN + 4 + (full[BACKUP_HEADER_LEN + 2]! | (full[BACKUP_HEADER_LEN + 3]! << 8));
-    const image = new Uint8Array(full.length + 11);
+    const image = new Uint8Array(full.length + 14);
     image.set(full.subarray(0, settingsEnd), 0);
-    image.set([7, 1, 1, 8, 3, 2, 0, 6, 9, 1, 2], settingsEnd);
-    image.set(full.subarray(settingsEnd), settingsEnd + 11);
+    image.set([7, 1, 1, 8, 3, 2, 0, 6, 9, 1, 2, 10, 1, 1], settingsEnd);
+    image.set(full.subarray(settingsEnd), settingsEnd + 14);
     const view = new DataView(image.buffer);
-    view.setUint16(BACKUP_HEADER_LEN + 2, settingsEnd + 11 - BACKUP_HEADER_LEN - 4, true);
+    view.setUint16(BACKUP_HEADER_LEN + 2, settingsEnd + 14 - BACKUP_HEADER_LEN - 4, true);
     view.setUint16(6, image.length, true);
     view.setUint32(8, 0, true);
     view.setUint32(8, crc32(image), true);
     expect(image.length).toBe(BACKUP_MAX_LEN);
     expect(decodeBackupImage(image).audioWarnings).toBe(1);
+    expect(decodeBackupImage(image).usbHide).toBe(1);
 
     const { session } = await start({ image });
     const res = await backupExport(session, FAST);
