@@ -44,6 +44,8 @@ interface HomeHeroProps {
   snapshotRef: React.RefObject<HomeSnapshot | null>;
   ballistics: OutLevelBallistics;
   clock: ClockOffsetEstimator;
+  /** False over Bluetooth: the poll is too slow to animate a meter, so none is drawn. Default true. */
+  showMeter?: boolean;
   controllerDown: boolean;
   /** Searching, pairing or connecting, as `GET_RADIO` reports it. */
   activity?: RadioActivity;
@@ -61,7 +63,7 @@ interface HomeHeroProps {
 }
 
 /** Who is connected, in which codec, how fast, and whether sound is flowing. */
-export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown, activity, onCancel, headless, searchPausesSound, saved, canManage, onEditSound }: HomeHeroProps) {
+export function HomeHero({ text, snapshotRef, ballistics, clock, showMeter = true, controllerDown, activity, onCancel, headless, searchPausesSound, saved, canManage, onEditSound }: HomeHeroProps) {
   if (controllerDown) {
     return (
       <Words eyebrow="Bluetooth is off" words="Chip not responding">
@@ -214,7 +216,7 @@ export function HomeHero({ text, snapshotRef, ballistics, clock, controllerDown,
           </span>
         </div>
       )}
-      <OutMeter snapshotRef={snapshotRef} ballistics={ballistics} clock={clock} resting={idle} />
+      {showMeter ? <OutMeter snapshotRef={snapshotRef} ballistics={ballistics} clock={clock} resting={idle} /> : null}
       <p className={`pl-home-foot ${silenced ? "field-c-warn" : ""}`} data-testid="home-hint">
         {foot}
       </p>

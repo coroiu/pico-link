@@ -48,6 +48,15 @@ describe("Home hero", () => {
     expect(t("home-hint")).toContain("choose Pico Link as this computer's sound output");
   });
 
+  it("the level meter is drawn by default and absent with showMeter false (Bluetooth)", () => {
+    const { unmount } = show(live());
+    expect(screen.getByTestId("out-meter")).toBeTruthy();
+    unmount();
+    show(live(), { showMeter: false });
+    expect(screen.queryByTestId("out-meter")).toBeNull();
+    expect(t("home-hero")).toBe("990");
+  });
+
   it("a codec without a live rate shows its nominal one while sound flows", () => {
     show(live({ codecWord: "aptX HD", kbps: 576, kbpsIsLive: false, kbpsAdaptive: false, fxPresetName: "Warm" }));
     expect(t("home-hero")).toBe("576");

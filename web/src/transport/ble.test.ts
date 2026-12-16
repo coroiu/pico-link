@@ -179,14 +179,14 @@ describe("BleTransport", () => {
     await expect(transport.open()).rejects.toBeInstanceOf(BleIncompatibleError);
   });
 
-  it("re-reads hello after encryption and paces from the connection interval (never below 200 ms)", async () => {
+  it("re-reads hello after encryption and paces from the connection interval (about once a second, never below 1 s)", async () => {
     const { gatt, transport } = setup({}, helloBytes({ maxFrag: 244, intervalUnits: 300 }));
     await transport.open();
     expect(gatt.helloReads).toBe(2);
-    expect(transport.minPollIntervalMs).toBe(375);
+    expect(transport.minPollIntervalMs).toBe(1500);
     const fast = setup({}, helloBytes({ maxFrag: 244, intervalUnits: 24 }));
     await fast.transport.open();
-    expect(fast.transport.minPollIntervalMs).toBe(200);
+    expect(fast.transport.minPollIntervalMs).toBe(1000);
   });
 
   it("refreshes hello while polling so a renegotiated interval reaches the pacing", async () => {
@@ -194,13 +194,13 @@ describe("BleTransport", () => {
     const gatt = new FakeGatt({ hello: helloBytes({ maxFrag: 244, intervalUnits: 36 }), reply: () => ({}) });
     const transport = new BleTransport({ device: gatt.device, sleep: noSleep, now: () => t });
     await transport.open();
-    expect(transport.minPollIntervalMs).toBe(200);
+    expect(transport.minPollIntervalMs).toBe(1000);
     gatt.hello = helloBytes({ maxFrag: 244, intervalUnits: 300 });
     await transport.controlIn(2, 0, 8);
-    expect(transport.minPollIntervalMs).toBe(200);
+    expect(transport.minPollIntervalMs).toBe(1000);
     t = 6000;
     await transport.controlIn(2, 0, 8);
-    expect(transport.minPollIntervalMs).toBe(375);
+    expect(transport.minPollIntervalMs).toBe(1500);
   });
 
   it("fires onDisconnect, rejects the in-flight request, and unsubscribes", async () => {

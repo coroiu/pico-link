@@ -16,8 +16,14 @@ export const PL_BLE_FILTERS: BluetoothLEScanFilter[] = [{ services: [PL_BLE_SERV
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Re-read `hello` this often so a connection interval the phone renegotiates after connect reaches the pacing. */
 const HELLO_REFRESH_MS = 5_000;
-/** A slow link never polls faster than the design's 5 Hz. */
-const MIN_POLL_MS = 200;
+/**
+ * Status polls over Bluetooth run about once a second, never faster. A 240-300 ms round trip makes every poll a
+ * real share of the link while audio streams, and queues user actions behind it; the page hides the level meter
+ * here (`kind === "ble"`), so nothing needs the fast cadence.
+ */
+const MIN_POLL_MS = 1_000;
+/** Round trips of headroom per connection interval, so a long interval stretches the poll rather than saturating it. */
+const POLL_INTERVALS_PER_POLL = 4;
 const BUSY_RETRIES = 5;
 const BUSY_BACKOFF_MS = 120;
 const PAIRING_RETRY_DELAY_MS = 800;
@@ -113,9 +119,9 @@ export class BleTransport implements Transport {
     return this.hello;
   }
 
-  /** About one request per connection interval, never faster than 5 Hz. */
+  /** About one poll a second; a long connection interval stretches it (four intervals), it never shrinks below 1 s. */
   get minPollIntervalMs(): number {
-    return Math.max(MIN_POLL_MS, Math.ceil(this.hello?.intervalMs ?? 0));
+    return Math.max(MIN_POLL_MS, Math.ceil((this.hello?.intervalMs ?? 0) * POLL_INTERVALS_PER_POLL));
   }
 
   async open(): Promise<void> {

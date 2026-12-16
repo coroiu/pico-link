@@ -81,6 +81,8 @@ export function HomePage() {
         snapshotRef={session.snapshotRef}
         ballistics={session.ballistics}
         clock={session.clock}
+        // The level meter needs the fast poll; over Bluetooth the page polls about once a second and shows none.
+        showMeter={session.transport.kind !== "ble"}
         controllerDown={controllerDown}
         activity={activity}
         onCancel={onCancel}

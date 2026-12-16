@@ -208,6 +208,9 @@ export function CompanionApp({ fakeControllers }: { /** Test seam: a prebuilt fa
       // DEMO: `?radio=empty|full|busy|search|pair|switch` picks the paired-headphones or radio state; `?radio=none` is firmware without device management.
       const radioDemo = new URLSearchParams(window.location.search).get("radio");
       const fakeDevice = new FakeTransport({
+          // DEMO: `?ble=1` plays the fake over a Bluetooth transport (1 s poll, no level meter).
+          kind: new URLSearchParams(window.location.search).get("ble") === "1" ? "ble" : "usb",
+          minPollIntervalMs: new URLSearchParams(window.location.search).get("ble") === "1" ? 1000 : undefined,
           enableRadio: radioDemo !== "none",
           radioScript: DEMO_RADIO_SCRIPT,
           snapshot: () => {
